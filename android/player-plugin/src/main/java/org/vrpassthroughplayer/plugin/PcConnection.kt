@@ -6,11 +6,11 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.SSLException
 
 /** The decoder owns a native window reference until stop or an acknowledged output switch. */
 object PcSurface {
@@ -24,10 +24,12 @@ object PcSurface {
     }
 }
 
-private object PcKeys : WrappedSecret("thru3d_pc_v1","paired-pc.bin",256 * 1024)
+private const val PC_KEYS_FILE = "paired-pc.bin"
+private object PcKeys : WrappedSecret("thru3d_pc_v1",PC_KEYS_FILE,256 * 1024)
 
 internal class PcConnection(private val context: () -> Context?) {
     val gamepad = PcGamepad()
+    val keyboard = PcKeyboard()
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger()
@@ -35,6 +37,7 @@ internal class PcConnection(private val context: () -> Context?) {
     private val cards = linkedMapOf<String, JSONObject>()
     private val held = mutableSetOf<Int>()
     private var pairs = JSONObject() // io thread only
+    private var pendingVerification: PcPendingVerification? = null // io thread only
     private var result = JSONObject().put("state","idle")
     private var browser: NsdManager.DiscoveryListener? = null
     private var multicast: WifiManager.MulticastLock? = null
@@ -71,9 +74,18 @@ internal class PcConnection(private val context: () -> Context?) {
         }
     }
 
-    private fun load(app: Context) {
+    private fun load(app: Context, trace: PcTrail.Attempt?) {
         if (loaded) return
-        pairs = JSONObject(PcKeys.load(app).ifEmpty { "{}" })
+        val value = PcKeys.load(app)
+        if (trace != null) {
+            val result = when {
+                value.isNotEmpty() -> "loaded"
+                java.io.File(app.noBackupFilesDir,PC_KEYS_FILE).exists() -> "unreadable"
+                else -> "empty"
+            }
+            trace.note("storage read=$result")
+        }
+        pairs = JSONObject(value.ifEmpty { "{}" })
         loaded = true
     }
 
@@ -142,11 +154,34 @@ internal class PcConnection(private val context: () -> Context?) {
         multicast = null
     }
 
+    @Synchronized fun focus(active: Boolean) {
+        keyboard.focus(active)
+        if (!active) {
+            gamepad.reset()
+            release()
+        }
+    }
+
     @Synchronized fun input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         if (!playing || generation.get() != epoch) return
         // Guard the transport too, including the interval before the next status poll.
         if ((type == 0 || type == 1 || type == 2 || type == 6) && gamepad.forwarding()) return
         when (type) {
+            9 -> { keyboard.route(x == 1); return }
+            // Deliberate physical mouse events are independent of simulated XR pointers.
+            10,11,12 -> {
+                if (!keyboard.routing()) return
+                when (type) {
+                    10 -> if (x in -32767..32767 && y in -32767..32767) PcNative.input(6,x,y,null)
+                    11 -> if (x in 1..5) {
+                        val id = 256 + x
+                        val changed = if (y != 0) held.add(id) else held.remove(id)
+                        if (changed) PcNative.input(1,x,y,null)
+                    }
+                    12 -> if (x in -1200..1200 && y in -1200..1200) PcNative.input(12,x,y,null)
+                }
+                return
+            }
             0 -> if (x !in 0..30000 || y !in 0..30000) return
             1,3 -> {
                 if (x !in 1..(if (type == 1) 3 else 255)) return
@@ -185,6 +220,7 @@ internal class PcConnection(private val context: () -> Context?) {
         val app = context() ?: return -1
         val request = runCatching { JSONObject(args) }.getOrNull() ?: return -1
         if (operation == "scan" && playing) return -1
+        keyboard.route(false)
         gamepad.request(false)
         release()
         playing = false
@@ -196,16 +232,26 @@ internal class PcConnection(private val context: () -> Context?) {
         publish(epoch, if (operation == "stop") "stopping" else "checking")
         io.execute {
             halt()
+            // Only the very next command can retry a pending verification.
+            // Stop, scan, forget, switching PCs and explicit re-pair all discard it.
+            val previous = pendingVerification
+            pendingVerification = null
             if (epoch != generation.get()) return@execute
             current = null
+            val trace = PcTrail.shared.begin(app.noBackupFilesDir, epoch, operation)
             try {
                 if (operation == "stop") { PcNative.attach(null); publish(epoch,"idle"); return@execute }
-                load(app)
+                load(app,trace)
                 val ip = request.optString("ip")
                 val port = request.optInt("port",47989)
                 val id = "$ip:$port"
-                if (operation == "forget") save(app,id,null)
+                if (operation == "forget") {
+                    trace?.note("forget saved=${pairs.has(id)}")
+                    save(app,id,null)
+                    trace?.note("forget done")
+                }
                 if (operation == "scan" || operation == "forget") {
+                    trace?.note("scan saved_count=${pairs.length()}")
                     synchronized(lock) { cards.clear() }
                     for (key in pairs.keys()) {
                         val item = pairs.getJSONObject(key)
@@ -215,30 +261,43 @@ internal class PcConnection(private val context: () -> Context?) {
                     main.post { scan(app,epoch) }
                     return@execute
                 }
-                val host = PcHost(ip,port)
+                // Only an explicit Pair again starts a new challenge over an old
+                // record. Leave the old record untouched until verification succeeds.
+                val pending = previous?.forRetry(operation,ip,port)
+                val saved = if (operation == "repair" || pending != null) null else pairs.optJSONObject(id)
+                trace?.note("lookup saved=${pairs.has(id)} reuse=${saved != null} resume_verification=${pending != null}")
+                val host = PcHost(ip,port,saved,trace,pending)
                 current = host
                 if (epoch != generation.get()) return@execute
                 host.probe()
                 val data = JSONObject().put("ip",ip).put("port",port).put("name",host.name)
-                val saved = pairs.optJSONObject(id)
-                if (saved != null) {
-                    host.identity = saved
-                    if (saved.optString("uid") != host.uid) throw PcProblem("identity")
-                } else if (operation == "pair") {
+                if (saved == null && pending == null) {
+                    if (operation != "pair" && operation != "repair") {
+                        card(ip,port,host.name,false)
+                        trace?.note("confirm_required")
+                        publish(epoch,"confirm",data)
+                        return@execute
+                    }
                     val pin = PcNative.pin() ?: throw PcProblem("pair")
+                    trace?.note("pin_ready")
                     publish(epoch,"pin",JSONObject(data.toString()).put("pin",pin))
                     host.pair(pin)
-                    if (epoch != generation.get()) return@execute
+                }
+                if (epoch != generation.get()) return@execute
+                val info = host.verified()
+                trace?.note("authorized")
+                if (epoch != generation.get()) return@execute
+                if (saved == null) {
+                    trace?.note("storage saving")
                     save(app, id, host.identity.put("ip",ip).put("port",port).put("name",host.name))
-                } else {
-                    card(ip,port,host.name,false)
-                    publish(epoch,"confirm",data)
-                    return@execute
+                    trace?.note("storage saved")
+                    Log.i("Thru3D-PC", "Pairing verified and saved")
                 }
                 card(ip,port,host.name,true)
                 if (operation != "start") {
                     val apps = host.apps()
-                    val running = host.verified().optInt("currentgame")
+                    val running = info.optInt("currentgame")
+                    trace?.note("apps count=${apps.length()} running=${running != 0}")
                     publish(epoch,"apps",data.put("apps",apps).put("running",running))
                     return@execute
                 }
@@ -251,9 +310,10 @@ internal class PcConnection(private val context: () -> Context?) {
                 nativeOpen = true
                 starting = true
                 val rc = try {
-                    host.launch(appId,width,height,when(profile) { 1 -> 8000; 2 -> 30000; 3 -> 50000; else -> 15000 },
+                    host.launch(info,appId,width,height,when(profile) { 1 -> 8000; 2 -> 30000; 3 -> 50000; else -> 15000 },
                         request.optBoolean("resume"),profile >= 2)
                 } finally { starting = false }
+                trace?.note("stream_start rc=$rc")
                 if (rc != 0) throw PcProblem("stream")
                 synchronized(this) {
                     if (generation.get() == epoch) {
@@ -262,15 +322,25 @@ internal class PcConnection(private val context: () -> Context?) {
                     }
                 }
             } catch (e: Throwable) {
-                val problem = when(e) {
-                    is PcProblem -> e.code
-                    is SSLException -> "identity"
-                    is java.io.IOException -> "network"
-                    is UnsatisfiedLinkError -> "unavailable"
-                    else -> "protocol"
-                }
+                val problem = PcPairing.failure(e)
+                val stage = current?.stage ?: "setup"
                 halt()
-                publish(epoch,"error",JSONObject().put("error",problem))
+                if (epoch != generation.get()) {
+                    trace?.note("cancelled stage=$stage reason=${problem.reason}")
+                    Log.i("Thru3D-PC", "Cancelled stage=$stage")
+                    return@execute
+                }
+                trace?.note("failed stage=$stage error=${problem.code} reason=${problem.reason}")
+                pendingVerification = current?.pendingVerification(problem)
+                if (pendingVerification != null) trace?.note("verification_pending retry=same_endpoint")
+                val pairing = operation == "pair" || operation == "repair"
+                Log.w("Thru3D-PC", "Failed stage=$stage pairing=$pairing error=${problem.code} reason=${problem.reason}")
+                val error = JSONObject().put("error",problem.code)
+                current?.let { error.put("name",it.name) }
+                publish(epoch,"error",error)
+            } finally {
+                if (epoch != generation.get()) trace?.note("superseded by_epoch=${generation.get()}")
+                trace?.checkpoint(app.noBackupFilesDir)
             }
         }
         return epoch

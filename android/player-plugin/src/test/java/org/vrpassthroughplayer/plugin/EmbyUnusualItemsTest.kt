@@ -175,4 +175,61 @@ class EmbyUnusualItemsTest {
             assertEquals(listOf("full", "lean", "full", "lean"), fields.map { it.second })
         }
     }
+
+    private fun poster(account: MediaServerAccount, type: String = "Primary", index: Int = 0): String = MediaServerHttp(account).use { http ->
+        EmbyClient(account, http).readImage("film", type, index, "rev", 512) { uri ->
+            String(http.picture(uri, 1024)).also { mediaRequire(it.startsWith("PIC"), "Cover unavailable") }
+        }
+    }
+
+    @Test fun aPictureRefusedWithItsNumberIsAskedForWithoutItAndTheServerIsRemembered() {
+        for ((name, refusal) in mapOf("missing" to Reply(404, body = ByteArray(0)), "broken" to Reply(500, body = ByteArray(0)),
+            "empty" to Reply(body = ByteArray(0)), "text" to Reply(body = "{}".toByteArray()))) {
+            val asked = CopyOnWriteArrayList<URI>()
+            Fixture { request, _, _ ->
+                val uri = target(request); asked.add(uri)
+                if (uri.path.substringAfterLast('/').toIntOrNull() != null) refusal else Reply(body = "PIC".toByteArray())
+            }.use { server ->
+                val nas = account(server.url).copy(id = "plain-$name")
+                assertEquals("PIC", poster(nas))
+                assertEquals(listOf("/Items/film/Images/Primary/0", "/Items/film/Images/Primary"), asked.map { it.path })
+                assertEquals(args(asked[0]), args(asked[1]))
+                asked.clear()
+                // Its other first pictures go straight there; a later one still needs its number.
+                assertEquals("PIC", poster(nas, "Backdrop"))
+                assertThrows(MediaServerFailure::class.java) { poster(nas, "Backdrop", 2) }
+                assertEquals(listOf("/Items/film/Images/Backdrop", "/Items/film/Images/Backdrop/2"), asked.map { it.path })
+            }
+        }
+    }
+
+    @Test fun aPictureThatIsTrulyMissingNamesBothRefusalsAndOtherServersAreNotAskedTwice() {
+        val asked = CopyOnWriteArrayList<URI>()
+        var status = 404
+        Fixture { request, _, _ -> asked.add(target(request)); Reply(status, body = ByteArray(0)) }.use { server ->
+            fun refused(provider: String): MediaServerFailure {
+                asked.clear()
+                return assertThrows(MediaServerFailure::class.java) { poster(account(server.url, provider).copy(id = "missing-$provider")) }
+            }
+            assertEquals("http_404 http_404", coverRefusal(refused("emby"))); assertEquals(2, asked.size)
+            // Nothing is remembered from a failure: the next picture starts with its number again.
+            assertEquals("http_404 http_404", coverRefusal(refused("emby"))); assertEquals("/Items/film/Images/Primary/0", asked[0].path)
+            assertEquals("http_404", coverRefusal(refused("jellyfin"))); assertEquals(1, asked.size)
+            assertEquals("http_404", coverRefusal(refused("fnos"))); assertEquals(1, asked.size)
+            status = 401
+            assertEquals("Server authentication required", refused("emby").code); assertEquals(1, asked.size)
+        }
+    }
+
+    @Test fun aPictureKeptElsewhereIsFollowedWithoutTheAccount() {
+        val seen = CopyOnWriteArrayList<Map<String, String>>()
+        Fixture { _, headers, _ -> seen.add(headers); Reply(body = "PIC".toByteArray()) }.use { store ->
+            Fixture { _, headers, _ -> seen.add(headers); Reply(302, "Location: ${store.url}/poster.jpg\r\n", ByteArray(0)) }.use { server ->
+                assertEquals("PIC", poster(account(server.url).copy(id = "elsewhere")))
+                assertEquals(2, seen.size)
+                assertEquals("fake", seen[0]["x-emby-token"])
+                assertTrue(seen[1].keys.none { it.contains("emby") || it == "authorization" || it == "cookie" })
+            }
+        }
+    }
 }

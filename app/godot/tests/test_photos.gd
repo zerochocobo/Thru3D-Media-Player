@@ -228,6 +228,7 @@ func _run() -> void:
 	main.recent_menu.refresh()
 	main._on_library_chosen(entries[0].uri, entries[0].title)
 	await settle(main.photo)
+	check(not main.photo.auto_depth and not main.photo.depth_requested, "Fresh settings open ordinary pictures in 2D")
 	check(main.photo_active and main.player_menu == main.photo_menu and main.video.local_uri.is_empty(), "Main routes images to photo session and closes video")
 	check(main.photo_menu.visible and not main.video_menu.visible and not main.recent_menu.visible, "Only photo floating controls open")
 	main.photo_menu.dismiss()
@@ -273,10 +274,25 @@ func _run() -> void:
 	near.fill(Color(.8,0,0))
 	FileAccess.open(host.depth_path, FileAccess.WRITE).store_buffer(near.get_data())
 	main.photo.platform = host
+	var sample := Library.Experience.file_uri(ProjectSettings.globalize_path(Library.Experience.CACHE_DIR).path_join("demo.jpg"))
+	host.source_paths[sample] = paths[0]
+	main._on_library_chosen(sample, "demo.jpg")
+	await settle(main.photo)
+	check(main.photo.auto_depth and main.photo.depth_requested, "Experience photos request depth before the user has made a choice")
+	main._on_photo_action("stereo_2d")
+	main._on_depth_strength(1.5, true)
+	main._on_photo_action("photo_spatial_on")
+	check(not main.settings.has_section_key("effects", "auto_3d") and not main.settings.has_section_key("photo", "spatial_preferred"),
+		"Adjusting the sample does not save a global conversion choice")
+	main._on_library_chosen(entries[0].uri, entries[0].title)
+	await settle(main.photo)
+	check(not main.photo.auto_depth and not main.photo.spatial_preferred and main.photo.depth_strength == 1.0,
+		"Opening an ordinary picture directly restores the preferences before the sample")
+	host.inference = 0
 	main._remember_photo_auto_depth(false)
 	var initial_photo_off := ConfigFile.new()
 	check(initial_photo_off.load(main.settings_path) == OK and not initial_photo_off.get_value("effects", "auto_3d", true),
-		"Turning off default photo conversion persists even before any preference was saved")
+		"Explicit photo Off persists even before any preference was saved")
 	main._on_library_chosen(entries[0].uri, entries[0].title)
 	await settle(main.photo)
 	main.photo_menu._activate(Menu.PHOTO_DEPTH)
@@ -353,6 +369,14 @@ func _run() -> void:
 	check(not static_restart.photo.spatial_preferred and is_equal_approx(static_restart.photo.depth_strength,1.5) and is_equal_approx(static_restart.video.depth_strength,1.9),
 		"Restart independently restores the video and static-photo strengths committed by their controls")
 	static_restart.queue_free(); await process_frame
+	main._on_library_chosen(sample, "demo.jpg")
+	await settle(main.photo)
+	main._on_photo_action("stereo_2d")
+	main.photo.close_image()
+	saved.load(main.settings_path)
+	check(main.photo.auto_depth and saved.get_value("effects", "auto_3d"), "Sample Off cannot overwrite an explicit On")
+	main._on_library_chosen(entries[0].uri, entries[0].title)
+	await settle(main.photo)
 	main._on_photo_action("photo_spatial_on")
 	check(main.photo.spatial_preferred and main.settings.get_value("photo","spatial_preferred"),"Selecting spatial mode also persists globally")
 	main.photo.set_projection(3)

@@ -14,6 +14,19 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+/** Why a listed picture could not be had, for the diagnostic log: each address tried, in fixed words and numbers,
+ * never the address itself. */
+internal fun coverRefusal(error: Throwable): String = (listOf(error) + error.suppressed).take(3).joinToString(" ") {
+    val failure = it as? MediaServerFailure
+    when {
+        failure == null -> if (it is java.io.IOException) "read" else "other"
+        failure.redirectHost.isNotEmpty() -> "redirect_" + failure.redirectHost
+        failure.httpStatus > 0 -> "http_" + failure.httpStatus
+        failure.transportError.isNotEmpty() -> MediaServerConnectTrace.transportCategory(failure.transportError).lowercase()
+        failure.code == "Server response too large" || failure.code == "Cover too large" -> "too_large"
+        else -> "unreadable"
+    }
+}
 /** App-private server profiles. UI requests never return the key. */
 internal object MediaServerStore {
     private fun store(context: Context) = CloudAccountStore(context, "media-servers-v1.bin", "quest_media_servers_v1")
@@ -195,6 +208,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                     // every row of a page was unreadable; which part of their ids, in numbers only.
                     if (e is MediaServerFailure && e.code == "Invalid server response" && e.serverDetail.startsWith("{"))
                         runCatching { put("id_check", JSONObject(e.serverDetail)) }
+                    if (e is MediaServerFailure && e.code == "Cover unavailable" && e.serverDetail.isNotEmpty())
+                        put("cover_refusal", e.serverDetail)
                 }
             }
             if (jobs.remove(id, job) && !closed && !Thread.currentThread().isInterrupted)
@@ -232,9 +247,11 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                     } finally { http.release(connection) }
                     if (!found) return result
                 } else {
-                    val bitmap = runCatching { decodeCover(http.bytes(image, 8 * 1024 * 1024), maxSize = width) }.getOrElse { original ->
+                    val bitmap = runCatching {
+                        client.readImage(id, type, index, tag, width) { decodeCover(http.picture(it, 8 * 1024 * 1024), maxSize = width) }
+                    }.getOrElse { original ->
                         if (original is MediaServerFailure && original.code in setOf("Request cancelled", "Server authentication required")) throw original
-                        if (request.has("image_type")) throw MediaServerFailure("Cover unavailable")
+                        if (request.has("image_type")) throw MediaServerFailure("Cover unavailable", serverDetail = coverRefusal(original))
                         val fallback = client.coverFallback(id) ?: throw MediaServerFailure("Cover unavailable")
                         decodeCover(http.bytes(fallback.uri, 16 * 1024 * 1024), fallback)
                     }

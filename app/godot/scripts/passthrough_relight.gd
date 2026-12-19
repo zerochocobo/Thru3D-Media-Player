@@ -116,6 +116,7 @@ var _last_pts := -1
 var _generation := 0
 var _source := 0
 var _source_key := []
+var _sample_session := 0
 var _extension: Extension
 var _extend := false
 var _radial := false
@@ -231,18 +232,24 @@ static func _behind(parent: Node, offset: float) -> float:
 
 ## Per frame for a flat-format video, including a curved virtual screen.
 func update(delta: float, video: Node, active: bool, floor_y: float, plain_camera := false) -> void:
-	var showing: bool = enabled and active and video != null and video.media.state in ["playing", "paused", "ended"] \
-		and not video.media.last_pair.is_empty()
-	var key := []
+	var held: bool = active and enabled and video != null and _source == video.get_instance_id() \
+		and video.has_method("holding_seek_picture") and video.holding_seek_picture()
+	# The first presented frame may precede the decoder's playing/paused event.
+	var ready: bool = active and video != null and not held and not video.media.last_pair.is_empty() \
+		and video.media.state in ["opening", "playing", "paused", "ended"]
+	var showing := enabled and (held or ready)
+	var key := _source_key if held else []
+	var pair: Dictionary = video.media.last_pair if ready else {}
 	_follow_edge(video if showing else null)
-	if _needs_strips() and showing:
-		var pair: Dictionary = video.media.last_pair
-		key = [pair.get("session_id"), video._binding.layer, video._binding.warped, video.stereo_sbs, video.top_bottom, pair.get("surface_rotation_degrees")]
+	if _needs_strips() and showing and ready:
+		# A seek replaces the decoder, but the same movie still owns the strips.
+		key = [pair.get("logical_session_id", pair.get("session_id")), video._binding.layer, video._binding.warped,
+			video.stereo_sbs, video.top_bottom, pair.get("surface_rotation_degrees")]
 		if _radial and video._binding.layer:
 			key.append_array([pair.width, pair.height, video.active_mirror()])
 			if video.stereo_sbs: key.append(Extension.layer_shift(video.material))
-	_use_source(video, key)
-	if active and video != null and not video.media.last_pair.is_empty() and video.media.state in ["playing","paused","ended"]:
+	_use_source(video, key, int(pair.get("session_id", 0)))
+	if ready:
 		var bars: BlackBars = video.black_bars if "black_bars" in video and video.trim_available() else null
 		var margins := bars.margins() if bars else Vector4.ZERO
 		if _sample_trim != margins:
@@ -253,9 +260,8 @@ func update(delta: float, video: Node, active: bool, floor_y: float, plain_camer
 		var now := Time.get_ticks_msec()
 		var lighting := showing and _color_mode == "follow" and bool(debug_parts.sample)
 		if not _busy and (not lighting or now >= _next_ms):
-			# While the seek is pending, last_pair may still be the held old frame.
 			var probe: bool = bars != null and not video._waiting_first and bars.due(now, video.media.state == "playing",
-				int(video.media.last_pair.get("pts_us", -1)), video._binding.layer)
+				int(pair.get("pts_us", -1)), video._binding.layer)
 			if lighting or probe: _sample(video, lighting, probe)
 	var frame := {}
 	var panel: MeshInstance3D = video.panel if video != null and "panel" in video else null
@@ -265,10 +271,12 @@ func update(delta: float, video: Node, active: bool, floor_y: float, plain_camer
 			"edge_priority": VIDEO_EDGE_PRIORITY, "cutout": bool(video.alpha_wanted()), "plain_camera": plain_camera}
 		if _needs_strips() and showing:
 			frame.live = not video._binding.layer
+			frame.held = held
 			frame.rear = _behind(panel, 0.0)
 		if showing and not frame.flat and (_needs_strips() or wrap_angle > 0.0):
 			frame.bend = {"radius":video._curve_radius(), "rotation":video._curve_rotation(), "mode":video.effective_curve_mode()}
-	_step(delta, showing, active, frame, floor_y)
+	# Freeze brightness, colour and breathing, but still follow the screen pose.
+	_step(0.0 if held else delta, showing, active, frame, floor_y)
 
 
 ## Per frame for a web browser window (normal or focus-selected region, 2D or 3D): the page
@@ -311,12 +319,15 @@ func update_pc(delta: float, screen: Node, active: bool, floor_y: float) -> void
 		_sample_surface(page, screen.pixels, screen.crop)
 	_step(delta, showing, active, frame, floor_y)
 
-func _use_source(source: Object, key: Array = []) -> void:
+func _use_source(source: Object, key: Array = [], session := 0) -> void:
 	var id := source.get_instance_id() if source != null else 0
-	if id == _source and key == _source_key: return
+	var changed := id != _source or key != _source_key
+	if not changed and session == _sample_session: return
+	if changed and _needs_strips(): _hide_extension()
 	_source_key = key
-	if _needs_strips(): _hide_extension()
 	_source = id
+	# Drop in-flight readbacks and sample the new decoder even at the same PTS.
+	_sample_session = session
 	_generation += 1
 	_last_pts = -1; _next_ms = 0
 
@@ -724,6 +735,13 @@ func _sample_light(image: Image, copy: bool, pair: Dictionary = {}, margins := V
 	if strips and margins != Vector4.ZERO: result.inset = Vector2.ZERO
 	return result
 
+## A readback can finish between the seek request and our next update.
+func _current_sample(video: Node, pair: Dictionary, generation: int) -> bool:
+	return generation == _generation and enabled and is_instance_valid(video) \
+		and video.media.last_pair.get("session_id") == pair.get("session_id") \
+		and not video.holding_seek_picture()
+
+
 func _sample(video: Node, lighting := true, probe := false) -> void:
 	var pair: Dictionary = video.media.last_pair
 	var layer: bool = video._binding.layer
@@ -770,10 +788,10 @@ func _sample(video: Node, lighting := true, probe := false) -> void:
 	# halo always use one eye, including frames shared with a stereo probe.
 	if stereo_probe and image != null and not (layer and _needs_strips()):
 		image = image.get_region(Rect2i(Vector2i.ZERO, BlackBars.SAMPLE))
-	var light := await _sample_light(image, layer, pair, raw, lines) if generation == _generation and enabled else {}
+	var light := await _sample_light(image, layer, pair, raw, lines) if _current_sample(video, pair, generation) else {}
 	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
-	if generation != _generation or not enabled: return
+	if not _current_sample(video, pair, generation): return
 	if light.is_empty():
 		failures += 1
 		_last_pts = -1

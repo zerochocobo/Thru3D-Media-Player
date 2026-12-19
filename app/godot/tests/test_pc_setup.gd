@@ -21,6 +21,7 @@ class Host extends Camera3D:
 		return epoch
 	func pc_status() -> String: return JSON.stringify(status)
 	func pc_input(_epoch, _kind, _x, _y, _text) -> void: pass
+	func _input_focused() -> bool: return true
 	func _head_pose() -> Transform3D: return Transform3D.IDENTITY
 	func _clear_vr_passthrough_input() -> void: pass
 	func _has_open_media() -> bool: return false
@@ -167,8 +168,24 @@ func _run() -> void:
 	_reply("list",{"hosts":[HOST]})
 	_press(BASE+100)
 	_check(host.op=="probe" and host.args.port==HOST.port,"Probe PC card")
+	_reply("error",{"error":"tls","name":HOST.name})
+	_check(_button(BASE+8).is_empty(),"Transport errors never request new credentials")
+	_press(BASE+7)
+	_check(host.op=="probe","Retry the pinned connection")
+	for code in ["unpaired","identity"]:
+		_reply("error",{"error":code,"name":HOST.name})
+		_check(_button(BASE+7).is_empty() and pc._can_pair_again(),"Offer explicit re-pair for "+code)
+		await _shot(code)
+		_press(BASE+8)
+		_check(host.op=="repair" and host.args.ip==HOST.ip and host.args.port==HOST.port,"Replace only after pairing "+code)
+		_reply("pin",{"name":HOST.name,"pin":"1234"})
+		_press(BASE+1)
+		_check(host.op=="scan","Cancel replacement without forgetting the PC")
+		_reply("list",{"hosts":[HOST]})
+		_press(BASE+100)
 	var catalog := {"name":HOST.name,"running":0,"apps":[{"id":1,"name":"Desktop"}]}
 	_reply("apps",catalog)
+	_check(_button(BASE+12).node.get_children().any(func(n): return n is Label3D and n.text=="2K"),"2K before launch")
 	for i in 4: _press(BASE+10+i)
 	await _shot("apps")
 	_press(BASE+100)

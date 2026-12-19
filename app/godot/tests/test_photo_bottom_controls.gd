@@ -228,6 +228,34 @@ func rotation_checks() -> void:
 		tap(Controls.PREVIOUS_IMAGE); await settle(); app.photo.gallery._process(1.0)
 		check(app.photo.index == 0 and app.photo.screen_rotation == 90, "Returning restores this photo's session rotation")
 
+func rotation_shortcut_checks() -> void:
+	await open_photo(0)
+	var keys: RefCounted = app.controller_bindings
+	var hand := "right_hand"
+	check(keys.bindings("photo_rotate_left").is_empty() and keys.bindings("photo_rotate_right").is_empty(), "Photo rotation starts unassigned")
+	check(keys.place("photo_rotate_left", keys.bind(hand, "by_button", keys.MODIFIERS), "photo").ok, "Bind a button without taking ordinary Back")
+	check(keys.place("photo_rotate_right", keys.bind(hand, "stick_right", keys.MODIFIERS), "photo").ok, "Bind a stick without taking Next")
+	aim(app.photo.panel.global_position)
+	for modifier in keys.MODIFIERS: app._on_controller_button(modifier, hand)
+	app._on_controller_button("by_button", hand); app._on_controller_button("by_button", hand)
+	app._on_controller_release("by_button", hand)
+	check(app.photo.screen_rotation == 270 and app.photo_active and app._active_menu() == null, "One counterclockwise turn per press without closing the photo")
+	app._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	for tick in 3: app._process_sticks(Vector2.ZERO, Vector2.RIGHT, 0.1)
+	check(app.photo.screen_rotation == 0 and app.photo.index == 0 and not app.photo.loading, "Held stick turns once without flipping pages")
+	app._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	app._process_sticks(Vector2.ZERO, Vector2.RIGHT, 0.1)
+	for modifier in keys.MODIFIERS: app._on_controller_release(modifier, hand)
+	app._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	check(app.photo.screen_rotation == 90, "A second push turns again")
+	app._process_sticks(Vector2.ZERO, Vector2.RIGHT, 0.1); await settle()
+	check(app.photo.index == 1 and app.photo.screen_rotation == 0, "The ordinary stick still advances to an upright page")
+	app.photo.navigate(-1); await settle()
+	check(app.photo.screen_rotation == 90, "Returning restores the shortcut's per-image turn")
+	app.photo.set_projection(Geometry.Geometry.EQUIRECT_360)
+	app._execute_shortcut("photo_rotate_right")
+	check(not app._shortcut_allowed("photo_rotate_right") and app.photo.screen_rotation == 0, "Panoramas reject flat rotation on both button and stick paths")
+
 func interaction_checks() -> void:
 	await open_photo(2)
 	aim(app.photo.panel.global_position); reveal()
@@ -348,7 +376,8 @@ func run() -> void:
 	app.set_process(false); app.photo.gallery.set_process(false); app.photo.history_enabled = false
 	app.display.preview = false; app.photo_active = true; app.player_menu = app.photo_menu
 	controls = app.photo_magazine_controls; controls.set_process(false)
-	await visibility_checks(); await gaze_checks(); await rotation_checks(); await interaction_checks(); await magazine_checks()
+	await visibility_checks(); await gaze_checks(); await rotation_checks(); await rotation_shortcut_checks()
+	await interaction_checks(); await magazine_checks()
 	await move_dot_checks()
 	app.queue_free(); await process_frame
 	for failure in failures: push_error(failure)

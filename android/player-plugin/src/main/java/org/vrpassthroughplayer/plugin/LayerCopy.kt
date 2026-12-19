@@ -61,6 +61,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     private var windowDataSpace = 0 // copy thread: the HDR colour space set on the window (0: none)
     @Volatile private var gpuMs = 0.0
     private val interpolationGpuMs = DoubleArray(2) // one pair's estimate, one picture in between
+    private val interpolationPairs = LongArray(2) // looked at; shown as they are, their motion not being believed
     @Volatile private var sourceDataSpace = 0
     @Volatile private var halfDegrees = if (windowDegrees > 0f) windowDegrees else START_DEGREES
     private var sinceResize = 0 // copy thread: draws since the window last changed size
@@ -206,6 +207,8 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
      * unseen. Fewer frames between masks keeps the cut-out with the picture, and the copies saved leave
      * the GPU to RVM. 0: every frame. */
     @Volatile var maxFps = 0
+    /** Frames arrive one by one on request (frame stepping): [maxFps] drops none of them. */
+    @Volatile var everyFrame = false
 
     init {
         handler.post { setUp() }
@@ -215,7 +218,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             if (closed) { image.close(); return@setOnImageAvailableListener }
             val cap = maxFps
             if (hold && cap > 0) {
-                if (!LayerAlphaCadence.frameDue(lastKeptNs, image.timestamp, cap)) {
+                if (!everyFrame && !LayerAlphaCadence.frameDue(lastKeptNs, image.timestamp, cap)) {
                     skipped.incrementAndGet(); image.close(); return@setOnImageAvailableListener
                 }
                 lastKeptNs = image.timestamp
@@ -508,7 +511,8 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             anime4kWaiting = networks != null && VideoLayerNative.anime4kPending()
             anime4kDrawn = networks.takeUnless { anime4kWaiting }
             watchAnime4k(anime4kDrawn != null)
-            if (second != null) { interpolationGpuMs[0] = VideoLayerNative.interpGpuMs(0); interpolationGpuMs[1] = VideoLayerNative.interpGpuMs(1) }
+            if (second != null) { interpolationGpuMs[0] = VideoLayerNative.interpGpuMs(0); interpolationGpuMs[1] = VideoLayerNative.interpGpuMs(1)
+                interpolationPairs[0] = VideoLayerNative.interpPairs(0); interpolationPairs[1] = VideoLayerNative.interpPairs(1) }
             resizeWindow()
         } finally { buffer.close(); second?.close() }
         if (EGL14.eglSwapBuffers(display, window)) {
@@ -663,6 +667,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         .put("anime4k", anime4kDrawn != null).put("anime4k_hdr", anime4kHdr).put("anime4k_overloaded", anime4kOverloaded)
         .put("anime4k_refused", VideoLayerNative.anime4kRefused())
         .put("estimate_gpu_ms", interpolationGpuMs[0]).put("between_gpu_ms", interpolationGpuMs[1])
+        .put("interpolation_pairs", interpolationPairs[0]).put("interpolation_held", interpolationPairs[1])
         .put("latch_margin_ms", latchMarginMs).put("after_latch", afterLatch.get())
         .put("display_ahead_ms", cadence?.let { (it[0] - it[3]) / 1e6 } ?: 0.0).put("period_ms", cadence?.let { it[1] / 1e6 } ?: 0.0)
         .put("lead_ms", cadence?.let { it[2] / 1e6 } ?: 0.0).put("display_estimated", cadenceConverted)

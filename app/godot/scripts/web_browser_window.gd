@@ -32,6 +32,11 @@ const WEB := 986020
 const RESIZE := 986031
 const RESIZE_RIGHT := 986032
 const RESIZE_BOTTOM := 986033
+const PROJECTION_RESIZE := 986037
+const Corners := preload("res://scripts/projection_corners.gd")
+var projection_scale := 1.0
+var _corners := Corners.new()
+var _corner_hand := ""
 const SELECT := 986019
 const MIN_PAGE := Vector2(1.44, 1.44 / Surface.MAX_RATIO)
 const MAX_PAGE := Vector2(2.88, MIN_PAGE.x / Surface.MIN_RATIO)
@@ -46,6 +51,8 @@ const RESIZE_CORNER_SIZE := Vector2(0.11, 0.11)
 ## How far the visible grip marks sit outside the page edge.
 const RESIZE_MARK_GAP := 0.025
 var page_size := RECT.size
+# The other orientation's local page width, height and uniform scale for this window.
+var _alternate_layout := Vector3.ZERO
 var selecting := false
 ## Pick mode: a page drag selects text and a click opens the menu for the picture, video or link under it.
 var picking := false
@@ -266,10 +273,7 @@ func recenter(load_saved: bool = false) -> void:
 			if not config.has_section(section): section = str(window_id)
 			var saved: Variant = config.get_value(section, "offset", offset)
 			if saved is Vector3 and offset_in_view(saved): offset = saved
-			var dimensions: Variant = config.get_value(section, "page_size", RECT.size)
-			page_size = clamp_page_size(dimensions) if dimensions is Vector2 and dimensions.is_finite() else RECT.size
-			var saved_scale := float(config.get_value(section, "scale", factor))
-			factor = clampf(saved_scale, minimum_scale(), maximum_scale()) if is_finite(saved_scale) else 1.0
+			factor = _load_page_layout(config, section)
 			mode = str(config.get_value(section, "mode", mode))
 			if mode not in ["floating", "cinema"]: mode = "floating"
 	var centre := frame * offset
@@ -279,6 +283,20 @@ func recenter(load_saved: bool = false) -> void:
 	_save_at = Time.get_ticks_msec() + 700
 func layout_section() -> String:
 	return "window_" + str(window_id)
+func _load_page_layout(config: ConfigFile, section: String) -> float:
+	var projection := float(config.get_value(section, "projection_scale", 1.0))
+	projection_scale = clampf(projection, Corners.MIN_SCALE, 1.0) if is_finite(projection) else 1.0
+	var dimensions: Variant = config.get_value(section, "page_size", RECT.size)
+	page_size = clamp_page_size(dimensions) if dimensions is Vector2 and dimensions.is_finite() else RECT.size
+	var other: Variant = config.get_value(section, "alternate_layout", Vector3.ZERO)
+	_alternate_layout = other if other is Vector3 and other.is_finite() and other.x > 0 and other.y > 0 and other.z > 0 else Vector3.ZERO
+	var saved_scale := float(config.get_value(section, "scale", 1.0))
+	return clampf(saved_scale, minimum_scale(), maximum_scale()) if is_finite(saved_scale) else 1.0
+func _store_page_layout(config: ConfigFile, factor: float) -> void:
+	config.set_value(layout_section(), "projection_scale", projection_scale)
+	config.set_value(layout_section(), "scale", factor)
+	config.set_value(layout_section(), "page_size", page_size)
+	config.set_value(layout_section(), "alternate_layout", _alternate_layout)
 func save_layout() -> void:
 	if not placed or OS.get_name() != "Android": return
 	# Keep the last usable placement rather than one the next launch would discard.
@@ -287,8 +305,7 @@ func save_layout() -> void:
 	var config := ConfigFile.new(); config.load("user://browser_windows.cfg")
 	var pose := _floating_pose if _screen_attached else global_transform
 	config.set_value(layout_section(), "offset", offset)
-	config.set_value(layout_section(), "scale", pose.basis.get_scale().x)
-	config.set_value(layout_section(), "page_size", page_size)
+	_store_page_layout(config, pose.basis.get_scale().x)
 	config.set_value(layout_section(), "mode", mode)
 	config.save("user://browser_windows.cfg")
 func cinema() -> Dictionary:
@@ -321,6 +338,34 @@ func minimum_scale() -> float:
 func maximum_scale() -> float:
 	return minf(MAX_DISPLAY.x / page_size.x, MAX_DISPLAY.y / page_size.y)
 
+func can_switch_orientation() -> bool:
+	return not on_screen() and not web_fullscreen and not selecting and not is_focused() and not locating_video() \
+		and not browser.start_page.active(window_id)
+
+func _current_layout() -> Vector3:
+	return Vector3(page_size.x, page_size.y, global_basis.get_scale().x)
+
+func switch_orientation() -> void:
+	if not can_switch_orientation() or has_pointer_capture(): return
+	var centre := to_global(CENTRE)
+	var previous := _current_layout()
+	var target := clamp_page_size(Vector2(_alternate_layout.x, _alternate_layout.y))
+	var factor := _alternate_layout.z
+	if factor <= 0.0 or (target.x < target.y) == (page_size.x < page_size.y):
+		# First switch: transpose the visible rectangle. The toolbar requires a minimum
+		# local width, so compensate with uniform scale instead of stretching the page.
+		target = Vector2(page_size.y, page_size.x)
+		if is_equal_approx(target.x, target.y): target = RECT.size if page_size.x < page_size.y else Vector2(RECT.size.y, RECT.size.x)
+		var fit := clampf(1.0, MIN_PAGE.x / target.x, minf(MAX_PAGE.x / target.x, MAX_PAGE.y / target.y))
+		target *= fit
+		factor = previous.z / fit
+	_alternate_layout = previous
+	page_size = target
+	_place_about_centre(clampf(factor, minimum_scale(), maximum_scale()), global_basis, centre)
+	clear_pointer_visuals()
+	refresh()
+	save_layout()
+
 static func _resize_scale_delta(change: Vector2, size: Vector2) -> float:
 	var handle := size + RESIZE_OFFSET + Vector2.ONE * 0.01
 	return change.dot(handle) / handle.length_squared()
@@ -340,6 +385,18 @@ static func _layout_resize_fraction(size: Vector2, change: Vector2) -> float:
 
 func resize_by(change: Vector2, edge: int, reference_scale: float = -1.0) -> void:
 	if on_screen() or not change.is_finite(): return
+	if sideways():
+		# The right grip now changes the source height. Keep the displayed top left fixed.
+		var before := display_rect()
+		var anchor := to_global(Vector3(before.position.x, before.end.y, 0))
+		var source_edge := RESIZE_BOTTOM if edge == RESIZE_RIGHT else RESIZE_RIGHT if edge == RESIZE_BOTTOM else edge
+		_resize_source(Vector2(change.y, change.x), source_edge, reference_scale)
+		var after := display_rect()
+		global_position += anchor - to_global(Vector3(after.position.x, after.end.y, 0))
+		return
+	_resize_source(change, edge, reference_scale)
+
+func _resize_source(change: Vector2, edge: int, reference_scale: float) -> void:
 	if edge in [RESIZE_RIGHT, RESIZE_BOTTOM]:
 		_reshape_edge(change, edge, reference_scale)
 		return
@@ -400,6 +457,8 @@ func _sync_presentation() -> void:
 		_floating_toolbar = toolbar_shown
 		_open_cinema_toolbar()
 	elif not on_screen() and _overlay_before != null:
+		if drag.get("kind") == PROJECTION_RESIZE: end_drag()
+		_hide_corner()
 		set_scene_overlay(bool(_overlay_before)); _overlay_before = null
 		toolbar_shown = _floating_toolbar
 	if on_screen():
@@ -422,11 +481,34 @@ func _sync_presentation() -> void:
 ## Size the webpage is laid out at: the window's page, or the screen during fullscreen.
 func render_size() -> Vector2:
 	return RECT.size if web_fullscreen else page_size
+
+func quarter_turns() -> int:
+	if browser.page_turns.is_empty() or browser.start_page.active(window_id): return 0
+	return browser.page_turns.get(focus_tab(), 0)
+
+func sideways() -> bool:
+	return quarter_turns() % 2 == 1
+
+func page_shortcuts_available() -> bool:
+	return visible and not browser.start_page.active(window_id) and not browser.overlay_open(window_id) \
+		and not browser.dialog_open(window_id) and not browser.keyboard_visible(window_id) and not browser.handoff \
+		and not (selecting or locating_video() or picking or depth_settings or picture_settings or page_input_blocked() or has_pointer_capture())
+
+func turn_page(direction: int) -> void:
+	var tab := focus_tab()
+	var turns := posmod(quarter_turns() + direction, 4)
+	if turns == 0: browser.page_turns.erase(tab)
+	else: browser.page_turns[tab] = turns
+	clear_pointer_visuals()
+	refresh()
+	effect_controls.sync()
+
 func full_page_layout() -> Dictionary:
 	if on_screen():
 		var screen := cinema()
 		var render := render_size()
-		var size := render * minf(float(screen.width) / render.x, float(screen.height) / render.y)
+		if sideways(): render = Vector2(render.y, render.x)
+		var size := render * minf(float(screen.width) / render.x, float(screen.height) / render.y) * projection_scale
 		var basis := Basis(Vector3.UP, float(screen.get("yaw", 0.0)))
 		basis *= Basis(Vector3.RIGHT, float(screen.get("pitch", 0.0)))
 		var pose := Transform3D(basis, Vector3(float(screen.position[0]), float(screen.position[1]), float(screen.position[2])) + basis.z * 0.06)
@@ -478,6 +560,10 @@ func display_rect() -> Rect2:
 	var page := page_rect()
 	if on_screen(): return page
 	var size := Focus.area_size(page_size, render_size().aspect()) if web_fullscreen else Focus.focused_size(page_size, focus_crop())
+	if sideways():
+		var centre := Vector2(page.get_center().x, page.end.y - size.y / 2)
+		size = Vector2(size.y, size.x)
+		return Rect2(centre - size / 2, size)
 	if size.is_equal_approx(page.size): return page
 	return Rect2(Vector2(page.get_center().x - size.x / 2, page.end.y - size.y), size)
 func source_point(uv: Vector2) -> Vector2:
@@ -485,17 +571,31 @@ func source_point(uv: Vector2) -> Vector2:
 # CSS pixels covered by one unit of page_point() UV, including focus zoom.
 func page_css_scale() -> Vector2:
 	return Vector2(Surface.logical_for(render_size())) * focus_crop().size
-func page_layout() -> Dictionary:
+## The frame, grips and footer stay upright. The page layer, hit tile and source UVs
+## share a rotated pose so the same pixels stay under the pointer without reflow.
+func page_frame() -> Dictionary:
 	if not on_screen(): return _floating_layout(display_rect())
 	var layout := full_page_layout()
-	layout.size = Focus.fitted(layout.size, Vector2(Surface.pixels_at(render_size(), browser.pixel_units)), focus_crop())
+	var crop := focus_crop()
+	if sideways(): crop.size = Vector2(crop.size.y, crop.size.x)
+	layout.size = Focus.fitted(layout.size, Vector2(Surface.pixels_at(render_size(), browser.pixel_units)), crop)
 	return layout
+
+func _turned_layout(layout: Dictionary) -> Dictionary:
+	var turns := quarter_turns()
+	if turns % 2 == 1: layout.size = Vector2(layout.size.y, layout.size.x)
+	if turns != 0: layout.pose.basis *= Basis(Vector3.FORWARD, turns * PI / 2.0)
+	return layout
+
+func page_layout() -> Dictionary:
+	return _turned_layout(page_frame())
 ## The floating page's bend for a page of [size]: {} when flat, else {"mode", "radius"} in the units of
 ## [size]. Pages bend left/right only, on the compositor's cylinder layer: drawn in the eye buffer a
 ## bent page covered the menus (an up/down page hid the settings popup for good). Without that layer
 ## the page stays flat. The far cinema screen stays flat, and so does the page while a region is drawn.
 func page_shape(size: Vector2) -> Dictionary:
-	if browser.curve <= 0.0 or on_screen() or selecting or size.x <= 0.0 or size.y <= 0.0: return {}
+	# Rolling the cylinder sideways would bend it vertically across the controls.
+	if browser.curve <= 0.0 or on_screen() or selecting or sideways() or size.x <= 0.0 or size.y <= 0.0: return {}
 	if Surface.Page.needed() or Surface.Layer.shape_kind("horizontal").is_empty(): return {}
 	return {"mode": "horizontal", "radius": Bend.radius(size, browser.curve, "horizontal")}
 ## Puts a small flat control, drawn at its place beside the flat page, on the bent page's surface.
@@ -587,7 +687,7 @@ func _update_feedback() -> void:
 	_feedback.visible = visible and not page_input_blocked() and not browser.start_page.active(window_id) and not browser.overlay_open(window_id)
 	if not _feedback.visible: return
 	# A reshaped floating page is its own frame: loading and press feedback follow it.
-	var frame := full_page_layout() if on_screen() or not is_focused() else page_layout()
+	var frame := _turned_layout(full_page_layout()) if on_screen() else page_layout()
 	_feedback.global_transform = frame.pose
 	var size: Vector2 = frame.size
 	var page: Vector2 = page_layout().size
@@ -644,7 +744,7 @@ func page_world_point(uv: Vector2) -> Vector3:
 	return layout.pose * (Vector3(at.x, at.y, 0.0) if shape.is_empty() else Bend.bend(at, shape.radius, shape.mode))
 ## For waking the footer use the physical screen edge, even for a letterboxed or very tall page.
 func page_point(origin: Vector3, direction: Vector3, screen_bounds: bool = false) -> Variant:
-	var layout := page_layout()
+	var layout := full_page_layout() if screen_bounds and on_screen() else page_layout()
 	var shape := page_shape(layout.size)
 	if not shape.is_empty():
 		var inverse: Transform3D = layout.pose.affine_inverse()
@@ -657,7 +757,7 @@ func page_point(origin: Vector3, direction: Vector3, screen_bounds: bool = false
 	var size: Vector2 = layout.size
 	if screen_bounds and on_screen():
 		var screen := cinema()
-		size = Vector2(screen.width, screen.height)
+		size = Vector2(screen.width, screen.height) * projection_scale
 	return Vector2(point.x / size.x + 0.5, 0.5 - point.y / size.y)
 func _process(_delta: float) -> void:
 	if not browser: queue_free(); return
@@ -717,7 +817,10 @@ func _draw() -> void:
 		_pointer_panels.assign(_pointer_panels.filter(func(panel): return panel in _hold_nodes))
 		if not on_screen(): _ray_blockers.assign(_ray_blockers.filter(func(blocker): return blocker.node in _hold_nodes))
 	# Disabled controls still occlude other windows and the header drag surface.
-	for button in _buttons: button.hover_disabled = true
+	for button in _buttons:
+		button.hover_disabled = true
+		# Keep the last pixels of a rectangular projection clickable.
+		if _screen_attached and button.target == WEB: button.radius = 0.0
 	# Above the distant page's alpha hole (25) yet below MenuComposition.POPUP_PRIORITY (30):
 	# popup-classed chrome was squeezed into a 0.93 m popup slot and blurred.
 	_backdrop.material_override.render_priority = 26 if on_screen() else 10
@@ -738,7 +841,7 @@ func toolbar_bounds() -> Rect2:
 	var shown := display_rect()
 	var width := toolbar_width()
 	var height := HEADER.size.y - (ROW_PITCH if wide_toolbar() else 0.0)
-	return Rect2(Vector2(shown.get_center().x - width / 2, HEADER.position.y), Vector2(width, height))
+	return Rect2(Vector2(shown.get_center().x - width / 2, shown.end.y), Vector2(width, height))
 func toolbar_width() -> float: return maxf(display_rect().size.x, RECT.size.x) + 0.02
 ## A wide floating page carries its toolbar in two rows: tabs above, everything else by the page.
 func wide_toolbar() -> bool:
@@ -757,6 +860,8 @@ func _activate(target: int) -> void:
 	if on_screen(): touch_cinema_toolbar(Time.get_ticks_msec())
 	browser.focus_window(window_id)
 	if depth_choices.action(target): return
+	if target == browser.SWITCH_ORIENTATION:
+		switch_orientation(); return
 	if target == effect_controls.CHROME:
 		if page_input_blocked() and not on_screen():
 			depth_settings = not depth_settings
@@ -834,7 +939,7 @@ func settings_rect(height: float) -> Rect2:
 	if on_screen():
 		var bar_top: float = _backdrop.position.y + _backdrop.mesh.size.y / 2
 		return Rect2(left, bar_top + 0.03, SETTINGS_SIZE_X, height)
-	var top := HEADER.position.y - 0.045
+	var top := display_rect().end.y - 0.045
 	var floor_y := display_rect().position.y + 0.02
 	return Rect2(left, maxf(top - height, floor_y), SETTINGS_SIZE_X, height)
 
@@ -1051,6 +1156,27 @@ func _activate_hit(hit: Dictionary) -> void:
 	var peer: Node = browser.windows.get(int(hit.get("window", window_id)), self)
 	if peer != self: peer._activate(int(hit.target))
 	else: super(hit)
+func projection_hit(origin: Vector3, direction: Vector3) -> Dictionary:
+	if not visible or not on_screen() or page_input_blocked() or not browser.hand.is_empty(): return {}
+	var frame := page_frame()
+	var hit := Corners.pick(frame.pose, frame.size, {}, origin, direction)
+	if hit.is_empty() or hit.distance > ray_max_distance or _cinema_busy() or cinema_toolbar_required(): return {}
+	var uv: Variant = page_point(origin, direction)
+	if uv == null or (uv.x >= 0 and uv.x <= 1 and uv.y >= 0 and uv.y <= 1): return {}
+	hit.point = to_local(hit.point)
+	hit.target = PROJECTION_RESIZE
+	return hit
+
+func _hide_corner() -> void:
+	_corner_hand = ""
+	_corners.hide()
+
+func _show_corner(hand: String, corner: int) -> Vector3:
+	_corner_hand = hand
+	_create_feedback()
+	var frame := page_frame()
+	return _corners.show_corner(_feedback, frame.pose, frame.size, {}, corner, head().origin)
+
 func local_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	# Include the whole visible frame before choosing the nearest window. Otherwise
 	# the secondary's empty chrome is invisible to both the ray and trigger routing.
@@ -1060,6 +1186,7 @@ func local_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 		var footer: Dictionary = effect_controls.ray_hit(origin,direction)
 		if not footer.is_empty() and (hit.is_empty() or footer.distance < hit.distance):
 			footer.point = to_local(effect_controls.to_global(footer.point)); footer.footer = true; hit = footer
+	if hit.is_empty() and mode == "cinema": hit = projection_hit(origin, direction)
 	if not hit.is_empty(): hit.window = window_id
 	return hit
 ## A bent page takes the ray on its own surface; its flat hit tile stands in for it everywhere else.
@@ -1102,7 +1229,7 @@ func _local_grab_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	if not visible: return {}
 	var hit := local_hit(origin, direction)
 	# In cinema mode only the near controls move; the page stays on the far screen.
-	if on_screen() and int(hit.get("target", -1)) in [WEB, NONE]: return {}
+	if on_screen() and int(hit.get("target", -1)) in [WEB, PROJECTION_RESIZE, NONE]: return {}
 	if not hit.is_empty(): hit.window = window_id
 	return hit
 func draw_frame_panels() -> void:
@@ -1160,13 +1287,19 @@ func draw_resize_handles(hover_only: bool = false) -> void:
 		_text_button(RESIZE, "", bounds.get_center(), bounds.size)
 	for button in _buttons.slice(first_grip): _bend_node(button.node)
 func end_drag() -> void:
+	_hide_corner()
+	# A single edge drag can cross from landscape to portrait. Keep the size
+	# from the press, before any intermediate, nearly square frames.
+	if drag.has("start_layout"):
+		var start: Vector3 = drag.start_layout
+		if (start.x < start.y) != (page_size.x < page_size.y): _alternate_layout = start
 	drag.clear(); title_move.cancel()
 ## Where the dot that moves this window rests (eye_move_handle.gd), in this window's space: under
 ## the page and the bar below it, so it is there with the toolbar hidden too. None on a cinema screen.
 const MOVE_DOT_GAP := 0.08
 func move_dot_point() -> Variant:
 	if on_screen() or selecting or not is_visible_in_tree(): return null
-	var rect := page_rect()
+	var rect := display_rect() if sideways() else page_rect()
 	var low := rect.position.y
 	if effect_controls and effect_controls.is_visible_in_tree():
 		var inverse := global_transform.affine_inverse()
@@ -1193,7 +1326,7 @@ static func ray_pose(origin: Vector3, direction: Vector3) -> Transform3D:
 	var up := Vector3.FORWARD if absf(direction.normalized().dot(Vector3.UP)) > 0.99 else Vector3.UP
 	return Transform3D(Basis.looking_at(direction.normalized(), up), origin)
 func has_pointer_capture() -> bool:
-	return not browser.hand.is_empty() or browser.windows.values().any(func(item): return not item.drag.is_empty() or not item.depth_choices.capture.is_empty() or (item.effect_controls and item.effect_controls.has_pointer_capture()))
+	return not browser.hand.is_empty() or browser.windows.values().any(func(item): return not item.drag.is_empty() or item.grip_capture.has("web_projection") or not item.depth_choices.capture.is_empty() or (item.effect_controls and item.effect_controls.has_pointer_capture()))
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if has_pointer_capture(): return true
 	var hit := ray_hit(origin, direction) if tracked else {}
@@ -1203,6 +1336,13 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	if not hit.get("enabled", true): return true
 	var peer: Node = browser.windows.get(int(hit.get("window", window_id)), self)
 	if hit.get("footer", false): return peer.effect_controls.press_pointer(hand,origin,direction,tracked)
+	if int(hit.target) == PROJECTION_RESIZE:
+		var frame: Dictionary = peer.page_frame()
+		var capture := Corners.begin(frame.pose, frame.size, hit.corner, [origin, direction], peer.projection_scale)
+		if not capture.is_empty():
+			peer.drag = {"hand": hand, "kind": PROJECTION_RESIZE, "capture": capture}
+			peer._show_corner(hand, hit.corner)
+		return true
 	browser.focus_window(peer.window_id)
 	if peer.depth_choices.press(hand, origin, direction, tracked): return true
 	if int(hit.target) == MOVE:
@@ -1213,7 +1353,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	if int(hit.target) in [RESIZE_RIGHT, RESIZE_BOTTOM, RESIZE] and not peer.on_screen():
 		var point: Variant = peer.project_pointer(origin, direction, Transform3D.IDENTITY)
 		if point != null:
-			peer.drag = {"hand": hand, "kind": int(hit.target), "pose": peer.global_transform, "previous": point}
+			peer.drag = {"hand": hand, "kind": int(hit.target), "pose": peer.global_transform, "previous": point, "start_layout": peer._current_layout()}
 		return true
 	if int(hit.target) == WEB:
 		if peer.selecting:
@@ -1253,6 +1393,19 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 	super(hand, origin, endpoint, valid, hit)
 	if valid and hit and eye_dot_rests(hand, origin, endpoint - origin): _pointer(hand).dot.visible = false
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	for peer in browser.windows.values():
+		if peer.drag.get("kind") != PROJECTION_RESIZE: continue
+		if peer.drag.hand != hand:
+			update_move_pointer(hand, origin, Vector3.ZERO, false)
+			return
+		if not tracked or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < .000001 or not peer.on_screen():
+			peer.end_drag()
+			super(hand, origin, direction, false)
+			return
+		peer.projection_scale = Corners.scale_at(peer.drag.capture, [origin, direction])
+		var point: Vector3 = peer._show_corner(hand, peer.drag.capture.corner)
+		update_move_pointer(hand, origin, origin + direction.normalized() * origin.distance_to(point), true)
+		return
 	if tracked and _selecting_hand(hand):
 		var aim := _select_ray(hand, origin, direction)
 		origin = aim[0]; direction = aim[1]
@@ -1264,6 +1417,11 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	for peer in browser.windows.values():
 		if peer != self: peer.clear_pointer_visuals()
 	super(hand, origin, direction, tracked)
+	for peer in browser.windows.values():
+		if peer._corner_hand == hand: peer._hide_corner()
+	if tracked and _hover.get(hand) == PROJECTION_RESIZE:
+		var hit := ray_hit(origin, direction)
+		if hit.has("corner"): browser.windows[hit.window]._show_corner(hand, hit.corner)
 	for peer in browser.windows.values(): peer.depth_choices.update(hand, origin, direction, tracked)
 	for peer in browser.windows.values():
 		if peer.drag.get("hand", "") != hand: continue
@@ -1310,6 +1468,7 @@ func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked:
 	browser.release(hand, origin, direction, tracked)
 func cancel_pointer(hand: String) -> void:
 	for peer in browser.windows.values():
+		if peer._corner_hand == hand: peer._hide_corner()
 		if peer.effect_controls: peer.effect_controls.cancel_pointer(hand)
 		peer.depth_choices.cancel(hand)
 		if peer.drag.get("hand", "") == hand: peer.end_drag()
@@ -1321,8 +1480,9 @@ func stick_scroll(amount: float, delta: float) -> void:
 		if not peer.drag.is_empty(): return
 	browser.scroll(amount, delta)
 func _scale_about_centre(factor: float, pose: Transform3D) -> void:
-	var centre := pose * CENTRE
-	var basis := pose.basis.orthonormalized().scaled(Vector3.ONE * factor)
+	_place_about_centre(factor, pose.basis, pose * CENTRE)
+func _place_about_centre(factor: float, orientation: Basis, centre: Vector3) -> void:
+	var basis := orientation.orthonormalized().scaled(Vector3.ONE * factor)
 	global_transform = Transform3D(basis, centre - basis * CENTRE)
 ## Settings slider: this window's scale in percent, about its centre like grip zoom.
 const WINDOW_SIZE := "web_window_size"
@@ -1352,8 +1512,15 @@ func adjust_size(amount: float) -> void:
 	_scale_about_centre(factor, global_transform); save_layout()
 ## Grip + stick left/right. Scaling the captured pose keeps the ongoing grip move in step.
 func grip_zoom(stick_x: float, delta: float, target: Dictionary) -> bool:
-	if on_screen() or absf(stick_x) <= 0.2: return false
+	if absf(stick_x) <= 0.2: return false
 	var amount := signf(stick_x) * (absf(stick_x) - 0.2) / 0.8 * GRIP_ZOOM_RATE * minf(delta, 0.1)
+	if target.kind == "web_projection":
+		if not on_screen(): return false
+		var next := clampf(projection_scale * exp(amount), Corners.MIN_SCALE, 1.0)
+		if is_equal_approx(next, projection_scale): return false
+		projection_scale = next
+		return true
+	if on_screen(): return false
 	var current := global_basis.get_scale().x
 	var factor := clampf(current * exp(amount), minimum_scale(), maximum_scale())
 	if is_equal_approx(factor, current): return false

@@ -108,6 +108,11 @@ func list115(c *gin.Context) {
 	}
 	switch strings.TrimPrefix(t.Order, "mixed_") {
 	case "", "source", "name_asc", "name_desc", "size_asc", "size_desc", "modified_asc", "modified_desc":
+	case "created_desc", "created_asc":
+		if s.Config().Name != "115 Client" {
+			cloudListError(c, "list115.order", errors.New("creation time order unavailable"))
+			return
+		}
 	default:
 		cloudListError(c, "list115.order", errors.New("invalid directory sort order"))
 		return
@@ -119,7 +124,13 @@ func list115(c *gin.Context) {
 	}
 	content := make([]gin.H, 0, len(snapshot.objects))
 	for _, item := range snapshot.objects {
-		content = append(content, cloudListingObject(s, item))
+		row := cloudListingObject(s, item)
+		if strings.HasPrefix(strings.TrimPrefix(t.Order, "mixed_"), "created_") {
+			if created := item.CreateTime(); created.Unix() > 0 {
+				row["created_ms"] = created.UnixMilli()
+			}
+		}
+		content = append(content, row)
 	}
 	c.JSON(200, gin.H{"code": 200, "data": gin.H{"content": content, "total": snapshot.total,
 		"paging": gin.H{"folder": snapshot.resolution, "resolve_ms": snapshot.resolveMs, "list_ms": snapshot.listMs, "cache_hit": snapshot.cacheHit}}})

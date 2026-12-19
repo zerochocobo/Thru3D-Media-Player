@@ -34,10 +34,12 @@ var _platform: Object
 var _head: Variant
 var _anchor: Variant
 var _phase := ""
+var camera_controller_hint := false
 var _hint: Label3D
 var _unavailable := ""
 var _locations := {}
 var _reticle := Finder.new()
+var _camera := preload("res://scripts/toolbox/camera_panel.gd").new()
 var _preview := Preview.new()
 var _map := PanoramaMap.new()
 var _scan_map := preload("res://scripts/toolbox/tool_scan_map.gd").new()
@@ -87,7 +89,7 @@ func _ready() -> void:
 # Tools own the view until dismissed. Keep the media library footer out of it.
 func _place_device_status(_centre: Vector2) -> void: pass
 
-func begin(mode: String, platform: Object, head: Variant, unavailable: String = "") -> void:
+func begin(mode: String, platform: Object, head: Variant, unavailable: String = "", resume_camera := false) -> void:
 	# The drawing tool uses its own session. Only show its recording lock here.
 	if not TITLES.has(mode) or (mode == "doodle" and unavailable.is_empty()): return
 	kind = mode
@@ -96,11 +98,12 @@ func begin(mode: String, platform: Object, head: Variant, unavailable: String = 
 	_unavailable = unavailable
 	_phase = ""
 	visible = true
-	_restart()
+	_restart(false,resume_camera)
 	tick(head,{})
 
-func _restart(start_panorama: bool = false) -> void:
+func _restart(start_panorama: bool = false, resume_camera := false) -> void:
 	_clear_tool()
+	if kind=="stereo" and resume_camera: _camera.mode = "finder"
 	if kind in ["scan","stereo","panorama"] and _unavailable.is_empty() and (kind != "panorama" or start_panorama):
 		capture = Capture.new()
 		capture.begin(_platform,kind)
@@ -110,6 +113,7 @@ func _exit_tree() -> void:
 	if capture: capture.close()
 
 func _clear_tool() -> void:
+	_camera.reset()
 	_aim_until = 0
 	_aim_when_ready = false
 	_discard = false
@@ -135,6 +139,9 @@ func _clear_tool() -> void:
 	_reticle.hide()
 
 func request_close() -> void:
+	if _phase in ["finder","album"]:
+		_camera.back(self)
+		return
 	if _phase=="crop":
 		_cropping = false
 		_sync()
@@ -173,6 +180,7 @@ func _sync() -> void:
 		_aim_when_ready = false
 		_aim_until = Time.get_ticks_msec()+2000
 	if next == "ready" and _aim_until > 0: next = "aim"
+	if next == "ready" and not capture.photo.is_empty(): next = _camera.mode
 	if next == "capture" and kind == "scan" and capture.views > 0: next = "scanning"
 	if next in ["capture","scanning"] and capture.paused: next = "paused"
 	if next == "finishing" and capture.model_quality != 0: next = "refining"
@@ -191,6 +199,7 @@ func _sync() -> void:
 			_crop_frame.reset()
 			_box_drag = {}
 		_phase = next
+		if next in ["camera","finder","album"]: _anchor = null
 		if next=="crop":
 			var source: Dictionary = capture.original_mini if not capture.original_mini.is_empty() else capture.miniature
 			_extent = (source.bounds as AABB).grow(.0001)
@@ -282,8 +291,8 @@ func _message() -> String:
 			if _region.is_empty() and capture.guide.ready and not capture.scan_ready:
 				return I18n.t("Surface unclear · Tap an area to rescan")
 			return I18n.t("Tap a gap to rescan it") if _region.is_empty() else I18n.t("Area selected · Tap again to clear")
-		"choose": return I18n.t("Look straight ahead and slowly turn in place")
-		"aim": return I18n.t("Look straight ahead · %d" if kind == "panorama" else "Look at the subject · %d") % maxi(1,ceili((_aim_until-Time.get_ticks_msec())/1000.0))
+		"choose": return I18n.t("First turn · Rotate slowly without looking up or down")
+		"aim": return I18n.t("Keep your head level · %d" if kind == "panorama" else "Look at the subject · %d") % maxi(1,ceili((_aim_until-Time.get_ticks_msec())/1000.0))
 		"saving": return I18n.t("Saving…")
 		"saved": return I18n.t("Saved to %s") % capture.saved.directory
 		"finishing","refining":
@@ -303,7 +312,7 @@ func _message() -> String:
 					if capture.approximate_scale: return I18n.t("Centre a still subject · Model scale is approximate")
 					return I18n.t("Centre the object with its base in view")
 				"stereo": return I18n.t("Look at the subject and pull the trigger or pinch")
-				"panorama": return I18n.t("Look straight ahead and slowly turn in place")
+				"panorama": return I18n.t("First turn · Rotate slowly without looking up or down")
 		"capture","scanning":
 			if kind == "stereo": return I18n.t("Hold still")
 			if _show_fill: return I18n.t("Full circle captured")
@@ -504,6 +513,9 @@ func _draw_ruler() -> void:
 func _draw() -> void:
 	if kind.is_empty(): return
 	_clear_layout()
+	if _phase in ["camera","finder","album"]:
+		_camera.draw(self)
+		return
 	if _phase == "ruler":
 		_draw_ruler()
 		return
@@ -530,8 +542,8 @@ func _draw() -> void:
 	var guide := kind == "panorama" and _phase in ["capture","paused","interrupted"]
 	var centre := .175 if guide else 0.0
 	if guide:
-		var instruction := "Fill softens gaps above and below" if _show_fill else "Keep level · Turn slowly"
-		_label(I18n.t(instruction),Vector3(centre,.035,.006),16).modulate = MUTED
+		var instruction := "Fill softens gaps above and below" if _show_fill else "Turn slowly · Don’t look up or down"
+		_label(I18n.t(instruction),Vector3(centre,.035,.006),16).modulate = MUTED if _show_fill else ACCENT
 	var ring := kind == "scan" and _phase in ["scanning","paused"]
 	_hint = _label(_message(),Vector3(.041 if ring else centre,-.007 if guide else .009,.006),23 if guide else (18 if ring else 19))
 	if _phase == "quality":
@@ -598,6 +610,15 @@ func _draw() -> void:
 	set_scene_overlay(true)
 
 func _activate_hit(hit: Dictionary) -> void:
+	if _phase in ["camera","finder","album"]:
+		if not hit.get("enabled",true): return
+		_last_hand = hit.get("hand","")
+		if hit.target == _camera.FOCUS:
+			var pos := control_point(hit)
+			_camera.focus(self,Vector2(pos.x,pos.y))
+		else:
+			_camera.press(self,hit.target,eye_rays.has(_last_hand) or head_pointers.get(_last_hand,false))
+		return
 	if _phase == "crop" and not _box_drag.is_empty(): return
 	if _phase == "crop" and hit.target == PICK_PATCH:
 		var pos := control_point(hit)
@@ -631,6 +652,9 @@ func _activate_hit(hit: Dictionary) -> void:
 	super._activate_hit(hit)
 
 func _activate(target: int) -> void:
+	if _phase in ["camera","finder","album"]:
+		_camera.press(self,target)
+		return
 	if _phase=="review" and target==CROP_MODEL:
 		_cropping = true
 		_sync()
@@ -739,7 +763,7 @@ func action(hand: String) -> void:
 		confirmed.emit(hand)
 		refresh()
 		_sync()
-	elif _phase == "ready":
+	elif _phase in ["ready","camera","finder"]:
 		_last_hand = hand
 		_activate(PRIMARY)
 
@@ -775,9 +799,11 @@ func tick(head: Variant, tips: Dictionary) -> void:
 			optical = head*offset
 		if _phase == "ruler":
 			_place_ruler(head,unit)
+		elif _phase == "finder":
+			global_transform = head*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3.FORWARD*unit)
 		elif _anchor == null or (_box_drag.is_empty() and (_anchor.basis.z.dot(head.basis.z) < .78 or _anchor.origin.distance_to(head.origin) > .45*unit)):
 			_anchor = head
-			if _phase in ["review","crop","proof","quality","refining"] or (_phase == "finishing" and capture.quality != 0):
+			if _phase in ["camera","album","review","crop","proof","quality","refining"] or (_phase == "finishing" and capture.quality != 0):
 				global_transform = head*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.08,-1.21)*unit)
 			else:
 				global_transform = optical*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.39,-1.21)*unit)
@@ -797,7 +823,10 @@ func tick(head: Variant, tips: Dictionary) -> void:
 			leave({"generated":capture.model,"title":I18n.t("3D object scanner")+".splat"})
 			return
 	_sync()
-	if head != null and (_phase == "aim" or (kind in ["scan","stereo"] and _phase in ["ready","capture","scanning"])):
+	if _phase in ["camera","finder","album"]: _camera.tick(self)
+	if head != null and _phase == "finder":
+		_reticle.aim(optical,unit,"stereo",0,int(capture.photo.accepted),false,capture.frame_size,_camera.values.grid==1)
+	elif head != null and (_phase == "aim" or (kind in ["scan","stereo"] and _phase in ["ready","capture","scanning"])):
 		_reticle.aim(optical,unit,kind,_aim_until,capture.views,capture.poor_match or capture.moving_fast)
 	else: _reticle.hide()
 	if head != null and _phase == "scanning" and not capture.focus.is_empty():

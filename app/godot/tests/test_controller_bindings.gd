@@ -638,6 +638,8 @@ func combination_media_actions(trigger_first: bool = false) -> void:
 		main._process_sticks(Vector2(0, 0.99) if hand == "left_hand" else Vector2.ZERO, Vector2(0, 0.99) if hand == "right_hand" else Vector2.ZERO, 0.1)
 		check(is_equal_approx(video.view_yaw, 0.3), "Centering the stick permits another 180-degree turn")
 		main._on_controller_release("trigger_click", hand); main._on_controller_release("grip_click", hand)
+		screenshot_chord(main, video, menu, library, hand)
+		frame_step_chord(main, video, menu, library, hand)
 		video.close_video()
 		check(not main._shortcut_allowed("turn_180_video", true) and not main._shortcut_allowed("next_video", true), "Retained URI after close cannot enable the new actions")
 		main.video_queue = [{"uri": video.local_uri, "title": "Closed"}, {"uri": "file:///next.mp4", "title": "Next"}]
@@ -647,6 +649,112 @@ func combination_media_actions(trigger_first: bool = false) -> void:
 	video.free(); photo.free(); menu.free(); photo_menu.free(); library.free(); main.free()
 
 ## The production physical-controller route, including legacy settings and realistic ray drift.
+class FakeCaptures extends "res://scripts/video_capture.gd":
+	var available := true
+	var saving := false
+	var shots := 0
+	var stops := 0
+	func ready() -> bool: return available
+	func busy(kind: String) -> bool: return saving and kind == "screenshot"
+	func screenshot() -> bool:
+		shots += 1; return true
+	func stop() -> bool:
+		if recording.is_empty(): return false
+		stops += 1; recording.clear(); return true
+	func tick() -> void: pass
+
+class FakeStep extends "res://scripts/frame_step.gd":
+	var asked: Array = []
+	var offered := true
+	func available() -> bool: return offered
+	func step(direction: int) -> bool:
+		asked.append(direction); return true
+
+## Frame steps are optional combinations too: one press or stick push is one frame.
+func frame_step_chord(main: Node3D, video: Node3D, menu: Node3D, library: Node3D, hand: String) -> void:
+	var keys: RefCounted = main.controller_bindings
+	keys.restore_all()
+	for id in ["frame_back", "frame_forward"]:
+		check(keys.bindings(id).is_empty() and not keys.place(id, Bindings.bind(hand, "ax_button"), "video_flat").ok and not keys.place(id, Bindings.bind(hand, "stick_up", ["grip_click"]), "video_flat").ok, "A frame step starts without a key and refuses a single one: " + id)
+	check(keys.place("frame_back", Bindings.bind(hand, "stick_left", Bindings.MODIFIERS), "video_flat").ok and keys.place("frame_forward", Bindings.bind(hand, "stick_right", Bindings.MODIFIERS), "video_flat").ok and keys.place("frame_forward", Bindings.bind(hand, "ax_button", Bindings.MODIFIERS), "video_flat").ok, "Stick directions and buttons can hold the steps")
+	var original: RefCounted = video.frame_step
+	var steps := FakeStep.new(video); video.frame_step = steps
+	menu.dismiss(); library.dismiss()
+	for projection in [0, 1]:
+		video.geometry = projection; video._apply_geometry(); steps.asked.clear()
+		media_chord(main, hand, "ax_button")
+		check(steps.asked == [1] and not menu.visible and not library.visible, "One press is one frame: %d" % projection)
+	main._on_controller_button("grip_click", hand); main._on_controller_button("trigger_click", hand)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	for direction in [-1, 1]:
+		steps.asked.clear()
+		var push := Vector2(0.99 * direction, 0)
+		for repeat in 3: main._process_sticks(push if hand == "left_hand" else Vector2.ZERO, push if hand == "right_hand" else Vector2.ZERO, 0.1)
+		check(steps.asked == [direction], "One stick push is one frame, not a skip: %d" % direction)
+		main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	main._on_controller_release("trigger_click", hand); main._on_controller_release("grip_click", hand)
+	steps.offered = false
+	check(main._shortcut_block_reason("frame_back", true, hand) == "frame_step_unavailable", "A source without steps says why")
+	video.frame_step = original
+	video.geometry = 0; video._apply_geometry(); keys.restore_all()
+
+## The screenshot action is optional and only a grip + trigger combination may hold it.
+func screenshot_chord(main: Node3D, video: Node3D, menu: Node3D, library: Node3D, hand: String) -> void:
+	const ID := "capture_screenshot"
+	var keys: RefCounted = main.controller_bindings
+	keys.restore_all()
+	check(keys.bindings(ID).is_empty() and not Bindings.is_fixed(ID), "Screenshot starts without a key")
+	for input in Bindings.BUTTONS + Bindings.AXES:
+		check(not keys.place(ID, Bindings.bind(hand, input), "video_flat").ok and not keys.place(ID, Bindings.bind(hand, input, ["grip_click"]), "video_flat").ok, "Screenshot refuses a key without grip + trigger: " + input)
+	var single := Bindings.new()
+	single.restore({"version": 1, "bindings": {ID: [Bindings.bind(hand, "ax_button")], "mute": [Bindings.bind(hand, "ax_button", Bindings.MODIFIERS)]}})
+	check(single.bindings(ID).is_empty() and not single.bindings("mute").is_empty(), "A saved single key is dropped without losing other bindings")
+	var page: RefCounted = library.controls_page
+	var shown := [page.scene, page.layer]
+	for scene in [0, 1, 2]:
+		page.scene = scene
+		for layer in ["single", "chord"]:
+			page.layer = layer
+			for input in ["ax_button", "by_button", "primary_click", "stick_up"]:
+				var offered: bool = page.options(hand, input).any(func(option): return option.value == ID)
+				check(offered == (layer == "chord" and scene != 2), "Screenshot is offered only for video combinations: %d/%s/%s" % [scene, layer, input])
+	page.scene = shown[0]; page.layer = shown[1]
+	var original: RefCounted = video.captures
+	var captures := FakeCaptures.new(video); video.captures = captures
+	menu.dismiss(); library.dismiss()
+	check(keys.place(ID, Bindings.bind(hand, "by_button", Bindings.MODIFIERS), "video_flat").ok and keys.place(ID, Bindings.bind(hand, "stick_up", Bindings.MODIFIERS), "video_flat").ok, "A button and a stick direction can each complete the combination")
+	var restored := Bindings.new(); restored.restore(keys.snapshot())
+	check(restored.snapshot() == keys.snapshot(), "The screenshot combination survives a restart")
+	for projection in [0, 1]:
+		video.geometry = projection; video._apply_geometry()
+		for visible in [false, true]:
+			if visible: main._show_player_menu()
+			else: menu.dismiss()
+			captures.shots = 0
+			media_chord(main, hand)
+			check(captures.shots == 1 and menu.visible == visible and not library.visible, "One picture per press, with the controls left as they were: %d/%s" % [projection, str(visible)])
+	menu.dismiss(); captures.shots = 0
+	check(keys.resolve(hand, "by_button", "video_flat") != ID and keys.resolve(hand, "stick_up", "video_flat") != ID, "The same keys without grip + trigger never take a picture")
+	captures.recording = {"id": 1}
+	media_chord(main, hand)
+	check(captures.shots == 1 and captures.stops == 0 and not captures.recording.is_empty(), "The combination takes a picture without ending a recording")
+	captures.recording.clear()
+	main._on_controller_button("grip_click", hand); main._on_controller_button("trigger_click", hand)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	captures.shots = 0
+	var push := Vector2(0, 0.99)
+	for repeat in 3: main._process_sticks(push if hand == "left_hand" else Vector2.ZERO, push if hand == "right_hand" else Vector2.ZERO, 0.1)
+	check(captures.shots == 1, "A held stick takes one picture until recentred")
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	main._on_controller_release("trigger_click", hand); main._on_controller_release("grip_click", hand)
+	captures.shots = 0; captures.available = false
+	media_chord(main, hand)
+	main._execute_shortcut(ID, hand)
+	captures.available = true; captures.saving = true
+	media_chord(main, hand)
+	check(captures.shots == 0 and not library.visible, "Unavailable or still saving: nothing happens and B does not go back")
+	video.captures = original; video.geometry = 0; video._apply_geometry(); keys.restore_all()
+
 func video_triggers() -> void:
 	var Video := preload("res://scripts/mpv_video_display.gd")
 	var Player := preload("res://scripts/player_menu.gd")
@@ -955,7 +1063,7 @@ func back_navigation() -> void:
 	tap(main, "by_button"); check(photo.local_uri.is_empty() and not main.photo_active and library.visible, "Back with the photo controls hidden also closes the image")
 	photo_menu.free(); photo.free(); main.player_menu = menu; main.photo_active = false
 	await process_frame # Drain fake-platform replies before releasing their signal owner.
-	if library.get_parent() != root: library.reparent(root)
+	if library.get_parent() != root: library.reparent(root, false)
 	library.free(); menu.free(); video.free(); main.free(); platform.free()
 
 func runtime() -> void:
@@ -1113,6 +1221,18 @@ func runtime() -> void:
 	for context in ["video_flat", "video_immersive"]:
 		check(reloaded.resolve("right_hand", "stick_up", context) == "volume_up" and reloaded.resolve("right_hand", "stick_down", context) == "volume_down" and reloaded.resolve("right_hand", "ax_button", context) == "library_video", "Video combinations resolve independently of zoom and play: " + context)
 	check(reloaded.resolve("right_hand", "stick_up", "photo") == "photo_zoom_in" and reloaded.resolve("right_hand", "stick_down", "photo") == "photo_zoom_out" and reloaded.resolve("right_hand", "ax_button", "photo") == "photo_close", "Video combinations leave photo bindings unchanged")
+	for modifier in Bindings.MODIFIERS: reloaded.release("right_hand", modifier)
+	var video_scene: int = page.scene
+	page.scene = 2; library.refresh()
+	check(pick(main, library, "right_hand", "stick_up", "photo_rotate_right"), "Assign a clockwise photo turn from the combination picker")
+	page.layer = "single"; library.refresh()
+	check(pick(main, library, "left_hand", "stick_left", "photo_rotate_left"), "Assign a counterclockwise photo turn from the single-key picker")
+	persisted.load(main.settings_path)
+	reloaded.restore(persisted.get_value("input", "controller_bindings"))
+	check(reloaded.resolve("left_hand", "stick_left", "photo") == "photo_rotate_left", "Photo turn survives reload")
+	for modifier in Bindings.MODIFIERS: reloaded.press("right_hand", modifier)
+	check(reloaded.resolve("right_hand", "stick_up", "photo") == "photo_rotate_right" and reloaded.resolve("right_hand", "stick_up", "video_flat") == "volume_up", "Same combination keeps separate picture and video actions")
+	page.scene = video_scene
 	page.layer = "single"; library.refresh()
 	check(tap_ui(main, library, slot_target(library, "left_hand", "grip_click")) and library.choices.opened == "control_move_scope"
 		and tap_ui(main, library, choice_target(library, "control_move_scope", "all")) and main.controller_bindings.move_scope == "all", "Movement range opens from the grip key")

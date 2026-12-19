@@ -379,11 +379,13 @@ func screen_corner(index: int) -> Vector3:
 	return surface_point(Vector3(side * _flat.size.x * 0.5, y, 0))
 
 ## The flat screen corner a ray points at (within a few degrees), or -1.
+const CORNER_ANGLE := 0.07 # radians
+
 func corner_at(origin: Vector3, direction: Vector3) -> int:
 	if geometry != Geometry.Geometry.FLAT or not panel.visible or direction.length_squared() < 0.000001:
 		return -1
 	var best := -1
-	var closest := 0.07 # radians
+	var closest := CORNER_ANGLE
 	for index in 4:
 		var angle := direction.angle_to(panel.global_transform * screen_corner(index) - origin)
 		if angle < closest:
@@ -483,16 +485,24 @@ func set_screen_distance(value: float) -> void:
 	_shape_screen()
 
 ## Brackets on one corner ([index]) or none (-1); they bend with the screen.
+static func bracket_material() -> StandardMaterial3D:
+	var white := StandardMaterial3D.new()
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	white.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	white.no_depth_test = true
+	white.albedo_color = Color(1, 1, 1, 0.9)
+	white.render_priority = 5
+	return white
+
+static func bracket_pose(corner: int, frame: Transform3D, distance: float) -> Transform3D:
+	var mirror := Vector3(1.0 if corner % 2 == 1 else -1.0, 1.0 if corner < 2 else -1.0, 1.0)
+	return Transform3D(frame.basis * Basis.from_scale(mirror * distance / SCREEN_DISTANCE), frame.origin + frame.basis.z * 0.01)
+
 func _show_handles(index: int) -> void:
 	hovered_corner = index
 	if index >= 0 and _handles.is_empty():
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		material.no_depth_test = true
-		material.albedo_color = Color(1, 1, 1, 0.9)
-		material.render_priority = 5
+		var material := bracket_material()
 		for corner in 4:
 			var bracket := MeshInstance3D.new()
 			bracket.mesh = _bracket()
@@ -507,9 +517,8 @@ func _show_handles(index: int) -> void:
 			var u := surface_tangent(point, Vector3.RIGHT).normalized()
 			var v := surface_tangent(point, Vector3.UP).normalized()
 			var frame := Basis(u, v, u.cross(v).normalized())
-			var mirror := Vector3(1.0 if corner % 2 == 1 else -1.0, 1.0 if corner < 2 else -1.0, 1.0)
 			var distance := _corner_view_distance if _corner_view_distance > 0.0 else screen_distance
-			bracket.transform = Transform3D(frame * Basis.from_scale(mirror * distance / SCREEN_DISTANCE), screen_corner(corner) + frame.z * 0.01)
+			bracket.transform = bracket_pose(corner, Transform3D(frame, screen_corner(corner)), distance)
 
 ## An L outside a top-right corner (mirrored for the others).
 static func _bracket() -> ArrayMesh:

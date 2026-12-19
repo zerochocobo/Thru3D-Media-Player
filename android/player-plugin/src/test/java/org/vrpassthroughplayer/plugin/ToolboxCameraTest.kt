@@ -8,6 +8,32 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class ToolboxCameraTest {
+    @Test fun spaceProStillPreservesBothSquareEyesAcrossEveryRow() {
+        val n = SpaceProPhoto.SIDE
+        assertEquals(2048, n)
+        val plane = ByteArray(SpaceProPhoto.EYE_BYTES) { (it * 13 + it / (3*n)).toByte() }
+        val pair = ByteArray(plane.size * 2)
+        val source = ByteBuffer.wrap(plane)
+        assertTrue(SpaceProPhoto.copyEye(source, pair, false))
+        for (i in plane.indices) plane[i] = (plane[i].toInt() xor 255).toByte()
+        source.rewind()
+        assertTrue(SpaceProPhoto.copyEye(source, pair, true))
+        for (y in 0 until n) {
+            val row = y*n*3
+            for (x in 0 until n*3) {
+                val right = plane[row+x]
+                if (pair[row*2+x] != right.toInt().inv().toByte() || pair[row*2+n*3+x] != right)
+                    fail("RGB changed at row $y byte $x")
+            }
+        }
+        plane.fill(0)
+        source.rewind()
+        assertFalse(SpaceProPhoto.copyEye(source, pair, true))
+        assertEquals(0, source.position())
+        plane[(n/32*n+n/32)*3+1] = 1
+        assertTrue(SpaceProPhoto.copyEye(source, pair, false))
+    }
+
     private fun lens(x: Float) = ToolLens(floatArrayOf(800f,810f,630f,650f,0f),
         floatArrayOf(1f,0f,0f,0f),floatArrayOf(x,0.01f,-0.05f),1280,1280)
 
@@ -108,6 +134,8 @@ class ToolboxCameraTest {
         checkFormat(3072,3072,true,2,"360_FullTB")
         checkFormat(3072,1536,true,0,"360_Mono")
         checkFormat(2560,960,false,1,"Flat_FullSBS")
+        checkFormat(3840,1920,false,1,"Flat_FullSBS")
+        checkFormat(4096,2048,false,1,"Flat_FullSBS")
         checkFormat(1024,1024,false,1,"Flat_FullSBS")
     }
 }

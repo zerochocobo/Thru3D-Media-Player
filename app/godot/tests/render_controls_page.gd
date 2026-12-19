@@ -48,7 +48,7 @@ func run() -> void:
 				page.action(Page.LAYER + index)
 				var slots: Array = menu._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
 				check(slots.size() == 19, "Ten left and nine right keys are listed: %s/%s/%s" % [language, page.context(), page.layer])
-				check(page.context() in ["video_flat", "video_immersive", "photo"] or slots.all(func(button): return not button.enabled), "Roaming and decorating keys are shown locked: " + language)
+				check(page.context() not in ["roam", "decor"] or slots.all(func(button): return not button.enabled), "Roaming and decorating keys are shown locked: " + language)
 				await shot(viewport, menu, output.path_join("%s-%s-%s.png" % [language, page.context(), page.layer]))
 		# Issue 18: the immersive grip stick rows open the two-job picker.
 		page.action(Page.SCENE + 1); page.action(Page.LAYER + page.layers().find("grip"))

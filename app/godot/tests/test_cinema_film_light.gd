@@ -14,6 +14,8 @@ class DelayedLight extends "res://scripts/environments/cinema_film_light.gd":
 
 class VideoFixture extends Node:
 	var mirror := Vector2i.ZERO
+	var held := false
+	func holding_seek_picture() -> bool: return held
 	func active_mirror() -> Vector2i: return mirror
 	var media := {"state": "playing", "last_pair": {"pts_us": 100}}
 	var _binding := {"layer": true}
@@ -310,6 +312,24 @@ func _run() -> void:
 	delayed.update(.016, video, false, 1.0)
 	delayed.sample_ready.emit()
 	check(delayed.samples == 0 and delayed._target[0] == Color.BLACK, "A completed sample cannot relight a hidden screen")
+	video.media.last_pair.logical_session_id = 1
+	delayed.update(.016, video, true, 1.0)
+	delayed.colors = [Color.GREEN, Color.BLUE, Color.YELLOW]
+	var held := delayed.colors.duplicate()
+	video.held = true
+	delayed.sample_ready.emit()
+	video.media = {"state":"opening", "last_pair":{}}
+	delayed.update(2., video, true, 1.0)
+	check(delayed.samples == 0 and delayed.colors == held, "Seek holds the room light and rejects an old copy")
+	video.held = false
+	video.media.last_pair = {"session_id":3,"logical_session_id":1,"pts_us":100}
+	delayed.update(.5, video, true, 1.0)
+	check(delayed._busy and delayed.colors == held, "New session waits for its first sample without fading")
+	delayed.sample_ready.emit()
+	check(delayed.samples == 1 and delayed._target[0].r > 1., "The new picture lights the room")
+	delayed.free()
+	delayed = DelayedLight.new()
+	root.add_child(delayed)
 	video.media.state = "paused"
 	delayed._last_pts = 100
 	delayed._target = [Color.RED, Color.BLACK, Color.BLUE]

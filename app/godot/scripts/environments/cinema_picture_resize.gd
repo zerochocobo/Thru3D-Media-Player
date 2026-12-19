@@ -5,16 +5,21 @@ const Border := preload("res://scripts/environments/cinema_screen_border.gd")
 const MIN_RADIUS := 24.0
 
 static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: float, arc: float = -1.0, free := false) -> Dictionary:
-	var plane: Transform3D = surface.panel.global_transform
-	plane.origin -= plane.basis.y * surface._flat.size.y * drop
+	return begin_panel(surface.panel.global_transform, surface._flat.size, corner, ray, size, drop,
+		surface.screen_curve if arc < 0.0 else arc, surface.screen_corner(corner) if free else null)
+
+## Projected pages and desktops use the same fixed plane and curved-edge solver as film.
+static func begin_panel(plane: Transform3D, dimensions: Vector2, corner: int, ray: Array, size: float,
+		drop: float, arc: float, free_corner: Variant = null) -> Dictionary:
+	plane.origin -= plane.basis.y * dimensions.y * drop
 	var inverse := plane.affine_inverse()
 	var origin: Vector3 = inverse * ray[0]
 	var point: Variant = _plane_point(origin, inverse.basis * ray[1])
 	if point == null: return {}
-	var capture := {"plane": plane, "dimensions": surface._flat.size / size, "corner": corner,
-		"arc": surface.screen_curve if arc < 0.0 else arc, "drop": drop, "size": size, "free": free}
+	var capture := {"plane": plane, "dimensions": dimensions / size, "corner": corner,
+		"arc": arc, "drop": drop, "size": size, "free": free_corner is Vector3}
 	# With no minimum radius the whole arc scales uniformly, including a rotated film.
-	if free: capture["unit_corner"] = surface.screen_corner(corner) / size
+	if free_corner is Vector3: capture["unit_corner"] = free_corner / size
 	var projected: Variant = _project_corner(capture, size, origin)
 	if projected == null or projected.length_squared() < 0.0001: return {}
 	var axis: Vector2 = projected.normalized()

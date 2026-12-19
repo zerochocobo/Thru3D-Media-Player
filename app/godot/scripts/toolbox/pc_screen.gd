@@ -2,6 +2,8 @@ extends MeshInstance3D
 ## One decoder, one desktop. Switch producer targets only after depth has an input Surface.
 const Page := preload("res://scripts/web_browser_page.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
+const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const MATTE_LIMIT := 1536
 const HOLE := preload("res://shaders/web_browser_hole.gdshader")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const WebWindow := preload("res://scripts/web_browser_window.gd")
@@ -21,6 +23,9 @@ var _fallback: Page
 var _hole: ShaderMaterial
 var _direct_failed := false
 var depth: RefCounted
+var full_size := false
+var _effect_limit := 0
+var _requested_pair := Vector2i.ZERO
 var api: JavaClass
 var crop := FULL
 var pixels := Vector2i.ZERO
@@ -240,7 +245,13 @@ func set_width(value: float) -> void:
 func grip_zoom(stick_x: float, delta: float) -> void:
 	# Same logarithmic response as the browser, keeping the source pixels intact.
 	var amount := signf(stick_x) * (absf(stick_x)-.2)/.8 * WebWindow.GRIP_ZOOM_RATE * minf(delta,.1)
-	set_width(width * exp(amount))
+	if cinema.is_empty():
+		set_width(width * exp(amount))
+	else:
+		var fraction := clampf(cinema.scale * exp(amount),.1,1.0)
+		if fraction == cinema.scale: return
+		cinema.scale = fraction
+		resize()
 
 func _plane_point(ray: Variant, pose: Transform3D) -> Vector2:
 	if ray == null or not visible or not ray[0].is_finite() or not ray[1].is_finite(): return Vector2.INF
@@ -295,7 +306,12 @@ func waiting_for_matte() -> bool:
 	return matte and preparing_until > 0
 
 func native_layer_shown() -> bool:
-	return desktop is Layer and ready_for_input and is_visible_in_tree() and not switched and not waiting_for_matte()
+	var output := depth if switched else desktop
+	return output is Layer and ready_for_input and is_visible_in_tree() and not waiting_for_matte()
+
+func hide_layers() -> void:
+	if _direct: _direct.hide()
+	if depth is Layer: depth.hide()
 
 ## Keep controls and their hit plane alive, but never draw the unmasked desktop
 ## while the matte producer is starting. A fully transparent mask is a valid frame.
@@ -303,37 +319,78 @@ func _sync_picture() -> void:
 	if layers != 0: _picture_layers = layers
 	if waiting_for_matte() and _direct: _direct.hide()
 	layers = 0 if waiting_for_matte() else _picture_layers
-	material_override = depth.material if switched else _hole if desktop is Layer else desktop.material
+	var output := depth if switched else desktop
+	material_override = _hole if output is Layer else output.material
 
 func _trace_effect(stage: String) -> void:
 	var info: Dictionary = depth.effect_info if depth else {}
+	var pair: Vector2i = depth.pixels if depth is Layer or depth is Page else Vector2i.ZERO
 	DiagnosticLog.record("pc_effect", {"stage":stage,"matte":matte,"depth":layout==1,
+		"eye_width":pair.x / 2,"eye_height":pair.y,"layer":depth is Layer,"full_size":full_size,
 		"state":depth.effect_state if depth else "", "frames":info.get("frames",0),
 		"masks":info.get("matte_frames",0),"maps":info.get("maps",0),"backend":info.get("matte_backend","")})
 
 func _create_effect(with_matte: bool) -> RefCounted:
+	# Keep the scene's matte controls in the eye buffer. Opaque stereo can use
+	# the same hole and curved OpenXR underlay as the direct 2D desktop.
+	if not with_matte and desktop is Layer and _can_use_layer():
+		var layer := Layer.new()
+		if layer.create(9, pixels, true, crop, _effect_limit): return layer
+	return _create_page(with_matte)
+
+func _create_page(with_matte: bool) -> RefCounted:
 	var page := Page.new()
-	return page if page.create(9, pixels, true, crop, 1536, with_matte) else null
+	return page if page.create(9, pixels, true, crop, _effect_limit, with_matte) else null
+
+func _start_effect() -> void:
+	if not depth is Layer:
+		depth.material.render_priority = VIDEO_PRIORITY
+		depth.material.set_shader_parameter("matte_range",matte_range)
+	preparing_until = Time.get_ticks_msec() + 18000
+
+func _detach_effect() -> bool:
+	if switched and not _target(false): return false
+	switched = false
+	if depth is Layer: depth.hide()
+	depth.destroy()
+	depth = null
+	preparing_until = 0
+	return true
+
+func _fallback_effect(reason: String) -> String:
+	# A runtime may accept the decoder's 4K Surface but reject a double-wide
+	# swapchain. Keep the connection and crop, and bound any allocation retries.
+	var limit := _effect_limit
+	if not depth is Layer:
+		if limit <= MATTE_LIMIT: return "depth"
+		limit = DepthFullSize.LIMITED_WIDTH if limit > DepthFullSize.LIMITED_WIDTH else MATTE_LIMIT
+		if Layer.pair_pixels(pixels,crop,limit,9) == depth.pixels: return "depth"
+	_trace_effect(reason)
+	if not _detach_effect(): return "depth"
+	_effect_limit = limit
+	depth = _create_page(matte)
+	if not depth: return "depth"
+	_start_effect()
+	_sync_picture()
+	return ""
 
 func set_mode(mode: int, with_matte := false) -> bool:
 	var process := mode == 1 or with_matte
-	var replace := not process or with_matte != matte
-	if switched and replace:
-		if not _target(false): return false
-		switched = false
+	var limit := DepthFullSize.FULL_WIDTH if full_size else DepthFullSize.LIMITED_WIDTH
+	if mode != 1: limit = MATTE_LIMIT
+	var pair := Layer.pair_pixels(pixels,crop,limit,9) if process else Vector2i.ZERO
+	var replace := not process or with_matte != matte or pair != _requested_pair
 	if replace and depth:
 		if waiting_for_matte(): _trace_effect("stopped_before_mask")
-		depth.destroy()
-		depth = null
-		preparing_until = 0
+		if not _detach_effect(): return false
 	if process and not depth:
+		_effect_limit = limit
 		depth = _create_effect(with_matte)
 		if not depth:
 			DiagnosticLog.record("pc_effect", {"stage":"create_failed","matte":with_matte,"depth":mode==1})
 			return false
-		depth.material.render_priority = VIDEO_PRIORITY
-		depth.material.set_shader_parameter("matte_range",matte_range)
-		preparing_until = Time.get_ticks_msec() + 18000
+		_start_effect()
+	_requested_pair = pair
 	layout = mode
 	matte = with_matte
 	_sync_picture()
@@ -344,23 +401,35 @@ func set_mode(mode: int, with_matte := false) -> bool:
 func present() -> String:
 	if not desktop: return "display"
 	if depth:
+		if depth is Layer and not _can_use_layer(): return _fallback_effect("layer_style")
 		var p := preferences
 		var problem: String = depth.configure_effect(p.strength,p.position,"pc",
 			p.render_mode == "fill",layout == 1,p.Foreground.scale(p.foreground))
 		if not problem.is_empty():
 			_trace_effect("failed")
+			if depth is Layer or (depth is Page and depth.pixels.x > 4096):
+				return _fallback_effect("surface_failed")
 			return "depth"
 		if not switched and depth.input_surface():
 			if not _target(true):
 				_trace_effect("attach_failed")
 				return "depth"
 			switched = true
-			if _direct: _direct.hide()
+			if _direct and not depth is Layer: _direct.hide()
 			_trace_effect("attached")
 		# In 3D the combined status can still be waiting for its first depth map.
 		# This producer belongs to one PC crop only, so any mask it delivered is current.
 		var can_show: bool = not waiting_for_matte() or depth.effect_state == "ready" or int(depth.effect_info.get("matte_frames",0)) > 0
-		if switched and can_show and depth.present(global_transform, size, FULL):
+		var shown := false
+		if switched and can_show:
+			if depth is Layer:
+				# Keep the last 2D frame until the first stereo pair has actually swapped.
+				if depth.effect_info.get("presented", false):
+					if not depth.present(global_transform,size,FULL,shape): return _fallback_effect("layer_submit")
+					if _direct: _direct.hide()
+					shown = true
+			else: shown = depth.present(global_transform, size, FULL)
+		if shown:
 			if preparing_until > 0:
 				preparing_until = 0
 				_sync_picture()
@@ -457,6 +526,8 @@ func close() -> void:
 	_direct_failed = false
 	desktop = null
 	depth = null
+	_requested_pair = Vector2i.ZERO
+	_effect_limit = 0
 	switched = false
 	ready_for_input = false
 	layout = 0

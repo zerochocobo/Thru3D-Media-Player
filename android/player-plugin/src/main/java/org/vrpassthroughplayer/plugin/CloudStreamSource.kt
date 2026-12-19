@@ -85,6 +85,8 @@ internal class CloudStreamSource(
     private var archivePacer: ArchiveRangePacer? = null
     private var completeRanges = false
     fun forArchiveReading(): CloudStreamSource { archivePacer = ArchiveRangePacer(); return this }
+    private var coverRead = false
+    fun forCoverReading(): CloudStreamSource { coverRead = true; completeRanges = true; return forArchiveReading() }
     fun forPdfReading(): CloudStreamSource { forArchiveReading(); completeRanges = true; return this }
 
     fun prepare() { currentLink() }
@@ -248,6 +250,8 @@ internal class CloudStreamSource(
                     }
                     if (archivePacer != null && linkConnection != null && target.host == "127.0.0.1")
                         request.setRequestProperty("X-Thru3D-Archive-Read", "1")
+                    if (coverRead && linkConnection != null && target.host == "127.0.0.1")
+                        request.setRequestProperty("X-Thru3D-Cover-Read", "1")
                     origin.requestStarted(offset)
                     var responded = 0
                     val status = try { request.responseCode.also { responded = it } }
@@ -273,7 +277,7 @@ internal class CloudStreamSource(
                         disconnect();Thread.sleep(250L*++busyRetries);retry=true
                         break
                     }
-                    if (status in setOf(401, 403, 410) && reason !in setOf("cdn_connections_limited", "cdn_rate_limited") && !refreshed) {
+                    if (!coverRead && status in setOf(401, 403, 410) && reason !in setOf("cdn_connections_limited", "cdn_rate_limited") && !refreshed) {
                         disconnect(); selected = currentLink(selected);refreshed=true;retry=true
                         break
                     }
@@ -319,7 +323,7 @@ internal class CloudStreamSource(
                         if (completeRange && end != requestedEnd) throw invalidRange(status)
                         val length = request.getHeaderField("Content-Length")?.toLongOrNull()
                         if (length != null && length != end - offset + 1) throw invalidRange(status)
-                    } else if (archivePacer == null && status == 200 && offset == 0L && requestedEnd==size-1 && request.getHeaderField("Content-Length")?.toLongOrNull() == size) {
+                    } else if ((archivePacer == null || coverRead) && status == 200 && offset == 0L && requestedEnd==size-1 && request.getHeaderField("Content-Length")?.toLongOrNull() == size) {
                         end = size - 1
                     } else throw PlaybackFailureException(PlaybackFailure("range_unsupported", "reading", "Upstream ignored the requested byte range", httpStatus = status))
                     synchronized(this) {

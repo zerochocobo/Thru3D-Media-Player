@@ -2993,10 +2993,16 @@ func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restori
 	if account_panel.view.begins_with("hidden") or cloud_accounts.can_resume_hidden(): return
 	if reset: _cloud_location = _cloud_path()
 	if not restoring: _browse_cloud_restore = {}
+	var saved_page: Dictionary = _saved_cloud_position() if reset else {}
+	# A changed global default also invalidates saved offsets, including load-all mode.
+	if saved_page.has("order") and str(saved_page.order) != file_actions.cloud_order():
+		saved_page = {}
+		force = true
 	if cloud_pagination.before_load(reset, force):
-		if reset: _position_to_restore = _saved_cloud_position().get("position", {}).duplicate(true)
+		if reset: _position_to_restore = saved_page.get("position", {}).duplicate(true)
 		return
-	if force and cloud_error.reason in ["cloud_page_expired", "cloud_location_expired"]:
+	var sorting := not file_actions.cloud_requested_order.is_empty()
+	if force and not sorting and cloud_error.reason in ["cloud_page_expired", "cloud_location_expired"]:
 		if cloud_error.reason == "cloud_location_expired" and _cloud_stack.size() > 1:
 			_cloud_stack.resize(1); _cloud_location = _cloud_path()
 		_cloud_offsets.assign([0]); page = 0
@@ -3004,9 +3010,8 @@ func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restori
 	if reset:
 		cloud_search.scopes = ["current"]
 		_cloud_location = _cloud_path()
-		var saved_page: Dictionary = _saved_cloud_position()
 		_browse_expired_page = bool(saved_page.get("expired_page", false))
-		if int(saved_page.get("filter", media_filter)) != media_filter or str(saved_page.get("order", file_actions.cloud_order())) != file_actions.cloud_order() or int(saved_page.get("page_size", _cloud_page_size)) != _cloud_page_size: saved_page = {}
+		if int(saved_page.get("filter", media_filter)) != media_filter or int(saved_page.get("page_size", _cloud_page_size)) != _cloud_page_size: saved_page = {}
 		_cloud_entries = []
 		_cloud_page = 0
 		_cloud_offsets.assign(saved_page.get("offsets", [0]))
@@ -3018,8 +3023,9 @@ func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restori
 		if not _cloud_requested_position.is_empty() and cloud_pagination.provider() in ["115_open", "115_client", "baidu", "webdav"]:
 			_browse_cloud_restore = {"anchor": _cloud_requested_position.duplicate(true), "origin": page, "tried": [page], "fallback": {}, "scope": _browse_scope(), "revision": browse_memory.revision, "started": Time.get_ticks_msec()}
 	else:
-		_cloud_requested_scroll = scroll if page == _cloud_page else 0.0
-		_cloud_requested_position = capture_position() if page == _cloud_page else {}
+		# A refresh keeps the current item in view. A new order starts at its first result.
+		_cloud_requested_scroll = scroll if not sorting and page == _cloud_page else 0.0
+		_cloud_requested_position = capture_position() if not sorting and page == _cloud_page else {}
 	if restoring and not _browse_cloud_restore.is_empty(): _cloud_requested_position = _browse_cloud_restore.anchor.duplicate(true)
 	if not platform or page < 0 or page >= _cloud_offsets.size(): return
 	_cloud_requested_page = page
@@ -3117,7 +3123,7 @@ func _entry_rows(entries: Array) -> Array:
 func _append_entry_rows(rows: Array, entry: Dictionary, row: Dictionary = {}) -> void:
 	if DiscTitles.bluray_folder(entry):
 		var file := {"title": "BDMV", "uri": str(entry.disc_uri), "container": false, "kind": "video"}
-		for field in ["id", "modified", "cloud_id"]:
+		for field in ["id", "modified", "created", "cloud_id"]:
 			if entry.has(field): file[field] = entry[field]
 		var disc := _entry_row(file)
 		disc.title = DiscTitles.bluray_title(disc.uri); disc.icon = "disc"; disc.detail = ""
@@ -3172,7 +3178,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
-	for field in ["size", "modified", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
+	for field in ["size", "modified", "created", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)

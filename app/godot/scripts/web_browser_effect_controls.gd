@@ -86,7 +86,7 @@ func sync(now: int = -1) -> void:
 	var layout: Dictionary = host.full_page_layout()
 	var factor: float = float(layout.size.x) / host.page_size.x
 	# Stay under the page actually shown, including a reshaped focused window.
-	layout = host.page_layout()
+	layout = host.page_frame()
 	# Just below the bottom resize grip (window RESIZE_OFFSET + half RESIZE_EDGE_SIZE.x), with a small gap.
 	var below := Vector2(0, -layout.size.y / 2 - PAGE_GAP * factor)
 	# Under a bent page the bar follows its lower edge, tilted with it.
@@ -166,11 +166,14 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 		if point != null and (not cinema or visible or not on_page):
 			near = near or reveal_bounds().has_point(Vector2(point.x,point.y))
 			if host.depth.enabled and strength_open: near = near or strength_bounds().has_point(Vector2(point.x,point.y))
+	if cinema and near and (host.grip_capture.has("web_projection") or host.browser.hand == hand or not host.projection_hit(origin, direction).is_empty()):
+		near = false
+		below_screen = false
 	near_hands[hand] = near
 	sync(now)
 	if below_screen and visible: _reach_until = now + CINEMA_REACH_MS
 	var hit: Dictionary = host.ray_hit(origin,direction) if tracked and host else {}
-	if cinema and host.toolbar_shown and hit.get("window",0) == host.window_id and hit.target not in [host.WEB, NONE]:
+	if cinema and host.toolbar_shown and hit.get("window",0) == host.window_id and hit.target not in [host.WEB, host.PROJECTION_RESIZE, NONE]:
 		host.touch_cinema_toolbar(now)
 	if not hit.get("footer",false) or int(hit.get("window",0)) != host.window_id:
 		hit = {}

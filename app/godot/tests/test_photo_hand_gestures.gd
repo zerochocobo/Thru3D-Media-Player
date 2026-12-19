@@ -131,8 +131,7 @@ func check_main(origin: Vector3, left: Vector3) -> void:
 	main.recent_menu.dismiss(); main.video_menu.dismiss(); main.photo_menu.dismiss()
 	main.photo_active = true; main.player_menu = main.photo_menu
 	var photo: Node3D = main.photo
-	check(photo.auto_depth and not main.video.auto_depth, "Fresh photo viewing defaults to conversion without enabling video conversion")
-	photo.auto_depth = false # Input-only fixture; conversion has a separate asynchronous suite.
+	check(not photo.auto_depth and not main.video.auto_depth, "Fresh personal photos and videos both start in 2D")
 	photo.history_enabled = false
 	photo.platform = Host.new()
 	photo.queue.assign([{"uri":"file://gesture-one.png", "title":"gesture-one.png"}, {"uri":"file://gesture-two.png", "title":"gesture-two.png"}])

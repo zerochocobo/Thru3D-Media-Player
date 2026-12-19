@@ -5,7 +5,8 @@ const Fixture := preload("res://tests/test_photo_presentation.gd")
 const Budget := preload("res://scripts/background_resource_budget.gd")
 class GlesBudget extends Budget:
 	# Reproduce Android GLES: Godot reports CPU timing, but no viewport GPU timestamp.
-	func render_times(_viewport: RID) -> Vector2: return Vector2(2,0)
+	var reported_gpu_ms := 0.0
+	func render_times(_viewport: RID) -> Vector2: return Vector2(2, reported_gpu_ms)
 	func refresh_rate() -> float: return 60.0
 	func frame_interval(_delta: float) -> float: return 1.0/60 # Deterministic XR cadence; host scheduling is not the device's load.
 
@@ -166,6 +167,10 @@ func native_gate_case() -> void:
 	check(photo.resource_budget.gpu_source == "gles_timer" and photo.resource_budget.can_start(1),
 		"Normal settling admits the controlled frame profile when Godot GPU readings stay zero but EXT samples are valid")
 	check(photo.render_cache.ready(entry,1),"Normal scheduler processing reaches GPU-ready without manually priming the budget")
+	photo.resource_budget.reported_gpu_ms = 1.8446744e13
+	photo.resource_budget.tick(photo, 1.0/60, true)
+	check(photo.resource_budget.gpu_source == "gles_timer" and photo.resource_budget.can_start(1),
+		"An overflowing Space Pro timestamp keeps the valid GLES measurement and cache admission")
 	# The former 1.5 GiB foreground-peak guard discarded even completed neighbours
 	# when selecting a GPU hit which needs no foreground peak allocation.
 	host.spare_bytes=1300*1024*1024; photo.resource_budget.policy.spare_bytes=host.spare_bytes
@@ -182,6 +187,13 @@ func native_gate_case() -> void:
 	for i in 4:
 		photo._process(1.0/60); await process_frame; await RenderingServer.frame_post_draw
 	check(not photo.resource_budget.can_start(1),"An invalid native GPU reading immediately closes optional-work admission")
+	check(photo.resource_budget.gpu_source == "unavailable", "Neither invalid timer can manufacture headroom")
+	photo.resource_budget.reported_gpu_ms = 12.0
+	photo.resource_budget.tick(photo, 1.0/60, true)
+	check(photo.resource_budget.gpu_source == "godot", "Genuine high GPU time returns to the normal budget")
+	# Restore the missing timestamp so close is tested with native queries active.
+	photo.resource_budget.reported_gpu_ms = 0.0
+	photo.resource_budget.tick(photo, 1.0/60, true)
 	var budget: RefCounted = photo.resource_budget
 	var generation: int = budget._native_generation
 	dispose(photo)

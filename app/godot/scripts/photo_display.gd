@@ -89,6 +89,8 @@ var history_enabled := true
 ## A picture a LAN sender put here: no history entry, thumbnail or depth map outlives it.
 var ephemeral_uri := ""
 var local_uri := ""
+## A temporary return destination, cleared by every close or replacement.
+var camera_review := false
 var display_name := ""
 var queue: Array[Dictionary] = []
 var index := -1
@@ -104,6 +106,7 @@ var magnification := 1.0
 var crop_center := Vector2(0.5, 0.5)
 var depth_requested := false
 var auto_depth := false # User choice survives image navigation and incompatible source modes.
+var _depth_before_experience := {}
 var depth_enabled := false
 const DepthStrength := preload("res://scripts/depth_strength.gd")
 var depth_strength := DepthStrength.PHOTO_DEFAULT
@@ -161,13 +164,39 @@ var _depth_rebuild_seconds := 0.0
 ## Photo 3D conversion: "progressive" shows the fast model's 3D first and asks for the quality map once
 ## the picture has stayed on screen REFINE_DWELL_MS; "quality" and "fast" use one model. A picture
 ## refined (or converted in quality mode) earlier keeps its quality map in every mode.
-const DEPTH_MODES := ["progressive", "quality", "fast"]
+const DEPTH_MODES := ["progressive", "quality", "fast", "smart"]
 const REFINE_DWELL_MS := 800
 const BROWSE_DWELL_MS := 2800
+const QUICK_TURN_MS := 1200
+# Space Pro sustains quality at one turn/s, but the same work at 0.7 s
+# already drops the drawing rate to ~40 Hz. Use the same gap to detect a stop.
+const SMART_TURN_MS := 850
+# The first manual turn has no cadence yet. Prepare a fast backup for the
+# following photo before committing the worker to a second long inference.
+const SMART_LOOKAHEAD_MS := 600
+# Coalesce only after an actual miss. A full turn's delay penalizes the last
+# picture, so leave part of the interval for cancellable native work.
+const MERGE_TURN_MS := 380
+# With a warm fast model, a missed fine turn can catch up at 300 ms/turn.
+# Adding a 135 ms hold there makes every following turn miss as well.
+const SMART_MERGE_TURN_MS := 250
+const MERGE_MAX_MS := 135
+var _merge_until_ms := 0
+var _space_pro := false
+var _last_turn_ms := -1
+var _smart_fast_until_ms := 0
+var _smart_lookahead_until_ms := 0
+var _smart_fast_warmed := false
 var _browse_until_ms := 0
 var _pinch_until_ms := 0
 const REFINE_BLEND_SECONDS := 0.45
-var depth_mode := "progressive"
+# Settings are restored before _ready identifies the headset. Only an explicit
+# menu choice is persisted, so a missing preference can follow the device.
+var _depth_preference := ""
+var depth_mode: String:
+	get:
+		if _depth_preference in ["", "smart"]: return "smart" if _space_pro else "progressive"
+		return _depth_preference
 ## How a pair covers what near content uncovers: "fill" (default hole fill) or "stretch" (video's edge stretching).
 const FILL_MODES := ["fill", "stretch"]
 var fill_mode := "fill"
@@ -233,6 +262,7 @@ const DEFAULT_EDGE_FEATHER := 1.0
 var edge_feather_strength := DEFAULT_EDGE_FEATHER
 const LAYER_OVERLAP_METRES := 0.01
 const TRANSITION_SECONDS := 0.24
+var _slide_seconds := TRANSITION_SECONDS
 const REVEAL_SECONDS := 0.30
 var _departing: MeshInstance3D
 var _transition_time := 0.0
@@ -242,6 +272,7 @@ var _transition_width := 0.0
 var _placeholder: MeshInstance3D
 var _placeholder_material: ShaderMaterial
 var _placeholder_size := Vector2(3.8, 2.1375)
+var _placeholder_shape := Vector4.ZERO
 var _transition_active := false
 var _reveal_seconds := 0.0
 ## A selected 3D photo stays covered until its final renderer can present it.
@@ -286,7 +317,10 @@ func restore_view_settings(settings: ConfigFile) -> void:
 	autoplay.set_effect(settings.get_value("photo", "autoplay_effect", "slide"))
 	ground_vertical = bool(settings.get_value("photo_screen", "ground_vertical", false))
 	cache_each = clampi(int(settings.get_value("photo", "cache_each", 1)), 1, 2)
-	set_depth_mode(str(settings.get_value("photo", "depth_mode", "progressive")))
+	var saved_mode := str(settings.get_value("photo", "depth_mode", ""))
+	if saved_mode.is_empty() or saved_mode in DEPTH_MODES:
+		_depth_preference = saved_mode
+		_sync_depth_mode()
 	set_fill_mode(str(settings.get_value("photo", "fill_mode", "fill")))
 	set_edge_steady(bool(settings.get_value("photo", "edge_steady", true)))
 	magazine.right_to_left = bool(settings.get_value("photo_screen", "magazine_rtl", false))
@@ -484,6 +518,7 @@ func _ready() -> void:
 	add_child(_hole)
 	if OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		platform = Engine.get_singleton("QuestPlayer")
+		_space_pro = Methods.supports(platform, "is_space_pro") and platform.is_space_pro()
 		platform.connect("photo_ready", _on_ready)
 		platform.connect("photo_depth", _on_depth)
 		if platform.has_signal("photo_scene_depth"): platform.connect("photo_scene_depth", _on_spatial_depth)
@@ -500,6 +535,22 @@ func _ready() -> void:
 func _source_size() -> Vector2:
 	return _size
 
+func experience_depth_active() -> bool:
+	return not _depth_before_experience.is_empty()
+
+func _use_experience_depth(active: bool) -> void:
+	if active == experience_depth_active(): return
+	if active:
+		_depth_before_experience = {"auto": auto_depth, "spatial": spatial_preferred,
+			"strength": depth_strength, "panorama": panorama_strength}
+		auto_depth = true
+	else:
+		auto_depth = _depth_before_experience.auto
+		spatial_preferred = _depth_before_experience.spatial
+		depth_strength = _depth_before_experience.strength
+		panorama_strength = _depth_before_experience.panorama
+		_depth_before_experience.clear()
+
 func open_image(uri: String, title: String, entries: Array = [], location: Dictionary = {}, retained: Dictionary = {}, container: Dictionary = {}) -> bool:
 	slideshow.clear(true)
 	var pdf_key := preload("res://scripts/pdf_pages.gd").session(uri)
@@ -507,8 +558,7 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 	source_location = location.duplicate(true) if not location.is_empty() else preload("res://scripts/media_location.gd").infer(uri)
 	var retain_frame := not local_uri.is_empty() and geometry == Geometry.Geometry.FLAT and gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES] and not portrait_requested
 	close_image(true, uri if source_location.has("online_source") else "")
-	# Closing released the depth model; reopening keeps it, built while the first file loads.
-	if auto_depth and Methods.supports(platform, "warm_photo_depth_runtime"): platform.warm_photo_depth_runtime()
+	_use_experience_depth(preload("res://scripts/builtin_experience.gd").owns(uri))
 	_pdf_session = pdf_key
 	archive_mode = preload("res://scripts/pdf_pages.gd").container_page(uri)
 	archive_entry = container.duplicate(true) if archive_mode else {}
@@ -529,6 +579,11 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 				if _shelf_direction == null: _shelf_direction = magazine.right_to_left
 				magazine.right_to_left = bool(resume.rtl)
 		gallery.set_mode(layout, "open_container")
+	# Close clears a burst. Select the first model before native warm-up, once
+	# the new album layout is known.
+	if auto_depth and Methods.supports(platform, "warm_photo_depth_runtime"):
+		if depth_mode == "smart": _sync_depth_mode()
+		platform.warm_photo_depth_runtime()
 	placement_pending = not retain_frame
 	queue.clear()
 	for entry in entries:
@@ -605,16 +660,35 @@ func defer_swipe_work() -> void:
 	# A short lease also expires if tracking or focus disappears without a release.
 	var now := Time.get_ticks_msec()
 	_pinch_until_ms = now + 100
-	_browse_until_ms = now + BROWSE_DWELL_MS
+	if not _space_pro: _browse_until_ms = now + BROWSE_DWELL_MS
+
+func _note_manual_turn(now: int) -> void:
+	# Space Pro: one turn only pays the normal dwell. A second quick turn
+	# starts a short hold, renewed only while the reader keeps turning.
+	if _space_pro:
+		if _last_turn_ms >= 0 and now - _last_turn_ms < QUICK_TURN_MS:
+			_browse_until_ms = now + QUICK_TURN_MS
+		_last_turn_ms = now
+	else:
+		_browse_until_ms = now + BROWSE_DWELL_MS
+
+func _space_pro_album() -> bool:
+	return _space_pro and auto_depth and not autoplay.enabled and geometry == Geometry.Geometry.FLAT \
+		and gallery.mode == Gallery.Layout.SINGLE and not archive_mode and not reading_render.active() \
+		and not stereo_sbs and not auto_portrait and not portrait_requested and not spatial_preferred \
+		and not spatial_requested and not animation.available()
 
 func navigate(direction: int) -> bool:
 	if queue.size() <= 1 or direction == 0 or gallery._swap_phase != 0 or (_directory_reorder and directory.loading): return false
-	if geometry == Geometry.Geometry.FLAT and not autoplay.enabled:
-		_browse_until_ms = Time.get_ticks_msec() + BROWSE_DWELL_MS
-	if magazine.active(): return select_image(magazine.target(direction), 1 if direction > 0 else -1)
+	var manual_flat := geometry == Geometry.Geometry.FLAT and not autoplay.enabled
 	var target := (pending_index if pending_index >= 0 else index) + direction
-	if (geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete: target = posmod(target, queue.size())
-	return select_image(target, 1 if direction > 0 else -1)
+	if magazine.active(): target = magazine.target(direction)
+	elif (geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete: target = posmod(target, queue.size())
+	var now := Time.get_ticks_msec()
+	var interval := now - _last_turn_ms if manual_flat and _last_turn_ms >= 0 and _space_pro_album() else -1
+	var accepted := select_image(target, 1 if direction > 0 else -1, interval)
+	if accepted and manual_flat: _note_manual_turn(now)
+	return accepted
 
 func can_rotate_image() -> bool:
 	return geometry == Geometry.Geometry.FLAT and not loading and not _presentation_pending and not _transition_active \
@@ -722,8 +796,11 @@ func straighten_image() -> void:
 	_orient_image(0.0)
 
 func rotate_clockwise() -> bool:
-	if not can_rotate_image(): return false
-	_orient_image(base_screen_rotation + 90.0)
+	return rotate_quarter_turn(true)
+
+func rotate_quarter_turn(clockwise: bool) -> bool:
+	if not can_rotate_image() or _rotation_preview: return false
+	_orient_image(base_screen_rotation + (90.0 if clockwise else -90.0))
 	return true
 
 func _orient_image(angle: float) -> void:
@@ -778,7 +855,7 @@ func _refresh_rotated_depth() -> void:
 func _keep_depth(id: int, uri: String) -> void:
 	if Methods.supports(platform, "keep_photo_depth"): platform.keep_photo_depth(id, uri != ephemeral_uri and preload("res://scripts/media_privacy.gd").cache_allowed(uri))
 
-func select_image(target: int, direction: int = 0) -> bool:
+func select_image(target: int, direction: int = 0, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
 	# Manual switches use the chosen transition too; while autoplay runs they keep its window.
 	if not slideshow.begin(autoplay.effect, not autoplay.enabled): slideshow.clear(true)
@@ -803,16 +880,17 @@ func select_image(target: int, direction: int = 0) -> bool:
 	if portrait_requested: set_portrait(false, true)
 	var was_focused: bool = gallery.focus >= 0
 	if was_focused: gallery.clear_focus()
-	var accepted := _select(target, direction)
+	var accepted := _select(target, direction, null, turn_ms)
 	if not accepted: slideshow.finish()
 	if gallery.mode in [Gallery.Layout.WALL, Gallery.Layout.FRAGMENTS] and ((gallery.mode == Gallery.Layout.FRAGMENTS and not was_focused) or not gallery.cards.has(target)): gallery.new_window(target)
 	if was_focused:
 		gallery.synchronize(); gallery.activate(target)
 	return accepted
 
-func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null) -> bool:
+func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
 	var current_render := render_cache.capture_current()
+	_use_experience_depth(preload("res://scripts/builtin_experience.gd").owns(str(queue[target].uri)))
 	if not current_render.is_empty(): _display_result = current_render.result
 	if gallery.overview() and not _portrait_switching:
 		_release_full_photo(false)
@@ -834,6 +912,22 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null) -
 	if magazine.active(): magazine.begin_turn(target, direction)
 	var swipe_offset := _swipe_offset
 	finish_transition()
+	_slide_seconds = TRANSITION_SECONDS
+	_merge_until_ms = 0
+	if depth_mode == "smart" and _space_pro_album():
+		# This must precede activation of a cached file, which can start a
+		# conversion synchronously. A first turn can interrupt the opening image.
+		var quick := (turn_ms >= 0 and turn_ms < SMART_TURN_MS) or (direction != 0 and (loading or _presentation_pending))
+		var now := Time.get_ticks_msec()
+		_smart_fast_until_ms = now + SMART_TURN_MS if quick else 0
+		var first_turn := direction != 0 and turn_ms < 0 and not quick
+		_smart_lookahead_until_ms = now + SMART_LOOKAHEAD_MS if first_turn else 0
+	if turn_ms >= 0:
+		# Aim for a fifth of the turn interval, keeping a visible cue.
+		_slide_seconds = clampf(turn_ms * 0.0002, 0.08, TRANSITION_SECONDS)
+		var merge_limit := SMART_MERGE_TURN_MS if depth_mode == "smart" else MERGE_TURN_MS
+		if turn_ms < merge_limit and (loading or _presentation_pending):
+			_merge_until_ms = Time.get_ticks_msec() + mini(turn_ms + 20, MERGE_MAX_MS)
 	if _reveal_seconds > 0:
 		_placeholder.visible = false; _reveal_seconds = 0.0
 	var cached: Dictionary = _prefetched.get(target, {})
@@ -853,6 +947,10 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null) -
 		_release_cache_for_foreground(int(cached.get("id", 0)))
 	_serial += 1
 	_pending_display = {}
+	# A quick return can reuse the same fast request ID after the refinement
+	# callback for its previous display was discarded with that selection.
+	_refine_request = 0
+	_refine_due = {"id":0, "at":0}
 	_depth_busy = false
 	if not depth_enabled: depth_requested = false
 	_next_decode = {}
@@ -892,7 +990,11 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null) -
 		DiagnosticLog.record("photo_cache_selected", {"request":_request,"index":target,"render_ready":job.render_ready,
 			"color":cached.get("result", {}).has("image"),"depth":cached.has("depth_data"),"budget":resource_budget.report()})
 		if cached.get("result", {}).has("image"): _prepare_display(cached.result, job)
-		else: _next_decode = job
+		else:
+			_next_decode = job
+			# Oversized neighbours keep the file but not its decoded pixels.
+			if _space_pro_album() and _promoted_depth_request == 0 and not job.depth_data.has("image"):
+				_start_decode_depth(job)
 		changed.emit()
 		return true
 	if not cached.is_empty():
@@ -955,11 +1057,15 @@ func _on_ready(id: int, payload: String) -> void:
 		"remote":bool(_loading_status.get("remote", false))}.merged(source_size_record(info)))
 	_next_decode = {"id": id, "serial": _serial, "index": pending_index, "info": info, "direction": _requested_direction}
 	magazine.decorate(_next_decode)
+	_start_decode_depth(_next_decode)
+
+func _start_decode_depth(job: Dictionary) -> void:
 	# Native depth reads the source file itself: run it beside the colour decode rather than after it.
 	# _prepare_display then waits for this promoted request instead of starting another one.
-	if not magazine.active() and _requires_depth(pending_index, info):
-		if _prepare_depth(id): _promoted_depth_request = id
-		else: _next_decode["depth_rejected"] = true # one attempt per selection, as before
+	if Time.get_ticks_msec() < _merge_until_ms: return
+	if not magazine.active() and _requires_depth(int(job.index), job.info):
+		if _prepare_depth(int(job.id)): _promoted_depth_request = int(job.id)
+		else: job["depth_rejected"] = true # one attempt per selection, as before
 
 func _on_metadata(id: int, serial: int, target: int, info: Dictionary) -> void:
 	if serial != _serial or id != _request or not loading or target != pending_index: return
@@ -1007,10 +1113,13 @@ func _size_placeholder(target: int, info: Dictionary) -> void:
 	var rotation := deg_to_rad(float(_image_rotations.get(str(queue[target].uri), 0.0))) if target >= 0 and target < queue.size() else 0.0
 	_placeholder_rotation = rotation
 	var radius := _photo_curve_radius(_placeholder_size, rotation)
-	if screen_curve > 0:
-		_placeholder.mesh = _cylinder(_placeholder_size, radius, 48, rotation)
-	else:
-		var quad := QuadMesh.new(); quad.size = _placeholder_size; _placeholder.mesh = quad
+	var shape := Vector4(_placeholder_size.x, _placeholder_size.y, radius if screen_curve > 0 else 0.0, rotation)
+	if shape != _placeholder_shape or not _placeholder.mesh:
+		_placeholder_shape = shape
+		if screen_curve > 0:
+			_placeholder.mesh = _cylinder(_placeholder_size, radius, 48, rotation)
+		else:
+			var quad := QuadMesh.new(); quad.size = _placeholder_size; _placeholder.mesh = quad
 	_placeholder_material.set_shader_parameter("surface_size", _placeholder_size)
 	_placeholder_material.set_shader_parameter("feather_metres", soft_edge_metres(_placeholder_size))
 	if _transition_active: _update_transition()
@@ -1035,26 +1144,32 @@ func _departing_material(surface: MeshInstance3D) -> ShaderMaterial:
 ## Reuse the completed pair's mip chain: no full-size GPU upload or new depth warp
 ## on a page turn. Only the departing material owns this bounded transition texture.
 static func _transition_pair(pair: Image) -> Image:
-	var level := 0
-	var size := pair.get_size()
-	while maxi(size.x, size.y) > PROXY_SIZE and level < pair.get_mipmap_count() and size.x >= 4:
-		level += 1
-		size = Vector2i(maxi(1, size.x / 2), maxi(1, size.y / 2))
-	if level > 0:
-		return Image.create_from_data(size.x, size.y, true, pair.get_format(), pair.get_data().slice(pair.get_mipmap_offset(level)))
-	if maxi(size.x, size.y) > PROXY_SIZE:
+	var mip := _preview_mip(pair, 4)
+	if mip: return mip
+	if maxi(pair.get_width(), pair.get_height()) > PROXY_SIZE:
 		# Legacy/in-memory sources may not have mipmaps. Still bound the GPU copy.
 		var small := pair.duplicate() as Image
-		var scale := float(PROXY_SIZE) / maxi(size.x, size.y)
+		var scale := float(PROXY_SIZE) / maxi(pair.get_width(), pair.get_height())
 		small.clear_mipmaps()
-		small.resize(maxi(2, int(size.x * scale) / 2 * 2), maxi(1, int(size.y * scale)), Image.INTERPOLATE_BILINEAR)
+		small.resize(maxi(2, int(pair.get_width() * scale) / 2 * 2), maxi(1, int(pair.get_height() * scale)), Image.INTERPOLATE_BILINEAR)
 		small.generate_mipmaps()
 		return small
 	return pair
 
+static func _preview_mip(image: Image, minimum_width: int = 1) -> Image:
+	var level := 0
+	var size := image.get_size()
+	while maxi(size.x, size.y) > PROXY_SIZE and level < image.get_mipmap_count() and size.x >= minimum_width:
+		level += 1
+		size = Vector2i(maxi(1, size.x / 2), maxi(1, size.y / 2))
+	if level == 0: return null
+	return Image.create_from_data(size.x, size.y, true, image.get_format(), image.get_data().slice(image.get_mipmap_offset(level)))
+
 func _surface_copy(surface: MeshInstance3D) -> MeshInstance3D:
 	var copy := MeshInstance3D.new()
-	copy.mesh = surface.mesh.duplicate() as Mesh
+	# Curved meshes and placeholder quads are replaced, never resized in place.
+	# Only the live flat panel can change size while the outgoing picture moves.
+	copy.mesh = surface.mesh.duplicate() as Mesh if surface.mesh == _flat else surface.mesh
 	copy.material_override = _departing_material(surface)
 	copy.material_override.render_priority = -11
 	copy.transform = surface.transform
@@ -1247,7 +1362,8 @@ static func _decode(job: Dictionary) -> Dictionary:
 	# A small display proxy: the picture layer shows the full image, the eye buffers only need this
 	# for slides and the first frames (an upload a tenth of the full one).
 	var proxy: Image = null
-	if maxi(image.get_width(), image.get_height()) > PROXY_SIZE:
+	var reuse_mip: bool = job.get("reuse_mip", false) and maxi(image.get_width(), image.get_height()) > PROXY_SIZE
+	if not reuse_mip and maxi(image.get_width(), image.get_height()) > PROXY_SIZE:
 		proxy = image.duplicate() as Image
 		var scale := float(PROXY_SIZE) / maxi(image.get_width(), image.get_height())
 		proxy.resize(maxi(1, int(image.get_width() * scale)), maxi(1, int(image.get_height() * scale)), Image.INTERPOLATE_CUBIC)
@@ -1256,6 +1372,11 @@ static func _decode(job: Dictionary) -> Dictionary:
 	# Mipmaps improve stability when the source is much larger than its angular screen size.
 	image.generate_mipmaps()
 	steps.mipmaps = Time.get_ticks_usec() - decode_started
+	if reuse_mip:
+		# The full layer and 3D conversion keep their original resolution. Only
+		# the moving preview uses a smaller level of the already required chain.
+		proxy = _preview_mip(image)
+		steps.preview = Time.get_ticks_usec() - decode_started
 	print("[PHOTO_DECODE] %dx%d %s" % [image.get_width(), image.get_height(), JSON.stringify(steps)])
 	# The library picture encoded here too: the render thread only writes the file.
 	var result := {"image": image, "proxy": proxy, "info": info,
@@ -1288,6 +1409,7 @@ func _process(delta: float) -> void:
 	_process_layer()
 	if not _directory_result.is_empty() and not loading and not _thread: _replace_directory()
 	_process_depth_jobs()
+	_resume_merged_turn()
 	_pump_refine()
 	_process_depth_blend(delta)
 	if _depth_rebuild_seconds > 0:
@@ -1344,6 +1466,7 @@ func _process(delta: float) -> void:
 		var foreground := not _next_decode.is_empty()
 		_decoding = _next_decode if foreground else _prefetch_decode
 		_decoding["thumbnail_generation"] = Thumbnails.generation
+		_decoding["reuse_mip"] = _space_pro_album()
 		if foreground: _decoding["metadata_ready"] = _on_metadata
 		if foreground: _next_decode = {}
 		else: _prefetch_decode = {}
@@ -1375,6 +1498,8 @@ func _process(delta: float) -> void:
 	_maybe_start_spatial()
 	_process_presentation()
 	_remember_last_mode()
+	if ((_presentation_pending and not loading) or not _pending_display.is_empty()) and _space_pro_album():
+		_prefetch_during_turn()
 	if Time.get_ticks_msec() >= _pinch_until_ms and not spatial_requested and not loading and not _presentation_pending \
 			and not _transition_active and _reveal_seconds == 0 and (portrait_requested or not gallery.overview()):
 		# The next picture's 3D comes before the GPU copy kept for returning to this one: on 115 comics
@@ -1513,6 +1638,24 @@ func _remember_files(target: int) -> void:
 		_release_photo(int(_recent_files[oldest].id), true)
 		_recent_files.erase(oldest)
 
+## Overlap the next colour decode with the current pair or slide. Once native
+## work has finished, it can start the next pair while Godot reads this one.
+func _prefetch_during_turn() -> void:
+	if _background_work_suspended or Time.get_ticks_msec() < _pinch_until_ms or not _cache_supported() \
+		or _thread or not _next_decode.is_empty() or _prefetch_request != 0 or not _prefetch_decode.is_empty() \
+		or not resource_budget.policy.get("retain", false) or not resource_budget.can_continue(1536 * 1024 * 1024): return
+	var at := pending_index if loading else index
+	if at < 0 or at >= queue.size(): return
+	var neighbors := _neighbors(at)
+	if neighbors.is_empty() or neighbors[0] == index: return
+	if loading and not _prefetched.has(neighbors[0]): _prune_prefetch(at)
+	_prefetch_colour(neighbors[0])
+	if loading or _last_turn_ms < 0 or _prefetch_depth_request != 0 or _depth_rebuild_seconds > 0.0 \
+		or not depth_requested or not depth_error.is_empty() or _conversion_mode(true) == "quality": return
+	var reading_pair := _depth_thread != null and int(_depth_job.get("id", 0)) == _display_request
+	if not reading_pair and (not depth_enabled or _depth_busy): return
+	_prepare_cached_effect(neighbors[0], neighbors)
+
 func _pump_prefetch() -> void:
 	if animation.available(): return
 	if reading_render.active(): reading_render.pump(); return
@@ -1521,26 +1664,29 @@ func _pump_prefetch() -> void:
 	if index < 0 or geometry != Geometry.Geometry.FLAT or not _cache_supported(): return
 	if _prefetch_depth_request != 0 or _prefetch_portrait_request != 0: return
 	for target in _neighbors(index):
-		if not _prefetched.has(target) and _recent_files.has(target):
-			_prefetched[target] = _recent_files[target]
-			_recent_files.erase(target)
-		if _prefetched.has(target):
-			var entry: Dictionary = _prefetched[target]
-			if entry.has("info") and not entry.get("decoded", false) and _prefetch_decode.is_empty() \
-				and not (_decoding.get("prefetch", false) and int(_decoding.id) == int(entry.id)):
-				_prefetch_decode = {"id": entry.id, "index": target, "info": entry.info, "prefetch": true, "epoch": _cache_epoch}
-			continue
-		if _prefetch_request != 0 or _prefetch_failed.has(target): continue
-		var uri := str(queue[target].uri)
-		_prefetch_sequence += 1
-		var id: int = platform.preload_photo(uri) if platform else -_prefetch_sequence
-		if platform and id <= 0: _prefetch_failed[target] = true; continue
-		_keep_depth(id, uri)
-		_prefetched[target] = {"id": id, "decoded": false}
-		_prefetch_request = id
-		if not platform:
-			var path := MediaUri.decode_path(uri.trim_prefix("file://"))
-			_on_ready(id, JSON.stringify({"state": "ready", "path": path}) if path.is_absolute_path() else '{"state":"error"}')
+		_prefetch_colour(target)
+
+func _prefetch_colour(target: int) -> void:
+	if not _prefetched.has(target) and _recent_files.has(target):
+		_prefetched[target] = _recent_files[target]
+		_recent_files.erase(target)
+	if _prefetched.has(target):
+		var entry: Dictionary = _prefetched[target]
+		if entry.has("info") and not entry.get("decoded", false) and _prefetch_decode.is_empty() \
+			and not (_decoding.get("prefetch", false) and int(_decoding.id) == int(entry.id)):
+			_prefetch_decode = {"id": entry.id, "index": target, "info": entry.info, "prefetch": true, "epoch": _cache_epoch}
+		return
+	if _prefetch_request != 0 or _prefetch_failed.has(target): return
+	var uri := str(queue[target].uri)
+	_prefetch_sequence += 1
+	var id: int = platform.preload_photo(uri) if platform else -_prefetch_sequence
+	if platform and id <= 0: _prefetch_failed[target] = true; return
+	_keep_depth(id, uri)
+	_prefetched[target] = {"id": id, "decoded": false}
+	_prefetch_request = id
+	if not platform:
+		var path := MediaUri.decode_path(uri.trim_prefix("file://"))
+		_on_ready(id, JSON.stringify({"state": "ready", "path": path}) if path.is_absolute_path() else '{"state":"error"}')
 
 func _cancel_depth_prefetch() -> void:
 	_cancel_portrait_prefetch()
@@ -1613,7 +1759,11 @@ func _prepare_cached_effect(target: int, neighbors: Array[int]) -> bool:
 	if not entry.get("decoded", false) or not reading_render.complete(entry) or not entry.has("info") \
 		or not _requires_depth(target, entry.info) or entry.get("depth_failed", false): return false
 	var data: Dictionary = entry.get("depth_data", {})
-	if _valid_cached_depth(data, target):
+	# After the foreground refinement, let the forward neighbour catch up too.
+	# A ready pair stays usable if the budget rejects the extra work.
+	var upgrade: bool = not neighbors.is_empty() and target == neighbors[0] and data.get("model") == "fast" \
+		and depth_mode == "smart" and _display_depth_data.get("model") == "quality" and _conversion_mode(true) == "quality"
+	if not upgrade and _valid_cached_depth(data, target):
 		if auto_portrait and not _valid_cached_portrait(data.get("portrait_data", {}), data) and not entry.get("portrait_failed", false):
 			return _prepare_cached_portrait(entry)
 		return false
@@ -1642,11 +1792,19 @@ func _prepare_cached_effect(target: int, neighbors: Array[int]) -> bool:
 	if not _prepare_depth(_prefetch_depth_request, true):
 		_prefetch_depth_request = 0
 		resource_budget.defer_work()
+	elif upgrade:
+		# From here normal promotion joins the running quality job. Don't show
+		# the old pair and then launch a duplicate foreground refinement.
+		if int(render_cache.job.get("index", -1)) == target: render_cache.cancel()
+		entry.erase("depth_data")
+		if entry.has("result"): entry.result.erase("depth_data")
 	return true
 
 func set_depth_mode(value: String) -> bool:
-	if value not in DEPTH_MODES: return false
-	depth_mode = value
+	if value not in DEPTH_MODES or (value == "smart" and not _space_pro): return false
+	_depth_preference = value
+	_smart_fast_until_ms = 0
+	_smart_lookahead_until_ms = 0
 	_sync_depth_mode()
 	_refine_due = {"id":0, "at":0}
 	changed.emit()
@@ -1660,8 +1818,34 @@ func depth_mode_choice() -> bool:
 func effective_depth_mode() -> String:
 	return depth_mode if depth_mode_choice() else "fast"
 
+## Smart is a viewing preference, never a fourth model in the Android plugin.
+func _conversion_mode(background: bool = false) -> String:
+	var mode := effective_depth_mode()
+	if mode != "smart": return mode
+	var now := Time.get_ticks_msec()
+	if not _space_pro_album() or now < _smart_fast_until_ms: return "progressive"
+	if background and now < _smart_lookahead_until_ms: return "progressive"
+	return "quality"
+
+# Opening another album releases the model sessions. On Space Pro the first
+# fast job otherwise blocks a burst for ~0.8 s (several seconds on first use).
+# Warm only after quality is ready in front and one step ahead. The native
+# worker skips a warm-up if another conversion is already waiting.
+func _warm_smart_fast(target: int) -> void:
+	if _smart_fast_warmed or _last_turn_ms >= 0 or queue.size() < 3 or depth_mode != "smart" \
+		or _background_work_suspended or Time.get_ticks_msec() < _pinch_until_ms or _conversion_mode() != "quality" \
+		or _display_depth_data.get("model") != "quality" or not resource_budget.can_continue(1536 * 1024 * 1024) \
+		or not Methods.supports(platform, "warm_photo_depth_runtime") or not Methods.supports(platform, "set_photo_depth_mode"): return
+	var neighbors := _neighbors(index)
+	if neighbors.is_empty() or neighbors[0] != target: return
+	_smart_fast_warmed = true
+	# warm_photo_depth_runtime reads the mode on the worker. The next real
+	# request selects its own mode at submission, even if the warm-up skipped.
+	platform.set_photo_depth_mode("progressive")
+	platform.warm_photo_depth_runtime()
+
 func _sync_depth_mode() -> void:
-	if Methods.supports(platform, "set_photo_depth_mode"): platform.set_photo_depth_mode(effective_depth_mode())
+	if Methods.supports(platform, "set_photo_depth_mode"): platform.set_photo_depth_mode(_conversion_mode())
 	if Methods.supports(platform, "set_photo_fill_mode"): platform.set_photo_fill_mode(fill_mode)
 	if Methods.supports(platform, "set_photo_edge_steady"): platform.set_photo_edge_steady(edge_steady)
 
@@ -1698,15 +1882,21 @@ func _fill_matches(data: Dictionary) -> bool:
 func _pump_refine() -> void:
 	var id := _display_request
 	var mode := effective_depth_mode()
+	if mode == "smart" and not _space_pro_album(): mode = "progressive"
 	if mode == "fast" or id <= 0 or loading or not depth_enabled or _depth_busy or _depth_rebuild_seconds > 0.0 \
 		or portrait_requested or spatial_requested or animation.depth_mode or str(_display_depth_data.get("model", "")) != "fast" \
 		or int(_display_depth_data.get("source_id", 0)) != id or _refine_request == id or not Methods.supports(platform, "refine_photo_3d"):
 		return
 	var now := Time.get_ticks_msec()
 	if int(_refine_due.id) != id:
-		_refine_due = {"id":id, "at":now + (0 if mode == "quality" else REFINE_DWELL_MS)}
-	# Count the normal dwell within the browsing delay. Quality mode remains immediate.
-	if mode == "progressive" and (now < _browse_until_ms or _prefetch_depth_request != 0): return
+		_refine_due = {"id":id, "at":now + (REFINE_DWELL_MS if mode == "progressive" else 0)}
+	# Count from the last turn, not from completion of its fast pair. A cached
+	# fast picture selected at a leisurely pace can be refined immediately.
+	if mode == "smart" and (now < _smart_fast_until_ms or now < _pinch_until_ms): return
+	# The native worker serializes inference. On Space Pro queue a due foreground
+	# refinement ahead of more neighbours instead of waiting for all of them.
+	if mode == "progressive" and (now < _browse_until_ms or now < _pinch_until_ms \
+			or (not _space_pro and _prefetch_depth_request != 0)): return
 	if now < int(_refine_due.at): return
 	_refine_request = id
 	if not bool(platform.refine_photo_3d(id, depth_strength, DepthPosition.convergence(depth_position), _stereo_rotation(_depth_index(id)))):
@@ -1833,6 +2023,13 @@ func _requires_depth(target: int, info: Dictionary) -> bool:
 	# OCR reads the decoded colour image; speech/translation do not override the user's 3D choice.
 	return auto_depth and not info.get("native_stereo", false) and platform != null and int(mode.geometry) == Geometry.Geometry.FLAT and not mode.stereo_sbs
 
+func _resume_merged_turn() -> void:
+	if not _pending_display.get("merged", false) or Time.get_ticks_msec() < _merge_until_ms: return
+	var pending := _pending_display
+	_pending_display = {}
+	if loading and int(pending.serial) == _serial and int(pending.job.id) == _request:
+		_prepare_display(pending.result, pending.job)
+
 func _prepare_display(result: Dictionary, job: Dictionary) -> void:
 	if magazine.prepare(result, job): return
 	# A failed promoted decode has no info/image, even when the source job carried
@@ -1849,6 +2046,11 @@ func _prepare_display(result: Dictionary, job: Dictionary) -> void:
 		# Instant colour promotion must adopt only a complete pair at the current strength.
 		if _requires_depth(int(job.index), result.info) and _valid_cached_depth(job.depth_data, int(job.index)): result["depth_data"] = job.depth_data
 		else: result.erase("depth_data")
+	if Time.get_ticks_msec() < _merge_until_ms and _promoted_depth_request != int(job.id) \
+		and not result.has("depth_data") and not result.get("depth_failed", false) and _requires_depth(int(job.index), result.info):
+		# The next _select drops this pending item. No inference or stereo for skipped turns.
+		_pending_display = {"result":result, "job":job, "serial":_serial, "merged":true}
+		return
 	if job.get("instant", false) or result.has("error") or result.get("depth_failed", false) or not _requires_depth(int(job.index), result.info):
 		_accept(result, job)
 		return
@@ -1932,7 +2134,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	var had_placeholder := placeholder_visible() or (gallery.focus == int(job.index) and not gallery.returning)
 	var placeholder_time := _transition_time
 	if gallery.focus == int(job.index) and not gallery.returning and gallery.progress >= 1:
-		placeholder_time = maxf(placeholder_time, TRANSITION_SECONDS)
+		placeholder_time = maxf(placeholder_time, _slide_seconds)
 	var previous_index := index
 	var previous_request := _display_request
 	var previous_info := _display_info
@@ -2059,7 +2261,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		if old_surface != null: old_surface.free()
 	elif had_placeholder:
 		# Keep the selection's slide in progress; a slow decode must not start a second slide.
-		if geometry == Geometry.Geometry.FLAT and placeholder_time < TRANSITION_SECONDS:
+		if geometry == Geometry.Geometry.FLAT and placeholder_time < _slide_seconds:
 			_placeholder.visible = false
 			_transition_time = placeholder_time
 			_transition_active = true
@@ -2151,7 +2353,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	_remember_last_mode()
 
 func _update_transition() -> void:
-	var fraction := clampf(_transition_time / TRANSITION_SECONDS, 0.0, 1.0)
+	var fraction := clampf(_transition_time / _slide_seconds, 0.0, 1.0)
 	var eased := fraction * fraction * (3.0 - 2.0 * fraction)
 	var travel := Vector3.ZERO if _portrait_switching else Vector3.RIGHT * _transition_width * float(_transition_direction)
 	var surface := _placeholder if (loading or _presentation_pending) and placeholder_visible() else panel
@@ -2671,6 +2873,10 @@ func _prepare_depth(id: int, background: bool = false) -> bool:
 		_cancel_depth_prefetch()
 		_depth_rebuild_seconds = 0.0
 		return bool(platform.prepare_panorama_3d(id, panorama_strength))
+	# PhotoBridge captures the model at submission. Apply the same policy to
+	# neighbour jobs, without changing the saved selection or discarding hits.
+	if depth_mode == "smart" and Methods.supports(platform, "set_photo_depth_mode"):
+		platform.set_photo_depth_mode(_conversion_mode(background))
 	var rotation := _stereo_rotation(_depth_index(id))
 	if background:
 		if Methods.supports(platform, "prepare_preloaded_photo_3d_view"): return bool(platform.prepare_preloaded_photo_3d_view(id, depth_strength, DepthPosition.convergence(depth_position), rotation))
@@ -2767,6 +2973,7 @@ func _finish_depth(id: int, data: Dictionary, background: bool) -> void:
 				entry["depth_data"] = data
 				entry["depth_ready_us"] = Time.get_ticks_usec()
 				_trim_depth_cache()
+				if entry.has("depth_data") and data.get("model") == "quality": _warm_smart_fast(int(target))
 			else: _discard_native_depth(id)
 			return
 		return
@@ -2958,6 +3165,7 @@ func snapshot() -> Dictionary:
 	return {"mirror_axes":active_mirror(), "can_mirror":can_mirror(), "autoplay_enabled":autoplay.enabled,"autoplay_interval":autoplay.interval,"autoplay_effect":autoplay.effect,"ground_vertical":ground_vertical,"cache_each":cache_each,"depth_mode":effective_depth_mode(),"depth_mode_choice":depth_mode_choice(),"fill_mode":fill_mode,"edge_steady":edge_steady,"depth_model":str(_display_depth_data.get("model", "")),"animated":animation.available(),"animation_paused":animation.paused,"animation_ended":animation.ended,"animation_failed":animation.failed,"raw_preview":_metadata.get("raw_preview",false),
 		"spatial_preferred":spatial_preferred,"spatial_requested":spatial_requested,"spatial_ready":_spatial.prepared if is_instance_valid(_spatial) else false,"spatial_available":can_spatial(),"spatial_error":spatial_error,
 		"spatial_report":_spatial.report if is_instance_valid(_spatial) else {},"has_image": _texture != null, "loading": loading or preparing, "loading_caption": Loading.caption(progress) if loading else "", "placeholder": placeholder_visible(), "preparing_depth": preparing or not _pending_display.is_empty(), "title": title, "index": position, "count": queue.size(),
+		"smart_depth_choice":_space_pro,
 		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left,
 		"info_source": _info_source(position),
 		"archive_mode": archive_mode, "source_uri": local_uri, "layout": gallery.mode, "gallery_overview": gallery.overview(), "wall_rows": gallery.wall_rows, "gallery_scale": gallery.view_scale, "gallery_distance": gallery.view_distance, "gallery_swapping": gallery._swap_phase != 0, "gallery_focus": gallery.focus, "directory_loading": directory.loading, "directory_error": directory_error, "queue_complete": queue_complete,
@@ -3279,7 +3487,16 @@ func _apply_cover(id: int, payload: String) -> void:
 	if data is Dictionary: preload("res://scripts/reading_covers.gd").local_cover(archive_origin,str(data.get("cover_jpg","")),_cover_generation)
 
 func close_image(notify: bool = true, next_online_uri: String = "") -> void:
+	camera_review = false
 	_cover_request = 0
+	_merge_until_ms = 0
+	_slide_seconds = TRANSITION_SECONDS
+	_last_turn_ms = -1
+	_smart_fast_until_ms = 0
+	_smart_lookahead_until_ms = 0
+	_smart_fast_warmed = false
+	_browse_until_ms = 0
+	_pinch_until_ms = 0
 	slideshow.clear()
 	autoplay.set_enabled(false)
 	_cancel_rotation_preview()
@@ -3312,6 +3529,7 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	gallery.clear()
 	if Methods.supports(platform, "panorama_original_view"): platform.panorama_original_view(next_online_uri)
 	local_uri = ""; display_name = ""; error = ""; index = -1; pending_index = -1
+	_use_experience_depth(false)
 	restore_color_grade()
 	if restore_archive_layout:
 		queue.clear()
@@ -3585,7 +3803,8 @@ func _layer_source() -> Dictionary:
 			"stereo": 1, "blend": VideoLayer.SOURCE_ALPHA}
 	if depth_enabled and _display_depth_data.has("stereo_image"):
 		var pair: Image = _display_depth_data.stereo_image
-		return {"key": "stereo:%d:%.3f:%dx%d:r%d:c%.4f:%s:%s" % [_display_request, float(_display_depth_data.get("strength", 0)), pair.get_width(), pair.get_height(), int(_display_depth_data.get("rotation", 0)), float(_display_depth_data.get("convergence", 0.35)), str(_display_depth_data.get("fill", "fill")), str(_display_depth_data.get("steady", true))],
+		# Refinement changes the pixels without changing the request, dimensions or controls.
+		return {"key": "stereo:%d:%.3f:%dx%d:r%d:c%.4f:%s:%s:%s" % [_display_request, float(_display_depth_data.get("strength", 0)), pair.get_width(), pair.get_height(), int(_display_depth_data.get("rotation", 0)), float(_display_depth_data.get("convergence", 0.35)), str(_display_depth_data.get("fill", "fill")), str(_display_depth_data.get("steady", true)), str(_display_depth_data.get("model", "quality"))],
 			"image": _display_depth_data.stereo_image, "stereo": 1, "gpu_pair": int(_display_depth_data.get("gpu_pair", 0))}
 	if depth_enabled:
 		return {} # the shader's own depth parallax

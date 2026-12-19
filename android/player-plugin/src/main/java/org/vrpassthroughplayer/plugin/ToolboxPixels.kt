@@ -7,7 +7,8 @@ import kotlin.math.*
  * Rows of R take a reference ray (X right, Y up, -Z forward) to optical space.
  */
 internal object ToolboxPixels {
-    internal class Lens(val bytes: ByteArray, cfg: JSONObject, private val offset: Int = 0, stereo: Boolean = false) {
+    internal class Lens(val bytes: ByteArray, cfg: JSONObject, private val offset: Int = 0, stereo: Boolean = false,
+                        header: Int = 0) {
         val w = cfg.getInt("w")
         val h = cfg.getInt("h")
         val fx = cfg.getDouble("fx").toFloat()
@@ -18,7 +19,7 @@ internal object ToolboxPixels {
         init {
             require(w in 2..4096 && h in 2..4096 && fx > 0 && fy > 0 && fx.isFinite() && fy.isFinite())
             val size = 3*w*h
-            require(if (stereo) bytes.size == 2*size && (offset == 0 || offset == size)
+            require(if (stereo) header >= 0 && bytes.size == header+2*size && (offset == header || offset == header+size)
                 else bytes.size == size && offset == 0)
             require(r.all { it.isFinite() } && cx.isFinite() && cy.isFinite())
         }
@@ -78,12 +79,68 @@ internal object ToolboxPixels {
         return output
     }
 
-    class Sphere(private val width: Int = 3072) {
+    /** Same projection as resample, reading a camera packet directly into full SBS on the IO worker. */
+    fun photo(packet: ByteArray, configs: org.json.JSONArray, w: Int, h: Int): ByteArray {
+        val start = 4 + java.nio.ByteBuffer.wrap(packet).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+        require(start in 5..65536 && w in 2..4096 && h in 2..4096 && packet.size == start+w*h*6)
+        val output = ByteArray(6*w*h)
+        for (eye in 0..1) {
+            val cfg = configs.getJSONObject(eye)
+            val lens = Lens(packet,cfg,start+eye*3*w*h,true,start)
+            val f = cfg.getDouble("f").toFloat()
+            require(lens.w == w && lens.h == h && f.isFinite() && f > 0)
+            for (y in 0 until h) {
+                val dy = (h*.5f-y-.5f)/f
+                for (x in 0 until w) {
+                    if (lens.project((x+.5f-w*.5f)/f,dy,-1f)) lens.sample(output,3*((y*2+eye)*w+x),1f)
+                }
+            }
+        }
+        return output
+    }
+
+    /** Lock the canvas to the first actual frame, after any camera startup fallback.
+     * Each eye covers 360 x 180 degrees. Retain the old minimum for smaller cameras. */
+    class Sphere(private val fixedWidth: Int? = null) {
+        private var sweep: Sweep? = null
+
+        @Synchronized fun process(rgb: ByteArray, config: String): ByteArray {
+            when (config) {
+                "clear" -> {
+                    sweep = null
+                    return ByteArray(0)
+                }
+                "finish", "finish_caps" -> {
+                    val result = sweep?.finish(config == "finish_caps") ?: return ByteArray(0)
+                    // A declined finish must leave the scan available for the next frame.
+                    if (result.isNotEmpty()) sweep = null
+                    return result
+                }
+            }
+            val cfg = JSONObject(config)
+            val active = sweep ?: Sweep(fixedWidth ?: canvasWidth(cfg.getInt("h"), rgb.size,
+                cfg.has("right"))).also { sweep = it }
+            return active.add(rgb,cfg)
+        }
+
+        companion object {
+            fun canvasWidth(eyeHeight: Int, frameBytes: Int, stereo: Boolean,
+                            heap: Long = Runtime.getRuntime().maxMemory()): Int {
+                val h = eyeHeight.coerceIn(1536,2048)
+                // RGB plane(s), float quality, mono exposure owners and the incoming
+                // packet. Leave half the heap for the player, camera and JPEG export.
+                val working = 2L*h*h*(if (stereo) 10 else 8) + frameBytes
+                return if (working <= heap/2) 2*h else 3072
+            }
+        }
+    }
+
+    private class Sweep(private val width: Int) {
         private val height = width/2
         private var depth = FloatArray(0)
         private var output = ByteArray(0)
         private var stereo: StereoPanorama? = null
-        private val warp = if (width >= 384 && width%48 == 0) PanoramaWarp(width) else null
+        private val warp = if (width >= 384) PanoramaWarp(width) else null
         private var origin: FloatArray? = null
         private var previous: FloatArray? = null
         private var exposure: PanoramaExposure? = null
@@ -97,29 +154,13 @@ internal object ToolboxPixels {
         private val lonX = FloatArray(width) { sin((it+.5-width*.5)*2*PI/width).toFloat() }
         private val lonZ = FloatArray(width) { -cos((it+.5-width*.5)*2*PI/width).toFloat() }
 
-        @Synchronized fun process(rgb: ByteArray, config: String): ByteArray {
-            when(config) {
-                "clear", "finish", "finish_caps" -> {
-                    stereo?.let { pair ->
-                        val result = if (config == "clear") ByteArray(0) else pair.finish(config == "finish_caps")
-                        if (config == "clear" || result.isNotEmpty()) stereo = null
-                        return result
-                    }
-                    // Check the actual pixels, not rounded tile percentages. A declined
-                    // finish must leave the scan available for the next camera frame.
-                    if (config == "finish_caps" && !PanoramaCaps.complete(output, depth, width)) {
-                        return ByteArray(0)
-                    }
-                    val result = if (config == "clear") ByteArray(0) else output
-                    origin = null
-                    previous = null
-                    exposure = null
-                    depth = FloatArray(0)
-                    output = ByteArray(0)
-                    return result
-                }
-            }
-            val cfg = JSONObject(config)
+        fun finish(fillCaps: Boolean): ByteArray {
+            stereo?.let { return it.finish(fillCaps) }
+            if (fillCaps && !PanoramaCaps.complete(output,depth,width)) return ByteArray(0)
+            return output
+        }
+
+        fun add(rgb: ByteArray, cfg: JSONObject): ByteArray {
             val other = cfg.optJSONObject("right")
             if (other != null) {
                 // A sweep has a fixed format. Never mix a leftover mono view

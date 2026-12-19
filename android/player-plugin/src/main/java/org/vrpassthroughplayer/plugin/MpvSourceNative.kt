@@ -67,6 +67,8 @@ internal object MpvSourceNative {
     /** Insert consumer-context fence after its last copy/draw; rejects double release. */
     @JvmStatic external fun release(handle: Long, producerToken: Long): Boolean
     @JvmStatic external fun setPlaying(handle: Long, playing: Boolean)
+    /** Shows a paused source's next frame without a seek. False while it plays, seeks or is at its end. */
+    @JvmStatic external fun stepFrame(handle: Long): Boolean
     /** Positive playback rate; media timestamps and subtitle timing remain in source time. */
     @JvmStatic external fun setSpeed(handle: Long, speed: Double): Boolean
     /** 0 restores the source's ordinary cache horizon; positive values are media seconds. */

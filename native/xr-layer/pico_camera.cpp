@@ -81,7 +81,7 @@ std::vector<T> options(const Api &api, CameraId id, int type) {
     if (!opts.count || opts.count > opts.capacity) throw Failure{"capability_count"};
     return {items, items + opts.count};
 }
-Config choose(const Api &api, bool stereo) {
+Config choose(const Api &api, bool stereo, int photoMaxPixels, const std::vector<XrExtent2Di> &rejected) {
     Config cfg;
     CameraId ids[16]{};
     uint32_t count = 0;
@@ -113,8 +113,14 @@ Config choose(const Api &api, bool stereo) {
     const auto other = stereo ? options<XrExtent2Di>(api, cfg.right, 8) : sizes;
     int score = INT32_MAX;
     for (auto size : sizes) {
-        if (size.width < 320 || size.height < 240 || size.width > 2048 || size.height > 2048) continue;
-        const int cost = std::abs(size.width - 1280) + std::abs(size.height - 1280);
+        const int limit = photoMaxPixels ? 4096 : 2048;
+        if (size.width < 320 || size.height < 240 || size.width > limit || size.height > limit) continue;
+        const int pixels = size.width * size.height;
+        if (photoMaxPixels && pixels > photoMaxPixels) continue;
+        if (std::any_of(rejected.begin(), rejected.end(), [&](auto r) {
+                return r.width == size.width && r.height == size.height;
+            })) continue;
+        const int cost = photoMaxPixels ? -pixels : std::abs(size.width - 1280) + std::abs(size.height - 1280);
         if (cost < score && std::any_of(other.begin(), other.end(), [&](auto r) {
                 return r.width == size.width && r.height == size.height;
             })) {
@@ -311,6 +317,7 @@ struct Backend {
     std::thread worker;
     std::atomic<bool> stop{false};
     Frame frame;
+    std::string finder;
     const char *state = "unsupported";
     const char *detail = "";
     bool stereo{};
@@ -322,12 +329,12 @@ struct Backend {
         std::lock_guard<std::mutex> lock(output);
         frame = {};
         state = "unsupported";
+        finder.clear();
         detail = "";
         stereo = false;
     }
 
-    void run(bool pair) {
-        const auto cfg = choose(api, pair);
+    void run(bool pair, const Config &cfg, bool photo) {
         Eye left(api), right(api);
         if (stop) return;
         left.open(cfg.left, cfg, stop);
@@ -353,6 +360,7 @@ struct Backend {
             {
                 std::lock_guard<std::mutex> lock(output);
                 frame.prefix = prefix;
+                if (photo && finder.empty()) finder = prefix + "0}";
                 frame.time = time;
                 frame.left.swap(left.rgb);
                 frame.right.swap(right.rgb);
@@ -376,7 +384,7 @@ struct Backend {
         state = "error";
         detail = error.stage;
     }
-    void start(bool pair) {
+    void start(bool pair, int photoMaxPixels) {
         std::lock_guard<std::mutex> guard(life);
         close();
         if (!supported) return;
@@ -387,8 +395,21 @@ struct Backend {
         }
         stop = false;
         try {
-            worker = std::thread([this, pair] {
-                try { run(pair); }
+            worker = std::thread([this, pair, photoMaxPixels] {
+                try {
+                    std::vector<XrExtent2Di> rejected;
+                    while (!stop) {
+                        const auto cfg = choose(api, pair, photoMaxPixels, rejected);
+                        try { run(pair, cfg, photoMaxPixels > 0); return; }
+                        catch (Failure error) {
+                            // A listed size can fail with two streams open. Only retry
+                            // before the first synchronized pair. Never switch mid-shot.
+                            if (!photoMaxPixels || !finder.empty() || stop) throw;
+                            CAM_LOG("PICO photo retry after %s", error.stage);
+                            rejected.push_back(cfg.size);
+                        }
+                    }
+                }
                 catch (Failure error) { fail(error); }
                 catch (...) { fail({"capture"}); }
             });
@@ -452,8 +473,8 @@ Java_org_vrpassthroughplayer_plugin_ToolboxPico_available(JNIEnv *, jobject) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_vrpassthroughplayer_plugin_ToolboxPico_start(JNIEnv *, jobject, jboolean stereo) {
-    pico_cam::backend.start(stereo);
+Java_org_vrpassthroughplayer_plugin_ToolboxPico_start(JNIEnv *, jobject, jboolean stereo, jint photoMaxPixels) {
+    pico_cam::backend.start(stereo, photoMaxPixels);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -464,25 +485,33 @@ Java_org_vrpassthroughplayer_plugin_ToolboxPico_stop(JNIEnv *, jobject) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_ToolboxPico_status(JNIEnv *env, jobject) {
     auto &b = pico_cam::backend;
-    char json[160];
+    std::string status;
     {
         std::lock_guard<std::mutex> lock(b.output);
-        std::snprintf(json, sizeof(json), "{\"state\":\"%s\",\"detail\":\"%s\",\"stereo\":%s}",
+        char json[160];
+        std::snprintf(json, sizeof(json), "{\"state\":\"%s\",\"detail\":\"%s\",\"stereo\":%s",
                       b.state, b.detail, b.stereo ? "true" : "false");
+        status = json;
+        if (!b.finder.empty()) status += ",\"finder\":" + b.finder;
     }
-    return env->NewStringUTF(json);
+    status += "}";
+    return env->NewStringUTF(status.c_str());
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_vrpassthroughplayer_plugin_ToolboxPico_take(JNIEnv *env, jobject) {
     auto &b = pico_cam::backend;
     pico_cam::Frame frame;
+    bool photo;
     {
         std::lock_guard<std::mutex> lock(b.output);
+        photo = !b.finder.empty();
         std::swap(frame, b.frame);
     }
     if (frame.left.empty()) return env->NewByteArray(0);
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(pico_cam::Clock::now()-frame.time);
+    // Never pass an old exposure from a stalled stream to the shutter.
+    if (photo && age.count() > 350) return env->NewByteArray(0);
     char suffix[32];
     const int n = std::snprintf(suffix, sizeof(suffix), "%lld}", (long long)age.count());
     const uint32_t bytes = frame.prefix.size() + n;

@@ -13,7 +13,8 @@ internal class CloudSortedPages {
 
     companion object {
         val ORDERS = setOf("name_asc", "name_desc", "modified_desc", "modified_asc", "size_desc", "size_asc")
-        fun validOrder(order: String): Boolean = order.removePrefix("mixed_").let { it in ORDERS || it == "source" }
+        val CREATION_ORDERS = setOf("created_desc", "created_asc")
+        fun validOrder(order: String): Boolean = order.removePrefix("mixed_").let { it in ORDERS || it in CREATION_ORDERS || it == "source" }
         // Used only for bounded legacy search results, never for directory browsing.
         fun comparator(order: String): Comparator<CloudFile> = Comparator { a, b ->
             if (a.folder != b.folder) return@Comparator if (a.folder) -1 else 1

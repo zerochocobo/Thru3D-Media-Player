@@ -65,9 +65,12 @@ var history: Array = []
 var folder_path: Array = []
 var library_id := ""
 var end_reached := false
+var total_open := false # more may follow, but the server did not say how many
 var candidate_end := false
 var display_preferences := {}
 var folder_artwork := {}
+var folder_counts := preload("res://scripts/media_server_folder_counts.gd").new()
+var _cover_refusals := {}
 var sort_query := {}
 var detail_actions := ""
 var sources_open := false
@@ -308,7 +311,7 @@ func browse(reset: bool = true) -> void:
 		query.mode = "library"
 		for library in home_data.get("libraries", []):
 			if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
-	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false
+	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false; total_open = false
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
 		menu.status = ""; menu._reset_navigation(); menu.refresh(); return
@@ -325,6 +328,27 @@ func _append_unique(target: Array, incoming: Array) -> int:
 			seen[str(item.get("id", ""))] = true; target.append(item); added += 1
 	return added
 
+static func _filtered(expected: Dictionary) -> bool:
+	for field in ["genres", "tags", "exclude_tags", "performers", "studios"]:
+		if expected.get(field) is Array and not expected[field].is_empty(): return true
+	return expected.get("favorites", false) or expected.has("watched") or int(expected.get("min_rating", 0)) > 0 or not str(expected.get("unclassified", "")).is_empty()
+
+## Whether a page lists the open folder as it is: no search and no filter.
+func _whole_folder(expected: Dictionary) -> bool:
+	return expected.get("mode", "") == "folders" and not folder_path.is_empty() and str(expected.get("parent_id", "")) == str(folder_path.back().get("id", "")) \
+		and str(expected.get("q", "")).is_empty() and not _filtered(expected)
+
+## Why a listed picture could not be shown; the 1st, 10th, 100th... of each kind, so a wall of them leaves room for the rest.
+func _record_refused_cover(expected: Dictionary, data: Dictionary) -> void:
+	var kind := str(expected.get("image_type", "Primary")).left(16)
+	var refusal := str(data.get("cover_refusal", "")).left(60)
+	var key := "|".join([str(server.get("id", "")), kind, refusal, str(data.get("error", "")).left(40)])
+	_cover_refusals[key] = int(_cover_refusals.get(key, 0)) + 1
+	var count: int = _cover_refusals[key]
+	if count not in [1, 10, 100, 1000, 10000]: return
+	Log.record("media_server_cover_failed", {"provider": str(server.get("provider", "")), "image_type": kind, "width": int(expected.get("max_width", 0)),
+		"error": str(data.get("error", "")).left(60), "refusal": refusal, "count": count})
+
 ## One record per folder or library page: what was asked and what came back, never titles, paths or the search text.
 func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 	var kinds := {}
@@ -334,18 +358,17 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 		var kind := str(node.get("kind", "other")) if node is Dictionary else "other"
 		if kind not in ["container", "video", "image"]: kind = "other"
 		kinds[kind] = int(kinds.get(kind, 0)) + 1
-	var filtered := false
-	for field in ["genres", "tags", "exclude_tags", "performers", "studios"]:
-		if expected.get(field) is Array and not expected[field].is_empty(): filtered = true
-	if expected.get("favorites", false) or expected.has("watched") or int(expected.get("min_rating", 0)) > 0 or not str(expected.get("unclassified", "")).is_empty(): filtered = true
 	var fields := {"provider": str(server.get("provider", "")), "mode": str(expected.get("mode", "")),
 		"collection_type": str(expected.get("collection_type", "")).left(24), "page": int(expected.get("page", 1)),
 		"in_folder": not str(expected.get("parent_id", "")).is_empty(), "folder_depth": folder_path.size(),
 		"all_libraries": bool(expected.get("all_libraries", false)), "searched": not str(expected.get("q", "")).is_empty(),
-		"filtered": filtered, "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
+		"filtered": _filtered(expected), "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
 		"total": int(data.get("total", -1))}
 	if sent >= 0: fields.elapsed_ms = Time.get_ticks_msec() - sent
 	if int(data.get("skipped", 0)) > 0: fields.skipped = int(data.skipped)
+	# What the list of folders said this one holds, beside what it returned.
+	if _whole_folder(expected) and int(folder_path.back().get("child_count", -1)) >= 0: fields.announced = int(folder_path.back().child_count)
+	if data.get("total_open", false): fields.total_open = true # the server gave no usable total
 	if data.get("lean", false): fields.lean = true # the folder timed out and was listed again by name only
 	# why rows were skipped, as counts; never an id.
 	if data.get("id_check") is Dictionary:
@@ -432,7 +455,7 @@ func _receive_data(id: int, data: Variant) -> bool:
 		else:
 			failed_covers[key] = true
 			if not _home_stats.is_empty(): _home_stats.cover_failures += 1
-			if str(expected.get("image_type", "")) == "Backdrop": Log.record("media_server_cover_failed", {"image_type": "Backdrop", "width": int(expected.get("max_width", 0)), "error": str(data.get("error", ""))})
+			_record_refused_cover(expected, data)
 			if emby_home() and not _redraw_keys.has(key):
 				_retry_home_picture(key)
 				_pump_covers()
@@ -500,14 +523,17 @@ func _receive_data(id: int, data: Variant) -> bool:
 			if page == 1 or server.get("provider") == "emby": total = visible_total
 			else: total = maxi(total - skipped, visible_total)
 			var added := _append_unique(entries, incoming)
-			loaded_page = page; query.page = page
+			loaded_page = page; query.page = page; total_open = data.get("total_open", false)
 			var fully_filtered := incoming.is_empty() and filtered_out > 0
 			end_reached = incoming.size() + skipped < 48 or entries.size() >= total or (added == 0 and not fully_filtered)
 			if page > 1 and not incoming.is_empty() and added == 0: menu.status = "Server query unsupported"
+			if page == 1 and server.get("provider") == "emby" and _whole_folder(expected):
+				folder_counts.note(str(server.get("id", "")), folder_path.back(), entries.size() if end_reached else maxi(total, entries.size()))
 		"candidates":
 			var incoming: Array = data.get("entries", [])
 			if int(expected.get("page", 1)) == 1: candidates = []
 			var added := _append_unique(candidates, incoming)
+			total_open = data.get("total_open", false)
 			candidate_total = int(data.get("total", 0)); candidate_page = int(expected.get("page", 1))
 			candidate_end = incoming.size() < 48 or candidates.size() >= candidate_total or added == 0
 		"detail":
@@ -631,14 +657,14 @@ func context_state() -> Dictionary:
 	return {"view": view, "query": query.duplicate(true), "entries": entries.duplicate(true), "candidates": candidates.duplicate(true), "detail": detail.duplicate(true), "kind": kind,
 		"episode_group": episodes.group.duplicate(true) if view == "detail" else {},
 		"skipped_items": _skipped_items,
-		"total": total, "loaded_page": loaded_page, "candidate_page": candidate_page, "candidate_total": candidate_total, "candidate_q": candidate_q, "labels": labels.duplicate(true), "folder_path": folder_path.duplicate(true), "scroll": menu.scroll, "end": end_reached, "candidate_end": candidate_end,
+		"total": total, "total_open": total_open, "loaded_page": loaded_page, "candidate_page": candidate_page, "candidate_total": candidate_total, "candidate_q": candidate_q, "labels": labels.duplicate(true), "folder_path": folder_path.duplicate(true), "scroll": menu.scroll, "end": end_reached, "candidate_end": candidate_end,
 		"position": menu.capture_position(), "library_id": library_id, "actor_name": actor_name, "gallery": gallery.state()}
 
 func restore_context(previous: Dictionary) -> void:
 	episodes.group = previous.get("episode_group", {})
 	_skipped_items = int(previous.get("skipped_items", 0))
 	view = previous.view; query = previous.query; entries = previous.entries; candidates = previous.candidates; detail = previous.detail; kind = previous.kind
-	total = previous.total; loaded_page = previous.loaded_page; candidate_page = previous.candidate_page; candidate_total = previous.candidate_total; candidate_q = previous.candidate_q
+	total = previous.total; total_open = previous.get("total_open", false); loaded_page = previous.loaded_page; candidate_page = previous.candidate_page; candidate_total = previous.candidate_total; candidate_q = previous.candidate_q
 	labels = previous.labels; folder_path = previous.folder_path; end_reached = previous.end; candidate_end = previous.candidate_end
 	library_id = str(previous.get("library_id", "")); actor_name = str(previous.get("actor_name", "")); gallery.restore(previous.get("gallery", {}))
 	if shelf.active() and shelf.stars.listed(): shelf.stars.fill()
@@ -916,7 +942,8 @@ func rows() -> Array[Dictionary]:
 
 func _node_row(item: Dictionary) -> Dictionary:
 	if shelf.active() and not item.get("container",false): return {"title":str(item.title), "scene":item, "icon":"book", "detail":shelf.info(item).subtitle}
-	if item.get("container", false): return {"title": str(item.title), "detail": str(item.get("child_count", "")) if int(item.get("child_count", -1)) >= 0 else "", "icon": "folder", "container_node": item}
+	if item.get("container", false) and server.get("provider") == "emby": item = folder_counts.shown(str(server.get("id", "")), item)
+	if item.get("container", false): return {"title": str(item.title), "detail": str(int(item.get("child_count", -1))) if int(item.get("child_count", -1)) >= 0 and not item.get("count_unsure", false) else "", "icon": "folder", "container_node": item}
 	if item.get("kind") == "image": return {"title": str(item.get("title", "")), "detail": "", "icon": "image", "kind": "image", "uri": str(item.get("uri", "")), "scene": item}
 	if item.get("kind") in ["audio", "book", "pdf"]:
 		return {"title": str(item.get("title", "")), "detail": "", "icon": "audio" if item.kind == "audio" else "book", "kind": str(item.kind), "uri": str(item.get("uri", "")), "scene": item}
@@ -951,7 +978,7 @@ func choose(row: Dictionary) -> void:
 	elif row.has("resume"): _play(row.scene, int(row.scene.get("position_ms", -1)))
 	elif row.has("container_node"):
 		if shelf.active(): shelf.browse_group(row.container_node); return
-		_remember(); folder_path.append(row.container_node); query.parent_id = row.container_node.id; query.mode = "folders"; browse()
+		_remember(); folder_path.append(row.container_node); _open_whole(); query.parent_id = row.container_node.id; query.mode = "folders"; browse()
 	elif row.has("library"):
 		_remember(); library_id = str(row.library.id); actor_name = ""; labels.clear(); folder_path.clear()
 		query = {"page": 1, "q": "", "mode": shelf.library_mode() if shelf.active() else "library", "collection_type": str(row.library.get("collection_type", ""))}; browse()
@@ -1076,6 +1103,18 @@ func photo_directory_context() -> Dictionary:
 	captured.library_id = library_id
 	return {"type": "server", "server_id": str(server.id), "query": captured}
 
+## What a search, a star or a filter found is opened whole. On an Emby-like server the seasons of a starred
+## series carry no star, and those of an actor's series no actor, so the same filter would leave it empty.
+func _open_whole() -> void:
+	query.q = ""
+	if not emby_like(): return
+	for key in ["favorites", "all_libraries", "unclassified", "min_rating"]: query.erase(key)
+	for category in FILTER_NAMES:
+		query.erase(category); query.erase("exclude_" + category)
+
+func emby_like() -> bool:
+	return server.get("provider", "") in ["emby", "jellyfin", "fnos"]
+
 func _is_favorite(node: Dictionary) -> bool:
 	if capabilities.get("favorite_scope", "local") == "server": return bool(node.get("favorite", false))
 	return favorites.get(str(server.get("id", "")), []).any(func(item): return str(item.id) == str(node.get("id", "")))
@@ -1189,6 +1228,8 @@ func _navigate(section: String) -> void:
 		if section == "folders": query.mode = "folders"
 		if section == "favorites":
 			query.favorites = true
+			# The stars of the whole server, also when pressed inside its film library.
+			if emby_like(): library_id = ""
 			if capabilities.get("favorite_scope", "local") != "server":
 				cancel(); view = "scenes"; entries = favorites.get(str(server.id), []).duplicate(true); total = entries.size(); end_reached = true; menu._reset_navigation(); menu.refresh(); return
 		browse()
@@ -1320,7 +1361,11 @@ func _keyboard_action(target: int) -> bool:
 			elif shelf.active():
 				query.q = text
 				browse()
-			else: query.q = text; query.erase("mode"); query.erase("parent_id"); folder_path.clear(); browse()
+			else:
+				query.q = text; query.erase("mode"); query.erase("parent_id"); folder_path.clear()
+				# Words are looked for on the whole server, also from inside one of its libraries.
+				if emby_like() and not text.strip_edges().is_empty(): library_id = ""; query.erase("collection_type")
+				browse()
 	if target == ACTION + 25: menu.system_text_input.cancel("media_server_search")
 	menu.refresh(); return true
 
@@ -1790,8 +1835,8 @@ func draw() -> void:
 	if view in ["scenes", "facets", "candidates"]:
 		var count := candidate_total if view in ["facets", "candidates"] else total; var loaded := candidates.size() if view in ["facets", "candidates"] else entries.size()
 		var bottom: float = -0.655 if media_content() else -0.515
-		menu._label("%d / %d" % [loaded, count], Vector3(-0.36, bottom, 0.004), 15)
 		var has_more := not candidate_end if view in ["facets", "candidates"] else not end_reached
+		menu._label("%d+" % loaded if total_open and has_more else "%d / %d" % [loaded, loaded if total_open else count], Vector3(-0.36, bottom, 0.004), 15)
 		if loaded < count and has_more: menu._button(ACTION + 6, I18n.t("More"), Vector2(0.73, bottom), Vector2(0.18, 0.065), not busy)
 		if view == "scenes" and not (shelf.active() and (shelf.stars.listed() or query.get("sample",false))):
 			menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search")

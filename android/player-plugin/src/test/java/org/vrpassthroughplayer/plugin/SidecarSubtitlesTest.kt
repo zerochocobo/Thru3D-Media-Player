@@ -239,20 +239,28 @@ class SidecarSubtitlesTest {
         }
         LocalStreamServer().use { upstream -> LocalStreamServer().use { local ->
             val origin = upstream.publish(bytesSource(caption), "film.srt")
+            val xml = """<i><d p="3,1,25,255,0,0,user,0">云端弹幕</d></i>""".toByteArray()
+            val xmlOrigin = upstream.publish(bytesSource(xml), "film.xml")
             val videoUrl = local.publish(bytesSource(video), "film.mp4")
             val client = object : CloudClient {
-                override fun list(path: String) = listOf(CloudFile("film.srt", false, caption.size.toLong(), "/film.srt"))
+                override fun list(path: String) = listOf(CloudFile("film.srt", false, caption.size.toLong(), "/film.srt"),
+                    CloudFile("film.xml", false, xml.size.toLong(), "/film.xml"))
                 override fun page(path: String, offset: Int, refresh: Boolean): CloudPage = error("Unexpected call")
                 override fun find(path: String): CloudFile = error("Unexpected call")
-                override fun resolve(file: CloudFile) = CloudLink(origin) { emptyMap() }
+                override fun resolve(file: CloudFile) = CloudLink(if (file.name == "film.xml") xmlOrigin else origin) { emptyMap() }
             }
-            val track = SidecarSubtitles.forCloud("/film.mp4", client.list("/")) { file ->
+            val danmaku = SidecarDanmaku()
+            val track = SidecarSubtitles.forCloud("/film.mp4", client.list("/"), danmaku = danmaku) { file ->
                 val source = CloudStreamSource(file.size, { client.resolve(file) }) {
                     it.toURL().openConnection() as HttpURLConnection
                 }
                 source.prepare()
                 local.publish(source, file.name)
             }.single()
+            val released = mutableListOf<String>()
+            val packets = danmaku.load({ released.add(it); local.revoke(it) }) { false }
+            assertEquals("云端弹幕", org.json.JSONObject(packets.getValue(1)).getJSONArray("items").getJSONArray(0).getString(1))
+            assertTrue(released.single().endsWith("/film.xml") && !local.hasSource(released.single()))
             assertArrayEquals(caption, URL(track.location).readBytes())
             val range = URL(track.location).openConnection() as HttpURLConnection
             try {

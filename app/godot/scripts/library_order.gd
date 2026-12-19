@@ -1,7 +1,8 @@
 extends RefCounted
 ## Optional folder priority never reverses. Missing metadata stays last in either direction.
-const ORDERS := ["name_asc", "name_desc", "modified_desc", "modified_asc", "size_desc", "size_asc", "source"]
-const LABELS := ["Name · A–Z", "Name · Z–A", "Modified · newest", "Modified · oldest", "Size · largest", "Size · smallest", "Source order"]
+const DEFAULT_ORDERS := ["name_asc", "name_desc", "modified_desc", "modified_asc", "size_desc", "size_asc", "source"]
+const ORDERS := DEFAULT_ORDERS + ["created_desc", "created_asc"]
+const LABELS := ["Name · A–Z", "Name · Z–A", "Modified · newest", "Modified · oldest", "Size · largest", "Size · smallest", "Source order", "Created · newest", "Created · oldest"]
 
 static func normalize(value: Variant) -> String:
 	return str(value) if str(value) in ORDERS else "name_asc"

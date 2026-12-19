@@ -149,6 +149,7 @@ func _run() -> void:
 	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
 	check((host.cinema_frame().affine_inverse() * host.global_transform).is_equal_approx(moved_rel), "Recentering once does not forget the remembered place")
 	check(not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, 3))) and not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, -9))), "A remembered place behind or far away is ignored")
+	check_projection_resize(main, host, platform)
 	check_cinema_toolbar(host, platform, main.eye.origin)
 	# A second selected window can coexist with the first window on the far screen.
 	platform.browser.windows = [{"id": 1, "tab_id": 1, "url": platform.browser.url}, {"id": 2, "tab_id": 2, "url": "https://example.com"}]
@@ -205,6 +206,87 @@ func _run() -> void:
 	print("Browser cinema: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
+
+func check_projection_resize(main: InputMain, host: Node3D, platform: Object) -> void:
+	var eye := main.eye.origin
+	var bar: Node3D = host.effect_controls
+	host._cinema_hide_at = 0
+	host._process(0)
+	bar.near_hands.clear()
+	bar._hide_controls()
+	var chrome := host.global_transform
+	var layout: Vector2 = host.page_size
+	var initial: Dictionary = host.page_frame()
+	for corner in 4:
+		var hand := "right_hand" if corner % 2 else "left_hand"
+		var other := "left_hand" if corner % 2 else "right_hand"
+		var side := Vector2(1 if corner % 2 else -1, 1 if corner >= 2 else -1)
+		host.projection_scale = 1.0
+		host._process(0)
+		var inside: Vector3 = (host.page_world_point(Vector2(.5,.5) + side * .4999) - eye).normalized()
+		var outside: Vector3 = (host.page_world_point(Vector2(.5,.5) + side * .51) - eye).normalized()
+		var count: int = platform.pointers.size()
+		host.press_pointer(hand, eye, inside, true)
+		host.update_pointer(hand, eye, outside, true)
+		host.release_pointer(hand, eye, outside, true)
+		check(platform.pointers.size() >= count+2 and platform.pointers[count][0] == "down" and platform.pointers.back()[0] == "up", "Drag from inside corner %d stays with Gecko" % corner)
+		check(host.projection_scale == 1.0 and host.drag.is_empty(), "Page drag never becomes a resize")
+		host.update_pointer(hand, eye, outside, true)
+		host.update_pointer(other, eye, outside, false)
+		check(host._corner_hand == hand and host._corners.bracket.visible, "Only the pointed corner shows a bracket")
+		count = platform.pointers.size()
+		host.press_pointer(hand, eye, outside, true)
+		host.update_pointer(hand, eye, outside, true)
+		check(host.drag.get("kind") == host.PROJECTION_RESIZE and host.projection_scale == 1.0, "Press holds the initial size")
+		host.press_pointer(other, eye, inside, true)
+		host.release_pointer(other, eye, inside, true)
+		var toward: Vector3 = (host.page_world_point(Vector2(.5,.5) + side * .36) - eye).normalized()
+		host.update_pointer(hand, eye, toward, true)
+		host._process(0)
+		host.release_pointer(hand, eye, toward, true)
+		check(host.drag.is_empty() and platform.pointers.size() == count and host.projection_scale < .8, "Corner %d resizes without any page input" % corner)
+		check(host.page_frame().size.is_equal_approx(initial.size * host.projection_scale) and host.page_frame().pose.is_equal_approx(initial.pose), "Page scales around its own centre")
+		check(not host.toolbar_shown and not bar.visible and not host._corners.bracket.visible, "Dragging does not wake either toolbar")
+		var uv := Vector2(.82,.14)
+		var body: Vector3 = (host.page_world_point(uv) - eye).normalized()
+		host.press_pointer(hand, eye, body, true)
+		check(host.browser.hand == hand and host.browser.point.is_equal_approx(uv), "The same pixel is clickable on the smaller page")
+		host.release_pointer(hand, eye, body, true)
+		var small: float = host.projection_scale
+		main.hand_pointers[hand].ray = [eye, body]
+		check(main._begin_interface_move(hand, "grip_click") == "handled.browser_projection", "Grip on the projected page owns only its size")
+		main.interface_move.adjust_distance(Vector2.ZERO, .1)
+		main.hand_pointers[hand].ray = [eye, outside]
+		main._update_interface_move()
+		check(main._resize_gripped_browser(Vector2.LEFT, .1) and host.projection_scale < small, "Grip left shrinks the page even after leaving it")
+		check(main._resize_gripped_browser(Vector2.RIGHT, .1) and is_equal_approx(host.projection_scale, small), "Grip right restores the page")
+		main._finish_interface_move()
+		check(host.grip_capture.is_empty() and host.global_transform.is_equal_approx(chrome) and host.page_size == layout, "Grip leaves the near bar and CSS viewport unchanged")
+	var config := ConfigFile.new()
+	host._store_page_layout(config, 1.0)
+	var saved: float = host.projection_scale
+	host.projection_scale = 1.0
+	host._load_page_layout(config, host.layout_section())
+	check(host.projection_scale == saved, "Projection size is independent of floating scale")
+	var edge: Vector3 = (host.page_world_point(Vector2(.99,1.01)) - eye).normalized()
+	var now := Time.get_ticks_msec()
+	bar.observe_ray("right_hand", eye, edge, true, now)
+	bar.observe_ray("right_hand", eye, edge, true, now+500)
+	check(not bar.visible, "Dwelling by the lower corner does not open the footer")
+	host.press_pointer("right_hand", eye, edge, true)
+	host.update_pointer("right_hand", eye, edge, false)
+	check(host.drag.is_empty() and not host._corners.bracket.visible, "Loss of tracking cancels the drag")
+	host.press_pointer("right_hand", eye, edge, true)
+	var centre: Vector3 = (initial.pose.origin - eye).normalized()
+	host.update_pointer("right_hand", eye, centre, true)
+	check(host.projection_scale == .1, "Projection stops at the desktop minimum")
+	var wide: Vector3 = (initial.pose * Vector3(initial.size.x, -initial.size.y, 0) - eye).normalized()
+	host.update_pointer("right_hand", eye, wide, true)
+	check(host.projection_scale == 1., "Dragging out restores the full screen without overshoot")
+	host.release_pointer("right_hand", eye, wide, true)
+	host._open_cinema_toolbar()
+	host.refresh()
+	host._process(0)
 
 func check_cinema_toolbar(host: Node3D, platform: Object, eye: Vector3) -> void:
 	var browser: RefCounted = host.browser

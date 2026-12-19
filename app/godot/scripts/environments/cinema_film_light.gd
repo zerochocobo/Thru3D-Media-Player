@@ -53,6 +53,7 @@ var eye_buffer_interval_ms := EYE_BUFFER_INTERVAL_MS
 var layer_only_interval_ms := 0
 var _generation := 0
 var _session := -1
+var _movie := 0
 var _epoch := -1
 var _layer := false
 var _showing := false
@@ -135,16 +136,25 @@ func _interval() -> int:
 ## Advances smoothing and starts a sample when due. Returns true when colours changed.
 func update(delta: float, video: Node, active: bool, picture_fraction: float) -> bool:
 	if not enabled: return false
-	var showing: bool = active and video != null and video.media.state in ["playing", "paused", "ended"] \
+	if active and video != null and video.has_method("holding_seek_picture") and video.holding_seek_picture():
+		return false
+	var showing: bool = active and video != null and video.media.state in ["opening", "playing", "paused", "ended"] \
 		and not video.media.last_pair.is_empty()
 	if showing:
 		var pair: Dictionary = video.media.last_pair
 		var session := int(pair.get("session_id", -1))
+		var movie := int(pair.get("logical_session_id", 0))
 		var epoch := int(pair.get("source_epoch", -1))
 		var layer: bool = video._binding.layer
 		if not _showing or session != _session or epoch != _epoch or layer != _layer:
-			if _showing: _reset_source()
+			if _showing:
+				_reset_source()
+				# The new decoder's first colour read can lag behind its picture.
+				if movie > 0 and movie == _movie and session != _session:
+					_target = colors.duplicate()
+					if _flipped: _target.reverse()
 			_session = session
+			_movie = movie
 			_epoch = epoch
 			_layer = layer
 		# A paused picture can move from a wide screen to a taller one without
@@ -229,6 +239,7 @@ func _sample(video: Node) -> void:
 	else: image = await _eye_buffer_image(video, pair)
 	_busy = false
 	if generation != _generation or not enabled or not is_instance_valid(video): return
+	if video.has_method("holding_seek_picture") and video.holding_seek_picture(): return
 	var current: Dictionary = video.media.last_pair
 	if current.is_empty() or int(current.get("session_id", -1)) != _session or int(current.get("source_epoch", -1)) != _epoch \
 			or current.get("generation") != pair.get("generation") or video._binding.layer != layer: return

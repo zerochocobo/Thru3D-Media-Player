@@ -158,7 +158,8 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 	var photo: bool = row.get("kind", node.get("kind", "video")) == "image"
 	var uri := str(node.get("uri", row.get("uri", "")))
 	var bytes := size(int(node.get("size", row.get("size", -1)))) if not folder else ""
-	var modified := date(int(node.get("modified", row.get("modified", -1))))
+	# Only creation-ordered pages supply this display field. Keep modified for file identity.
+	var display_date := date(int(node.get("created", node.get("modified", row.get("modified", -1)))))
 	var duration := int(node.get("duration_ms", row.get("duration_ms", -1)))
 	var position_ms := int(node.get("position_ms", row.get("position_ms", 0)))
 	var local := local_record(catalog, uri)
@@ -191,12 +192,12 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 			var facts := facts_caption(node, uri, photo)
 			if not facts.is_empty(): parts.append(facts)
 	elif folder:
-		var count := int(node.get("child_count", -1))
+		var count := -1 if node.get("count_unsure", false) else int(node.get("child_count", -1))
 		if bool(node.get("volume", false)) and bool(node.get("removable", false)):
 			parts.append(I18n.t("App managed" if bool(node.get("managed_usb", false)) else "USB drive"))
 			parts.append(I18n.t("Read-only"))
 		elif count >= 0: parts.append(I18n.t("%d items") % count)
-		elif not modified.is_empty(): parts.append(modified)
+		elif not display_date.is_empty(): parts.append(display_date)
 	elif row.has("scene"):
 		var year := int(node.get("year", 0))
 		if year > 0: parts.append(str(year))
@@ -209,7 +210,7 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 		if duration > 0 and not photo: parts.append(time(duration))
 		var facts := facts_caption(node, uri, photo)
 		if not facts.is_empty(): parts.append(facts)
-		if not modified.is_empty(): parts.append(modified)
+		if not display_date.is_empty(): parts.append(display_date)
 	var status := ""
 	var ratio := -1.0
 	if not folder and not photo:
@@ -218,6 +219,15 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 			if duration > 0: ratio = clampf(float(position_ms) / duration, 0.0, 1.0)
 		elif local.is_empty() and node.get("watched", false): status = I18n.t("Watched")
 	var badges: Array[String] = []
+	# The JPG and HEIC of a shot have the same long stem. Keep their
+	# formats visible in both views even when the end of the title is clipped.
+	if photo and not folder:
+		var name := str(node.get("title",row.get("title",uri.get_file())))
+		if name.begins_with("Thru3D-"):
+			var ext := name.get_extension().to_upper()
+			if ext in ["JPG","HEIC"]:
+				badges.append(ext)
+				parts.push_front(ext)
 	if not bytes.is_empty(): badges.append(bytes)
 	if position_ms > 0 and not photo and not folder: badges.append(time(position_ms))
 	elif badges.is_empty() and duration > 0 and not photo and not folder: badges.append(time(duration))

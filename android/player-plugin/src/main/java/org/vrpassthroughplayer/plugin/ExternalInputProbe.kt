@@ -12,36 +12,86 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Observes keys, gamepads and mice as they reach the activity window, before Godot or the
- *  system fallback (volume) sees them. Only the gamepad assigned to a PC can consume events.
+ *  system fallback (volume) sees them. A live PC stream owns physical keyboards and mice.
  *  Evidence is codes and device
  *  classes only: printing keys are withheld and external device names are never recorded. */
 internal class ExternalInputProbe private constructor(
-    private val inner: Window.Callback, private val gamepad: PcGamepad, private val emit: (String) -> Unit) : Window.Callback by inner {
+    private val inner: Window.Callback, private val pc: PcConnection,
+    private val emit: (String) -> Unit) : Window.Callback by inner {
+    private val keyboard = pc.keyboard
+    private val gamepad = pc.gamepad
     private val axes = HashMap<String, Int>()
     private val hovered = HashMap<Int, Long>()
     private val positions = HashMap<Int, Pair<Float, Float>>()
+    private val touchpads = HashMap<Int, PcTouchpad>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (gamepad.capture(event)) return true
+        if (gamepad.capture(event) || keyboard.capture(event)) return true
+        // Android also synthesizes Back/Forward keys for some mouse buttons.
+        if (keyboard.routing() && event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+            (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_FORWARD)) return true
         if (event.repeatCount == 0) runCatching { emit(key(event).toString()) }
         return inner.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (gamepad.capture(event)) return true
+        if (touchpad(event)) return true
         runCatching { motion(event) }
+        if (event.mouseSource() && keyboard.routing()) return true
         return inner.dispatchGenericMotionEvent(event)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) gamepad.reset()
+        if (!hasFocus) { touchpads.clear(); positions.clear() }
+        pc.focus(hasFocus)
         inner.onWindowFocusChanged(hasFocus)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (gamepad.ownsDevice(event.deviceId)) return true
-        runCatching { if (event.isFromSource(InputDevice.SOURCE_MOUSE)) mouse(event) }
+        if (touchpad(event)) return true
+        if (event.mouseSource()) {
+            runCatching { mouse(event) }
+            if (keyboard.routing()) return true
+        }
         return inner.dispatchTouchEvent(event)
+    }
+
+    private fun MotionEvent.mouseSource() = isFromSource(InputDevice.SOURCE_MOUSE) ||
+        isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)
+
+    // Some keyboard covers expose Android mouse events, others a separate indirect touch surface.
+    // Do not interpret the headset touchscreen, XR taps or a controller touchpad as a PC mouse.
+    private fun touchpad(event: MotionEvent): Boolean {
+        if (event.mouseSource() || !event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return false
+        val id = event.deviceId
+        if (!keyboard.routing()) { touchpads.remove(id); return false }
+        val device = event.device ?: return false
+        if (!device.isExternal || device.isVirtual || PcGamepad.eligible(true,false,device.sources)) return false
+        fun payload(kind: String) = JSONObject().put("kind",kind).put("device",id)
+            .put("layer","android").put("pc_touchpad",true)
+        fun scroll(v: Float, h: Float) {
+            if (v.isFinite() && h.isFinite()) emit(payload("mouse_scroll").put("vertical",v.toDouble())
+                .put("horizontal",h.toDouble()).toString())
+        }
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            scroll(event.getAxisValue(MotionEvent.AXIS_VSCROLL),event.getAxisValue(MotionEvent.AXIS_HSCROLL))
+            return true
+        }
+        val count = event.pointerCount
+        if (count <= 0) return true
+        var x = 0f
+        var y = 0f
+        for (i in 0 until count) { x += event.getX(i); y += event.getY(i) }
+        val scale = device.getMotionRange(MotionEvent.AXIS_X,event.source)?.range?.takeIf { it > 0f }
+            ?.let { 1600f / it } ?: 1f
+        touchpads.getOrPut(id) { PcTouchpad() }.update(event.actionMasked, count, x * scale / count, y * scale / count,
+            event.buttonState, event.eventTime,
+            { mask -> emit(payload("mouse").put("buttons",mask).toString()) },
+            { dx,dy -> emit(payload("mouse_motion").put("dx",dx.toDouble()).put("dy",dy.toDouble()).toString()) },
+            ::scroll)
+        return true
     }
 
     /** Raw key and scan codes tell a vendor remap (PICO head control) from the key it replaced. */
@@ -53,7 +103,7 @@ internal class ExternalInputProbe private constructor(
         .put("canceled", event.isCanceled).put("system", event.isSystem)
 
     private fun motion(event: MotionEvent) {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
+        if (event.mouseSource()) return mouse(event)
         if (event.actionMasked != MotionEvent.ACTION_MOVE) return
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !event.isFromSource(InputDevice.SOURCE_GAMEPAD)) return
         for (axis in AXES) {
@@ -72,6 +122,7 @@ internal class ExternalInputProbe private constructor(
     private fun mouse(event: MotionEvent) {
         val action = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> "down"; MotionEvent.ACTION_UP -> "up"
+            MotionEvent.ACTION_CANCEL -> "cancel"
             MotionEvent.ACTION_BUTTON_PRESS -> "button_press"; MotionEvent.ACTION_BUTTON_RELEASE -> "button_release"
             MotionEvent.ACTION_SCROLL -> "scroll"
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> "move"
@@ -91,8 +142,15 @@ internal class ExternalInputProbe private constructor(
             if (now - (hovered[event.deviceId] ?: Long.MIN_VALUE / 2) < MOVE_INTERVAL_MS) return
             hovered[event.deviceId] = now
         }
+        // A touchpad presented as a mouse may deliver a tap as DOWN/UP with an empty mask.
+        val buttons = when {
+            action == "cancel" -> 0
+            action == "down" && event.buttonState == 0 && keyboard.routing() -> MotionEvent.BUTTON_PRIMARY
+            else -> event.buttonState
+        }
         emit(JSONObject().put("kind", "mouse").put("layer", "android").put("action", action)
-            .put("buttons", event.buttonState).put("source", sourceNames(event.source)).put("device", event.deviceId).toString())
+            .put("buttons", buttons)
+            .put("source", sourceNames(event.source)).put("device", event.deviceId).toString())
     }
 
     /** Relative counts of this batched move: they keep coming when the system cursor has hit the
@@ -104,6 +162,11 @@ internal class ExternalInputProbe private constructor(
             dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
         }
         dx += event.getAxisValue(MotionEvent.AXIS_RELATIVE_X); dy += event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE) && dx == 0f && dy == 0f) {
+            dx = event.x; dy = event.y
+            for (i in 0 until event.historySize) { dx += event.getHistoricalX(i); dy += event.getHistoricalY(i) }
+            return relativeOrPosition(dx, dy, null, 0f, 0f)
+        }
         val previous = positions.put(event.deviceId, event.x to event.y)
         return relativeOrPosition(dx, dy, previous, event.x, event.y)
     }
@@ -159,15 +222,19 @@ internal class ExternalInputProbe private constructor(
             return record
         }
 
-        fun install(activity: Activity, gamepad: PcGamepad, emit: (String) -> Unit) = activity.runOnUiThread {
+        fun install(activity: Activity, pc: PcConnection, emit: (String) -> Unit) = activity.runOnUiThread {
             val window = activity.window ?: return@runOnUiThread
             val current = window.callback ?: return@runOnUiThread
             if (current is ExternalInputProbe) return@runOnUiThread
-            window.callback = ExternalInputProbe(current, gamepad, emit)
+            val probe = ExternalInputProbe(current, pc, emit)
+            val keyboard = pc.keyboard
+            val gamepad = pc.gamepad
+            window.callback = probe
             val input = activity.getSystemService(InputManager::class.java) ?: return@runOnUiThread
             fun note(id: Int, action: String) {
                 val pad = input.getInputDevice(id) ?: return
                 gamepad.device(id,PcGamepad.eligible(pad.isExternal,pad.isVirtual,pad.sources))
+                keyboard.device(id,PcKeyboard.eligible(pad.isExternal,pad.isVirtual,pad.keyboardType,pad.sources))
                 runCatching { emit(device(pad,action).toString()) }
             }
             for (id in input.inputDeviceIds) note(id,"present")
@@ -175,6 +242,10 @@ internal class ExternalInputProbe private constructor(
                 override fun onInputDeviceAdded(id: Int) = note(id,"added")
                 override fun onInputDeviceRemoved(id: Int) {
                     gamepad.device(id,false)
+                    keyboard.device(id,false)
+                    probe.positions.remove(id)
+                    probe.touchpads.remove(id)
+                    probe.hovered.remove(id)
                     runCatching { emit(JSONObject().put("kind", "device").put("layer", "android").put("event", "removed").put("device", id).toString()) }
                 }
                 override fun onInputDeviceChanged(id: Int) = note(id,"changed")

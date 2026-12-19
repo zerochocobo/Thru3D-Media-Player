@@ -475,14 +475,14 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         return SubtitleExport.Target(path.substringAfterLast('/'), ::publish) { source, stop -> publish(source, stop, -1) }
     }
 
-    fun sidecarSubtitles(uri: String, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> {
+    fun sidecarSubtitles(uri: String, skip: (SidecarSubtitles.Track) -> Boolean, danmaku: SidecarDanmaku): List<SidecarSubtitles.Track> {
         val rest = uri.removePrefix("smb://")
         val server = server(rest.substringBefore('/'))
         val path = rest.substringAfter('/')
         val folder = path.substringBeforeLast('/', "")
         if (folder.isEmpty() && !server.host.contains('/')) return emptyList()
         val directory = "smb://${server.host}/" + if (folder.isEmpty()) "" else "$folder/"
-        return smbSubtitleTracks(path.substringAfterLast('/'), directory, connection(server), skip) { source, name ->
+        return smbSubtitleTracks(path.substringAfterLast('/'), directory, connection(server), skip, danmaku) { source, name ->
             streams().publish(source, name)
         }
     }
@@ -704,9 +704,10 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 
 internal fun smbSubtitleTracks(video: String, directory: String, connection: SmbConnection<CIFSContext>,
                                skip: (SidecarSubtitles.Track) -> Boolean = { false },
+                               danmaku: SidecarDanmaku? = null,
                                publish: (StreamSource, String) -> String): List<SidecarSubtitles.Track> {
     fun url(path: String): String = directory + if (path.isEmpty()) "" else "$path/"
-    return SidecarSubtitles.forDirectoryVideo(video, skip = skip,
+    return SidecarSubtitles.forDirectoryVideo(video, skip = skip, danmaku = danmaku,
         list = { path ->
             connection.read { current -> SmbClientPolicy.file(url(path), current).use { it.list().toList() } }
         },

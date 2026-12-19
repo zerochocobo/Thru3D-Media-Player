@@ -106,6 +106,41 @@ class DiscStreamRecoveryTest {
             assertArrayEquals(stream.copyOfRange(from.toInt(), stream.size), all(source, from, 777))
     }
 
+    /** Requests of the player end every 32 MiB; each must go on from what the one before had read. */
+    @Test fun requestsShareOneReadOfTheImage() {
+        val image = disc(); val plan = DiscStreamRecovery.plan(reads(image))!!
+        var opened = 0; var closed = 0; var bytes = 0L; var broken = false
+        val origin = memory(image)
+        val source = RecoveredDiscSource(object : StreamSource {
+            override val size = origin.size
+            override fun open(): StreamSource.Reader { opened++; val reader = origin.open(); return object : StreamSource.Reader {
+                override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
+                    if (broken) throw java.io.IOException("lost")
+                    return reader.read(offset, buffer, length).also { bytes += it }
+                }
+                override fun close() { closed++; reader.close() }
+            } }
+        }, plan)
+        val expected = all(RecoveredDiscSource(memory(image), plan)); val buffer = ByteArray(5000)
+        var at = 0
+        while (at < expected.size) source.open().use { reader ->
+            val end = minOf(at + 20_000, expected.size)
+            while (at < end) {
+                val n = reader.read(at.toLong(), buffer, minOf(buffer.size, end - at))
+                assertArrayEquals(expected.copyOfRange(at, at + n), buffer.copyOf(n)); at += n
+            }
+        }
+        assertEquals(1, opened); assertEquals(source.size, bytes)
+        // Back to another place: the same image reader, the right bytes.
+        source.open().use { assertEquals(buffer.size, it.read(192L, buffer, buffer.size)); assertArrayEquals(expected.copyOfRange(192, 192 + buffer.size), buffer) }
+        assertEquals(1, opened)
+        // Two at once do not share one; a failed one is not used again.
+        val one = source.open(); val two = source.open(); assertEquals(2, opened)
+        broken = true; assertTrue(runCatching { two.read(source.size - 192, buffer, 192) }.isFailure); two.close(); assertEquals(1, closed)
+        one.close(); source.close(); assertEquals(2, closed)
+        assertTrue(runCatching { source.open() }.isFailure)
+    }
+
     @Test fun aMissingEndIsLeftOut() {
         val image = disc()
         // The last run of the base view is at blocks 600 + 4*11 + 3.

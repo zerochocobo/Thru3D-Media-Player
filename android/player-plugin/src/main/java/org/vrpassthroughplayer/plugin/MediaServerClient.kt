@@ -477,7 +477,13 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
     fun bytes(uri: URI, limit: Int, json: JSONObject? = null, textSubtitle: Boolean = false,
         method: String = if (json == null) "GET" else "POST", form: String? = null,
         errorDetail: Boolean = false): ByteArray {
-        val c = open(uri, json = json, method = method, form = form, errorDetail = errorDetail)
+        return body(open(uri, json = json, method = method, form = form, errorDetail = errorDetail), limit, textSubtitle)
+    }
+    /** A poster's bytes. An Emby-compatible server may answer with the address it got the picture from; like a video's,
+     * it is followed without the account headers. */
+    fun picture(uri: URI, limit: Int): ByteArray = body(request(uri, null, null, "GET", null,
+        allowMediaRedirect = account.provider in setOf("emby", "jellyfin", "fnos")), limit)
+    private fun body(c: HttpURLConnection, limit: Int, textSubtitle: Boolean = false): ByteArray {
         try {
             mediaRequire(c.contentLengthLong <= limit, "Server response too large")
             if (textSubtitle) {
@@ -516,6 +522,9 @@ internal interface MediaLibraryClient {
         mediaRequire(tag.length <= 256 && width in 64..1024, "Invalid server request")
         return cover(id)
     }
+    /** Reads one picture; [read] fetches and decodes an address. A client may offer a second address for the same one. */
+    fun <T> readImage(id: String, type: String, index: Int, tag: String, width: Int, read: (URI) -> T): T =
+        read(image(id, type, index, tag, width))
     fun coverFallback(id: String): MediaCover? = null
     /** One seek-bar still for a position, from stills the server prepared in advance. */
     fun preview(request: JSONObject): JSONObject = MediaServerPreview.unavailable()

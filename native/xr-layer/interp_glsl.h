@@ -165,15 +165,51 @@
     "  if (lastPass) { sum *= 1.0 - smoothstep(2.4, 3.6, ink); own.w = texelFetch(searchResult, cell, 0).w; }\n" \
     "  result = vec4(sum / total, own.zw); }\n"
 
+// Where the motion found between two lumas cannot be believed, a cell of the field each: what lands there
+// halfway along each field is followed back to its own frame, as the picture in between does. 1 where the
+// two fields disagree by more than `apart` pixels of the luma and the pictures they bring differ by more
+// than `differ`. Either alone is common in pictures that look right: flat areas have no certain motion,
+// and what one frame hides is in one picture only.
+#define INTERP_CLASH_GLSL \
+    "#version 300 es\n" \
+    "precision highp float;\n" \
+    INTERP_EYE_GLSL \
+    "uniform sampler2D from; uniform sampler2D to; uniform sampler2D forward; uniform sampler2D backward;\n" \
+    "uniform vec2 size; uniform float apart; uniform float differ; in vec2 uv; out vec4 result;\n" \
+    "void main() { vec2 pixel = 1.0 / size; vec2 low = eye_low(uv), high = low + 1.0 / split;\n" \
+    "  vec2 cell = 0.5 / vec2(textureSize(forward, 0)), first = low + cell, last = high - cell;\n" \
+    "  vec2 f = textureLod(forward, uv, 0.0).xy; f = textureLod(forward, clamp(uv - 0.5 * f * pixel, first, last), 0.0).xy;\n" \
+    "  vec2 b = textureLod(backward, uv, 0.0).xy; b = textureLod(backward, clamp(uv - 0.5 * b * pixel, first, last), 0.0).xy;\n" \
+    "  vec2 lo = low + 0.5 * pixel, hi = high - 0.5 * pixel; float gap = 0.0;\n" \
+    "  for (int k = 0; k < 4; ++k) { vec2 at = uv + (vec2(float(k & 1), float(k >> 1)) * 4.0 - 2.0) * pixel;\n" \
+    "    gap += 0.25 * abs(textureLod(from, clamp(at - 0.5 * f * pixel, lo, hi), 0.0).r - textureLod(to, clamp(at - 0.5 * b * pixel, lo, hi), 0.0).r); }\n" \
+    "  result = vec4(length(f + b) > apart && gap > differ ? 1.0 : 0.0); }\n"
+
+// Whether a pair of frames shows as it is, the nearer frame at each moment, decided once for the pair in
+// one pixel: r 1 where it does, g the share of the picture that clashes (INTERP_CLASH_GLSL). That is
+// so across a cut (`cut`: the whole field's mean match above x, and above y of what standing still would
+// give) and where more than `hold`.x of the picture clashes: people who turn or rise fast then keep the
+// film's own rate for a moment instead of showing two or three faces. `hold`.y is the share that keeps
+// it so while the pair before did (`previous`, if it `follows`), so that motion does not come and go.
+#define INTERP_HOLD_GLSL \
+    "#version 300 es\n" \
+    "precision highp float;\n" \
+    "uniform sampler2D clash; uniform sampler2D previous; uniform sampler2D forward; uniform sampler2D backward;\n" \
+    "uniform bool follows; uniform vec2 hold; uniform vec2 cut; in vec2 uv; out vec4 result;\n" \
+    "void main() { float share = textureLod(clash, vec2(0.5), 16.0).r;\n" \
+    "  vec2 whole = max(textureLod(forward, vec2(0.5), 16.0).zw, textureLod(backward, vec2(0.5), 16.0).zw);\n" \
+    "  bool held = follows && texelFetch(previous, ivec2(0), 0).r > 0.5;\n" \
+    "  bool stays = (whole.x > cut.x && whole.x > cut.y * whole.y) || share > (held ? hold.y : hold.x);\n" \
+    "  result = vec4(stays ? 1.0 : 0.0, share, 0.0, 1.0); }\n"
+
 // The picture at `phase` between two frames (0: before, 1: after). Each frame's pixels move along its
 // own field: `forward` holds before's motion towards after, `backward` after's towards before. A pixel
 // here came from where the field of the pixel that lands here says, so each field is read twice. The two
 // are mixed by time and by how well the other one matched, which leaves what one frame hides to the
 // frame that shows it. Where neither matched (`doubt`: the match where trust starts to go and where it
 // is gone) and moving gained little over standing still (the field's w), the two frames cross-fade in
-// place, which reads as motion blur where moved guesses would tear. Across a cut (`cut`: the whole
-// field's mean match above x, and above y of what standing still would give) nothing moves: the nearer
-// frame shows as it is. A half-pixel margin keeps filtering inside the visible eye image,
+// place, which reads as motion blur where moved guesses would tear. Where the pair is held
+// (`held`: INTERP_HOLD_GLSL) nothing moves: the nearer frame shows as it is. A half-pixel margin keeps filtering inside the visible eye image,
 // including when the decoder allocated padded rows. For motion across the image boundary, fade
 // to the frame that still has real pixels instead of stretching the other one's edge.
 // `only` (1: before, 2: after) draws that frame as it is, and
@@ -183,8 +219,8 @@
     "#version 300 es\n" \
     "#extension GL_OES_EGL_image_external_essl3 : require\n" \
     "precision highp float;\n" \
-    "uniform samplerExternalOES before; uniform samplerExternalOES after; uniform sampler2D forward; uniform sampler2D backward;\n" \
-    "uniform vec2 scale; uniform vec2 size; uniform float phase; uniform vec2 cut; uniform vec2 doubt; uniform vec2 margin;\n" \
+    "uniform samplerExternalOES before; uniform samplerExternalOES after; uniform sampler2D forward; uniform sampler2D backward; uniform sampler2D held;\n" \
+    "uniform vec2 scale; uniform vec2 size; uniform float phase; uniform vec2 doubt; uniform vec2 margin;\n" \
     "uniform int only; uniform bool linear_output;\n" \
     INTERP_EYE_GLSL \
     "in vec2 uv; out vec4 result;\n" \
@@ -193,8 +229,7 @@
     "  if (only != 0) { result = shown(only == 1 ? texture(before, uv * scale).rgb : texture(after, uv * scale).rgb); return; }\n" \
     "  vec2 low = eye_low(uv); vec2 high = low + 1.0 / split;\n" \
     "  vec2 cell = 0.5 / vec2(textureSize(forward, 0)); vec2 first = low + cell; vec2 last = high - cell;\n" \
-    "  vec2 whole = max(textureLod(forward, vec2(0.5), 16.0).zw, textureLod(backward, vec2(0.5), 16.0).zw);\n" \
-    "  if (whole.x > cut.x && whole.x > cut.y * whole.y) { result = shown(phase < 0.5 ? texture(before, uv * scale).rgb : texture(after, uv * scale).rgb); return; }\n" \
+    "  if (texelFetch(held, ivec2(0), 0).r > 0.5) { result = shown(phase < 0.5 ? texture(before, uv * scale).rgb : texture(after, uv * scale).rgb); return; }\n" \
     "  vec4 f = texture(forward, clamp(uv, first, last)); f = texture(forward, clamp(uv - phase * f.xy * pixel, first, last));\n" \
     "  vec4 b = texture(backward, clamp(uv, first, last)); b = texture(backward, clamp(uv - (1.0 - phase) * b.xy * pixel, first, last));\n" \
     "  vec2 p = uv - phase * f.xy * pixel, q = uv - (1.0 - phase) * b.xy * pixel;\n" \

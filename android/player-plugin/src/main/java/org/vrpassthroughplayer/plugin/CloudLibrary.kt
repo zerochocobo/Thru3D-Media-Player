@@ -18,6 +18,7 @@ internal object CloudLibrary {
     private val activeStreams = HashMap<String, MutableList<Pair<LocalStreamServer, String>>>()
     private val metadata = HashMap<String, CloudMetadata>()
     private val playbackPages = CloudPlaybackPages()
+    private val covers = CloudCoverReads()
     private val playbackCompanions = HashMap<String, CloudPlaybackPages.Playback>()
 
     @Synchronized fun start(context: Context) {
@@ -205,7 +206,7 @@ internal object CloudLibrary {
         if (provider in setOf(CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("tree")
         if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("all")
     }
-    fun search(path: String, query: String, scope: String, kind: String, cursor: String, refresh: Boolean, http: CloudTransport = CloudHttp): JSONObject {
+    fun search(path: String, query: String, scope: String, kind: String, cursor: String, refresh: Boolean, http: CloudTransport = CloudHttp): JSONObject = covers.foreground {
         val (id, remote) = split(path)
         val account = credentials(id)
         require(query.isNotBlank() && query.codePointCount(0, query.length) <= 128 && kind in setOf("all", "video", "image", "folder", "subtitle")) { "Invalid search" }
@@ -221,7 +222,7 @@ internal object CloudLibrary {
         for (i in 0 until content.length()) {
             searchEntry(content.getJSONObject(i), path, kind)?.let { entries.put(it) }
         }
-        return JSONObject().put("path", path).put("query", query.trim()).put("scope", scope).put("kind", kind)
+        JSONObject().put("path", path).put("query", query.trim()).put("scope", scope).put("kind", kind)
             .put("cursor", cursor).put("next_cursor", data.optString("next_cursor")).put("limited", data.optBoolean("limited"))
             .put("entries", entries).put("search_scopes", searchScopes(account.getString("provider")))
     }
@@ -239,7 +240,7 @@ internal object CloudLibrary {
             .put("search_path", path).put("relative_path", location).put("size", item.optLong("size"))
     }
     private val legacySearch = CloudDirectorySearch()
-    fun resolveSearch(path: String, token: String, cancellation: CloudCancellation? = null): JSONObject {
+    fun resolveSearch(path: String, token: String, cancellation: CloudCancellation? = null): JSONObject = covers.foreground {
         val (id, remote) = split(path); val account = credentials(id)
         val data = if (OpenListBackend.supported(account.getString("provider"))) OpenListBackend.client(account).resolveSearch(remote, token, cancellation)
             else legacySearch.resolve(id, identity(account), token)
@@ -247,7 +248,7 @@ internal object CloudLibrary {
         val name = data.getString("name"); val destination = data.getString("path")
         require(CloudPaths.child(destination.substringBeforeLast('/').ifEmpty { "/" }, name) == destination)
         val full = "/$id" + destination
-        return JSONObject().put("title", name).put("id", full).put("container", data.getBoolean("is_dir"))
+        JSONObject().put("title", name).put("id", full).put("container", data.getBoolean("is_dir"))
             .put("cloud_id", data.optString("id")).put("sort_orders", sortOrders(account.getString("provider")))
             .put("kind", MediaKinds.fileNameKind(name)).put("uri", if (data.getBoolean("is_dir")) "" else CloudPaths.uri(full))
     }
@@ -255,11 +256,15 @@ internal object CloudLibrary {
         provider in setOf(CloudDrive.OPEN123, CloudDrive.THUNDER, CloudDrive.GUANGYA, CloudDrive.PIKPAK)
     fun sortOrders(provider: String): JSONArray {
         if (sourceOnly(provider)) return JSONArray(listOf("source"))
-        val orders = (CloudSortedPages.ORDERS + "source").filter { provider != CloudDrive.QUARK || !it.startsWith("size_") }
-        return JSONArray(if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV)) orders + orders.map { "mixed_$it" } else orders)
+        val orders = (CloudSortedPages.ORDERS + "source").filter { provider != CloudDrive.QUARK || !it.startsWith("size_") }.toMutableList()
+        if (provider == CloudDrive.CLIENT115) orders.addAll(CloudSortedPages.CREATION_ORDERS)
+        if (provider == CloudDrive.WEBDAV) return JSONArray(orders + orders.map { "mixed_$it" })
+        if (CloudDrive.direct115(provider)) return JSONArray(orders + orders.filterNot { it == "source" }.map { "mixed_$it" })
+        return JSONArray(orders)
     }
     fun effectiveOrder(provider: String, order: String): String =
-        if (sourceOnly(provider)) "source" else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
+        if (sourceOnly(provider) || (CloudDrive.direct115(provider) && order == "mixed_source")) "source"
+        else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
 
     fun browse(path: String, refresh: Boolean, offset: Int = 0, http: CloudTransport = CloudHttp, order: String = "", folderId: String = "", subtitlesOnly: Boolean = false, requestedSize: Int = CloudDrive.PAGE_SIZE): JSONObject = safe {
         val entries = JSONArray()
@@ -324,6 +329,7 @@ internal object CloudLibrary {
             .put("can_rename", client.canRename && file.canRename)
             .put("cloud_id", file.objectId).put("delete_effect", if (client.canDelete) "recycle" else "")
             .put("delete_reason", "File deletion unavailable for this source").apply {
+                if (file.created != null) put("created", file.created)
                 if (file.folder && (client.canDelete || client.canRename)) put("delete_uri", CloudPaths.uri(child))
                 if (file.folder && !subtitlesOnly && BlurayFolderImage.named(file.name)) put("disc_uri", CloudPaths.uri(child))
                 if (!file.folder) put("uri", CloudPaths.uri(child)).put("kind", MediaKinds.fileNameKind(file.name))
@@ -471,6 +477,46 @@ internal object CloudLibrary {
             catch (error: CloudFailure) { if (!listFallback || error.reason != "cloud_location_expired") throw error }
         }
         return client.findForPlayback(remote, selected)
+    }
+
+    /** Only an unambiguous member of the last page may be read. Never use the
+     * path-only fallback, discover siblings or publish a player stream. */
+    fun coverBytes(job: LocalThumbnailPrefetch.Work): ByteArray? {
+        val request = job.request
+        val (id, remote) = split(CloudPaths.path(request.uri))
+        val stop = CloudCancellation("cover", job.id)
+        return job.interruptible(stop::cancel) {
+            covers.ifIdle(stop) {
+                val account = credentials(id)
+                // MediaSources revokes the URL on close, but the record can outlive the lease.
+                if (synchronized(this) { activeStreams.values.any { urls -> urls.any { (server, url) -> server.hasSource(url) } } })
+                    return@ifIdle null
+                val page = playbackPages.forVideo(id, identity(account), remote)
+                val selected = page.cover(remote, request) ?: return@ifIdle null
+                val client = drive(account, stop, page.folderId)
+                if (client.canDelete && !selected.objectId.matches(Regex("[1-9][0-9]{0,127}"))) return@ifIdle null
+                job.stage = "cloud_lookup"
+                stop.checkActive()
+                // Legacy 115 already supplied the pick code in this row. find() could list again.
+                val file = if (client is OpenListBackend.Client) client.findArchiveForPlayback(remote, selected)
+                    else selected
+                if (file.size != selected.size || file.name != selected.name ||
+                    (selected.modified > 0 && file.modified > 0 && selected.modified != file.modified)) return@ifIdle null
+                stop.checkActive()
+                source(account, client, file, objectLookup = true).forCoverReading().use { source ->
+                    source.prepare()
+                    source.open().use { reader ->
+                        stop.attachAction(reader::close)
+                        try {
+                            val bytes = LocalThumbnailPrefetch.readPhotoBytes(reader, file.size, job)
+                            stop.checkActive()
+                            if (identity(credentials(id)) != identity(account)) return@ifIdle null
+                            bytes
+                        } finally { stop.detachAction() }
+                    }
+                }
+            }
+        }
     }
 
     /** Photos, preloads and previews each keep their own lease beside video and one another. */
@@ -641,12 +687,13 @@ internal object CloudLibrary {
         }
     }
 
-    fun sidecarSubtitles(uri: String, server: LocalStreamServer, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> = safe {
+    fun sidecarSubtitles(uri: String, server: LocalStreamServer, skip: (SidecarSubtitles.Track) -> Boolean,
+                         danmaku: SidecarDanmaku): List<SidecarSubtitles.Track> = safe {
         val (id, remote) = split(CloudPaths.path(uri))
         val account = credentials(id)
         val selected = companionSelection(id, account, remote) ?: return@safe emptyList()
         val client = drive(account, selected.cancellation, selected.page.folderId)
-        SidecarSubtitles.forCloud(remote, selected.automatic(client), skip) { publishCompanion(account, client, it, server, selected) }
+        SidecarSubtitles.forCloud(remote, selected.automatic(client), skip, danmaku) { publishCompanion(account, client, it, server, selected) }
     }
     fun sidecarAudio(uri: String, server: LocalStreamServer): List<SidecarAudio.Track> = safe {
         val (id, remote) = split(CloudPaths.path(uri))
@@ -802,7 +849,7 @@ internal object CloudLibrary {
         val file = client.find(remote)
         source(account, client, file)
     }
-    private inline fun <T> safe(block: () -> T): T = try { block() }
+    private fun <T> safe(block: () -> T): T = try { covers.foreground(block) }
         catch (error: CloudFailure) { throw error }
         catch (error: CloudLoginFailure) { throw error }
         catch (error: Exception) { throw CloudDiagnostics.failure("cloud.library", error) }

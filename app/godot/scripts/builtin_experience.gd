@@ -7,7 +7,9 @@ const PACK := "res://data/experience.dat"
 # Lists what the private copy holds; written only after every file verified.
 const STAMP := ".ready.json"
 
-var cache_dir := "user://builtin_experience"
+const CACHE_DIR := "user://builtin_experience"
+static var _extract_lock := Mutex.new()
+var cache_dir := CACHE_DIR
 var _catalog: Dictionary = {}
 var _task := -1
 var _paths := {}
@@ -37,6 +39,14 @@ func _finish() -> void:
 func title(language: String) -> String:
 	return str(_catalog.get("collection", {}).get(language, "Try Thru3D"))
 
+static func file_uri(path: String) -> String:
+	var encoded := path.uri_encode().replace("%2F", "/").replace("%3A", ":")
+	return ("file://" if path.begins_with("/") else "file:///") + encoded
+
+## The same private copy can also be opened from recents, without the guide or its row.
+static func owns(uri: String) -> bool:
+	return uri.begins_with("file://") and uri.begins_with(file_uri(ProjectSettings.globalize_path(CACHE_DIR)) + "/")
+
 func entries(language: String, books: bool) -> Array:
 	_finish()
 	var result := []
@@ -47,10 +57,7 @@ func entries(language: String, books: bool) -> Array:
 			if edition.locale == language: file = edition.file; break
 		if file.is_empty(): continue
 		var path := str(_paths.get(file, ""))
-		var uri := ""
-		if not path.is_empty():
-			var encoded := path.uri_encode().replace("%2F", "/").replace("%3A", ":")
-			uri = ("file://" if path.begins_with("/") else "file:///") + encoded
+		var uri := file_uri(path) if not path.is_empty() else ""
 		result.append({"title": item.title.get(language, item.title.en), "kind": item.kind,
 			"uri": uri, "size": _catalog.files[file].size, "enabled": not uri.is_empty(),
 			"experience_thumbnail": item.thumbnail, "experience_action": item.get("experience", "")})
@@ -75,7 +82,10 @@ func _prepare() -> void:
 		for file in [str(item.get("file", ""))] + item.get("editions", []).map(func(edition): return str(edition.file)):
 			if not file.is_empty(): digests[file] = str(_catalog.files[file].sha256)
 	for card in cards: digests[card] = str(_catalog.files[card].sha256)
+	# Two menus starting cold share the same temporary ZIP and stamp.
+	_extract_lock.lock()
 	var ready: Array = digests.keys() if _stamped(root, digests) else _extract(root, digests)
+	_extract_lock.unlock()
 	for file in ready: _paths[file] = root.path_join(file)
 	for card in cards:
 		if not _paths.has(card): continue
@@ -83,7 +93,9 @@ func _prepare() -> void:
 		if image: _images[card] = image
 
 func _stamped(root: String, digests: Dictionary) -> bool:
-	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(root.path_join(STAMP)))
+	var stamp := FileAccess.open(root.path_join(STAMP), FileAccess.READ)
+	if not stamp: return false
+	var saved: Variant = JSON.parse_string(stamp.get_as_text())
 	if not saved is Dictionary or saved != digests: return false
 	for file in digests:
 		var handle := FileAccess.open(root.path_join(file), FileAccess.READ)

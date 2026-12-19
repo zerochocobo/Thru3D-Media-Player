@@ -244,7 +244,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         } else args["IncludeItemTypes"] = when (request.optString("mode")) {
             "library" -> libraryTypes
             "photos" -> "Photo"
-            else -> "Movie,Episode,Video,Photo"
+            else -> foundTypes(request)
         }
         if (request.optString("mode") == "library" && request.optString("collection_type") == "movies") {
             // The movie wall lists films; collections and physical directories remain in folder browsing.
@@ -270,6 +270,20 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         return args
     }
+    /** The plain list is made of videos. What a search, a star or a filter points at may be what holds them:
+     * a series carries its own star, genres and actors, and its episodes carry none of these. */
+    private fun foundTypes(request: JSONObject): String {
+        val types = mutableListOf("Movie", "Episode", "Video", "Photo")
+        val favorites = request.optBoolean("favorites")
+        if (favorites || request.optString("q").isNotBlank()) {
+            types += listOf("Series", "BoxSet")
+            if (favorites) types += "Season"
+            // In a film or series library each folder only repeats the film or series in it.
+            if (account.provider != "fnos" && (favorites || request.optString("collection_type") !in setOf("movies", "tvshows")))
+                types += listOf("Folder", "PhotoAlbum")
+        } else if (listOf("genres", "tags", "performers", "studios").any { (request.optJSONArray(it)?.length() ?: 0) > 0 }) types += "Series"
+        return types.joinToString(",")
+    }
     override fun browse(request: JSONObject): JSONObject {
         val page = request.optInt("page", 1).coerceIn(1, 100000)
         if (account.provider == "fnos" && request.optString("mode") == "folders" && request.optString("parent_type") in setOf("Series", "Season")) {
@@ -282,8 +296,28 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             return unclassified(args, missing, page)
         }
         val (result, lean) = listing(args)
-        return result.getJSONArray("Items").mediaPage(result.getInt("TotalRecordCount"), page, "Id", ::summary)
-            .apply { if (lean) put("lean", true) }
+        val items = result.getJSONArray("Items")
+        val shown = if (request.optString("q").isBlank() || args["Recursive"] == false) items else withoutFilmFolders(items)
+        val (total, open) = pageTotal(result.getInt("TotalRecordCount"), args["StartIndex"] as Int, items.length())
+        return shown.mediaPage(total, page, "Id", ::summary).apply {
+            if (open) put("total_open", true)
+            if (shown !== items) put("filtered_out", items.length() - shown.length())
+            if (lean) put("lean", true)
+        }
+    }
+    /** Emby answers 0 as the size of a search for up to three characters, beside a full page of results. A size
+     * smaller than what has already arrived is no size: after a full page there may be one more. */
+    private fun pageTotal(reported: Int, start: Int, count: Int): Pair<Int, Boolean> {
+        val reached = start + count
+        return if (reported >= reached) reported to false else if (count >= 48) reached + 1 to true else reached to false
+    }
+    /** A search finds a film and the folder made for it, both by the same name; only the film is kept. */
+    private fun withoutFilmFolders(items: JSONArray): JSONArray {
+        fun path(item: JSONObject) = item.text("Path").replace('\\', '/').trimEnd('/')
+        val films = items.records().filter { it.optString("Type") == "Movie" }.map(::path).filter { it.isNotBlank() }
+            .flatMap { listOf(it, it.substringBeforeLast('/', "")) }.toSet()
+        val kept = items.objects().filterNot { it.optString("Type") == "Folder" && it.optInt("ChildCount") == 1 && path(it).isNotBlank() && path(it) in films }
+        return if (kept.size == items.length()) items else JSONArray(kept)
     }
     /** a NAS gave no byte within 15 seconds for a folder it lists by reading the disk; the sources and
      * streams asked for make it open every file. After a timeout a folder is asked once more for names alone, and
@@ -364,7 +398,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     override fun candidates(request: JSONObject): JSONObject {
         val kind = request.optString("kind")
         if (kind == "tags" && account.provider == "jellyfin") {
-            val args = linkedMapOf<String, Any>("UserId" to user(), "IncludeItemTypes" to "Movie,Episode,Video")
+            val args = linkedMapOf<String, Any>("UserId" to user(), "IncludeItemTypes" to "Movie,Series,Episode,Video")
             request.optString("library_id").takeIf { it.isNotBlank() }?.let { args["ParentId"] = rawId(it) }
             val tags = get("Items/Filters2", args).optJSONArray("Tags") ?: throw MediaServerFailure("Invalid server response")
             val q = request.optString("q").take(200)
@@ -379,7 +413,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             ?: throw MediaServerFailure("Server query unsupported")
         val page = request.optInt("page", 1).coerceIn(1, 100000)
         val args = linkedMapOf<String, Any>("UserId" to user(), "Recursive" to true,
-            "IncludeItemTypes" to "Movie,Episode,Video", "StartIndex" to (page - 1) * 48, "Limit" to 48,
+            "IncludeItemTypes" to "Movie,Series,Episode,Video", "StartIndex" to (page - 1) * 48, "Limit" to 48,
             "SortBy" to "SortName", "SortOrder" to "Ascending", "Fields" to "ItemCounts")
         val parent = request.optString("library_id")
         if (parent.isNotBlank()) args["ParentId"] = rawId(parent)
@@ -391,7 +425,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             JSONObject().put("id", if (kind in setOf("genres", "tags")) name else data.getString("Id"))
                 .put("name", name).put("count", if (data.has("ChildCount")) data.optInt("ChildCount") else -1)
         }
-        return JSONObject().put("entries", JSONArray(nodes)).put("total", result.optInt("TotalRecordCount", nodes.size)).put("page", page)
+        val (total, open) = pageTotal(result.optInt("TotalRecordCount", nodes.size), (page - 1) * 48, nodes.size)
+        return JSONObject().put("entries", JSONArray(nodes)).put("total", total).put("page", page).apply { if (open) put("total_open", true) }
     }
     override fun favorite(request: JSONObject): JSONObject {
         val id = mediaId(request.getString("scene_id")); val selected = request.getBoolean("favorite")
@@ -749,8 +784,23 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         mediaRequire(tag.length <= 256 && width in 64..1024, "Invalid server request")
         val args = if (original) linkedMapOf<String, Any>() else linkedMapOf<String, Any>("maxWidth" to width, "maxHeight" to width, "quality" to 85)
         if (tag.isNotBlank()) args["tag"] = tag
-        val suffix = if (account.provider == "fnos" && index == 0) "" else "/$index"
-        return account.endpoint("Items/${pathId(id)}/Images/$type$suffix?" + mediaQuery(args))
+        val plain = index == 0 && (account.provider == "fnos" || account.id in plainImages)
+        return account.endpoint("Items/${pathId(id)}/Images/$type${if (plain) "" else "/$index"}?" + mediaQuery(args))
+    }
+    /** A NAS's Emby-compatible server listed pictures and then refused every one. Emby takes the first
+     * picture with or without its number, fnOS only without; such a server may be the same, so a refused picture is
+     * asked for once more without it, and if that works so are this server's others. */
+    override fun <T> readImage(id: String, type: String, index: Int, tag: String, width: Int, read: (URI) -> T): T {
+        val numbered = image(id, type, index, tag, width)
+        try { return read(numbered) } catch (error: MediaServerFailure) {
+            val refused = error.httpStatus >= 400 || error.code == "Cover unavailable"
+            val address = numbered.toString(); val plain = address.replaceFirst("/Images/$type/0?", "/Images/$type?")
+            if (account.provider != "emby" || plain == address || !refused ||
+                error.code == "Server authentication required") throw error
+            try {
+                return read(URI(plain)).also { plainImages.add(account.id) }
+            } catch (second: MediaServerFailure) { error.addSuppressed(second); throw error }
+        }
     }
     private fun basename(path: String): String = if (path.startsWith("http://", true) || path.startsWith("https://", true))
         mediaAddress(path)?.path.orEmpty().substringAfterLast('/')
@@ -868,5 +918,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     private companion object {
         /** Folders that timed out with every field, for this run of the app. */
         val slowFolders: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        /** Servers that gave their first pictures only without a number, for this run of the app. */
+        val plainImages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     }
 }

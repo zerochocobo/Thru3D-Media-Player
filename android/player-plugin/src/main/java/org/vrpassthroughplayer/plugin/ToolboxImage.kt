@@ -8,6 +8,40 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.sqrt
 
+/** Space Pro SpatialML stretches the same field to the requested tensor size.
+ * The system photo comparison on swan shows square eyes, despite the reported
+ * fx/fy ratio. Copy rectified RGB rows without another lens transform. */
+internal object SpaceProPhoto {
+    const val SIDE = 2048
+    const val EYE_BYTES = SIDE * SIDE * 3
+
+    fun hasTexture(src: ByteBuffer, side: Int): Boolean {
+        require(side in 320..SIDE && src.remaining() == side*side*3)
+        // A new time stamp can precede usable pixels. Reject a constant plane
+        // without an exposure threshold that would exclude real dark scenes.
+        val start = src.position()
+        val spacing = side / 16
+        for (y in spacing/2 until side step spacing) {
+            for (x in spacing/2 until side step spacing) {
+                val i = start + (y*side+x)*3
+                if (src[i] != src[start] || src[i+1] != src[start+1] || src[i+2] != src[start+2]) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun copyEye(src: ByteBuffer, pair: ByteArray, right: Boolean, side: Int = SIDE): Boolean {
+        require(pair.size == 6*side*side)
+        if (!hasTexture(src, side)) return false
+        val row = side * 3
+        val offset = if (right) row else 0
+        for (y in 0 until side) src.get(pair, y*row*2 + offset, row)
+        return true
+    }
+}
+
 /** Pure image operations shared by the Android capture and export paths. */
 internal object ToolboxImage {
     // Keep the immediate viewer layout, embedded CaptureFormat and file name in sync.

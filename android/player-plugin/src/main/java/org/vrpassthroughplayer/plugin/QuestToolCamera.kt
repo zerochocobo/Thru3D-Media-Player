@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /** A short-lived PCA session. All Camera2 resources live on the same looper. */
-internal class QuestToolCamera(private val context: Context, private val stereo: Boolean) {
+internal class QuestToolCamera(private val context: Context, private val stereo: Boolean,
+                               private val photo: Boolean, private val high: Boolean) {
     private val thread = HandlerThread("ToolboxCamera")
     private lateinit var handler: Handler
     private lateinit var format: ToolFrameFormat
@@ -44,6 +45,7 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
             eyes[0].lens.addTo(finder, "", format.w, format.h)
             eyes[1].lens.addTo(finder, "right_", format.w, format.h)
             status.put("finder", finder)
+            status.put("eye_width", format.w).put("eye_height", format.h)
         }
         return status.toString()
     }
@@ -72,13 +74,21 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
         }
     }
 
-    fun take(): ByteArray {
+    @Synchronized fun take(): ByteArray {
         if (!running.get()) return ByteArray(0)
-        requested.set(true)
-        val latest = frame.getAndSet(null) ?: return ByteArray(0)
+        val latest = frame.getAndSet(null)
+        if (latest == null) {
+            requested.set(true)
+            return ByteArray(0)
+        }
         val age = SystemClock.elapsedRealtime()-latest.timeMs
-        if (age !in 0..350) return ByteArray(0)
+        if (!photo && age !in 0..350) return ByteArray(0)
         return format.stamp(latest.data, age)
+    }
+
+    @Synchronized private fun publish(current: Frame?) {
+        if (running.get()) frame.set(current)
+        requested.set(false)
     }
 
     fun stop() {
@@ -147,8 +157,10 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
             eye.correction = listOf(CaptureRequest.DISTORTION_CORRECTION_MODE_FAST,
                 CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY).firstOrNull { corrections?.contains(it) == true }
         }
-        val size = listOf(Size(1280,1280), Size(1280,960), Size(1728,1728)).firstOrNull { sizes?.contains(it) == true }
-            ?: return fail("unsupported","resolution")
+        val common = sizes.orEmpty().filter { it.width in 320..2048 && it.height in 240..2048 }
+        val size = if (high) common.maxByOrNull { it.width*it.height }
+            else listOf(Size(1280,1280), Size(1280,960), Size(1728,1728)).firstOrNull { it in common }
+        if (size == null) return fail("unsupported","resolution")
         format = ToolFrameFormat(size.width, size.height, eyes[0].lens, eyes.getOrNull(1)?.lens)
         for (eye in eyes) {
             if (!running.get()) return
@@ -213,7 +225,7 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
                     ready = true
                     status = json("ready")
                 }
-                if (!requested.getAndSet(false)) return
+                if (!requested.get()) return
                 // Most cameras timestamp against BOOTTIME. Some use MONOTONIC.
                 val ts = left.timestamp
                 val age = listOf(SystemClock.elapsedRealtimeNanos()-ts, System.nanoTime()-ts)
@@ -221,7 +233,7 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
                 val data = format.allocate()
                 write(left, data, format.offset)
                 if (right != null) write(right, data, format.offset+format.bytesPerEye)
-                if (running.get()) frame.set(Frame(data, lastFrame-age))
+                publish(Frame(data, lastFrame-age))
             } finally {
                 for (e in eyes) { e.pending?.close(); e.pending = null }
             }

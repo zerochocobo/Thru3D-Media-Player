@@ -9,6 +9,7 @@ const CONFIRM := 9104
 const CHECK_STATUS := 9105
 const FOLDERS_FIRST := 9106
 const SUBTITLES := 9107
+const FOLLOW_DEFAULT := 9108
 const SELECT_BASE := 9200
 const ORDER_BASE := 9120
 var menu: Node3D
@@ -70,16 +71,18 @@ func defaults() -> Dictionary:
 	var saved: Variant = orders.get("default", {})
 	return {"order": Order.normalize(saved.get("order", "name_asc")), "folders_first": bool(saved.get("folders_first", true))} if saved is Dictionary else {"order": "name_asc", "folders_first": true}
 
-func preferences() -> Dictionary:
-	var directories: Dictionary = orders.get("directories", {})
-	var saved: Variant = directories.get(scope(), {})
-	if saved is Dictionary and not saved.is_empty(): return saved
+func inherited_preferences() -> Dictionary:
 	var fallback := defaults()
 	# Preserve old source preferences on migration, until a global default is chosen.
 	if not orders.has("default"): fallback.order = Order.normalize(orders.get(str(menu.section), fallback.order))
 	# The media library's flat list starts with the newest files.
-	if menu.local_library.listing(): fallback.order = "modified_desc"
+	if not orders.has("default") and menu.local_library.listing(): fallback.order = "modified_desc"
 	return fallback
+
+func preferences() -> Dictionary:
+	var saved: Variant = orders.get("directories", {}).get(scope())
+	if saved is Dictionary and not saved.is_empty(): return saved
+	return inherited_preferences()
 
 func folders_first() -> bool:
 	return bool(preferences().get("folders_first", true))
@@ -92,8 +95,13 @@ func grouping_supported() -> bool:
 
 func save_preferences(value: Dictionary) -> void:
 	if not orders.get("directories") is Dictionary: orders["directories"] = {}
-	if orders.directories.get(scope(), {}) == value: return
-	orders.directories[scope()] = value.duplicate(true)
+	var key := scope()
+	if value.is_empty():
+		if not orders.directories.erase(key): return
+	else:
+		if orders.directories.get(key, {}) == value: return
+		orders.directories[key] = value.duplicate(true)
+	orders["manual_only"] = true
 	menu.setting_changed.emit("library_orders", orders.duplicate(true))
 
 func set_default(key: String, value: Variant) -> void:
@@ -105,7 +113,7 @@ func set_default(key: String, value: Variant) -> void:
 
 func settings_rows() -> Array:
 	var options: Array = []
-	for i in Order.ORDERS.size(): options.append({"value": Order.ORDERS[i], "label": Order.LABELS[i]})
+	for i in Order.DEFAULT_ORDERS.size(): options.append({"value": Order.ORDERS[i], "label": Order.LABELS[i]})
 	var sort_row: Dictionary = menu._choice_row("Default sort order", "library_default_order", defaults().order, options)
 	sort_row.dropdown = true
 	return [sort_row,
@@ -147,6 +155,7 @@ func _entry_state(entries: Array) -> String:
 func open_settings() -> void:
 	var context := {"section": menu.section, "tab": menu.tab, "compact": menu.compact,
 		"view_mode": menu.view_mode, "anchor": menu.capture_position(), "status": menu.status}
+	if menu.section == menu.Section.CLOUD: context.cloud_order = cloud_order()
 	menu.compact = false
 	menu._activate(menu.NAV_BASE + menu.Section.SETTINGS)
 	settings_return = context
@@ -159,6 +168,10 @@ func return_from_settings(redraw: bool = true) -> bool:
 	menu.section = context.section; menu.tab = context.tab; menu.compact = context.compact
 	menu.view_mode = context.view_mode; menu.status = context.status
 	menu._position_to_restore = context.anchor
+	if context.has("cloud_order") and context.cloud_order != cloud_order():
+		menu._position_to_restore = {}
+		menu.scroll = 0.0
+		menu._load_cloud(true, true)
 	if redraw: menu.refresh()
 	else: menu._rebuild_rows() # Dismissal must capture the restored files, not the Settings rows.
 	# Local capability flags must be read again after changing the global write gate.
@@ -166,7 +179,10 @@ func return_from_settings(redraw: bool = true) -> bool:
 	return true
 
 func order() -> String:
-	var value := Order.normalize(preferences().get("order", "name_asc"))
+	return _supported_order(preferences())
+
+func _supported_order(prefs: Dictionary) -> String:
+	var value := Order.normalize(prefs.get("order", "name_asc"))
 	if supports_order(value): return value
 	if not supports_order("name_asc") and supports_order("source"): return "source"
 	return "name_asc"
@@ -176,7 +192,8 @@ func sortable() -> bool:
 	return folder() or (menu.section == menu.Section.DLNA and not menu._dlna_server.is_empty())
 
 func supports_order(value: String) -> bool:
-	if menu.archives.browsing: return value in Order.ORDERS and value != "source"
+	if value.begins_with("created_") and (menu.archives.browsing or menu.section != menu.Section.CLOUD or menu.cloud_pagination.provider() != "115_client"): return false
+	if menu.archives.browsing: return value in Order.DEFAULT_ORDERS and value != "source"
 	if menu.section == menu.Section.DLNA: return value in ["name_asc", "name_desc"]
 	if menu.section == menu.Section.CLOUD and not menu._cloud_stack.is_empty():
 		var supported: Variant = menu._cloud_stack[0].get("sort_orders", Order.ORDERS)
@@ -185,6 +202,14 @@ func supports_order(value: String) -> bool:
 
 func load(value: Dictionary) -> void:
 	orders = value.duplicate(true)
+	if orders.get("manual_only", false): return
+	# Older builds copied the current default on every visit. Only a different
+	# choice is distinguishable from such a copy. Never prune new explicit pins.
+	var previous := defaults()
+	var directories: Dictionary = orders.get("directories", {})
+	for key in directories.keys():
+		if directories[key] == previous: directories.erase(key)
+	orders["manual_only"] = true
 
 func reset() -> void:
 	mover.dismiss()
@@ -315,36 +340,50 @@ func sort_rows() -> void:
 	if menu.section == menu.Section.CLOUD and not menu.archives.browsing: return
 	var selected_order := order()
 	var grouped := folders_first()
-	save_preferences({"order": selected_order, "folders_first": grouped})
 	menu.rows.sort_custom(func(a, b): return Order.before(a, b, selected_order, grouped))
 
+func _provider_grouping(value: String) -> bool:
+	return value == "source" and menu.cloud_pagination.provider() in ["115_open", "115_client"]
+
+func _cloud_request(value: String, priority: bool) -> String:
+	return value if priority or not grouping_supported() or _provider_grouping(value) else "mixed_" + value
+
+func follow_default() -> void:
+	var prefs := inherited_preferences()
+	_choose_order(_supported_order(prefs), prefs.folders_first, true)
+
 func choose_order(value: String, grouped: Variant = null) -> void:
+	if grouped != null and (not grouping_supported() or (menu.section == menu.Section.CLOUD and not menu.archives.browsing and _provider_grouping(value))): return
+	_choose_order(value, folders_first() if grouped == null else bool(grouped), false)
+
+func _choose_order(value: String, priority: bool, inherit: bool) -> void:
 	if not sortable() or not supports_order(value): return
-	if grouped != null and not grouping_supported(): return
-	var priority := folders_first() if grouped == null else bool(grouped)
 	if menu.section == menu.Section.CLOUD and not menu.archives.browsing:
+		if menu._cloud_busy: return
 		if not menu.PlatformMethods.supports(menu.platform, "media_cloud_sorted_page") and not menu.PlatformMethods.supports(menu.platform, "media_cloud_directory_page") and not menu.cloud_pagination.supported(): return
-		cloud_requested_order = value if priority or not grouping_supported() else "mixed_" + value
-		cloud_rollback = {"offsets": menu._cloud_offsets.duplicate(), "page": menu._cloud_page}
-		menu._cloud_positions.erase(menu._cloud_position_key())
+		cloud_requested_order = _cloud_request(value, priority)
+		cloud_rollback = {"offsets": menu._cloud_offsets.duplicate(), "page": menu._cloud_page, "inherit": inherit, "priority": priority}
 		menu._cloud_offsets.assign([0])
-		menu._load_cloud(false, false, 0)
+		menu._load_cloud(false, true, 0)
 	else:
-		save_preferences({"order": value, "folders_first": priority})
+		save_preferences({} if inherit else {"order": value, "folders_first": priority})
 		menu.scroll = 0.0
 	modal = ""; selected = ""
 	menu.refresh()
 	if menu.section != menu.Section.CLOUD or menu.archives.browsing: menu.directory_order_changed.emit()
 
 func commit_cloud(value: String) -> void:
+	var changed := not cloud_requested_order.is_empty()
 	cloud_committed_order = value; cloud_requested_order = ""
+	if changed and not value.is_empty():
+		menu._cloud_positions.erase(menu._cloud_position_key())
+		var prefs := {"order": Order.normalize(value.trim_prefix("mixed_")), "folders_first": bool(cloud_rollback.priority)}
+		save_preferences({} if cloud_rollback.inherit else prefs)
 	cloud_rollback = {}
-	if not value.is_empty():
-		save_preferences({"order": Order.normalize(value.trim_prefix("mixed_")), "folders_first": not value.begins_with("mixed_") if grouping_supported() else folders_first()})
 
 func cloud_order() -> String:
 	if not cloud_requested_order.is_empty(): return cloud_requested_order
-	return order() if folders_first() or not grouping_supported() else "mixed_" + order()
+	return _cloud_request(order(), folders_first())
 
 func cloud_failed() -> void:
 	if not cloud_rollback.is_empty():
@@ -358,6 +397,7 @@ func action(id: int) -> bool:
 		if modal == "copy": copier.action(id); return true
 		if modal == "rename": rename.action(id); return true
 		if id == CANCEL: modal = ""; menu.refresh_file_selection()
+		elif modal == "sort" and id == FOLLOW_DEFAULT: follow_default()
 		elif modal == "sort" and id == FOLDERS_FIRST: choose_order(order(), not folders_first())
 		elif modal == "sort" and id >= ORDER_BASE and id < ORDER_BASE + Order.ORDERS.size(): choose_order(Order.ORDERS[id - ORDER_BASE])
 		elif modal == "delete" and id == CONFIRM and idle() and plan_ready:
@@ -556,29 +596,48 @@ func pending_text() -> String:
 	if rename.request_id > 0: return "Checking…" if rename.phase == "input" else "Renaming…"
 	return "Reading folder contents…" if preparing else "Checking…" if checking else "Deleting…"
 
+func _draw_sort() -> void:
+	var cloud: bool = menu.section == menu.Section.CLOUD and not menu.archives.browsing
+	var ready: bool = not cloud or (not menu._cloud_busy and (menu.cloud_pagination.supported() or menu.PlatformMethods.supports(menu.platform, "media_cloud_sorted_page") or menu.PlatformMethods.supports(menu.platform, "media_cloud_directory_page")))
+	var pairs: Array[int] = []
+	for field in ["name_asc", "modified_desc", "created_desc", "size_desc"]:
+		if supports_order(field): pairs.append(Order.ORDERS.find(field))
+	var source := supports_order("source")
+	var selected_order := order()
+	var inherit: bool = not orders.get("directories", {}).has(scope())
+	var y := 0.065 * (pairs.size() + 2)
+	menu._set_backdrop(Vector2(1.12, y * 2 + 0.17), Vector2(0.13, 0))
+	menu._label(menu.I18n.t("Sort"), Vector3(0.13, y, 0.004), 25)
+	y -= 0.13
+	menu._button(FOLLOW_DEFAULT, menu.I18n.t("Follow default"), Vector2(-0.12 if source else 0.13, y), Vector2(0.46 if source else 0.96, 0.095), ready, "check" if inherit else "", inherit)
+	if source:
+		menu._button(ORDER_BASE + Order.ORDERS.find("source"), menu.I18n.t("Source order"), Vector2(0.38, y), Vector2(0.46, 0.095), ready, "", selected_order == "source")
+	for first in pairs:
+		y -= 0.13
+		var field: String = Order.ORDERS[first].get_slice("_", 0)
+		var available: bool = field in ["name", "created"] or menu.rows.any(func(row): return (field == "modified" or row.has("uri")) and int(row.get(field, -1)) >= 0)
+		for column in 2:
+			var i := first + column
+			if supports_order(Order.ORDERS[i]):
+				menu._button(ORDER_BASE + i, menu.I18n.t(Order.LABELS[i]), Vector2(-0.12 + column * 0.50, y), Vector2(0.46, 0.095), ready and available, "", selected_order == Order.ORDERS[i])
+	y -= 0.13
+	var grouping := grouping_supported() and not (cloud and _provider_grouping(selected_order))
+	var checked := grouping and folders_first()
+	menu._button(FOLDERS_FIRST, menu.I18n.t("Folders first"), Vector2(-0.055, y), Vector2(0.59, 0.09), grouping and ready, "check" if checked else "checkbox", checked)
+	if not grouping:
+		menu._buttons.back()["hover_disabled"] = true
+		menu._tips[FOLDERS_FIRST] = menu.I18n.t("Folder grouping is controlled by this source")
+	menu._button(CANCEL, menu.I18n.t("Close"), Vector2(0.44, y), Vector2(0.34, 0.09))
+
 func draw_modal() -> void:
 	if modal == "move": mover.draw(); return
 	if modal == "copy": copier.draw(); return
 	if modal == "rename": rename.draw(); return
-	var names_only: bool = modal == "sort" and menu.section == menu.Section.DLNA
-	var source_order: bool = menu.section == menu.Section.CLOUD and supports_order("source")
-	menu._set_backdrop(Vector2(1.12, 0.60 if names_only else 0.94 if modal == "delete" else 1.02 if source_order else 0.86), Vector2(0.13, 0))
+	if modal == "sort": _draw_sort(); return
+	menu._set_backdrop(Vector2(1.12, 0.94 if modal == "delete" else 0.86), Vector2(0.13, 0))
 	var remaining := maxi(1, deletions.size() - delete_index)
-	var heading := "Sort" if modal == "sort" else "Delete folder" if target.get("folder", false) else "Delete file"
-	menu._label(menu.I18n.t("Delete %d items?") % remaining if modal == "delete" and remaining > 1 else menu.I18n.t(heading), Vector3(0.13, 0.14 if names_only else 0.34, 0.004), 25)
-	if modal == "sort":
-		for i in Order.ORDERS.size():
-			if not supports_order(Order.ORDERS[i]): continue
-			var field: String = Order.ORDERS[i].get_slice("_", 0)
-			var available: bool = field in ["name", "source"] or menu.rows.any(func(row): return (field == "modified" or row.has("uri")) and int(row.get(field, -1)) >= 0)
-			if menu.section == menu.Section.CLOUD: available = available and (menu.PlatformMethods.supports(menu.platform, "media_cloud_sorted_page") or menu.PlatformMethods.supports(menu.platform, "media_cloud_directory_page"))
-			menu._button(ORDER_BASE + i, menu.I18n.t(Order.LABELS[i]), Vector2(-0.12 + (i % 2) * 0.50, 0.01 if names_only else 0.19 - (i / 2) * 0.135), Vector2(0.46, 0.095), available, "", order() == Order.ORDERS[i])
-		menu._button(FOLDERS_FIRST, menu.I18n.t("Folders first"), Vector2(0.13, -0.12 if names_only else -0.34 if source_order else -0.215), Vector2(0.80, 0.09), grouping_supported() and not menu._cloud_busy, "check" if folders_first() else "checkbox", folders_first())
-		if not grouping_supported():
-			menu._buttons.back()["hover_disabled"] = true
-			menu._tips[FOLDERS_FIRST] = menu.I18n.t("Folder grouping is controlled by this source")
-		menu._button(CANCEL, menu.I18n.t("Close"), Vector2(0.13, -0.23 if names_only else -0.45 if source_order else -0.335), Vector2(0.38, 0.08))
-		return
+	var heading := "Delete folder" if target.get("folder", false) else "Delete file"
+	menu._label(menu.I18n.t("Delete %d items?") % remaining if modal == "delete" and remaining > 1 else menu.I18n.t(heading), Vector3(0.13, 0.34, 0.004), 25)
 	var title: Label3D = menu._label(menu._fit_title(str(target.get("title", "")), "", 0.96, 22), Vector3(0.13, 0.21, 0.004), 22)
 	title.modulate = menu.ACCENT
 	var names := []

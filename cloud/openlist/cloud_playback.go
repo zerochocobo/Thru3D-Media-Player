@@ -228,10 +228,17 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		c.Status(http.StatusGone)
 		return
 	}
-	read := beginPlaybackRead(lease.mount)
+	coverRead := c.GetHeader("X-Thru3D-Cover-Read") == "1"
+	c.Request.Header.Del("X-Thru3D-Cover-Read")
+	readCtx, read := beginMediaRead(c.Request.Context(), lease.mount, coverRead)
+	if read == nil {
+		c.Status(http.StatusTooManyRequests)
+		return
+	}
 	defer read.end()
+	c.Request = c.Request.WithContext(readCtx)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-	archiveRead := c.Request.Header.Get("X-Thru3D-Archive-Read") == "1"
+	archiveRead := coverRead || c.Request.Header.Get("X-Thru3D-Archive-Read") == "1"
 	var trace *baiduProxyRange
 	if traceID != "" && !archiveRead {
 		trace = beginBaiduProxyRange(c.Request, storage.Config().Name, traceID)
@@ -259,6 +266,14 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		return
 	}
 	defer link.Close()
+	if coverRead {
+		// A preview must not fan out into provider chunks or a second WebDAV request.
+		if link.RangeReader != nil || lease.file.GetSize() > 4<<20 {
+			c.Status(http.StatusForbidden)
+			return
+		}
+		link.Concurrency, link.PartSize = 0, 0
+	}
 	selectedURL := link.URL
 	parted := link.Concurrency > 0 || link.PartSize > 0
 	if storage.GetStorage().ProxyRange && !archiveRead {
@@ -279,7 +294,7 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		// One connection passes the body straight through: what is written is what arrived.
 		writer.received = &lease.received
 	}
-	if !served && plain && hedgedPlayback(storage) {
+	if !served && plain && !coverRead && hedgedPlayback(storage) {
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
 	} else if !served {
 		proxied, cause := link, &partCause{}

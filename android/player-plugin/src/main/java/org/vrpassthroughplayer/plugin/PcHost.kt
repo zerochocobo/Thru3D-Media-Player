@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
@@ -18,6 +19,8 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.*
 
 internal object PcNative {
@@ -36,7 +39,79 @@ internal object PcNative {
     external fun gamepad(op: Int, flags: Int, lt: Int, rt: Int, x: Int, y: Int, rx: Int, ry: Int): Int
 }
 
-internal class PcProblem(val code: String) : Exception(code)
+// Only fixed labels go into the diagnostic log. Never log a URL, PIN or certificate.
+internal class PcProblem(val code: String, val reason: String = code) : Exception(code)
+
+internal object PcPairing {
+    private val uuid = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+    fun checkStatus(status: Int, secure: Boolean, kind: String) {
+        if (secure && status == 401) throw PcProblem("unpaired", "${kind}_401")
+    }
+
+    fun failure(e: Throwable): PcProblem = when (e) {
+        is PcProblem -> e
+        is SSLException -> PcProblem("tls", e.javaClass.simpleName)
+        is IOException -> PcProblem("network", e.javaClass.simpleName)
+        is UnsatisfiedLinkError -> PcProblem("unavailable")
+        else -> PcProblem("protocol", e.javaClass.simpleName)
+    }
+
+    // Provider exceptions may contain the address, request or certificate. Only
+    // emit a known category, even when the useful alert is several causes down.
+    fun tlsDetail(error: SSLException): String {
+        var next: Throwable? = error
+        repeat(6) {
+            val cause = next ?: return "other"
+            val text = cause.message.orEmpty().lowercase().replace('_',' ')
+            when {
+                "alert internal error" in text || "alert number 80" in text || "fatal alert: internal error" in text -> return "internal_error"
+                "certificate required" in text || "alert number 116" in text -> return "certificate_required"
+                "unknown ca" in text -> return "unknown_ca"
+                "bad certificate" in text -> return "bad_certificate"
+                "protocol version" in text -> return "protocol_version"
+                "connection reset" in text -> return "reset"
+                cause is java.io.EOFException || "unexpected eof" in text || "connection closed" in text -> return "closed"
+                cause is CertificateException -> return "certificate"
+                "alert handshake failure" in text || "alert number 40" in text || "fatal alert: handshake failure" in text -> return "handshake_failure"
+            }
+            next = cause.cause
+        }
+        return "other"
+    }
+
+    fun uid(info: JSONObject): String {
+        val id = info.optString("uniqueid").trim()
+        if (id.isEmpty() || id.length > 128) throw PcProblem("protocol", "missing_uid")
+        return id
+    }
+
+    // Called only over TLS pinned by the completed PIN challenge or the saved certificate.
+    // The unauthenticated discovery response cannot establish or supersede this identity.
+    fun verify(savedUid: String?, waitForHost: () -> Unit, readInfo: () -> JSONObject): JSONObject {
+        fun read(): JSONObject {
+            val info = readInfo()
+            val id = uid(info)
+            if (savedUid != null && savedUid != id && !(uuid.matches(id) && id.equals(savedUid, true))) {
+                throw PcProblem("identity", "verified_uid_changed")
+            }
+            when (info.optString("PairStatus")) {
+                "1" -> return info
+                "0" -> throw PcProblem("unpaired", "pair_status_0")
+                else -> throw PcProblem("protocol", "invalid_pair_status")
+            }
+        }
+        try {
+            return read()
+        } catch (e: Exception) {
+            // A host may still be publishing a new authorization. Retry only this
+            // read, never the PIN exchange, application launch or a changed peer.
+            if (savedUid != null || !(e is IOException || e is PcProblem && e.code == "unpaired")) throw e
+            waitForHost()
+            return read()
+        }
+    }
+}
 
 internal object PcEndpoint {
     fun valid(ip: String, port: Int): Boolean {
@@ -48,24 +123,49 @@ internal object PcEndpoint {
     }
 }
 
-internal class PcHost(val ip: String, val port: Int) {
-    init { if (!PcEndpoint.valid(ip, port)) throw PcProblem("address") }
+// A PIN succeeded but the pinned authorization read did not finish. The
+// error page's next Retry may resume this read, never launch or store a host.
+internal class PcPendingVerification(private val ip: String, private val port: Int,
+                                     private val identity: JSONObject) {
+    fun forRetry(operation: String, address: String, httpPort: Int): JSONObject? =
+        identity.takeIf { operation == "probe" && address == ip && httpPort == port }
+}
+
+internal class PcHost(val ip: String, val port: Int, private val saved: JSONObject? = null,
+                      private val trace: PcTrail.Attempt? = null, pending: JSONObject? = null) {
+    init {
+        if (!PcEndpoint.valid(ip, port)) throw PcProblem("address")
+        check(saved == null || pending == null)
+    }
     var securePort = 0
-    var uid = ""
     var name = ""
-    var identity = JSONObject()
+    // Keep the same client ID for discovery, pairing and authenticated requests.
+    val identity = saved ?: pending ?: JSONObject().put("id", UUID.randomUUID().toString().replace("-", "").take(16))
+    var stage = "probe"
+        private set
+    private var pairFailure: PcProblem? = null
+    private var probeUid = ""
+    @Volatile private var peerCheck = "pending"
     private var server = ""
-    private var tls: SSLSocketFactory? = null
+    private var newTlsFactory: (() -> SSLSocketFactory)? = null
     @Volatile private var current: HttpURLConnection? = null
-    @Volatile private var cancelled = false
-    fun cancel() { cancelled = true; current?.disconnect() }
+    private val stop = CountDownLatch(1)
+    private val cancelled get() = stop.count == 0L
+    fun cancel() { stop.countDown(); current?.disconnect() }
+
+    fun pendingVerification(problem: PcProblem): PcPendingVerification? {
+        if (saved != null || cancelled || identity.has("uid") || !identity.has("peer")) return null
+        if (stage != "serverinfo" && stage != "probe") return null
+        if (problem.code != "tls" && problem.code != "network") return null
+        return PcPendingVerification(ip, port, identity)
+    }
 
     private fun cert(pem: String) = CertificateFactory.getInstance("X.509")
         .generateCertificate(pem.byteInputStream()) as X509Certificate
 
     private fun pinPeer(peer: String) {
-        if (peer.isEmpty()) throw PcProblem("identity")
-        if (tls != null && peer == server) return
+        if (peer.isEmpty()) throw PcProblem("storage", "missing_peer")
+        if (newTlsFactory != null && peer == server) return
         val expected = cert(peer)
         val key = identity.getString("key").lineSequence().filterNot { it.startsWith("-") }.joinToString("")
         val rsa = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(Base64.decode(key, Base64.DEFAULT)))
@@ -78,16 +178,32 @@ internal class PcHost(val ip: String, val port: Int) {
             override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
             override fun checkClientTrusted(chain: Array<X509Certificate>, auth: String) = throw CertificateException()
             override fun checkServerTrusted(chain: Array<X509Certificate>, auth: String) {
-                if (chain.firstOrNull() != expected) throw CertificateException("PC identity changed")
+                if (chain.firstOrNull() != expected) {
+                    peerCheck = "mismatch"
+                    throw CertificateException("PC identity changed")
+                }
+                peerCheck = "matched"
             }
         }
-        tls = SSLContext.getInstance("TLS").apply { init(km.keyManagers, arrayOf(trust), SecureRandom()) }.socketFactory
+        // Connection: close does not reset TLS session state. Use the same identity
+        // and pinned peer but a new context for each request, including retries.
+        val managers = km.keyManagers
+        val random = SecureRandom()
+        newTlsFactory = {
+            SSLContext.getInstance("TLS").apply { init(managers, arrayOf(trust), random) }.socketFactory
+        }
         server = peer
     }
 
     private fun request(path: String, query: String, secure: Boolean, timeout: Int,
                         type: String = "", post: ByteArray? = null): ByteArray {
-        if (cancelled) throw PcProblem("cancelled")
+        val step = if (path == "/unpair") "cleanup" else stage
+        if (cancelled) {
+            trace?.note("skip stage=$step reason=cancelled")
+            throw PcProblem("cancelled")
+        }
+        val started = System.nanoTime()
+        trace?.note("request stage=$step tls=$secure timeout_ms=$timeout")
         val target = URL(if (secure) "https" else "http", ip, if (secure) securePort else port, path + "?" + query)
         val conn = target.openConnection(Proxy.NO_PROXY) as HttpURLConnection
         current = conn
@@ -100,9 +216,12 @@ internal class PcHost(val ip: String, val port: Int) {
             conn.setRequestProperty("Connection", "close")
             if (conn is HttpsURLConnection) {
                 val expected = cert(server)
-                conn.sslSocketFactory = tls ?: throw PcProblem("identity")
+                peerCheck = "pending"
+                conn.sslSocketFactory = newTlsFactory?.invoke() ?: throw PcProblem("tls")
                 conn.hostnameVerifier = HostnameVerifier { address, session ->
-                    address == ip && session.peerCertificates.firstOrNull() == expected
+                    val matches = session.peerCertificates.firstOrNull() == expected
+                    peerCheck = if (matches) "matched" else "mismatch"
+                    address == ip && matches
                 }
             }
             if (post != null) {
@@ -110,8 +229,14 @@ internal class PcHost(val ip: String, val port: Int) {
                 conn.setRequestProperty("Content-Type", type)
                 conn.outputStream.use { it.write(post) }
             }
-            if (conn.responseCode !in 200..299) throw PcProblem("protocol")
-            return conn.inputStream.use { from ->
+            val status = conn.responseCode
+            if (trace != null && conn is HttpsURLConnection) {
+                val client = runCatching { !conn.localCertificates.isNullOrEmpty() }.getOrNull()
+                trace.note("handshake stage=$step context=fresh peer=$peerCheck client_cert=$client")
+            }
+            PcPairing.checkStatus(status, secure, "http")
+            if (status !in 200..299) throw PcProblem("protocol", "http_$status")
+            val body = conn.inputStream.use { from ->
                 val bytes = ByteArrayOutputStream()
                 val chunk = ByteArray(8192)
                 while (true) {
@@ -122,23 +247,73 @@ internal class PcHost(val ip: String, val port: Int) {
                 }
                 bytes.toByteArray()
             }
+            trace?.note("reply stage=$step http=$status bytes=${body.size} ms=${(System.nanoTime()-started)/1_000_000}")
+            return body
+        } catch (e: Exception) {
+            val failure = when {
+                e is IOException && cancelled -> PcProblem("cancelled")
+                secure && e is IOException && peerCheck == "mismatch" -> PcProblem("identity", "certificate_changed")
+                else -> e
+            }
+            if (trace != null && e is SSLException) {
+                trace.note("handshake_failed stage=$step context=fresh peer=$peerCheck detail=${PcPairing.tlsDetail(e)}")
+            }
+            trace?.note("request_failed stage=$step reason=${PcPairing.failure(failure).reason} ms=${(System.nanoTime()-started)/1_000_000}")
+            throw failure
         } finally { conn.disconnect(); current = null }
     }
 
     // JNI calls this only while the upstream pairing context owns the request.
     fun exchange(path: String, query: String, temporary: String, timeout: Int,
-                 type: String, post: ByteArray?): ByteArray? = try {
-        if (temporary.isNotEmpty()) pinPeer(temporary)
-        request(path, query, temporary.isNotEmpty(), if (timeout <= 0) 120000 else timeout, type, post)
-    } catch (_: Exception) { null }
+                 type: String, post: ByteArray?): ByteArray? {
+        val cleanup = path == "/unpair"
+        val secure = temporary.isNotEmpty()
+        if (!cleanup) stage = when {
+            path == "/serverinfo" -> "pair_info"
+            secure -> "pair_challenge"
+            timeout <= 0 -> "wait_pin"
+            "&clientchallenge=" in query -> "client_challenge"
+            "&serverchallengeresp=" in query -> "server_response"
+            "&clientpairingsecret=" in query -> "client_proof"
+            else -> "pair_exchange"
+        }
+        return try {
+            if (secure) pinPeer(temporary)
+            // Zero means wait for the user to enter the PIN. Leaving the page
+            // cancels the connection. Other requests retain their finite timeouts.
+            val reply = request(path, query, secure, timeout.coerceAtLeast(0), type, post)
+            if (!cleanup && reply.isEmpty()) pairFailure = PcProblem("pair", "empty_reply")
+            // Sunshine can send an XML 401 inside HTTP 200 on the final challenge.
+            // Leave parsing of the actual challenge to the native pairing library.
+            if (!cleanup && (secure || trace != null)) {
+                val status = if (secure) rootStatus(reply) else runCatching { rootStatus(reply) }.getOrNull()
+                trace?.note("pair_xml stage=$stage status=${status ?: "unknown"}")
+                if (secure) PcPairing.checkStatus(status ?: 0, true, "xml")
+            }
+            reply
+        } catch (e: Exception) {
+            if (!cleanup) pairFailure = PcPairing.failure(e)
+            null
+        }
+    }
+
+    private fun rootStatus(data: ByteArray): Int? {
+        val p = parser(data)
+        if (p.nextTag() != XmlPullParser.START_TAG || p.name != "root") return null
+        return p.getAttributeValue(null,"status_code")?.toIntOrNull()
+    }
+
+    private fun parser(data: ByteArray) = Xml.newPullParser().apply {
+        setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+        setInput(data.inputStream(), "UTF-8")
+    }
 
     private fun xml(path: String, secure: Boolean, params: String = ""): JSONObject {
-        val client = identity.optString("id", "0123456789ABCDEF")
+        stage = if (secure) path else "probe"
+        val client = identity.getString("id")
         val data = request("/" + path, "uniqueid=" + client + "&uuid=" + UUID.randomUUID() + params,
             secure, if (path == "serverinfo") 3500 else 15000)
-        val p = Xml.newPullParser()
-        p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
-        p.setInput(data.inputStream(), "UTF-8")
+        val p = parser(data)
         val root = JSONObject()
         val apps = JSONArray()
         var app: JSONObject? = null
@@ -150,7 +325,10 @@ internal class PcHost(val ip: String, val port: Int) {
                 XmlPullParser.START_TAG -> {
                     text = ""
                     if (p.depth == 1) {
-                        ok = p.name == "root" && p.getAttributeValue(null,"status_code") == "200"
+                        val status = p.getAttributeValue(null,"status_code")?.toIntOrNull()
+                        trace?.note("xml stage=$stage status=${status ?: "unknown"}")
+                        if (p.name == "root") PcPairing.checkStatus(status ?: 0, secure, "xml")
+                        ok = p.name == "root" && status == 200
                         if (!ok) throw PcProblem(if (path == "launch" || path == "resume") "launch" else "protocol")
                     }
                     if (p.name == "App") app = JSONObject()
@@ -170,34 +348,51 @@ internal class PcHost(val ip: String, val port: Int) {
     fun probe(): PcHost {
         val info = xml("serverinfo", false)
         securePort = info.optInt("HttpsPort", port - 5)
-        uid = info.optString("uniqueid")
-        if (securePort !in 1..65535 || uid.isBlank() || uid.length > 128 || !info.has("appversion")) throw PcProblem("protocol")
+        probeUid = PcPairing.uid(info)
+        trace?.note("probe default_port=${port == 47989} https_advertised=${info.has("HttpsPort")} saved_uid_match=${saved?.let { it.optString("uid") == probeUid } ?: "na"}")
+        if (securePort !in 1..65535 || !info.has("appversion")) throw PcProblem("protocol")
         name = info.optString("hostname", ip).filter { it >= ' ' }.take(48)
         return this
     }
 
     fun pair(pin: String) {
+        check(saved == null && !identity.has("peer"))
+        stage = "credentials"
         val keys = PcNative.identity() ?: throw PcProblem("pair")
-        identity = JSONObject().put("id", UUID.randomUUID().toString().replace("-", "").take(16))
-            .put("cert", keys[0]).put("key", keys[1])
+        identity.put("cert", keys[0]).put("key", keys[1])
         val status = PcNative.pair(this, pin, keys[0], keys[1], identity.getString("id"))
-        if (status != 0 || server.isEmpty()) throw PcProblem(when(status) {
-            -2 -> "pin_error"; -6 -> "busy"; else -> "pair"
-        })
-        identity.put("peer",server).put("uid",uid)
-        verified()
+        trace?.note("pair_done stage=$stage native=$status peer_received=${server.isNotEmpty()}")
+        if (status != 0 || server.isEmpty()) {
+            throw pairFailure ?: PcProblem(when(status) {
+                -2 -> "pin_error"; -6 -> "busy"; else -> "pair"
+            }, "native_$status")
+        }
+        identity.put("peer",server)
     }
 
     fun verified(): JSONObject {
-        if (identity.optString("uid") != uid) throw PcProblem("identity")
+        stage = "pin_peer"
         pinPeer(identity.getString("peer"))
-        val info = xml("serverinfo", true)
-        if (info.optString("uniqueid") != uid || info.optInt("PairStatus") != 1) throw PcProblem("identity")
+        val info = PcPairing.verify(saved?.getString("uid"), waitForHost = {
+            trace?.note("retry stage=serverinfo delay_ms=1500")
+            android.util.Log.i("Thru3D-PC", "Retrying verification after PIN")
+            if (stop.await(1500, TimeUnit.MILLISECONDS)) throw PcProblem("cancelled")
+        }) {
+            val reply = xml("serverinfo", true)
+            val uid = reply.optString("uniqueid").trim()
+            val paired = when (reply.optString("PairStatus")) {
+                "1" -> "yes"
+                "0" -> "no"
+                else -> "unknown"
+            }
+            trace?.note("verified_reply paired=$paired uid_present=${uid.isNotEmpty()} probe_uid_match=${uid == probeUid} saved_uid_match=${saved?.let { it.optString("uid") == uid } ?: "na"}")
+            reply
+        }
+        if (saved == null) identity.put("uid", PcPairing.uid(info))
         return info
     }
 
     fun apps(): JSONArray {
-        verified()
         val entries = xml("applist",true).getJSONArray("apps")
         val result = JSONArray()
         for (i in 0 until minOf(128, entries.length())) {
@@ -208,8 +403,7 @@ internal class PcHost(val ip: String, val port: Int) {
         return result
     }
 
-    fun launch(appId: Int, width: Int, height: Int, bitrate: Int, resume: Boolean, hevc: Boolean): Int {
-        val info = verified()
+    fun launch(info: JSONObject, appId: Int, width: Int, height: Int, bitrate: Int, resume: Boolean, hevc: Boolean): Int {
         val running = info.optInt("currentgame")
         if (running != 0 && (running != appId || !resume)) throw PcProblem("busy")
         if (resume && running == 0) throw PcProblem("ended")

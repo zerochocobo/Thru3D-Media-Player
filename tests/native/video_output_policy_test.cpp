@@ -135,6 +135,17 @@ int main() {
     assert(!retry.ready(5, 3, 4, 2500000)); // A newer seek supersedes the retry.
     retry = {};
     assert(!retry.ready(5, 3, 5, 3500000)); // The internal retry cannot arm another retry.
+    quest::FrameStepWatch step;
+    assert(!step.active() && !step.poll(false, true, 5000000)); // Ordinary playback is never touched.
+    step.issue(1000000);
+    assert(step.active() && !step.poll(false, false, 1010000)); // Still on its way to the next frame.
+    assert(!step.poll(true, false, 1050000) && !step.active()); // MPV paused again by itself.
+    step.issue(1000000);
+    assert(step.poll(false, true, 1010000) && !step.active()); // Out of data: pause rather than play on later.
+    step.issue(1000000);
+    assert(!step.poll(false, false, 2999999) && step.poll(false, false, 3000000) && !step.active());
+    step.issue(0);
+    assert(step.active()); step.cancel(); assert(!step.active() && !step.poll(false, true, 9000000));
     using quest::layer_video_chain_failed;
     const auto failure = "Could not initialize video chain.\n";
     assert(layer_video_chain_failed(true, false, true, "cplayer", failure));

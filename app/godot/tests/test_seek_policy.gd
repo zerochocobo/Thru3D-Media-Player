@@ -68,9 +68,9 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func check_step_slider(library: Node3D, main: Node3D) -> void:
-	check(library.rows[1].key == Step.KEY and library.rows[1].span == Vector3(3, 30, 1) and library.rows[1].value == 10,
-		"Seek step appears immediately below precision, defaults to 10s and permits each second from 3 to 30")
-	for seconds in [3, 7, 30]:
+	check(library.rows[1].key == Step.KEY and library.rows[1].span == Vector3(1, 30, 1) and library.rows[1].value == 10,
+		"Seek step appears immediately below precision, defaults to 10s and permits each second from 1 to 30")
+	for seconds in [1, 3, 7, 30]:
 		var target: int = -1
 		for candidate in library.choices.targets:
 			var item: Dictionary = library.choices.targets[candidate]
@@ -78,7 +78,7 @@ func check_step_slider(library: Node3D, main: Node3D) -> void:
 		check(target >= 0, "Seek step has a ray-operable slider")
 		if target < 0: return
 		var slider: Dictionary = library.choices.sliders[target]
-		var point: Vector3 = slider.node.to_global(Vector3(slider.left + slider.width * (seconds - 3.0) / 27.0, 0, 1))
+		var point: Vector3 = slider.node.to_global(Vector3(slider.left + slider.width * (seconds - 1.0) / 29.0, 0, 1))
 		library.press_pointer("left_hand", point, -library.global_basis.z, true)
 		check(library.has_pointer_capture(), "Adjusting step captures the pointer")
 		library.release_pointer("right_hand", point, -library.global_basis.z, true)
@@ -96,7 +96,7 @@ func check_step_slider(library: Node3D, main: Node3D) -> void:
 	for invalid in [null, "bad", NAN, INF, {}, true]:
 		main._on_setting_changed(Step.KEY, invalid)
 		check(Step.seconds(main.settings) == 10, "Malformed values safely fall back to default")
-	for pair in [[-20, 3], [300, 30], [6.6, 7]]:
+	for pair in [[-20, 1], [300, 30], [6.6, 7]]:
 		main._on_setting_changed(Step.KEY, pair[0])
 		check(Step.seconds(main.settings) == pair[1], "Preference is bounded and rounded to whole seconds")
 	main._on_setting_changed(Step.KEY, 10)
@@ -134,6 +134,11 @@ func _run() -> void:
 	video.seek_relative(-3000)
 	check(bridge.revisions.back() == [7, 3033, false] and bridge.forwards.back() == false, "A speed-mode skip back keeps the keyframe before the target")
 	clear_pending(video)
+	for delta in [1000, 2000, -1000, -2000]:
+		video.control.observe(6033, 60000)
+		video.seek_relative(delta)
+		check(bridge.revisions.back() == [7, 6033 + delta, true] and bridge.forwards.back() == false, "A step under 3 s lands precisely in speed mode too: %d" % delta)
+		clear_pending(video)
 	main._on_setting_changed("seek_mode", Policy.EXACT)
 	video.open_local(uri, "Movie", 12000, false)
 	check(bridge.opens.back() == [uri, 12000, true], "Precise preference propagates to initial/resumed opening")

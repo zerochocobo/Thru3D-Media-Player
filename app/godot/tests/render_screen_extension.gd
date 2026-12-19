@@ -15,6 +15,9 @@ class Player extends Node:
 	var _flat := {"size": Vector2(16.0/9.0,1.0)}
 	var screen_curve := 0.0
 	var feather := 0.0
+	var held := false
+	func holding_seek_picture() -> bool: return held
+	func active_mirror() -> Vector2i: return Vector2i.ZERO
 	func screen_feather_active() -> bool: return feather > 0.0
 	func screen_halo(peak: float, _plain_camera := false) -> Dictionary:
 		return {"edge": Vector2(.06, feather), "overlay": true} if feather > 0.0 and peak > 0.0 else {}
@@ -46,6 +49,51 @@ func capture() -> Image:
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	return view.get_texture().get_image()
+
+func check_seek_strips(layer: bool, radial: bool) -> void:
+	var style := "layer=%s radial=%s" % [layer, radial]
+	var ext := lamp._extension
+	var binding := player._binding
+	var pic := Image.create_empty(320,180,false,Image.FORMAT_RGBA8)
+	pic.fill(Color.RED)
+	var texture := ImageTexture.create_from_image(pic)
+	player.screen_curve = 0.
+	player.material.set_shader_parameter("source_size", Vector2(320,180))
+	player.material.set_shader_parameter("stereo_sbs", not layer)
+	binding.layer = layer
+	binding.warped = not layer
+	binding.color_rid = texture.get_rid()
+	var pair := {"session_id":10, "logical_session_id":5, "width":320, "height":180, "pts_us":5000}
+	player.media = {"state":"paused", "last_pair":pair}
+	lamp.set_extension(true,.55,1.,radial)
+	lamp.update(.5,player,true,0.)
+	if layer:
+		lamp._apply(await lamp._sample_light(pic.duplicate(),true,pair),"layer")
+		lamp.update(.5,player,true,0.)
+	var before := (await capture()).get_pixel(500,140)
+	check(before.r > .8 and before.a > .5, "Lit before seek " + style)
+	player.held = true
+	player.media = {"state":"opening", "last_pair":{}}
+	pic.fill(Color.BLUE)
+	texture.update(pic)
+	for i in 2:
+		lamp.update(1.,player,true,0.)
+		var held := (await capture()).get_pixel(500,140)
+		check(ext.visible and held == before and binding._consumers.is_empty(), "Keep rendered strips without a lease " + style)
+	player.held = false
+	pair.session_id = 11
+	player.media.last_pair = pair
+	lamp.update(.01,player,true,0.)
+	if layer:
+		check((await capture()).get_pixel(500,140) == before, "No gap while the new layer copy is pending " + style)
+		lamp._apply(await lamp._sample_light(pic.duplicate(),true,pair),"layer")
+		lamp.update(.01,player,true,0.)
+	var after := (await capture()).get_pixel(500,140)
+	check(after.b > .8 and after.a == before.a, "Replace strips at full opacity after seek " + style)
+	player.media = {"state":"closed", "last_pair":{}}
+	lamp.update(.01,player,true,0.)
+	check(not ext.visible and not ext._copy and binding._consumers.is_empty(), "Close clears strips " + style)
+	binding.color_rid = RID()
 
 ## Single-pixel edges expose any blur, black-bar bleed or accidental row mixing.
 func check_radial(camera: Camera3D) -> void:
@@ -398,6 +446,9 @@ func run() -> void:
 		check(halo.get_pixel(900,288).r > .28, "Gray halo still bright at half a screen height")
 	player._binding.color_rid = RID()
 	player._binding.alpha_rid = RID()
+	for layer in [true,false]:
+		for radial in [false,true]:
+			await check_seek_strips(layer,radial)
 	lamp.release()
 	view.queue_free()
 	await process_frame

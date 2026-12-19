@@ -10,6 +10,7 @@ const TITLE := "4K full resolution"
 const HINT := "4K videos keep their full detail in 2D to 3D: each eye 3840 wide instead of 2560. Uses more GPU, so playback may drop frames."
 ## Sources wider than this are drawn smaller without the setting; it changes nothing for the rest.
 const LIMITED_WIDTH := 2560
+const FULL_WIDTH := 3840
 
 ## Default to full size only on Adreno 7xx and newer. Only a manual choice is saved.
 static func load_enabled(settings: ConfigFile, gpu_default: bool) -> bool:

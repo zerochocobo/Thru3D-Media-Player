@@ -73,3 +73,7 @@ Find your Komga server on the local network or enter its address and sign in. Br
 Open **Settings → Network** for connection status and a speed test. Browsing and playback have separate settings for HTTP proxies without authentication. Local network bypass and direct connections by hostname, IP address or CIDR are available. Restart the app after changing these settings. Cloud drive downloads use independent connections. Browser sign-in does not determine how a drive connects for file transfers.
 
 For Emby, Jellyfin and fnOS Media, the player can ask the server to relay a remote source when it fails to respond or returns HTTP 502, 503 or 504. Playback rules apply to the headset’s connection to the media server. The server controls its own connection to the remote source.
+
+## Search and favorites
+
+Emby, Jellyfin and fnOS search across the current server even when you start from a single library. Search results and favorites can include series and collections. Open a series to browse its seasons without filtering them by the original search. Returning takes you back to the library where you started. When the server omits a reliable total, the player can continue loading pages beyond the first batch.

@@ -16,6 +16,33 @@ import java.util.concurrent.atomic.AtomicInteger
 class CloudStreamSourceTest {
     private val bytes = ByteArray(700000) { (it % 251).toByte() }
     private fun localConnection(uri: URI) = uri.toURL().openConnection() as HttpURLConnection
+    @Test fun coverUsesOneContinuousRangeAndNeverRetriesADenial() {
+        for (status in listOf(206, 403, 429, 503)) {
+            val requests = AtomicInteger()
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/cover") { exchange ->
+                requests.incrementAndGet()
+                assertEquals("1", exchange.requestHeaders.getFirst("X-Thru3D-Cover-Read"))
+                assertEquals("bytes=0-${bytes.lastIndex}", exchange.requestHeaders.getFirst("Range"))
+                if (status == 206) exchange.responseHeaders.add("Content-Range", "bytes 0-${bytes.lastIndex}/${bytes.size}")
+                exchange.sendResponseHeaders(status, if (status == 206) bytes.size.toLong() else 0L)
+                if (status == 206) exchange.responseBody.use { it.write(bytes) }
+                exchange.close()
+            }
+            server.start()
+            val link = CloudLink("http://127.0.0.1:${server.address.port}/cover") { emptyMap() }
+            val job = LocalThumbnailPrefetch.Work(1, LocalThumbnailPrefetch.Request("cloud://album/cover.jpg", "image", 0, 1, emptyList()))
+            try {
+                CloudStreamSource(bytes.size.toLong(), { link }, linkConnection = { uri, _ -> localConnection(uri) }).forCoverReading().use { source ->
+                    source.open().use { reader ->
+                        val result = runCatching { LocalThumbnailPrefetch.readPhotoBytes(reader, source.size, job) }
+                        if (status == 206) assertArrayEquals(bytes, result.getOrThrow()) else assertTrue(result.isFailure)
+                    }
+                }
+                assertEquals(1, requests.get())
+            } finally { server.stop(0) }
+        }
+    }
     @Test fun rangeConnectionsUseTheSelectedLinkWithoutRepeatingMetadataResolution() {
         val resolutions = AtomicInteger()
         val requests = AtomicInteger()

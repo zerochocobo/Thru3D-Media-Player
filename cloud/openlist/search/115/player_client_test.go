@@ -37,6 +37,35 @@ func mock115(t *testing.T, serve round115) *Player115 {
 const row115 = `{"fid":"90071992547409931","cid":"9","n":"Demo.iso","s":"99999999999","te":1700000000,"pc":"test"}`
 const page115 = `{"state":true,"cid":9,"offset":0,"count":1,"path":[{"cid":"0","name":"root"},{"cid":9,"pid":0,"name":"ISO"}],"data":[` + row115 + `]}`
 
+func TestClient115SourceAndCreationOrder(t *testing.T) {
+	for _, order := range []string{"source", "mixed_source", "created_desc", "mixed_created_asc", "modified_desc"} {
+		d := mock115(t, func(r *http.Request) string {
+			q := r.URL.Query()
+			if strings.HasSuffix(order, "source") {
+				if q.Has("o") || q.Has("asc") || q.Has("custom_order") || q.Has("fc_mix") {
+					t.Fatal("source overrode 115 defaults", q)
+				}
+			} else {
+				field, asc, mode := "user_ptime", "0", "1"
+				if order == "modified_desc" {
+					field = "user_utime"
+				}
+				if order == "mixed_created_asc" {
+					asc, mode = "1", "2"
+				}
+				if q.Get("o") != field || q.Get("asc") != asc || q.Get("custom_order") != mode {
+					t.Fatal(order, q)
+				}
+			}
+			return strings.Replace(page115, `"te":`, `"tp":1600000000,"te":`, 1)
+		})
+		rows, _, err := d.PlayerListPage(context.Background(), &model.Object{ID: "9", IsFolder: true}, 0, order)
+		if err != nil || len(rows) != 1 || rows[0].CreateTime().Unix() != 1600000000 || rows[0].ModTime().Unix() != 1700000000 {
+			t.Fatal(order, err)
+		}
+	}
+}
+
 func TestClient115FolderPlaybackAndWriteIdentity(t *testing.T) {
 	ctx := context.Background()
 	d := mock115(t, func(r *http.Request) string {

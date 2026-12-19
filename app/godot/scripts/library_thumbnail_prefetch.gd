@@ -88,6 +88,7 @@ func _source_enabled() -> bool:
 		menu.Section.LOCAL: return enabled
 		menu.Section.SMB: return smb_enabled
 		menu.Section.DLNA: return dlna_enabled
+		menu.Section.CLOUD: return true
 	return false
 
 func tick(delta: float) -> void:
@@ -115,7 +116,7 @@ func tick(delta: float) -> void:
 		_view_at = now
 		_view_folders = 0
 		cancel("viewport_changed")
-	var network: bool = menu.section in [menu.Section.SMB, menu.Section.DLNA]
+	var network: bool = menu.section in [menu.Section.SMB, menu.Section.DLNA, menu.Section.CLOUD]
 	var work_allowed := allowed and (used < limit or not _job.is_empty())
 	budget.preview_job_active = not _job.is_empty()
 	budget.tick(menu, delta, work_allowed)
@@ -148,6 +149,7 @@ func tick(delta: float) -> void:
 		_note_status("backoff")
 		return
 	var host: String = menu._smb_server if menu.section == menu.Section.SMB else menu._dlna_server
+	if menu.section == menu.Section.CLOUD: host = menu._cloud_path().get_slice("/", 1)
 	var endpoint := str([menu.section, host])
 	var starts: Array = []
 	if network:
@@ -181,7 +183,7 @@ func tick(delta: float) -> void:
 	if cooling: _note_status("backoff"); return
 	var idle_reason := "memory_limit" if memory_limited else ("negative_cache" if negative_cached else "no_eligible_visible")
 	_note_status(idle_reason)
-	if menu.section == menu.Section.SMB: return
+	if menu.section in [menu.Section.SMB, menu.Section.CLOUD]: return
 	if now - _view_at < FOLDER_SETTLE or limit - used < 2: return
 	var folder_limit := _folder_jobs >= (1 if network else 4) or _view_folders >= 2
 	for item in choices:
@@ -200,7 +202,7 @@ func _record_network_start(endpoint: String, starts: Array, now: int) -> void:
 	if _network_starts.size() > 32: _network_starts.erase(_network_starts.keys().front())
 
 func _current_folder() -> String:
-	if menu.section in [menu.Section.SMB, menu.Section.DLNA]: return menu._artwork_scope()
+	if menu.section in [menu.Section.SMB, menu.Section.DLNA, menu.Section.CLOUD]: return menu._artwork_scope()
 	if menu.section != menu.Section.LOCAL or menu._local_stack.is_empty(): return ""
 	var path: String = menu._local_path()
 	if path.is_empty() or path.begins_with("content://"): return ""
@@ -220,6 +222,11 @@ func _blocked_reason() -> String:
 	if (menu.has_pointer_capture() or absf(menu._fling) > 0.4 or menu.file_actions.editing
 			or Time.get_ticks_msec() - menu._stick_ms < 120): return "interacting"
 	var pending: Array = menu._pending.values()
+	if menu.section == menu.Section.CLOUD:
+		if menu._cloud_stack.is_empty() or menu._cloud_busy or pending.has("cloud") or menu.cloud_pagination.opened \
+				or menu.account_panel.active() or not menu.cloud_accounts.mode.is_empty() or not menu.cloud_error.detail.is_empty():
+			return "directory_loading"
+		if menu.film_picker_mode or menu.scene_picker_mode: return "view_inactive"
 	if pending.has("local") or pending.has("smb_browse") or pending.has("dlna_browse"): return "directory_loading"
 	if not menu._covers.is_empty() or not menu._folder_covers._active.is_empty(): return "declared_cover_active"
 	if not Methods.supports(menu.platform, "local_thumbnail_request"): return "bridge_unavailable"
@@ -245,6 +252,9 @@ static func smb_sidecar(images: Dictionary, title: String) -> Dictionary:
 	return {}
 
 func _visible_choices() -> Array:
+	if menu.section == menu.Section.CLOUD:
+		var cover: Dictionary = menu.directory_artwork.cloud_cover(_visit)
+		return [] if cover.is_empty() else [cover]
 	var first: int = menu._visible_line() * menu._cols()
 	var last := mini(menu.rows.size(), first + int(menu._lines() * menu._cols()))
 	var result := []
@@ -302,6 +312,9 @@ func _start(item: Dictionary, videos: Array, samples: int) -> void:
 		"sample_limit": samples, "videos": videos, "size": item.get("size", -1),
 		"resource": item.get("resource", ""), "sidecar": item.get("sidecar", ""),
 		"sidecar_size": item.get("sidecar_size", -1), "whole": Cache.whole}
+	if item.has("cloud_id"):
+		request.cloud_id = item.cloud_id
+		request.modified = item.modified
 	var id: int = menu.platform.local_thumbnail_request(JSON.stringify(request))
 	if id <= 0:
 		_note_status("worker_busy")
@@ -460,6 +473,7 @@ func _source_name() -> String:
 		menu.Section.LOCAL: return "local"
 		menu.Section.SMB: return "smb"
 		menu.Section.DLNA: return "dlna"
+		menu.Section.CLOUD: return "cloud"
 	return ""
 
 static func _diagnostics_allowed() -> bool:

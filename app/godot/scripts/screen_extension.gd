@@ -29,6 +29,7 @@ var _outline := []
 var _inset := Vector2.ZERO
 var _candidate := Vector2(-1, -1)
 var _last_frame := []
+var _held := false
 var _feather_span := Vector2.ZERO
 var _page := false
 
@@ -228,6 +229,7 @@ func place(frame: Dictionary, distance_in_short_sides: float, opacity: float, jo
 		Vector3(0,0,0.0 if edge.y > 0. else frame.get("rear",0.0)))
 	_owner = frame.surface
 	_page = frame.get("page", false)
+	_held = frame.get("held", false)
 	set_process(true)
 	return reach if into_glow else 0.0
 
@@ -280,6 +282,10 @@ func set_inset(inset: Vector2) -> void:
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_owner):
 		clear()
+		return
+	if _held:
+		# The viewport owns the last rendered strips. No decoder lease is needed.
+		if _lease: _detach()
 		return
 	if not _capture: _build()
 	var binding: RefCounted = null if _page else _owner._binding

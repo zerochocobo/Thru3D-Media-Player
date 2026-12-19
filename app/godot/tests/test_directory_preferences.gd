@@ -41,10 +41,18 @@ func run() -> void:
 		var child_scope := menu.file_actions.scope()
 		menu.file_actions.set_default("library_default_order", "modified_desc")
 		menu.file_actions.set_default("library_default_folders_first", false)
-		check(menu.file_actions.order() == "name_asc" and menu.file_actions.folders_first(), "Changing global defaults preserves visited child: " + str(source))
+		var expected := "name_asc" if source == Menu.Section.DLNA else "modified_desc"
+		check(menu.file_actions.order() == expected and not menu.file_actions.folders_first(), "Visited child follows new defaults: " + str(source))
 		menu.file_actions.load(saved)
-		check(menu.file_actions.order() == "name_asc" and menu.file_actions.folders_first(), "Both preferences survive serialization: " + str(source))
-		check(saved.directories[parent_scope] == {"order":"name_desc","folders_first":false} and saved.directories.has(child_scope), "Parent and child are independently persisted: " + str(source))
+		check(menu.file_actions.order() == expected and not menu.file_actions.folders_first(), "Inherited preferences survive serialization: " + str(source))
+		check(saved.directories[parent_scope] == {"order":"name_desc","folders_first":false} and not saved.directories.has(child_scope), "Only explicit parent preferences persist: " + str(source))
+		menu.file_actions.choose_order(expected)
+		menu.file_actions.load(saved)
+		menu.file_actions.set_default("library_default_order", "name_desc")
+		check(menu.file_actions.order() == expected, "Explicit choice matching old default stays pinned: " + str(source))
+		menu._activate(Actions.SORT); menu._activate(Actions.FOLLOW_DEFAULT)
+		check(menu.file_actions.order() == "name_desc" and not saved.directories.has(child_scope), "Follow default removes the pin: " + str(source))
+		menu.file_actions.set_default("library_default_order", "modified_desc")
 		if source == Menu.Section.LOCAL: menu._local_stack = [{"id":"/other","title":"Other"}]
 		elif source == Menu.Section.SMB: menu._smb_server = "account-b"
 		else: menu._dlna_server = "server-b"
@@ -64,13 +72,45 @@ func run() -> void:
 	menu.attach_platform(platform); menu.section = Menu.Section.CLOUD
 	menu._cloud_stack = [{"id":"/account","title":"Cloud","provider":"115_open"}]
 	menu._cloud_entries = entries; menu.file_actions.load({}); menu.refresh()
+	var old_default := {"order":"name_asc", "folders_first":true}
+	var legacy := {"default":old_default, "directories":{"different":{"order":"name_desc", "folders_first":true}}}
+	legacy.directories[menu.file_actions.scope()] = old_default
+	menu.file_actions.load(legacy)
+	menu.file_actions.set_default("library_default_order", "size_desc")
+	check(menu.file_actions.cloud_order() == "size_desc" and saved.directories.keys() == ["different"], "Legacy auto-saved defaults are unpinned without clearing different preferences")
+	menu.file_actions.load({})
+	menu.file_actions.commit_cloud("name_asc")
+	check(not menu.file_actions.orders.has("directories"), "Receiving a directory does not pin the current default")
+	check(not menu.file_actions.supports_order("created_desc"), "115 Open does not offer unsupported creation order")
 	menu.file_actions.choose_order("modified_desc", false)
-	check(platform.calls.back().order == "mixed_modified_desc", "Cloud grouping reaches provider before page selection")
+	check(platform.calls.back().order == "mixed_modified_desc" and platform.calls.back().force, "Cloud grouping reaches provider on a fresh first page")
 	platform.respond(platform.calls.size(), "error", {"path":"/account","offset":0,"order":"mixed_modified_desc"})
 	check(menu.file_actions.cloud_order() == "name_asc" and menu.file_actions.folders_first(), "Failed cloud grouping leaves both saved preferences intact")
 	menu.file_actions.choose_order("modified_desc", false)
 	platform.respond(platform.calls.size(), "ready", {"path":"/account","offset":0,"order":"mixed_modified_desc","entries":[],"next_offset":-1})
 	check(menu.file_actions.cloud_order() == "mixed_modified_desc" and not menu.file_actions.folders_first(), "Successful cloud grouping persists both choices")
+	menu.file_actions.follow_default()
+	platform.respond(platform.calls.size(), "error", {"path":"/account","offset":0,"order":"name_asc"})
+	check(menu.file_actions.cloud_order() == "mixed_modified_desc", "Failed reset retains cloud preference")
+	menu.file_actions.follow_default()
+	platform.respond(platform.calls.size(), "ready", {"path":"/account","offset":0,"order":"name_asc","entries":[],"next_offset":-1})
+	check(menu.file_actions.cloud_order() == "name_asc" and saved.directories.is_empty(), "Successful reset removes both overrides")
+	menu._cloud_stack[0].provider = "115_client"
+	menu._activate(Actions.SORT)
+	check(menu._buttons.any(func(button): return button.target == Actions.ORDER_BASE + Order.ORDERS.find("created_desc") and button.enabled), "Creation order is selectable on 115 Client")
+	menu._activate(Actions.ORDER_BASE + Order.ORDERS.find("created_desc"))
+	check(platform.calls.back().order == "created_desc" and platform.calls.back().force, "Creation order requests fresh provider data")
+	platform.respond(platform.calls.size(), "ready", {"path":"/account","offset":0,"order":"created_desc","entries":[],"next_offset":-1})
+	check(menu.file_actions.cloud_order() == "created_desc", "Creation order survives the server response")
+	var entry := {"title":"Film.mp4","uri":"cloud://account/Film.mp4","modified":1700000000000,"created":1600000000000}
+	var created_row := menu._entry_row(entry)
+	check(created_row.modified == entry.modified and menu.Presentation.info(created_row).subtitle.contains(menu.Presentation.date(entry.created)), "Creation date is displayed without replacing the modification timestamp")
+	menu.file_actions.choose_order("source")
+	check(platform.calls.back().order == "source", "Provider order leaves folder priority to 115")
+	platform.respond(platform.calls.size(), "ready", {"path":"/account","offset":0,"order":"source","entries":[],"next_offset":-1})
+	menu._activate(Actions.SORT)
+	check(menu._buttons.any(func(button): return button.target == Actions.FOLDERS_FIRST and not button.enabled), "No grouping override in native 115 source order")
+	menu._activate(Actions.CANCEL)
 	menu._cloud_stack.append({"id":"/account/child","title":"Child"})
 	check(menu.file_actions.cloud_order() == "name_asc", "Cloud child does not inherit parent sorting")
 	menu._cloud_stack[0].provider = "quark_open"

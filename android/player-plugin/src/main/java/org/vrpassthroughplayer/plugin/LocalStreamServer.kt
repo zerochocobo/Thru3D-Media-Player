@@ -192,7 +192,8 @@ internal class LocalStreamServer : Closeable {
             val file = LocalFileSource(java.io.File(if (path.startsWith("fd://")) "/proc/self/fd/" + path.removePrefix("fd://") else path))
             RecoveredDiscSource(file, plan, file::close)
         }
-        return publish(source, "disc.m2ts")
+        // Whole runs of one view arrive before the other: start with a few seconds in hand, as the MP4 view does.
+        return publish(source, "disc.m2ts") + "?thru3d_interleaved=1"
     }
     private class LocalFileSource(file: java.io.File) : StreamSource {
         private val input = java.io.RandomAccessFile(file, "r")

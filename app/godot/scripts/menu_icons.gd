@@ -187,6 +187,8 @@ const PATHS := {
 	"recenter": '<path d="M3 9V6Q3 3 6 3H9M15 3H18Q21 3 21 6V9M21 15V18Q21 21 18 21H15M9 21H6Q3 21 3 18V15"/><circle cx="12" cy="12" r="3.4" fill="white" fill-opacity=".3"/>',
 	"pick_region": '<path d="M3 9V3H9M15 3H21V9M9 21H3V15"/><path d="M10 10L20 14 16 16 14 20Z" fill="white"/>',
 	"aspect": '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M6 10V8H10M14 16H18V14"/>',
+	"window_portrait": '<rect x="5.5" y="2" width="13" height="20" rx="2"/><path d="M6 7H18M9 11.5H15M9 15.5H13"/>',
+	"window_landscape": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2.5 10H21.5M6 14.5H14"/>',
 	"sound": '<path d="M3 9H7L12 5V19L7 15H3ZM15.5 9A4.5 4.5 0 0 1 15.5 15M18.5 5.5A9 9 0 0 1 18.5 18.5"/>',
 	"volume_low": '<path d="M3 9H7L12 5V19L7 15H3ZM15.5 9A4.5 4.5 0 0 1 15.5 15"/>',
 	"mute": '<path d="M3 9H7L12 5V19L7 15H3ZM16 9L22 15M22 9L16 15"/>',

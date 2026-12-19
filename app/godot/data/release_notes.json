@@ -2,6 +2,198 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.4",
+      "date": "2026-12-19",
+      "title": {
+        "zh": "连接电脑配对、空间相机与媒体浏览改善",
+        "zh_Hant": "連接電腦配對、空間相機與媒體瀏覽改善",
+        "en": "PC pairing, spatial camera, and media browsing improvements",
+        "ja": "PC接続のペアリング・空間カメラ・メディア閲覧の改善"
+      },
+      "items": [
+        {
+          "id": "pc-pairing-retry",
+          "text": {
+            "zh": "重点改善「连接电脑」配对稳定性，修复部分连接异常误报电脑身份变更。配对码已通过但短暂验证失败时，可保留本轮配对并重试，减少反复配对。电脑撤销授权后可直接重新配对，错误提示更明确。",
+            "zh_Hant": "重點改善「連接電腦」配對穩定性，修正部分連線異常誤報電腦身分變更。配對碼已通過但短暫驗證失敗時，可保留本次配對並重試，減少反覆配對。電腦撤銷授權後可直接重新配對，錯誤提示更明確。",
+            "en": "Major improvements to Connect to PC pairing reliability. Fixed some connection failures being incorrectly reported as a PC identity change. If a temporary verification failure occurs after the pairing PIN is accepted, retry without restarting the pairing process. Re-pair directly after host authorization is revoked, with clearer error messages.",
+            "ja": "「PC接続」のペアリングの安定性を重点的に改善しました。一部の接続エラーがPCの識別情報変更として誤って表示される問題を修正しました。PINが受理された後に一時的な確認失敗が起きた場合、同じペアリングを引き継いで再試行できます。PC側で認証が取り消された場合の再ペアリングとエラー表示も改善しました。"
+          }
+        },
+        {
+          "id": "pc-full-resolution-and-peripherals",
+          "text": {
+            "zh": "电脑串流新增 4K 全分辨率 2D 转 3D、暂停鼠标及蓝牙键鼠、触控板自动转发，1440p 档改称 2K。",
+            "zh_Hant": "電腦串流新增 4K 全解析度 2D 轉 3D、暫停滑鼠及藍牙鍵盤滑鼠、觸控板自動轉發，1440p 檔改稱 2K。",
+            "en": "PC streaming adds full-resolution 4K 2D-to-3D and a pause-mouse option. External Bluetooth keyboards, mice and touchpads are forwarded automatically during streaming. The 1440p preset is labeled 2K.",
+            "ja": "PCストリーミングに4Kフル解像度の2Dから3Dへの変換とマウスの一時停止を追加しました。外付けBluetoothキーボード、マウス、タッチパッドは自動転送されます。1440p設定の名称を2Kに統一しました。"
+          }
+        },
+        {
+          "id": "projected-screen-resize",
+          "text": {
+            "zh": "影院、沙滩电脑及网页投屏可四角拖动、握持加摇杆缩放，修复电脑菜单误弹。",
+            "zh_Hant": "電影院、沙灘電腦及網頁投放可四角拖曳、握持加搖桿縮放，修正電腦選單誤彈。",
+            "en": "PC and web projections in cinema and beach scenes support corner dragging and grip-plus-stick resizing. Fixed missed controller trigger hits opening the PC controls unintentionally.",
+            "ja": "シアターとビーチの大画面に投影したPC・Webページは、四隅のドラッグとグリップ＋スティックでサイズを調整できます。PC画面のトリガー操作が誤ってコントロールメニューを開く問題を修正しました。"
+          }
+        },
+        {
+          "id": "spatial-camera-upgrade",
+          "text": {
+            "zh": "空间相机支持连续单拍、后台保存、虚化、补光、美颜及编辑，左右 JPG、空间 HEIC 或双存。缩略图直达 3D 回看，浏览同目录 HEIC，关图回取景。",
+            "zh_Hant": "空間相機支援連續單拍、背景儲存、虛化、補光、美顏及編輯，左右 JPG、空間 HEIC 或雙存。縮圖直達 3D 回看，瀏覽同目錄 HEIC，關圖回取景。",
+            "en": "The spatial camera has centrally positioned controls and takes one stereo photo per shutter press, with background saving and repeated manual capture. Adds blur, fill light, beauty adjustments, photo editing, and side-by-side JPG or spatial HEIC saving, with an option to save both. Open the thumbnail for 3D review, browse other captures including HEIC files, and return directly to the viewfinder when finished.",
+            "ja": "空間カメラの操作ボタンを正面下部に配置しました。シャッター1回で立体写真を1枚撮影し、バックグラウンドで保存します。続けて手動撮影でき、ぼかし、補助光、美肌、写真編集、左右並列JPG・空間HEIC・両形式の保存に対応します。サムネイルから3D閲覧を開き、同じフォルダーのHEICも閲覧でき、終了するとファインダーに戻ります。"
+          }
+        },
+        {
+          "id": "sequential-cloud-cover-prefetch",
+          "text": {
+            "zh": "网盘逐张预读 folder、cover、poster 等文件夹封面，播放或看图时暂停。",
+            "zh_Hant": "網盤逐張預讀 folder、cover、poster 等資料夾封面，播放或看圖時暫停。",
+            "en": "Cloud drives now prefetch images named folder, cover, poster, and other supported cover names when opening a folder, providing image previews and folder covers. Covers load one at a time, with prefetching paused while viewing photos or playing media to reduce competition for bandwidth.",
+            "ja": "クラウドドライブでフォルダーを開くと、folder、cover、posterなどの対応する名前の画像を先読みし、プレビューとフォルダーの表紙として使用します。1枚ずつ読み込み、写真表示中やメディア再生中は先読みを一時停止してネットワークの競合を減らします。"
+          }
+        },
+        {
+          "id": "directory-sort-follow-default",
+          "text": {
+            "zh": "目录排序新增「跟随默认」，手动才单独记忆，切换后刷新回顶部。",
+            "zh_Hant": "目錄排序新增「跟隨預設」，手動才個別記憶，切換後重新載入回到頂部。",
+            "en": "Folder sorting adds a Follow default option. Only manually customized folders retain their own sort order and folders-first setting. Changing the sort order reloads the list from the top.",
+            "ja": "フォルダーの並び順に「デフォルトに従う」を追加しました。手動設定したフォルダーだけが個別の並び順とフォルダー優先設定を記憶します。並び順を変更すると一覧を再読み込みして先頭に戻ります。"
+          }
+        },
+        {
+          "id": "115-native-and-creation-sort",
+          "text": {
+            "zh": "115 客户端新增创建时间排序，两种登录的来源顺序与分组跟随网盘。",
+            "zh_Hant": "115 用戶端新增建立時間排序，兩種登入的來源順序與分組跟隨網盤。",
+            "en": "115 Client sign-in adds sorting by creation time. Source order in both Authorized and Client sign-in now follows the cloud drive's own sorting and grouping.",
+            "ja": "115のクライアントログインに作成日時順を追加しました。認証ログインとクライアントログインの「ソース順」は、クラウドドライブ側の並び順とグループ分けに従います。"
+          }
+        },
+        {
+          "id": "sidecar-xml-danmaku",
+          "text": {
+            "zh": "新增同目录 XML 弹幕，本地、SMB、网盘、U 盘等影片识别同名弹幕后显示「弹」按钮，默认关闭。",
+            "zh_Hant": "新增同目錄 XML 彈幕，本機、SMB、網盤、USB 隨身碟等影片識別同名彈幕後顯示「彈」按鈕，預設關閉。",
+            "en": "Added sidecar XML danmaku support. For videos on local storage, SMB, cloud drives, USB and other supported sources, the danmaku button appears when a valid matching file is found. VR danmaku is off by default and can be toggled and adjusted.",
+            "ja": "同じフォルダーのXMLコメント（弾幕）に対応しました。ローカル、SMB、クラウド、USBなどの対応ソースで有効な同名ファイルが見つかるとコメントボタンを表示します。初期設定はオフで、VR弾幕の切り替えと調整ができます。"
+          }
+        },
+        {
+          "id": "web-orientation-controller-shortcuts",
+          "text": {
+            "zh": "浮动网页新增横竖切换，记忆各自尺寸与缩放，组合键可切换或旋转 90°。",
+            "zh_Hant": "浮動網頁新增橫直向切換，記憶各自尺寸與縮放，組合鍵可切換或旋轉 90°。",
+            "en": "Floating browser windows can switch between landscape and portrait, remembering each layout's window size and zoom. Optional controller button combinations switch orientation or rotate web content 90° clockwise or counterclockwise.",
+            "ja": "浮動ブラウザーウィンドウを横向き・縦向きに切り替え、それぞれのウィンドウサイズとズームを記憶できます。任意のコントローラーの組み合わせ操作で向きを切り替えたり、Webページを時計回り・反時計回りに90°回転したりできます。"
+          }
+        },
+        {
+          "id": "photo-rotation-controller-shortcuts",
+          "text": {
+            "zh": "平面图片和漫画新增 90° 双向旋转快捷键。",
+            "zh_Hant": "平面圖片與漫畫新增 90° 雙向旋轉快捷鍵。",
+            "en": "Flat photos and comics add customizable controller shortcuts for 90° clockwise and counterclockwise rotation.",
+            "ja": "平面写真とコミックに、時計回り・反時計回りに90°回転するコントローラーショートカットを追加しました。任意に割り当てられます。"
+          }
+        },
+        {
+          "id": "video-screenshot-controller-shortcut",
+          "text": {
+            "zh": "视频新增截图、逐帧进退组合键，默认未绑。快进快退最小 1 秒，1–2 秒自动精确定位。",
+            "zh_Hant": "影片新增截圖、逐影格前進後退組合鍵，預設未綁定。快轉快退最小 1 秒，1–2 秒自動精確定位。",
+            "en": "Flat and immersive videos add controller combinations for screenshots, previous frame and next frame, unassigned by default. The minimum skip interval is 1 second, with 1–2 second skips using precise seeking automatically.",
+            "ja": "平面動画と没入型動画に、スクリーンショット、前のフレーム、次のフレームの組み合わせ操作を追加しました。初期設定では未割り当てです。早送り・巻き戻しの最小間隔は1秒になり、1～2秒は自動で正確なシークになります。"
+          }
+        },
+        {
+          "id": "spatial-camera-resolution",
+          "text": {
+            "zh": "空间、全景相机共用高分辨率采集，Space Pro 优先每眼 2048×2048 并修正空间照比例，Quest 3 优先每眼 1728×1728，其他兼容 PICO 自动选档。全景新增首圈水平慢转引导。",
+            "zh_Hant": "空間、全景相機共用高解析度擷取，Space Pro 優先每眼 2048×2048 並修正空間照比例，Quest 3 優先每眼 1728×1728，其他相容 PICO 自動選檔。全景新增首圈水平慢轉引導。",
+            "en": "Spatial and panorama cameras now use the same high-resolution capture profiles, preferring 2048×2048 per eye on Space Pro and 1728×1728 per eye on Quest 3. Other compatible PICO headsets select a supported profile. Corrected the Space Pro spatial photo aspect ratio and added guidance to turn slowly and level during the first panorama pass.",
+            "ja": "空間カメラとパノラマカメラで同じ高解像度の撮影設定を使用します。Space Proは片目2048×2048、Quest 3は片目1728×1728を優先し、その他の対応PICO端末は自動選択します。Space Proの空間写真のアスペクト比を修正し、パノラマの1周目に水平にゆっくり回転するガイドを追加しました。"
+          }
+        },
+        {
+          "id": "photo-2d-default",
+          "text": {
+            "zh": "普通图片初始默认 2D，记忆手动设置。内置体验图片临时开启 3D，退出恢复个人设置。",
+            "zh_Hant": "普通圖片初始預設 2D，記憶手動設定。內建體驗圖片暫時開啟 3D，結束後恢復個人設定。",
+            "en": "Regular photos now initially default to 2D and remember your manual 3D preference. Built-in sample photos temporarily default to 3D, restoring your personal preference when you leave.",
+            "ja": "通常の写真は初期設定で2D表示になり、手動で選択した3D設定を記憶します。内蔵の体験用写真では一時的に3Dを有効にし、終了後は個人設定に戻ります。"
+          }
+        },
+        {
+          "id": "photo-stereo-refine-and-turns",
+          "text": {
+            "zh": "Space Pro 图片转 3D 新增默认「智能」模式，细看直接精修，快翻切快速模型，停下后补精修。优化连翻性能，修复精修未及时上屏。",
+            "zh_Hant": "Space Pro 圖片轉 3D 新增預設「智慧」模式，細看直接精修，快翻切快速模型，停下後補精修。最佳化連翻效能，修正精修未及時顯示。",
+            "en": "Space Pro adds a Smart photo 2D-to-3D mode, used by default if no mode was previously selected. It uses fine depth for viewing, switches to fast depth when rapidly browsing, and refines the image when you stop. Improved rapid browsing performance and fixed refined results not updating the display promptly.",
+            "ja": "Space Proの写真2Dから3Dへの変換に「スマート」モードを追加しました。モードを設定していない場合の初期設定になります。じっくり見るときは高画質、連続切り替え時は高速モデルを使用し、停止後に高画質仕上げを行います。連続切り替えの性能を改善し、仕上げ結果が画面に反映されない問題も修正しました。"
+          }
+        },
+        {
+          "id": "interpolation-fast-motion-ghosting",
+          "text": {
+            "zh": "补帧推算不准时改用原片画面，减少快速转头等人脸重影。",
+            "zh_Hant": "補幀推算不準時改用原片畫面，減少快速轉頭等人臉重影。",
+            "en": "When frame interpolation cannot follow a movement reliably, such as a fast head turn, it briefly shows the original frames to reduce ghosted faces.",
+            "ja": "素早く振り向く場面など、フレーム補間で動きを正しく推定できないときは元のフレームを一時的に表示し、顔の残像を減らします。"
+          }
+        },
+        {
+          "id": "seek-ambient-light-continuity",
+          "text": {
+            "zh": "修复快进快退时氛围光、画面延伸闪灭。",
+            "zh_Hant": "修正快轉快退時氛圍光、畫面延伸閃滅。",
+            "en": "Fixed ambient lighting and screen extensions briefly disappearing during forward or backward seeking. Lighting now stays visible with the held picture.",
+            "ja": "早送り・巻き戻し時に環境光と画面延長が一時的に消える問題を修正しました。保持中の映像とともに光の効果も維持されます。"
+          }
+        },
+        {
+          "id": "recovered-bluray-buffering",
+          "text": {
+            "zh": "改善索引缺失或为空的蓝光 ISO 恢复播放，减少反复缓冲。",
+            "zh_Hant": "改善索引缺失或為空的藍光 ISO 恢復播放，減少反覆緩衝。",
+            "en": "Improved playback of Blu-ray ISOs recovered from missing or blank navigation indexes. Reads follow file order and retain prefetched data across requests to reduce repeated buffering.",
+            "ja": "ナビゲーション情報が欠落しているか空のBlu-ray ISOの復元再生を改善しました。ファイル順に連続して読み取り、先読みデータを要求間で保持して繰り返し発生するバッファリングを減らします。"
+          }
+        },
+        {
+          "id": "media-server-covers-counts",
+          "text": {
+            "zh": "改善 Emby、极空间海报及目录数量显示，兼容更多图片地址。",
+            "zh_Hant": "改善 Emby、極空間海報及目錄數量顯示，相容更多圖片位址。",
+            "en": "Improved Emby poster loading, including Zspace servers, with broader image URL compatibility and actual listed item counts for browsed folders.",
+            "ja": "Zspaceを含むEmbyサーバーのポスター読み込みを改善し、より多くの画像URLに対応しました。閲覧済みのフォルダーには実際の項目数を表示します。"
+          }
+        },
+        {
+          "id": "media-server-search-favorites",
+          "text": {
+            "zh": "修复 Emby、Jellyfin、飞牛搜索分页及剧集收藏，搜索和收藏跨库显示，支持剧集、合集及完整剧集浏览。",
+            "zh_Hant": "修正 Emby、Jellyfin、飛牛搜尋分頁及劇集收藏，搜尋與收藏跨媒體庫顯示，支援劇集、合集及完整劇集瀏覽。",
+            "en": "Fixed search pagination and missing series in favorites on Emby, Jellyfin and fnOS. Search and favorites now span server libraries, include series and collections, and allow browsing complete series.",
+            "ja": "Emby、Jellyfin、fnOSで検索のページ送りやシリーズのお気に入りの問題を修正しました。検索とお気に入りはサーバー内のライブラリをまたぎ、シリーズ、コレクション、シリーズ全体の閲覧に対応します。"
+          }
+        },
+        {
+          "id": "experience-cache-initialization",
+          "text": {
+            "zh": "修复首次打开内置体验时可能的资源解压失败。",
+            "zh_Hant": "修正首次開啟內建體驗時可能發生的資源解壓縮失敗。",
+            "en": "Fixed a potential resource extraction failure when opening built-in sample content for the first time.",
+            "ja": "内蔵の体験用コンテンツを初めて開く際に、リソースの展開が失敗することがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.3",
       "date": "2026-12-18",
       "title": {

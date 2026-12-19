@@ -248,10 +248,91 @@ func _run() -> void:
 	_check_settings_rows(menu)
 	_check_preview_admission()
 	menu.free()
+	await _check_cloud_cover()
 	Cache.clear()
 	Cache.finish()
 	print("Local thumbnail prefetch: %d failures" % failures)
 	quit(int(failures > 0))
+
+func _check_cloud_cover() -> void:
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.set_process(false)
+	var fixture := Fixture.new()
+	menu.platform = fixture
+	menu.section = Menu.Section.CLOUD
+	menu._cloud_stack = [{"id": "/drive", "title": "Drive", "provider": "webdav"},
+		{"id": "/drive/album", "title": "Album", "cloud_id": "folder-id"}]
+	menu._cloud_location = menu._cloud_path()
+	menu._stick_ms = -1000
+	menu.show()
+	var location := menu._artwork_location()
+	var scope := menu._artwork_scope()
+	var work = menu.thumbnail_prefetch
+	work.budget = TestBudget.new()
+	var entries := []
+	for name in ["holiday.jpg", "discover.jpg", "cover-2.jpg", "Film_CoVer.jpg", "Film-cover.jpeg", "poster.webp", "COVER.PNG", "Folder.JPG"]:
+		entries.append({"id": "/drive/album/" + name, "cloud_id": "id-" + name, "title": name, "kind": "image",
+			"size": 12, "modified": 11, "uri": "cloud://drive/album/" + name})
+	_check(work.Artwork.cloud_candidate(location, entries.slice(0, 3)).is_empty(), "Unrelated names never trigger a cloud read")
+	_check(work.Artwork.cloud_candidate(location, entries.slice(0, 5)).name == "Film_CoVer.jpg", "Separated cover suffixes are candidates")
+	entries.back().size = 4194305
+	_check(work.Artwork.cloud_candidate(location, entries).name == "COVER.PNG", "Ignore oversized covers and prefer exact cover over poster and suffixes")
+	entries.back().size = 12
+	menu._cloud_entries = entries
+	menu.directory_artwork.accept(location, {"freshness": "fresh", "complete": false, "entries": entries})
+	while menu.directory_artwork.busy():
+		Cache.poll()
+		menu.directory_artwork.tick(scope)
+		await process_frame
+	menu.rows.clear() # A movie-only filter may hide the image.
+	menu._cloud_busy = true
+	work.tick(0.016)
+	_check(fixture.calls.is_empty(), "No cover read while a directory is loading")
+	menu._cloud_busy = false
+	work.tick(0.016)
+	work._view_at -= 1200
+	work.tick(0.016)
+	var chosen: Dictionary = entries.back()
+	_check(fixture.calls.size() == 1 and fixture.calls[0].uri == chosen.uri and fixture.calls[0].cloud_id == chosen.cloud_id,
+		"Only the current page's top cover is requested, even with pictures hidden")
+	var jpeg := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
+	jpeg.fill(Color.GREEN)
+	fixture.result = {"state": "ready", "uri": chosen.uri, "size": 12, "modified": 11}
+	fixture.payload = Cache.encode(jpeg)
+	work._poll_at = 0
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline:
+		Cache.poll()
+		work.tick(0.016)
+		if work._job.is_empty() and not Cache.reading(): break
+		await process_frame
+	_check(Cache.has(chosen.uri) and not Cache.has_played_picture(chosen.uri) and Cache.References.cover(scope).get("picture") == chosen.uri.sha1_text(),
+		"A flat preview supplies the folder without a played photo: %s" % str(work.diagnostics_snapshot()))
+	work._network_last_start -= 2000
+	work._view_at -= 2000
+	work.tick(0.016)
+	_check(fixture.calls.size() == 1, "Other cover candidates are not fetched")
+	menu._cloud_stack.resize(1)
+	var row := menu._entry_row({"id": "/drive/album", "cloud_id": "folder-id", "container": true, "title": "Album"})
+	_check(row.folder_thumb_scope == scope, "The parent folder key matches the cached cover")
+	var other := {"id": "/drive/cover.png", "uri": "cloud://drive/cover.png", "title": "cover.png",
+		"kind": "image", "size": 12, "modified": 11, "cloud_id": "other"}
+	menu._cloud_location = menu._cloud_path()
+	menu._cloud_entries = [other]
+	menu.directory_artwork.accept(menu._artwork_location(), {"freshness": "cached", "entries": [other]})
+	work.tick(0.016)
+	work._view_at -= 1200
+	work.tick(0.016)
+	_check(fixture.calls.size() == 2, "A different cloud directory may start its own cover")
+	menu._cloud_busy = true
+	work.tick(0.016)
+	fixture.result = {"state": "ready", "uri": other.uri, "size": 12, "modified": 11}
+	work._poll_at = 0
+	work.tick(0.016)
+	_check(fixture.cancelled == 1 and not Cache.has(other.uri) and work._job.is_empty(),
+		"Navigation cancels the cloud read and discards even a late successful result")
+	menu.free()
 
 func _check_manual_refresh(menu: Menu, fixture: Fixture) -> void:
 	var work = menu.thumbnail_prefetch
@@ -483,6 +564,10 @@ func _check_preview_admission() -> void:
 	player.video.requested_play = false
 	player.video.media.state = "paused"
 	_check(player._library_preview_can_run(), "A paused and settled video leaves previews eligible")
+	player.recent_menu = Menu.new()
+	player.recent_menu.section = Menu.Section.CLOUD
+	_check(not player._library_preview_can_run(), "A paused player keeps its connection ahead of cloud covers")
+	player.recent_menu.free()
 	player.photo.free()
 	player.video.free()
 	player.free()

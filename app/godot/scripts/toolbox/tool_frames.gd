@@ -13,21 +13,26 @@ static func unpack(data: PackedByteArray) -> Dictionary:
 	if w < 2 or w > 4096 or h < 2 or h > 4096: return {}
 	var count := 2 if cfg.get("stereo",false) else 1
 	if data.size() != start + count*w*h*3: return {}
+	var lenses := camera_lenses(cfg,w,h,count)
+	if lenses.is_empty(): return {}
+	return {"w":w,"h":h,"start":start,"bytes":data,"lenses":lenses,"age":int(cfg.get("age_ms",0))}
+
+static func camera_lenses(cfg: Dictionary, w: int, h: int, count: int) -> Array:
 	var lenses := []
 	for i in count:
 		var prefix := "" if i == 0 else "right_"
 		var q: Array = cfg.get(prefix+"q",[])
 		var t: Array = cfg.get(prefix+"t",[])
-		if q.size() != 4 or t.size() != 3: return {}
+		if q.size() != 4 or t.size() != 3: return []
 		var rotation := Quaternion(q[0],q[1],q[2],q[3])
 		var position := Vector3(t[0],t[1],t[2])
-		if not position.is_finite() or not rotation.is_finite() or absf(rotation.length()-1) > .02: return {}
+		if not position.is_finite() or not rotation.is_finite() or absf(rotation.length()-1) > .02: return []
 		var lens := {"w":w,"h":h}
 		for field in ["fx","fy","cx","cy"]:
 			lens[field] = float(cfg.get(prefix+field,-1))
-			if not is_finite(lens[field]) or lens[field] <= 0: return {}
+			if not is_finite(lens[field]) or lens[field] <= 0: return []
 		lenses.append({"lens":lens,"pose":Transform3D(Basis(rotation.normalized()),position)})
-	return {"w":w,"h":h,"start":start,"bytes":data,"lenses":lenses,"age":int(cfg.get("age_ms",0))}
+	return lenses
 
 static func _rotation(b: Basis) -> Array:
 	return [b.x.x,b.y.x,b.z.x,b.x.y,b.y.y,b.z.y,b.x.z,b.y.z,b.z.z]
@@ -190,7 +195,13 @@ static func scan_preview(scanner: RefCounted, crop: Variant, need_original: bool
 
 static func finish_sphere(platform: Object, fill_caps: bool, stereo_sphere: bool = false) -> Dictionary:
 	var op := "finish_caps" if fill_caps else "finish"
-	return {"rgb":platform.toolbox_sphere(PackedByteArray(),op),"w":3072,"h":3072 if stereo_sphere else 1536}
+	var rgb: PackedByteArray = platform.toolbox_sphere(PackedByteArray(),op)
+	# The stitcher chooses the canvas after camera fallback. RGB8 holds either
+	# one 2:1 eye or a square top/bottom pair, including on older plugins.
+	var width := roundi(sqrt(rgb.size() * (1.0 if stereo_sphere else 2.0) / 3.0))
+	var height := width if stereo_sphere else width >> 1
+	if width < 48 or width > 4096 or width % 2 != 0 or rgb.size() != width*height*3: return {}
+	return {"rgb":rgb,"w":width,"h":height}
 
 ## Each nonzero tile has at least one missing pixel. Only the central belt
 ## (elevation -15° to +15°) is mandatory for the optional fill operation.

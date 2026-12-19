@@ -102,6 +102,8 @@ func _run() -> void:
 			if OS.get_name() == "Windows": path = path.trim_prefix("/")
 			check(FileAccess.file_exists(path) and menu._picture(row) != null and row.enabled, "Readable file and cover for " + str(row.title))
 	check(menu.video_queue().size() == 2 and menu.image_queue().size() == 2, "Normal video and photo queues include both samples")
+	check(menu.image_queue().all(func(entry): return menu.Experience.owns(entry.uri)) and not menu.Experience.owns("file:///Pictures/builtin_experience/demo.jpg"),
+		"Only the private experience files receive the temporary depth preference")
 	var model_opens: Array = []
 	menu.model_file_chosen.connect(func(uri, title, bytes): model_opens.append([uri, title, bytes]))
 	I18n.use("zh"); menu.refresh()

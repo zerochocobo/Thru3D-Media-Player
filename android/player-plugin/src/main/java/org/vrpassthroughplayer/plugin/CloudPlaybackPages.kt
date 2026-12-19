@@ -4,7 +4,18 @@ package org.vrpassthroughplayer.plugin
  * UI filters never define companion availability; partial pages use existing discovery.
  * Only process-local metadata is retained. */
 internal class CloudPlaybackPages {
-    data class Selection(val files: List<CloudFile> = emptyList(), val complete: Boolean = false, val folderId: String = "")
+    data class Selection(val files: List<CloudFile> = emptyList(), val complete: Boolean = false, val folderId: String = "") {
+        fun cover(path: String, request: LocalThumbnailPrefetch.Request): CloudFile? {
+            val name = path.substringAfterLast('/')
+            val file = files.singleOrNull { it.name == name } ?: return null
+            if (file.folder || file.size !in 1L..LocalThumbnailPrefetch.NETWORK_IMAGE_BYTES ||
+                request.kind != "image" || file.size != request.size || file.objectId != request.cloudId ||
+                file.modified != request.modified) return null
+            if (name.substringAfterLast('.', "").lowercase() !in setOf("jpg", "jpeg", "png", "webp")) return null
+            val stem = name.substringBeforeLast('.').lowercase()
+            return file.takeIf { stem in setOf("folder", "cover", "poster") || stem.endsWith("-cover") || stem.endsWith("_cover") }
+        }
+    }
     class Playback(val path: String, val identity: String, val page: Selection, val video: CloudFile? = null) {
         val cancellation = CloudCancellation()
         private var found: List<CloudFile>? = null

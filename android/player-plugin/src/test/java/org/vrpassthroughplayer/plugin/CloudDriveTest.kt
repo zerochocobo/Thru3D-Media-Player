@@ -23,6 +23,10 @@ class CloudDriveTest {
         for (order in CloudSortedPages.ORDERS + "source") {
             assertEquals(50000, drive.orderedPage("/", 0, false, order).total)
             val args = queries.last()
+            if (order == "source") {
+                assertFalse(args.keys.any { it in setOf("o", "asc", "custom_order", "fc_mix") })
+                continue
+            }
             assertEquals(when (order.substringBefore('_')) { "size" -> "file_size"; "modified" -> "user_utime"; else -> "file_name" }, args["o"])
             assertEquals(if (order.endsWith("desc")) "0" else "1", args["asc"])
         }

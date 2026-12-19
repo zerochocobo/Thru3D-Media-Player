@@ -3,6 +3,7 @@ package _115_open
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path"
 	"strconv"
 	"strings"
@@ -42,7 +43,8 @@ func (d *Open115) PlayerListPageSized(ctx context.Context, dir model.Obj, offset
 	if pageSize < 1 || pageSize > 200 {
 		return nil, 0, errors.New("invalid directory page size")
 	}
-	field, asc := d.OrderBy, d.OrderDirection == "asc"
+	var field string
+	var asc bool
 	mixed := strings.HasPrefix(order, "mixed_")
 	order = strings.TrimPrefix(order, "mixed_")
 	switch order {
@@ -65,10 +67,22 @@ func (d *Open115) PlayerListPageSized(ctx context.Context, dir model.Obj, offset
 	// 115 selects folder priority through custom_order: 1 groups folders first,
 	// 2 mixes folders and files. Sending fc_mix with a fixed mode 2 does not
 	// restore folder priority. Both modes must be applied before selecting a page.
-	resp, err := d.client.GetFiles(ctx, &sdk.GetFilesReq{
-		CID: dir.GetID(), Offset: offset, Limit: int64(pageSize), O: field, ASC: asc,
-		Cur: 1, ShowDir: true, CustomOrder: sdk.Ternary(mixed, 2, 1),
-	})
+	var resp *sdk.GetFilesResp
+	var err error
+	if field == "" {
+		// GetFiles always serializes asc, o and custom_order, even at zero values.
+		// Use the same authenticated SDK request without overriding 115's defaults.
+		resp = &sdk.GetFilesResp{}
+		_, err = d.client.AuthRequestRaw(ctx, sdk.ApiFsGetFiles, http.MethodGet, resp, sdk.ReqWithQuery(sdk.Form{
+			"cid": dir.GetID(), "offset": strconv.FormatInt(offset, 10), "limit": strconv.Itoa(pageSize),
+			"cur": "1", "show_dir": "1",
+		}))
+	} else {
+		resp, err = d.client.GetFiles(ctx, &sdk.GetFilesReq{
+			CID: dir.GetID(), Offset: offset, Limit: int64(pageSize), O: field, ASC: asc,
+			Cur: 1, ShowDir: true, CustomOrder: sdk.Ternary(mixed, 2, 1),
+		})
+	}
 	if err != nil {
 		return nil, 0, err
 	}

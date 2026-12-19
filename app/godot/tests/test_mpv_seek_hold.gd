@@ -50,6 +50,7 @@ func _initialize() -> void:
 	video._rvm_alpha = true
 	video._thumbnail_busy = true
 	video.seek_absolute(25000)
+	check(video.holding_seek_picture(), "Lighting can hold the still-bound picture while capture is queued")
 	check(bridge.captures.is_empty() and bridge.revisions.is_empty(), "Seek queues while the current frame is pinned for its thumbnail")
 	video._thumbnail_busy = false
 	video.seek_absolute(30000)
@@ -63,6 +64,7 @@ func _initialize() -> void:
 	check(bridge.revisions == [[1, 60000]] and video.media.session_id == 2, "Only the latest target starts after capture")
 	check(video.panel.visible and video._is_frozen() and video.alpha_enabled and video._rvm_alpha, "Freeze preserves surface and same-frame Alpha during buffer wait")
 	check(bridge.detached == [[1, 10]] and video.media.last_pair.is_empty(), "Old decoder lease is detached without passing the frozen frame as a new timeline frame")
+	check(video.holding_seek_picture(), "Lighting follows the frozen picture across the decoder replacement")
 	check(int(video.media.format.width) == 8192, "Held presentation retains its source geometry while media state resets")
 	video._on_detach(1, "{}")
 	check(video._is_frozen() and video.panel.visible and bridge.released.is_empty(), "Retirement event cannot clear the independent frozen copy")
@@ -73,6 +75,7 @@ func _initialize() -> void:
 	video._try_revision()
 	check(video.media.session_id == 3 and bridge.revisions.back() == [2, 90000], "Retried generation starts without waiting for an intermediate frame")
 	video.close_video()
+	check(not video.holding_seek_picture(), "Close ends a seek hold")
 	check(bridge.released == [77] and not video.panel.visible and not video._is_frozen(), "Close releases the frozen texture exactly once")
 	video._on_frozen_pair(1, JSON.stringify({"request_id": request, "state": "ready", "pair": {"frozen_frame_id": 78}}))
 	check(bridge.released == [77, 78] and video.media.session_id == 0, "Late capture after close is released and cannot reopen playback")
@@ -84,6 +87,7 @@ func _initialize() -> void:
 	video._on_frozen_pair(4, JSON.stringify({"request_id": video._freeze_request, "state": "failed", "error": "allocation failed"}))
 	check(bridge.revisions.back() == [4, 10000] and video.media.session_id == 5 and video._waiting_first and not video._is_frozen(),
 		"Capture failure still seeks, without a held picture")
+	check(not video.holding_seek_picture(), "Waiting without a picture cannot hold the lighting")
 	check(video.picker_error.is_empty() and not video.requested_play and video._freeze_request == 0 and not video._freeze_skipped,
 		"Capture failure reports no playback error, keeps the pause and leaves the next seek its capture")
 	video._waiting_first = false; video.control.reject()
@@ -99,6 +103,14 @@ func _initialize() -> void:
 	video.seek_absolute(30000)
 	check(bridge.revisions.back() == [6, 30000] and video.picker_error.is_empty() and video._freeze_request == 0, "A refused capture request seeks at once")
 	bridge.refuse_capture = false
+	video._layer_session = true
+	video._waiting_first = false
+	video.media.frame_counter = 1
+	video._binding.bind(video.material, {"session_id": 7, "slot_token": 50})
+	video.seek_absolute(40000)
+	video.seek_absolute(20000)
+	check(video.media.session_id == 9 and video.holding_seek_picture() and not video._binding.ticket.is_empty(),
+		"A second layer seek before the first landed keeps the original surface and its light")
 	video._unbind()
 	video.platform = null
 	video.panel.free()

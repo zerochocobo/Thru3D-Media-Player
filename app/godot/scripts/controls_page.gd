@@ -31,7 +31,8 @@ const SLOT := 7200
 const SLOT_SPAN := 16
 const SLOT_KEY := "control_slot/"
 const SCENES := [{"title": "Flat video", "context": "video_flat"}, {"title": "Immersive video", "context": "video_immersive"},
-	{"title": "Images", "context": "photo"}, {"title": "Scene roaming", "context": "roam"}, {"title": "Scene decor", "context": "decor"}]
+	{"title": "Images", "context": "photo"}, {"title": "Web page", "context": "web"},
+	{"title": "Scene roaming", "context": "roam"}, {"title": "Scene decor", "context": "decor"}]
 const LAYER_TITLES := {"single": "Single key", "grip": "Hold grip", "trigger": "Hold trigger", "chord": "Grip + trigger",
 	"walk": "Walk", "fly": "Fly", "turn": "Rotate + distance", "scale": "Scale + tilt"}
 ## Rows of one controller, top to bottom; the right hand has no menu button.
@@ -104,6 +105,7 @@ func context() -> String: return SCENES[scene].context
 ## Layers of the chosen scene: what each key does alone, and while grip or trigger is held.
 func layers() -> Array:
 	match context():
+		"web": return ["chord"]
 		"roam": return ["walk", "fly"]
 		"decor": return ["turn", "scale"]
 		"photo": return ["single", "grip", "trigger", "chord"]
@@ -400,8 +402,9 @@ func draw() -> void:
 ## Scene first, then both controllers, then what each key does there.
 func draw_controllers() -> void:
 	var free := pending.is_empty()
+	var pitch := 1.30 / SCENES.size()
 	for i in SCENES.size():
-		menu._button(SCENE + i, I18n.t(SCENES[i].title), Vector2(-0.39 + i * 0.26, 0.262), Vector2(0.25, 0.06), free)
+		menu._button(SCENE + i, I18n.t(SCENES[i].title), Vector2(-0.52 + (i + 0.5) * pitch, 0.262), Vector2(pitch - 0.01, 0.06), free)
 		chip(i == scene)
 	if not notice.is_empty() and free:
 		label(notice, Vector2(-0.48, -0.505), menu.TEXT_AUX, menu.ACCENT, menu, 0.64)

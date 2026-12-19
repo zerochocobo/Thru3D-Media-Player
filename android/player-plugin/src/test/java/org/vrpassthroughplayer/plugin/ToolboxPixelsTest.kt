@@ -19,6 +19,61 @@ class ToolboxPixelsTest {
         }
     }
 
+    @Test fun panoramaCanvasMatchesActualEyeHeightWithHeapAndLayoutLimits() {
+        fun width(h: Int, stereo: Boolean, mib: Int) = ToolboxPixels.Sphere.canvasWidth(
+            h,h*h*(if (stereo) 6 else 3),stereo,mib*1024L*1024)
+        for (stereo in listOf(false,true)) {
+            assertEquals(4096,width(SpaceProPhoto.SIDE,stereo,256))
+            assertEquals(3840,width(1920,stereo,256))
+            assertEquals(3456,width(1728,stereo,256))
+            assertEquals(3072,width(1280,stereo,256))
+            assertEquals(3072,width(2048,stereo,128))
+            assertEquals(4096,width(2560,stereo,512))
+        }
+    }
+
+    @Test fun panoramaUsesFreshCameraSizeAfterFinishAndWarpsAcrossTheLast4kCell() {
+        val sphere = ToolboxPixels.Sphere()
+        for (n in listOf(SpaceProPhoto.SIDE,1728)) {
+            val mid = (n-1)*.5
+            val src = ByteArray(3*n*n) { 73 }
+            fun frame(r: String): ByteArray {
+                val cfg = """{"w":$n,"h":$n,"fx":$mid,"fy":$mid,"cx":$mid,"cy":$mid,"r":[$r],"eye_m":[0,0,0]}"""
+                return sphere.process(src,cfg)
+            }
+            // Turn across the back seam, then point down to exercise both grid edges.
+            frame("-1,0,0,0,1,0,0,0,-1")
+            frame("0,0,1,0,1,0,-1,0,0")
+            assertEquals(48*24,frame("1,0,0,0,0,-1,0,1,0").size)
+            val result = sphere.process(byteArrayOf(),"finish")
+            assertEquals(2*n*n*3,result.size)
+            assertEquals(73,result.last().toInt())
+            assertEquals(73,result[3*(n*n-1)].toInt())
+        }
+    }
+
+    @Test fun horizontalFirstPassCanFillAndSave4kWithoutLookingUpOrDown() {
+        val n = SpaceProPhoto.SIDE
+        val sphere = ToolboxPixels.Sphere()
+        val src = ByteArray(3*n*n) { 73 }
+        val empty = byteArrayOf()
+        var grid = empty
+        for (angle in 0 until 360 step 30) {
+            val c = kotlin.math.cos(angle*PI/180)
+            val s = sin(angle*PI/180)
+            val cfg = """{"w":$n,"h":$n,"fx":1302,"fy":1737,"cx":1023.5,"cy":1023.5,
+                "r":[$c,0,$s,0,1,0,${-s},0,$c],"eye_m":[0,0,0]}"""
+            grid = sphere.process(src,cfg)
+            if (angle == 90) assertTrue(sphere.process(empty,"finish_caps").isEmpty())
+        }
+        assertEquals(48*24,grid.size)
+        assertTrue((10*48 until 14*48).all { grid[it].toInt() == 0 })
+        assertTrue(grid.first().toInt() != 0 && grid.last().toInt() != 0)
+        val rgb = sphere.process(empty,"finish_caps")
+        assertEquals(4096*2048*3,rgb.size)
+        assertTrue(rgb.all { it.toInt() == 73 })
+    }
+
     @Test fun pairedSweepIsOneAtomicTopBottomPhoto() {
         val sphere = ToolboxPixels.Sphere(192)
         val mono = ByteArray(80*80*3){ 38 }

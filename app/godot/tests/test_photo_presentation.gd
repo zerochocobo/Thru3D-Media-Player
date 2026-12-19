@@ -34,6 +34,15 @@ class Host extends RefCounted:
 	func release_layer_image(_slot: int, _mips: bool) -> bool: releases += 1; return failure != "release"
 	func destroy_layer_image(_slot: int) -> void: pass
 
+class EarlyHost extends Host:
+	var model := ""
+	var warmed: Array[String] = []
+	func set_photo_depth_mode(mode: String) -> void: model = mode
+	func warm_photo_depth_runtime() -> void: warmed.append(model)
+	var preload_calls: Array[int] = []
+	func prepare_preloaded_photo_3d(id: int, _strength: float) -> bool: preload_calls.append(id); return true
+	func cancel_preloaded_photo_depth() -> void: pass
+
 class Layer extends VideoLayer:
 	var submissions := 0
 	var keys: Array[String] = []
@@ -69,13 +78,13 @@ func result() -> Dictionary:
 func converted(strength: float = 1.0) -> Dictionary:
 	return {"image":depth,"rect":Vector4(0,0,1,1),"stereo_image":stereo,"strength":strength,"strategy":"video_soft_shift_gpu"}
 
-func cold(photo: Node3D) -> int:
+func cold(photo: Node3D, model: String = "quality") -> int:
 	photo._select(0)
 	photo._process(.3) # The selection slide ends while native IO/conversion is still pending.
 	var id: int = photo._request
 	photo._prepare_display(result(), {"id":id,"index":0,"serial":photo._serial})
 	check(photo.loading and photo.placeholder_visible() and not photo.panel.visible, "Cold selection stays covered before conversion")
-	photo._finish_depth(id, converted(photo.depth_strength), false)
+	photo._finish_depth(id, converted(photo.depth_strength).merged({"model":model, "steady":false}), false)
 	check(photo._presentation_pending and photo.placeholder_visible() and photo.snapshot().loading, "CPU stereo completion is not presentation completion")
 	check(photo.material.get_shader_parameter("presentation_opacity") == 0.0, "No colour frame is exposed on conversion callback")
 	return id
@@ -95,6 +104,147 @@ func cached(photo: Node3D, at: int, id: int) -> void:
 
 func dispose(photo: Node3D) -> void:
 	photo.close_image(); photo.free()
+
+func check_overlap() -> void:
+	var photo := make_photo()
+	photo.platform = EarlyHost.new()
+	photo.video_layer.platform = photo.platform
+	photo._space_pro = true
+	photo.set_depth_mode("progressive")
+	cold(photo)
+	photo._last_turn_ms = Time.get_ticks_msec()
+	photo.resource_budget.policy = {"work":true, "retain":true, "spare_bytes":2048 * 1024 * 1024, "cache_limit":512 * 1024 * 1024}
+	photo.resource_budget.reason = "ready"
+	photo._prefetched[1] = {"id":21, "info":result().info, "decoded":true, "result":result()}
+	photo._depth_busy = true
+	photo._prefetch_during_turn()
+	check(photo.platform.preload_calls.is_empty(), "A still running foreground conversion owns the native worker")
+	photo._depth_busy = false
+	photo._prefetch_during_turn()
+	photo._prefetch_during_turn()
+	check(photo._presentation_pending and photo.platform.preload_calls == [21], "After native completion one adjacent pair can start under the cover")
+	photo._finish_depth(21, converted(photo.depth_strength), true)
+	check(photo._prefetched[1].has("depth_data") and photo._display_request != 21, "Background completion cannot replace the selected pair")
+	dispose(photo)
+
+func check_smart_prefetch() -> void:
+	var photo := make_photo()
+	var host := EarlyHost.new()
+	photo.platform = host
+	photo.video_layer.platform = host
+	photo._space_pro = true
+	cold(photo)
+	finish(photo)
+	check(host.model == "quality" and host.warmed.is_empty(), "Smart prioritizes the first fine pair over the fast model")
+	photo.resource_budget.policy = {"work":true, "retain":true, "spare_bytes":2048 * 1024 * 1024, "cache_limit":512 * 1024 * 1024}
+	photo.resource_budget.reason = "ready"
+	photo._prefetched[1] = {"id":21, "info":result().info, "decoded":true, "result":result()}
+	photo._pump_depth_prefetch()
+	check(host.model == "quality" and host.preload_calls == [21], "Smart prepares fine depth ahead at a slow pace")
+	photo._warm_smart_fast(2)
+	check(host.warmed.is_empty(), "A reverse neighbour does not trigger warm-up")
+	photo._finish_depth(21, converted(photo.depth_strength).merged({"model":"quality"}), true)
+	photo._warm_smart_fast(1)
+	check(host.warmed == ["progressive"] and photo.depth_mode == "smart", "The forward pair triggers just one fast warm-up per album")
+	var entry: Dictionary = photo._prefetched[1]
+	entry.depth_data = converted(photo.depth_strength).merged({"model":"fast"})
+	photo._smart_fast_until_ms = Time.get_ticks_msec() + Photo.SMART_TURN_MS
+	photo._pump_depth_prefetch()
+	check(host.preload_calls == [21] and entry.has("depth_data"), "Quick turns reuse ready fast pairs")
+	photo._smart_fast_until_ms = 0
+	photo.resource_budget.policy.spare_bytes = 1
+	photo._pump_depth_prefetch()
+	check(host.preload_calls == [21] and entry.has("depth_data"), "A budget denial keeps the cached pair")
+	photo.resource_budget.policy.spare_bytes = 2048 * 1024 * 1024
+	photo._pump_depth_prefetch()
+	check(host.model == "quality" and host.preload_calls == [21,21] and not entry.has("depth_data"), "An idle forward neighbour upgrades after foreground refinement")
+	photo._finish_depth(21, converted(photo.depth_strength).merged({"model":"quality"}), true)
+	check(entry.depth_data.model == "quality", "The next turn can use the prepared quality pair")
+	photo.close_image()
+	check(not photo._smart_fast_warmed and photo._smart_fast_until_ms == 0, "Closing an album resets only the transient smart state")
+	photo.free()
+
+func check_space_pro_burst() -> void:
+	var image := Image.create(1357, 1920, false, Image.FORMAT_RGBA8)
+	image.fill(Color.GREEN)
+	image.generate_mipmaps()
+	var preview := Photo._preview_mip(image)
+	check(preview.get_size() == Vector2i(678, 960) and preview.has_mipmaps(), "Preview reuses the first bounded level and its smaller levels")
+	check(preview.get_pixel(0, 0).g > .99 and image.get_size() == Vector2i(1357, 1920), "Preview preserves the source and leaves the full layer untouched")
+	check(Photo._preview_mip(color) == null, "A small picture needs no extra preview")
+	var photo := make_photo()
+	photo._space_pro = true
+	cold(photo)
+	finish(photo)
+	photo._prefetch_failed.clear()
+	photo.resource_budget.policy = {"work":true, "retain":true, "spare_bytes":256 * 1024 * 1024}
+	photo._prefetch_during_turn()
+	check(photo._prefetch_failed.is_empty(), "Low memory leaves the foreground photo alone")
+	photo.resource_budget.policy.spare_bytes = 2048 * 1024 * 1024
+	photo._pinch_until_ms = Time.get_ticks_msec() + 100
+	photo._prefetch_during_turn()
+	check(photo._prefetch_failed.is_empty(), "A pinch blocks early decode")
+	photo._pinch_until_ms = 0
+	photo._prefetched[1] = {"id":21, "info":result().info, "decoded":false}
+	photo._prefetched[2] = {"id":22, "info":result().info, "decoded":false}
+	photo._prefetch_during_turn()
+	check(photo._prefetch_decode.get("id") == 21 and photo._prefetch_depth_request == 0, "Early work only queues forward colour")
+	photo._prefetch_decode = {}
+	photo._prefetched[1].result = result()
+	photo._prefetched[1].decoded = true
+	check(photo.navigate(1) and photo._slide_seconds == Photo.TRANSITION_SECONDS, "A single manual turn keeps the normal slide")
+	check(photo._conversion_mode() == "quality" and photo._conversion_mode(true) == "progressive", "First manual turn keeps foreground quality and reserves speed for the next turn")
+	photo._smart_lookahead_until_ms = 0
+	check(photo._conversion_mode(true) == "quality", "A pause upgrades the speculative neighbour")
+	check(photo._presentation_pending and photo.platform.calls.back() == 21, "First uncached pair starts without waiting")
+	var before: int = photo.platform.calls.size()
+	photo._prefetched[2] = {"id":22, "info":result().info, "result":result(), "decoded":true}
+	check(photo.select_image(2, 1, 110) and is_equal_approx(photo._slide_seconds, .08), "Rapid turns shorten the slide without skipping the cue")
+	check(photo._merge_until_ms > 0 and photo._merge_until_ms <= Time.get_ticks_msec() + Photo.MERGE_MAX_MS, "A missed turn never adds an entire long interval to the last photo")
+	check(photo._pending_display.get("merged", false) and photo.placeholder_visible(), "A missed turn coalesces cold work behind the cover")
+	photo._resume_merged_turn()
+	check(photo.platform.calls.size() == before, "A superseded turn uses no inference")
+	photo._prefetched[0] = {"id":23, "info":result().info, "result":result(), "decoded":true}
+	check(photo._conversion_mode() == "progressive", "Smart fast turns use the quick model before queued work starts")
+	check(photo.select_image(0, 1, 110) and photo._pending_display.job.id == 23, "Only the latest pending colour is retained")
+	photo._merge_until_ms = 0
+	photo._resume_merged_turn()
+	photo._resume_merged_turn()
+	check(photo.platform.calls.size() == before + 1 and photo.platform.calls.back() == 23, "Stopping submits just the final pair, exactly once")
+	photo._finish_depth(23, converted(photo.depth_strength), false)
+	finish(photo)
+	check(photo.index == 0 and photo.layer_shown, "The final pair reaches the layer")
+	var pair := converted(photo.depth_strength).merged({"model":"fast", "steady":false})
+	photo._prefetched[1] = {"id":24, "info":result().info, "result":result(), "decoded":true, "depth_data":pair}
+	photo._presentation_pending = true
+	check(photo.select_image(1, 1, 300) and not photo.loading and photo.depth_enabled, "A ready pair bypasses coalescing")
+	check(photo.platform.calls.size() == before + 1, "A prepared turn does not repeat conversion")
+	photo._presentation_pending = true
+	photo._prefetched[2] = {"id":25, "info":result().info, "result":result(), "decoded":true}
+	check(photo.select_image(2, 1, 300) and photo._merge_until_ms == 0 and photo.platform.calls.back() == 25, "Smart starts a 300 ms recovery turn immediately after a miss")
+	photo.select_image(0, 1, 550)
+	check(is_equal_approx(photo._slide_seconds, .11) and photo._merge_until_ms == 0, "A moderate turn scales its slide without delaying conversion")
+	photo.close_image()
+	check(photo._slide_seconds == Photo.TRANSITION_SECONDS and photo._merge_until_ms == 0, "Closing resets the burst")
+	photo.free()
+
+func check_refined_layer() -> void:
+	var photo := make_photo()
+	var id := cold(photo, "fast")
+	finish(photo)
+	var initial: String = photo._layer_key
+	check(photo.layer_shown and photo.platform.releases == 1 and initial.ends_with(":fast"), "Fast stereo reaches the picture layer")
+	var replacement := converted(photo.depth_strength)
+	replacement.merge({"model":"quality", "steady":false})
+	replacement.stereo_image = stereo.duplicate()
+	replacement.stereo_image.fill(Color.YELLOW)
+	photo._finish_refined(id, replacement)
+	tick(photo)
+	check(not photo._upload.is_empty() and photo._upload.image == replacement.stereo_image, "Same-size refined pixels start a new layer upload")
+	tick(photo, 12)
+	check(photo.layer_shown and photo.platform.releases == 2 and photo._layer_key.ends_with(":quality"), "The layer submits the replacement exactly once")
+	check(photo.video_layer.keys.back() != initial and photo.video_layer.keys.back() == photo._layer_key, "The compositor receives the new pair")
+	dispose(photo)
 
 func check_panorama(yvr: bool) -> void:
 	const MAP := "xr/openxr/default_action_map"
@@ -130,6 +280,10 @@ func run() -> void:
 	depth = Image.create(518,518,false,Image.FORMAT_RF); depth.fill(Color(.7,0,0))
 	stereo = Image.create(2048,1024,false,Image.FORMAT_RGBA8); stereo.fill(Color.GREEN)
 	stereo.fill_rect(Rect2i(1024,0,1024,1024), Color.BLUE); stereo.generate_mipmaps()
+	check_overlap()
+	check_smart_prefetch()
+	check_space_pro_burst()
+	check_refined_layer()
 	check_panorama(true)
 	check_panorama(false)
 	var photo := make_photo()

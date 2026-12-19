@@ -86,6 +86,34 @@ var stopping := false
 var build_failed := false
 var _poll_fit := 0
 var _started := false
+var _direct_photo := false
+var photo := {}
+var photo_config := {}
+var frame_size := Vector2(1.41,1.41)
+
+func shutter(options: Dictionary) -> bool:
+	if photo.is_empty() or state != "ready" or photo.exposing or photo.pending >= photo.limit: return false
+	var request := options.duplicate()
+	request.merge(photo_config)
+	if not _platform.toolbox_photo_shoot(JSON.stringify(request)): return false
+	photo.exposing = true
+	return true
+
+func _photo_ready(status: Dictionary) -> void:
+	if photo.is_empty() and not status.get("direct_photo",false):
+		# Share the scanner's exact optical axes and common crop. Only the
+		# calibration travels to Godot, not multi-megabyte photo buffers.
+		var cfg: Dictionary = status.get("finder",{}).duplicate()
+		cfg.w = int(status.eye_width)
+		cfg.h = int(status.eye_height)
+		var lenses := Frames.camera_lenses(cfg,cfg.w,cfg.h,2)
+		var frame := Frames.rectification({"w":cfg.w,"h":cfg.h,"lenses":lenses},cfg.w)
+		if frame.is_empty():
+			fail("Could not read the camera")
+			return
+		photo_config = {"configs":frame.configs,"focal":frame.fx,"baseline":frame.baseline}
+		frame_size = Vector2(cfg.w,cfg.h)/frame.fx
+	photo = status
 
 func begin(plugin: Object, mode: String, stereo_panorama: bool = false) -> void:
 	_platform = plugin
@@ -105,7 +133,12 @@ func begin(plugin: Object, mode: String, stereo_panorama: bool = false) -> void:
 	_started = true
 	state = "starting"
 	_wait = Time.get_ticks_msec()+20000
-	_platform.toolbox_camera_start(mode != "panorama" or stereo_sphere)
+	if mode == "stereo" and Methods.supports(plugin,"toolbox_camera_start_photo"):
+		_platform.toolbox_camera_start_photo()
+	elif mode == "panorama" and Methods.supports(plugin,"toolbox_camera_start_panorama"):
+		_platform.toolbox_camera_start_panorama(stereo_sphere)
+	else:
+		_platform.toolbox_camera_start(mode != "panorama" or stereo_sphere)
 
 func close() -> void:
 	if _started: _platform.toolbox_camera_stop()
@@ -382,7 +415,11 @@ func _status(now: int) -> void:
 			if now > _wait: fail("Camera timed out")
 		"ready":
 			approximate_scale = status.get("baseline_estimated",false)
+			if kind == "stereo" and status.get("studio",false):
+				_photo_ready(status)
+				if state == "error": return
 			if state in ["starting","permission"]:
+				_direct_photo = kind == "stereo" and status.get("direct_photo",false)
 				if kind != "panorama" and status.get("finder") is Dictionary:
 					finder = Frames.finder_pose(status.finder)
 				state = "ready"
@@ -488,6 +525,11 @@ func tick(head: Variant) -> void:
 		fail("Camera timed out")
 		return
 	_next = now+35
+	if _direct_photo:
+		if _platform.toolbox_camera_save_photo():
+			state = "saving"
+			_wait = now+30000
+		return
 	var data: PackedByteArray = _platform.toolbox_camera_take()
 	if data.is_empty(): return
 	var packet := Frames.unpack(data)

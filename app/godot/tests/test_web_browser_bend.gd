@@ -104,6 +104,17 @@ func run() -> void:
 		check(grip.position.distance_to(wanted) < 0.0001, "The grip sits on the bent page's edge")
 		check(int(host.ray_hit(eye, grip.global_position - eye).get("target", -1)) == host.RESIZE_RIGHT, "The grip takes the ray where it is drawn")
 	check(strips_of(host).is_empty(), "A bent page has no flat frame strips")
+	host.switch_orientation(); host._process(0)
+	var portrait: Dictionary = host.page_layout()
+	check(portrait.size.y > portrait.size.x and host.page_shape(portrait.size).mode == "horizontal", "A portrait switch keeps the curve horizontal")
+	var uv_sample := Vector2(0.83, 0.68)
+	var direction: Vector3 = host.page_world_point(uv_sample) - eye
+	check(host.page_point(eye, direction).distance_to(uv_sample) < 0.001, "A curved portrait page keeps its ray mapping")
+	host.switch_orientation(); host._process(0)
+	host.turn_page(1); host._process(0)
+	check(host.page_shape(host.page_layout().size).is_empty(), "A quarter turn cannot bend the page over the toolbar")
+	host.turn_page(-1); host._process(0)
+	check(host.page_shape(host.page_layout().size).mode == "horizontal", "Turning back restores the user's curve")
 	host.selecting = true
 	check(host.page_shape(layout.size).is_empty(), "The page is flat while a region is drawn")
 	host.selecting = false
@@ -124,6 +135,7 @@ func run() -> void:
 	var world: Vector3 = host.page_world_point(Vector2(0.7, 0.3))
 	check(int(host.ray_hit(eye, world - eye).get("target", -1)) == host.WEB and host.page_point(eye, world - eye).distance_to(Vector2(0.7, 0.3)) < 0.001, "Back at 0 the flat page takes the ray as before")
 	Layer._shapes = {}
+	menu.free(); platform.free(); await process_frame
 	print("web browser bend: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(1 if not failures.is_empty() else 0)

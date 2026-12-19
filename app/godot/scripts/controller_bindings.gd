@@ -6,8 +6,11 @@ const AXES := ["stick_left", "stick_right", "stick_up", "stick_down"]
 const HANDS := ["left_hand", "right_hand"]
 const MODIFIERS := ["grip_click", "trigger_click"]
 const FILE_CHORDS := ["trash_video", "trash_photo", "undo_trash_video", "undo_trash_photo"]
-const SCOPES := ["video", "video_flat", "video_immersive", "photo"]
-const FIXED_ACTIONS := ["move_video", "move_photo"]
+const SCOPES := ["video", "video_flat", "video_immersive", "photo", "web"]
+const FIXED_ACTIONS := ["move_video", "move_photo", "move_web"]
+const WEB_CHORDS := ["web_orientation", "web_rotate_left", "web_rotate_right"]
+## A single key would save pictures or pause on a frame by accident, so only a combination may hold these.
+const CHORD_ONLY := ["capture_screenshot", "frame_back", "frame_forward"]
 var overrides := {}
 var move_scope := "panel"
 var pinch_hand := "right_hand"
@@ -51,6 +54,7 @@ func _init() -> void:
 		entry("inspect", "Inspect photo", "photo", []),
 		entry("move_video", "Move picture / interfaces", "video", [bind("left_hand", "grip_click"), bind("right_hand", "grip_click")], false, true),
 		entry("move_photo", "Move picture / interfaces", "photo", [bind("left_hand", "grip_click"), bind("right_hand", "grip_click")], false, true),
+		entry("move_web", "Move picture / interfaces", "web", [bind("left_hand", "grip_click"), bind("right_hand", "grip_click")], false, true),
 		entry("subtitles", "Subtitle panel", "video", []),
 		entry("narration_toggle", "Toggle subtitle narration", "video", []),
 		entry("turn_180_video", "Turn 180° (360°)", "video_immersive", []),
@@ -74,9 +78,17 @@ func _init() -> void:
 		entry("subtitle_next", "Next subtitle track", "video", []),
 		entry("eyes", "Swap eyes", "video", []),
 		entry("alpha", "Person passthrough", "video", []),
+		entry("capture_screenshot", "Take screenshot", "video", []),
+		entry("frame_back", "Previous frame", "video", []),
+		entry("frame_forward", "Next frame", "video", []),
 		# A quarter turn per press, as the arrows at the screen's lower-left corner give.
 		entry("rotate_left", "Rotate counterclockwise", "video_flat", []),
 		entry("rotate_right", "Rotate clockwise", "video_flat", []),
+		entry("photo_rotate_left", "Rotate counterclockwise", "photo", []),
+		entry("photo_rotate_right", "Rotate clockwise", "photo", []),
+		entry("web_orientation", "Toggle portrait/landscape", "web", []),
+		entry("web_rotate_left", "Rotate counterclockwise", "web", []),
+		entry("web_rotate_right", "Rotate clockwise", "web", []),
 		entry("mirror_video", "Flip horizontally", "video_flat", []),
 		entry("mirror_photo", "Flip horizontally", "photo", []),
 		entry("space_lock_toggle", "Toggle space lock", "video_immersive", [])]
@@ -127,6 +139,7 @@ func clean_binding(value: Variant, id: String) -> Dictionary:
 ## B/Y alone navigates back; only chords and the matching photo close may use them.
 ## A plain video trigger is reserved for UI selection, corner resizing and showing/hiding controls.
 func reserved(id: String, input: String, modifiers: Array) -> bool:
+	if id in WEB_CHORDS or id in CHORD_ONLY: return modifiers != MODIFIERS
 	# Also applies to the assignment editor and restored settings. Axes auto-repeat.
 	if id in FILE_CHORDS:
 		return input not in ["ax_button", "by_button", "primary_click"] or modifiers != MODIFIERS
@@ -361,4 +374,4 @@ func label(id: String, advanced: bool = false) -> String:
 	return I18n.t("Unassigned") if values.is_empty() else " / ".join(values.map(func(b): return describe(b)))
 
 static func scope_name(scope: String) -> String:
-	return I18n.t({"video": "Video", "video_flat": "Flat video", "video_immersive": "Immersive video", "photo": "Images"}.get(scope, scope))
+	return I18n.t({"video": "Video", "video_flat": "Flat video", "video_immersive": "Immersive video", "photo": "Images", "web": "Web page"}.get(scope, scope))

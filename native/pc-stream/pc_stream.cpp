@@ -201,11 +201,9 @@ API jint JNICALL PC(pair)(JNIEnv* env, jobject, jobject host, jstring pin, jstri
     std::vector<uint8_t> body;
     PHTTP_REQUEST_DATA req = nullptr;
     int status = LI_PS_FAILED;
-    int step = 0;
     while (method && (status = LiNextPairingStep(ctx, &req, body.empty() ? nullptr : body.data(),
                                                 body.size())) == LI_PS_SEND_REQ) {
         env->PushLocalFrame(12);
-        ++step;
         auto text = [env](const char* s) { return env->NewStringUTF(s ? s : ""); };
         jbyteArray post = nullptr;
         if (req->postBody) {
@@ -222,8 +220,8 @@ API jint JNICALL PC(pair)(JNIEnv* env, jobject, jobject host, jstring pin, jstri
         env->PopLocalFrame(nullptr);
     }
     LiFreePairingContext(ctx);
-    if (status != LI_PS_OK) __android_log_print(ANDROID_LOG_WARN, "Thru3D-PC",
-        "Pairing failed after request %d (response %zu bytes, status %d)", step, body.size(), status);
+    // Kotlin records the failure stage and cancellation. The final body here
+    // may belong to /unpair cleanup, not to the request that actually failed.
     return status;
 }
 
@@ -327,7 +325,7 @@ API void JNICALL PC(input)(JNIEnv* env, jobject, jint type, jint x, jint y, jbyt
         case 0: LiSendMousePositionEvent(x,y,30000,30000); break;
         case 1: LiSendMouseButtonEvent(y ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, x); break;
         case 2: LiSendScrollEvent(x); break;
-        case 3: LiSendKeyboardEvent(0x8000 | x, y ? KEY_ACTION_DOWN : KEY_ACTION_UP, 0); break;
+        case 3: LiSendKeyboardEvent(0x8000 | (x & 0xff), y ? KEY_ACTION_DOWN : KEY_ACTION_UP, (x >> 8) & 0x1f); break;
         case 4: if (text) {
             auto bytes = env->GetByteArrayElements(text,nullptr);
             LiSendUtf8TextEvent((const char*)bytes,env->GetArrayLength(text));
@@ -335,5 +333,9 @@ API void JNICALL PC(input)(JNIEnv* env, jobject, jint type, jint x, jint y, jbyt
         } break;
         case 5: LiRequestIdrFrame(); break;
         case 6: LiSendMouseMoveEvent(x,y); break;
+        case 12:
+            if (x) LiSendHighResScrollEvent(x);
+            if (y) LiSendHighResHScrollEvent(y);
+            break;
     }
 }

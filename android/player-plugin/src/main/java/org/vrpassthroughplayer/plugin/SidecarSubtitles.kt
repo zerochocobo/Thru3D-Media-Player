@@ -57,9 +57,9 @@ internal object SidecarSubtitles {
             { it.lowercase() }))
     }
 
-    fun forLocal(video: File, skip: (Track) -> Boolean = { false }): List<Track> {
+    fun forLocal(video: File, skip: (Track) -> Boolean = { false }, danmaku: SidecarDanmaku? = null): List<Track> {
         val directory = video.parentFile ?: return emptyList()
-        return forDirectoryVideo(video.name, skip = skip,
+        return forDirectoryVideo(video.name, skip = skip, danmaku = danmaku,
             list = { path -> (if (path.isEmpty()) directory else File(directory, path)).list()?.toList().orEmpty() },
             isDirectory = { parent, entry ->
                 val folder = child(directory, parent, entry)
@@ -67,7 +67,8 @@ internal object SidecarSubtitles {
             },
             open = { parent, name ->
                 val file = child(directory, parent, name)
-                if (file.isFile && file.canRead() && file.length() > 0 && (parent.isEmpty() || staysInDirectory(file)))
+                val checkPath = parent.isNotEmpty() || name.endsWith(".xml", true)
+                if (file.isFile && file.canRead() && file.length() > 0 && (!checkPath || staysInDirectory(file)))
                     Track(file.absolutePath, name) else null
             })
     }
@@ -84,8 +85,10 @@ internal object SidecarSubtitles {
      * ownership of language-only filenames such as 3_English.srt. */
     fun forDirectoryVideo(video: String, list: (String) -> List<String>,
                           isDirectory: (String, String) -> Boolean, skip: (Track) -> Boolean = { false },
+                          danmaku: SidecarDanmaku? = null,
                           open: (String, String) -> Track?): List<Track> {
         val root = list("")
+        danmaku?.discover(video, root) { open("", it)?.location }
         val tracks = automatic(video, root, skip) { open("", it) }.toMutableList()
         val stem = video.substringBeforeLast('.')
         if (tracks.size == automaticTrackLimit || stem.isBlank() || stem == "." || stem == ".." ||
@@ -132,11 +135,14 @@ internal object SidecarSubtitles {
         return tracks
     }
 
-    fun forCloud(path: String, pageFiles: List<CloudFile>, skip: (Track) -> Boolean = { false }, publish: (CloudFile) -> String): List<Track> {
+    fun forCloud(path: String, pageFiles: List<CloudFile>, skip: (Track) -> Boolean = { false },
+                 danmaku: SidecarDanmaku? = null, publish: (CloudFile) -> String): List<Track> {
         // Filter provided candidates only; the playback snapshot owns the discovery policy.
         val files = pageFiles.groupBy { it.name }.filterValues { it.size == 1 }
             .mapValues { it.value.single() }.filterValues { !it.folder && it.size > 0 }
-        return automatic(path.substringAfterLast('/'), files.keys, skip) { name ->
+        val video = path.substringAfterLast('/')
+        danmaku?.discover(video, files.keys) { publish(files.getValue(it)) }
+        return automatic(video, files.keys, skip) { name ->
             Track(publish(files.getValue(name)), name)
         }
     }

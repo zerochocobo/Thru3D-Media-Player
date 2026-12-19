@@ -81,6 +81,7 @@ const DEPTH_MODES := [
 	["progressive", "Fast, then fine", "Shows 3D right away, then switches to finer depth after a moment. The image shifts slightly when it switches."],
 	["quality", "Best quality", "Finest depth and edges. Each new image takes longer."],
 	["fast", "Fastest", "3D almost instantly. Edges are softer."],
+	["smart", "Smart", "Uses fine depth by default. Switches to fast 3D while browsing quickly and refines the image when you stop."],
 ]
 const PHOTO_FILL_BASE := 446 # + index in FILL_MODES
 const PHOTO_STEADY_ON := 466
@@ -398,8 +399,9 @@ func _draw_bar() -> void:
 	_round(PHOTO_TRANSLATION, "translate", Vector2(0.4, -0.075), 0.065, has and _state.get("comic_supported", false), _state.get("translation_enabled", false), I18n.t("Comic translation"))
 	_round(PHOTO_COMIC_VOICE, "comic_voice", Vector2(0.5, -0.075), 0.065, has and _state.get("comic_supported", false), _state.get("comic_enabled", false), I18n.t("Comic reading"))
 	var has_selection: bool = has or _state.get("loading", false) or int(_state.get("count", 0)) > 0 or not str(_state.get("error", "")).is_empty()
-	_round(107, "close", Vector2(_bar_action_x(107), 0.215), 0.08, has_selection, false, I18n.t("Close image"))
-	_round(100, "folder", Vector2(_bar_action_x(100), 0.215), 0.08, true, false, I18n.t("Library"))
+	var review := bool(_state.get("camera_review",false))
+	_round(107, "close", Vector2(_bar_action_x(107), 0.215), 0.08, has_selection, false, I18n.t("Back to camera" if review else "Close image"))
+	_round(100, "folder", Vector2(_bar_action_x(100), 0.215), 0.08, true, false, I18n.t("Recent shots" if review else "Library"))
 	_round(108, "recenter", Vector2(_bar_action_x(108), 0.215), 0.08, true, false, I18n.t("Recenter"))
 	if OnlinePanorama.AVAILABLE:
 		_round(PHOTO_ONLINE, "globe", Vector2(_bar_action_x(PHOTO_ONLINE), 0.215), 0.08, true, online.opened, I18n.t("Online panoramas"))
@@ -769,9 +771,14 @@ func _draw_photo_depth_rows(y: float) -> float:
 	if _state.get("depth_mode_choice", true):
 		y -= PHOTO_ROW
 		_photo_row_label("3D conversion", y)
-		for i in DEPTH_MODES.size():
+		var smart: bool = _state.get("smart_depth_choice", false)
+		# Keep the existing action IDs. Smart occupies the first position on Space Pro.
+		var order := [3, 0, 1, 2] if smart else [0, 1, 2]
+		var pitch := 0.165 if smart else 0.22
+		for slot in order.size():
+			var i: int = order[slot]
 			var mode: Array = DEPTH_MODES[i]
-			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(right - 0.544 + i * 0.22, y), Vector2(0.208, 0.075))
+			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(right - 0.654 + (slot + 0.5) * pitch, y), Vector2(pitch - 0.012, 0.075))
 			_fit_caption(_buttons.back(), TEXT_AUX)
 			if str(_state.get("depth_mode", "progressive")) == mode[0]: _buttons.back().base_color = SELECTED
 			_tips[PHOTO_DEPTH_MODE_BASE + i] = I18n.t(mode[2])
@@ -835,7 +842,12 @@ func _draw_gallery() -> void:
 			mat.albedo_texture = texture
 			image.material_override = mat; image.position.z = 0.005
 			button.node.add_child(image)
-		var caption := _label(_fit_title(str(entry.get("title", "")), "", 0.18, 12), Vector3(0,-0.077,0.008),12,button.node)
+		var title := str(entry.get("title",""))
+		var suffix := ""
+		if _state.get("camera_review",false):
+			suffix = " · "+title.get_extension().to_upper()
+			title = title.trim_prefix("Thru3D-").get_basename()
+		var caption := _label(_fit_title(title, suffix, 0.18, 12), Vector3(0,-0.077,0.008),12,button.node)
 		caption.modulate = MUTED
 
 func stick_scroll(amount: float, delta: float) -> void:
@@ -944,6 +956,9 @@ func _translation_status() -> String:
 	return I18n.t({"recognizing": "Reading page…", "no_dialogue": "No stable dialogue", "unsupported": "Flat images only", "unavailable": "Comic reading unavailable", "ready": "No translation needed"}.get(str(_state.get("comic_state", "")), "Reading page…"))
 
 func _activate(target: int) -> void:
+	# Camera playback has no originating library page. Its folder button
+	# opens the published camera files instead of the last unrelated folder.
+	if target==100 and _state.get("camera_review",false): target = PHOTO_GALLERY
 	_consume_sample_control(target)
 	if _confirm_detail and target not in [PHOTO_SPLAT_CONFIRM, PHOTO_SPLAT_CANCEL]:
 		_confirm_detail = false
@@ -981,6 +996,7 @@ func _activate(target: int) -> void:
 	if target in [PHOTO_CACHE_ONE, PHOTO_CACHE_TWO]:
 		setting_requested.emit("photo_cache_each", 1 if target == PHOTO_CACHE_ONE else 2); refresh(); return
 	if target >= PHOTO_DEPTH_MODE_BASE and target < PHOTO_DEPTH_MODE_BASE + DEPTH_MODES.size():
+		if DEPTH_MODES[target - PHOTO_DEPTH_MODE_BASE][0] == "smart" and not _state.get("smart_depth_choice", false): return
 		setting_requested.emit("photo_depth_mode", DEPTH_MODES[target - PHOTO_DEPTH_MODE_BASE][0]); refresh(); return
 	if target >= PHOTO_FILL_BASE and target < PHOTO_FILL_BASE + FILL_MODES.size():
 		setting_requested.emit("photo_fill_mode", FILL_MODES[target - PHOTO_FILL_BASE][0]); refresh(); return
@@ -1117,7 +1133,9 @@ func _activate(target: int) -> void:
 			elif target == MODE_STEREO + 3: action_requested.emit("depth")
 			elif target == MODE_STEREO + 4: action_requested.emit("stereo_tb")
 			elif target >= MODE_LENS and target < MODE_LENS + 4: action_requested.emit("fov_%d" % LENS_FOVS[target - MODE_LENS])
-			elif target >= PHOTO_THUMB and target < PHOTO_THUMB + 5: action_requested.emit("photo_index_%d" % (_gallery_start + target - PHOTO_THUMB))
+			elif target >= PHOTO_THUMB and target < PHOTO_THUMB + 5:
+				if _state.get("camera_review",false): _gallery_open = false
+				action_requested.emit("photo_index_%d" % (_gallery_start + target - PHOTO_THUMB))
 	refresh()
 
 func _inspect_tip() -> String:

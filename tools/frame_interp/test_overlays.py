@@ -34,8 +34,18 @@ class EdgeTests(unittest.TestCase):
         luma, other = self.tool.luma(first), self.tool.luma(last)
         return first, last, self.tool.field(luma, other), self.tool.field(other, luma)
 
-    def between(self, pair, phase=.5):
-        return self.tool.mix(*pair, phase)[:, :, 0] / 257.0
+    def between(self, pair, phase=.5, judged=True):
+        """`judged` False: drawn along the motion found, whether or not that is believed."""
+        held = None if judged else self.ctx.texture((1, 1), 4, bytes(4))
+        return self.tool.mix(*pair, phase, held=held)[:, :, 0] / 257.0
+
+    def unrepeating(self):
+        """A scene whose motion has one answer: a periodic one is matched a period off here and there."""
+        dots = np.random.default_rng(7).integers(12, 230, ((self.h + 64) // 4, (self.w + 64) // 4)).astype('float32')
+        self.scene = np.repeat(np.repeat(dots, 4, axis=0), 4, axis=1)
+        for axis in (0, 1):
+            self.scene = sum(np.roll(self.scene, k, axis=axis) for k in range(-2, 3)) / 5
+        self.scene = np.rint(self.scene).astype('uint8')
 
     def test_fixed_strokes_on_pan(self):
         # White strokes with a dark outline, including a position away from the bottom.
@@ -53,7 +63,7 @@ class EdgeTests(unittest.TestCase):
                 frame[outline], frame[mask] = 8, 242
             pair = self.inputs(a, b)
             for phase in [.25, .5, .75]:
-                result = self.between(pair, phase)
+                result = self.between(pair, phase, judged=False)
                 self.assertLess(np.abs(result[outline] - a[outline]).mean(), 3)
                 # The same rows beyond the letters must keep moving.
                 truth = self.pan(int(24 * phase), int(8 * phase))
@@ -81,12 +91,7 @@ class EdgeTests(unittest.TestCase):
 
     def test_tracked_edges(self):
         # A non-repeating texture exercises the full search as well as the mix.
-        rng = np.random.default_rng(7)
-        dots = rng.integers(12, 230, ((self.h + 64) // 4, (self.w + 64) // 4)).astype('float32')
-        self.scene = np.repeat(np.repeat(dots, 4, axis=0), 4, axis=1)
-        for axis in (0, 1):
-            self.scene = sum(np.roll(self.scene, k, axis=axis) for k in range(-2, 3)) / 5
-        self.scene = np.rint(self.scene).astype('uint8')
+        self.unrepeating()
         for dx, dy in [(0, 24), (24, 0), (8, 16)]:
             pair = self.inputs(self.pan(0, 0), self.pan(dx, dy))
             delta = np.abs(self.between(pair) - self.pan(dx // 2, dy // 2))
@@ -106,6 +111,51 @@ class EdgeTests(unittest.TestCase):
         pair = self.inputs(np.full_like(a, 12), np.full_like(a, 235))
         self.assertLess(self.between(pair, .25).max(), 13)
         self.assertGreater(self.between(pair, .75).min(), 234)
+
+    def verdict(self, pair, previous=None):
+        luma, other = self.tool.luma(pair[0]), self.tool.luma(pair[1])
+        texture = self.tool.judge(luma, other, pair[2], pair[3], previous)
+        held, share = texture.read()[:2]
+        return texture, held > 127, share / 255
+
+    def clashing(self, part):
+        """Two unrelated pictures over `part` of the width, at a contrast no cut is seen in."""
+        rng = np.random.default_rng(3)
+        a, b = np.full((self.h, self.w), 60, 'uint8'), np.full((self.h, self.w), 60, 'uint8')
+        width = int(self.w * part)
+        for frame in (a, b):
+            blocks = rng.integers(20, 100, (self.h // 20, self.w // 20 + 1)).astype('uint8')
+            frame[:, :width] = np.repeat(np.repeat(blocks, 20, axis=0), 20, axis=1)[:, :width]
+        return a, b
+
+    def test_held_pair_shows_the_nearer_frame(self):
+        a, b = self.clashing(.6)
+        pair = self.inputs(a, b)
+        _, held, share = self.verdict(pair)
+        self.assertTrue(held)
+        self.assertGreater(share, .04)
+        np.testing.assert_allclose(self.between(pair, .3), a, atol=.01)
+        np.testing.assert_allclose(self.between(pair, .7), b, atol=.01)
+
+    def test_believable_motion_is_not_held(self):
+        self.unrepeating()
+        titled = [self.pan(0, 0), self.pan(24, 8)] # a title that stays while the picture pans
+        for frame in titled:
+            frame[480:512, 380:560:18], frame[480:512, 381:560:18] = 242, 242
+        for a, b in [titled, (self.pan(0, 0), self.pan(0, 0))] + [(self.pan(0, 0), self.pan(*by)) for by in [(24, 8), (0, 24), (8, 16)]]:
+            _, held, share = self.verdict(self.inputs(a, b))
+            self.assertFalse(held)
+            self.assertLess(share, .02)
+
+    def test_hold_ends_at_a_lower_share(self):
+        pair = self.inputs(*self.clashing(.6))
+        first, held, share = self.verdict(pair)
+        self.tool.cut = (1, 1)
+        for limits, alone, after in [((share * 2, share / 2), False, True), ((share * 4, share * 2), False, False),
+                                     ((share / 2, share / 4), True, True)]:
+            self.tool.hold_limits = limits
+            self.assertEqual(self.verdict(pair)[1], alone)
+            self.assertEqual(self.verdict(pair, first)[1], after)
 
     def test_stereo_seam(self):
         self.tool = Interpolator(self.ctx, self.w, self.h, eyes=2)

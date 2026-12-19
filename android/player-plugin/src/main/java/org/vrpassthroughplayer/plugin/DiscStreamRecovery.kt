@@ -172,7 +172,9 @@ internal object DiscStreamRecovery {
 
 /** The film of [plan] as one transport stream over the image [origin]. Both views' packets are spread
  * evenly through each run, so a reader meets the two halves of a picture close together, and any offset
- * can be computed: nothing is copied or indexed. [close] ends what was opened for this stream alone. */
+ * can be computed: nothing is copied or indexed. MPV asks for 32 MiB at a time, about six seconds of film, so
+ * the read-ahead and its connection outlive a request: the image is then read in file order, once.
+ * [close] ends what was opened for this stream alone. */
 internal class RecoveredDiscSource(private val origin: StreamSource, private val plan: DiscStreamRecovery.Plan,
     private val release: () -> Unit = {}) : StreamSource {
     private companion object {
@@ -180,6 +182,8 @@ internal class RecoveredDiscSource(private val origin: StreamSource, private val
         const val FIRST_READ = 256 * 1024
         // A whole run of the dependent view at once keeps the reads of a network image in order.
         const val LARGEST_READ = 8 * 1024 * 1024 / PACKET * PACKET
+        // The base view follows its dependent run in the file: pass it on as it arrives.
+        const val FOLLOWING_READ = 512 * 1024 / PACKET * PACKET
     }
     override val size = plan.size
     private val starts = LongArray(plan.base.size + 1).also { for (i in plan.base.indices)
@@ -187,41 +191,74 @@ internal class RecoveredDiscSource(private val origin: StreamSource, private val
     override fun readSnapshot() = origin.readSnapshot()
     private fun run(offset: Long) = starts.binarySearch(offset).let { if (it >= 0) it else -it - 2 }
 
-    override fun open(): StreamSource.Reader {
+    /** Read-ahead of one consumer: a lane per view over one image reader. */
+    private inner class Session {
         val reader = origin.open()
+        val base = Lane(); val dependent = Lane()
+        var next = -1L
+        private val transfer by lazy { ByteArray(512 * 1024) }
+
+        /** Read-ahead inside one run of one view; grows while the same consumer goes on. */
+        inner class Lane {
+            var data = ByteArray(0); var at = 0L; var count = 0
+            var step = FIRST_READ / PACKET * PACKET
+            fun has(from: Long) = from >= at && from < at + count
+            fun load(from: Long, limit: Long, cancelled: () -> Boolean) {
+                val following = this === base && dependent.count > 0 && plan.base.getOrNull(current)?.at == dependent.at + dependent.count
+                val wanted = minOf((if (following) FOLLOWING_READ else step).toLong(), limit - from).toInt()
+                if (data.size < wanted) data = ByteArray(wanted)
+                at = from; count = 0
+                var got = 0
+                while (got < wanted) {
+                    if (cancelled()) throw IOException("Request cancelled")
+                    val chunk = minOf(wanted - got, transfer.size)
+                    val n = reader.read(from + got, transfer, chunk)
+                    if (n !in 1..chunk) throw IOException("Disc image ended early")
+                    transfer.copyInto(data, got, 0, n); got += n
+                }
+                count = wanted
+                if (!following) step = minOf(step * 2, LARGEST_READ)
+            }
+        }
+        /** The run being read. */
+        var current = 0
+        fun begin(offset: Long) {
+            if (offset != next) { base.step = FIRST_READ / PACKET * PACKET; dependent.step = base.step }
+        }
+        fun close() = runCatching { reader.close() }
+    }
+    private val lock = Any()
+    private var idle: Session? = null
+    @Volatile private var closed = false
+    private fun take() = synchronized(lock) { idle.also { idle = null } }
+    private fun keep(session: Session) {
+        val old = synchronized(lock) { if (closed) session else idle.also { idle = session } }
+        old?.close()
+    }
+
+    override fun open(): StreamSource.Reader {
+        if (closed) throw IOException("Request cancelled")
+        val session = take() ?: Session()
         return object : StreamSource.Reader {
             @Volatile private var done = false
-            private val base = Lane(); private val dependent = Lane()
+            private var begun = false; private var failed = false
+            private val base = session.base; private val dependent = session.dependent
             private val packet = ByteArray(PACKET)
-
-            /** Read-ahead inside one run of one view; grows while the same reader goes on. */
-            private inner class Lane {
-                var data = ByteArray(0); var at = 0L; var count = 0; private var step = FIRST_READ / PACKET * PACKET
-                fun has(from: Long) = from >= at && from < at + count
-                fun load(from: Long, limit: Long) {
-                    val wanted = minOf(step.toLong(), limit - from).toInt()
-                    if (data.size < wanted) data = ByteArray(wanted)
-                    at = from; count = 0
-                    var got = 0
-                    while (got < wanted) {
-                        if (done) throw IOException("Request cancelled")
-                        val chunk = minOf(wanted - got, transfer.size)
-                        val n = reader.read(from + got, transfer, chunk)
-                        if (n !in 1..chunk) throw IOException("Disc image ended early")
-                        transfer.copyInto(data, got, 0, n); got += n
-                    }
-                    count = wanted; step = minOf(step * 2, LARGEST_READ)
-                }
-            }
-            private val transfer by lazy { ByteArray(512 * 1024) }
+            private fun cancelled() = done || closed
 
             override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
-                if (done) throw IOException("Request cancelled")
+                if (cancelled()) throw IOException("Request cancelled")
+                if (!begun) { session.begin(offset); begun = true }
+                failed = true // Until this read has ended well.
+                return fill(offset, buffer, length).also { session.next = offset + it; failed = false }
+            }
+
+            private fun fill(offset: Long, buffer: ByteArray, length: Int): Int {
                 require(offset in 0 until size && length in 1..buffer.size)
                 val views = plan.views
                 if (views == null) {
                     val i = run(offset); val inside = offset - starts[i]
-                    return reader.read(plan.base[i].at + inside, buffer, minOf(length.toLong(), plan.base[i].bytes - inside, size - offset).toInt())
+                    return session.reader.read(plan.base[i].at + inside, buffer, minOf(length.toLong(), plan.base[i].bytes - inside, size - offset).toInt())
                 }
                 var made = 0
                 while (made < length && offset + made < size) {
@@ -237,7 +274,11 @@ internal class RecoveredDiscSource(private val origin: StreamSource, private val
                     val from = extent.at + (if (second) before else k - before) * PACKET
                     if (!lane.has(from)) {
                         if (made > 0) break // Hand over what is ready before waiting for more.
-                        lane.load(from, extent.at + extent.bytes)
+                        session.current = i
+                        // A run starts with a base packet, but the dependent view comes first in the file.
+                        val other = views.dependent[i]
+                        if (!second && before == 0L && !dependent.has(other.at)) dependent.load(other.at, other.at + other.bytes, ::cancelled)
+                        lane.load(from, extent.at + extent.bytes, ::cancelled)
                     }
                     lane.data.copyInto(packet, 0, (from - lane.at).toInt(), (from - lane.at).toInt() + PACKET)
                     rewrite(second, views)
@@ -260,8 +301,15 @@ internal class RecoveredDiscSource(private val origin: StreamSource, private val
                 packet.fill(-1, 9 + views.map.size)
             }
             private fun blank() { packet[5] = 0x1F; packet[6] = -1; packet[7] = 0x10 }
-            override fun close() { done = true; reader.close() }
+            override fun close() {
+                if (done) return
+                done = true
+                if (failed) session.close() else keep(session)
+            }
         }
     }
-    override fun close() = release()
+    override fun close() {
+        synchronized(lock) { closed = true; idle.also { idle = null } }?.close()
+        release()
+    }
 }

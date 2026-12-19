@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebBrowserDepthGeometryTest {
+    @Test fun onlyPcStereoAcceptsTwoUhdEyes() {
+        for ((w, h) in listOf(2560 to 1440, 3840 to 2160)) {
+            assertTrue(WebBrowserDepthGeometry.validEyeSize(w, h, 9))
+            assertTrue(WebBrowserDepthGeometry.validSurfaceSize(9, 2 * w, h))
+            for (id in listOf(1, 4, 8)) {
+                assertFalse(WebBrowserDepthGeometry.validEyeSize(w, h, id))
+                assertFalse(WebBrowserDepthGeometry.validSurfaceSize(id, 2 * w, h))
+            }
+        }
+        assertTrue(WebBrowserDepthGeometry.validSurfaceSize(8, 3840, 2160))
+        assertFalse(WebBrowserDepthGeometry.validSurfaceSize(9, 7679, 2160))
+        assertFalse(WebBrowserDepthGeometry.validSurfaceSize(9, 7682, 2160))
+        assertFalse(WebBrowserDepthGeometry.validSurfaceSize(9, 7680, 2161))
+        assertFalse(WebBrowserDepthGeometry.validSurfaceSize(9, 30, 16))
+    }
+
     @Test fun stereoOutputAllowsFullHdInEitherOrientation() {
         assertTrue(WebBrowserDepthGeometry.validEyeSize(1920, 1080))
         assertTrue(WebBrowserDepthGeometry.validEyeSize(1080, 1920))

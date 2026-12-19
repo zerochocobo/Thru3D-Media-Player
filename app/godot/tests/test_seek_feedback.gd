@@ -21,6 +21,11 @@ class BindingProbe extends "res://scripts/pair_texture_binding.gd":
 	func bind(target: ShaderMaterial, pair: Dictionary) -> bool:
 		material = target; ticket = pair.duplicate(true); return true
 
+class DelayedLamp extends "res://scripts/passthrough_relight.gd":
+	signal copied(image: Image)
+	func _layer_image(_video: Node, _pair: Dictionary, _probe := false) -> Image:
+		return await copied
+
 class Host extends RefCounted:
 	var revisions: Array = []
 	var forwards: Array = []
@@ -71,6 +76,41 @@ func present(main: Node3D, host: RefCounted, actual_ms: int) -> void:
 	main.video._pending_pair = host.pair
 	main.video._present_pending()
 
+func check_seek_light(main: Node3D, host: RefCounted, video: Node3D) -> void:
+	var lamp := DelayedLamp.new()
+	root.add_child(lamp)
+	lamp.set_enabled(true)
+	lamp.debug_parts.sample = false
+	var red := Image.create_empty(32, 18, false, Image.FORMAT_RGBA8)
+	red.fill(Color.RED)
+	for direction in [Vector2.RIGHT, Vector2.LEFT]:
+		reset(main, host)
+		present(main, host, 30000)
+		video._binding.layer = true
+		lamp.update(.5, video, true, 0.)
+		lamp._accept(red, "layer")
+		lamp.update(.5, video, true, 0.)
+		var before := lamp._bar.duplicate()
+		var tint := lamp.scale
+		var samples := lamp.samples
+		lamp._sample(video)
+		check(lamp._busy, "Layer readback in flight when the stick moves")
+		host.revision_id = 8
+		tick(main, Vector2.ZERO, direction)
+		tick(main, Vector2.ZERO, Vector2.ZERO)
+		lamp.copied.emit(red)
+		check(not lamp._busy and lamp.samples == samples, "Reject the previous decoder's copy even before the next lighting update")
+		lamp.update(2., video, true, 0.)
+		check(video.media.last_pair.is_empty() and video._layer_seek_hold and lamp._visibility == 1.0 \
+			and lamp._bar == before and lamp.scale == tint, "Stick seek holds halo and room colour %s" % direction)
+		present(main, host, 30000 + int(direction.x) * 10000)
+		video._binding.layer = true
+		lamp.update(.01, video, true, 0.)
+		check(lamp._visibility == 1.0 and lamp._has_frame and lamp._next_ms == 0, "First presented picture keeps the halo until resampled")
+		video._binding.layer = false
+		video._layer_seek_hold = false
+	lamp.free()
+
 func check_bookmarks_while_seeking(main: Node3D, host: RefCounted, menu: Node3D, video: Node3D) -> void:
 	reset(main, host, 60000, 2400000)
 	var Store := preload("res://scripts/bookmark_store.gd")
@@ -120,6 +160,7 @@ func run() -> void:
 	var camera := XRCamera3D.new(); root.add_child(camera); main.xr_camera = camera
 	var overlay := Overlay.new(); overlay.source = main._seek_overlay_sample
 	camera.add_child(overlay); overlay.set_process(false); main.seek_overlay = overlay
+	check_seek_light(main, host, video)
 	check_bookmarks_while_seeking(main, host, menu, video)
 	reset(main, host)
 	tick(main, Vector2.ZERO, Vector2.RIGHT)
@@ -153,7 +194,7 @@ func run() -> void:
 				tick(main, Vector2.ZERO, Vector2.ZERO)
 				check(host.revisions.size() == 1 and overlay.visible, "Waiting never resubmits or disappears before a frame")
 	# Exercise both default and saved/remapped paths with the same non-default preference.
-	for seconds in [3, 7, 30]:
+	for seconds in [1, 2, 3, 7, 30]:
 		main._on_setting_changed(main.SeekStep.KEY, seconds)
 		for mapped in [false, true]:
 			for hand in ["left_hand", "right_hand"]:
@@ -170,6 +211,7 @@ func run() -> void:
 					check(main.seek_feedback.target_ms == 100000 + direction * seconds * 2000, "Holding repeats the configured step")
 					tick(main, Vector2.ZERO, Vector2.ZERO)
 					check(host.revisions.size() == 2 and host.revisions[1][1] == 100000 + direction * seconds * 2000, "Release submits the accumulated configured target once")
+					check(host.revisions.all(func(item): return item[2] == (seconds < 3)), "Only a step under 3 s lands precisely in speed mode: %d" % seconds)
 		for id in ["back10", "back20", "forward10", "forward20"]:
 			reset(main, host, 100000)
 			main._execute_shortcut(id)

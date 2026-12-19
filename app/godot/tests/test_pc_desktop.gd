@@ -18,6 +18,7 @@ class StreamPage extends RefCounted:
 class StreamingScreen extends "res://scripts/toolbox/pc_screen.gd":
 	func _target(_stereo: bool) -> bool: return true
 	func _create_effect(_matte: bool) -> RefCounted: return StreamPage.new()
+	func _create_page(_matte: bool) -> RefCounted: return StreamPage.new()
 
 class TestLayer extends "res://scripts/web_browser_layer.gd":
 	var crop_sent := Rect2()
@@ -48,6 +49,10 @@ class FakeSurface extends "res://scripts/toolbox/pc_screen.gd":
 
 class Host extends Node3D:
 	var settings := ConfigFile.new()
+	var modern_gpu := false
+	func _on_setting_changed(key: String, value: Variant) -> void:
+		assert(key == PC.DepthFullSize.KEY)
+		settings.set_value("video",key,value)
 	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/pc-test.cfg")
 	var command := ""
 	var args: Dictionary
@@ -60,6 +65,7 @@ class Host extends Node3D:
 	var rays := {}
 	var mode := "controller"
 	func pc_input_mode(_hand := "") -> String: return mode
+	func _gripless(_hand: String) -> bool: return mode != "controller"
 	var stick := Vector2.ZERO
 	func _input_focused() -> bool: return true
 	func _update_menu_pointer(_hand: String) -> void: pass
@@ -141,6 +147,11 @@ func _run() -> void:
 	for i in 4:
 		pc._activate(90+i)
 		assert(pc.tab==i and pc.state=="settings")
+		if i==0:
+			var quality = pc._buttons.filter(func(b): return b.target==12).front()
+			assert(quality.node.get_children().any(func(n): return n is Label3D and n.text=="2K"))
+			pc._activate(12)
+			assert(pc.profile==2 and PC.Screen.WIDTHS[pc.profile]==2560 and PC.RATES[pc.profile]==30)
 	_check_meter(pc)
 	_toggle_stats(pc)
 	assert(pc.show_stats and host.settings.get_value("pc","show_stats"))
@@ -177,7 +188,11 @@ func _run() -> void:
 	assert(host.inputs.back()==[host.epoch,0,12000,6000])
 	_check_selection(host,pc,view)
 	_check_mouse(host,pc,view)
+	_check_trigger_menu(host,pc,view)
+	_check_mouse_pause(host,pc,view)
+	_check_external_mouse(host,pc,view)
 	_check_pinch(host,pc,view)
+	_check_full_size(host,pc)
 	_check_depth_and_scale(host,pc)
 	_check_direct_display(host)
 	_check_matte_start(host,pc)
@@ -325,7 +340,8 @@ func _check_selection(host,pc,view) -> void:
 	assert(pc.press_pointer(RIGHT,Vector3.ZERO,apply.node.global_position.normalized(),true))
 	assert(pc.state=="live" and not pc.visible and not view.outline.visible)
 	assert(view.crop.is_equal_approx(Rect2(.2,.25,.6,.5)))
-	assert(host.inputs.all(func(input): return input[1] in [5,7]))
+	assert(host.inputs.all(func(input): return input[1] in [5,7,9]))
+	assert(host.inputs.back()==[host.epoch,9,1,0])
 	pc._controls()
 	assert(pc._buttons.any(func(b): return b.target==60 and b.rect==rect and b.base_color==pc.ACCENT))
 	assert(pc._buttons.all(func(b): return b.target!=61))
@@ -377,6 +393,114 @@ func _check_mouse(host,pc,view) -> void:
 	assert(pc._buttons.any(func(b): return b.target==66 and b.enabled))
 	view.layout = 0
 
+func _check_trigger_menu(host,pc,view) -> void:
+	for hand in ["left_hand","right_hand"]:
+		pc._live()
+		host.rays.clear()
+		host.inputs.clear()
+		# A missing pose or a trigger landing just beyond an edge is not a menu command.
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="live" and not pc.visible and host.inputs.is_empty())
+		host.aim(view,Vector2(1.002,.5),hand)
+		for blocked in [false,true]:
+			pc._mouse_paused = blocked
+			pc.press_action(hand,"trigger_click")
+			pc.release_action(hand,"trigger_click")
+			assert(pc.state=="live" and host.inputs.is_empty())
+		pc._mouse_paused = false
+		host.aim(view,Vector2(.5,.5),hand)
+		view.matte = true
+		for button in ["trigger_click","ax_button"]:
+			pc.press_action(hand,button)
+			pc.release_action(hand,button)
+			assert(pc.state=="live" and host.inputs.is_empty())
+		view.matte = false
+		pc.press_action(hand,"by_button")
+		assert(pc.state=="controls")
+		pc._live()
+		host.mode = "eye"
+		host.rays.clear()
+		pc.press_action(hand,"trigger_click")
+		assert(pc.state=="live")
+		host.aim(view,Vector2(1.3,.5),hand)
+		pc.press_action(hand,"trigger_click")
+		assert(pc.state=="controls")
+		host.mode = "controller"
+
+func _check_mouse_pause(host,pc,view) -> void:
+	pc._live()
+	host.aim(view,Vector2(.5,.5))
+	pc.press_action("right_hand","trigger_click")
+	assert(not pc._buttons_down.is_empty())
+	pc._controls()
+	assert(pc._buttons_down.is_empty() and host.inputs[-2][1]==7)
+	assert(host.inputs.back()==[host.epoch,9,0,0])
+	pc._activate(78)
+	assert(pc._mouse_paused and pc._mouse_hint()=="Mouse input paused")
+	assert(pc._buttons.any(func(b): return b.target==78 and b.base_color==pc.ACCENT))
+	pc._live()
+	host.inputs.clear()
+	host.stick = Vector2.UP
+	for mode in ["controller","eye","hand"]:
+		host.mode = mode
+		for hand in ["left_hand","right_hand"]:
+			host.aim(view,Vector2(.4,.6),hand)
+			pc._point(.2)
+			for action in ["trigger_click","ax_button"]:
+				pc.press_action(hand,action)
+				pc.release_action(hand,action)
+	for kind in [0,1,2,6]: pc._send(kind,1,1)
+	pc.external_mouse({"kind":"mouse_motion","device":2,"dx":15,"dy":32})
+	pc.external_mouse({"kind":"mouse","device":2,"buttons":1})
+	pc.external_mouse({"kind":"mouse_scroll","device":2,"vertical":1})
+	assert(host.inputs.is_empty() and pc._pinch=="" and pc._buttons_down.is_empty())
+	pc._key(13)
+	assert(host.inputs.back()==[host.epoch,3,13,0])
+	host.aim(view,Vector2(1.2,.5))
+	pc.press_action("right_hand","trigger_click")
+	assert(pc.state=="controls")
+	host.stick = Vector2.ZERO
+	host.mode = "controller"
+	pc._activate(78)
+	assert(not pc._mouse_paused and pc._mouse_hint()==PC.MOUSE_HINT)
+	pc._live()
+	host.aim(view,Vector2(.5,.5))
+	pc._point(.01)
+	assert(host.inputs.back()[1]==0)
+	pc._controls()
+
+func _check_external_mouse(host,pc,view) -> void:
+	var move := {"kind":"mouse_motion","device":3,"dx":5.5,"dy":-.5}
+	pc._controls()
+	host.inputs.clear()
+	pc.external_mouse(move)
+	assert(host.inputs.is_empty())
+	pc._live()
+	assert(host.inputs.back()==[host.epoch,9,1,0])
+	host.inputs.clear()
+	pc.external_mouse(move)
+	pc.external_mouse(move)
+	assert(host.inputs==[[host.epoch,10,5,0],[host.epoch,10,6,-1]])
+	host.aim(view,Vector2(.7,.4))
+	pc._point(.016)
+	assert(host.inputs.size()==2)
+	pc.external_mouse({"kind":"mouse","device":3,"buttons":2})
+	pc.external_mouse({"kind":"mouse","device":3,"buttons":2})
+	assert(host.inputs.size()==3 and host.inputs.back()==[host.epoch,11,3,1])
+	pc.external_mouse({"kind":"mouse_motion","device":-20,"dx":18,"dy":5})
+	assert(host.inputs.back()==[host.epoch,10,18,5])
+	pc.external_mouse({"kind":"mouse","device":3,"buttons":0})
+	assert(host.inputs.back()==[host.epoch,11,3,0])
+	pc.external_mouse({"kind":"mouse_scroll","device":3,"vertical":-.25,"horizontal":1})
+	assert(host.inputs.back()==[host.epoch,12,-30,120])
+	pc.external_mouse({"kind":"mouse","device":3,"buttons":1})
+	pc.mouse_disconnected(3)
+	assert(host.inputs.back()[1]==7 and pc._physical_buttons==0)
+	pc._point(.016)
+	assert(host.inputs.back()[1]==0)
+	pc._controls()
+
 func _check_pinch(host,pc,view) -> void:
 	view.crop = PC.Screen.FULL
 	for mode in ["eye","hand"]:
@@ -420,6 +544,53 @@ func _check_pinch(host,pc,view) -> void:
 	pc._input_help(host.mode)
 	assert(pc._mouse_hint()==PC.MOUSE_HINT)
 
+func _check_full_size(host,pc) -> void:
+	var previous = pc.screen
+	var view := StreamingScreen.new()
+	host.add_child(view)
+	pc.screen = view
+	view.pixels = Vector2i(3840,2160)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.desktop = StreamPage.new()
+	view.show()
+	assert(not pc._full_size())
+	host.modern_gpu = true
+	assert(pc._full_size() and not host.settings.has_section_key("video", PC.DepthFullSize.KEY))
+	pc._mode(1)
+	assert(view._requested_pair == Vector2i(7680,2160))
+	view.depth.available = true
+	assert(view.present()=="" and view.switched)
+	var first = view.depth
+	pc._controls()
+	pc._activate(75)
+	pc._activate(91)
+	var options = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")==PC.DepthFullSize.KEY)
+	assert(options.size()==2 and pc.fields.action(options[0].target))
+	assert(not host.settings.get_value("video", PC.DepthFullSize.KEY))
+	assert(not host.settings.has_section_key("pc", PC.DepthFullSize.KEY))
+	assert(view.depth!=first and not view.switched and view.layout==1 and pc.state=="settings")
+	assert(view._requested_pair == Vector2i(5120,1440))
+	var prior = host.data
+	host.data = {"epoch":pc.epoch,"state":"playing"}
+	host.settings.set_value("video",PC.DepthFullSize.KEY,true)
+	pc._poll(100)
+	assert(view._requested_pair == Vector2i(7680,2160))
+	host.data = prior
+	pc._mode(0)
+	view.crop = Rect2(.25,.25,.5,.5)
+	pc._mode(1)
+	assert(view._requested_pair == Vector2i(3840,1080))
+	first = view.depth
+	pc._setting(PC.DepthFullSize.KEY,false)
+	assert(first==view.depth and view.crop==Rect2(.25,.25,.5,.5))
+	assert(PC.Screen.Layer.pair_pixels(view.pixels,PC.Screen.FULL,3840,1)==Vector2i(3840,1080))
+	assert(PC.Screen.Layer.pair_pixels(Vector2i(2560,1440),PC.Screen.FULL,3840,9)==Vector2i(5120,1440))
+	pc._mode(0)
+	host.settings.erase_section_key("video",PC.DepthFullSize.KEY)
+	host.modern_gpu = false
+	pc.screen = previous
+	view.free()
+
 func _check_direct_display(host) -> void:
 	var view := StreamingScreen.new()
 	host.add_child(view)
@@ -443,6 +614,24 @@ func _check_direct_display(host) -> void:
 		assert(view.material_override==view.depth.material)
 		assert(view.set_mode(0,false) and view.present()=="" and layer.submitted)
 		assert(view.material_override==view._hole)
+	# A native pair takes over only after the first real swap. A failed
+	# submission falls back to a texture without losing the session.
+	view.curve = 0
+	view.resize()
+	var stereo := TestLayer.new()
+	view.depth = stereo
+	view.layout = 1
+	view.switched = true
+	view._start_effect()
+	assert(view.present()=="" and layer.submitted and not stereo.submitted)
+	stereo.effect_info.presented = true
+	assert(view.present()=="" and not layer.submitted and stereo.submitted)
+	assert(view.native_layer_shown() and view.material_override==view._hole and stereo.crop_sent==PC.Screen.FULL)
+	stereo.fail = true
+	assert(view.present()=="" and not stereo.submitted and not view.switched and view.layout==1)
+	view.depth.available = true
+	assert(view.present()=="" and view.switched and not view.native_layer_shown())
+	assert(view.set_mode(0) and view.present()=="" and layer.submitted)
 	var fallback := TestFallback.new()
 	fallback.material = ShaderMaterial.new()
 	view._fallback = fallback
@@ -473,7 +662,7 @@ func _check_matte_start(host,pc) -> void:
 		var effect: RefCounted = view.depth
 		assert(changes.back() and not view.switched and not view.help.text.is_empty())
 		pc.tick(.016)
-		assert(view.layers == 0 and raw.calls == 0 and host.inputs.all(func(x): return x[1]==7))
+		assert(view.layers == 0 and raw.calls == 0 and host.inputs.all(func(x): return x[1] in [7,9]))
 		host.inputs.clear()
 		if outcome == "cancel":
 			pc._mode(0)
@@ -624,9 +813,105 @@ func _check_depth_and_scale(host,pc) -> void:
 		pc._setting("scale",80.0)
 		assert(is_equal_approx(view.global_position.z,-10))
 		assert(is_equal_approx(view.curve,90.0) if beach else view.curve < 31.0)
+		_check_projection_grip(pc,host,view)
+		_check_projection_corners(pc,host,view)
+		pc._controls()
+		pc._activate(75)
+		pc._activate(98)
 		pc._activate(97)
 		view.apply_style(PC.Screen.Style.DEFAULTS,true)
 		assert(view.cinema.is_empty() and view.curve==65 and view.width==4)
 	pc._scene_key = ""
 	pc.screen = previous
 	view.free()
+
+func _check_projection_corners(pc,host,view) -> void:
+	for corner in 4:
+		var hand := "right_hand" if corner % 2 else "left_hand"
+		var side := Vector2(1 if corner % 2 else -1,1 if corner >= 2 else -1)
+		var pose: Transform3D = view.global_transform
+		var degrees: float = view.cinema.degrees
+		view.cinema.scale = .8
+		view.resize()
+		host.rays.clear()
+		var inside: Vector3 = view.position_at(Vector2(.5,.5)+side*.498)
+		var outside: Vector3 = view.position_at(Vector2(.5,.5)+side*.51)
+		host.aim_local(view,inside,hand)
+		pc._point(.01)
+		host.inputs.clear()
+		pc.press_action(hand,"trigger_click")
+		host.aim_local(view,outside,hand)
+		pc._point(.01)
+		pc.release_action(hand,"trigger_click")
+		assert(host.inputs.has([host.epoch,1,1,1]) and host.inputs.back()==[host.epoch,1,1,0])
+		assert(pc._corner_drag.is_empty() and view.cinema.scale==.8)
+		pc._point(.01)
+		assert(pc._corners.bracket.visible and pc._corners.beam.visible)
+		host.inputs.clear()
+		pc.press_action(hand,"trigger_click")
+		pc._point(.01)
+		assert(pc._corner_drag.corner==corner and is_equal_approx(view.cinema.scale,.8))
+		host.aim_local(view,inside*.74,hand)
+		pc._point(.01)
+		assert(view.cinema.scale<.72 and view.cinema.degrees==degrees and view.global_transform.is_equal_approx(pose))
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="live" and host.inputs.is_empty() and pc._corner_drag.is_empty() and not pc._corners.bracket.visible)
+		assert(host.settings.get_value("pc",pc._projection_key(view.cinema)).scale==view.cinema.scale)
+	host.aim_local(view,view.position_at(Vector2(1.01,1.01)),"right_hand")
+	pc.press_action("right_hand","trigger_click")
+	host.rays.clear()
+	pc._point(.01)
+	pc.release_action("right_hand","trigger_click")
+	assert(pc._corner_drag.is_empty() and host.inputs.is_empty())
+	# The middle of an edge is not a resize handle. A corner drag can also grow
+	# the projection back to its envelope, never beyond it.
+	host.aim_local(view,view.position_at(Vector2(.5,1.01)),"right_hand")
+	pc.press_action("right_hand","trigger_click")
+	assert(pc._corner_drag.is_empty() and pc.state=="live")
+	pc.release_action("right_hand","trigger_click")
+	host.aim_local(view,view.position_at(Vector2(1.01,1.01)),"right_hand")
+	pc.press_action("right_hand","trigger_click")
+	host.aim_local(view,Vector3(20,-12,0),"right_hand")
+	pc._point(.01)
+	assert(view.cinema.scale==1.0)
+	host.aim_local(view,Vector3.ZERO,"right_hand")
+	pc._point(.01)
+	assert(view.cinema.scale==.1 and host.inputs.is_empty())
+	pc.release_action("right_hand","trigger_click")
+
+func _check_projection_grip(pc,host,view) -> void:
+	pc._live()
+	for hand in ["left_hand","right_hand"]:
+		host.rays.clear()
+		host.aim_local(view,view.position_at(Vector2(.85,.3)),hand)
+		host.inputs.clear()
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="live" and host.inputs.back()==[host.epoch,1,1,0])
+		# A fixed screen stays on its anchor. The stick alone adjusts size and distance.
+		var size: Vector2 = view.size
+		var start: Vector3 = view.global_position
+		host.aim_local(view,view.position_at(Vector2(1.12,.4)),hand)
+		host.stick = Vector2.ZERO
+		pc.press_action(hand,"grip_click")
+		host.inputs.clear()
+		pc._point(.1)
+		host.stick = Vector2(-1,.25)
+		pc._point(.1)
+		assert(view.size.x < size.x and view.global_position.is_equal_approx(start))
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		host.stick = Vector2(.3,-1)
+		pc._point(.1)
+		assert(view.global_position.length() < start.length() and pc.state=="live" and host.inputs.is_empty())
+		pc.release_action(hand,"grip_click")
+		var saved: Dictionary = host.settings.get_value("pc",pc._projection_key(view.cinema))
+		assert(saved.scale==view.cinema.scale and saved.distance==view.cinema.distance and saved.degrees==view.cinema.degrees)
+		host.aim_local(view,view.position_at(Vector2(.5,.5)),hand)
+		pc._point(.1)
+		assert(host.inputs.all(func(e): return e[1]==0))
+		host.stick = Vector2.ZERO
+		pc._point(.1)
+		pc.press_action(hand,"by_button")
+		assert(pc.state=="controls")
+		pc._live()

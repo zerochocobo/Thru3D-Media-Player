@@ -16,6 +16,24 @@ import kotlin.math.roundToInt
 /** A fresh still-image RVM state; the resulting matte uses the exact existing colour warp. */
 internal object PhotoPortrait {
     const val EDGE = 512
+    fun cameraMasks(context: Context, left: ByteArray, right: ByteArray): Array<FloatArray>? {
+        fun buffer(channels: Int) = ByteBuffer.allocateDirect(EDGE*EDGE*4*channels).order(ByteOrder.LITTLE_ENDIAN)
+        fun planar(rgb: ByteArray) = buffer(3).apply {
+            require(rgb.size == EDGE*EDGE*3)
+            for (c in 0..2) for (i in c until rgb.size step 3) putFloat((rgb[i].toInt() and 255)/255f)
+            rewind()
+        }
+        val masks = Array(2) { buffer(1) }
+        runtime(context, 1, {}, {}).use {
+            val report = it.process(1,0,0,planar(left),planar(right),masks[0],masks[1],0,true)
+            check(report.optString("state") == "ready")
+        }
+        return Array(2) { eye ->
+            val alpha = masks[eye]
+            alpha.rewind()
+            FloatArray(EDGE*EDGE) { alpha.float.let { if (it.isFinite()) it.coerceIn(0f,1f) else 0f } }
+        }.takeIf { pair -> pair.all { mask -> mask.count { it > .35f } >= 26 } }
+    }
     fun alphaByte(value: Float): Int {
         require(value.isFinite() && value in 0f..1f)
         return (value * 255).roundToInt().coerceIn(0,255)

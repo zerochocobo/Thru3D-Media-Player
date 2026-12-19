@@ -70,6 +70,7 @@ func run() -> void:
 	check(is_equal_approx(primary.global_basis.get_scale().x, primary.minimum_scale()), "Size has a usable lower bound")
 	verify_grip_zoom(primary)
 	primary.recenter(); primary._process(0)
+	verify_orientation_switch(primary)
 	for corner in [primary.RESIZE_RIGHT, primary.RESIZE_BOTTOM, primary.RESIZE]:
 		var button: Dictionary = primary._buttons.filter(func(item): return item.target == corner)[0]
 		var old_pose: Transform3D = primary.global_transform
@@ -447,6 +448,73 @@ func verify_edge_reshape(window: Node3D) -> void:
 	window.browser.configure_quality(false)
 	window.page_size = window.RECT.size; window.recenter(); window.refresh(); window._process(0)
 
+func verify_orientation_switch(window: Node3D) -> void:
+	var browser: RefCounted = window.browser
+	var target: int = browser.SWITCH_ORIENTATION
+	var initial: Transform3D = window.global_transform
+	var centre := window.to_global(window.CENTRE)
+	var button: Dictionary = window._buttons.filter(func(item): return item.target == target)[0]
+	var ray: Vector3 = button.node.global_position + initial.basis.z * 0.2
+	window.press_pointer("right", ray, -initial.basis.z, true)
+	window.release_pointer("right", ray, -initial.basis.z, true)
+	window._process(0)
+	check(window.Surface.logical_for(window.render_size()) == Vector2i(900, 1440), "Toolbar click reflows the default webpage in portrait")
+	check(window.page_layout().size.is_equal_approx(Vector2(0.9, 1.44)) and window.to_global(window.CENTRE).is_equal_approx(centre), "Switch swaps visible dimensions around the centre")
+	check(window.global_basis.orthonormalized().is_equal_approx(initial.basis.orthonormalized()), "Text remains upright")
+	var point: Vector3 = window.page_layout().pose * Vector3(0.36, -0.576, 0.2)
+	check(window.page_point(point, -initial.basis.z).distance_to(Vector2(0.9, 0.9)) < 0.001, "Pointer still reaches the correct page location")
+	window.resize_by(Vector2(0, 0.25), window.RESIZE_BOTTOM)
+	var portrait: Vector3 = window._current_layout()
+	var config := ConfigFile.new()
+	window._store_page_layout(config, portrait.z)
+	window._activate(target)
+	check(window.page_size.is_equal_approx(window.RECT.size) and is_equal_approx(window.global_basis.get_scale().x, 1.0), "Edited portrait preserves the original landscape layout")
+	window.resize_by(Vector2(0.3, 0), window.RESIZE_RIGHT)
+	var landscape: Vector3 = window._current_layout()
+	var edited_centre := window.to_global(window.CENTRE)
+	for step in 4:
+		window._activate(target)
+		check(window._current_layout().is_equal_approx(portrait if step % 2 == 0 else landscape) and window.to_global(window.CENTRE).is_equal_approx(edited_centre), "Both custom sizes return without drift")
+	var restored := ConfigFile.new()
+	check(restored.parse(config.encode_to_text()) == OK, "Two orientations serialize in the window settings")
+	var factor: float = window._load_page_layout(restored, window.layout_section())
+	window._scale_about_centre(factor, initial)
+	check(window._current_layout().is_equal_approx(portrait), "Reopening retains the active portrait layout")
+	window._activate(target)
+	check(window.page_size.is_equal_approx(window.RECT.size), "Reopening restores the saved alternate layout too")
+	for state in ["web_fullscreen", "selecting"]:
+		window.set(state, true)
+		check(target not in browser.toolbar_tools(window, {}) and not window.can_switch_orientation(), "No reflow while " + state)
+		window.set(state, false)
+	browser.focus_regions[window.focus_tab()] = Rect2(.1, .1, .5, .5)
+	check(target not in browser.toolbar_tools(window, {}), "Focus crop is left intact")
+	browser.focus_regions.erase(window.focus_tab())
+	var alternate: Vector3 = window._alternate_layout
+	var page_centre: Vector3 = window.page_layout().pose.origin
+	for step in 4:
+		window.turn_page(1)
+		var frame: Dictionary = window.page_frame()
+		var page: Dictionary = window.page_layout()
+		check(page.pose.origin.is_equal_approx(page_centre) and page.size.is_equal_approx(window.RECT.size), "Quarter turns preserve the source plane and centre")
+		check(frame.pose.basis.is_equal_approx(initial.basis.orthonormalized()) and window._alternate_layout == alternate, "Quarter turns leave the window upright and the second size intact")
+		var tool: Node3D = window._buttons.filter(func(item): return item.target == target)[0].node
+		check(tool.position.y > window.display_rect().end.y and tool.global_basis.orthonormalized().is_equal_approx(frame.pose.basis), "The toolbar stays above the turned page")
+		var uv := Vector2(0.24, 0.75)
+		var world: Vector3 = window.page_world_point(uv)
+		check(window.page_point(world + frame.pose.basis.z, -frame.pose.basis.z).distance_to(uv) < 0.001, "Ray and page agree at every turn")
+	check(window.quarter_turns() == 0, "Four turns restore the original page")
+	window.turn_page(-1)
+	var before: Rect2 = window.display_rect()
+	var top_left := window.to_global(Vector3(before.position.x, before.end.y, 0))
+	window.resize_by(Vector2(0.15, 0), window.RESIZE_RIGHT)
+	window.resize_by(Vector2(0, 0.1), window.RESIZE_BOTTOM)
+	var after: Rect2 = window.display_rect()
+	check((after.size * window.global_basis.get_scale().x).is_equal_approx(before.size + Vector2(0.15, 0.1))
+		and window.to_global(Vector3(after.position.x, after.end.y, 0)).is_equal_approx(top_left), "Turned page handles follow the visible edges")
+	window.turn_page(1); window.page_size = window.RECT.size
+	window._alternate_layout = Vector3.ZERO
+	window.global_transform = initial; window.refresh(); window._process(0)
+
 func verify_portrait_reshape(window: Node3D) -> void:
 	for low in [false, true]:
 		window.browser.configure_quality(low)
@@ -481,6 +549,8 @@ func verify_portrait_reshape(window: Node3D) -> void:
 				else:
 					check(window.full_page_layout().size.is_equal_approx(Vector2(1.44, 3.6) * scale_factor), "Bottom edge stops at the tall aspect boundary without widening the page")
 				window.release_pointer("left", pose * start, -pose.basis.z, true)
+				window.switch_orientation()
+				check(window.page_size.is_equal_approx(window.RECT.size) and is_equal_approx(window.global_basis.get_scale().x, scale_factor), "An edge drag into portrait retains the landscape size from before the drag")
 	window.browser.configure_quality(false)
 	window.page_size = window.RECT.size; window.recenter(); window.refresh(); window._process(0)
 

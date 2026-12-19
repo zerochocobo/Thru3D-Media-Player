@@ -30,7 +30,7 @@ internal class MpvVideoBridge(
     /** Library URI -> extra M4A tracks beside the video (clone voice); blocks, called on the worker. */
     private val sidecarAudio: (String) -> List<SidecarAudio.Track> = { emptyList() },
     private val releaseNetwork: (String) -> Unit = {},
-    private val sidecarSubtitles: (String, String, (SidecarSubtitles.Track) -> Boolean) -> List<SidecarSubtitles.Track> = { _, _, _ -> emptyList() },
+    private val sidecarSubtitles: (String, String, SidecarDanmaku, (SidecarSubtitles.Track) -> Boolean) -> List<SidecarSubtitles.Track> = { _, _, _, _ -> emptyList() },
     private val networkProgress: (String) -> TransferMeter.Snapshot? = { null },
     private val networkFailure: (String) -> PlaybackFailure? = { null },
     private val subtitleFiles: (String) -> List<String> = { emptyList() },
@@ -216,6 +216,8 @@ internal class MpvVideoBridge(
         @Volatile var closeRequestedMs = -1L // elapsedRealtime of the close request; diagnostics only
         @Volatile var closeReported = false
         @Volatile var playing = true
+        /** The viewer steps through a paused video: every frame is shown and masked, whatever the rate limits. */
+        @Volatile var stepping = false
         var speed = 1.0 // synchronized(host), retained across processing revisions
         @Volatile var subtitleDelay = 0.0 // also read by the narration clock
         @Volatile var audioEnabled = audio
@@ -261,6 +263,7 @@ internal class MpvVideoBridge(
         val subtitleLanguages = ConcurrentHashMap<String, String>() // lease -> server language metadata
         val subtitleTrackIds = ConcurrentHashMap<String, Int>()
         val subtitleText = SubtitleTextSources(SubtitleCharsetDetector::detect)
+        @Volatile var danmaku: Map<Int, String> = emptyMap()
         @Volatile var subtitleEncodingLoad: SubtitleEncodingLoad? = null
         @Volatile var subtitleFileLoad: SubtitleFileLoad? = null
         @Volatile var subtitleMemoryId = ""
@@ -278,6 +281,7 @@ internal class MpvVideoBridge(
             voiceClone?.close(); voiceClone=null
             narration?.close(); narration = null
             subtitleText.close()
+            danmaku = emptyMap()
             networkLease?.let(releaseNetwork); networkLease = null
             discImageLease?.let(releaseNetwork); discImageLease = null
             playbackLayout = null
@@ -878,6 +882,13 @@ internal class MpvVideoBridge(
     /** The opened disc's selectable titles and the playing one; empty for other media or before preflight. */
     fun discTitles(id: Int): String = sessions[id]?.takeIf(::active)?.host?.discTitles.orEmpty()
 
+    /** Only immutable, pre-encoded packets cross the render thread. Sparse parts are normal. */
+    fun danmakuSegment(id: Int, segment: Int): String {
+        val packets = sessions[id]?.takeIf(::active)?.host?.danmaku ?: return ""
+        if (packets.isEmpty()) return ""
+        return packets[segment] ?: """{"items":[]}"""
+    }
+
     /** The headset's own web address of a network source being played (cloud, SMB, media servers),
      *  for a co-watch host to read ranges from for its guests; empty for anything else. */
     fun shareUrl(id: Int): String = sessions[id]?.takeIf(::active)?.host?.networkLease
@@ -993,9 +1004,18 @@ internal class MpvVideoBridge(
         val wanted = playing || session.host.uri.startsWith("airplayvideo://")
         if(wanted&&(session.host.voiceClone?.holdsPlayback==true||globalVoiceManager?.holdsPlayback==true))return
         session.host.playing = wanted
+        if (wanted) { session.host.stepping = false; session.host.copy?.everyFrame = false }
         if (!wanted) session.host.narration?.pauseWithVideo()
         if (!wanted && session.host.handle > 0) MpvSourceNative.setPlaying(session.host.handle, false)
         refreshPlayback(explicit = wanted)
+    }
+    /** One frame on from the one shown; the caller has paused the video. */
+    fun stepFrame(id: Int): Boolean {
+        val session = sessions[id] ?: return false
+        val host = session.host
+        if (!active(session) || stopped || !foreground || host.closing || host.playing || host.handle <= 0) return false
+        host.stepping = true; host.copy?.everyFrame = true
+        return MpvSourceNative.stepFrame(host.handle)
     }
     fun setSpeed(id: Int, speed: Double): Boolean {
         if (!speed.isFinite() || speed !in 0.25..3.0) return false
@@ -1255,13 +1275,20 @@ internal class MpvVideoBridge(
     private fun discoverSubtitles(host: Host, resolved: String): List<SidecarSubtitles.Track> {
         val records = if (host.exportTarget == null) emptyMap() else
             runCatching { downloads.exports(host.downloadKey()) }.getOrDefault(emptyMap())
-        val tracks = sidecarSubtitles(host.uri, resolved) { track ->
+        val danmaku = SidecarDanmaku()
+        val tracks = sidecarSubtitles(host.uri, resolved, danmaku) { track ->
             val uri = records[track.title]
             if (uri != null && SubtitleExport.matches(track, uri)) {
                 host.exportedNames[track.title] = uri
                 releaseNetwork(track.location)
                 true
             } else false
+        }
+        if (danmaku.pending && !host.closing && !stopped) companionWorker.execute {
+            val packets = danmaku.load(releaseNetwork) { host.closing || stopped }
+            synchronized(host) {
+                if (!host.closing && !stopped) host.danmaku = packets
+            }
         }
         return prepareSubtitles(host, tracks)
     }
@@ -1712,6 +1739,7 @@ internal class MpvVideoBridge(
                         discoverCloudCompanions(session.host)
                     }
                     if (session.host.subtitleMemoryId.isNotEmpty()) status.put("subtitle_memory_id", session.host.subtitleMemoryId)
+                    if (session.host.danmaku.isNotEmpty()) status.put("sidecar_danmaku", true)
                     subtitleFileResult(session, details)
                     if (!details?.optString("codec").isNullOrEmpty()) {
                         val available = (details?.optJSONArray("audio_tracks")?.length() ?: 0) > 0 && session.host.audio
@@ -1965,7 +1993,7 @@ internal class MpvVideoBridge(
     private fun captureFanout(session: Session) {
         val frame = session.host.frames?.take() ?: return
         try {
-            if (!session.cadence.due(frame.timestampNs, alphaRateLimit)) return
+            if (!session.host.stepping && !session.cadence.due(frame.timestampNs, alphaRateLimit)) return
             val width = frame.width; val height = frame.height
             check(!session.stereo || (if (session.topBottom) height else width) % 2 == 0)
             val eyeWidth = if (session.stereo && !session.topBottom) width / 2 else width

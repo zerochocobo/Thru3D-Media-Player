@@ -32,9 +32,9 @@ struct BrowserLayer {
     XrCompositionLayerImageLayoutFB layout{};
 };
 // Accessed only on Godot's frame thread, like VideoLayer's provider addresses.
-// Four browser slots, login, two alternating AirPlay producers, and the 2D PC desktop.
-std::array<BrowserLayer, 8> layers;
-BrowserLayer* slot(int id) { return id >= 1 && id <= 8 ? &layers[id - 1] : nullptr; }
+// Four browser slots, login, two alternating AirPlay producers, PC desktop and PC stereo pair.
+std::array<BrowserLayer, 9> layers;
+BrowserLayer* slot(int id) { return id >= 1 && id <= static_cast<int>(layers.size()) ? &layers[id - 1] : nullptr; }
 void release(JNIEnv* env, BrowserLayer& layer, bool destroy) {
     if (destroy && layer.swapchain && layer.destroy) layer.destroy(layer.swapchain);
     if (layer.surface) env->DeleteGlobalRef(layer.surface);
@@ -48,7 +48,10 @@ extern "C" JNIEXPORT jobject JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_create(JNIEnv* env, jclass, jint id,
         jlong instance, jlong session, jlong get_proc, jint width, jint height) {
     auto* layer = slot(id);
-    if (!layer || !instance || !session || !get_proc || width < 16 || height < 16 || width > 4096 || height > 4096) return nullptr;
+    if (!layer || !instance || !session || !get_proc || width < 16 || height < 16) return nullptr;
+    if (id == 9) {
+        if (width < 32 || width % 2 || width > 7680 || height > 2160) return nullptr;
+    } else if (width > 4096 || height > 4096) return nullptr;
     auto xr_session = reinterpret_cast<XrSession>(static_cast<uintptr_t>(session));
     // A destroyed session already destroyed its children. Never destroy an old handle again.
     if (layer->swapchain && layer->session != xr_session) release(env, *layer, false);

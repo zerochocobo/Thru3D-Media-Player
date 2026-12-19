@@ -109,25 +109,32 @@ func (d *Player115) readPage(ctx context.Context, id string, offset int64, size 
 		}
 	} else {
 		q.Set("cur", "1")
-		q.Set("fc_mix", "0")
-		q.Set("custom_order", "1")
-		if strings.HasPrefix(order, "mixed_") {
-			q.Set("fc_mix", "1")
-			q.Set("custom_order", "2")
-		}
-		switch strings.TrimPrefix(order, "mixed_") {
-		case "", "source", "name_asc", "name_desc":
+		// Leave every ordering parameter absent for the provider's own order.
+		base := strings.TrimPrefix(order, "mixed_")
+		switch base {
+		case "", "source":
+		case "name_asc", "name_desc":
 			q.Set("o", "file_name")
 		case "size_asc", "size_desc":
 			q.Set("o", "file_size")
 		case "modified_asc", "modified_desc":
 			q.Set("o", "user_utime")
+		case "created_asc", "created_desc":
+			q.Set("o", "user_ptime")
 		default:
 			return nil, 0, out, invalid
 		}
-		q.Set("asc", "1")
-		if strings.HasSuffix(order, "_desc") {
-			q.Set("asc", "0")
+		if q.Has("o") {
+			q.Set("fc_mix", "0")
+			q.Set("custom_order", "1")
+			if strings.HasPrefix(order, "mixed_") {
+				q.Set("fc_mix", "1")
+				q.Set("custom_order", "2")
+			}
+			q.Set("asc", "1")
+			if strings.HasSuffix(base, "_desc") {
+				q.Set("asc", "0")
+			}
 		}
 	}
 	out, _, err := d.request(ctx, endpoint, q, nil)

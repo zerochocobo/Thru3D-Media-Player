@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.net.HttpCookie
 import java.net.URI
 
-internal class CloudFile(val name: String, val folder: Boolean, val size: Long, val id: String, val pickCode: String = "", val modified: Long = -1, val objectId: String = id, val canDelete: Boolean = false, val canRename: Boolean = false)
+internal class CloudFile(val name: String, val folder: Boolean, val size: Long, val id: String, val pickCode: String = "", val modified: Long = -1, val objectId: String = id, val canDelete: Boolean = false, val canRename: Boolean = false, val created: Long? = null)
 internal class CloudLink(val url: String, val headers: (URI) -> Map<String, String>)
 internal data class CloudPage(val files: List<CloudFile>, val nextOffset: Int, val total: Int = -1,
     val pageSize: Int = CloudDrive.PAGE_SIZE, val rawCount: Int = files.size,
@@ -98,10 +98,14 @@ internal class CloudDrive(val provider: String, private val cookie: String, priv
         if (folder == "0" && path != "/") throw CloudFailure("cloud_file_missing")
         if (path != "/") metadata.put(path, CloudFile(path.substringAfterLast('/'), true, 0, folder))
         val result = ArrayList<CloudFile>()
-        val json = checked(get("https://webapi.115.com/files", mapOf("cid" to folder, "offset" to "$offset",
-            "limit" to "$PAGE_SIZE", "show_dir" to "1", "count_folders" to "1", "cur" to "1", "fc_mix" to "0",
-            "o" to when (order.substringBefore('_')) { "size" -> "file_size"; "modified" -> "user_utime"; else -> "file_name" },
-            "asc" to if (order.endsWith("desc")) "0" else "1", "format" to "json")))
+        val query = mutableMapOf("cid" to folder, "offset" to "$offset", "limit" to "$PAGE_SIZE",
+            "show_dir" to "1", "count_folders" to "1", "cur" to "1", "format" to "json")
+        if (order != "source") {
+            query["fc_mix"] = "0"
+            query["o"] = when (order.substringBefore('_')) { "size" -> "file_size"; "modified" -> "user_utime"; else -> "file_name" }
+            query["asc"] = if (order.endsWith("desc")) "0" else "1"
+        }
+        val json = checked(get("https://webapi.115.com/files", query))
         val items = json.getJSONArray("data")
         if (json.has("offset") && json.getInt("offset") != offset) throw CloudFailure()
         if (items.length() > PAGE_SIZE) throw CloudFailure()

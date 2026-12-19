@@ -43,6 +43,7 @@ var _controller_raw_sticks := {}
 var _controller_stick_blocks := {}
 var _stick_diagnostic_routes := {}
 var _controller_pre_stick_routes := {}
+var _web_stick_waiting_for_center := {}
 const ControllerFeedback := preload("res://scripts/controller_feedback.gd")
 const WristWatch := preload("res://scripts/wrist_watch.gd")
 const ViewingHandLock := preload("res://scripts/viewing_hand_lock.gd")
@@ -684,7 +685,7 @@ func _ready() -> void:
 	photo.depth_strength = photo.DepthStrength.load_preference(settings, true)
 	photo.panorama_strength = photo.DepthStrength.load_panorama(settings)
 	photo.depth_position = photo.DepthPosition.load_value(settings, true)
-	photo.auto_depth = bool(settings.get_value("effects", "auto_3d", true))
+	photo.auto_depth = bool(settings.get_value("effects", "auto_3d", false))
 	photo.load_mode_lock(settings.get_value("photo", "mode_lock", {}))
 	photo.load_last_mode_preferences(settings)
 	photo.last_mode_changed.connect(_on_last_photo_mode_changed)
@@ -1155,6 +1156,8 @@ func _on_external_input(payload: String) -> void:
 	if data.get("kind") == "device" and data.get("layer") == "android":
 		var had_mouse := external_input.connected("mouse")
 		var changed := external_input.note_device(data)
+		if pc_desktop and data.get("event") == "removed":
+			pc_desktop.mouse_disconnected(int(data.get("device",-1)))
 		if had_mouse and not external_input.connected("mouse"):
 			var held := xr_mouse.buttons != 0
 			xr_mouse.reset()
@@ -1164,6 +1167,9 @@ func _on_external_input(payload: String) -> void:
 			recent_menu.refresh()
 		return
 	if data.get("layer") == "android" and data.get("kind") in ["mouse", "mouse_motion", "mouse_scroll"]:
+		if data.get("pc_touchpad",false):
+			if pc_desktop and pc_desktop.active and pc_desktop.state == "live": pc_desktop.external_mouse(data)
+			return
 		if _mouse_tracker:
 			# A sampled hover with no buttons is evidence, not a click source.
 			if data.kind == "mouse" and data.get("action") == "move" and not data.get("buttons", 0): return
@@ -1183,6 +1189,11 @@ func _on_external_input(payload: String) -> void:
 ## Mouse moves turn the cursor; its buttons are external sources like keys ("mouse:<bit>").
 func _on_external_mouse(data: Dictionary) -> void:
 	if not _input_focused(): return
+	if pc_desktop and pc_desktop.active and pc_desktop.state == "live":
+		var device := int(data.get("device",-1))
+		if device == XRMouse.DEVICE or external_input.devices.get(device,{}).get("mouse",false):
+			pc_desktop.external_mouse(data)
+		return
 	var head: Variant = _head_pose()
 	if data.kind == "mouse_motion":
 		mouse_pointer.move(float(data.get("dx", 0.0)), float(data.get("dy", 0.0)), head)
@@ -1490,6 +1501,9 @@ func _finish_interface_move() -> void:
 		var head: Variant = _head_pose()
 		for target in interface_move.capture.targets:
 			if not is_instance_valid(target.node): continue
+			if target.kind == "web_projection":
+				target.node.save_layout()
+				continue
 			if head != null and target.kind in ["menu", "screen", "detail"]:
 				var world: Transform3D = target.node.global_transform * target.node.flat_pose if target.kind == "screen" else target.node.global_transform
 				var frame: Transform3D = InterfaceMove.menu_head(head, view_follow.enabled) if target.kind == "menu" else head
@@ -1867,6 +1881,20 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		elif first_press: _grip_tap.erase(hand)
 	elif controller_bindings.down[hand].has("grip_click"):
 		_grip_tap.erase(hand); _ray_reveal.erase(hand)
+	# A browser chord owns A and B before their ordinary page-click and Back routes.
+	if _controller_context() == "web" and _chord_held(hand):
+		_controller_consumed[hand + "/" + action] = true
+		if not first_press: return "ignored.duplicate_press"
+		if action in ControllerBindings.MODIFIERS:
+			var browser: RefCounted = recent_menu.web_browser
+			if _video_control_tap.get("hand", "") == hand: _video_control_tap.clear()
+			if browser.owns_pointer(hand, "trigger_click"):
+				browser.cancel()
+				_controller_consumed[hand + "/trigger_click"] = true
+			if interface_move.capture.get("hand", "") == hand: _finish_interface_move()
+			stick_controls.suspend()
+			return "routed.chord_modifier"
+		return _web_shortcut(controller_bindings.resolve(hand, action, "web"), hand)
 	if book and book.active:
 		var book_route := _book_button(action, hand, first_press)
 		if not book_route.is_empty():
@@ -1919,7 +1947,9 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if action == "grip_click" and first_press and _beach_screen_grab(hand):
 		_grip_tap.erase(hand)
 		_controller_consumed[hand + "/" + action] = true; return "handled.beach_screen_grab"
-	if first_press and action == "by_button" and hand == "right_hand" and video and not video.captures.recording.is_empty():
+	# B stops a recording, unless it completes the viewer's own screenshot combination.
+	if first_press and action == "by_button" and hand == "right_hand" and video and not video.captures.recording.is_empty() \
+		and controller_bindings.resolve(hand, action, _controller_context()) != "capture_screenshot":
 		video.captures.stop()
 		_controller_consumed[hand + "/" + action] = true
 		return "handled.stop_recording"
@@ -1962,7 +1992,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 				_grab.clear(); _viewer().set_corner_hover(-1)
 			stick_controls.suspend()
 		_controller_consumed[consumed_key] = true; return "routed.chord_modifier"
-	if not interface_move.capture.is_empty() and interface_move.capture.moved:
+	if interface_move.capture.has("web_projection") or (not interface_move.capture.is_empty() and interface_move.capture.moved):
 		_controller_consumed[consumed_key] = true; return "blocked.interface_move"
 	var id := controller_bindings.resolve(hand, action, _controller_context())
 	if id in ControllerBindings.FILE_CHORDS:
@@ -1972,7 +2002,8 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		if interface_move.pending(): interface_move.cancel()
 		quick_media_move.shortcut(id)
 		return "routed.shortcut:" + id
-	if id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video", "mirror_video", "mirror_photo"] and not first_press: return "ignored.duplicate_press"
+	if not first_press and id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video",
+			"mirror_video", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward"]: return "ignored.duplicate_press"
 	if photo_active and photo.inspect and not (id in ["photo_close", "move_photo"] and _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
 	var menu := _active_menu()
@@ -2099,6 +2130,7 @@ func _binding_page() -> bool:
 	return recent_menu is LibraryMenu and recent_menu.controls_page.active()
 
 func _controller_context() -> String:
+	if recent_menu is LibraryMenu and recent_menu.web_browser.active() and _active_menu() == recent_menu.web_browser.input_host(): return "web"
 	if photo_active: return "photo"
 	return "video_immersive" if video and video.geometry != Geometry.Geometry.FLAT else "video_flat"
 
@@ -2138,8 +2170,11 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if id in ["turn_180_video", "turn_180_photo"]:
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
 	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
+	if id in ["photo_rotate_left", "photo_rotate_right"]: return "" if photo_active and photo.can_rotate_image() else "screen_rotation_unavailable"
 	if id in ["mirror_video", "mirror_photo"]: return "" if _mirror_shortcut_allowed(id) else "requires_flat_media"
 	if id == "space_lock_toggle": return "" if _space_lock_toggle_allowed() else "requires_immersive_video"
+	if id == "capture_screenshot": return "" if _screenshot_shortcut_allowed() else "screenshot_unavailable"
+	if id in ["frame_back", "frame_forward"]: return "" if video != null and not photo_active and video.frame_step.available() else "frame_step_unavailable"
 	if id in ["previous_video", "next_video"]:
 		if video and video.cast_token > 0: return "" if _has_open_media() and video.cast_allows(id) else "cast_navigation_unavailable"
 		return "" if _has_open_media() and not _adjacent_video(-1 if id == "previous_video" else 1).is_empty() else "no_adjacent_video"
@@ -2187,6 +2222,12 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 		"subtitle_next": video.cycle_subtitle_track(1)
 		"eyes": video.toggle_eye_order()
 		"alpha": _on_menu_action("alpha")
+		"capture_screenshot":
+			if _screenshot_shortcut_allowed(): video.captures.screenshot()
+		"frame_back", "frame_forward":
+			if not photo_active: video.step_frame(-1 if id == "frame_back" else 1)
+		"photo_rotate_left", "photo_rotate_right":
+			if photo_active and not photo.inspect: photo.rotate_quarter_turn(id == "photo_rotate_right")
 		"rotate_left", "rotate_right":
 			# Sticks execute without asking first, so the conditions are checked here as well.
 			if _quarter_turn_allowed() and not screen_edit_lock.deny(hand, "rotate"):
@@ -2203,6 +2244,10 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 				_space_lock_hint_until = Time.get_ticks_msec() + 1500
 	if player_menu and player_menu.visible and not photo_active:
 		_menu_touched_ms = Time.get_ticks_msec(); player_menu.refresh_values()
+
+## The camera button's own conditions.
+func _screenshot_shortcut_allowed() -> bool:
+	return not photo_active and video != null and video.captures.ready() and not video.captures.busy("screenshot")
 
 func _mirror_shortcut_allowed(id: String) -> bool:
 	if id == "mirror_photo": return photo_active and photo != null and photo.can_mirror()
@@ -2221,6 +2266,21 @@ func _quarter_turn_allowed() -> bool:
 func _chord_held(hand: String) -> bool:
 	if not ControllerBindings.MODIFIERS.all(func(mod): return controller_bindings.down[hand].has(mod)): return false
 	return controller_bindings.is_modifier(hand, "grip_click", _controller_context())
+
+func _web_shortcut(id: String, hand: String) -> String:
+	if id not in ControllerBindings.WEB_CHORDS: return "ignored.unbound"
+	if _external_press or not ControllerBindings.MODIFIERS.all(func(mod): return _controller_presses.has(hand + "/" + mod)):
+		return "blocked.controller_only"
+	var browser: RefCounted = recent_menu.web_browser
+	var window: Node3D = browser.windows.get(browser.focused_window)
+	if not window or not _input_focused() or _vr_passthrough_active() or not interface_move.capture.is_empty() or not window.page_shortcuts_available():
+		return "blocked.web_shortcut_unavailable"
+	if id == "web_orientation":
+		if not window.can_switch_orientation(): return "blocked.web_orientation_unavailable"
+		window.switch_orientation()
+	else:
+		window.turn_page(1 if id == "web_rotate_right" else -1)
+	return "routed.shortcut:" + id
 
 func _axis_binding(hand: String, input: String) -> Dictionary:
 	var id := ""
@@ -2281,6 +2341,18 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {},
 		if menu != handle.menu: return "ignored.no_move_target"
 		hit = {"point": handle.point}
 	if recent_menu and recent_menu.web_browser.active():
+		# A grip on the far page is a size adjustment, never a move of the near bar.
+		if hit.is_empty() and input == "grip_click" and not mouse_grip and menu and ray != null:
+			var page: Dictionary = menu.ray_hit(ray[0], ray[1])
+			var window: Node3D = recent_menu.web_browser.windows.get(page.get("window", -1))
+			if window and window.on_screen() and page.target in [window.WEB, window.PROJECTION_RESIZE] and not window.has_pointer_capture():
+				var target := {"kind": "web_projection", "node": window, "pose": window.page_frame().pose}
+				if not interface_move.begin(hand, input, pose, [target], menu.to_global(page.point), head): return "blocked.browser_move"
+				interface_move.capture.web_projection = window
+				interface_move.capture.depth_limits = Vector2.ZERO
+				window.grip_capture = interface_move.capture
+				stick_controls.suspend()
+				return "handled.browser_projection"
 		if hit.is_empty(): return "ignored.no_browser_grab_hit"
 		var host: Node3D = recent_menu.web_browser.windows.get(int(hit.get("window", 1)))
 		var world_point: Vector3 = menu.to_global(hit.point)
@@ -2683,6 +2755,12 @@ func _update_interface_move() -> void:
 	var pose: Variant = _ray_move_pose(interface_move.capture.hand) if mouse_grip or interface_move.capture.get("eye_handle", false) else _move_pose(interface_move.capture.hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null or not _input_focused(): interface_move.cancel(); stick_controls.suspend(); return
+	if interface_move.capture.has("web_projection"):
+		var window: Node3D = interface_move.capture.web_projection
+		if not is_instance_valid(window) or not window.visible or not window.on_screen():
+			interface_move.cancel()
+			stick_controls.suspend()
+		return
 	if interface_move.capture.has("cabin_distance"):
 		if not _cabin_picture_active() or screen_edit_lock.locked():
 			interface_move.cancel()
@@ -3185,6 +3263,11 @@ func _process_sticks(left: Vector2, right: Vector2, delta: float) -> void:
 		controller_diagnostics.stick(now, hand, raw, effective, reason, _controller_input_context)
 
 func _route_sticks(left: Vector2, right: Vector2, delta: float) -> String:
+	# Releasing grip or trigger before the stick centres must not scroll the page.
+	if not _web_stick_waiting_for_center.is_empty():
+		if left.length() <= 0.2: _web_stick_waiting_for_center.erase("left_hand")
+		if right.length() <= 0.2: _web_stick_waiting_for_center.erase("right_hand")
+		if _controller_context() != "web": _web_stick_waiting_for_center.clear()
 	if hand_lock.blocked("left_hand"):
 		left = Vector2.ZERO; _stick_diagnostic_routes["left_hand"] = "blocked.hand_lock"
 	if hand_lock.blocked("right_hand"):
@@ -3314,6 +3397,18 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		stick_controls.suspend()
 		return "blocked.photo_hand_capture"
 	if menu and not _stills_playback_priority(menu) and (menu != player_menu or photo_active or not player_menu.allows_playback_sticks()):
+		if _controller_context() == "web":
+			var hands: Array = ControllerBindings.HANDS.filter(_chord_held)
+			if not hands.is_empty():
+				var web_actions := stick_controls.poll_mapped(left if "left_hand" in hands else Vector2.ZERO,
+					right if "right_hand" in hands else Vector2.ZERO, _axis_binding)
+				for action in web_actions:
+					if _debug_sticks.has(action.hand) or external_input.stick(action.hand) != Vector2.ZERO: continue
+					_web_stick_waiting_for_center[action.hand] = true
+					_stick_diagnostic_routes[action.hand] = _web_shortcut(action.id, action.hand)
+				return "routed.browser_chord"
+			if _web_stick_waiting_for_center.has("left_hand"): left = Vector2.ZERO
+			if _web_stick_waiting_for_center.has("right_hand"): right = Vector2.ZERO
 		stick_controls.suspend()
 		# Either stick scrolls a list, never selects or controls playback at the same time.
 		if menu.has_method("stick_scroll_horizontal"):
@@ -3541,7 +3636,7 @@ func _update_hand_input(delta: float) -> void:
 		var head: Variant = _head_pose()
 		if head is Transform3D:
 			xr_mouse.poll(_mouse_tracker, (xr_origin.global_transform * XRServer.get_reference_frame()).basis,
-				head, mouse_pointer, _on_external_mouse)
+				head, mouse_pointer, _on_external_mouse, pc_desktop != null and pc_desktop.active and pc_desktop.state == "live")
 	# Gaze and pinch: one ray from the eyes for both hands (gaze_pinch.gd); null leaves the hand rays.
 	var gaze: Variant = null
 	if gaze_pinch.active() and _input_focused() and xr_origin and _head_tracked():
@@ -6016,7 +6111,7 @@ func _on_photo_action(operation: String) -> void:
 		"photo_spatial", "photo_spatial_on", "photo_static":
 			_grab={}; photo_hands.cancel(); memory_swipe.cancel(); stick_controls.suspend()
 			var enabled: bool=not photo.spatial_preferred if operation=="photo_spatial" else operation=="photo_spatial_on"
-			if photo.set_spatial_mode(enabled,operation=="photo_static"):
+			if photo.set_spatial_mode(enabled,operation=="photo_static") and not photo.experience_depth_active():
 				settings.set_value("photo","spatial_preferred",photo.spatial_preferred)
 				settings.set_value("effects","auto_3d",photo.auto_depth)
 				settings.save(settings_path)
@@ -6385,6 +6480,7 @@ func _has_open_media() -> bool:
 func _library_preview_can_run() -> bool:
 	if not _input_focused() or _background_app_paused or video.cast_token > 0 or not video.captures.recording.is_empty():
 		return false
+	if recent_menu is LibraryMenu and recent_menu.section == LibraryMenu.Section.CLOUD and _has_open_media(): return false
 	if photo_active:
 		return photo.library_preview_idle()
 	return video.local_uri.is_empty() or video.library_preview_idle()
@@ -6645,7 +6741,8 @@ func _close_current_media(restore_browser: bool = true) -> void:
 	# Restoring the browser rebuilds its rows immediately. Checkpoint first so
 	# returning within the history-save interval cannot draw the old resume point.
 	if not photo_active: video.checkpoint_playback()
-	if restore_browser and recent_menu is LibraryMenu and _has_open_media():
+	var resume_camera: bool = restore_browser and photo_active and photo.camera_review
+	if restore_browser and not resume_camera and recent_menu is LibraryMenu and _has_open_media():
 		recent_menu.show_playback_files(true, _playback_browser_cursor())
 		recent_menu.collections.reveal_uri = photo.archive_origin if photo_active and photo.archive_mode and not photo.archive_browser_session else _viewer().local_uri
 		recent_menu.collections.reveal_pending = false
@@ -6653,6 +6750,9 @@ func _close_current_media(restore_browser: bool = true) -> void:
 	if video_directory: video_directory.cancel()
 	if photo_active:
 		photo.close_image(); photo_active = false; player_menu = video_menu
+		if resume_camera:
+			_open_toolbox("stereo",true)
+			return
 		# Release the photo's temporary immersive or portrait presentation before placing the library.
 		_update_background()
 	else:
@@ -7923,6 +8023,7 @@ func _on_depth_strength(strength: float, for_photo: bool) -> void:
 	var viewer: Node3D = photo if for_photo else video
 	if viewer.set_depth_strength(strength):
 		if for_photo:
+			if photo.experience_depth_active(): return
 			if viewer.geometry == viewer.Geometry.Geometry.EQUIRECT_360:
 				settings.set_value("photo", "panorama_depth_strength", viewer.panorama_strength)
 			else:
@@ -7931,7 +8032,8 @@ func _on_depth_strength(strength: float, for_photo: bool) -> void:
 
 func _remember_photo_auto_depth(enabled: bool) -> void:
 	if photo: photo.auto_depth = enabled
-	if settings.get_value("effects", "auto_3d", true) != enabled:
+	if photo and photo.experience_depth_active(): return
+	if not settings.has_section_key("effects", "auto_3d") or settings.get_value("effects", "auto_3d") != enabled:
 		settings.set_value("effects", "auto_3d", enabled)
 		settings.save(settings_path)
 
@@ -10272,7 +10374,7 @@ func _clear_vr_passthrough_input() -> void:
 	_cancel_video_queue_wait()
 	video.pip.cancel_interaction()
 
-func _open_toolbox(kind: String) -> void:
+func _open_toolbox(kind: String, resume_camera := false) -> void:
 	if doodle and doodle.active: return
 	if kind == "pc" and not toolbox.visible:
 		if pc_desktop.active or recent_menu.pc_setup: return
@@ -10298,7 +10400,14 @@ func _open_toolbox(kind: String) -> void:
 	for menu in [recent_menu,video_menu,photo_menu,music_menu,scenery_menu]:
 		if menu: menu.dismiss()
 	if mono_menu_capture: mono_menu_capture.stop()
-	toolbox.begin(kind,platform_plugin,_head_pose(),unavailable)
+	toolbox.camera_controller_hint = kind=="stereo" and _camera_has_controller()
+	toolbox.begin(kind,platform_plugin,_head_pose(),unavailable,resume_camera)
+
+func _camera_has_controller() -> bool:
+	if mouse_pointer.owning or _head_pointer_active() or pc_input_mode()!="controller": return false
+	for hand in ControllerBindings.HANDS:
+		if _controller_allowed(hand) and _controller_ray(hand)!=null: return true
+	return false
 
 func _open_doodle() -> void:
 	var from_scene := scenery_menu != null and scenery_menu.visible
@@ -10356,6 +10465,7 @@ func _tick_toolbox(delta: float) -> void:
 	adjustment_grid.hide()
 	_update_hand_input(delta)
 	if not toolbox.visible: return
+	if toolbox.kind=="stereo": toolbox.camera_controller_hint = _camera_has_controller()
 	var tips := {}
 	if toolbox.kind == "ruler" and _input_focused():
 		for hand in ControllerBindings.HANDS:
@@ -10388,8 +10498,10 @@ func _toolbox_completed(result: Dictionary) -> void:
 		photo_active = true
 		player_menu = photo_menu
 		photo.set_layout_mode(0)
-		photo.open_image(uri,str(result.photo.name),[],MediaLocation.infer(uri),
+		_photo_open_hide_controls = false
+		photo.open_image(uri,str(result.photo.name),result.get("entries",[]),MediaLocation.infer(uri),
 			{"projection":"sphere" if result.panorama else "flat","layout":int(result.photo.get("layout",0 if result.panorama else 1))})
+		photo.camera_review = result.get("camera_review",false)
 		_show_player_menu()
 	else: _show_full_library()
 
@@ -10941,14 +11053,15 @@ func _begin_stick_seek(hand: String, input: String, step: int, id: String = "") 
 ## is one too, so a precise seek's decode cannot hold the picture back while the stick is held.
 func _submit_stick_seek() -> void:
 	if not video or seek_feedback.phase not in ["preview", "waiting"]: return
-	var exact: bool = SeekPolicy.normalize(video.seek_mode) == SeekPolicy.EXACT or video.bookmark_loop.active
+	var precise: bool = SeekStep.precise(seek_feedback.step_ms)
+	var exact: bool = SeekPolicy.normalize(video.seek_mode) == SeekPolicy.EXACT or video.bookmark_loop.active or precise
 	if seek_feedback.wants_submit(video.control.pending or video.control.in_flight > 0, exact):
-		var scrub: bool = seek_feedback.phase == "preview" and not video.bookmark_loop.active and (seek_feedback.requests > 0 or seek_feedback.live)
+		var scrub: bool = seek_feedback.phase == "preview" and not video.bookmark_loop.active and not precise and (seek_feedback.requests > 0 or seek_feedback.live)
 		# Install the expected sequence before seek_absolute emits synchronous changed events.
 		seek_feedback.submitted(video.control.sequence + 1, scrub)
 		# A forward gesture lands on the keyframe after its target in speed mode: rounding back
 		# left a 3 s step on 8K VR (keyframes ~5 s apart) where it started.
-		if not video.seek_absolute(seek_feedback.target_ms, SeekPolicy.SPEED if scrub else "", false, seek_feedback.step_ms > 0): seek_feedback.clear()
+		if not video.seek_absolute(seek_feedback.target_ms, SeekPolicy.SPEED if scrub else (SeekPolicy.EXACT if precise else ""), false, seek_feedback.step_ms > 0): seek_feedback.clear()
 	else:
 		seek_feedback.settle()
 	_update_seek_feedback(0.0)
@@ -11646,6 +11759,7 @@ func _deferred_focus_in() -> void:
 
 func _photo_menu_state() -> Dictionary:
 	var state: Dictionary = photo.snapshot() if photo else {}
+	state["camera_review"] = photo != null and photo.camera_review
 	state["grip_rotation"] = bool(settings.get_value("ui", "grip_rotation", false))
 	state["screen_rotation"] = photo.screen_rotation if photo else 0.0
 	# Keep per-frame depth telemetry in the diagnostic snapshot.

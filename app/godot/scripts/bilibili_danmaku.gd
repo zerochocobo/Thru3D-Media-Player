@@ -52,7 +52,7 @@ func restore(config: ConfigFile) -> void:
 	_space.set_transparency(transparency)
 
 func setting(key: String, value: Variant, config: ConfigFile) -> bool:
-	if cid.is_empty(): return false
+	if not _platform: return false
 	match key:
 		"danmaku_enabled":
 			enabled = bool(value)
@@ -94,7 +94,7 @@ func snapshot() -> Dictionary:
 	# Outside the picture only means something while a flat picture leaves room around it.
 	var video := get_parent()
 	var flat: bool = video != null and video.get("geometry") == Space.Geometry.Geometry.FLAT
-	return {"available": not cid.is_empty(), "enabled": enabled, "mode": mode,
+	return {"available": _platform != null, "enabled": enabled, "mode": mode,
 		"density": density, "cover_screen": cover_screen, "outside_only": outside_only,
 		"outside_available": flat, "status": _status}
 
@@ -106,6 +106,11 @@ func open(platform: Object, media_cid: String) -> void:
 			and Methods.supports(platform, "bilibili_danmaku_cancel")):
 		_platform = platform
 		cid = media_cid
+
+## The current MPV host has validated and indexed a sibling XML file.
+func open_sidecar(platform: Object) -> void:
+	if not _platform and Methods.supports(platform, "mpv_danmaku_segment"):
+		_platform = platform
 
 func close() -> void:
 	_cancel()
@@ -135,7 +140,7 @@ func _reset_timeline() -> void:
 	_feed_part = 0
 
 func tick(video: Node3D, delta: float) -> void:
-	if cid.is_empty() or not enabled: return
+	if not _platform or not enabled: return
 	if video.browser_screen_owned or video.media.state in ["failed", "ended", "closed"]:
 		_space.hide_labels()
 		return
@@ -143,7 +148,7 @@ func tick(video: Node3D, delta: float) -> void:
 	var playable: bool = video.media.frame_counter > 0 and not video._waiting_first and not seeking
 	var observed: int = video.control.observed_position_ms
 	var position: int = video.control.target_ms if seeking else observed
-	_fetch(position, video.control.duration_ms)
+	_fetch(maxi(position, 0), video.control.duration_ms, video.media.session_id)
 	if not playable:
 		_reset_timeline()
 		return
@@ -207,13 +212,35 @@ func _feed() -> void:
 		budget -= 1
 		_space.feed(item, _clock)
 
-func _fetch(position: int, duration: int) -> void:
+func _store_segment(segment: int, reply: String) -> void:
+	var packet: Variant = JSON.parse_string(reply)
+	if packet is Dictionary and packet.get("items") is Array: _segments[segment] = packet.items
+	else: _failed[segment] = true
+
+func _fetch(position: int, duration: int, session: int) -> void:
 	var part := floori(float(position) / SEGMENT_MS) + 1
 	var following := part + 1 if position % SEGMENT_MS >= SEGMENT_MS - PREFETCH_MS and duration > part * SEGMENT_MS else part
 	for segment: int in _segments.keys():
 		if segment < part - 1 or segment > following: _segments.erase(segment)
 	for segment: int in _failed.keys():
 		if segment < part - 1 or segment > following: _failed.erase(segment)
+	if cid.is_empty():
+		# After seeking just over a boundary, the layout starts with comments still in flight.
+		var first := part - 1 if part > 1 and position % SEGMENT_MS < _space.lead_ms() else part
+		for segment in range(first, following + 1):
+			if _segments.has(segment) or _failed.has(segment): continue
+			_store_segment(segment, _platform.mpv_danmaku_segment(session, segment))
+	else:
+		_fetch_online(part, following)
+	var status := ""
+	if _failed.has(part): status = "Danmaku unavailable"
+	elif not _segments.has(part): status = "Loading danmaku…"
+	elif _segments[part].is_empty(): status = "No danmaku in this segment"
+	if status != _status:
+		_status = status
+		status_changed.emit()
+
+func _fetch_online(part: int, following: int) -> void:
 	if _request > 0 and (_requested_part < part or _requested_part > following
 			or (_requested_part != part and not _segments.has(part) and not _failed.has(part))):
 		_cancel()
@@ -223,9 +250,7 @@ func _fetch(position: int, duration: int) -> void:
 		var reply := str(_platform.bilibili_danmaku_poll(_request))
 		if not reply.is_empty():
 			_request = 0
-			var packet: Variant = JSON.parse_string(reply)
-			if packet is Dictionary and packet.get("items") is Array: _segments[_requested_part] = packet.items
-			else: _failed[_requested_part] = true
+			_store_segment(_requested_part, reply)
 	if _request == 0:
 		for segment in range(part, following + 1):
 			if _segments.has(segment) or _failed.has(segment): continue
@@ -233,13 +258,6 @@ func _fetch(position: int, duration: int) -> void:
 			_request = _platform.bilibili_danmaku_fetch(cid, segment)
 			if _request == 0: _failed[segment] = true
 			break
-	var status := ""
-	if _failed.has(part): status = "Danmaku unavailable"
-	elif not _segments.has(part): status = "Loading danmaku…"
-	elif _segments[part].is_empty(): status = "No danmaku in this segment"
-	if status != _status:
-		_status = status
-		status_changed.emit()
 
 static func _lower_bound(items: Array, time: int) -> int:
 	var left := 0

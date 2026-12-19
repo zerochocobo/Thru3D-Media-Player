@@ -163,3 +163,7 @@ A window can keep up to four tabs active on higher-performance headsets when mem
 ## 0.19.18 cinema and beach controls
 
 On the Cinema and Beach big screens, the browser toolbar hides after three seconds of inactivity. Full-screen and video focus modes hide it immediately. Point at the lower edge of the screen to bring back the bottom bar. During web playback, ambient audio in Beach, Wizard’s Attic and ambience themes fades out. It returns when playback pauses or ends.
+
+## Window orientation
+
+Floating browser windows remember a separate size and zoom for portrait and landscape. Assign controller combinations to switch orientation or rotate the page by 90° in either direction. In cinema and beach scenes, resize projected pages and PC streams by dragging a corner or holding the grip and moving the stick.

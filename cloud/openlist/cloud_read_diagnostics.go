@@ -116,25 +116,57 @@ var playbackReads = struct {
 	sync.Mutex
 	active map[string]int
 	ended  map[string]time.Time
-}{active: map[string]int{}, ended: map[string]time.Time{}}
+	covers map[string]*playbackRead
+}{active: map[string]int{}, ended: map[string]time.Time{}, covers: map[string]*playbackRead{}}
 
 type playbackRead struct {
 	mount     string
 	delivered bool // set by the handler: only a read that sent media counts as the last one to end
 	once      sync.Once
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func beginPlaybackRead(mount string) *playbackRead {
+	_, read := beginMediaRead(context.Background(), mount, false)
+	return read
+}
+
+// Cover work never queues. A foreground request cancels the cover and waits for
+// its response body to close, including after the Android loopback client left.
+func beginMediaRead(ctx context.Context, mount string, cover bool) (context.Context, *playbackRead) {
 	playbackReads.Lock()
+	defer playbackReads.Unlock()
+	if cover && playbackReads.active[mount] != 0 {
+		return ctx, nil
+	}
+	read := &playbackRead{mount: mount}
 	playbackReads.active[mount]++
-	playbackReads.Unlock()
-	return &playbackRead{mount: mount}
+	if cover {
+		ctx, read.cancel = context.WithCancel(ctx)
+		read.done = make(chan struct{})
+		playbackReads.covers[mount] = read
+	} else if previous := playbackReads.covers[mount]; previous != nil {
+		playbackReads.Unlock()
+		previous.cancel()
+		select {
+		case <-previous.done:
+		case <-ctx.Done():
+		}
+		playbackReads.Lock()
+	}
+	return ctx, read
 }
 
 func (r *playbackRead) end() {
 	r.once.Do(func() {
 		playbackReads.Lock()
 		defer playbackReads.Unlock()
+		if r.cancel != nil {
+			r.cancel()
+			delete(playbackReads.covers, r.mount)
+			close(r.done)
+		}
 		if playbackReads.active[r.mount]--; playbackReads.active[r.mount] <= 0 {
 			delete(playbackReads.active, r.mount)
 		}

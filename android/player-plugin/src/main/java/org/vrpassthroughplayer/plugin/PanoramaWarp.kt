@@ -9,7 +9,10 @@ internal class PanoramaWarp(private val width: Int) {
         const val MAX_SHIFT = .06f // Fraction of the focal length, about 3.4 degrees.
     }
 
-    private val step = width / 48
+    // A 4096-wide panorama has alternating 85/86-pixel cells. Keep the last
+    // sample inside the 48 x 24 grid and interpolate across the wrap seam.
+    private val grid = IntArray(width) { it*48/width }
+    private val fraction = FloatArray(width) { (it*48%width).toFloat()/width }
     private val horizontal = FloatArray(49*25)
     private val vertical = FloatArray(49*25)
     private val source = IntArray(49*33)
@@ -114,26 +117,27 @@ internal class PanoramaWarp(private val width: Int) {
     // Keep both sides of a displaced outline from the same view. Sample the
     // actual corrected pixels, including the illumination adjustment. Expand
     // disagreements by two cells so the cut lands away from the edge.
-    private val cols = if (width%192 == 0) 192 else 48
+    private val cols = if (width >= 3072 || width%192 == 0) 192 else 48
     private val cell = width/cols
+    private fun edge(i: Int) = (i*width+cols-1)/cols
     private val retain = BooleanArray(cols*cols/2)
 
     fun protect(lens: ToolboxPixels.Lens, rgb: ByteArray, quality: FloatArray,
                 lonX: FloatArray, lonZ: FloatArray) {
         retain.fill(false)
         for (row in 0 until cols/2) for (col in 0 until cols) {
-            val x0 = col*cell
-            val y0 = row*cell
+            val x0 = edge(col)
+            val y0 = edge(row)
             val centre = (y0+cell/2)*width+x0+cell/2
             if (quality[centre] < .35f) continue
             val r = rowRadius[y0+cell/2]
             if (!lens.project(lonX[x0]*r,elevation[y0+cell/2],lonZ[x0]*r)) continue
             var conflicts = 0
             val stride = max(1,cell/4)
-            for (y in y0+stride/2 until y0+cell step stride) {
+            for (y in y0+stride/2 until edge(row+1) step stride) {
                 val up = elevation[y]
                 val radius = rowRadius[y]
-                for (x in x0+stride/2 until x0+cell step stride) {
+                for (x in x0+stride/2 until edge(col+1) step stride) {
                     val k = y*width+x
                     if (quality[k] <= 0f || !lens.project(lonX[x]*radius,up,lonZ[x]*radius)) continue
                     apply(lens,x,y)
@@ -159,16 +163,16 @@ internal class PanoramaWarp(private val width: Int) {
             val col = i%cols
             val row = i/cols
             for (j in max(0,row-1)..min(cols/2-1,row+1)) {
-                val y = j*cell+cell/2
+                val y = edge(j)+cell/2
                 for (k in col-1..col+1) {
-                    val x = (k+cols)%cols*cell+cell/2
+                    val x = edge((k+cols)%cols)+cell/2
                     if (quality[y*width+x] == 0f) retain[i] = false
                 }
             }
         }
     }
 
-    fun keepPrevious(x: Int,y: Int) = retain[(y/cell)*cols+x/cell]
+    fun keepPrevious(x: Int,y: Int) = retain[(y*cols/width)*cols+x*cols/width]
 
     fun fit(lens: ToolboxPixels.Lens, rgb: ByteArray, quality: FloatArray,
             lonX: FloatArray, lonZ: FloatArray) {
@@ -178,20 +182,20 @@ internal class PanoramaWarp(private val width: Int) {
         val marginX = ceil(MAX_SHIFT*lens.fx).toInt()+1
         val marginY = ceil(MAX_SHIFT*lens.fy).toInt()+1
         for (gy in 0..24) for (gx in 0 until 48) {
-            val x0 = gx*step
-            val y0 = min(gy*step,height-1)
+            val x0 = gx*width/48
+            val y0 = min(gy*width/48,height-1)
             if (quality[y0*width+x0] == 0f) continue
             if (!lens.project(lonX[x0]*rowRadius[y0],elevation[y0],lonZ[x0]*rowRadius[y0])) continue
             var count = 0
             var wide = source.size
             var seam = 0
             for (j in -16..16) {
-                val y = y0+j*step/16
+                val y = y0+j*width/(48*16)
                 if (y !in 0 until height) continue
                 val up = elevation[y]
                 val radius = rowRadius[y]
                 for (i in -24..24) {
-                    val x = (x0+i*step/16+width)%width
+                    val x = (x0+i*width/(48*16)+width)%width
                     val k = y*width+x
                     if (quality[k] == 0f || !lens.project(lonX[x]*radius,up,lonZ[x]*radius)) continue
                     val u = lens.u.roundToInt()
@@ -271,9 +275,9 @@ internal class PanoramaWarp(private val width: Int) {
     }
 
     fun apply(lens: ToolboxPixels.Lens, x: Int, y: Int) {
-        val k = (y/step)*49+x/step
-        val u = (x%step).toFloat()/step
-        val v = (y%step).toFloat()/step
+        val k = grid[y]*49+grid[x]
+        val u = fraction[x]
+        val v = fraction[y]
         fun at(shifts: FloatArray): Float {
             val top = shifts[k]+(shifts[k+1]-shifts[k])*u
             val bottom = shifts[k+49]+(shifts[k+50]-shifts[k+49])*u

@@ -57,7 +57,7 @@ func (d *playbackProxyFixture) List(context.Context, model.Obj, model.ListArgs) 
 	panic("proxy enumerated a directory")
 }
 func (d *playbackProxyFixture) Link(_ context.Context, obj model.Obj, args model.LinkArgs) (*model.Link, error) {
-	if args.Header.Get("X-Thru3D-Archive-Read") != "" {
+	if args.Header.Get("X-Thru3D-Archive-Read") != "" || args.Header.Get("X-Thru3D-Cover-Read") != "" {
 		return nil, errors.New("internal archive policy reached provider")
 	}
 	if args.Header.Get(baiduReadHeader) != "" {
@@ -584,6 +584,68 @@ func TestArchivePlaybackUsesOneTicketPastTheVideoRefreshPeriod(t *testing.T) {
 		t.Fatal("real expiry did not refresh exactly once", d.links.Load())
 	}
 	t.Logf("archive_ranges=27 ticket_requests=%d (one initial + one actual expiry)", d.links.Load())
+}
+
+func TestCoverYieldsConnectionBeforePlaybackStarts(t *testing.T) {
+	const mount = "fixture-cover"
+	ctx, cover := beginMediaRead(context.Background(), mount, true)
+	if cover == nil {
+		t.Fatal("idle cover refused")
+	}
+	defer cover.end()
+	if _, second := beginMediaRead(context.Background(), mount, true); second != nil {
+		t.Fatal("two concurrent covers")
+	}
+	started := make(chan *playbackRead, 1)
+	go func() { started <- beginPlaybackRead(mount) }()
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("playback did not cancel the cover")
+	}
+	select {
+	case <-started:
+		t.Fatal("playback overlapped the closing cover")
+	default:
+	}
+	cover.end()
+	select {
+	case video := <-started:
+		defer video.end()
+		if _, other := beginMediaRead(context.Background(), mount, true); other != nil {
+			t.Fatal("cover admitted during playback")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("foreground did not resume")
+	}
+}
+
+func TestCoverUsesOneBodyAndNoHedge(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("X-Thru3D-Cover-Read") != "" || r.Header.Get("X-Thru3D-Archive-Read") != "" {
+			t.Error("internal header escaped")
+		}
+		http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(make([]byte, 1000)))
+	}))
+	defer upstream.Close()
+	d := &playbackProxyFixture{origin: upstream.URL, driverName: "WebDav"}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: 1000, Modified: time.Unix(0, 0)}
+	handler, uri, _ := playbackRecoveryHandler(t, d, file)
+	old := hedgedPlayback
+	hedgedPlayback = func(driver.Driver) bool { t.Fatal("entered hedged transport"); return false }
+	defer func() { hedgedPlayback = old }()
+	r := httptest.NewRequest("GET", uri, nil)
+	r.Header.Set("User-Agent", "fixture-player")
+	r.Header.Set("X-Thru3D-Archive-Read", "1")
+	r.Header.Set("X-Thru3D-Cover-Read", "1")
+	r.Header.Set("Range", "bytes=0-999")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != 206 || w.Body.Len() != 1000 || requests.Load() != 1 || d.links.Load() != 1 {
+		t.Fatal(w.Code, w.Body.Len(), requests.Load(), d.links.Load())
+	}
 }
 
 func TestCdnRateLimitDoesNotDiscardAnArchiveDownloadTicket(t *testing.T) {

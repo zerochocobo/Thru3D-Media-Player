@@ -4,6 +4,29 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.4 — 2026-12-19
+
+- Major improvements to Connect to PC pairing reliability. Fixed some connection failures being incorrectly reported as a PC identity change. If a temporary verification failure occurs after the pairing PIN is accepted, retry without restarting the pairing process. Re-pair directly after host authorization is revoked, with clearer error messages.
+- PC streaming adds full-resolution 4K 2D-to-3D and a pause-mouse option. External Bluetooth keyboards, mice and touchpads are forwarded automatically during streaming. The 1440p preset is labeled 2K.
+- PC and web projections in cinema and beach scenes support corner dragging and grip-plus-stick resizing. Fixed missed controller trigger hits opening the PC controls unintentionally.
+- The spatial camera has centrally positioned controls and takes one stereo photo per shutter press, with background saving and repeated manual capture. Adds blur, fill light, beauty adjustments, photo editing, and side-by-side JPG or spatial HEIC saving, with an option to save both. Open the thumbnail for 3D review, browse other captures including HEIC files, and return directly to the viewfinder when finished.
+- Cloud drives now prefetch images named folder, cover, poster, and other supported cover names when opening a folder, providing image previews and folder covers. Covers load one at a time, with prefetching paused while viewing photos or playing media to reduce competition for bandwidth.
+- Folder sorting adds a Follow default option. Only manually customized folders retain their own sort order and folders-first setting. Changing the sort order reloads the list from the top.
+- 115 Client sign-in adds sorting by creation time. Source order in both Authorized and Client sign-in now follows the cloud drive's own sorting and grouping.
+- Added sidecar XML danmaku support. For videos on local storage, SMB, cloud drives, USB and other supported sources, the danmaku button appears when a valid matching file is found. VR danmaku is off by default and can be toggled and adjusted.
+- Floating browser windows can switch between landscape and portrait, remembering each layout's window size and zoom. Optional controller button combinations switch orientation or rotate web content 90° clockwise or counterclockwise.
+- Flat photos and comics add customizable controller shortcuts for 90° clockwise and counterclockwise rotation.
+- Flat and immersive videos add controller combinations for screenshots, previous frame and next frame, unassigned by default. The minimum skip interval is 1 second, with 1–2 second skips using precise seeking automatically.
+- Spatial and panorama cameras now use the same high-resolution capture profiles, preferring 2048×2048 per eye on Space Pro and 1728×1728 per eye on Quest 3. Other compatible PICO headsets select a supported profile. Corrected the Space Pro spatial photo aspect ratio and added guidance to turn slowly and level during the first panorama pass.
+- Regular photos now initially default to 2D and remember your manual 3D preference. Built-in sample photos temporarily default to 3D, restoring your personal preference when you leave.
+- Space Pro adds a Smart photo 2D-to-3D mode, used by default if no mode was previously selected. It uses fine depth for viewing, switches to fast depth when rapidly browsing, and refines the image when you stop. Improved rapid browsing performance and fixed refined results not updating the display promptly.
+- When frame interpolation cannot follow a movement reliably, such as a fast head turn, it briefly shows the original frames to reduce ghosted faces.
+- Fixed ambient lighting and screen extensions briefly disappearing during forward or backward seeking. Lighting now stays visible with the held picture.
+- Improved playback of Blu-ray ISOs recovered from missing or blank navigation indexes. Reads follow file order and retain prefetched data across requests to reduce repeated buffering.
+- Improved Emby poster loading, including Zspace servers, with broader image URL compatibility and actual listed item counts for browsed folders.
+- Fixed search pagination and missing series in favorites on Emby, Jellyfin and fnOS. Search and favorites now span server libraries, include series and collections, and allow browsing complete series.
+- Fixed a potential resource extraction failure when opening built-in sample content for the first time.
+
 ## 0.20.3 — 2026-12-18
 
 - The toolbox adds Connect to PC (beta), with LAN discovery, pairing and selectable streaming up to 4K from Sunshine or other Moonlight-compatible hosts. Supports mouse and keyboard, hand and eye input, gamepad forwarding, region selection, big screens, curved screens, 2D-to-3D, AI passthrough, streaming statistics, and a clearer composition-layer display for compatible 2D sessions.

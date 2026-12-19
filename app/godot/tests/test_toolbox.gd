@@ -26,6 +26,7 @@ class Device:
 	var clears := 0
 	var missing := 24
 	var finishes := []
+	var eye_height := 1536
 	var sphere_cfg := {}
 	var planes := []
 	var saved_size := Vector2i.ZERO
@@ -49,9 +50,10 @@ class Device:
 			return grid
 		if cfg in ["finish_caps","finish"]:
 			finishes.append(cfg)
-			grid.resize(3072*1536*3*(2 if stereo else 1))
+			var eye_bytes := 2*eye_height*eye_height*3
+			grid.resize(eye_bytes*(2 if stereo else 1))
 			grid[0] = 43
-			if stereo: grid[3072*1536*3] = 117
+			if stereo: grid[eye_bytes] = 117
 			return grid
 		sphere_cfg = JSON.parse_string(cfg)
 		planes = [data.size(),data[0],data[-1]]
@@ -62,6 +64,62 @@ class Device:
 		saved = data
 		saved_size = Vector2i(w,h)
 		phase = "saved"
+
+class DirectPhotoDevice extends Device:
+	var panoramas := 0
+	func toolbox_camera_start_panorama(pair: bool) -> void:
+		panoramas += 1
+		toolbox_camera_start(pair)
+	var shutters := 0
+	var transfers := 0
+	var photos := 0
+	func toolbox_camera_start_photo() -> void:
+		photos += 1
+		toolbox_camera_start(true)
+	func toolbox_camera_status() -> String:
+		var status: Dictionary = JSON.parse_string(super.toolbox_camera_status())
+		status.direct_photo = true
+		return JSON.stringify(status)
+	func toolbox_camera_take() -> PackedByteArray:
+		transfers += 1
+		return PackedByteArray()
+	func toolbox_camera_save_photo() -> bool:
+		shutters += 1
+		if shutters == 1: return false
+		phase = "saving"
+		saved_size = Vector2i(3840,1920)
+		return true
+
+func _direct_photo_test() -> void:
+	var device := DirectPhotoDevice.new()
+	var capture := preload("res://scripts/toolbox/tool_capture.gd").new()
+	capture.begin(device,"stereo")
+	device.phase = "ready"
+	capture.tick(Identity)
+	check(device.photos == 1 and device.shutters == 0 and capture.state == "ready","no automatic exposure on camera open")
+	capture.start(Identity)
+	capture.tick(Identity)
+	check(capture.state == "capture" and device.shutters == 1,"wait for a valid synchronized photo")
+	capture._next = 0
+	capture.tick(Identity)
+	capture.tick(Identity)
+	check(capture.state == "saving" and device.shutters == 2 and device.transfers == 0,"direct save hands off once without RGB transfer")
+	device.phase = "saved"
+	capture.tick(Identity)
+	check(capture.state == "saved" and capture.saved.layout == 1,"direct save keeps full SBS layout")
+	capture.close()
+	capture.begin(device,"panorama",true)
+	check(device.photos == 1 and device.panoramas == 1 and device.stereo,"high resolution stereo panorama retains the packet path")
+	device.eye_height = 1728
+	var pair := Frames.finish_sphere(device,true,true)
+	check(pair.w == 3456 and pair.h == 3456 and pair.rgb[3456*1728*3] == 117,"Quest panorama keeps both complete top/bottom eyes")
+	capture.close()
+	capture.begin(device,"panorama")
+	check(device.photos == 1 and device.panoramas == 2 and not device.stereo,"2D panorama selects high resolution without a second eye")
+	capture.close()
+	capture.begin(device,"scan")
+	check(device.photos == 1 and device.panoramas == 2 and device.stereo,"depth scanner retains the standard stream")
+	capture.close()
 
 class DetailDevice:
 	var requests: Array[int] = []
@@ -143,6 +201,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var fake := Device.new()
 	fake.packet = _packet()
+	_direct_photo_test()
 	_detail_test()
 	var frame := Frames.unpack(fake.packet)
 	var rect := Frames.rectification(frame,128)
@@ -238,6 +297,7 @@ func _run() -> void:
 	var previous := fake.starts
 	panel.begin("panorama",fake,Identity)
 	check(panel._phase == "choose" and fake.starts == previous,"wait for 2D before opening the camera")
+	check(panel._hint.text == panel.I18n.t("First turn · Rotate slowly without looking up or down"),"explain the horizontal first pass before starting")
 	var stereo_buttons := panel._buttons.filter(func(button): return button.target == Session.SECONDARY)
 	check(stereo_buttons.size() == 1 and not stereo_buttons[0].enabled and stereo_buttons[0].node.get_child(0).text == panel.I18n.t("3D panorama · In development"),"show 3D as in development")
 	panel._activate(panel.SECONDARY)
@@ -255,6 +315,8 @@ func _run() -> void:
 		await process_frame
 	check(not fake.stereo and panel.capture.progress == "99%  →","horizontal gap cannot round to complete")
 	check(not panel._show_fill and not panel.capture.ring_ready,"missing horizon is never synthesised")
+	var horizontal := panel.I18n.t("Turn slowly · Don’t look up or down")
+	check(panel._labels.any(func(label): return label.text == horizontal),"keep horizontal guidance at 99 percent")
 	panel._activate(panel.FILL_PANORAMA)
 	check(panel._phase == "capture" and fake.finishes.is_empty(),"cannot force early finish")
 	check(panel._map.visible,"live panorama coverage")
@@ -272,6 +334,7 @@ func _run() -> void:
 	check(fake.saved.is_empty() and fake.clears == 1,"discard unfinished panorama")
 	for mode in ["active","paused","interrupted","complete"]:
 		var complete: bool = mode == "complete"
+		fake.eye_height = 2048 if mode in ["active","complete"] else 1536
 		fake.packet = _packet(false)
 		fake.missing = -1 if complete else 24
 		fake.saved.clear()
@@ -288,6 +351,7 @@ func _run() -> void:
 			await process_frame
 		if not complete:
 			check(panel.capture.progress == "100%" and panel._show_fill,"poles optional "+mode)
+			check(not panel._labels.any(func(label): return label.text == horizontal),"horizontal reminder ends when the ring is complete "+mode)
 			check(fake.saved.is_empty() and fake.finishes.is_empty(),"no fill without a tap")
 			if mode == "paused": panel._activate(panel.PRIMARY)
 			if mode == "interrupted":
@@ -300,7 +364,7 @@ func _run() -> void:
 				panel.tick(Identity,{})
 				if panel._phase == "saved": break
 				await process_frame
-		var size := Vector2i(3072,1536)
+		var size := Vector2i(2*fake.eye_height,fake.eye_height)
 		check(panel._phase == "saved" and fake.saved_size == size and fake.saved.size() == size.x*size.y*3 and fake.saved[0] == 43,"saved panorama "+mode)
 		check(fake.finishes == ["finish" if complete else "finish_caps"],"exactly one sphere saved "+mode)
 		panel._activate(panel.PRIMARY)

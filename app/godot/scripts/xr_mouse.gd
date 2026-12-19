@@ -39,7 +39,7 @@ func _report(phase: String) -> void:
 
 ## Compare in tracking space. A recenter, head turn or a static pose on connection
 ## must not take the pointer away from a controller or pinch.
-func poll(tracker: XRPositionalTracker, basis: Basis, head: Transform3D, pointer: RefCounted, send: Callable) -> void:
+func poll(tracker: XRPositionalTracker, basis: Basis, head: Transform3D, pointer: RefCounted, send: Callable, remote := false) -> void:
 	if tracker == null or tracker.get_tracker_profile() != PROFILE:
 		if _active:
 			if buttons: send.call({"kind": "mouse", "device": DEVICE, "buttons": 0})
@@ -54,6 +54,7 @@ func poll(tracker: XRPositionalTracker, basis: Basis, head: Transform3D, pointer
 		if pose.has_tracking_data and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE and pose.transform.is_finite():
 			direction = -pose.transform.basis.z.normalized()
 	var moved := false
+	var previous := _last
 	if direction != Vector3.ZERO:
 		_report("pose")
 		moved = _last != Vector3.ZERO and not direction.is_equal_approx(_last)
@@ -71,7 +72,18 @@ func poll(tracker: XRPositionalTracker, basis: Basis, head: Transform3D, pointer
 	if not (motion or click or turn): return
 	_until = Time.get_ticks_msec() + QUIET_MS
 	if motion: _report("motion")
-	if direction != Vector3.ZERO and (motion or not _channels.has("mouse_motion") or _channels.mouse_motion):
+	if remote:
+		# Compare the two tracking-space directions in the same basis. Head motion
+		# alone must never move a remote cursor or claim the headset's local pointer.
+		if motion:
+			var local := head.basis.inverse() * basis
+			var from := local * previous
+			var to := local * direction
+			var step := Vector2(wrapf(atan2(to.x,-to.z)-atan2(from.x,-from.z),-PI,PI),
+				asin(clampf(from.y,-1,1))-asin(clampf(to.y,-1,1)))
+			step /= deg_to_rad(preload("res://scripts/mouse_pointer.gd").DEGREES_PER_COUNT)
+			send.call({"kind":"mouse_motion","device":DEVICE,"dx":step.x,"dy":step.y})
+	elif direction != Vector3.ZERO and (motion or not _channels.has("mouse_motion") or _channels.mouse_motion):
 		pointer.aim(basis * direction, head)
 	elif turn: pointer.press(head)
 	if click:
@@ -80,4 +92,4 @@ func poll(tracker: XRPositionalTracker, basis: Basis, head: Transform3D, pointer
 		send.call({"kind": "mouse", "device": DEVICE, "buttons": mask})
 	if turn:
 		_report("scroll")
-		send.call({"kind": "mouse_scroll", "vertical": scroll.y, "horizontal": scroll.x})
+		send.call({"kind": "mouse_scroll", "device": DEVICE, "vertical": scroll.y, "horizontal": scroll.x})

@@ -24,6 +24,7 @@
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <string>
 #include "interp_glsl.h"
@@ -39,6 +40,10 @@ constexpr int kLevels = 8;
 // what counts as a cut, and how firmly the softening holds well-matched cells.
 constexpr float kPenalty = 0.004f, kDoubtFrom = 0.012f, kDoubtTo = 0.03f, kCutMatch = 0.03f, kCutRatio = 0.45f, kFirm = 0.004f;
 constexpr int kSoftenPasses = 2;
+// What holds a pair (INTERP_HOLD_GLSL), from 1632 pairs of eleven films: how far apart the two ways' vectors
+// lie (luma pixels) and their pictures differ where they clash, and the share of the picture that
+// starts and that ends it.
+constexpr float kApart = 4.0f, kDiffer = 15.0f / 255.0f, kHoldFrom = 0.04f, kHoldUntil = 0.02f;
 constexpr GLenum kTimeElapsed = 0x88BF; // GL_TIME_ELAPSED_EXT
 // Frames whose luma, fields and (for stereo pairs) copies are kept at once: the pair on show, the frame
 // after it and one that came early.
@@ -48,10 +53,12 @@ struct Luma { GLuint texture = 0; jlong id = -1; };
 // One direction's vectors: a texture for each level of the search and two the finishing passes
 // alternate between; `result` is the one they ended in, mipmapped for the whole field's mean.
 struct Field { GLuint level[kLevels] = {}; GLuint work[2] = {}; GLuint result = 0; };
-struct Pair { jlong before = -1, after = -1; Field forward, backward; };
+struct Pair { jlong before = -1, after = -1; Field forward, backward; GLuint held = 0; }; // held: INTERP_HOLD_GLSL's pixel
 struct Timer {
     GLuint query = 0; bool pending = false; double ms = 0.0;
 };
+// The last pair's verdict on its way back to the CPU, for the logs only: never waited for.
+struct Verdict { GLuint buffer = 0; GLsync fence = nullptr; };
 struct Kept { GLuint texture = 0; jlong id = -1; };
 
 struct Engine {
@@ -63,7 +70,8 @@ struct Engine {
     Luma lumas[kFrames]; int next_luma = 0;
     Pair pairs[kPairs]; int next_pair = 0;
     GLuint fbo = 0;
-    GLuint luma_program = 0, search_program = 0, refine_program = 0, even_program = 0, soften_program = 0, between_program = 0;
+    GLuint luma_program = 0, search_program = 0, refine_program = 0, even_program = 0, soften_program = 0, clash_program = 0, hold_program = 0, between_program = 0;
+    GLuint clash_texture = 0; Verdict verdict; std::atomic<jlong> judged{0}, held{0};
     // Same GL texture for the write and every subsequent read, including the first strip.
     GLuint mixed_texture = 0;
     // Stereo pairs: the copies of the pairs, and the picture in between as one more.
@@ -99,13 +107,13 @@ struct Timed {
 
 /** What these draws change on Godot's context, put back afterwards (Godot keeps its own GL state cache). */
 struct Saved {
-    GLint draw = 0, read = 0, program = 0, array = 0, active = 0, viewport[4] = {}, textures[4] = {}, samplers[4] = {};
+    GLint draw = 0, read = 0, program = 0, array = 0, active = 0, viewport[4] = {}, textures[5] = {}, samplers[5] = {};
     GLboolean blend, scissor, depth, cull, stencil, dither, mask[4] = {};
     Saved() {
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
         glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &array);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_VIEWPORT, viewport);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             glActiveTexture(GL_TEXTURE0 + i);
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]); glGetIntegerv(GL_SAMPLER_BINDING, &samplers[i]);
             glBindSampler(i, 0); // the textures here carry their own filtering
@@ -119,7 +127,7 @@ struct Saved {
     }
     static void set(GLenum cap, GLboolean on) { if (on) glEnable(cap); else glDisable(cap); }
     ~Saved() {
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             glActiveTexture(GL_TEXTURE0 + i);
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(textures[i])); glBindSampler(i, static_cast<GLuint>(samplers[i]));
         }
@@ -154,9 +162,9 @@ void drop(Field& field) {
 
 void drop_sized(Engine& e) {
     for (Luma& luma : e.lumas) { drop(luma.texture); luma.id = -1; }
-    for (Pair& pair : e.pairs) { drop(pair.forward); drop(pair.backward); pair.before = pair.after = -1; }
+    for (Pair& pair : e.pairs) { drop(pair.forward); drop(pair.backward); drop(pair.held); pair.before = pair.after = -1; }
     for (Kept& frame : e.kept) { drop(frame.texture); frame.id = -1; }
-    drop(e.mixed_texture);
+    drop(e.mixed_texture); drop(e.clash_texture);
     e.width = e.height = 0;
 }
 
@@ -192,9 +200,11 @@ bool ensure_programs(Engine& e) {
     e.refine_program = layer_copy::linked(INTERP_VERTEX_GLSL, INTERP_REFINE_GLSL);
     e.even_program = layer_copy::linked(INTERP_VERTEX_GLSL, INTERP_EVEN_GLSL);
     e.soften_program = layer_copy::linked(INTERP_VERTEX_GLSL, INTERP_SOFTEN_GLSL);
+    e.clash_program = layer_copy::linked(INTERP_VERTEX_GLSL, INTERP_CLASH_GLSL);
+    e.hold_program = layer_copy::linked(INTERP_VERTEX_GLSL, INTERP_HOLD_GLSL);
     e.between_program = layer_copy::linked(INTERP_VERTEX_GLSL, fragment(e, INTERP_BETWEEN_GLSL).c_str());
-    if (!e.luma_program || !e.search_program || !e.refine_program || !e.even_program || !e.soften_program || !e.between_program) {
-        for (GLuint* id : {&e.luma_program, &e.search_program, &e.refine_program, &e.even_program, &e.soften_program, &e.between_program})
+    if (!e.luma_program || !e.search_program || !e.refine_program || !e.even_program || !e.soften_program || !e.clash_program || !e.hold_program || !e.between_program) {
+        for (GLuint* id : {&e.luma_program, &e.search_program, &e.refine_program, &e.even_program, &e.soften_program, &e.clash_program, &e.hold_program, &e.between_program})
             if (*id) { glDeleteProgram(*id); *id = 0; }
         e.failed = true;
         log(ANDROID_LOG_WARN, "frame interpolation shaders do not build");
@@ -212,12 +222,22 @@ bool ensure_programs(Engine& e) {
     glUniform1i(glGetUniformLocation(e.refine_program, "detectInk"), kSoftenPasses > 0);
     glUseProgram(e.soften_program); glUniform1f(glGetUniformLocation(e.soften_program, "firm"), kFirm);
     glUniform1i(glGetUniformLocation(e.soften_program, "searchResult"), 0);
+    glUseProgram(e.clash_program);
+    glUniform1i(glGetUniformLocation(e.clash_program, "from"), 0); glUniform1i(glGetUniformLocation(e.clash_program, "to"), 1);
+    glUniform1f(glGetUniformLocation(e.clash_program, "apart"), kApart); glUniform1f(glGetUniformLocation(e.clash_program, "differ"), kDiffer);
+    glUseProgram(e.hold_program);
+    glUniform1i(glGetUniformLocation(e.hold_program, "clash"), 0); glUniform1i(glGetUniformLocation(e.hold_program, "previous"), 1);
+    glUniform2f(glGetUniformLocation(e.hold_program, "hold"), kHoldFrom, kHoldUntil);
+    glUniform2f(glGetUniformLocation(e.hold_program, "cut"), kCutMatch, kCutRatio);
+    for (GLuint id : {e.clash_program, e.hold_program, e.between_program}) {
+        glUseProgram(id);
+        glUniform1i(glGetUniformLocation(id, "forward"), 2); glUniform1i(glGetUniformLocation(id, "backward"), 3);
+    }
     glUseProgram(e.between_program);
+    glUniform1i(glGetUniformLocation(e.between_program, "held"), 4);
     glUniform1i(glGetUniformLocation(e.between_program, "before"), 0); glUniform1i(glGetUniformLocation(e.between_program, "after"), 1);
-    glUniform1i(glGetUniformLocation(e.between_program, "forward"), 2); glUniform1i(glGetUniformLocation(e.between_program, "backward"), 3);
-    glUniform2f(glGetUniformLocation(e.between_program, "cut"), kCutMatch, kCutRatio);
     glUniform2f(glGetUniformLocation(e.between_program, "doubt"), kDoubtFrom, kDoubtTo);
-    for (GLuint id : {e.search_program, e.refine_program, e.even_program, e.soften_program, e.between_program}) {
+    for (GLuint id : {e.search_program, e.refine_program, e.even_program, e.soften_program, e.clash_program, e.between_program}) {
         glUseProgram(id); glUniform2f(glGetUniformLocation(id, "split"), static_cast<float>(e.split), 1.0f);
     }
     return true;
@@ -255,6 +275,8 @@ bool ensure(Engine& e, int w, int h) {
         for (GLuint& texture : field->work)
             texture = make(GL_RGBA16F, e.field_width[0], e.field_height[0], mip_levels(e.field_width[0], e.field_height[0]), GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR);
     }
+    for (Pair& pair : e.pairs) pair.held = make(GL_RGBA8, 1, 1, 1, GL_NEAREST, GL_NEAREST);
+    e.clash_texture = make(GL_R16F, e.field_width[0], e.field_height[0], mip_levels(e.field_width[0], e.field_height[0]), GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR);
     if (!e.fbo) glGenFramebuffers(1, &e.fbo);
     if (e.external) {
         // The compositor surface has ten bits per channel. Sampling an external alias of
@@ -359,6 +381,51 @@ Pair* pair_of(Engine& e, jlong before, jlong after) {
     return nullptr;
 }
 
+/** Counts the verdict read back last, once it has arrived, and asks for the one just drawn (the bound
+ * framebuffer's pixel). The layer copy's thread only: Godot's context is left alone. */
+void count_verdict(Engine& e) {
+    if (!e.external) return;
+    if (e.verdict.fence) {
+        const GLenum state = glClientWaitSync(e.verdict.fence, 0, 0);
+        if (state == GL_TIMEOUT_EXPIRED) return;
+        glDeleteSync(e.verdict.fence); e.verdict.fence = nullptr;
+        if (state != GL_WAIT_FAILED) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
+            if (const auto* pixel = static_cast<const unsigned char*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, 4, GL_MAP_READ_BIT))) {
+                ++e.judged; if (pixel[0] > 127) ++e.held;
+                glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            }
+        }
+    }
+    if (!e.verdict.buffer) {
+        glGenBuffers(1, &e.verdict.buffer); glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
+        glBufferData(GL_PIXEL_PACK_BUFFER, 4, nullptr, GL_STREAM_READ);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
+    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    e.verdict.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+}
+
+/** Whether `pair` shows its frames as they are (INTERP_HOLD_GLSL), from its fields and the two lumas. */
+void judge(Engine& e, Pair& pair, GLuint from, GLuint to) {
+    GLuint previous = 0;
+    for (const Pair& other : e.pairs) if (&other != &pair && other.after == pair.before && other.backward.result) previous = other.held;
+    const auto bind = [](int unit, GLuint texture) { glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(GL_TEXTURE_2D, texture); };
+    glUseProgram(e.clash_program);
+    glUniform2f(glGetUniformLocation(e.clash_program, "size"), static_cast<float>(e.luma_width), static_cast<float>(e.luma_height));
+    bind(3, pair.backward.result); bind(2, pair.forward.result); bind(1, to); bind(0, from);
+    target(e.clash_texture, e.field_width[0], e.field_height[0]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glUseProgram(e.hold_program);
+    glUniform1i(glGetUniformLocation(e.hold_program, "follows"), previous ? 1 : 0);
+    bind(1, previous); bind(0, e.clash_texture); glGenerateMipmap(GL_TEXTURE_2D);
+    target(pair.held, 1, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    count_verdict(e);
+    for (int unit = 3; unit >= 0; --unit) bind(unit, 0);
+}
+
 /** The motion both ways between the frames `first` and `second` (their pictures; ids name them): a pair
  * already estimated returns at once, and the pairs estimated last are kept. Needs ensure() to have passed. */
 bool estimate_pair(Engine& e, GLuint first, GLuint second, jlong before_id, jlong after_id, int buffer_width, int buffer_height) {
@@ -376,6 +443,7 @@ bool estimate_pair(Engine& e, GLuint first, GLuint second, jlong before_id, jlon
         pair.before = before_id; pair.after = after_id;
         estimate(e, pair.forward, from, to);
         estimate(e, pair.backward, to, from);
+        judge(e, pair, from, to);
         done = true;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -402,11 +470,13 @@ bool between(Engine& e, GLuint first, GLuint second, const Pair* pair, float pha
     glUniform2f(glGetUniformLocation(e.between_program, "size"), static_cast<float>(e.luma_width), static_cast<float>(e.luma_height));
     glUniform1f(glGetUniformLocation(e.between_program, "phase"), phase);
     glUniform2f(glGetUniformLocation(e.between_program, "margin"), 0.5f / e.width, 0.5f / e.height);
+    glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, pair ? pair->held : 0);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, pair ? pair->backward.result : 0);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, pair ? pair->forward.result : 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(e.frame_target(), second);
     glActiveTexture(GL_TEXTURE0); glBindTexture(e.frame_target(), first);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(e.frame_target(), 0);
@@ -422,7 +492,10 @@ bool between(Engine& e, GLuint first, GLuint second, const Pair* pair, float pha
 void release_engine(Engine& e) {
     if (e.checked) drop_sized(e);
     if (e.fbo) { glDeleteFramebuffers(1, &e.fbo); e.fbo = 0; }
-    for (GLuint* id : {&e.luma_program, &e.search_program, &e.refine_program, &e.even_program, &e.soften_program, &e.between_program})
+    if (e.verdict.fence) glDeleteSync(e.verdict.fence);
+    if (e.verdict.buffer) glDeleteBuffers(1, &e.verdict.buffer);
+    e.verdict = Verdict{};
+    for (GLuint* id : {&e.luma_program, &e.search_program, &e.refine_program, &e.even_program, &e.soften_program, &e.clash_program, &e.hold_program, &e.between_program})
         if (*id) { glDeleteProgram(*id); *id = 0; }
     for (Timer* timer : {&e.estimate_timer, &e.between_timer}) { if (timer->query) glDeleteQueries(1, &timer->query); *timer = Timer{}; }
     e.checked = e.supported = e.failed = false; e.query_result = nullptr;
@@ -573,4 +646,10 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpBlit(JNIEnv* env, jcl
 extern "C" JNIEXPORT jdouble JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpGpuMs(JNIEnv*, jclass, jint which) {
     return which == 0 ? copy_engine.estimate_timer.ms : copy_engine.between_timer.ms;
+}
+
+/** Pairs of frames looked at since the app started (which 0), and of those shown as they are, uninterpolated (1). */
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairs(JNIEnv*, jclass, jint which) {
+    return which == 0 ? copy_engine.judged.load() : copy_engine.held.load();
 }

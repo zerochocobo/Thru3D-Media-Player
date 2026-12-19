@@ -58,7 +58,7 @@ func TestPlayerKnownFolderIDListsOnlyFirstBatchWithoutAnyPathSearch(t *testing.T
 }
 
 func TestPlayerDirectoryPagesNeverEnumerateTheRestForAnyOrder(t *testing.T) {
-	orders := map[string][2]string{"source": {"file_name", "1"}, "name_asc": {"file_name", "1"}, "name_desc": {"file_name", "0"},
+	orders := map[string][2]string{"source": {}, "mixed_source": {}, "name_asc": {"file_name", "1"}, "name_desc": {"file_name", "0"},
 		"size_asc": {"file_size", "1"}, "size_desc": {"file_size", "0"}, "modified_asc": {"user_utime", "1"}, "modified_desc": {"user_utime", "0"}}
 	for _, total := range []int{8000, 50000} {
 		for order, expected := range orders {
@@ -68,6 +68,9 @@ func TestPlayerDirectoryPagesNeverEnumerateTheRestForAnyOrder(t *testing.T) {
 					calls++
 					q := r.URL.Query()
 					offset, _ := strconv.Atoi(q.Get("offset"))
+					if expected[0] == "" && (q.Has("o") || q.Has("asc") || q.Has("custom_order") || q.Has("fc_mix")) {
+						t.Fatal("source must use the provider default", q)
+					}
 					if q.Get("cid") != "42" || q.Get("limit") != "48" || q.Get("cur") != "1" || q.Get("show_dir") != "1" || q.Get("o") != expected[0] || q.Get("asc") != expected[1] {
 						t.Fatal("wrong native page query", q)
 					}
@@ -90,6 +93,9 @@ func TestPlayerDirectoryPagesNeverEnumerateTheRestForAnyOrder(t *testing.T) {
 }
 
 func TestPlayerGroupingIsExplicitBeforeSelectingEachPage(t *testing.T) {
+	if _, _, err := listingDriver(nil).PlayerListPage(context.Background(), &model.Object{ID: "42", IsFolder: true}, 0, "created_desc"); err == nil {
+		t.Fatal("Open ignores creation time sorting")
+	}
 	for _, mixed := range []bool{false, true} {
 		calls := 0
 		d := listingDriver(func(r *http.Request) (*http.Response, error) {

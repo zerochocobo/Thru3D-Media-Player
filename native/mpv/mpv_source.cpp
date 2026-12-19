@@ -484,6 +484,12 @@ struct Source final {
     double desired_listening_cache = 0.0; bool listening_cache_dirty = false;
     // No reading ahead while held (an internet speed test needs the line to itself). read_hold_active belongs to the source thread.
     bool desired_read_hold = false, read_hold_dirty = false, read_hold_active = false;
+    int pending_steps = 0; // commands_mutex; frames to move on while paused
+    // Set from the first step until playback resumes: the frame cadence cap must not drop a stepped
+    // frame, and the sound of the moment it takes stays off.
+    std::atomic<bool> step_mode{false};
+    std::atomic<uint64_t> frame_steps{0};
+    quest::FrameStepWatch step_watch; // control thread only
 #ifndef NDEBUG
     // One outstanding forward step, only for the bounded offline motion probe.
     bool debug_step_pending = false; // commands_mutex
@@ -1323,7 +1329,7 @@ struct Source final {
                 bool set_step = false;
 #endif
                 int subtitle_id = 0; uint64_t subtitle_command = 0;
-                int audio_id = -1; double volume = 100; int64_t seek = -1;
+                int audio_id = -1; double volume = 100; int64_t seek = -1; int steps = 0;
                 bool set_whisper = false; int requested_whisper = 0; uint64_t requested_whisper_serial = 0;
                 bool set_narration_gain = false;
                 bool set_secondary = false; int secondary_id = 0; double secondary_delay = 0.0; uint64_t secondary_command = 0;
@@ -1337,6 +1343,7 @@ struct Source final {
                     if (loaded) {
                         set_play = playing_dirty; play = desired_play; playing_dirty = false;
                         set_speed = speed_dirty; speed = desired_speed; speed_dirty = false;
+                        steps = pending_steps; pending_steps = 0;
 #ifndef NDEBUG
                         set_step = debug_step_pending; debug_step_pending = false;
 #endif
@@ -1413,7 +1420,7 @@ struct Source final {
                     audio_layouts.select(audio_id);
                     next_snapshot = std::chrono::steady_clock::now();
                     checked(mpv_set_property(core, "volume", MPV_FORMAT_DOUBLE, &volume), "MPV volume");
-                    int mute = muted ? 1 : 0;
+                    int mute = muted || step_mode.load() ? 1 : 0;
                     checked(mpv_set_property(core, "mute", MPV_FORMAT_FLAG, &mute), "MPV mute");
                     audio_commands_applied.fetch_add(1);
                 }
@@ -1491,6 +1498,11 @@ struct Source final {
                             static_cast<long long>(seek), static_cast<unsigned long long>(last_epoch.load()),
                             static_cast<unsigned long long>(epoch_floor.load()),
                             seek_exact ? "exact" : (keyframe.relative ? "speed forward" : "speed"));
+                        // A step still on its way would go on from the target.
+                        if (step_watch.active()) {
+                            step_watch.cancel();
+                            checked(mpv_set_property_string(core, "pause", "yes"), "MPV pause before seek");
+                        }
                         seeks_started.fetch_add(1);
                         last_seek_exact.store(seek_exact);
                         const auto seconds = std::to_string(keyframe.relative ? keyframe.seconds : seek / 1000.0);
@@ -1504,7 +1516,28 @@ struct Source final {
                 if (set_play && play) {
                     seek_retry = {};
                     seek_retry_floor.store(0);
+                    step_watch.cancel();
+                    if (step_mode.exchange(false)) {
+                        int mute = 0;
+                        { std::lock_guard<std::mutex> lock(commands_mutex); mute = desired_mute ? 1 : 0; }
+                        checked(mpv_set_property(core, "mute", MPV_FORMAT_FLAG, &mute), "MPV mute after frame step");
+                    }
                     checked(mpv_set_property_string(core, "pause", "no"), "MPV source play");
+                } else if (steps > 0 && seek < 0) {
+                    if (!step_mode.exchange(true)) {
+                        int mute = 1;
+                        mpv_set_property(core, "mute", MPV_FORMAT_FLAG, &mute);
+                    }
+                    // 'play' shows the following frames without a seek, so nothing is decoded again.
+                    const auto count = std::to_string(steps);
+                    const char* command[] = {"frame-step", count.c_str(), "play", nullptr};
+                    const int result = mpv_command(core, command);
+                    if (result < 0) __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "Frame step: %s", mpv_error_string(result));
+                    else {
+                        step_watch.issue(startup_us()); frame_steps.fetch_add(static_cast<uint64_t>(steps));
+                        // The layer's position poll names the new frame as soon as it is out.
+                        layer_published_at = {};
+                    }
                 }
                 if (set_play) next_snapshot = std::chrono::steady_clock::now();
 #ifndef NDEBUG
@@ -1518,6 +1551,9 @@ struct Source final {
                     debug_steps_applied.fetch_add(1);
                 }
 #endif
+                if (step_watch.active() && step_watch.poll(property(core, "pause") == "yes",
+                        property(core, "paused-for-cache") == "yes", startup_us()))
+                    checked(mpv_set_property_string(core, "pause", "yes"), "MPV pause after frame step");
                 control_call.enter("wait_event", startup_us());
                 auto* event = mpv_wait_event(core, 0.01);
                 control_call.enter("event", startup_us());
@@ -1952,9 +1988,9 @@ struct Source final {
                 if (cadence_reset.exchange(false) || cadence_floor != epoch_floor.load()) {
                     last_target_us = 0; owed_us = 0; cadence_floor = epoch_floor.load();
                 }
-                bool stepping = false;
+                bool stepping = step_mode.load();
 #ifndef NDEBUG
-                stepping = debug_step_active.load();
+                stepping = stepping || debug_step_active.load();
 #endif
                 const bool waiting_seek_frame = last_epoch.load() < epoch_floor.load();
                 if (cap > 0 && !forced && !final_render && !stepping && !waiting_seek_frame) {
@@ -2002,8 +2038,8 @@ struct Source final {
                 needs_frame = false;
                 if (!target) {
                     if (seek_in_progress.load()) { needs_frame = true; continue; }
-                    if (final_render || waiting_seek_frame) {
-                        // MPV may produce only one frame while it is paused for a seek.
+                    if (final_render || waiting_seek_frame || step_mode.load()) {
+                        // MPV may produce only one frame while it is paused for a seek or stepped.
                         needs_frame = true;
                         std::unique_lock<std::mutex> lock(wait_mutex);
                         wake.wait_for(lock, std::chrono::milliseconds(2)); continue;
@@ -2448,6 +2484,7 @@ struct Source final {
             ",\"seeks_started\":" + std::to_string(seeks_started.load()) + ",\"seeks_completed\":" + std::to_string(seeks_completed.load()) +
             ",\"seek_mode\":" + quote(last_seek_exact.load() ? "exact" : "speed") +
             ",\"forward_keyframe_seeks\":" + std::to_string(forward_keyframe_seeks.load()) +
+            ",\"frame_steps\":" + std::to_string(frame_steps.load()) +
             ",\"startup_native\":{\"scope\":\"elapsed_us_since_source_creation\",\"initialized_us\":" + std::to_string(initialized_us.load()) +
             ",\"renderer_ready_us\":" + std::to_string(renderer_ready_us.load()) + ",\"load_submitted_us\":" + std::to_string(load_submitted_us.load()) +
             ",\"file_loaded_us\":" + std::to_string(file_loaded_us.load()) + ",\"first_published_us\":" + std::to_string(first_published_us.load()) + "}" +
@@ -2771,6 +2808,19 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setPlaying(JNIEnv* env, jcla
     try { auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
         if (!source->closing.load()) { source->desired_play = playing == JNI_TRUE; source->playing_dirty = true; }
     } catch (const std::exception& failure) { error(env, failure); }
+}
+/** Moves a paused source on by one frame. False: the owner seeks to the frame instead, or there is none. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_stepFrame(JNIEnv* env, jclass, jlong handle) {
+    try {
+        auto source = find(handle);
+        std::lock_guard<std::mutex> lock(source->commands_mutex);
+        const auto epoch = source->last_epoch.load();
+        if (source->live_mirror || source->closing.load() || source->render_failed.load() || source->core_eof.load() ||
+            source->desired_play || source->pending_seek_ms >= 0 || epoch == 0 || source->epoch_floor.load() > epoch) return JNI_FALSE;
+        source->pending_steps = std::min(source->pending_steps + 1, 8);
+        source->wake.notify_one(); return JNI_TRUE;
+    } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
 }
 #ifndef NDEBUG
 extern "C" JNIEXPORT jboolean JNICALL

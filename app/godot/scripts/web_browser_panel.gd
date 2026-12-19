@@ -88,6 +88,7 @@ const PICK := BASE + 36
 const COPY := BASE + 37
 ## A sent login waiting to be saved: reopens the save-password dialog.
 const LOGIN_OFFER := BASE + 38
+const SWITCH_ORIENTATION := BASE + 39
 const WEB := BASE + 20
 const KEY := BASE + 100
 const KEY_CONTROL := BASE + 40
@@ -296,6 +297,7 @@ func play_download(item: Dictionary) -> void:
 	menu.dismiss()
 	menu.chosen.emit(uri, str(item.get("name", "")))
 var focus_regions := {} # Session-local, follows a tab when moved to another window.
+var page_turns := {} # Clockwise quarter turns by tab. Never change Gecko's layout or the saved window sizes.
 var video_regions := {} # The focus region a tab got from "focus video", while it is still the one shown.
 var video_locate_request := 0
 
@@ -470,6 +472,8 @@ func tick() -> void:
 			if not tabs.any(func(item): return int(item.id) == id): spatial_auto_page.erase(id)
 		for id in focus_regions.keys():
 			if not tabs.any(func(item): return int(item.id) == id): focus_regions.erase(id); video_regions.erase(id)
+		for id in page_turns.keys():
+			if not tabs.any(func(item): return int(item.id) == id): page_turns.erase(id)
 	if opening and not ids.is_empty():
 		_opening_shown = true
 		if data.get("active", false): opening = false
@@ -1217,12 +1221,14 @@ func _draw_window_body(host: Node) -> void:
 				if not button.enabled: label.modulate = host.MUTED
 	if not on_screen:
 		# Centre the fixed-width controls over the toolbar, which follows a focused page.
-		var offset: float = host.toolbar_bounds().get_center().x - RECT.get_center().x
+		var bar_rect: Rect2 = host.toolbar_bounds()
+		var offset := Vector2(bar_rect.get_center().x - RECT.get_center().x, bar_rect.position.y - host.HEADER.position.y)
+		var shift := Vector3(offset.x, offset.y, 0)
 		for button in host._buttons:
-			button.node.position.x += offset; button.rect.position.x += offset
-		for label in host._labels: label.position.x += offset
+			button.node.position += shift; button.rect.position += offset
+		for label in host._labels: label.position += shift
 		for decoration in host._decorations:
-			if not host._pointer_panels.has(decoration): decoration.position.x += offset
+			if not host._pointer_panels.has(decoration): decoration.position += shift
 	draw_page_content(host,bounds)
 	if not on_screen: host.draw_resize_handles()
 
@@ -1258,6 +1264,7 @@ func toolbar_tools(host: Node, current: Dictionary) -> Array:
 		result.append(PICK)
 		if host.picking: result.append(COPY)
 	if int(current.get("login_offer", {}).get("id", 0)) > 0: result.append(LOGIN_OFFER)
+	if host.can_switch_orientation(): result.append(SWITCH_ORIENTATION)
 	result.append(BASE + 17)
 	if current.get("editing", false): result.append(KEY_CONTROL + 7)
 	elif current.get("network_capture_available", false): result.append(BASE + 15)
@@ -1267,11 +1274,15 @@ func toolbar_tools(host: Node, current: Dictionary) -> Array:
 func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}) -> void:
 	if layout.is_empty(): layout = bar(host, current)
 	var entries := toolbar_tools(host, current)
+	var shown: Vector2 = host.display_rect().size
+	var portrait := shown.x < shown.y
 	var icons := {PICK: "text_select", COPY: "copy", LOGIN_OFFER: "lock", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
+		SWITCH_ORIENTATION: "window_landscape" if portrait else "window_portrait",
 		BASE + 19: "close" if host.selecting else "expand" if host.is_focused() else "region_focus",
 		BASE + 16: "depth", BASE + 17: "settings",
 		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: "move"}
 	var tips := {PICK: "Pick mode", COPY: "Copy selected text", LOGIN_OFFER: "Save password", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
+		SWITCH_ORIENTATION: "Switch to landscape" if portrait else "Switch to portrait",
 		BASE + 19: "Cancel selection" if host.selecting else "Exit focus" if host.is_focused() else "Focus free region",
 		BASE + 16: "2D to 3D effect", BASE + 17: "Settings",
 		KEY_CONTROL + 7: "Close keyboard", BASE + 15: "Media detection on this site", host.MOVE: "Move window"}

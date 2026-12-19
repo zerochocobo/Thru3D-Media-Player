@@ -667,31 +667,40 @@ internal class MediaSources(
     }
     }
 
-    fun sidecarSubtitles(uri: String, playbackUri: String, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> = try {
+    fun sidecarSubtitles(uri: String, playbackUri: String, danmaku: SidecarDanmaku,
+                         skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> = try {
         webVideo.serverSubtitles(playbackUri) ?: when {
-            uri.startsWith("file://") -> SidecarSubtitles.forLocal(java.io.File(android.net.Uri.parse(uri).path ?: ""), skip)
+            uri.startsWith("file://") -> SidecarSubtitles.forLocal(java.io.File(android.net.Uri.parse(uri).path ?: ""), skip, danmaku)
             local.documents.owns(uri) -> {
                 val rows = local.documents.siblings(uri)
-                val entries = (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.associateBy { it.getString("title") }
+                val files = (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }
+                val entries = files.associateBy { it.getString("title") }
                 val video = StorageDocumentPolicy.parse(uri).document.path.substringAfterLast('/')
-                SidecarSubtitles.select(video, entries.keys).mapNotNull { name -> runCatching {
+                fun publish(name: String): String {
                     val item = entries.getValue(name)
                     val source = DocumentStreamSource(context() ?: error("Activity unavailable"), android.net.Uri.parse(item.getString("uri")))
-                    try { SidecarSubtitles.Track(streams().publish(source, name), name) } catch (error: Exception) { source.close(); throw error }
+                    return try { streams().publish(source, name) } catch (error: Exception) { source.close(); throw error }
+                }
+                danmaku.discover(video, files.map { it.getString("title") }, ::publish)
+                SidecarSubtitles.select(video, entries.keys).mapNotNull { name -> runCatching {
+                    SidecarSubtitles.Track(publish(name), name)
                 }.getOrNull() }
             }
-            uri.startsWith("smb://") -> smb.sidecarSubtitles(uri, skip)
+            uri.startsWith("smb://") -> smb.sidecarSubtitles(uri, skip, danmaku)
             uri.startsWith("usb://") -> {
                 val rows = usb.siblings(uri)
                 val names = (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.map { it.getString("title") }
-                SidecarSubtitles.select(android.net.Uri.parse(uri).lastPathSegment.orEmpty(),names).map { name -> SidecarSubtitles.Track(usb.stream(usb.sibling(uri,name),streams()),name) }
+                val video = android.net.Uri.parse(uri).lastPathSegment.orEmpty()
+                fun publish(name: String) = usb.stream(usb.sibling(uri, name), streams())
+                danmaku.discover(video, names, ::publish)
+                SidecarSubtitles.select(video, names).map { name -> SidecarSubtitles.Track(publish(name), name) }
             }
             uri.startsWith("medialib://") -> mediaServers.sidecarSubtitles(uri)
             uri.startsWith("dlna://") -> SidecarSubtitles.forDlna(dlna.subtitles(dlna.playable(uri))) { source, name -> streams().publish(source, name) }
             uri.startsWith("http://") || uri.startsWith("https://") -> SidecarSubtitles.forDlna(dlna.subtitles(uri)) { source, name -> streams().publish(source, name) }
             uri.startsWith("cloud://") -> {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
-                CloudLibrary.sidecarSubtitles(uri, streams(), skip)
+                CloudLibrary.sidecarSubtitles(uri, streams(), skip, danmaku)
             }
             else -> emptyList()
         }

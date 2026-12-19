@@ -17,6 +17,9 @@ class Host extends RefCounted:
 		var packet := reply
 		reply = ""
 		return packet
+	func mpv_danmaku_segment(session: int, segment: int) -> String:
+		calls.append(["file", session, segment])
+		return JSON.stringify({"items": [[362000, "同名弹幕", 0xff0000]] if segment == 2 else []})
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -246,6 +249,35 @@ func _run() -> void:
 	ui.danmaku = {"available": false}
 	menu.refresh()
 	_check(_button(menu, Menu.DANMAKU_OPEN).is_empty() and not menu._danmaku_open, "Sources without danmaku hide the button")
+	danmaku.close()
+	host.calls.clear()
+	video.platform = host
+	video.control = Video.PlaybackControl.new()
+	video.control.observe(361000, 780000)
+	video._on_state(9, '{"state":"playing","sidecar_danmaku":true}')
+	video._on_state(10, '{"state":"playing"}')
+	_check(not danmaku.snapshot().available, "An old file cannot enable the button for the current video")
+	video._on_state(10, '{"state":"playing","sidecar_danmaku":true}')
+	ui.danmaku = danmaku.snapshot()
+	menu.refresh()
+	danmaku.tick(video, 0.0)
+	_check(not _button(menu, Menu.DANMAKU_OPEN).is_empty() and not danmaku.enabled and host.calls.is_empty(),
+		"A recognized XML shows the button even when disabled and does not force danmaku on")
+	menu._activate(Menu.DANMAKU_OPEN)
+	menu._activate(Menu.DANMAKU_TOGGLE)
+	danmaku.tick(video, 0.0)
+	_check(host.calls == [["file", 10, 1], ["file", 10, 2]] and not _comment(space, 362000).is_empty(),
+		"Starting just after an empty segment uses local comments without a CID")
+	video._on_state(10, '{"state":"playing","sidecar_danmaku":true}')
+	danmaku.tick(video, 0.0)
+	_check(host.calls.size() == 2 and space.active_count() == 1, "Repeated status leaves the current comments intact")
+	video.control.observe(740000, 780000)
+	danmaku.tick(video, 0.0)
+	_check(host.calls.back() == ["file", 10, 3] and space.active_count() == 0 and danmaku.snapshot().available,
+		"Seeking to a gap clears the previous comments but keeps the control")
+	danmaku.close()
+	_check(not danmaku.snapshot().available and danmaku._segments.is_empty(), "Closing removes file availability and packets")
+	video.platform = null
 	video.free()
 	menu.free()
 	camera.free()

@@ -6,7 +6,7 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.20.3** (Android versionCode **176**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.4** (Android versionCode **178**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -14,15 +14,19 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Features
 
-- Open **Toolbox → Connect to PC (beta)** to pair with Sunshine or another Moonlight-compatible host on your local network. Stream at up to 4K, select a region or use a curved screen. Control the desktop with a mouse, keyboard, hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
+- In **Toolbox → Connect to PC (beta)**, pair with Sunshine or another Moonlight-compatible host on your LAN. Stream at up to 4K with full-resolution 2D-to-3D, select a region or use a curved screen. Bluetooth keyboards, mice and touchpads are forwarded automatically. Pause mouse control, use hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
+- Resize projected PC and browser screens in cinemas and on the beach by dragging a corner or holding the grip button and moving the stick. Floating browser windows remember size and zoom separately for portrait and landscape.
+- Place a matching XML file beside a video to enable optional scrolling comments (danmaku) on local storage, SMB shares, cloud drives and USB. For example, pair `Movie.mp4` with `Movie.xml`. Comments are off by default.
+- Assign controller shortcuts for screenshots and stepping one frame forward or back in flat and immersive videos. One- and two-second skips automatically use precise seeking.
 - Sign in to 115 using **Client** to unlock hidden files with your security key. Hidden videos stay out of playback history. Hide the files again or exit the app to end access.
 - Remove black bars from 2D, converted 3D and native side-by-side or top-bottom videos. Automatic cropping tries to keep burned-in subtitles visible. Manual trimming remembers each edge per video. Both eyes use coordinated crops. The feature starts off.
 - Set screen appearance and ambient lighting separately for videos, web pages and PC streams. **Radial stretch** extends colors outward from the picture. AI passthrough shares the **Keep background** setting across all three.
 - View photos in the same scenes and panoramas as videos, change cinema seats or use Photo Wall and Memory Space. Recent playback now includes 3D model previews, book and comic covers, and reading progress.
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
-- Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection.
+- Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection. Search and favorites span all libraries on the selected server, including series and collections.
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
-- Measure distances with the **Toolbox** spatial ruler. On compatible headsets, take spatial photos or capture a 2D 360° panorama (beta).
+- Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder.
+- Regular photos start in 2D and remember your 3D preference. On PICO Space Pro, Smart mode uses fast depth while you flip through photos and refines the current image when you pause.
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
 - Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.

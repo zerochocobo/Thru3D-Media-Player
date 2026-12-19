@@ -112,6 +112,24 @@ inline KeyframeSeek forward_keyframe_seek(int64_t target_ms, bool clock_known, d
     return {true, step > 0.001 ? step : 0.001};
 }
 
+// A paused source shows its next frame by resuming until that frame is out; MPV then pauses again.
+// MPV forgets to when the data runs out on the way (its cache pause ends the step, and the film
+// would play on once the data is back) and this ends such a step instead.
+struct FrameStepWatch {
+    static constexpr int64_t LIMIT_US = 2000000;
+    int64_t issued_us = -1;
+    void issue(int64_t now_us) { issued_us = now_us; }
+    void cancel() { issued_us = -1; }
+    bool active() const { return issued_us >= 0; }
+    // True when the source must be paused by hand.
+    bool poll(bool paused, bool waiting_for_data, int64_t now_us) {
+        if (!active()) return false;
+        if (!paused && !waiting_for_data && now_us - issued_us < LIMIT_US) return false;
+        issued_us = -1;
+        return !paused;
+    }
+};
+
 inline bool layer_video_chain_failed(bool layer, bool software_layer, bool error,
                                      std::string_view prefix, std::string_view message) {
     return layer && !software_layer && error && prefix == "cplayer" &&

@@ -1391,7 +1391,7 @@ func _draw_bar() -> void:
 	if _state.get("has_video", false) and _cast_allowed("color_grade"):
 		var picture := Vector2(_picture_button_x(), 0.215)
 		_round(PICTURE_OPEN, "adjust", picture, 0.08, true, _adjustment == "picture", I18n.t("Picture quality & color"))
-		# Only sources that carry danmaku (Bilibili Playback Beta today) show the control.
+		# Bilibili web playback or a validated companion file.
 		if _state.get("danmaku", {}).get("available", false): _draw_danmaku_button(picture + Vector2(0.14, 0.0))
 	var show_bookmarks := _cast_allowed("bookmarks")
 	if _state.get("audio_play_during_video", false):

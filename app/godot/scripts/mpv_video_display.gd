@@ -32,6 +32,7 @@ var portrait := preload("res://scripts/video_portrait.gd").new()
 var _portrait_auto_explicit := false
 const PlaybackControl := preload("res://scripts/playback_control.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
+const SeekStep := preload("res://scripts/seek_step.gd")
 const OpenRefusal := preload("res://scripts/open_refusal.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const AudioRecovery := preload("res://scripts/audio_track_recovery.gd")
@@ -117,6 +118,7 @@ const SpatialMetadata := preload("res://scripts/spatial_video_metadata.gd")
 var _spatial_metadata: Dictionary = {}
 var spatial_auto_disparity := true
 var control := PlaybackControl.new()
+var frame_step := preload("res://scripts/frame_step.gd").new(self)
 var server_playback := preload("res://scripts/media_server_playback.gd").new()
 var platform: Object
 var alpha_encoding := 1
@@ -1617,6 +1619,12 @@ func _start_seek_freeze() -> bool:
 func _is_frozen() -> bool:
 	return int(_binding.ticket.get("frozen_frame_id", 0)) > 0
 
+## The displayed picture outlives its decoder session during a seek. Include
+## the time spent copying it, but never report a hold after a failed capture.
+func holding_seek_picture() -> bool:
+	if not _waiting_first or not media.accepts(media.session_id): return false
+	return _layer_seek_hold or _is_frozen() or (not _binding.ticket.is_empty() and int(_pending_revision.get("position_ms", -1)) >= 0)
+
 func _seek_event(stage: String) -> void:
 	_seek_trace.append({"stage": stage, "time_ms": Time.get_ticks_msec(), "visible": panel != null and panel.visible,
 		"frozen": _is_frozen(), "capture_pending": _freeze_request > 0,
@@ -1696,7 +1704,8 @@ func _try_revision() -> void:
 			_revision_refused_logged = true
 			DiagnosticLog.record("mpv_revision_refused", {"request": request, "layer_session": _layer_session})
 		return
-	_layer_seek_hold = _layer_session and int(request.position_ms) >= 0 and media.frame_counter > 0
+	# A second seek can replace the target before its first frame arrives.
+	_layer_seek_hold = _layer_session and int(request.position_ms) >= 0 and (media.frame_counter > 0 or _layer_seek_hold)
 	if int(request.position_ms) < 0 or not (_is_frozen() or _layer_seek_hold): _unbind()
 	_pending_pair = {}
 	_pending_revision = {}
@@ -2124,6 +2133,16 @@ func set_playback_speed(value: float, remember: bool = true) -> bool:
 		preferred_playback_speed = value
 		_cast_speed_pending = false
 	changed.emit()
+	return true
+
+## One frame on or back, paused. A forward step needs no seek; frame_step.gd has the rest.
+func step_frame(direction: int) -> bool:
+	return frame_step.step(direction)
+
+func next_source_frame() -> bool:
+	if not PlatformMethods.supports(platform, "step_mpv_frame") or not platform.step_mpv_frame(media.session_id): return false
+	captures.stop()
+	bookmark_loop.manual_seek(control.observed_position_ms)
 	return true
 
 func _set_backend_playing(id: int, playing: bool) -> void:
@@ -3092,7 +3111,7 @@ func seek_relative(delta_ms: int) -> bool:
 	bookmark_loop.manual_seek(control.target_ms)
 	# A speed-mode skip forward lands on the keyframe after the target: rounding back to the one
 	# before left a short step on 8K VR stuck where it started.
-	_request_revision(control.target_ms, SeekPolicy.EXACT if bookmark_loop.active else "", false, false, delta_ms > 0)
+	_request_revision(control.target_ms, SeekPolicy.EXACT if bookmark_loop.active or SeekStep.precise(delta_ms) else "", false, false, delta_ms > 0)
 	return true
 
 ## A decoded source type, retained until the file is closed.
@@ -3822,6 +3841,7 @@ func _present_pending() -> void:
 		if not mode_transition.active(): _set_backend_playing(media.session_id, requested_play and not _scrub_hold)
 	else:
 		control.observe(int(int(claimed.pts_us) / 1000), control.duration_ms)
+	frame_step.presented(int(claimed.pts_us))
 	_follow_frame_sequential()
 	if media.frame_counter == 1:
 		_open_trace.append({"stage": "first_pair_bound", "time_ms": Time.get_ticks_msec(), "pts_us": int(claimed.pts_us)})
@@ -3862,6 +3882,8 @@ func _on_state(id: int, payload: String) -> void:
 	if report.get("audio_focus_change", "") == "loss":
 		requested_play = false
 	media.playback = report
+	if not _web_handoff and report.get("sidecar_danmaku", false):
+		danmaku.open_sidecar(platform)
 	if media.frame_counter > 0: _restore_capture_layout()
 	var subtitle_identity := str(report.get("subtitle_memory_id", ""))
 	if not subtitle_identity.is_empty(): _restore_usb_mode(subtitle_identity)
@@ -7196,7 +7218,7 @@ func _pair_interpolation_report() -> Dictionary:
 ## a Beta, and on PICO its timing is a guess (Meta's latch lead): these lines are how it gets judged there.
 const INTERPOLATION_LOG_MS := 10_000
 const COPY_LOG_KEYS := ["arrived", "drawn", "between", "late", "failed", "interpolating", "interpolation_delay_ms",
-	"interpolation_overloaded", "interpolation_unsupported", "estimate_gpu_ms", "between_gpu_ms", "gpu_ms", "latch_margin_ms",
+	"interpolation_overloaded", "interpolation_unsupported", "estimate_gpu_ms", "between_gpu_ms", "interpolation_pairs", "interpolation_held", "gpu_ms", "latch_margin_ms",
 	"after_latch", "display_ahead_ms", "display_estimated", "period_ms", "lead_ms", "output_width", "output_height", "enlarged",
 	"pending_reads", "finish_fallbacks", "error"]
 var _interpolation_logged_ms := -INTERPOLATION_LOG_MS

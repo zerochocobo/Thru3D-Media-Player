@@ -79,6 +79,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (!VideoLayerNative.available()) 0 else runCatching { scanControl(action) }.getOrDefault(0)
     @UsedByGodot fun toolbox_camera_status(): String = toolboxCamera.status()
     @UsedByGodot fun toolbox_camera_start(stereo: Boolean) = toolboxCamera.start(stereo)
+    @UsedByGodot fun toolbox_camera_start_photo() = toolboxCamera.start(true, ToolboxCamera.Mode.PHOTO)
+    @UsedByGodot fun toolbox_camera_start_panorama(stereo: Boolean) = toolboxCamera.start(stereo, ToolboxCamera.Mode.PANORAMA)
+    @UsedByGodot fun toolbox_photo_shoot(json: String): Boolean = toolboxCamera.shoot(json)
+    @UsedByGodot fun toolbox_photo_edit(index: Int, json: String): Boolean = toolboxCamera.edit(index,json)
+    @UsedByGodot fun toolbox_photo_preview(): ByteArray = toolboxCamera.preview()
+    @UsedByGodot fun toolbox_photo_files(): String = toolboxCamera.photoFiles()
     @UsedByGodot fun toolbox_camera_take(): ByteArray = toolboxCamera.take()
     @UsedByGodot fun toolbox_camera_stop() = toolboxCamera.stop()
     @UsedByGodot fun toolbox_camera_save(rgb: ByteArray, width: Int, height: Int, panorama: Boolean) =
@@ -185,6 +191,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         PlaybackPrivacy.mode = mode.takeIf { it in setOf("all", "local", "none") } ?: "none"
         if (!PlaybackPrivacy.networkHistory) komgaProgress.clear()
         if (!PlaybackPrivacy.diagnostics) activity?.let(CloudRequestTrail::clear)
+        if (!PlaybackPrivacy.diagnostics) activity?.let { PcTrail.shared.clear(it.noBackupFilesDir) }
         OpenListBackend.updateDiagnostics()
         sources.serverPlaybackPrivacyChanged()
         webBrowser.setHistoryEnabled(PlaybackPrivacy.networkHistory)
@@ -208,6 +215,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources.clearPlaybackReferences()
         activity?.applicationContext?.let { app ->
             CrashRecords.clear(app)
+            PcTrail.shared.clear(app.noBackupFilesDir)
             File(app.filesDir, "diagnostics").listFiles()?.filter {
                 it.name == "capabilities.json" || it.name.matches(Regex("mpv_player_[0-9]+\\.json"))
             }?.forEach { it.delete() }
@@ -439,6 +447,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun bilibili_danmaku_fetch(cid: String, segment: Int): Int = bilibiliDanmaku.fetch(cid, segment)
     @UsedByGodot fun bilibili_danmaku_poll(id: Int): String = bilibiliDanmaku.poll(id)
     @UsedByGodot fun bilibili_danmaku_cancel(id: Int) = bilibiliDanmaku.cancel(id)
+    @UsedByGodot fun mpv_danmaku_segment(id: Int, segment: Int): String = mpv.danmakuSegment(id, segment)
     private val mpv: MpvVideoBridge = MpvVideoBridge({ activity?.applicationContext }, {
         check(controlledRenderTasks.offer(it)) { "Player render task capacity exhausted" }
     }, { name, id, json -> if (!closed.get()) emitSignal(name, id, json) }, sources::playable, sources::sidecarAudio,
@@ -1344,6 +1353,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return !closed.get() && runCatching { DepthWarmup.ready(host) }.getOrDefault(false)
     }
     @UsedByGodot fun set_mpv_playing(id: Int, playing: Boolean) { if (!closed.get()) mpv.setPlaying(id, playing) }
+    /** The paused video's next frame, decoded on from the one shown (no seek). False: nothing was started. */
+    @UsedByGodot fun step_mpv_frame(id: Int): Boolean = !closed.get() && mpv.stepFrame(id)
     @UsedByGodot fun set_mpv_listening(id: Int,json: String): Boolean = !closed.get() && mpv.setListening(id,json)
     @UsedByGodot fun discard_listening_cache(id: Int): Boolean = !closed.get() && mpv.discardListeningCache(id)
     @UsedByGodot fun get_mpv_listening(id: Int): String = if(closed.get()) "{}" else mpv.listeningStatus(id)
@@ -1696,7 +1707,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     // Android can resume before Godot registers the plugin's native signals.
-    override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it, pcConnection.gamepad) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
+    override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it, pcConnection) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
     override fun onMainPause() { pcConnection.pause(); toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
     override fun onMainResume() { toolboxCamera.resume(); CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
     override fun onMainDestroy() { coWatchVoice.stop(); close() }

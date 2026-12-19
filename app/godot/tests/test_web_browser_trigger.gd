@@ -5,7 +5,10 @@ const Fixture := preload("res://tests/test_web_browser_panel.gd")
 
 class InputMain extends Main:
 	var rays := {}
+	var simulate_grip := false
 	func _ray(hand: String) -> Variant: return rays.get(hand)
+	func _head_pose() -> Variant: return Transform3D.IDENTITY if simulate_grip else super()
+	func _move_pose(hand: String) -> Variant: return Transform3D.IDENTITY if simulate_grip else super(hand)
 	func _controller_allowed(_hand: String) -> bool: return true
 	func _input_focused() -> bool: return true
 	func _vr_passthrough_active() -> bool: return false
@@ -158,6 +161,102 @@ func a_button_scope(main: InputMain, host: Node3D, platform: Fixture.Platform, m
 	main._on_controller_release(A, RIGHT)
 	check(platform.actions == actions and platform.pointers.size() == first, mode + ": A sends no browser toolbar action")
 
+func web_chords(main: InputMain, host: Node3D, platform: Fixture.Platform) -> void:
+	const HAND := "right_hand"
+	var keys: RefCounted = main.controller_bindings
+	var browser: RefCounted = host.browser
+	var page: RefCounted = main.recent_menu.controls_page
+	page.scene = page.SCENES.find_custom(func(item): return item.context == "web")
+	page.layer = page.layers()[0]
+	check(page.layers() == ["chord"] and page.options(HAND, "ax_button").map(func(item): return item.value) == keys.WEB_CHORDS,
+		"Web offers only three grip + trigger actions")
+	var inputs := ["by_button", "ax_button", "stick_down"]
+	for i in inputs.size():
+		var id: String = keys.WEB_CHORDS[i]
+		check(keys.bindings(id).is_empty() and keys.clean_binding(keys.bind(HAND, inputs[i]), id).is_empty(), "No default or plain binding for " + id)
+		check(keys.place(id, keys.bind(HAND, inputs[i], keys.MODIFIERS), "web").ok, "Assign " + id)
+	keys.restore(keys.snapshot())
+	var original: Dictionary = host.page_layout()
+	var size: Vector2 = host.render_size()
+	var saved: Vector3 = host._current_layout()
+	var first := platform.pointers.size()
+	main.rays[HAND] = page_ray(host, Vector2(0.5, 0.5))
+	for mod in keys.MODIFIERS: main._on_controller_button(mod, HAND)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	for n in 2: main._process_sticks(Vector2.ZERO, Vector2.UP, 0.1)
+	for mod in keys.MODIFIERS: main._on_controller_release(mod, HAND)
+	main._process_sticks(Vector2.ZERO, Vector2.UP, 0.1)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	var frame: Dictionary = host.page_frame()
+	check(host.quarter_turns() == 1 and host.page_layout().pose.basis.x.is_equal_approx(-original.pose.basis.y),
+		"One held stick deflection turns the page clockwise once")
+	check(host.render_size() == size and host._current_layout() == saved and frame.pose.is_equal_approx(original.pose)
+		and frame.size.is_equal_approx(Vector2(original.size.y, original.size.x)), "Turning keeps the viewport and centre, with upright chrome")
+	check(platform.pointers.size() == first, "Grip-first chord never clicks or scrolls the page, even if released before the stick")
+	main._process_sticks(Vector2.ZERO, Vector2.UP, 0.1)
+	check(platform.pointers.size() == first + 1 and platform.pointers.back()[0] == "scroll", "Plain stick scrolling resumes after centring")
+	first = platform.pointers.size()
+	# Aim in the upright frame, independent of page_layout's rotation.
+	main.rays[HAND] = [frame.pose * Vector3(frame.size.x * 0.25, frame.size.y * 0.3, 0.35), -frame.pose.basis.z]
+	trigger(main, HAND)
+	check_touch(platform.pointers.slice(first), ["down", "up"], Vector2(0.2, 0.25), "A turned page")
+	var state: Dictionary = browser.window_state(host.window_id)
+	var tab: int = host.focus_tab()
+	state.tab_id = tab + 1
+	check(host.quarter_turns() == 0, "Another tab in the same window stays upright")
+	state.tab_id = tab
+	first = platform.pointers.size()
+	main._on_controller_button("trigger_click", HAND)
+	main._on_controller_button("grip_click", HAND)
+	for n in 2: main._on_controller_button("ax_button", HAND)
+	main._on_controller_release("ax_button", HAND)
+	check(host.quarter_turns() == 0 and host.page_layout().pose.is_equal_approx(original.pose), "A chord reverses the turn without duplicate activation")
+	check_touch(platform.pointers.slice(first), ["down", "cancel"], Vector2(0.2, 0.25), "Trigger-first chord")
+	main._external_press = true
+	main._on_controller_button("by_button", HAND); main._on_controller_release("by_button", HAND)
+	main._external_press = false
+	check(host._current_layout() == saved, "An external button cannot trigger a web chord")
+	main._on_controller_button("by_button", HAND); main._on_controller_release("by_button", HAND)
+	for mod in keys.MODIFIERS: main._on_controller_release(mod, HAND)
+	check(browser.active() and host.page_size.y > host.page_size.x and host.quarter_turns() == 0, "B chord changes the viewport without Back or rotation")
+	var portrait: Vector3 = host._current_layout()
+	host._activate(browser.SWITCH_ORIENTATION)
+	check(host._current_layout().is_equal_approx(saved) and host._alternate_layout.is_equal_approx(portrait), "Toolbar and controller share both window sizes")
+	host.set_mode("cinema"); host.turn_page(-1)
+	frame = host.page_frame()
+	check(is_equal_approx(frame.size.y, 5.625) and is_equal_approx(frame.size.x / frame.size.y, size.y / size.x)
+		and not host.can_switch_orientation(), "The turned page fits the cinema screen without enabling window reflow")
+	host.turn_page(1); host.set_mode("floating")
+	keys.restore_all(); main.rays.clear()
+
+func projection_input(main: InputMain, host: Node3D, platform: Fixture.Platform) -> void:
+	main.simulate_grip = true
+	host.set_mode("cinema")
+	host.toolbar_shown = false
+	host.refresh()
+	for hand in Main.ControllerBindings.HANDS:
+		var start := platform.pointers.size()
+		main.rays[hand] = page_ray(host, Vector2(1.01, -.01), 12.)
+		main._on_controller_button("trigger_click", hand)
+		main.rays[hand] = page_ray(host, Vector2(.88,.12), 12.)
+		main._update_menu_pointer(hand)
+		main._on_controller_release("trigger_click", hand)
+		check(host.projection_scale < .9 and host.drag.is_empty(), "Controller trigger resizes only from the outer corner")
+		var before: float = host.projection_scale
+		main.rays[hand] = page_ray(host, Vector2(.5,.5), 12.)
+		main._on_controller_button("grip_click", hand)
+		check(main.interface_move.capture.has("web_projection"), "Controller grip captures projected web")
+		main._route_sticks(Vector2.ZERO, Vector2.ZERO, .1)
+		var route := main._route_sticks(Vector2.LEFT if hand == "left_hand" else Vector2.ZERO, Vector2.LEFT if hand == "right_hand" else Vector2.ZERO, .1)
+		main._on_controller_release("grip_click", hand)
+		check(route == "routed.browser_grip_size" and host.projection_scale < before and host.grip_capture.is_empty(), "Held stick reaches the projection from " + hand)
+		check(platform.pointers.size() == start and not host.toolbar_shown, "Neither gesture sends browser clicks or opens a bar")
+		host.projection_scale = 1.0
+		main.rays.clear()
+	main.simulate_grip = false
+	host.set_mode("floating")
+	host.refresh()
+
 func run() -> void:
 	var main := InputMain.new()
 	var video := Main.Video.new(); root.add_child(video); video.set_process(false); main.video = video
@@ -171,6 +270,8 @@ func run() -> void:
 	browser.cinema_provider = func(): return {"position":[0,3,-12],"width":10.0,"height":5.625}
 	var host: Node3D = browser.windows[1]; host.set_process(false)
 	var surface: Node3D = host.surface
+	projection_input(main, host, platform)
+	web_chords(main, host, platform)
 	for photo_active in [false, true]:
 		main.photo_active = photo_active
 		for mode in ["floating", "cinema"]:

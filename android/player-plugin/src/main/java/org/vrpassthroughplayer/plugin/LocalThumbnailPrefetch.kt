@@ -46,7 +46,8 @@ internal class LocalThumbnailPrefetch(
 ) : Closeable {
     data class Request(val uri: String, val kind: String, val directoryLimit: Int,
         val visit: Int, val videoNames: List<String>, val size: Long = -1,
-        val resource: String = "", val sidecar: String = "", val sidecarSize: Long = -1, val whole: Boolean = false)
+        val resource: String = "", val sidecar: String = "", val sidecarSize: Long = -1, val whole: Boolean = false,
+        val cloudId: String = "", val modified: Long = -1)
 
     data class Result(val jpg: ByteArray, val uri: String, val size: Long = -1, val modified: Long = -1,
         val entry: JSONObject? = null)
@@ -122,7 +123,8 @@ internal class LocalThumbnailPrefetch(
         val names = json.optJSONArray("videos")
         val videos = if (names == null) emptyList() else (0 until minOf(names.length(), 16)).map { names.optString(it) }
         val request = Request(uri, kind, json.optInt("sample_limit").coerceIn(0, 32), json.optInt("visit"), videos,
-            json.optLong("size", -1), json.optString("resource"), json.optString("sidecar"), json.optLong("sidecar_size", -1), json.optBoolean("whole"))
+            json.optLong("size", -1), json.optString("resource"), json.optString("sidecar"), json.optLong("sidecar_size", -1), json.optBoolean("whole"),
+            json.optString("cloud_id"), json.optLong("modified", -1))
         val job = Work(ids.incrementAndGet(), request)
         if (!work.compareAndSet(null, job)) return -1
         try { reader.execute { run(job) } }
@@ -136,6 +138,7 @@ internal class LocalThumbnailPrefetch(
         val source = when (job.request.uri.substringBefore(':')) {
             "file", "content" -> "local"
             "smb" -> "smb"
+            "cloud" -> "cloud"
             "dlna" -> "dlna"
             else -> "unknown"
         }
@@ -268,6 +271,15 @@ internal class LocalThumbnailPrefetch(
         PhotoMemory.attach(context)
         val request = job.request
         val uri = Uri.parse(request.uri)
+        if (uri.scheme == "cloud") {
+            job.transport = "cloud"
+            job.temporary = true
+            val bytes = CloudLibrary.coverBytes(job) ?: return job.miss("cover_unavailable")
+            job.checkActive()
+            job.temporary = false
+            val jpg = decodeRemotePhoto(bytes, false, job) ?: return null
+            return Result(jpg, request.uri, request.size, request.modified)
+        }
         if (uri.scheme in setOf("smb", "dlna")) return network(uri, job)
         if (uri.scheme == "content") {
             job.stage = "media_store"
@@ -426,27 +438,16 @@ internal class LocalThumbnailPrefetch(
 
     private fun remotePhoto(input: StreamSource.Reader, size: Long, job: Work,
         byteLimit: Long = NETWORK_IMAGE_BYTES): ByteArray? {
-        job.stage = "photo_read"
         val partial = size > byteLimit
         val target = if (partial) minOf(65536L, byteLimit) else if (size < 0) byteLimit else size
-        val payload = ByteArray(target.toInt())
-        val chunk = ByteArray(minOf(payload.size, 128 * 1024))
-        var count = 0
-        job.interruptible(input::close) {
-            while (count < payload.size) {
-                job.checkActive()
-                val read = input.read(count.toLong(), chunk, minOf(chunk.size, payload.size - count))
-                if (read == 0 && size < 0) break
-                if (read <= 0) throw IOException("Short image preview")
-                job.mediaBytes += read
-                chunk.copyInto(payload, count, 0, read)
-                count += read
-            }
-        }
-        if (count == 0) return job.miss("short_read")
-        if (size < 0 && count == payload.size) return job.miss("read_limit")
-        val bytes = if (count == payload.size) payload else payload.copyOf(count)
-        val jpeg = count >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()
+        val bytes = job.interruptible(input::close) { readPhotoBytes(input, target, job, size < 0) }
+        if (bytes.isEmpty()) return job.miss("short_read")
+        if (size < 0 && bytes.size.toLong() == target) return job.miss("read_limit")
+        return decodeRemotePhoto(bytes, partial, job)
+    }
+
+    private fun decodeRemotePhoto(bytes: ByteArray, partial: Boolean, job: Work): ByteArray? {
+        val jpeg = bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()
         val decoded = if (jpeg || (partial && PhotoBitmap.tiffHeader(bytes))) decodePhoto(bytes, partial, job) else null
         if (decoded != null) { job.stage = if (partial) "embedded_photo" else "photo_decode"; return decoded }
         if (partial) return job.miss("no_embedded_photo")
@@ -689,7 +690,25 @@ internal class LocalThumbnailPrefetch(
         }
         private const val LOCAL_IMAGE_BYTES = 32L * 1024 * 1024
         private const val LOCAL_VIDEO_BYTES = 8 * 1024 * 1024
-        private const val NETWORK_IMAGE_BYTES = 4L * 1024 * 1024
+        const val NETWORK_IMAGE_BYTES = 4L * 1024 * 1024
+
+        fun readPhotoBytes(input: StreamSource.Reader, target: Long, job: Work, unknownSize: Boolean = false): ByteArray {
+            require(target in 0..NETWORK_IMAGE_BYTES)
+            job.stage = "photo_read"
+            val payload = ByteArray(target.toInt())
+            val chunk = ByteArray(minOf(payload.size, 128 * 1024))
+            var count = 0
+            while (count < payload.size) {
+                job.checkActive()
+                val read = input.read(count.toLong(), chunk, minOf(chunk.size, payload.size - count))
+                if (read == 0 && unknownSize) break
+                if (read <= 0) throw IOException("Short image preview")
+                job.mediaBytes += read
+                chunk.copyInto(payload, count, 0, read)
+                count += read
+            }
+            return if (count == payload.size) payload else payload.copyOf(count)
+        }
         private const val NETWORK_VIDEO_BYTES = 4 * 1024 * 1024
         private const val DLNA_FOLDER_COVER_BYTES = 512 * 1024
         private const val MAX_PHOTO_PIXELS = 128_000_000L

@@ -36,10 +36,11 @@ def desktop(source):
 
 
 class Interpolator:
-    def __init__(self, ctx, width, height, penalty=0.004, cut=(0.03, 0.45), doubt=(0.012, 0.03), even=1, soften=2, firm=0.004, eyes=1):
+    def __init__(self, ctx, width, height, penalty=0.004, cut=(0.03, 0.45), doubt=(0.012, 0.03), even=1, soften=2, firm=0.004, eyes=1,
+                 clash=(4.0, 15 / 255), hold=(0.04, 0.02)):
         """eyes 2: the frames are side by side stereo pairs (2D->3D), width across both."""
         self.ctx, self.width, self.height, self.penalty, self.cut, self.doubt, self.even_passes, self.soften_passes, self.firm = ctx, width, height, penalty, cut, doubt, even, soften, firm
-        self.eyes = eyes
+        self.eyes, self.clash_limits, self.hold_limits = eyes, clash, hold
         self.split = (float(eyes), 1.0)
         glsl = {name: desktop(source) for name, source in shaders().items()}
         vertex = glsl["INTERP_VERTEX_GLSL"]
@@ -48,8 +49,10 @@ class Interpolator:
         self.refine = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_REFINE_GLSL"])
         self.even = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_EVEN_GLSL"])
         self.soften = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_SOFTEN_GLSL"])
+        self.clash = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_CLASH_GLSL"])
+        self.hold = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_HOLD_GLSL"])
         self.between = ctx.program(vertex_shader=vertex, fragment_shader=glsl["INTERP_BETWEEN_GLSL"])
-        self.vaos = {id(p): ctx.vertex_array(p, []) for p in (self.luma_program, self.search, self.refine, self.even, self.soften, self.between)}
+        self.vaos = {id(p): ctx.vertex_array(p, []) for p in (self.luma_program, self.search, self.refine, self.even, self.soften, self.clash, self.hold, self.between)}
         # As frame_interp.cpp's ensure: everything is sized for one eye picture, then laid side by side.
         eye = width // eyes
         self.reduction = 4 if eye > 2560 else 2
@@ -122,11 +125,32 @@ class Interpolator:
         result.repeat_x = result.repeat_y = False
         return result
 
-    def mix(self, before, after, forward, backward, phase):
+    def judge(self, luma_before, luma_after, forward, backward, previous=None):
+        """Whether the pair shows its frames as they are: a pixel with r 1 where it does and g the share that
+        clashes. `previous`: the verdict of the pair before this one."""
+        clash = self.ctx.texture(self.field_sizes[0], 1, dtype="f2")
+        luma_before.use(0); luma_after.use(1); forward.use(2); backward.use(3)
+        limits = {"from": 0, "to": 1}
+        self.draw(self.clash, self.ctx.framebuffer([clash]), forward=2, backward=3, size=tuple(float(v) for v in self.luma_size),
+                  apart=self.clash_limits[0], differ=self.clash_limits[1], **limits)
+        clash.build_mipmaps()
+        clash.filter = (moderngl.LINEAR_MIPMAP_NEAREST, moderngl.LINEAR)
+        verdict = self.ctx.texture((1, 1), 4)
+        verdict.filter = (moderngl.NEAREST, moderngl.NEAREST)
+        clash.use(0)
+        if previous: previous.use(1)
+        self.draw(self.hold, self.ctx.framebuffer([verdict]), clash=0, previous=1, forward=2, backward=3,
+                  follows=previous is not None, hold=self.hold_limits, cut=self.cut)
+        clash.release()
+        return verdict
+
+    def mix(self, before, after, forward, backward, phase, held=None):
+        """`held`: judge's verdict, else the pair is judged on its own."""
+        held = held or self.judge(self.luma(before), self.luma(after), forward, backward)
         target = self.ctx.texture((self.width, self.height), 3, dtype="f4")
-        before.use(0); after.use(1); forward.use(2); backward.use(3)
-        self.draw(self.between, self.ctx.framebuffer([target]), before=0, after=1, forward=2, backward=3, scale=(1.0, 1.0),
-                  size=tuple(float(v) for v in self.luma_size), phase=float(phase), cut=self.cut, doubt=self.doubt,
+        before.use(0); after.use(1); forward.use(2); backward.use(3); held.use(4)
+        self.draw(self.between, self.ctx.framebuffer([target]), before=0, after=1, forward=2, backward=3, held=4, scale=(1.0, 1.0),
+                  size=tuple(float(v) for v in self.luma_size), phase=float(phase), doubt=self.doubt,
                   margin=(0.5 / self.width, 0.5 / self.height))
         return np.round(np.clip(np.frombuffer(target.read(), np.float32), 0.0, 1.0) * 65535.0).astype(np.uint16).reshape(self.height, self.width, 3)
 
@@ -191,6 +215,8 @@ def main():
     print(f"luma {tool.luma_size} levels {tool.top + 1} field {tool.field_sizes[0]} estimate {estimated * 1000:.1f} ms")
     print(f"forward motion (luma px): mean {field[..., 0].mean():+.2f},{field[..., 1].mean():+.2f} "
           f"p95 |v| {np.percentile(np.hypot(field[..., 0], field[..., 1]), 95):.1f} match mean {field[..., 2].mean():.4f} p95 {np.percentile(field[..., 2], 95):.4f}")
+    share = tool.judge(luma_before, luma_after, forward, backward).read()
+    print(f"clash {share[1] / 2.55:.1f}%{' held' if share[0] else ''}")
     crop = [int(v) for v in args.crop.split(",")] if args.crop else None
     for index, phase in enumerate(args.phase):
         result = tool.mix(before, after, forward, backward, phase)

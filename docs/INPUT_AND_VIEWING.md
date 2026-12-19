@@ -169,3 +169,7 @@ Use both eyes, the left eye or the right eye for subtitles in 3D video. Flat 3D 
 Compatible PICO headsets can receive Bluetooth mouse input through OpenXR. The default left and right buttons act as Trigger and Grip. Hold the right button to move a panel or flat screen, then turn the wheel while dragging to change its distance. Both a mouse and head pointing can use the white drag handle below a panel.
 
 To crop a still image in picture-in-picture, drag any edge with the trigger or a pinch. The crop retains at least 20% of the original width and 20% of the original height. Screenshots and recordings follow the visible crop. Select **Restore full image** to show the original again.
+
+## Frame and rotation shortcuts
+
+Screenshot, previous frame and next frame combinations are unassigned by default for flat and immersive videos. The minimum timed skip is one second. One- and two-second skips use precise seeking automatically. Flat photos and comics also support separate clockwise and counterclockwise 90° rotation shortcuts.

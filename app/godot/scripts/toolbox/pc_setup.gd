@@ -53,10 +53,15 @@ func draw(panel: Node, session: Node) -> void:
 				digit.modulate = menu.ACCENT
 			_row(1,"Cancel",0,-.367,.35)
 		"error":
-			_line(I18n.t(pc._warn),.05)
+			var renew: bool = pc._can_pair_again()
+			if renew:
+				_line(str(pc.data.get("name","")).left(30),.205,true)
+				_line("%s:%d" % [pc.endpoint.ip,pc.endpoint.port],.104).modulate = menu.MUTED
+			_line(I18n.t(pc._warn),-.055 if renew else .05)
 			if pc.epoch >= 0:
 				_row(2,"Find PCs",-.3,-.26,.5)
-				_row(7,"Retry" if pc.endpoint else "Enter IP",.3,-.26,.5,true)
+				if renew: _row(8,"Pair again",.3,-.26,.5,true)
+				else: _row(7,"Retry" if pc.endpoint else "Enter IP",.3,-.26,.5,true)
 		_:
 			Art.draw(menu,"link",center+Vector2(0,.07),.86)
 			_line(I18n.t("Connecting…" if pc._closing.is_empty() else "Disconnecting…"),-.16)

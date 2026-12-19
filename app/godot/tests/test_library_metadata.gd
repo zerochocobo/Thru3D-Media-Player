@@ -72,6 +72,19 @@ func run() -> void:
 		if not output.is_empty():
 			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			viewport.get_texture().get_image().save_png(output.path_join("server-" + mode + ".png"))
+	menu.section = Menu.Section.LOCAL
+	menu._local_stack = [{"id":"/Pictures/Thru3D","title":"Thru3D"}]
+	menu._local_entries = []
+	for suffix in ["_Flat_FullSBS.jpg",".heic"]:
+		var name: String = "Thru3D-12345678-1234-1234-1234-123456789012"+suffix
+		menu._local_entries.append({"title":name,"uri":"file:///Pictures/Thru3D/"+name,"kind":"image","size":84340})
+	menu.media_filter = 2
+	for mode in ["grid","list"]:
+		menu.load_view_mode(mode)
+		menu.refresh()
+		check(menu.rows.size()==2,"Both files pass the local photo filter in "+mode)
+		for format in ["JPG","HEIC"]:
+			check(texts(menu).any(func(value):return value.begins_with(format+" · ")),"Camera format stays visible in "+mode)
 	menu.queue_free(); viewport.queue_free(); await process_frame
 	print("Library metadata checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

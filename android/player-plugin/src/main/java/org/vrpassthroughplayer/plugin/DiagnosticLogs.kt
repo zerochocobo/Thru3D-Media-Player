@@ -119,6 +119,7 @@ internal object DiagnosticLogs {
         }
         append(webBrowserSection()).append('\n')
         append(redact(CastTrail.shared.section())).append('\n')
+        append(redact(PcTrail.shared.section(context.noBackupFilesDir)))
         if (DouyinPlaybackLog.enabled && PlaybackPrivacy.diagnostics) {
             append("== Douyin hardware decoder Surface and Gecko composite (same draw) ==\n")
             append(DouyinFrameEvidence.export(logcat(null, "-t", "4096", "Thru3DGeckoFrame:I", "*:S"))).append('\n')

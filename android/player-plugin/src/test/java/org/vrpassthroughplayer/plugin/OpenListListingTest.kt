@@ -7,6 +7,32 @@ import org.junit.Test
 
 class OpenListListingTest {
     private val mount = "/12345678-1234-1234-1234-123456789abc"
+    @Test fun creationTimeOnlyAppliesTo115ClientAndPreservesModificationTime() {
+        for (provider in listOf(CloudDrive.CLIENT115, CloudDrive.OPEN115, CloudDrive.WEBDAV)) {
+            val client = OpenListBackend.Client(mount, provider) { _, route, body ->
+                assertEquals(CloudDrive.CLIENT115, provider)
+                assertEquals("/list115", route)
+                assertTrue(body!!.getBoolean("refresh"))
+                assertEquals("mixed_created_desc", body.getString("order"))
+                val row = JSONObject().put("id", "42").put("name", "movie.mp4").put("is_dir", false)
+                    .put("modified_ms", 222L).put("created_ms", 111L)
+                JSONObject().put("data", JSONObject().put("total", 1).put("content", JSONArray().put(row)))
+            }
+            val orders = CloudLibrary.sortOrders(provider)
+            val supported = (0 until orders.length()).map { orders.getString(it) }
+            for (order in listOf("mixed_created_desc", "created_asc", "mixed_created_asc", "created_desc"))
+                assertEquals(provider == CloudDrive.CLIENT115, order in supported)
+            assertEquals(provider == CloudDrive.WEBDAV, "mixed_source" in supported)
+            if (provider == CloudDrive.CLIENT115) {
+                val file = CloudSortedPages().page(client, "/", 0, true, "mixed_created_desc").files.single()
+                val entry = CloudLibrary.directoryEntry("/account", file, client)!!
+                assertEquals(222L, entry.getLong("modified"))
+                assertEquals(111L, entry.getLong("created"))
+            } else {
+                assertThrows(IllegalArgumentException::class.java) { client.sizedPage("/", 0, true, "created_desc", 200) }
+            }
+        }
+    }
     @Test fun directoryFreshnessIsReturnedByBothRoutesAndNeverInferredFromRefresh() {
         for (provider in listOf(CloudDrive.OPEN115, CloudDrive.WEBDAV)) {
             var marker: Any? = true

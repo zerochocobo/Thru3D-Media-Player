@@ -57,7 +57,7 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 	_retired = _retired.filter(func(old: Array) -> bool: return not bridge.released(old[0]))
 	id = window; session = Layer.api.get_session()
 	stereo = convert; alpha = matte; source_crop = crop; pixels = size
-	if stereo: pixels = Layer.pair_pixels(size, crop, edge_limit)
+	if stereo: pixels = Layer.pair_pixels(size, crop, edge_limit, id)
 	_texture = ExternalTexture.new(); _texture.size = pixels
 	_token = int(bridge.create(id, _texture.get_external_texture_id(), pixels.x, pixels.y))
 	if JavaClassWrapper.get_exception() or _token <= 0: _token = 0; _texture = null; return false

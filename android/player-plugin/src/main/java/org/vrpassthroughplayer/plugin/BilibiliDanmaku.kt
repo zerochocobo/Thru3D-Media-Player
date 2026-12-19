@@ -25,11 +25,7 @@ internal class BilibiliDanmaku : AutoCloseable {
         request = id
         work = worker.submit {
             val reply = runCatching {
-                val items = JSONArray()
-                for (comment in decode(download(cid, segment), segment)) {
-                    items.put(JSONArray().put(comment.time).put(comment.text).put(comment.color))
-                }
-                JSONObject().put("items", items).toString()
+                packet(decode(download(cid, segment), segment))
             }.getOrElse { """{"unavailable":true}""" }
             synchronized(this) { if (request == id) result = reply }
         }
@@ -92,7 +88,7 @@ internal class BilibiliDanmaku : AutoCloseable {
 
     companion object {
         private const val MAX_RESPONSE = 2 * 1024 * 1024
-        private const val SEGMENT_MS = 360_000
+        const val SEGMENT_MS = 360_000
         private const val MAX_COMMENTS = 12_000
         private val controls = Regex("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]")
 
@@ -111,6 +107,16 @@ internal class BilibiliDanmaku : AutoCloseable {
                     if (reader.varint() != 0L) return emptyList()
                 } else reader.skip(tag)
             }
+            return ordered(items)
+        }
+
+        fun packet(comments: List<Comment>): String {
+            val items = JSONArray()
+            for (comment in comments) items.put(JSONArray().put(comment.time).put(comment.text).put(comment.color))
+            return JSONObject().put("items", items).toString()
+        }
+
+        fun ordered(items: MutableList<Comment>): List<Comment> {
             items.sortBy { it.time }
             // Godot lays out every comment in lanes and drops what does not fit, as the
             // website does. Only an absurd segment is cut, evenly so no span goes empty.
@@ -137,10 +143,14 @@ internal class BilibiliDanmaku : AutoCloseable {
                 }
             }
             if (mode !in 1L..6L || pool != 0L || time !in 0..Int.MAX_VALUE.toLong()) return null
-            text = controls.replace(text, " ").trim()
+            return Comment(time.toInt(), cleanText(text) ?: return null, color, id)
+        }
+
+        fun cleanText(raw: String): String? {
+            val text = controls.replace(raw, " ").trim()
             if (text.isEmpty()) return null
             val end = text.offsetByCodePoints(0, minOf(80, text.codePointCount(0, text.length)))
-            return Comment(time.toInt(), text.substring(0, end), color, id)
+            return text.substring(0, end)
         }
     }
 

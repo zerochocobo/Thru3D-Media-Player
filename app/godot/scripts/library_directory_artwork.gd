@@ -7,8 +7,10 @@ const ImageInfo := preload("res://scripts/image_info.gd")
 const BATCH := 96
 const AVAILABLE_PHOTO := 20
 const PLAYED_VIDEO := 10
+const CLOUD_COVER_BYTES := 4 * 1024 * 1024
 
 var selected: Dictionary = {}
+var _cloud_cover := {}
 var _job: Dictionary = {}
 var _freshness: String = "unknown"
 var _scope: String = ""
@@ -66,14 +68,47 @@ static func descriptor(location: Dictionary, entry: Dictionary) -> Dictionary:
 	var version := JSON.stringify([entry.get("kind"), entry.get("version"), entry.get("etag"),
 		entry.get("modified"), entry.get("size"), art.sha1_text()])
 	return {"identity": identity, "uri": uri, "version": version,
-		"quality": _photo_quality(title) if image else PLAYED_VIDEO}
+		"quality": _photo_quality(title, location.get("type") == "cloud") if image else PLAYED_VIDEO}
 
-static func _photo_quality(title: String) -> int:
-	match title.get_basename().to_lower():
+static func _photo_quality(title: String, cloud := false) -> int:
+	var stem := title.get_basename().to_lower()
+	match stem:
 		"folder": return 50
 		"cover": return 40
 		"poster": return 30
+	if cloud and (stem.ends_with("-cover") or stem.ends_with("_cover")): return 25
 	return AVAILABLE_PHOTO
+
+## Pick once from the returned page, before the file-type filter. Never enumerate a child.
+static func cloud_candidate(location: Dictionary, entries: Array) -> Dictionary:
+	var best := {}
+	for entry in entries:
+		if not entry is Dictionary or entry.get("kind") != "image" or entry.get("container", false): continue
+		var size := int(entry.get("size", -1))
+		if size <= 0 or size > CLOUD_COVER_BYTES: continue
+		var title := str(entry.get("title", ""))
+		if title.get_extension().to_lower() not in ["jpg", "jpeg", "png", "webp"]: continue
+		if _photo_quality(title, true) <= int(best.get("quality", AVAILABLE_PHOTO)): continue
+		var item := descriptor(location, entry)
+		if item.is_empty() or not str(item.uri).begins_with("cloud://"): continue
+		item.kind = "image"
+		item.name = title
+		item.size = size
+		item.modified = int(entry.get("modified", -1))
+		item.cloud_id = str(entry.get("cloud_id", ""))
+		item.ticket = str([item.uri, item.cloud_id, item.version])
+		best = item
+	return best
+
+func cloud_cover(folder: String) -> Dictionary:
+	if folder != _scope or busy() or _cloud_cover.is_empty(): return {}
+	var current := References.cover(folder)
+	if int(current.get("quality", 0)) >= int(_cloud_cover.quality) and Cache.has_digest(str(current.get("picture", "")), false):
+		return {}
+	if Cache.has(_cloud_cover.uri):
+		if allowed_picture(folder, _cloud_cover): remember(folder, _cloud_cover)
+		return {}
+	return _cloud_cover
 
 func accept(location: Dictionary, result: Dictionary) -> void:
 	var folder := scope(location)
@@ -82,6 +117,7 @@ func accept(location: Dictionary, result: Dictionary) -> void:
 	if folder != _scope: _job.clear()
 	_scope = folder
 	_freshness = freshness
+	_cloud_cover = cloud_candidate(location, result.get("entries", [])) if location.get("type") == "cloud" else {}
 	if freshness != "fresh": return
 	_revision += 1
 	_job = {"folder": folder, "location": location, "entries": result.get("entries", []), "index": 0,

@@ -62,9 +62,12 @@ func tick(owner: Node, delta: float, enabled: bool) -> void:
 	# Other main-thread congestion is caught by the actual frame intervals below.
 	var times := render_times(_viewport)
 	var gpu := times.y
-	if gpu > 0:
+	# Space Pro can report ~2^64 nanoseconds (hundreds of years) for a
+	# missing GPU timestamp. Never let that disable the GLES timer fallback.
+	if gpu > 0 and gpu < 1.0e12:
 		gpu_source = "godot"; _stop_native()
 	else:
+		gpu = 0.0
 		_start_native(owner.platform)
 		if _native_gpu > 0 and now - _native_gpu_at < 250000:
 			gpu = _native_gpu; gpu_source = "gles_timer"

@@ -38,7 +38,7 @@ object WebBrowserDepthBridge {
                          width: Int, height: Int, crop: FloatArray, matte: Boolean): Boolean {
         val host = context ?: return false
         if ((id !in 1..4 && id != 9) || !output.isValid || !WebBrowserDepthGeometry.valid(crop) ||
-            sourceWidth !in 256..4096 || sourceHeight !in 256..4096 || !WebBrowserDepthGeometry.validEyeSize(width, height)) return false
+            sourceWidth !in 256..4096 || sourceHeight !in 256..4096 || !WebBrowserDepthGeometry.validEyeSize(width, height, id)) return false
         val window = Window(host, output, sourceWidth, sourceHeight, width, height, crop.copyOf(), matte)
         if (windows.putIfAbsent(id, window) != null) { window.stop(); return false }
         stopping.remove(id)
@@ -129,6 +129,7 @@ object WebBrowserDepthBridge {
         @Volatile var input: Surface? = null
         @Volatile private var error = ""
         @Volatile private var frames = 0L
+        @Volatile private var presented = false
         @Volatile private var maps = 0L
         @Volatile private var busy = false
         @Volatile private var identity = ""
@@ -259,6 +260,7 @@ object WebBrowserDepthBridge {
         }
         fun redraw() { gl.post { dirty = true } }
         fun status(): String = JSONObject().put("frames", frames).put("maps", maps).put("error", error)
+            .put("presented", presented)
             .put("quality", if (look == null) "off" else if (picture.failed) "failed" else "on")
             .put("depth_backend", depthBackend).put("matte_backend", matteBackend)
             .put("depth_infer_ms_avg", depthInferMs).put("matte_process_ms_avg", matteProcessMs)
@@ -279,8 +281,17 @@ object WebBrowserDepthBridge {
             check(egl != EGL14.EGL_NO_CONTEXT && target != EGL14.EGL_NO_SURFACE)
             check(EGL14.eglMakeCurrent(display, target, target, egl))
             EGL14.eglSwapInterval(display, 0)
+            if (width > 2048) {
+                val limits = IntArray(2)
+                GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, limits, 0)
+                check(limits[0] >= width * 2)
+                GLES30.glGetIntegerv(GLES30.GL_MAX_VIEWPORT_DIMS, limits, 0)
+                check(limits[0] >= width * 2 && limits[1] >= height)
+            }
             renderer = RenderBridgeNative.create(width, height, dims[0], dims[1], false)
             check(renderer != 0L)
+            // Keep layered fill at the same per-eye width as the edge-stretch output.
+            if (width > 2560) check(RenderBridgeNative.warpLimit(renderer, 0L, 3840))
             RenderBridgeNative.setSlotLimit(renderer, 2); RenderBridgeNative.enableEdgeFill(renderer)
             val rect = RenderBridgeNative.fullInputRect(renderer)
             content[0] = ceil(rect[0] * dims[0]).toInt(); content[1] = ceil(rect[1] * dims[1]).toInt()
@@ -571,6 +582,7 @@ object WebBrowserDepthBridge {
             // A failed enhance leaves nothing drawn: the next tick draws the pair directly.
             if (staged && !picture.finish(current, 2, matte || edge.enabled)) return false
             check(EGL14.eglSwapBuffers(display, target))
+            presented = true
             return true
         }
         private fun fail(e: Throwable) { error = e.javaClass.simpleName; android.util.Log.e("BrowserDepth", "Browser 3D unavailable", e) }

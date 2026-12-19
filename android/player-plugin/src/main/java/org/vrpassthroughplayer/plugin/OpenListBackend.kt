@@ -220,6 +220,8 @@ internal object OpenListBackend {
             require(offset >= 0 && offset <= Int.MAX_VALUE - pageSize &&
                 (canDelete || offset % pageSize == 0)) { "directory.request: invalid page offset" }
             require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
+            val byCreation = order.removePrefix("mixed_") in CloudSortedPages.CREATION_ORDERS
+            require(!byCreation || provider == CloudDrive.CLIENT115) { "directory.request: creation time order unavailable" }
             require(!CloudDrive.isWebSession(provider) || order == "source") { "directory.request: invalid sort order" }
             absolutePath(path)
             val started = System.nanoTime()
@@ -261,7 +263,8 @@ internal object OpenListBackend {
                 slots[i] = CloudFile(name, directory, item.optLong("size"), child,
                     modified = if (item.has("modified_ms")) item.optLong("modified_ms", -1) else runCatching { java.time.OffsetDateTime.parse(item.optString("modified")).toInstant().toEpochMilli() }.getOrDefault(-1),
                     objectId = if (item.isNull("id")) child else ids[i], canDelete = canDelete && item.optBoolean("can_delete"),
-                    canRename = canRename && item.optBoolean("can_rename"))
+                    canRename = canRename && item.optBoolean("can_rename"),
+                    created = if (byCreation) item.optLong("created_ms", -1) else null)
             }
             val files = slots.filterNotNull()
             // A drive can hold different objects under one name (115; Quark in ). Keep their
