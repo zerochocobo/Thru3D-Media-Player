@@ -110,8 +110,8 @@ func _run() -> void:
 	_check(pc.state=="guide","Setup guide")
 	await _shot("guide")
 	var first_y: float = _button(BASE+80).node.position.y
-	for i in 5:
-		_check(is_equal_approx(_button(BASE+80+i).node.position.y,first_y-.102*i),"Consecutive site %d" % i)
+	for i in PC.SITES.size():
+		_check(is_equal_approx(_button(BASE+80+i).node.position.y,first_y-.122*i),"Consecutive site %d" % i)
 		_press(BASE+80+i)
 		_check(pc._copied==i and pc.clipboard==PC.SITES[i][1],"Copy website %d" % i)
 	_press(BASE+2)

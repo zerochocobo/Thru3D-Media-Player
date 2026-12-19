@@ -5,9 +5,9 @@ const PicoModel := preload("res://scripts/pico_controller_model.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const LEFT_HAND := preload("res://models/hands/LeftHandHumanoid.gltf")
 const RIGHT_HAND := preload("res://models/hands/RightHandHumanoid.gltf")
-## Input models draw in the ordered pass after every menu layer hole (9, text bands 25), so the
-## cinema/beach overlay holes, which ignore depth, cannot cut a hand out; still before the wrist
-## watch (28+) and the pointers, which depth-test against the model.
+## Input models draw after ordinary menu layer holes (9, text bands 25), so the
+## cinema/beach overlay holes cannot cut a hand out. The drawing palette (27),
+## wrist watch (28+) and pointers still draw afterwards.
 const MODEL_PRIORITY := 26
 var use_runtime_models := true
 var hands := {}

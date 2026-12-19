@@ -4,6 +4,7 @@ const Previews := preload("res://scripts/photo_preview_cache.gd")
 const PointerRay := preload("res://scripts/pointer_ray.gd")
 const HeadDot := preload("res://scripts/head_dot.gd")
 const SHADER := preload("res://shaders/photo_gallery.gdshader")
+const GLASS_RIM := preload("res://shaders/photo_fragment_rim.gdshader")
 enum Layout { SINGLE, SIDES, WALL, FRAGMENTS, MAGAZINE }
 const NAMES := ["Single image", "Side previews", "Photo wall", "Memory fragments", "Magazine / Comics"]
 const RECT := [Vector2(-0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, -0.5), Vector2(-0.5, -0.5)]
@@ -55,6 +56,7 @@ var hover := {}
 var _signature := ""
 var _reflow := true
 var _fragment_seed := 0
+var _glint_phase := 0.0
 var _yaw := 0.0
 var _fragment_start := -1
 var _wall_start := -1
@@ -75,7 +77,7 @@ func set_mode(value: int, reason: String = "layout") -> void:
 	_scales[mode] = view_scale
 	_distances[mode] = view_distance
 	mode = value; view_scale = float(_scales[value]); view_distance = float(_distances[value]); _signature = ""; _reflow = true; _yaw = 0.0; _fragment_start = -1; _wall_start = -1
-	_wall_column = -1
+	_wall_column = -1; _reflow_after = 0
 	if photo and photo.material:
 		photo.finish_transition(); photo.close_inspect()
 		photo.material.render_priority = 1 if photo.scene_overlay else 0; photo.set_target_feedback(0)
@@ -309,6 +311,7 @@ func _process(delta: float) -> void:
 	previews.platform = photo.platform
 	if photo.portrait_presentation_active():
 		visible = false; photo.panel.visible = true; return
+	var swapping := _swap_phase != 0
 	if _swap_phase == 1:
 		_swap_alpha = move_toward(_swap_alpha, 0.0, delta / 0.22)
 		if _swap_alpha <= 0:
@@ -320,6 +323,14 @@ func _process(delta: float) -> void:
 		_swap_alpha = move_toward(_swap_alpha, 1.0, delta / 0.38)
 		if _swap_alpha >= 1: _swap_phase = 0
 	synchronize()
+	if mode == Layout.FRAGMENTS and focus < 0:
+		_glint_phase = fposmod(_glint_phase + delta / 6.0, 1.0)
+		var targets := hover.values()
+		for index in cards:
+			var card: Dictionary = cards[index]
+			var lit: bool = targets.has(index) or capture.get("index", -1) == index
+			card.highlight = move_toward(card.highlight, 1.0 if lit else 0.0, delta / 0.15)
+			if swapping: _animate_batch(card)
 	if focus >= 0:
 		progress = move_toward(progress, 0.0 if returning else 1.0, delta / ANIMATION_SECONDS)
 		_animate_focus()
@@ -328,6 +339,16 @@ func _process(delta: float) -> void:
 			if mode != Layout.FRAGMENTS: _reflow = true
 			synchronize()
 	_refresh_visibility()
+
+## Only move cards while batch input is locked. Restore the exact hit pose
+## before unlocking, even when a long frame skips the end of the animation.
+func _animate_batch(card: Dictionary) -> void:
+	var delay: float = card.phase * 0.24
+	card.opacity = smoothstep(delay, delay + 0.76, _swap_alpha)
+	var travel: float = (1.0 - card.opacity) * view_scale
+	var side := -1.0 if _swap_phase == 1 else 1.0
+	var offset := Vector3(0.10 * side, -0.12 * side, -0.28) * travel
+	card.node.global_transform = card.pose * Transform3D(Basis(Vector3.UP, side * travel * 0.24), offset)
 
 func synchronize() -> void:
 	if photo and photo.portrait_presentation_active():
@@ -523,7 +544,7 @@ static func _ring_pose(angle: float, radius: float, height: float) -> Transform3
 	return Transform3D(Basis(Vector3.UP, -angle), Vector3(sin(angle) * radius, height, -cos(angle) * radius))
 
 static func _free_card(card: Dictionary) -> void:
-	card.node.free(); card.rim.free(); card.echo.free()
+	card.node.free(); card.rim.free()
 
 static func _plain(color: Color, priority: int = 0) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -543,10 +564,18 @@ func _add(index: int, pose: Transform3D, size: Vector2, shape: Array) -> void:
 		var node := MeshInstance3D.new()
 		var material := ShaderMaterial.new(); material.shader = SHADER
 		node.material_override = material; node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(node)
-		var rim := MeshInstance3D.new(); rim.material_override = _plain(Color(0.65, 0.82, 0.92, 0.5), 2); add_child(rim)
-		var echo := MeshInstance3D.new(); echo.material_override = _plain(Color(0.55, 0.75, 0.9, 0.13)); add_child(echo)
-		rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; echo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		card = {"node": node, "rim": rim, "echo": echo, "pose": pose, "size": size, "shape": shape.duplicate(), "shown_shape": [], "shown_size": Vector2.ZERO}
+		var rim := MeshInstance3D.new(); rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(rim)
+		card = {"node": node, "rim": rim, "pose": pose, "size": size, "shape": shape.duplicate(), "shown_shape": [], "shown_size": Vector2.ZERO}
+	if mode == Layout.FRAGMENTS:
+		if not card.rim.material_override is ShaderMaterial:
+			var glass := ShaderMaterial.new(); glass.shader = GLASS_RIM
+			card.rim.material_override = glass
+		# Stagger neighbouring slots without consuming the layout's seeded random sequence.
+		card.phase = fposmod(cards.size() * 0.618034, 1.0)
+		card.highlight = 0.0
+		card.opacity = _swap_alpha
+	elif not card.rim.material_override is StandardMaterial3D:
+		card.rim.material_override = _plain(Color.WHITE, 2)
 	cards[index] = card; card.node.global_transform = pose
 	card.node.material_override.set_shader_parameter("edge_feather", _card_feather(size))
 	_mesh(card, shape, size)
@@ -573,7 +602,11 @@ static func _mesh(card: Dictionary, shape: Array, size: Vector2) -> void:
 	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 2, 1, 0, 3, 2])
 	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	card.node.mesh = mesh; card.shown_shape = shape; card.shown_size = size
-	# Trace the polygon itself, including diagonal fragment edges and triangular silhouettes.
+	# A focus tween displays only the picture. Keep the original rim for the return.
+	if shape != card.shape or size != card.size: return
+	if card.rim.material_override is ShaderMaterial:
+		card.rim.mesh = _glass_outline(shape, size)
+		return
 	var outline := PackedVector3Array(); var indices := PackedInt32Array()
 	var centre := Vector2.ZERO
 	for point in shape: centre += point
@@ -589,7 +622,36 @@ static func _mesh(card: Dictionary, shape: Array, size: Vector2) -> void:
 	var frame_arrays := []; frame_arrays.resize(Mesh.ARRAY_MAX)
 	frame_arrays[Mesh.ARRAY_VERTEX] = outline; frame_arrays[Mesh.ARRAY_INDEX] = indices
 	var frame := ArrayMesh.new(); frame.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, frame_arrays)
-	card.rim.mesh = frame; card.echo.mesh = frame
+	card.rim.mesh = frame
+
+## A single joined strip covers both the bevel and its soft glow. UV.x measures
+## distance along the perimeter, UV.y is signed distance in short-side units.
+static func _glass_outline(shape: Array, size: Vector2) -> ArrayMesh:
+	var count := 3 if shape[2] == shape[3] else 4
+	var normals := PackedVector2Array()
+	var lengths := PackedFloat32Array([0.0])
+	for i in count:
+		var edge: Vector2 = (shape[(i + 1) % count] - shape[i]) * size
+		normals.append(-edge.orthogonal().normalized())
+		lengths.append(lengths[i] + edge.length())
+	var vertices := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for i in count + 1:
+		var j := i % count
+		var bisector := (normals[j - 1] + normals[j]).normalized()
+		var offset := bisector * minf(size.x, size.y) / maxf(bisector.dot(normals[j]), 0.32)
+		for across in [-0.085, 0.085]:
+			var point: Vector2 = shape[j] * size + offset * across
+			vertices.append(Vector3(point.x, point.y, 0.002))
+			uv.append(Vector2(lengths[i] / lengths[count], across))
+		if i < count:
+			var a := i * 2
+			indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices; arrays[Mesh.ARRAY_TEX_UV] = uv; arrays[Mesh.ARRAY_INDEX] = indices
+	var frame := ArrayMesh.new(); frame.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return frame
 
 func _refresh_textures() -> void:
 	if not photo: return
@@ -627,6 +689,8 @@ func activate(index: int) -> void:
 	if focus >= 0:
 		_restore_focus_card()
 	focus = index; progress = 0.0; returning = false; cancel_all()
+	if mode == Layout.FRAGMENTS:
+		for card in cards.values(): card.highlight = 0.0
 	_place_focus()
 	if mode == Layout.SIDES:
 		focus = -1
@@ -656,7 +720,9 @@ func remember_focus_pose(pose: Transform3D) -> void:
 
 func return_focus() -> void:
 	if photo and photo.portrait_presentation_active(): return
-	if focus < 0: return
+	# Back can also arrive through a remapped B/Y key during a drag. A
+	# click releases its capture before asking for the return animation.
+	if focus < 0 or capture.get("focus_drag", false): return
 	returning = true; cancel_all(); photo.close_inspect(); photo.changed.emit()
 	photo.suspend_gallery_photo()
 
@@ -674,6 +740,9 @@ func _animate_focus() -> void:
 	var size: Vector2 = photo._flat.size if photo.index == focus and photo.geometry == 0 else Vector2(2.8, 2.8 / _aspect(focus))
 	if photo.loading and photo.pending_index == focus: size = photo._placeholder_size
 	card.node.global_transform = card.pose if eased <= 0 else (focus_pose if eased >= 1 else card.pose.interpolate_with(focus_pose, eased))
+	if mode == Layout.FRAGMENTS and eased > 0.0 and eased < 1.0:
+		# Lift away from the surrounding pieces, following the same arc on return.
+		card.node.global_position += focus_pose.basis.y * (0.32 * eased * (1.0 - eased))
 	card.node.global_transform = photo.constrain_layout_pose(card.node.global_transform, true)
 	var shape := []
 	for i in 4: shape.append(card.shape[i] if eased <= 0 else (RECT[i] if eased >= 1 else card.shape[i].lerp(RECT[i], eased)))
@@ -694,6 +763,8 @@ func _refresh_visibility() -> void:
 	if mode in [Layout.SINGLE, Layout.MAGAZINE]: return
 	var focused_ready: bool = focus >= 0 and progress >= 1 and not returning and photo.index == focus and not photo.loading and photo._texture != null
 	var foreground: bool = focus >= 0
+	var fragments := mode == Layout.FRAGMENTS
+	var dim := lerpf(1.0, 0.3, smoothstep(0.0, 1.0, progress)) if fragments else 0.3
 	photo.material.render_priority = 1 if focused_ready or photo.scene_overlay else 0
 	if photo._hole_material: photo._hole_material.render_priority = 0 if foreground else -128
 	if photo._placeholder_material: photo._placeholder_material.render_priority = 2 if foreground else -10
@@ -711,27 +782,30 @@ func _refresh_visibility() -> void:
 		for index in cards:
 			var card: Dictionary = cards[index]
 			card.node.visible = not (index == focus and focused_ready) and not (focused_ready and immersive) and not (entering and index != focus)
-			card.node.material_override.set_shader_parameter("brightness", 0.3 if focus >= 0 and index != focus else 1.0)
+			card.node.material_override.set_shader_parameter("brightness", dim if focus >= 0 and index != focus else 1.0)
+	var targets := hover.values()
 	for index in cards:
 		var card: Dictionary = cards[index]
-		var targeted: bool = hover.values().has(index)
+		var targeted: bool = targets.has(index)
 		var pressed: bool = capture.get("index", -1) == index
-		var full: bool = index == focus and focused_ready
 		# The focused surface (including its compositor hole) follows every background card.
 		var background: bool = focus >= 0 and index != focus
 		card.node.material_override.render_priority = -4 if background else (1 if index == focus else 0)
 		card.rim.material_override.render_priority = -2 if foreground else 2
-		card.echo.material_override.render_priority = -3 if foreground else 0
 		card.node.material_override.set_shader_parameter("waiting_for_full", index == focus and not returning and photo.loading)
 		card.rim.global_transform = card.node.global_transform
-		card.echo.global_transform = card.node.global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 1.025), Vector3(0.018, -0.012, -0.008))
-		card.rim.visible = card.node.visible and index != focus and (mode == Layout.FRAGMENTS or targeted or pressed)
-		card.echo.visible = card.node.visible and mode == Layout.FRAGMENTS and index != focus
-		var color := Color(1.0, 0.88, 0.55) if pressed else (Color(0.15, 0.95, 1.0) if targeted or full else Color(0.67, 0.83, 0.94, 0.5))
-		color.a *= _swap_alpha * (0.3 if focus >= 0 and index != focus else 1.0)
-		card.rim.material_override.albedo_color = color
-		card.echo.material_override.albedo_color.a = 0.14 * _swap_alpha * (0.3 if focus >= 0 else 1.0)
-		card.node.material_override.set_shader_parameter("opacity", _swap_alpha)
+		card.rim.visible = card.node.visible and index != focus and (fragments or targeted or pressed)
+		var opacity: float = card.opacity if fragments else _swap_alpha
+		var light := opacity * (dim if background else 1.0)
+		if fragments:
+			var highlight := smoothstep(0.0, 1.0, card.highlight)
+			card.rim.material_override.set_shader_parameter("light_state",
+				Vector4(_glint_phase + card.phase, light, highlight, float(pressed)))
+		else:
+			var color := Color(1.0, 0.88, 0.55) if pressed else Color(0.15, 0.95, 1.0)
+			color.a = light
+			card.rim.material_override.albedo_color = color
+		card.node.material_override.set_shader_parameter("opacity", opacity)
 
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	if _swap_phase != 0 or not _dual.is_empty() or not photo or photo.portrait_presentation_active() or photo.inspect or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.00001: return {}

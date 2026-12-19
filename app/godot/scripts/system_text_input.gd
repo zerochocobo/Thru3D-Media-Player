@@ -2,7 +2,7 @@ extends RefCounted
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
-const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter", "subtitle_search",
+const CUSTOM_CONTEXTS := ["pc", "cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter", "subtitle_search",
 	"voice-name", "background_name", "scene_tag", "file_rename", "copy_folder", "playlist_name", "pose_name", "smb_name", "smb_user", "account_name", "account_username", "account_client", "archive_password"]
 const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "copy_folder", "playlist_name", "scene_tag", "pose_name", "subtitle_search"]
 const LATIN_CONTEXTS := ["smb_user", "account_username", "account_client", "archive_password"]

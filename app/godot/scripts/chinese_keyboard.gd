@@ -19,6 +19,8 @@ var shift := false
 var symbols := false
 var preview: Callable
 var allow_system := false
+## A remote keyboard shares this window's drag, close and pointer capture.
+var key_layout: RefCounted
 var _repeat_hand := ""
 var _repeat_at := 0
 var _lexicon_ready := false
@@ -46,11 +48,12 @@ func _end_move() -> void:
 	if not title_move.capture.is_empty() and title_move.capture.moved: _remember_placement()
 	title_move.cancel()
 
-func present(id: String, action: Callable, valid: Callable, text: Callable, latin: bool, system_available: bool = false) -> void:
+func present(id: String, action: Callable, valid: Callable, text: Callable, latin: bool, system_available: bool = false, layout: RefCounted = null) -> void:
 	close(false)
 	owner_id = id; dispatch = action; alive = valid; preview = text
 	english = latin; shift = false; symbols = false
 	allow_system = system_available
+	key_layout = layout
 	visible = true; refresh()
 
 func close(notify: bool = true) -> void:
@@ -58,6 +61,7 @@ func close(notify: bool = true) -> void:
 	var was_open := visible and not owner_id.is_empty()
 	owner_id = ""; dispatch = Callable(); alive = Callable(); preview = Callable()
 	allow_system = false
+	key_layout = null
 	ime.clear(); _repeat_hand = ""; _end_move(); super.dismiss()
 	if notify and was_open and callback.is_valid(): callback.call("close", "")
 
@@ -79,13 +83,28 @@ func _process(_delta: float) -> void:
 		_repeat_at = Time.get_ticks_msec() + 95
 		_activate(4)
 
+func _begin_move(hand: String, input: String, origin: Vector3, direction: Vector3, anchor: Vector3) -> bool:
+	if has_pointer_capture(): return false
+	return title_move.begin(hand, input, Move.ray_pose(origin, direction),
+		[{"node": self, "kind": "detail", "key": "keyboard", "pose": global_transform,
+		"upright_facing": true, "face_center": Vector3.ZERO}], anchor, head())
+
+func begin_dot_move(hand: String, origin: Vector3, direction: Vector3, anchor: Vector3) -> bool:
+	return _begin_move(hand, "dot", origin, direction, anchor)
+
+func begin_grip(hand: String, origin: Vector3, direction: Vector3) -> void:
+	var hit := grab_hit(origin, direction)
+	if not hit.is_empty(): _begin_move(hand, "grip", origin, direction, to_global(hit.point))
+
+func release_action(hand: String, action: String) -> void:
+	if action == "trigger_click": release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+	elif action == "grip_click" and title_move.capture.get("input") == "grip" and title_move.capture.hand == hand: _end_move()
+
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if has_pointer_capture(): return true
 	var hit := ray_hit(origin, direction) if tracked else {}
 	if int(hit.get("target", NONE)) == MOVE:
-		title_move.begin(hand, "trigger", Move.ray_pose(origin, direction),
-			[{"node": self, "kind": "detail", "key": "keyboard", "pose": global_transform,
-			"upright_facing": true, "face_center": Vector3.ZERO}], to_global(hit.point), head())
+		_begin_move(hand, "trigger", origin, direction, to_global(hit.point))
 		return true
 	if int(hit.get("target", NONE)) == 4:
 		_repeat_hand = hand; _repeat_at = Time.get_ticks_msec() + 500
@@ -93,7 +112,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 
 func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _tracked: bool) -> bool:
 	if hand == _repeat_hand: _repeat_hand = ""
-	if title_move.capture.get("hand", "") == hand: _end_move()
+	if title_move.capture.get("hand", "") == hand and title_move.capture.input != "grip": _end_move()
 	return true
 
 func cancel_pointer(hand: String) -> void:
@@ -105,7 +124,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	if title_move.capture.get("hand", "") == hand:
 		if not tracked or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.00001:
 			_end_move(); super.update_pointer(hand, origin, direction, false); return
-		if title_move.update(Move.ray_pose(origin, direction), head(), null):
+		var pose: Transform3D = title_move.capture.last_pose if title_move.capture.get("depth_only", false) else Move.ray_pose(origin, direction)
+		if title_move.update(pose, head(), null):
 			_remember_placement()
 		if not title_move.capture.is_empty():
 			update_move_pointer(hand, origin, title_move.capture.anchor, true)
@@ -126,8 +146,10 @@ func _place_device_status(_centre: Vector2) -> void:
 
 func refresh() -> void:
 	_clear_layout()
-	var panel_size := Vector2(1.28, 0.90 if allow_system else 0.78)
-	_set_backdrop(panel_size, Vector2(0, -0.06) if allow_system else Vector2.ZERO)
+	# The PC layout always has a bottom row, even on headsets without a system IME.
+	var bottom_row := allow_system or key_layout != null
+	var panel_size := Vector2(1.28, 0.90 if bottom_row else 0.78)
+	_set_backdrop(panel_size, Vector2(0, -0.06) if bottom_row else Vector2.ZERO)
 	_block_rays(_backdrop, panel_size)
 	_button(MOVE, "", Vector2(-0.04, 0.333), Vector2(1.07, 0.102))
 	var handle: Dictionary = _buttons.back()
@@ -138,6 +160,15 @@ func refresh() -> void:
 	var value := str(preview.call()) if preview.is_valid() else ""
 	_label(_fit_title(value, "", 1.07, KEY_FONT_SIZE), Vector3(-0.02, 0.325, 0.012), KEY_FONT_SIZE)
 	_icon_key(9, "keyboard_close", Vector2(0.575, 0.325), Vector2(0.09, 0.08))
+	if key_layout: key_layout.draw(self)
+	else: _draw_pinyin()
+	for button in _buttons:
+		for child in button.node.get_children():
+			if child is Label3D: set_label_size(child, KEY_FONT_SIZE)
+	if lifted: _lift(self, {})
+	composition_changed.emit()
+
+func _draw_pinyin() -> void:
 	_label(ime.composing, Vector3(0, 0.253, 0.012), KEY_FONT_SIZE).modulate = ACCENT
 	if not english and Pinyin.keys.is_empty():
 		_label("词库加载失败" if Pinyin.failed else "…", Vector3(0, 0.18, 0.012), KEY_FONT_SIZE)
@@ -163,11 +194,6 @@ func refresh() -> void:
 		else: _button(target, str(item[1]), centre, size)
 	if allow_system:
 		_button(SYSTEM_KEYBOARD, I18n.t("System input method"), Vector2(0, -0.415), Vector2(0.60, 0.085), true, "", true)
-	for button in _buttons:
-		for child in button.node.get_children():
-			if child is Label3D: set_label_size(child, KEY_FONT_SIZE)
-	if lifted: _lift(self, {})
-	composition_changed.emit()
 
 func _lift(node: Node, seen: Dictionary) -> void:
 	if node.has_meta("menu_pointer"): return
@@ -208,6 +234,9 @@ func type_key(letter: String) -> void:
 
 func _activate(target: int) -> void:
 	if target != 4: _repeat_hand = ""
+	if key_layout and target not in [9, SYSTEM_KEYBOARD]:
+		key_layout.activate(self, target)
+		return
 	if target >= CANDIDATE and target < CANDIDATE + Pinyin.PAGE_SIZE:
 		_pick(ime.page * Pinyin.PAGE_SIZE + target - CANDIDATE)
 	elif target >= KEY and target < KEY + 40:

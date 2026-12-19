@@ -24,7 +24,6 @@
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <string>
 #include "interp_glsl.h"
@@ -57,8 +56,6 @@ struct Pair { jlong before = -1, after = -1; Field forward, backward; GLuint hel
 struct Timer {
     GLuint query = 0; bool pending = false; double ms = 0.0;
 };
-// The last pair's verdict on its way back to the CPU, for the logs only: never waited for.
-struct Verdict { GLuint buffer = 0; GLsync fence = nullptr; };
 struct Kept { GLuint texture = 0; jlong id = -1; };
 
 struct Engine {
@@ -71,7 +68,7 @@ struct Engine {
     Pair pairs[kPairs]; int next_pair = 0;
     GLuint fbo = 0;
     GLuint luma_program = 0, search_program = 0, refine_program = 0, even_program = 0, soften_program = 0, clash_program = 0, hold_program = 0, between_program = 0;
-    GLuint clash_texture = 0; Verdict verdict; std::atomic<jlong> judged{0}, held{0};
+    GLuint clash_texture = 0;
     // Same GL texture for the write and every subsequent read, including the first strip.
     GLuint mixed_texture = 0;
     // Stereo pairs: the copies of the pairs, and the picture in between as one more.
@@ -381,33 +378,9 @@ Pair* pair_of(Engine& e, jlong before, jlong after) {
     return nullptr;
 }
 
-/** Counts the verdict read back last, once it has arrived, and asks for the one just drawn (the bound
- * framebuffer's pixel). The layer copy's thread only: Godot's context is left alone. */
-void count_verdict(Engine& e) {
-    if (!e.external) return;
-    if (e.verdict.fence) {
-        const GLenum state = glClientWaitSync(e.verdict.fence, 0, 0);
-        if (state == GL_TIMEOUT_EXPIRED) return;
-        glDeleteSync(e.verdict.fence); e.verdict.fence = nullptr;
-        if (state != GL_WAIT_FAILED) {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
-            if (const auto* pixel = static_cast<const unsigned char*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, 4, GL_MAP_READ_BIT))) {
-                ++e.judged; if (pixel[0] > 127) ++e.held;
-                glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            }
-        }
-    }
-    if (!e.verdict.buffer) {
-        glGenBuffers(1, &e.verdict.buffer); glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
-        glBufferData(GL_PIXEL_PACK_BUFFER, 4, nullptr, GL_STREAM_READ);
-    }
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, e.verdict.buffer);
-    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    e.verdict.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-}
-
-/** Whether `pair` shows its frames as they are (INTERP_HOLD_GLSL), from its fields and the two lumas. */
+/** Whether `pair` shows its frames as they are (INTERP_HOLD_GLSL), from its fields and the two lumas.
+ * The verdict stays on the GPU: on Adreno even glReadPixels into a pixel buffer waits for the whole estimate
+ * (Quest 3: 0.8 ms of this thread became 8.9), and the refreshes then run late until interpolation stops. */
 void judge(Engine& e, Pair& pair, GLuint from, GLuint to) {
     GLuint previous = 0;
     for (const Pair& other : e.pairs) if (&other != &pair && other.after == pair.before && other.backward.result) previous = other.held;
@@ -422,7 +395,6 @@ void judge(Engine& e, Pair& pair, GLuint from, GLuint to) {
     bind(1, previous); bind(0, e.clash_texture); glGenerateMipmap(GL_TEXTURE_2D);
     target(pair.held, 1, 1);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    count_verdict(e);
     for (int unit = 3; unit >= 0; --unit) bind(unit, 0);
 }
 
@@ -492,9 +464,6 @@ bool between(Engine& e, GLuint first, GLuint second, const Pair* pair, float pha
 void release_engine(Engine& e) {
     if (e.checked) drop_sized(e);
     if (e.fbo) { glDeleteFramebuffers(1, &e.fbo); e.fbo = 0; }
-    if (e.verdict.fence) glDeleteSync(e.verdict.fence);
-    if (e.verdict.buffer) glDeleteBuffers(1, &e.verdict.buffer);
-    e.verdict = Verdict{};
     for (GLuint* id : {&e.luma_program, &e.search_program, &e.refine_program, &e.even_program, &e.soften_program, &e.clash_program, &e.hold_program, &e.between_program})
         if (*id) { glDeleteProgram(*id); *id = 0; }
     for (Timer* timer : {&e.estimate_timer, &e.between_timer}) { if (timer->query) glDeleteQueries(1, &timer->query); *timer = Timer{}; }
@@ -646,10 +615,4 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpBlit(JNIEnv* env, jcl
 extern "C" JNIEXPORT jdouble JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpGpuMs(JNIEnv*, jclass, jint which) {
     return which == 0 ? copy_engine.estimate_timer.ms : copy_engine.between_timer.ms;
-}
-
-/** Pairs of frames looked at since the app started (which 0), and of those shown as they are, uninterpolated (1). */
-extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairs(JNIEnv*, jclass, jint which) {
-    return which == 0 ? copy_engine.judged.load() : copy_engine.held.load();
 }

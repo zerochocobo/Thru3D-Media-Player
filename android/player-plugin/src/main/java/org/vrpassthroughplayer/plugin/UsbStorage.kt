@@ -13,6 +13,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,6 +33,9 @@ internal object UsbClaimPolicy {
     const val BUSY_EJECT = "USB device is in use; eject it in system settings, then retry"
     /** A URI from an earlier session whose volume is not on any disk this app can open now. */
     const val RECONNECT = "USB drive changed; open it again from Local files"
+    /** Whether failed work may bring the disk back. A reader that was told to stop fails like a lost disk, but the
+     *  connection is fine and others read on it; connecting again on its thread would only end it for them. */
+    fun mayReconnect(stopped: Boolean) = !stopped && !Thread.currentThread().isInterrupted
     fun pico(manufacturer: String?, brand: String?) =
         manufacturer.orEmpty().contains("pico", true) || brand.orEmpty().contains("pico", true)
     /** A forced claim on a system-held disk needs both the user's request and a PICO device. */
@@ -45,6 +49,9 @@ internal object UsbClaimPolicy {
         else -> BUSY_MOUNTED
     }
 }
+
+/** A disk that could not be connected again is left alone this long, so waiting readers do not queue up on it. */
+private const val RECONNECT_REST_MS=5000L
 
 /** USB sessions have private URIs, never writable file paths. Only explicit browsing opens/reopens one. */
 internal class UsbStorage(private val host: () -> Activity?, private val emit: (Int,String)->Unit, private val changed: ()->Unit) : Closeable {
@@ -64,6 +71,10 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         val generation=AtomicInteger()
         @Volatile var active=false
         @Volatile var stopping=false
+        /** Counts the connections made, so a reader can tell that its own one is over. */
+        @Volatile var epoch=0
+        /** The disk stopped answering and could not be connected again: when, and why. */
+        @Volatile var lost: Pair<Long,String>?=null
         /** One user-confirmed takeover of an interface the PICO system still holds. */
         @Volatile var takeover=false
         /** Stopped by the user: only browsing this session again reopens it, never an old URI. */
@@ -235,7 +246,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             }
             if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "scan ${s.scan}")
             if(s.partitions.isEmpty()) throw IOException(scan.error())
-            s.stage="ready"
+            s.stage="ready"; s.epoch++; s.lost=null
         } catch(e:Exception) {
             s.active=false; s.blocks.values.forEach { it.close() }; s.blocks.clear(); s.partitions.clear(); s.connection=null; s.face=null
             if(claimed) c.releaseInterface(f); c.close(); throw e
@@ -316,11 +327,52 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             return out
         }
     }
-    private data class Opened(val session:Session,val volume:Long,val path:String,val key:String)
+    private inner class Opened(val session:Session,val volume:Long,val path:String,val key:String,val epoch:Int): UsbMounts.Mount {
+        private val released=AtomicBoolean()
+        override fun open():Long { check(session.active) { "USB access stopped" }; return UsbFsNative.open(volume,path.toByteArray(Charsets.UTF_8)) }
+        override fun size(file:Long)=UsbFsNative.size(file)
+        override fun read(file:Long,offset:Long,buffer:ByteArray,length:Int):Int {
+            check(session.active) { "USB access stopped" }
+            return UsbFsNative.read(file,offset,buffer,minOf(length,1024*1024))
+        }
+        override fun close(file:Long)=UsbFsNative.closeFile(file)
+        override fun release() { if(released.compareAndSet(false,true)) this@UsbStorage.release(this) }
+    }
+    /**
+     * A USB reset takes the interface off this app while the disk stays plugged in: the session looked
+     * active, every transfer failed, and browsing kept using the dead connection. True when the
+     * failed work is worth one more try: the same disk answers, if need be over a new connection. A disk the
+     * system has taken back meanwhile is not forced away from it: that still needs the user's own request,
+     * and the reason says so.
+     */
+    private fun reconnect(s: Session,epoch: Int):Boolean = synchronized(s) {
+        if(!UsbClaimPolicy.mayReconnect(closed || s.halted || s.stopping)) return@synchronized false
+        if(s.active) {
+            if(s.epoch!=epoch) return@synchronized true // another reader connected it already
+            val failed=s.blocks.values.filter { it.broken }
+            if(failed.isEmpty()) return@synchronized false // the disk answered: a missing file or a bad sector
+            if(failed.all { it.answers() }) return@synchronized true // only that transfer was lost
+        } else {
+            val (at,reason)=s.lost ?: return@synchronized false
+            if(SystemClock.elapsedRealtime()-at<RECONNECT_REST_MS) throw IOException(reason)
+        }
+        drop(s)
+        try { connect(s) } catch(e:Exception) {
+            s.lost=SystemClock.elapsedRealtime() to (e.message?.takeIf { it.isNotBlank() } ?: "USB storage unavailable")
+            if(PlaybackPrivacy.diagnostics) android.util.Log.w("ThruUsb", "reconnect failed stage=${s.stage} kind=${e.javaClass.simpleName} reason=${e.message}")
+            throw e
+        }
+        if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "reconnected epoch=${s.epoch}")
+        true
+    }
     private fun mount(path: String): Opened {
         check(UsbFsNative.available) { "USB storage unavailable" }
         val uri=current(path)
         val s=session(uri)
+        val epoch=s.epoch
+        return try { attach(s,uri) } catch(e:Exception) { if(!reconnect(s,epoch)) throw e; attach(s,uri) }
+    }
+    private fun attach(s: Session,uri: String): Opened {
         return synchronized(s) {
             if(!s.active) throw IOException("USB access stopped")
             val parts=Uri.parse(uri).pathSegments
@@ -333,7 +385,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             }
             s.mounted[parts[0]]=volume to ((existing?.second ?: 0)+1)
             s.volumes.add(volume)
-            Opened(s,volume,"/"+parts.drop(1).joinToString("/"),parts[0])
+            Opened(s,volume,"/"+parts.drop(1).joinToString("/"),parts[0],s.epoch)
         }
     }
     private fun release(open:Opened) = synchronized(open.session) {
@@ -347,9 +399,14 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
     private fun child(parent:String,name:String)=parent.trimEnd('/')+"/"+Uri.encode(name)
     private fun directory(path:String,mediaOnly:Boolean):JSONArray {
         val uri=current(path)
-        val open=mount(uri)
+        var open=mount(uri)
         return try {
-            val raw=JSONArray(UsbFsNative.list(open.volume,open.path.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
+            val listed=try { UsbFsNative.list(open.volume,open.path.toByteArray(Charsets.UTF_8)) } catch(e:Exception) {
+                if(!reconnect(open.session,open.epoch)) throw e
+                open.release(); open=mount(uri)
+                UsbFsNative.list(open.volume,open.path.toByteArray(Charsets.UTF_8))
+            }
+            val raw=JSONArray(listed.toString(Charsets.UTF_8))
             val rows=(0 until raw.length()).map(raw::getJSONObject).filter { !it.getString("name").startsWith('.') && (it.getBoolean("directory") || !mediaOnly || MediaKinds.listedFileName(it.getString("name"))) }
                 .sortedWith(compareBy({ !it.getBoolean("directory") },{ it.getString("name").lowercase() }))
             JSONArray().apply { for(row in rows) {
@@ -358,25 +415,12 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
                     .put("kind",if(folder) "folder" else MediaKinds.fileNameKind(name)).put("read_only",true).put("can_delete",false).put("can_rename",false)
                     .apply { if(folder && BlurayFolderImage.named(name)) put("disc_uri",location) })
             } }
-        } finally { release(open) }
+        } finally { open.release() }
     }
-    fun source(uri:String): StreamSource = object:StreamSource {
-        private val opened=mount(uri)
-        override val size = try {
-            val probe = UsbFsNative.open(opened.volume, opened.path.toByteArray(Charsets.UTF_8))
-            try { UsbFsNative.size(probe) } finally { UsbFsNative.closeFile(probe) }
-        } catch (error: Exception) { release(opened); throw error }
-        private val sourceClosed=AtomicBoolean(false)
-        override fun open():StreamSource.Reader {
-            check(!sourceClosed.get() && opened.session.active) { "USB access stopped" }
-            val file=UsbFsNative.open(opened.volume,opened.path.toByteArray(Charsets.UTF_8))
-            return object:StreamSource.Reader {
-                override fun read(offset:Long,buffer:ByteArray,length:Int):Int { check(!sourceClosed.get() && opened.session.active) { "USB access stopped" }; return UsbFsNative.read(file,offset,buffer,minOf(length,1024*1024)) }
-                override fun close() { UsbFsNative.closeFile(file) }
-            }
-        }
-        override fun close() { if(sourceClosed.compareAndSet(false,true)) release(opened) }
-    }
+    fun source(uri:String): StreamSource = UsbFileSource(object:UsbMounts {
+        override fun mount():UsbMounts.Mount=this@UsbStorage.mount(uri)
+        override fun reconnect(stale:UsbMounts.Mount)=(stale as Opened).let { reconnect(it.session,it.epoch) }
+    })
     /** A cached PDF block still belongs to the particular USB session that supplied it. */
     fun documentSource(path: String, cancellation: CloudCancellation): PdfNetworkSource {
         val uri = current(path)
@@ -439,11 +483,16 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         }
     }
     private fun stop(s:Session)=synchronized(s) {
-        s.active=false
+        s.active=false; s.lost=null
         s.streams.toMap().forEach { (uri,server)->server.revoke(uri) }; s.streams.clear()
+        drop(s); s.stopping=false
+    }
+    /** Ends the connection only: published streams stay, and mount their volume again when they are read. */
+    private fun drop(s:Session) {
+        s.active=false
         s.volumes.toList().forEach { UsbFsNative.closeVolume(it) }; s.volumes.clear(); s.mounted.clear()
         s.blocks.values.forEach { it.close() }; s.blocks.clear(); s.partitions.clear()
-        s.connection?.let { c->s.face?.let { c.releaseInterface(it) }; c.close() }; s.connection=null; s.face=null; s.stopping=false
+        s.connection?.let { c->s.face?.let { c.releaseInterface(it) }; c.close() }; s.connection=null; s.face=null
     }
     override fun close() {
         val values=synchronized(this) { if(closed) return; closed=true; sessions.values.toList().also { sessions.clear(); waiting.clear() } }

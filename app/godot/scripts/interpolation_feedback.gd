@@ -60,6 +60,7 @@ func caption() -> String:
 		"stopped": return I18n.t("Frame interpolation stopped")
 		"paused": return I18n.t("Paused")
 		"buffering": return I18n.t("Buffering…")
+		"speed": return I18n.t("No frame interpolation at this speed")
 		"", "unavailable": return ""
 	if _rate <= 0: return I18n.t("Waiting for frame interpolation…")
 	if _source <= 0.0: return I18n.t("Interpolation · Output %d FPS") % _rate

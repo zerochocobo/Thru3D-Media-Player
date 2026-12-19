@@ -113,8 +113,6 @@ func _run() -> void:
 		library.call("music", "Music", "music"), library.call("books", "Books", "books"), library.call("folders", "Folders", "homevideos")]
 	platform.answer(request_id(platform, "home"), {"capabilities": preload("res://scripts/local_media_library.gd").server_entry().capabilities.merged({"navigation": ["genres"], "facets": ["genres"]}, true),
 		"total": libraries.size(), "library_id": "", "local": {"built": 1}, "libraries": libraries, "recent_opened": []})
-	var check_request := request_id(platform, "local_check")
-	if check_request > 0: platform.answer(check_request, {"total": 0})
 	var latest := [
 		{"library": library.call("movies", "Movies", "movies"), "items": range(8).map(func(i): return node.call("v%d" % i, ["阿凡达", "城市夜景 8K", "孩子生日", "VR180 演唱会", "海底世界", "雪山", "极光", "长城"][i], "video"))},
 		{"library": library.call("photos", "Photos", "photos"), "items": range(8).map(func(i): return node.call("p%d" % i, "IMG_20261%03d.jpg" % (120 + i), "image"))},

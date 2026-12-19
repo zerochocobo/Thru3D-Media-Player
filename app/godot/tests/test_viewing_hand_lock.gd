@@ -55,6 +55,7 @@ class Viewer extends Node3D:
 	var cinema := Cinema.new()
 	var plays := 0
 	var seeks := 0
+	func corner_at(_origin: Vector3, _direction: Vector3) -> int: return -1
 	func set_corner_hover(_corner: int) -> void: pass
 	func toggle_play() -> void: plays += 1
 	func seek_absolute(_position: int) -> void: seeks += 1
@@ -566,9 +567,192 @@ func gaze_cases() -> void:
 	XRServer.remove_tracker(eyes); XRServer.remove_tracker(click)
 	indicator.free(); main.recent_menu = null; main.xr_origin.free(); viewer.free(); main.free(); library.free(); platform.free()
 
+class PointingHarness extends Harness:
+	var last := {}
+	func _input_feedback_visible() -> bool: return true
+	func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> void: last = inputs
+
+## At this spacing the two shoulder rays are parallel. Keep both index
+## knuckles still and turn each wrist independently.
+func pico_wrist_cases() -> void:
+	var main := PointingHarness.new()
+	main.video = Viewer.new()
+	main.xr_origin = XROrigin3D.new(); root.add_child(main.xr_origin)
+	main.xr_camera = XRCamera3D.new(); main.xr_origin.add_child(main.xr_camera); main.xr_camera.position.y = 1.6
+	var right := hand_tracker(); var left := hand_tracker()
+	var wrist := XRHandTracker.HAND_JOINT_WRIST
+	var middle := XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL
+	for tracker in [right, left]:
+		var side := 1 if tracker == right else -1
+		tracker.name = "/user/hand_tracker/right" if side == 1 else "/user/hand_tracker/left"
+		tracker.has_tracking_data = true; tracker.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+		var base := Vector3(0.0857143 * side, 1.32, -0.4)
+		var palm := base + Vector3.RIGHT * 0.018 * side
+		var axis := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(30 * side))
+		var points := [base + Vector3(-0.05,0,-0.07), base + Vector3(0,0,-0.07), base,
+			base + Vector3(0,0,-0.025), base + Vector3(0,0,-0.05), palm, palm - axis * 0.09]
+		var joints := Hand.JOINTS + [middle, wrist]
+		for i in joints.size():
+			tracker.set_hand_joint_flags(joints[i], Hand.POSITION_FLAGS)
+			tracker.set_hand_joint_transform(joints[i], Transform3D(Basis.IDENTITY, points[i]))
+		XRServer.add_tracker(tracker)
+		main.hand_pointers["right_hand" if side == 1 else "left_hand"] = Hand.new()
+	var pointer: RefCounted = main.hand_pointers.right_hand
+	var advance_frames := func(n: int) -> void:
+		for i in n: main._update_hand_input(0.014)
+	advance_frames.call(3)
+	var original: Array = pointer.ray
+	check(absf(original[1].x) < 0.001, "No wrist correction on other platforms")
+	main._pico_wrist_aim = true
+	advance_frames.call(32)
+	var turned: Array = pointer.ray
+	check(turned[1].x < -0.26 and main.hand_pointers.left_hand.ray[1].x > 0.26, "PICO joint rays cross without moving either knuckle")
+	check(turned[0] == original[0] and absf(turned[1].y - original[1].y) < 0.001, "Palm steering preserves beam origin and pitch")
+	var rotated := Basis(Vector3.UP, 0.9)
+	check(is_equal_approx(Hand.wrist_yaw(right, rotated, rotated * original[1]), deg_to_rad(18)), "Wrist angle is relative to the XR origin")
+	left.set_hand_joint_flags(wrist, 0)
+	advance_frames.call(40)
+	check(absf(main.hand_pointers.left_hand.ray[1].x) < 0.01 and pointer.ray[1].distance_to(turned[1]) < 0.002, "Losing one wrist restores just its shoulder ray")
+	var tip := right.get_hand_joint_transform(Hand.JOINTS[1])
+	right.set_hand_joint_transform(Hand.JOINTS[0], tip)
+	advance_frames.call(2)
+	check(main.last.right_hand.pressed and pointer.down, "Wrist steering keeps joint pinch recognition")
+	right.set_hand_joint_flags(middle, 0); advance_frames.call(25)
+	check(pointer.down and pointer.ray[1].distance_to(turned[1]) < 0.002, "Missing palm axis cannot pull a drag sideways")
+	right.set_hand_joint_flags(middle, Hand.POSITION_FLAGS); advance_frames.call(2)
+	check(pointer.down and pointer.ray[1].distance_to(turned[1]) < 0.002, "The tracked palm resumes the same drag")
+	right.set_hand_joint_flags(middle, 0)
+	tip.origin.x -= 0.05; right.set_hand_joint_transform(Hand.JOINTS[0], tip)
+	advance_frames.call(2)
+	check(main.last.right_hand.released and pointer.ray[1].distance_to(turned[1]) < 0.002, "Releasing without a palm axis keeps the target")
+	right.set_hand_joint_flags(middle, Hand.POSITION_FLAGS)
+	var action := XRControllerTracker.new(); action.name = "right_hand"
+	action.set_tracker_profile(Hand.HAND_PROFILES[0]); action.set_input("trigger_click", false)
+	action.set_pose("aim", Transform3D(Basis.IDENTITY, original[0]), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	XRServer.add_tracker(action); advance_frames.call(1)
+	check(pointer.provider == "hand_profile" and pointer.ray[1] == Vector3.FORWARD, "A runtime hand aim never receives a wrist correction")
+	XRServer.remove_tracker(action); XRServer.remove_tracker(left); XRServer.remove_tracker(right)
+	main.xr_origin.free(); main.video.free(); main.free()
+
+## Compare identical joints before and after switching to Space Pro hand pointing.
+## Read the menu's actual beam endpoints, independently of the ray used to pick.
+func space_hand_cases() -> void:
+	var main := PointingHarness.new()
+	main.video = Viewer.new()
+	main.xr_origin = XROrigin3D.new(); root.add_child(main.xr_origin)
+	main.xr_camera = XRCamera3D.new(); main.xr_origin.add_child(main.xr_camera); main.xr_camera.position.y = 1.6
+	var menu := Main.RayMenuScript.new(); root.add_child(menu); menu.show()
+	var optical := hand_tracker(); optical.name = "/user/hand_tracker/right"
+	optical.has_tracking_data = true; optical.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	XRServer.add_tracker(optical)
+	for side in ["left_hand", "right_hand"]: main.hand_pointers[side] = Hand.new()
+	var pointer: RefCounted = main.hand_pointers.right_hand
+	var mark := MeshInstance3D.new(); main.xr_origin.add_child(mark); main.hand_marks.right_hand = mark
+	var target := Vector3(0.3, 1.45, -1.5)
+	joint_frame(main, optical, target, 0.8, 3)
+	var original: Array = main._device_ray("right_hand")
+	var point: Vector3 = Hand.pinch_position(optical, Transform3D.IDENTITY, 1)
+	var line: MeshInstance3D = menu._pointer("right_hand").line
+	var beam := func() -> Vector3:
+		menu.update_move_pointer("right_hand", pointer.ray[0], target, true)
+		return line.to_global(line.material_override.get_shader_parameter("ray_start"))
+	check(mark.visible and mark.global_position.is_equal_approx(point) and not point.is_equal_approx(original[0]), "Ordinary joint marker is between the tips")
+	check(beam.call().is_equal_approx(original[0]), "Other headsets keep the original knuckle beam")
+	var end: Vector3 = line.material_override.get_shader_parameter("ray_end")
+	var click := XRControllerTracker.new(); click.name = "right_hand"
+	click.set_tracker_profile(Hand.HAND_PROFILES[0]); click.set_input("trigger_click", false)
+	click.set_pose("aim", main.xr_camera.global_transform, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	XRServer.add_tracker(click)
+	main.gaze_pinch.state = GazePinch.ON; main.gaze_pinch.space_pro = true
+	main.gaze_pinch.system_pinch = true; main.gaze_pinch._minute = GazePinch._fresh_minute()
+	main._switch_gaze_pinch(false, false)
+	main._update_hand_input(0.02)
+	check(pointer.provider == "hand_profile" and pointer.space_aim == "near_head" and pointer.ray[0].is_equal_approx(original[0])
+		and pointer.ray[1].is_equal_approx(original[1]), "An aim from the head keeps the joint hit ray and PICO click")
+	check(mark.visible and mark.global_position.is_equal_approx(point) and beam.call().is_equal_approx(point), "Beam and marker meet between the tips")
+	check(line.material_override.get_shader_parameter("ray_end") == end, "Moving the visible start never moves the endpoint")
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	check(main.last.right_hand.pressed and pointer.down, "PICO can press immediately even with the fingers apart")
+	optical.set_hand_joint_flags(Hand.JOINTS[0], 0)
+	main._update_hand_input(0.02)
+	check(pointer.down and not main.last.right_hand.cancelled and not main.last.right_hand.sample_valid, "A missing thumb does not cancel a drag or count for the lock")
+	check(beam.call().is_equal_approx(point) and mark.global_position.is_equal_approx(point), "Brief loss does not snap the beam to the knuckle")
+	var knuckle := optical.get_hand_joint_transform(Hand.JOINTS[2])
+	knuckle.origin.x += 0.025
+	optical.set_hand_joint_transform(Hand.JOINTS[2], knuckle)
+	main._update_hand_input(0.02)
+	check(pointer.down and pointer.ray[0].x > original[0].x and beam.call().is_equal_approx(mark.global_position), "Drag and marker follow the tracked knuckle during occlusion")
+	click.set_input("trigger_click", false); main._update_hand_input(0.02)
+	check(main.last.right_hand.released and not pointer.down, "System release is immediate even during occlusion")
+	joint_frame(main, optical, target, 0.1, 2)
+	check(not pointer.down, "Closed fingers do not override PICO")
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	optical.set_hand_joint_flags(Hand.JOINTS[1], 0)
+	for i in 12: main._update_hand_input(0.02)
+	check(pointer.down, "A 240 ms gap keeps capture")
+	main._update_hand_input(0.02)
+	check(main.last.right_hand.cancelled and pointer.ray == null and not mark.visible, "A longer gap cancels instead of clicking")
+	joint_frame(main, optical, target, 0.1, 1)
+	check(not pointer.down and not main.last.right_hand.pressed, "No phantom click on reacquisition")
+	click.set_input("trigger_click", false); main._update_hand_input(0.02)
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	optical.set_hand_joint_flags(Hand.JOINTS[2], 0); main._update_hand_input(0.02)
+	check(main.last.right_hand.cancelled and pointer.ray == null, "An untracked knuckle cannot keep a system drag alive")
+	click.set_input("trigger_click", false)
+	joint_frame(main, optical, target, 0.8, 1)
+	var inward := Transform3D(Basis(Vector3.UP, deg_to_rad(30)), original[0] + Vector3.FORWARD * 0.02)
+	click.set_pose("aim", inward, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	main._update_hand_input(0.02)
+	check(pointer.space_aim == "native" and pointer.ray[0].is_equal_approx(inward.origin)
+		and pointer.ray[1].is_equal_approx(-inward.basis.z), "A turn of the right wrist aims left without moving the knuckle")
+	check(beam.call().is_equal_approx(point) and mark.global_position.is_equal_approx(point), "Native aim still draws from the pinch")
+	var left := hand_tracker(); left.name = "/user/hand_tracker/left"
+	left.has_tracking_data = true; left.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	for joint in Hand.JOINTS:
+		var pose := optical.get_hand_joint_transform(joint); pose.origin.x *= -1
+		left.set_hand_joint_transform(joint, pose); left.set_hand_joint_flags(joint, Hand.POSITION_FLAGS)
+	var left_action := XRControllerTracker.new(); left_action.name = "left_hand"
+	left_action.set_tracker_profile(Hand.HAND_PROFILES[0]); left_action.set_input("trigger_click", false)
+	var mirrored := Transform3D(inward.basis.inverse(), inward.origin * Vector3(-1,1,1))
+	left_action.set_pose("aim", mirrored, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	XRServer.add_tracker(left); XRServer.add_tracker(left_action)
+	main._update_hand_input(0.02)
+	check(main._ray("left_hand")[1].x > 0.49 and main._ray("right_hand")[1].x < -0.49, "Two hand aims can cross")
+	XRServer.remove_tracker(left_action); XRServer.remove_tracker(left)
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	check(main.last.right_hand.pressed and pointer.down, "Native aim keeps the system click")
+	click.invalidate_pose("aim"); main._update_hand_input(0.02)
+	check(pointer.space_aim == "held" and pointer.down and pointer.ray[1].is_equal_approx(-inward.basis.z), "Brief loss never jumps to joint aim during a drag")
+	click.set_input("trigger_click", false); main._update_hand_input(0.02)
+	check(main.last.right_hand.released and pointer.ray[0].is_equal_approx(inward.origin), "Release uses the last native aim")
+	main._update_hand_input(0.02)
+	check(pointer.space_aim == "unavailable" and pointer.ray[0].is_equal_approx(original[0]), "Idle hand falls back when aim disappears")
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	click.set_pose("aim", inward, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	click.set_input("trigger_click", false); main._update_hand_input(0.02)
+	check(main.last.right_hand.released and pointer.ray[0].is_equal_approx(original[0]), "Native recovery cannot move a pending release")
+	click.set_input("trigger_click", true); main._update_hand_input(0.02)
+	click.invalidate_pose("aim")
+	for i in 13: main._update_hand_input(0.02)
+	check(main.last.right_hand.cancelled and pointer.ray == null, "Sustained native aim loss cancels the drag")
+	click.set_pose("aim", inward, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	main._update_hand_input(0.02)
+	check(not pointer.down and not main.last.right_hand.pressed, "Reacquiring native aim cannot click while pinched")
+	main._switch_gaze_pinch(true, false)
+	check(beam.call().is_equal_approx(inward.origin), "Returning to gaze immediately clears the hand beam override")
+	var eyes := XRPositionalTracker.new(); eyes.name = GazePinch.TRACKER; eyes.type = XRServer.TRACKER_HEAD
+	eyes.set_pose("default", main.xr_camera.global_transform, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	XRServer.add_tracker(eyes); click.set_input("trigger_click", false); main._update_hand_input(0.02)
+	main._ray("right_hand"); main._aim_menu(menu, "right_hand")
+	beam.call()
+	check(main.gaze_pinch.drives("right_hand") and pointer.space_aim.is_empty() and pointer.ray[0] == main.xr_camera.global_position and not line.visible, "Gaze still points from the eyes without a beam")
+	XRServer.remove_tracker(eyes); XRServer.remove_tracker(click); XRServer.remove_tracker(optical)
+	main._update_hand_input(0.02)
+	main.xr_origin.free(); main.video.free(); main.free(); menu.free()
+
 func _run() -> void:
 	gesture_cases(); wrist_cases(); cancellation_cases(); integration_cases(); browser_cases()
-	gaze_mark_cases(); gaze_cases()
+	gaze_mark_cases(); gaze_cases(); space_hand_cases(); pico_wrist_cases()
 	for failure in failures: push_error(failure)
 	print("Viewing hand lock: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

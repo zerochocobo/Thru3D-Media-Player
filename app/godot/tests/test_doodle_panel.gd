@@ -3,10 +3,10 @@ extends SceneTree
 const DoodlePanel := preload("res://scripts/toolbox/doodle_panel.gd")
 const Quick := preload("res://scripts/music_quick_controls.gd")
 const Layers := preload("res://scripts/menu_composition.gd")
+const Visuals := preload("res://scripts/input_visuals.gd")
 const Wrist := preload("res://scripts/toolbox/doodle_wrist.gd")
 const LEFT := Transform3D(Basis.IDENTITY, Vector3(-.21,-.31,-.49))
 const RIGHT := Transform3D(Basis.IDENTITY, Vector3(.21,-.31,-.49))
-const PREVIEW := Transform3D(Basis.IDENTITY, Vector3(.04,-.137,-.498))
 const Palette := preload("res://scripts/ui_theme.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const HAND := "right_hand"
@@ -40,6 +40,20 @@ func _click(target: int, expected := []) -> void:
 	events.clear()
 	check(panel.press_pointer(HAND, Vector3.ZERO, _ray(target), true), "Missed %d" % target)
 	check(events == ([] if expected.is_empty() else [expected]), "Unexpected %s for %d" % [events, target])
+
+func _check_clearance(wrist: Transform3D) -> void:
+	# Look through a raised thumb on the inside of the grip, towards the bottom row.
+	var thumb := wrist.origin + Vector3(.065 if wrist.origin.x < 0 else -.065, .08, -.05)
+	for eye in [Vector3.LEFT * .032, Vector3.RIGHT * .032]:
+		check(panel.pointer_hit(eye, eye.direction_to(thumb)).is_empty(), "Thumb clears the palette from each eye")
+	var backdrop: int = panel._backdrop.material_override.render_priority
+	var done: MeshInstance3D = _item(DoodlePanel.FINISH).node
+	var pen := Vector3(-wrist.origin.x, -.20, -.30)
+	check(panel.pointer_hit(pen, pen.direction_to(done.global_position)).get("target") == DoodlePanel.FINISH,
+		"Opposite hand can point at Done")
+	check(backdrop > Visuals.MODEL_PRIORITY and done.material_override.render_priority > backdrop
+		and done.get_child(0).render_priority > done.material_override.render_priority,
+		"Eye-buffer palette and Done caption draw over input models")
 
 func _shot(name: String) -> void:
 	if "--capture" not in OS.get_cmdline_user_args(): return
@@ -84,6 +98,7 @@ func _run() -> void:
 	check(panel.blocked(), "Cancel new preserves the resume choice")
 	_click(DoodlePanel.RESUME, ["resume", null])
 	check(not panel.blocked(), "Drawing allowed after resuming")
+	_check_clearance(LEFT)
 	for i in DoodlePanel.BRUSHES.size(): _click(DoodlePanel.BRUSH + i, ["brush", DoodlePanel.BRUSHES[i]])
 	for i in DoodlePanel.COLORS.size(): _click(DoodlePanel.COLOR + i, ["color", DoodlePanel.COLORS[i]])
 	for i in DoodlePanel.DIAMETERS.size(): _click(DoodlePanel.DIAMETER + i, ["diameter", DoodlePanel.DIAMETERS[i]])
@@ -161,6 +176,7 @@ func _run() -> void:
 	check(not panel.presented(), "Swap cannot leave old wrist clickable")
 	panel.tick(Transform3D.IDENTITY, .016, RIGHT)
 	check(panel.presented() and panel.global_position.x > .18, "Right wrist after swap")
+	_check_clearance(RIGHT)
 	events.clear()
 	check(panel.press_pointer("left_hand", Vector3.ZERO, _ray(DoodlePanel.SWAP), true) and events == [["swap", null]], "Left hand can swap back")
 	panel.sync(state)
@@ -218,7 +234,8 @@ func _run() -> void:
 		for theme in ["default","pearl"]:
 			Palette.use(theme)
 			panel.open(state)
-			panel.tick(Transform3D.IDENTITY, .016, PREVIEW)
+			panel.tick(Transform3D.IDENTITY, .016, LEFT)
+			camera.global_transform = panel.global_transform.orthonormalized().translated_local(Vector3.BACK * .55)
 			await _shot(theme + "-draft")
 			panel._activate(DoodlePanel.NEW)
 			await _shot(theme + "-new")
@@ -284,6 +301,7 @@ func _layers(camera: Camera3D, state: Dictionary, low_end: bool) -> void:
 	var active := layers.slots.filter(func(slot): return slot.used and not slot.empty)
 	if not active.is_empty():
 		check(active[0].layer.layer_viewport == active[0].submit, "Wrist quad owns its submit viewport")
+		check(active[0].hole.material_override.render_priority > Visuals.MODEL_PRIORITY, "XR palette clears overlapping hands and controllers")
 		if "--capture" in OS.get_cmdline_user_args():
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw

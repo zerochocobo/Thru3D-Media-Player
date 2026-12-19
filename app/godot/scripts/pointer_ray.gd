@@ -3,6 +3,9 @@ extends RefCounted
 ## with their owners; soft edges and a stable visual width keep the beam unobtrusive.
 const SHADER := preload("res://shaders/pointer_ray.gdshader")
 static var _overlay_shader: Shader
+## Only this frame's Space Pro hand rays, indexed by their exact world-space
+## origins. All beam owners pass those through unchanged after picking.
+static var hand_starts: Dictionary[Vector3, Vector3] = {}
 
 static func create(color: Color, priority: int, overlay: bool = true) -> MeshInstance3D:
 	var line := MeshInstance3D.new()
@@ -23,7 +26,7 @@ static func create(color: Color, priority: int, overlay: bool = true) -> MeshIns
 static func draw(line: MeshInstance3D, origin: Vector3, endpoint: Vector3) -> void:
 	# Keep the controller-to-target connection at every distance.
 	# The duplicated centre vertices expand per eye in the shader into a soft ribbon.
-	var start := line.to_local(origin)
+	var start := line.to_local(hand_starts.get(origin, origin))
 	var end := line.to_local(endpoint)
 	var material := line.material_override as ShaderMaterial
 	material.set_shader_parameter("ray_start", start)

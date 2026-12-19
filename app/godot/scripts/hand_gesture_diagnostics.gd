@@ -19,7 +19,8 @@ const RECENT_LIMIT := 24
 const EVENTS_PER_MINUTE := 20
 const SUMMARY_MS := 30000
 const COUNTERS := ["pinches", "released", "clean", "lost", "source_changed", "near_misses", "unarmed", "ray_lost",
-	"off_target_presses", "slid_off", "represses", "lock_consumed", "runtime_pinches", "absorbed"]
+	"off_target_presses", "slid_off", "represses", "lock_consumed", "runtime_pinches", "absorbed",
+	"aim_native", "aim_near_head", "aim_unavailable", "aim_joints", "aim_held"]
 
 var recent: Array[Dictionary] = []
 var totals := {}
@@ -48,6 +49,13 @@ func observe(now: int, hand: String, sample: Dictionary, event: Dictionary, poin
 		state = {"tracked": false, "open": false, "attempt": {}, "unarmed": {}, "gesture": {}, "released_ms": -1}
 		_hands[hand] = state
 	var tracked: bool = pointer.ray != null
+	if sample.has("space_aim"):
+		# Once per hand and reason, then just counts. No positions or gaze data.
+		var kind := "aim_" + str(sample.space_aim)
+		if not state.has(kind):
+			state[kind] = true
+			Log.record("space_hand_aim", {"hand": hand, "source": sample.space_aim})
+		_count(kind)
 	var hand_source: bool = pointer.source == "hand"
 	# Losing the hand turns the pointer's source to "none" in the same update.
 	if state.tracked and not (tracked and hand_source): _count("ray_lost")

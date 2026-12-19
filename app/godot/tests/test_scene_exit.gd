@@ -119,10 +119,25 @@ func _panorama() -> String:
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	await _new_session()
+	var level := Transform3D(Basis(Vector3.UP, .31), Vector3(.4, .2, -.3))
+	app.xr_origin.global_transform = level
+	var heading := Basis(Vector3.UP, .56)
+	app.xr_camera.transform = Transform3D(heading * Basis(Vector3.RIGHT, PI / 2), Vector3(.2, 1.47, -.5))
 	var a := await _model("First.glb", 2)
 	_check(not a.is_empty() and scenes.movable() and app.background.choice == "dark", "A local model opens over dark")
+	var eye := app.xr_camera.global_position
+	var front := level.basis * heading
+	for degrees in [1, 37, 68, 12, 92]:
+		scenes.set_view_tilt(degrees)
+		_check(app.xr_camera.global_position.is_equal_approx(eye)
+			and app.xr_camera.global_basis.is_equal_approx(front * Basis(Vector3.RIGHT, deg_to_rad(90 - mini(degrees, 90)))),
+			"Absolute tilt from a rotated, offset tracking origin: %d" % degrees)
+	var floor_point := (scenes.space() as Transform3D) * scenes._spawn.origin
+	_check(scenes.set_size(2.) and floor_point.is_equal_approx(scenes.space() * scenes._spawn.origin), "Tilted resizing keeps the floor under the viewer")
+	_check(scenes.set_entry() and floor_point.is_equal_approx(scenes.space() * scenes.library.entry(a).origin), "Entry stays at the floor at full tilt")
 	scenes.set_interaction("watch")
 	scenes.home()
+	_check(app.xr_camera.global_basis.is_equal_approx(front) and app.xr_camera.global_position.is_equal_approx(eye), "Home preserves tilt without changing the pivot")
 	_check(scenes.active_id == a and app.background.choice == "dark", "Stopping flight and going home keep the scene")
 	app.photo_active = true
 	var missing := "a".repeat(64)
@@ -143,13 +158,22 @@ func _run() -> void:
 	app.room_scene_changing = false
 	await _exit_scene()
 	_check(scenes.active_id.is_empty() and app.background.choice == "passthrough" and app.page.view == "scene" and app.page.pages == 1, "Exit once to the previous environment and update the page")
+	_check(app.xr_origin.global_transform == level, "Exit leaves no pitch or floor offset on the original tracking frame")
 	_check(scenes.library.entries.has(a) and FileAccess.file_exists(scenes.library.source_path(a)), "Keep the file and its card")
 	await _exit_scene()
 	_check(app.background.choice == "passthrough" and app.page.pages == 1, "Duplicate exit is harmless")
+	var tracked := app.xr_camera.position
+	app.xr_camera.position = Vector3.ZERO
 	scenes.activate(a)
 	await _wait()
+	_check(app.xr_origin.global_transform == level, "Wait for the first real eye position before restoring tilt")
+	app.xr_camera.position = tracked
+	await process_frame
+	await process_frame
+	_check(app.xr_camera.global_position.is_equal_approx(eye) and app.xr_camera.global_basis.is_equal_approx(front), "Late tracking restores tilt around the actual eye")
 	var b := await _model("Second.glb", 3)
 	_check(b != a and not b.is_empty(), "Another scene replaces the first")
+	_check(scenes.view_tilt_degrees == 90 and app.xr_camera.global_basis.is_equal_approx(front), "Only one tilt is applied across imported room changes")
 	await _exit_scene()
 	_check(scenes.active_id == a and scenes.movable() and scenes.library.entries.size() == 2, "Restore just the previous imported scene")
 	await _exit_scene()
@@ -198,6 +222,7 @@ func _run() -> void:
 	await _wait()
 	await _new_session()
 	_check(scenes.active_id == b, "Restore the active scene on restart")
+	_check(scenes.view_tilt_degrees == 0 and app.xr_origin.global_transform == Transform3D.IDENTITY, "A new session starts level")
 	await _exit_scene()
 	_check(scenes.active_id.is_empty() and app.background.choice == "dark", "The return location does not survive restart")
 	app.free()

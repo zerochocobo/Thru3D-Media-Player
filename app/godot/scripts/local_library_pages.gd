@@ -31,6 +31,8 @@ var ticked := {} # folder path -> name, while picking
 var confirm := ""
 var _ticks := {} # TICK target -> row
 var mode_path := "user://settings/local_library.cfg"
+## Said once the list without a file that was gone has arrived.
+var notice := ""
 ## The folders page was opened from the media-server view, so Back returns there.
 var return_to_server := false
 
@@ -130,6 +132,9 @@ func receive(id: int, payload: String) -> bool:
 		if menu.visible: menu.refresh()
 		return true
 	match action_name:
+		"local_forget":
+			if menu.server_browser.local.active(): menu.server_browser.local.forgotten(str(data.get("uri", "")))
+			elif listing(): menu._load_section()
 		"local_folders":
 			var folder := str(data.get("path", ""))
 			if picking() and folder == _path().trim_prefix(PICK):
@@ -154,7 +159,19 @@ func _take(data: Dictionary) -> void:
 func listed(result: Dictionary) -> void:
 	state = result.get("library", {}) if result.get("library") is Dictionary else {}
 	scanning = state.get("scan", {}) if state.get("scan") is Dictionary else {}
-	menu.status = listing_status()
+	menu.status = listing_status() if notice.is_empty() else notice
+	notice = ""
+
+## A file pressed in either view that is no longer where it was: says so and takes it off the
+## library, instead of opening the player on nothing.
+func gone(uri: String) -> bool:
+	if not uri.begins_with("file://") or not Methods.supports(menu.platform, "media_local_library_gone") \
+		or not menu.platform.media_local_library_gone(uri): return false
+	menu.status = "The file is no longer where it was"
+	if listing(): notice = menu.status
+	request("local_forget", {"uri": uri})
+	menu.refresh()
+	return true
 
 func listing_status() -> String:
 	if not scanning.is_empty(): return progress_text()
@@ -180,6 +197,10 @@ func event(data: Dictionary) -> void:
 		"local_scan": scanning = data.get("scan", {})
 		"local_scan_end":
 			scanning = {}
+			if bool(data.get("quiet", false)):
+				# Found by itself on entering: only the list changes, nothing is said.
+				if listing() and menu.section == menu.Section.LOCAL: menu._load_section()
+				return
 			if inside():
 				var outcome := str(data.get("outcome", ""))
 				# The list or the folders page reads again; the result stays in the status line.

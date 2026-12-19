@@ -60,8 +60,10 @@ func sync(now: int = -1) -> void:
 	var eye: Vector3 = inverse * app.xr_camera.global_position
 	var bottom := 0.0
 	var front := 0.0
+	# Anchor to the viewing frame, including the empty space around a fitted photo.
+	var frame: Vector2 = photo.screen_frame_size()
 	for corner in 4:
-		var point: Vector3 = inverse * photo.panel.to_global(photo.screen_corner(corner))
+		var point: Vector3 = inverse * photo.panel.to_global(photo.screen_corner(corner, frame))
 		bottom = minf(bottom, point.y)
 		front = maxf(front, point.z)
 	var edge := Vector3(0, bottom, 0)

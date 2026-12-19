@@ -32,8 +32,9 @@ func white_box(image: Image, bounds: Rect2i) -> Vector2i:
 	return maximum-minimum+Vector2i.ONE if maximum.x >= 0 else Vector2i.ZERO
 
 func window_bounds() -> Rect2i:
-	var upper := camera.unproject_position(photo._detail.to_global(Vector3(-0.4,0.25,0)))
-	var lower := camera.unproject_position(photo._detail.to_global(Vector3(0.4,-0.25,0)))
+	var half: Vector2 = photo._detail.mesh.size * 0.5
+	var upper := camera.unproject_position(photo._detail.to_global(Vector3(-half.x,half.y,0)))
+	var lower := camera.unproject_position(photo._detail.to_global(Vector3(half.x,-half.y,0)))
 	return Rect2i(Vector2i(upper.ceil()),Vector2i((lower-upper).floor())).grow(-2)
 
 func source_point(uv: Vector2) -> Vector3:
@@ -46,7 +47,8 @@ func source_point(uv: Vector2) -> Vector3:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
-	viewport = SubViewport.new(); viewport.size = Vector2i(1280,800)
+	# Resolve a full 8x sample in the narrowest window without clipping the marker.
+	viewport = SubViewport.new(); viewport.size = Vector2i(1920,1200)
 	viewport.own_world_3d = true; viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
 	camera = Camera3D.new(); camera.position = Vector3(0,1.6,0); camera.fov = 70
@@ -76,7 +78,7 @@ func _run() -> void:
 		photo._apply_geometry(); photo.panel.visible = true
 		var centre := camera.unproject_position(source_point(Vector2(0.5,0.5)))
 		var one_texel := camera.unproject_position(source_point(Vector2(0.5+1.0/item.size.x,0.5)))-centre
-		var side := maxi(2,roundi(14.0/maxf(0.001,one_texel.length())))
+		var side := maxi(1,roundi(14.0/maxf(0.001,one_texel.length())))
 		var desired_u: float = clampf(0.5-130.0/maxf(1.0,one_texel.length()*item.size.x),0.4,0.499)
 		var pixel_x := roundi(desired_u*item.size.x)
 		var pixel_y: int = item.size.y/2
@@ -92,10 +94,16 @@ func _run() -> void:
 		check(original_size.x >= 5 and original_size.y >= 5, item.name+": original detail is measurable")
 		if item.name in ["wide-default","wide-600-percent"]: original.save_png(output.path_join(item.name+"-original.png"))
 		var target: Vector3 = source_point(Vector2(float(pixel_x)/item.size.x,float(pixel_y)/item.size.y))
+		var picture_view := camera.global_transform
 		var record := {"case":item.name,"original_pixels":original_size,"magnified":[]}
 		for magnification in [2.0,4.0,8.0]:
 			photo.set_inspect_magnification(magnification); photo.toggle_inspect()
 			photo.inspect_ray(camera.global_position,(target-camera.global_position).normalized())
+			var aspect: Vector2 = photo._detail_material.get_shader_parameter("crop_aspect")
+			camera.look_at(photo._detail.global_position)
+			photo._update_inspect()
+			check(aspect.is_equal_approx(photo._detail_material.get_shader_parameter("crop_aspect")),
+				"Turning to read the lens keeps the same crop: " + item.name)
 			var enlarged: Image = await frame()
 			var actual := white_box(enlarged,window_bounds())
 			var expected: Vector2 = Vector2(original_size)*magnification
@@ -105,6 +113,7 @@ func _run() -> void:
 			record.magnified.append({"zoom":magnification,"pixels":actual,"relative_to_original":Vector2(actual)/Vector2(original_size)})
 			if item.name in ["wide-default","wide-600-percent"]: enlarged.save_png(output.path_join("%s-%.0fx.png" % [item.name,magnification]))
 			photo.close_inspect()
+			camera.global_transform = picture_view
 		measurements.append(record)
 	FileAccess.open(output.path_join("verification.json"),FileAccess.WRITE).store_string(JSON.stringify({
 		"state":"passed" if failures.is_empty() else "failed","checks":checks,"failures":failures,"measurements":measurements,

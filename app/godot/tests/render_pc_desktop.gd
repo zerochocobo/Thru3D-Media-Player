@@ -2,7 +2,10 @@ extends SceneTree
 const Desktop := preload("res://scripts/toolbox/pc_desktop.gd")
 const Capture := preload("res://scripts/menu_composition.gd")
 const Display := preload("res://scripts/xr_display.gd")
+const Chinese := preload("res://scripts/chinese_input.gd")
 class View extends Camera3D:
+	var android_report := {"model":"Quest 3"}
+	func _input_focused() -> bool: return true
 	func _cinema_browser_screen() -> Dictionary: return {"width":4.0}
 	func _head_pose() -> Variant: return null
 
@@ -48,6 +51,13 @@ func _render() -> void:
 	camera.size = 1.11
 	viewport.add_child(camera)
 	var pc := Desktop.new()
+	var keyboard := Chinese.ensure(viewport)
+	Chinese.head_provider = func(): return Transform3D.IDENTITY
+	Chinese.quest = true
+	Chinese.configure(true)
+	pc.session_controls_provider = func():
+		return {"eye_switch":pc._input_mode in ["eye","hand"], "eye_pointing":pc._input_mode=="eye",
+			"passthrough_visible":true, "cinema_visible":true, "cinema_seats":true, "seat_posture":"sit"}
 	pc.move_handle = preload("res://scripts/eye_move_handle.gd").new()
 	viewport.add_child(pc.move_handle)
 	camera.add_child(pc)
@@ -71,7 +81,7 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","live","eye-window","stats","controls","pad-local","pad-remote","eye","hand","general","window","projection","depth","matte","info","crop","select"]:
+		for state in ["empty","list","guide","confirm","pin","manual","apps","live","eye-window","stats","controls","pad-local","pad-remote","eye","hand","general","window","projection","depth","matte","info","keyboard","crop","select"]:
 			pc._pad = Desktop.Pad.LOCAL if state=="pad-local" else Desktop.Pad.REMOTE if state=="pad-remote" else Desktop.Pad.ABSENT
 			pc.endpoint = {"ip":"192.168.1.10","port":47989}
 			pc.data = {"hosts":[] if state == "empty" else [{"ip":"192.168.1.10","port":47989,"name":"Studio PC","paired":true},{"ip":"192.168.1.15","port":47989,"name":"Living Room","paired":false}],"pin":"1234","name":"Studio PC","apps":[{"id":1,"name":"Desktop"},{"id":2,"name":"Steam Big Picture"}],"running":0}
@@ -97,6 +107,12 @@ func _render() -> void:
 			elif state in ["eye","hand"]:
 				pc._input_help(state)
 				pc.move_handle.place(pc,{},Vector3.ZERO,false)
+			elif state == "keyboard":
+				pc._controls()
+				pc._activate(66)
+				assert(not pc.visible and not pc.screen.shade.visible and keyboard.visible)
+				pc.move_handle.place(keyboard,{},Vector3.ZERO,false)
+				assert(pc.move_handle.visible and pc.move_handle.local.y < -.51)
 			elif state=="projection":
 				pc.screen.project({"width":2.2,"height":1.24,"viewer":Vector3.ZERO,"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-1)),
 					"beach":true,"free":false,"arc":30.0,"limit":120.0,"reach":1.0},{})
@@ -133,7 +149,32 @@ func _render() -> void:
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s.png" % [language,state])) != OK: quit(1); return
+			if language == "zh" and state == "keyboard":
+				keyboard._activate(keyboard.key_layout.COMBINATIONS)
+				keyboard._activate(keyboard.key_layout.COMMAND+2)
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				if viewport.get_texture().get_image().save_png(path.path_join("pc-zh-combinations.png")) != OK: quit(1); return
+				keyboard._activate(keyboard.key_layout.PINYIN)
+				await process_frame
+				assert(keyboard.visible and not pc.visible and not pc.screen.shade.visible)
+				pc.move_handle.place(keyboard,{},Vector3.ZERO,false)
+				assert(pc.move_handle.visible and pc.move_handle.local.y < -.51)
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				if viewport.get_texture().get_image().save_png(path.path_join("pc-zh-pinyin.png")) != OK: quit(1); return
+				keyboard._activate(keyboard.SYSTEM_KEYBOARD)
+				pc._hide_move_handle()
+				await process_frame
+				assert(not keyboard.visible and not pc.visible and not pc.screen.shade.visible and pc.entry.active("pc"))
+				await RenderingServer.frame_post_draw
+				if viewport.get_texture().get_image().save_png(path.path_join("pc-zh-system.png")) != OK: quit(1); return
+			if state == "keyboard":
+				pc._live()
 		pc.show_stats = false
+	Chinese.configure(false)
+	Chinese.quest = false
+	Chinese.head_provider = Callable()
 	var passed := await _check_layers(viewport,camera,pc)
 	viewport.queue_free()
 	await process_frame
@@ -185,7 +226,7 @@ func _check_layers(viewport: SubViewport, camera: Camera3D, pc: Node3D) -> bool:
 	capture.configure(origin,camera,display,[],false,true)
 	capture.register_menu(pc)
 	var passed := true
-	for page in ["select","controls","settings","keyboard"]:
+	for page in ["select","controls","settings"]:
 		if page != "select":
 			pc.screen.preview(Rect2())
 			pc.screen.pointer(Vector2.INF)

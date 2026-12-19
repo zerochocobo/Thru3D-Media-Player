@@ -2,6 +2,9 @@ extends SceneTree
 
 const PC := preload("res://scripts/toolbox/pc_desktop.gd")
 const Cards := preload("res://scripts/toolbox/tool_cards.gd")
+class TestDesktop extends PC:
+	func _clipboard_text() -> String: return "test 中文"
+
 class StreamPage extends RefCounted:
 	var material := ShaderMaterial.new()
 	var effect_state := "preparing"
@@ -88,21 +91,22 @@ class Host extends Node3D:
 		epoch += 1
 		return epoch
 	func pc_status() -> String: return JSON.stringify(data)
-	func pc_input(id: int, kind: int, x: int, y: int, _value: String) -> void: inputs.append([id,kind,x,y])
+	func pc_input(id: int, kind: int, x: int, y: int, value: String) -> void:
+		inputs.append([id,kind,x,y,value] if kind == 4 else [id,kind,x,y])
 
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
 	var host := Host.new()
 	DirAccess.make_dir_recursive_absolute(host.settings_path.get_base_dir())
 	root.add_child(host)
-	var pc := PC.new()
+	var pc := TestDesktop.new()
 	host.add_child(pc)
 	await process_frame
 	assert(Cards.ITEMS.size()==6 and Cards.ITEMS.front().kind=="pc" and Cards.ITEMS.front().beta)
 	assert(Cards.ITEMS.front().title=="Connect to PC")
 	PC.I18n.use("zh")
 	assert(PC.I18n.t(Cards.ITEMS.front().title)=="连接电脑")
-	assert(PC.I18n.t(Cards.ITEMS.front().detail)=="连接安装支持Moonlight的电脑")
+	assert(PC.I18n.t(Cards.ITEMS.front().detail)=="连接已安装 Sunshine 等串流软件的电脑")
 	pc.begin(host,false)
 	assert(host.command=="scan")
 	host.data = {"epoch":host.epoch,"state":"list","hosts":[]}
@@ -118,10 +122,11 @@ func _run() -> void:
 	assert(pc.state=="forget")
 	pc._back()
 	pc._activate(4)
-	assert(pc.SITES.size()==5 and pc.SITES.front()[1]=="https://moonlight-stream.org/")
-	assert(PC.I18n.t(pc.SITES.front()[0])=="Moonlight 原版")
-	for entry in pc.SITES: assert(entry[1].begins_with("https://"))
-	assert(pc._buttons.filter(func(b): return b.target in range(80,85)).size()==5)
+	# Moonlight is the receiving client. Only hosts belong in the PC setup guide.
+	assert(pc.SITES.size()==4 and pc.SITES.front()[1]=="https://sunshine.lizardbyte.dev/")
+	assert(pc.SITES.front()[0]=="Sunshine")
+	for entry in pc.SITES: assert(entry[1].begins_with("https://") and not entry[1].contains("moonlight-stream"))
+	assert(pc._buttons.filter(func(b): return b.target in range(80,80+pc.SITES.size())).size()==pc.SITES.size())
 	pc._activate(3)
 	for c in "192.168.0.4": pc._activate(30+"123456789.0⌫".find(c))
 	pc._activate(24)
@@ -139,7 +144,9 @@ func _run() -> void:
 	pc._activate(11)
 	assert(pc.profile==1)
 	pc._panel("controls")
-	assert(pc._backdrop.mesh.size.x < 1.3 and pc.scene_overlay and not pc.device_status)
+	assert(pc._backdrop.mesh.size.x < 1.3 and pc.scene_overlay)
+	assert(pc.device_status.is_visible_in_tree() and pc._footer_centre.y < -.5 * pc._backdrop.mesh.size.y)
+	assert(pc._buttons.any(func(b): return b.target==pc.SCENERY and b.enabled))
 	assert(pc._buttons.all(func(b): return b.target!=61))
 	_check_gamepad(pc,host)
 	pc._activate(75)
@@ -198,9 +205,42 @@ func _run() -> void:
 	_check_matte_start(host,pc)
 	pc._controls()
 	pc._activate(66)
-	pc._activate(72)
-	assert(host.inputs.back()==[host.epoch,3,13,0])
+	var keyboard := PC.ChineseInput.popup
+	var layout = keyboard.key_layout
+	assert(keyboard.visible and not pc.visible and not view.shade.visible and not pc.entry.active())
+	for action in [[layout.COMMAND,27],[layout.COMMAND+1,9],[4,8],[6,13],[layout.FUNCTION+11,123],[layout.COMMAND+9,46]]:
+		host.inputs.clear()
+		assert(keyboard._buttons.any(func(b): return b.target == action[0] and b.enabled))
+		keyboard._activate(action[0])
+		assert(host.inputs == [[host.epoch,3,action[1],1],[host.epoch,3,action[1],0]])
+	keyboard._activate(layout.PASTE)
+	assert(host.inputs.back() == [host.epoch,4,0,0,"test 中文"] and not pc.entry.active())
+	host.inputs.clear()
+	keyboard._activate(layout.COMMAND+2) # Ctrl
+	keyboard._activate(2) # Shift
+	assert(host.inputs.is_empty())
+	keyboard._activate(keyboard.KEY+22) # D
+	assert(host.inputs == [[host.epoch,3,160,1],[host.epoch,3,162,1],[host.epoch,3,68,1],
+		[host.epoch,3,68,0],[host.epoch,3,162,0],[host.epoch,3,160,0]])
+	keyboard._activate(keyboard.KEY+22)
+	assert(host.inputs.back() == [host.epoch,4,0,0,"d"])
+	_check_combinations(host, keyboard)
+	keyboard._activate(layout.COMMAND+3) # Alt was selected but never sent.
+	var before := host.inputs.size()
+	keyboard._activate(keyboard.SYSTEM_KEYBOARD)
+	assert(not keyboard.visible and host.inputs.size() == before)
+	assert(pc.entry.active("pc") and not pc.entry.custom and not pc.visible and not view.shade.visible)
+	host.inputs.clear()
+	pc.entry.editor.text = "PC 测试"
+	pc.entry.editor.text_submitted.emit(pc.entry.editor.text)
+	assert(host.inputs.filter(func(input): return input[1]==4)==[[host.epoch,4,0,0,"PC 测试"]])
+	assert(pc.state == "live" and not pc.entry.active())
+	pc._controls()
+	pc._activate(66)
+	keyboard._activate(keyboard.SYSTEM_KEYBOARD)
+	pc.entry.editor.text = "draft"
 	pc._stop("exit")
+	assert(not pc.entry.active())
 	host.data = {"epoch":host.epoch,"state":"idle"}
 	pc._poll(5)
 	assert(not pc.active and host.returned)
@@ -208,6 +248,37 @@ func _run() -> void:
 	await process_frame
 	print("PC toolbox tests passed")
 	quit(0)
+
+func _check_combinations(host, keyboard) -> void:
+	var layout = keyboard.key_layout
+	var ctrl: int = layout.COMMAND+2
+	var c: int = keyboard.KEY+32
+	var v: int = keyboard.KEY+33
+	var id: int = host.epoch
+	assert(not layout.combinations)
+	host.inputs.clear()
+	keyboard._activate(layout.COMBINATIONS)
+	keyboard._activate(ctrl)
+	assert(host.inputs.is_empty())
+	for key in [c,c,v]:
+		var vk := 67 if key == c else 86
+		keyboard._activate(key)
+		assert(host.inputs == [[id,3,162,1],[id,3,vk,1],[id,3,vk,0],[id,3,162,0]])
+		assert(layout.selected == [162])
+		host.inputs.clear()
+	keyboard._activate(2) # Keep both Ctrl and Shift, including their press order.
+	for i in 2:
+		keyboard._activate(c)
+		assert(host.inputs == [[id,3,160,1],[id,3,162,1],[id,3,67,1],
+			[id,3,67,0],[id,3,162,0],[id,3,160,0]])
+		host.inputs.clear()
+	keyboard._activate(ctrl)
+	assert(host.inputs.is_empty() and layout.selected.is_empty() and keyboard.shift)
+	keyboard._activate(ctrl)
+	keyboard._activate(layout.COMBINATIONS)
+	assert(not layout.combinations and layout.selected.is_empty() and not keyboard.shift)
+	keyboard._activate(c)
+	assert(host.inputs == [[id,4,0,0,"c"]])
 
 func _check_gamepad(pc,host) -> void:
 	var original: Dictionary = host.data
@@ -302,6 +373,7 @@ func _check_selection(host,pc,view) -> void:
 	assert(pc._buttons.all(func(b): return b.target!=61))
 	pc._activate(60)
 	assert(pc.state=="select" and view.crop==PC.Screen.FULL and not view.outline.visible)
+	assert(not pc.device_status and pc._buttons.all(func(b): return b.target != pc.SCENERY))
 	pc._back()
 	assert(pc.state=="live" and view.crop==PC.Screen.FULL and view.global_transform==pose)
 	pc._controls()
@@ -455,8 +527,12 @@ func _check_mouse_pause(host,pc,view) -> void:
 	pc.external_mouse({"kind":"mouse","device":2,"buttons":1})
 	pc.external_mouse({"kind":"mouse_scroll","device":2,"vertical":1})
 	assert(host.inputs.is_empty() and pc._pinch=="" and pc._buttons_down.is_empty())
-	pc._key(13)
-	assert(host.inputs.back()==[host.epoch,3,13,0])
+	pc._controls()
+	pc._activate(66)
+	PC.ChineseInput.popup._activate(PC.ChineseInput.popup.SYSTEM_KEYBOARD)
+	pc.entry.editor.text = "hello"
+	pc.entry.editor.text_submitted.emit("hello")
+	assert(pc.state == "live" and pc._mouse_paused and host.inputs.has([host.epoch,4,0,0,"hello"]))
 	host.aim(view,Vector2(1.2,.5))
 	pc.press_action("right_hand","trigger_click")
 	assert(pc.state=="controls")

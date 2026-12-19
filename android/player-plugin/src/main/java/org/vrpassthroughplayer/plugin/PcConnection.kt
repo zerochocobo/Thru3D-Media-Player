@@ -183,8 +183,9 @@ internal class PcConnection(private val context: () -> Context?) {
                 return
             }
             0 -> if (x !in 0..30000 || y !in 0..30000) return
-            1,3 -> {
-                if (x !in 1..(if (type == 1) 3 else 255)) return
+            3 -> { keyboard.panelKey(x, y != 0); return }
+            1 -> {
+                if (x !in 1..3) return
                 val id = type * 256 + x
                 if (y != 0) held.add(id) else if (!held.remove(id)) return
             }
@@ -203,6 +204,7 @@ internal class PcConnection(private val context: () -> Context?) {
     }
 
     private fun release() {
+        keyboard.releasePanel()
         for (id in held) PcNative.input(id / 256, id % 256, 0, null)
         held.clear()
     }

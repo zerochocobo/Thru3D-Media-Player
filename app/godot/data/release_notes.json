@@ -2,6 +2,192 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.5",
+      "date": "2026-12-20",
+      "title": {
+        "zh": "连接电脑、视频播放、图片与场景体验改善",
+        "zh_Hant": "連接電腦、影片播放、圖片與場景體驗改善",
+        "en": "PC streaming, video playback, photo viewing, and scene improvements",
+        "ja": "PC接続・動画再生・写真閲覧・シーンの改善"
+      },
+      "items": [
+        {
+          "id": "downloaded-scene-view-tilt",
+          "text": {
+            "zh": "下载和本地导入的普通 3D 场景新增 0°–90° 视角倾斜，支持斜躺、平躺，步行和飞行时恢复水平。",
+            "zh_Hant": "下載和本機匯入的一般 3D 場景新增 0°–90° 視角傾斜，支援斜躺、平躺，步行和飛行時恢復水平。",
+            "en": "Added 0°–90° view tilt to ordinary downloaded and locally imported 3D scenes for reclining and lying down. Walking and flying restore a level view.",
+            "ja": "ダウンロードおよびローカルからインポートした通常の3Dシーンに0°～90°の視点傾斜を追加しました。横になって鑑賞でき、歩行・飛行時は水平に戻ります。"
+          }
+        },
+        {
+          "id": "private-beach-surf-volume",
+          "text": {
+            "zh": "新增私人沙滩海浪音量调节，可独立静音并保存设置。",
+            "zh_Hant": "新增私人沙灘海浪音量調整，可獨立靜音並儲存設定。",
+            "en": "Added a surf volume control to Private Beach, with independent muting and saved settings.",
+            "ja": "プライベートビーチに波の音量調整を追加しました。個別にミュートでき、設定も保存されます。"
+          }
+        },
+        {
+          "id": "pc-stream-hand-lock-footer",
+          "text": {
+            "zh": "电脑串流新增手势锁，减少游戏误触。控制和设置页支持全局底栏，可查看时间电量、切换场景和透视，Space Pro 可切换眼动。",
+            "zh_Hant": "電腦串流新增手勢鎖，減少遊戲誤觸。控制和設定頁支援全域底列，可查看時間電量、切換場景和透視，Space Pro 可切換眼動。",
+            "en": "Added hand tracking lock to PC streaming to prevent accidental input during games. The control and settings pages now show the shared footer for time, battery, scene and passthrough controls, and eye tracking on Space Pro.",
+            "ja": "PCストリーミングにハンドトラッキングのロックを追加し、ゲーム中の誤操作を減らします。操作・設定ページに共通フッターを表示し、時刻・バッテリー・シーン・パススルーを操作できます。Space Proでは視線追跡の切り替えにも対応します。"
+          }
+        },
+        {
+          "id": "pc-stream-floating-keyboard",
+          "text": {
+            "zh": "电脑串流新增可拖动的独立键盘，支持方向键、F1–F12、Ctrl/Alt/Win/Shift 连续组合键，兼容头显可切换系统或内置中文输入法。",
+            "zh_Hant": "電腦串流新增可拖動的獨立鍵盤，支援方向鍵、F1–F12、Ctrl/Alt/Win/Shift 連續組合鍵，相容頭顯可切換系統或內建中文輸入法。",
+            "en": "Added a movable, standalone PC streaming keyboard with arrow keys, F1–F12, and repeatable Ctrl/Alt/Win/Shift shortcuts. Compatible headsets can also switch to system or built-in Chinese text input.",
+            "ja": "PCストリーミングに移動できる独立キーボードを追加しました。矢印キー、F1～F12、Ctrl/Alt/Win/Shiftの連続ショートカットに対応し、対応ヘッドセットではシステムまたは内蔵中国語入力にも切り替えられます。"
+          }
+        },
+        {
+          "id": "local-library-auto-refresh",
+          "text": {
+            "zh": "新增本地媒体库自动更新，后台检查文件变化，保留收藏、文件操作及首页滚动位置，打开已删除的本机文件时提示并移出列表。",
+            "zh_Hant": "新增本機媒體庫自動更新，在背景檢查檔案變化，保留收藏、檔案操作及首頁捲動位置，開啟已刪除的本機檔案時提示並從清單移除。",
+            "en": "The local media library now checks for file changes in the background, preserving favorites, file edits and home page scroll position when updating. Opening a deleted internal-storage file shows a message and removes it from the list.",
+            "ja": "ローカルメディアライブラリがファイルの変更をバックグラウンドで確認して自動更新するようになりました。お気に入り、ファイル操作、ホーム画面のスクロール位置を保持し、内蔵ストレージから削除されたファイルを開こうとすると通知して一覧から削除します。"
+          }
+        },
+        {
+          "id": "pc-stream-setup-and-ambient",
+          "text": {
+            "zh": "改善连接电脑指引，明确电脑端安装并运行 Sunshine 等任一串流主机软件即可。串流时自动静音场景环境音，断开后恢复。",
+            "zh_Hant": "改善連接電腦指引，明確電腦端安裝並執行 Sunshine 等任一串流主機軟體即可。串流時自動靜音場景環境音，斷開後恢復。",
+            "en": "Clarified PC setup instructions: install and run a streaming host such as Sunshine on the computer. Scene ambient audio is automatically muted during streaming and restored after disconnecting.",
+            "ja": "PC接続ガイドを改善し、PC側にSunshineなどのストリーミングホストソフトを1つインストールして起動するよう明記しました。ストリーミング中はシーンの環境音を自動でミュートし、切断後に戻します。"
+          }
+        },
+        {
+          "id": "unmarked-8k-vr180",
+          "text": {
+            "zh": "改善未标注格式的 8K VR180 左右视频识别，减少误用平面 2D 模式。",
+            "zh_Hant": "改善未標註格式的 8K VR180 左右影片識別，減少誤用平面 2D 模式。",
+            "en": "Improved detection of unmarked 8K VR180 side-by-side videos, reducing incorrect use of flat 2D mode.",
+            "ja": "形式が明記されていない8K VR180左右分割動画の認識を改善し、誤って平面2Dモードになることを減らしました。"
+          }
+        },
+        {
+          "id": "auto-3d-4k-limit",
+          "text": {
+            "zh": "默认 2D 转 3D 仅自动处理 4K 及以下视频，更高分辨率可手动开启并逐片记忆。",
+            "zh_Hant": "預設 2D 轉 3D 僅自動處理 4K 及以下影片，更高解析度可手動開啟並逐片記憶。",
+            "en": "Automatic 2D-to-3D conversion now applies only to videos up to 4K. For higher resolutions, enable it manually and the choice is remembered per video.",
+            "ja": "既定の2D→3D自動変換は4K以下の動画に限定しました。高解像度の動画では手動で有効にでき、動画ごとの設定を記憶します。"
+          }
+        },
+        {
+          "id": "photo-frame-stability",
+          "text": {
+            "zh": "改善横竖图切换，控制栏及曲面弯曲程度更稳定，杂志控制栏和加载界面贴合页面。",
+            "zh_Hant": "改善橫直圖片切換，控制列及曲面彎曲程度更穩定，雜誌控制列和載入介面貼合頁面。",
+            "en": "Improved switching between landscape and portrait photos with steadier controls and curvature. Magazine controls and loading overlays now fit the pages.",
+            "ja": "横長・縦長の写真切り替え時に操作バーと曲面の曲がり具合を安定させ、雑誌モードの操作バーと読み込み画面をページに合わせました。"
+          }
+        },
+        {
+          "id": "persistent-photo-magnifier",
+          "text": {
+            "zh": "改善单图和杂志放大镜，默认在右侧并朝向双眼，翻阅图片、漫画、PDF 时保持开启及倍率。",
+            "zh_Hant": "改善單圖和雜誌放大鏡，預設在右側並朝向雙眼，翻閱圖片、漫畫、PDF 時保持開啟及倍率。",
+            "en": "Improved the magnifier in single-photo and magazine modes. It starts on the right, faces the viewer, and stays open at the same zoom while navigating photos, comics and PDFs.",
+            "ja": "単一画像と雑誌モードの拡大鏡を改善しました。初期位置は右側で両目の方を向き、写真・漫画・PDFのページをめくっても表示と倍率を維持します。"
+          }
+        },
+        {
+          "id": "memory-fragments-animation",
+          "text": {
+            "zh": "改善「记忆碎片」玻璃光边、指向反馈、展开收回及换批动效。",
+            "zh_Hant": "改善「記憶碎片」玻璃光邊、指向回饋、展開收合及換批動畫。",
+            "en": "Improved glowing glass borders, pointing feedback, expand/collapse animations, and transitions between photo batches in Memory fragments.",
+            "ja": "「記憶のかけら」のガラス風の光る縁取り、ポインターの反応、展開・収納、写真グループの切り替え演出を改善しました。"
+          }
+        },
+        {
+          "id": "usb-connection-recovery",
+          "text": {
+            "zh": "改善 U 盘连接，异常时自动尝试重连并恢复操作，避免取消单个读取影响其他读取。",
+            "zh_Hant": "改善 USB 隨身碟連線，異常時自動嘗試重新連線並恢復操作，避免取消單個讀取影響其他讀取。",
+            "en": "Improved USB drive connections with automatic reconnection attempts and operation retries after connection errors. Canceling one read no longer disrupts other reads.",
+            "ja": "USBドライブの接続を改善し、接続エラー時に自動で再接続と再試行を行います。1つの読み取りをキャンセルしても、ほかの読み取りに影響しなくなりました。"
+          }
+        },
+        {
+          "id": "fnos-folder-sorting",
+          "text": {
+            "zh": "改善飞牛文件夹排序，默认按标题，完整加载的目录支持数字自然排序。",
+            "zh_Hant": "改善飛牛資料夾排序，預設按標題，完整載入的目錄支援數字自然排序。",
+            "en": "Improved fnOS folder sorting. Folder views default to title order and fully loaded folders support natural numeric sorting.",
+            "ja": "fnOSのフォルダーの並び順を改善しました。既定はタイトル順で、全件取得済みのフォルダーでは数字を自然な順序で並べます。"
+          }
+        },
+        {
+          "id": "pico-space-pro-hand-only-pointing",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 PICO 纯手势指向。Space Pro 关闭眼动后优先使用系统原生手部射线，从拇指与食指间出光，短暂遮挡更稳。PICO 4 系列等用手腕朝向辅助瞄准。",
+            "zh_Hant": "改善 PICO 純手勢指向。Space Pro 關閉眼動後優先使用系統原生手部射線，從拇指與食指間出光，短暫遮擋更穩。PICO 4 系列等用手腕朝向輔助瞄準。",
+            "en": "Improved PICO hand-only pointing. With eye tracking off, Space Pro prefers native hand aim, shows the beam between the fingertips, and better handles brief occlusion. PICO 4 series and other compatible models use wrist orientation to assist aiming.",
+            "ja": "PICOのハンドトラッキング指向操作を改善しました。Space Proでは視線追跡をオフにするとシステム標準の手のレイを優先し、指の間から光線を表示して一時的な遮蔽にも対応します。PICO 4シリーズなどでは手首の向きで指向を補助します。"
+          }
+        },
+        {
+          "id": "menu-open-performance",
+          "text": {
+            "zh": "降低菜单开销，2D 转 3D 和补帧等高负载播放时打开菜单更流畅。",
+            "zh_Hant": "降低選單負擔，2D 轉 3D 和補幀等高負載播放時開啟選單更流暢。",
+            "en": "Reduced menu processing overhead for smoother menus during demanding playback, such as 2D-to-3D conversion with frame interpolation.",
+            "ja": "メニューの処理負荷を軽減し、2D→3D変換とフレーム補間の併用など負荷の高い再生中でも、メニューをよりなめらかに表示します。"
+          }
+        },
+        {
+          "id": "interpolation-faster-playback",
+          "text": {
+            "zh": "改善倍速补帧，24/25 帧视频最高 2 倍速，30 帧最高 1.75 倍。超出范围时提示，调回支持速度自动恢复。",
+            "zh_Hant": "改善倍速補幀，24/25 幀影片最高 2 倍速，30 幀最高 1.75 倍。超出範圍時提示，調回支援速度自動恢復。",
+            "en": "Improved frame interpolation at faster playback speeds, up to 2× for 24/25 fps videos and 1.75× for 30 fps videos. An on-screen message indicates unsupported speeds, and interpolation automatically resumes at a supported speed.",
+            "ja": "倍速再生時のフレーム補間を改善しました。24/25fpsの動画は最大2倍速、30fpsは最大1.75倍速に対応します。対応範囲外ではメッセージを表示し、対応する速度に戻すと補間を自動再開します。"
+          }
+        },
+        {
+          "id": "interpolation-resume-after-menu",
+          "text": {
+            "zh": "修复开菜单导致补帧停止后无法恢复的问题，关菜单后自动尝试恢复补帧，并降低补帧开销。",
+            "zh_Hant": "修正開啟選單導致補幀停止後無法恢復的問題，關閉選單後自動嘗試恢復補幀，並降低補幀負擔。",
+            "en": "Fixed frame interpolation failing to resume after being stopped by menu load. It now attempts to resume automatically when the menu closes, with reduced interpolation overhead.",
+            "ja": "メニューの負荷で停止したフレーム補間が復帰しない問題を修正しました。メニューを閉じると自動で再開を試み、補間処理の負荷も軽減しました。"
+          }
+        },
+        {
+          "id": "panorama-photo-level-horizon",
+          "text": {
+            "zh": "修复打开或切换 360° 全景照片时因头部俯仰造成的画面倾斜。",
+            "zh_Hant": "修正開啟或切換 360° 全景照片時因頭部俯仰造成的畫面傾斜。",
+            "en": "Fixed unwanted tilt when opening or switching 360° panorama photos while looking up or down.",
+            "ja": "上や下を向いた状態で360°パノラマ写真を開いたり切り替えたりすると、写真が傾いてしまう問題を修正しました。"
+          }
+        },
+        {
+          "id": "doodle-panel-occlusion",
+          "text": {
+            "zh": "修复空间涂鸦腕板的部分按钮被手和手柄遮挡的问题。",
+            "zh_Hant": "修正空間塗鴉腕板的部分按鈕被手和控制器遮擋的問題。",
+            "en": "Fixed some Spatial drawing wrist palette buttons being obscured by hands or controllers.",
+            "ja": "空間お絵かきの手首パレットで、一部のボタンが手やコントローラーに隠れる問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.4",
       "date": "2026-12-19",
       "title": {

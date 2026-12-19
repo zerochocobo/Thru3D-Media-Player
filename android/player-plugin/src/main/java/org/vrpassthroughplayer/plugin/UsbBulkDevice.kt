@@ -17,6 +17,8 @@ internal class UsbBulkDevice(private val connection: UsbDeviceConnection, privat
     private val output: UsbEndpoint = (0 until face.endpointCount).map(face::getEndpoint).first { it.direction==UsbConstants.USB_DIR_OUT && it.type==UsbConstants.USB_ENDPOINT_XFER_BULK }
     private var sequence=0
     @Volatile private var closed=false
+    /** The last command never completed, as opposed to one the disk answered with an error. */
+    @Volatile var broken=false; private set
     override var sectorSize=512; private set
     override var sectorCount=0L; private set
     init {
@@ -71,10 +73,12 @@ internal class UsbBulkDevice(private val connection: UsbDeviceConnection, privat
             val csw=ByteBuffer.wrap(status).order(ByteOrder.LITTLE_ENDIAN)
             if(csw.int!=0x53425355 || csw.int!=tag) throw IOException("USB transfer failed")
             val residue=csw.int; val code=csw.get().toInt()
-            if(code==0 && (residue==0 || short)) return@synchronized data.copyOf(got)
+            if(code==0 && (residue==0 || short)) { broken=false; return@synchronized data.copyOf(got) }
             if(code!=1) throw IOException("USB command failed")
+            broken=false
         } catch(e: Exception) {
             if(closed || !alive()) throw e
+            broken=true
             // Discard a broken command; never retry a partially consumed data phase as a new read.
             connection.controlTransfer(0x21,0xff,0,face.id,null,0,1000)
             for(endpoint in listOf(input,output)) connection.controlTransfer(2,1,0,endpoint.address,null,0,1000)
@@ -96,5 +100,7 @@ internal class UsbBulkDevice(private val connection: UsbDeviceConnection, privat
             command(c,n).copyInto(data,offset); offset+=n; sector+=blocks
         }
     }
+    /** Asks the disk for nothing but an answer; an error it reports itself is one. */
+    fun answers(): Boolean = runCatching { command(byteArrayOf(0x00,0,0,0,0,0),0) }.isSuccess || !broken
     override fun close() { closed=true }
 }

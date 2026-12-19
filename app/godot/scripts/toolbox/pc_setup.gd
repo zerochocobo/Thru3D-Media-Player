@@ -68,16 +68,16 @@ func draw(panel: Node, session: Node) -> void:
 
 func _guide() -> void:
 	Art.draw(menu,"link",center+Vector2(-.442,.271),.456)
-	var hint := _caption(I18n.t("Install a Moonlight-compatible streaming host on your PC"),Vector2(-.136,.271),22)
+	var hint := _caption(I18n.t("Install any one of these on your PC"),Vector2(-.136,.271),22)
 	hint.width = .81 / hint.pixel_size
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for i in range(pc.SITES.size()):
-		var y := .115 - i*.102
+		var y := .105 - i*.122
 		_button(80+i,"",Vector2(0,y),Vector2(1.356,.084))
 		var card: Dictionary = menu._buttons.back()
 		card.caption_grown = true
 		card.fixed_ink = true
-		_caption(I18n.t(pc.SITES[i][0]) if i==0 else pc.SITES[i][0],Vector2(-.642,0),19,false,card.node)
+		_caption(pc.SITES[i][0],Vector2(-.642,0),19,false,card.node)
 		var url := _caption(pc.SITES[i][1],Vector2(-.313,0),19,true,card.node)
 		url.modulate = menu.MUTED.lerp(card.foreground,.53)
 		menu._icon("check" if pc._copied==i else "copy",Vector3(.613,0,.006),.038,menu.ACCENT,card.node)
@@ -93,7 +93,7 @@ func _catalog(apps: bool) -> void:
 		Art.draw(menu,"link",center+Vector2(0,.137),.95)
 		_line(I18n.t("No apps on this PC" if apps else "Searching…" if pc.state == "scanning" else "No PCs found"),-.1,true)
 		if not apps:
-			_line(I18n.t("Install a Moonlight-compatible streaming host on your PC"),-.193).modulate = menu.MUTED
+			_line(I18n.t("Install and run Sunshine or similar streaming software on your PC"),-.193).modulate = menu.MUTED
 			_row(4,"Setup guide",-.246,-.352,.44)
 			_row(3,"Enter IP",.246,-.352,.44,true)
 		return

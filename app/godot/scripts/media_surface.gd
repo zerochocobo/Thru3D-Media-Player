@@ -239,10 +239,14 @@ func _shape_screen() -> void:
 		panel.mesh = _curved
 	_show_handles(hovered_corner)
 
+## Frame that defines the chosen arc. The visible mesh may occupy only part of it.
+func screen_frame_size() -> Vector2:
+	return _flat.size
+
 func _curve_radius() -> float:
 	if effective_curve_mode() == "spherical":
 		return _flat.size.length() / deg_to_rad(maxf(screen_curve, 0.001)) if screen_curve > 0.0 else INF
-	return curve_radius_for(_flat.size, _curve_rotation())
+	return curve_radius_for(screen_frame_size(), _curve_rotation())
 
 static func normalize_curve_mode(value: String) -> String:
 	return value if value in CURVE_MODES else "horizontal"
@@ -282,13 +286,13 @@ func restore_screen_curve(settings: ConfigFile, section: String, legacy_default:
 		screen_curve = 0.0
 
 func _legacy_curve_radius(value: float) -> float:
-	return maxf(screen_distance / value, curve_span(_flat.size, _curve_rotation()) / 2.4)
+	return maxf(screen_distance / value, curve_span(screen_frame_size(), _curve_rotation()) / 2.4)
 
 func _resolve_legacy_curve() -> void:
 	if _legacy_screen_curve < 0.0: return
 	var value := _legacy_screen_curve
 	_legacy_screen_curve = -1.0
-	screen_curve = rad_to_deg(curve_span(_flat.size, _curve_rotation()) / _legacy_curve_radius(value)) if value > 0.0 else 0.0
+	screen_curve = rad_to_deg(curve_span(screen_frame_size(), _curve_rotation()) / _legacy_curve_radius(value)) if value > 0.0 else 0.0
 
 ## Rotate the content before bending, keeping the chosen axis in the placement frame.
 func _curve_rotation() -> float:
@@ -373,10 +377,10 @@ static func _rotated_cylinder(size: Vector2, radius: float, segments: int, rotat
 
 ## Corner [index] (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right) in the screen's space,
 ## and the angle the screen surface turns there.
-func screen_corner(index: int) -> Vector3:
+func screen_corner(index: int, size: Vector2 = _flat.size) -> Vector3:
 	var side := 1.0 if index % 2 == 1 else -1.0
-	var y := _flat.size.y * 0.5 * (1.0 if index < 2 else -1.0)
-	return surface_point(Vector3(side * _flat.size.x * 0.5, y, 0))
+	var y := size.y * 0.5 * (1.0 if index < 2 else -1.0)
+	return surface_point(Vector3(side * size.x * 0.5, y, 0))
 
 ## The flat screen corner a ray points at (within a few degrees), or -1.
 const CORNER_ANGLE := 0.07 # radians

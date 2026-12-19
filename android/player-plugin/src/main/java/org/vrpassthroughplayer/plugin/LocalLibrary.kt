@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
  *  scan that rebuilds it. Requests arrive through the media-server channel as server "local".
  *  Diagnostics carry counts only, never names or paths. */
 internal class LocalLibrary(private val context: () -> Context?, private val emit: (Int, String) -> Unit) : Closeable {
-    private class Scan {
+    /** [quiet]: started by [refresh]; it says nothing until it has a new list. */
+    private class Scan(val quiet: Boolean) {
         val cancelled = AtomicBoolean()
         @Volatile var progress = LocalLibraryScanner.Progress("discover", 0, 0, 0, 0, "")
         @Volatile var lastEmit = 0L
@@ -30,6 +31,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     private val lock = Any()
     private var current: LocalLibraryIndex? = null
     private var chosen: List<String>? = null
+    private val edits = LocalLibraryEdits() // under [lock]
     private val scans = Executors.newSingleThreadExecutor { Thread(it, "LocalLibraryScan").apply { priority = Thread.MIN_PRIORITY } }
     private val scan = AtomicReference<Scan?>()
     private val thumbnails = LocalThumbnailPrefetch(context, deadlineMs = 6000, priority = Thread.MIN_PRIORITY)
@@ -41,6 +43,10 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     private val closed = AtomicBoolean()
     /** Set while a video plays: the scan and the pictures wait so playback keeps the disk and CPU. */
     @Volatile var playing = false
+    private val refreshing = AtomicBoolean()
+    @Volatile private var refreshed = 0L
+    /** The user stopped an update in this run: nothing starts one again but the user. */
+    @Volatile private var updatesStopped = false
     /** The background pictures' progress while a pass runs, for the folders page. */
     private class Covers(@Volatile var done: Int, val total: Int) {
         @Volatile var kind = ""
@@ -85,7 +91,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     }
 
     fun request(request: JSONObject, cancelled: () -> Boolean): JSONObject = when (request.optString("action")) {
-        "home" -> index().home(request).also { makeFrames() }
+        "home" -> index().home(request).also { makeFrames(); refresh() }
         "home_latest" -> index().homeLatest()
         "browse" -> index().browse(request)
         "detail" -> JSONObject().put("detail", index().detail(request.getString("scene_id")))
@@ -96,9 +102,9 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         "local_status" -> status()
         "local_locations" -> setLocations(request)
         "local_folders" -> folders(request)
-        "local_scan" -> { startScan(); status() }
-        "local_cancel" -> { scan.get()?.cancelled?.set(true); status() }
-        "local_check" -> check(cancelled)
+        "local_scan" -> { updatesStopped = false; startScan(); status() }
+        "local_cancel" -> { updatesStopped = true; scan.get()?.cancelled?.set(true); status() }
+        "local_forget" -> forget(request.optString("uri"))
         "local_clear" -> clear()
         "local_playing" -> {
             playing = request.optBoolean("playing")
@@ -132,8 +138,51 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         index.data.entries.forEach { files.add(Listed(it.path, "video", it.size, it.modified, it.added)) }
         index.data.items.forEach { files.add(Listed(it.path, it.kind, it.size, it.modified, it.added)) }
         val state = JSONObject().put("built", index.data.built).put("locations", locations().size)
-        scan.get()?.let { state.put("scan", progress(it)) }
+        scan.get()?.takeIf { !it.quiet }?.let { state.put("scan", progress(it)) }
+        refresh()
         return files to state
+    }
+
+    /** Files deleted or moved outside the app stayed listed until the user updated the library, and
+     *  opening one failed. Entering either view now compares the recorded folders
+     *  with the disk in the background, and only a difference starts an update, without a word. */
+    private fun refresh() {
+        val app = context() ?: return
+        if (closed.get() || playing || updatesStopped || scan.get() != null || !allFiles(app) || index().data.built == 0L || locations().isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        if (refreshed != 0L && now - refreshed < REFRESH_MS) return
+        if (!refreshing.compareAndSet(false, true)) return
+        refreshed = now
+        try {
+            scans.execute {
+                try {
+                    val stop = { closed.get() || playing || scan.get() != null }
+                    val data = index().data
+                    val changed = LocalLibraryChanges.check(data, stop).total > 0 ||
+                        LocalLibraryScanner.merge(locations()).any { path -> data.locations.none { it.path == path } }
+                    // Cut short by playback: the next visit looks again.
+                    if (stop()) refreshed = 0L else if (changed) startScan(quiet = true)
+                } catch (_: Exception) {
+                } finally { refreshing.set(false) }
+            }
+        } catch (_: Exception) { refreshing.set(false) }
+    }
+
+    /** True when a listed file is certainly no longer where it was. Internal storage only: a card or
+     *  drive may just be unplugged, and asking a sleeping disk would hold the caller up. */
+    fun gone(uri: String): Boolean {
+        val path = LocalLibraryIndex.filePath(uri) ?: return false
+        val app = context() ?: return false
+        @Suppress("DEPRECATION")
+        val storage = Environment.getExternalStorageDirectory().absolutePath
+        return !closed.get() && path.startsWith("$storage/") && allFiles(app) && missing(path)
+    }
+
+    /** Takes a file the user just found gone off the library. */
+    private fun forget(uri: String): JSONObject {
+        val removed = gone(uri)
+        if (removed) fileChanged(LocalLibraryIndex.filePath(uri)!!, null)
+        return JSONObject().put("uri", uri).put("removed", removed)
     }
 
     /** The usual media folders of internal storage that exist. */
@@ -146,7 +195,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     fun fileMoved(old: String, to: String?, size: Long, modified: Long) = synchronized(lock) {
         if (closed.get()) return@synchronized
         val index = index()
-        val next = index.data.moved(old, to, size, modified)
+        val next = edits.apply(index.data) { it.moved(old, to, size, modified) }
         if (next === index.data) return@synchronized
         current = LocalLibraryIndex(next, index.favorites)
         write("index.json", next.json().toString())
@@ -157,25 +206,10 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         if (closed.get()) return
         synchronized(lock) {
             val index = runCatching { index() }.getOrNull() ?: return
-            val data = index.data
-            if (folder) {
-                val inside = { path: String -> path.startsWith("$old/") }
-                if (data.entries.none { inside(it.path) } && data.items.none { inside(it.path) }) return
-                val next = data.copy(entries = data.entries.filterNot { inside(it.path) }, items = data.items.filterNot { inside(it.path) })
-                runCatching { write("index.json", next.json().toString()) }
-                current = LocalLibraryIndex(next, index.favorites)
-                return
-            }
-            val entry = data.entries.firstOrNull { it.path == old }
-            val item = data.items.firstOrNull { it.path == old }
-            if (entry == null && item == null) return
-            var items = data.items.filter { it.path != old }
-            if (renamed != null) {
-                val file = File(renamed)
-                val kind = item?.kind ?: "video"
-                items = items + LocalItem(renamed, (entry?.location ?: item!!.location), file.lastModified(), file.length(), entry?.added ?: item!!.added, kind)
-            }
-            val next = data.copy(entries = data.entries.filter { it.path != old }, items = items)
+            val file = renamed?.let(::File)
+            val size = file?.length() ?: 0; val modified = file?.lastModified() ?: 0
+            val next = edits.apply(index.data) { it.changed(old, renamed, size, modified, folder) }
+            if (next === index.data) return
             runCatching { write("index.json", next.json().toString()) }
             current = LocalLibraryIndex(next, index.favorites)
         }
@@ -197,7 +231,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                     .put("videos", index.data.entries.count { it.location == path && it.category != "extra" })
                     .put("files", index.data.entries.count { it.location == path } + index.data.items.count { it.location == path })
             }))
-        scan.get()?.let { result.put("scan", progress(it)) }
+        scan.get()?.takeIf { !it.quiet }?.let { result.put("scan", progress(it)) }
         result.put("covers", coverState(app))
         // Opening the folders page finishes pictures an earlier pass left, unless the user stopped them.
         if (!playing && scan.get() == null) makeFrames()
@@ -303,22 +337,27 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             .put("folders", JSONArray(names.map { JSONObject().put("path", "$path/$it").put("name", it) })).put("all_files", allFiles(app))
     }
 
-    private fun startScan() {
+    private fun startScan(quiet: Boolean = false) {
         if (closed.get()) return
         mediaRequire(allFiles(app()), "Media access needed")
         val targets = locations()
         mediaRequire(targets.isNotEmpty(), "Choose a folder")
-        val job = Scan()
-        if (!scan.compareAndSet(null, job)) return
+        val job = Scan(quiet)
+        while (!scan.compareAndSet(null, job)) {
+            val running = scan.get() ?: continue
+            // Asked for by the user while a quiet one runs: that one gives way to an update that shows.
+            if (quiet || !running.quiet) return
+            if (scan.compareAndSet(running, job)) { running.cancelled.set(true); break }
+        }
         try {
             scans.execute { run(job, targets) }
         } catch (error: Exception) { scan.compareAndSet(job, null); throw MediaServerFailure("Server unavailable") }
-        event("local_scan", JSONObject().put("scan", progress(job)))
+        if (!quiet) event("local_scan", JSONObject().put("scan", progress(job)))
     }
 
     private fun run(job: Scan, targets: List<String>) {
         val started = System.currentTimeMillis()
-        val previous = runCatching { index() }.getOrNull()
+        val previous = synchronized(lock) { edits.begin(); runCatching { index() }.getOrNull() }
         var outcome = "failed"
         var detail = JSONObject()
         try {
@@ -328,44 +367,39 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                 progress = { value ->
                     job.progress = value
                     val now = System.currentTimeMillis()
-                    if (now - job.lastEmit >= 500) { job.lastEmit = now; event("local_scan", JSONObject().put("scan", progress(job))) }
+                    if (!job.quiet && now - job.lastEmit >= 500) { job.lastEmit = now; event("local_scan", JSONObject().put("scan", progress(job))) }
                 })
-            val built = scanner.scan(targets)
+            val scanned = scanner.scan(targets)
             synchronized(lock) {
                 if (job.cancelled.get() || closed.get()) throw LocalLibraryScanner.Cancelled()
+                val now = index()
+                val next = now.rebuilt(scanned, edits)
+                val built = next.data
                 write("index.json", built.json().toString())
-                val before = previous?.data?.let { old -> old.entries.map { it.path } + old.items.map { it.path } }?.toSet().orEmpty()
+                val before = (now.data.entries.map { it.path } + now.data.items.map { it.path }).toSet()
                 val after = (built.entries.map { it.path } + built.items.map { it.path }).toSet()
                 detail = JSONObject().put("added", (after - before).size).put("removed", (before - after).size)
                     .put("videos", built.entries.count { it.category != "extra" }).put("files", built.entries.size + built.items.size)
-                current = LocalLibraryIndex(built, previous?.favorites.orEmpty())
+                current = next
             }
             outcome = "done"
         } catch (_: LocalLibraryScanner.Cancelled) { outcome = "cancelled" }
         catch (_: InterruptedException) { outcome = "cancelled" }
         catch (_: Exception) { outcome = "failed" }
         finally {
+            synchronized(lock) { edits.end() }
+            // Counted from the end: the list read again after a long update must not start the next one.
+            refreshed = SystemClock.elapsedRealtime()
             scan.compareAndSet(job, null)
             if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruLocalLibrary",
-                "scan $outcome locations=${targets.size} folders=${job.progress.folders} found=${job.progress.found} ms=${System.currentTimeMillis() - started}")
-            if (!closed.get()) event("local_scan_end", detail.put("outcome", outcome))
+                "scan $outcome quiet=${job.quiet} locations=${targets.size} folders=${job.progress.folders} found=${job.progress.found} ms=${System.currentTimeMillis() - started}")
+            if (!closed.get() && (!job.quiet || outcome == "done")) event("local_scan_end", detail.put("outcome", outcome).put("quiet", job.quiet))
             if (outcome == "done") makeFrames()
         }
     }
 
     private fun event(state: String, body: JSONObject) {
         emit(0, body.put("source", "medialib").put("server_id", LocalLibraryIndex.SERVER).put("state", state).toString())
-    }
-
-    private fun check(cancelled: () -> Boolean): JSONObject {
-        val index = index()
-        if (index.data.built == 0L) return JSONObject().put("added", 0).put("removed", 0).put("updated", 0).put("unavailable", 0).put("total", 0)
-        val known = index.data.locations.map { it.path }.toSet()
-        val summary = LocalLibraryChanges.check(index.data, cancelled)
-        // A folder chosen since the last update counts as new until it is scanned.
-        val fresh = locations().count { it !in known }
-        return JSONObject().put("added", summary.added).put("removed", summary.removed).put("updated", summary.updated)
-            .put("unavailable", summary.unavailable).put("new_locations", fresh).put("total", summary.total + fresh)
     }
 
     private fun clear(): JSONObject {
@@ -616,6 +650,10 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         const val FOLDER = "library://all"
         /** How long a page waits for a picture the background pass has not made yet. */
         const val FRAME_WAIT_MS = 2500L
+        /** Entering the library again within this time does not look at the disk again. */
+        const val REFRESH_MS = 60_000L
+        /** Certainly not there: a file that cannot be looked at is not missing. */
+        fun missing(path: String) = java.nio.file.Files.notExists(File(path).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
         /** Rest after each background picture, as long as it took within these bounds: half the time at most. */
         const val REST_MIN_MS = 150L
         const val REST_MAX_MS = 3000L

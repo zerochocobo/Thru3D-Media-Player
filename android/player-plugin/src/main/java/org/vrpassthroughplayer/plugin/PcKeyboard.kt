@@ -3,7 +3,7 @@ package org.vrpassthroughplayer.plugin
 import android.view.InputDevice
 import android.view.KeyEvent
 
-/** Physical keyboard only. The app's IME, XR buttons, remotes and gamepad have separate owners.
+/** External keyboards and the PC key panel track their own presses. The IME sends text separately.
  * Track physical presses so losing focus or unplugging a keyboard cannot strand a modifier on the PC. */
 internal class PcKeyboard(
     private val send: (Int, Boolean, Int) -> Unit = { vk, down, mods ->
@@ -12,6 +12,7 @@ internal class PcKeyboard(
 ) {
     private val keyboards = mutableSetOf<Int>()
     private val held = linkedSetOf<Pair<Int, Int>>()
+    private val panel = linkedSetOf<Int>()
     private var requested = false
     private var focused = true
 
@@ -24,7 +25,10 @@ internal class PcKeyboard(
 
     @Synchronized fun focus(active: Boolean) {
         focused = active
-        if (!active) release()
+        if (!active) {
+            release()
+            releasePanel()
+        }
     }
 
     @Synchronized fun device(id: Int, keyboard: Boolean) {
@@ -42,14 +46,30 @@ internal class PcKeyboard(
 
     private fun transmit(code: Int, down: Boolean) {
         var modifiers = if (extended(code)) 16 else 0
-        for ((_, key) in held) modifiers = modifiers or when (key) {
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 1
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 2
-            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 4
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 8
-            else -> 0
-        }
+        for ((_, key) in held) modifiers = modifiers or modifier(virtualKey(key))
         send(virtualKey(code), down, modifiers)
+    }
+
+    // The panel sends Win32 virtual keys while physical keyboard routing is suspended.
+    @Synchronized fun panelKey(vk: Int, down: Boolean) {
+        if (vk !in 1..255 || (down && !focused)) return
+        val changed = if (down) panel.add(vk) else panel.remove(vk)
+        if (!changed) return
+        var modifiers = if (vk in 0x21..0x28 || vk == 0x2d || vk == 0x2e) 16 else 0
+        for (key in panel) modifiers = modifiers or modifier(key)
+        send(vk, down, modifiers)
+    }
+
+    @Synchronized fun releasePanel() {
+        for (vk in panel.toList().asReversed()) panelKey(vk, false)
+    }
+
+    private fun modifier(vk: Int) = when (vk) {
+        0xa0, 0xa1 -> 1
+        0xa2, 0xa3 -> 2
+        0xa4, 0xa5 -> 4
+        0x5b, 0x5c -> 8
+        else -> 0
     }
 
     fun capture(event: KeyEvent): Boolean {

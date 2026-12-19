@@ -6,6 +6,10 @@ const Info := preload("res://scripts/toolbox/pc_stream_info.gd")
 signal passthrough_changed
 signal gamepad_claimed
 const TABS := ["General","2D to 3D","AI passthrough","Info","Window"]
+const MENU_PAGES := ["controls","settings"]
+const HAND_LOCK := 79
+const HandLockIndicator := preload("res://scripts/hand_lock_indicator.gd")
+const PcKeyboard := preload("res://scripts/toolbox/pc_keyboard.gd")
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
 var _scene_key := ""
@@ -18,9 +22,7 @@ const STATS_TITLE := "Show live stream info on screen"
 const RATES := [15,8,30,50]
 const MATTE_HINT := "Turn off AI passthrough to control the PC"
 const TextEntry := preload("res://scripts/system_text_input.gd")
-const Layout := preload("res://scripts/ray_keyboard_layout.gd")
-const KEYS := preload("res://scripts/library_menu.gd").KEYS
-const SYMBOLS := preload("res://scripts/library_menu.gd").SYMBOLS
+const ChineseInput := preload("res://scripts/chinese_input.gd")
 const DRAG_HOLD_MS := 160
 const DRAG_CONFIRM_MS := 40
 const CLICK_SETTLE_MS := 100
@@ -34,7 +36,6 @@ const MOUSE_HINT := "Left button: Trigger     Right button: A/X     Wheel: Stick
 const WINDOW_HINT := "Move: Grip    Distance: Grip + stick ↑↓    Size: Grip + stick ←→    Menu: B/Y"
 const CINEMA_HINT := "Menu: B/Y"
 const SITES := [
-	["Original Moonlight", "https://moonlight-stream.org/"],
 	["Sunshine", "https://sunshine.lizardbyte.dev/"],
 	["Nightfall Meteor", "https://nightfallvr.com/"],
 	["Apollo", "https://github.com/ClassicOldSong/Apollo"],
@@ -63,7 +64,9 @@ var _library: Node
 var platform: Object
 var screen: MeshInstance3D
 var entry := TextEntry.new(self)
+var _ime_resume_delay := 0.0
 var state := ""
+var _scene_return := "controls"
 var data := {}
 var endpoint := {}
 var epoch := -1
@@ -79,8 +82,6 @@ var offset := 0
 var ip := ""
 var port := ""
 var editing_port := false
-var shift := false
-var symbols := false
 var _poll_due := 0
 var _signature := ""
 var _closing := ""
@@ -102,6 +103,9 @@ const PAD_WAIT := "Release all buttons and center both sticks"
 const PAD_ERROR := "Could not forward gamepad input"
 var _pad := Pad.ABSENT
 var move_handle: Node3D
+var hand_lock: RefCounted
+var _hand_lock_ring: MeshInstance3D
+var passthrough_window: RefCounted
 var _grip := preload("res://scripts/interface_move.gd").new()
 const Corners := preload("res://scripts/projection_corners.gd")
 var _corners := Corners.new()
@@ -127,8 +131,13 @@ var _output_frames := 0
 var _warn := ""
 var _copied := -1
 
-# Like the other standalone tools, keep the library's footer off these popups.
-func _place_device_status(_centre: Vector2) -> void: pass
+# The crop strip belongs to the picture. Keep its drag area clear of menu controls.
+func _place_device_status(centre: Vector2) -> void:
+	if state in MENU_PAGES:
+		super(centre)
+	elif device_status:
+		device_status.free()
+		device_status = null
 
 func _ready() -> void:
 	super._ready()
@@ -142,6 +151,8 @@ func _ready() -> void:
 
 func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	_library = library
+	# Share the editor watched by PICO's system-keyboard dismissal handler.
+	if library: entry = library.system_text_input
 	platform = plugin
 	screen.preferences.load_preferences()
 	var config: ConfigFile = get_parent().settings
@@ -199,13 +210,41 @@ func _place() -> void:
 		var head: Variant = get_parent()._head_pose()
 		if head != null: global_transform = head * Transform3D(Basis.IDENTITY, Vector3(0, -.05, -1.4))
 	global_basis = global_basis.orthonormalized().scaled(Vector3.ONE * .84)
+	placement_changed.emit()
+
+# Scene, screen style, hall selection and scene settings all open the same menu.
+# Yield the pointer and keep presenting frames until that menu (or its picker) closes.
+func suspend_for_scene() -> void:
+	if not active or not visible or state not in MENU_PAGES: return
+	_scene_return = state
+	_release_all()
+	dismiss()
+	screen.shade.hide()
+	state = "scene"
+
+func _close_scene() -> void:
+	if state != "scene": return
+	if _library and _library.visible: _library.dismiss()
+	get_parent().scenery_menu.dismiss()
+
+func sync_scene() -> void:
+	if not active or not screen.visible or _scene_key.is_empty() or state == "select": return
+	var key := "window_" + str(get_parent().pc_window_scene()).sha256_text()
+	if key == _scene_key: return
+	_scene_key = key
+	_restore_window()
+	if visible:
+		_place()
+		refresh()
 
 func _panel(next: String) -> void:
 	_route_devices(false)
+	if state == "keyboard": _close_keyboard()
 	if next != state: _hide_move_handle()
 	screen.stats_label.hide()
 	if _library and next in ["list","scanning","checking","error","manual","guide","forget","confirm","pin","apps"]:
 		if active:
+			_close_scene()
 			dismiss()
 			_clear_layout()
 			active = false
@@ -219,7 +258,7 @@ func _panel(next: String) -> void:
 	if not visible or state == "select": _place()
 	state = next
 	offset = 0
-	screen.shade.visible = next in ["controls","keyboard"] and not screen.matte
+	screen.shade.visible = next == "controls" and not screen.matte
 	visible = true
 	refresh()
 
@@ -268,8 +307,8 @@ func _release_all() -> void:
 func _stop(next: String) -> void:
 	_route_devices(false)
 	_release_all()
-	if state == "style": get_parent().scenery_menu.dismiss()
-	entry.cancel()
+	_close_scene()
+	_close_keyboard()
 	_before_pick.clear()
 	screen.hide()
 	screen.hide_layers()
@@ -382,7 +421,7 @@ func _live(first_frame := false) -> void:
 		get_parent()._clear_vr_passthrough_input()
 		active = true
 	_readouts.clear()
-	entry.cancel()
+	_close_keyboard()
 	_release_all()
 	state = "live"
 	_route_devices(get_parent()._input_focused())
@@ -429,7 +468,6 @@ func _controls(reason := "return", source := "") -> void:
 		DiagnosticLog.record("pc_ui",{"epoch":epoch,"action":"controls","reason":reason,
 			"input":source if source else _input_mode,"projected":not screen.cinema.is_empty(),"matte":screen.matte})
 	_release_all()
-	entry.cancel()
 	_legend_until = 0
 	screen.legend("", ui_font())
 	_panel("controls")
@@ -500,6 +538,8 @@ func _finish_pick(apply: bool) -> void:
 	_before_pick.clear()
 	screen.resize()
 	_mode(previous,matte)
+	# A pending scene load may have completed while the crop strip owned the picture.
+	if _library and state == "live": sync_scene()
 
 func _restore_desktop() -> void:
 	if screen.crop == Screen.FULL: return
@@ -519,7 +559,7 @@ func tick(delta: float) -> void:
 	if not active: return
 	_route_devices(state == "live" and get_parent()._input_focused())
 	if get_parent().has_method("pc_input_mode"): _input_help(get_parent().pc_input_mode())
-	if state in ["live","controls","keyboard","settings","style","select"]:
+	if state in ["live","controls","keyboard","settings","scene","select"]:
 		var was_switched: bool = screen.switched
 		var waiting: bool = screen.waiting_for_matte()
 		var issue: String = screen.present()
@@ -530,21 +570,40 @@ func tick(delta: float) -> void:
 		_sync_room()
 		if state == "live": _tick_legend(now)
 		if issue == "depth":
-			if state == "style": get_parent().scenery_menu.dismiss()
+			_close_scene()
 			_mode(0)
 			if state == "live":
 				_warn = ERRORS.depth
 				_controls("effect_failed")
 		elif not issue.is_empty(): _stop(issue)
 	if not get_parent()._input_focused():
+		# Some system keyboards return XR focus without submitting or sending Back.
+		# Allow queued text events to arrive before discarding an unconfirmed draft.
+		if state == "keyboard" and entry.active("pc") and not entry.custom: _ime_resume_delay = .25
+		if state == "keyboard" and ChineseInput.active():
+			for hand in ["left_hand","right_hand"]: ChineseInput.popup.cancel_pointer(hand)
+			if ChineseInput.popup.key_layout: ChineseInput.popup.key_layout.clear_modifiers(ChineseInput.popup)
 		_release_all()
 		clear_pointer_visuals()
 		return
+	if state == "keyboard":
+		if ChineseInput.active(): get_parent()._update_eye_move_handle()
+		elif not entry.active("pc"): _live()
+		elif _ime_resume_delay > 0:
+			_ime_resume_delay -= delta
+			if _ime_resume_delay <= 0: _live()
+		return
+	if passthrough_window and passthrough_window.drawing():
+		_hide_move_handle()
+		return
 	if _update_move_handle(): return
-	if state == "style":
-		if not get_parent().scenery_menu.visible: _controls()
-		else:
-			for hand in ["left_hand","right_hand"]: get_parent()._update_menu_pointer(hand)
+	if state == "scene":
+		var app := get_parent()
+		if app._active_menu():
+			for hand in ["left_hand","right_hand"]: app._update_menu_pointer(hand)
+		elif app._cinema_interaction_owns():
+			app._process_cinema_move_stick(app._stick(app.left_controller),app._stick(app.right_controller),delta)
+		else: _panel(_scene_return)
 		return
 	if state == "select":
 		_point(delta)
@@ -571,8 +630,8 @@ func _handle_target() -> Node3D:
 	var root := get_parent()
 	if not root._eye_handle_offered(): return null
 	if state == "live": return screen if screen.move_dot_point() != null else null
-	var panel: Node3D = root.scenery_menu if state == "style" else self
-	return panel if panel.is_visible_in_tree() and not panel.space_locked() else null
+	var panel: Node3D = root._active_menu() if state == "scene" else self
+	return panel if panel and panel.is_visible_in_tree() and not panel.space_locked() else null
 
 func _handle_ray(target: Node3D, hand: String) -> Variant:
 	var root := get_parent()
@@ -587,7 +646,7 @@ func _handle_ray(target: Node3D, hand: String) -> Variant:
 
 func _take_move_handle(hand: String) -> bool:
 	if not move_handle or not move_handle.visible or move_handle.held or not _grip.capture.is_empty(): return false
-	if _pinch != "" or not _buttons_down.is_empty() or _first.is_finite() or not fields.capture.is_empty(): return false
+	if _pinch != "" or not _buttons_down.is_empty() or _first.is_finite() or not fields.capture.is_empty() or footer_captured(): return false
 	var target: Node3D = move_handle.menu
 	if not target or target != _handle_target(): return false
 	var ray: Variant = _handle_ray(target,hand)
@@ -868,9 +927,16 @@ func _begin_grip(hand: String, uv: Vector2) -> void:
 
 func press_action(hand: String, action: String) -> void:
 	if not get_parent()._input_focused(): return
+	if hand_lock and hand_lock.blocked(hand): return
 	if action not in ["trigger_click","grip_click","ax_button","by_button","menu_button"]: return
+	if passthrough_window and passthrough_window.drawing():
+		get_parent()._pointer_window_draw("menu_button" if action == "by_button" else action,hand)
+		return
 	if _grip.capture.get("dot",false): return
 	if action in ["by_button","menu_button"]: _back(action); return
+	if state == "keyboard":
+		if ChineseInput.active(): get_parent()._press_keyboard(hand,action)
+		return
 	if action == "trigger_click" and _take_move_handle(hand): return
 	if state == "select":
 		if _first.is_finite() or action != "trigger_click": return
@@ -886,8 +952,10 @@ func press_action(hand: String, action: String) -> void:
 			screen.preview(Rect2())
 		else: get_parent()._update_menu_pointer(hand,true)
 		return
-	if visible or state == "style":
-		if action == "trigger_click": get_parent()._update_menu_pointer(hand, true)
+	if visible or state == "scene":
+		if action == "trigger_click":
+			if state == "scene" and not get_parent()._active_menu(): _panel(_scene_return)
+			else: get_parent()._update_menu_pointer(hand, true)
 		return
 	if state != "live" or not _grip.capture.is_empty() or not _corner_drag.is_empty(): return
 	if _pinch != "": return
@@ -941,6 +1009,13 @@ func press_action(hand: String, action: String) -> void:
 		_send(1, button, 1)
 
 func release_action(hand: String, action: String) -> void:
+	if hand_lock and (hand_lock.blocked(hand) or (action == "trigger_click" and hand_lock.release(hand))): return
+	if state == "keyboard":
+		if ChineseInput.active(): ChineseInput.popup.release_action(hand,action)
+		return
+	if passthrough_window and passthrough_window.drawing():
+		if action == "trigger_click" and passthrough_window.draw_hand == hand: get_parent()._finish_window_draw(hand)
+		return
 	if not _corner_drag.is_empty():
 		if hand == _pointer_hand and action == "trigger_click": _end_corner()
 		return
@@ -949,13 +1024,16 @@ func release_action(hand: String, action: String) -> void:
 			if move_handle.menu == screen and _grip.capture.moved: _save_window()
 			_grip.cancel()
 		return
-	if action == "trigger_click" and state in ["style","settings"]:
+	if action == "trigger_click" and (state == "scene" or state in MENU_PAGES):
 		var ray: Variant = get_parent()._ray(hand)
-		var owner: Object = get_parent().scenery_menu if state == "style" else fields
 		var start: Vector3 = ray[0] if ray != null else Vector3.ZERO
 		var direction: Vector3 = ray[1] if ray != null else Vector3.ZERO
-		if state == "style": owner.release_pointer(hand,start,direction,ray != null)
-		else: owner.release(hand,start,direction,ray != null)
+		if state == "scene":
+			var panel: Node = get_parent()._active_menu()
+			if panel: panel.release_pointer(hand,start,direction,ray != null)
+		else:
+			_release_footer(hand,start,direction,ray != null)
+			if state == "settings": fields.release(hand,start,direction,ray != null)
 		return
 	if hand != _pointer_hand: return
 	if action == "trigger_click" and _pinch == hand:
@@ -996,8 +1074,15 @@ func _back(reason := "back") -> void:
 		return
 	match state:
 		"select": _finish_pick(false)
-		"style": get_parent().scenery_menu.navigate_back()
-		"live","keyboard","settings": _controls(reason)
+		"scene":
+			var panel: Node = get_parent()._active_menu()
+			if panel:
+				if not panel.navigate_back(): panel.dismiss()
+			elif get_parent()._cinema_interaction_owns(): get_parent()._cinema_request_interaction("watch")
+		"keyboard":
+			if ChineseInput.active(): ChineseInput.popup.navigate_back()
+			else: _live()
+		"live","settings": _controls(reason)
 		"controls": _warn = ""; _live()
 		"manual","guide","forget","confirm","pin","apps": _command("scan")
 		_: _stop("exit")
@@ -1052,21 +1137,38 @@ func _pad_status(value: int, now: int) -> void:
 		_controls("gamepad_return")
 	elif state == "controls": refresh()
 
+func set_hand_lock_progress(value: float) -> void:
+	if not is_instance_valid(_hand_lock_ring): return
+	_hand_lock_ring.visible = value > 0
+	_hand_lock_ring.material_override.set_shader_parameter("progress", value)
+
+func hand_lock_changed(resume: bool) -> void:
+	if state != "controls": return
+	if resume: _live()
+	else: refresh()
+
+func cancel_pointer(hand: String) -> void:
+	super(hand)
+	# Don't interrupt a physical mouse or the other controller when a hand is blocked.
+	if hand == _pointer_hand and (_pinch != "" or not _buttons_down.is_empty() or not _corner_drag.is_empty() \
+			or not _grip.capture.is_empty() or _first.is_finite()):
+		_release_all()
+
 func _stream_panel() -> void:
 	_set_backdrop(Vector2(1.22,.748))
 	_icon("desktop",Vector3(-.528,.291,.005),.054,ACCENT)
 	var title := str(data.get("name","PC")).left(22)
 	var pad := _pad != Pad.ABSENT
 	var label := _caption(title,Vector2(-.465,.314 if pad else .291),22 if pad else 24)
-	var limit := .34 if pad else .57
+	var limit := .22 if pad else .46
 	if label.get_aabb().size.x > limit: set_label_size(label,18)
 	while label.text.length() > 4 and label.get_aabb().size.x > limit:
 		label.text = label.text.left(label.text.length()-2) + "…"
-	_caption(PROFILES[playing_profile],Vector2(-.465,.267) if pad else Vector2(.145,.291),17,true)
+	_caption(PROFILES[playing_profile],Vector2(-.465,.267) if pad else Vector2(.03,.291),17,true)
 	if pad:
 		var remote := _pad == Pad.REMOTE
 		var caption := "Gamepad · PC" if remote else "Gamepad · Headset"
-		_button(77,I18n.t(caption),Vector2(.062,.291),Vector2(.332,.084),true,"",remote)
+		_button(77,I18n.t(caption),Vector2(-.053,.291),Vector2(.332,.084),true,"",remote)
 		var button: Dictionary = _buttons.back()
 		button.caption_grown = true
 		var text: Label3D = button.node.get_child(0)
@@ -1075,6 +1177,14 @@ func _stream_panel() -> void:
 		text.position.x = .03
 		_icon("gamepad",Vector3(-.123,0,.005),.053,button.foreground,button.node)
 		_tips[77] = I18n.t(PAD_RETURN if remote else "Send gamepad input to PC")
+	var locked: bool = hand_lock != null and hand_lock.effective()
+	_glyph(HAND_LOCK,"hand_locked" if locked else "hand_unlocked",Vector2(.186,.291),.083,true,
+		I18n.t("Unlock hand gestures" if locked else "Lock hand gestures"))
+	_buttons.back().foreground = UiTheme.color("active_ink") if locked else MUTED
+	_hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,.09)
+	_hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
+	_hand_lock_ring.set_meta("menu_eye_buffer",true)
+	_hand_lock_ring.visible = false
 	_glyph(76,"ambient_light",Vector2(.301,.291),.083,not screen.matte,I18n.t("Screen style"))
 	_glyph(75,"settings",Vector2(.416,.291),.083,true,I18n.t("Settings"))
 	_glyph(CLOSE,"close",Vector2(.531,.291),.083,true,I18n.t("Close"))
@@ -1101,9 +1211,20 @@ func _stream_panel() -> void:
 	_row(67,"Disconnect",-.297,-.302,.515)
 	_row(1,"Continue",.297,-.302,.515,true)
 
+func has_pointer_capture() -> bool:
+	return footer_captured() or not fields.capture.is_empty() or _first.is_finite() or not _grip.capture.is_empty()
+
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if state == "settings" and fields.press(hand,origin,direction,tracked): return true
 	return super(hand,origin,direction,tracked)
+
+func _activate_hit(hit: Dictionary) -> void:
+	# A gaze pinch may have latched an earlier ray. Only the live aim may start a hold,
+	# and a missed hold must never fall through to the controller's one-click toggle.
+	if hit.target == HAND_LOCK and hand_lock and hand_lock.bare(hit.hand):
+		hand_lock.press("trigger_click",hit.hand)
+		return
+	super(hit)
 
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	super(hand,origin,direction,tracked)
@@ -1327,21 +1448,48 @@ func _draw() -> void:
 	if state == "controls": _stream_panel(); return
 	if state == "settings": _settings(); return
 	_set_backdrop(Vector2(1.52,1.02))
-	if state != "keyboard":
-		Setup.new().draw(self,self)
-		return
-	_glyph(1,"back",Vector2(-.655,.414),.084,true,I18n.t("Back"))
-	_caption(I18n.t("Keyboard"),Vector2(-.568,.414),28)
-	_glyph(CLOSE,"close",Vector2(.655,.414),.084,true,I18n.t("Close"))
-	for i in 4: _row(70+i,["Esc","Tab","Enter","System keyboard"][i],[-.48,-.24,0,.4][i],.235,[.21,.21,.21,.51][i])
-	Layout.draw(self,500,540,true,shift,symbols,Vector2(-.16,.152))
+	Setup.new().draw(self,self)
 
-func _key(code: int) -> void:
-	_send(3,code,1)
-	_send(3,code,0)
+static func use_chinese_keyboard(model: String) -> bool:
+	var id := model.to_lower().replace(" ","").replace("-","").replace("_","")
+	return ChineseInput.quest and ChineseInput.enabled() and id in ["quest3","oculusquest3","metaquest3"]
 
-func _type(value: String) -> void:
-	if state == "keyboard": _send(4,0,0,value.left(512))
+func _open_keyboard() -> void:
+	if state != "controls" or screen.matte: return
+	_release_all()
+	dismiss()
+	screen.shade.hide()
+	state = "keyboard"
+	_ime_resume_delay = 0
+	var report: Variant = get_parent().get("android_report")
+	var model := str(report.get("model","")) if report is Dictionary else ""
+	var custom := use_chinese_keyboard(OS.get_model_name() if model.is_empty() else model)
+	ChineseInput.open(self,"pc",_pc_key,_keyboard_active,func(): return "PC",true,
+		not ChineseInput.system_ime_hidden(),PcKeyboard.new(_send,custom))
+
+func _keyboard_active() -> bool: return active and state == "keyboard"
+
+func _close_keyboard() -> void:
+	ChineseInput.close("pc")
+	entry.cancel("pc")
+
+func _pc_key(operation: String, value: String) -> bool:
+	if not _keyboard_active(): return false
+	match operation:
+		"close": _live()
+		"system_keyboard","pinyin":
+			ChineseInput.close("pc")
+			entry.begin("pc","",512,Callable(),_submit_text,Callable(),_keyboard_active,operation == "system_keyboard")
+		"text","paste":
+			var text := _clipboard_text().left(512) if operation == "paste" else value
+			if not text.is_empty(): _send(4,0,0,text)
+		_: return false
+	return true
+
+func _submit_text(value: String) -> void:
+	if not active or state != "keyboard": return
+	if not value.is_empty(): _send(4,0,0,value)
+	_live()
 
 func _clipboard_text() -> String:
 	return DisplayServer.clipboard_get()
@@ -1360,8 +1508,10 @@ func _manual(key: String) -> void:
 
 func _activate(target: int) -> void:
 	match target:
+		HAND_LOCK:
+			if hand_lock and active and state == "controls": hand_lock.set_locked(not hand_lock.effective())
 		CLOSE:
-			if state in ["controls","keyboard","settings"]: _live()
+			if state in MENU_PAGES: _live()
 			elif _closing.is_empty(): _stop("exit")
 		1: _back()
 		2: _command("scan")
@@ -1394,8 +1544,7 @@ func _activate(target: int) -> void:
 			else: _restore_window()
 			_live()
 		63: _restore_window(); _live()
-		66:
-			if not screen.matte: _panel("keyboard")
+		66: _open_keyboard()
 		67: _stop("scan")
 		68: _mode(1-screen.layout,screen.matte)
 		74: _mode(screen.layout,not screen.matte)
@@ -1416,10 +1565,6 @@ func _activate(target: int) -> void:
 			_poll_due = 0
 		76:
 			if screen.matte: return
-			_release_all()
-			dismiss()
-			screen.shade.hide()
-			state = "style"
 			var app := get_parent()
 			app.scenery.open()
 			if app.scenery_menu.visible: app.scenery_menu.styles.enter(app.scenery_menu)
@@ -1433,13 +1578,6 @@ func _activate(target: int) -> void:
 			if tab == 1: _mode(target-94,screen.matte,true)
 			elif tab == 2: _mode(screen.layout,target==95,true)
 		69: _finish_pick(true)
-		70,71,72: _key([27,9,13][target-70])
-		73: entry.begin("pc","",512,Callable(),_type,Callable(),Callable(),true)
-		501: shift = not shift; refresh()
-		502: symbols = not symbols; refresh()
-		503: _type(" ")
-		504: _key(8)
-		505: _type(_clipboard_text())
 		_:
 			if target in range(10,14): profile = target-10; _save("profile",profile); refresh()
 			elif target in range(80,80+SITES.size()):
@@ -1455,7 +1593,3 @@ func _activate(target: int) -> void:
 				endpoint = {"ip":item.ip,"port":int(item.port)}
 				data = item
 				_panel("forget")
-			elif target in range(540,580):
-				var index := target-540
-				var value: String = (SYMBOLS if symbols else KEYS)[index/10][index%10]
-				_type(value.to_upper() if shift else value)

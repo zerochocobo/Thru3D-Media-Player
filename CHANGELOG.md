@@ -4,6 +4,28 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.5 — 2026-12-20
+
+- Added 0°–90° view tilt to ordinary downloaded and locally imported 3D scenes for reclining and lying down. Walking and flying restore a level view.
+- Added a surf volume control to Private Beach, with independent muting and saved settings.
+- Added hand tracking lock to PC streaming to prevent accidental input during games. The control and settings pages now show the shared footer for time, battery, scene and passthrough controls, and eye tracking on Space Pro.
+- Added a movable, standalone PC streaming keyboard with arrow keys, F1–F12, and repeatable Ctrl/Alt/Win/Shift shortcuts. Compatible headsets can also switch to system or built-in Chinese text input.
+- The local media library now checks for file changes in the background, preserving favorites, file edits and home page scroll position when updating. Opening a deleted internal-storage file shows a message and removes it from the list.
+- Clarified PC setup instructions: install and run a streaming host such as Sunshine on the computer. Scene ambient audio is automatically muted during streaming and restored after disconnecting.
+- Improved detection of unmarked 8K VR180 side-by-side videos, reducing incorrect use of flat 2D mode.
+- Automatic 2D-to-3D conversion now applies only to videos up to 4K. For higher resolutions, enable it manually and the choice is remembered per video.
+- Improved switching between landscape and portrait photos with steadier controls and curvature. Magazine controls and loading overlays now fit the pages.
+- Improved the magnifier in single-photo and magazine modes. It starts on the right, faces the viewer, and stays open at the same zoom while navigating photos, comics and PDFs.
+- Improved glowing glass borders, pointing feedback, expand/collapse animations, and transitions between photo batches in Memory fragments.
+- Improved USB drive connections with automatic reconnection attempts and operation retries after connection errors. Canceling one read no longer disrupts other reads.
+- Improved fnOS folder sorting. Folder views default to title order and fully loaded folders support natural numeric sorting.
+- Improved PICO hand-only pointing. With eye tracking off, Space Pro prefers native hand aim, shows the beam between the fingertips, and better handles brief occlusion. PICO 4 series and other compatible models use wrist orientation to assist aiming.
+- Reduced menu processing overhead for smoother menus during demanding playback, such as 2D-to-3D conversion with frame interpolation.
+- Improved frame interpolation at faster playback speeds, up to 2× for 24/25 fps videos and 1.75× for 30 fps videos. An on-screen message indicates unsupported speeds, and interpolation automatically resumes at a supported speed.
+- Fixed frame interpolation failing to resume after being stopped by menu load. It now attempts to resume automatically when the menu closes, with reduced interpolation overhead.
+- Fixed unwanted tilt when opening or switching 360° panorama photos while looking up or down.
+- Fixed some Spatial drawing wrist palette buttons being obscured by hands or controllers.
+
 ## 0.20.4 — 2026-12-19
 
 - Major improvements to Connect to PC pairing reliability. Fixed some connection failures being incorrectly reported as a PC identity change. If a temporary verification failure occurs after the pairing PIN is accepted, retry without restarting the pairing process. Re-pair directly after host authorization is revoked, with clearer error messages.

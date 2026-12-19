@@ -94,11 +94,22 @@ func _run() -> void:
 	var memories: Image = await frame("05-fragments")
 	check(memories.get_data() != wall.get_data(), "Memory view renders different silhouettes and upper-space positions")
 	var first: Dictionary = photo.gallery.cards[0]
+	photo.gallery._process(0.7)
+	var glint: Image = await frame("05a-fragment-light")
+	check(glint.get_data() != memories.get_data(), "Light moves along the glass rims without needing a pointer")
+	var centre := Vector2i(camera.unproject_position(first.pose.origin))
+	check(glint.get_pixelv(centre) == memories.get_pixelv(centre), "Rim highlights leave the photo centre untouched")
 	var ray_origin := camera.global_position + Vector3(-0.2, -0.25, 0)
 	photo.gallery.update_pointer("left_hand", ray_origin, (first.pose.origin - ray_origin).normalized())
+	photo.gallery._process(0.16)
 	var pointed: Image = await frame("05b-fragment-targeted")
-	check(pointed.get_data() != memories.get_data() and photo.gallery._pointers.left_hand.dot.visible, "Targeted fragment renders a traced rim and pointer endpoint")
-	photo.gallery.cancel_pointer("left_hand"); photo.gallery._refresh_visibility()
+	check(pointed.get_data() != glint.get_data() and photo.gallery._pointers.left_hand.dot.visible, "Targeted fragment renders a traced rim and pointer endpoint")
+	photo.gallery.press_pointer("left_hand", ray_origin, (first.pose.origin - ray_origin).normalized())
+	photo.gallery._refresh_visibility()
+	var pressed: Image = await frame("05b-fragment-pressed")
+	check(pressed.get_data() != pointed.get_data(), "Press changes the illuminated edge without moving the fragment")
+	photo.gallery.cancel_pointer("left_hand"); photo.gallery._process(0.16)
+	memories = await frame("05b-fragment-at-rest")
 	var polygon := PackedVector2Array(first.shape)
 	var corner := Vector2.ZERO
 	for point in [Vector2(-0.48,0.48),Vector2(0.48,0.48),Vector2(0.48,-0.48),Vector2(-0.48,-0.48)]:
@@ -108,7 +119,7 @@ func _run() -> void:
 	for index in photo.gallery.cards:
 		if index == 0: continue
 		var card: Dictionary = photo.gallery.cards[index]
-		card.node.visible = false; card.rim.visible = false; card.echo.visible = false
+		card.node.visible = false; card.rim.visible = false
 	var isolated: Image = await frame("05c-fragment-silhouette")
 	var pixel: Vector2 = camera.unproject_position(first.pose * Vector3(corner.x * first.size.x, corner.y * first.size.y, 0))
 	if Rect2(Vector2.ZERO, Vector2(viewport.size)).has_point(pixel):
@@ -178,7 +189,7 @@ func side_separation() -> void:
 		var without_main: Image = await frame(prefix+"-without-main")
 		check(together.get_pixelv(pixel).is_equal_approx(without_main.get_pixelv(pixel)),"The main photo does not cover the side preview in actual rendered pixels")
 		photo.panel.visible = true
-		for card in photo.gallery.cards.values(): card.node.visible = false; card.rim.visible = false; card.echo.visible = false
+		for card in photo.gallery.cards.values(): card.node.visible = false; card.rim.visible = false
 		var main_only: Image = await frame(prefix+"-main-only")
 		var near_edge: Vector3 = main_frame * Vector3(edge.x*.92,0,edge.z*.9)
 		var main_pixel := Vector2i(camera.unproject_position(near_edge))
@@ -208,7 +219,9 @@ func wall_feather() -> void:
 	var hard: Image = await frame("03e-wall-hard-edge-reference")
 	check(feathered.get_pixel(640,360) == hard.get_pixel(640,360), "Wall feathering retains the original photo centre")
 	var background := Vector3(.012,.025,.035)
-	for local in [Vector3(-card.size.x*.5+.025,0,0),Vector3(card.size.x*.5-.025,0,0),Vector3(0,card.size.y*.5-.025,0),Vector3(0,-card.size.y*.5+.025,0)]:
+	# Sample halfway through the actual feather, which is bounded by the short side.
+	var inset: Vector2 = card.size * (Vector2.ONE - feather) * 0.5
+	for local in [Vector3.LEFT * inset.x, Vector3.RIGHT * inset.x, Vector3.UP * inset.y, Vector3.DOWN * inset.y]:
 		var pixel := Vector2i(camera.unproject_position(card.pose * local))
 		var soft := feathered.get_pixelv(pixel); var sharp := hard.get_pixelv(pixel)
 		check(Vector3(soft.r,soft.g,soft.b).distance_to(background) < Vector3(sharp.r,sharp.g,sharp.b).distance_to(background)*.85, "Each wall edge fades into the environment in actual rendered pixels")

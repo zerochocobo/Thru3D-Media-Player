@@ -102,7 +102,41 @@ func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
 				check((control.base_color==menu.SELECTED)==(state[key]==value),"Current choice highlighted "+detail)
 		var light := "cinema_screen_light" if scene=="cinema" else "beach_screen_light"
 		check(target(menu,light,1.0)<0,"Lighting is controlled by screen styles in "+scene)
+		if scene == "private_beach":
+			_beach_volume(menu, state, language)
+		else:
+			check(target(menu,"beach_volume",null,"slider") < 0, "Cinema has no surf slider")
 	state.choice = "cinema"; state.selected = "cinema"; menu.refresh()
+
+func _beach_volume(menu: Node3D, state: Dictionary, language: String) -> void:
+	for photo in [false, true]:
+		state.beach_volume = 60.0
+		state.photo_active = photo
+		if not photo: state.cinema_free_screen = false
+		else: state.erase("cinema_free_screen")
+		menu.refresh()
+		var slider := target(menu,"beach_volume",null,"slider")
+		var detail := language + (" photo" if photo else " video")
+		check(slider >= 0, "Beach surf slider available " + detail)
+		if slider < 0: continue
+		var control: Dictionary = menu.choices.sliders[slider]
+		check(control.span == Vector3(0,100,5) and control.label.text == "60%", "Surf range and percentage " + detail)
+		# The two step buttons share the rail's edges. Allow for float rounding there.
+		var rail: Rect2 = button(menu,slider).rect.grow(-.00001)
+		check(not menu._buttons.any(func(b): return b.target != slider and b.rect.intersects(rail)),
+			"Surf slider clear of other controls " + detail)
+		tap(menu,slider)
+		check(state.beach_volume == 50.0, "Ray hits the middle of the surf slider " + detail)
+		var nudged := []
+		for step in [5.0,-5.0]:
+			for id in menu.choices.targets:
+				var item: Dictionary = menu.choices.targets[id]
+				if item.get("key") == "beach_volume" and item.kind == "nudge" and item.step == step:
+					tap(menu,id)
+					nudged.append(state.beach_volume)
+					break
+		check(nudged == [55.0,50.0], "Surf buttons adjust by five percent " + detail)
+	state.erase("photo_active")
 
 func _seat_chart(menu: Node3D, state: Dictionary) -> void:
 	var data := preload("res://scripts/environments/cinema_blueprint.gd").manifest()

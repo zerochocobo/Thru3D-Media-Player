@@ -11,6 +11,8 @@ extends RefCounted
 ## Sources of 10 to 33 frames a second, as the layer copy's interpolation (LayerCopy.kt).
 const MIN_STEP_US := 30_000
 const MAX_STEP_US := 100_000
+## Frames as they follow each other at the playback speed: to 55 a second a refresh falls between two.
+const MIN_SHOWN_STEP_US := 18_000
 ## Refreshes a pair may come late by: claims fall on Godot's frames, and a pair taken for a depth map
 ## waits for it (Quest 3: 26 to 30 ms).
 const MARGIN_PERIODS := 2.0
@@ -49,6 +51,7 @@ var _depth_windows := -1 # slow windows running; -1: the window after a start
 var depth_share := 1.0
 var _offset_ns := 0.0 # display time minus source time
 var _last_pts := -1
+var _rate := 1.0 # the playback speed the delay was worked out for
 var _next_id := 0
 var _paced := 0
 var _missed := 0
@@ -69,12 +72,16 @@ func clear() -> void:
 ## (-1: none, the picture starts again from this pair: the first one, a seek, a source too fast or slow).
 func push(pts_us: int, display_ns: int, period_ns: int, speed: float) -> Vector2i:
 	var rate := speed if speed > 0.0 else 1.0
-	var step := int((pts_us - _last_pts) / rate) if _last_pts >= 0 else 0
+	var source_step := pts_us - _last_pts if _last_pts >= 0 else 0
+	var step := int(source_step / rate)
 	_last_pts = pts_us
 	var observed := display_ns - pts_us * 1000.0 / rate
 	var id := _next_id
 	_next_id += 1
-	if frames.is_empty() or step < MIN_STEP_US or step > MAX_STEP_US:
+	# At another speed the delay and the offset are the old one's: the picture starts again from this pair.
+	if not is_equal_approx(rate, _rate):
+		_rate = rate; frames = []; delay_ns = 0
+	if frames.is_empty() or not step_fits(source_step, rate):
 		frames = [[id, pts_us]]
 		_offset_ns = observed
 		return Vector2i(id, -1)
@@ -84,6 +91,10 @@ func push(pts_us: int, display_ns: int, period_ns: int, speed: float) -> Vector2
 	if frames.size() >= KEPT: frames.pop_front()
 	frames.append([id, pts_us])
 	return Vector2i(id, before)
+
+## Whether frames this far apart in the source can have pictures between them at a playback speed.
+static func step_fits(source_us: float, rate: float) -> bool:
+	return source_us >= MIN_STEP_US and source_us / rate >= MIN_SHOWN_STEP_US and source_us / rate <= MAX_STEP_US
 
 ## Pairs taken so far.
 func pushed() -> int:

@@ -262,11 +262,8 @@ func set_view_tilt(degrees: int) -> void:
 
 func _pitch_seat(heading: float) -> void:
 	if view_tilt_degrees == 0 and _level_rig_basis == null: return
-	var eye := _camera.global_position
 	if _level_rig_basis == null: _level_rig_basis = _rig.global_basis
-	var right := Basis(Vector3.UP, heading).x
-	_rig.global_basis = Basis(right, -deg_to_rad(view_tilt_degrees)) * _level_rig_basis
-	_rig.global_position += eye - _camera.global_position
+	SeatPlacement.pitch_view(_rig, _camera, _level_rig_basis, Basis(Vector3.UP, heading).x, view_tilt_degrees)
 	if view_tilt_degrees == 0: _level_rig_basis = null
 
 ## Puts the tracked eye back on the chosen seat, facing the screen. Tracking is untouched.

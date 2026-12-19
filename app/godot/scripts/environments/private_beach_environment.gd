@@ -44,7 +44,8 @@ const DAY_HOURS := 9.0
 const NIGHT_HOURS := 21.0
 const DRAG_HIT_DEGREES := 6.0
 const SURF_PATH := "res://environments/private_beach/surf.wav"
-## A bed under the scene, not a soundtrack: quiet, and gone while anything else plays.
+## Keep the original surf level at the same 60% default as the attic rooms.
+const DEFAULT_SURF_VOLUME := 60.0
 const SURF_VOLUME_DB := -24.0
 const SURF_FADE_SECONDS := 1.5
 const HALO_DISTANCE := 300.0
@@ -142,6 +143,7 @@ var _loading_pages: Array[String] = []
 var beach_study: Variant
 var _night_mix := 0.0
 var surf_wanted := false
+var surf_volume := DEFAULT_SURF_VOLUME
 var _surf: AudioStreamPlayer
 var _surf_level := 0.0
 var seats: Dictionary = {}
@@ -346,12 +348,12 @@ func _update_surf(delta: float) -> void:
 	if _surf==null: return
 	var target := 1.0 if surf_wanted and presented else 0.0
 	_surf_level=move_toward(_surf_level,target,delta/SURF_FADE_SECONDS)
-	if _surf_level<=0.0:
+	if _surf_level<=0.0 or surf_volume<=0.0:
 		if _surf.playing: _surf.stream_paused=true
 		return
+	_surf.volume_db=SURF_VOLUME_DB+linear_to_db(_surf_level*surf_volume/DEFAULT_SURF_VOLUME)
 	if not _surf.playing: _surf.play()
 	_surf.stream_paused=false
-	_surf.volume_db=SURF_VOLUME_DB+linear_to_db(_surf_level)
 
 func set_film_color(value: Color) -> void:
 	# Linear-light input, ready for the existing low-frequency film sampler.

@@ -1,5 +1,11 @@
 # Input and viewing controls
 
+## PC controls and hand pointing
+
+During PC streaming, lock hand input to avoid unintended clicks. Drag the floating keyboard into reach and use its arrows, F1–F12 and Ctrl, Alt, Win or Shift keys for repeated shortcuts. Compatible headsets can switch between system and built-in Chinese input. The control and settings pages share the footer for time, battery, scene and passthrough controls.
+
+With eye tracking off, PICO Space Pro prefers the system hand ray between the thumb and index finger. On PICO 4 series and other compatible headsets, wrist orientation helps steer the pointer.
+
 Quest simplified-Chinese input is opt-in and offline. Its compact pinyin keyboard uses the fixed rime-pinyin-simp dictionary retained in third_party/pinyin_simp, plus the explicit project vocabulary in app/godot/input/pinyin_overrides.json. No user typing, learned dictionary, account or history is distributed. Candidate data and little-endian offsets are reproducible with `python tools/Build-ChineseLexicon.py --check`; source AUTHORS, Apache-2.0 LICENSE and modification notices are retained. This is app input UI, not an Android system IME. Address bars use the system keyboard; compatible webpage fields and app naming/search/configuration inputs use the optional keyboard. PICO and OpenXR keep their existing input routes.
 
 Video aspect settings adjust one eye's displayed ratio for supported flat/curved videos and save per video. Cinema curvature is stored separately from ordinary screen curvature and follows a matching bent border. Video and photo 3D position are separately global, not per-file overrides. Photo distance spans0.1–50m, size5–3000%, with separately remembered edge feathering including hard edges. These ranges are controls, not a guarantee of comfort or rendering quality at every extreme/device.

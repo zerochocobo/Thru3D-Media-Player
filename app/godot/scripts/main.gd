@@ -22,6 +22,7 @@ const ServerPlayback := preload("res://scripts/media_server_playback.gd")
 const AlphaEdge := preload("res://scripts/alpha_edge.gd")
 const StickControls := preload("res://scripts/player_stick_controls.gd")
 const HandPointer := preload("res://scripts/hand_pointer.gd")
+const PointerRay := preload("res://scripts/pointer_ray.gd")
 const ControllerPresence := preload("res://scripts/controller_presence.gd")
 const XrFloor := preload("res://scripts/xr_floor.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
@@ -311,6 +312,7 @@ var rvm_status := "RVM benchmark not run"
 var right_controller: XRController3D
 var left_controller: XRController3D
 var hand_pointers := {}
+var _pico_wrist_aim := false
 var controller_presence := ControllerPresence.new()
 var photo_hands := PhotoHandGestures.new()
 var photo_swipe := PhotoPalmSwipe.new()
@@ -668,6 +670,9 @@ func _ready() -> void:
 	pc_desktop = preload("res://scripts/toolbox/pc_desktop.gd").new()
 	pc_desktop.name = "PcDesktop"
 	pc_desktop.move_handle = eye_move_handle
+	pc_desktop.hand_lock = hand_lock
+	pc_desktop.passthrough_window = passthrough_window
+	_connect_session_controls(pc_desktop)
 	add_child(pc_desktop)
 	pc_desktop.passthrough_changed.connect(_update_background)
 	pc_desktop.gamepad_claimed.connect(func(): _apply_external(external_input.release_gamepad()))
@@ -900,6 +905,7 @@ func _ready() -> void:
 	_connect_session_controls(music_menu); add_child(music_menu)
 	scenery_menu = preload("res://scripts/scenery_menu.gd").new()
 	_connect_session_controls(scenery_menu); add_child(scenery_menu)
+	scenery_menu.visibility_changed.connect(func(): if scenery_menu.visible: pc_desktop.suspend_for_scene())
 	scenery = preload("res://scripts/scenery_controller.gd").new(); add_child(scenery)
 	video_menu.expanded_library = recent_menu
 	photo_menu.expanded_library = recent_menu
@@ -924,6 +930,7 @@ func _ready() -> void:
 	menu_composition.register_menu(toolbox)
 	menu_composition.register_menu(pc_desktop)
 	menu_composition.register_companion(ChineseInput.ensure(origin))
+	ChineseInput.popup.visibility_changed.connect(_on_keyboard_visibility_changed)
 	# Menus drawn into the eye buffer (QIYU's sharp menus, or no quad layers) met the scenery's depth
 	# and the web page's tile: seats hid them and the page covered the keyboard (QIYU user,
 	# 2026-11-18). Composition layers always draw above both; keep these above too.
@@ -1012,6 +1019,7 @@ func _ready() -> void:
 		beach_environment.seat_posture = _seat_posture
 		beach_environment.configure(xr_origin, xr_camera)
 		beach_environment.set_hours(_beach_target_hours())
+		beach_environment.beach.surf_volume = _beach_volume()
 		beach_environment.set_screen_light(float(settings.get_value("private_beach", "screen_light", 1.0)))
 		beach_environment.set_low_end(low_end_gpu)
 		beach_environment.beach.handheld_pulse.connect(_beach_handheld_pulse)
@@ -1039,6 +1047,7 @@ func _ready() -> void:
 	if scene_import_script:
 		scene_import = scene_import_script.new()
 		add_child(scene_import)
+		scene_import.view_relocated.connect(_on_import_view_relocated)
 		scene_import.setup(self)
 		scenery.watch_scene_library(scene_import.library)
 		scenery_menu.scene_import = scene_import
@@ -1067,6 +1076,9 @@ func _ready() -> void:
 		hand_trial.start(platform_plugin, OS.has_feature("pico"))
 		gaze_pinch.lands = _gaze_lands
 		gaze_pinch.start(platform_plugin, OS.has_feature("pico"), not bool(settings.get_value("ui", "eye_pointing", true)))
+		# Check the device even if the gaze extension was not requested on this run.
+		_pico_wrist_aim = _pico_build and not display.on_wrong_package() and not (
+			PlatformMethods.supports(platform_plugin, "is_space_pro") and platform_plugin.is_space_pro())
 		# Godot creates trackers at action-set setup, even before a mouse is connected.
 		_mouse_tracker = XRServer.get_tracker(XRMouse.TRACKER) as XRPositionalTracker
 		if OS.has_feature("pico"): Log.record("xr_mouse", {"phase": "start", "tracker": _mouse_tracker != null})
@@ -1353,8 +1365,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			return
 		if photo_active:
 			match event.keycode:
-				KEY_LEFT: if not photo.inspect: photo.navigate(-1)
-				KEY_RIGHT: if not photo.inspect: photo.navigate(1)
+				KEY_LEFT, KEY_RIGHT:
+					var next: bool = event.keycode == KEY_RIGHT
+					if not photo.inspect or _shortcut_allowed("photo_next" if next else "photo_previous"):
+						photo.navigate(1 if next else -1)
 				KEY_SPACE: _toggle_photo_inspect()
 				KEY_R: _reset_picture()
 				KEY_P: photo.cycle_projection()
@@ -1473,7 +1487,7 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 		puzzle_game.button(action, hand, true); return "routed.puzzle_release"
 	controller_bindings.release(hand, action)
 	if ChineseInput.active():
-		if action == "trigger_click": ChineseInput.popup.release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+		ChineseInput.popup.release_action(hand, action)
 		_controller_consumed.erase(hand + "/" + action)
 		return "routed.keyboard_release"
 	if action == "trigger_click" and _vr_release_guard.erase(hand):
@@ -1536,7 +1550,7 @@ func _on_pointer_release(action: String, hand: String) -> void:
 		_vr_release_guard.erase(hand); stick_controls.suspend(); return
 	if action == "trigger_click" and (screen_edit_lock.release(hand) or screen_edit_lock.release_guard(hand)): return
 	if ChineseInput.active():
-		if action == "trigger_click": ChineseInput.popup.release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+		ChineseInput.popup.release_action(hand, action)
 		return
 	if action == "trigger_click" and _vr_release_guard.erase(hand):
 		_controller_consumed.erase(hand + "/" + action)
@@ -2002,9 +2016,9 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		if interface_move.pending(): interface_move.cancel()
 		quick_media_move.shortcut(id)
 		return "routed.shortcut:" + id
-	if not first_press and id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video",
+	if not first_press and id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video", "photo_previous", "photo_next",
 			"mirror_video", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward"]: return "ignored.duplicate_press"
-	if photo_active and photo.inspect and not (id in ["photo_close", "move_photo"] and _shortcut_allowed(id)):
+	if photo_active and photo.inspect and (action == "trigger_click" or not _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
 	var menu := _active_menu()
 	if action == "ax_button" and hand == "right_hand" and first_press and _press_browser_a(menu, hand): return "routed.browser_a"
@@ -2154,7 +2168,11 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if _cinema_interaction_owns() and not _active_menu() and not chord and not id.begins_with("move_"): return "cinema_movement"
 	if not _input_focused(): return "not_focused"
 	if not _inspect_blocked.is_empty(): return "inspect_release_guard"
-	if photo_active and ((photo.inspect and id not in ["photo_close", "move_photo"]) or photo.gallery.has_capture() or not photo_hands.owners.is_empty()): return "photo_capture"
+	if photo_active:
+		if photo.gallery.has_capture() or not photo_hands.owners.is_empty(): return "photo_capture"
+		if photo.inspect and id not in ["photo_close", "move_photo"]:
+			if id not in ["photo_next", "photo_previous"] or not photo.can_turn_with_inspect() or not interface_move.capture.is_empty():
+				return "photo_capture"
 	var menu := _active_menu()
 	if _menu_captured(menu): return "menu_capture"
 	if menu and id in ControllerBindings.FILE_CHORDS: return "menu_owns_playback"
@@ -2326,7 +2344,8 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {},
 	_video_control_tap = {} # Starting a grip cannot leave a deferred trigger tap behind.
 	if photo_active and photo.inspect:
 		var detail: MeshInstance3D = photo._detail
-		if detail and detail.visible and interface_move.begin(hand, input, pose, [{"node": detail, "kind": "detail", "pose": detail.global_transform, "key": "magnifier"}], detail.global_position, head):
+		if detail and detail.visible and interface_move.begin(hand, input, pose, [{"node": detail, "kind": "detail",
+				"pose": detail.global_transform, "key": "magnifier", "upright_facing": true, "face_center": Vector3.ZERO}], detail.global_position, head):
 			stick_controls.suspend()
 		return "handled.magnifier_move" if not interface_move.capture.is_empty() else "blocked.magnifier_move"
 	var targets: Array = []
@@ -2583,12 +2602,13 @@ func _eye_handle_offered() -> bool:
 	# Hands locked out of the page cannot take the dot: none is shown.
 	var free: bool = hand_pointers.keys().any(func(hand: String) -> bool: return _gripless(hand) and not hand_lock.blocked(hand))
 	if not free and not (gaze_pinch.owns_hands() and not hand_lock.effective()): return false
-	if ChineseInput.active() or _vr_passthrough_active() or (puzzle_game and puzzle_game.active): return false
+	if _vr_passthrough_active() or (puzzle_game and puzzle_game.active): return false
 	return not (photo_active and photo.inspect)
 
 ## The menu the eyes may move by the dot under it: the open one, when a grip could move it too.
 func _eye_handle_menu() -> Node3D:
 	if not _eye_handle_offered(): return null
+	if ChineseInput.active(): return ChineseInput.popup
 	# A small window with its bar showing: the dot is under that bar, and goes when the bar does.
 	var small := _pip_dot_window()
 	if small: return small
@@ -2609,6 +2629,20 @@ func _eye_handle_menu() -> Node3D:
 func _update_eye_move_handle() -> void:
 	if recent_menu: recent_menu.web_browser.eyes_point = gaze_pinch.owns_hands()
 	if eye_move_handle == null: return
+	if ChineseInput.active():
+		# The keyboard owns its own placement, even over a browser or a streaming window.
+		var keyboard := ChineseInput.popup
+		var move: Dictionary = keyboard.title_move.capture
+		if move.get("input") == "dot":
+			var hand: String = move.hand
+			if not _input_focused() or not _gripless(hand) or hand_lock.blocked(hand):
+				keyboard.cancel_pointer(hand)
+			else:
+				move["depth_only"] = pinch_reach.axis(hand) == "depth"
+				if move.depth_only: keyboard.title_move.push(pinch_reach.pushed(hand) * REACH_PANEL_GAIN)
+		for hand in ControllerBindings.HANDS: _update_menu_pointer(hand)
+		_place_eye_move_handle(_eye_handle_menu(), keyboard.title_move.capture.get("input") == "dot")
+		return
 	var moving: bool = interface_move.capture.get("eye_handle", false)
 	if interface_move.capture.get("photo_dot", false):
 		photo_magazine_controls.sync()
@@ -2642,6 +2676,9 @@ func _update_eye_move_handle() -> void:
 	for manager in _pip_managers():
 		for item in manager.windows.values(): item.move_dot = offered
 	var menu: Node3D = eye_move_handle.menu if moving else _eye_handle_menu()
+	_place_eye_move_handle(menu, moving)
+
+func _place_eye_move_handle(menu: Node3D, moving: bool) -> void:
 	var rays := {}
 	if menu and not moving:
 		for hand in hand_pointers:
@@ -2729,7 +2766,9 @@ func _eye_handle_press(hand: String) -> bool:
 		return held
 	if eye_move_handle.menu.has_method("begin_dot_move"):
 		var taken: bool = ray != null and eye_move_handle.menu.begin_dot_move(hand, ray[0], ray[1], eye_move_handle.menu.to_global(eye_move_handle.local))
-		Log.record("eye_move_handle", {"hand": hand, "route": "handled.browser_window" if taken else "ignored.browser_window", "menu": "browser"})
+		var keyboard: bool = eye_move_handle.menu == ChineseInput.popup
+		var route := ("handled." if taken else "ignored.") + ("keyboard" if keyboard else "browser_window")
+		Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": "keyboard" if keyboard else "browser"})
 		return taken
 	var route := _begin_interface_move(hand, "trigger_click", {"menu": eye_move_handle.menu, "point": eye_move_handle.local})
 	if route == "handled.interface_move":
@@ -2801,6 +2840,15 @@ func _reveal_ray(hand: String) -> void:
 	_ray_reveal[hand] = true
 	if controller_feedback: controller_feedback.wake(hand)
 
+func _press_keyboard(hand: String, action: String) -> void:
+	if action == "trigger_click":
+		if not _eye_handle_press(hand): _update_menu_pointer(hand, true)
+	elif action == "grip_click":
+		var ray: Variant = _ray(hand)
+		if ray != null: ChineseInput.popup.begin_grip(hand, ray[0], ray[1])
+	elif action in ["by_button", "menu_button"]: ChineseInput.popup.navigate_back()
+	stick_controls.suspend()
+
 func _on_pointer_button(action: String, hand: String) -> void:
 	if pc_desktop and pc_desktop.active:
 		pc_desktop.press_action(hand, action)
@@ -2824,13 +2872,11 @@ func _on_pointer_button(action: String, hand: String) -> void:
 		gaze_pinch.confirm(hand_pointers[hand].source if hand_pointers.has(hand) else "controller",
 			hand_pointers[hand].provider if hand_pointers.has(hand) else "", gaze_pinch.drives(hand))
 	if hand_lock.press(action, hand): return
+	if ChineseInput.active():
+		_press_keyboard(hand, action)
+		return
 	# The mouse has no grip either: its button on the dot under a panel moves the panel.
 	if action == "trigger_click" and hand == MousePointer.HAND and mouse_pointer.owning and _eye_handle_press(hand): return
-	if ChineseInput.active():
-		if action == "trigger_click": _update_menu_pointer(hand, true)
-		elif action in ["by_button", "menu_button"]: ChineseInput.popup.navigate_back()
-		stick_controls.suspend()
-		return
 	if _vr_passthrough_active():
 		if action == "trigger_click":
 			_update_menu_pointer(hand, true)
@@ -2975,21 +3021,30 @@ func _process_main(delta: float) -> void:
 	if toolbox and toolbox.visible:
 		_tick_toolbox(delta)
 		return
+	# These rooms finish loading and align to the viewer after a scene change.
+	if cottage: _tick_cottage(delta)
+	elif not _cottage_pending.is_empty(): _sync_cottage(_cottage_pending[0], _cottage_pending[1])
+	if _cabin_presented and not _cabin_aligned: _enter_christmas_cabin()
 	if pc_desktop and pc_desktop.active:
+		# The stream owns audio even with a menu or keyboard over it. This branch
+		# returns before the normal scene and background music updates below.
+		_sync_background_audio()
+		if beach_environment: beach_environment.set_surf(false)
 		adjustment_grid.hide()
+		_tick_window_passthrough()
+		if _active_menu():
+			if view_follow.enabled: _update_view_follow()
+			_refresh_session_controls()
 		_update_hand_input(delta)
 		pc_desktop.tick(delta)
 		if pc_desktop.active:
-			pc_desktop.screen.apply_style(screen_style.pc,pc_desktop.state in ["live","controls","settings","keyboard","style"])
+			pc_desktop.screen.apply_style(screen_style.pc,pc_desktop.state in ["live","controls","settings","keyboard","scene"])
 			_update_passthrough_relight(delta)
 		stick_controls.suspend()
 		immersive_sticks.suspend()
 		_update_controller_feedback(delta)
 		_sync_display_policy()
 		return
-	if cottage: _tick_cottage(delta)
-	elif not _cottage_pending.is_empty(): _sync_cottage(_cottage_pending[0], _cottage_pending[1])
-	if _cabin_presented and not _cabin_aligned: _enter_christmas_cabin()
 	if _cabin_presented and christmas_cabin:
 		christmas_cabin.tick(delta, background.brightness, _cabin_picture_active() and _film_dark())
 		if _cabin_gifts and not (doodle and doodle.active): _tick_cabin_gifts()
@@ -3100,13 +3155,17 @@ func _process_main(delta: float) -> void:
 		right = Vector2(float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)), 0)
 	_update_corner_hover()
 	_update_flat_grab_stick(left, right, delta)
+	var _ft := FrameTimer.start()
 	_process_sticks(left, right, delta)
+	FrameTimer.stop("main.sticks_and_menu_pointers", _ft)
 	# Sticks, drags and grips above may have pushed the attic's picture past its limits. Bring it
 	# back before this frame is drawn: left for the next frame, it showed through the wall and blinked.
 	if _cottage_screen.attached and _cottage_picture_active(): _sync_cottage_film()
 	_sync_screen_styles()
 	_update_passthrough_relight(delta)
+	_ft = FrameTimer.start()
 	_update_controller_feedback(delta)
+	FrameTimer.stop("main.controller_feedback", _ft)
 
 var adjustment_grid := ScreenAdjustmentGrid.new()
 var _grid_stick_hand := ""
@@ -3330,7 +3389,6 @@ func _stills_playback_priority(menu: Node3D) -> bool:
 func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String:
 	if not screen_edit_lock.capture.is_empty(): stick_controls.suspend(); return "blocked.screen_edit_capture"
 	if ChineseInput.active():
-		_update_menu_pointer("left_hand"); _update_menu_pointer("right_hand")
 		stick_controls.suspend(); immersive_sticks.suspend()
 		return "routed.keyboard"
 	if scene_props and scene_props.holding():
@@ -3387,7 +3445,7 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		stick_controls.suspend(); return "blocked.resize_or_rotation"
 	if photo_active and photo.gallery.has_capture():
 		stick_controls.suspend(); return "blocked.photo_gallery_capture"
-	if photo_active and photo.inspect:
+	if photo_active and photo.inspect and (not photo.can_turn_with_inspect() or _cinema_interaction_owns()):
 		stick_controls.suspend()
 		return "blocked.photo_inspect"
 	if not _input_focused() and _debug_sticks.is_empty():
@@ -3630,6 +3688,9 @@ func _sync_controller_takeover() -> void:
 			_cancel_pointer(hand)
 
 func _update_hand_input(delta: float) -> void:
+	PointerRay.hand_starts.clear()
+	var space_hand := gaze_pinch.space_pro and gaze_pinch.paused
+	var other_pico := _pico_wrist_aim and (not gaze_pinch.enabled() or gaze_pinch.paused)
 	var inputs := {}
 	for hand in ["left_hand", "right_hand"]: controller_presence.update(hand, delta)
 	if _mouse_tracker and xr_origin and _input_focused():
@@ -3658,18 +3719,26 @@ func _update_hand_input(delta: float) -> void:
 		if _input_focused() and not controller_presence.blocks_hand_route(hand):
 			var tracker := _hand_tracker(hand)
 			if HandPointer.is_optical(tracker) and xr_camera and xr_origin and _head_tracked():
-				point = HandPointer.pinch_position(tracker, xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
+				var space := xr_origin.global_transform * XRServer.get_reference_frame()
+				point = HandPointer.pinch_position(tracker, space, XRServer.world_scale)
 				if gaze != null or gaze_owns:
 					sample = gaze_pinch.sample(hand, tracker, gaze, point, hand_pointers[hand].down, XRServer.world_scale, _hand_action_tracker(hand))
 				elif gaze_pinch.paused:
-					# The eyes are set aside: the hand's own joint ray, not the runtime's aim (gaze_pinch.gd).
-					sample = gaze_pinch.hand_sample(HandPointer.joint_sample(tracker, hand, xr_camera.global_transform,
-						xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale),
-						_hand_action_tracker(hand), hand_pointers[hand].runtime_trusted)
+					var joints := HandPointer.joint_sample(tracker, hand, xr_camera.global_transform, space, XRServer.world_scale, space_hand)
+					var action := _hand_action_tracker(hand)
+					sample = gaze_pinch.hand_sample(joints, action, hand_pointers[hand].runtime_trusted)
+					if space_hand or other_pico:
+						hand_pointers[hand].prefer_space_aim(sample, action, space, XRServer.world_scale, xr_camera.global_position, delta)
+					if space_hand:
+						# Inferred tips may draw the beam, never drive a gesture.
+						sample["tip_midpoint"] = point if point != null else HandPointer.pinch_position(tracker, space, XRServer.world_scale, true)
+						sample["knuckle_only"] = not is_finite(joints.get("ratio", INF))
 				else:
-					sample = HandPointer.sample(tracker, hand, xr_camera.global_transform,
-						xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale,
+					sample = HandPointer.sample(tracker, hand, xr_camera.global_transform, space, XRServer.world_scale,
 						_meta_aim_tracker(hand), _hand_action_tracker(hand), hand_pointers[hand].runtime_trusted)
+				# Only steer a joint ray. A tracked runtime aim already includes wrist motion.
+				if other_pico and sample.has("ray") and (sample.get("provider") == "joints" or sample.get("smooth", false)):
+					sample["wrist_yaw"] = HandPointer.wrist_yaw(tracker, space.basis, sample.ray[1])
 				if wave_enabled:
 					palm = HandPointer.sweep_sample(tracker, xr_camera.global_transform,
 						xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale,
@@ -3703,8 +3772,10 @@ func _update_hand_input(delta: float) -> void:
 		hand_trial.audit(hand, hand_pointers[hand].runtime_trusted)
 		if event.cancelled and not (hand == MousePointer.HAND and mouse_pointer.owning) and not (_head_aims(hand) and _trigger_held(hand)): _cancel_pointer(hand)
 		var pointer: RefCounted = hand_pointers[hand]
+		if space_hand and pointer.source == "hand" and pointer.ray != null:
+			PointerRay.hand_starts[pointer.ray[0]] = pointer.beam_start()
 		inputs[hand] = event.merged({"source": pointer.source, "tracked": pointer.ray != null,
-			"sample_valid": sample.get("ray") != null,
+			"sample_valid": sample.get("ray") != null and not sample.get("knuckle_only", false),
 			"down": pointer.down, "position": point, "palm": palm, "pose": hand_pose,"reference_position":reference_position})
 		if hand_marks.has(hand):
 			var mark: MeshInstance3D = hand_marks[hand]
@@ -3712,7 +3783,8 @@ func _update_hand_input(delta: float) -> void:
 			mark.visible = pointer.source == "hand" and pointer.ray != null and _input_feedback_visible() and not hand_lock.blocked(hand) and not (gaze_pinch.drives(hand) and point == null)
 			if mark.visible:
 				# Joint rays start at the knuckle; the mark stays between the pinching fingers.
-				mark.global_position = point if point != null and pointer.provider == "joints" else pointer.ray[0]
+				if space_hand: mark.global_position = pointer.beam_start()
+				else: mark.global_position = point if point != null and pointer.provider == "joints" else pointer.ray[0]
 				mark.scale = Vector3.ONE * XRServer.world_scale * (0.65 if pointer.down else 1.0)
 	inputs = hand_lock.filter(inputs, delta)
 	for hand in hand_marks:
@@ -3868,6 +3940,14 @@ func _picture_pinch_allowed(hand: String) -> bool:
 		or controller_bindings.allows_picture_pinch(hand)
 
 func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> void:
+	if ChineseInput.active():
+		pinch_reach.update(inputs, _head_pose(), XRServer.world_scale, _gripless)
+		for hand in inputs:
+			if inputs[hand].get("cancelled", false): ChineseInput.popup.cancel_pointer(hand)
+			elif inputs[hand].get("released", false): ChineseInput.popup.release_action(hand, "trigger_click")
+			elif inputs[hand].get("pressed", false): _on_pointer_button("trigger_click", hand)
+			if not ChineseInput.active(): break
+		return
 	if pc_desktop and pc_desktop.active:
 		# This branch returns before the ordinary menu's pinch-reach update.
 		pinch_reach.update(inputs, _head_pose(), XRServer.world_scale, _gripless)
@@ -3936,15 +4016,21 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 				inputs.erase(hand)
 	var flat_photo: bool = photo_active and photo != null and photo.geometry == Geometry.Geometry.FLAT
 	var inspecting: bool = photo_active and photo != null and photo.inspect
+	var inspect_swipe: bool = inspecting and photo.can_turn_with_inspect()
 	if inspecting:
 		for hand in inputs:
 			if inputs[hand].get("source") == "hand" and inputs[hand].get("pressed", false):
+				# A tracked single pinch may become a page turn. Aim-only input
+				# and a second pinch still close immediately without starting a zoom.
+				var other := "left_hand" if hand == "right_hand" else "right_hand"
+				if inspect_swipe and inputs[hand].get("position") is Vector3 and not inputs.get(other, {}).get("down", false):
+					continue
 				for side in inputs:
 					if inputs[side].get("down", false) or inputs[side].get("pressed", false): _inspect_blocked[side] = true
 				_close_photo_inspect()
 				break
 	var enabled: bool = flat_photo and (photo.panel.visible or photo.placeholder_visible()) and _input_focused() and not _active_menu() and _grab.is_empty() \
-		and not inspecting and not photo.inspect and _inspect_blocked.is_empty()
+		and (not inspecting or inspect_swipe) and _inspect_blocked.is_empty()
 	var pose := xr_camera.global_basis if xr_camera else Basis.IDENTITY
 	var result: Dictionary = photo_hands.update(inputs, enabled,
 		photo.screen_scale if flat_photo else 1.0,
@@ -3953,7 +4039,8 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 	for action in result.actions:
 		match action.operation:
 			"tap":
-				if controller_bindings.allows_picture_pinch(str(action.hand)): _show_player_menu()
+				if inspecting: _close_photo_inspect()
+				elif controller_bindings.allows_picture_pinch(str(action.hand)): _show_player_menu()
 			"navigate":
 				var accepted: bool = photo.navigate(int(action.direction))
 				if action.has("hand"): Log.record("photo_pinch_navigation", {"hand":action.hand, "direction":action.direction, "accepted":accepted})
@@ -4019,6 +4106,7 @@ func _on_input_session_changed() -> void:
 		puzzle_game.show_panel(true)
 	if favorites: favorites.focus_changed(_input_focused(), Time.get_ticks_msec())
 	if _input_focused(): return
+	PointerRay.hand_starts.clear()
 	if _mouse_tracker:
 		xr_mouse.reset()
 		mouse_pointer.reset()
@@ -4126,7 +4214,10 @@ func _corner_buttons_offered(hand: String = "") -> bool:
 	return not _ray_reveal.is_empty() if hand.is_empty() else _ray_reveal.has(hand)
 
 func _screen_rotation_hit(ray: Variant, hand: String = "") -> bool:
-	if ray == null or not _screen_rotation_allowed() or not _corner_buttons_offered(hand): return false
+	# Asked several times a frame for each hand: a ray away from the corners, nearly every one, is
+	# settled before the menu and scene checks.
+	if ray == null or not _viewer() or _viewer().corner_at(ray[0], ray[1]) < 0: return false
+	if not _screen_rotation_allowed() or not _corner_buttons_offered(hand): return false
 	var corner := ScreenRotationControl.lower_left_corner(_viewer())
 	if not ScreenRotationControl.aimed_at(_viewer(), ray[0], ray[1], corner) or ScreenRotationControl.ray_angle(_viewer(), ray) == null: return false
 	var distance: float = ray[0].distance_to(_viewer().panel.to_global(_viewer().screen_corner(corner)))
@@ -5083,7 +5174,8 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 	var attached_library: bool = menu is PlayerMenu and is_instance_valid(recent_menu) and recent_menu.visible and recent_menu.get_parent() == menu
 	for previous in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar]:
 		if is_instance_valid(previous) and previous != menu and not (attached_library and previous == recent_menu):
-			previous.clear_pointer_visuals()
+			# Hidden and already cleared: update_pointer() has not run since, or it would hold a hover.
+			if previous.visible or not previous._hover.is_empty(): previous.clear_pointer_visuals()
 	if not menu or hand not in ["left_hand", "right_hand"]:
 		return false
 	var ray: Variant = _ray(hand)
@@ -6290,8 +6382,9 @@ func _update_view_follow() -> void:
 	if recent_menu:
 		recent_menu.web_browser.sync_follow(view_follow, head, not _cinema_scene_active() or photo_active)
 	if not view_follow.enabled: return
-	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar]:
+	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar, pc_desktop]:
 		if not menu or not menu.visible: continue
+		if menu == pc_desktop and pc_desktop.state == "select": continue
 		if menu.space_locked(): continue
 		if menu == recent_menu and _library_is_attached(): continue
 		var pose: Variant = view_follow.pose(_menu_key(menu), head)
@@ -6344,8 +6437,8 @@ func _place_menu_at_view(menu: Node3D, recenter: bool = false) -> void:
 	var drop := 0.45 if menu == player_menu else 0.05
 	var head: Variant = _head_pose()
 	# A viewer already lying down must be able to reach the posture button
-	# before correcting the hall. Only use their pitch at placement time.
-	var steep_seat := head is Transform3D and _can_tilt_cinema() and absf(head.basis.z.y) > .5
+	# before correcting the view. Only use their pitch at placement time.
+	var steep_seat := head is Transform3D and _view_tilt_host() != null and absf(head.basis.z.y) > .5
 	var frame: Variant = InterfaceMove.menu_head(head, view_follow.enabled or steep_seat) if head != null else null
 	var moved: Variant = null if recenter else interface_move.placement(_menu_key(menu), frame)
 	var placed_at := Transform3D(Basis.IDENTITY, Vector3(0, -drop, -1.4))
@@ -6456,10 +6549,11 @@ func _active_menu() -> Node3D:
 	if recent_menu and recent_menu.visible:
 		if _library_is_attached(): return recent_menu.get_parent() as Node3D
 		return recent_menu
-	if photo_magazine_controls:
+	# Both belong to a picture on show. Asking them otherwise, over ten times a frame, only re-checked that.
+	if photo_magazine_controls and (photo_active or photo_magazine_controls.visible):
 		var magazine_controls: Node3D = photo_magazine_controls.input_menu()
 		if magazine_controls: return magazine_controls
-	if puzzle_game:
+	if puzzle_game and (photo_active or (is_instance_valid(puzzle_game.photo_entry) and puzzle_game.photo_entry.visible)):
 		var entry: Node3D=puzzle_game.photo_entry_menu()
 		if entry: return entry
 	if book and book.active and book.bar.visible: return book.bar
@@ -7028,6 +7122,7 @@ func _library_settings() -> Dictionary:
 		"cinema_interaction": cinema_environment.interaction if cinema_environment else "watch",
 		"cinema_seat": str(cinema_environment.snapshot().get("seat", "")) if cinema_environment else "",
 		"beach_time_mode": _beach_time_mode(),
+		"beach_volume": _beach_volume(),
 		"beach_screen_light": float(settings.get_value("private_beach", "screen_light", 1.0)),
 		"beach_screen": _beach_screen_values(),
 		"beach_screen_default": _beach_screen_values(true),
@@ -7411,6 +7506,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if beach_environment: beach_environment.set_hours(float(value))
 		"beach_time_mode":
 			settings.set_value("private_beach", "time_mode", str(value)); settings.save(settings_path)
+		"beach_volume":
+			settings.set_value("private_beach", "ambient_volume", clampf(float(value), 0.0, 100.0))
+			settings.save(settings_path)
+			if beach_environment: beach_environment.beach.surf_volume = _beach_volume()
 		"beach_screen_light":
 			settings.set_value("private_beach", "screen_light", float(value)); settings.save(settings_path)
 			if beach_environment: beach_environment.set_screen_light(float(value))
@@ -8002,6 +8101,7 @@ func _save_audio_preferences() -> void:
 	settings.save(settings_path)
 
 func _exit_tree() -> void:
+	PointerRay.hand_starts.clear()
 	_cottage_screen.detach(settings, settings_path)
 	ThumbnailCache.finish()
 	ChineseInput.release_host(self)
@@ -8014,6 +8114,11 @@ func _exit_tree() -> void:
 	if background_audio:
 		background_audio.save_settings(settings); _save_background_preferences()
 	if _audio_save_after > 0: _save_audio_preferences()
+
+func _on_keyboard_visibility_changed() -> void:
+	# Neither the previous menu's dot nor the keyboard's should survive an IME switch.
+	if eye_move_handle and (ChineseInput.active() or eye_move_handle.menu == ChineseInput.popup):
+		eye_move_handle.place(null, {}, Vector3.ZERO, false)
 
 func _on_chinese_keyboard_opened() -> void:
 	stick_controls.suspend(); interface_move.cancel(); _video_control_tap.clear()
@@ -8332,6 +8437,9 @@ func _reverse_photo_stick() -> bool:
 func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0) -> void:
 	var mapped: Array[Dictionary] = actions.filter(func(action): return action.operation == "shortcut")
 	for action in mapped:
+		if photo_active and photo.inspect and (action.id not in ["photo_next", "photo_previous"] or not _shortcut_allowed(action.id)):
+			_stick_diagnostic_routes[str(action.get("hand", "right_hand"))] = "blocked.photo_inspect"
+			continue
 		if interface_move.pending(): interface_move.cancel()
 		if action.id in ["back10", "forward10", "back20", "forward20"] and not photo_active:
 			if _shortcut_allowed(action.id, _is_chord(action.id, str(action.get("hand", "")), str(action.get("input", "")))):
@@ -8343,13 +8451,14 @@ func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0)
 			_execute_shortcut(action.id, action.get("hand", "right_hand"), float(action.get("amount", 1.0)), delta)
 	if not mapped.is_empty(): actions = actions.filter(func(action): return action.operation != "shortcut")
 	if photo_active:
-		if photo.inspect: return
 		for action in actions:
-			if action.operation == "zoom":
+			if action.operation == "zoom" and not photo.inspect:
 				if photo.geometry != Geometry.Geometry.FLAT and not photo.gallery.overview(): _toggle_photo_inspect("left_hand" if action.get("hand") == "left" else "right_hand")
 				else: _zoom_photo(float(action.amount) * ZOOM_SPEED * delta, "right_hand")
-			elif action.operation == "seek" and action.get("hand", "right") == "right" and not photo.inspect:
-				photo.navigate(-int(action.direction) if _reverse_photo_stick() else int(action.direction))
+			elif action.operation == "seek" and action.get("hand", "right") == "right":
+				var direction := -int(action.direction) if _reverse_photo_stick() else int(action.direction)
+				if not photo.inspect or _shortcut_allowed("photo_next" if direction > 0 else "photo_previous"):
+					photo.navigate(direction)
 		return
 	for action in actions:
 		match action.operation:
@@ -8535,7 +8644,11 @@ func _update_beach_time(delta: float) -> void:
 	var step := minf(ahead, BEACH_SWEEP_HOURS_PER_SECOND * delta)
 	beach_environment.set_hours(fposmod(current + step, 24.0), ahead - step < .001)
 
-## The sea is heard only when nothing else is: no playing video and no background music.
+func _beach_volume() -> float:
+	var value: Variant = settings.get_value("private_beach", "ambient_volume", BeachEnvironment.Beach.DEFAULT_SURF_VOLUME)
+	return clampf(float(value), 0.0, 100.0)
+
+## Keep the playback fade independent of the user's surf volume.
 func _beach_surf_audible() -> bool:
 	return _beach_active() and _ambient_audio_free()
 
@@ -8547,6 +8660,7 @@ func _web_media_playing() -> bool:
 	return browser.opened and browser.data.get("playing", false)
 
 func _ambient_audio_free() -> bool:
+	if pc_desktop and pc_desktop.active: return false
 	if photo_active and photo and photo.comic.speech_state in ["preparing", "speaking"]: return false
 	if not _input_focused(): return false
 	if _film_playing() or _web_media_playing(): return false
@@ -8611,6 +8725,7 @@ func _cinema_request_interaction(value: String) -> bool:
 	_suspend_cinema_move_stick()
 	interface_move.cancel(); _grab.clear(); _video_control_tap.clear(); stick_controls.suspend()
 	if value != "watch":
+		if pc_desktop: pc_desktop.suspend_for_scene()
 		for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu]:
 			if menu and menu.visible: menu.dismiss()
 	_refresh_session_controls()
@@ -8864,6 +8979,8 @@ func _process_cinema_move_stick(left: Vector2, right: Vector2, delta: float) -> 
 	host.poll_sticks(left, turn, delta)
 
 func _on_cinema_view_relocated(previous: Transform3D, current: Transform3D) -> void:
+	if pc_desktop and pc_desktop.active and pc_desktop.screen.cinema.is_empty():
+		pc_desktop.screen.global_transform = current * previous.affine_inverse() * pc_desktop.screen.global_transform
 	# The gallery and its expanded picture are world-fixed siblings of the XR origin.
 	# Carry both, including the saved flat pose while a panorama temporarily hides the room.
 	if photo_active and photo and not photo.local_uri.is_empty():
@@ -9889,6 +10006,9 @@ func _update_background() -> void:
 	# Background updates can come while the app is still adding its own children (a setting restored
 	# at startup), where add_child fails: the room is built on the next frame instead.
 	var show_room: bool = not hide_scenery and not wants_passthrough and not covering
+	# Give back the level rig before a built-in room can capture its origin.
+	var show_import: bool = scenery.choice == "dark" and show_room
+	if scene_import and not show_import: scene_import.present(false)
 	if not show_room or background.choice not in ["magic_cottage", "christmas_cabin"] \
 			or (background.choice == "magic_cottage" and not _cottage_presented) \
 			or (background.choice == "christmas_cabin" and not _cabin_presented):
@@ -9932,7 +10052,7 @@ func _update_background() -> void:
 		var plain_color := Color.BLACK if scenery.choice == "dark" else DisplayController.FALLBACK_COLOR
 		display.set_scenery(null if hide_scenery or wants_passthrough else scenery.ready_sky(), scenery.yaw, null, plain_color)
 	# An imported scene shows over the plain dark background, under the same rules as scenery.
-	if scene_import and scene_import.present(scenery.choice == "dark" and show_room):
+	if scene_import and show_import and scene_import.present(true):
 		if scene_import.sky(): display.set_scenery(scene_import.sky(), 0.0, scene_import.backdrop())
 		# A scene without a sky takes the panorama its viewer chose for it.
 		elif scene_import.panorama(): display.set_scenery(scene_import.panorama(), 0.0)
@@ -9961,6 +10081,7 @@ func _update_background() -> void:
 		# Mixed image/video windows are independently excluded by direct_compatible().
 		video.pip.compositor.surface_background = display.applied_passthrough and not display.keep_scenery and not display.preview \
 			and not photo_active and not _cinema_scene_active() and not (puzzle_game and puzzle_game.active)
+	if pc_desktop and pc_desktop.active: pc_desktop.sync_scene()
 	_refresh_session_controls()
 	_background_updating = false
 
@@ -10040,23 +10161,36 @@ func _seated_in_scene() -> bool:
 	if photo_active: return false
 	return _attic_settings_shortcut() or (_cinema_scene_active() and cinema_environment.has_seat())
 
-func _can_tilt_cinema() -> bool:
-	return not photo_active and grand_cinema_environment != null and _can_choose_cinema_seat() and grand_cinema_environment.has_seat()
+func _view_tilt_host() -> Node:
+	if photo_active or _vr_passthrough_active(): return null
+	if scene_import and scene_import.can_tilt(): return scene_import
+	if grand_cinema_environment and _can_choose_cinema_seat() and grand_cinema_environment.has_seat():
+		return grand_cinema_environment
+	return null
 
 func _set_cinema_view_tilt(degrees: int) -> void:
-	if not _can_tilt_cinema() or not _input_focused() or _head_pose() == null: return
+	var host := _view_tilt_host()
+	if not host or not _input_focused() or _head_pose() == null: return
 	var previous := xr_origin.global_transform
-	grand_cinema_environment.set_view_tilt(degrees)
+	host.set_view_tilt(degrees)
+	if host == grand_cinema_environment: _move_tilt_menus(previous, xr_origin.global_transform)
+	_refresh_session_controls()
+
+## Imported rooms also level and restore the view on movement and visibility changes.
+func _on_import_view_relocated(previous: Transform3D, current: Transform3D) -> void:
+	_on_cinema_view_relocated(previous, current)
+	_move_tilt_menus(previous, current)
+
+func _move_tilt_menus(previous: Transform3D, current: Transform3D) -> void:
 	# Move the open controls with the tracking frame so the slider stays
 	# under the ray. The browser handles its own controls via view_relocated.
-	var delta := xr_origin.global_transform * previous.affine_inverse()
-	for menu in [recent_menu, video_menu, music_menu, scenery_menu]:
+	var delta := current * previous.affine_inverse()
+	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, pc_desktop]:
 		if not menu or not menu.visible or (menu == recent_menu and _library_is_attached()): continue
 		menu.global_transform = delta * menu.global_transform
 		if menu.space_locked():
 			menu.set_meta("space_pose", menu.global_transform)
 			menu.set_meta("space_head", _head_pose())
-	_refresh_session_controls()
 
 ## The viewer may be looking down at the button. Re-anchor position only,
 ## without turning the room or restoring screen and menu defaults.
@@ -10086,6 +10220,7 @@ func _choose_seat_posture(action: String) -> void:
 	_refresh_session_controls()
 
 func _session_controls_state() -> Dictionary:
+	var tilt_host := _view_tilt_host()
 	var cinema_visible := _cinema_scene_active() and not photo_active
 	return {"follow": view_follow.enabled, "follow_enabled": (not _cinema_scene_active() and not _cabin_picture_active()) or photo_active,
 		"eye_switch": gaze_pinch.quick_switch and not (doodle and doodle.active), "eye_pointing": gaze_pinch.active(),
@@ -10105,7 +10240,7 @@ func _session_controls_state() -> Dictionary:
 		"scene_can_walk": scene_import == null or scene_import.can_walk(),
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
 		"seat_posture": _seat_posture if _seated_in_scene() else "",
-		"cinema_tilt": grand_cinema_environment.view_tilt_degrees if _can_tilt_cinema() else null,
+		"cinema_tilt": tilt_host.view_tilt_degrees if tilt_host else null,
 		"attic_settings": _attic_settings_shortcut(),
 		"cinema_light_tip": _beach_time_tip() if _beach_active() else _cinema_light_tip(),
 		"cinema_lights": {"auto": "auto", "day": "on", "night": "off"}[_beach_time_mode()] if _beach_active() else str(settings.get_value("appearance", "cinema_lights", "auto"))}
@@ -10121,7 +10256,7 @@ func _cinema_light_tip() -> String:
 	return {"auto":"Auto lights: off while a film plays, on when it stops", "on":"Lights on", "off":"Lights off"}.get(str(settings.get_value("appearance", "cinema_lights", "auto")), "Auto lights: off while a film plays, on when it stops")
 
 func _refresh_session_controls() -> void:
-	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar]:
+	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar, pc_desktop]:
 		if menu and menu.visible: menu.refresh_session_controls()
 	if recent_menu:
 		for window in recent_menu.web_browser.windows.values():
@@ -10222,7 +10357,7 @@ func _on_session_control(operation: String) -> void:
 		photo_hands.cancel(); photo_swipe.cancel(); memory_swipe.cancel(); stick_controls.suspend()
 		var head: Variant = _head_pose()
 		if head != null:
-			for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu]:
+			for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, pc_desktop]:
 				if menu == recent_menu and _library_is_attached(): continue
 				if not menu: continue
 				if menu.space_locked(): continue
@@ -10965,6 +11100,7 @@ func _fps_sample() -> Dictionary:
 func _playback_status_sample() -> Dictionary:
 	var now := Time.get_ticks_msec()
 	var enabled: bool = video != null and video.picture_quality and video.picture_interpolation and not photo_active
+	if enabled: video.follow_menu(_active_menu() != null, now)
 	if enabled and now >= _next_interpolation_sample:
 		interpolation_feedback.update(video.interpolation_sample(now), now)
 		_next_interpolation_sample = now + 150
@@ -11681,7 +11817,7 @@ func _on_app_action(operation: String, menu: Node3D) -> void:
 func _switch_gaze_pinch(on: bool, remember: bool) -> void:
 	if doodle and doodle.active: return
 	if not gaze_pinch.offered(): return
-	gaze_pinch.choose(on, remember)
+	if gaze_pinch.choose(on, remember): PointerRay.hand_starts.clear()
 	if remember and bool(settings.get_value("ui", "eye_pointing", true)) != on:
 		settings.set_value("ui", "eye_pointing", on)
 		settings.save(settings_path)
@@ -11779,6 +11915,7 @@ func _sync_background_audio() -> void:
 	if background_audio:
 		var has_video: bool = video != null and not video.local_uri.is_empty() and video.media.state not in ["closed", "failed"]
 		if puzzle_game and puzzle_game.active and puzzle_game.session!=null: has_video=false
+		if pc_desktop and pc_desktop.active: has_video = true
 		var focused := _input_focused() and not _background_app_paused
 		background_audio.set_context(has_video, focused)
 		if is_instance_valid(christmas_cabin):

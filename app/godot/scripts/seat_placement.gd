@@ -21,6 +21,13 @@ static func upright(basis: Basis) -> Basis:
 	if forward.length_squared() < .0625: forward = Vector3.UP.cross(basis.x)
 	return Basis.looking_at(forward.normalized(), Vector3.UP)
 
+## Rotate tracking around the viewer's eyes. Use a fixed horizontal axis and
+## the level basis so looking around or adjusting the angle never adds roll.
+static func pitch_view(rig: Node3D, camera: Node3D, level: Basis, right: Vector3, degrees: int) -> void:
+	var eye := camera.global_position
+	rig.global_basis = Basis(right, -deg_to_rad(degrees)) * level
+	rig.global_position += eye - camera.global_position
+
 var _start := -1
 var _since := -1
 var _sample := Transform3D.IDENTITY

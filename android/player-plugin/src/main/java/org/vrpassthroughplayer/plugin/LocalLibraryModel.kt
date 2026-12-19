@@ -134,6 +134,20 @@ internal data class LocalLocation(val path: String, val state: String = "pending
     companion object { fun from(o: JSONObject) = LocalLocation(o.getString("path"), o.optString("state", "pending"), o.optLong("scanned"), o.optString("error")) }
 }
 
+/** What the app itself did to files while a scan ran. The scan may have read their folders before that,
+ *  so it is done again to what the scan built: a file deleted meanwhile must not come back. The caller locks. */
+internal class LocalLibraryEdits {
+    private var noted: MutableList<(LocalLibraryData) -> LocalLibraryData>? = null
+    fun begin() { noted = mutableListOf() }
+    fun end() { noted = null }
+    /** Applies [edit] to [data] and, while a scan runs, remembers it. */
+    fun apply(data: LocalLibraryData, edit: (LocalLibraryData) -> LocalLibraryData): LocalLibraryData {
+        noted?.add(edit)
+        return edit(data)
+    }
+    fun onto(built: LocalLibraryData): LocalLibraryData = noted.orEmpty().fold(built) { data, edit -> edit(data) }
+}
+
 /** A whole built library. Updates build a new one and replace it at once. */
 internal data class LocalLibraryData(
     val built: Long,
@@ -161,6 +175,21 @@ internal data class LocalLibraryData(
         if (entry == null && item == null && incoming == null) return this
         return copy(entries = entries.filterNot { it.path == old || it.path == incoming?.path },
             items = items.filterNot { it.path == old || it.path == incoming?.path } + listOfNotNull(incoming))
+    }
+
+    /** A file or folder deleted ([renamed] null) or renamed inside the app. Returns itself when it lists neither. */
+    fun changed(old: String, renamed: String?, size: Long = 0, modified: Long = 0, folder: Boolean = false): LocalLibraryData {
+        if (folder) {
+            val inside = { path: String -> path.startsWith("$old/") }
+            if (entries.none { inside(it.path) } && items.none { inside(it.path) }) return this
+            return copy(entries = entries.filterNot { inside(it.path) }, items = items.filterNot { inside(it.path) })
+        }
+        val entry = entries.firstOrNull { it.path == old }
+        val item = items.firstOrNull { it.path == old }
+        if (entry == null && item == null) return this
+        val moved = renamed?.let { LocalItem(it, entry?.location ?: item!!.location, modified, size, entry?.added ?: item!!.added, item?.kind ?: "video") }
+        return copy(entries = entries.filterNot { it.path == old || it.path == renamed },
+            items = items.filterNot { it.path == old || it.path == renamed } + listOfNotNull(moved))
     }
 
     fun json(): JSONObject = JSONObject().put("version", VERSION).put("built", built).put("unsupported", unsupported)

@@ -8,7 +8,7 @@ const Log := preload("res://scripts/diagnostic_log.gd")
 const HANDS := ["left_hand", "right_hand"]
 enum Source { NONE, BARE, CONTROLLER, UNKNOWN }
 var host: Node
-## Where hands are locked: "video", "browser". Each keeps its own choice; the other stays usable.
+## Video, browser and PC sessions each keep their own choice.
 var locks := {}
 var locked: bool:
 	get: return not locks.is_empty()
@@ -48,6 +48,7 @@ func context() -> bool:
 
 ## Which lock the current view answers to. A browser over a loaded video never takes the video's.
 func scope() -> String:
+	if host.pc_desktop and host.pc_desktop.active: return "pc"
 	var browser := _browser()
 	if browser and browser.active():
 		var menu: Node3D = host._active_menu()
@@ -106,13 +107,17 @@ func _cancel_input(hand: String) -> void:
 		host._grab = {}
 		if host._viewer(): host._viewer().set_corner_hover(-1)
 	host._cancel_pointer(hand)
+	if host.pc_desktop and host.pc_desktop.active: host.pc_desktop.cancel_pointer(hand)
 	var browser := _browser()
 	if browser and browser.active(): browser.input_host().cancel_pointer(hand)
 
 func sync_context() -> void:
 	# Remember positively observed hands before a later lock/tracking dropout.
 	for hand in HANDS: source(hand)
-	# A closed browser forgets its lock, so reopening it never meets dead hands.
+	# A new connection or browser must start with usable hands.
+	if locks.has("pc") and not (host.pc_desktop and host.pc_desktop.active):
+		locks.erase("pc")
+		cancel_candidates()
 	if locks.has("browser") and not (_browser() and _browser().opened):
 		locks.erase("browser"); _show_locks()
 		cancel_candidates()
@@ -132,6 +137,7 @@ func cancel_candidates() -> void:
 
 func _show_progress(value: float) -> void:
 	if host.player_menu: host.player_menu.set_hand_lock_progress(value if scope() == "video" else 0.0)
+	if host.pc_desktop: host.pc_desktop.set_hand_lock_progress(value if scope() == "pc" else 0.0)
 	var browser := _browser()
 	if browser:
 		for window in browser.windows.values():
@@ -160,7 +166,9 @@ func set_locked(value: bool, origin: String = "controller") -> void:
 			_cancel_input(hand)
 	# Preserve the current wrist hold until its finger leaves; other changes cancel it.
 	if host.wrist_watch and origin != "watch": host.wrist_watch.logic._reset()
-	if where == "browser":
+	if where == "pc":
+		host.pc_desktop.hand_lock_changed(value and origin != "controller")
+	elif where == "browser":
 		# As below: bare hands could not close an open popup or leave the region selection.
 		if value and origin != "controller":
 			for window in _browser().windows.values(): window.close_popups()
@@ -197,6 +205,11 @@ func _page_hit(hand: String) -> int:
 	return id if int(hit.target) == _browser().windows[id].effect_controls.HAND_LOCK else 0
 
 func _panel_hit(hand: String) -> bool:
+	if host.pc_desktop and host.pc_desktop.active:
+		var pc: Node3D = host.pc_desktop
+		if not pc.visible or pc.state != "controls": return false
+		var aim: Variant = _aim(hand)
+		return aim != null and int(pc.ray_hit(aim[0], aim[1]).get("target", -1)) == pc.HAND_LOCK
 	if _page_hit(hand) > 0: return true
 	if not host.player_menu or not host.player_menu.visible: return false
 	var ray: Variant = _aim(hand)
@@ -205,7 +218,7 @@ func _panel_hit(hand: String) -> bool:
 func press(action: String, hand: String) -> bool:
 	if blocked(hand): return true
 	if action != "trigger_click" or effective() or not bare(hand) or not _panel_hit(hand): return false
-	if panel_capture.is_empty(): panel_capture = {"hand": hand, "elapsed": 0.0, "window": _page_hit(hand), "off": 0.0}
+	if panel_capture.is_empty(): panel_capture = {"hand": hand, "elapsed": 0.0, "scope": scope(), "window": _page_hit(hand), "off": 0.0}
 	return true
 
 func release(hand: String) -> bool:
@@ -247,7 +260,7 @@ func filter(inputs: Dictionary, delta: float) -> Dictionary:
 		var hand: String = panel_capture.hand
 		var raw: Dictionary = inputs.get(hand, {})
 		consumed[hand] = true
-		var on := _panel_hit(hand) and _page_hit(hand) == int(panel_capture.window) and not _fingers_open(hand)
+		var on: bool = scope() == panel_capture.scope and _panel_hit(hand) and _page_hit(hand) == int(panel_capture.window) and not _fingers_open(hand)
 		# The eyes blink and shake: a moment off the button only stops the count.
 		panel_capture.off = 0.0 if on else panel_capture.off + clampf(delta, 0.0, 0.05)
 		var left: bool = not on and panel_capture.off >= (GazeUnlock.GRACE if host.gaze_pinch.drives(hand) else 0.0)

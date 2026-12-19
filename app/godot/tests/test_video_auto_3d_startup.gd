@@ -95,10 +95,61 @@ func run() -> void:
 		check(not host.snapshots.is_empty() if layer else not host.freezes.is_empty(), "Manual conversion still requests a preserved frame")
 		check(not video.depth_requested and not video.picker_error.is_empty(), "Manual copy failure still rolls back safely")
 		video.free()
+		check_flat_to_vr(output, layer)
+		check_large_flat(output, layer)
 	await check_external_entry(output)
 	for failure in failures: push_error(failure)
 	print("Video auto 3D startup: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func check_flat_to_vr(output: String, layer: bool) -> void:
+	var host := Host.new(); host.reject_capture = true
+	var video := Video.new(); root.add_child(video); video.set_process(false)
+	video.platform = host; video._binding = TransitionTest.ProbeBinding.new()
+	video.mode_memory = Memory.new(output.path_join("flat-to-vr-%s" % layer))
+	if layer: video.video_layer = LayerTest.Layers.new(null)
+	video.set_reuse_last_mode(true)
+	video.default_auto_depth = true
+	check(video.open_library("file:///previous.mp4", "previous_flat_2D.mp4"), "Previous flat movie opens")
+	first_pair(video, host, layer)
+	first_pair(video, host, false, {"depth_requested": true, "depth_ran": true})
+	check(video.depth_enabled and video.last_mode.layout == 0 and video.last_mode.geometry == 0, "Previous movie seeds flat mono with conversion on")
+	var opens := host.opens.size()
+	var revisions := host.revisions.size()
+	var uri := "smb://fixture/share/next.mp4"
+	check(video.open_library(uri, "next.mp4") and host.layers.back() == layer and not host.opens.back().depth, "New movie waits for the decoded layout")
+	first_pair(video, host, layer, {"width": 8192, "height": 4096})
+	check(video.geometry == 1 and video.stereo_sbs and not video.depth_requested and not video.top_bottom and not video.stereo_half,
+		"8K 2:1 after flat playback selects full SBS VR180 before conversion")
+	check(host.opens.size() == opens + 1 and host.revisions.size() == revisions + 1 and not host.revisions.back()[1]
+		and host.snapshots.is_empty() and host.freezes.is_empty(), "VR startup only revises packing, without reopening or copying the frame")
+	first_pair(video, host, layer, {"width": 8192, "height": 4096, "stereo_sbs": true})
+	var saved: Dictionary = video.mode_memory.lookup(uri)
+	check(saved.get("geometry") == 1 and saved.get("stereo_sbs", false) and not saved.get("depth_requested", true)
+		and not video._waiting_first and host.revisions.size() == revisions + 1, "Revised VR frame is displayed and saved without another change")
+	video.free()
+
+func check_large_flat(output: String, layer: bool) -> void:
+	var host := Host.new()
+	var video := Video.new(); root.add_child(video); video.set_process(false)
+	video.platform = host; video._binding = TransitionTest.ProbeBinding.new()
+	video.mode_memory = Memory.new(output.path_join("large-flat-%s" % layer))
+	if layer: video.video_layer = LayerTest.Layers.new(null)
+	video.default_auto_depth = true
+	video.set_reuse_last_mode(true)
+	for size in [Vector2i(7680, 4320), Vector2i(8192, 4095), Vector2i(5120, 2880), Vector2i(2305, 4096)]:
+		var uri := "file:///large-%d.mp4" % size.x
+		var opens := host.opens.size()
+		check(video.open_local(uri, "Video") and not host.opens.back().depth, "Wait for flat frame size: %s" % size)
+		first_pair(video, host, layer, {"width": size.x, "height": size.y})
+		check(video.geometry == 0 and not video.stereo_sbs and not video.depth_requested and not video.auto_depth
+			and not video._waiting_first and not video._default_depth_pending, "Large flat video stays 2D: %s" % size)
+		check(host.opens.size() == opens + 1 and host.revisions.is_empty() and not video.mode_memory.lookup(uri).get("depth_requested", true),
+			"No conversion, decoder reopen or saved conversion request: %s" % size)
+	check(video.default_auto_depth and video.open_local("file:///normal.mp4", "Video"), "Skipping a large file preserves the global choice")
+	first_pair(video, host, layer, {"width": 4096, "height": 2304})
+	check(video.depth_requested and (host.opens.back().depth if layer else host.revisions.back()[1]), "Next 4K flat movie still converts at the pixel limit")
+	video.free()
 
 func check_external_entry(output: String) -> void:
 	DirAccess.make_dir_recursive_absolute(output)
@@ -179,7 +230,8 @@ func check_external_entry(output: String) -> void:
 			video.load_last_mode_preferences(stored)
 			video.last_mode_changed.connect(main._on_last_video_mode_changed)
 			video.reuse_last_mode_changed.connect(main._on_reuse_last_video_mode_changed)
-			var expected: Dictionary = preference.mode if preference.enabled and not preference.mode.is_empty() else \
+			var inherit: bool = preference.enabled and not preference.mode.is_empty() and (preference.mode.geometry != 0 or preference.mode.layout != 0)
+			var expected: Dictionary = preference.mode if inherit else \
 				{"geometry": 1, "layout": 1, "fisheye_fov": 180, "swap_eyes": false}
 			for size in [Vector2i(8192, 4096), Vector2i(1920, 1080)]:
 				if not preference.enabled and size.y == 1080:
@@ -193,7 +245,7 @@ func check_external_entry(output: String) -> void:
 				if host.revisions.size() > revisions:
 					first_pair(video, host, layer, {"width": size.x, "height": size.y, "stereo_sbs": int(expected.layout) != 0})
 				var chosen: Dictionary = video.current_lock(); chosen.swap_eyes = video.swap_eyes
-				check(video.LastMode.clean(chosen) == expected, "External first pair honors saved mode before 2:1 inference: %s/%s/%s" % [layer, preference, size])
+				check(video.LastMode.clean(chosen) == expected, "External 8K first pair keeps non-mono or immersive modes: %s/%s/%s" % [layer, preference, size])
 				check(video.media.frame_counter > 0 and not video.depth_requested and video.picker_error.is_empty(), "External projection reaches a frame without AI conversion or startup rollback")
 				check(host.snapshots.is_empty() and host.freezes.is_empty(), "Automatic/inherited external VR needs no manual transition capture")
 				if preference.enabled:

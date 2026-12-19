@@ -84,6 +84,18 @@ func _run() -> void:
 	check(video.geometry == 0 and not video.stereo_sbs and video.last_mode == current(), "Filename wins and becomes the next last mode")
 	open_unknown(3840, 1920)
 	check(video.geometry == 0 and not video.stereo_sbs, "Unknown 2:1 video reuses last flat mode instead of aspect guess")
+	for size in [Vector2i(7168, 3584), Vector2i(7680, 4320), Vector2i(8191, 4096), Vector2i(8192, 4095)]:
+		open_unknown(size.x, size.y)
+		check(video.geometry == 0 and not video.stereo_sbs, "Flat reuse remains valid outside exact 8K 2:1: %s" % size)
+	for size in [Vector2i(7680, 3840), Vector2i(8000, 4000), Vector2i(8192, 4096)]:
+		video.open_local("file:///plain-%d.mp4" % size.x, "plain_flat_2D.mp4"); complete()
+		open_unknown(size.x, size.y)
+		check(video.geometry == 1 and video.stereo_sbs and not video.stereo_half and not video.top_bottom
+			and video.last_mode == current(), "Unmarked 8K 2:1 after flat mono resolves to full SBS VR180: %s" % size)
+	video.open_local("file:///flat-marked.mp4", "plain_2D.mp4"); complete(8192, 4096)
+	check(video.geometry == 0 and not video.stereo_sbs, "Explicit 2D filename still wins at 8K 2:1")
+	open_unknown(8192, 4096, {"stereo_mode": "ab2r"})
+	check(video.geometry == 0 and video.top_bottom and video.swap_eyes, "8K container packing still beats inferred VR180")
 	var saved := {"geometry": 3, "stereo_sbs": true, "top_bottom": true, "stereo_half": false, "swap_eyes": true, "alpha_requested": false, "profile": Video.AUTOMATIC_PROFILE}
 	video.mode_memory.remember("file:///saved-flat-2d.mp4", saved)
 	video.open_local("file:///saved-flat-2d.mp4", "flat_2d.mp4"); complete()

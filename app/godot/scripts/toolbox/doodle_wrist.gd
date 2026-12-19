@@ -2,6 +2,9 @@ extends RefCounted
 ## Wrist and head are world-space poses. The wrist places the palette, the two
 ## eyes supply its reading direction. Grip and optical joint axes need not agree.
 const SCALE := .27
+# The full palette extends 12 cm below its centre. Leave another 10 cm for
+# the fingers / controller above the tracked wrist or grip, in view space.
+const LIFT := .22
 const LOST_SECONDS := .16
 const REVEAL_SECONDS := .12
 var _pose: Variant
@@ -40,7 +43,7 @@ func step(head: Variant, delta: float, wrist: Variant, drawing: bool, right: boo
 	if _lowered or reach.dot(view.z) > -.08 or reach.length() > 1.15:
 		_pose = null
 		return null
-	var offset := Vector3(.04 if right else -.04, .137, -.052)
+	var offset := Vector3(.04 if right else -.04, LIFT, -.052)
 	var center: Vector3 = wrist.origin + view * (offset * unit)
 	var towards: Vector3 = head.origin - center
 	if towards.length() < .29 * unit:

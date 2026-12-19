@@ -20,6 +20,8 @@ func _initialize() -> void: call_deferred("_run")
 ## Local storage reads are recorded and answered by the test.
 class LocalPlatform extends Fixture.Platform:
 	var browses := {}
+	var lost := [] # files internal storage no longer holds
+	func media_local_library_gone(uri: String) -> bool: return uri in lost
 	func media_local_browse(path: String) -> int:
 		next += 1; browses[next] = path; return next
 	func reply(id: int, data: Dictionary) -> void:
@@ -85,6 +87,28 @@ func _run() -> void:
 	check(menu.file_actions.folder() and menu.browser_content(), "Selection, delete and sorting work as in any folder")
 	platform.media_list.emit(0, JSON.stringify({"source": "medialib", "server_id": "local", "state": "local_scan_end", "outcome": "done"}))
 	check(last_browse(platform) > list and menu.status == "Library updated", "A finished update reads the list again")
+	# An update the library started by itself on entering only brings the new list.
+	var before_quiet := last_browse(platform)
+	platform.listing(before_quiet, [{"id": "/s/a.mp4", "title": "a.mp4", "uri": "file:///s/a.mp4", "kind": "video", "size": 10, "modified": 100},
+		{"id": "/s/b.jpg", "title": "b.jpg", "uri": "file:///s/b.jpg", "kind": "image", "size": 5, "modified": 300}], {"built": 1, "locations": 2})
+	platform.media_list.emit(0, JSON.stringify({"source": "medialib", "server_id": "local", "state": "local_scan_end", "outcome": "done", "quiet": true}))
+	check(last_browse(platform) > before_quiet and menu.status != "Library updated", "A quiet update reads the list again")
+	platform.listing(last_browse(platform), [{"id": "/s/a.mp4", "title": "a.mp4", "uri": "file:///s/a.mp4", "kind": "video", "size": 10, "modified": 100},
+		{"id": "/s/b.jpg", "title": "b.jpg", "uri": "file:///s/b.jpg", "kind": "image", "size": 5, "modified": 300}], {"built": 1, "locations": 2})
+	check(menu.status.is_empty() and menu.rows.size() == 2, "The new list arrives without a word")
+	# A file deleted outside the app: pressing it says so, opens nothing and takes it off the list.
+	var started := []; menu.chosen.connect(func(uri, _title): started.append(uri))
+	platform.lost = ["file:///s/a.mp4"]
+	var listed := last_browse(platform)
+	menu._choose(menu.rows.filter(func(item): return str(item.title) == "a.mp4")[0])
+	var forget := request_id(platform, "local_forget")
+	check(started.is_empty() and menu.visible and menu.status == "The file is no longer where it was", "A file that is gone is not opened")
+	check(forget > 0 and platform.requests[forget].uri == "file:///s/a.mp4", "It is taken off the library")
+	platform.reply(forget, {"uri": "file:///s/a.mp4", "removed": true})
+	check(last_browse(platform) > listed, "The list is read again without it")
+	platform.listing(last_browse(platform), [{"id": "/s/b.jpg", "title": "b.jpg", "uri": "file:///s/b.jpg", "kind": "image", "size": 5, "modified": 300}], {"built": 1, "locations": 2})
+	check(menu.rows.size() == 1 and menu.status == "The file is no longer where it was", "The reason stays once the list has arrived")
+	platform.lost = []
 
 	# The folders page.
 	menu._activate(Pages.SETTINGS_BUTTON)
@@ -156,10 +180,40 @@ func _run() -> void:
 	check(home > 0 and platform.requests[home].has("recent"), "The home request carries recently opened files")
 	platform.answer(home, {"capabilities": Local.server_entry().capabilities, "total": 1, "library_id": "", "local": {"built": 1},
 		"libraries": [{"id": "lib-movies", "title": "Movies", "local_library": "movies", "container": true}], "recent_opened": []})
-	var check_id := request_id(platform, "local_check")
-	check(check_id > 0 and not b.busy, "The change check runs quietly")
-	platform.answer(check_id, {"total": 3, "added": 3})
-	check(menu.status == "3 changes found", "Changes are pointed out on the home page")
+	platform.media_list.emit(0, JSON.stringify({"source": "medialib", "server_id": "local", "state": "local_scan_end", "outcome": "done", "quiet": true}))
+	var refreshed := request_id(platform, "home")
+	check(refreshed > home and b.view == "home", "A quiet update brings the home page again")
+	platform.answer(refreshed, {"capabilities": Local.server_entry().capabilities, "total": 2, "library_id": "", "local": {"built": 2},
+		"libraries": [{"id": "lib-movies", "title": "Movies", "local_library": "movies", "container": true}],
+		"recent_opened": [{"id": "v-9", "kind": "video", "title": "Gone", "uri": "file:///s/gone.mp4", "container": false}]})
+	check(menu.status != "Library updated" and not b.busy, "Nothing is said about it")
+	# The page scrolled to its newest rows stays there while it is read again.
+	var newest := range(5).map(func(i): return {"library": {"id": "lib-%d" % i, "title": "L%d" % i, "container": true},
+		"items": range(8).map(func(k): return {"id": "n-%d-%d" % [i, k], "kind": "video", "title": "N", "uri": "file:///s/n%d-%d.mp4" % [i, k], "container": false})})
+	platform.answer(request_id(platform, "home_latest"), {"latest": newest})
+	var page: RefCounted = b.gallery.home_page
+	page.scroll_to(page.max_scroll()); page.settle()
+	var scrolled: float = page.scroll_target
+	platform.media_list.emit(0, JSON.stringify({"source": "medialib", "server_id": "local", "state": "local_scan_end", "outcome": "done", "quiet": true}))
+	var latest_before := request_id(platform, "home_latest")
+	platform.answer(request_id(platform, "home"), {"capabilities": Local.server_entry().capabilities, "total": 2, "library_id": "", "local": {"built": 3},
+		"libraries": [{"id": "lib-movies", "title": "Movies", "local_library": "movies", "container": true}],
+		"recent_opened": [{"id": "v-9", "kind": "video", "title": "Gone", "uri": "file:///s/gone.mp4", "container": false}]})
+	check(scrolled > 0.1 and is_equal_approx(page.scroll_target, scrolled), "A quiet update keeps the home page where it was")
+	check(request_id(platform, "home_latest") > latest_before, "The newest rows are read again too")
+	newest[0]["items"].pop_back()
+	platform.answer(request_id(platform, "home_latest"), {"latest": newest})
+	check(b.home_data.latest[0]["items"].size() == 7 and is_equal_approx(page.scroll_target, scrolled), "The new rows replace them in place")
+	# A film that is gone: pressing Play on its page goes back and takes it off every row.
+	platform.lost = ["file:///s/gone.mp4"]
+	b.home_data["latest"] = [{"library": {"id": "lib-movies", "title": "Movies"}, "items": [{"id": "v-9", "kind": "video", "uri": "file:///s/gone.mp4"}]}]
+	b._remember(); b.view = "detail"; b.detail = {"id": "v-9", "title": "Gone", "uri": "file:///s/gone.mp4"}
+	b._play({"id": "v-9", "kind": "video", "title": "Gone", "uri": "file:///s/gone.mp4"}, -1, false)
+	check(started.is_empty() and menu.status == "The file is no longer where it was", "A film that is gone is not opened")
+	platform.reply(request_id(platform, "local_forget"), {"uri": "file:///s/gone.mp4", "removed": true})
+	check(b.view == "home" and b.home_data.recent_opened.is_empty() and b.home_data.latest[0]["items"].is_empty(), "It leaves the pages")
+	check(menu.status == "The file is no longer where it was", "The reason stays")
+	platform.lost = []
 	b.view = "options"
 	var options: Array = b.rows()
 	check(options.any(func(item): return item.has("local_settings")), "Options offer the library folders")

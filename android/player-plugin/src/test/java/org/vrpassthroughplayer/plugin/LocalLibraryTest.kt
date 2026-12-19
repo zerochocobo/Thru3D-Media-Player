@@ -186,6 +186,59 @@ class LocalLibraryTest {
         assertEquals(1, LocalLibraryChanges.check(data).updated)
     }
 
+    @Test fun anAbsentLocationIsNotAChangeButADeletedFileIs() {
+        file("Drive/film.mp4"); file("Phone/clip.mp4"); file("Phone/Trip/a.jpg")
+        root.walkTopDown().filter { it.isDirectory }.forEach { it.setLastModified(1_000_000_000_000L) }
+        val data = LocalLibraryScanner(LocalLibraryData.EMPTY).scan(listOf(path("Drive"), path("Phone")))
+        // Unplugged: the next scan keeps its files, so it must not ask for one on every visit.
+        File(root, "Drive").renameTo(File(root, "Elsewhere"))
+        assertEquals(0, LocalLibraryChanges.check(data).total)
+        File(root, "Phone/Trip").deleteRecursively(); File(root, "Phone/clip.mp4").delete()
+        File(root, "Phone").setLastModified(1_500_000_000_000L)
+        assertTrue(LocalLibraryChanges.check(data).removed >= 2)
+        val next = LocalLibraryScanner(data).scan(listOf(path("Drive"), path("Phone")))
+        assertEquals(listOf(path("Drive/film.mp4")), next.entries.map { it.path })
+        assertTrue(next.items.isEmpty())
+        assertEquals(0, LocalLibraryChanges.check(next).total)
+    }
+
+    @Test fun onlyAFileThatIsCertainlyNotThereIsMissing() {
+        file("a.mp4")
+        assertFalse(LocalLibrary.missing(path("a.mp4")))
+        assertTrue(LocalLibrary.missing(path("b.mp4")))
+        assertTrue(LocalLibrary.missing(path("gone/b.mp4")))
+    }
+
+    @Test fun whatHappenedDuringAScanOutlivesIt() {
+        file("Films/a.mp4"); file("Films/b.mp4"); file("Films/c.mp4"); file("Trip/one.jpg"); file("Trip/two.jpg")
+        val before = LocalLibraryIndex(scan())
+        val edits = LocalLibraryEdits(); edits.begin()
+        val built = scan(before.data) // read before any of the following
+        val starred = before.data.entries.first { it.path == path("Films/c.mp4") }.id
+        var now = before.withFavorite(starred, true)
+        fun change(edit: (LocalLibraryData) -> LocalLibraryData) { now = LocalLibraryIndex(edits.apply(now.data, edit), now.favorites) }
+        change { it.changed(path("Films/a.mp4"), null) }
+        change { it.changed(path("Films/b.mp4"), path("Films/new.mp4"), 5, 6) }
+        change { it.changed(path("Trip"), null, folder = true) }
+        val next = now.rebuilt(built, edits)
+        assertEquals(setOf(starred), next.favorites)
+        assertEquals(listOf(path("Films/c.mp4")), next.data.entries.map { it.path })
+        assertEquals(listOf(path("Films/new.mp4") to 5L), next.data.items.map { it.path to it.size })
+        assertEquals("the folders the scan read are its own", built.signatures, next.data.signatures)
+        // The next scan starts with nothing to repeat.
+        edits.end(); edits.begin()
+        assertSame(built, edits.onto(built))
+    }
+
+    @Test fun aFileTheLibraryDidNotListYetIsAlsoForgottenByTheScan() {
+        file("Films/a.mp4")
+        val before = scan(); file("Films/copied.mp4")
+        val edits = LocalLibraryEdits(); edits.begin()
+        val built = scan(before)
+        assertSame(before, edits.apply(before) { it.changed(path("Films/copied.mp4"), null) })
+        assertEquals(listOf(path("Films/a.mp4")), edits.onto(built).entries.map { it.path })
+    }
+
     @Test fun picturesMusicBooksAndModelsAreListedButArtworkIsNot() {
         sample()
         file("Pictures/Trip/beach.jpg"); file("Pictures/Trip/folder.jpg")

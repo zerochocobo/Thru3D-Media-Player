@@ -6,7 +6,7 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.20.4** (Android versionCode **178**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.5** (Android versionCode **180**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -15,6 +15,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 ## Features
 
 - In **Toolbox → Connect to PC (beta)**, pair with Sunshine or another Moonlight-compatible host on your LAN. Stream at up to 4K with full-resolution 2D-to-3D, select a region or use a curved screen. Bluetooth keyboards, mice and touchpads are forwarded automatically. Pause mouse control, use hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
+- Lock hand input while gaming or move the floating PC keyboard where you need it. It has arrow keys, F1–F12 and modifier keys for repeated shortcuts. Compatible headsets also offer system or built-in Chinese input. Scene audio mutes during streaming and returns on disconnect.
 - Resize projected PC and browser screens in cinemas and on the beach by dragging a corner or holding the grip button and moving the stick. Floating browser windows remember size and zoom separately for portrait and landscape.
 - Place a matching XML file beside a video to enable optional scrolling comments (danmaku) on local storage, SMB shares, cloud drives and USB. For example, pair `Movie.mp4` with `Movie.xml`. Comments are off by default.
 - Assign controller shortcuts for screenshots and stepping one frame forward or back in flat and immersive videos. One- and two-second skips automatically use precise seeking.
@@ -27,6 +28,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
 - Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder.
 - Regular photos start in 2D and remember your 3D preference. On PICO Space Pro, Smart mode uses fast depth while you flip through photos and refines the current image when you pause.
+- Keep the magnifier open at the same zoom while turning pages in comics and PDFs or browsing photos. It starts on the right and faces you.
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
 - Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.
@@ -40,7 +42,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture (up to 60%, default 30%). Preview high-contrast text styles and a translucent black background against light and dark scenes.
 - Crop a picture-in-picture image by dragging any edge with the trigger or a pinch. Screenshots and recordings keep the crop. Choose **Restore full image** to undo it.
 - Turn a whole photo into a 3D model on the headset, or use Gaussian splatting for a portrait with or without its background. Pick up the result in Model Viewer and export it as `.splat`. Portrait mode requires an [optional 115 MB model](docs/MODELS.md).
-- Pick up shells and write in the sand on Private Beach. Waves wash away marks near the water. Eleven Wizard’s Attic rooms feature changing skies, weather and spatial sound. Props move aside during playback. See [scene resources](docs/EXTERNAL_RESOURCES.md).
+- Pick up shells and write in the sand on Private Beach. Waves wash away marks near the water. Adjust or mute the surf independently. The beach remembers your setting. Eleven Wizard’s Attic rooms feature changing skies, weather and spatial sound. Props move aside during playback. See [scene resources](docs/EXTERNAL_RESOURCES.md).
 - Set separate primary and fallback languages for audio and subtitles from 27 choices. Prefer original audio or match subtitles to the app or system language. Manual selections and saved tracks for each video take priority.
 - Drag the white dot below the controls to move a full-size flat photo, picture-in-picture window or AirPlay window. Push or pull to adjust its distance.
 
@@ -67,13 +69,14 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Baidu Netdisk playback can read through up to three connections, falling back to one when rejected. Actual speed depends on service and network limits; verification so far is local. See [media sources](docs/MEDIA_SERVERS.md).
 
 - Skeletal GLB animations in the model viewer and per-decoration actions: action selection, looping/shuffle, scrubbing/reset, 0.2×–4× speed and a 10:1 viewing scale. FBX and Gaussian files retain their separate support limits. See [models and animation](docs/SCENE_DECOR.md).
+- Automatic 2D-to-3D conversion applies to videos up to 4K. For higher resolutions, turn it on manually and the player remembers your choice for that video.
 - 4K full resolution for video 2D-to-3D (up to 3840×2160 per eye) defaults to on for Adreno 7xx and newer GPUs and off elsewhere. It may cause dropped frames or prevent frame interpolation. Rotated video screens keep horizontal stereo disparity. Immersive alignment/depth controls can swap controller hands. See [viewing controls](docs/INPUT_AND_VIEWING.md).
 - 360 panorama stereo has its own remembered strength (25% default) and view-dependent high-resolution detail over a persistent full stereo base. See [panorama scope](docs/MODELS.md).
 
 - 360 panorama photo-to-3D with cached DA360 depth maps and first-use preparation feedback; for eligible approximately 2:1 non-stereo pictures in 360 mode. OpenCL and a reduced-resolution Vulkan graph are supported; standard photos on Vulkan-only headsets use ZipDepth fast mode. Weights are external source-build inputs. See [model/backend scope](docs/MODELS.md).
 - Gaussian splat viewing: open PLY (including compressed PLY), SOG, SPZ and SPLAT from supported local/SMB/cloud sources and rotate or resize in the model viewer. The product White Bear Store sample is an external experience asset. See [viewer limits and provenance](docs/SCENE_DECOR.md).
 
-- Local media library in Local files: scan selected folders and browse videos, photos, music, books and models; switch between a file grid and a media-server-style view with posters/NFO metadata. Background cover generation pauses during playback and has stop/resume controls. See [library details](docs/MEDIA_SERVERS.md).
+- Scan selected folders in **Local files** and browse videos, photos, music, books and models in a grid or a poster view with NFO metadata. The library checks for changes in the background and keeps your favorites and scroll position. Cover generation pauses during playback and can be stopped and resumed. See [library details](docs/MEDIA_SERVERS.md).
 - GLB/FBX model viewer with actual-size references and its own line-drawn background; rotate/scale models or keep them in My Items. Compatible hand tracking supports pinch grabs and two-hand transforms in the viewer and decoration. Model payloads are supplied separately. See [models](docs/SCENE_DECOR.md).
 - Use a Bluetooth mouse on compatible PICO headsets, including Space Pro. By default, left-click selects and right-click acts as Grip. Hold the right button to move a panel or flat screen and scroll while dragging to adjust its distance. Buttons can be remapped. Space Pro also supports gaze pointing with permission and PICO system pinch input. See [input controls](docs/INPUT_AND_VIEWING.md).
 
@@ -112,7 +115,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Grip-triggered playback pointer rays for moving or corner-resizing the screen, with idle fade.
 
 - Anime4K picture plugins for compatible 2D animation, with per-video modes/tiers and load protection. See [picture plugins](docs/PICTURE_PLUGINS.md).
-- Optional Frame Interpolation (Beta) for regular video and compatible 2D-to-3D, with source-size/frame-rate limits and automatic load/depth safeguards; mutually exclusive with Anime4K.
+- **Frame Interpolation (Beta)** supports playback up to 2× for 24/25 fps video and 1.75× for 30 fps video. It resumes when you return to a supported speed and tries again after you close a demanding menu. Source size, depth processing and device load still matter. Choose either interpolation or Anime4K.
 - Video/web 3D Convergence and Foreground Scale controls, plus direct sibling-folder navigation across supported storage sources.
 
 - GuangYaPan cloud sign-in, browsing and compatible media playback directly on the headset.
@@ -144,7 +147,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Browser focus with free-region selection and page-based video framing. See [browser scope](docs/WEB_BROWSER.md).
 - Current-folder filters and adjustable subtitle transparency, with external SRT and ASS on supported Blu-ray ISO and MVC MKV playback.
 
-- Import compatible GLB and Unity scenes from My scenes, with a customizable entry point, movement and flying in supported 3D environments. See [scenery](docs/SCENERY.md).
+- Import compatible GLB and Unity scenes from My scenes, with a customizable entry point, movement and flying in supported 3D environments. In standard downloaded or imported 3D scenes, tilt your view from 0° to 90° to watch while reclining or lying down. Walking or flying levels the view. See [scenery](docs/SCENERY.md).
 - Open compatible ordinary webpage videos in the built-in player and resume the original page after returning. See [browser scope](docs/WEB_BROWSER.md).
 - HDR-to-SDR playback control and manual focus distance for supported immersive stereo video.
 

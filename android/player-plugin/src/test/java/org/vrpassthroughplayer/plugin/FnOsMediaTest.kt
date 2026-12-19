@@ -48,6 +48,49 @@ class FnOsMediaTest {
         }
     }
 
+    /** A folder of 52 came whole for a page of 48, in the server's own order. */
+    @Test fun aFolderAnsweredWholeIsSortedHere() {
+        fun film(name: String, extra: JSONObject.() -> Unit = {}) = JSONObject().put("Id", name.replace(" ", "")).put("Name", name).put("Type", "Video").apply(extra)
+        val parts = (52 downTo 1).map { film("Show p$it") }
+        val mixed = listOf(
+            film("b") { put("RunTimeTicks", 10L).put("DateCreated", "2026-12-01T00:00:00Z").put("CommunityRating", 5.5) },
+            film("Extras 10") { put("Type", "Folder").put("IsFolder", true) },
+            film("c") { put("RunTimeTicks", 30L).put("DateCreated", "2026-12-03T00:00:00Z").put("CommunityRating", 8.0) },
+            film("d") { put("DateCreated", "0001-01-01T00:00:00Z") },
+            film("Extras 9") { put("Type", "Folder").put("IsFolder", true) },
+            film("a") { put("RunTimeTicks", 20L).put("DateCreated", "2026-12-02T00:00:00Z") })
+        val requests = mutableListOf<String>()
+        var total = -1; var rows = parts
+        MediaServerClientTest.Fixture { request, _, _ ->
+            synchronized(requests) { requests += request.substringAfter(' ').substringBefore(' ') }
+            MediaServerClientTest.Reply(200, body = JSONObject().put("Items", JSONArray(rows)).put("TotalRecordCount", if (total < 0) rows.size else total).toString().toByteArray())
+        }.use { server ->
+            fun titles(provider: String, sort: String, direction: String, mode: String = "folders", type: String = "", page: Int = 1): List<String> {
+                val account = MediaServerAccount("vr", "Server", server.url, "fixture", provider, "viewer")
+                return MediaServerHttp(account).use { http -> EmbyClient(account, http).browse(JSONObject().put("mode", mode).put("collection_type", type)
+                    .put("parent_id", "dir").put("sort", sort).put("direction", direction).put("page", page)).getJSONArray("entries").objects().map { it.getString("title") } }
+            }
+            assertEquals((1..52).map { "Show p$it" }, titles("fnos", "title", "ASC"))
+            assertEquals((52 downTo 1).map { "Show p$it" }, titles("fnos", "title", "DESC"))
+            assertTrue(requests.last().contains("DateCreated"))
+            assertEquals("no dates came: the server's order stays", parts.map { it.getString("Name") }, titles("fnos", "created_at", "DESC"))
+            rows = mixed
+            assertEquals(listOf("Extras 9", "Extras 10", "a", "b", "c", "d"), titles("fnos", "title", "ASC"))
+            assertEquals(listOf("Extras 9", "Extras 10", "c", "a", "b", "d"), titles("fnos", "created_at", "DESC"))
+            assertEquals(listOf("Extras 9", "Extras 10", "b", "a", "c", "d"), titles("fnos", "duration", "ASC"))
+            assertEquals(listOf("Extras 9", "Extras 10", "c", "b", "a", "d"), titles("fnos", "rating100", "DESC"))
+            assertEquals(listOf("Extras 9", "Extras 10", "a", "b", "c", "d"), titles("fnos", "title", "ASC", "library", "homevideos"))
+            // A film library is paged and sorted by the server, a partial folder too, and so is every other server.
+            val came = mixed.map { it.getString("Name") }
+            assertEquals(came, titles("fnos", "title", "ASC", "library", "movies"))
+            assertEquals(came, titles("jellyfin", "title", "ASC"))
+            assertFalse(requests.last().contains("DateCreated,"))
+            assertEquals(came, titles("fnos", "title", "ASC", page = 2))
+            total = 200
+            assertEquals(came, titles("fnos", "title", "ASC"))
+        }
+    }
+
     @Test fun homeRowsAndActorsMatchWhatFnOsAnswers() {
         // Shapes as the fnOS media server answered them on 2026-12-03.
         val latest = JSONArray()

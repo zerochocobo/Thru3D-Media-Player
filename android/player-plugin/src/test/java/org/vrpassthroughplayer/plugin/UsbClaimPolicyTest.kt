@@ -12,6 +12,13 @@ class UsbClaimPolicyTest {
         assertEquals(UsbClaimPolicy.BUSY_MOUNTED, UsbClaimPolicy.busyMessage(true, "Oculus", "oculus"))
         assertEquals(UsbClaimPolicy.BUSY_MOUNTED, UsbClaimPolicy.busyMessage(true, null, null))
     }
+    @Test fun aReaderToldToStopDoesNotConnectTheDiskAgain() {
+        assertTrue(UsbClaimPolicy.mayReconnect(false))
+        assertFalse(UsbClaimPolicy.mayReconnect(true))
+        Thread.currentThread().interrupt()
+        try { assertFalse(UsbClaimPolicy.mayReconnect(false)) } finally { assertTrue("the request to stop is kept", Thread.interrupted()) }
+        assertTrue(UsbClaimPolicy.mayReconnect(false))
+    }
     @Test fun forcedTakeoverNeedsAnExplicitRequestOnPico() {
         assertTrue(UsbClaimPolicy.userTakeover(true, "Pico", "Pico"))
         assertFalse(UsbClaimPolicy.userTakeover(false, "Pico", "Pico"))

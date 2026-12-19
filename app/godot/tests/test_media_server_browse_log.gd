@@ -89,6 +89,25 @@ func _run() -> void:
 	logged = events()
 	check(logged.size() == 5 and logged[3].get("lean") == true and not logged[4].has("lean"), "A lean folder listing is marked")
 
+	# fnOS folders open by name until the user picks an order; its film library keeps the newest first.
+	check(logged[0].sort == "created_at" and logged[0].direction == "DESC" and logged[1].sort == "title" and logged[1].direction == "ASC", "The order asked for is kept")
+	b.query = {"page": 1, "q": "", "mode": "library", "collection_type": "movies"}; b.browse()
+	check(b.query.sort == "created_at", "A film library opens with the newest first")
+	b.choose({"container_node": {"id": "folder-8", "title": "Parts", "kind": "container", "type": "Folder"}})
+	var opened: Dictionary = platform.requests[request_id(platform, "browse")]
+	check(opened.parent_id == "folder-8" and opened.sort == "title" and opened.direction == "ASC", "A folder opened from it goes by name")
+	b.display_preferences["nas"] = {"sort": "created_at", "direction": "ASC"}
+	b.query = {"page": 1, "q": "", "mode": "library", "collection_type": "homevideos"}; b.browse()
+	check(b.query.sort == "created_at" and b.query.direction == "ASC", "An order the user picked is used everywhere")
+	b.choose({"container_node": {"id": "folder-9", "title": "Parts", "kind": "container", "type": "Folder"}})
+	check(b.query.sort == "created_at" and b.query.direction == "ASC", "Also in folders")
+	b.display_preferences.erase("nas")
+	b.query = {"page": 1, "q": "", "mode": "library", "collection_type": "homevideos"}; b.browse()
+	check(b.query.sort == "title" and b.query.direction == "ASC", "A library of plain folders goes by name too")
+	b.server = {"id": "emby", "provider": "emby"}
+	b.query = {"page": 1, "q": "", "mode": "folders", "parent_id": "folder-7"}; b.browse()
+	check(b.query.sort == "created_at", "Other servers are unchanged")
+
 	# An Emby id the app had to rewrite is longer than 64 characters; a saved place keeps it whole.
 	var long_id := "id64-" + "aB3_".repeat(300)
 	var place: Dictionary = preload("res://scripts/media_location.gd").clean({"type": "server", "server_id": "nas",

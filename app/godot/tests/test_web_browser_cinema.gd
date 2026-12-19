@@ -19,6 +19,7 @@ class Movie extends Node3D:
 	var panel := Node3D.new()
 	func _init() -> void:
 		add_child(panel); panel.visible = false # This fixture has no editable video screen.
+	func corner_at(_origin: Vector3, _direction: Vector3) -> int: return -1
 	var local_uri := "content://movie"
 	var geometry := 0
 	var requested_play := true

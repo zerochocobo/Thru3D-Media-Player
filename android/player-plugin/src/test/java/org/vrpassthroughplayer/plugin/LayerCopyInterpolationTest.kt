@@ -43,6 +43,20 @@ class LayerCopyInterpolationTest {
         }
     }
 
+    @Test fun aFilmPlayedFasterStillHasRoomBetweenItsFrames() {
+        val film = 41_708_333L; val pal = 40_000_000L; val video = 33_366_666L
+        for (rate in listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)) {
+            assertEquals(true, LayerCopy.stepFits(film, rate))
+            assertEquals(true, LayerCopy.stepFits(pal, rate))
+        }
+        assertEquals(true, LayerCopy.stepFits(video, 1.75))
+        assertEquals(false, LayerCopy.stepFits(video, 2.0)) // nearly a frame a refresh
+        assertEquals(false, LayerCopy.stepFits(film, 3.0))
+        assertEquals(false, LayerCopy.stepFits(film, 0.25)) // longer than a pause is told from
+        assertEquals(false, LayerCopy.stepFits(16_683_333L, 1.0)) // 60 fps video
+        assertEquals(false, LayerCopy.stepFits(0L, 1.0)) // the first frame
+    }
+
     @Test fun aFilmFrameSpansThreeRefreshes() {
         val step = 41_708_333L // 23.976 fps
         assertEquals(0f, LayerCopy.phaseBetween(0L, 0L, step), 0f)

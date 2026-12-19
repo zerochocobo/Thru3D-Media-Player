@@ -32,6 +32,13 @@ var down := false
 var armed := false
 var _confirmed := 0
 var _lost := 0.0
+## Only used for Space Pro hand pointing. Keep the visible start relative to the
+## tracked knuckle through brief tip occlusion, never across a change of input.
+var _tip_offset: Variant = null
+var space_aim := ""
+var _aim_gap := 0.0
+var _wrist_yaw := 0.0
+var _wrist_gap := 0.0
 var _menu_down := false
 var _since_release := INF
 ## Optional work-area check on the filtered ray. Menus keep the full debounce.
@@ -241,11 +248,15 @@ static func ray_pivot(hand: String, head: Transform3D, knuckle: Vector3, scale: 
 	var y := clampf(-0.1 + minf(0.65 * local.y, 0), -0.6, -0.2)
 	return head.origin + basis * (Vector3(x, y, -0.08) * scale)
 
-static func joint_sample(tracker: XRHandTracker, hand: String, head: Transform3D, space: Transform3D, scale: float) -> Dictionary:
+static func joint_sample(tracker: XRHandTracker, hand: String, head: Transform3D, space: Transform3D, scale: float,
+		allow_knuckle_only := false) -> Dictionary:
 	# Preserve optical ownership on invalid joints; never fall back to an emulated trigger.
 	var result := {"source": "hand", "provider": "joints"}
 	var ratio := pinch_ratio(tracker)
-	if not is_finite(ratio) or not head.is_finite() or not space.is_finite() or not is_finite(scale) or scale <= 0: return result
+	if not is_finite(ratio):
+		if not allow_knuckle_only or tracker == null: return result
+		if tracker.get_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL) & POSITION_FLAGS != POSITION_FLAGS: return result
+	if not head.is_finite() or not space.is_finite() or not is_finite(scale) or scale <= 0: return result
 	# The knuckle does not move as the fingers close, so selecting does not pull the ray.
 	var knuckle := space * (tracker.get_hand_joint_transform(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL).origin * scale)
 	var direction := knuckle - ray_pivot(hand, head, knuckle, scale)
@@ -260,7 +271,74 @@ static func joint_sample(tracker: XRHandTracker, hand: String, head: Transform3D
 	result["scale"] = scale
 	return result
 
+## PICO with eye pointing paused. Keep the raised-hand check, pinch and tip
+## marker independent of aim. A runtime ray starting at the eyes must not
+## reintroduce gaze when the viewer explicitly switched it off.
+func prefer_space_aim(sample: Dictionary, interaction: XRPositionalTracker, space: Transform3D,
+		scale: float, head: Vector3, delta: float) -> void:
+	if not sample.has("ray"): return
+	if sample.provider != "hand_profile":
+		sample["space_aim"] = "joints"
+		return
+	var using_aim := space_aim in ["native", "held"]
+	# Never switch to a different hit ray in the middle of a drag or on release.
+	if down and not using_aim:
+		sample["space_aim"] = "joints"
+		return
+	var aim: Variant = runtime_sample(interaction, space, scale, false).get("ray")
+	var reason := "unavailable"
+	if aim != null:
+		var origin: Vector3 = aim[0]
+		var to_head := origin.distance_to(head)
+		if to_head > 0.10 * scale and origin.distance_to(sample.ray[0]) < to_head:
+			sample["ray"] = aim
+			sample["smooth"] = false
+			sample["space_aim"] = "native"
+			return
+		reason = "near_head"
+	if down and using_aim:
+		_aim_gap += maxf(delta, 0.0)
+		if _aim_gap < JOINT_HOLD_SECONDS:
+			sample["ray"] = ray
+			sample["smooth"] = false
+			sample["space_aim"] = "held"
+			return
+		sample.erase("ray") # Cancel the capture, never release on the other target.
+	elif using_aim:
+		# Seed the joint filter at the knuckle, not partway from the last aim pose.
+		sample["smooth"] = false
+	sample["space_aim"] = reason
+
+## PICO 4 family: requesting hand interaction can cost the controllers their
+## poses. Use the palm's long axis for yaw only when pointing with joints.
+## The middle knuckle stays put as the index and thumb close.
+static func wrist_yaw(tracker: XRHandTracker, basis: Basis, direction: Vector3) -> Variant:
+	const WRIST := XRHandTracker.HAND_JOINT_WRIST
+	const MIDDLE := XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL
+	if tracker.get_hand_joint_flags(WRIST) & POSITION_FLAGS != POSITION_FLAGS or \
+			tracker.get_hand_joint_flags(MIDDLE) & POSITION_FLAGS != POSITION_FLAGS: return null
+	var axis := tracker.get_hand_joint_transform(MIDDLE).origin - tracker.get_hand_joint_transform(WRIST).origin
+	if not axis.is_finite() or axis.length() < 0.04 or axis.length() > 0.14: return null
+	var palm := (basis * axis).normalized()
+	var forward := Vector3(direction.x, 0, direction.z)
+	palm.y = 0
+	# An upright palm has no reliable horizontal heading. Ease out as it turns back.
+	if palm.length() < 0.2 or forward.length_squared() < 0.001: return null
+	var weight := smoothstep(0.2, 0.55, palm.length()) * smoothstep(0.0, 0.4, forward.normalized().dot(palm.normalized()))
+	return clampf(forward.signed_angle_to(palm, Vector3.UP) * 0.6, -PI / 6, PI / 6) * weight
+
+func _steer_joints(raw: Array, yaw: Variant, delta: float, first: bool) -> Array:
+	var dt := maxf(delta, 0.0)
+	_wrist_gap = _wrist_gap + dt if yaw == null else 0.0
+	# Never drop the correction under a held pinch or on its release frame.
+	if yaw != null or (not down and _wrist_gap >= JOINT_HOLD_SECONDS):
+		var target := float(yaw) if yaw != null else 0.0
+		_wrist_yaw = target if first else lerpf(_wrist_yaw, target, 1.0 - exp(-dt / 0.035))
+	return [raw[0], raw[1].rotated(Vector3.UP, _wrist_yaw)]
+
 func update(input: Dictionary, delta: float) -> Dictionary:
+	space_aim = input.get("space_aim", "")
+	if space_aim != "held": _aim_gap = 0.0
 	var next_source := str(input.get("source", "none"))
 	var next_provider := str(input.get("provider", "joints" if next_source == "hand" else next_source))
 	var native := next_source == "hand" and next_provider in ["meta_aim", "hand_profile"]
@@ -275,12 +353,21 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	if next_source == "hand" and ((native and not input.get("pinched") is bool) or (not native and not is_finite(ratio))): next_ray = null
 	if next_source == "hand" and next_provider == "hand_profile" and runtime_trusted: _audit_runtime(input, delta)
 	var changed := next_source != source or next_provider != provider
+	var hand_pointing := input.has("tip_midpoint")
+	if changed or not hand_pointing: _tip_offset = null
+	# A still-tracked knuckle can keep aiming when the tips disappear together.
+	# Only continue an established hand ray. PICO still owns both click edges.
+	var partial: bool = native and next_ray != null and input.get("knuckle_only", false)
+	if partial:
+		_lost += maxf(delta, 0.0)
+		if _tip_offset == null or ray == null or _lost >= JOINT_HOLD_SECONDS: next_ray = null
 	if changed or next_ray == null: _wide_samples = 0
 	if not native and next_source == "hand" and not changed and ray != null and next_ray == null:
 		_lost += clampf(delta, 0, 0.1)
 		if _lost < JOINT_HOLD_SECONDS:
 			return {"pressed": false, "released": false, "cancelled": false, "menu": false}
-	_lost = 0
+	if not partial: _lost = 0
+	if next_ray == null: _tip_offset = null
 	var cancelled := changed or (ray != null and next_ray == null)
 	if cancelled:
 		down = false
@@ -292,12 +379,19 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	source = next_source
 	provider = next_provider
 	var was_tracked := ray != null
+	if changed or next_ray == null or not input.has("wrist_yaw"):
+		_wrist_yaw = 0.0
+		_wrist_gap = 0.0
+	if next_ray != null and input.has("wrist_yaw"):
+		next_ray = _steer_joints(next_ray, input.wrist_yaw, delta, changed or not was_tracked)
 	# A runtime's click on our own joint ray (gaze_pinch.gd hand_sample) asks for the joint ray's filter.
 	if next_ray != null and source == "hand" and (not native or input.get("smooth", false)) and was_tracked and not changed:
 		var half := RAY_HALF_LIFE * float(input.get("scale", 1.0))
 		ray = [_decay(ray[0], next_ray[0], half), _decay(ray[1], next_ray[1], RAY_HALF_LIFE).normalized()]
 	else:
 		ray = next_ray
+	if hand_pointing and ray != null and input.tip_midpoint is Vector3:
+		_tip_offset = input.tip_midpoint - ray[0]
 	var menu_down: bool = native and next_provider == "meta_aim" and input.get("menu_pressed", false) == true
 	var event := {"pressed": false, "released": false, "cancelled": cancelled,
 		"menu": menu_down and not _menu_down and not changed}
@@ -341,6 +435,9 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	else:
 		_confirmed = 0
 	return event
+
+func beam_start() -> Vector3:
+	return ray[0] + _tip_offset if _tip_offset != null else ray[0]
 
 ## MRTK3 StabilizedRay.DynamicExpDecay: jitter is damped, deliberate motion passes.
 static func _decay(from: Vector3, to: Vector3, half_life: float) -> Vector3:

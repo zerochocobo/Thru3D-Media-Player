@@ -226,6 +226,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             "Fields" to "MediaSources,MediaStreams,Overview,People,Genres,Studios,Chapters,Tags,Path,ParentId,ChildCount,PrimaryImageAspectRatio,Width,Height",
             "SortBy" to (mapOf("title" to "SortName", "date" to "PremiereDate", "duration" to "Runtime", "rating100" to "CommunityRating")[request.optString("sort")] ?: "DateCreated"),
             "SortOrder" to if (request.optString("direction") == "ASC") "Ascending" else "Descending")
+        if (account.provider == "fnos" && folders) args["Fields"] = "${args["Fields"]},DateCreated,PremiereDate" // for inOrder
         if (account.provider == "emby" && page > 1 && request.has("start_index")) {
             args["StartIndex"] = request.optInt("start_index").coerceIn(0, (page - 1) * 48)
         }
@@ -296,7 +297,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             return unclassified(args, missing, page)
         }
         val (result, lean) = listing(args)
-        val items = result.getJSONArray("Items")
+        var items = result.getJSONArray("Items")
+        // fnOS answers a folder whole, whatever page size and order were asked for.
+        if (account.provider == "fnos" && args["Recursive"] == false && page == 1 && result.getInt("TotalRecordCount") <= items.length())
+            items = inOrder(items, request.optString("sort"), request.optString("direction") != "ASC")
         val shown = if (request.optString("q").isBlank() || args["Recursive"] == false) items else withoutFilmFolders(items)
         val (total, open) = pageTotal(result.getInt("TotalRecordCount"), args["StartIndex"] as Int, items.length())
         return shown.mediaPage(total, page, "Id", ::summary).apply {
@@ -304,6 +308,34 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             if (shown !== items) put("filtered_out", items.length() - shown.length())
             if (lean) put("lean", true)
         }
+    }
+    /** Folders first, then by the chosen field, p2 before p10; what lacks the field goes last, by name. */
+    private fun inOrder(items: JSONArray, sort: String, descending: Boolean): JSONArray {
+        val rows = items.records()
+        if (rows.size != items.length()) return items // an unreadable row is counted and reported as it came
+        fun name(row: JSONObject) = row.text("Name").ifBlank { basename(row.text("Path").ifBlank { row.text("FileName") }) }
+        fun folder(row: JSONObject) = row.optBoolean("IsFolder") || row.optString("Type") in setOf("CollectionFolder", "Folder", "PhotoAlbum", "Series", "Season", "BoxSet", "Playlist")
+        fun day(text: String) = text.takeUnless { it.isBlank() || it.startsWith("0001-") }
+        fun value(row: JSONObject): Comparable<*>? = when (sort) {
+            "title" -> null
+            "duration" -> row.optLong("RunTimeTicks").takeIf { it > 0 }
+            "rating100" -> row.optDouble("CommunityRating", 0.0).takeIf { it > 0 }
+            "date" -> day(row.text("PremiereDate")) ?: row.optInt("ProductionYear").takeIf { it > 0 }?.toString()
+            else -> day(row.text("DateCreated"))
+        }
+        val keys = rows.associateWith { Triple(folder(it), value(it), name(it)) }
+        // Nothing to go by: the server's own order says more than one by name would.
+        if (sort != "title" && keys.values.none { it.second != null }) return items
+        return JSONArray(rows.sortedWith { a, b ->
+            val (firstFolder, first, firstName) = keys.getValue(a); val (secondFolder, second, secondName) = keys.getValue(b)
+            val names = CloudSortedPages.natural(firstName, secondName)
+            when {
+                firstFolder != secondFolder -> if (firstFolder) -1 else 1
+                sort == "title" -> if (descending) -names else names
+                first == null || second == null -> if (first == null && second == null) names else if (first == null) 1 else -1
+                else -> compareValues(first, second).let { if (descending) -it else it }.let { if (it != 0) it else names }
+            }
+        })
     }
     /** Emby answers 0 as the size of a search for up to three characters, beside a full page of results. A size
      * smaller than what has already arrived is no size: after a full page there may be one more. */

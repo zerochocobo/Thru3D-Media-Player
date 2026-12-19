@@ -22,11 +22,11 @@ func _initialize() -> void: _run.call_deferred()
 func _check(ok: bool, label: String) -> void:
 	if not ok: failures.append(label)
 
-func save_frame(viewport: SubViewport, camera: Camera3D, menu: Node3D, path: String) -> void:
+func save_frame(viewport: SubViewport, camera: Camera3D, menu: Node3D, path: String, below := .06) -> void:
 	await create_timer(.15).timeout
 	await RenderingServer.frame_post_draw
 	var a := camera.unproject_position(menu.to_global(Vector3(-.80, menu._top + .055, 0)))
-	var b := camera.unproject_position(menu.to_global(Vector3(.80, menu._bottom - .06, 0)))
+	var b := camera.unproject_position(menu.to_global(Vector3(.80, menu._bottom - below, 0)))
 	var rectangle := Rect2i(Vector2i(a.floor()), Vector2i((b - a).ceil())).intersection(Rect2i(Vector2i.ZERO, viewport.size))
 	viewport.get_texture().get_image().get_region(rectangle).save_png(path)
 
@@ -77,6 +77,18 @@ func _run() -> void:
 	scenes.baked = true
 	menu.refresh()
 	await save_frame(viewport, camera, menu, output.path_join("scene-list.png"))
+	menu.session_controls_provider = func(): return {"scene_move":"sit", "cinema_tilt":35, "passthrough_visible":true}
+	menu.refresh_session_controls()
+	menu._activate_footer(menu.FREE_MOVEMENT)
+	for language in ["zh", "zh_Hant", "en", "ja"]:
+		I18n.use(language)
+		menu.refresh()
+		_check(menu._tilt_fields.sliders.has(menu.VIEW_TILT), "Tilt beside imported scene postures: " + language)
+		await save_frame(viewport, camera, menu, output.path_join("scene-tilt-%s.png" % language), .36)
+	menu._activate_footer(menu.FREE_MOVEMENT)
+	menu.session_controls_provider = Callable()
+	I18n.use("zh")
+	menu.refresh()
 	_check(menu._buttons.any(func(b): return b.target == menu.EXIT_SCENE and b.enabled), "An imported scene has an exit in its header")
 	menu._activate(menu.EXIT_SCENE)
 	_check(commands.back() == ["scene_exit", null], "Exiting is a separate action from returning to the start")

@@ -5,6 +5,7 @@ extends SceneTree
 const Menu := preload("res://scripts/ray_menu.gd")
 const Handle := preload("res://scripts/eye_move_handle.gd")
 const Gaze := preload("res://scripts/gaze_pinch.gd")
+const Chinese := preload("res://scripts/chinese_input.gd")
 const EYE := Vector3(0, 1.6, 0)
 var checks := 0
 var failures: Array[String] = []
@@ -128,6 +129,31 @@ func run() -> void:
 	var after: Vector3 = library.global_position
 	app._update_interface_move()
 	check(library.global_position.is_equal_approx(after), "and the panel stays")
+	# A modal keyboard takes the same dot from the library. Dragging does not move the page.
+	Chinese.open(app, "test", Callable(), func(): return true)
+	var keyboard := Chinese.popup
+	app._update_eye_move_handle()
+	check(dot.visible and dot.menu == keyboard and dot.local.y < -.39, "The keyboard without a system switch gets its own dot")
+	app.aim = toward(dot.global_position)
+	app._update_eye_move_handle()
+	var start := keyboard.global_position
+	var pinch := {"pressed":true, "down":true, "source":"hand", "position":EYE + Vector3.FORWARD * .3}
+	app._dispatch_hand_input({"right_hand":pinch})
+	app.aim = [EYE, (app.aim[1] as Vector3).rotated(Vector3.UP, -.2)]
+	app._update_eye_move_handle()
+	check(dot.held and keyboard.global_position.distance_to(start) > .1, "A gaze pinch moves the keyboard")
+	check(library.global_position.is_equal_approx(after) and app.interface_move.capture.is_empty(), "The library behind it stays put")
+	app._dispatch_hand_input({"right_hand":{"released":true}})
+	app._update_eye_move_handle()
+	var position := keyboard.global_transform
+	check(not dot.held and not keyboard.has_pointer_capture(), "Releasing the pinch leaves the keyboard in place")
+	Chinese.close()
+	check(not dot.visible, "Closing the keyboard immediately clears its dot")
+	Chinese.open(app, "test", Callable(), func(): return true)
+	check(keyboard.global_transform.is_equal_approx(position), "The keyboard remembers its placement when reopened")
+	Chinese.close()
+	app._update_eye_move_handle()
+	check(dot.visible and dot.menu == library, "The library gets the dot back")
 	# The clock pill above the dot: the eyes passing over it do not open Restart and Quit; a pinch does.
 	var actions: Node = library.app_actions
 	var clock := {"now": 1000}

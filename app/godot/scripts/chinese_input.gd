@@ -54,12 +54,12 @@ static func ensure(parent: Node) -> Node3D:
 		parent.add_child(popup)
 	return popup
 
-static func open(host: Node, id: String, action: Callable, valid: Callable, preview: Callable = Callable(), english: bool = false, allow_system: bool = false) -> void:
+static func open(host: Node, id: String, action: Callable, valid: Callable, preview: Callable = Callable(), english: bool = false, allow_system: bool = false, layout: RefCounted = null) -> void:
 	var keyboard := ensure(host.get_tree().root)
 	keyboard.head_provider = head_provider
-	Keyboard.Pinyin.begin_load()
+	if not layout: Keyboard.Pinyin.begin_load()
 	if active(): keyboard.close()
-	keyboard.present(id, action, valid, preview, english, allow_system)
+	keyboard.present(id, action, valid, preview, english, allow_system, layout)
 	var head: Variant = head_provider.call() if head_provider.is_valid() else null
 	if head is Transform3D:
 		var frame := Keyboard.Move.menu_head(head)

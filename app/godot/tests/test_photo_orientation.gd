@@ -83,6 +83,7 @@ func geometry_checks() -> void:
 				photo._image_rotations[photo.local_uri]=fposmod(angle,360)
 				photo._size_placeholder(photo.index,{"width":source.x,"height":source.y})
 				check(is_equal_approx(photo._placeholder_rotation,deg_to_rad(fposmod(angle,360))), "Loading placeholders use the target image's own rotation")
+				check(is_equal_approx(photo._placeholder_shape.z, radius), "Loading glass lies on the same cylinder as the finished picture")
 				photo.finish_transition()
 
 func input_checks() -> void:

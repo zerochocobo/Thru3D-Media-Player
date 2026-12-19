@@ -102,6 +102,8 @@ var _loading_status := {}
 var _loading_started_ms := 0
 var _loading_poll_ms := 0
 var inspect := false
+# Keep the interaction open across page turns, but never sample the outgoing texture.
+var _inspect_turn_pending := false
 var magnification := 1.0
 var crop_center := Vector2(0.5, 0.5)
 var depth_requested := false
@@ -221,6 +223,8 @@ var _thread: Thread
 var _next_decode := {}
 var _decoding := {}
 var _detail: MeshInstance3D
+var _detail_border := QuadMesh.new()
+var _detail_eye := Vector3.ZERO
 var detail_placement: Variant
 var _detail_material: ShaderMaterial
 var _detail_zoom: Label3D
@@ -253,6 +257,12 @@ const PHOTO_DISTANCE_LIMITS := DISTANCE_LIMITS
 const PHOTO_SCALE_LIMITS := SCALE_LIMITS
 const INSPECT_LIMITS := Vector2(2.0, 8.0)
 const DEFAULT_MAGNIFICATION := 2.0
+const DETAIL_SIZE := Vector2(0.8, 0.5)
+const DETAIL_BORDER := 0.007
+const DETAIL_RADIUS := 1.4
+const DETAIL_GAP := deg_to_rad(2.0)
+const DETAIL_MAX_RIGHT := deg_to_rad(47.0)
+const DETAIL_MIN_ARC := deg_to_rad(12.0)
 var inspect_magnification := DEFAULT_MAGNIFICATION
 const IMMERSIVE_SIZE := Vector2(3.8, 2.6)
 const SOFT_EDGE_METRES := 0.07
@@ -372,8 +382,11 @@ func natural_screen_size(aspect: float) -> Vector2:
 	var width := minf(IMMERSIVE_SIZE.x, IMMERSIVE_SIZE.y * aspect)
 	return Vector2(width, width / aspect)
 
-func _curve_radius() -> float:
-	return _photo_curve_radius(_flat.size, _curve_rotation())
+## Fit each picture into one viewing frame. Narrow pictures occupy a shorter
+## arc of the same cylinder, with no padding in the texture or ray target.
+func screen_frame_size() -> Vector2:
+	# Reading controls and page curvature are attached to the actual spread.
+	return _flat.size if magazine.active() else IMMERSIVE_SIZE * screen_scale
 
 func _curve_rotation() -> float: return deg_to_rad(slideshow.frame_rotation if slideshow.locked() else base_screen_rotation)
 
@@ -384,11 +397,8 @@ func _apply_flat_pose() -> void:
 func layer_content_scale() -> Vector2:
 	return slideshow.content_scale() if geometry == Geometry.Geometry.FLAT else Vector2.ONE
 
-func _photo_curve_radius(size: Vector2, rotation: float) -> float:
-	return curve_radius_for(size, rotation)
-
 func _legacy_curve_radius(value: float) -> float:
-	var width := curve_span(_flat.size, _curve_rotation())
+	var width := curve_span(screen_frame_size(), _curve_rotation())
 	return maxf(super._legacy_curve_radius(value), width * width / (4.0 * screen_distance))
 
 func set_edge_feather_strength(value: float) -> void:
@@ -457,7 +467,7 @@ func _ready() -> void:
 	grade_memory.load_saved()
 	_detail = MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.8, 0.5)
+	quad.size = DETAIL_SIZE
 	_detail.mesh = quad
 	_detail_material = ShaderMaterial.new()
 	_detail_material.shader = SHADER
@@ -466,9 +476,8 @@ func _ready() -> void:
 	_detail.visible = false
 	add_child(_detail)
 	var border := MeshInstance3D.new()
-	var border_mesh := QuadMesh.new()
-	border_mesh.size = Vector2(0.814, 0.514)
-	border.mesh = border_mesh
+	_detail_border.size = DETAIL_SIZE + Vector2.ONE * (2.0 * DETAIL_BORDER)
+	border.mesh = _detail_border
 	var border_material := StandardMaterial3D.new()
 	border_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	border_material.albedo_color = Color(0.08, 0.24, 0.2)
@@ -1112,7 +1121,7 @@ func _size_placeholder(target: int, info: Dictionary) -> void:
 	_placeholder_size = _screen_dimensions(aspect) * screen_scale
 	var rotation := deg_to_rad(float(_image_rotations.get(str(queue[target].uri), 0.0))) if target >= 0 and target < queue.size() else 0.0
 	_placeholder_rotation = rotation
-	var radius := _photo_curve_radius(_placeholder_size, rotation)
+	var radius := curve_radius_for(_placeholder_size if magazine.active() else screen_frame_size(), rotation)
 	var shape := Vector4(_placeholder_size.x, _placeholder_size.y, radius if screen_curve > 0 else 0.0, rotation)
 	if shape != _placeholder_shape or not _placeholder.mesh:
 		_placeholder_shape = shape
@@ -1181,6 +1190,11 @@ func _copy_departing(surface: MeshInstance3D) -> void:
 	_departing_pose = _departing.transform
 
 func _show_placeholder(target: int, info: Dictionary, outgoing: MeshInstance3D = null) -> void:
+	if inspect:
+		_inspect_turn_pending = can_turn_with_inspect() and not _portrait_switching
+		inspect = _inspect_turn_pending
+		_detail.visible = false
+		hide_inspect_pointer()
 	if slideshow.waiting:
 		if outgoing != null: outgoing.free()
 		_placeholder.visible = false
@@ -1198,7 +1212,6 @@ func _show_placeholder(target: int, info: Dictionary, outgoing: MeshInstance3D =
 	_placeholder.transform = flat_pose * Transform3D(Basis(Vector3.FORWARD, _placeholder_rotation), Vector3.ZERO)
 	material.set_shader_parameter("presentation_opacity", 0.0)
 	material.set_shader_parameter("reveal_progress", 1.0)
-	_detail.visible = false; inspect = false; hide_inspect_pointer()
 	_reveal_seconds = 0.0; _swipe_offset = 0.0
 	_transition_direction = _requested_direction
 	_transition_width = _placeholder_size.x
@@ -1497,6 +1510,14 @@ func _process(delta: float) -> void:
 	_maybe_start_portrait()
 	_maybe_start_spatial()
 	_process_presentation()
+	if _inspect_turn_pending and not loading and not _presentation_pending and not _transition_active \
+			and not placeholder_visible() and not slideshow.busy() and panel.visible:
+		_inspect_turn_pending = false
+		if detail_placement is Transform3D: _update_inspect()
+		else: _place_detail()
+	elif inspect and _detail.visible and view_camera and not _detail_eye.is_equal_approx(view_camera.global_position):
+		# Leaning changes the viewing direction, looking around does not move the window.
+		_update_inspect()
 	_remember_last_mode()
 	if ((_presentation_pending and not loading) or not _pending_display.is_empty()) and _space_pro_album():
 		_prefetch_during_turn()
@@ -2235,7 +2256,10 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	_presentation_pending = slideshow.waiting or (not depth_failed and (_portrait_switching or _requires_depth(index, _metadata) or \
 		(spatial_preferred and bool(_metadata.get("native_stereo", false)) and geometry == Geometry.Geometry.FLAT \
 		and Methods.supports(platform, "prepare_photo_scene_depth"))))
-	reset_view()
+	if _inspect_turn_pending and can_turn_with_inspect():
+		super.reset_view()
+	else:
+		_reset_projection_view()
 	material.set_shader_parameter("photo_texture", _texture)
 	_detail_material.set_shader_parameter("sharpness", sharpness)
 	_detail_material.set_shader_parameter("photo_texture", _texture)
@@ -2443,6 +2467,7 @@ func _set_flat_world_pose(pose: Transform3D, remember_viewing: bool) -> void:
 		_apply_swipe_offset()
 	if _detail and inspect:
 		_detail.transform = movement * _detail.transform
+		_update_inspect()
 
 func _apply_geometry() -> void:
 	if geometry != Geometry.Geometry.FLAT:
@@ -2519,7 +2544,7 @@ func set_projection(value: int) -> void:
 	screen_rotation = float(_image_rotations.get(local_uri, 0.0)) if value == 0 else 0.0
 	if value != 0: _suspend_conversion()
 	elif auto_depth and not stereo_sbs: set_depth(true)
-	reset_view(); _apply_geometry(); _remember_mode(); changed.emit()
+	_reset_projection_view(); _apply_geometry(); _remember_mode(); changed.emit()
 
 func cycle_projection() -> void:
 	set_projection((geometry + 1) % 4)
@@ -2613,6 +2638,9 @@ func load_mode_lock(value: Variant) -> void:
 	mode_lock = {"geometry": int(value.geometry), "layout": int(value.layout),
 		"depth": bool(value.depth) and int(value.layout) == 0 and int(value.geometry) == 0, "fisheye_fov": int(value.fisheye_fov)}
 
+func can_turn_with_inspect() -> bool:
+	return geometry == Geometry.Geometry.FLAT and gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.MAGAZINE]
+
 func toggle_inspect() -> void:
 	if _presentation_pending: return
 	if spatial_requested: set_spatial(false, true)
@@ -2623,21 +2651,69 @@ func toggle_inspect() -> void:
 	inspect = true
 	magnification = inspect_magnification
 	_place_detail()
-	_update_inspect(); changed.emit()
+	changed.emit()
 
 func close_inspect() -> void:
+	_inspect_turn_pending = false
 	inspect = false; magnification = 1.0; crop_center = Vector2(0.5, 0.5)
 	hide_inspect_pointer()
 	_update_inspect(); changed.emit()
 
+func _inspect_head() -> Transform3D:
+	return view_camera.global_transform if view_camera else Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+
+func _inspect_facing(center: Vector3, head: Transform3D) -> Basis:
+	# In a reclined cinema the rig is tilted. Keep the lens upright in the
+	# viewer's tracking space instead of rolling it back to the hall's vertical.
+	var rig := _origin()
+	if not rig: return Placement.face_viewer(center, head)
+	var tracking := rig.global_transform.affine_inverse()
+	return rig.global_basis.orthonormalized() * Placement.face_viewer(tracking * center, tracking * head)
+
 func _place_detail() -> void:
-	var pose := view_camera.global_transform if view_camera else Transform3D(Basis(), Vector3(0, 1.6, 0))
-	var local: Transform3D = detail_placement if detail_placement is Transform3D else Transform3D(Basis(), Vector3(0.42, 0.22, -1.4))
-	_detail.global_transform = pose * local
-	_detail_direction = panel.global_basis.inverse() * -pose.basis.z
+	var head := _inspect_head()
+	var center := head * Vector3(0.42, 0.22, -DETAIL_RADIUS)
+	var size := DETAIL_SIZE
+	if detail_placement is Transform3D:
+		center = head * detail_placement.origin
+	elif can_turn_with_inspect():
+		# The sphere is centred between the eyes. Page turns use the picture
+		# centre as their reference, never the previous lens's direction.
+		var frame := Transform3D(_inspect_facing(panel.global_position, head), head.origin)
+		var to_eye := frame.affine_inverse() * panel.global_transform
+		var edge := -PI
+		for corner in 4:
+			var point: Vector3 = to_eye * screen_corner(corner)
+			edge = maxf(edge, atan2(point.x, -point.z))
+		# Measure the half-angle of a tangent quad, including its frame.
+		var left := minf(edge + DETAIL_GAP, DETAIL_MAX_RIGHT - DETAIL_MIN_ARC)
+		var half := minf(atan2(size.x * 0.5 + DETAIL_BORDER, DETAIL_RADIUS), (DETAIL_MAX_RIGHT - left) * 0.5)
+		size.x = 2.0 * (DETAIL_RADIUS * tan(half) - DETAIL_BORDER)
+		size.y = minf(size.y, size.x)
+		var angle := left + half
+		center = frame * (Vector3(sin(angle), 0, -cos(angle)) * DETAIL_RADIUS)
+	_detail.mesh.size = size
+	_detail_border.size = size + Vector2.ONE * (2.0 * DETAIL_BORDER)
+	_detail_zoom.position = Vector3(size.x * 0.5 - 0.05, -size.y * 0.5 - 0.024, 0.003)
+	_detail.global_position = center
+	_detail_direction = panel.global_basis.inverse() * -head.basis.z
+	_update_inspect()
+
+func _face_detail(head: Transform3D) -> void:
+	_detail_eye = head.origin
+	var facing := _inspect_facing(_detail.global_position, head)
+	if not _detail.global_basis.is_equal_approx(facing): _detail.global_basis = facing
+
+## A 360 photo has its own horizon. Keep only the heading on entry, even
+## when the viewer looks down at Open. Explicit recenter still follows gaze.
+func _reset_projection_view() -> void:
+	reset_view()
+	if geometry == Geometry.Geometry.EQUIRECT_360 and view_camera and view_camera.is_inside_tree():
+		_view_basis = Placement._horizontal_basis(view_camera.global_basis)
 
 func reset_view(reset_adjustments: bool = true) -> void:
 	super.reset_view(reset_adjustments)
+	_inspect_turn_pending = false
 	inspect = false; magnification = 1.0; crop_center = Vector2(0.5, 0.5)
 	if _detail_material: _update_inspect()
 
@@ -2663,7 +2739,7 @@ func zoom_picture(amount: float) -> void:
 	changed.emit()
 
 func inspect_ray(origin: Vector3, direction: Vector3, _drag: bool = false) -> bool:
-	if not inspect or not panel.visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001: return false
+	if not inspect or _inspect_turn_pending or not panel.visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001: return false
 	if geometry == Geometry.Geometry.FLAT:
 		var uv := _inspect_uv(origin, direction)
 		if not Rect2(0, 0, 1, 1).has_point(uv): return false
@@ -2678,7 +2754,7 @@ func hide_inspect_pointer() -> void:
 
 ## The same ray selects a sample and shows its endpoint, including for optical hands.
 func update_inspect_pointer(origin: Vector3, direction: Vector3, hand: String = "right_hand", head: bool = false) -> bool:
-	if not inspect or not panel.visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001:
+	if not inspect or _inspect_turn_pending or not panel.visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001:
 		hide_inspect_pointer()
 		return false
 	var ray := direction.normalized()
@@ -2733,8 +2809,10 @@ static func _projected_tangent(point: Vector3, tangent: Vector3) -> Vector2:
 ## At 1x, a source detail has the same apparent size in the window and original.
 ## Use actual mesh dimensions, position and tangent, rather than a fraction of the file.
 func _flat_crop_mapping(at: Vector2) -> Vector4:
-	var eye := view_camera.global_transform if view_camera else Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
-	var view := eye.affine_inverse()
+	# Compare the view looking at each surface. Comparing both in the current
+	# camera projection would stretch the crop as the reader looks to the side.
+	var eye := _inspect_head()
+	var view := Transform3D(_inspect_facing(panel.global_position, eye), eye.origin).affine_inverse()
 	var x := (at.x - 0.5) * _flat.size.x
 	var plane := Vector3(x, (0.5 - at.y) * _flat.size.y, 0)
 	var local := surface_point(plane)
@@ -2742,19 +2820,21 @@ func _flat_crop_mapping(at: Vector2) -> Vector4:
 	var source := view * (panel.global_transform * local)
 	var source_u := _projected_tangent(source, view.basis * panel.global_basis * tangent_u)
 	var source_v := _projected_tangent(source, view.basis * panel.global_basis * surface_tangent(plane, Vector3(0, -_flat.size.y, 0)))
-	var window := view * _detail.global_position
+	var distance := maxf(0.01, _detail.global_position.distance_to(eye.origin))
 	var size: Vector2 = _detail.mesh.size
-	var window_u := _projected_tangent(window, view.basis * _detail.global_basis * Vector3(size.x, 0, 0))
-	var window_v := _projected_tangent(window, view.basis * _detail.global_basis * Vector3(0, -size.y, 0))
+	var window_u := Vector2.RIGHT * size.x / distance
+	var window_v := Vector2.DOWN * size.y / distance
 	var determinant := source_u.x * source_v.y - source_v.x * source_u.y
-	if absf(determinant) < 0.00000001 or source.z >= -0.01 or window.z >= -0.01:
-		var ratio := maxf(0.01, absf(source.z)) / maxf(0.01, absf(window.z))
+	if absf(determinant) < 0.00000001 or source.z >= -0.01:
+		var ratio := maxf(0.01, absf(source.z)) / distance
 		return Vector4(size.x * ratio / _flat.size.x, 0, 0, size.y * ratio / _flat.size.y)
 	var u := Vector2(window_u.x * source_v.y - source_v.x * window_u.y, source_u.x * window_u.y - window_u.x * source_u.y) / determinant
 	var v := Vector2(window_v.x * source_v.y - source_v.x * window_v.y, source_u.x * window_v.y - window_v.x * source_u.y) / determinant
 	return Vector4(u.x, v.x, u.y, v.y)
 
 func _update_inspect() -> void:
+	if _inspect_turn_pending: return
+	if inspect: _face_detail(_inspect_head())
 	var mapping := Vector4(1, 0, 0, 1)
 	if inspect and geometry == Geometry.Geometry.FLAT:
 		# Recompute at the clamped centre too, since a curved picture changes its tangent.
@@ -3476,6 +3556,7 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 	for target in [material, _detail_material]:
 		target.set_shader_parameter("stereo_texture", null); target.set_shader_parameter("photo_stereo", false)
 	panel.visible = false; _detail.visible = false; loading = false; inspect = false
+	_inspect_turn_pending = false
 	hide_inspect_pointer()
 
 func _archive_cover_ready(id: int, payload: String) -> void:

@@ -13,6 +13,12 @@ func check(ok: bool, message: String) -> void:
 func aligned(viewer: Node3D) -> bool:
 	return (-viewer.panel.global_basis.z).distance_to(-viewer.view_camera.global_basis.z) < 0.00001
 
+func check_panorama(photo: Node3D, heading: Basis, source: String) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while photo.loading and Time.get_ticks_msec() < deadline: await create_timer(0.01).timeout
+	check(not photo.loading and photo.error.is_empty() and photo.geometry == 3, source + " opens in 360")
+	check(photo.panel.global_basis.is_equal_approx(heading), source + " keeps heading and a level horizon")
+
 func _run() -> void:
 	var main := Main.new()
 	var directory := ProjectSettings.globalize_path("res://../../build/output/vr-alignment-20261010/lifecycle")
@@ -42,12 +48,42 @@ func _run() -> void:
 	check(aligned(main.video),"Automatic VR180 transition aligns current gaze")
 	main.video.set_projection(0); head.rotate_y(0.2); main.video.set_projection(1)
 	check(aligned(main.video),"Explicit VR180 transition aligns current gaze")
-	# The shared fix also applies to panorama photos and keeps their detail window coherent.
-	main.photo_active = true; main.player_menu = main.photo_menu
-	main.photo.local_uri = "file:///alignment/panorama.jpg"
+	# Looking down at Open must not tip the horizon on either side of the viewer.
+	var entries := []
+	var image := Image.create(320, 160, false, Image.FORMAT_RGB8)
+	image.fill(Color.GRAY)
+	for title in ["room_360_Mono.jpg", "garden_360_Mono.jpg"]:
+		var path := directory.path_join(title)
+		check(image.save_jpg(path) == OK, "Write panorama fixture")
+		entries.append({"uri":"file://"+path, "title":title, "kind":"image"})
+	main.photo.set_process(true)
+	main.photo.mode_memory = Memory.new(directory.path_join("photo_modes"))
+	main.photo.catalog = Catalog.new(directory.path_join("photo_recent"))
+	var heading := Basis(Vector3.UP, 0.9)
+	head.basis = heading * Basis(Vector3.RIGHT, -0.26) * Basis(Vector3.FORWARD, 0.1)
+	main._toolbox_completed({"photo":{"path":entries[0].uri, "name":entries[0].title, "layout":0}, "panorama":true})
+	await check_panorama(main.photo, heading, "Camera review")
+	head.basis = Basis(Vector3.UP, -0.7) * Basis(Vector3.RIGHT, 0.17)
+	main.photo._apply_geometry()
+	check(main.photo.panel.global_basis.is_equal_approx(heading), "Looking around leaves the panorama fixed")
+	main.photo.open_image(entries[0].uri, entries[0].title, entries)
+	await check_panorama(main.photo, Basis(Vector3.UP, -0.7), "Album")
+	# The next photo reuses the 360 mesh and must drop any previous manual tilt.
+	main.photo.turn_view(0.1, 0.2)
+	head.basis = heading * Basis(Vector3.RIGHT, PI * 0.5)
+	main.photo.navigate(1)
+	await check_panorama(main.photo, heading, "Next photo while looking straight up")
+	check(main.photo.index == 1, "Album advanced to the next panorama")
+	head.basis = Basis(Vector3.UP, -0.7) * Basis(Vector3.RIGHT, 0.17)
+	for projection in [1, 2]:
+		main.photo.set_projection(projection)
+		check(aligned(main.photo), "180 and fisheye photos still align to gaze")
 	main.photo.set_projection(3)
-	check(aligned(main.photo),"Panorama photo enters aligned")
+	check(main.photo.panel.global_basis.is_equal_approx(Basis(Vector3.UP, -0.7)), "Switching to 360 levels a photo")
 	main.photo.turn_view(-0.4,0.1); head.rotate_y(-0.5)
+	var manual: Basis = main.photo.panel.global_basis
+	main.photo._apply_geometry()
+	check(is_equal_approx(main.photo.view_pitch, 0.1) and main.photo.panel.global_basis.is_equal_approx(manual), "Manual panorama tilt persists")
 	await main._recenter()
 	check(aligned(main.photo),"Photo recenter aligns current gaze")
 	# Mode persistence must survive a new application instance after manual switching.

@@ -487,6 +487,9 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
         mediaRequire(entryById.containsKey(id) || groupById.containsKey(id) || folderById.containsKey(id), "Video unavailable")
         return LocalLibraryIndex(data, if (selected) favorites + id else favorites - id)
     }
+
+    /** The library a scan built, with the stars as they are now and not as they were when it started. */
+    fun rebuilt(built: LocalLibraryData, edits: LocalLibraryEdits) = LocalLibraryIndex(edits.onto(built), favorites)
 }
 
 /** One picture, song or book's id in the media-server requests. */

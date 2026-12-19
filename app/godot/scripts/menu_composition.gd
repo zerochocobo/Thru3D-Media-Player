@@ -842,7 +842,11 @@ func _capture_band(band: Dictionary, rect: Rect2) -> void:
 	band.submit.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	band.tail = 2
 
-func _gather(node: Node, items: Array[Dictionary], inverse: Transform3D, popup: bool, tooltip: bool = false, region: String = "", tight: bool = false, priority: int = 0) -> void:
+func _gather(node: Node, items: Array[Dictionary], inverse: Transform3D, popup: bool, tooltip: bool = false,
+		region: String = "", tight: bool = false, priority: int = 0, popup_priority: int = -1) -> void:
+	# A raised menu (e.g. the wrist palette) keeps its controls on one quad.
+	# Read the popup threshold once at the root of each menu or companion.
+	if popup_priority < 0: popup_priority = int(node.get_meta("menu_popup_priority", POPUP_PRIORITY))
 	# Wide subtitle plates opt into per-column captures without adding XR providers.
 	region = str(node.get_meta("menu_capture_region", region))
 	tight = bool(node.get_meta("menu_capture_tight",tight))
@@ -858,10 +862,10 @@ func _gather(node: Node, items: Array[Dictionary], inverse: Transform3D, popup: 
 		var local: Transform3D = inverse * node.global_transform
 		var basis := local.basis.orthonormalized()
 		var normal := basis.z
-		popup = popup or _priority(node) >= POPUP_PRIORITY
+		popup = popup or _priority(node) >= popup_priority
 		items.append({"node": node, "normal": normal, "basis": basis, "offset": normal.dot(local.origin), "popup": popup,
 			"region": region, "tight": tight, "priority": priority, "tooltip": tooltip, "shown": node.is_visible_in_tree()})
-	for child in node.get_children(): _gather(child, items, inverse, popup, tooltip, region, tight, priority)
+	for child in node.get_children(): _gather(child, items, inverse, popup, tooltip, region, tight, priority, popup_priority)
 
 static func _priority(node: VisualInstance3D) -> int:
 	if node is Label3D: return node.render_priority

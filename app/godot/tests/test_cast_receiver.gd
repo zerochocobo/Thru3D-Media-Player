@@ -293,7 +293,7 @@ func run() -> void:
 	check(not bridge.published.ended and bridge.published.error, "Playback failure cannot consume the preset as natural EOF")
 	session.finish()
 	cast_default_depth(video, bridge)
-	# A phone gallery casts photos to the same transport (VQVDDVCB): they belong to photo mode.
+	# A phone gallery casts photos to the same transport: they belong to photo mode.
 	session.detach(); session.previous = {}; owner.photo_active = false; owner.player_menu = owner.video_menu; video.close_video()
 	bridge.offer = {"action": "request", "token": 90, "uri": "http://192.168.1.20/item/90", "title": "Phone photo", "start_ms": 0, "kind": "image"}
 	bridge.batch.append(bridge.offer.duplicate()); poll(session)
@@ -328,17 +328,18 @@ func run() -> void:
 
 func cast_default_depth(video: Node3D, bridge: RefCounted) -> void:
 	video.default_auto_depth = true
-	for kind in ["mono", "stereo", "spatial", "live", "partial", "manual_off", "strength_off", "format_first", "opening_unknown", "no_duration", "no_state"]:
+	for kind in ["mono", "stereo", "spatial", "large_flat", "live", "partial", "manual_off", "strength_off", "format_first", "opening_unknown", "no_duration", "no_state"]:
 		video.open_cast("http://192.168.1.20/auto.mp4", "Phone video", 80, 12000, false)
-		check(not video.depth_requested and video._cast_auto_depth_pending, "Cast waits for actual format and capabilities: " + kind)
+		check(not video.depth_requested and video._default_depth_pending, "Cast waits for actual format and capabilities: " + kind)
 		video.media.format = {"width": 1920, "height": 1080, "stereo_mode": "sbsl" if kind == "stereo" else "mono", "spatial_video": kind == "spatial"}
+		if kind == "large_flat": video.media.format = {"width": 7680, "height": 4320}
 		var before: int = bridge.revisions.size()
 		if kind == "format_first": video._complete_layout()
 		if kind == "manual_off": video.set_depth(false)
 		if kind == "strength_off": video.set_depth_strength(0)
 		if kind == "opening_unknown":
 			video._on_state(video.media.session_id, JSON.stringify({"state": "opening", "details": {"seekable": "no"}}))
-			check(video._cast_auto_depth_pending, "Incomplete opening capabilities cannot discard the default")
+			check(video._default_depth_pending, "Incomplete opening capabilities cannot discard the default")
 		if kind != "no_state": video._on_state(video.media.session_id, JSON.stringify({"state": "paused", "details": {"position_seconds": "12", "duration_seconds": "0" if kind == "no_duration" else "120", "seekable": "no" if kind == "live" else "yes", "partially_seekable": "yes" if kind == "partial" else "no"}}))
 		video._complete_layout()
 		var expected: bool = kind in ["mono", "live", "partial", "format_first", "opening_unknown", "no_duration", "no_state"]
@@ -347,4 +348,4 @@ func cast_default_depth(video: Node3D, bridge: RefCounted) -> void:
 		check(video._pending_revision.get("depth", false) == expected or (expected and bridge.revisions.size() > before and bridge.revisions.back().depth), "Eligible cast requests native depth conversion: " + kind)
 	video.default_auto_depth = false
 	video.open_cast("http://192.168.1.20/auto.mp4", "Phone video", 81, 0)
-	check(not video._cast_auto_depth_pending and not video.depth_requested, "Disabled global default retains 2D casts")
+	check(not video._default_depth_pending and not video.depth_requested, "Disabled global default retains 2D casts")

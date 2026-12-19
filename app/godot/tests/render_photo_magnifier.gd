@@ -34,14 +34,28 @@ func same_color(actual: Color, expected: Color) -> bool:
 	return Vector3(actual.r, actual.g, actual.b).distance_to(Vector3(expected.r, expected.g, expected.b)) < 0.12
 
 func detail_bounds(extra: float = 0.0) -> Rect2i:
-	var upper := camera.unproject_position(photo._detail.to_global(Vector3(-0.42, 0.27, 0)))
-	var lower := camera.unproject_position(photo._detail.to_global(Vector3(0.42, -0.27 - extra, 0)))
-	return Rect2i(Vector2i(upper.floor()), Vector2i((lower - upper).ceil())).grow(3)
+	var half: Vector2 = photo._detail_border.size * 0.5
+	var bounds := Rect2(camera.unproject_position(photo._detail.global_position), Vector2.ZERO)
+	for x in [-half.x, half.x]:
+		for y in [half.y, -half.y - extra]:
+			bounds = bounds.expand(camera.unproject_position(photo._detail.to_global(Vector3(x, y, 0))))
+	return Rect2i(Vector2i(bounds.position.floor()), Vector2i(bounds.size.ceil())).grow(3)
+
+func read_lens() -> Vector2i:
+	# Measure as the reader looks directly at the lens. At the periphery of a
+	# rectilinear preview a perfectly square patch projects as a trapezoid.
+	var original := camera.global_transform
+	camera.look_at(photo._detail.global_position)
+	photo._update_inspect()
+	var pixels := white_size(await frame())
+	camera.global_transform = original
+	return pixels
 
 func white_size(image: Image) -> Vector2i:
 	# Measure only the window interior, excluding its caption and the original behind it.
-	var upper := camera.unproject_position(photo._detail.to_global(Vector3(-0.4, 0.25, 0)))
-	var lower := camera.unproject_position(photo._detail.to_global(Vector3(0.4, -0.25, 0)))
+	var half: Vector2 = photo._detail.mesh.size * 0.5
+	var upper := camera.unproject_position(photo._detail.to_global(Vector3(-half.x, half.y, 0)))
+	var lower := camera.unproject_position(photo._detail.to_global(Vector3(half.x, -half.y, 0)))
 	var bounds := Rect2i(Vector2i(upper.ceil()), Vector2i((lower - upper).floor())).grow(-2)
 	var minimum := Vector2i(image.get_width(), image.get_height())
 	var maximum := Vector2i(-1, -1)
@@ -74,7 +88,8 @@ func _run() -> void:
 		var image := Image.create(dimensions.x, dimensions.y, false, Image.FORMAT_RGB8)
 		image.fill(Color(0.05, 0.1, 0.2))
 		image.fill_rect(Rect2i(0, 0, dimensions.x / 2, dimensions.y), Color(0.08, 0.35, 0.22))
-		image.fill_rect(Rect2i(roundi(dimensions.x * 0.75) - 8, dimensions.y / 2 - 8, 16, 16), Color.WHITE)
+		# All four edges of the 4x patch must fit inside the narrowest side window.
+		image.fill_rect(Rect2i(roundi(dimensions.x * 0.75) - 5, dimensions.y / 2 - 5, 10, 10), Color.WHITE)
 		source_image(image)
 		var before: Image = await frame()
 		photo.set_inspect_magnification(2.0); photo.toggle_inspect()
@@ -85,17 +100,20 @@ func _run() -> void:
 		enlarged.save_png(output.path_join(name + "-2x.png"))
 		var changed := 0
 		var excluded := detail_bounds(0.07)
+		var picture_right := camera.unproject_position(photo.panel.to_global(photo.screen_corner(1))).x
+		check(excluded.position.x > picture_right and excluded.end.x <= viewport.size.x,
+			"Window clears the right edge and fits in the rendered frame: " + name)
 		for y in enlarged.get_height():
 			for x in enlarged.get_width():
 				if not excluded.has_point(Vector2i(x, y)) and before.get_pixel(x, y) != enlarged.get_pixel(x, y): changed += 1
 		check(changed == 0, "Original image pixels remain unchanged outside the detail window: " + name)
-		var square2 := white_size(enlarged)
+		var square2 := await read_lens()
 		check(square2.x > 30 and absi(square2.x - square2.y) <= 2, "Detail window preserves square source pixels: " + name + " " + str(square2))
 		photo.close_inspect(); photo.set_inspect_magnification(4.0); photo.toggle_inspect()
 		photo.inspect_ray(camera.global_position, (hit - camera.global_position).normalized())
 		enlarged = await frame()
 		enlarged.save_png(output.path_join(name + "-4x.png"))
-		var square4 := white_size(enlarged)
+		var square4 := await read_lens()
 		check(absi(square4.x - square4.y) <= 2 and absf(float(square4.x) / square2.x - 2.0) < 0.08,
 			"Window alone doubles detail from 2x to 4x: " + name + " " + str(square4))
 		measured[name] = [square2, square4]

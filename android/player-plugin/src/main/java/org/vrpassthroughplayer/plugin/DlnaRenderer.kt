@@ -140,7 +140,7 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
     /**
      * "image" when the sender says so (item class, a resource's protocolInfo) or the address ends in a
      * picture extension; otherwise "". A phone gallery casts photos to the same transport as videos
-     * (VQVDDVCB: a JPEG handed to the video player timed out after a minute).
+     * (a JPEG handed to the video player timed out after a minute).
      */
     internal fun kind(uri: String, metadata: String): String {
         if (metadata.isNotBlank()) runCatching {

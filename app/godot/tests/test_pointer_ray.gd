@@ -48,6 +48,21 @@ func run() -> void:
 			gallery._show_pointer(hand, origin, {"point":target})
 			full_ray(gallery._pointers[hand].line, origin, target, "photo " + label)
 			check(gallery._pointers[hand].dot.visible, label + ": gallery retains its dot")
+	# Same world-space aim as other hands, different visible start on Space Pro.
+	var knuckle := target + menu.global_basis.z.normalized()
+	var pinch := knuckle + Vector3(0.036, -0.024, -0.018)
+	var aim := (target - knuckle).normalized()
+	Ray.hand_starts[knuckle] = pinch
+	menu.update_pointer("left_hand", knuckle, aim, true)
+	full_ray(menu._pointers.left_hand.line, pinch, menu.to_global(menu.to_local(target) + Vector3(0, 0, 0.006)), "pinch menu")
+	feedback.update_hand("left_hand", Transform3D(Basis.IDENTITY, knuckle), [knuckle, aim], target, true, false, 0.01)
+	full_ray(feedback.hands.left_hand.nodes.line, pinch, target, "pinch world")
+	gallery._show_pointer("left_hand", knuckle, {"point":target})
+	full_ray(gallery._pointers.left_hand.line, pinch, target, "pinch photo")
+	var other := knuckle + Vector3.RIGHT * 0.2
+	gallery._show_pointer("right_hand", other, {"point":target})
+	full_ray(gallery._pointers.right_hand.line, other, target, "other pointer")
+	Ray.hand_starts.clear()
 	menu.cancel_pointer("left_hand")
 	check(not menu._pointers.left_hand.line.visible and not menu._pointers.left_hand.dot.visible, "Tracking loss clears menu graphics")
 	gallery._show_pointer("left_hand", Vector3.ZERO, {})

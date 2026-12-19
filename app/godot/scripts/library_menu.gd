@@ -3571,6 +3571,7 @@ func _choose(row: Dictionary) -> void:
 	if web_browser.choose(row): return
 	if web_video.choose(row): return
 	if not bool(row.get("enabled", true)): return
+	if local_library.listing() and row.has("uri") and local_library.gone(str(row.uri)): return
 	if archives.browsing: archives.choose(row); return
 	if section == Section.SETTINGS and tab == NETWORK_TAB and network_settings.activate(row): return
 	if section == Section.TOOLBOX and translation_settings.activate(row): return

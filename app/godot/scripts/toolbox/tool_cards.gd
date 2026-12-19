@@ -2,7 +2,7 @@ extends RefCounted
 
 const BASE := 28200
 const ITEMS := [
-	{"kind": "pc", "icon": "desktop", "title": "Connect to PC", "detail": "Connect to a PC with a Moonlight-compatible host", "beta": true},
+	{"kind": "pc", "icon": "desktop", "title": "Connect to PC", "detail": "Connect to a PC running Sunshine or a similar host", "beta": true},
 	{"kind": "translation", "icon": "globe", "title": "Subtitle translation", "detail": "Whole-film subtitles · your own AI model"},
 	{"kind": "ruler", "icon": "tool_rule", "title": "Spatial ruler", "detail": "Measure between two points"},
 	{"kind": "stereo", "icon": "tool_stereo", "title": "Spatial camera", "detail": "Take a 3D photo"},

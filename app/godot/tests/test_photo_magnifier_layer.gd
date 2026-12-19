@@ -35,9 +35,20 @@ func _run() -> void:
 	photo.toggle_inspect()
 	check(photo.inspect and photo._detail.visible, "Inspect opens the detail window")
 	var image := Vector2(4000, 2000)
+	# The initial distant, elevated picture no longer fills the vertical 2x crop.
+	var far_window: Rect2 = photo._magnifier_layers(origin, image, -1).window
+	check(far_window.size.y < 1.0 and far_window.size.y > 0.0 and far_window.get_center().is_equal_approx(Vector2(.5,.5)),
+		"The full distant image fits with symmetric vertical margins")
+	photo.close_inspect()
+	photo.set_flat_world_pose(Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -4)))
+	photo.toggle_inspect()
 	var mono: Dictionary = photo._magnifier_layers(origin, image, -1)
 	check(mono.layers.size() == 1, "A mono picture needs one magnifier quad")
 	var values: PackedFloat32Array = mono.layers[0].values
+	var center := Vector3(values[2], values[3], values[4])
+	var normal := Basis(Quaternion(values[5], values[6], values[7], values[8])).z
+	check(normal.dot((camera.global_position - center).normalized()) > 0.99999,
+		"The OpenXR quad faces the viewer just like the eye-buffer window")
 	var aspect: Vector2 = photo._detail_material.get_shader_parameter("crop_aspect")
 	var span := aspect / photo.magnification
 	var expected := Rect2((photo.crop_center - span * 0.5) * image, span * image)
@@ -45,7 +56,7 @@ func _run() -> void:
 		"The quad shows the shader's crop of the picture: %s vs %s" % [_rect(values), expected])
 	check(int(values[26]) == VideoLayer.PICTURE_SLOT and int(values[27]) == VideoLayer.OPAQUE and int(mono.layers[0].order) == VideoLayer.OVERLAY_ORDER,
 		"Opaque quad over the picture slot, above the picture layer")
-	check(mono.window == Rect2(0, 0, 1, 1), "A crop inside the picture fills the window")
+	check(mono.window.is_equal_approx(Rect2(0, 0, 1, 1)), "A crop inside the picture fills the window: " + str(mono.window))
 	var stereo: Dictionary = photo._magnifier_layers(origin, Vector2(8000, 2000), 1)
 	check(stereo.layers.size() == 2 and int(stereo.layers[0].values[1]) == 1 and int(stereo.layers[1].values[1]) == 2, "A stereo pair: a quad per eye")
 	check(is_equal_approx(_rect(stereo.layers[1].values).position.x - _rect(stereo.layers[0].values).position.x, 4000.0),
@@ -59,7 +70,7 @@ func _run() -> void:
 	photo.magnification = 2.0
 	photo._update_inspect()
 	photo._show_magnifier_hole(mono.window)
-	check(photo.magnifier_on_layer and photo._detail_hole.visible and photo._detail_material.get_shader_parameter("layer_cut") == Vector4(0, 0, 1, 1),
+	check(photo.magnifier_on_layer and photo._detail_hole.visible and photo._detail_material.get_shader_parameter("layer_cut").is_equal_approx(Vector4(0, 0, 1, 1)),
 		"The detail window opens a hole over the quad")
 	photo._hide_layer()
 	check(not photo.magnifier_on_layer and not photo._detail_hole.visible and photo._detail_material.get_shader_parameter("layer_cut") == Vector4.ZERO,

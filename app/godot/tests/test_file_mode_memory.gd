@@ -63,7 +63,7 @@ func _run() -> void:
 		"Stable SMB and DLNA library URIs keep per-file modes")
 	check(not Memory.key_for("cloud://mount-id/中文%20VR.mp4").is_empty(), "Cloud mount identity survives proxy URL changes")
 	check(not memory.remember(uri, {}) and not memory.remember("http://127.0.0.1:4242/t/v.mp4", mode), "Invalid modes/proxy source cannot enter memory")
-	for mutation in [{"geometry": 4}, {"geometry": 0.5}, {"geometry": NAN}, {"stereo_sbs": "true"}, {"profile": "wrong"}, {"depth_requested": "true"}]:
+	for mutation in [{"geometry": 4}, {"geometry": 0.5}, {"geometry": NAN}, {"stereo_sbs": "true"}, {"profile": "wrong"}, {"depth_requested": "true"}, {"depth_manual": "true"}]:
 		var invalid := mode.duplicate(true)
 		invalid.merge(mutation, true)
 		check(not memory.remember(uri, invalid), "Reject invalid saved mode " + str(mutation))
@@ -285,7 +285,7 @@ func check_auto_3d(video: Node3D, host: RefCounted) -> void:
 	video.default_auto_depth = true
 	check(not video.depth_requested, "Changing the global default does not change the open video")
 	video.open_local("file:///default-on.mp4", "default-on.mp4")
-	check(not host.depths.back() and video.auto_depth, "Unknown layout is detected before starting default conversion")
+	check(not host.depths.back() and video._default_depth_pending, "Unknown layout is detected before starting default conversion")
 	video.media.format = {"width": 1920, "height": 1080}; video._complete_layout()
 	check(video.depth_requested and video._pending_revision.get("depth", false), "Detected flat video starts default conversion even when its provisional layout was already flat")
 	video.default_auto_depth = false
@@ -325,10 +325,61 @@ func check_auto_3d(video: Node3D, host: RefCounted) -> void:
 		lock.depth = false; lock.fisheye_fov = 180
 		video.load_mode_lock(lock)
 		video.open_local("file:///default-lock-%d.mp4" % checks, "unmarked.mp4")
+		check(not host.depths.back(), "A projection lock still waits for the decoded size")
+		video.media.format = {"width": 3840, "height": 2160}; video._complete_layout()
 		check(video.depth_requested == (lock.geometry == 0 and lock.layout == 0), "Global conversion respects the locked projection and eye layout")
+	video.load_mode_lock({"geometry": 0, "layout": 0, "depth": false, "fisheye_fov": 180})
+	video.open_local("file:///large-lock.mp4", "unmarked.mp4")
+	video.media.format = {"width": 8192, "height": 4096}; video._complete_layout()
+	check(video.geometry == 0 and not video.stereo_sbs and not host.depths.back() and not video.depth_requested, "Flat lock on 8K keeps 2D without conversion")
 	video.load_mode_lock({})
 	video.open_local("file:///web-default.mp4", "Misleading VR180 title", 0, true, false, "", {"web_fullscreen": true})
-	check(video.depth_requested and host.depths.back(), "Resolved flat web fullscreen follows the opted-in global default")
+	check(not host.depths.back(), "Flat web fullscreen waits for the decoded size")
+	video.media.format = {"width": 1920, "height": 1080}; video._complete_layout()
+	check(video.depth_requested and video._pending_revision.get("depth", false), "Resolved flat web fullscreen follows the opted-in global default")
+	video.open_local("file:///web-large.mp4", "Video", 0, true, false, "", {"web_fullscreen": true})
+	video.media.format = {"width": 7680, "height": 4320}; video._complete_layout()
+	check(not host.depths.back() and not video.depth_requested and not video.auto_depth, "8K web fullscreen skips automatic conversion")
+	var large := "file:///large-flat.mp4"
+	video.open_local(large, "movie_flat_2D.mp4")
+	video.media.format = {"width": 7680, "height": 4320}; video._complete_layout()
+	check(not host.depths.back() and not video.depth_requested, "Explicit flat filename cannot start automatic conversion on an 8K video")
+	check(video.set_depth(true) and video._pending_revision.get("depth", false), "Manual conversion remains available on an 8K video")
+	video.mode_memory = Memory.new(video.mode_memory.directory); video.mode_memory.load_saved()
+	check(video.mode_memory.lookup(large).get("depth_manual", false), "The manual choice survives a fresh settings read")
+	video.open_local("file:///other-large.mp4", "movie.mp4")
+	video.media.format = {"width": 7680, "height": 4320}; video._complete_layout()
+	check(not video.depth_requested and not host.depths.back(), "Manual conversion does not carry over to the next large file")
+	video.open_local(large, "movie_flat_2D.mp4")
+	check(host.depths.back() and video.depth_requested, "A saved manual 8K choice still takes effect")
+	video.set_depth(false)
+	video.open_local(large, "movie_flat_2D.mp4")
+	video.media.format = {"width": 7680, "height": 4320}; video._complete_layout()
+	check(not video.depth_requested and not host.depths.back(), "Switching back to 2D cancels the saved 8K override")
+	var old_on := {"geometry": 0, "stereo_sbs": false, "swap_eyes": false, "alpha_requested": false,
+		"profile": "320x320", "depth_requested": true}
+	for width in [3840, 7680]:
+		var uri := "file:///old-%d.mp4" % width
+		video.mode_memory.remember(uri, old_on)
+		video.open_local(uri, "Video")
+		check(not host.depths.back(), "Pre-upgrade conversion waits for size: %d" % width)
+		video.media.format = {"width": width, "height": 2160 if width == 3840 else 4320}; video._complete_layout()
+		video._remember_mode(false)
+		check(video.depth_requested == (width == 3840) and not video.mode_memory.lookup(uri).get("depth_manual", false),
+			"Old conversion follows the size limit without becoming a manual choice: %d" % width)
+	for early in [true, false]:
+		var identity := "usb://stable/" + "a".repeat(64) + "/large-%s" % early
+		video.mode_memory.remember(identity, old_on)
+		video.open_local("usb://temporary/large-%s" % early, "Video")
+		if early: video._restore_usb_mode(identity)
+		video.media.format = {"width": 7680, "height": 4320}; video.media.frame_counter = 1; video._complete_layout()
+		if not early: video._restore_usb_mode(identity)
+		check(not video.depth_requested and not video._default_depth_pending and not video._pending_revision.get("depth", false),
+			"USB identity and decoded size may arrive in either order: %s" % early)
+	video.open_local("file:///manual-large.mp4", "movie.mp4")
+	check(video.set_depth(true), "A viewer can select conversion while waiting for the first frame")
+	video.media.format = {"width": 7680, "height": 4320}; video._complete_layout()
+	check(video.depth_requested and video.auto_depth, "Manual On before first frame wins over the size limit")
 	video.auto_depth = false; video.depth_requested = false
 	video.open_local("file:///diagnostic.mp4", "diagnostic.mp4", 0, false)
 	check(not video.depth_requested and not host.depths.back(), "Explicit diagnostic/internal mode does not apply the global default")

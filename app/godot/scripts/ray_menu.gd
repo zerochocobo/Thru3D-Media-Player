@@ -477,7 +477,15 @@ func _nearest_hit(origin: Vector3, direction: Vector3, surfaces: Array, best: Di
 	if not visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001:
 		return {}
 	var input := _interaction_ray(origin, direction)
+	# With one ray for every surface, most buttons are ruled out by the circle around them alone.
+	var aim := direction.normalized()
+	var single: bool = input[0] == origin and input[1] == direction
 	for button in surfaces:
+		if single:
+			var placed: Transform3D = button.node.global_transform
+			var size: Vector2 = button.rect.size
+			var reach := (placed.basis.x.length() * size.x + placed.basis.y.length() * size.y) * 0.5 + 0.0001
+			if (placed.origin - origin).cross(aim).length_squared() > reach * reach: continue
 		if (not button.enabled and not button.get("hover_disabled", false)) or not button.node.is_visible_in_tree():
 			continue
 		var inverse: Transform3D = button.node.global_transform.affine_inverse()
@@ -699,11 +707,7 @@ func _activate_footer(target: int) -> bool:
 		refresh_session_controls(true)
 		return true
 	if target == SEAT_POSTURE:
-		_scene_stances_open = not _scene_stances_open
-		if _scene_stances_open and _footer_state.get("cinema_tilt") != null:
-			if app_actions.expanded: app_actions.reset()
-			_passthrough_choices_open = false
-			_passthrough_hover_since = -1
+		_toggle_stances()
 		refresh_session_controls(true)
 		return true
 	if _scene_stance_target(target):
@@ -726,13 +730,20 @@ func _activate_footer(target: int) -> bool:
 		if state.get("cinema_visible", false): session_control_requested.emit("cinema_lights_cycle")
 	elif target == FREE_MOVEMENT:
 		if state.get("cinema_visible", false): session_control_requested.emit("cinema_move_toggle")
-		elif not str(state.get("scene_move", "")).is_empty(): _scene_stances_open = not _scene_stances_open
+		elif not str(state.get("scene_move", "")).is_empty(): _toggle_stances()
 	elif target == FOLLOW:
 		session_control_requested.emit("follow")
 	elif state.get("passthrough_visible", false) and state.get("passthrough_supported", true) and not state.get("alpha", false):
 		session_control_requested.emit("temporary_passthrough")
 	refresh_session_controls(true)
 	return true
+
+func _toggle_stances() -> void:
+	_scene_stances_open = not _scene_stances_open
+	if _scene_stances_open and _footer_state.get("cinema_tilt") != null:
+		if app_actions.expanded: app_actions.reset()
+		_passthrough_choices_open = false
+		_passthrough_hover_since = -1
 
 ## The ray resting on the passthrough button opens its choices; leaving both for a moment closes them.
 func _sync_passthrough_choices() -> void:
@@ -1008,7 +1019,8 @@ func refresh_session_controls(force: bool = false) -> void:
 				or target in PASSTHROUGH_CHOICES or _scene_stance_target(target) or _tilt_fields.targets.has(target):
 			_buttons[index].node.free()
 			_buttons.remove_at(index)
-	_tilt_fields.begin("tilt" if _scene_stances_open and state.get("cinema_tilt") != null else "")
+	var tilt_scope := "tilt" if str(state.get("scene_move", "")).is_empty() else "scene_tilt"
+	_tilt_fields.begin(tilt_scope if _scene_stances_open and state.get("cinema_tilt") != null else "")
 	var show_passthrough: bool = state.get("passthrough_visible", false)
 	# Status is the anchor. Optional controls never shift it or the scenery entry.
 	var left := _footer_centre.x - STATUS_WIDTH * 0.5 - FOOTER_GAP - 2 * (FOOTER_DIAMETER + FOOTER_GAP)
@@ -1069,6 +1081,10 @@ func refresh_session_controls(force: bool = false) -> void:
 			# A rule in a wider gap sets the postures, the ways of moving and the entry point apart.
 			var can_walk:=bool(state.get("scene_can_walk",not gaussian))
 			var x:=anchor.x-pitch*(5.0 if can_walk else 4.0)-FOOTER_GAP*4.0
+			if state.get("cinema_tilt") != null:
+				# Centre the wider row with the same short rail as the cinema.
+				x += pitch
+				_draw_view_tilt(Vector2(x - pitch * .5, anchor.y - pitch), state.cinema_tilt)
 			for index in SCENE_STANCES.size()-1:
 				if not can_walk and index==4: continue
 				var grouped:=index==6 or index==(4 if can_walk else 5)

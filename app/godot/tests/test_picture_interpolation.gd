@@ -108,6 +108,15 @@ func _blockers() -> void:
 	check(video.picture_interpolation_blocker() == "fps" and video._picture_values()[19] == 0.0, "60 fps video is left as it is")
 	video.media.playback = {"details": {"container_fps": "29.97"}}
 	check(video.picture_interpolation_blocker() == "", "30 fps video can be interpolated")
+	video.playback_speed = 1.5
+	check(video.picture_interpolating() and video._picture_values()[19] == 1.0, "and still is played faster")
+	video.playback_speed = 3.0
+	video.local_uri = "file:///film.mkv"; video.media.state = "playing"; video.requested_play = true
+	check(not video.picture_interpolating() and video.picture_interpolation_blocker() == "", "A frame for every refresh leaves nothing to add, and the switch stays on")
+	var feedback := preload("res://scripts/interpolation_feedback.gd").new()
+	feedback.update(video.interpolation_sample(1000), 1000)
+	check(feedback.caption() == "No frame interpolation at this speed", "The readout says the speed is why, not that it is waiting")
+	video.playback_speed = 1.0; video.local_uri = ""; video.media.state = "closed"; video.requested_play = false
 	video.alpha_requested = true
 	check(video.picture_interpolation_blocker() == "mode", "A cut-out is off the decoder's surface")
 	video.alpha_requested = false
@@ -124,6 +133,27 @@ func _blockers() -> void:
 	check(plugin.retries == 1 and video.picture_interpolation_blocker() == "", "until the user turns it on again: the copy is told to try again")
 	video.retry_interpolation()
 	check(plugin.retries == 1, "Turning it on where nothing stopped it asks nothing of the copy")
+	var stopped := func(): video.media.playback = {"details": {"container_fps": "24"}, "layer_copy": {"quality": true, "interpolation_overloaded": true}}
+	video.follow_menu(true, 10_000)
+	stopped.call()
+	video.follow_menu(true, 12_000); video.follow_menu(true, 40_000)
+	check(plugin.retries == 1, "Stopped beside an open menu, it stays stopped while the menu is up")
+	video.follow_menu(false, 40_100)
+	check(plugin.retries == 1, "nor in the moment the menu goes")
+	video.follow_menu(false, 40_500)
+	check(plugin.retries == 2 and video.picture_interpolation_blocker() == "", "and runs again once it is gone")
+	stopped.call(); video.follow_menu(false, 43_000)
+	check(plugin.retries == 3, "A window that reaches back into the menu counts as the menu's")
+	video.follow_menu(false, 43_010); stopped.call()
+	video.follow_menu(false, 46_000); video.follow_menu(false, 60_000)
+	check(plugin.retries == 3 and video.picture_interpolation_blocker() == "load", "A stop with no menu about stays")
+	video.follow_menu(true, 61_000); video.follow_menu(false, 63_000)
+	check(plugin.retries == 3, "and opening a menu later does not lift it")
+	video.media.playback = {"details": {"container_fps": "24"}}
+	video.follow_menu(true, 70_000)
+	video.media.playback = {"details": {"container_fps": "24"}, "layer_copy": {"quality": true, "interpolation_unsupported": true}}
+	video.follow_menu(true, 70_100); video.follow_menu(false, 72_000)
+	check(plugin.retries == 3, "A GPU that refused is not asked again for a menu")
 	video.free()
 
 ## 2D to 3D: the stereo pairs on the picture layer, by Godot's own frames.
@@ -158,6 +188,10 @@ func _pair_blockers() -> void:
 	check(video.picture_interpolation_blocker() == "load", "Missed refreshes stop it for the session")
 	video.retry_interpolation()
 	check(video.picture_interpolation_blocker() == "" and video._pair_timeline == null, "Turned on again, it starts over with a new timeline")
+	video._pair_timeline = PairInterpolation.new(); video._pair_timeline.overloaded = true
+	video._pair_session = video.media.session_id
+	video.follow_menu(true, 10_000); video.follow_menu(false, 11_000)
+	check(video.picture_interpolation_blocker() == "" and video._pair_timeline == null, "2D to 3D too starts over after the menu that stopped it")
 	video._pair_timeline = PairInterpolation.new(); video._pair_timeline.overloaded = true
 	video._pair_session = video.media.session_id - 1
 	check(video.picture_interpolation_blocker() == "", "Another session tries again")
@@ -216,6 +250,32 @@ func _timeline() -> void:
 	timeline.clear()
 	timeline.push(0, start, period, 2.0)
 	check(timeline.push(2 * step, start + 3 * period, period, 2.0).y >= 0 and timeline.delay_ns == step * 1000 + 2 * period, "Speed scales the source's clock")
+	# Played faster, film frames 42 ms apart follow each other sooner and still get pictures in between.
+	for speed in [1.25, 1.5, 1.75, 2.0]:
+		for source in [41_708, 40_000]:
+			timeline.clear()
+			var shown := 0
+			var settled := 0
+			var most := 0
+			var next := 0
+			for refresh in 400:
+				var now: int = start + refresh * period
+				while next * source * 1000.0 / speed <= refresh * period:
+					timeline.push(next * source, now, period, speed); next += 1
+				pick = timeline.pick(now, speed)
+				most = maxi(most, timeline.frames.size())
+				if refresh < 40: continue
+				settled += int(pick.settled)
+				shown += int(pick.phase > 0.0 and pick.phase < 1.0)
+			check(settled == 0 and most <= PairInterpolation.KEPT and shown > 120, "%d us at %.2fx: pictures in between, never out of pairs (%d, %d, %d)" % [source, speed, settled, most, shown])
+	check(not PairInterpolation.step_fits(33_367, 2.0) and not PairInterpolation.step_fits(41_708, 3.0) and not PairInterpolation.step_fits(41_708, 0.25),
+		"Nearly a frame a refresh, or frames too far apart, are left as they are")
+	# Slowed down while it plays: the delay is worked out again, the old one would run out of pairs.
+	timeline.clear()
+	timeline.push(0, start, period, 2.0); timeline.push(step, start + 2 * period, period, 2.0)
+	check(timeline.delay_ns == step * 500 + 2 * period, "At twice the speed the picture runs half a source frame and two refreshes late")
+	check(timeline.push(2 * step, start + 4 * period, period, 1.0).y == -1 and timeline.delay_ns == 0, "Another speed starts again from the pair that came")
+	check(timeline.push(3 * step, start + 7 * period, period, 1.0).y >= 0 and timeline.delay_ns == step * 1000 + 2 * period, "with a delay of its own")
 	# Missed refreshes.
 	var at := start
 	for refresh in PairInterpolation.OVERLOAD_WARMUP:

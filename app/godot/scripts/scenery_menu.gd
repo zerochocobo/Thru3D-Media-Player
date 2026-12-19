@@ -284,11 +284,12 @@ func _ready() -> void:
 	choices.previewed.connect(_choice_previewed)
 
 func _choice_previewed(key: String, value: Variant) -> void:
-	if key == "background_yaw":
+	if key in ["background_yaw", "beach_volume"]:
 		var slider: Dictionary = choices.sliders.get(choices.capture.target, {})
 		if slider.is_empty(): return
 		composition_nodes_changed.emit([slider.node])
-		command.emit("preview_yaw", {"mode": mode, "value": value})
+		if key == "beach_volume": command.emit("preview_beach_volume", value)
+		else: command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
 	if view == "mood" and styles.change(self, key, value): return
@@ -453,8 +454,7 @@ func _draw() -> void:
 	elif view=="mood": height=styles.height(self)
 	elif view=="adjust":
 		if _scene_active(): height = _scene_adjust_height()
-		elif _state.get("choice","") == "cinema": height = .74 if _state.get("photo_active", false) else .87
-		elif _state.get("choice","") == "private_beach": height = .61 if _state.get("photo_active", false) else .74
+		elif _state.get("choice","") in ["cinema","private_beach"]: height = .74 if _state.get("photo_active", false) else .87
 		else: height = .62
 	elif view=="beach_screen": height=1.12
 	elif view=="seats": height=seat_map.height(self)
@@ -1034,6 +1034,10 @@ func _exit_scene_button(at: Vector2) -> void:
 	_icon("undo",Vector3(left+.018,0,.007),.037,ACCENT if enabled else MUTED,button.node)
 	_left(label,Vector2(left+.054,0),TEXT_BODY,.255,button.foreground if enabled else MUTED,button.node)
 
+static func _volume_row(key: String, value: float) -> Dictionary:
+	return {"key":key,"value":value,"slider":true,"span":Vector3(0,100,5),
+		"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true}
+
 func _draw_adjust() -> void:
 	var choice:=str(_state.get("choice",""))
 	var rows: Array=[]
@@ -1055,7 +1059,8 @@ func _draw_adjust() -> void:
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",true)))
 	elif choice=="private_beach":
 		rows=[{"key":"beach_time_mode","value":_state.get("beach_time_mode","auto"),"choices":[{"value":"auto","label":"Auto"},{"value":"day","label":"Day"},{"value":"night","label":"Night"}]},
-			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]}]
+			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
+			_volume_row("beach_volume",_state.get("beach_volume",60.0))]
 		if not _state.get("cinema_free_screen",false) and not _state.get("photo_active",false):
 			_button(BEACH_SCREEN,I18n.t("Screen placement"),Vector2(-.22,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
@@ -1069,8 +1074,7 @@ func _draw_adjust() -> void:
 			rows.append({"key":"cabin_lift","value":roundi(cabin.seat_lift * 100.),"slider":true,"span":Vector3(0,60,5),
 				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
 			names.append("Floating seat")
-			rows.append({"key":"cabin_volume","value":cabin.volume,"slider":true,"span":Vector3(0,100,5),
-				"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true})
+			rows.append(_volume_row("cabin_volume",cabin.volume))
 			names.append("Music volume")
 		if _state.has("attic_wand"):
 			var wands: Array=[]
@@ -1104,15 +1108,14 @@ func _draw_adjust() -> void:
 			rows.append({"key":"attic_weather","value":world.weather,"choices":[{"value":"auto","label":"Auto"},
 				{"value":"clear","label":"Clear skies"},{"value":"mist","label":"Mist"},{"value":"storm","label":world.heavy}]})
 			names.append("Weather")
-			rows.append({"key":"attic_volume","value":world.volume,"slider":true,"span":Vector3(0,100,5),
-				"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true})
+			rows.append(_volume_row("attic_volume",world.volume))
 			names.append("Ambient sound")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
 			{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
 	if not _scene_active() and choice=="cinema": names=["Cinema lighting","Cinema interaction","Viewing brightness"]
-	elif not _scene_active() and choice=="private_beach": names=["Time of day","Cinema interaction"]
+	elif not _scene_active() and choice=="private_beach": names=["Time of day","Cinema interaction","Ambient sound"]
 	elif _state.has("cottage_screen") and not _state.get("photo_active", false):
 		rows.append({"key":"cabin_play_dim" if _state.has("cabin") else "cottage_play_dim","value":_state.cottage_screen.play_dim,"choices":[{"value":1.,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
 		names.append("Scene brightness during playback")
@@ -1134,8 +1137,8 @@ func _draw_adjust() -> void:
 			if i >= 3: y -= .018
 			if i >= (7 if _state.has("seat_forward") else 6): y -= .019
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
-		# The cinema and beach have only short, fixed choices. Keep all levels in view.
-		if not _scene_active() and choice in ["cinema","private_beach"]: rows[i].compact = true
+		# Keep short, fixed choices visible in one row.
+		if not _scene_active() and choice in ["cinema","private_beach"] and rows[i].has("choices"): rows[i].compact = true
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
 		# Between the name and the − key: puts the scene back at the size it was modelled at.
 		if rows[i].key=="scene_size_coarse":

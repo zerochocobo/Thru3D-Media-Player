@@ -26,6 +26,8 @@ const LAYOUT_KEYS := ["brush", "color", "diameter", "undo", "redo", "empty", "ca
 const MUSIC_KEYS := ["audio_current", "audio_title", "audio_paused", "audio_active"]
 const WIDTH := 1.20
 const PALETTE_HEIGHT := .886
+const SURFACE_PRIORITY := 27 # Above input models (26), below tooltips (40) and rays.
+const PRIORITY_OFFSET := SURFACE_PRIORITY - 10 # RayMenu backdrop
 
 var _state := {}
 var _page := ""
@@ -42,6 +44,10 @@ var _transport: MeshInstance3D
 func _ready() -> void:
 	super._ready()
 	set_meta("menu_capture_tight", true)
+	# Keep the raised controls together on the full-resolution panel quad.
+	set_meta("menu_popup_priority", 40)
+	_backdrop.set_meta("menu_hole_priority", SURFACE_PRIORITY)
+	_backdrop.material_override.render_priority = SURFACE_PRIORITY
 	set_scene_overlay(true)
 
 func _place_device_status(_centre: Vector2) -> void: pass
@@ -245,8 +251,18 @@ func _draw() -> void:
 	var extra := .065 if not status.is_empty() else 0.
 	_set_backdrop(Vector2(WIDTH, height + extra), Vector2(0, extra * .5))
 	_block_rays(_backdrop, _backdrop.mesh.size)
+	# Eye-buffer fallback has no XR mask. Raise only newly built controls,
+	# preserving the relative order of tiles, labels and colour swatches.
+	for button in _buttons: _raise_control(button.node)
+	for label in _labels: _raise_control(label)
+	for decoration in _decorations: _raise_control(decoration)
 	_update_highlights()
 	_set_surface_visibility()
+
+func _raise_control(node: Node) -> void:
+	if node is MeshInstance3D: node.material_override.render_priority += PRIORITY_OFFSET
+	elif node is Label3D: node.render_priority += PRIORITY_OFFSET
+	for child in node.get_children(): _raise_control(child)
 
 func _art(parent: Node3D, kind: String, ink: Color, at: Vector2, size: Vector2) -> MeshInstance3D:
 	var node := MeshInstance3D.new()

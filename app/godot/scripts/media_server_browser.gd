@@ -278,7 +278,7 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	if id > 0:
 		pending[id] = body
 		if action_name == "browse": _browse_sent[id] = Time.get_ticks_msec()
-		if action_name not in ["cover", "folder_artwork", "home_latest", "episode_group", "local_check", "book_refresh"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest", "episode_group", "book_refresh"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
@@ -298,7 +298,11 @@ func browse(reset: bool = true) -> void:
 	cancel()
 	if shelf.active() and shelf.stars.listed():
 		shelf.stars.fill(); menu.refresh(); return
-	if not query.has("sort"): query.sort = str(_display_settings().get("sort", "created_at"))
+	if not query.has("mode") and not library_id.is_empty() and not query.get("all_libraries", false) and capabilities.get("home_layout", "") == "libraries":
+		query.mode = "library"
+		for library in home_data.get("libraries", []):
+			if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
+	if not query.has("sort"): query.sort = str(_display_settings().get("sort", "title" if _fnos_folder() else "created_at"))
 	if str(query.sort) not in available_sorts(): query.sort = "created_at" if "created_at" in available_sorts() else available_sorts().front() if not available_sorts().is_empty() else "created_at"
 	if not query.has("direction"): query.direction = str(_display_settings().get("direction", "ASC" if query.sort == "title" else "DESC"))
 	if query.direction not in ["ASC", "DESC"]: query.direction = "DESC"
@@ -307,10 +311,6 @@ func browse(reset: bool = true) -> void:
 		if reset or not query.has("random_seed"): query.random_seed = randi_range(1, 2147483647)
 	else: query.erase("random_seed")
 	query.library_id = "" if query.get("all_libraries", false) else library_id
-	if not query.has("mode") and not library_id.is_empty() and not query.get("all_libraries", false) and capabilities.get("home_layout", "") == "libraries":
-		query.mode = "library"
-		for library in home_data.get("libraries", []):
-			if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
 	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false; total_open = false
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
@@ -362,7 +362,7 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 		"collection_type": str(expected.get("collection_type", "")).left(24), "page": int(expected.get("page", 1)),
 		"in_folder": not str(expected.get("parent_id", "")).is_empty(), "folder_depth": folder_path.size(),
 		"all_libraries": bool(expected.get("all_libraries", false)), "searched": not str(expected.get("q", "")).is_empty(),
-		"filtered": _filtered(expected), "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
+		"filtered": _filtered(expected), "sort": str(expected.get("sort", "")).left(16), "direction": str(expected.get("direction", "")).left(4), "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
 		"total": int(data.get("total", -1))}
 	if sent >= 0: fields.elapsed_ms = Time.get_ticks_msec() - sent
 	if int(data.get("skipped", 0)) > 0: fields.skipped = int(data.skipped)
@@ -424,7 +424,6 @@ func _receive_data(id: int, data: Variant) -> bool:
 	if expected.action == "episode_group":
 		episodes.receive(expected, data)
 		return true
-	if str(expected.action).begins_with("local_"): local.receive(expected, data); return true
 	if expected.action == "book_refresh":
 		if shelf.active() and data.get("state") == "ready": shelf.refreshed(data.get("book",{}))
 		return true
@@ -473,6 +472,8 @@ func _receive_data(id: int, data: Variant) -> bool:
 	match expected.action:
 		"servers": servers = data.get("servers", [])
 		"home":
+			# Read again in place: the newest rows stay until their own answer, or the page would shrink and lose its scroll.
+			if expected.get("keep_latest", false) and home_data.has("latest"): data.latest = home_data.latest
 			home_data = data; capabilities = data.get("capabilities", capabilities); library_id = str(data.get("library_id", "")); total = int(data.get("total", 0))
 			if not _location_pending.is_empty():
 				var location: Dictionary = _location_pending.duplicate(true); _location_pending.clear()
@@ -1038,11 +1039,13 @@ func choose(row: Dictionary) -> void:
 func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
 	if node.get("kind") == "audio":
 		# A song plays in the background music player, as one chosen in a folder does; the menu stays.
+		if local.gone(node): return
 		menu.directory_song_requested.emit(str(node.get("uri", "")), str(node.get("title", "")))
 		menu.refresh(); return
 	if load_parts and _needs_parts(node):
 		cancel(); _play_after_detail = {"node": node.duplicate(true), "position": position}
 		request("detail", {"scene_id": str(node.id)}); menu.refresh(); return
+	if local.gone(node): return
 	menu.collections.selected_location = preload("res://scripts/media_location.gd").capture(menu, node)
 	menu.collections.selected_entry = node.duplicate(true)
 	selection = node.duplicate(true); selection.start_ms = position
@@ -1107,10 +1110,20 @@ func photo_directory_context() -> Dictionary:
 ## series carry no star, and those of an actor's series no actor, so the same filter would leave it empty.
 func _open_whole() -> void:
 	query.q = ""
+	_folder_order()
 	if not emby_like(): return
 	for key in ["favorites", "all_libraries", "unclassified", "min_rating"]: query.erase(key)
 	for category in FILTER_NAMES:
 		query.erase(category); query.erase("exclude_" + category)
+
+## fnOS folders hold the numbered parts of one title more often than new arrivals, so they open by name until
+## the user picks an order. The page left behind had its own default, which must not stay.
+func _folder_order() -> void:
+	if server.get("provider", "") == "fnos" and not _display_settings().has("sort"): query.erase("sort"); query.erase("direction")
+
+func _fnos_folder() -> bool:
+	if server.get("provider", "") != "fnos" or not str(query.get("q", "")).is_empty(): return false
+	return query.get("mode", "") == "folders" or (query.get("mode", "") == "library" and query.get("collection_type", "") in ["", "homevideos", "photos", "mixed", "mixedcontent"])
 
 func emby_like() -> bool:
 	return server.get("provider", "") in ["emby", "jellyfin", "fnos"]
@@ -1225,7 +1238,7 @@ func _navigate(section: String) -> void:
 	elif section in FILTER_NAMES:
 		cancel(); kind = section; view = "facets"; get_candidates(); menu.refresh()
 	else:
-		if section == "folders": query.mode = "folders"
+		if section == "folders": query.mode = "folders"; _folder_order()
 		if section == "favorites":
 			query.favorites = true
 			# The stars of the whole server, also when pressed inside its film library.

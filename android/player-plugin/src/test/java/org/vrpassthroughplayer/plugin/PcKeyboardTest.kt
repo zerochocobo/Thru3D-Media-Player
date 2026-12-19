@@ -10,6 +10,29 @@ class PcKeyboardTest {
     private val keys = PcKeyboard { vk, down, modifiers -> events += Triple(vk, down, modifiers) }
     private fun press(code: Int, down: Boolean = true) = keys.key(1, code, down)
 
+    @Test fun panelChordsKeepModifiersWhilePhysicalRoutingIsOff() {
+        keys.route(false)
+        keys.panelKey(0xa2,true)
+        keys.panelKey(0xa0,true)
+        keys.panelKey(0x25,true)
+        keys.releasePanel()
+        assertEquals(listOf(Triple(0xa2,true,2), Triple(0xa0,true,3), Triple(0x25,true,19),
+            Triple(0x25,false,19), Triple(0xa0,false,2), Triple(0xa2,false,0)),events)
+        events.clear()
+        keys.panelKey(0x5b,true)
+        keys.panelKey(0x5b,true)
+        keys.focus(false)
+        keys.panelKey(0x5b,false)
+        keys.panelKey(0x2e,true)
+        keys.focus(true)
+        keys.panelKey(0xa4,true)
+        keys.panelKey(0x09,true)
+        keys.panelKey(0x09,false)
+        keys.panelKey(0xa4,false)
+        assertEquals(listOf(Triple(0x5b,true,8), Triple(0x5b,false,0), Triple(0xa4,true,4),
+            Triple(0x09,true,4), Triple(0x09,false,4), Triple(0xa4,false,0)),events)
+    }
+
     @Test fun onlyRealExternalKeyboardsEnterTheStream() {
         val alpha = InputDevice.KEYBOARD_TYPE_ALPHABETIC
         val kb = InputDevice.SOURCE_KEYBOARD

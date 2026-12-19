@@ -105,7 +105,9 @@ func offered(hand: String = "") -> bool:
 func revealing() -> bool: return Time.get_ticks_msec() < reveal_until and locked()
 
 func hit(ray: Variant, hand: String = "") -> bool:
-	if ray == null or not allowed() or not offered(hand): return false
+	# As in main's _screen_rotation_hit(): rule out rays away from the corners before anything else.
+	if ray == null or not applicable() or host.video.corner_at(ray[0], ray[1]) < 0: return false
+	if not allowed() or not offered(hand): return false
 	if host._beach_active() and (host.beach_environment.beach.firework_hit(ray[0], ray[1]) or host.beach_environment.beach.handheld_ray_hit(ray[0], ray[1])): return false
 	if not CornerControl.aimed_at(host.video, ray[0], ray[1], CornerControl.RADIUS if capture.is_empty() else 0.0): return false
 	var distance: float = ray[0].distance_to(host.video.panel.to_global(host.video.screen_corner(CornerControl.upper_left_corner(host.video))))

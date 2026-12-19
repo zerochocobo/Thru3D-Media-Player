@@ -1021,6 +1021,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         runOnHostThread { if (!closed.get()) sources.browseLocal(id, path) }
         return id
     }
+    /** A file listed by the local media library that internal storage no longer holds. */
+    @UsedByGodot fun media_local_library_gone(uri: String): Boolean = !closed.get() && runCatching { sources.libraryFileGone(uri) }.getOrDefault(false)
     @UsedByGodot fun media_list_local(): Int = media_local_browse("")
     @UsedByGodot fun media_subtitle_local_browse(path: String): Int {
         if (closed.get()) return -1

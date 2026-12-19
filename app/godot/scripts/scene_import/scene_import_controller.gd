@@ -2,6 +2,9 @@ extends Node
 ## Imported scenes as a viewing environment. An active scene sits on top of the plain dark
 ## background, so the built-in scenes and their logic never see it: choosing any background
 ## in the scene menu simply turns the imported scene off.
+signal view_relocated(previous: Transform3D, current: Transform3D)
+
+const SeatPlacement := preload("res://scripts/seat_placement.gd")
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
@@ -91,6 +94,10 @@ var _gallery_taking := ""
 ## Loads the panorama a viewer puts behind a scene that came without a sky.
 var _panorama: Node = Panorama.new()
 var posture := "stand"
+## Shared between ordinary imported rooms for this run, independent of the cinema.
+var view_tilt_degrees := 0
+var _level_rig: Variant = null
+var _view_right := Vector3.RIGHT
 var body_height := BODY_HEIGHT.z
 ## How far the scene is raised from where its level meets the real floor.
 var _raised := 0.0
@@ -298,9 +305,13 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	# The viewer's floor position lands on the scene's spawn point, facing what the spawn faces.
 	var origin := (app.xr_origin as Node3D).global_transform
 	var head := (app.xr_camera as Node3D).global_transform
-	var ahead := -head.basis.z
-	ahead.y = 0.0
-	var facing := Transform3D(Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else Basis.IDENTITY, Vector3(head.origin.x, origin.origin.y, head.origin.z))
+	var facing := Transform3D(SeatPlacement.upright(head.basis), Vector3(head.origin.x, origin.origin.y, head.origin.z))
+	if _gaussian:
+		# Scans keep their original capture heading when looking straight up.
+		var ahead := -head.basis.z
+		ahead.y = 0.0
+		facing.basis = Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else Basis.IDENTITY
+	_view_right = facing.basis.x
 	# A place the viewer picked for this scene comes before the one the scene or its layout gives.
 	var chosen: Variant = library.entry(id)
 	_spawn = chosen if chosen is Transform3D else (info.layout.spawn as Transform3D).orthonormalized()
@@ -425,6 +436,7 @@ func deactivate() -> void:
 	if pinned and app.has_method("_place_screen"): app._place_screen(true)
 
 func _release() -> void:
+	_restore_level_view()
 	# The sky and the panorama outlive the scene: hand them back at full brightness.
 	_dimmed = 1.0
 	_apply_dim()
@@ -453,7 +465,9 @@ func _release() -> void:
 
 ## Called by the background update with whether scenery may show right now; returns whether the scene does.
 func present(allowed: bool) -> bool:
+	var was_shown := _shown
 	_shown = allowed and _root != null
+	if was_shown != _shown: _sync_view_tilt()
 	if _root: _root.visible = _shown
 	_ambient(_shown and _source != "unity" and _gaussian == null)
 	if not _shown:
@@ -530,6 +544,8 @@ func _place_following() -> void:
 	if app.has_method("_capture_follow_screen"): app._capture_follow_screen(video, app._head_pose())
 
 func _exit_tree() -> void:
+	if _level_rig != null and is_instance_valid(app.xr_origin) and app.xr_origin.is_inside_tree():
+		app.xr_origin.global_transform = _level_rig
 	if _screen_task >= 0: WorkerThreadPool.wait_for_task_completion(_screen_task)
 
 ## Whether the flat video stays where the viewer fixed it in this scene, rather than in front of them.
@@ -587,7 +603,7 @@ var interaction: String:
 
 func set_interaction(value: String) -> bool:
 	if not _shown: return false
-	motion.set_mode(motion.resume_mode() if value == "move" else Motion.FIXED)
+	_set_motion(motion.resume_mode() if value == "move" else Motion.FIXED)
 	return true
 
 ## What the viewer is doing in the scene: a posture while watching, else the way of moving.
@@ -599,9 +615,53 @@ func set_stance(value: String) -> void:
 	if not _shown: return
 	if value in POSTURES:
 		posture = value
-		motion.set_mode(Motion.FIXED)
+		_set_motion(Motion.FIXED)
 		_settle()
-	elif value in [Motion.WALK, Motion.FLY]: motion.set_mode(value)
+	elif value in [Motion.WALK, Motion.FLY]: _set_motion(value)
+
+func _set_motion(mode: String) -> void:
+	var was_moving := motion.moving()
+	motion.set_mode(mode)
+	if was_moving == motion.moving() or _gaussian: return
+	# The viewer can turn while roaming. Keep this new horizontal axis fixed
+	# throughout the next viewing session, even while pointing at the slider.
+	if was_moving: _view_right = SeatPlacement.upright(_eye_pose().basis).x
+	_sync_view_tilt()
+
+func can_tilt() -> bool:
+	return _shown and _gaussian == null and not motion.moving()
+
+func set_view_tilt(degrees: int) -> void:
+	if not can_tilt(): return
+	var value := clampi(degrees, 0, 90)
+	if value == view_tilt_degrees: return
+	view_tilt_degrees = value
+	_sync_view_tilt()
+
+func _sync_view_tilt() -> void:
+	if not can_tilt() or view_tilt_degrees == 0:
+		_restore_level_view()
+		return
+	var rig := app.xr_origin as Node3D
+	var previous := rig.global_transform
+	if _level_rig == null:
+		# A remembered tilt must never pivot around an untracked camera at the floor.
+		if not _calibrated: return
+		_level_rig = previous
+	SeatPlacement.pitch_view(rig, app.xr_camera, _level_rig.basis, _view_right, view_tilt_degrees)
+	view_relocated.emit(previous, rig.global_transform)
+
+func _restore_level_view() -> void:
+	if _level_rig == null: return
+	var rig := app.xr_origin as Node3D
+	var previous := rig.global_transform
+	rig.global_transform = _level_rig
+	_level_rig = null
+	view_relocated.emit(previous, rig.global_transform)
+
+## Pitching around the eyes moves the tracking origin, never the floor.
+func _floor_y() -> float:
+	return _level_rig.origin.y if _level_rig != null else (app.xr_origin as Node3D).global_position.y
 
 ## Eye height above the level the viewer is on, from their body height.
 func eye_height(pose: String = posture) -> float:
@@ -619,7 +679,7 @@ func set_body_height(centimetres: float) -> void:
 	if _root: _settle()
 
 func _head_height() -> float:
-	var head := (app.xr_camera as Node3D).global_position.y - (app.xr_origin as Node3D).global_position.y
+	var head := (app.xr_camera as Node3D).global_position.y - _floor_y()
 	# A runtime without a floor keeps the head near its origin: that head is real, not untracked.
 	_calibrated = head >= TRACKED_HEAD or XrFloor.floorless
 	return head if _calibrated else eye_height("stand")
@@ -632,6 +692,7 @@ func _settle() -> void:
 	var wanted := _head_height() - (0.0 if _gaussian and not _grounded else eye_height())
 	_root.global_position.y += wanted - _raised
 	_raised = wanted
+	if _shown and _calibrated and view_tilt_degrees > 0 and _level_rig == null: _sync_view_tilt()
 	_place_screen()
 	if _follow_place is Transform3D:
 		_place_following()
@@ -646,7 +707,7 @@ func _enter_pose(id: String) -> void:
 
 func _feet() -> Vector3:
 	var head := (app.xr_camera as Node3D).global_position
-	return Vector3(head.x, (app.xr_origin as Node3D).global_position.y, head.z)
+	return Vector3(head.x, _floor_y(), head.z)
 
 func _eye_pose() -> Transform3D:
 	return (app.xr_camera as Node3D).global_transform

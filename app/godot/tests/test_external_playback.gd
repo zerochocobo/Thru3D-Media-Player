@@ -98,7 +98,9 @@ func check_preferences(video: Node3D, bridge: Host) -> void:
 			check(video.open_local("externalvideo://mode-%d/video" % serial, "Video", 0, true, false, "", {"external_temporary": true}), "External mode matrix opens")
 			check(current(video) == expected, "External dispatch inherits the full last layout: %d/%d" % [projection, layout])
 			complete(video)
-			check(current(video) == expected and video.last_mode == expected, "First frame retains the inherited layout: %d/%d" % [projection, layout])
+			if projection == 0 and layout == 0:
+				expected = {"geometry": 1, "layout": 1, "fisheye_fov": 180, "swap_eyes": false}
+			check(current(video) == expected and video.last_mode == expected, "8K 2:1 replaces only inherited flat mono: %d/%d" % [projection, layout])
 			check(video.mode_memory.sequence == sequence and video.mode_memory.lookup(video.local_uri).is_empty(), "Global layout reuse never persists temporary file settings")
 	video.set_projection(1); video.set_stereo_layout(1)
 	open_external(video, "flat_2d.mp4")
@@ -153,7 +155,7 @@ func check_preferences(video: Node3D, bridge: Host) -> void:
 	open_external(video)
 	check(video.geometry == 1 and video.stereo_sbs and not video.depth_requested and not bridge.depths.back(), "Inherited external VR never starts flat 2D to 3D conversion")
 	video.set_projection(0); video.set_stereo_layout(0)
-	open_external(video)
+	open_external(video, "Video", 3840, 1920)
 	check(video.geometry == 0 and not video.stereo_sbs and video.depth_requested, "Changing external VR back to flat also updates the next delivery and its conversion default")
 	var restarted := Main.new(); var fresh := Video.new()
 	restarted.settings_path = main.settings_path; restarted.video = fresh
@@ -162,8 +164,11 @@ func check_preferences(video: Node3D, bridge: Host) -> void:
 	fresh.load_last_mode_preferences(restarted.settings)
 	restarted._restore_playback_speed()
 	root.add_child(fresh); fresh.set_process(false); fresh.platform = bridge
-	open_external(fresh)
+	open_external(fresh, "Video", 3840, 1920)
 	check(fresh.reuse_last_mode and fresh.geometry == 0 and not fresh.stereo_sbs and fresh.depth_requested and fresh.playback_speed == 1.65,
 		"Restart restores mode reuse, automatic conversion and speed for a new external locator")
+	open_external(fresh)
+	check(fresh.geometry == 1 and fresh.stereo_sbs and not fresh.depth_requested and not bridge.depths.back() and not bridge.revisions.back(),
+		"External 8K 2:1 after flat playback bypasses automatic conversion at open and revision")
 	fresh.free(); restarted.free()
 	main.free()

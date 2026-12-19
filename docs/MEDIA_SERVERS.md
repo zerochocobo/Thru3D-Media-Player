@@ -1,5 +1,11 @@
 # Media servers
 
+## Library updates and folder order
+
+The local library checks for file changes in the background, preserving favorites, file edits and the home page scroll position. If you open an internal-storage file that has been deleted, the player shows a message and removes that entry.
+
+On fnOS, folders open in title order by default. Once a folder has loaded completely, natural sorting places names such as Episode 2 before Episode 10.
+
 Select HTTP or HTTPS, enter a hostname or IP address, and check the port. A blank port uses 80 for HTTP or 443 for HTTPS. You can also paste a full URL. Emby, Jellyfin and fnOS accept an optional client name. Follow the server operator’s rules. If the server returns a brief reason with an HTTP 403 response during sign-in, the form can display it.
 
 0.19.3 adds FN Media (飞牛影视 / fnOS) to the media-server account and discovery paths. Discover a server on the local network or enter its address manually, sign in, browse poster pages, movies and series/seasons, and open compatible original videos. New fnOS entries prefill port 8005 for HTTP. Explicit ports, paths and HTTPS addresses are preserved. Server identity is checked before login, requests use the server's authorization header, season paging uses lookahead when the server reports only the current page size, and artwork adapts to its image routes. This is native media-library support, separate from embedded-browser web adapters.

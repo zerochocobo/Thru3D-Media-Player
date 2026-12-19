@@ -81,7 +81,25 @@ func _run() -> void:
 		photo.set_screen_distance(0.1)
 		photo.set_screen_distance(30)
 		check(is_equal_approx(photo._curve_radius(), radius) and photo.screen_corner(1).is_equal_approx(corner), "Rotated photo curve stays fixed when distance changes")
-		check(is_equal_approx(rad_to_deg(Surface.curve_span(photo._flat.size, deg_to_rad(rotation)) / radius), 160), "Photo bend uses horizontal rotated span")
+		var frame_width := Surface.curve_span(Photo.IMMERSIVE_SIZE * photo.screen_scale, deg_to_rad(rotation))
+		check(is_equal_approx(rad_to_deg(frame_width / radius), 160), "The entire rotated photo frame spans the chosen arc")
+		for size in [Vector2(900, 1600), Vector2(1200, 1200), Vector2(2400, 1000)]:
+			photo._size = size
+			photo._apply_geometry()
+			check(is_equal_approx(photo._curve_radius(), radius), "Portrait, square and wide images use the same cylinder")
+			check(is_equal_approx(photo._flat.size.aspect(), size.aspect()), "The visible surface fits the actual picture")
+	photo.set_screen_rotation(0)
+	var radius_before := photo._curve_radius()
+	photo.set_screen_scale(2)
+	check(is_equal_approx(photo._curve_radius(), radius_before * 2), "Scaling a photo still scales the cylinder")
+	settings.set_value("photo_screen", "curve", 0.35)
+	photo.set_screen_scale(1)
+	photo.set_screen_distance(3)
+	for size in [Vector2(900, 1600), Vector2(2400, 1000)]:
+		photo.restore_screen_curve(settings, "photo_screen")
+		photo._size = size
+		photo._apply_geometry()
+		check(is_equal_approx(photo.screen_curve, rad_to_deg(Photo.IMMERSIVE_SIZE.x * 0.35 / 3.0)), "Legacy curve migration is independent of the first photo")
 	photo.free()
 	for failure in failures: push_error(failure)
 	print("Screen curve: %d checks, %d failures" % [checks, failures.size()])

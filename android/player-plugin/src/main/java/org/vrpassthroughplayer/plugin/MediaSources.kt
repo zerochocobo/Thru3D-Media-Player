@@ -54,6 +54,7 @@ internal class MediaSources(
     private val smbBrowseRequests = SmbBrowseRequests(stalled = { smb.retire(it) }) { id, json -> if (!stopped) emit(id, json) }
     private val localLibrary = LocalLibrary(::context, emit)
     private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, local = localLibrary, emit = emit)
+    fun libraryFileGone(uri: String): Boolean = localLibrary.gone(uri)
     fun serverRequest(json: String): Int = mediaServers.request(json)
     fun serverCancel(id: Int) = mediaServers.cancel(id)
     fun serverPlayback(json: String) = mediaServers.playbackState(json)

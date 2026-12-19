@@ -196,8 +196,11 @@ internal object LocalLibraryChanges {
         val byFolder = data.entries.groupBy { it.folder }
         val itemsByFolder = data.items.groupBy { it.folder }
         val known = data.directories.keys
+        // A drive that is unplugged, or a chosen folder that is gone, keeps what it had; a scan says the same.
+        val absent = data.locations.map { it.path }.filter { !File(it).isDirectory }
         for ((path, modified) in data.directories) {
             if (cancelled()) break
+            if (absent.any { path == it || path.startsWith("$it/") }) { unavailable++; continue }
             val current = try { Files.getLastModifiedTime(File(path).toPath(), LinkOption.NOFOLLOW_LINKS).toMillis() }
                 catch (_: NoSuchFileException) { removed += (byFolder[path]?.size ?: 0) + (itemsByFolder[path]?.size ?: 0); continue }
                 catch (_: Exception) { unavailable++; continue }
@@ -217,6 +220,7 @@ internal object LocalLibraryChanges {
         }
         for (entry in data.entries) {
             if (cancelled()) break
+            if (entry.location in absent) continue
             for (stamp in listOfNotNull(LocalStamp(entry.path, entry.modified, entry.size), entry.nfo, entry.poster, entry.backdrop, entry.thumb)) {
                 if (!changed(stamp)) continue
                 if (stamp.path != entry.path || File(stamp.path).exists()) updated++
@@ -225,6 +229,7 @@ internal object LocalLibraryChanges {
         }
         for (group in data.groups) {
             if (cancelled()) break
+            if (group.location in absent) continue
             if (listOfNotNull(group.nfo, group.poster, group.backdrop).any(::changed)) updated++
         }
         return Summary(added, removed, updated, unavailable)

@@ -107,8 +107,6 @@ internal object VideoLayerNative {
                                        denoiseStep: Float, denoiseTolerance: Float): Boolean
     /** Smoothed GPU milliseconds of one pair's estimate ([which] 0) or one picture in between (1). */
     @JvmStatic external fun interpGpuMs(which: Int): Double
-    /** Pairs of frames looked at since the app started (0), and of those shown uninterpolated (1). */
-    @JvmStatic external fun interpPairs(which: Int): Long
     /** Picture layer interpolation (Godot's render thread): keeps [texture] (one converted frame or two
      * eyes side by side, [width] x [height]) under [id] and estimates the motion from the picture kept as
      * [before] (-1: none) to it. The four pairs pushed last are kept. False when this GL cannot interpolate. */

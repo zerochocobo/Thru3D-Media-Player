@@ -142,6 +142,71 @@ func _photo_rooms(main: Node, directory: String) -> void:
 		for frame in 5: await process_frame
 		check(FileAccess.file_exists(scenes.library.thumbnail_path(room)), "Finish capturing the imported scene before closing")
 
+func _import_view_tilt(main: Node) -> void:
+	var scenes: Node = main.scene_import
+	check(main._session_controls_state().cinema_tilt == null, "The photo footer keeps its own controls")
+	main.photo_active = false
+	main.player_menu = main.video_menu
+	main._update_background()
+	var rig: Node3D = main.xr_origin
+	var camera: Node3D = main.xr_camera
+	var level := rig.global_transform
+	var eye := camera.global_position
+	var screen: Transform3D = main.video.global_transform * main.video.flat_pose
+	var room: Transform3D = scenes.space()
+	var front := camera.global_basis
+	camera.basis *= Basis(Vector3.RIGHT, PI / 2)
+	var tracked := camera.transform
+	main.scenery.open()
+	var menu: Node3D = main.scenery_menu
+	check((menu.global_position - eye).normalized().dot(Vector3.UP) > .85, "A reclining viewer can reach the imported scene menu")
+	menu._activate_footer(menu.FREE_MOVEMENT)
+	var slider: Dictionary = menu._tilt_fields.sliders.get(menu.VIEW_TILT, {})
+	check(not slider.is_empty() and menu._footer_state.cinema_tilt == 0, "Ordinary scene postures include a level tilt slider")
+	if slider.is_empty(): return
+	var panel := level.affine_inverse() * menu.global_transform
+	var direction: Vector3 = (slider.node.to_global(Vector3(slider.left + slider.width, 0, 0)) - eye).normalized()
+	menu.press_pointer("right_hand", eye, (slider.node.global_position - eye).normalized(), true)
+	menu.update_pointer("right_hand", eye, direction, true)
+	check(slider.label.text == "90°" and rig.global_transform == level, "A drag previews degrees without moving the room")
+	menu.release_pointer("right_hand", eye, direction, true)
+	check(scenes.view_tilt_degrees == 90 and camera.global_basis.is_equal_approx(front)
+		and main.grand_cinema_environment.view_tilt_degrees == 0, "Only the imported scene compensates for lying flat")
+	check(camera.transform == tracked and camera.global_position.is_equal_approx(eye)
+		and room.is_equal_approx(scenes.space()) and screen.is_equal_approx(main.video.global_transform * main.video.flat_pose),
+		"Tilt preserves physical tracking, the eye pivot, scene and film")
+	check(panel.is_equal_approx(rig.global_transform.affine_inverse() * menu.global_transform), "The open panel remains under the ray")
+	var tilted := rig.global_transform
+	main._update_background()
+	check(rig.global_transform.is_equal_approx(tilted), "A background refresh never adds another tilt")
+	menu._activate_footer(menu.SCENE_STANCE - 1)
+	check(scenes.stance() == "sit" and rig.global_transform.is_equal_approx(tilted)
+		and is_equal_approx(scenes.space().origin.y - room.origin.y, .5), "Sitting uses the original floor even at 90 degrees")
+	menu._activate_footer(menu.FREE_MOVEMENT)
+	var reset: Vector3 = menu._tilt_fields.sliders[menu.VIEW_TILT].reset.node.global_position
+	menu.press_pointer("left_hand", eye, (reset - eye).normalized(), true)
+	menu.release_pointer("left_hand", eye, (reset - eye).normalized(), true)
+	check(scenes.view_tilt_degrees == 0 and rig.global_transform == level and scenes.stance() == "sit", "Reset levels the view and keeps the chosen posture")
+	main._set_cinema_view_tilt(90)
+	menu.dismiss()
+	for mode in ["walk", "fly"]:
+		main._on_session_control("scene_" + mode)
+		check(scenes.stance() == mode and rig.global_transform == level and main._session_controls_state().cinema_tilt == null,
+			"Free movement is level and hides the slider: " + mode)
+		main._set_cinema_view_tilt(10)
+		if mode == "walk": main._on_session_control("scene_recline")
+		else: main._cinema_request_interaction("watch")
+		check(scenes.stance() == "recline" and rig.global_transform.is_equal_approx(tilted) and main._session_controls_state().cinema_tilt == 90,
+			"Returning to watch restores the angle exactly once: " + mode)
+	main.temporary_passthrough = true
+	main._update_background()
+	check(not scenes.movable() and rig.global_transform == level, "Temporary passthrough uses level tracking")
+	main.temporary_passthrough = false
+	main._update_background()
+	check(scenes.movable() and rig.global_transform.is_equal_approx(tilted), "Returning from passthrough restores the room tilt")
+	scenes.deactivate()
+	check(rig.global_transform == level and main._session_controls_state().cinema_tilt == null, "Leaving an imported room returns the original tracking frame")
+
 func _run() -> void:
 	var directory:=ProjectSettings.globalize_path("res://../../build/output/scenery-integration-")+str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(directory)
@@ -263,6 +328,7 @@ func _run() -> void:
 	main.recent_menu.dismiss()
 	check(not main.recent_menu.background_picker_mode,"Cancel clears picker state")
 	await _photo_rooms(main, directory)
+	_import_view_tilt(main)
 	main.free(); await process_frame
 	# Both legacy owned copies migrate to one content identity without removing either source.
 	var legacy_config:=ConfigFile.new(); var legacy_paths: Array=[]

@@ -145,7 +145,8 @@ var depth_requested := false
 var auto_depth := false # This file's conversion choice, retained while changing its projection.
 const Auto3D := preload("res://scripts/video_auto_3d.gd")
 var default_auto_depth := false # Seeds normal opens and eligible ephemeral casts.
-var _cast_auto_depth_pending := false
+var _default_depth_pending := false # Wait for decoded dimensions even with a known flat layout.
+var _depth_manual := false # Only an explicit per-file On can bypass the automatic size limit.
 const LastMode := preload("res://scripts/video_mode_default.gd")
 signal last_mode_changed(mode: Dictionary)
 signal reuse_last_mode_changed(enabled: bool)
@@ -165,7 +166,7 @@ func cast_allows(operation: String) -> bool:
 	return cast_token == 0 or CastCapabilities.allows(CastCapabilities.capabilities(self), operation)
 
 func capture_cast_view() -> Dictionary:
-	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical}
+	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical, "_depth_manual": _depth_manual}
 	for key in ImmersiveAdjustments.KEYS: result[key] = get(key)
 	for key in VideoAspect.FIELDS: result[key] = get(key)
 	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
@@ -176,7 +177,7 @@ func capture_cast_view() -> Dictionary:
 func restore_cast_view(value: Dictionary) -> void:
 	for key in value:
 		if key != "tracks": set(key, value[key])
-	_layout_pending = null; _capture_layout_pending = false
+	_layout_pending = null; _capture_layout_pending = false; _default_depth_pending = false
 	_queue_track_restore(value.get("tracks", {}))
 	subtitles.set_delay(subtitle_delay)
 	_audio_delay_pending = true; _subtitle_delay_pending = true
@@ -192,22 +193,12 @@ func open_cast(uri: String, title: String, token: int, start_ms: int, playing: b
 	depth_strength = preferred_depth_strength; loop_enabled = false; requested_play = playing
 	_layer_return_uri = ""; _eye_buffer_only = true
 	var opened := open_local(uri, title, start_ms, false)
-	_cast_auto_depth_pending = opened and default_auto_depth
-	if _cast_auto_depth_pending and _stream_projection.is_empty(): _layout_pending = {} # Resolve actual stereo/VR metadata before conversion.
+	_default_depth_pending = opened and default_auto_depth
+	if _default_depth_pending and _stream_projection.is_empty(): _layout_pending = {} # Resolve actual stereo/VR metadata before conversion.
 	# Ephemeral URLs have no durable media identity. Never reuse unrelated cached file settings.
 	_subtitle_auto_pending = subtitle_auto_load
 	return opened
 
-func _apply_cast_default_depth() -> void:
-	if not _cast_auto_depth_pending or cast_token <= 0: return
-	if _layout_pending != null or int(media.format.get("width", 0)) <= 0: return
-	# The presented frame resolves layout. DLNA URLs often have no duration or
-	# seek support; neither is required to process their decoded frames in 3D.
-	_cast_auto_depth_pending = false
-	if geometry != Geometry.Geometry.FLAT or stereo_sbs or alpha_requested or is_spatial_video(): return
-	auto_depth = true; depth_requested = true
-	_request_revision()
-	changed.emit()
 const DEPTH_STRENGTHS := [0.5, 0.75, 1.0]
 const DepthStrength := preload("res://scripts/depth_strength.gd")
 ## Eye-width fraction of the full parallax at strength 1, and the near value kept on the screen
@@ -1102,6 +1093,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		_suppress_packed_autostart()
 	_layout_pending = null
 	if restore_mode:
+		_depth_manual = false
 		portrait.automatic = false
 		_portrait_auto_explicit = false
 		portrait.enhanced = false
@@ -1136,7 +1128,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			stereo_half = int(last_mode.layout) in [3, 4]
 			fisheye_fov = int(last_mode.fisheye_fov)
 			swap_eyes = bool(last_mode.swap_eyes)
-			# Keep the fallback until the first frame so actual container/spatial metadata can win.
+			# Resolve the fallback against the first frame before starting any 2D conversion.
 			_layout_pending = stated.duplicate()
 			_layout_pending.last_mode = last_mode.duplicate()
 		else:
@@ -1150,8 +1142,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			if not stated.has("geometry") or not stated.has("stereo") or (geometry in [Geometry.Geometry.FLAT, Geometry.Geometry.FISHEYE] and not stated.has("stereo_half")):
 				_layout_pending = stated
 		if saved.is_empty():
-			# Layout locks and filename/metadata detection still decide what is a flat mono video.
-			depth_requested = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
+			_default_depth_pending = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
+			depth_requested = false
 		auto_depth = depth_requested
 	if not _stream_projection.is_empty():
 		_layout_pending = null
@@ -1160,13 +1152,14 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			stereo_sbs = StreamProjection.stereo(_stream_projection)
 			top_bottom = int(_stream_projection.stereo_mode) == 1
 			swap_eyes = int(_stream_projection.stereo_mode) == 4
-			stereo_half = false; depth_requested = false; auto_depth = false
+			stereo_half = false; depth_requested = false; auto_depth = false; _default_depth_pending = false
 			frame_sequential = false
 	# Manual Alpha is never restored from memory; filename opt-in follows the opening policy.
 	if metadata.get("web_fullscreen", false):
 		# A fullscreen request follows the resolved video format, never a title guess,
 		# the previous video's lock or remembered conversion settings.
 		_layout_pending = null; _capture_layout_pending = false
+		_depth_manual = false
 		geometry = int(_stream_projection.get("geometry", Geometry.Geometry.FLAT))
 		stereo_sbs = StreamProjection.stereo(_stream_projection)
 		top_bottom = int(_stream_projection.get("stereo_mode", 0)) == 1
@@ -1175,7 +1168,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		frame_sequential = false
 		# A normal flat web video follows the global default after its actual projection is resolved.
 		if restore_mode:
-			auto_depth = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
+			_default_depth_pending = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
 	alpha_requested = (alpha or (restore_mode and _auto_passthrough_on_open and bool(stated.get("alpha", false)))) and not packed_file
 	_cancel_embedded_cover()
 	_cover_checked = false
@@ -1225,8 +1218,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		if source: _bookmark_metadata.size = source.get_length()
 	_bookmark_resolve()
 	_request_timeline_points(uri)
-	# Unknown sources first complete the existing layout detection, so recognized VR/stereo never
-	# starts the conversion model just because the provisional layout is flat mono.
+	# Only explicit per-file choices and internal reopens can start conversion before the first frame.
 	depth_requested = auto_depth and _layout_pending == null and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested and not chroma.wanted()
 	if depth_requested and OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		Engine.get_singleton("QuestPlayer").warm_depth()
@@ -1360,7 +1352,7 @@ func close_video() -> void:
 	network.finish()
 	_read_hold = false # the hold belongs to the session that is closing
 	_cast_speed_pending = false
-	_cast_auto_depth_pending = false
+	_default_depth_pending = false
 	_remember_last_mode()
 	server_playback.poll(self, true)
 	server_playback.finish(platform, pip.reopening or mode_transition.reopening or _keep_interleave_during_close)
@@ -1914,7 +1906,7 @@ func allows_wrist_tilt() -> bool:
 		and not depth_requested and not depth_enabled and not alpha_requested and not cinema.active(self)
 
 func set_depth(enabled: bool) -> bool:
-	_cast_auto_depth_pending = false
+	_default_depth_pending = false
 	if portrait_requested():
 		var applied := set_depth_strength(1.0 if enabled else 0.0)
 		_remember_mode()
@@ -1927,6 +1919,7 @@ func set_depth(enabled: bool) -> bool:
 	if enabled != depth_requested:
 		_unlock_mode()
 		black_bars.seek()
+	_depth_manual = enabled
 	auto_depth = enabled
 	depth_requested = enabled
 	if enabled:
@@ -2084,7 +2077,7 @@ func set_depth_strength(value: float) -> bool:
 	if is_spatial_video(): return false
 	var strength := DepthStrength.clamp_value(value, DepthStrength.VIDEO_MAX)
 	if strength > 0.0 and (stereo_sbs or geometry != 0 or local_uri.is_empty() or media.state == "closed"): return false
-	_cast_auto_depth_pending = false
+	_default_depth_pending = false
 	if strength>0.0 and not is_equal_approx(strength,depth_strength): _mode_user_changed=true
 	if strength > 0.0:
 		depth_strength = strength
@@ -3531,7 +3524,6 @@ func _apply_stereo_view() -> void:
 func _complete_layout() -> void:
 	if _restore_capture_layout(): return
 	_complete_source_layout()
-	_apply_cast_default_depth()
 
 func _restore_capture_layout() -> bool:
 	if not _capture_layout_pending: return false
@@ -3548,6 +3540,7 @@ func _restore_capture_layout() -> bool:
 		swap_eyes = bool(capture_mode.swap_eyes)
 		fisheye_fov = int(capture_mode.fisheye_fov)
 		_layout_pending = null
+		_default_depth_pending = false
 		depth_requested = false
 		_request_revision()
 		_apply_geometry()
@@ -3559,6 +3552,7 @@ func _complete_source_layout() -> void:
 	if is_spatial_video():
 		_accept_spatial_metadata(media.format)
 		_layout_pending = null
+		_default_depth_pending = false
 		var revise := not stereo_sbs or top_bottom or depth_requested
 		geometry = Geometry.Geometry.FLAT
 		stereo_sbs = true
@@ -3568,27 +3562,17 @@ func _complete_source_layout() -> void:
 		if revise: _request_revision()
 		_apply_geometry()
 		return
-	if _layout_pending == null:
-		return
-	var stated: Dictionary = _layout_pending
-	if stated.has("last_mode"):
-		var external_unknown := bool(stated.get("external_unknown", false))
-		var container_stereo := str(media.format.get("stereo_mode", "")).to_lower()
-		if container_stereo in ["sbsl", "sbsr", "sbs2l", "sbs2r", "side_by_side", "left_right", "right_left", "abl", "abr", "ab2l", "ab2r", "top_bottom", "bottom_top"]:
-			stated = {} # Decoded stereo metadata is stronger than a default for unknown files.
-			fisheye_fov = 180
-		else:
-			stated = LastMode.naming(stated.last_mode)
-		if external_unknown: stated.external_unknown = true
-	var chosen := Naming.complete(stated, int(media.format.width), int(media.format.height), media.format, _layout_basename)
-	_layout_pending = null
-	swap_eyes = chosen.swap
-	stereo_half = chosen.stereo_half
-	var tb := bool(chosen.stereo) and bool(chosen.top_bottom)
-	var revise := bool(chosen.stereo) != stereo_sbs or tb != top_bottom
-	geometry = int(chosen.geometry)
-	stereo_sbs = chosen.stereo
-	top_bottom = tb
+	if _layout_pending == null and not _default_depth_pending: return
+	var width := int(media.format.width)
+	var height := int(media.format.height)
+	var revise := false
+	var reuse_decision := "none"
+	if _layout_pending != null:
+		var previous_stereo := stereo_sbs
+		var previous_tb := top_bottom
+		reuse_decision = _resolve_layout(width, height)
+		revise = previous_stereo != stereo_sbs or previous_tb != top_bottom
+	_resolve_default_depth(width, height)
 	var wanted := auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested
 	revise = revise or depth_requested != wanted
 	depth_requested = wanted
@@ -3598,10 +3582,51 @@ func _complete_source_layout() -> void:
 	var initial_layout := media.frame_counter <= 1 and not _mode_user_changed
 	# Record the decoded dimensions/preferences before a revision clears the old session.
 	Log.record("auto_layout", {"geometry": geometry, "stereo_sbs": stereo_sbs, "swap_eyes": swap_eyes,
-		"width": media.format.width, "height": media.format.height, "default_auto_depth": default_auto_depth,
+		"width": width, "height": height, "reuse_decision": reuse_decision, "default_auto_depth": default_auto_depth,
 		"auto_depth": auto_depth, "depth_requested": depth_requested, "initial_layout": initial_layout})
 	if revise: _request_revision(-1, "", false, initial_layout)
 	_apply_geometry()
+
+func _resolve_default_depth(width: int, height: int) -> void:
+	if not _default_depth_pending: return
+	_default_depth_pending = false
+	var eligible := geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested \
+		and Auto3D.fits_default(width, height)
+	if chroma.wanted():
+		chroma.suspended_session.auto_depth = eligible
+		chroma.suspended_session.depth_requested = eligible
+	else:
+		auto_depth = eligible
+
+func _resolve_layout(width: int, height: int) -> String:
+	var stated: Dictionary = _layout_pending
+	var reuse_decision := "none"
+	if stated.has("last_mode"):
+		var external_unknown := bool(stated.get("external_unknown", false))
+		var previous: Dictionary = stated.last_mode
+		var container_stereo := str(media.format.get("stereo_mode", "")).to_lower()
+		var has_packing := container_stereo in ["sbsl", "sbsr", "sbs2l", "sbs2r", "side_by_side", "left_right", "right_left", "abl", "abr", "ab2l", "ab2r", "top_bottom", "bottom_top"]
+		# An inherited flat mono mode would hide an unmarked 8K VR pair and may start depth
+		# conversion. Leave the layout open for the normal detector. Locks and per-file choices
+		# never enter this fallback.
+		var flat_to_vr: bool = previous.geometry == Geometry.Geometry.FLAT and previous.layout == 0 \
+			and width >= 7680 and Naming.vr180_shape(width, height)
+		if has_packing or flat_to_vr:
+			reuse_decision = "container" if has_packing else "vr180_8k"
+			stated = {}
+			fisheye_fov = 180
+		else:
+			reuse_decision = "applied"
+			stated = LastMode.naming(previous)
+		if external_unknown: stated.external_unknown = true
+	var chosen := Naming.complete(stated, width, height, media.format, _layout_basename)
+	_layout_pending = null
+	swap_eyes = chosen.swap
+	stereo_half = chosen.stereo_half
+	geometry = int(chosen.geometry)
+	stereo_sbs = chosen.stereo
+	top_bottom = stereo_sbs and bool(chosen.top_bottom)
+	return reuse_decision
 
 func _clear_incompatible_packed_mask() -> void:
 	if packed_file and not packed_mask_available():
@@ -3644,7 +3669,12 @@ func _restore_saved_mode(saved: Dictionary) -> void:
 	portrait.automatic = _portrait_auto_explicit and bool(saved.get("portrait_auto", false))
 	portrait.enhanced = bool(saved.get("portrait_enhanced", false))
 	portrait.strength = float(saved.get("portrait_strength", 1.0))
-	depth_requested = bool(saved.get("depth_requested", false)) and not stereo_sbs
+	# Older records also saved automatic On as a per-file On. Check those against the
+	# decoded size, even if the global default has since been turned off.
+	var saved_on := bool(saved.get("depth_requested", false)) and not stereo_sbs
+	_depth_manual = saved_on and bool(saved.get("depth_manual", false))
+	_default_depth_pending = saved_on and not _depth_manual
+	depth_requested = _depth_manual
 	# Conversion On/Off is per file; legacy per-file strengths must not override the global choice.
 	auto_depth = depth_requested
 	# The user's own word on a built-in mask wins over the name (renamed official releases).
@@ -3678,6 +3708,8 @@ func _restore_usb_mode(identity: String) -> void:
 			alpha_requested = false; depth_requested = false; auto_depth = false; packed_alpha = false
 		else:
 			alpha_requested = alpha_requested and not packed_file
+		if media.frame_counter > 0: _resolve_default_depth(int(media.format.width), int(media.format.height))
+		if not chroma.wanted():
 			depth_requested = auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested
 		_layout_pending = null
 		if is_spatial_video(): _complete_layout()
@@ -3685,7 +3717,7 @@ func _restore_usb_mode(identity: String) -> void:
 		_apply_geometry()
 		_send_depth_view()
 		_picture_refresh = 6
-	if not saved.is_empty() or _mode_user_changed or _stereo_view_dirty or media.frame_counter > 0:
+	if not _default_depth_pending and (not saved.is_empty() or _mode_user_changed or _stereo_view_dirty or media.frame_counter > 0):
 		_remember_mode(false)
 
 func _restore_usb_chroma(identity: String) -> void:
@@ -3735,6 +3767,7 @@ func _remember_mode(user_change: bool = true) -> void:
 		"alpha_requested": false, "profile": profile, "depth_requested": saved_depth,
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
 		"packed_mask": saved_packed}
+	if saved_depth and _depth_manual: mode.depth_manual = true
 	# Written only once it was on or the viewer turned it off: other files keep their records as they were.
 	if frame_sequential or _frame_sequential_declined: mode.frame_sequential = frame_sequential
 	if _multiview_uri == local_uri or bool(mode_memory.lookup(local_uri).get("multiview", false)): mode.multiview = true
@@ -3939,7 +3972,6 @@ func _on_state(id: int, payload: String) -> void:
 	if _cast_speed_pending and cast_allows("playback_speed"):
 		_cast_speed_pending = false
 		set_playback_speed(preferred_playback_speed, false)
-	_apply_cast_default_depth()
 	_restore_tracks()
 	if id == media.session_id: _check_audio_failure(details)
 	if media.state == "ended":
@@ -6274,7 +6306,14 @@ func _pair_interpolation_blocker() -> String:
 func picture_interpolating() -> bool:
 	return picture_quality and picture_interpolation \
 		and (_quality_requested or (depth_requested and _quality_wanted()) or (_converted_frame_interpolation() and _frame_quality())) \
-		and picture_interpolation_blocker().is_empty()
+		and picture_interpolation_blocker().is_empty() and interpolation_speed_fits()
+
+## Played fast enough a film has a frame for every refresh, and very slowly they are too far apart. The
+## choice stays on: back at a speed that fits, the pictures in between return by themselves.
+func interpolation_speed_fits() -> bool:
+	var fps := str(media.playback.get("details", {}).get("container_fps", ""))
+	if not fps.is_valid_float() or float(fps) <= 0.0 or playback_speed <= 0.0: return true
+	return PairInterpolation.step_fits(1e6 / float(fps), playback_speed)
 
 ## Qiyu's sharp display has no layers: the eye buffers' draw carries the mode, whatever the video.
 func picture_quality_supported() -> bool:
@@ -7191,6 +7230,7 @@ func interpolation_sample(now: int) -> Dictionary:
 	var state := "playing"
 	if blocker == "load": state = "stopped"
 	elif not blocker.is_empty(): state = "unavailable"
+	elif not interpolation_speed_fits(): state = "speed"
 	elif media.state == "paused" or not requested_play: state = "paused"
 	elif str(details.get("paused_for_cache", "")) in ["yes", "true"]: state = "buffering"
 	elif media.state != "playing" or _waiting_first or control.pending or control.in_flight > 0 or _scrub_hold: state = "waiting"
@@ -7218,7 +7258,7 @@ func _pair_interpolation_report() -> Dictionary:
 ## a Beta, and on PICO its timing is a guess (Meta's latch lead): these lines are how it gets judged there.
 const INTERPOLATION_LOG_MS := 10_000
 const COPY_LOG_KEYS := ["arrived", "drawn", "between", "late", "failed", "interpolating", "interpolation_delay_ms",
-	"interpolation_overloaded", "interpolation_unsupported", "estimate_gpu_ms", "between_gpu_ms", "interpolation_pairs", "interpolation_held", "gpu_ms", "latch_margin_ms",
+	"interpolation_overloaded", "interpolation_unsupported", "estimate_gpu_ms", "between_gpu_ms", "gpu_ms", "latch_margin_ms",
 	"after_latch", "display_ahead_ms", "display_estimated", "period_ms", "lead_ms", "output_width", "output_height", "enlarged",
 	"pending_reads", "finish_fallbacks", "error"]
 var _interpolation_logged_ms := -INTERPOLATION_LOG_MS
@@ -7244,6 +7284,35 @@ func _record_interpolation() -> void:
 		for key in COPY_LOG_KEYS: if copy.has(key): values[key] = copy[key]
 		entry["copy"] = values
 	Log.record("frame_interpolation", entry)
+
+## An open menu is drawn beside the pictures in between and can cost them their refreshes, so a stop while it
+## is up, or in the seconds its last windows reach back to, says nothing of the video alone: it is lifted
+## once the menu is gone. A stop later than that stays, so a video the headset cannot keep up with stops.
+const MENU_LOAD_MS := 5_000
+const MENU_GONE_MS := 400
+var _menu_seen_ms := -MENU_LOAD_MS
+var _overload_seen := false
+var _overload_by_menu := false
+
+func follow_menu(open: bool, now: int) -> void:
+	if open: _menu_seen_ms = now
+	if not _interpolation_overloaded():
+		_overload_seen = false; _overload_by_menu = false
+		return
+	if not _overload_seen:
+		_overload_seen = true
+		_overload_by_menu = now - _menu_seen_ms < MENU_LOAD_MS
+	if not _overload_by_menu or now - _menu_seen_ms < MENU_GONE_MS: return
+	DiagnosticLog.record("interpolation_resumed_after_menu", {"session_id": media.session_id, "depth": depth_requested})
+	retry_interpolation()
+	_overload_seen = false; _overload_by_menu = false
+
+## Stopped for falling behind, as against a GPU or driver that refused.
+func _interpolation_overloaded() -> bool:
+	if not picture_quality or not picture_interpolation or picture_interpolation_blocker() != "load": return false
+	if depth_requested or _frame_picture: return _pair_failed != media.session_id and _pair_timeline != null and _pair_timeline.overloaded
+	var copy: Variant = media.playback.get("layer_copy")
+	return copy is Dictionary and copy.get("interpolation_overloaded", false) and not copy.get("interpolation_unsupported", false)
 
 ## Frame interpolation stopped for this video (the headset fell behind, or its GPU refused): the user
 ## turning it on again, after easing the load elsewhere, tries again instead of reopening the video.

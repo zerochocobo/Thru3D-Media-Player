@@ -203,6 +203,27 @@ func move_dot_checks() -> void:
 		app.gaze_pinch._driving.clear()
 		app.pinch_reach.cancel()
 
+func aspect_checks() -> void:
+	for layout in [0, 1, 2, 3]:
+		for curve in [0.0, 90.0]:
+			await open_photo(layout)
+			app.photo.set_screen_scale(0.85)
+			app.photo.set_screen_curve(curve)
+			controls.sync()
+			var row: Transform3D = controls.global_transform
+			var next: Vector3 = button(Controls.NEXT_IMAGE).node.global_position
+			for index in [1, 2]:
+				tap(Controls.NEXT_IMAGE); await settle()
+				app.photo.gallery._process(1.0); controls.sync()
+				check(app.photo.index == index and is_equal_approx(app.photo._flat.size.aspect(), 0.5625 if index == 1 else 2.4),
+					"Switching keeps the natural aspect of a portrait or wide photo")
+				check(controls.global_transform.is_equal_approx(row), "Aspect cannot move, tilt or rescale the row in layout %d, curve %s" % [layout, curve])
+				var ray := aim(next)
+				# A gallery reload can hide the panel and restart the wake dwell.
+				controls.sync(Time.get_ticks_msec() + Controls.ENTER_MS)
+				check(controls.ray_hit(ray[0], ray[1]).get("target", -1) == Controls.NEXT_IMAGE, "Same Next ray after loading %d in layout %d, curve %s" % [index, layout, curve])
+	app.photo.set_screen_scale(1.0)
+
 func rotation_checks() -> void:
 	for layout in [0, 1, 2, 3, 4]:
 		await open_photo(layout)
@@ -367,7 +388,8 @@ func magazine_checks() -> void:
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(folder)
 	for index in 6:
-		var pixels := Image.create(240, 160, false, Image.FORMAT_RGBA8)
+		var size := Vector2i(135, 240) if index == 1 else (Vector2i(240, 100) if index == 2 else Vector2i(240, 160))
+		var pixels := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
 		pixels.fill(Color(0.1, 0.3 + index * 0.07, 0.65))
 		pixels.fill_rect(Rect2i(0, 0, 100, 60), Color(0.9, 0.3, 0.15))
 		var path := ProjectSettings.globalize_path(folder.path_join("%d.png" % index)); pixels.save_png(path)
@@ -376,7 +398,7 @@ func run() -> void:
 	app.set_process(false); app.photo.gallery.set_process(false); app.photo.history_enabled = false
 	app.display.preview = false; app.photo_active = true; app.player_menu = app.photo_menu
 	controls = app.photo_magazine_controls; controls.set_process(false)
-	await visibility_checks(); await gaze_checks(); await rotation_checks(); await rotation_shortcut_checks()
+	await visibility_checks(); await gaze_checks(); await aspect_checks(); await rotation_checks(); await rotation_shortcut_checks()
 	await interaction_checks(); await magazine_checks()
 	await move_dot_checks()
 	app.queue_free(); await process_frame

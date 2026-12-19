@@ -394,6 +394,8 @@ func _command(operation: String,value: Variant) -> void:
 		"select": select(str(value.mode),str(value.id))
 		"preview_yaw":
 			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
+		"preview_beach_volume":
+			if app.beach_environment: app.beach_environment.beach.surf_volume = float(value)
 		"atmosphere": app.atmosphere.command("image" if app.photo_active else "global",str(value.key),value.value)
 		"screen_style":
 			if app.screen_style.change(app.settings, value.scope, value.key, value.value):
