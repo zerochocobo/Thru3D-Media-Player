@@ -1332,7 +1332,9 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	var hit := ray_hit(origin, direction) if tracked else {}
 	# Browser windows close explicitly. A generic menu dismiss would hide this
 	# window for one frame, then native tab synchronisation would reopen it.
-	if hit.is_empty(): return browser.active()
+	if hit.is_empty():
+		if tracked: browser.recall_cinema_toolbar()
+		return browser.active()
 	if not hit.get("enabled", true): return true
 	var peer: Node = browser.windows.get(int(hit.get("window", window_id)), self)
 	if hit.get("footer", false): return peer.effect_controls.press_pointer(hand,origin,direction,tracked)

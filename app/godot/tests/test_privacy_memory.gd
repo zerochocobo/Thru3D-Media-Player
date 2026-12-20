@@ -40,7 +40,7 @@ func values(main: Node) -> Array:
 	var mode := {"geometry": 1, "stereo_sbs": true, "swap_eyes": true, "alpha_requested": false,
 		"profile": "320x320", "stereo_horizontal": 2.5, "stereo_vertical": -1.0}
 	return [mode, {"audio": {"id": 0}, "subtitle": {"id": 0}}, {"below_screen": true}, {"delay_seconds": 1.5},
-		{"delay_seconds": 0.5}, {"enabled": true, "boost": 32}, main.video.narration._values(), {"enabled": true}, mode]
+		{"delay_seconds": 0.5}, {"enabled": true, "step": -32}, main.video.narration._values(), {"enabled": true}, mode]
 
 func seed_settings(main: Node) -> void:
 	var data := values(main); var memories := stores(main)
@@ -176,7 +176,7 @@ func run() -> void:
 	main._on_setting_changed("file_settings_clear", "all")
 	video._remember_mode(false)
 	check(fresh(video.mode_memory).lookup(NETWORK).is_empty(), "A late first frame cannot restore explicitly cleared settings")
-	video._confirm_audio_whisper({"whisper_serial": 9, "whisper_level": 33})
+	video._confirm_audio_whisper({"whisper_serial": 9, "whisper_level": 1, "file_volume_step": 33})
 	check(fresh(video.whisper_memory).lookup(NETWORK).is_empty(), "A late native enhancement acknowledgement cannot restore cleared settings")
 	video.set_stereo_alignment("stereo_horizontal", 0.75); video.commit_stereo_view()
 	check(fresh(video.mode_memory).lookup(NETWORK).get("stereo_horizontal") == 0.75, "A new explicit adjustment can be remembered after clearing")

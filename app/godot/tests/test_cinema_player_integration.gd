@@ -37,6 +37,8 @@ func _run() -> void:
 	config.set_value("appearance", "background", "dark")
 	config.set_value("appearance", "cinema_seat", "N11")
 	config.set_value("ui", "language", "en")
+	var modern := OS.get_cmdline_user_args().has("modern")
+	if modern: config.set_value("ui", "layout", "modern")
 	config.save(output.path_join("settings.cfg"))
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(1280, 800)
@@ -46,6 +48,7 @@ func _run() -> void:
 	main.settings_path = output.path_join("settings.cfg")
 	main.display = SupportedDisplay.new()
 	viewport.add_child(main)
+	check(main.ui_prefs.modern() == modern, "Exercise requested layout")
 	main.set_process(false)
 	main.video.set_process(false); main.photo.set_process(false)
 	main.report_timer.stop()
@@ -72,6 +75,9 @@ func _run() -> void:
 	var original_camera_local: Transform3D = main.xr_camera.transform
 	var original_size: Vector2 = main.video._flat.size
 	var preferences := _screen_preferences()
+	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"glow"})
+	main._update_passthrough_relight(.016)
+	check(main.passthrough_relight.enabled, "Ordinary glow starts on a floating screen")
 	check(main.background.select("cinema"), "Cinema is available through the production background selector")
 	main._update_background()
 	var deadline := Time.get_ticks_msec() + 20000
@@ -81,6 +87,9 @@ func _run() -> void:
 	check(main.cinema_environment.is_ready and main._cinema_scene_active(), "Bundled imported GLB and navigation activate in main", main.cinema_environment.snapshot())
 	if not main._cinema_scene_active():
 		await _finish(); return
+	main._update_passthrough_relight(.016)
+	check(not main.passthrough_relight.enabled and main.screen_style.lit("video"), "Cinema suspends glow without clearing its preference")
+	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"off"})
 	_projector_routes()
 	check(main.xr_camera.transform.is_equal_approx(original_camera_local), "Entering cinema changes rig without overwriting tracked camera local pose")
 	check(main.cinema_environment.snapshot().seat == "N11", "Production main restores the globally saved seat on its first cinema load")
@@ -134,6 +143,8 @@ func _run() -> void:
 	main.xr_camera.basis = Basis.from_euler(Vector3(0.2, 0.65, 0.1))
 	main.background.select("dark"); main._update_background()
 	check(not main._cinema_scene_active() and not main.cinema_environment.selected, "Leaving cinema deselects and hides bundled scenery")
+	main._update_passthrough_relight(.016)
+	check(main.passthrough_relight.enabled and main.passthrough_relight._radial, "Leaving cinema restores the saved radial effect")
 	check(main.xr_origin.global_transform.is_equal_approx(original_rig), "Leaving cinema restores pre-cinema rig")
 	var ordinary_pose: Transform3D = main._view_pose(main.video.screen_distance, 0)
 	check((main.video.global_transform * main.video.flat_pose).is_equal_approx(ordinary_pose), "Leaving cinema automatically faces the current heading instead of restoring a stale world pose")
@@ -450,15 +461,12 @@ func _viewing_brightness_routes() -> void:
 		"Closing settings returns to the exact original darkest playback state")
 
 func _screen_light_routes() -> void:
-	check(main._library_settings().cinema_screen_light == 1.0, "The legacy cinema gain defaults to Medium")
+	check(main._library_settings().cinema_screen_light == 1.0, "The cinema gain defaults to Medium")
 	for legacy in [false, true]:
 		main.settings.set_value("appearance", "cinema_screen_light", legacy)
 		check(main._library_settings().cinema_screen_light == (1.0 if legacy else 0.0), "Old screen light switch loads as Off or Medium")
 	main._update_cinema_film_light(.016)
-	check(not main.cinema_film_light.enabled, "The default Off card suppresses the old cinema gain")
-	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"glow"})
-	main._update_cinema_film_light(.016)
-	check(main.cinema_film_light.enabled, "The video glow card also enables the cinema light sampler")
+	check(main.cinema_film_light.enabled and not main.screen_style.lit("video"), "Cinema reflections work with video glow off")
 	check(main.cinema_film_light.fast_layer == main.modern_gpu, "Screen light follows the GPU tier")
 	var colors: Array[Color] = [Color.RED, Color.GREEN, Color.BLUE]
 	main.cinema_film_light.colors = colors
@@ -474,7 +482,7 @@ func _screen_light_routes() -> void:
 		main._on_setting_changed("cinema_screen_light", strength)
 		saved.load(main.settings_path)
 		check(saved.get_value("appearance", "cinema_screen_light") == strength and main._library_settings().cinema_screen_light == strength,
-			"Legacy screen light strength persists " + str(strength))
+			"Screen light strength persists " + str(strength))
 		check(main.cinema_film_light.enabled and main.cinema_environment.film_light == [Color.RED, Color.GREEN, Color.BLUE],
 			"Changing intensity preserves the sampled colours " + str(strength))
 		if receiver:
@@ -498,12 +506,16 @@ func _screen_light_routes() -> void:
 	# With no film the blank screen throws no light, so re-enabling only resumes sampling.
 	check(main.cinema_film_light.enabled and main.cinema_environment.film_light[0].r < .01,
 		"Re-enabling screen light resumes sampling without lighting a blank screen")
-	main.cinema_film_light.colors = colors
+	main.cinema_film_light.colors = colors.duplicate()
 	main.cinema_environment.set_film_light(colors)
-	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"off"})
-	main._update_cinema_film_light(.016)
-	check(not main.cinema_film_light.enabled and main.cinema_environment.film_light.all(func(c): return c == Color.BLACK),
-		"The Off card clears cinema lighting even when the legacy gain is positive")
+	for style in ["glow", "extend", "off", "radial"]:
+		main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":style})
+		main._update_cinema_film_light(0.)
+		main._update_passthrough_relight(.016)
+		check(main.cinema_film_light.enabled and main.cinema_environment.film_light == colors,
+			"Video style leaves the cinema sampler and its colours intact: " + style)
+		check(not main.passthrough_relight.enabled and not main.mood_light_state().on,
+			"No ordinary light over cinema: " + style)
 	main._on_setting_changed("cinema_lights", "auto")
 
 func _projector_routes() -> void:
@@ -1377,6 +1389,8 @@ func _context_routes() -> void:
 	check(main.background.choice == "cinema", "Temporary contexts preserve saved cinema background choice")
 
 func _immersive_completion_menu_routes() -> void:
+	# Attached library panels inherit the player scale in both layouts.
+	var expected_scale: Vector3 = Vector3.ONE * main.ui_prefs.size_factor(false)
 	for geometry in [1, 2, 3]:
 		_close_menus()
 		main.video.media.begin(70 + geometry)
@@ -1395,11 +1409,11 @@ func _immersive_completion_menu_routes() -> void:
 		var pose: Transform3D = main.video_menu.global_transform
 		check(main._cinema_scene_active() and main.video.geometry == geometry, "EOF restores cinema without changing VR geometry: " + str(geometry))
 		check(main.video_menu.cinema_world_anchor and main.video_menu.scene_overlay
-			and pose.basis.get_scale().is_equal_approx(Vector3.ONE) and pose.origin.distance_to(head.origin) < 2.0,
+			and pose.basis.get_scale().is_equal_approx(expected_scale) and pose.origin.distance_to(head.origin) < 2.0,
 			"EOF automatically restores normal-size near-viewer controls: " + str(geometry), pose)
 		var library_centre: Vector3 = main.recent_menu.to_global(main.recent_menu.panel_centre())
 		check(main.recent_menu.visible and library_centre.distance_to(head.origin) < 3.0
-			and main.recent_menu.global_basis.get_scale().is_equal_approx(Vector3.ONE),
+			and main.recent_menu.global_basis.get_scale().is_equal_approx(expected_scale),
 			"Attached library returns near viewer at normal scale without A/B: " + str(geometry), library_centre)
 		main._sync_cinema_screen(); main._update_background()
 		check(main.video_menu.global_transform.is_equal_approx(pose), "Frame sync preserves EOF menu placement: " + str(geometry))

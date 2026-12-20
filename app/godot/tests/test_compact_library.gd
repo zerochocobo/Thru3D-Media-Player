@@ -1,7 +1,7 @@
 extends SceneTree
-const Library := preload("res://scripts/library_menu.gd")
-const Player := preload("res://scripts/player_menu.gd")
-const PhotoMenu := preload("res://scripts/photo_menu.gd")
+const Library := preload("res://scripts/modern_ui/library.gd")
+const Player := preload("res://scripts/modern_ui/player.gd")
+const PhotoMenu := preload("res://scripts/modern_ui/photo.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const Photo := preload("res://scripts/photo_display.gd")
 const Host := preload("res://tests/test_player_menu.gd").Host
@@ -46,6 +46,15 @@ class Platform extends RefCounted:
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
+
+func configure(menu: Node3D) -> void:
+	if OS.get_cmdline_user_args().has("modern"):
+		menu.ui_prefs.layout = "modern"
+		menu.ui_prefs.apply_theme(ConfigFile.new())
+
+func full_navigation(library: Node3D) -> bool:
+	if not library.ui_prefs.modern(): return library._side.visible
+	return not library._side.visible and not button(library, Library.NAV_BASE + Library.Section.LOCAL).is_empty()
 
 func button(menu: Node3D, target: int) -> Dictionary:
 	for item in menu._buttons:
@@ -95,10 +104,10 @@ func check_playback_location() -> void:
 			video.bookmark_store = preload("res://scripts/bookmark_store.gd").new(directory.path_join(label + "/bookmarks"))
 			main.add_child(video); main.video = video; video.set_process(false)
 			var photo := Photo.new(); main.add_child(photo); main.photo = photo; photo.set_process(false)
-			var player := Player.new(); player.state_provider = main._menu_state
+			var player := Player.new(); configure(player); player.state_provider = main._menu_state
 			main.add_child(player); main.video_menu = player; main.player_menu = player; player.set_process(false)
 			player.layout_head_provider = main._head_pose
-			var library := Library.new(); main.add_child(library); main.recent_menu = library; library.set_process(false)
+			var library := Library.new(); configure(library); main.add_child(library); main.recent_menu = library; library.set_process(false)
 			library.catalog = video.recent_files; library.current_file_provider = func(): return video.local_uri
 			library.chosen.connect(main._on_library_chosen); library.layout_requested.connect(main._toggle_library_layout)
 			library.section = Library.Section.LOCAL; library._local_stack = [{"id": "/disk", "title": "Disk"}]
@@ -133,14 +142,14 @@ func check_playback_location() -> void:
 			check(library.scroll == 20, "A missing current URI preserves browsing position: " + label)
 			main.free()
 	# Dismissing a hidden browser must not overwrite its saved position with zero.
-	var library := Library.new(); root.add_child(library)
+	var library := Library.new(); configure(library); root.add_child(library)
 	library.section = Library.Section.LOCAL; library._local_stack = [{"id": "/disk", "title": "Disk"}]
 	library._local_entries = Platform.files(); library.view_mode = "list"; library.visible = true; library.refresh(); library._set_scroll(15)
 	library.dismiss(); library.dismiss(); library.toggle()
 	check(library.scroll == 15, "Repeated dismiss preserves the standalone folder position")
 	library.free()
 	# Recent history has a separate page boundary in addition to compact scrolling.
-	library = Library.new(); root.add_child(library); library.visible = true
+	library = Library.new(); configure(library); root.add_child(library); library.visible = true
 	var catalog := LocationCatalog.new()
 	for i in range(1, 101): catalog.entries.append({"uri": "file:///disk/%03d.mp4" % i, "title": "%03d.mp4" % i, "position_ms": 0})
 	var current := {"uri": "file:///disk/055.mp4"}
@@ -152,7 +161,7 @@ func check_playback_location() -> void:
 	library.free()
 	# An async cloud response must apply the current URI within the selected cloud page.
 	var platform := preload("res://tests/test_cloud_pagination.gd").Platform.new()
-	library = Library.new(); root.add_child(library); library.visible = true; library.attach_platform(platform)
+	library = Library.new(); configure(library); root.add_child(library); library.visible = true; library.attach_platform(platform)
 	library.section = Library.Section.CLOUD; library._cloud_stack = [{"id": "/mount1", "title": "Cloud"}]
 	library._cloud_location = "/mount1"; library._cloud_page = 1; library._cloud_offsets.assign([0, 48])
 	current.uri = "cloud://mount1/070.mp4"; library.current_file_provider = func(): return current.uri
@@ -179,7 +188,7 @@ func check_playback_location() -> void:
 	library.show_playback_files(true)
 	check(library.section == Library.Section.CLOUD and library._cloud_stack.size() == 1, "Closing without a playback context keeps the browsed cloud folder")
 	library.free(); platform.free()
-	library = Library.new(); root.add_child(library); library.visible = true
+	library = Library.new(); configure(library); root.add_child(library); library.visible = true
 	library.section = Library.Section.MEDIA_SERVER; library.server_browser.view = "scenes"
 	for i in range(1, 101): library.server_browser.entries.append({"uri": "medialib://test/scene/%d" % i, "title": "%03d.mp4" % i, "id": str(i)})
 	current.uri = "medialib://test/scene/55"; library.current_file_provider = func(): return current.uri
@@ -270,11 +279,11 @@ func run() -> void:
 	var video := Video.new(); main.add_child(video); video.set_process(false); main.video = video
 	video.platform = Host.new()
 	var photo := Photo.new(); main.add_child(photo); photo.set_process(false); main.photo = photo
-	var player := Player.new(); main.add_child(player); player.set_process(false)
+	var player := Player.new(); configure(player); main.add_child(player); player.set_process(false)
 	main.video_menu = player; main.player_menu = player; player.state_provider = main._menu_state
-	var photo_menu := PhotoMenu.new(); main.add_child(photo_menu); photo_menu.set_process(false); main.photo_menu = photo_menu
+	var photo_menu := PhotoMenu.new(); configure(photo_menu); main.add_child(photo_menu); photo_menu.set_process(false); main.photo_menu = photo_menu
 	photo_menu.state_provider = photo.snapshot; photo_menu.queue_provider = func(): return photo.queue
-	var library := Library.new(); main.add_child(library); main.recent_menu = library
+	var library := Library.new(); configure(library); main.add_child(library); main.recent_menu = library
 	for control in [player, photo_menu, library]: control.layout_head_provider = main._head_pose
 	library.catalog = video.recent_files; library.current_file_provider = func(): return main._viewer().local_uri
 	library.attach_platform(Platform.new()); library.chosen.connect(main._on_library_chosen)
@@ -284,7 +293,7 @@ func run() -> void:
 	player.seek_requested.connect(main._on_menu_seek)
 	player.expanded_library = library; photo_menu.expanded_library = library
 	main._show_recent_menu()
-	check(library.visible and not library.compact and library._side.visible and not player.visible, "Without media the full library is shown")
+	check(library.visible and not library.compact and full_navigation(library) and not player.visible, "Without media the full library is shown")
 	library.section = Library.Section.LOCAL; library._local_stack = [{"id": "/disk", "title": "Disk"}]
 	library._local_entries = Platform.files(); library.refresh(); library._set_scroll(4)
 	library.remember_playback_context()
@@ -301,7 +310,7 @@ func run() -> void:
 	check(player.visible and library.visible and library.compact and library.get_parent() == player, "Folder expands the shared library under the transport")
 	check(main._active_menu() == player and library.composition_root() == player, "Input and compositor use the whole transport group")
 	check(player.global_transform.is_equal_approx(pose) and spherical_library(main, player, library), "Expansion preserves the moved transport pose and places files on its viewing sphere")
-	check(not library._side.visible and library._cols() == 3 and library._lines() == 2, "Compact grid has three columns, two rows and no side navigation")
+	check(not full_navigation(library) and library._cols() == 3 and library._lines() == 2, "Compact grid has three columns, two rows and no side navigation")
 	check(library._buttons.all(func(item): return item.target < Library.NAV_BASE or item.target >= Library.NAV_BASE + Library.NAV.size()), "Hidden navigation has no ray targets")
 	check(library._buttons.all(func(item): return item.target not in [Library.FOLLOW, Library.TEMP_PASSTHROUGH]), "Compact browser does not duplicate the transport footer")
 	check(current_button_visible(library, video.local_uri), "Opening playback files puts the playing item in view")
@@ -414,7 +423,7 @@ func run() -> void:
 	check(not library.visible and player.section == 1, "Opening transport settings folds the file panel")
 	main._show_recent_menu(); main._toggle_library_layout()
 	main._close_current_media()
-	check(library.get_parent() == main and library.visible and not library.compact and library._side.visible and not player.visible, "Closing video from expanded browsing detaches and restores the standalone full library")
+	check(library.get_parent() == main and library.visible and not library.compact and full_navigation(library) and not player.visible, "Closing video from expanded browsing detaches and restores the standalone full library")
 	check(library.view_mode == "list" and library._local_stack.size() == 1, "Closing preserves view preference and current folder")
 	library.remember_playback_context()
 	video.open_local("file:///disk/ordinary.mp4", "Ordinary video.mp4"); video.media.state = "playing"
@@ -423,10 +432,10 @@ func run() -> void:
 	var failed_calls: int = video.platform.calls.size()
 	video.media.state = "failed"
 	library._activate(Library.EXPAND_LIBRARY)
-	check(library.visible and not library.compact and library._side.visible and not player.visible and library.get_parent() == main, "The explicit full-menu button recovers after playback failure")
+	check(library.visible and not library.compact and full_navigation(library) and not player.visible and library.get_parent() == main, "The explicit full-menu button recovers after playback failure")
 	check(library._local_stack == failed_folder and video.platform.calls.size() == failed_calls, "Failure recovery preserves the folder and does not retry the failed video")
 	library.dismiss(); main._show_recent_menu()
-	check(library.visible and not library.compact and library._side.visible, "The folder action after failure opens the full menu")
+	check(library.visible and not library.compact and full_navigation(library), "The folder action after failure opens the full menu")
 	main._close_current_media()
 	# Exercise the actual image selection branch, including control ownership changes.
 	var image_path := ProjectSettings.globalize_path("user://compact-library-photo.png")
@@ -469,7 +478,7 @@ func run() -> void:
 	check(main.photo_active and photo_menu.visible and not library.visible and photo_menu.global_transform.is_equal_approx(image_controls_pose) and not main._photo_open_hide_controls, "Full video-to-image selection keeps photo controls visible during loading")
 	main._show_recent_menu(); main._toggle_library_layout()
 	main._close_current_media()
-	check(not main.photo_active and not photo_menu.visible and library.visible and not library.compact and library._side.visible and library.get_parent() == main, "Closing an image from expanded browsing restores the detached full library")
+	check(not main.photo_active and not photo_menu.visible and library.visible and not library.compact and full_navigation(library) and library.get_parent() == main, "Closing an image from expanded browsing restores the detached full library")
 	# Paged cloud responses retain the existing request and failure boundaries in compact mode.
 	var cloud := preload("res://tests/test_cloud_pagination.gd").Platform.new()
 	library.attach_platform(cloud); library.section = Library.Section.CLOUD; library._cloud_stack = [{"id": "/mount1", "title": "115"}]

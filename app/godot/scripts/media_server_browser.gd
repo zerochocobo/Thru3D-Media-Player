@@ -441,7 +441,12 @@ func _receive_data(id: int, data: Variant) -> bool:
 	if expected.action == "cover":
 		var key := _request_image_key(expected)
 		if data.get("state") == "ready" and not str(data.get("path", "")).is_empty():
+			if expected.get("existing_only", false): failed_covers.erase(key)
 			covers[key] = str(data.path); _cover_arrived(key)
+		elif expected.get("existing_only", false):
+			# An unfinished local picture is normal. Keep its live slot for local_covers,
+			# without polling, rebuilding the page or blacklisting the server's image.
+			if not data.get("waiting", false) or not _cover_wanted(key): _waiting.erase(key)
 		elif emby_home() and not _cover_wanted(key):
 			# An offscreen miss (including "Cover pending") must neither loop in
 			# the preload queue nor suppress a real attempt once the card appears.
@@ -686,7 +691,9 @@ func back() -> void:
 	cancel(); keyboard = ""
 	if not history.is_empty():
 		var previous: Dictionary = history.pop_back()
-		menu._reset_navigation(); restore_context(previous); menu.status = ""; menu.refresh()
+		menu._reset_navigation(); restore_context(previous); menu.status = ""
+		if local.active() and previous.get("local_refresh", false): local.refresh_view()
+		menu.refresh()
 	elif view == "home":
 		if local.active(): local.leave()
 		else: load_servers()
@@ -935,7 +942,7 @@ func rows() -> Array[Dictionary]:
 				if item is Dictionary and item.get("server_id") == server.get("id") and item.get("query") is Dictionary: result.append({"title": str(item.get("name", "")), "icon": "list", "saved_filter": item})
 		"options":
 			if home_data.get("libraries", []).size() > 1: result.append({"title": I18n.t("Libraries"), "icon": "library", "open_libraries": true})
-			result.append({"title": I18n.t("Refresh"), "icon": "refresh", "refresh_server": true})
+			result.append({"title": I18n.t("Update library" if local.active() else "Refresh"), "icon": "refresh", "refresh_server": true})
 			result.append({"title": I18n.t("Saved searches"), "icon": "list", "open_saved": true})
 			if local.active(): result.append({"title": I18n.t("Library settings"), "icon": "settings", "local_settings": true})
 			else: result.append({"title": I18n.t("Edit"), "icon": "edit", "edit_server": true})
@@ -1407,7 +1414,36 @@ func _request_image_key(value: Dictionary) -> String:
 ## node}) the cover decodes on a worker and fills that picture in place.
 func image_texture(node: Dictionary, wait: Dictionary = {}) -> Texture2D:
 	if node.is_empty() or not node.get("has_cover", true): return null
-	var req := _image_request(node)
+	return _image_texture(_image_request(node), wait)
+
+## File rows share the local server's cache and decode budget, without changing the active
+## server or opening a video. A thumbnail-cache notification only needs a memory lookup.
+func local_file_texture(image: Dictionary, wait: Dictionary) -> Texture2D:
+	var req := _image_request({"cover_image": image})
+	req.server_id = local.SERVER
+	req.existing_only = true
+	if not wait.is_empty(): wait.local_file = req
+	return _image_texture(req, wait)
+
+## A batch names just the freshly stored pictures. At the end of a pass check all remaining
+## visible slots once, including the last partial batch and any concurrent server writes.
+func local_covers_updated(added: Variant) -> void:
+	if menu.section == menu.Section.MEDIA_SERVER:
+		# Wake only visible local pictures already waiting for the next timed retry.
+		for key in _cover_retry:
+			if not str(key).begins_with(local.SERVER + "/"): continue
+			if added is Array and _cover_retry[key].req.scene_id not in added: continue
+			_cover_retry[key].at = 0
+		return
+	prune_home_waits()
+	for key in _waiting:
+		var req: Dictionary = _waiting[key][0].get("local_file", {})
+		if req.is_empty() or covers.has(key) or textures.has(key): continue
+		if added is Array and req.scene_id not in added: continue
+		_cover_queue[key] = req
+	_pump_covers(false)
+
+func _image_texture(req: Dictionary, wait: Dictionary) -> Texture2D:
 	if str(req.scene_id).is_empty(): return null
 	var key := _request_image_key(req)
 	if textures.has(key):
@@ -1415,6 +1451,7 @@ func image_texture(node: Dictionary, wait: Dictionary = {}) -> Texture2D:
 		var held: Texture2D = textures[key]
 		textures.erase(key); textures[key] = held # Most recently used last.
 		return held
+	if req.get("existing_only", false) and wait.is_empty(): return null
 	if covers.has(key):
 		if wait.is_empty():
 			var image := Image.new()
@@ -1423,7 +1460,7 @@ func image_texture(node: Dictionary, wait: Dictionary = {}) -> Texture2D:
 		else:
 			_wait_for(key, wait); _decode(key); return null
 	_wait_for(key, wait)
-	if not failed_covers.has(key) and not _cover_queue.has(key): _cover_queue[key] = req
+	if (req.get("existing_only", false) or not failed_covers.has(key)) and not _cover_queue.has(key): _cover_queue[key] = req
 	_pump_covers(false)
 	return null
 
@@ -1489,8 +1526,11 @@ func _pump_covers(ahead: bool = true) -> void:
 		for key in source.keys():
 			if sent.size() >= COVER_REQUESTS: return
 			var req: Dictionary = source[key]
+			# The file can become ready while the reply to an earlier miss is in flight.
+			if sent.has(key) and req.get("existing_only", false): continue
 			if source == _cover_queue: _cover_queue.erase(key)
-			if sent.has(key) or covers.has(key) or textures.has(key) or failed_covers.has(key) or not _cover_wanted(key): continue
+			if sent.has(key) or covers.has(key) or textures.has(key) or not _cover_wanted(key): continue
+			if failed_covers.has(key) and not req.get("existing_only", false): continue
 			request("cover", req); sent[key] = true
 	if not ahead or _home_preloads.is_empty(): return
 	# Disk hits also go through this budget. Never submit an entire page of
@@ -1789,7 +1829,7 @@ func draw() -> void:
 	if not management:
 		menu._icon(menu.Icons.provider(str(server.get("provider", "")), "media_library"), Vector3(heading_x + 0.025, top, 0.004), 0.055, UiTheme.color("provider_ink"))
 		heading_x += 0.070; heading_width -= 0.070
-		if local.active(): heading_width -= 0.24
+		if local.active(): heading_width = 0.125 - heading_x # Leave a gap before the view switch.
 	var heading: Label3D = menu._label(menu._fit_title(caption, "", heading_width, 22), Vector3(heading_x, top, 0.004), 22); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	if view == "servers":
 		for item in [[1, "plus"], [14, "edit"], [12, "refresh"], [13, "trash"], [180, "settings"]]: menu._button(ACTION + item[0], "", Vector2(0.31 + (0.12 * ([1, 14, 12, 13, 180].find(item[0]))), 0.46), Vector2(0.09, 0.07), not busy or int(item[0]) in [1, 14, 180], item[1])

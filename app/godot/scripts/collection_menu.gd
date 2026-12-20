@@ -375,13 +375,18 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 	var location := location_for(row)
 	var folder: bool = row.get("kind") == "folder" or (row.get("kind") in ["archive", "pdf"] and not row.has("reading"))
 	if grid:
-		_source_chip(row, centre, parent)
+		var tile: Array = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE + slot)
+		# Compact grids pre-draw a third row. Its source badge must hide with
+		# the tile or it floats over the pagination buttons below the clipping edge.
+		if menu.compact and not tile.is_empty():
+			_source_chip(row, Vector2.ZERO, tile.back().node)
+		else:
+			_source_chip(row, centre, parent)
 		if row.has("source_label"): menu._tips[menu.ROW_BASE + slot] = str(row.title) + "\n" + str(row.source_label)
 		# A card under the ray as it is redrawn keeps its actions at once.
 		if _hovered_rows().has(menu.ROW_BASE + slot):
 			_card_actions(slot, row, centre, folder, location, parent); return
 		_hover_plane(parent, centre)
-		var tile: Array = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE + slot)
 		# Their tooltips are known now; the buttons come with the first hover.
 		if not folder: menu._tips[DIRECTORY_ROW + slot] = menu.I18n.t("Open location" if not location.is_empty() else "Location unavailable")
 		menu._tips[REMOVE_ROW + slot] = menu.I18n.t(_remove_tip(row))
@@ -501,9 +506,7 @@ func action(id: int) -> bool:
 		var catalog: RefCounted = store if home_tab == 1 else menu.catalog
 		if catalog:
 			if home_tab == 0 and not history_undo.is_empty() and catalog.can_undo() and catalog.undo == history_undo.marker:
-				for entry in history_undo.entries:
-					catalog.undo = {"entry":entry, "until":history_undo.until}; catalog.restore()
-				history_undo.clear()
+				if catalog.restore(history_undo.entries): history_undo.clear()
 			else: catalog.restore()
 		menu.refresh(); return true
 	if id == FAVORITE_FOLDER:
@@ -601,7 +604,9 @@ func _remove_rows(items: Array, clear_all: bool = false) -> void:
 		var persisted: bool = menu.catalog.purge_keys([]) if not removed.is_empty() else false
 		if persisted:
 			menu._cancel_covers()
-			if clear_all: menu.Thumbnails.clear_in_background()
+			if clear_all:
+				var known_local: Array[String] = []
+				menu.Thumbnails.clear_in_background(false, known_local, "history_clear")
 			else:
 				for entry in removed: menu.Thumbnails.forget(str(entry.uri))
 		success = removed.size() == items.size() and persisted

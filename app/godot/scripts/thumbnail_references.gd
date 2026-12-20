@@ -96,12 +96,13 @@ static func fingerprint(scope: String, identity: String) -> Dictionary:
 	return _find(scope.sha1_text() + ":" + identity.sha1_text(), _entries, _transient, MAX_FINGERPRINTS)
 
 static func remember_fingerprint(scope: String, identity: String, owner_uri: String, version: String,
-		picture: String = "", failed_until: int = 0, quality: int = 0, failure_policy: int = 0) -> void:
+		picture: String = "", failed_until: int = 0, quality: int = 0, failure_policy: int = 0, smb_size: int = -1) -> void:
 	if scope.is_empty() or identity.is_empty() or owner_uri.is_empty() or _clearing: return
 	var key := scope.sha1_text() + ":" + identity.sha1_text()
 	var entry := {"version": version.sha1_text(), "picture": picture.sha1_text() if not picture.is_empty() else "",
 		"local": Privacy.is_local(owner_uri), "failed_until": failed_until, "quality": quality}
 	if failure_policy > 0: entry["failure_policy"] = failure_policy
+	if smb_size > 0 and owner_uri.begins_with("smb://"): entry["smb_size"] = smb_size
 	if Privacy.cache_allowed(owner_uri):
 		_store_fingerprint(key, entry)
 	else:

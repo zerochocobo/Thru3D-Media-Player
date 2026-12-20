@@ -147,6 +147,7 @@ func password_button(id: int, centre: Vector2, height: float, shown: bool, enabl
 	_tips[id] = I18n.t("Hide password" if shown else "Show password")
 var account_panel: RefCounted = AccountPanel.new(self)
 const Quality := preload("res://scripts/display_quality.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const WatchPalette := preload("res://scripts/watch_palette.gd")
 const PlaybackMenuDepth := preload("res://scripts/playback_menu_depth.gd")
 const ScreenAdjustmentGrid := preload("res://scripts/screen_adjustment_grid.gd")
@@ -1212,6 +1213,7 @@ func _process(delta: float) -> void:
 	system_text_input.tick(delta)
 	directory_music.tick()
 	server_browser.poll()
+	if visible: local_library.tick()
 	reading_covers.tick(self)
 	server_browser.artwork.tick(Time.get_ticks_msec())
 	path_menu.tick(Time.get_ticks_msec())
@@ -1395,6 +1397,7 @@ func _recycle_rows() -> void:
 	var hovered := _hover.values().duplicate()
 	for index in _row_records.keys():
 		if index < first or index >= last: _free_recorded_row(index)
+	if local_library.listing(): server_browser.prune_home_waits()
 	if _hover.values() != hovered: _hide_tooltip()
 	var sibling: Node3D
 	for index in _row_records:
@@ -1545,6 +1548,10 @@ func _folder_header_inset() -> float:
 	if collections.home_return.is_empty() or image_picker_mode: return 0.0
 	if not archives.browsing and (subtitle_picker_mode or voice_picker_mode): return 0.0
 	return 0.11
+
+## Centre of the notice strip that floats above the board.
+func _notice_y(_height: float) -> float:
+	return 0.63
 
 func _action_position(x: float) -> Vector2:
 	if archives.browsing: return Vector2(x, 0.445)
@@ -2310,7 +2317,7 @@ func _on_media_list(id: int, payload: String) -> void:
 			if visible: refresh()
 			return
 		if event is Dictionary and event.get("source") == "medialib" and event.get("server_id") == server_browser.local.SERVER:
-			server_browser.local.event(event); local_library.event(event); return
+			local_library.event(event); return
 		if event is Dictionary and event.get("source") == "medialib" and event.get("state") == "accounts_changed":
 			reading_covers.cancel(platform)
 			if _playback_context.has("shelf"): _playback_context.clear()
@@ -2669,9 +2676,12 @@ func stop_storage(volume: Dictionary) -> void:
 	if _storage_stop_pending.is_empty(): finish_storage_release(_local_eject_pending)
 	else: status = "Stopping USB storage access…"; refresh()
 
+func _storage_stop_icon() -> String:
+	return "stop"
+
 func _draw_storage_stop(centre: Vector2) -> void:
 	if _external_volumes().is_empty(): return
-	_button(EJECT_STORAGE, "", centre, Vector2(0.075, 0.065), _storage_stop_pending.is_empty(), "stop")
+	_button(EJECT_STORAGE, "", centre, Vector2(0.075, 0.065), _storage_stop_pending.is_empty(), _storage_stop_icon())
 	_quiet_face(_buttons.back())
 	_tips[EJECT_STORAGE] = I18n.t("Stop this app's access to all USB storage")
 
@@ -2844,6 +2854,7 @@ func _rebuild_rows() -> void:
 			elif tab == NETWORK_TAB:
 				rows.append_array(network_settings.rows())
 			elif tab == DISPLAY_TAB:
+				_append_layout_settings()
 				var theme_row := UiTheme.row(settings.get(UiTheme.KEY, UiTheme.current))
 				theme_row.title = I18n.t(theme_row.title); rows.append(theme_row)
 				var watch_row := WatchPalette.row(settings.get("watch_color", WatchPalette.DEFAULT))
@@ -3182,6 +3193,8 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)
+	if entry.get("library_cover") is Dictionary and local_library.listing():
+		row.library_cover = entry.library_cover
 	if row.kind == "video" and DiscTitles.folder_index(str(entry.title)):
 		# The index stands for the disc: renaming or deleting it alone would break the folder.
 		row.title = DiscTitles.folder_title(row.uri, "DVD"); row.icon = "disc"
@@ -3850,7 +3863,11 @@ func navigate_back() -> bool:
 			web_browser.tabs_open = false; web_browser.window_action.clear(); web_browser.refresh_windows()
 		elif web_browser.window_state(web_browser.focused_window).get("editing", false) or web_browser.keyboard_visible(web_browser.focused_window):
 			platform.web_browser_input("close", "")
-		else: web_browser.action(web_browser.BASE)
+		else:
+			# With no page to go back to, B brings back the rows of a page on the cinema's screen.
+			var page: Dictionary = web_browser.window_state(web_browser.focused_window)
+			if page.get("back", false) or page.get("fullscreen", false) or not web_browser.recall_cinema_toolbar():
+				web_browser.action(web_browser.BASE)
 		return true
 	if web_browser.library.back(): return true
 	if collections.active(): collections.close(); return true
@@ -4083,6 +4100,10 @@ func _open_sibling(step: int) -> void:
 
 func _refresh_source() -> void:
 	if not platform:
+		return
+	if local_library.update_view():
+		_local_grant_pending = false
+		local_library.start_update()
 		return
 	var scope := _artwork_scope()
 	if not scope.is_empty() and scope == _manual_refresh_scope and _pending.has(_manual_refresh_id): return
@@ -4328,7 +4349,9 @@ func _draw_compact() -> void:
 	if subtitle_filter.available():
 		_button(SubtitleFilter.OPEN, "", Vector2(-0.49, -0.365), Vector2(0.075, 0.065), true, "search", subtitle_filter.enabled)
 		_tips[SubtitleFilter.OPEN] = I18n.t(subtitle_filter.title())
-	if archives.browsing or section != Section.RECENT:
+	if local_library.update_view():
+		local_library.draw_update(Vector2(0.27, 0.36), Vector2(0.075, 0.065))
+	elif archives.browsing or section != Section.RECENT:
 		_button(REFRESH, "", Vector2(0.27, 0.36), Vector2(0.075, 0.065), platform != null and not _cloud_busy, "refresh")
 		_tips[REFRESH] = I18n.t("Refresh")
 	if not archives.browsing and section == Section.LOCAL and _local_grant_needed():
@@ -4375,7 +4398,7 @@ func _draw_compact() -> void:
 		_button(next, "", Vector2(-0.15, -0.365), Vector2(0.075, 0.065), not busy and can_next, "next")
 	if _cloud_loading_in_header():
 		_label(I18n.t("Loading…"), Vector3(0, 0.278, 0.004), 16).modulate = ACCENT
-	elif not subtitle_filter.status_text().is_empty() and not cloud_error.shows_notice():
+	elif not subtitle_filter.status_text().is_empty() and not cloud_error.shows_notice() and not (local_library.update_view() and local_library.showing_update()):
 		var message := _label(_fit_title(cloud_error.summary_text() if section == Section.CLOUD else I18n.t(subtitle_filter.status_text()), "", 0.94, 14), Vector3(0, 0.278, 0.004), 14)
 		message.modulate = UiTheme.color("danger") if section == Section.CLOUD and not cloud_error.detail.is_empty() else MUTED
 		if section == Section.CLOUD and not cloud_error.detail.is_empty():
@@ -4416,7 +4439,8 @@ func _draw_compact_rows() -> void:
 			name.position = Vector3(-0.345 if managing else -0.40, 0.021, 0.004); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			set_label_size(name, 20)
 			if name.text != str(row.title): _tips[ROW_BASE + k] = str(row.title)
-			_icon(str(row.get("icon", "video")), Vector3(-0.405 if managing else -0.46, 0, 0.005), 0.04, FOLDER if row.has("container") else MUTED, node)
+			var glyph := _icon(str(row.get("icon", "video")), Vector3(-0.405 if managing else -0.46, 0, 0.005), 0.04, FOLDER if row.has("container") else MUTED, node)
+			if row.has("library_cover"): _list_thumbnail(button, row, glyph)
 			if row.has("hidden_action"):
 				name.position.y = 0
 				if row.get("hidden_item", false):
@@ -4440,6 +4464,16 @@ func _draw_compact_rows() -> void:
 	elif rows.is_empty() and status.is_empty():
 		_label("—", Vector3(0, 0, 0.004), 26).modulate = MUTED
 	_place_list()
+
+## A layout can supply its navigation without copying the modal, header and footer paths.
+func _append_layout_settings() -> void:
+	pass
+
+func _draw_top_navigation() -> bool:
+	return false
+
+func _file_grid_top() -> float:
+	return GRID_TOP
 
 func _draw() -> void:
 	local_library.begin_draw()
@@ -4509,7 +4543,7 @@ func _draw() -> void:
 	if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.focused():
 		_side.visible = server_browser.sources_open
 		_set_backdrop(Vector2(1.68, 1.44), Vector2(0.13, 0.015))
-	if _side.visible:
+	if _side.visible and not _draw_top_navigation():
 		var column := _quad(Vector2(0.42, 1.12), Vector3.ZERO, PANEL, 10)
 		_side.add_child(column)
 		_decorations.append(column)
@@ -4623,7 +4657,9 @@ func _draw() -> void:
 			path_x += 0.070
 		if path_menu.available(crumbs): path_x = path_menu.draw_header(crumbs, path_x, _header_y()) + 0.018
 		_draw_crumbs(crumbs, path_x)
-	if (archives.browsing or section in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]) and not cloud_managing:
+	if local_library.listing() and not archives.browsing:
+		local_library.draw_update(_action_position(0.80), Vector2(0.09, 0.065))
+	elif (archives.browsing or section in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]) and not cloud_managing:
 		_button(REFRESH, "", _action_position(0.80), Vector2(0.09, 0.065), platform != null, "refresh")
 		_tips[REFRESH] = I18n.t("Refresh")
 	if not archives.browsing and section == Section.CLOUD:
@@ -4792,6 +4828,9 @@ func _draw_crumbs(crumbs: Array, x: float) -> void:
 	var count := crumbs.size() - first
 	var spare := 0.115 if not archives.browsing and _sibling_index() >= 0 else 0.0
 	var max_text := minf(0.24 - spare / count, (0.83 - x - spare - 0.035 * (count - 1)) / count - 0.05)
+	if not archives.browsing and local_library.listing():
+		# The library path has its own row, shared with the progress text on the right.
+		max_text = (0.30 - x - spare - 0.035 * (count - 1)) / count - 0.05
 	for i in range(first, crumbs.size()):
 		var text := _fit_title(str(crumbs[i]), "", max_text, 19)
 		var width := text_width(text, 19) + 0.05
@@ -4851,6 +4890,7 @@ func _subtitle_home() -> bool:
 	return section == Section.TOOLBOX and translation_settings.opened and translation_settings.page == "home" and not archives.browsing
 
 func _draw_rows() -> void:
+	if local_library.listing(): server_browser.prune_home_waits()
 	if _subtitle_home(): translation_settings.home.draw(); return
 	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.draw(): return
 	if cloud_error.opened: cloud_error.draw_rows(); return
@@ -4907,7 +4947,7 @@ func _draw_row(i: int) -> void:
 			var left: float = -0.53 + size.x / 2 if server_browser.media_content() else -0.36
 			server_browser.tile(ROW_BASE + k, row, Vector2(left + (place % cols) * step, server_browser.list_top() - size.y / 2 - (place / cols) * _pitch()))
 		else:
-			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else GRID_TOP) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
+			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else _file_grid_top()) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
 			_tile(ROW_BASE + k, row, center)
 			if row.has("hidden_action"):
 				if row.get("hidden_item", false): _icon("hidden_item", Vector3(0.097, 0.093, 0.008), 0.059, ACCENT, _buttons.back().node)
@@ -4934,7 +4974,7 @@ func _draw_row(i: int) -> void:
 			return
 		var editing: bool = (row.get("web_video", "") == "edit" and system_text_input.active("web_video")) or row.get("proxy_editing", false)
 		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) or row.has("login_provider") else str(row.get("detail", "")), str(row.get("icon", "video")),
-			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field"), editing)
+			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field") or row.has("cover_status"), editing)
 		if row.has("login_provider"): cloud_accounts.draw_login(row, _buttons.back(), false)
 		if row.has("hidden_action") and row.get("icon") == "folder":
 			var folder_icon: MeshInstance3D = _buttons.back().node.get_child(1)
@@ -5328,8 +5368,8 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
-	# QIYU sharp display keeps the eye buffer full (xr_display.gd), so the switch would do nothing.
-	if not settings.get("qiyu_sharp_running", false):
+	# QIYU always keeps the eye buffer full (xr_display.gd), so the switch would do nothing.
+	if not settings.get("qiyu_fixed_eye_buffer", false):
 		entries.append({"title": I18n.t("Dynamic resolution"), "key": "dynamic_resolution",
 			"switch": true, "value": bool(settings.get("dynamic_resolution", true)), "choices": [],
 			"hint": "Dynamic resolution", "info": Quality.DYNAMIC_RESOLUTION_INFO})
@@ -5342,9 +5382,15 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 			"Restart to apply" if sharp != settings.get("qiyu_sharp_running", false) else "")
 		sharp_row.info = "Shows everything at the panel's own resolution."
 		entries.append(sharp_row)
+	if settings.get("yvr_vr_layer_supported", false):
+		var sphere_row := _choice_row("Sharp VR video (test)", "yvr_vr_layer", int(settings.get("yvr_vr_layer", 0)),
+			[{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Flip vertically", "hint": "When the picture is upside down"}], false,
+			"Not supported by this headset" if settings.get("yvr_vr_layer_refused", false) else "")
+		sphere_row.info = "Shows 180° and 360° video at the headset's own resolution."
+		entries.append(sphere_row)
 	if qiyu:
-		var lift_row := _choice_row("Shadow lift", "qiyu_shadow_lift", bool(settings.get("qiyu_shadow_lift", false)),
-			[{"value": false, "label": "Off", "hint": "Same tones as the system player"}, {"value": true, "label": "On", "hint": "Brighter shadows and midtones, lower contrast"}])
+		var lift := QiyuController.shadow_lift_choice()
+		var lift_row := _choice_row(QiyuController.SHADOW_LIFT_TITLE, lift.key, bool(settings.get(lift.key, false)), lift.choices)
 		lift_row.info = "Brightens dark scenes on this headset at the cost of contrast."
 		entries.append(lift_row)
 	var refresh_choices: Array = []
@@ -5538,7 +5584,11 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 		var source := Live.source_field(defaults)
 		result.append(_choice_row(source.title, source.key, source.value, source.choices))
 		var translation := _choice_row("Translation", "listening_target", defaults.get("listening_target", ""), [{"value": "", "label": "No translation"}] + preload("res://scripts/comic_translation_protocol.gd").target_choices())
-		translation.info = "Recognized text is sent to Microsoft"; result.append(translation)
+		translation.info = "Recognized text is sent to your own model" if Live.Service.ready() else "Recognized text is sent to Microsoft"
+		result.append(translation)
+		for row in Live.preference_rows(defaults):
+			var field: Dictionary = row.field
+			result.append(_choice_row(row.title, field.key, field.value, field.choices, false, field.get("hint", "")))
 		result.append(_choice_row("Pre-generate", "subtitle_task_mode", defaults.get("subtitle_task_mode", "original"), [{"value": "original", "label": "Original subtitles"}, {"value": "translated", "label": "Original and translation"}]))
 		result.append(_choice_row("Background processing", "subtitle_task_policy", defaults.get("subtitle_task_policy", "playback"), [{"value": "playback", "label": "Playback first"}, {"value": "idle", "label": "Only while idle"}]))
 		if defaults.get("listening_model_available", false) and defaults.get("listening_pack_action", "").is_empty() and defaults.get("listening_model_action", "").is_empty():
@@ -5609,18 +5659,19 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 	name.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	name.width = (TILE_SIZE.x - 0.03) / name.pixel_size
 	var folder_art := row.has("folder_thumb_scope")
-	var picture := icon in ["video", "image"] or folder_art or row.has("experience_thumbnail") or row.has("reading_card") or row.has("model_id")
+	var picture := icon in ["video", "image"] or folder_art or row.has("library_cover") or row.has("experience_thumbnail") or row.has("reading_card") or row.has("model_id")
 	# A picture card gives the name a left edge to line up with. A bare glyph (servers, drives,
 	# accounts, plain folders) has no card, so its name stays centred under it.
 	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if picture else HORIZONTAL_ALIGNMENT_CENTER
 	name.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	name.position = Vector3(-(TILE_SIZE.x - 0.03) * 0.5 + 0.005 if picture else 0.0, -0.046 if short_tile else -0.06, 0.004)
-	var shown: Texture2D = _picture(row) if picture else null
+	var shown: Texture2D
 	if picture:
 		var area := _thumbnail_frame(Vector2(TILE_SIZE.x - 0.02, 0.165), Vector3(0, 0.04, 0.003))
 		node.add_child(area)
 		button.thumbnail_row = row
 		button.thumbnail_area = area
+		shown = _picture(row, true, button)
 		_set_thumbnail(area, shown)
 		if shown and section == Section.MEDIA_SERVER and row.has("scene") and not archives.browsing:
 			button["artwork"] = server_browser.artwork.binding(server_browser.cover_node(row), area, shown)
@@ -5756,23 +5807,27 @@ func _update_thumbnail_buttons(loaded: String = "") -> void:
 		# The server refreshes its bindings when the real poster arrives.
 		var area: MeshInstance3D = button.thumbnail_area
 		if button.get("artwork", {}).get("surface") == area: continue
-		var shown := _picture(row, false)
-		if not button.get("thumbnail_list", false):
-			if area.material_override.get_shader_parameter("picture") == shown: continue
-			_set_thumbnail(area, shown)
-		elif shown:
-			if area.visible and area.material_override is BaseMaterial3D and area.material_override.albedo_texture == shown: continue
-			var frame := _material(Color.WHITE, 12)
-			frame.albedo_texture = shown
-			area.material_override = frame
-		elif not area.visible: continue
-		area.visible = shown != null or not bool(button.get("thumbnail_list", false))
-		var placeholder: Variant = button.get("thumbnail_placeholder")
-		if is_instance_valid(placeholder): placeholder.visible = shown == null
-		var folder_badge: Variant = button.get("thumbnail_folder_badge")
-		if is_instance_valid(folder_badge): folder_badge.visible = shown != null
-		changed.append(button.node)
+		changed.append_array(_fill_thumbnail(_picture(row, false), button))
 	if not changed.is_empty(): _repainted(changed)
+
+## Shared by playback thumbnails and local library covers, including late worker results.
+func _fill_thumbnail(shown: Texture2D, button: Dictionary) -> Array:
+	var area: MeshInstance3D = button.thumbnail_area
+	if not button.get("thumbnail_list", false):
+		if area.material_override.get_shader_parameter("picture") == shown: return []
+		_set_thumbnail(area, shown)
+	elif shown:
+		if area.visible and area.material_override is BaseMaterial3D and area.material_override.albedo_texture == shown: return []
+		var frame := _material(Color.WHITE, 12)
+		frame.albedo_texture = shown
+		area.material_override = frame
+	elif not area.visible: return []
+	area.visible = shown != null or not bool(button.get("thumbnail_list", false))
+	var placeholder: Variant = button.get("thumbnail_placeholder")
+	if is_instance_valid(placeholder): placeholder.visible = shown == null
+	var folder_badge: Variant = button.get("thumbnail_folder_badge")
+	if is_instance_valid(folder_badge): folder_badge.visible = shown != null
+	return [button.node]
 
 func _thumbnail_matches(row: Dictionary, digest: String) -> bool:
 	for field in ["thumbnail_key", "uri", "cover", "folder_cover_key"]:
@@ -5781,7 +5836,7 @@ func _thumbnail_matches(row: Dictionary, digest: String) -> bool:
 		return Thumbnails.References.cover(row.folder_thumb_scope).get("picture") == digest
 	return false
 
-func _picture(row: Dictionary, permit_request: bool = true) -> Texture2D:
+func _picture(row: Dictionary, permit_request: bool = true, button: Dictionary = {}) -> Texture2D:
 	if row.has("reading_card"):
 		var cover_texture := Thumbnails.texture(str(row.uri))
 		if permit_request and not cover_texture: reading_covers.request(row)
@@ -5794,6 +5849,10 @@ func _picture(row: Dictionary, permit_request: bool = true) -> Texture2D:
 	if row.has("scene"):
 		var server_picture: Texture2D = server_browser.cover(row)
 		return server_picture if server_picture else Thumbnails.texture(str(row.get("uri", "")))
+	if row.has("library_cover") and local_library.listing():
+		var wait := {} if button.is_empty() else {"picture": button.thumbnail_area, "fill": _fill_thumbnail.bind(button)}
+		var picture: Texture2D = server_browser.local_file_texture(row.library_cover, wait)
+		if picture: return picture
 	var cover := str(row.get("cover", ""))
 	var allowed := directory_artwork.allowed_picture(str(row.get("thumb_scope", "")), row.get("thumb_item", {}))
 	var played := Thumbnails.texture(str(row.get("uri", ""))) if allowed else null
@@ -5885,21 +5944,8 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	if label.text != str(row.title): _tips[target] = str(row.title)
 	if row.has("hover_tip"): _tips[target] = I18n.t(row.hover_tip)
 	var glyph := _icon(str(row.get("icon", "video")), Vector3(-0.51 if managing else -0.565, 0, 0.004), 0.045, FOLDER if info.folder else _buttons.back().foreground, node)
-	if row.has("experience_thumbnail") or row.has("folder_thumb_scope") or row.get("kind") in ["video", "image"]:
-		var button: Dictionary = _buttons.back()
-		var area := _quad(Vector2(0.069, 0.039), glyph.position, Color.WHITE, 12)
-		node.add_child(area)
-		button.thumbnail_row = row
-		button.thumbnail_area = area
-		button.thumbnail_placeholder = glyph
-		button.thumbnail_list = true
-		var shown := _picture(row, false)
-		area.visible = shown != null
-		glyph.visible = shown == null
-		if shown:
-			var frame := _material(Color.WHITE, 12)
-			frame.albedo_texture = shown
-			area.material_override = frame
+	if row.has("library_cover") or row.has("experience_thumbnail") or row.has("folder_thumb_scope") or row.get("kind") in ["video", "image"]:
+		_list_thumbnail(_buttons.back(), row, glyph)
 	var subtitle_width := (0.76 if float(info.ratio) >= 0 else 1.02) - (0.11 if managing else 0.0)
 	var subtitle := _label(_fit_title(str(info.subtitle), "", subtitle_width, 16), Vector3(text_x, -0.025, 0.004), 16, node)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; subtitle.modulate = MUTED
@@ -5910,6 +5956,16 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	_progress_on(node, float(info.ratio), Vector2(0.405 if managing else 0.46, -0.025), 0.24)
 	directory_music.decorate(_buttons.back(), row)
 	if not archives.browsing: file_actions.draw_checkbox(target, row, centre + Vector2(-0.575, 0))
+
+func _list_thumbnail(button: Dictionary, row: Dictionary, glyph: MeshInstance3D) -> void:
+	var area := _quad(Vector2(0.069, 0.039), glyph.position, Color.WHITE, 12)
+	button.node.add_child(area)
+	button.thumbnail_row = row
+	button.thumbnail_area = area
+	button.thumbnail_placeholder = glyph
+	button.thumbnail_list = true
+	area.visible = false
+	_fill_thumbnail(_picture(row, false, button), button)
 
 func _row_button(target: int, title: String, detail: String, icon: String, centre: Vector2, selected: bool, two_lines: bool = false, editing_url: bool = false) -> void:
 	_button(target, _fit_title(title, "", 0.9, TEXT_BODY), centre, Vector2(1.24, 0.098), true, "", false, _list)
@@ -5924,6 +5980,7 @@ func _row_button(target: int, title: String, detail: String, icon: String, centr
 		if two_lines: label.position.y = 0.022
 		var info := _label(_fit_title(detail, "", 1.04, TEXT_AUX) if two_lines else detail,
 			Vector3(-0.48, -0.025, 0.004) if two_lines else Vector3(0.58, 0, 0.004), TEXT_AUX, node)
+		if two_lines: _buttons.back().row_detail = info
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if two_lines else HORIZONTAL_ALIGNMENT_RIGHT
 		info.modulate = MUTED
 		if editing_url: system_text_input.mirror.draw(self, _buttons.back(), info, detail, 1.04, TEXT_AUX, system_text_input.editor)

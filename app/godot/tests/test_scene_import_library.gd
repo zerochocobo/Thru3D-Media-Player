@@ -53,6 +53,7 @@ class Display extends RefCounted:
 
 class App extends Node3D:
 	var video := Video.new()
+	var screen_style := preload("res://scripts/screen_style.gd").new()
 	var display := Display.new()
 	var photo_active := false
 	var settings := ConfigFile.new()
@@ -210,6 +211,7 @@ func _run() -> void:
 	controller._process(1. / 72.)
 	_check(controller._thrown.is_equal_approx(film.tint), "The layer and the imported scene change colour together")
 	for frame in 40: await process_frame
+	_check(not app.screen_style.lit("video"), "The imported room reflects the film with ordinary glow off")
 	_check(controller._lamp.visible and controller._lamp.light_color.r > controller._lamp.light_color.b
 		and controller._lamp.global_position.distance_to(Vector3(0, 1.5, -3)) < 0.3 and (-controller._lamp.global_transform.basis.z).dot(Vector3(0, 0, 1)) > 0.9,
 		"A playing picture lights the scene from the screen, in the picture's colour")

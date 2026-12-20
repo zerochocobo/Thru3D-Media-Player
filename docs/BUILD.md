@@ -178,7 +178,7 @@ This source follows the fixed release input records, not temporary channel overr
 
 ## Dated release archives
 
-Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.20.5 Android source uses versionCode 180. The PICO China store configuration reserves 181.
+Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.20.6 Android source uses versionCode 182. The PICO China store configuration reserves 183.
 
 Public-source builds support saving diagnostic logs locally and sharing them on Wi-Fi. Remote diagnostic upload is disabled in this export.
 
@@ -190,7 +190,7 @@ Normal builds retain the pinned official GeckoView artifact. The optional -Douyi
 
 The pinned MIT Anime4K shaders, their license and embedded coefficients are source, not an external model payload. Run tools/anime4k/Generate-Anime4kGlsl.ps1 to recreate native/xr-layer/anime4k_glsl.h. The converter and optional numerical/GPU harnesses use user-supplied images/frames; no test media, model binary or benchmark capture is included. The project GPL license and upstream MIT notice remain separate.
 
-Version 0.20.5 adds a floating PC keyboard, view tilt for imported 3D scenes and faster playback with frame interpolation. Check the source revision when comparing builds. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
+Version 0.20.6 adds per-video volume, automatic live captions and optional sharper VR playback on YVR. Check the source revision when comparing builds. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
 
 0.19.10 includes MPV patch 0011 (HLS loopback rebasing), FFmpeg patch 0012 (MediaCodec frame rate and VP9 transfer metadata), their source helpers and the frame-rate manifest. Keep patch hashes and input source receipts together; the existing licensing profile remains GPL mpv/FFmpeg with version3 enabled. PICO builds compile the source-only native/pico-input adapter and use the runtime library already on the headset.
 
@@ -219,6 +219,12 @@ The existing seven-model catalog and optional Debug WebRTC boundaries are unchan
 Both portrait models are required, bringing the [runtime model catalog](MODELS.md) to eight files. Supply the [Christmas Cabin and attic resources](EXTERNAL_RESOURCES.md) before importing the project.
 
 For the shared OpenXR build, `tools/environment/prepare_yvr_openxr.py` obtains the pinned YVR Mobile SDK 2.0.0 archive, checks its SHA-256 and prepares the YVR controller map. Only the OpenXR package includes the device-specific loader and vendor notice. The standard OpenXR loader remains in place. Check the [YVR SDK terms](https://developer.yvrdream.com/#/license) before building or distributing that dependency.
+
+## Testing the playback layout
+
+Release uses the classic layout. Debug builds expose the modern layout in Settings → Display and allow editing the playback toolbar. Release hides both controls and preserves the saved preferences. The shared scripts under `app/godot/scripts/modern_ui/` are required when loading the project.
+
+With the Godot desktop engine, Windows release template and external project resources in place, run `tools/Test-GodotBuildGate.ps1 -Gate second_ui` to check both build types.
 
 ## PC streaming
 

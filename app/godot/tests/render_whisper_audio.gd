@@ -39,19 +39,24 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -0.30; menu.toggle(); menu._volume_open = true
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		preload("res://scripts/i18n.gd").use(language)
-		for level in [0, 1, 26, 51]:
-			state.audio_whisper = level; state.volume = 100 + level - 1 if level > 1 else 37
-			state.boost_saved = 35; menu.refresh()
-			for target in [Menu.WHISPER, Menu.VOLUME, 109]:
+		for level in [-100, 0, 44, 100]:
+			state.audio_whisper = int(level > 0); state.file_volume_step = level; menu.refresh()
+			for target in menu.choices.targets.keys() + [Menu.VOLUME, 109]:
 				var found := false
 				for button in menu._buttons:
 					if button.target != target: continue
 					var point: Vector3 = button.node.global_position + menu.global_basis.z * 0.3
-					if target == Menu.WHISPER: compact_button(menu, target, 0.1)
-					found = int(menu.ray_hit(point, -menu.global_basis.z).get("target", -1)) == target
+					found = not button.enabled or int(menu.ray_hit(point, -menu.global_basis.z).get("target", -1)) == target
 				check(found, "Raised popup target is reachable: %s/%d/%d" % [language, level, target])
-			check(menu._volume_label.text == "%d%%" % int(state.volume), "Actual continuous percentage label")
-			check((menu._boost_fill != null) == (level > 0), "Yellow segment exists only when expanded")
+			check(menu._volume_label.text == "37%", "Effect never changes system readout")
+			var description := Menu.I18n.t("Soft voices and noise can sound louder.")
+			var toggle: int = menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].get("key") == "quiet_boost")[0]
+			var hint := Menu.I18n.t("Boosts quiet sounds more than loud ones")
+			check(menu._labels.any(func(label): return label.text == description and label.is_visible_in_tree()), "Quiet boost explained before hover: " + language)
+			check(menu.text_width(description, Menu.TEXT_AUX) <= 0.445, "Quiet boost explanation fits: %s (%f)" % [language, menu.text_width(description, Menu.TEXT_AUX)])
+			check(menu._tips[toggle].begins_with(hint) and hint != Menu.I18n.t("Quiet sound boost"), "Switch explains relative gain: " + language)
+			var slider: Dictionary = menu.choices.sliders[menu._file_audio_target]
+			check(slider.label.text == "%.2f×" % Menu.FileAudio.multiplier(level), "Logarithmic multiplier")
 			await snapshot(viewport, output.path_join("volume-%s-%d.png" % [language, level]))
 	menu._volume_open = false; menu._depth_open = true
 	state.geometry = 0; state.stereo = false; state.depth_requested = true; state.depth_strength = 0.5

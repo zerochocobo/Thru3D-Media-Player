@@ -1,7 +1,7 @@
 extends SceneTree
 ## Toolbox > Translation service: the page in the library menu, the phone form,
 ## clipboard and file import, and the log page. The key never reaches a row.
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const Form := preload("res://scripts/translation_form.gd")
 const Service := preload("res://scripts/translation_service.gd")
 const Listening := preload("res://scripts/live_interpretation.gd")
@@ -59,6 +59,7 @@ func _run() -> void:
 	var platform := Platform.new()
 	Service.load_settings(settings, platform)
 	var menu := Menu.new()
+	if "modern" in OS.get_cmdline_user_args(): menu.ui_prefs.layout = "modern"
 	root.add_child(menu); menu.attach_platform(platform); menu.toggle()
 	var saves := [0]
 	menu.translation_service_changed.connect(func(): saves[0] += 1; Service.save(settings))
@@ -238,6 +239,9 @@ func _run() -> void:
 	# The services are cards, as the media servers are; the one translating is lit.
 	check(page.page == "settings" and menu.rows.is_empty() and ids[0] == "microsoft" and ids.size() == 7 and button(menu, Form.CARD + 7).is_empty(), "the services are cards, Microsoft first")
 	check(Service.config.mode == "microsoft" and button(menu, Form.CARD).base_color == menu.SELECTED and button(menu, Form.CARD + 1).base_color != menu.SELECTED, "Microsoft is lit while it translates")
+	for id in ["deepseek", "openai", "gemini", "openrouter"]:
+		check(written(button(menu, Form.CARD + ids.find(id)).node, "Requires your API key") and not Service.choose(id), id + " requires a user-supplied key")
+	check(Service.choices().size() == 1 and shows.call("Built in"), "only Microsoft is available without configuration")
 	# A service with an address of its own asks for a model and a key, and nothing else.
 	menu._activate(Form.CARD + ids.find("deepseek"))
 	check(page.page == "form" and page.title() == "DeepSeek" and button(menu, Form.HTTP).is_empty() and button(menu, Form.FIELD).is_empty() and not button(menu, Form.FIELD + 2).is_empty() and not button(menu, Form.FIELD + 3).is_empty(), "DeepSeek asks for a model and a key")
@@ -398,9 +402,10 @@ func _run() -> void:
 	asked = sent.size()
 	menu._activate(Form.CARD + ids.find("deepseek"))
 	check(Service.config.mode == "llm" and Service.config.model == "deepseek-pro" and sent.size() == asked and page.page == "settings", "and the saved service comes back with one press")
-	# A set-up that is not finished says so instead of quietly using Microsoft.
+	# An incomplete active configuration never gets a selected card or an options button.
 	Service.config.model = ""; menu.refresh()
-	check(shows.call("Not finished: subtitles go to Microsoft") and Service.missing() == "model" and not Service.ready(), "an unfinished service is marked on its card")
+	check(shows.call("Select Microsoft or test and save a service") and Service.missing() == "model" and not Service.ready(), "an unfinished service cannot be chosen")
+	check(button(menu, Form.CARD + ids.find("deepseek")).base_color != menu.SELECTED and button(menu, Form.OPTIONS).is_empty() and Service.choice().is_empty(), "an unfinished model has no checkmark or options")
 	menu.navigate_back()
 	check("Not finished" in button(menu, page.home.SERVICE).node.get_child(0).text, "and on the tool's own page")
 	Service.config.model = "deepseek-pro"
@@ -433,9 +438,20 @@ func _run() -> void:
 	var out := FileAccess.open(file_path, FileAccess.WRITE); out.store_string(sample_text.replace("\"model\"", "\"modle\"")); out.close()
 	menu._choose(row(menu, "translation_action", "file"))
 	check(page.notice.contains("modle") and platform.stored == stored_before, "a misspelt line is named and nothing is applied")
+	out = FileAccess.open(file_path, FileAccess.WRITE); out.store_string('{"provider":"openai"}'); out.close()
+	asked = sent.size()
+	menu._choose(row(menu, "translation_action", "file")); menu._activate(Form.SUBMIT)
+	check(page.page == "form" and form.status == "Enter the API key first" and sent.size() == asked and Service.choice() == "deepseek", "a keyless import never borrows another service's key or changes the selection")
+	check(menu.navigate_back() and page.page == "file" and not form.drafts.has("openai"), "cancelling an import discards its draft and returns to the file")
 	out = FileAccess.open(file_path, FileAccess.WRITE); out.store_string(sample_text.replace("PASTE-YOUR-KEY-HERE", "sk-file-key-7777")); out.close()
 	menu._choose(row(menu, "translation_action", "file"))
-	check(platform.stored == "sk-file-key-7777" and page.notice.contains("delete it"), "a filled-in file imports and asks to be deleted")
+	check(page.page == "form" and form.draft.key == "sk-file-key-7777" and platform.stored == stored_before and not shows.call("sk-file-key") and Service.config.style == "custom", "import only fills the form and masks the new key")
+	menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 401, none, PackedByteArray())
+	check(Service.ready() and Service.key == stored_before and page.page == "form", "a rejected imported replacement does not displace the working service")
+	menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	check(page.page == "file" and Service.ready() and platform.stored == "sk-file-key-7777" and Service.config.style == "general" and page.notice.contains("delete it"), "only a verified import is activated and offers file deletion")
 	menu._choose(row(menu, "translation_action", "file_delete"))
 	check(not FileAccess.file_exists(file_path) and row(menu, "translation_action", "file_delete").is_empty(), "the file can be deleted from the page")
 	check(menu.navigate_back() and page.page == "settings", "back leaves the file page")
@@ -513,11 +529,33 @@ func _run() -> void:
 	Service.apply({"mode": "microsoft"})
 	check(Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_style").is_empty(), "not with Microsoft")
 	check(not JSON.stringify(Service.diagnostics()).contains("from-phone") and not JSON.stringify(Service.diagnostics()).contains("file-key"), "diagnostics carry no key")
+	# Existing credentials and local endpoints survive an upgrade, but neither proves a test.
+	var legacy := ConfigFile.new()
+	legacy.set_value(Service.SECTION, "mode", "llm")
+	legacy.set_value(Service.SECTION, "provider", "openai")
+	legacy.set_value(Service.SECTION, "profiles", {"ollama": {"base_url": "http://localhost:11434/v1", "model": "local"}})
+	platform.stored = "sk-legacy-1234"
+	Service.load_settings(legacy, platform, func(): Service.save(legacy))
+	check(Service.complete() and not Service.ready() and not Service.choose("openai") and not Service.choose("ollama"), "neither a complete legacy API profile nor an untested local server can be selected")
+	check(engine.call().value == "" and engine.call().choices.size() == 1, "unverified services are absent from the player picker")
+	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX); menu._activate(card); menu._activate(home.SERVICE)
+	check(written(button(menu, Form.CARD + ids.find("openai")).node, "Test required") and button(menu, Form.CARD + ids.find("openai")).base_color != menu.SELECTED, "old key requires a test, not a new key")
+	menu._activate(Form.CARD + ids.find("openai")); menu._activate(Form.SUBMIT)
+	check(form._candidate.key == platform.stored and not Service.ready(), "retest reuses the protected key without activating it")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	Service.save(legacy); Service.load_settings(legacy, platform, func(): Service.save(legacy))
+	check(Service.choice() == "openai" and Service.ready(), "the successful test survives restart")
+	Service.reject_key(Service.config, Service.key)
+	Service.load_settings(legacy, platform)
+	check(not Service.ready() and not Service.saved("openai") and Service.choose("microsoft") and not Service.choose("openai"), "key rejection survives restart and switching services")
+	menu.navigate_back(); menu.navigate_back()
 	# The address Ollama used to start from was an example: it is not kept as the viewer's own.
 	var example := ConfigFile.new()
 	for field in ["mode", "provider", "base_url", "model"]: example.set_value(Service.SECTION, field, {"mode": "llm", "provider": "ollama", "base_url": "http://192.168.1.2:11434/v1", "model": ""}[field])
 	Service.load_settings(example, platform)
 	check(Service.config.provider == "ollama" and Service.config.base_url.is_empty() and Service.missing() == "address", "the old example address is cleared")
+	state.listening_llm_only = true
+	check(engine.call().value == "" and engine.call().display_value == "Test required" and engine.call().choices.size() == 1, "Automatic captions do not promise Microsoft fallback on an unavailable model")
 	# Chinese viewers start on DeepSeek; a Gemini preset that never had a key was not a choice.
 	var untouched := ConfigFile.new()
 	var old := ConfigFile.new()
@@ -532,7 +570,7 @@ func _run() -> void:
 		Service.load_settings(untouched, platform)
 		check(Service.config.provider == "deepseek" and Service.config.base_url == Protocol.PRESETS.deepseek.base and Service.config.model == Protocol.PRESETS.deepseek.model, "DeepSeek first in " + language)
 	Service.load_settings(old, platform)
-	check(Service.config.provider == "deepseek" and Service.config.model == Protocol.PRESETS.deepseek.model and Service.config.mode == "llm", "a keyless Gemini preset moves over")
+	check(Service.config.provider == "deepseek" and Service.config.model == Protocol.PRESETS.deepseek.model and Service.choice().is_empty() and not Service.choose("deepseek"), "a keyless Gemini preset moves over without selecting DeepSeek")
 	platform.stored = "sk-mine"
 	Service.load_settings(old, platform)
 	check(Service.config.provider == "gemini" and Service.config.model == Protocol.PRESETS.gemini.model, "a Gemini that has a key is the viewer's own")

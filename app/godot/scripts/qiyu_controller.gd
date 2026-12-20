@@ -19,6 +19,9 @@ static var sharp := false
 static var sharp_supported := false
 const SHARP_KEY := "qiyu_sharp"
 static func sharp_wanted(settings: ConfigFile) -> bool: return bool(settings.get_value("video", SHARP_KEY, true))
+## Any QIYU headset, on either runtime. The scene scale never drops there: sharp display warped with
+## the head when it did (VR700 user, confirmed 2026-12-20), and the user wants it off on all of them.
+static func fixed_eye_buffer() -> bool: return runtime or vr700 or sharp
 static func vr700_runtime(system_name: String) -> bool: return system_name.to_lower().contains("vr700")
 ## QIYU draws menus in the eye buffer and decodes its washed-out pictures (pages, video, photos,
 ## AirPlay); both always on since the user feedback of 2026-11-19, so no longer settings.
@@ -30,6 +33,13 @@ static var page_decode := true
 const DISPLAY_GAMMA := 0.65
 const SHADOW_LIFT_KEY := "qiyu_shadow_lift"
 static var shadow_lift := false
+const SHADOW_LIFT_TITLE := "Shadow lift"
+
+## One control for display settings and the PC stream's own settings.
+static func shadow_lift_choice() -> Dictionary:
+	return {"key": SHADOW_LIFT_KEY, "value": shadow_lift, "choices": [
+		{"value": false, "label": "Off", "hint": "Same tones as the system player"},
+		{"value": true, "label": "On", "hint": "Brighter shadows and midtones, lower contrast"}]}
 
 static func load_shadow_lift(settings: ConfigFile) -> void:
 	shadow_lift = bool(settings.get_value("video", SHADOW_LIFT_KEY, false))
@@ -43,6 +53,14 @@ static func display_gamma() -> float:
 ## 2026-11-21: dark hair blurred until shadows were lifted), so they are dithered. Without it the GPU
 ## encodes the write and the stored values keep full precision.
 static var linear_eye_buffer := false
+
+static func display_dither() -> bool: return runtime and page_decode and linear_eye_buffer
+
+## Web pages, PC streams and AirPlay take the same decode, lift and dither as video (color_grade.gd).
+static func apply_page_decode(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("decode_srgb", runtime and page_decode)
+	material.set_shader_parameter("decode_gamma", display_gamma())
+	material.set_shader_parameter("decode_dither", display_dither())
 
 ## Menu plates, outlines and thumbnails take the pictures' decode too (shaders/qiyu_menu_decode.gdshaderinc):
 ## the factory runtime left them grey and washed. 0 everywhere else.

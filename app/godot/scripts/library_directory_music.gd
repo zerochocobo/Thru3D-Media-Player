@@ -162,15 +162,17 @@ func draw_notice() -> void:
 		if report.failed: message += " · " + menu.I18n.t("%d failed") % report.failed; retry = true
 	if message.is_empty(): return
 	var board_width := 1.02 if menu.compact else 1.25
-	var centre := Vector2(0, 0.485) if menu.compact else Vector2(0.14, 0.63)
+	var centre := Vector2(0, 0.485) if menu.compact else Vector2(0.14, menu._notice_y(0.09))
 	var board: MeshInstance3D = menu._decoration(Vector2(board_width, 0.09), centre, menu.PANEL)
 	var width := board_width - (0.32 if retry else 0.07)
 	var notice: Label3D = menu._label(menu._fit_title(message, "", width, 17), Vector3(-0.08 if retry else 0.0, 0, 0.005), 17, board)
 	notice.modulate = menu.ACCENT
 	if retry:
 		menu._button(RETRY, menu.I18n.t("Retry"), centre + Vector2(board_width * 0.5 - 0.145, 0), Vector2(0.24, 0.065))
-		menu._buttons.back().node.position.z = 0.012
-		menu._buttons.back().node.material_override.render_priority = 13
+		var face: MeshInstance3D = menu._buttons.back().node
+		face.position.z = 0.012
+		face.material_override.render_priority = board.material_override.render_priority + 1
+		(face.get_child(0) as Label3D).render_priority = face.material_override.render_priority + 1
 
 func tick() -> void:
 	if notice_until == 0 or Time.get_ticks_msec() < notice_until or menu.has_pointer_capture(): return

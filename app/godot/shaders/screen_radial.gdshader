@@ -1,6 +1,7 @@
 shader_type spatial;
 #include "res://shaders/screen_edge.gdshaderinc"
 #include "res://shaders/screen_wrap.gdshaderinc"
+#include "res://shaders/engine_dark_levels.gdshaderinc"
 render_mode unshaded, blend_premul_alpha, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
 
 // One unfiltered row per edge, four rows per eye.
@@ -10,6 +11,8 @@ uniform float reach = 0.6;
 uniform float strength = 1.0;
 uniform vec2 edge = vec2(0.0);
 uniform float overlay_peak = 0.0;
+// The strips hold colours already decoded for a QIYU display (color_grade.gdshaderinc).
+uniform bool display_decode = false;
 varying flat float eye;
 varying vec2 bearing;
 varying float floor_column;
@@ -81,4 +84,5 @@ void fragment() {
 		weight = overlay_peak * layer_feather_rgb(ALPHA / overlay_peak);
 	}
 	ALBEDO = texture(strips, at).rgb * weight;
+	if (display_decode) { ALBEDO = keep_dark_levels(ALBEDO); }
 }

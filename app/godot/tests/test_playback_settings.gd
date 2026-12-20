@@ -47,7 +47,8 @@ func click(menu: Node3D, target: int) -> bool:
 func drag(menu: Node3D, target: int, fraction: float) -> void:
 	var button: Dictionary = menu._buttons.filter(func(row): return row.target == target)[0]
 	var surface: Node3D = menu._input_surface(target)
-	var point := Vector3(menu.SLIDER_LEFT + menu.SLIDER_WIDTH * fraction, button.rect.get_center().y, 1)
+	var row: Dictionary = menu._adjust_rows[target]
+	var point := Vector3(row.left + row.width * fraction, button.rect.get_center().y, 1)
 	menu.press_pointer("right", surface.to_global(point), -surface.global_basis.z, true)
 	menu.release_pointer("right", surface.to_global(point), -surface.global_basis.z, true)
 
@@ -129,13 +130,15 @@ func _run() -> void:
 		var percent: float = scale * 100
 		check(is_equal_approx(main._menu_state().screen_scale, percent) and row.label.text == "%d%%" % roundi(percent), "Physical scale, menu state and percentage agree")
 		var fraction: float = preload("res://scripts/screen_presets.gd").slider_fraction(percent, Vector3(lowest, highest, 5))
-		check(is_equal_approx(row.knob.position.x, Menu.SLIDER_LEFT + fraction * Menu.SLIDER_WIDTH), "Screen size thumb matches displayed percentage")
+		check(is_equal_approx(row.knob.position.x, row.left + fraction * row.width), "Screen size thumb matches displayed percentage")
 	drag(menu, 451, 0)
 	check(is_equal_approx(video.screen_scale, Video.SCALE_LIMITS.x) and video.screen_distance == 2, "Minimum screen size changes no distance")
-	check(menu._adjust_rows[451].label.text == "%d%%" % roundi(lowest) and is_equal_approx(menu._adjust_rows[451].knob.position.x, Menu.SLIDER_LEFT), "Minimum drag displays the lowest size at the start")
+	var size_row: Dictionary = menu._adjust_rows[451]
+	check(size_row.label.text == "%d%%" % roundi(lowest) and is_equal_approx(size_row.knob.position.x, size_row.left), "Minimum drag displays the lowest size at the start")
 	drag(menu, 451, 1)
 	check(is_equal_approx(video.screen_scale, Video.SCALE_LIMITS.y) and is_equal_approx(video._flat.size.x / video._flat.size.y, 16.0 / 9), "Maximum screen size preserves aspect")
-	check(menu._adjust_rows[451].label.text == "%d%%" % roundi(highest) and is_equal_approx(menu._adjust_rows[451].knob.position.x, Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH), "Maximum drag displays the highest size at the end")
+	size_row = menu._adjust_rows[451]
+	check(size_row.label.text == "%d%%" % roundi(highest) and is_equal_approx(size_row.knob.position.x, size_row.left + size_row.width), "Maximum drag displays the highest size at the end")
 	check(click(menu, Menu.SCREEN_ROTATION_GROUP), "Return to rotation to adjust the picture")
 	drag(menu, 452, 0.75)
 	check(video.screen_rotation == 90 and absf(video.panel.global_basis.x.y) > 0.99, "Rotation slider reaches clockwise 90 degrees")

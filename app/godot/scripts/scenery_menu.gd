@@ -17,6 +17,8 @@ const PREVIEWS := ["magic_cottage","christmas_cabin","cinema","private_beach","b
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
 const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin"]
 const BUILTIN_PLAIN := ["dark","passthrough","wireframe"]
+const SCREEN_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.5,"label":"Low"},{"value":1.0,"label":"Medium"},{"value":1.6,"label":"High"}]
+const IMPORT_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]
 const CARD := 200000
 const BACK := 10100
 const ADD := 10101
@@ -170,6 +172,9 @@ func _scene_row(id: String) -> Dictionary:
 
 func _scene_active() -> bool:
 	return mode=="global" and not str(_scene_state().get("active","")).is_empty()
+
+func _uses_scene_light() -> bool:
+	return _state.get("choice","") in ["cinema","private_beach"] and not _scene_active()
 
 ## Everything the viewer added, newest first: panoramas, and 3D scenes where they can be used
 ## (the model viewer only offers panoramas).
@@ -454,16 +459,16 @@ func _draw() -> void:
 	elif view=="mood": height=styles.height(self)
 	elif view=="adjust":
 		if _scene_active(): height = _scene_adjust_height()
-		elif _state.get("choice","") in ["cinema","private_beach"]: height = .74 if _state.get("photo_active", false) else .87
+		elif _uses_scene_light(): height = .74 if _state.get("photo_active", false) else 1.0
 		else: height = .62
 	elif view=="beach_screen": height=1.12
 	elif view=="seats": height=seat_map.height(self)
 	elif view=="cottage_screen": height=.70 if _state.has("cabin") else .96
 	elif view in ["import","import_error"]: height=.82
 	if view=="adjust" and modal.is_empty() and not _scene_active() and _state.has("cinema_free_screen"): height += .13
-	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"):
+	if view=="adjust" and modal.is_empty() and not _scene_active() and _state.has("cottage_screen"):
 		height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
-		if _state.has("attic_world"): height=1.09
+		if _state.has("attic_world"): height=1.09 if _state.get("photo_active",false) else 1.17
 		if _state.has("seat_forward"): height+=.08 if _state.has("attic_world") else .13
 	if modal in ["collection_tags","collection_filter","collection_edit"]:
 		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
@@ -771,11 +776,12 @@ func _scene_height() -> float:
 func _styles_blocked() -> bool:
 	return _state.get("mood_light", {}).get("cutout", false)
 
-## What goes with the scene, each showing how it stands: the scene's own settings, the weather
-## around the viewer, and the screen's glow. Each opens its own page.
+func _adjust_entry() -> Dictionary:
+	return {"target":ADJUST,"icon":"settings","text":I18n.t("Adjust")+" · "+_selected_title(),
+		"enabled":_state.get("choice","") not in BUILTIN_PLAIN or _scene_active()}
+
 func _draw_entries(y: float) -> void:
-	var entries: Array=[{"target":ADJUST,"icon":"settings","text":I18n.t("Adjust")+" · "+_selected_title(),
-		"enabled":_state.get("choice","") not in BUILTIN_PLAIN or _scene_active()}]
+	var entries: Array=[_adjust_entry()]
 	if _state.has("atmosphere"):
 		var chosen:=str(_state.atmosphere.get("theme",""))
 		var shown: Dictionary={"label":"Off","icon":"atmosphere_off"}
@@ -784,11 +790,12 @@ func _draw_entries(y: float) -> void:
 		entries.append({"target":ENTRY_ATMOSPHERE,"icon":str(shown.icon),"text":I18n.t("Atmosphere")+" · "+I18n.t(str(shown.label)),"on":not chosen.is_empty()})
 	if _state.has("mood_light"):
 		var blocked := _styles_blocked()
-		var lit: bool=_state.mood_light.on
+		var scene_light := _uses_scene_light()
+		var lit: bool=_state.mood_light.on and not scene_light
 		for scope in ["video", "web", "pc"]:
 			var style: Dictionary = _state.mood_light.get(scope, {})
 			if not style.is_empty() and styles.Style.active(style): lit = true
-			if _state.mood_light.get("lights",{}).get(scope,{}).get("light_style","off") != "off": lit = true
+			if not scene_light and _state.mood_light.get("lights",{}).get(scope,{}).get("light_style","off") != "off": lit = true
 		entries.append({"target":ENTRY_MOOD,"icon":"ambient_light","text":I18n.t("Screen style"),"on":lit and not blocked,
 			"enabled":not blocked,"tip":I18n.t("Unavailable during background removal") if blocked else I18n.t("Video borders, TVs and backdrops don't apply to the cinema, beach, attic or cabin screens.")})
 	_draw_links(y, entries)
@@ -982,6 +989,9 @@ func _scene_adjust_rows() -> Array:
 	rows.append({"key":"scene_size_fine","value":roundf(float(scenes.get("size_fine",1.0))*100.0),"slider":true,"span":Vector3(SceneLibrary.SIZE_FINE.x*100,SceneLibrary.SIZE_FINE.y*100,1),"unit":"%","decimals":0,
 		"nudge_step":1,"nudge_sides":true,"ticks":[100],"times":SceneLibrary.SIZE_STOPS[clampi(int(scenes.get("size_stop",SceneLibrary.ONE_STOP)),0,stops.size()-1)]})
 	names=["Scene brightness during playback","Adjust scene size","Fine-tune scene size"]
+	if not _state.get("photo_active",false) and not scenes.get("gaussian",false):
+		rows.push_front({"key":"scene_screen_light","value":scenes.get("screen_light",.7),"choices":IMPORT_LIGHT_LEVELS,"compact":true})
+		names.push_front("Reflected screen light")
 	if scenes.get("baked",false):
 		rows.append({"key":"scene_bake","value":scenes.get("bake",1.0),"choices":[{"value":0.0,"label":"Off"},{"value":.5,"label":"50%"},{"value":1.0,"label":"100%"}]})
 		names.append("Baked lighting")
@@ -1051,6 +1061,7 @@ func _draw_adjust() -> void:
 		_button(SET_ENTRY,I18n.t("Set as entry point"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 		_tips[SET_ENTRY]=I18n.t("Start here, facing this way, whenever this scene opens.")
 	elif choice=="cinema":
+		names=["Cinema lighting","Cinema interaction","Viewing brightness"]
 		rows=[{"key":"cinema_lights","value":_state.get("cinema_lights","auto"),"choices":[{"value":"auto","label":"Auto lights"},{"value":"on","label":"Lights on"},{"value":"off","label":"Lights off"}]},
 			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
 			{"key":"cinema_viewing_brightness","value":_state.get("cinema_viewing_brightness","low"),"choices":[{"value":"soft","label":"Soft light"},{"value":"dim","label":"Dim"},{"value":"low","label":"Low light"}]}]
@@ -1058,6 +1069,7 @@ func _draw_adjust() -> void:
 			_button(CHOOSE_SEAT,I18n.t("Halls & seats"),Vector2(-.22,_bottom+.13),Vector2(.46,.075))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",true)))
 	elif choice=="private_beach":
+		names=["Time of day","Cinema interaction","Ambient sound"]
 		rows=[{"key":"beach_time_mode","value":_state.get("beach_time_mode","auto"),"choices":[{"value":"auto","label":"Auto"},{"value":"day","label":"Day"},{"value":"night","label":"Night"}]},
 			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
 			_volume_row("beach_volume",_state.get("beach_volume",60.0))]
@@ -1110,13 +1122,18 @@ func _draw_adjust() -> void:
 			names.append("Weather")
 			rows.append(_volume_row("attic_volume",world.volume))
 			names.append("Ambient sound")
+			if not _state.get("photo_active",false):
+				rows.append({"key":"attic_screen_light","value":world.get("screen_light",true),"choices":[],"switch":true,"hint":"Reflected screen light"})
+				names.append("Reflected screen light")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
 			{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
-	if not _scene_active() and choice=="cinema": names=["Cinema lighting","Cinema interaction","Viewing brightness"]
-	elif not _scene_active() and choice=="private_beach": names=["Time of day","Cinema interaction","Ambient sound"]
-	elif _state.has("cottage_screen") and not _state.get("photo_active", false):
+	if _uses_scene_light() and not _state.get("photo_active",false):
+		var key := "cinema_screen_light" if choice=="cinema" else "beach_screen_light"
+		rows.append({"key":key,"value":_state.get(key,1.0),"choices":SCREEN_LIGHT_LEVELS})
+		names.append("Reflected screen light")
+	elif not _scene_active() and _state.has("cottage_screen") and not _state.get("photo_active", false):
 		rows.append({"key":"cabin_play_dim" if _state.has("cabin") else "cottage_play_dim","value":_state.cottage_screen.play_dim,"choices":[{"value":1.,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
 		names.append("Scene brightness during playback")
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
@@ -1138,14 +1155,14 @@ func _draw_adjust() -> void:
 			if i >= (7 if _state.has("seat_forward") else 6): y -= .019
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
 		# Keep short, fixed choices visible in one row.
-		if not _scene_active() and choice in ["cinema","private_beach"] and rows[i].has("choices"): rows[i].compact = true
+		if _uses_scene_light() and rows[i].has("choices"): rows[i].compact = true
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
 		# Between the name and the − key: puts the scene back at the size it was modelled at.
 		if rows[i].key=="scene_size_coarse":
 			_glyph(SIZE_RESET,"refresh",Vector2(-.205,y),.06,not is_equal_approx(float(_scene_state().get("size",1.0)),1.0),I18n.t("Reset scene size"))
 	if not _scene_active() and _state.has("cinema_free_screen"):
 		draw_free_screen(_top-.25-rows.size()*step)
-	if choice in ["cinema","private_beach"] and not _state.get("cinema_ready",true):
+	if _uses_scene_light() and not _state.get("cinema_ready",true):
 		for button in _buttons:
 			if not choices.targets.has(button.target): continue
 			button.enabled=false; button.foreground=MUTED

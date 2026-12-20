@@ -32,7 +32,7 @@ class PcPairingTest {
         // Only a completed PIN exchange sets peer. No authenticated UID yet.
         host.identity.put("peer","paired-certificate")
         val pending = host.pendingVerification(tls)!!
-        for (op in listOf("pair","repair","scan","forget","stop","start")) {
+        for (op in listOf("pair","repair","scan","forget","stop","start","quit")) {
             assertNull(pending.forRetry(op,ip,47989))
         }
         assertNull(pending.forRetry("probe","192.168.1.6",47989))
@@ -48,7 +48,7 @@ class PcPairingTest {
         retry.identity.put("uid",uid)
         assertNull(retry.pendingVerification(tls))
         retry.identity.remove("uid")
-        retry.cancel()
+        retry.abortRequest()
         assertNull(retry.pendingVerification(tls))
     }
 

@@ -3,8 +3,14 @@ const Desktop := preload("res://scripts/toolbox/pc_desktop.gd")
 const Capture := preload("res://scripts/menu_composition.gd")
 const Display := preload("res://scripts/xr_display.gd")
 const Chinese := preload("res://scripts/chinese_input.gd")
+var output := ProjectSettings.globalize_path("res://../../build/pc-stream")
 class View extends Camera3D:
 	var android_report := {"model":"Quest 3"}
+	var settings := ConfigFile.new()
+	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/keyboard-preview.cfg")
+	var ray: Variant
+	func _ray(hand: String) -> Variant: return ray if hand=="right_hand" else null
+	func _gripless(_hand: String) -> bool: return false
 	func _input_focused() -> bool: return true
 	func _cinema_browser_screen() -> Dictionary: return {"width":4.0}
 	func _head_pose() -> Variant: return null
@@ -41,6 +47,11 @@ func _sample(pc) -> void:
 	pc.screen.show()
 
 func _render() -> void:
+	if OS.get_cmdline_user_args().has("modern"):
+		var prefs := preload("res://scripts/modern_ui/preferences.gd").new()
+		prefs.layout = "modern"
+		prefs.apply_theme(ConfigFile.new())
+		output = output.path_join("modern")
 	var viewport := SubViewport.new()
 	viewport.own_world_3d = true
 	viewport.size = Vector2i(1280,884)
@@ -64,7 +75,7 @@ func _render() -> void:
 	pc.position = Vector3(0,0,-1.5)
 	pc.active = true
 	await process_frame
-	var path := ProjectSettings.globalize_path("res://../../build/pc-stream")
+	var path := output
 	DirAccess.make_dir_recursive_absolute(path)
 	if not await _check_alpha(viewport,pc):
 		push_error("PC stream failed the empty / foreground mask check")
@@ -81,10 +92,14 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","live","eye-window","stats","controls","pad-local","pad-remote","eye","hand","general","window","projection","depth","matte","info","keyboard","crop","select"]:
+		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"]:
+			pc._mouse_left = "ax_button" if state=="general-ax" else "trigger_click"
 			pc._pad = Desktop.Pad.LOCAL if state=="pad-local" else Desktop.Pad.REMOTE if state=="pad-remote" else Desktop.Pad.ABSENT
 			pc.endpoint = {"ip":"192.168.1.10","port":47989}
 			pc.data = {"hosts":[] if state == "empty" else [{"ip":"192.168.1.10","port":47989,"name":"Studio PC","paired":true},{"ip":"192.168.1.15","port":47989,"name":"Living Room","paired":false}],"pin":"1234","name":"Studio PC","apps":[{"id":1,"name":"Desktop"},{"id":2,"name":"Steam Big Picture"}],"running":0}
+			if state in ["running","quit_apps","quit_stream"]:
+				pc.data.running = 2
+				pc._playing_app = "Steam Big Picture"
 			if state == "live":
 				_sample(pc)
 				camera.size = 1.78
@@ -99,7 +114,19 @@ func _render() -> void:
 			if state == "crop":
 				pc.screen.crop = Rect2(.2,.1,.6,.6)
 				pc.screen.layout = 1
-			if state == "eye-window":
+			if state in ["menu-window","menu-cinema"]:
+				pc._input_help("controller")
+				pc._live()
+				camera.size = 1.78
+				var start := Vector3(.36,-.46,-.15)
+				camera.ray = [start,(pc.screen.to_global(pc.screen.position_at(Vector2(.5,1.04)))-start).normalized()]
+				pc._screen_hover(100,false)
+				var button: Node3D = pc.screen.menu_shortcut
+				assert(button.is_visible_in_tree())
+				camera.ray = [start,(button.global_position-start).normalized()]
+				pc._screen_hover(110,false)
+				assert(button._hover.right_hand==1)
+			elif state == "eye-window":
 				pc._input_help("eye")
 				pc.screen.legend(pc.I18n.t(pc._mouse_hint())+"\n"+pc._window_hint(),pc.ui_font())
 				pc.move_handle.place(pc.screen,{},Vector3.ZERO,false)
@@ -117,14 +144,15 @@ func _render() -> void:
 				pc.screen.project({"width":2.2,"height":1.24,"viewer":Vector3.ZERO,"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-1)),
 					"beach":true,"free":false,"arc":30.0,"limit":120.0,"reach":1.0},{})
 				pc._panel("settings")
-			elif state in ["general","window","depth","matte","info"]:
+			elif state in ["general","general-ax","general-qiyu","window","depth","matte","info"]:
+				Desktop.QiyuController.runtime = state=="general-qiyu"
 				pc._input_help("controller")
 				if not pc.screen.cinema.is_empty():
 					pc.screen.cinema.clear()
 					pc.screen.curve = 0.0
 					pc.screen.resize()
 				pc.screen.window_curve = 60.0 if state=="window" else 0.0
-				pc.tab = ["general","depth","matte","info","window"].find(state)
+				pc.tab = 0 if state in ["general-ax","general-qiyu"] else ["general","depth","matte","info","window"].find(state)
 				pc.info.values = {"size":"1920 × 1080","codec":"H.264","fps":"60 fps","frames":"59.9 / 59.8 fps",
 					"bitrate":"15.0 Mbps","rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms",
 					"link":Desktop.Info.Network.link_text({"transport":"wifi","band":"5","rx_mbps":1200,"rssi_dbm":-49})}
@@ -140,6 +168,7 @@ func _render() -> void:
 				camera.size = 1.68
 				pc.screen.position.y += .11
 				pc.position.y += .11
+			elif state == "running": pc._panel("apps")
 			elif state not in ["live","stats","controls","pad-local","pad-remote"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
 			if state == "stats":
 				pc._input_help("controller")
@@ -149,6 +178,39 @@ func _render() -> void:
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s.png" % [language,state])) != OK: quit(1); return
+			if state in ["menu-window","menu-cinema"]:
+				# A closer look at the same geometry, including its gap below the taskbar.
+				var shortcut: Node3D = pc.screen.menu_shortcut
+				camera.v_offset = shortcut.global_position.y - .025 * shortcut.scale.y
+				camera.size = .32 * shortcut.scale.y
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s-detail.png" % [language,state])) != OK: quit(1); return
+				camera.v_offset = 0
+				pc.press_action("right_hand","trigger_click")
+				pc.release_action("right_hand","trigger_click")
+				assert(pc.state=="controls" and not pc.screen.menu_shortcut.visible)
+				camera.ray = null
+				camera.size = 1.61
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s-open.png" % [language,state])) != OK: quit(1); return
+				pc._live()
+			if state == "keyboard":
+				var previous_size := camera.size
+				camera.size = .69
+				camera.position.y = keyboard.global_position.y - .03
+				var layout = keyboard.key_layout
+				for mode in ["windows","mac","shift"]:
+					if mode == "mac": keyboard._activate(layout.MAC)
+					if mode == "shift": keyboard._activate(2)
+					await process_frame
+					await RenderingServer.frame_post_draw
+					await RenderingServer.frame_post_draw
+					if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-keyboard-%s.png" % [language,mode])) != OK: quit(1); return
+				keyboard._activate(layout.WINDOWS)
+				camera.position.y = 0
+				camera.size = previous_size
 			if language == "zh" and state == "keyboard":
 				keyboard._activate(keyboard.key_layout.COMBINATIONS)
 				keyboard._activate(keyboard.key_layout.COMMAND+2)
@@ -225,8 +287,9 @@ func _check_layers(viewport: SubViewport, camera: Camera3D, pc: Node3D) -> bool:
 	viewport.add_child(capture)
 	capture.configure(origin,camera,display,[],false,true)
 	capture.register_menu(pc)
+	capture.register_companion(pc.screen.menu_shortcut)
 	var passed := true
-	for page in ["select","controls","settings"]:
+	for page in ["select","controls","quit_stream","settings"]:
 		if page != "select":
 			pc.screen.preview(Rect2())
 			pc.screen.pointer(Vector2.INF)
@@ -243,5 +306,86 @@ func _check_layers(viewport: SubViewport, camera: Camera3D, pc: Node3D) -> bool:
 			found = found and not slot.nodes.has(pc.screen) and not slot.nodes.has(pc.screen.dot)
 		passed = passed and found and capture.active==pc
 		print("PC layer ",page," above desktop=",found)
+	if not await _check_keyboard_layer(pc,capture): passed = false
+	if not await _check_shortcut_layers(camera,pc,capture): passed = false
 	capture.shutdown("test_complete")
 	return passed
+
+func _check_keyboard_layer(pc: Node3D, capture: Node) -> bool:
+	var keyboard := Chinese.popup
+	capture.register_companion(keyboard)
+	pc._controls()
+	pc._activate(66)
+	var passed := true
+	for mode in ["windows","mac"]:
+		if mode == "mac": keyboard._activate(keyboard.key_layout.MAC)
+		capture.update()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		capture.update()
+		var planes: Array = capture.slots.filter(func(s): return s.used and s.nodes.has(keyboard._backdrop))
+		if planes.size() != 1 or capture.active != keyboard:
+			passed = false
+			break
+		var plane = planes.front()
+		if not plane.hole.visible or plane.nodes.has(pc.screen): passed = false
+		for button in keyboard._buttons:
+			if not plane.nodes.has(button.node): passed = false
+		var image: Image = plane.raw.get_texture().get_image()
+		var bounds := image.get_used_rect()
+		print("PC keyboard ",mode," HD pixels ",bounds.size)
+		if not bounds.has_area() or image.save_png(output.path_join("pc-keyboard-hd-%s.png" % mode)) != OK: passed = false
+	pc._live()
+	capture.update()
+	return passed
+
+# Exercise the actual layer allocator. A normal viewport preview can be readable
+# while a headset still resamples the button or its caption with the whole scene.
+func _check_shortcut_layers(camera: View, pc: Node3D, capture: Node) -> bool:
+	var button: Node3D = pc.screen.menu_shortcut
+	Desktop.I18n.use("zh")
+	pc.screen.reset_pose(Transform3D.IDENTITY)
+	pc._live()
+	for mode in ["window","cinema"]:
+		if mode == "cinema":
+			pc.screen.project({"width":16.0,"height":9.0,"viewer":Vector3.ZERO,
+				"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-14)),
+				"beach":false,"free":false,"arc":30.0,"limit":76.0,"reach":14.0},{})
+		camera.ray = [Vector3.ZERO,pc.screen.to_global(pc.screen.position_at(Vector2(.5,1.04))).normalized()]
+		pc._screen_hover(100,false)
+		if not button.is_visible_in_tree(): return false
+		camera.ray = [Vector3.ZERO,button.global_position.normalized()]
+		pc._screen_hover(110,false)
+		if not button._tooltip or not button._tooltip.visible: return false
+		capture.update()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var layers: Array = capture.slots.filter(func(s): return s.used and not s.empty)
+		if capture.active != button or layers.size()!=2 or capture.layer_reservation()!=5: return false
+		var face: Node = button._buttons.front().node
+		var icon: Node = face.get_children().filter(func(n): return n is MeshInstance3D).front()
+		var text: Label3D = button._tooltip.get_child(0)
+		# Keep the smaller disc independent of the original ray target and caption size.
+		var distance := camera.global_position.distance_to(button.global_position)
+		var diameter: float = face.mesh.size.y * face.global_basis.y.length() / distance
+		if diameter < .033 or diameter > .039: return false
+		if not button._buttons.front().rect.size.is_equal_approx(Vector2(.08,.08)): return false
+		if text.font_size * text.pixel_size * text.global_basis.y.length() < .02 * distance: return false
+		for slot in layers:
+			if not slot.companion or not slot.hole.visible or slot.nodes.has(pc.screen): return false
+			if slot.tooltip:
+				if not slot.nodes.has(button._tooltip) or not slot.nodes.has(text): return false
+			elif not slot.nodes.has(face) or not slot.nodes.has(icon): return false
+			var image: Image = slot.raw.get_texture().get_image()
+			var bounds := image.get_used_rect()
+			if not bounds.has_area(): return false
+			var part := "tip" if slot.tooltip else "button"
+			print("PC shortcut ",mode," ",part," HD pixels ",bounds.size)
+			if image.save_png(output.path_join("pc-%s-hd-%s.png" % [mode,part])) != OK: return false
+		camera.ray = null
+		pc._screen_hover(800,false)
+		capture.update()
+		if capture.active or capture.slots.any(func(s): return s.hole.visible): return false
+	return true

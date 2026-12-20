@@ -244,7 +244,7 @@ class MirrorMemory extends ModeMemory:
 
 var mirror_memory := MirrorMemory.new("user://photo_settings")
 var _mirror_axes := Vector2i.ZERO
-var mode_memory := ModeMemory.new("user://photo_settings")
+var mode_memory := ModeMemory.new("user://photo_settings", false)
 const ColorGrade := preload("res://scripts/color_grade.gd")
 ## The shown image's own grade: shader, magnifier, spatial scene and panorama tiles; the layer reads it as a linear scale/bias.
 var color_grade := ColorGrade.new()

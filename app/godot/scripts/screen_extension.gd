@@ -3,6 +3,7 @@ extends MeshInstance3D
 ## claims its pair. A decoder layer or browser instead supplies a small PixelCopy.
 const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Surround := preload("res://scripts/screen_surround.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const SAMPLE := preload("res://shaders/screen_extension_sample.gdshaderinc")
 const DISPLAY := preload("res://shaders/screen_extension.gdshader")
 const RADIAL := preload("res://shaders/screen_radial.gdshader")
@@ -142,6 +143,7 @@ func _bind_strips(mat: ShaderMaterial) -> void:
 	mat.shader = RADIAL if _radial else DISPLAY
 	if not _radial: mat.set_shader_parameter("strip_rows", float(ROWS))
 	if _capture: mat.set_shader_parameter("strips", _capture.get_texture())
+	mat.set_shader_parameter("display_decode", QiyuController.runtime and QiyuController.page_decode)
 
 ## A sharp edge needs just one row per side and eye. Keep enough columns
 ## for the longer axis of one view, even after a quarter turn.

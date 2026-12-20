@@ -35,6 +35,8 @@ func _init() -> void:
 		entry("forward10", "Seek forward", "video", [bind("right_hand", "stick_right")]),
 		entry("volume_up", "Volume up", "video", [bind("left_hand", "stick_up")]),
 		entry("volume_down", "Volume down", "video", [bind("left_hand", "stick_down")]),
+		entry("file_volume_up", "Video volume up", "video", []),
+		entry("file_volume_down", "Video volume down", "video", []),
 		entry("flat_volume_up", "Volume up", "video_flat", []),
 		entry("flat_volume_down", "Volume down", "video_flat", []),
 		entry("flat_zoom_in", "Zoom in", "video_flat", [bind("right_hand", "stick_up")], true),

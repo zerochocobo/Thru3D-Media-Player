@@ -421,6 +421,9 @@ struct Source final {
     // Images the abandoned MediaCodec already handed out have no buffer any more.
     std::atomic<int64_t> decoder_abandoned_us{-1};
     std::atomic<int> abandoned_images_dropped{0};
+    // MPV started decoding afresh at an audio timestamp jump (see quest::playback_reset).
+    std::atomic<int64_t> playback_reset_us{-1};
+    std::atomic<int> reset_images_dropped{0};
     std::atomic<bool> interleave_suspect{false};
     std::atomic<bool> server_busy{false}; // the opening request got a 503 and is being asked again
     std::atomic<bool> color_conversion_ready{false};
@@ -503,8 +506,8 @@ struct Source final {
     std::atomic<bool> last_seek_exact{true};
     std::vector<int64_t> audio_track_ids; // commands_mutex; from actual MPV track-list
     int desired_audio_id = -1; double desired_volume = 100; bool desired_mute = false, audio_dirty = false;
-    int desired_whisper = 0; uint64_t whisper_request = 0; bool whisper_dirty = false; // commands_mutex
-    int whisper_level = 0; uint64_t whisper_serial = 0; std::string whisper_error; // control thread
+    int desired_file_step = 0; bool desired_whisper = false; uint64_t whisper_request = 0; bool whisper_dirty = false; // commands_mutex
+    int whisper_level = 0, file_volume_step = 0; uint64_t whisper_serial = 0; std::string whisper_error; // control thread
     quest::audio::LayoutState audio_layouts; // control thread, scoped to this file
     int capture_layout_track = 0;
     std::string last_audio_route;
@@ -918,6 +921,7 @@ struct Source final {
             ",\"audio_channels\":" + quote(channels) + ",\"audio_output_channels\":" + quote(output_channels) +
             ",\"audio_output_layout\":" + quote(output_layout) + ",\"avsync_seconds\":" + quote(avsync) +
             ",\"whisper_level\":" + std::to_string(whisper_level) + ",\"whisper_serial\":" + std::to_string(whisper_serial) +
+            ",\"file_volume_step\":" + std::to_string(file_volume_step) +
             ",\"whisper_error\":" + quote(whisper_error) +
             ",\"paused_for_cache\":" + quote(cache_pause) + ",\"cache_speed\":" + quote(property(core, "cache-speed")) + ",\"decoder_frame_drop_count\":" + quote(decoder_drops) +
             ",\"estimated_frame_number\":" + quote(frame_number) + ",\"vo_frame_drop_count\":" + quote(vo_drops) +
@@ -1330,7 +1334,7 @@ struct Source final {
 #endif
                 int subtitle_id = 0; uint64_t subtitle_command = 0;
                 int audio_id = -1; double volume = 100; int64_t seek = -1; int steps = 0;
-                bool set_whisper = false; int requested_whisper = 0; uint64_t requested_whisper_serial = 0;
+                bool set_whisper = false, requested_whisper = false; int requested_step = 0; uint64_t requested_whisper_serial = 0;
                 bool set_narration_gain = false;
                 bool set_secondary = false; int secondary_id = 0; double secondary_delay = 0.0; uint64_t secondary_command = 0;
                 SubtitleFile subtitle_file;
@@ -1350,7 +1354,7 @@ struct Source final {
                         seek = pending_seek_ms; seek_exact = pending_seek_exact; seek_forward = pending_seek_forward; pending_seek_ms = -1;
                         set_audio = audio_dirty; audio_dirty = false;
                         set_whisper = whisper_dirty; whisper_dirty = false;
-                        requested_whisper = desired_whisper; requested_whisper_serial = whisper_request;
+                        requested_step = desired_file_step; requested_whisper = desired_whisper; requested_whisper_serial = whisper_request;
                         audio_id = desired_audio_id; muted = desired_mute;
                         volume = quest::audio::ducked_volume(desired_volume, narration_gain);
                         set_narration_gain = narration_gain_dirty; narration_gain_dirty = false;
@@ -1390,11 +1394,11 @@ struct Source final {
                     next_snapshot = std::chrono::steady_clock::now();
                 }
                 const auto whisper_now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-                if (set_whisper) whisper.request(requested_whisper, requested_whisper_serial, whisper_now);
+                if (set_whisper) whisper.request(requested_step, requested_whisper, requested_whisper_serial, whisper_now);
                 if (whisper.pending()) whisper.tick(whisper_now, property(core, "pause") != "yes" &&
                     property(core, "paused-for-cache") != "yes" && !property(core, "current-ao").empty());
                 if (whisper_serial != whisper.serial) next_snapshot = std::chrono::steady_clock::now();
-                whisper_level = whisper.level; whisper_serial = whisper.serial; whisper_error = whisper.error;
+                file_volume_step = whisper.step; whisper_level = whisper.enhanced ? 1 : 0; whisper_serial = whisper.serial; whisper_error = whisper.error;
                 for (const auto& [location, title] : extra_audio) {
                     const char* add[] = {"audio-add", location.c_str(), "auto", title.c_str(), nullptr};
                     mpv_command(core, add); // Optional: failure must not fail the video.
@@ -1615,6 +1619,10 @@ struct Source final {
                     if (std::string_view(log->prefix) == "vd" &&
                         std::string_view(log->text).rfind("Attempting next decoding method", 0) == 0)
                         decoder_abandoned_us.store(startup_us());
+                    if (quest::playback_reset(log->prefix, log->text)) {
+                        reset_images_dropped.store(0);
+                        playback_reset_us.store(startup_us());
+                    }
                     // Only a picture software can carry: a large one gets the hardware decoder again on its next open.
                     if (quest::hardware_decoder_abandoned(log->prefix, log->text) &&
                         quest::software_can_carry(std::atoll(property(core, "current-tracks/video/demux-w").c_str()),
@@ -2161,18 +2169,25 @@ struct Source final {
                     // as "buffer released". Wait briefly for the event thread to read MPV's log
                     // line, then retire them like flushed seek images; a bounded number, so a
                     // decoder that keeps failing still surfaces as the error it is.
-                    bool abandoned = false;
-                    if (!stale && !retryable && abandoned_images_dropped.load() < 16) {
-                        for (int wait = 0; wait <= 20 && !abandoned; ++wait) {
-                            const auto at = decoder_abandoned_us.load();
-                            abandoned = at >= 0 && startup_us() - at < 3000000;
-                            if (!abandoned && wait < 20) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    // The same loss without a new decoder: an audio timestamp jump makes MPV start decoding
+                    // afresh in place (PICO 4 Ultra: reopening there met the next jump and the
+                    // film ended as a video output failure). The bound counts from each such reset.
+                    bool abandoned = false, reset = false;
+                    if (!stale && !retryable) {
+                        const auto within = [this](int64_t at) { return at >= 0 && startup_us() - at < 3000000; };
+                        for (int wait = 0; wait <= 20 && !abandoned && !reset; ++wait) {
+                            abandoned = abandoned_images_dropped.load() < 16 && within(decoder_abandoned_us.load());
+                            reset = reset_images_dropped.load() < 16 && within(playback_reset_us.load());
+                            if (!abandoned && !reset && wait < 20) std::this_thread::sleep_for(std::chrono::milliseconds(5));
                         }
                         if (abandoned && abandoned_images_dropped.fetch_add(1) == 0)
                             __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource",
                                 "Retiring images of the abandoned MediaCodec decoder");
+                        else if (reset && !abandoned && reset_images_dropped.fetch_add(1) == 0)
+                            __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource",
+                                "Retiring images queued before an audio timestamp reset");
                     }
-                    if (stale || retryable || abandoned) {
+                    if (stale || retryable || abandoned || reset) {
                         // A flushed or already consumed MediaCodec buffer has no pixels for this
                         // ticket. Retire it without presenting and wait for a new decoder image.
                         std::lock_guard<std::mutex> lock(frames_mutex);
@@ -2876,12 +2891,12 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setAudio(JNIEnv* env, jclass
     } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setWhisper(JNIEnv* env, jclass, jlong handle, jint level) {
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setFileAudio(JNIEnv* env, jclass, jlong handle, jint step, jboolean enhanced) {
     try {
-        if (!quest::WhisperAudio::valid(level)) return 0;
+        if (!quest::WhisperAudio::valid(step)) return 0;
         auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
         if (source->closing.load() || !source->audio) return 0;
-        source->desired_whisper = level; source->whisper_dirty = true;
+        source->desired_file_step = step; source->desired_whisper = enhanced == JNI_TRUE; source->whisper_dirty = true;
         source->wake.notify_one(); return static_cast<jlong>(++source->whisper_request);
     } catch (const std::exception& failure) { error(env, failure); return 0; }
 }

@@ -148,18 +148,19 @@ func refresh() -> void:
 	_clear_layout()
 	# The PC layout always has a bottom row, even on headsets without a system IME.
 	var bottom_row := allow_system or key_layout != null
-	var panel_size := Vector2(1.28, 0.90 if bottom_row else 0.78)
+	var width: float = key_layout.PANEL_WIDTH if key_layout else 1.28
+	var panel_size := Vector2(width, 0.90 if bottom_row else 0.78)
 	_set_backdrop(panel_size, Vector2(0, -0.06) if bottom_row else Vector2.ZERO)
 	_block_rays(_backdrop, panel_size)
-	_button(MOVE, "", Vector2(-0.04, 0.333), Vector2(1.07, 0.102))
+	_button(MOVE, "", Vector2(-0.04, 0.333), Vector2(width - .21, 0.102))
 	var handle: Dictionary = _buttons.back()
 	handle.base_color = Color(TILE, 0)
 	handle.node.material_override.set_shader_parameter("surface_color", handle.base_color)
 	var mark := _quad(Vector2(0.16, 0.009), Vector3(0.04, 0.034, 0.006), MUTED, 12)
 	handle.node.add_child(mark)
 	var value := str(preview.call()) if preview.is_valid() else ""
-	_label(_fit_title(value, "", 1.07, KEY_FONT_SIZE), Vector3(-0.02, 0.325, 0.012), KEY_FONT_SIZE)
-	_icon_key(9, "keyboard_close", Vector2(0.575, 0.325), Vector2(0.09, 0.08))
+	_label(_fit_title(value, "", 1.07, KEY_FONT_SIZE), Vector3(0.0 if key_layout else -0.02, 0.325, 0.012), KEY_FONT_SIZE)
+	_icon_key(9, "keyboard_close", Vector2(width * .5 - .065, 0.325), Vector2(0.09, 0.08))
 	if key_layout: key_layout.draw(self)
 	else: _draw_pinyin()
 	for button in _buttons:

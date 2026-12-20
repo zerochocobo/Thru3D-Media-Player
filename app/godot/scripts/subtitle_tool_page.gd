@@ -109,7 +109,7 @@ func _summary(state: Dictionary) -> Array:
 	var source := Live.source_field(state)
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	return [report.get("paused", false), int(report.get("adding", 0)), str(report.get("add_error", "")),
-		str(source.title), str(source.value), target_of(state), policy, Service.label("film") if Service.config.mode == "llm" else "Microsoft", supported(),
+		str(source.title), str(source.value), target_of(state), policy, _translator_label(), supported(),
 		model_label(state), state.get("listening_model_available", false)]
 
 ## What the page is built from. Numbers that only move (percent, speed, lines done) are left out.
@@ -247,13 +247,14 @@ func _set_fill(fill: MeshInstance3D, left: float, ratio: float) -> void:
 	fill.mesh.size.x = maxf(0.001, BAR_WIDTH * ratio)
 	fill.position.x = left + fill.mesh.size.x * 0.5
 
+func _translator_label() -> String:
+	if Service.ready(): return Service.label("film")
+	return "Microsoft" if Service.choice() == "microsoft" else I18n.t("Not finished: subtitles go to Microsoft")
+
 func _draw_status(state: Dictionary, sheets: int) -> void:
-	var translator := Service.label("film") if Service.config.mode == "llm" else "Microsoft"
-	# A service that was chosen and never finished translates nothing: Microsoft does.
-	var unfinished: bool = Service.config.mode == "llm" and not Service.missing().is_empty()
-	if unfinished: translator = str(Service.Protocol.PRESETS[Service.config.provider].label) + " · " + I18n.t("Not finished")
+	var translator := _translator_label()
 	menu._button(SERVICE, menu._fit_title(I18n.t("Translation") + " · " + translator, "", 0.55, menu.TEXT_BODY), Vector2(-0.245, -0.41), Vector2(0.59, 0.07))
-	if unfinished: menu._buttons.back().node.get_child(0).modulate = UiTheme.color("warning")
+	if Service.choice().is_empty(): menu._buttons.back().node.get_child(0).modulate = UiTheme.color("warning")
 	menu._tips[SERVICE] = I18n.t("Translation service")
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	menu._button(POLICY, menu._fit_title(I18n.t("Background processing") + " · " + I18n.t(policy), "", 0.49, menu.TEXT_BODY), Vector2(0.335, -0.41), Vector2(0.53, 0.07))

@@ -80,7 +80,7 @@ func _check_history_independence(directory: String) -> void:
 	main.video = viewer; main.photo = photo; main.favorites = store
 	main._import_legacy_history()
 	check(reloaded.resume_position(a) == 2222 and not reloaded.entries.is_empty() and store.private_lookup(a, "recent").is_empty(), "Main's favorite migration never drains independent recent banks")
-	check(viewer.whisper_memory.lookup(a).get("boost") == 50 and store.private_lookup(a, viewer.whisper_memory.directory.get_file() + "/whisper").is_empty(), "A favorite does not take ownership of the audio preference")
+	check(viewer.whisper_memory.lookup(a).get("step") == -100 and store.private_lookup(a, viewer.whisper_memory.directory.get_file() + "/whisper").is_empty(), "A favorite does not take ownership of the audio preference")
 	main.free(); viewer.free(); photo.free()
 	store.private_remember(a, "recent", _legacy_recent(a)); store.private_remember(legacy_uri, "recent", _legacy_recent(legacy_uri))
 	var deletions := Recent.new(directory.path_join("deleted-before-unlock")); deletions.opened(a, "Favorite", false); deletions.save()

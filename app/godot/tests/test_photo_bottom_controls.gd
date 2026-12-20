@@ -26,6 +26,9 @@ func check(ok: bool, message: String) -> void:
 func settle() -> void:
 	var deadline := Time.get_ticks_msec() + 5000
 	while app.photo.snapshot().loading and Time.get_ticks_msec() < deadline: await create_timer(0.01).timeout
+	# Like test_puzzle_mode, this fixture supplies active tracked input. Another
+	# desktop test window taking focus must not simulate a suspended headset.
+	app._background_app_paused = false
 	app.photo.finish_transition()
 	check(not app.photo.snapshot().loading and app.photo.error.is_empty(), "Photo completes production presentation")
 
@@ -394,7 +397,15 @@ func run() -> void:
 		pixels.fill_rect(Rect2i(0, 0, 100, 60), Color(0.9, 0.3, 0.15))
 		var path := ProjectSettings.globalize_path(folder.path_join("%d.png" % index)); pixels.save_png(path)
 		entries.append({"uri": "file://" + path, "title": "%d.png" % index, "kind": "image"})
-	app = Harness.new(); app.settings_path = folder.path_join("settings.cfg"); root.add_child(app)
+	# Compare rays in a fixed world frame. An asynchronously loaded cinema
+	# moves both eye and photo to the seat while the original ray stays put.
+	var config := ConfigFile.new()
+	config.set_value("appearance", "background", "wireframe")
+	if OS.get_cmdline_user_args().has("modern"): config.set_value("ui", "layout", "modern")
+	app = Harness.new()
+	app.settings_path = folder.path_join("settings.cfg")
+	check(config.save(app.settings_path) == OK, "Isolate the stationary photo scene")
+	root.add_child(app)
 	app.set_process(false); app.photo.gallery.set_process(false); app.photo.history_enabled = false
 	app.display.preview = false; app.photo_active = true; app.player_menu = app.photo_menu
 	controls = app.photo_magazine_controls; controls.set_process(false)

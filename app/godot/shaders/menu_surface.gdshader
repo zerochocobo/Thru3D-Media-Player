@@ -40,6 +40,7 @@ const int CURRENT_CHOICE = 6;
 const int FIELD = 7;
 const int TRANSPORT = 8;
 uniform int finish = 0;
+uniform bool modern_surface = false;
 uniform vec4 accent : source_color;
 
 void fragment() {
@@ -55,7 +56,16 @@ void fragment() {
     }
     float top = 1.0 - UV.y;
     float band = smoothstep(-rim_width - edge, -rim_width + edge, distance);
-    if (finish == SHELL || finish == TRANSPORT) {
+    if (modern_surface && (finish == SHELL || finish == TRANSPORT)) {
+        // A soft directional reflection and narrow edge, stable across eyes.
+        float light = clamp(0.72 * top + 0.28 * (1.0 - UV.x), 0.0, 1.0);
+        float rim_light = smoothstep(-0.0016 - edge, -0.0016 + edge, distance);
+        ALBEDO = mix(ALBEDO, accent.rgb, 0.065 * (1.0 - light));
+        ALBEDO = mix(ALBEDO, vec3(1.0), 0.11 * light * light);
+        ALBEDO = mix(ALBEDO, mix(accent.rgb, vec3(1.0), light), rim_light * 0.38);
+    } else if (modern_surface && finish == CURRENT_TAB) {
+        ALBEDO = mix(ALBEDO, accent.rgb, 0.14);
+    } else if (finish == SHELL || finish == TRANSPORT) {
         // A broad reflected pool of the user's accent, anchored to the upper
         // left of a sheet or under the play button on the transport.
         vec2 center = finish == TRANSPORT ? vec2(0.5, 0.35) : vec2(0.08, -0.18);

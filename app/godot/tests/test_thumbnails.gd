@@ -203,7 +203,12 @@ func _run() -> void:
 		"Restoring the picture also restores its capture detail")
 	check(menu.video_queue()[0].metadata.cover == cover, "Previous/next playback queue keeps cover metadata")
 	menu._cancel_covers(); reloaded.clear_all(); reloaded.save()
-	Thumbnails.protect_keys([uri])
+	var protected_uris: Array = []
+	for i in 255: protected_uris.append("file:///protected/%d" % i)
+	protected_uris.append(uri)
+	Thumbnails.protect_keys(protected_uris)
+	check(Thumbnails._protected.size() == 256 and Thumbnails.MAX_BYTES == 1024 * 1024 * 1024,
+		"All 256 recent slots are protected within a 1 GiB disk budget")
 	for cache_index in 4: Thumbnails.store("http://nas/cache-test/%d" % cache_index, frame)
 	Thumbnails.prune(2)
 	check(Thumbnails.usage().x == 2 and Thumbnails.has(uri), "Bounded cache pruning preserves the current recent screenshot")

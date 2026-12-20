@@ -1,6 +1,6 @@
 extends SceneTree
 const Video := preload("res://scripts/mpv_video_display.gd")
-const Menu := preload("res://scripts/player_menu.gd")
+const Menu := preload("res://scripts/modern_ui/player.gd")
 const Rotation := preload("res://scripts/screen_rotation_control.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -40,6 +40,52 @@ func turn(main: Node3D, hand: String, degrees: float) -> void:
 	main.rays[hand] = [origin, (point - origin).normalized()]
 	main._update_grab()
 
+func upright_turns(main: Node3D, video: Node3D, control: Node3D) -> void:
+	var eye := Vector3(0, 1.6, 0)
+	video.cinema.configure(video, true, Transform3D(Basis.IDENTITY, eye))
+	var anchor: Transform3D = video.cinema.bottom
+	main.settings.set_value("screen", "edit_locked", true)
+	aim(main, "right_hand")
+	main._try_screen_rotation("right_hand")
+	check(not control.visible and main._grab.is_empty(), "A locked upright picture neither shows nor captures the arrow")
+	main.settings.set_value("screen", "edit_locked", false)
+	for curve in [0.0, 60.0]:
+		video.set_screen_curve(curve)
+		for hand in ["left_hand", "right_hand"]:
+			video.set_screen_rotation(0)
+			aim(main, hand)
+			check(control.visible and main._try_screen_rotation(hand) and main._grab.has("rotate"), "Upright lower left starts a turn")
+			if not main._grab.has("rotate"): continue
+			var saves: int = main.commits.size()
+			turn(main, hand, 64)
+			main._update_grab()
+			check(is_equal_approx(video.screen_rotation, 64.0), "A stationary ray does not follow the rising centre")
+			main._on_pointer_release("trigger_click", hand)
+			check(video.screen_rotation == 90 and main.commits.size() == saves + 1, "Upright drag snaps and commits once")
+			for angle in [90.0, 180.0, -90.0, 0.0]:
+				aim(main, hand)
+				check(video.screen_rotation == angle and control.visible, "Upright arrow follows the visible lower left")
+				check(control.global_position.x < video.panel.global_position.x and control.global_position.y < video.panel.global_position.y, "Arrow remains below and left")
+				check(main._resize_corner_at(main.rays[hand]) < 0, "Rotation corner cannot resize")
+				video.set_screen_scale(1.15 if angle == 90 else 1.0)
+				var low := INF
+				for corner in 4:
+					var point: Vector3 = video.panel.to_global(video.screen_corner(corner))
+					low = minf(low, point.y)
+					check((main._resize_corner_at([eye, (point - eye).normalized()]) == corner) == (point.y > video.panel.global_position.y), "Only the visible upper corners resize")
+				check(is_equal_approx(low, anchor.origin.y) and video.cinema.bottom.is_equal_approx(anchor), "Rotating and resizing fix the actual lower edge")
+				aim(main, hand)
+				if not main._try_screen_rotation(hand):
+					check(false, "Upright arrow can be reacquired")
+					break
+				Rotation.hold_tick(video, main._grab, main._grab.rotate.next_hold)
+				main._update_grab()
+				check(not main._grab.rotate.dragging, "Holding still never starts a drag")
+				main._on_pointer_release("trigger_click", hand)
+			main.rays.clear()
+	video.set_screen_curve(0)
+	video.cinema.configure(video, false, Transform3D(Basis.IDENTITY, eye))
+
 func run() -> void:
 	var main := InputMain.new()
 	main.settings_path = ProjectSettings.globalize_path("res://../../build/output/screen-rotation/settings.cfg")
@@ -49,7 +95,8 @@ func run() -> void:
 	video.media.format = {"width": 1920, "height": 1080}
 	video.flat_pose = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2)); video._apply_geometry(); video.panel.visible = true
 	var control := Rotation.new(); root.add_child(control); main.screen_rotation_control = control
-	var menu := Menu.new(); root.add_child(menu); menu.set_process(false)
+	main.ui_prefs.layout = "modern" if OS.get_cmdline_user_args().has("modern") else "classic"
+	var menu := Menu.new(); menu.ui_prefs = main.ui_prefs; root.add_child(menu); menu.set_process(false)
 	main.player_menu = menu; main.video_menu = menu
 	main.recent_menu = preload("res://scripts/library_menu.gd").new(); main.recent_menu.visible = false
 	menu.state_provider = main._menu_state
@@ -228,9 +275,8 @@ func run() -> void:
 	aim(main, "right_hand"); menu.global_transform = control.global_transform; menu.position.z += 0.05; menu.visible = true
 	check(not main._try_screen_rotation("right_hand"), "A menu in front owns its ray instead of the hidden rotation button")
 	menu.dismiss()
-	video.cinema.enabled = true; main._update_screen_rotation_control()
-	check(not control.visible, "Upright cinema screen retains its placement constraint")
-	video.cinema.enabled = false; video.geometry = 1; main._update_screen_rotation_control()
+	upright_turns(main, video, control)
+	video.geometry = 1; main._update_screen_rotation_control()
 	check(not control.visible, "Immersive video has no flat shortcut")
 	video.set_screen_rotation(270)
 	check(video.screen_rotation == 90, "Immersive rotation retains the existing slider limits")

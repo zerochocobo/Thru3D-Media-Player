@@ -14,6 +14,12 @@ inline bool hardware_decoder_abandoned(std::string_view prefix, std::string_view
         message.find("mediacodec") != std::string_view::npos;
 }
 
+// MPV's player line when a jump in the audio timestamps (a recording spliced every few seconds)
+// makes it start decoding afresh where it is: no seek, but the decoder's queued images are gone.
+constexpr bool playback_reset(std::string_view prefix, std::string_view message) {
+    return prefix == "cplayer" && message.rfind("Reset playback due to audio timestamp reset", 0) == 0;
+}
+
 // Up to 1080p a software decoder keeps pace on every supported headset; beyond it the hardware
 // decoder is worth another attempt. An unknown size is not remembered.
 inline bool software_can_carry(long long width, long long height) {

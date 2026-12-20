@@ -64,7 +64,11 @@ var _space := 0
 var _types := {} # Geometry -> natively supported
 ## YVR 1 rejects the equirect video layer at xrEndFrame and drops the entire frame, including UI.
 ## Apply the workaround across the YVR SDK family. Photos share this provider and retain _types.
-var immersive_video_eye_buffer := PlatformMethods.yvr_openxr()
+## yvr_trial is the viewer's way back to the layer.
+const YvrVrLayer := preload("res://scripts/yvr_vr_layer.gd")
+var yvr_trial := YvrVrLayer.new()
+var immersive_video_eye_buffer := PlatformMethods.yvr_openxr():
+	get: return immersive_video_eye_buffer and not yvr_trial.on()
 var bound := false
 ## Bumped on every session bind: a new session destroyed the previous swapchain and its surface.
 var generation := 0
@@ -252,6 +256,13 @@ func supports(geometry: int, curved: bool) -> bool:
 func video_requires_eye_buffer(projection: int) -> bool:
 	return immersive_video_eye_buffer and projection != Geometry.Geometry.FLAT
 
+## The viewer's choice of the sphere layer on YVR. Its Surface is made another way, so a video playing on
+## the layer opens again, as after a new XR session.
+func choose_vr_layer(value: int) -> void:
+	var was := yvr_trial.on()
+	yvr_trial.choose(value)
+	if yvr_trial.on() != was: generation += 1
+
 func supports_surface(surface: Node3D, projection: int = -1) -> bool:
 	var shape: int = surface.geometry if projection < 0 else projection
 	return not video_requires_eye_buffer(shape) and surface.cylinder_layer_compatible() and supports(shape, surface.screen_curve > 0.0)
@@ -342,6 +353,7 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 	if not surface.cylinder_layer_compatible(): return false
 	var values := layer_values(surface, origin, source, size, stereo, inset, pano, blend, processed)
 	if values.is_empty() or values.size() / STRIDE > capacity(): return false
+	if yvr_trial.on() and _trial_video(surface) and values[0] == 2.0 and not yvr_trial.may_submit(): return false
 	# Window passthrough: an opaque picture becomes masked over the window mask beneath it. Without
 	# room for the mask the video shows as before (the window then shows the video, not the room).
 	window_mask_applied = window_mask_owner == surface and not window_mask.is_empty() and blend == OPAQUE and alpha_blend \
@@ -583,6 +595,7 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		# native layer wrapper does. No flip and no image-layout structure are distinct states.
 		values[17] = -1.0 if not _flip else (1.0 if source_kind == PICTURE or _surface_flip else 0.0)
 		if invert_origin: values[17] = 1.0 - values[17]
+		if type == 2 and _flip and yvr_trial.mode == YvrVrLayer.FLIPPED and _trial_video(surface): values[17] = 1.0 - values[17]
 		if debug_image_layout != -2: values[17] = debug_image_layout
 		values[18] = filters
 		values[19] = source_kind
@@ -596,6 +609,9 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 	for values in layers:
 		packed.append_array(values)
 	return packed
+
+## Pictures share this class and keep their own rule on YVR (photo_display.gd): the trial is the video's.
+static func _trial_video(surface: Object) -> bool: return surface.has_method("layer_capable")
 
 ## The surface's colour grade as the layer's linear-light scale/bias; identity when absent or not representable.
 func _color_terms(surface: Node3D) -> Dictionary:

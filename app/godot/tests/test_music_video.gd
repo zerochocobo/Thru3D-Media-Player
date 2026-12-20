@@ -54,7 +54,9 @@ func run() -> void:
 	migrated.importer.free(); migrated.free()
 	audio.set_context(true, true)
 	check(audio.blocked() and not platform.commands.back()[1] and not audio.paused, "Video suspends music while preserving its play intent by default")
-	var player := Player.new(); root.add_child(player)
+	var player := preload("res://scripts/modern_ui/player.gd").new()
+	if "modern" in OS.get_cmdline_user_args(): player.ui_prefs.layout = "modern"
+	root.add_child(player)
 	player.state_provider = func():
 		var state: Dictionary = audio.snapshot(); state.merge({"has_video": true, "playing": true, "playback_state": "playing", "source_uri": "tutorial.mp4", "title": "Tutorial", "volume": 67, "audio_available": true}); return state
 	player.visible = true; player.refresh()
@@ -76,7 +78,11 @@ func run() -> void:
 	click(music, Music.BACK)
 	check(music.compact and music.modal.is_empty() and switch_target(music) == -1 and music._storage_labels.is_empty(), "Settings back restores clean compact playback")
 	music.dismiss(); player.refresh()
-	check(not control(player, Player.MUSIC_OPEN).is_empty() and control(player, Player.MUSIC_OPEN).node.position.x < control(player, 107).node.position.x, "Video music entry appears at the far left")
+	var entry := control(player, Player.MUSIC_OPEN)
+	if player.ui_prefs.modern():
+		check(not entry.is_empty() and is_equal_approx(entry.node.position.x, player.BarEditor.SLOT_X[0]) and entry.node.position.x > control(player, 107).node.position.x, "Music follows the file controls in the first customizable slot")
+	else:
+		check(not entry.is_empty() and entry.node.position.x < control(player, 107).node.position.x, "Classic video music entry appears at the far left")
 	direction = ray(player, Player.MUSIC_OPEN); player.update_pointer("left_hand", Vector3.ZERO, direction, true)
 	player.music_quick._entered.left_hand = Time.get_ticks_msec() - Quick.ENTER_MS - 1
 	player.update_pointer("left_hand", Vector3.ZERO, direction, true)

@@ -220,7 +220,10 @@ internal class PcConnection(private val context: () -> Context?) {
     @Synchronized fun command(operation: String, args: String): Int {
         if (closed) return -1
         val app = context() ?: return -1
-        val request = runCatching { JSONObject(args) }.getOrNull() ?: return -1
+        val params = runCatching { JSONObject(args) }.getOrNull() ?: return -1
+        val request = if (operation == "quit") synchronized(lock) {
+            PcQuit.target(result, generation.get(), params.optInt("epoch", -1)) ?: return -1
+        } else params
         if (operation == "scan" && playing) return -1
         keyboard.route(false)
         gamepad.request(false)
@@ -229,9 +232,9 @@ internal class PcConnection(private val context: () -> Context?) {
         val epoch = generation.incrementAndGet()
         val old = current
         main.post { stopScan() }
-        if (old != null) Thread({ old.cancel() }, "PC-cancel").start()
+        if (old != null) Thread({ old.abortRequest() }, "PC-cancel").start()
         if (starting) PcNative.interrupt()
-        publish(epoch, if (operation == "stop") "stopping" else "checking")
+        publish(epoch, if (operation == "stop" || operation == "quit") "stopping" else "checking")
         io.execute {
             halt()
             // Only the very next command can retry a pending verification.
@@ -272,6 +275,13 @@ internal class PcConnection(private val context: () -> Context?) {
                 current = host
                 if (epoch != generation.get()) return@execute
                 host.probe()
+                if (operation == "quit") {
+                    if (epoch != generation.get()) return@execute
+                    host.quit(request.getInt("app")) { generation.get() == epoch }
+                    trace?.note("quit verified")
+                    publish(epoch,"idle")
+                    return@execute
+                }
                 val data = JSONObject().put("ip",ip).put("port",port).put("name",host.name)
                 if (saved == null && pending == null) {
                     if (operation != "pair" && operation != "repair") {
@@ -320,7 +330,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 synchronized(this) {
                     if (generation.get() == epoch) {
                         playing = true
-                        publish(epoch,"playing",data)
+                        publish(epoch,"playing",data.put("running",appId))
                     }
                 }
             } catch (e: Throwable) {

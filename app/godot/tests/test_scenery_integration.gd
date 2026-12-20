@@ -207,13 +207,51 @@ func _import_view_tilt(main: Node) -> void:
 	scenes.deactivate()
 	check(rig.global_transform == level and main._session_controls_state().cinema_tilt == null, "Leaving an imported room returns the original tracking frame")
 
+func _attic_reflection(main: Node) -> void:
+	# Drive a real room with the same synthetic film colours as the import tests.
+	main.settings.set_value("magic_cottage", "style", "starship")
+	main.scenery.select("global", "magic_cottage")
+	await wait_for(main.scenery)
+	var deadline := Time.get_ticks_msec() + 15000
+	while not main.cottage and Time.get_ticks_msec() < deadline:
+		main._sync_cottage(true, true)
+		await process_frame
+	check(main.cottage != null and main.cottage.vista != null, "The starship has a working vista")
+	if not main.cottage or not main.cottage.vista: return
+	var vista: Node = main.cottage.vista
+	var film := preload("res://tests/test_scene_import_library.gd").Film.new()
+	vista.sampler = film
+	vista.add_child(film)
+	main.video.set_process(false)
+	main.video.local_uri = "file:///attic-light.mp4"
+	main.video.media.begin(23)
+	main.video.media.state = "playing"
+	main.video.media.last_pair = {"session_id":23}
+	main.video.requested_play = true
+	main.video._binding.layer = true
+	main._tick_cottage(.1)
+	check(not main.screen_style.lit("video") and film.calls > 0 and vista._spill.x.x > 0.0,
+		"Attic surfaces receive movie light with ordinary glow off")
+	for enabled in [false,true]:
+		main.scenery._command("adjust", {"mode":"global","key":"attic_screen_light","value":enabled})
+		main._tick_cottage(.1)
+		var disk := ConfigFile.new()
+		check(disk.load(main.settings_path) == OK and disk.get_value("magic_cottage","screen_light") == enabled,
+			"Attic reflection switch persists " + str(enabled))
+		check(vista.screen_enabled == enabled and film.enabled == enabled and (vista._spill.x.x > 0.0) == enabled,
+			"Attic switch controls sampling and surface light " + str(enabled))
+	main.video._binding.layer = false
+
 func _run() -> void:
 	var directory:=ProjectSettings.globalize_path("res://../../build/output/scenery-integration-")+str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(directory)
 	var config:=ConfigFile.new(); config.set_value("appearance","background","dark"); config.set_value("ui","language","zh")
+	var modern := OS.get_cmdline_user_args().has("modern")
+	if modern: config.set_value("ui","layout","modern")
 	var settings_path:=directory.path_join("settings.cfg"); config.save(settings_path)
 	var main:=Main.new(); main.settings_path=settings_path; root.add_child(main)
 	await process_frame
+	check(main.ui_prefs.modern() == modern, "Exercise requested scenery layout")
 	var scenery: Node=main.scenery
 	main._show_full_library()
 	main.recent_menu.section=main.LibraryMenu.Section.SETTINGS; main.recent_menu.tab=main.recent_menu.GENERAL_TAB; main.recent_menu.refresh()
@@ -329,6 +367,7 @@ func _run() -> void:
 	check(not main.recent_menu.background_picker_mode,"Cancel clears picker state")
 	await _photo_rooms(main, directory)
 	_import_view_tilt(main)
+	await _attic_reflection(main)
 	main.free(); await process_frame
 	# Both legacy owned copies migrate to one content identity without removing either source.
 	var legacy_config:=ConfigFile.new(); var legacy_paths: Array=[]

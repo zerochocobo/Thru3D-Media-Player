@@ -75,6 +75,9 @@ var subtitle_follow := SubtitleFollow.new()
 ## The current video's depth can be measured (while something asks for it).
 var autofocus_measures := false
 var _stereo_view_dirty := false
+## The last deliberate flat-picture turn. Wrist tilt, immersive roll and forced scene
+## placement change the displayed angle without changing this file preference.
+var file_rotation := 0.0
 var _immersive_view_dirty := false
 var _mode_user_changed := false # Late USB identity must not replace this open's manual choices.
 var _mode_memory_cleared := false # Automatic frames must not resurrect explicitly cleared settings.
@@ -253,8 +256,10 @@ signal audio_options_changed(volume: float, muted: bool)
 var audio_muted := false
 const WhisperMemory := preload("res://scripts/file_whisper_memory.gd")
 var whisper_memory := WhisperMemory.new()
-var audio_whisper := 0 # 0 off; 1 compression only; 2..51 continuous boost.
-var audio_boost_saved := 0 # Passive recall mark; never restores system volume.
+var audio_whisper := 0
+var file_volume_step := 0
+var _file_audio_touched := false
+var _file_audio_resume := false
 const SystemVolume := preload("res://scripts/system_video_volume.gd")
 var system_volume := SystemVolume.new(self)
 var _whisper_command := 0
@@ -1066,6 +1071,10 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_keep_interleave_during_close = false
 	# After the old session is gone: closing it ends its own measurement.
 	network.begin(uri, source_location)
+	if not pip.reopening:
+		file_rotation = 0.0
+		screen_rotation = 0.0
+		cinema.free_rotation = 0.0
 	if not pip.reopening and not _aspect_lock_applies():
 		video_aspect_preset = "original"
 		video_aspect_factor = 1.0
@@ -1193,12 +1202,10 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			alpha_requested = false; depth_requested = false; auto_depth = false; packed_alpha = false
 	server_playback.begin(uri)
 	preload("res://scripts/local_media_library.gd").set_playing(platform, true)
-	var saved_whisper := whisper_memory.lookup(uri) if restore_mode else {}
-	audio_whisper = 1 if saved_whisper.get("enabled", false) else 0
-	audio_boost_saved = int(saved_whisper.get("boost", 0))
+	_file_audio_touched = false
+	_restore_file_audio(whisper_memory.lookup(uri) if restore_mode else {})
 	_whisper_command = 0
 	_whisper_remember = false
-	_whisper_restore_pending = audio_whisper > 0
 	_whisper_restore_remember = false
 	whisper_error = ""
 	_network_interleave_compat = network_interleave
@@ -1281,9 +1288,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	else:
 		chroma.abort_and_restore(panel, _binding, material)
 	narration.reset_source(uri)
-	listening.reset_source(uri)
+	listening.reset_source(uri, restore_mode)
 	playback_speed = 1.0
-	screen_rotation = 0.0
 	var opening_speed := preferred_playback_speed if cast_allows("playback_speed") else 1.0
 	if media.accepts(id) and PlatformMethods.supports(platform, "set_mpv_speed") and platform.set_mpv_speed(id, opening_speed):
 		playback_speed = opening_speed
@@ -1460,9 +1466,8 @@ func close_video() -> void:
 	_opening_deadline_ms = 0
 	_whisper_command = 0; _whisper_remember = false; _whisper_restore_pending = false
 	_whisper_restore_remember = false
-	audio_whisper = 0; audio_boost_saved = 0; whisper_error = ""
-	system_volume.cancel_source()
-	if not pip.reopening: system_volume.restore_before_boost()
+	audio_whisper = 0; file_volume_step = 0; whisper_error = ""
+	_file_audio_resume = false
 	_output_deadline_ms = 0
 	_buffering_deadline_ms = 0
 	_track_restore.clear()
@@ -1510,6 +1515,9 @@ func discard_history_thumbnail() -> void:
 	_thumb_after_ms = -1
 
 func discard_file_settings() -> void:
+	file_rotation = 0.0
+	cinema.free_rotation = 0.0
+	if geometry == Geometry.Geometry.FLAT: screen_rotation = 0.0
 	if chroma.wanted():
 		chroma.abort_and_restore(panel, _binding, material)
 		chroma.suspended_session.clear()
@@ -1528,7 +1536,7 @@ func discard_file_settings() -> void:
 	_encoding_choices.clear()
 	# A late successful conversion may remain active, but cannot undo an explicit clear.
 	if not _encoding_pending.is_empty(): _encoding_pending.persist = false
-	listening.enabled = false
+	listening.set_option("listening_enabled", false)
 	commit_stereo_view()
 	_mode_memory_cleared = true
 	_whisper_remember = false
@@ -1556,9 +1564,8 @@ func _record_history(force: bool = false) -> void:
 	if not force and now < _history_save_ms:
 		return
 	var position_ms := clampi(int(float(pair.pts_us) / 1000.0), 0, 2147483647)
-	recent_files.progress(local_uri, position_ms, control.duration_ms, media.state == "ended")
 	_history_save_ms = now + 5000
-	if not recent_files.save():
+	if not recent_files.save_progress(local_uri, position_ms, control.duration_ms, media.state == "ended", force):
 		Log.record("recent_file_save_failed", {"error": recent_files.last_error})
 
 func _request_revision(position_ms: int = -1, mode: String = "", source_reset: bool = false, initial_layout: bool = false,
@@ -2139,7 +2146,16 @@ func next_source_frame() -> bool:
 	return true
 
 func _set_backend_playing(id: int, playing: bool) -> void:
-	if platform: platform.set_mpv_playing(id, playing and not vr_passthrough.active())
+	if not platform: return
+	_file_audio_resume = false
+	if playing and not vr_passthrough.active():
+		if _remember_file and local_uri.begins_with("usb://") and not _file_audio_touched and PlatformMethods.supports(platform, "mpv_file_audio_identity"):
+			_register_audio_identity(platform.mpv_file_audio_identity(id))
+		# Native processes the signed mix request before unpausing in the same command batch.
+		if _whisper_restore_pending and PlatformMethods.supports(platform, "set_mpv_file_audio") and not _apply_file_audio():
+			_file_audio_resume = true
+			return
+	platform.set_mpv_playing(id, playing and not vr_passthrough.active())
 
 func toggle_play() -> void:
 	if not cast_allows("play"): return
@@ -2189,11 +2205,36 @@ func pause_playback() -> void:
 	if platform and media.accepts(media.session_id): _set_backend_playing(media.session_id, false)
 	changed.emit()
 
-func set_audio_whisper(level: int, remember: bool = true) -> bool:
-	if level < 0 or level > 51 or not media.accepts(media.session_id) or not PlatformMethods.supports(platform, "set_mpv_whisper"): return false
-	var command: int = platform.set_mpv_whisper(media.session_id, level)
+func _restore_file_audio(saved: Dictionary) -> void:
+	audio_whisper = 1 if saved.get("enabled", false) else 0
+	file_volume_step = int(saved.get("step", 0))
+	_whisper_restore_pending = audio_whisper > 0 or file_volume_step != 0
+
+func _register_audio_identity(identity: String) -> void:
+	var early := whisper_memory.lookup(local_uri)
+	if not whisper_memory.register_usb_identity(local_uri, identity): return
+	if _file_audio_touched:
+		if not early.is_empty() and whisper_memory.remember(local_uri, early): whisper_memory.save()
+	elif _remember_file:
+		_restore_file_audio(whisper_memory.lookup(local_uri))
+
+func _apply_file_audio() -> bool:
+	return set_file_audio(file_volume_step, audio_whisper == 1, _whisper_restore_remember, false)
+
+func set_file_audio(step: int, enhanced: bool, remember: bool = true, user_action: bool = true) -> bool:
+	if absi(step) > WhisperMemory.LIMIT_STEP or not media.accepts(media.session_id) or not PlatformMethods.supports(platform, "set_mpv_file_audio"): return false
+	# Release often repeats the last preview. Reuse its confirmation so that
+	# closing immediately after a confirmed drag cannot lose the preference.
+	if user_action and remember and _file_audio_touched and not _whisper_restore_pending and whisper_error.is_empty() \
+			and file_volume_step == step and audio_whisper == int(enhanced):
+		if _whisper_command > 0: _whisper_remember = true
+		else: _save_file_audio()
+		return true
+	var command: int = platform.set_mpv_file_audio(media.session_id, step, enhanced)
 	if command <= 0: return false
-	audio_whisper = level
+	if user_action: _file_audio_touched = true
+	file_volume_step = step
+	audio_whisper = int(enhanced)
 	_whisper_command = command
 	_whisper_remember = remember
 	_whisper_restore_pending = false
@@ -2202,20 +2243,30 @@ func set_audio_whisper(level: int, remember: bool = true) -> bool:
 	changed.emit()
 	return true
 
+func change_file_volume(delta: int) -> void:
+	var step := clampi(file_volume_step + delta, -WhisperMemory.LIMIT_STEP, WhisperMemory.LIMIT_STEP)
+	if step != file_volume_step: set_file_audio(step, audio_whisper == 1)
+
 func _confirm_audio_whisper(details: Dictionary) -> void:
-	if _whisper_command == 0 and audio_whisper > 0 and not str(details.get("whisper_error", "")).is_empty():
-		audio_whisper = 0; whisper_error = str(details.whisper_error); changed.emit()
+	if _whisper_command == 0:
+		if (audio_whisper > 0 or file_volume_step > 0) and not str(details.get("whisper_error", "")).is_empty() and not _whisper_restore_pending:
+			audio_whisper = 0
+			file_volume_step = mini(file_volume_step, 0)
+			whisper_error = str(details.whisper_error)
+			changed.emit()
 		return
-	if _whisper_command <= 0 or int(details.get("whisper_serial", 0)) < _whisper_command: return
+	if int(details.get("whisper_serial", 0)) != _whisper_command: return
 	_whisper_command = 0
 	whisper_error = str(details.get("whisper_error", ""))
 	audio_whisper = int(details.get("whisper_level", 0))
-	if _whisper_remember and whisper_error.is_empty() and _remember_file:
-		if audio_whisper > 1: audio_boost_saved = audio_whisper - 1
-		if whisper_memory.remember(local_uri, {"enabled": audio_whisper > 0, "boost": audio_boost_saved}) and not whisper_memory.save():
-			Log.record("file_whisper_save_failed", {"error": whisper_memory.last_error})
+	file_volume_step = int(details.get("file_volume_step", 0))
+	if _whisper_remember and whisper_error.is_empty(): _save_file_audio()
 	_whisper_remember = false
 	changed.emit()
+
+func _save_file_audio() -> void:
+	if _remember_file and not whisper_memory.store_mix(local_uri, audio_whisper == 1, file_volume_step):
+		Log.record("file_whisper_save_failed", {"error": whisper_memory.last_error})
 
 func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	if track_id < -1 or not is_finite(volume) or volume < 0.0 or volume > 100.0 or not platform or not media.accepts(media.session_id):
@@ -2365,7 +2416,7 @@ func set_volume_level(value: float) -> bool:
 	return set_audio_options(audio_track_id, clampf(value, 0, 100), value <= 0)
 
 func change_volume(delta: float) -> bool:
-	if system_volume.supported(): return system_volume.request(clampf(system_volume.level() + delta, 0.0, 150.0 if audio_whisper > 0 else 100.0))
+	if system_volume.supported(): return system_volume.request(clampf(system_volume.level() + delta, 0.0, 100.0))
 	return set_audio_options(audio_track_id, clampf(audio_volume + delta, 0.0, 100.0), audio_muted and delta <= 0.0)
 
 func toggle_mute() -> bool:
@@ -2501,9 +2552,7 @@ func set_subtitle_track(track_id: int, remember: bool = true) -> bool:
 	if dual_subtitles.enabled:
 		var track_is_text := subtitle_tracks().any(func(t): return int(t.id) == track_id and SubtitleState.text_codec(str(t.get("codec", ""))))
 		if track_id == dual_subtitles.state.requested_track or not track_is_text: dual_subtitles.set_enabled(false)
-	if remember and listening.enabled:
-		listening.set_option("listening_enabled", false)
-		if not listening.is_cast_source() and listening.memory.remember(local_uri, {"enabled": false}): listening.memory.save()
+	listening.subtitle_selected(track_id, remember)
 	var track: Dictionary = {}
 	for item in _raw_tracks("subtitle"):
 		if int(item.get("id", 0)) == track_id: track = item; break
@@ -2789,6 +2838,11 @@ func _restore_tracks() -> void:
 	_prefer_audio_language()
 	_auto_select_subtitle()
 	dual_subtitles.restore()
+	listening.try_auto_start()
+
+func subtitle_selection_pending() -> bool:
+	return not media.playback.get("details", {}).has("subtitle_tracks") or _subtitle_load_request > 0 \
+		or not _encoding_pending.is_empty() or (_track_restore.has("subtitle") and subtitle_search.state.get("busy") == "list")
 
 ## The default audio id remains eligible while tracks arrive, including after an internal reopen.
 func _prefer_audio_language() -> void:
@@ -3423,6 +3477,12 @@ func reset_stereo_alignment() -> void:
 	commit_stereo_view()
 	changed.emit()
 
+func stage_file_rotation() -> void:
+	if geometry != Geometry.Geometry.FLAT or not _remember_file: return
+	file_rotation = base_screen_rotation
+	_mode_user_changed = true
+	_stereo_view_dirty = true
+
 func commit_stereo_view() -> void:
 	if not _stereo_view_dirty and not _immersive_view_dirty and not _video_aspect_dirty: return
 	_stereo_view_dirty = false
@@ -3645,6 +3705,9 @@ func _apply_packed() -> void:
 
 func _restore_saved_mode(saved: Dictionary) -> void:
 	black_bars.restore(saved.get("manual_trim"))
+	file_rotation = ModeMemory.flat_rotation(saved)
+	cinema.free_rotation = file_rotation
+	screen_rotation = file_rotation if int(saved.geometry) == Geometry.Geometry.FLAT else 0.0
 	mirror_horizontal = saved.get("mirror_horizontal") is bool and saved.mirror_horizontal
 	mirror_vertical = saved.get("mirror_vertical") is bool and saved.mirror_vertical
 	var aspect_preset: Variant = saved.get("video_aspect_preset", "original")
@@ -3773,6 +3836,7 @@ func _remember_mode(user_change: bool = true) -> void:
 	if _multiview_uri == local_uri or bool(mode_memory.lookup(local_uri).get("multiview", false)): mode.multiview = true
 	if mirror_horizontal: mode.mirror_horizontal = true
 	if mirror_vertical: mode.mirror_vertical = true
+	if not is_zero_approx(file_rotation): mode.flat_rotation = file_rotation
 	if black_bars.manual:
 		var m := black_bars.saved
 		mode.manual_trim = [m.x, m.y, m.z, m.w]
@@ -3932,14 +3996,8 @@ func _on_state(id: int, payload: String) -> void:
 		narration.memory.register_usb_identity(local_uri, subtitle_identity)
 		if not early_narration.is_empty() and narration.memory.remember(local_uri, early_narration): narration.memory.save()
 		if _remember_file: narration.reset_source(); narration.reset_source(local_uri)
-		# A user may confirm a choice before Android resolves the stable USB id.
-		var early_whisper := whisper_memory.lookup(local_uri)
-		whisper_memory.register_usb_identity(local_uri, subtitle_identity)
-		if not early_whisper.is_empty() and whisper_memory.remember(local_uri, early_whisper): whisper_memory.save()
+		_register_audio_identity(subtitle_identity)
 		if _remember_file:
-			if _whisper_command == 0:
-				var saved_whisper := whisper_memory.lookup(local_uri)
-				audio_whisper = 1 if saved_whisper.get("enabled", false) else 0; audio_boost_saved = int(saved_whisper.get("boost", 0)); _whisper_restore_pending = audio_whisper > 0
 			_queue_track_restore(track_memory.lookup(local_uri))
 			if _subtitle_timing_key.is_empty():
 				subtitle_delay = float(subtitle_timing.lookup(local_uri).get("delay_seconds", 0.0)); subtitles.set_delay(subtitle_delay); _subtitle_delay_pending = true
@@ -4384,10 +4442,11 @@ func _reopen_after_context_loss(uri: String, title: String, position_ms: int, re
 	var tracks := _capture_track_choices()
 	var narration_state := narration.capture_reopen()
 	var encoding_state := _encoding_choices.duplicate()
-	var listening_state := listening.enabled
+	var listening_state := listening.capture_reopen()
 	var timing := [_subtitle_timing_key, subtitle_delay]
 	var whisper := audio_whisper
-	var boost_mark := audio_boost_saved
+	var audio_step := file_volume_step
+	var touched := _file_audio_touched
 	var whisper_save := _whisper_remember or _whisper_restore_remember
 	var auto_subtitle := _subtitle_auto_pending # An internal reopen keeps an unfinished automatic choice.
 	pip.reopening = true
@@ -4398,14 +4457,16 @@ func _reopen_after_context_loss(uri: String, title: String, position_ms: int, re
 	if reopened:
 		narration.restore_reopen(narration_state)
 		_encoding_choices = encoding_state
-		listening.enabled = listening_state
+		listening.restore_reopen(listening_state)
 		_subtitle_auto_pending = auto_subtitle
 		_queue_track_restore(tracks)
 		_subtitle_timing_key = timing[0]; subtitle_delay = timing[1]; subtitles.set_delay(subtitle_delay); _subtitle_delay_pending = true
 		_remember_file = remember_file
 		_mode_user_changed = mode_user_changed
 		_mode_memory_cleared = mode_memory_cleared
-		audio_whisper = whisper; audio_boost_saved = boost_mark; _whisper_restore_pending = whisper > 0 or whisper_save; _whisper_restore_remember = whisper_save
+		audio_whisper = whisper; file_volume_step = audio_step; _file_audio_touched = touched
+		_whisper_restore_pending = whisper > 0 or audio_step != 0 or whisper_save
+		_whisper_restore_remember = whisper_save
 		_file_permission_persisted = persisted
 		viewing_eye = eye
 		stereo_horizontal = alignment.x
@@ -4718,13 +4779,21 @@ func _sync_subtitle_surface() -> void:
 		rect = _upright_bitmap_rect(rect, _upright_subtitle_size())
 	_subtitle_material.set_shader_parameter("bitmap_subtitle_rect", rect)
 
+## Bounds in the placement plane, before bending the horizontal axis.
+func _rotated_bounds(size: Vector2) -> Vector2:
+	if is_zero_approx(screen_rotation): return size
+	var rotation := deg_to_rad(screen_rotation)
+	return Vector2(curve_span(size, rotation), curve_span(Vector2(size.y, size.x), rotation))
+
+func screen_measurement() -> Vector2:
+	return _rotated_bounds(_flat.size) if cinema.active(self) else _flat.size
+
 func _upright_subtitle_size() -> Vector2:
 	if is_zero_approx(screen_rotation): return _flat.size
-	var rotation := deg_to_rad(screen_rotation)
-	var bounds := Vector2(curve_span(_flat.size, rotation), curve_span(_flat.size, rotation + PI * 0.5))
+	var bounds := _rotated_bounds(_flat.size)
 	if disc.menu_session: return bounds
 	# Quarter turns use the whole picture. At an oblique angle fit an upright rectangle inside it.
-	var span := Vector2(curve_span(bounds, rotation), curve_span(bounds, rotation + PI * 0.5))
+	var span := _rotated_bounds(bounds)
 	return bounds * minf(_flat.size.x / span.x, _flat.size.y / span.y)
 
 func _upright_bitmap_rect(rect: Vector4, screen: Vector2) -> Vector4:
@@ -4761,7 +4830,6 @@ func _pixel_aspect() -> float:
 	return float(media.format.get("pixel_aspect", 1.0))
 
 func _apply_flat_pose() -> void:
-	if cinema.active(self): screen_rotation = 0.0
 	cinema.constrain(self)
 	super._apply_flat_pose()
 	_position_trim()
@@ -4777,8 +4845,9 @@ func set_screen_scale(value: float) -> void:
 	if portrait.active and not is_equal_approx(value, screen_scale): manual_portrait_pose()
 	# Leaving a preset must not move the visible bottom edge before manual resizing.
 	if not screen_preset.is_empty() and cinema.active(self) and cinema.bottom is Transform3D:
-		cinema.height += (screen_frame_height() - _flat.size.y) * 0.5
-		cinema.bottom = cinema.content_bottom(self)
+		var anchor: Transform3D = cinema.content_bottom(self)
+		cinema.height += anchor.origin.y - cinema.bottom.origin.y
+		cinema.bottom = anchor
 	screen_preset = ""
 	super.set_screen_scale(value)
 	if cinema.active(self): _apply_flat_pose()
@@ -4926,15 +4995,21 @@ func portrait_depth_status() -> String:
 	if portrait.enhancement.get("active", false): return I18n.t("Detailed depth")
 	return I18n.t("Preparing the model") if portrait.enhancement.get("reason", "") == "preparing" else I18n.t("Basic depth")
 
+func screen_preset_scale(id: String) -> float:
+	return ScreenPresets.scale_for(id, _rotated_bounds(_screen_base) if cinema.active(self) else _screen_base)
+
+func screen_content_height() -> float:
+	# Trimming masks pixels without moving the original frame.
+	return _rotated_bounds(_screen_base * screen_scale if _trim != Vector4.ZERO else _flat.size).y
+
 func screen_frame_height() -> float:
 	var preset: Dictionary = ScreenPresets.find(screen_preset)
 	if not preset.is_empty(): return float(preset.size.y)
-	return _screen_base.y * screen_scale if _trim != Vector4.ZERO else _flat.size.y
+	return screen_content_height()
 
 func corner_at(origin: Vector3, direction: Vector3) -> int:
 	if alpha_wanted() or chroma.wanted(): return -1
-	var corner := super.corner_at(origin, direction)
-	return -1 if cinema.active(self) and corner >= 2 else corner
+	return super.corner_at(origin, direction)
 
 func _show_handles(index: int) -> void:
 	super._show_handles(-1 if alpha_wanted() or chroma.wanted() else index)
@@ -5060,6 +5135,9 @@ func _show_trim_preview() -> void:
 	_trim_overlay.material_override.set_shader_parameter("selected_edge", black_bars.edge)
 
 func _apply_geometry() -> void:
+	# Immersive roll and the upright picture's orientation do not carry across projections.
+	if (cinema.enabled or not is_zero_approx(file_rotation)) and (geometry == Geometry.Geometry.FLAT) != (_applied_geometry == Geometry.Geometry.FLAT):
+		screen_rotation = file_rotation if geometry == Geometry.Geometry.FLAT else 0.0
 	if black_bars.editing and not trim_available(): black_bars.cancel()
 	if black_bars.automatic or black_bars.editing:
 		var layout := Vector4i(int(media.format.get("width",0)), int(media.format.get("height",0)),
@@ -5077,7 +5155,7 @@ func _apply_geometry() -> void:
 	material.set_shader_parameter("projection_mesh", stream_mesh_active)
 	material.set_shader_parameter("projection_uv_packed", stream_mesh_active and int(_stream_projection.get("stereo_mode", 0)) == 3)
 	if geometry == Geometry.Geometry.FLAT and not ScreenPresets.find(screen_preset).is_empty():
-		super.set_screen_scale(ScreenPresets.scale_for(screen_preset, _screen_base))
+		super.set_screen_scale(screen_preset_scale(screen_preset))
 	# Metadata/aspect changes can alter height after the initial pose was applied.
 	if cinema.active(self): _apply_flat_pose()
 	_apply_stereo_view()
@@ -5245,8 +5323,10 @@ func _process_frame(_delta: float) -> void:
 	if not _tracks_settled():
 		_restore_tracks()
 		_sync_audio_timing()
-	if _whisper_restore_pending and PlatformMethods.supports(platform, "set_mpv_whisper"):
-		set_audio_whisper(audio_whisper, _whisper_restore_remember)
+	if _whisper_restore_pending and PlatformMethods.supports(platform, "set_mpv_file_audio"):
+		_apply_file_audio()
+	if _file_audio_resume and not _whisper_restore_pending:
+		_set_backend_playing(media.session_id, requested_play and not _waiting_first and not mode_transition.active() and not _scrub_hold)
 	if _audio_pending:
 		set_audio_options(audio_track_id, audio_volume, audio_muted)
 	elif prefer_clone_voice and not _clone_applied and clone_voice_track() > 0:
@@ -7222,6 +7302,9 @@ func _count_pair_output(id: int, phase: float) -> void:
 	_pair_output_phase = phase
 	_pair_drawn += Vector2i(1, 1 if phase > 0.0 else 0)
 
+func _output_epoch() -> Array:
+	return [media.session_id, media.generation, server_playback.seek_serial, control.sequence, depth_requested, playback_speed]
+
 ## Counts and their observation time travel together: copy status arrives in snapshots from Android.
 func interpolation_sample(now: int) -> Dictionary:
 	if not picture_quality or not picture_interpolation or local_uri.is_empty() or media.state in ["closed", "failed", "ended"]: return {}
@@ -7234,7 +7317,7 @@ func interpolation_sample(now: int) -> Dictionary:
 	elif media.state == "paused" or not requested_play: state = "paused"
 	elif str(details.get("paused_for_cache", "")) in ["yes", "true"]: state = "buffering"
 	elif media.state != "playing" or _waiting_first or control.pending or control.in_flight > 0 or _scrub_hold: state = "waiting"
-	var sample := {"open": picture_open_id, "epoch": [media.session_id, media.generation, server_playback.seek_serial, depth_requested],
+	var sample := {"open": picture_open_id, "epoch": _output_epoch(),
 		"state": state, "source": str(details.get("container_fps", "")).to_float()}
 	if state != "playing": return sample
 	if depth_requested or _converted_frame_interpolation():
@@ -7245,6 +7328,55 @@ func interpolation_sample(now: int) -> Dictionary:
 		if copy is Dictionary and copy.get("interpolating", false) and copy.has("output_frames"):
 			sample.merge({"total": int(copy.output_frames), "between": int(copy.between), "time": int(copy.sample_ms)})
 	return sample
+
+## Sample only on the menu's existing value pass. A zero rate means that no complete, uninterrupted
+## interval is available. Keep the source and shown dimensions useful even while paused.
+const InterpolationFeedback := preload("res://scripts/interpolation_feedback.gd")
+var _bar_epoch: Array = []
+var _bar_frames := 0
+var _bar_time := 0
+var _bar_sampled := 0
+var _bar_fps := 0
+
+func menu_output_fps(feedback: InterpolationFeedback, now := Time.get_ticks_msec()) -> int:
+	var details: Dictionary = media.playback.get("details", {})
+	if not _quality_wanted() or not requested_play or media.state != "playing" or _waiting_first or _scrub_hold or control.pending or control.in_flight > 0 \
+			or str(details.get("paused_for_cache", "")) in ["yes", "true"]:
+		_bar_epoch.clear()
+		return 0
+	var epoch := _output_epoch()
+	if picture_interpolating():
+		_bar_epoch.clear()
+		return feedback.output_fps(picture_open_id, epoch, now)
+	var at := now
+	var total := media.frame_counter
+	if _binding.layer:
+		var copy: Variant = media.playback.get("layer_copy")
+		if copy is Dictionary and copy.has("output_frames") and copy.has("sample_ms"):
+			# Count new frames, not repeated swaps of a held picture.
+			epoch.append("copy")
+			total = int(copy.output_frames)
+			at = int(copy.sample_ms)
+		else:
+			# Direct decoder surfaces report estimated frame numbers and drops in the MPV snapshot.
+			epoch.append("layer")
+			total = presented_frames()
+			at = int(details.get("observed_monotonic_ns", 0)) / 1000000
+	if at <= 0 or total <= 0:
+		_bar_epoch.clear()
+		return 0
+	var elapsed := at - _bar_time
+	if epoch != _bar_epoch or total < _bar_frames or elapsed < 0 or elapsed > 2200 or now - _bar_sampled > 2200:
+		_bar_fps = 0
+	elif elapsed < 900:
+		return _bar_fps if now - _bar_sampled < 1500 else 0
+	else:
+		_bar_fps = roundi((total - _bar_frames) * 1000.0 / elapsed)
+	_bar_epoch = epoch
+	_bar_frames = total
+	_bar_time = at
+	_bar_sampled = now
+	return _bar_fps
 
 func _pair_interpolation_report() -> Dictionary:
 	return {"active": _pair_frame >= 0, "drawn": _pair_drawn.x, "between": _pair_drawn.y, "delay_ms": _pair_delay_ms,
@@ -7448,10 +7580,11 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	var tracks := _capture_track_choices()
 	var narration_state := narration.capture_reopen()
 	var encoding_state := _encoding_choices.duplicate()
-	var listening_state := listening.enabled
+	var listening_state := listening.capture_reopen()
 	var timing := [_subtitle_timing_key, subtitle_delay]
 	var whisper := audio_whisper
-	var boost_mark := audio_boost_saved
+	var audio_step := file_volume_step
+	var touched := _file_audio_touched
 	var whisper_save := _whisper_remember or _whisper_restore_remember
 	Log.record("video_layer_reopen", {"layer": layer, "trigger": trigger, "position_ms": position, "alpha": alpha_requested,
 		"depth": depth_requested, "geometry": geometry, "compatible": media.playback.get("layer_compatible", true),
@@ -7474,8 +7607,10 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	if capture_reopened:
 		narration.restore_reopen(narration_state)
 		_encoding_choices = encoding_state
-		listening.enabled = listening_state
-		audio_whisper = whisper; audio_boost_saved = boost_mark; _whisper_restore_pending = whisper > 0 or whisper_save; _whisper_restore_remember = whisper_save
+		listening.restore_reopen(listening_state)
+		audio_whisper = whisper; file_volume_step = audio_step; _file_audio_touched = touched
+		_whisper_restore_pending = whisper > 0 or audio_step != 0 or whisper_save
+		_whisper_restore_remember = whisper_save
 		_subtitle_auto_pending = auto_subtitle
 		_queue_track_restore(tracks)
 		_subtitle_timing_key = timing[0]; subtitle_delay = timing[1]; subtitles.set_delay(subtitle_delay); _subtitle_delay_pending = true

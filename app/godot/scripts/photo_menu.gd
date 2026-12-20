@@ -359,6 +359,11 @@ func _draw_splat_controls() -> void:
 	_round(PHOTO_SPLAT, "cube", right, .065, true, false,
 		person_tip if cutout else I18n.t("Turn the whole photo into a 3D model without a download"))
 
+func _draw_layout_choice(layout: int, text: String, enabled: bool) -> void:
+	_round(PHOTO_LAYOUT, LAYOUT_ICONS[layout], Vector2(_bar_action_x(PHOTO_LAYOUT), 0.215), 0.08, enabled, false, I18n.t("Photo layout"))
+	var caption := _label(text, Vector3(_bar_action_x(PHOTO_LAYOUT), 0.15, 0.004), 12)
+	caption.modulate = MUTED
+
 func _draw_bar() -> void:
 	if _state.get("archive_mode", false): _gallery_open = false
 	_set_backdrop(Vector2(1.16, 0.27), Vector2.ZERO)
@@ -412,18 +417,19 @@ func _draw_bar() -> void:
 	if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): action_requested.emit("music_toggle"))
 	music_quick.draw(PHOTO_AUDIO, Vector2(_bar_action_x(PHOTO_AUDIO), 0.215), _state)
 	var layout := clampi(int(_state.get("layout", 0)), 0, 4)
-	_round(PHOTO_LAYOUT, LAYOUT_ICONS[layout], Vector2(_bar_action_x(PHOTO_LAYOUT), 0.215), 0.08, has_selection and not portrait, false, I18n.t("Photo layout"))
 	var layout_caption := I18n.t("Portrait passthrough" if portrait else Photo.Gallery.NAMES[layout])
 	if layout == 2 and not portrait: layout_caption += " · " + I18n.t(["1 row", "2 rows", "3 rows"][clampi(int(_state.get("wall_rows", 1)), 1, 3) - 1])
 	if layout == 4: layout_caption += " · " + I18n.t("Right to left" if _state.get("magazine_rtl", false) else "Left to right")
-	var caption := _label(layout_caption, Vector3(_bar_action_x(PHOTO_LAYOUT), 0.15, 0.004), 12)
-	caption.modulate = MUTED
+	_draw_layout_choice(layout, layout_caption, has_selection and not portrait)
 	if layout in [2,3] and not portrait and not _depth_open and int(_state.get("gallery_focus", -1)) < 0:
 		_round(PHOTO_SHUFFLE, "photo_batch" if layout == 2 else "dice", Vector2(_bar_action_x(PHOTO_SHUFFLE), 0.215), 0.08, has and not swapping, false, I18n.t("Next group" if layout == 2 else "Shuffle memories"))
 	if portrait or int(_state.get("gallery_focus", -1)) >= 0:
 		_round(PHOTO_RETURN, "up", Vector2(_bar_action_x(PHOTO_RETURN), 0.215), 0.08, true, false, I18n.t("Back"))
 	_expand_bar_action_hits()
 	_place_device_status(Vector2(0, -0.175))
+	_draw_photo_options()
+
+func _draw_photo_options() -> void:
 	if _layout_open:
 		_draw_layouts()
 	elif _mode_open:

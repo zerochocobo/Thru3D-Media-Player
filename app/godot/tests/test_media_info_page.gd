@@ -76,6 +76,23 @@ func run() -> void:
 	check(lines(page, "Audio") == ["Japanese · AAC · 2.0 · 48 kHz", "Director s cut · English · E-AC-3 · 5.1 → Stereo audio · 48 kHz*"], "Only the active track shows actual output")
 	check(lines(page, "Subtitles") == ["Chinese · SRT · External*", "Track 4 · PGS · Embedded"], "Subtitle tracks")
 	check(not MediaPage_key_changes(state), "The page's key ignores the moving position")
+	var bar := state.merged({"has_video":true, "output_fps":60, "alpha_mask_fps":18, "picture_quality":true, "picture_quality_available":true})
+	check(Page.video_bar_caption(bar) == "7680×3840  59.94 fps   →   3840×1920  60 fps", "Bar keeps exact source rate and uses video output, not masks")
+	bar.shown_picture = {"size":[7680,3840]}
+	for fps in [0,59,60,61]:
+		bar.output_fps = fps
+		check(Page.video_bar_caption(bar) == "7680×3840  59.94 fps", "No duplicate group from a one-frame difference")
+	bar.output_fps = 30
+	check(Page.video_bar_caption(bar).ends_with("→   7680×3840  30 fps"), "A change in rate alone is visible")
+	bar.media_details = {"video_stream":{"width":12, "fps":NAN}, "container_fps":"23.976024"}
+	bar.media_format = {"width":1920, "height":1080}
+	bar.shown_picture = {"size":[1920,1080], "for_3d":true}
+	bar.output_fps = 0
+	check(Page.video_bar_caption(bar) == "1920×1080  23.976 fps   →   Per eye 1920×1080", "Per eye even at full size, with no invented rate")
+	bar.shown_picture = {"size":[0,0]}
+	check(Page.video_bar_caption(bar) == "1920×1080  23.976 fps", "Dimensions pending")
+	for patch in [{"cast":{"live_mirror":true}}, {"error":"failed"}, {"has_video":false}, {"picture_quality":false}, {"picture_quality_available":false}]:
+		check(Page.video_bar_caption(bar.merged(patch, true)).is_empty(), "No stale stream on an inactive bar")
 
 	var many := []
 	for id in range(1, 12): many.append({"id": id, "codec": "aac"})
@@ -89,6 +106,7 @@ func run() -> void:
 		{"title": null, "source_uri": 5, "shown_picture": 7, "media_format": "y"}]:
 		page = Page.video_page(broken)
 		check(page is Dictionary and page.has("left") and page.has("right"), "Broken state still makes a page: %s" % str(broken).left(60))
+		check(Page.video_bar_caption(broken.merged({"has_video":true, "picture_quality":true, "picture_quality_available":true})).is_empty(), "Missing data leaves the bar empty")
 	check(rows(Page.video_page({})).keys() == ["Stereo"], "An empty state says only the layout it is shown in")
 
 	# EXIF: IFD0 Make/Model/pointer to the EXIF table, EXIF table exposure/aperture/ISO/time/focal/lens, GPS pointer.

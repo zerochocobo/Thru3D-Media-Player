@@ -55,7 +55,8 @@ internal class PcKeyboard(
         if (vk !in 1..255 || (down && !focused)) return
         val changed = if (down) panel.add(vk) else panel.remove(vk)
         if (!changed) return
-        var modifiers = if (vk in 0x21..0x28 || vk == 0x2d || vk == 0x2e) 16 else 0
+        // Match the physical keyboard's extended flag for navigation, right Ctrl and right Alt.
+        var modifiers = if (vk in 0x21..0x28 || vk == 0x2d || vk == 0x2e || vk == 0xa3 || vk == 0xa5) 16 else 0
         for (key in panel) modifiers = modifiers or modifier(key)
         send(vk, down, modifiers)
     }

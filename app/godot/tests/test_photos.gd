@@ -208,7 +208,13 @@ func _run() -> void:
 	# Exercise app-level routing, preserving separate video controls and screen settings.
 	var main := Main.new()
 	main.settings_path = folder.path_join("settings.cfg")
+	var modern := OS.get_cmdline_user_args().has("modern")
+	if modern:
+		var layout := ConfigFile.new()
+		layout.set_value("ui", "layout", "modern")
+		check(layout.save(main.settings_path) == OK, "Initialize modern photo fixture")
 	root.add_child(main)
+	check(main.ui_prefs.modern() == modern, "Exercise the requested layout")
 	check(main.video.depth_strength == .5 and main.photo.depth_strength == 1.0, "Fresh settings use independent video 50% and photo 100% defaults")
 	var legacy_strength := ConfigFile.new()
 	legacy_strength.set_value("video", "depth_strength", 2.0)
@@ -368,7 +374,11 @@ func _run() -> void:
 	var static_restart := Main.new(); static_restart.settings_path = main.settings_path; root.add_child(static_restart)
 	check(not static_restart.photo.spatial_preferred and is_equal_approx(static_restart.photo.depth_strength,1.5) and is_equal_approx(static_restart.video.depth_strength,1.9),
 		"Restart independently restores the video and static-photo strengths committed by their controls")
-	static_restart.queue_free(); await process_frame
+	# Let deferred startup attach the PC screen and co-watch people before
+	# tearing down each restart, including when resumed by a timer.
+	await process_frame
+	static_restart.queue_free()
+	await process_frame
 	main._on_library_chosen(sample, "demo.jpg")
 	await settle(main.photo)
 	main._on_photo_action("stereo_2d")
@@ -391,7 +401,9 @@ func _run() -> void:
 	check(restored.photo.mode_lock.geometry == 3 and restored.video.mode_lock.is_empty(), "Restart restores panorama photo lock without locking videos")
 	main._on_photo_action("lock_mode"); saved.load(main.settings_path)
 	check(saved.get_value("photo", "mode_lock").is_empty(), "Unlock is saved across restarts")
+	await process_frame
 	restored.queue_free()
+	await process_frame
 	# Opaque server identities use the existing image viewer and its 3D controls.
 	var server_photo := "medialib://fixture/photo/1"
 	host.source_paths[server_photo] = paths[0]
@@ -409,6 +421,8 @@ func _run() -> void:
 	check(named_mode.stereo_sbs and named_mode.geometry == 1, "Server original filename supplies stereo/projection hints independently of its display title")
 	main.queue_free(); library.queue_free(); menu.queue_free(); photo.queue_free()
 	await process_frame
+	for instance in [static_restart, restored, main, library, menu, photo]:
+		check(not is_instance_valid(instance), "Photo test owner released before quit")
 	for failure in failures: push_error(failure)
 	print("Photo regression: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

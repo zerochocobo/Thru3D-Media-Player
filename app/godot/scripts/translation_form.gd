@@ -29,7 +29,7 @@ const FIELDS := ["host", "port", "model", "key"]
 const LIMITS := {"host": 300, "port": 5, "model": 120, "key": 512}
 const TAG := "translation_form_"
 const ICONS := {"microsoft": "translate", "ollama": "desktop", "custom": "edit"}
-const CAPTIONS := {"microsoft": "Built in", "ollama": "Models on your computer", "custom": "OpenAI-compatible"}
+const CAPTIONS := {"microsoft": "Built in · No key needed", "ollama": "Models on your computer", "custom": "OpenAI-compatible"}
 const RESULTS := {"timeout": "Timed out", "limit": "Rate limited", "key": "Key rejected", "network": "No connection", "other": "Service error"}
 ## Live captions hand a batch on after this long (live_interpretation.gd).
 const LIVE_WAIT_MS := 4000
@@ -86,7 +86,7 @@ static func label(id: String) -> String:
 ## A service with an address of its own does not ask for one.
 func address_shown() -> bool:
 	var base := str(Protocol.PRESETS[provider].base)
-	return base.is_empty() or str(Service.profile(provider).base_url) != base
+	return base.is_empty() or str(draft.get("imported", Service.profile(provider)).base_url) != base
 
 func key_shown() -> bool: return provider != "ollama"
 
@@ -96,18 +96,19 @@ func _default_path() -> String: return str(Protocol.PRESETS[provider].get("addre
 func _host_text(parts: Dictionary) -> String:
 	return str(parts.host) + (str(parts.path) if str(parts.path) != _default_path() else "")
 
-func open(id: String) -> void:
+func open(id: String, imported: Dictionary = {}, imported_key: String = "") -> void:
 	provider = id
-	if not drafts.has(id):
+	if not drafts.has(id) or not imported.is_empty() or not imported_key.is_empty():
 		# Each service opens as it was saved; one never set up, as its preset starts.
-		var saved: Dictionary = Service.profile(id)
+		var saved: Dictionary = Service.profile(id) if imported.is_empty() else imported
 		var parts := Protocol.split_base(str(saved.base_url), id)
 		drafts[id] = {"https": parts.https, "host": _host_text(parts), "port": str(parts.port), "path": str(parts.path), "scheme_set": not str(parts.host).is_empty(),
-			"model": str(saved.model), "key": ""}
+			"model": str(saved.model), "key": imported_key}
+		if not imported.is_empty(): drafts[id].imported = imported
 	draft = drafts[id]
 	status = ""; revealed = false; shift = false; symbols = false; busy = ""; _resume = false
 	# The first thing still to fill in takes the keyboard.
-	field = "host" if address_shown() and str(draft.host).is_empty() else ("key" if key_shown() and bool(Protocol.PRESETS[id].key) and _saved_key().is_empty() else ("host" if address_shown() else "model"))
+	field = "host" if address_shown() and str(draft.host).is_empty() else ("key" if key_shown() and bool(Protocol.PRESETS[id].key) and str(draft.key).is_empty() and _saved_key().is_empty() else ("host" if address_shown() else "model"))
 	_begin_input()
 
 ## Leaving the form: what was typed stays in `drafts`.
@@ -119,12 +120,13 @@ func close() -> void:
 
 func _cancel() -> void:
 	if is_instance_valid(_request): _request.cancel_request()
-	busy = ""
+	busy = ""; _candidate = {}
 
 ## The key already saved goes only to the service and the host it was saved for.
 func _saved_key() -> String:
 	var kept := str(Service.keys.get(provider, ""))
-	if kept.is_empty() or not address_shown(): return kept
+	if kept.is_empty(): return ""
+	if not address_shown(): return kept if str(Service.profile(provider).base_url) == str(Protocol.PRESETS[provider].base) else ""
 	var typed := Protocol.split_base(Protocol.normalize_base(str(draft.host), provider, _chosen()), provider)
 	return kept if str(typed.host) == str(Protocol.split_base(str(Service.profile(provider).base_url), provider).host) else ""
 
@@ -243,6 +245,8 @@ func submit() -> void:
 
 func _send(kind: String, key: String) -> void:
 	var incoming := {"mode": "llm", "provider": provider, "base_url": _base(), "model": str(draft.model)}
+	# Imported options stay in the draft until this exact model and credential pass.
+	incoming.merge(draft.get("imported", {}))
 	var start: Dictionary = Service.config.duplicate()
 	start.provider = provider; start.merge(Service.profile(provider), true)
 	var config := Protocol.merge_config(start, incoming)
@@ -258,7 +262,7 @@ func _send(kind: String, key: String) -> void:
 		menu.add_child(_request)
 		_request.request_completed.connect(reply)
 	_request.timeout = (Protocol.THINKING_WAIT if _thinks else TEST_WAIT) if kind == "test" else 15.0
-	var proxy := Service.proxy_for(url).rsplit(":", true, 1)
+	var proxy := Service.proxy_for(url, str(config.proxy)).rsplit(":", true, 1)
 	if proxy.size() == 2 and proxy[1].is_valid_int():
 		_request.set_http_proxy(proxy[0], int(proxy[1])); _request.set_https_proxy(proxy[0], int(proxy[1]))
 	else:
@@ -295,7 +299,9 @@ func reply(outcome: int, code: int, _headers: PackedStringArray, body: PackedByt
 			# A model that is not installed, a wrong path: the service says which.
 			var said := Protocol.error_text(text, key)
 			status = "HTTP %d" % code + (" · " + said if not said.is_empty() else "")
-		if reason == "key": field = "key"
+		if reason == "key":
+			if kind == "test": Service.reject_key(_candidate.config, key)
+			field = "key" if key_shown() else "host"
 	elif kind == "models":
 		models = Protocol.parse_models(text)
 		if models.is_empty():
@@ -326,9 +332,7 @@ func reply(outcome: int, code: int, _headers: PackedStringArray, body: PackedByt
 
 ## The test passed: only now do the service, its address, its model and its key become the settings.
 func _save(took: int) -> void:
-	var typed := Protocol.clean_key(str(draft.key))
-	# A key saved for another service or another host is not carried over to this one.
-	var stored := Service.apply(_candidate.incoming, typed if not typed.is_empty() else (null if not _saved_key().is_empty() else ""))
+	var stored := Service.accept_test(_candidate.incoming, str(_candidate.key))
 	var settings: RefCounted = _owner.get_ref()
 	if not stored:
 		_say("Could not save the key"); return
@@ -336,10 +340,15 @@ func _save(took: int) -> void:
 	result = "%s · %s · %.1f s" % [label(provider), I18n.t("Working"), took / 1000.0]
 	if _thinks: result += " · " + I18n.t("Thinks: suited to whole films")
 	elif took > LIVE_WAIT_MS: result += " · " + I18n.t("live captions wait only 4 s")
-	drafts.erase(provider); draft = {}
+	var imported := draft.has("imported")
+	var file_key := imported and not str(draft.key).is_empty()
+	drafts.erase(provider); draft = {}; _candidate = {}
 	if settings != null:
 		settings._changed()
-		if settings.page == "form": settings.page = "settings"
+		if imported:
+			settings.page = "file"
+			settings.notice = "The file holds your key as plain text: delete it now" if file_key else "Settings imported"
+		elif settings.page == "form": settings.page = "settings"
 
 func pick(id: String) -> void:
 	draft.model = id
@@ -414,12 +423,14 @@ func _line(text: String, tone: Color) -> void:
 
 func _draw_services() -> void:
 	var config: Dictionary = Service.config
-	var own: bool = config.mode == "llm"
-	_line(result, menu.ACCENT)
+	var active := Service.choice()
+	var own := Service.ready()
+	if active.is_empty(): _line(I18n.t("Select Microsoft or test and save a service"), UiTheme.color("warning"))
+	else: _line(result, menu.ACCENT)
 	var ids := services()
 	for k in ids.size():
 		var id: String = ids[k]
-		var used: bool = (id == "microsoft" and not own) or (own and id == config.provider)
+		var used: bool = id == active
 		var ready: bool = id != "microsoft" and not used and Service.saved(id)
 		menu._button(CARD + k, label(id), Vector2(-0.155 + (k % 2) * 0.65, 0.255 - (k / 2) * 0.157), Vector2(0.62, 0.144))
 		menu._lit(used)
@@ -428,12 +439,11 @@ func _draw_services() -> void:
 		var name: Label3D = node.get_child(0)
 		name.position = Vector3(-0.2, 0.016, 0.004); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		menu._icon(str(ICONS.get(id, "cloud")), Vector3(-0.255, 0, 0.004), 0.05, card.foreground, node)
-		var caption := I18n.t(str(CAPTIONS.get(id, "")))
+		var caption := I18n.t(str(CAPTIONS.get(id, "Requires your API key")))
 		var tone: Color = menu.MUTED
 		if used:
-			caption = I18n.t("In use") + (" · " + str(config.model) if own and not str(config.model).is_empty() else ""); tone = menu.ACCENT
-			if own and not Service.missing().is_empty():
-				caption = I18n.t("Not finished: subtitles go to Microsoft"); tone = UiTheme.color("warning")
+			caption = I18n.t("In use") + " · " + (str(config.model) if own else I18n.t("Built in · No key needed"))
+			tone = menu.ACCENT
 			menu._icon("check", Vector3(0.265, 0, 0.004), 0.036, tone, node)
 		elif ready:
 			# Saved: one press uses it; the pencil opens its form.
@@ -441,6 +451,11 @@ func _draw_services() -> void:
 			caption = I18n.t("Saved") + " · " + str(profile.model)
 			menu._button(EDIT + k, "", Vector2(0.255, 0), Vector2(0.075, 0.075), true, "edit", false, node)
 			menu._tips[EDIT + k] = I18n.t("Edit")
+		elif id != "microsoft" and Service.profiles.has(id):
+			if Service.key_invalid and id == config.provider:
+				caption = I18n.t("Key rejected"); tone = UiTheme.color("warning")
+			elif Service.keys.has(id) or (not Protocol.PRESETS[id].key and not str(Service.profile(id).base_url).is_empty()):
+				caption = I18n.t("Test required"); tone = UiTheme.color("warning")
 		if caption.is_empty(): name.position.y = 0
 		else:
 			var note: Label3D = menu._label(menu._fit_title(caption, "", 0.38 if ready else 0.43, menu.TEXT_AUX), Vector3(-0.2, -0.022, 0.004), menu.TEXT_AUX, node)
@@ -553,14 +568,10 @@ func _choose(target: int) -> bool:
 	if target >= CARD and target < CARD + ids.size():
 		var id: String = ids[target - CARD]
 		result = ""
-		if id == "microsoft":
-			if Service.config.mode != "microsoft":
-				Service.apply({"mode": "microsoft"}); settings._changed()
-		elif Service.saved(id) and not (Service.config.mode == "llm" and Service.config.provider == id):
-			# Set up before and tested then: it comes back as it was, nothing to type.
-			Service.apply({"mode": "llm", "provider": id}); settings._changed()
-			result = label(id) + " · " + I18n.t("In use") + " · " + str(Service.config.model)
-		else:
+		if Service.choose(id):
+			settings._changed()
+			if id != "microsoft": result = label(id) + " · " + I18n.t("In use") + " · " + str(Service.config.model)
+		elif id != "microsoft":
 			settings.page = "form"; open(id)
 	elif target >= EDIT and target < EDIT + ids.size() and ids[target - EDIT] != "microsoft":
 		result = ""; settings.page = "form"; open(ids[target - EDIT])

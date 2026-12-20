@@ -48,10 +48,11 @@ func draw() -> void:
 	var add := slots.size() < 3
 	var count := slots.size() + int(add)
 	var width := count * 0.105 + 0.025
-	var panel: MeshInstance3D = menu._quad(Vector2(width, 0.098), Vector3(-0.28, 0.33, 0.001), menu.PANEL, 10)
+	var x := clampf(menu._pip_button_x(), -0.58 + width * 0.5, 0.58 - width * 0.5)
+	var panel: MeshInstance3D = menu._quad(Vector2(width, 0.098), Vector3(x, 0.33, 0.001), menu.PANEL, 10)
 	menu.add_child(panel); menu._decorations.append(panel); menu._block_rays(panel, panel.mesh.size)
 	for i in count:
-		var centre := Vector2(-0.28 + (i - (count - 1) * 0.5) * 0.105, 0.33)
+		var centre := Vector2(x + (i - (count - 1) * 0.5) * 0.105, 0.33)
 		if i >= slots.size():
 			menu._round(ADD, "plus", centre, 0.072, true, false, I18n.t("Add picture in picture window"))
 			continue

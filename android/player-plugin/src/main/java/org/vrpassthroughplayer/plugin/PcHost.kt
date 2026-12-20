@@ -131,6 +131,31 @@ internal class PcPendingVerification(private val ip: String, private val port: I
         identity.takeIf { operation == "probe" && address == ip && httpPort == port }
 }
 
+// /cancel is host-wide. Only the verified app list or the live stream can supply
+// its target. A delayed confirmation must not apply to a newer connection.
+internal object PcQuit {
+    fun target(result: JSONObject, epoch: Int, confirmed: Int): JSONObject? {
+        if (confirmed != epoch || result.optInt("epoch", -1) != epoch) return null
+        if (result.optString("state") !in listOf("playing", "apps")) return null
+        val running = result.optInt("running")
+        if (running <= 0) return null
+        return JSONObject().put("ip", result.getString("ip")).put("port", result.getInt("port"))
+            .put("app", running)
+    }
+
+    fun end(appId: Int, verify: () -> JSONObject, cancel: () -> JSONObject) {
+        fun running() = verify().optString("currentgame").toIntOrNull()?.takeIf { it >= 0 }
+            ?: throw PcProblem("protocol", "invalid_currentgame")
+        if (appId <= 0) throw PcProblem("quit", "invalid_target")
+        val current = running()
+        if (current == 0) return
+        if (current != appId) throw PcProblem("busy", "app_changed")
+        // Some hosts acknowledge the request even if the application is still running.
+        if (cancel().optString("cancel") != "1") throw PcProblem("quit", "cancel_refused")
+        if (running() != 0) throw PcProblem("quit", "still_running")
+    }
+}
+
 internal class PcHost(val ip: String, val port: Int, private val saved: JSONObject? = null,
                       private val trace: PcTrail.Attempt? = null, pending: JSONObject? = null) {
     init {
@@ -151,7 +176,7 @@ internal class PcHost(val ip: String, val port: Int, private val saved: JSONObje
     @Volatile private var current: HttpURLConnection? = null
     private val stop = CountDownLatch(1)
     private val cancelled get() = stop.count == 0L
-    fun cancel() { stop.countDown(); current?.disconnect() }
+    fun abortRequest() { stop.countDown(); current?.disconnect() }
 
     fun pendingVerification(problem: PcProblem): PcPendingVerification? {
         if (saved != null || cancelled || identity.has("uid") || !identity.has("peer")) return null
@@ -401,6 +426,14 @@ internal class PcHost(val ip: String, val port: Int, private val saved: JSONObje
             if (appId > 0) result.put(JSONObject().put("id",appId).put("name",item.optString("AppTitle").take(64)))
         }
         return result
+    }
+
+    fun quit(appId: Int, stillCurrent: () -> Boolean) {
+        if (saved == null) throw PcProblem("unpaired")
+        PcQuit.end(appId, ::verified) {
+            if (!stillCurrent()) throw PcProblem("cancelled")
+            xml("cancel", true)
+        }
     }
 
     fun launch(info: JSONObject, appId: Int, width: Int, height: Int, bitrate: Int, resume: Boolean, hevc: Boolean): Int {

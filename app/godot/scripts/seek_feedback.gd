@@ -10,6 +10,8 @@ const MIN_VISIBLE := 0.6
 const FADE_SECONDS := 0.25
 var phase := ""
 var owner := ""
+## Keep the initiating device through the centred sample, when the external axis is zero.
+var external := false
 var input := ""
 var action_id := ""
 var source_uri := ""
@@ -38,6 +40,7 @@ var coarse := false
 func begin(sample: Dictionary, hand: String, axis: String, step: int, id: String = "") -> void:
 	if phase == "preview" or not sample.get("active", false) or int(sample.get("duration_ms", 0)) <= 0: return
 	phase = "preview"; owner = hand; input = axis; action_id = id
+	external = bool(sample.get("external", false))
 	source_uri = str(sample.uri); sequence = int(sample.sequence)
 	duration_ms = int(sample.duration_ms); origin_ms = int(sample.position_ms)
 	step_ms = step; target_ms = clampi(origin_ms + step, 0, duration_ms - 1)
@@ -106,7 +109,7 @@ func cancel_preview() -> void:
 	if phase == "preview": clear()
 
 func clear() -> void:
-	phase = ""; owner = ""; action_id = ""
+	phase = ""; owner = ""; action_id = ""; external = false
 
 func snapshot() -> Dictionary:
 	if phase.is_empty(): return {}

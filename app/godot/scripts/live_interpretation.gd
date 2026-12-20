@@ -1,4 +1,8 @@
 extends RefCounted
+
+## Automatic starts have no menu click to refresh the displayed switch.
+signal auto_started
+
 const Methods := preload("res://scripts/platform_methods.gd")
 const Protocol := preload("res://scripts/comic_translation_protocol.gd")
 const TranslationClient := preload("res://scripts/comic_translation.gd")
@@ -11,6 +15,7 @@ const WorkGate := preload("res://scripts/translation_work_gate.gd")
 const Service := preload("res://scripts/translation_service.gd")
 const Settings := preload("res://scripts/translation_settings.gd")
 const SECTION := "live_interpretation"
+const AUTO_START_MODES := ["off", "missing", "always"]
 const FAILURES := ["listening_error", "unsupported_audio", "source_busy", "source_error", "audio_error"]
 const Model := preload("res://scripts/listening_model.gd")
 const Packs := preload("res://scripts/listening_packs.gd")
@@ -22,6 +27,10 @@ const EXTRA_LANGS := [{"value":"ko","label":"Korean"}, {"value":"yue","label":"C
 var video: Node3D
 var memory := Memory.new()
 var enabled := false
+var auto_start := "off"
+var translation_only := true
+# A new video's preference, pending track discovery or already running. A manual choice supersedes it.
+var _auto_mode := "off"
 var model: Model
 var packs: Packs
 var _downloaded := []
@@ -115,7 +124,8 @@ func _refresh_installation() -> void:
 	_has_files = _installed or model.has_files()
 
 func model_state() -> Dictionary:
-	return {"listening_model_available": model != null and not is_cast_source(), "listening_model":backend(),
+	return {"listening_auto_start": auto_start, "listening_translation_only": translation_only,
+		"listening_model_available": model != null and not is_cast_source(), "listening_model":backend(),
 		"listening_pack_action":_pack_action, "listening_pack_code":_pack_code, "listening_packs":_downloaded,
 		"listening_pack_files":_pack_files, "listening_cast":is_cast_source(),
 		"listening_model_action":_action, "listening_model_error":model.states.get(Model.ID,{}).get("error","") if model else "",
@@ -357,6 +367,10 @@ func _init(owner: Node3D) -> void:
 	translator.llm_allowed = true; translator.use = "live"
 
 func load_settings(settings: ConfigFile) -> void:
+	var mode: Variant = settings.get_value(SECTION, "auto_start", "off")
+	auto_start = mode if mode is String and mode in AUTO_START_MODES else "off"
+	var display: Variant = settings.get_value(SECTION, "translation_only", true)
+	translation_only = display if display is bool else true
 	var old := str(settings.get_value(SECTION, "source", "ja"))
 	_languages = {BUILTIN:old if supports_language(BUILTIN, old) else "ja"}
 	var last := str(settings.get_value(SECTION, "sense_source", ""))
@@ -380,16 +394,16 @@ func save(settings: ConfigFile, remember_activation: bool = true) -> void:
 	if _languages.has(SENSE): settings.set_value(SECTION,"sense_source",_languages[SENSE])
 	settings.set_value(SECTION,"model",preferred)
 	settings.set_value(SECTION,"model_offered",offered)
-	for key in ["target", "lead"]: settings.set_value(SECTION, key, get(key))
+	for key in ["target", "lead", "auto_start", "translation_only"]: settings.set_value(SECTION, key, get(key))
 	if settings.has_section_key(SECTION, "enabled"): settings.erase_section_key(SECTION, "enabled")
-	if remember_activation and not is_cast_source() and memory.remember(_source, {"enabled": enabled}): memory.save()
+	if remember_activation and _auto_mode == "off" and not is_cast_source() and memory.remember(_source, {"enabled": enabled}): memory.save()
 
 ## The renderer clears ownership before closing its player. Keep the old source
 ## ephemeral until reset_source, including any pending save in that interval.
 func is_cast_source() -> bool:
 	return _cast_token > 0 or video.cast_token > 0
 
-func reset_source(uri: String = "") -> void:
+func reset_source(uri: String = "", allow_auto: bool = true) -> void:
 	if is_mirror() and Methods.supports(video.platform, "airplay_receiver_captions"):
 		video.platform.airplay_receiver_captions(_cast_token, "")
 	var token := int(video.cast_token) if not uri.is_empty() else 0
@@ -406,7 +420,61 @@ func reset_source(uri: String = "") -> void:
 		_cast_language = ""
 		if _action != "loading": _action = ""
 		if _pack_action != "loading": _pack_action = ""
-	if not same: enabled = not is_cast_source() and bool(memory.lookup(uri).get("enabled", false))
+		var saved := {} if uri.is_empty() or is_cast_source() else memory.lookup(uri)
+		enabled = saved.get("enabled", false)
+		_auto_mode = "off"
+		if allow_auto and not uri.is_empty() and not is_cast_source() and auto_start != "off":
+			# A saved On overrides missing-only, but still uses the selected service exclusively.
+			if enabled: _auto_mode = "always"
+			elif saved.is_empty(): _auto_mode = auto_start
+		translator.llm_only = enabled and _auto_mode != "off" and Service.config.mode == "llm"
+
+func capture_reopen() -> Dictionary:
+	return {"enabled": enabled, "auto_mode": _auto_mode, "llm_only": translator.llm_only}
+
+func restore_reopen(state: Dictionary) -> void:
+	enabled = state.enabled
+	_auto_mode = state.auto_mode
+	translator.llm_only = state.llm_only
+
+static func needs_translation(language: String, destination: String) -> bool:
+	return not destination.is_empty() and Protocol.listening_language(language) != destination
+
+## Called after the player's saved track and language preferences have had first choice.
+func try_auto_start() -> void:
+	if _auto_mode == "off" or enabled or is_cast_source() or not available(): return
+	if _auto_mode == "missing":
+		if video.dual_subtitles.primary_id() > 0:
+			_auto_mode = "off"
+			return
+		if video.subtitle_selection_pending(): return
+	var own_model: bool = Service.config.mode == "llm"
+	if (own_model and needs_translation(source, target) and not Service.ready()) or (backend() == SENSE and not _installed) \
+			or (backend() == BUILTIN and _needs_pack(source)):
+		_auto_mode = "off"
+		return
+	enabled = true
+	translator.llm_only = own_model
+	_reset_output()
+	auto_started.emit()
+	video.changed.emit()
+
+## A late sidecar can replace automatic captions without writing a per-film opt-out.
+func subtitle_selected(track_id: int, manual: bool) -> void:
+	if not manual and (_auto_mode != "missing" or track_id <= 0): return
+	_auto_mode = "off"
+	if not enabled: return
+	set_option("listening_enabled", false)
+	if manual and not is_cast_source() and memory.remember(_source, {"enabled": false}): memory.save()
+
+## Switching providers is explicit. A failure or cooldown never changes the selected service.
+func choose_service(id: String) -> bool:
+	var changed := Service.choose(id)
+	if enabled and _auto_mode != "off" and (changed or (id == "microsoft" and translator.llm_only)):
+		forget_translations()
+		translator.llm_only = Service.config.mode == "llm"
+		return true
+	return changed
 
 func available() -> bool:
 	if not _allowed() or video.media.playback.get("details", {}).get("audio_tracks", []).is_empty(): return false
@@ -430,14 +498,24 @@ func _allowed() -> bool:
 
 func set_option(key: String, value: Variant) -> bool:
 	match key:
+		"listening_auto_start":
+			if not value is String or value not in AUTO_START_MODES: return false
+			auto_start = value
+			return true
+		"listening_translation_only":
+			if not value is bool: return false
+			translation_only = value
+			return true
 		"listening_model": return _model_option(str(value))
 		"listening_enabled":
 			if not value is bool or (value and not available()): return false
 			if value and backend() == BUILTIN and _needs_pack(source):
 				if _pack_action != "loading" and _action != "loading": _ask_pack(source)
 				return true
+			_auto_mode = "off"
+			translator.llm_only = false
 			enabled = value
-			if not value and is_cast_source(): translator.enabled = false
+			if not value: translator.enabled = false
 		"listening_source": return _source_option(str(value))
 		"listening_pack_remove": return _remove_pack(str(value))
 		"listening_target":
@@ -520,11 +598,15 @@ func tick() -> void:
 	if epoch != _epoch:
 		_epoch = epoch; translator.reset() # Retain bounded translations when seeking within this video.
 		translator.stats_mark = Time.get_ticks_msec()
-	var translate := not target.is_empty() and Protocol.listening_language(source) != target
+	var translate := needs_translation(source, target)
 	translator.enabled = translate
 	var cues: Array = report.get("cues", [])
 	if translate:
 		var began := Time.get_ticks_usec()
+		# The toolbox can also switch a running Microsoft session to a personal model.
+		if _auto_mode != "off" and not translator.llm_only and Service.config.mode == "llm":
+			forget_translations()
+			translator.llm_only = true
 		Tasks.seed(cues, translator, Protocol.listening_language(source), target)
 		translator.observe_sentences(cues, Protocol.listening_language(source), target)
 		translator.urgent_keys = _due_untranslated(cues)
@@ -537,6 +619,8 @@ func tick() -> void:
 	# Readiness controls subtitle availability only; the video keeps playing.
 	# A failed provider falls back to original text.
 	var pending: bool = not translator.current.is_empty() or not translator.jobs.is_empty()
+	if _auto_mode != "off" and translator.cooldown_ms() > 0: pending = false
+	if translator.llm_only and (not Service.ready() or WorkGate.legacy): pending = false
 	if not is_mirror() and report.get("buffered", false) and (not translate or not pending):
 		video.platform.listening_ready(video.media.session_id, epoch)
 
@@ -638,7 +722,7 @@ func translation_at(position: float) -> int:
 		var language := Protocol.cue_language(cue, source)
 		if language == target: return 1
 		var key := Protocol.cache_key(Protocol.normalize(str(cue.get("text", "")), language), language, target)
-		return 0 if str(translator.cache.get(key, {}).get("text", "")).is_empty() else 1
+		return 0 if str(translator.cache.get(key, {}).get("text", "")).strip_edges().is_empty() else 1
 	return -1
 
 func text_at(position: float) -> String:
@@ -662,7 +746,9 @@ func _text_at(position: float) -> String:
 		if target.is_empty() or language == target: return original
 		var key := Protocol.cache_key(Protocol.normalize(original, language), language, target)
 		var translated := str(translator.cache.get(key, {}).get("text", ""))
-		return original if translated.is_empty() else _bilingual_line(translated, target) + "\n" + _bilingual_line(original, language)
+		if translated.strip_edges().is_empty(): return original
+		var line := _bilingual_line(translated, target)
+		return line if translation_only else line + "\n" + _bilingual_line(original, language)
 	return ""
 
 func playback_position(fallback: float) -> float:
@@ -687,7 +773,7 @@ func snapshot() -> Dictionary:
 		hint = "Audio track unavailable" if video.media.playback.get("details", {}).get("audio_tracks", []).is_empty() else "Available for seekable videos"
 	var position := playback_position(float(report.get("position", 0.0)))
 	return {"listening_available": can_start, "listening_visible": can_start or cast_entry, "listening_unavailable_hint": hint,
-		"listening_enabled": active(), "listening_source": source, "listening_live_source": is_mirror(),
+		"listening_enabled": active(), "listening_source": source, "listening_live_source": is_mirror(), "listening_llm_only": translator.llm_only,
 		"listening_target": target, "listening_lead": lead, "listening_state": _failure_state if not notice.is_empty() else report.get("state", "off"),
 		"listening_notice": notice,
 		"listening_caption": preparation_caption(), "listening_status_caption": status_caption(position),
@@ -704,7 +790,7 @@ func preparation_caption() -> String:
 		return I18n.t("Checking speech model…") + (" · %d%%" % progress if progress >= 0 else "")
 	if phase == "model_load": return I18n.t("Loading speech model…")
 	if phase == "audio_open": return I18n.t("Opening audio…")
-	if report.get("buffered", false) and not target.is_empty() and Protocol.listening_language(source) != target:
+	if report.get("buffered", false) and needs_translation(source, target):
 		var queued: int = translator.pending_count()
 		return I18n.t("Translating · %d pending") % queued if queued > 0 else I18n.t("Preparing translation…")
 	return I18n.t("Recognizing speech…")
@@ -727,7 +813,7 @@ func status_caption(position: float) -> String:
 	if shown >= 0: _empty_caption_since = -1
 	# Current text wins over preparation of future lines. These observations do
 	# not change the native ready handshake, queue, or subtitle display timing.
-	if shown == 1 or (shown == 0 and (target.is_empty() or Protocol.listening_language(source) == target)): return ""
+	if shown == 1 or (shown == 0 and not needs_translation(source, target)): return ""
 	if shown < 0:
 		var preparing := preparation_caption()
 		if not preparing.is_empty():
@@ -740,7 +826,8 @@ func status_caption(position: float) -> String:
 				return I18n.t("Waiting for next subtitle")
 		if _empty_caption_since == -1: _empty_caption_since = Time.get_ticks_msec()
 		return I18n.t("No text recognized for this segment") if Time.get_ticks_msec() - _empty_caption_since >= 4000 else ""
-	if not target.is_empty() and Protocol.listening_language(source) != target:
+	if needs_translation(source, target):
+		if translator.llm_only and not Service.ready(): return I18n.t("Some lines untranslated · showing original")
 		var waiting: int = translator.cooldown_ms()
 		if waiting > 0 and translator.pending_count() > 0:
 			return I18n.t("Translation busy · retrying in %d s, showing original") % ceili(waiting / 1000.0)
@@ -755,7 +842,7 @@ func detail_caption(position: float) -> String:
 	if not active(): return ""
 	var originals := 0
 	var translations := 0
-	var translate := not target.is_empty() and Protocol.listening_language(source) != target
+	var translate := needs_translation(source, target)
 	for cue: Dictionary in report.get("cues", []):
 		if float(cue.get("end", -1)) <= position or str(cue.get("text", "")).is_empty(): continue
 		originals += 1
@@ -765,6 +852,19 @@ func detail_caption(position: float) -> String:
 	var lines := I18n.t("Upcoming · %d original / %d translated") % [originals, translations] if translate else I18n.t("Upcoming · %d original") % originals
 	return I18n.t("Audio processed · %d s ahead") % maxi(0, int(report.get("ahead", 0.0))) + "\n" + lines
 
+static func preference_rows(state: Dictionary) -> Array[Dictionary]:
+	var hint := ""
+	if needs_translation(state.get("listening_source", "ja"), state.get("listening_target", "")):
+		if Service.choice() == "microsoft": hint = "Text sent to Microsoft"
+		else: hint = "API charges may apply" if Service.ready() else "Not finished"
+	return [
+		{"title": "Start automatically", "field": {"key": "listening_auto_start", "value": state.get("listening_auto_start", "off"),
+			"hint": hint, "choices": [{"value": "off", "label": "Off"}, {"value": "missing", "label": "If no subtitles"},
+			{"value": "always", "label": "Always"}]}},
+		{"title": "Subtitle display", "field": {"key": "listening_translation_only", "value": state.get("listening_translation_only", true),
+			"choices": [{"value": false, "label": "Bilingual"}, {"value": true, "label": "Translation only"}]}}
+	]
+
 static func rows(state: Dictionary) -> Array:
 	if not state.get("listening_visible", state.get("listening_available", false)): return []
 	var result := [{"title": "Live captions", "field": {"key": "listening_enabled", "value": state.get("listening_enabled", false), "switch": true, "hint": "Live captions",
@@ -773,18 +873,30 @@ static func rows(state: Dictionary) -> Array:
 		result.append({"title": model_title(state), "field":{"key":"listening_model","value":state.listening_model,"choices":model_choices(state)}})
 	var field := source_field(state)
 	result.append({"title": field.title, "field": field})
-	result.append({"title": "Translation", "field": {"key": "listening_target", "value": state.get("listening_target", ""), "hint": "Recognized text is sent to your own model" if Service.ready() else "Recognized text is sent to Microsoft", "choices": [{"value": "", "label": "No translation"}] + Protocol.target_choices()}})
+	var restricted: bool = state.get("listening_llm_only", false)
+	var hint := "Recognized text is sent to your own model" if Service.ready() else "Recognized text is sent to Microsoft"
+	if restricted and not Service.ready(): hint = "Some lines untranslated · showing original"
+	result.append({"title": "Translation", "field": {"key": "listening_target", "value": state.get("listening_target", ""), "hint": hint, "choices": [{"value": "", "label": "No translation"}] + Protocol.target_choices()}})
+	# Keep language-pack confirmations at full width. The two normal dropdowns share a line.
+	if field.choices.size() > 2:
+		result[-2].column = 1
+		result[-1].column = 2
 	if not str(state.get("listening_target", "")).is_empty():
 		# Which service translates, and a switch to the others saved in the toolbox.
-		result.append({"title": "Translation service", "field": {"key": "translation_engine", "value": Service.choice(), "dropdown": true, "choices": Service.choices()}})
+		result.append({"title": "Translation service", "field": {"key": "translation_engine", "value": Service.choice(), "dropdown": true,
+			"display_value": I18n.t("Test required" if restricted else "Not finished: subtitles go to Microsoft"), "choices": Service.choices()}})
 	if Service.ready() and not str(state.get("listening_target", "")).is_empty():
 		var styles := []
 		for id: String in Service.Protocol.STYLE_IDS:
 			if id != "custom" or not str(Service.config.style_custom).is_empty(): styles.append({"value": id, "label": Settings.STYLE_LABELS[id]})
 		result.append({"title": "Style", "field": {"key": "translation_style", "value": Service.config.style, "dropdown": true, "choices": styles}})
+	var preferences := preference_rows(state)
+	result.append(preferences[0])
 	if not state.get("listening_live_source", false):
-		result.append({"title": "Audio lookahead", "field": {"key": "listening_lead", "value": state.get("listening_lead", 12), "choices": [
+		result[-1].column = 1
+		result.append({"title": "Audio lookahead", "column": 2, "field": {"key": "listening_lead", "value": state.get("listening_lead", 12), "choices": [
 			{"value": 8, "label": "8 s"}, {"value": 12, "label": "12 s"}, {"value": 20, "label": "20 s"}]}})
+	result.append(preferences[1])
 	if state.get("listening_enabled", false) and state.has("listening_detail_caption"): result.append({"listening_detail": true})
 	if state.get("subtitle_task_supported", false) and state.get("listening_enabled", false):
 		result.append({"subtitle_task": true})

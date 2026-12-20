@@ -13,6 +13,8 @@ internal object VideoLayerNative {
     /** New producer; refuses replacement until the preceding decoder has released its Surface. */
     @JvmStatic external fun createSurface(width: Int, height: Int): Surface
     @JvmStatic external fun destroySurface()
+    /** Array size of the next [createSurface]: 1 on YVR with its sphere layer on, otherwise 0. */
+    @JvmStatic external fun setSurfaceArrayLayers(layers: Int)
     /** 28 floats per layer: see native/xr-layer/video_layer.cpp. Count 0 hides the video. */
     @JvmStatic external fun setLayers(count: Int, values: FloatArray): Boolean
     /** RGBA picture swapchain (2D->3D pairs, photos) on Godot's render thread: create, acquire,

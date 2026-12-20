@@ -7,6 +7,7 @@ static func provider(name: String, fallback: String = "cloud") -> String:
 
 # Original vector glyphs, generated once and shared by both ray menus.
 const PATHS := {
+	"danmaku": '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="M5 9H11M15 9H19M8 14H17"/>',
 	"toolbox": '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 7V5Q8 3 10 3H14Q16 3 16 5V7M2 13H22M7 12V15M17 12V15"/>',
 	"tool_scan": '<path d="M2 7V2H7M17 2H22V7M22 17V22H17M7 22H2V17M12 5L18 8.5V15.5L12 19L6 15.5V8.5ZM6 8.5L12 12L18 8.5M12 12V19"/>',
 	"tool_rule": '<path d="M2 16L16 2L22 8L8 22ZM5 13L7 15M8 10L11 13M11 7L13 9M14 4L17 7"/>',

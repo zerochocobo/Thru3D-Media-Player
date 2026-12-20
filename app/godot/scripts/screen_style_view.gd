@@ -28,7 +28,9 @@ func enter(menu: Node) -> void:
 ## The user can still save a style for the next floating screen. The built-in
 ## video screen, a floating web page and the room's lighting have separate rules.
 func notice(menu: Node) -> String:
-	if scope == "pc" or tab == 2: return ""
+	if tab == 2:
+		return I18n.t("This scene uses reflected screen light.") if menu._uses_scene_light() else ""
+	if scope == "pc": return ""
 	var scene: String = menu._state.get("choice", "")
 	if scene not in menu.BUILTIN_SCENES or menu._scene_active(): return ""
 	var cinema := scene in ["cinema", "private_beach"]
@@ -51,6 +53,7 @@ func _profile_light(state: Dictionary) -> Dictionary:
 func _content_height(state: Dictionary, has_notice: bool) -> float:
 	var light := _profile_light(state)
 	if tab == 2:
+		if has_notice: return .46
 		if light.light_style == "off": return .65
 		return 1.34 if light.light_style == "glow" else 1.11
 	var p: Dictionary = state.get(scope, Style.DEFAULTS)
@@ -69,6 +72,7 @@ func activate(menu: Node, target: int) -> bool:
 	elif target >= TARGET and target < TARGET + SCOPE.size():
 		scope = SCOPE[target - TARGET]
 	elif target >= CARD and target < CARD + _cards().size():
+		if tab == 2 and menu._uses_scene_light(): return true
 		var frame: String = _cards()[target - CARD]
 		if tab == 1 and frame == "plain" and menu._state.mood_light.get(scope, Style.DEFAULTS).frame not in Style.TV: return true
 		menu.command.emit("screen_style", {"scope":scope, "key":"light_style" if tab == 2 else "frame", "value":frame})
@@ -79,6 +83,7 @@ func activate(menu: Node, target: int) -> bool:
 
 func change(menu: Node, key: String, value: Variant) -> bool:
 	if not key.begins_with("style_"): return false
+	if tab == 2 and menu._uses_scene_light(): return true
 	if key == "style_feather_radius":
 		key = "style_feather"
 		value = float(value) * Style.FEATHER_UNITS
@@ -103,6 +108,9 @@ func draw(menu: Node) -> void:
 		menu._left(message, Vector2(menu.LEFT+.065, top-.32), menu.TEXT_AUX, 1.27)
 		top -= NOTICE_HEIGHT
 	if tab == 2:
+		if menu._uses_scene_light():
+			menu._draw_links(top-.34, [menu._adjust_entry()])
+			return
 		_draw_cards(menu, _profile_light(state), top-.407)
 		_light(menu, state, top-.592)
 		return
@@ -129,7 +137,7 @@ func draw(menu: Node) -> void:
 		_:
 			if profile.frame in Style.TV:
 				menu._left(I18n.t("TV set") + " · " + I18n.t(FRAMES[profile.frame]), Vector2(menu.LEFT,y), menu.TEXT_BODY)
-			elif scope == "video" and _profile_light(state).light_style == "glow":
+			elif scope == "video" and not menu._uses_scene_light() and _profile_light(state).light_style == "glow":
 				_switch(menu, "ambient_soft_edge", state.get("ambient_soft_edge", false), "Soft picture edge", y,
 					"A video's outer edge fades into the glow, with no border between them. The glow covers that edge and turns it pale. Off keeps the whole picture sharp, with the glow behind the screen.")
 			elif scope == "web" and message.is_empty(): menu._left(I18n.t("Applies when the browser toolbar is hidden."), Vector2(menu.LEFT,y), menu.TEXT_AUX, 1.3, menu.MUTED)

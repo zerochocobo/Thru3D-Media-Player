@@ -55,6 +55,10 @@ func update(sample: Dictionary, now: int) -> void:
 	_total = total
 	_between = between
 
+## The bar can refresh before the next HUD poll, including immediately after a seek or file change.
+func output_fps(open: int, epoch: Array, now: int) -> int:
+	return _rate if open == _open and epoch == _epoch and now - _last_fresh <= WINDOW_MS else 0
+
 func caption() -> String:
 	match _state:
 		"stopped": return I18n.t("Frame interpolation stopped")

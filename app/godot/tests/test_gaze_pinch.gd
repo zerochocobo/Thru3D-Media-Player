@@ -3,7 +3,7 @@ extends SceneTree
 ## held pinch drags by the hand; the log summarises every minute.
 const Gaze := preload("res://scripts/gaze_pinch.gd")
 const Hand := preload("res://scripts/hand_pointer.gd")
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const Page := preload("res://scripts/controls_page.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
@@ -542,6 +542,7 @@ func _run() -> void:
 
 	# The Gestures tab has the switch wherever the eyes can point; off, nothing is offered.
 	var menu := Menu.new(); root.add_child(menu)
+	if OS.get_cmdline_user_args().has("modern"): menu.ui_prefs.layout = "modern"
 	menu.settings_provider = func(): return {"version": "0.19.7"}
 	menu.toggle(); menu.section = Menu.Section.SETTINGS; menu.tab = Menu.CONTROLS_TAB
 	var page: Page = menu.controls_page

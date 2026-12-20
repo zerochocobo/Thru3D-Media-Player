@@ -59,6 +59,21 @@ class SystemMediaVolumeTest {
         device.reject = true; volume.poll()
         assertFalse(JSONObject(volume.status()).getBoolean("available")); volume.close()
     }
+    @Test fun cleanupRechecksKeysAndMuteAfterReadingCachedMaximum() {
+        val device = Device()
+        val volume = SystemMediaVolume(device)
+        val max = device.value.copy(index = 15)
+        for (changed in listOf(max.copy(index = 4), max.copy(muted = true), max.copy(fixed = true), max)) {
+            device.value = max
+            volume.poll()
+            volume.set(40.0, false, onlyIfMax = true)
+            device.value = changed
+            volume.poll()
+            assertEquals(changed == max, JSONObject(volume.status()).getBoolean("write_ok"))
+        }
+        assertEquals(Triple(6, false, false), device.writes.single())
+        volume.close()
+    }
     @Test fun rejectsInvalidOrClosedRequests() {
         val volume = SystemMediaVolume(Device())
         for (value in listOf(Double.NaN, Double.POSITIVE_INFINITY, -1.0, 101.0)) assertEquals(0L, volume.set(value, true))

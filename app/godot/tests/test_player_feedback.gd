@@ -35,7 +35,7 @@ func backgrounds() -> void:
 		if spec[1]: image.fill_rect(Rect2i(0,size.y/2,size.x,size.y/2) if spec[2] else Rect2i(size.x/2,0,size.x/2,size.y),Color.BLUE)
 		image.save_png(source)
 		var before := FileAccess.get_sha256(source)
-		var job := {"copy":true,"path":path,"orientation":1,"geometry":1,"stereo":spec[1],"top_bottom":spec[2],"swap_eyes":spec[3]}
+		var job := {"copy":true,"path":path,"source":{},"orientation":1,"geometry":1,"stereo":spec[1],"top_bottom":spec[2],"swap_eyes":spec[3]}
 		var result := Background._read_custom(FileAccess.open(source,FileAccess.READ),job)
 		check(not result.is_empty(), "VR180 mono/full/half SBS/TB import " + str(spec))
 		if result.is_empty(): continue
@@ -85,7 +85,7 @@ func run() -> void:
 	check(not menu.space_locked() and menu.global_transform.is_equal_approx(pose), "Unlock does not jump")
 	main._toggle_controls_lock(); main._recenter()
 	check(not menu.space_locked() and not menu.global_transform.is_equal_approx(pose), "Explicit recenter unlocks and retrieves bar")
-	check(menu._tips[menu.SPACE_LOCK] == preload("res://scripts/i18n.gd").t("Lock spatial position"), "Recenter refreshes lock icon/tooltip")
+	check(menu._tips[menu.SPACE_LOCK] == preload("res://scripts/i18n.gd").t("Pin control bar position"), "Recenter refreshes lock icon/tooltip")
 	main._toggle_controls_lock(); menu.dismiss(); main._on_system_recentered()
 	check(not menu.space_locked(),"System recenter also unlocks hidden controls")
 	main._show_player_menu(); menu.cinema_world_anchor=true
@@ -146,6 +146,7 @@ func run() -> void:
 		if not slot.is_empty():
 			var color := sample(slot,menu,Vector3(-.53,.025,0))
 			check(color.a<.025, "Native capture does not paint over translucent plate %d: %.3f" % [opacity,color.a])
+			check(sample(slot, menu, Vector3(0, -0.08 + 0.008, 0)).a < .025, "No second background around the seek rail at transparency %d" % opacity)
 			if opacity==55: slot.raw.get_texture().get_image().save_png(output.path_join("control-text-layer.png"))
 		capture.set_active(false); await frames()
 		viewport.get_texture().get_image().save_png(output.path_join("opacity-%d.png" % opacity))

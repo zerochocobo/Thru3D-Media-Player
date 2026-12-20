@@ -425,8 +425,8 @@ func _input_checks() -> void:
 	check(restored.gallery.mode == 2 and is_equal_approx(restored.gallery.view_scale, 1.96) and is_equal_approx(restored.gallery.view_distance, 6.2), "A fresh photo viewer restores last mode, size and distance")
 	restored.gallery.set_mode(3)
 	check(restored.gallery.view_scale == 1 and restored.gallery.view_distance == 5.0, "Each layout restores its own transform when switching modes")
-	# This settings-only fixture never runs _ready(), which normally parents the tile helper.
-	restored.panorama_tiles.free(); restored.free()
+	# This settings-only fixture never runs _ready(), which normally parents these helpers.
+	restored.panorama_tiles.free(); restored.portrait_model.free(); restored.free()
 	app.photo.gallery._process(0.01)
 	app.photo_menu.toggle()
 	check(app.photo_menu._buttons.any(func(button):return button.target==app.photo_menu.PHOTO_SHUFFLE and button.enabled), "Wall has an explicit next-group toolbar action")

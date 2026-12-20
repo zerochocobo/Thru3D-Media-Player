@@ -1,5 +1,18 @@
 package org.vrpassthroughplayer.plugin
 
+/** A wait counted in the time the render thread was running. Asleep or paused it makes no checks, and the
+ * decoder being waited for closes no further either: the headset woke to a wait that had "lasted" its ten
+ * seconds and the open failed at once. A longer step between two checks is not waiting. */
+internal class RunningWait(private val limitMs: Long, private val longestStepMs: Long = 3_000L) {
+    private var checkedAt = -1L
+    private var waited = 0L
+    fun expired(now: Long): Boolean {
+        if (checkedAt >= 0 && now - checkedAt in 0..longestStepMs) waited += now - checkedAt
+        checkedAt = now
+        return waited >= limitMs
+    }
+}
+
 /** The decoder's asynchronous close owns its Surface until native MPV acknowledges release.
  * Claim and destroy both run on the render thread; a replacement never borrows that ownership. */
 internal class VideoSurfaceLease<T : Any> {

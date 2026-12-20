@@ -149,6 +149,8 @@ func _initialize() -> void:
 	main.controller_bindings.overrides.clear()
 	reader.gallery.mode = reader.Gallery.Layout.SINGLE
 	check(main._axis_binding("right_hand","stick_right").id == "photo_next","Saved RTL does not reverse normal photos")
+	# The off-tree reader never runs _ready() to adopt this node.
+	reader.portrait_model.free()
 	reader.free()
 	main.free()
 	video.free()

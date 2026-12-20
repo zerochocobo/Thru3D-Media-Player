@@ -58,7 +58,7 @@ class PcTrailTest {
         val history = PcTrail { true }
         val trace = history.begin(dir,4,"secret-input")!!
         val host = PcHost("192.168.11.250",47989,null,trace)
-        host.cancel()
+        host.abortRequest()
         assertNull(host.exchange("/pair","uniqueid=sample-id&clientchallenge=private-value","",5000,"",null))
         assertNull(host.exchange("/unpair","test-pin=9876","",5000,"",null))
         assertEquals("client_challenge",host.stage)

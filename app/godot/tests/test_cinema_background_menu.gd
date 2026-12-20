@@ -44,7 +44,9 @@ func _run() -> void:
 	for level in ["soft","dim","low"]:
 		tap(menu,target(menu,"cinema_viewing_brightness",level))
 		check(events.back()==["cinema_viewing_brightness",level],"Ray dispatches viewing brightness "+level)
-	check(target(menu,"cinema_screen_light",1.0)<0,"Cinema uses the screen style cards for lighting")
+	for level in [0.,.5,1.6,1.]:
+		tap(menu,target(menu,"cinema_screen_light",level))
+		check(events.back()==["cinema_screen_light",level],"Ray dispatches reflected light "+str(level))
 	var before:=events.size(); var move:=target(menu,"cinema_interaction","move"); var point:=origin(menu,move)
 	menu.press_pointer("left_hand",point,-menu.global_basis.z,true)
 	check(events.size()==before,"Choice waits for trigger release")
@@ -65,22 +67,25 @@ func _run() -> void:
 		var title: String = {"zh":"影院","zh_Hant":"影院","ja":"シアター","en":"Cinema"}[language]
 		check(menu._selected_title()==title and menu._builtin_title("cinema")==title,"Cinema scene and settings title "+language)
 		_adjust_buttons(menu,state,language)
-		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start","Screen ambient light","Off","Low","Medium","High"]:
+		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start","Reflected screen light","This scene uses reflected screen light.","Off","Low","Medium","High"]:
 			check(language=="en" or I18n.t(text)!=text,"Translation exists "+language+text)
+	_other_reflections(menu)
 	_seat_chart(menu,state)
 	menu.free(); library.free()
 	print("CINEMA_BACKGROUND_MENU checks=%d failures=%d"%[checks,failures.size()]); quit(0 if failures.is_empty() else 1)
 
 func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
+	var levels := {0.0:"Off",0.5:"Low",1.0:"Medium",1.6:"High"}
 	var movement := {"watch":"Watch","move":"Free movement"}
 	var scenes := {
 		"cinema":{"cinema_lights":{"auto":"Auto lights","on":"Lights on","off":"Lights off"},
-			"cinema_interaction":movement,"cinema_viewing_brightness":{"soft":"Soft light","dim":"Dim","low":"Low light"}},
-		"private_beach":{"beach_time_mode":{"auto":"Auto","day":"Day","night":"Night"},"cinema_interaction":movement}}
+			"cinema_interaction":movement,"cinema_viewing_brightness":{"soft":"Soft light","dim":"Dim","low":"Low light"},"cinema_screen_light":levels},
+		"private_beach":{"beach_time_mode":{"auto":"Auto","day":"Day","night":"Night"},"cinema_interaction":movement,"beach_screen_light":levels}}
 	state.beach_time_mode = "auto"
 	state.beach_screen_light = 1.0
 	for scene: String in scenes:
-		state.choice = scene; state.selected = scene; menu.refresh()
+		state.choice = scene; state.selected = scene; state.cinema_free_screen = false; menu.refresh()
+		check(menu._labels.any(func(label): return label.text == I18n.t("Reflected screen light")), "Reflection label fits "+language+" "+scene)
 		var occupied: Array[Rect2] = []
 		for key: String in scenes[scene]:
 			check(target(menu,key,null,"open")<0,"No dropdown for "+key)
@@ -101,12 +106,41 @@ func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
 				check(int(menu.ray_hit(origin(menu,id),-menu.global_basis.z).get("target",-1))==id,"Reachable by ray "+detail)
 				check((control.base_color==menu.SELECTED)==(state[key]==value),"Current choice highlighted "+detail)
 		var light := "cinema_screen_light" if scene=="cinema" else "beach_screen_light"
-		check(target(menu,light,1.0)<0,"Lighting is controlled by screen styles in "+scene)
+		state.erase("cinema_free_screen")
+		state.photo_active = true; menu.refresh()
+		check(target(menu,light,1.0)<0,"Photos have no reflected movie light in "+scene)
+		state.erase("photo_active")
 		if scene == "private_beach":
 			_beach_volume(menu, state, language)
 		else:
 			check(target(menu,"beach_volume",null,"slider") < 0, "Cinema has no surf slider")
 	state.choice = "cinema"; state.selected = "cinema"; menu.refresh()
+
+func _other_reflections(menu: Node3D) -> void:
+	var provider: Callable = menu.state_provider
+	var state := {"choice":"magic_cottage","selected":"magic_cottage","attic_wand":Menu.Wand.DEFAULT_STYLE,"attic_style":"starship",
+		"attic_lift":0,"seat_forward":0,"cottage_screen":{"play_dim":.5}}
+	menu.state_provider = func(_mode): return state
+	menu.refresh()
+	check(target(menu,"attic_screen_light",false)<0,"No reflection switch without a vista")
+	state.attic_world = preload("res://environments/magic_cottage/vistas/conditions.gd").options(null,"starship")
+	menu.refresh()
+	tap(menu,target(menu,"attic_screen_light",false))
+	check(events.back()==["attic_screen_light",false],"Attic reflection switch dispatches independently")
+	state.photo_active = true; menu.refresh()
+	check(target(menu,"attic_screen_light",false)<0,"Photo mode hides attic reflection")
+	state.clear()
+	state.merge({"choice":"dark","selected":"dark","scene_import":{"active":"room","screen_light":.7}})
+	menu.refresh()
+	for level in [0.,.35,1.,.7]:
+		tap(menu,target(menu,"scene_screen_light",level))
+		check(events.back()==["scene_screen_light",level],"Imported scene dispatches "+str(level))
+	state.scene_import.gaussian = true; menu.refresh()
+	check(target(menu,"scene_screen_light",.7)<0,"Gaussian scenes cannot receive reflected light")
+	state.scene_import.gaussian = false; state.photo_active = true; menu.refresh()
+	check(target(menu,"scene_screen_light",.7)<0,"Photo mode hides imported scene reflection")
+	menu.state_provider = provider
+	menu.refresh()
 
 func _beach_volume(menu: Node3D, state: Dictionary, language: String) -> void:
 	for photo in [false, true]:

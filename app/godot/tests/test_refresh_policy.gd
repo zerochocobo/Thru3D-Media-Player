@@ -194,6 +194,17 @@ func _initialize() -> void:
 	setting(vive.wanted_level() == "sustained_high", "Wave without demand asks for sustained-high")
 	vive.set_performance_demand(true); vive.set_performance_demand(false)
 	setting(vive.wanted_level() == "sustained_high", "Dropping the demand keeps Wave at sustained-high")
+	# YVR raised nothing under sustained-low: the same floor, and the same climb.
+	var yvr := Display.new(); yvr.yvr = true; yvr.climb_enabled = true
+	setting(yvr.wanted_level() == "sustained_high", "YVR without demand asks for sustained-high")
+	var yvr_at := [10000000]
+	for frame in 125:
+		yvr_at[0] += 20000
+		yvr.note_frame(yvr_at[0], 72.0, true)
+	setting(yvr.wanted_level() == "boost" and yvr.render_fraction() == 1.0, "Missed frames raise YVR to boost before any scaling")
+	var capture := preload("res://scripts/menu_composition.gd")
+	setting(capture.capture_scale(true, true) == capture.YVR_SCALE and capture.capture_scale(true, false) == capture.LOW_END_SCALE
+		and capture.capture_scale(false, false) == 1.0, "Only YVR captures its menus denser than its class")
 	# At boost and still short, the eye buffer renders smaller: a step per two short seconds.
 	var scaler := Display.new(); scaler.climb_enabled = true
 	var at := [10000000]
@@ -238,7 +249,13 @@ func _initialize() -> void:
 	QiyuController.sharp = true
 	go.call(8.0, 50.0)
 	setting(scaler.render_fraction() == 1.0, "QIYU sharp display never lowers the scene scale")
+	setting(not scaler.capabilities().dynamic_resolution, "and diagnostics report it off")
 	QiyuController.sharp = false
+	for flag in ["runtime", "vr700"]:
+		QiyuController.runtime = flag == "runtime"; QiyuController.vr700 = flag == "vr700"
+		go.call(8.0, 50.0)
+		setting(scaler.render_fraction() == 1.0, "QIYU %s never lowers the scene scale without sharp display either" % flag)
+	QiyuController.runtime = false; QiyuController.vr700 = false
 	go.call(2.5, 50.0)
 	setting(is_equal_approx(scaler.render_fraction(), .9), "Other headsets still lower it")
 	scaler.set_scene_key("sharp-done")

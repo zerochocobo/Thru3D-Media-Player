@@ -1,0 +1,110 @@
+extends Node
+## The same settings file must be safe with either engine, including stale actions.
+const Main := preload("res://scripts/main.gd")
+const Prefs := preload("res://scripts/modern_ui/preferences.gd")
+const Library := preload("res://scripts/modern_ui/library.gd")
+const Player := preload("res://scripts/modern_ui/player.gd")
+const ThemeColors := preload("res://scripts/ui_theme.gd")
+var checks := 0
+var failures: Array[String] = []
+
+func _ready() -> void:
+	_run.call_deferred()
+
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok:
+		failures.append(message)
+		printerr("FAIL: " + message)
+
+func _display(menu: Node3D, debug: bool, modern: bool) -> void:
+	menu.visible = true
+	menu.section = Library.Section.SETTINGS
+	menu.tab = Library.DISPLAY_TAB
+	menu.scroll = 0
+	menu.refresh()
+	check(menu.rows.any(func(row): return row.get("key") == ThemeColors.KEY), "Display still offers the shared palette")
+	check(menu.rows.any(func(row): return row.get("key") == Prefs.LayoutKey) == debug, "Layout row is Debug only")
+	check(menu.rows.any(func(row): return row.get("setting") == [Prefs.EditKey, true]) == modern, "Editor row only in modern layout")
+	check(menu.choices.targets.values().any(func(item): return item.get("key") == Prefs.LayoutKey) == debug, "Layout choice targets match visibility")
+
+func _run() -> void:
+	var debug := OS.is_debug_build()
+	var args := OS.get_cmdline_user_args()
+	check(("--expect-debug" if debug else "--expect-release") in args, "Actual engine matches requested build")
+	var output := "user://second-ui-build-gate"
+	for arg in args:
+		if arg.begins_with("--gate-output="): output = arg.trim_prefix("--gate-output=")
+	DirAccess.make_dir_recursive_absolute(output)
+	var path := output.path_join("settings.cfg")
+	var config := ConfigFile.new()
+	var prefs := Prefs.new()
+	prefs.restore(config)
+	check(not prefs.modern(), "Ordinary clean install starts in Classic")
+	prefs.layout = Prefs.MODERN
+	check(prefs.modern() == debug, "Direct assignments obey the build policy")
+	config.set_value("ui", "layout", 1)
+	prefs.restore_layout(config)
+	check(not prefs.modern(), "An invalid preference falls back to Classic")
+	var saved := {"version":3, "slots":["video.danmaku", "", "", "", "", "", "", "video.music"]}
+	config.set_value("ui", "layout", Prefs.MODERN)
+	config.set_value("ui", "player_toolbar", saved)
+	config.set_value("ui", ThemeColors.KEY, "ocean")
+	config.set_value("ui", "language", "en")
+	config.set_value("appearance", "background", "dark")
+	check(config.save(path) == OK, "Prepare an existing modern profile")
+
+	var main := Main.new()
+	main.settings_path = path
+	get_tree().root.add_child(main)
+	main.set_process(false)
+	main.video.set_process(false)
+	main.photo.set_process(false)
+	main.report_timer.stop()
+	await get_tree().process_frame
+	var menu: Node3D = main.recent_menu
+	var player: Node3D = main.video_menu
+	check(main.ui_prefs.modern() == debug and main.ui_prefs.toolbar == saved.slots, "Startup honors build and retains toolbar")
+	check(ThemeColors.current == "ocean", "Explicit palette survives startup")
+	check(menu.ui_prefs == player.ui_prefs and menu.ui_prefs == main.photo_menu.ui_prefs, "One policy for all hosts")
+	check(is_equal_approx(main.ui_prefs.size_factor(false), 0.86 if debug else 1.0), "Playback scale matches build")
+	_display(menu, debug, debug)
+	menu._on_choice_changed(Prefs.LayoutKey, Prefs.CLASSIC)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(not main.ui_prefs.modern(), "Classic after Classic request")
+	check(main.settings.get_value("ui", "layout") == (Prefs.CLASSIC if debug else Prefs.MODERN), "Release ignores requests without rewriting the saved choice")
+	_display(menu, debug, false)
+	menu._on_choice_changed(Prefs.LayoutKey, Prefs.MODERN)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.ui_prefs.modern() == debug, "Modern request only accepted by Debug")
+	main._refresh_ui_layout(true)
+	check(main.ui_prefs.modern() == debug, "Deferred settings restore cannot bypass the policy")
+	_display(menu, debug, debug)
+	menu._on_choice_changed(Prefs.EditKey, true)
+	check(menu.toolbar_editor.opened() == debug, "Stale editor request respects the build")
+	menu.dismiss()
+	player.visible = true
+	player.refresh()
+	check(player.get_meta("ui_rendered") == (Prefs.MODERN if debug else Prefs.CLASSIC), "Actual player drawing path")
+	check(player._buttons.any(func(b): return b.target == Player.MORE) == debug, "More is modern only")
+	player._activate(Player.MORE)
+	player._activate(Player.EDIT)
+	check(player.toolbar_editor.opened() == debug, "Stale player targets respect the build")
+	if not debug:
+		main.ui_prefs.apply_toolbar(Prefs.DEFAULT_BAR)
+		check(main.ui_prefs.toolbar == saved.slots, "Release rejects toolbar edits")
+	main._on_setting_changed(ThemeColors.KEY, "ocean")
+	var disk := ConfigFile.new()
+	check(disk.load(path) == OK and disk.get_value("ui", "layout") == Prefs.MODERN, "Stored modern choice is retained on disk")
+	check(disk.get_value("ui", "player_toolbar") == saved, "Stored toolbar retained on disk")
+	main.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var result := {"actual_debug_build":debug, "checks":checks, "passed":failures.is_empty(), "failures":failures}
+	var file := FileAccess.open(output.path_join("summary.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify(result, "\t"))
+	file.close()
+	print("SECOND_UI_BUILD_GATE debug=%s checks=%d failures=%d" % [debug, checks, failures.size()])
+	get_tree().quit(0 if failures.is_empty() else 1)

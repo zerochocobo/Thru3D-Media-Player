@@ -13,7 +13,10 @@ const Page := preload("res://scripts/web_browser_page.gd")
 const Style := preload("res://scripts/screen_style.gd")
 const Chinese := preload("res://scripts/chinese_input.gd")
 var sent := []
-func pc_input(_id: int, kind: int, _x: int, _y: int, _text: String) -> void: sent.append(kind)
+var sent_text := []
+func pc_input(_id: int, kind: int, _x: int, _y: int, text: String) -> void:
+	sent.append(kind)
+	if kind == 4: sent_text.append(text)
 func _initialize() -> void: run.call_deferred()
 
 func _check_external_mouse(main: Node, pc: Node) -> void:
@@ -70,6 +73,7 @@ func run() -> void:
 	assert(not pc.active and main._ambient_audio_free() and main.background_audio.allows_scene_music())
 	pc.platform = self
 	var screen: Node = pc.screen
+	assert(main.menu_composition.menus.has(screen.menu_shortcut) and screen.menu_shortcut.get_meta("menu_companion",false))
 	screen.pixels = Vector2i(1920,1080)
 	screen.desktop = Page.new()
 	screen.ready_for_input = true
@@ -80,6 +84,16 @@ func run() -> void:
 	assert(pc.active and not main.recent_menu.visible and not main.recent_menu.pc_setup)
 	await process_frame
 	assert(not main._ambient_audio_free() and not main.background_audio.allows_scene_music())
+	# A PC picture drawn in the eye buffers keeps the scene at full resolution; its own layer does not need that.
+	main._sync_display_policy()
+	assert(screen.eye_buffer_shown() and not main.display.scale_allowed)
+	var drawn: RefCounted = screen.desktop
+	screen.desktop = screen.Layer.new()
+	main._sync_display_policy()
+	assert(screen.native_layer_shown() and main.display.scale_allowed)
+	screen.desktop = drawn
+	main._sync_display_policy()
+	assert(not main.display.scale_allowed)
 	# Exercise the real main-menu background signal before any inference or frame.
 	assert(not main.display.applied_passthrough)
 	screen.matte = true
@@ -148,6 +162,11 @@ func run() -> void:
 	await process_frame
 	assert(screen.curve==75 and screen.shape.mode=="horizontal")
 	pc._activate(1)
+	_press(main,pc,70)
+	await process_frame
+	assert(pc.state=="quit_stream" and screen.curve==75 and screen.screen_feather_active())
+	_press(main,pc,1)
+	assert(pc.state=="controls")
 	pc._activate(60)
 	assert(screen.shape.is_empty())
 	pc._back()
@@ -168,6 +187,8 @@ func run() -> void:
 	pc._stop("exit")
 	main.hand_lock.sync_context()
 	assert(not main.hand_lock.locks.has("pc"))
+	main._sync_display_policy()
+	assert(main.display.scale_allowed)
 	main._sync_background_audio()
 	assert(not pc.active and main._ambient_audio_free() and main.background_audio.allows_scene_music())
 	main.queue_free()
@@ -255,6 +276,16 @@ func _check_footer(main: Main, pc) -> void:
 	pc._back()
 	assert(pc.state == "controls")
 
+func _ime_key(code: Key, character := 0) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.unicode = character
+	event.pressed = true
+	root.push_input(event)
+	event = event.duplicate()
+	event.pressed = false
+	root.push_input(event)
+
 func _check_keyboard(main: Main, pc) -> void:
 	var old_language: String = pc.I18n.language
 	var old_quest := Chinese.quest
@@ -268,6 +299,14 @@ func _check_keyboard(main: Main, pc) -> void:
 	_press(main,pc,66)
 	var popup := Chinese.popup
 	assert(popup.visible and not popup.key_layout.pinyin and not pc.entry.active())
+	sent.clear()
+	_press(main,popup,popup.key_layout.MAC)
+	assert(popup.key_layout.mac and sent.is_empty())
+	_press(main,popup,popup.key_layout.COMMAND+4) # Command
+	_press(main,popup,popup.KEY+32) # C
+	assert(sent == [3,3,3,3])
+	_press(main,popup,popup.key_layout.WINDOWS)
+	assert(not popup.key_layout.mac and popup.key_layout.selected.is_empty())
 	_press(main,popup,popup.key_layout.COMMAND) # Esc
 	assert(sent.slice(-2) == [3,3])
 	_press(main,popup,popup.key_layout.COMBINATIONS)
@@ -307,6 +346,32 @@ func _check_keyboard(main: Main, pc) -> void:
 	assert(pc.entry.active("pc"))
 	pc.tick(.3)
 	assert(pc.state == "live" and not sent.has(4) and not pc.entry.active())
+	# Quest hands XR focus to the IME. Enter can arrive before or just after focus returns.
+	sent_text.clear()
+	for letter in ["甲", "乙"]:
+		pc._controls()
+		_press(main,pc,66)
+		_press(main,popup,popup.SYSTEM_KEYBOARD)
+		await process_frame
+		var field: LineEdit = pc.entry.editor
+		pc.tick(.3) # The last session's return timer must not close this one.
+		assert(field.has_focus() and field.is_editing() and field.virtual_keyboard_enabled)
+		assert(field.text.is_empty())
+		main.focused = false
+		pc.tick(.016)
+		_ime_key(KEY_NONE, letter.unicode_at(0))
+		await process_frame
+		assert(field.text == letter)
+		if letter == "乙":
+			main.focused = true
+			pc.tick(.016)
+		_ime_key(KEY_ENTER)
+		main.focused = true
+		await process_frame
+		assert(pc.state == "live" and not pc.entry.active())
+		assert(not field.has_focus() and not field.is_editing())
+	assert(sent_text == ["甲", "乙"])
+	sent.clear()
 	Chinese.configure(true)
 	for name in ["Quest 3","Oculus Quest3","Meta Quest 3"]: assert(pc.use_chinese_keyboard(name))
 	for name in ["Quest 2","Quest 3S","PICO 4",""]: assert(not pc.use_chinese_keyboard(name))

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Desktop preview of Toolbox > Translation service and its log page.
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
 const Form := preload("res://scripts/translation_form.gd")
@@ -17,6 +17,8 @@ func _initialize() -> void: call_deferred("_render")
 
 func _render() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/translation-settings")
+	var modern := "modern" in OS.get_cmdline_user_args()
+	if modern: output = output.path_join("modern")
 	DirAccess.make_dir_recursive_absolute(output)
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(1600, 1100); viewport.own_world_3d = true
@@ -27,10 +29,11 @@ func _render() -> void:
 	viewport.add_child(camera)
 	var platform := Platform.new()
 	var menu := Menu.new()
+	if modern: menu.ui_prefs.layout = "modern"
 	camera.add_child(menu); menu.attach_platform(platform); menu.toggle()
 	Service.stats_path = "user://render_translation_stats.json"
 	Service.config = Service.defaults(); Service.platform = platform; Service.keep_text = true
-	Service.apply({"mode": "llm", "style": "variety"}); Service.keys = {Service.config.provider: "sk-preview-key-4821"}; Service.key = "sk-preview-key-4821"
+	Service.accept_test({"style": "variety"}, "sk-preview-key-4821")
 	Service.stats = {"since": 1, "engines": {}}; Service.log.clear()
 	for i in 12: Service.count(Service.label(), 8, 700 + i * 40, "", 400, 120, true)
 	Service.count(Service.label(), 0, 0, "refused"); Service.count("Bing", 8, 420, "")
@@ -56,12 +59,12 @@ func _render() -> void:
 		{"id": "f", "title": "网盘里的电影.mkv", "state": "complete", "savable": true, "save_error": "export_check", "uri": "cloud://x/f.mkv", "language": "ja", "target": "zh-Hans"}]}}
 	var filled: Dictionary = state.subtitle_tasks
 	menu.settings_provider = func(): return {"subtitle_defaults": state}
-	for language in ["zh", "en", "ja"]:
+	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
 		menu.translation_settings.open()
 		var form: RefCounted = menu.translation_settings.form
 		form.transport = func(_kind, _url): pass
-		for shot in ["home", "empty", "model", "confirm", "target", "settings", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "logreply", "file"]:
+		for shot in ["home", "empty", "model", "confirm", "target", "settings", "default", "untested", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "logreply", "file"]:
 			if shot == "home": state.subtitle_tasks = filled
 			if shot == "empty": state.subtitle_tasks = {"jobs": [], "adding": 0}
 			if shot == "model": menu._activate(menu.translation_settings.home.MODEL)
@@ -70,7 +73,15 @@ func _render() -> void:
 				state.merge({"listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_action": ""}, true)
 				menu.navigate_back(); menu._activate(menu.translation_settings.home.TARGET)
 			if shot == "settings": menu.navigate_back(); menu._activate(menu.translation_settings.home.SERVICE)
-			if shot == "form": menu._activate(Form.CARD + Form.services().find(Service.config.provider))
+			if shot == "default":
+				Service.config = Service.defaults(); Service.profiles = {}; Service.keys = {}; Service.key = ""
+			if shot == "untested":
+				Service.config.mode = "llm"; Service.key = "sk-preview-key-4821"
+				Service.keys[Service.config.provider] = Service.key
+				Service.profiles[Service.config.provider] = Service.profile(Service.config.provider)
+			if shot == "form":
+				Service.accept_test({"style": "variety"}, Service.key); menu.refresh()
+				menu._activate(Form.CARD + Form.services().find(Service.config.provider))
 			if shot == "ollama": menu.navigate_back(); menu._activate(Form.CARD + Form.services().find("ollama"))
 			if shot == "refused":
 				for character in "192.168.1.5": form._type("append", character)

@@ -68,6 +68,14 @@ func _run() -> void:
 		"Network history cleanup removes corresponding references and fingerprints")
 	Cache.clear()
 	_check(Cache.usage() == Vector2i.ZERO and not FileAccess.file_exists(References.PATH), "Full cleanup removes JPEGs and both indices")
+	Cache._pending_writes[PLAYED] = {"bytes": jpg, "speculative": false}
+	Cache._pending_writes[REMOTE] = {"bytes": jpg, "speculative": true}
 	Cache.finish()
+	_check(FileAccess.file_exists(Cache.path_for(PLAYED)) and not FileAccess.file_exists(Cache.path_for(REMOTE)),
+		"Exiting during startup flushes the played picture before speculative work")
+	Cache._pending_writes[REMOTE] = {"bytes": jpg, "speculative": false}
+	Cache.clear()
+	Cache.finish()
+	_check(Cache.usage() == Vector2i.ZERO, "Finishing after a privacy clear never restores a pending picture")
 	print("Thumbnail index: 10000 fixtures, write=%dms cold=%dms, %d failures" % [write_ms, cold_ms, failures])
 	quit(int(failures > 0))

@@ -13,6 +13,8 @@ class Host extends RefCounted:
 	var serial := 0
 	var session := 0
 	var accepted := true
+	var usb_id := ""
+	func mpv_file_audio_identity(_id: int) -> String: return usb_id
 	var percent := 40.0
 	var volume_serial := 0
 	var applied_serial := 0
@@ -25,15 +27,16 @@ class Host extends RefCounted:
 	func open_mpv_video(_uri: String, _start: int, _stereo: bool, _profile: String, _alpha: bool, _vulkan: bool, _depth: bool = false, _tb: bool = false, _exact: bool = false) -> int:
 		session += 1; return session
 	func close_mpv_video(_id: int) -> void: pass
-	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
+	func set_mpv_playing(id: int, play: bool) -> void: calls.append(["play", id, play])
 	func set_mpv_audio(id: int, track: int, volume: float, muted: bool) -> bool:
 		calls.append(["audio", id, track, volume, muted]); return true
-	func set_mpv_whisper(id: int, level: int) -> int:
-		calls.append(["whisper", id, level]); serial += 1; return serial if accepted else 0
+	func set_mpv_file_audio(id: int, step: int, enhanced: bool) -> int:
+		calls.append(["file", id, step, enhanced]); serial += 1; return serial if accepted else 0
 	func system_media_volume() -> String:
 		return JSON.stringify({"available":available, "writable":writable, "percent":percent, "muted":percent == 0, "write_serial":applied_serial, "write_ok":write_ok})
 	func set_system_media_volume(value: float, show_ui: bool) -> int:
 		volume_serial += 1; requested = value; writes.append([value, show_ui]); return volume_serial
+	func restore_legacy_media_volume(value: float) -> int: return set_system_media_volume(value, false)
 	func finish_write() -> void:
 		applied_serial = volume_serial
 		if write_ok and writable: percent = snappedf(requested, 5.0)
@@ -43,7 +46,7 @@ func check(ok: bool, message: String) -> void:
 	if not ok: failures.append(message)
 
 func ack(video: Node, host: RefCounted, level: int, error: String = "") -> void:
-	video._confirm_audio_whisper({"whisper_serial": host.serial, "whisper_level": level, "whisper_error": error})
+	video._confirm_audio_whisper({"whisper_serial": host.serial, "whisper_level": level, "file_volume_step": video.file_volume_step, "whisper_error": error})
 
 func tap(menu: Node3D, target: int) -> bool:
 	for button in menu._buttons:
@@ -84,89 +87,103 @@ func run() -> void:
 	var writes := host.writes.size(); host.percent = 70; video.system_volume.poll(true)
 	check(video.audio_volume == 70 and host.writes.size() == writes, "Headset buttons/system panel update slider without feedback writes")
 	var menu := Menu.new()
-	menu.state_provider = func(): return {"has_video":true, "source_uri":video.local_uri, "audio_available":true, "whisper_available":true, "audio_whisper":video.audio_whisper, "volume":video.system_volume.level(), "volume_writable":video.system_volume.writable, "boost_saved":video.audio_boost_saved, "muted":video.audio_muted, "playing":false}
-	menu.whisper_requested.connect(main._on_menu_whisper); menu.volume_requested.connect(main._on_menu_volume)
+	menu.state_provider = func(): return {"has_video":true, "source_uri":video.local_uri, "audio_session":video.media.session_id, "audio_available":true, "whisper_available":true, "audio_whisper":video.audio_whisper, "volume":video.system_volume.level(), "file_volume_step":video.file_volume_step, "muted":video.audio_muted, "playing":false}
+	menu.file_audio_requested.connect(main._on_file_audio); menu.volume_requested.connect(main._on_menu_volume)
 	video.changed.connect(menu.refresh_values)
 	root.add_child(menu); menu.toggle(); menu._volume_open = true; menu.refresh()
-	var normal_span: Vector2 = menu.VOLUME_SPAN
-	check(menu._buttons.filter(func(b): return b.target == Menu.WHISPER).size() == 1, "Only one enhancement button; no small preset targets")
-	for button in menu._buttons:
-		if button.target == Menu.WHISPER: check(button.rect.size.y < 0.08 and button.rect.size.x < 0.085 and button.rect.size.x <= 0.1 - 0.02, "Compact enhancement stays within the slim popup with side margins")
-	check(tap(menu, Menu.WHISPER) and video.audio_whisper == 1 and host.writes.size() == writes, "Enhance expands rail at current volume without changing system volume")
-	check(menu.VOLUME_SPAN == normal_span and is_instance_valid(menu._boost_fill), "Expansion adds a yellow segment without rescaling the original rail")
-	check(video.whisper_memory.lookup(video.local_uri).is_empty(), "Do not save before native confirmation")
-	var report := JSON.stringify({"state":"playing", "details":{"whisper_serial":host.serial, "whisper_level":1, "whisper_error":""}})
-	video._on_state(video.media.session_id + 1, report)
-	check(video.whisper_memory.lookup(video.local_uri).is_empty(), "Old source cannot confirm enhancement")
-	video._on_state(video.media.session_id, report)
-	check(video.whisper_memory.lookup(video.local_uri) == {"enabled":true,"boost":0}, "Confirmed mode is saved independently per video")
-	var point: Vector3 = menu.to_global(Vector3(Menu.VOLUME_X, normal_span.y, 0.3))
-	check(menu.press_pointer("left_hand", point, -menu.global_basis.z, true), "Real trigger captures continuous rail")
-	menu.update_pointer("left_hand", point + Vector3(0, Menu.BOOST_HEIGHT, 0), -menu.global_basis.z, true)
-	check(host.writes.back() == [100.0,true] and video.audio_whisper == 1, "Yellow segment first requests real system maximum, deferring software boost")
+	check(not menu._buttons.any(func(b): return b.target in [100,107,108,menu.PIP,menu.BookmarkMenu.LIST]), "No hidden controls behind volume")
+	check(menu._volume_fill.position.y > menu._backdrop.position.y + menu._backdrop.mesh.size.y / 2, "Volume clears the transport")
+	check(tap(menu, menu.VOLUME_CLOSE) and not menu._volume_open and menu._buttons.any(func(b): return b.target == 100), "Close restores upper actions")
+	menu._activate(109)
+	var toggle: int = menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].get("key") == "quiet_boost")[0]
+	var spot: Vector3 = menu._buttons.filter(func(b): return b.target == toggle)[0].node.global_position
+	var old := video.local_uri
+	for expected in [1, 0, 1]:
+		check(tap(menu, toggle) and video.audio_whisper == expected, "Switch toggles at fixed point")
+		check(spot.is_equal_approx(menu._buttons.filter(func(b): return b.target == toggle)[0].node.global_position) and host.writes.size() == writes, "No second-press volume trap")
+	check(video.whisper_memory.lookup(old).is_empty(), "Wait for confirmation")
+	video._on_state(video.media.session_id + 1, JSON.stringify({"state":"playing","details":{"whisper_serial":host.serial,"whisper_level":1}}))
+	check(video.whisper_memory.lookup(old).is_empty(), "Reject old session")
+	ack(video, host, 1)
+	check(video.whisper_memory.lookup(old) == {"enabled":true,"step":0}, "Store effect independently")
+	var slider: Dictionary = menu.choices.sliders[menu._file_audio_target]
+	var point: Vector3 = slider.node.to_global(Vector3(slider.left + slider.width, 0, 0.3))
+	check(menu.press_pointer("left_hand", point, -menu.global_basis.z, true), "Real file slider press")
+	check(video.file_volume_step == 100 and host.writes.size() == writes, "5x preview does not write system")
+	ack(video, host, 1)
+	check(video.whisper_memory.lookup(old).step == 0, "Confirmed preview does not save")
+	var preview := host.serial
+	menu.release_pointer("left_hand", point, -menu.global_basis.z, true)
+	check(host.serial == preview and video.whisper_memory.lookup(old).step == 100, "Owner release reuses a confirmed preview")
+	video.set_file_audio(50, true, false)
+	preview = host.serial
+	video.set_file_audio(50, true)
+	check(host.serial == preview and video.whisper_memory.lookup(old).step == 100, "Release can mark an outstanding preview for persistence")
+	ack(video, host, 1)
+	check(video.whisper_memory.lookup(old).step == 50, "Late preview confirmation saves only after release")
+	var reset: int = menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].kind == "reset")[0]
+	check(tap(menu, reset) and video.file_volume_step == 0, "Reset to unity")
+	ack(video, host, 1)
+	check(tap(menu, toggle), "Disable effect")
+	ack(video, host, 0)
+	check(video.whisper_memory.lookup(old).is_empty(), "Neutral settings remove the record")
+	video.set_file_audio(-100, true); ack(video, host, 1)
+	check(video.change_volume(90) and host.requested == 100, "Enhanced shortcut stops at system max")
 	host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_whisper == 51 and video.system_volume.level() == 150, "At confirmed maximum the same slider reaches 150 percent")
-	ack(video, host, 51)
-	check(video.whisper_memory.lookup(video.local_uri) == {"enabled":true,"boost":50}, "Save continuous boost only after native confirmation")
-	check(menu._volume_label.text == "150%" and menu._volume_knob.position.y > normal_span.y, "Single knob and percentage move into yellow segment")
-	menu.update_pointer("left_hand", point + Vector3(0, Menu.BOOST_HEIGHT * 0.6, 0), -menu.global_basis.z, true)
-	host.finish_write(); video.system_volume.poll(true); ack(video, host, 31)
-	check(video.audio_whisper == 31 and menu._volume_label.text == "130%", "Continuous intermediate value replaces presets")
-	menu.update_pointer("left_hand", point - Vector3(0, (normal_span.y-normal_span.x)*0.2, 0), -menu.global_basis.z, true)
-	host.finish_write(); video.system_volume.poll(true); ack(video, host, 1)
-	check(video.audio_volume == 80 and video.audio_whisper == 1 and video.audio_boost_saved == 30, "Dragging below 100 removes makeup while retaining compressor and recall position")
-	menu.update_pointer("left_hand", point, -menu.global_basis.z, false)
-	check(not menu.has_pointer_capture(), "Tracking loss releases the expanded rail")
-	video.set_volume_level(145); host.finish_write(); video.system_volume.poll(true); ack(video, host, 46)
-	writes = host.writes.size(); host.percent = 60; video.system_volume.poll(true); ack(video, host, 1)
-	check(video.audio_volume == 60 and video.audio_whisper == 1 and video.audio_boost_saved == 45 and host.writes.size() == writes, "Physical decrease exits added gain without removing compressor or rewriting system volume")
-	check(video.toggle_mute(), "Mute controls actual media stream")
+	check(not video.set_volume_level(101) and not video.set_volume_level(NAN), "No yellow range")
+	host.percent = 55; video.system_volume.poll(true)
+	check(video.file_volume_step == -100 and video.audio_whisper == 1, "Physical decrease keeps file controls")
+	check(video.toggle_mute(), "System mute")
 	host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_muted and video.audio_volume == 0 and video.audio_whisper == 1, "System mute preserves enhancement mode")
-	video.toggle_mute(); host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_volume == 60 and not video.audio_muted and video.audio_whisper == 1, "Unmute restores last observed system step without reapplying extra gain")
-	var old := video.local_uri; writes = host.writes.size()
+	writes = host.writes.size()
+	video.set_file_audio(100, false)
+	video._confirm_audio_whisper({"whisper_serial":host.serial-1, "whisper_level":1,"file_volume_step":-100})
+	check(video.file_volume_step == 100 and video._whisper_command > 0, "Stale native acknowledgement ignored")
+	var session := video.media.session_id
 	video.open_local("file:///other.mp4", "other.mp4")
-	check(video.audio_whisper == 0 and host.writes.size() == writes and video.audio_volume == 60, "Different video has independent boost and keeps real system volume")
+	main._on_file_audio(100, true, old, session, true)
+	check(video.file_volume_step == 0 and video.audio_whisper == 0 and video.audio_muted, "New source starts neutral and stays muted")
 	video.open_local(old, "quiet.mp4")
-	check(video.audio_whisper == 1 and video.audio_boost_saved == 45 and host.writes.size() == writes, "Reopen restores compressor/recall mark, never pushes system to maximum")
-	video.set_audio_whisper(1, false); ack(video, host, 1)
-	video.set_volume_level(135); host.finish_write(); video.system_volume.poll(true); ack(video, host, 36)
+	main._on_file_audio(100, true, old, session, true)
+	check(video.file_volume_step == -100 and video.audio_whisper == 1, "Restored only confirmed choices, not old session")
+	video._set_backend_playing(video.media.session_id, true)
+	check(host.calls[-2] == ["file",video.media.session_id,-100,true] and host.calls.back() == ["play",video.media.session_id,true], "Attenuation submitted before unpause")
+	ack(video,host,1)
 	video._reopen_at(0, false)
-	check(video.audio_whisper == 36 and video.audio_boost_saved == 35 and video._whisper_restore_pending, "Internal display-path reopen preserves current active gain")
-	video.set_audio_whisper(36, false); ack(video, host, 36)
-	video._remember_file = true
-	video.set_audio_whisper(12)
-	video._confirm_audio_whisper({"whisper_serial":host.serial-1, "whisper_level":36})
-	check(video.audio_whisper == 12 and video._whisper_command > 0, "Older native ack cannot overwrite latest continuous target")
-	ack(video, host, 0, "whisper_filter_unavailable")
-	check(video.audio_whisper == 0 and video.whisper_memory.lookup(video.local_uri) == {"enabled":true,"boost":35}, "Filter failure does not save false success")
+	check(video.file_volume_step == -100 and video._whisper_restore_pending and video.audio_muted, "Reopen retains live attenuation and mute")
+	check(host.writes.size() == writes, "No system write on any close or reopen")
+	video.set_file_audio(5, true)
+	ack(video,host,0,"whisper_filter_unavailable")
+	check(video.whisper_memory.lookup(old).step == -100, "Failure leaves disk intact")
 	host.accepted = false
-	check(not video.set_audio_whisper(1) and video.audio_whisper == 0, "Immediate native rejection preserves state")
+	check(not video.set_file_audio(10,true), "Immediate rejection")
 	host.accepted = true
-	check(not video.set_audio_whisper(-1) and not video.set_audio_whisper(52), "Reject strengths outside the continuous range")
-	check(not video.set_volume_level(151) and not video.set_volume_level(NAN), "Reject invalid system/boost input")
-	video.set_audio_whisper(1); ack(video, host, 1)
-	host.write_ok = false
-	video.set_volume_level(140); host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_whisper == 1, "Failed system maximum request cannot enable deferred boost")
-	host.write_ok = true
-	video.set_volume_level(150); video.set_volume_level(55); host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_whisper == 1 and video.audio_volume == 55, "Latest downward drag cancels older deferred boost")
-	video.set_volume_level(150); video.open_local("file:///new-source.mp4", "new-source.mp4")
-	host.finish_write(); video.system_volume.poll(true)
-	check(video.audio_whisper == 0, "A deferred boost cannot cross source/session boundaries")
-	check(host.writes.back() == [55.0, false] and video.audio_volume == 55, "Closing a boosted video returns system volume to the level before boost")
-	check(not FileAccess.file_exists(video.system_volume.restore_path), "A restored level leaves nothing for the next start")
+	check(not video.set_file_audio(101,false) and not video.set_file_audio(-101,false), "Reject invalid gains")
+	host.usb_id = "usb://stable/" + "a".repeat(64) + "/Movies/quiet.mp4"
+	check(video.whisper_memory.store_mix(host.usb_id, false, -100), "Save attenuation from another USB session")
+	video.open_local("usb://other-session/lun/Movies/quiet.mp4", "quiet.mp4")
+	host.accepted = false
+	video._set_backend_playing(video.media.session_id, true)
+	check(host.calls.back() == ["file", video.media.session_id, -100, false] and video._file_audio_resume, "USB stable identity resolves before unpause and waits for host")
+	host.accepted = true
+	video._set_backend_playing(video.media.session_id, true)
+	check(host.calls[-2] == ["file", video.media.session_id, -100, false] and host.calls.back() == ["play",video.media.session_id,true], "USB sends cut before first buffer")
+	ack(video, host, 0)
+	var bindings := preload("res://scripts/controller_bindings.gd").new()
+	check(bindings.bindings("file_volume_up").is_empty() and bindings.bindings("file_volume_down").is_empty(), "File keys opt in")
+	main._execute_shortcut("file_volume_up")
+	check(video.file_volume_step == -95 and video.audio_muted and host.writes.size() == writes, "File shortcut leaves system mute intact")
+	main._execute_shortcut("file_volume_down")
+	check(video.file_volume_step == -100 and host.writes.size() == writes, "Lower file shortcut never writes to system")
 	var restore_path: String = video.system_volume.restore_path
 	for case in [[100.0, true, "A start still at the boosted maximum puts back the level left on disk"],
-			[70.0, false, "A start at another level keeps it: the user chose it since"]]:
+			[0.0, false, "A muted headset stays silent"], [70.0, false, "A start at another level keeps it: the user chose it since"]]:
 		var file := FileAccess.open(restore_path, FileAccess.WRITE); file.store_string(JSON.stringify({"percent": 30})); file.close()
 		host.percent = case[0]; writes = host.writes.size()
 		var restarted := preload("res://scripts/system_video_volume.gd").new(video)
 		restarted.restore_path = restore_path
 		restarted.poll(true)
-		check((host.writes.size() == writes + 1 and host.writes.back() == [30.0, false]) == case[1] 			and (host.writes.size() == writes) != case[1] and not FileAccess.file_exists(restore_path), case[2])
+		check((host.writes.size() == writes + 1 and host.writes.back() == [30.0, false]) == case[1] and (host.writes.size() == writes) != case[1] and not FileAccess.file_exists(restore_path), case[2])
 	host.percent = 55; video.system_volume.poll(true)
 	writes = host.writes.size(); host.writable = false; video.system_volume.poll(true)
 	check(not video.set_volume_level(30) and host.writes.size() == writes, "Read-only/fixed system volume cannot pretend to change")
@@ -175,13 +192,21 @@ func run() -> void:
 	host.available = true; video.system_volume.poll(true)
 	check(main.settings.encode_to_text() == global_before and main._audio_save_after == 0, "System volume and per-video boost never overwrite legacy default configuration")
 	var store := Memory.new(directory); store.load_saved()
-	check(store.lookup(old) == {"enabled":true,"boost":35}, "Continuous preference survives store restart")
-	check(store.remember("file:///legacy.mp4", {"level":2}) and store.lookup("file:///legacy.mp4") == {"enabled":true,"boost":50}, "Legacy strong preset migrates to recall-only boost")
-	check(not store.remember("file:///bad.mp4", {"enabled":true,"boost":NAN}) and not store.remember("file:///bad.mp4", {"enabled":true,"boost":51}), "Reject malformed persisted boost")
+	check(store.lookup(old) == {"enabled":true,"step":-100}, "Survives restart")
+	check(store.remember("file:///legacy.mp4", {"level":2}) and store.lookup("file:///legacy.mp4") == {"enabled":true,"step":-100}, "Legacy strong preset migrates conservatively")
+	check(store.remember("file:///old.mp4", {"enabled":false,"boost":50}) and store.lookup("file:///old.mp4").step == 0, "Inactive bookmark never restores gain")
+	check(not store.remember("file:///bad.mp4", {"enabled":true,"step":NAN}) and not store.remember("file:///bad.mp4", {"enabled":true,"step":101}), "Reject malformed gain")
+	for i in 1001: store.remember("file:///large%d.mp4" % i, {"enabled":false,"step":i % 100 + 1})
+	check(store.entries.size() == 1000 and store.save(), "Full original audio bank spills into pages")
+	store = Memory.new(directory); store.load_saved()
+	check(store.lookup("file:///large0.mp4").get("step") == 1 and store.lookup("file:///large1000.mp4").get("step") == 1, "Audio preferences beyond 1000 survive restart without eviction")
+	check(store.store_mix("file:///large1000.mp4", false, 0), "Reset a paged audio preference")
+	store.load_saved()
+	check(store.lookup("file:///large1000.mp4").is_empty(), "Paged audio reset survives restart")
 	Privacy.configure(Privacy.NONE)
-	check(store.remember("file:///private.mp4", {"enabled":true,"boost":12}), "Disabling history leaves enhancement memory independent")
+	check(store.remember("file:///private.mp4", {"enabled":true,"step":12}), "Disabling history leaves enhancement memory independent")
 	Privacy.configure_file_settings(Privacy.NONE)
-	check(not store.remember("file:///private.mp4", {"enabled":true,"boost":13}), "Enhancement persistence honors the per-file settings policy")
+	check(not store.remember("file:///private.mp4", {"enabled":true,"step":13}), "Enhancement persistence honors the per-file settings policy")
 	Privacy.configure_file_settings(Privacy.ALL)
 	Privacy.configure(Privacy.ALL)
 	menu.free(); video.free(); main.free()

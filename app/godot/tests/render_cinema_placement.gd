@@ -1,6 +1,6 @@
 extends SceneTree
 const Video := preload("res://scripts/mpv_video_display.gd")
-const Menu := preload("res://scripts/player_menu.gd")
+const Menu := preload("res://scripts/modern_ui/player.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var grid := preload("res://scripts/screen_adjustment_grid.gd").new()
 var checks := 0
@@ -18,6 +18,8 @@ func shot(viewport: SubViewport, name: String) -> void:
 func _initialize() -> void: call_deferred("run")
 
 func run() -> void:
+	var modern := OS.get_cmdline_user_args().has("modern")
+	if modern: output = output.path_join("modern")
 	DirAccess.make_dir_recursive_absolute(output)
 	var viewport := SubViewport.new(); viewport.size = Vector2i(1280, 1000); viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
@@ -40,6 +42,15 @@ func run() -> void:
 	video.panel.visible = true
 	var anchor: Vector3 = video.cinema.bottom.origin
 	await shot(viewport, "cinema-small")
+	var arrows := preload("res://scripts/screen_rotation_control.gd").new()
+	viewport.add_child(arrows)
+	for angle in [90.0, -90.0, 180.0]:
+		video.set_screen_rotation(angle)
+		arrows.sync(video, true)
+		check(is_equal_approx(arrows.global_position.y, anchor.y), "Arrow tracks the visible lower edge after a turn")
+		await shot(viewport, "cinema-rotate-" + str(int(angle)))
+	arrows.free()
+	video.set_screen_rotation(0)
 	grid.show_for(video.panel, camera.global_transform, video.cinema.guide_pose)
 	await shot(viewport, "cinema-adjusting-small")
 	video.set_screen_scale(2.2)
@@ -68,16 +79,20 @@ func run() -> void:
 	video.hide()
 	var state := {"has_video": true, "geometry": 0, "screen_distance": 3.0, "screen_scale": 500.0, "screen_is_default": true, "screen_dimensions": Vector2(8.89, 5.0),
 		"spatial_video": true, "spatial_metadata": {"horizontal_fov_degrees": 90}, "spatial_fov_available": true}
-	var menu := Menu.new(); menu.state_provider = func(): return state
+	var menu := Menu.new(); menu.ui_prefs.layout = "modern" if modern else "classic"
+	menu.state_provider = func(): return state
 	menu.adjustment_requested.connect(func(key, value):
 		if key == "screen_cinema": state.screen_cinema = value)
-	camera.add_child(menu); menu.position.y = -0.54; menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
+	camera.add_child(menu); menu.position = Vector3(-0.58, 0, -1.8) if modern else Vector3(0, -0.54, -1.8)
+	menu.transform = Menu.LayoutPrefs.resized(menu.transform, menu.panel_centre(), menu.ui_prefs.size_factor(false))
+	menu.set_layout_viewer(camera.global_transform)
+	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for cinema in [false, true]:
 			state.screen_cinema = cinema; menu.refresh()
 			if menu._expanded_screen_group != Menu.SCREEN_PLACEMENT_GROUP: menu._activate(Menu.SCREEN_PLACEMENT_GROUP)
-			check(menu.get_children().any(func(node): return node is Label3D and node.text == I18n.t("Upright screen")), "Screen settings show the localized upright placement title: " + language)
+			check(menu._labels.any(func(node): return node.is_visible_in_tree() and node.text == I18n.t("Upright screen")), "Screen settings show the localized upright placement title: " + language)
 			var targets := [Menu.SCREEN_CINEMA, Menu.SCREEN_CINEMA_OFF, Menu.SCREEN_SHAPE_GROUP, Menu.SCREEN_ROTATION_GROUP, Menu.SCREEN_RECENTER_GROUP, 450, 451, Menu.SPATIAL_FOV, Menu.SETTINGS_CLOSE, 108]
 			if cinema: targets.append_array([Menu.SCREEN_PRESET, Menu.SCREEN_PRESET + 1, Menu.SCREEN_PRESET + 2, Menu.SCREEN_PRESET + 3, Menu.SCREEN_EYE_LEVEL, Menu.SCREEN_EYE_LEVEL + 1])
 			else: check(menu._buttons.filter(func(item): return item.target >= Menu.SCREEN_PRESET and item.target < Menu.SCREEN_PRESET + 4).is_empty(), "Free mode hides cinema presets")
@@ -95,7 +110,8 @@ func run() -> void:
 			menu._activate(Menu.SCREEN_SHAPE_GROUP)
 			check(menu._adjust_rows.has(Menu.SCREEN_CURVE_SLIDER), "Screen settings offer the curvature slider")
 			menu._activate(Menu.SCREEN_ROTATION_GROUP)
-			check(menu._adjust_rows.has(452) != cinema, "Rotation control is free-mode only")
+			check(menu._adjust_rows.has(452), "Both placements offer explicit picture rotation")
+			if cinema: await shot(viewport, language + "-cinema-rotation")
 			menu._activate(Menu.SCREEN_RECENTER_GROUP)
 			for target in [Menu.SCREEN_AUTO_DEFAULT, Menu.SCREEN_SET_DEFAULT]:
 				var button: Node3D = menu._buttons.filter(func(item): return item.target == target)[0].node

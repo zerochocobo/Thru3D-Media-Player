@@ -90,6 +90,7 @@ struct State {
 };
 std::mutex mutex;
 State state;
+uint32_t surface_array_layers = 0; // see setSurfaceArrayLayers
 // XR_QIYU_passthrough (iQIYI QIYU factory runtime, "Monado: QIYIVR"): XR_FB_passthrough's API under
 // QIYU names, structure types 200000 above FB's (recovered from the runtime, no public header). The
 // runtime opens the camera at xrEndFrame only while a started passthrough's layer is in the frame;
@@ -345,6 +346,14 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_bind(JNIEnv* env, jclass, j
     }
 }
 
+/** Array size of the next video Surface. YVR's runtime compares a sphere layer's image index with it and
+ * refuses index 0 of the 0 the extension asks for (yvr_vr_layer.gd). */
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_setSurfaceArrayLayers(JNIEnv*, jclass, jint layers) {
+    std::lock_guard<std::mutex> lock(mutex);
+    surface_array_layers = layers == 1 ? 1u : 0u;
+}
+
 /** Returns a producer Surface only after the previous swapchain has been released. */
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_createSurface(JNIEnv* env, jclass, jint width, jint height) {
@@ -362,8 +371,14 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_createSurface(JNIEnv* env, 
     // Android-surface layers create them; Quest rejects other values with a validation failure).
     info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT;
     info.width = static_cast<uint32_t>(width); info.height = static_cast<uint32_t>(height);
+    info.arraySize = surface_array_layers; // 0 as above, except on YVR with its sphere layer on
     XrSwapchain swapchain = XR_NULL_HANDLE; jobject surface = nullptr;
-    const XrResult result = state.create_surface(state.session, &info, &swapchain, &surface);
+    XrResult result = state.create_surface(state.session, &info, &swapchain, &surface);
+    if (XR_FAILED(result) && info.arraySize != 0) {
+        log(ANDROID_LOG_WARN, "Video Surface with an array size refused: " + std::to_string(result));
+        info.arraySize = 0; swapchain = XR_NULL_HANDLE; surface = nullptr;
+        result = state.create_surface(state.session, &info, &swapchain, &surface);
+    }
     if (XR_FAILED(result) || swapchain == XR_NULL_HANDLE || !surface) {
         fail(env, ("xrCreateSwapchainAndroidSurfaceKHR failed: " + std::to_string(result)).c_str());
         return nullptr;

@@ -4,76 +4,114 @@
 #include <iostream>
 
 int main() {
-    std::vector<std::vector<std::string>> calls;
-    bool reject = false;
-    quest::WhisperAudio filter([&](const auto& args) { calls.push_back(args); return reject ? -1 : 0; });
-    auto advance = [&](int start, int end) { for (int t = start; t <= end; t += 15) filter.tick(t); };
-    auto last_makeup = [&]() {
-        for (auto it = calls.rbegin(); it != calls.rend(); ++it)
-            if (it->size() == 5 && (*it)[2] == "makeup") return std::stod((*it)[3]);
-        return -1.0;
-    };
-    assert(!quest::WhisperAudio::valid(-1) && !quest::WhisperAudio::valid(52));
-    filter.request(0, 1, 0); assert(calls.empty() && filter.serial == 1);
-    filter.request(1, 2, 0); advance(0, 165);
-    assert(filter.level == 1 && filter.serial == 2 && std::abs(last_makeup() - 1) < 1e-7);
-    size_t from = calls.size();
-    filter.request(51, 3, 200); advance(200, 365);
-    assert(filter.level == 51 && filter.serial == 3 && std::abs(last_makeup() - std::pow(10.0, 14.0 / 20)) < 1e-7);
-    for (size_t i = from; i < calls.size(); ++i) {
-        if (calls[i].size() == 5 && calls[i][2] == "mix") assert(calls[i][3] == "1.00000000");
-    }
-    from = calls.size(); filter.request(26, 4, 400); advance(400, 565);
-    assert(filter.level == 26 && filter.serial == 4 && std::abs(last_makeup() - std::pow(10.0, 7.0 / 20)) < 1e-7);
-    double previous = 100;
-    for (size_t i = from; i < calls.size(); ++i) {
-        if (calls[i].size() == 5 && calls[i][2] == "makeup") {
-            double gain = std::stod(calls[i][3]); assert(gain <= previous); previous = gain;
+    using Filter = quest::WhisperAudio;
+    assert(!Filter::valid(-101) && !Filter::valid(101));
+    assert(Filter::valid(-100) && Filter::valid(100));
+    assert(std::abs(Filter::db(100) - 13.9794) < .0001);
+    double cut = 0, scale = 1, mix = 0;
+    bool ready = true;
+    int adds = 0, removes = 0;
+    Filter filter([&](const std::vector<std::string>& args) {
+        if (args[0] == "set") {
+            assert(args[1] == "volume-gain");
+            cut = std::stod(args[2]);
+            assert(cut <= 0 && cut >= -14);
+        } else if (args[0] == "af") {
+            if (args[1] == "add") {
+                ++adds;
+                assert(args[2] == Filter::graph());
+            } else {
+                ++removes;
+                assert(args[1] == "remove" && args[2] == "@thru_whisper");
+                scale = 1; mix = 0;
+            }
+        } else {
+            assert(args[0] == "af-command" && args[1] == "thru_whisper");
+            if (!ready) return -1;
+            assert(args[3].find(',') == std::string::npos);
+            if (args[2] == "mix") {
+                assert(args[4] == "acompressor");
+                mix = std::stod(args[3]);
+            } else {
+                assert(args[2] == "volume" && args[4] == "volume");
+                scale = std::stod(args[3]);
+            }
         }
-        assert(calls[i][0] != "af"); // Continuous changes never rebuild the graph.
-    }
-    filter.request(0, 5, 600); advance(600, 660);
-    filter.request(51, 6, 675); advance(675, 855);
-    assert(filter.level == 51 && filter.serial == 6);
-    filter.request(1, 7, 900); advance(900, 1080);
-    assert(filter.level == 1 && last_makeup() == 1); // Compression stays enabled below 100%.
-    assert(std::count_if(calls.begin(), calls.end(), [](const auto& c) { return c[0] == "af" && c[1] == "add"; }) == 1);
-    filter.request(0, 8, 1100); advance(1100, 1280);
-    assert(filter.level == 0 && filter.serial == 8 && calls.back() == std::vector<std::string>({"af", "remove", "@thru_whisper"}));
-    reject = true; filter.request(1, 9, 1300);
-    assert(filter.level == 0 && filter.serial == 9 && !filter.error.empty());
-    reject = false;
-    for (int strength = 1; strength <= 51; ++strength) {
-        filter.request(strength, 10 + strength, 1400 + strength * 15);
-        filter.tick(1400 + strength * 15);
-    }
-    advance(2180, 2380);
-    assert(filter.level == 51 && filter.serial == 61 && filter.error.empty());
-    bool initialized = false;
-    std::vector<std::vector<std::string>> deferred_calls;
-    quest::WhisperAudio deferred([&](const auto& args) {
-        deferred_calls.push_back(args); return args[0] == "af-command" && !initialized ? -1 : 0;
+        return 0;
     });
-    deferred.request(38, 1, 0);
-    for (int t = 0; t < 10000; t += 15) deferred.tick(t, false);
-    assert(deferred.pending() && deferred.serial == 0 && deferred.error.empty() && deferred_calls.size() == 2);
-    initialized = true;
-    for (int t = 10000; t <= 10360; t += 15) deferred.tick(t);
-    assert(deferred.level == 38 && deferred.serial == 1 && !deferred.pending());
-    initialized = false; deferred.invalidate(11000);
-    for (int t = 11000; t <= 12000; t += 15) deferred.tick(t);
-    assert(deferred.pending() && deferred.error.empty());
-    initialized = true;
-    for (int t = 12050; t <= 12500; t += 15) deferred.tick(t);
-    assert(deferred.level == 38 && deferred.serial == 1 && !deferred.pending());
-    initialized = false; deferred.invalidate(13000); deferred.request(0, 2, 13000); deferred.tick(13000, false);
-    assert(deferred.level == 0 && deferred.serial == 2 && !deferred.pending());
-    deferred.request(1, 3, 14000);
-    for (int t = 14000; t <= 16300; t += 15) deferred.tick(t);
-    assert(deferred.level == 0 && deferred.serial == 3 && !deferred.error.empty());
-    for (const auto& call : calls) {
-        assert(call[0] == "af" || call[0] == "af-command");
-        if (call.size() == 5) assert(call[3].find(',') == std::string::npos);
+    auto advance = [&](int start, int end, bool playing = true) {
+        for (int t = start; t <= end; t += 15) filter.tick(t, playing);
+    };
+    auto gain = [&] { return std::pow(10., cut / 20) * scale; };
+    filter.request(-100, false, 1, 0);
+    filter.tick(0, false);
+    assert(std::abs(gain() - .2) < 1e-7 && !adds && filter.serial == 1);
+    for (int t = 100; t < 1000; t += 100) {
+        filter.invalidate(t);
+        filter.tick(t);
+        assert(std::abs(gain() - .2) < 1e-7 && filter.serial == 1);
     }
-    std::cout << "Continuous boost transitions, unity at 100%, coalescing, reset and failure recovery passed\n";
+    ready = false;
+    filter.request(-100, true, 2, 1000);
+    advance(1000, 6000, false);
+    assert(filter.pending() && filter.serial == 1 && cut < -13.97);
+    ready = true;
+    advance(6100, 6300);
+    assert(filter.enhanced && filter.step == -100 && mix == .5 && scale == 2);
+    for (int t = 6400; t < 7000; t += 50) {
+        filter.invalidate(t);
+        filter.tick(t);
+        assert(cut < -13.97 && gain() <= .40001);
+    }
+    filter.request(-100, false, 3, 7000);
+    advance(7000, 7200);
+    assert(removes == 1 && cut < -13.97 && scale == 1);
+    for (int direction : {1, -1}) {
+        const int start = direction > 0 ? 7300 : 7600;
+        filter.request(direction * 100, false, direction > 0 ? 4 : 5, start);
+        double previous = gain();
+        for (int i = 0; i <= 12; ++i) {
+            filter.tick(start + i * 15);
+            assert(direction * (gain() - previous) >= -1e-7);
+            assert(scale <= 1 || cut == 0);
+            previous = gain();
+        }
+        assert(std::abs(previous - (direction > 0 ? 5.0 : .2)) < 1e-6);
+    }
+    filter.request(100, true, 6, 8000);
+    advance(8000, 8200);
+    assert(filter.serial == 6 && mix == .5 && scale == 10);
+    filter.request(0, false, 7, 8300);
+    advance(8300, 8350);
+    filter.request(30, true, 8, 8360);
+    advance(8360, 8600);
+    assert(filter.serial == 8 && filter.step == 30 && filter.enhanced);
+    assert(adds == 3 && removes == 2);
+    ready = false;
+    filter.invalidate(8700);
+    filter.request(-100, true, 9, 8700);
+    advance(8700, 10900);
+    assert(!filter.pending() && !filter.error.empty() && !filter.enhanced);
+    assert(filter.serial == 9 && filter.step == -100 && cut < -13.97);
+    ready = true;
+    filter.request(0, false, 10, 11000);
+    advance(11000, 11200);
+    assert(filter.serial == 10 && filter.error.empty() && gain() == 1);
+    double prior = gain();
+    for (int i = 1; i <= 20; ++i) {
+        const int now = 11300 + i * 15;
+        filter.request(5 * i, false, 10 + i, now);
+        filter.tick(now);
+        assert(gain() >= prior);
+        prior = gain();
+    }
+    assert(gain() > 2 && gain() < 5); // Already audible during the drag.
+    advance(11615, 11800);
+    assert(filter.serial == 30 && gain() == 5);
+    filter.request(50, false, 31, 11900);
+    filter.tick(11900);
+    filter.request(-100, false, 32, 11901);
+    filter.tick(11901, false);
+    assert(cut < -13.97 && gain() < .201); // Paused early retarget protects first buffer.
+    std::cout << "File gain, seek-safe attenuation, crossover, boost and failure recovery passed" << std::endl;
 }

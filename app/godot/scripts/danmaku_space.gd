@@ -76,16 +76,16 @@ var _line := 0.0
 var _frame := 0
 var _following := false
 var _alpha := 1.0
-var _outside := false
+var _placement := "around"
 
 func _init() -> void:
 	add_child(_pivot)
 
-func configure(mode: int, density: int, outside: bool = false) -> void:
+func configure(mode: int, density: int, placement: String = "around") -> void:
 	if mode != _mode: clear()
 	_mode = mode
 	_density = density
-	_outside = outside
+	_placement = placement
 
 ## 0 is opaque. Text and outline fade together.
 func set_transparency(percent: float) -> void:
@@ -152,13 +152,23 @@ func prepare(video: Node3D, menu: Node3D, cover: bool, delta: float = 0.0) -> bo
 			_exclude(area.pose, AABB(Vector3(rect.position.x, rect.position.y, 0), Vector3(rect.size.x, rect.size.y, 0)).grow(0.012))
 	var span := RING_SPAN if _mode == RING else RAIN_SPAN
 	var intervals: Array[Vector2] = [Vector2(-span, span)]
-	if _outside and not cover and video.geometry == Geometry.Geometry.FLAT:
+	if _placement != "around" and not cover and video.geometry == Geometry.Geometry.FLAT:
 		var picture := _picture_range(video.panel.global_transform, video.panel.get_aabb())
 		var low := picture.x - OUTSIDE_MARGIN
 		var high := picture.y + OUTSIDE_MARGIN
-		intervals.assign([Vector2(minf(-span, low - OUTSIDE_REACH), low), Vector2(high, maxf(span, high + OUTSIDE_REACH))])
+		var lower := minf(-span, low - OUTSIDE_REACH)
+		var upper := maxf(span, high + OUTSIDE_REACH)
+		# Ring height uses tan(elevation). Never wrap over a pole to the other side.
+		if _mode == RING:
+			lower = maxf(lower, -PI / 2)
+			upper = minf(upper, PI / 2)
+		intervals.clear()
+		if _placement != "above" and lower < low: intervals.append(Vector2(lower, low))
+		if _placement != "below" and high < upper: intervals.append(Vector2(high, upper))
 	_layout_lanes(intervals, 2.0 * span / LANES[_mode][_density])
-	return true
+	# A screen can fill the chosen side. Let the player refill from the current
+	# timestamp once there is room again, even when paused.
+	return not _lanes.is_empty()
 
 ## Keep the comments around the viewer. A scene or seat change moves the viewer far at
 ## once, so the anchor jumps; walking or a moved picture lets it ease after them.
@@ -188,12 +198,22 @@ func _follow(video: Node3D, head: Transform3D, delta: float) -> void:
 func _picture_range(pose: Transform3D, bounds: AABB) -> Vector2:
 	var low := INF
 	var high := -INF
+	var centre := pose * bounds.get_center() - _origin
+	var forward := Vector2(centre.x, centre.z).normalized()
 	for corner in range(8):
 		var offset := pose * bounds.get_endpoint(corner) - _origin
-		var angle := atan2(offset.y, Vector2(offset.x, offset.z).length())
-		if _mode == RAIN: angle = angle_difference(_heading, atan2(offset.x, -offset.z))
-		low = minf(low, angle)
-		high = maxf(high, angle)
+		if _mode == RAIN:
+			var azimuth := angle_difference(_heading, atan2(offset.x, -offset.z))
+			low = minf(low, azimuth)
+			high = maxf(high, azimuth)
+			continue
+		# A wide screen spans a larger elevation at the middle than at its corners.
+		# Project onto the vertical plane facing it to include that middle section.
+		var horizontal := Vector2(offset.x, offset.z)
+		var angle := atan2(offset.y, maxf(0.0, forward.dot(horizontal)))
+		var corner_angle := atan2(offset.y, horizontal.length())
+		low = minf(low, minf(angle, corner_angle))
+		high = maxf(high, maxf(angle, corner_angle))
 	return Vector2(snappedf(low, 0.01), snappedf(high, 0.01))
 
 ## Ring lanes are elevations and rain lanes are azimuths, evenly spaced over each free
@@ -208,9 +228,11 @@ func _layout_lanes(intervals: Array[Vector2], step: float) -> void:
 		for index in range(count): lanes.append(snappedf(first + index * step, 0.0001))
 	if lanes == _lanes: return
 	_lanes = lanes
-	_tails.resize(_lanes.size())
+	# A temporarily hidden lane may return while its last comment is still in flight.
+	if _tails.size() < _lanes.size(): _tails.resize(_lanes.size())
 	for comment in _comments:
 		if comment.lane < _lanes.size(): _place(comment)
+		else: comment.label.hide()
 
 func _exclude_subtitles(video: Node3D) -> void:
 	var material: ShaderMaterial = video.material

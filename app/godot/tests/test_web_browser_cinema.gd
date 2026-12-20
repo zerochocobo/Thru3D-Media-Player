@@ -151,7 +151,7 @@ func _run() -> void:
 	check((host.cinema_frame().affine_inverse() * host.global_transform).is_equal_approx(moved_rel), "Recentering once does not forget the remembered place")
 	check(not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, 3))) and not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, -9))), "A remembered place behind or far away is ignored")
 	check_projection_resize(main, host, platform)
-	check_cinema_toolbar(host, platform, main.eye.origin)
+	check_cinema_toolbar(host, platform, main.eye.origin, main)
 	# A second selected window can coexist with the first window on the far screen.
 	platform.browser.windows = [{"id": 1, "tab_id": 1, "url": platform.browser.url}, {"id": 2, "tab_id": 2, "url": "https://example.com"}]
 	platform.browser.tab_list = [{"id": 1, "window": 1, "url": platform.browser.url}, {"id": 2, "window": 2, "url": "https://example.com"}]
@@ -289,7 +289,7 @@ func check_projection_resize(main: InputMain, host: Node3D, platform: Object) ->
 	host.refresh()
 	host._process(0)
 
-func check_cinema_toolbar(host: Node3D, platform: Object, eye: Vector3) -> void:
+func check_cinema_toolbar(host: Node3D, platform: Object, eye: Vector3, main: Node) -> void:
 	var browser: RefCounted = host.browser
 	var bar: Node3D = host.effect_controls
 	host.depth.auto_3d_hidden = true; host.depth.enabled = false
@@ -338,6 +338,30 @@ func check_cinema_toolbar(host: Node3D, platform: Object, eye: Vector3) -> void:
 	host.press_pointer(hand, eye, toggle, true); host.release_pointer(hand, eye, toggle, true)
 	check(host.toolbar_shown and host.global_transform.is_equal_approx(pose), "The footer restores the toolbar exactly where it was moved")
 	host.eye_pointers.erase(hand)
+	# The trigger beside the page, B with nothing to go back to and the menu button bring it back.
+	var away := Vector3.UP
+	check(host.ray_hit(eye, away).is_empty(), "This ray meets nothing of the browser")
+	host.toolbar_shown = false; host.refresh()
+	host.press_pointer(hand, eye, away, false)
+	check(not host.toolbar_shown, "A press without a tracked ray does nothing")
+	check(host.press_pointer(hand, eye, away, true) and host.toolbar_shown, "A trigger press beside the page brings the hidden rows back")
+	check(host.global_transform.is_equal_approx(pose) and not host.has_pointer_capture(), "where they were, holding nothing")
+	var generation: int = host._buttons_generation
+	host.press_pointer(hand, eye, away, true)
+	check(host._buttons_generation == generation, "With the rows up it changes nothing")
+	host.toolbar_shown = false; host.refresh()
+	var acted: int = platform.actions.size()
+	platform.browser.back = true
+	browser.next_poll = 0; browser.tick()
+	browser.menu.navigate_back()
+	check(not host.toolbar_shown and platform.actions.size() == acted + 1, "B still goes back a page while there is one")
+	platform.browser.back = false
+	browser.next_poll = 0; browser.tick()
+	browser.menu.navigate_back()
+	check(host.toolbar_shown and platform.actions.size() == acted + 1, "B without a page to go back to brings the rows back")
+	host.toolbar_shown = false; host.refresh()
+	main._toggle_player_menu()
+	check(host.toolbar_shown and host.visible, "The menu button brings the rows back first")
 	host.sync_fullscreen({"fullscreen": true})
 	check(host.chrome_hidden() and not host.depth.enabled, "Automatic fullscreen collapse also leaves 3D off")
 	host.sync_fullscreen({"fullscreen": false})

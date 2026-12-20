@@ -4,6 +4,34 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.6 — 2026-12-21
+
+- Added per-video volume (0.2–5×) and independent Quiet sound boost, remembered per video. Quiet dialogue is easier to hear, and background sounds may also become louder. System volume remains within 0–100%, with volume jumps and panel obstruction fixed.
+- Live captions add automatic start (Off by default, If no subtitles / Always) for Microsoft and your own API. Translation-only is the default, with original text if unavailable. Turning it off stops immediately and is remembered per video. Automatic use of your API uses only the selected model. The panel is more compact.
+- Custom LLM services must be verified before activation. Existing configurations require a new test. Microsoft requires no API key.
+- The details page and playback bar in Picture quality mode show source/output resolution, frame rate, and per-eye dimensions. Quest maintains full rendering resolution while the playback bar is visible, and the frameless timeline is restored.
+- Connect to PC can keep the session or end the Sunshine stream. Confirm ending the stream from the application list as well.
+- Added compact Windows and Mac keyboards for PC streaming with layout preferences remembered per computer.
+- PC streaming adds swappable trigger/A/X mouse buttons, steadier double-clicks, and a compact, sharp menu shortcut below floating and cinema screens.
+- Added manual rotation to Upright screen and Christmas Cabin, keeping the screen bottom anchored and automatically fitting the cabin to avoid overlap, respectively. Flat video rotation is remembered per video.
+- Horizontal surround danmaku adds Around, Above and below, Above only, and Below only placement choices when screen overlap is disabled.
+- Both local media library modes can rescan from the top right and show progress. Covers appear and update in place without first playing the media.
+- Added Sharp VR video (test) for YVR, off by default, with 180°/360°/fisheye composition layers, vertical flip and automatic fallback.
+- Restored independent reflected screen light in cinemas, Private Beach, Wizard's Attic and compatible imported scenes. Cinemas and the beach suspend regular ambient glow and screen extension.
+- Removed the fixed total limit on per-video settings, growing with available storage and supporting existing records.
+- Expanded recent history to 256 items, prioritizing the 32 most recent videos and improving progress saving.
+- Expanded the thumbnail cache to 1 GiB, protecting recent history and retaining previews when SMB listings are temporarily incomplete.
+- PC streaming preserves full rendering resolution in the eye buffers.
+- Improved YVR menu clarity with automatic performance boosts under load.
+- Improved dark detail in video, photos, menus, web pages, PC streams and AirPlay on the stock QIYU runtime. Added Shadow lift to streaming.
+- Passwordless SMB reads retry the alternate guest/anonymous login when denied, with clearer missing-file messages.
+- Fixed difficulty recalling the cinema browser toolbar using the trigger outside the page, left menu button, or B when there is no previous page.
+- Disabled and hid dynamic resolution on QIYU to fix stereo misalignment or distortion.
+- Fixed audio timestamp jumps causing repeated reopening and video output failures.
+- Fixed false decoder surface-release timeouts after resuming from sleep.
+- Fixed external keyboard and gamepad seeking during HDR-to-SDR conversion or software decoding.
+- Fixed misplaced compact library badges and missing playlist import Retry button text.
+
 ## 0.20.5 — 2026-12-20
 
 - Added 0°–90° view tilt to ordinary downloaded and locally imported 3D scenes for reclining and lying down. Walking and flying restore a level view.

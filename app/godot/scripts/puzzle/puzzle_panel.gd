@@ -37,6 +37,9 @@ func layout_height() -> float:
 	if mode=="exit_confirm": return 0.36
 	return 0.40
 
+func _confirmation_title(title: String) -> String:
+	return title.left(25)
+
 func _draw() -> void:
 	_clear_layout()
 	var height := layout_height()
@@ -46,7 +49,7 @@ func _draw() -> void:
 	if not deleting.is_empty():
 		_label(I18n.t("Delete this game?"),Vector3(0,0.09,0.006),24)
 		for record in records:
-			if record.id==deleting: _label(str(record.source.title).left(25),Vector3(0,0.025,0.006),18).modulate=MUTED; break
+			if record.id==deleting: _label(_confirmation_title(str(record.source.title)),Vector3(0,0.025,0.006),18).modulate=MUTED; break
 		_button(30,I18n.t("Delete"),Vector2(-0.13,-0.065),Vector2(0.22,0.08),true,"trash")
 		_button(31,I18n.t("Cancel"),Vector2(0.13,-0.065),Vector2(0.22,0.08),true)
 		return

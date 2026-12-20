@@ -16,7 +16,7 @@ var output := ProjectSettings.globalize_path(OUTPUT)
 func _initialize() -> void: run.call_deferred()
 
 func save(id: String) -> void:
-	if menu.visible:
+	if menu.visible and menu.view == "mood":
 		var notice := menu.styles.notice(menu)
 		if not notice.is_empty() and not menu._labels.any(func(label): return label.text == notice):
 			push_error("Truncated screen style notice: " + id)
@@ -28,6 +28,33 @@ func save(id: String) -> void:
 	var image := view.get_texture().get_image()
 	assert(image and not image.is_empty())
 	image.save_png(output.path_join(id+".png"))
+
+func _reflection_pages() -> void:
+	var prefs := preload("res://scripts/modern_ui/preferences.gd").new()
+	var state := {}
+	menu.state_provider = func(_mode): return state
+	var attic := preload("res://environments/magic_cottage/vistas/conditions.gd").options(null,"starship")
+	var fixtures := {
+		"cinema":{"cinema_free_screen":false,"cinema_seats":true},
+		"private_beach":{"cinema_free_screen":false,"cinema_ready":true},
+		"magic_cottage":{"attic_style":"starship","attic_world":attic,"attic_wand":Menu.Wand.DEFAULT_STYLE,
+			"attic_lift":0,"seat_forward":0,"cottage_screen":{"play_dim":.5}},
+		"dark":{"scene_import":{"active":"room","rows":[{"id":"room","title":"Studio"}],"own_sky":false,"baked":true}}
+	}
+	for layout in ["classic","modern"]:
+		prefs.layout = layout
+		prefs.apply_theme(ConfigFile.new())
+		for locale in ["zh","zh_Hant","ja","en"]:
+			I18n.use(locale)
+			for id in fixtures:
+				state.clear()
+				state.merge({"selected":id,"choice":id})
+				state.merge(fixtures[id])
+				menu.view = "adjust"
+				menu.refresh()
+				if not menu._labels.any(func(label): return label.text == I18n.t("Reflected screen light")):
+					push_error("Missing or truncated reflection label in %s %s" % [id,locale])
+				await save("reflection-%s-%s-%s" % [layout,id,locale])
 
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
@@ -103,6 +130,7 @@ func run() -> void:
 		await save("cinema-web-"+locale)
 		scene = "dark"
 		menu._activate(ui.TARGET)
+	await _reflection_pages()
 	menu.hide()
 	camera.position.y = 0
 	var panel := MeshInstance3D.new()

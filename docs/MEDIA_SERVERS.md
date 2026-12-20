@@ -2,7 +2,7 @@
 
 ## Library updates and folder order
 
-The local library checks for file changes in the background, preserving favorites, file edits and the home page scroll position. If you open an internal-storage file that has been deleted, the player shows a message and removes that entry.
+Use the scan control at the top right of either view to refresh a library and follow its progress. Covers update without opening the media. The local library also checks for file changes in the background, preserving favorites, file edits and the home page scroll position. If you open an internal-storage file that has been deleted, the player shows a message and removes that entry.
 
 On fnOS, folders open in title order by default. Once a folder has loaded completely, natural sorting places names such as Episode 2 before Episode 10.
 

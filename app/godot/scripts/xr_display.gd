@@ -124,7 +124,8 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	viewport.use_xr = true
 	var info: Dictionary = xr.get_system_info() if xr.has_method("get_system_info") else {}
 	wave = wave_runtime(str(info.get("XRRuntimeName", "")), str(info.get("OpenXRSystemName", "")))
-	if wave: climb_enabled = true
+	yvr = PlatformMethods.yvr_openxr()
+	if wave or yvr: climb_enabled = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	for event in ["session_begun", "session_focussed", "session_visible", "session_synchronized", "session_stopping", "session_loss_pending", "instance_exiting"]:
 		if xr.has_signal(event):
@@ -333,7 +334,7 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 	if _short_windows < CLIMB_WINDOWS: return
 	_short_windows = 0
 	if not climb_enabled or _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
-		if dynamic_resolution and scale_allowed and not QiyuController.sharp: _lower_scale(now_usec, fps)
+		if dynamic_resolution and scale_allowed and not QiyuController.fixed_eye_buffer(): _lower_scale(now_usec, fps)
 		return
 	_climb += 1
 	DiagnosticLog.record("xr_performance_climb", {"fps": snappedf(fps, .1), "refresh": refresh, "level": CLIMB_LEVELS[_base_level() + _climb]})
@@ -342,8 +343,8 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 ## Every headset can reduce scene resolution after two slow seconds. PICO raises clocks
 ## to boost first. Godot's OpenXR render region draws into the top-left of each
 ## swapchain image and the compositor scales it to the full view; nothing is reallocated (a live
-## render_target_size_multiplier change leaks, see above). Menus and video are compositor layers
-## and keep their resolution; a video or picture drawn in the eye buffer keeps it at full size.
+## render_target_size_multiplier change leaks, see above). Native layers keep their resolution,
+## but the translucent control bar and coverage masks still depend on the projection.
 ## PICO 4, beach at 490 MHz, menus hidden: 0.85 saved 4.8 ms a frame, 0.75 saved 7.2; at boost with
 ## the menu open (the compositor then blends the whole eye buffer) 0.7 held 62-72 fps depending on
 ## the view, 0.6 held 72. The floor stays 0.7 (user's choice): at 0.6 the scene and the menu
@@ -374,7 +375,7 @@ var dynamic_resolution := true:
 		_last_frame = 0
 		_reset_scale()
 
-## A video or photo drawn into the eye buffer always keeps the selected resolution.
+## A video, photo or PC stream drawn into the eye buffer always keeps the selected resolution.
 var scale_allowed := true
 func set_scale_allowed(allowed: bool) -> void:
 	if allowed == scale_allowed: return
@@ -429,8 +430,12 @@ var wave := false
 static func wave_runtime(runtime_name: String, system_name: String) -> bool:
 	return runtime_name.strip_edges().to_upper().begins_with("VIVE WAVE") or system_name.strip_edges().to_upper().begins_with("WAVE:")
 
+## YVR (YVR 1, YVR 2, MR) raises no clocks by itself either: one test device stayed at its 3/3
+## levels for 16 minutes under sustained-low, the GPU at 94 % and a median of 46 fps. Same rule.
+var yvr := false
+
 func _base_level() -> int:
-	return 1 if performance_demand or wave else 0
+	return 1 if performance_demand or wave or yvr else 0
 
 ## The level the policy asks for: sustained-high under demand, sustained-low without, plus any climb.
 func wanted_level() -> String:
@@ -601,7 +606,7 @@ func capabilities() -> Dictionary:
 		"foveation_level": foveation_level,
 		"scene_foveation": scene_foveation,
 		"render_scale": render_scale,
-		"dynamic_resolution": dynamic_resolution,
+		"dynamic_resolution": dynamic_resolution and not QiyuController.fixed_eye_buffer(),
 		"render_fraction": render_fraction(),
 		"menu_layers": menu_layers,
 		"browser_layer": browser_layer,

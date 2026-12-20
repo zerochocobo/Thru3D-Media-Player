@@ -160,6 +160,22 @@ class LocalLibraryTest {
         assertEquals(listOf(path("")), LocalLibraryScanner.merge(listOf(path(""), path("Movies"), path("") + "/")))
     }
 
+    @Test fun rescanReportsDiscoveryAndOrganizationAndReplacesTheMediaList() {
+        val old = file("Movies/Old.mp4")
+        val first = scan()
+        assertTrue(old.delete())
+        file("Movies/New.mp4")
+        file("Photos/Trip.jpg")
+        val progress = mutableListOf<LocalLibraryScanner.Progress>()
+        val next = LocalLibraryScanner(first, progress = { progress.add(it) }).scan(listOf(path("")))
+        assertEquals(2, progress.last { it.phase == "discover" }.found)
+        assertEquals("organize", progress.last().phase)
+        assertEquals(1, progress.last().total)
+        assertEquals(1, progress.last().organized)
+        assertEquals(path("Movies/New.mp4"), next.entries.single().path)
+        assertEquals(path("Photos/Trip.jpg"), next.items.single().path)
+    }
+
     @Test fun cancelledScanStops() {
         sample()
         var calls = 0
@@ -434,6 +450,40 @@ class LocalLibraryTest {
         assertEquals(listOf(320, 0, 320, 180), cuts.single())
         assertEquals(50000, result.getLong("start_ms"))
         assertEquals(640 to 360, LocalLibraryPreview.jpegSize(jpeg(640, 360)))
+    }
+
+    @Test fun picturesCountFilesSeparatelyFromFinishedJobsAndNotifyOnlyNewSuccesses() {
+        fun job(id: String) = LocalLibrary.CoverJob(id, "audio", "$id.jpg", "$id.none") { true }
+        val jobs = listOf("cached", "missing", "failed", "new", "unreadable").map(::job)
+        val pass = LocalLibrary.Covers(jobs, setOf("cached.jpg", "missing.none", "stale.jpg"), setOf("failed.jpg"))
+        assertEquals(5, pass.total)
+        assertEquals(3, pass.done)
+        assertEquals(1, pass.generated)
+        assertEquals(listOf("new", "unreadable"), pass.pending.map { it.id })
+        assertEquals(0, pass.takeAdded().length())
+        pass.finish(pass.pending.first(), true)
+        pass.finish(pass.pending.last(), false)
+        assertEquals(5, pass.done)
+        assertEquals(2, pass.generated)
+        assertEquals("[\"new\"]", pass.takeAdded().toString())
+        assertEquals(0, pass.takeAdded().length())
+    }
+
+    @Test fun bothViewsUseTheSameVersionOfEachCover() {
+        file("Music/test.mp3"); file("Books/test.pdf"); file("Pictures/test.jpg")
+        val index = index()
+        for (video in index.data.entries) {
+            val image = index.primaryImage(video)
+            assertEquals(index.summary(video).getJSONObject("cover_image").toString(), image.toString())
+            assertEquals(video.id, image.getString("id"))
+            assertEquals(video.poster?.tag ?: "frame-${video.modified}-${video.size}", image.getString("image_tag"))
+        }
+        for (item in index.items()) {
+            val image = index.itemImage(item)
+            assertEquals(index.itemNode(item).getJSONObject("cover_image").toString(), image.toString())
+            assertEquals(itemId(item), image.getString("id"))
+            assertEquals("art-${item.modified}-${item.size}", image.getString("image_tag"))
+        }
     }
 
     @Test

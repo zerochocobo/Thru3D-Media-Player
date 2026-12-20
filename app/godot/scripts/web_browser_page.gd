@@ -151,6 +151,5 @@ func present(_pose: Transform3D, _size: Vector2, crop: Rect2, _shape: Dictionary
 	# The pair already holds the crop (web_browser_layer.gd presents it whole too).
 	var shown := Rect2(0, 0, 1, 1) if stereo else crop
 	material.set_shader_parameter("crop", Vector4(shown.position.x, shown.position.y, shown.size.x, shown.size.y))
-	material.set_shader_parameter("decode_srgb", QiyuController.runtime and QiyuController.page_decode)
-	material.set_shader_parameter("decode_gamma", QiyuController.display_gamma())
+	QiyuController.apply_page_decode(material)
 	return true

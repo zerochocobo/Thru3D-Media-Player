@@ -6,7 +6,7 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.20.5** (Android versionCode **180**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.6** (Android versionCode **182**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -15,13 +15,15 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 ## Features
 
 - In **Toolbox → Connect to PC (beta)**, pair with Sunshine or another Moonlight-compatible host on your LAN. Stream at up to 4K with full-resolution 2D-to-3D, select a region or use a curved screen. Bluetooth keyboards, mice and touchpads are forwarded automatically. Pause mouse control, use hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
-- Lock hand input while gaming or move the floating PC keyboard where you need it. It has arrow keys, F1–F12 and modifier keys for repeated shortcuts. Compatible headsets also offer system or built-in Chinese input. Scene audio mutes during streaming and returns on disconnect.
+- Choose a compact Windows or Mac keyboard for each computer. The floating keyboard has arrow keys, F1–F12 and modifier keys for repeated shortcuts. Compatible headsets also offer system or built-in Chinese input. Swap the trigger and A/X mouse buttons or lock hand input while gaming. When you disconnect, keep the Sunshine session running or confirm that you want to end it. Scene audio resumes on disconnect.
 - Resize projected PC and browser screens in cinemas and on the beach by dragging a corner or holding the grip button and moving the stick. Floating browser windows remember size and zoom separately for portrait and landscape.
 - Place a matching XML file beside a video to enable optional scrolling comments (danmaku) on local storage, SMB shares, cloud drives and USB. For example, pair `Movie.mp4` with `Movie.xml`. Comments are off by default.
+- Keep horizontal surround comments clear of the picture by placing them all around it, above and below it, or on just one side (top or bottom).
 - Assign controller shortcuts for screenshots and stepping one frame forward or back in flat and immersive videos. One- and two-second skips automatically use precise seeking.
 - Sign in to 115 using **Client** to unlock hidden files with your security key. Hidden videos stay out of playback history. Hide the files again or exit the app to end access.
 - Remove black bars from 2D, converted 3D and native side-by-side or top-bottom videos. Automatic cropping tries to keep burned-in subtitles visible. Manual trimming remembers each edge per video. Both eyes use coordinated crops. The feature starts off.
 - Set screen appearance and ambient lighting separately for videos, web pages and PC streams. **Radial stretch** extends colors outward from the picture. AI passthrough shares the **Keep background** setting across all three.
+- Cinemas, Private Beach, Wizard’s Attic and compatible imported scenes support independent reflected screen light. Cinemas and the beach suspend regular ambient glow and screen extension.
 - View photos in the same scenes and panoramas as videos, change cinema seats or use Photo Wall and Memory Space. Recent playback now includes 3D model previews, book and comic covers, and reading progress.
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
 - Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection. Search and favorites span all libraries on the selected server, including series and collections.
@@ -31,9 +33,11 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Keep the magnifier open at the same zoom while turning pages in comics and PDFs or browsing photos. It starts on the right and faces you.
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
 - Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
+- Live captions can start only when a video has no subtitles, or for every video. Auto-start is off by default. Translated captions show the original text when a translation is missing. Turn live captions off to remember that choice for the video.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.
-- Use Microsoft or test and save your own OpenAI-compatible translation services, including Ollama. Switch saved services during live translation or choose a reasoning model for full videos. Full-video translation keeps successful lines and retries missing ones individually. Unresolved requests fall back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
+- Use Microsoft without an API key or verify your own OpenAI-compatible translation service, including Ollama. With automatic live captions, a custom service uses only the selected model. Full-video jobs can use a separate model and retry missing lines before falling back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
 - Move, resize or curve a **Free screen** in the Private Beach or hidden screening room. Press or hold − and + for fine adjustments to flat-screen size and distance. Dynamic resolution and fixed foveated rendering for supported scenes can be switched independently.
+- Rotate flat videos manually on the upright screen or in Christmas Cabin. The player remembers the rotation for each video. In Picture quality mode the playback bar shows source and output resolution, frame rate and per-eye dimensions.
 - [Copy local files](docs/LOCAL_FILE_MANAGEMENT.md) to SMB, WebDAV, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive or OneDrive. Create a destination folder as you copy.
 - In [Settings → Network](docs/MEDIA_SERVERS.md), check connection speed and set separate HTTP proxies for web browsing and playback. You can bypass local networks or specify direct connections. Restart the app to apply proxy changes. Cloud drive downloads use a separate connection.
 - Switch between **Grand**, **Scope** and **Studio** without interrupting playback. Pick a seat on the map in [Halls & seats](docs/EXPERIMENTAL_CINEMA.md). Each hall remembers your seat and screen settings. Tilt the view from 0° to 90° to watch sitting up, reclining or lying down.
@@ -48,7 +52,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Set up a flat screen for video or a browser window with its toolbar hidden. Choose rounded corners, feathered edges, outlines, neon, or one of four TV cabinets. Adjust the backdrop and ambient lighting in [Scene settings](docs/SCENERY.md).
 - Cast photos over DLNA to open them directly in the photo viewer. For flat 2D videos and photos, you can enable wrist rotation and twist the controller while holding the grip.
-- The experimental OpenXR build adds startup and controller support for Play For Dream YVR 1, YVR 2 and MR. See [OpenXR dependencies](docs/BUILD.md).
+- The experimental OpenXR build supports Play For Dream YVR 1, YVR 2 and MR. On YVR, opt into **Sharp VR video (test)** for 180°, 360° and fisheye video. It offers a vertical flip and falls back automatically if the runtime rejects the layer. See [OpenXR dependencies](docs/BUILD.md).
 
 - Play complete Blu-ray folders (BDMV) in 2D or 3D through a disc entry, including SSIF fallback when paired M2TS files are empty. Local/SMB playback was verified on Quest 3; cloud support depends on the provider and 115 folder opening timed out under rate limits. See [disc/source limits](docs/MEDIA_SERVERS.md).
 - Open web pages on the cinema/beach big screen by preference, and return to their original big screen after Play (Beta). See [browser display behavior](docs/WEB_BROWSER.md).
@@ -62,6 +66,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. With no saved choice, CPU is the default except on PICO Space Pro, which defaults to GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).
 - Compatible VR700 runtimes on QIYU Dream Pro and MIX offer default-on Sharp Display and passthrough, with a restart after switching. MIX tries color and falls back to monochrome; color output has been reported, while image scale remains under investigation. See [runtime scope](docs/INPUT_AND_VIEWING.md).
+- On the stock QIYU runtime, PC streaming offers Shadow lift for dark scenes. Dynamic resolution stays off to prevent stereo misalignment.
 - The model viewer provides an interaction lock, horizontal one-hand rotation and two-hand move/scale; close one-hand pickup reduces accidental grabs. See [model controls](docs/SCENE_DECOR.md).
 
 - Edit compatible GLB joints with a controller, pinch or sliders; save named poses and keep a separate pose for each placed decoration. Original model files stay unchanged. See [models and poses](docs/SCENE_DECOR.md).
@@ -76,7 +81,8 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - 360 panorama photo-to-3D with cached DA360 depth maps and first-use preparation feedback; for eligible approximately 2:1 non-stereo pictures in 360 mode. OpenCL and a reduced-resolution Vulkan graph are supported; standard photos on Vulkan-only headsets use ZipDepth fast mode. Weights are external source-build inputs. See [model/backend scope](docs/MODELS.md).
 - Gaussian splat viewing: open PLY (including compressed PLY), SOG, SPZ and SPLAT from supported local/SMB/cloud sources and rotate or resize in the model viewer. The product White Bear Store sample is an external experience asset. See [viewer limits and provenance](docs/SCENE_DECOR.md).
 
-- Scan selected folders in **Local files** and browse videos, photos, music, books and models in a grid or a poster view with NFO metadata. The library checks for changes in the background and keeps your favorites and scroll position. Cover generation pauses during playback and can be stopped and resumed. See [library details](docs/MEDIA_SERVERS.md).
+- Scan selected folders in **Local files** and browse videos, photos, music, books and models in a grid or a poster view with NFO metadata. The library checks for changes in the background and keeps your favorites and scroll position. Rescan from the top right in either view and follow progress as covers update in place. See [library details](docs/MEDIA_SERVERS.md).
+- Recent history holds 256 items and prioritizes the last 32 videos. The 1 GiB thumbnail cache protects recent previews. Per-video settings grow with available storage and have no fixed item limit.
 - GLB/FBX model viewer with actual-size references and its own line-drawn background; rotate/scale models or keep them in My Items. Compatible hand tracking supports pinch grabs and two-hand transforms in the viewer and decoration. Model payloads are supplied separately. See [models](docs/SCENE_DECOR.md).
 - Use a Bluetooth mouse on compatible PICO headsets, including Space Pro. By default, left-click selects and right-click acts as Grip. Hold the right button to move a panel or flat screen and scroll while dragging to adjust its distance. Buttons can be remapped. Space Pro also supports gaze pointing with permission and PICO system pinch input. See [input controls](docs/INPUT_AND_VIEWING.md).
 
@@ -287,7 +293,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Offline text-subtitle narration in 19 languages, 12 preset voices and reusable custom voices, with automatic timing up to 1.8× and per-video preferences. Models/preset payloads are supplied separately; see [model scope](docs/MODELS.md).
 - Photo and mono-360° puzzles with saved sessions, reference images, piece rotation and completion effects.
 - Cinema screen presets, 1–50 m distance and 100%–3000% size, with automatic or explicitly fixed flat-view defaults.
-- Per-track audio synchronization, headset media-volume integration and remembered quiet-dialogue enhancement.
+- Adjust each video’s volume from 0.2× to 5× independently of headset volume. **Quiet sound boost** can make dialogue easier to hear, but may also raise background noise. Both settings are remembered per video. Audio synchronization is adjustable per track.
 - Seekable audio previews before import, hover music controls and multilingual system-keyboard search.
 
 - Independent all/local/none policies and clearing for playback history and per-file settings; disabling history preserves settings memory by default.

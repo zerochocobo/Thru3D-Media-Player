@@ -22,7 +22,7 @@ REGRESSIONS = [
 ]
 
 
-def run(godot: str, names: list[str], graphics: bool = False, source_pack: str = "", report_name: str = "regressions") -> bool:
+def run(godot: str, names: list[str], graphics: bool = False, source_pack: str = "", report_name: str = "regressions", modern: bool = False) -> bool:
     output = ROOT / "build/output/ui-themes" / report_name
     output.mkdir(parents=True, exist_ok=True)
     report = {"tests": [], "passed": True, "scope": "Desktop Godot; no APK or headset operations"}
@@ -47,6 +47,8 @@ func _initialize() -> void:
             env.update(UI_THEME_REFERENCE_PACK=str(Path(source_pack).resolve()), UI_THEME_FIXTURE_SCRIPT="res://tests/" + name + ".gd")
         else:
             command += ["--script", "res://tests/" + name + ".gd"]
+        if modern:
+            command += ["--", "modern"]
         log_path = output / (name + ".log")
         try:
             # Keep diagnostics visible while running, including a script that never quits.
@@ -75,9 +77,10 @@ if __name__ == "__main__":
     parser.add_argument("--godot", default=os.environ.get("GODOT_EXE", str(Path.home() / ".local/bin/godot.exe")))
     parser.add_argument("--regressions", action="store_true")
     parser.add_argument("--graphics", action="store_true")
+    parser.add_argument("--modern", action="store_true", help="Pass the modern flag to layout-aware fixtures")
     parser.add_argument("--tests", nargs="+")
     parser.add_argument("--source-pack", default="", help="Read-only historical scripts/shaders PCK produced by ui_theme_check.py")
     parser.add_argument("--report", default="regressions")
     args = parser.parse_args()
     names = args.tests or (BASE + REGRESSIONS if args.regressions else BASE)
-    sys.exit(0 if run(args.godot, names, args.graphics, args.source_pack, args.report) else 1)
+    sys.exit(0 if run(args.godot, names, args.graphics, args.source_pack, args.report, args.modern) else 1)

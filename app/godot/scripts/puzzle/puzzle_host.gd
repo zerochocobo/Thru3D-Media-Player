@@ -3,6 +3,7 @@ extends Node3D
 const Source := preload("res://scripts/puzzle/puzzle_source.gd")
 const Session := preload("res://scripts/puzzle/puzzle_session.gd")
 const PuzzlePanel := preload("res://scripts/puzzle/puzzle_panel.gd")
+const ModernPanel := preload("res://scripts/modern_ui/puzzle.gd")
 const Store := preload("res://scripts/puzzle/puzzle_store.gd")
 const Dock := preload("res://scripts/puzzle/puzzle_dock.gd")
 const PhotoEntry := preload("res://scripts/puzzle/puzzle_photo_entry.gd")
@@ -143,7 +144,9 @@ func _enter() -> void:
 	app.interface_move.cancel(); app.controller_bindings.reset_inputs(); app.stick_controls.suspend()
 	for menu in [app.recent_menu,app.player_menu,app.photo_menu,app.music_menu]:
 		if menu: menu.dismiss()
-	panel=PuzzlePanel.new(); add_child(panel); panel.requested.connect(_action)
+	var prefs: Variant = app.get("ui_prefs")
+	panel = ModernPanel.new() if prefs and prefs.modern() else PuzzlePanel.new()
+	add_child(panel); panel.requested.connect(_action)
 	if is_instance_valid(app.menu_composition): app.menu_composition.register_menu(panel)
 	panel.thumbnail_provider=store.thumbnail
 	dock=Dock.new(); add_child(dock); dock.requested.connect(func(operation: String):

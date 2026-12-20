@@ -100,11 +100,61 @@ func _run() -> void:
 	menu.refresh()
 	_check(host.requests.size() == 2 and menu._covers.is_empty() and menu._folder_covers.requests == 0, "500 unfamiliar remote folders cause zero extra directory or media requests")
 	await _test_declared_cover(menu, image)
+	await _test_smb(image)
 	Cache.clear()
 	Cache.finish()
 	menu.free()
 	print("Directory artwork: %d failures" % failures)
 	quit(int(failures > 0))
+
+func _smb_scan(art: Artwork, location: Dictionary, entries: Array) -> void:
+	art.accept(location, {"freshness": "fresh", "complete": true, "entries": entries})
+	for frame in 100:
+		if not art.busy(): return
+		Cache.poll()
+		art.tick(Artwork.scope(location))
+		await process_frame
+	_check(false, "SMB comparison finished")
+
+func _test_smb(image: Image) -> void:
+	var art := Artwork.new()
+	var location := {"type": "smb", "server_id": "test", "path": "share"}
+	var folder := Artwork.scope(location)
+	var rows := []
+	for i in 48:
+		var name := "share/preview-%d.jpg" % i
+		var entry := {"id": name, "uri": "smb://test/" + name, "title": name, "kind": "image", "size": 400 + i, "modified": 12345}
+		rows.append(entry)
+		_check(Cache.store(entry.uri, image), "Save played SMB preview")
+		art.remember(folder, Artwork.descriptor(location, entry))
+	await _smb_scan(art, location, [])
+	_check(rows.all(func(e): return Cache.has(e.uri)), "A temporarily empty SMB mount keeps every thumbnail")
+	for row in rows: row.modified = -1
+	rows[0].size = 0
+	await _smb_scan(art, location, rows)
+	for row in rows:
+		row.modified = 1000000
+		_check(art.allowed_picture(folder, Artwork.descriptor(location, row)), "Clock drift cannot hide a JPEG before reconciliation")
+	await _smb_scan(art, location, rows)
+	_check(rows.all(func(e): return Cache.has(e.uri)), "Timestamp-only changes never erase a folder")
+	rows[0].size = 401
+	await _smb_scan(art, location, rows)
+	_check(not Cache.has(rows[0].uri) and Cache.has(rows[1].uri), "Size change uses the last known nonzero size and affects only the replaced file")
+	var legacy: Dictionary = rows[2]
+	var prior := Artwork.descriptor(location, legacy)
+	References.remember_fingerprint(folder, prior.identity, prior.uri, prior.version, prior.uri)
+	legacy.modified = 98765
+	await _smb_scan(art, location, rows)
+	_check(Cache.has(legacy.uri) and References.fingerprint(folder, prior.identity).get("smb_size") == legacy.size,
+		"Pre-upgrade thumbnail acquires a size without a bulk reset")
+	References.remember_fingerprint(folder, prior.identity, prior.uri, prior.version, "", 7000000000)
+	_check(art.allowed_picture(folder, Artwork.descriptor(location, legacy)), "A stale negative result cannot hide a played picture")
+	await _smb_scan(art, location, rows)
+	_check(References.fingerprint(folder, prior.identity).get("picture") == prior.uri.sha1_text(), "Reconciliation heals the reference")
+	Cache._flush_cleanup()
+	var log := FileAccess.get_file_as_string(Cache.Log.path)
+	_check(log.contains("thumbnail_cleanup") and log.contains("listing_changed") and not log.contains("preview-0.jpg")
+		and not log.contains(str(rows[0].uri).sha1_text()), "Cleanup diagnostics contain a reason but no path or digest")
 
 func _test_folder_negative() -> void:
 	var artwork := Artwork.new()

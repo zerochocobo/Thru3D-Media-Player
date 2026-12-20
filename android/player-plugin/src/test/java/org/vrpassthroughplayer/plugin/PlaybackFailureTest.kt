@@ -285,4 +285,15 @@ class PlaybackFailureTest {
         // An HTTP answer keeps its own reason.
         assertEquals("not_found", PlaybackFailure.from(MediaServerFailure("Remote media unavailable", 404), "resolving").reason)
     }
+
+    @Test fun aFileGoneFromTheShareIsNotFound() {
+        for (status in listOf(0xC0000034, 0xC000003A, 0xC000000F, 0xC00000CC)) {
+            val smb = IOException("Read failed", org.codelibs.jcifs.smb.impl.SmbException(status.toInt(), false))
+            val failure = PlaybackFailure.from(smb)
+            assertEquals("not_found", failure.reason)
+            assertEquals("SMB 0x%08X".format(status.toInt()), failure.sourceCode)
+        }
+        val other = PlaybackFailure.from(org.codelibs.jcifs.smb.impl.SmbException(0xC00000B5.toInt(), false))
+        assertNotEquals("not_found", other.reason)
+    }
 }

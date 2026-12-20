@@ -54,7 +54,8 @@ class Host extends Node3D:
 	var settings := ConfigFile.new()
 	var modern_gpu := false
 	func _on_setting_changed(key: String, value: Variant) -> void:
-		assert(key == PC.DepthFullSize.KEY)
+		assert(key in [PC.DepthFullSize.KEY,PC.QiyuController.SHADOW_LIFT_KEY])
+		if key == PC.QiyuController.SHADOW_LIFT_KEY: PC.QiyuController.shadow_lift = value
 		settings.set_value("video",key,value)
 	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/pc-test.cfg")
 	var command := ""
@@ -159,6 +160,7 @@ func _run() -> void:
 			assert(quality.node.get_children().any(func(n): return n is Label3D and n.text=="2K"))
 			pc._activate(12)
 			assert(pc.profile==2 and PC.Screen.WIDTHS[pc.profile]==2560 and PC.RATES[pc.profile]==30)
+	_check_shadow_lift(pc,host)
 	_check_meter(pc)
 	_toggle_stats(pc)
 	assert(pc.show_stats and host.settings.get_value("pc","show_stats"))
@@ -197,8 +199,12 @@ func _run() -> void:
 	_check_mouse(host,pc,view)
 	_check_trigger_menu(host,pc,view)
 	_check_mouse_pause(host,pc,view)
+	_check_double_click(host,pc,view)
+	_check_menu_shortcut(host,pc,view)
+	pc._setting("mouse_left","ax_button")
 	_check_external_mouse(host,pc,view)
 	_check_pinch(host,pc,view)
+	pc._setting("mouse_left","trigger_click")
 	_check_full_size(host,pc)
 	_check_depth_and_scale(host,pc)
 	_check_direct_display(host)
@@ -225,6 +231,8 @@ func _run() -> void:
 	keyboard._activate(keyboard.KEY+22)
 	assert(host.inputs.back() == [host.epoch,4,0,0,"d"])
 	_check_combinations(host, keyboard)
+	_check_pc_layouts(host, pc, keyboard)
+	layout = keyboard.key_layout
 	keyboard._activate(layout.COMMAND+3) # Alt was selected but never sent.
 	var before := host.inputs.size()
 	keyboard._activate(keyboard.SYSTEM_KEYBOARD)
@@ -248,6 +256,71 @@ func _run() -> void:
 	await process_frame
 	print("PC toolbox tests passed")
 	quit(0)
+
+func _check_key_positions(keyboard) -> void:
+	var positions := {}
+	var layout = keyboard.key_layout
+	var panel := Rect2(keyboard._backdrop.position.x - keyboard._backdrop.mesh.size.x * .5,
+		keyboard._backdrop.position.y - keyboard._backdrop.mesh.size.y * .5,
+		keyboard._backdrop.mesh.size.x, keyboard._backdrop.mesh.size.y)
+	for button in keyboard._buttons:
+		assert(panel.encloses(button.rect) and not positions.has(button.target))
+		for rect in positions.values(): assert(not rect.intersects(button.rect))
+		positions[button.target] = button.rect
+	for i in layout.KEYS.length(): assert(positions.has(keyboard.KEY+i))
+	var q: Rect2 = positions[keyboard.KEY+layout.KEYS.find("q")]
+	var a: Rect2 = positions[keyboard.KEY+layout.KEYS.find("a")]
+	var z: Rect2 = positions[keyboard.KEY+layout.KEYS.find("z")]
+	assert(q.position.x < a.position.x and a.position.x < z.position.x)
+	assert(q.position.y > a.position.y and a.position.y > z.position.y)
+	var cmd: Rect2 = positions[layout.COMMAND+4]
+	var alt: Rect2 = positions[layout.COMMAND+3]
+	assert((cmd.position.x > alt.position.x) == layout.mac)
+	assert(positions[5].size.x > 5 * q.size.x and positions[6].size.x > 2 * q.size.x)
+	assert(positions[layout.COMMAND+6].position.x == positions[layout.COMMAND+7].position.x)
+
+func _check_pc_layouts(host, pc, keyboard) -> void:
+	var layout = keyboard.key_layout
+	var id: int = host.epoch
+	assert(not layout.mac)
+	_check_key_positions(keyboard)
+	host.inputs.clear()
+	keyboard._activate(layout.COMMAND+2)
+	keyboard._activate(2)
+	keyboard._activate(layout.MAC)
+	assert(layout.mac and layout.selected.is_empty() and not keyboard.shift and host.inputs.is_empty())
+	_check_key_positions(keyboard)
+	for pair in [[4,0x5b],[16,0x5c],[3,0xa4],[15,0xa5]]:
+		host.inputs.clear()
+		keyboard._activate(layout.COMMAND+pair[0])
+		keyboard._activate(keyboard.KEY+layout.KEYS.find("c"))
+		assert(host.inputs == [[id,3,pair[1],1],[id,3,67,1],[id,3,67,0],[id,3,pair[1],0]])
+	host.inputs.clear()
+	keyboard._activate(layout.RIGHT_SHIFT)
+	keyboard._activate(keyboard.KEY+layout.KEYS.find("2"))
+	keyboard._activate(layout.CAPS)
+	keyboard._activate(keyboard.KEY+layout.KEYS.find("a"))
+	keyboard._activate(2)
+	keyboard._activate(keyboard.KEY+layout.KEYS.find("a"))
+	assert(host.inputs == [[id,4,0,0,"@"],[id,4,0,0,"A"],[id,4,0,0,"a"]])
+	host.inputs.clear()
+	keyboard._activate(layout.COMMAND+4)
+	keyboard._activate(layout.RIGHT_SHIFT)
+	keyboard._activate(keyboard.KEY+layout.KEYS.find("/"))
+	assert(host.inputs == [[id,3,0xa1,1],[id,3,0x5b,1],[id,3,0xbf,1],
+		[id,3,0xbf,0],[id,3,0x5b,0],[id,3,0xa1,0]])
+	keyboard._activate(9)
+	host.settings = ConfigFile.new()
+	assert(host.settings.load(host.settings_path)==OK)
+	var address: Dictionary = pc.endpoint.duplicate()
+	for other in [true,false]:
+		pc.endpoint = {"ip":address.ip,"port":address.port+1} if other else address
+		pc._controls()
+		pc._activate(66)
+		assert(keyboard.key_layout.mac == (not other) and not keyboard.key_layout.caps)
+		if other: keyboard._activate(9)
+	keyboard._activate(layout.WINDOWS)
+	assert(not keyboard.key_layout.mac)
 
 func _check_combinations(host, keyboard) -> void:
 	var layout = keyboard.key_layout
@@ -338,6 +411,25 @@ func _check_gamepad(pc,host) -> void:
 	assert(pc._buttons.all(func(b): return b.target!=77))
 	host.data = original
 	host.inputs.clear()
+
+func _check_shadow_lift(pc, host) -> void:
+	var tab: int = pc.tab
+	var key: String = PC.QiyuController.SHADOW_LIFT_KEY
+	var options := func() -> Array: return pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")==key)
+	pc._activate(90)
+	assert(options.call().is_empty()) # Other headsets do not decode the picture.
+	PC.QiyuController.runtime = true
+	pc._activate(90)
+	assert(options.call().size()==2 and not PC.QiyuController.shadow_lift)
+	assert(pc.fields.action(options.call()[1].target))
+	assert(PC.QiyuController.shadow_lift and host.settings.get_value("video",key) and not host.settings.has_section_key("pc",key))
+	assert(is_equal_approx(PC.QiyuController.display_gamma(),PC.QiyuController.DISPLAY_GAMMA))
+	assert(pc.state=="settings" and pc.tab==0 and options.call().size()==2)
+	assert(pc.fields.action(options.call()[0].target))
+	assert(not PC.QiyuController.shadow_lift and not host.settings.get_value("video",key))
+	PC.QiyuController.runtime = false
+	host.settings.erase_section_key("video",key)
+	pc._activate(90+tab)
 
 func _toggle_stats(pc) -> void:
 	var switches: Array = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")=="show_stats")
@@ -464,6 +556,106 @@ func _check_mouse(host,pc,view) -> void:
 	pc._controls()
 	assert(pc._buttons.any(func(b): return b.target==66 and b.enabled))
 	view.layout = 0
+
+func _check_double_click(host,pc,view) -> void:
+	var centre := Vector2(.5,.5)
+	for hand in ["left_hand","right_hand"]:
+		for left in ["trigger_click","ax_button"]:
+			var right := "ax_button" if left=="trigger_click" else "trigger_click"
+			pc._setting("mouse_left",left)
+			pc._live()
+			host.rays.clear()
+			host.aim(view,centre,hand)
+			pc._point(.01)
+			host.inputs.clear()
+			pc.press_action(hand,left)
+			assert(host.inputs==[[host.epoch,1,1,1]]) # No delay for single clicks.
+			pc.release_action(hand,left)
+			host.aim(view,centre+Vector2(.006,.001),hand)
+			pc._point(.01,pc._pressed_ms+245)
+			assert(pc._near_click(centre,pc._pressed_ms+350) and not pc._near_click(centre,pc._pressed_ms+351))
+			pc.press_action(hand,left)
+			pc.release_action(hand,left)
+			assert(host.inputs==[[host.epoch,1,1,1],[host.epoch,1,1,0],[host.epoch,1,1,1],[host.epoch,1,1,0]])
+			# A distinct target wins even during the original 100 ms release guard.
+			host.aim(view,Vector2(.52,.5),hand)
+			pc.press_action(hand,left)
+			assert(host.inputs[-2][1]==0 and host.inputs[-2][2]>15000)
+			pc.release_action(hand,left)
+			pc.press_action(hand,right)
+			pc.release_action(hand,right)
+			assert(host.inputs[-2]==[host.epoch,1,3,1] and host.inputs.back()==[host.epoch,1,3,0])
+			assert(pc._repeat_until==0)
+			pc.press_action(hand,left)
+			host.aim(view,Vector2(.76,.5),hand)
+			pc._point(.01,pc._pressed_ms+100)
+			pc._point(.01,pc._pressed_ms+180)
+			pc.release_action(hand,left)
+			assert(host.inputs[-2][1]==0 and host.inputs.back()==[host.epoch,1,1,0] and pc._repeat_until==0)
+			pc.press_action(hand,left)
+			pc.release_action(hand,left)
+			host.aim(view,Vector2(.765,.5),hand)
+			pc._point(.01,pc._pressed_ms+351)
+			assert(host.inputs.back()[1]==0 and pc._repeat_until==0)
+			pc._controls()
+
+func _check_menu_shortcut(host,pc,view) -> void:
+	var button: Node3D = view.menu_shortcut
+	for hand in ["right_hand","left_hand"]:
+		var swapped: bool = hand == "left_hand"
+		pc._setting("mouse_left","ax_button" if swapped else "trigger_click")
+		pc._live()
+		host.rays.clear()
+		host.aim_local(view,view.position_at(Vector2(.5,.997)),hand)
+		pc._point(.01,100)
+		assert(not button.visible)
+		# Passing below the taskbar reveals the shortcut. Neither hover nor
+		# a trigger press on empty space opens it.
+		host.inputs.clear()
+		host.aim_local(view,view.position_at(Vector2(.28,1.04)),hand)
+		pc._point(.01,200)
+		assert(button.is_visible_in_tree() and button.position.y < -view.size.y*.5)
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="live" and host.inputs.is_empty())
+		host.rays.clear()
+		pc._point(.01,799)
+		assert(button.visible)
+		pc._point(.01,800)
+		assert(not button.visible)
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		for mode in ["eye","hand"]:
+			host.mode = mode
+			pc._point(.01)
+			assert(not button.visible)
+		host.mode = "controller"
+		pc._point(.01)
+		assert(button.visible)
+		# Returning to the last desktop row during the grace period still belongs to the PC.
+		host.aim_local(view,view.position_at(Vector2(.5,.997)),hand)
+		pc.press_action(hand,"trigger_click")
+		assert(host.inputs.back()==[host.epoch,1,3 if swapped else 1,1] and not button.visible)
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		pc._point(.01)
+		assert(not button.visible and pc.state=="live")
+		pc.release_action(hand,"trigger_click")
+		host.inputs.clear()
+		pc._mouse_paused = swapped
+		pc._point(.01)
+		assert(button.visible and button.scene_overlay)
+		host.rays[hand] = [Vector3.ZERO,button.global_position.normalized()]
+		pc._point(.01)
+		assert(button._hover[hand]==1)
+		pc.press_action(hand,"ax_button")
+		pc.release_action(hand,"ax_button")
+		assert(pc.state=="live" and host.inputs.is_empty())
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="controls" and not button.visible)
+		assert(host.inputs.all(func(e): return e[1] in [7,9]))
+		pc._mouse_paused = false
+	pc._setting("mouse_left","trigger_click")
+	pc._live()
 
 func _check_trigger_menu(host,pc,view) -> void:
 	for hand in ["left_hand","right_hand"]:
@@ -618,7 +810,7 @@ func _check_pinch(host,pc,view) -> void:
 			assert(pc.state=="controls")
 	host.mode = "controller"
 	pc._input_help(host.mode)
-	assert(pc._mouse_hint()==PC.MOUSE_HINT)
+	assert(pc._mouse_hint()==PC.AX_MOUSE_HINT)
 
 func _check_full_size(host,pc) -> void:
 	var previous = pc.screen
@@ -702,11 +894,14 @@ func _check_direct_display(host) -> void:
 	assert(view.present()=="" and layer.submitted and not stereo.submitted)
 	stereo.effect_info.presented = true
 	assert(view.present()=="" and not layer.submitted and stereo.submitted)
-	assert(view.native_layer_shown() and view.material_override==view._hole and stereo.crop_sent==PC.Screen.FULL)
+	assert(view.native_layer_shown() and not view.eye_buffer_shown() and view.material_override==view._hole and stereo.crop_sent==PC.Screen.FULL)
 	stereo.fail = true
 	assert(view.present()=="" and not stereo.submitted and not view.switched and view.layout==1)
 	view.depth.available = true
-	assert(view.present()=="" and view.switched and not view.native_layer_shown())
+	assert(view.present()=="" and view.switched and not view.native_layer_shown() and view.eye_buffer_shown())
+	view.hide()
+	assert(not view.eye_buffer_shown())
+	view.show()
 	assert(view.set_mode(0) and view.present()=="" and layer.submitted)
 	var fallback := TestFallback.new()
 	fallback.material = ShaderMaterial.new()
@@ -890,6 +1085,7 @@ func _check_depth_and_scale(host,pc) -> void:
 		assert(is_equal_approx(view.global_position.z,-10))
 		assert(is_equal_approx(view.curve,90.0) if beach else view.curve < 31.0)
 		_check_projection_grip(pc,host,view)
+		_check_menu_shortcut(host,pc,view)
 		_check_projection_corners(pc,host,view)
 		pc._controls()
 		pc._activate(75)
@@ -922,7 +1118,7 @@ func _check_projection_corners(pc,host,view) -> void:
 		assert(host.inputs.has([host.epoch,1,1,1]) and host.inputs.back()==[host.epoch,1,1,0])
 		assert(pc._corner_drag.is_empty() and view.cinema.scale==.8)
 		pc._point(.01)
-		assert(pc._corners.bracket.visible and pc._corners.beam.visible)
+		assert(pc._corners.bracket.visible and pc._corners.beam.visible and not view.menu_shortcut.visible)
 		host.inputs.clear()
 		pc.press_action(hand,"trigger_click")
 		pc._point(.01)
@@ -954,6 +1150,17 @@ func _check_projection_corners(pc,host,view) -> void:
 	pc._point(.01)
 	assert(view.cinema.scale==.1 and host.inputs.is_empty())
 	pc.release_action("right_hand","trigger_click")
+	# At the smallest size the shortcut still clears both bottom resize corners.
+	host.aim_local(view,Vector3(0,view.lower_edge()-view.global_position.length()*.11,0),"right_hand")
+	pc._point(.01)
+	var button: Node3D = view.menu_shortcut
+	assert(button.visible and not pc._corners.bracket.visible)
+	host.rays.right_hand = [Vector3.ZERO,button.global_position.normalized()]
+	pc._point(.01)
+	assert(button._hover.right_hand==1)
+	pc.press_action("right_hand","trigger_click")
+	pc.release_action("right_hand","trigger_click")
+	assert(pc.state=="controls" and pc._corner_drag.is_empty() and not button.visible)
 
 func _check_projection_grip(pc,host,view) -> void:
 	pc._live()

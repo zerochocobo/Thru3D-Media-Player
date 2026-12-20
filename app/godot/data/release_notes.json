@@ -2,6 +2,255 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.6",
+      "date": "2026-12-21",
+      "title": {
+        "zh": "音量、听译、串流、媒体库与显示改善",
+        "zh_Hant": "音量、聽譯、串流、媒體庫與顯示改善",
+        "en": "Audio, live captions, streaming, media library, and display improvements",
+        "ja": "音量・リアルタイム字幕・ストリーミング・メディアライブラリ・表示の改善"
+      },
+      "items": [
+        {
+          "id": "file-audio-volume-and-quiet-boost",
+          "text": {
+            "zh": "新增本片音量 0.2–5 倍及独立轻声增强，逐片记忆。低声对白更易听清，背景音也可能变响。系统音量 0–100%，修复跳变及遮挡。",
+            "zh_Hant": "新增本片音量 0.2–5 倍及獨立輕聲增強，逐片記憶。低聲對白更易聽清，背景音也可能變響。系統音量 0–100%，修正跳變及遮擋。",
+            "en": "Added per-video volume (0.2–5×) and independent Quiet sound boost, remembered per video. Quiet dialogue is easier to hear, and background sounds may also become louder. System volume remains within 0–100%, with volume jumps and panel obstruction fixed.",
+            "ja": "動画別の音量（0.2～5倍）と独立した「小さな音を強調」を追加し、動画別に記憶します。小さな台詞が聞き取りやすくなりますが、背景音も大きくなる場合があります。システム音量は0～100％で、音量の急変とパネルの重なりを修正しました。"
+          }
+        },
+        {
+          "id": "live-captions-auto-start",
+          "text": {
+            "zh": "听译可自动开启（默认关、无字幕时／始终），支持微软、自有 API。默认仅译文，缺译文显示原文，关闭即停并逐片记忆，自有 API 自动时仅用所选模型。面板更紧凑。",
+            "zh_Hant": "聽譯可自動開啟（預設關、無字幕時／始終），支援微軟、自有 API。預設僅譯文，缺譯文顯示原文，關閉即停並逐片記憶，自有 API 自動時僅用所選模型。面板更緊湊。",
+            "en": "Live captions add automatic start (Off by default, If no subtitles / Always) for Microsoft and your own API. Translation-only is the default, with original text if unavailable. Turning it off stops immediately and is remembered per video. Automatic use of your API uses only the selected model. The panel is more compact.",
+            "ja": "リアルタイム字幕に自動開始（既定はオフ、字幕がない場合／常時）を追加しました。Microsoftと独自APIに対応し、既定は訳文のみで、訳文がない場合は原文を表示します。手動でオフにすると即時停止し、動画別に記憶します。独自APIの自動モードでは選択したモデルのみを使用します。パネルもコンパクトになりました。"
+          }
+        },
+        {
+          "id": "translation-service-verification",
+          "text": {
+            "zh": "自有大模型验证后启用，旧配置补测，微软免 Key。",
+            "zh_Hant": "自有大模型驗證後啟用，舊設定補測，微軟免 Key。",
+            "en": "Custom LLM services must be verified before activation. Existing configurations require a new test. Microsoft requires no API key.",
+            "ja": "独自の大規模言語モデルは検証後に有効化できます。既存の設定も再テストが必要です。MicrosoftはAPIキー不要です。"
+          }
+        },
+        {
+          "id": "video-source-output-details",
+          "text": {
+            "zh": "详情及画质模式播放栏显示片源／输出分辨率、帧率、每眼尺寸。Quest 播放栏显示时保持全分辨率，恢复无边框进度条。",
+            "zh_Hant": "詳細資訊及畫質模式播放列顯示片源／輸出解析度、影格率、每眼尺寸。Quest 播放列顯示時保持完整解析度，恢復無邊框進度列。",
+            "en": "The details page and playback bar in Picture quality mode show source/output resolution, frame rate, and per-eye dimensions. Quest maintains full rendering resolution while the playback bar is visible, and the frameless timeline is restored.",
+            "ja": "詳細と画質モードの再生バーに元動画／出力の解像度・フレームレート・片目あたりのサイズを表示します。Questで再生バーの表示中は描画解像度を維持し、枠なしの進行バーを復元しました。"
+          }
+        },
+        {
+          "id": "pc-confirm-end-stream",
+          "text": {
+            "zh": "电脑串流可保留或确认结束 Sunshine 会话，应用列表也可结束。",
+            "zh_Hant": "電腦串流可保留或確認結束 Sunshine 工作階段，應用程式列表也可結束。",
+            "en": "Connect to PC can keep the session or end the Sunshine stream. Confirm ending the stream from the application list as well.",
+            "ja": "「PC接続」でセッションの保持またはSunshine配信終了を選べます。アプリ一覧からも確認して終了できます。"
+          }
+        },
+        {
+          "id": "pc-windows-mac-keyboards",
+          "text": {
+            "zh": "串流新增 Windows/Mac 紧凑键盘，按电脑记忆布局。",
+            "zh_Hant": "串流新增 Windows/Mac 緊湊鍵盤，按電腦記憶配置。",
+            "en": "Added compact Windows and Mac keyboards for PC streaming with layout preferences remembered per computer.",
+            "ja": "PCストリーミングにコンパクトなWindows／Macキーボードを追加し、PCごとの配列を記憶します。"
+          }
+        },
+        {
+          "id": "pc-controller-mouse-controls",
+          "text": {
+            "zh": "串流扳机与 A/X 鼠标左右键可互换，双击更稳，浮窗和影院下沿新增小型高清菜单。",
+            "zh_Hant": "串流扳機與 A/X 滑鼠左右鍵可互換，連按兩下更穩定，浮動視窗和劇院下緣新增小型高清選單。",
+            "en": "PC streaming adds swappable trigger/A/X mouse buttons, steadier double-clicks, and a compact, sharp menu shortcut below floating and cinema screens.",
+            "ja": "PCストリーミングでトリガーとA/Xのマウス左右ボタンを交換でき、ダブルクリックが安定しました。フローティング画面とシアター画面の下端に小さな高精細メニューを追加しました。"
+          }
+        },
+        {
+          "id": "upright-screen-manual-rotation",
+          "text": {
+            "zh": "直立银幕、圣诞小屋可手动旋转，分别固定底边、自动避让，平面片逐片记忆。",
+            "zh_Hant": "直立銀幕、聖誕小屋可手動旋轉，分別固定底邊、自動避讓，平面影片逐片記憶。",
+            "en": "Added manual rotation to Upright screen and Christmas Cabin, keeping the screen bottom anchored and automatically fitting the cabin to avoid overlap, respectively. Flat video rotation is remembered per video.",
+            "ja": "直立スクリーンとクリスマスの山小屋の手動回転に対応し、下辺の固定と重なりの自動回避をそれぞれ行います。平面動画の回転は動画別に記憶します。"
+          }
+        },
+        {
+          "id": "danmaku-ring-position",
+          "text": {
+            "zh": "横向环绕弹幕不遮挡画面时可选四周、上下、仅上方或下方。",
+            "zh_Hant": "橫向環繞彈幕不遮擋畫面時可選四周、上下、僅上方或下方。",
+            "en": "Horizontal surround danmaku adds Around, Above and below, Above only, and Below only placement choices when screen overlap is disabled.",
+            "ja": "横方向の周囲弾幕で映像への重なりを許可しない場合、四周・上下・上のみ・下のみの配置を選べます。"
+          }
+        },
+        {
+          "id": "local-library-manual-refresh",
+          "text": {
+            "zh": "本地媒体库两种模式右上角可扫描、显示进度，封面免播放并原位更新。",
+            "zh_Hant": "本機媒體庫兩種模式右上角可掃描、顯示進度，封面無需播放並原地更新。",
+            "en": "Both local media library modes can rescan from the top right and show progress. Covers appear and update in place without first playing the media.",
+            "ja": "ローカルメディアライブラリの両モードで右上から再スキャンし、進行状況を表示します。再生せずに表紙を表示し、その場で更新します。"
+          }
+        },
+        {
+          "id": "yvr-sharp-vr-video",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "YVR 新增 VR 视频清晰显示（测试、默认关），180°/360°/鱼眼合成层，可上下翻转、失败回退。",
+            "zh_Hant": "YVR 新增 VR 影片清晰顯示（測試、預設關），180°/360°/魚眼合成層，可上下翻轉、失敗復原。",
+            "en": "Added Sharp VR video (test) for YVR, off by default, with 180°/360°/fisheye composition layers, vertical flip and automatic fallback.",
+            "ja": "YVRにVR動画の高精細表示（テスト、既定はオフ）を追加しました。180°／360°／魚眼のコンポジションレイヤー、上下反転、自動復帰に対応します。"
+          }
+        },
+        {
+          "id": "independent-screen-reflection",
+          "text": {
+            "zh": "影院、私人沙滩、魔法阁楼及兼容导入场景恢复独立反射光，影院／沙滩停用普通氛围光及画面延伸。",
+            "zh_Hant": "劇院、私人沙灘、魔法閣樓及相容匯入場景恢復獨立反射光，劇院／沙灘停用一般氛圍光及畫面延伸。",
+            "en": "Restored independent reflected screen light in cinemas, Private Beach, Wizard's Attic and compatible imported scenes. Cinemas and the beach suspend regular ambient glow and screen extension.",
+            "ja": "シアター、プライベートビーチ、魔法使いの屋根裏、対応インポートシーンの独立した反射光調整を復元しました。シアターとビーチでは通常の環境光と画面拡張を停止します。"
+          }
+        },
+        {
+          "id": "unlimited-per-video-settings",
+          "text": {
+            "zh": "逐片设置取消总数上限，按空间扩展，兼容旧记录。",
+            "zh_Hant": "逐片設定取消總數上限，按空間擴充，相容舊記錄。",
+            "en": "Removed the fixed total limit on per-video settings, growing with available storage and supporting existing records.",
+            "ja": "動画別設定の総件数上限を撤廃し、空き容量に応じて拡張します。既存の記録も利用できます。"
+          }
+        },
+        {
+          "id": "recent-history-expansion",
+          "text": {
+            "zh": "最近播放增至 256 条，最近 32 部视频优先，改善进度保存。",
+            "zh_Hant": "最近播放增至 256 筆，最近 32 部影片優先，改善進度儲存。",
+            "en": "Expanded recent history to 256 items, prioritizing the 32 most recent videos and improving progress saving.",
+            "ja": "最近の再生履歴を256件に拡張し、直近32本の動画を優先して保持します。再生位置の保存も改善しました。"
+          }
+        },
+        {
+          "id": "thumbnail-cache-reliability",
+          "text": {
+            "zh": "缩略图缓存扩至 1 GiB，保护最近播放，SMB 目录暂缺保留预览。",
+            "zh_Hant": "縮圖快取擴至 1 GiB，保護最近播放，SMB 目錄暫缺保留預覽。",
+            "en": "Expanded the thumbnail cache to 1 GiB, protecting recent history and retaining previews when SMB listings are temporarily incomplete.",
+            "ja": "サムネイルキャッシュを1GiBに拡張し、最近の再生履歴を保護します。SMB一覧が一時的に不足してもプレビューを保持します。"
+          }
+        },
+        {
+          "id": "pc-eye-buffer-resolution",
+          "text": {
+            "zh": "电脑串流眼缓冲保持完整渲染分辨率。",
+            "zh_Hant": "電腦串流眼緩衝保持完整渲染解析度。",
+            "en": "PC streaming preserves full rendering resolution in the eye buffers.",
+            "ja": "PCストリーミングをアイバッファーに描画する際の解像度を維持します。"
+          }
+        },
+        {
+          "id": "yvr-performance-menu-sharpness",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "提高 YVR 菜单清晰度，高负载自动提升性能档位。",
+            "zh_Hant": "提高 YVR 選單清晰度，高負載自動提升效能檔位。",
+            "en": "Improved YVR menu clarity with automatic performance boosts under load.",
+            "ja": "YVRのメニューの鮮明さを改善し、高負荷時に自動で性能を引き上げます。"
+          }
+        },
+        {
+          "id": "qiyu-dark-detail",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "改善奇遇出厂运行时视频、图片、菜单、网页、串流和 AirPlay 暗部，串流新增暗部提亮。",
+            "zh_Hant": "改善奇遇出廠執行環境影片、圖片、選單、網頁、串流和 AirPlay 暗部，串流新增暗部提亮。",
+            "en": "Improved dark detail in video, photos, menus, web pages, PC streams and AirPlay on the stock QIYU runtime. Added Shadow lift to streaming.",
+            "ja": "QIYUの出荷時ランタイムで動画・写真・メニュー・Web・PCストリーミング・AirPlayの暗部のディテールを改善し、ストリーミングに「暗部の持ち上げ」を追加しました。"
+          }
+        },
+        {
+          "id": "smb-guest-read-compatibility",
+          "text": {
+            "zh": "SMB 免密码读取被拒时改试另一来宾／匿名身份，完善文件不存在提示。",
+            "zh_Hant": "SMB 免密碼讀取遭拒時改試另一訪客／匿名身分，完善檔案不存在提示。",
+            "en": "Passwordless SMB reads retry the alternate guest/anonymous login when denied, with clearer missing-file messages.",
+            "ja": "パスワードなしのSMB読み取りが拒否された場合、ゲスト／匿名の別方式で自動再試行します。ファイルが存在しない場合の表示も改善しました。"
+          }
+        },
+        {
+          "id": "cinema-web-toolbar-recall",
+          "text": {
+            "zh": "修复影院网页工具栏唤回，网页外扳机、左菜单键或无上一页时按 B。",
+            "zh_Hant": "修正劇院網頁工具列喚回，網頁外扳機、左選單鍵或無上一頁時按 B。",
+            "en": "Fixed difficulty recalling the cinema browser toolbar using the trigger outside the page, left menu button, or B when there is no previous page.",
+            "ja": "シアターのブラウザーツールバーを呼び出しづらい問題を修正しました。ページ外のトリガー、左手のメニューボタン、または前のページがない場合のBで呼び出せます。"
+          }
+        },
+        {
+          "id": "qiyu-fixed-dynamic-resolution",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "奇遇关闭并隐藏动态降分辨率，修复双眼错位或扭曲。",
+            "zh_Hant": "奇遇關閉並隱藏動態降解析度，修正雙眼錯位或扭曲。",
+            "en": "Disabled and hid dynamic resolution on QIYU to fix stereo misalignment or distortion.",
+            "ja": "QIYUで動的解像度を無効化・非表示にし、両目の映像のずれや歪みを修正しました。"
+          }
+        },
+        {
+          "id": "audio-timestamp-playback-recovery",
+          "text": {
+            "zh": "修复音频时间戳跳变引发的反复重开和输出失败。",
+            "zh_Hant": "修正音訊時間戳跳變引發的反覆重開和輸出失敗。",
+            "en": "Fixed audio timestamp jumps causing repeated reopening and video output failures.",
+            "ja": "音声のタイムスタンプが急変して繰り返し開き直し、映像出力に失敗する問題を修正しました。"
+          }
+        },
+        {
+          "id": "headset-sleep-surface-timeout",
+          "text": {
+            "zh": "修复休眠唤醒后解码器画面交还超时误报。",
+            "zh_Hant": "修正休眠喚醒後解碼器畫面交還逾時誤報。",
+            "en": "Fixed false decoder surface-release timeouts after resuming from sleep.",
+            "ja": "スリープ復帰後にデコーダーの映像サーフェス解放が誤ってタイムアウトと判定される問題を修正しました。"
+          }
+        },
+        {
+          "id": "external-seek-hdr-software",
+          "text": {
+            "zh": "修复 HDR 转 SDR 或软解时外接键盘、游戏手柄快进快退失效。",
+            "zh_Hant": "修正 HDR 轉 SDR 或軟解時外接鍵盤、遊戲控制器快進快退失效。",
+            "en": "Fixed external keyboard and gamepad seeking during HDR-to-SDR conversion or software decoding.",
+            "ja": "HDR→SDR変換やソフトウェアデコード時に外付けキーボード・ゲームパッドで早送りや巻き戻しができない問題を修正しました。"
+          }
+        },
+        {
+          "id": "library-badge-playlist-retry",
+          "text": {
+            "zh": "修复紧凑库角标错位、歌单导入重试按钮缺字。",
+            "zh_Hant": "修正緊湊媒體庫角標錯位、歌單匯入重試按鈕缺字。",
+            "en": "Fixed misplaced compact library badges and missing playlist import Retry button text.",
+            "ja": "コンパクトライブラリのバッジのずれと、プレイリストのインポート再試行ボタンの文字欠けを修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.5",
       "date": "2026-12-20",
       "title": {

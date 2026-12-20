@@ -79,7 +79,7 @@ signal bookmark_requested(operation: String, marker_id: String, scope: String)
 signal bookmark_loop_requested(operation: String, payload: Dictionary, scope: String)
 signal bookmark_mode_requested(mode: String, scope: String)
 signal volume_requested(volume: float, muted: bool)
-signal whisper_requested(level: int, source_uri: String)
+signal file_audio_requested(step: int, enhanced: bool, source_uri: String, session: int, commit: bool)
 signal whisper_haptic(hand: String)
 signal subtitle_requested(track_id: int)
 signal secondary_subtitle_requested(track_id: int)
@@ -145,9 +145,10 @@ const VideoModeDefault := preload("res://scripts/video_mode_default.gd")
 const VOLUME := 160
 ## Volume slider over the sound icon: track span (bottom, top) and its x; the lowest steps mute.
 const VOLUME_X := -0.5
-const VOLUME_SPAN := Vector2(0.1, 0.34)
+const VOLUME_SPAN := Vector2(0.20, 0.44)
+const VOLUME_CLOSE := 163
 const VOLUME_MUTE := 3
-const WHISPER := 163
+const FileAudio := preload("res://scripts/file_whisper_memory.gd")
 const BOOST_HEIGHT := 0.14
 const BOOST_BUTTON_SIZE := Vector2(0.078, 0.052)
 const DepthPosition := preload("res://scripts/depth_position.gd")
@@ -190,7 +191,8 @@ const SUBTITLE_PLACEMENT := 22304
 const SUBTITLE_COLORS := 22305
 const SubtitleSearchPanel := preload("res://scripts/subtitle_search_panel.gd")
 var search_panel := SubtitleSearchPanel.new(self)
-const SUBTITLE_MAIN_WIDTH := 0.44
+# Keep the left plate and seam within the 0.50 m side layer after margin and grid rounding.
+const SUBTITLE_MAIN_WIDTH := 0.43
 const SUBTITLE_DETAIL_WIDTH := 1.10 - SUBTITLE_MAIN_WIDTH
 const SUBTITLE_DETAIL_X := (SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH) / 2
 const SUBTITLE_MAIN_PITCH := 0.067
@@ -504,6 +506,7 @@ var state_provider: Callable
 var section := 0
 var _state: Dictionary = {}
 var _status: Label3D
+var _video_caption := ""
 var _panel_status: Label3D
 var _info: Label3D
 ## The info page's position row, updated in place.
@@ -548,12 +551,13 @@ var _volume_open := false
 var _volume_hand := "" # the hand dragging the volume slider
 var _volume_sent := -1 # last level sent during this press (0 = muted)
 var _volume_source := ""
+var _volume_session := 0
 var _volume_breakthrough := false
 var _volume_fill: MeshInstance3D
 var _volume_knob: MeshInstance3D
 var _volume_label: Label3D
-var _boost_fill: MeshInstance3D
-var _boost_mark: MeshInstance3D
+var _file_audio_target := -1
+var _file_volume_names: Array = []
 var _depth_open := false
 var _depth_hand := ""
 var _depth_sent := -1
@@ -648,6 +652,10 @@ func _draw_popup(draw: Callable) -> void:
 	if surface.get_child_count() == 0: surface.free(); return
 	_popup_surfaces.append(surface)
 	surface.set_meta("cinema_popup_key", key)
+	# Keep rotation settings ahead of the small corner arrows. The modern
+	# transport already has priority, so its side panel needs the same priority.
+	if method == "_draw_adjustments" and _adjustment == "screen" and (_modern_finish() or _expanded_screen_group == SCREEN_ROTATION_GROUP):
+		surface.set_meta("menu_capture_priority", 1)
 	if anchor_rect.has_area(): surface.set_meta("popup_anchor_bounds", anchor_rect)
 	# Establish the new hierarchy before measuring the bar: new popup nodes are not bar controls.
 	if changed: refresh_layout_reference()
@@ -782,6 +790,8 @@ func navigate_back() -> bool:
 		else: clone_panel.back()
 	elif not choices.opened.is_empty():
 		choices.reset(); refresh()
+	elif _danmaku_open:
+		_danmaku_open = false; refresh()
 	elif _audio_open:
 		_audio_open = false; refresh()
 	elif disc_titles.opened:
@@ -966,7 +976,9 @@ func _refresh_values() -> void:
 			_style_sound(button)
 			_tips[109] = _volume_tip()
 		if bar and button.target == 112: _tips[112] = _depth_tip()
-	_refresh_status()
+	if is_instance_valid(_status):
+		_video_caption = MediaInfoPage.video_bar_caption(_state)
+		_refresh_status()
 	if is_instance_valid(_panel_status):
 		_panel_status.text = _status_text()
 	if is_instance_valid(_info):
@@ -1021,9 +1033,12 @@ func _draw_menu() -> void:
 	_group_headers.clear()
 	if not _state.get("danmaku", {}).get("available", false) or section != 0:
 		_danmaku_open = false
-	if _volume_source != str(_state.get("source_uri", "")):
+	if not _danmaku_open and choices.opened == "danmaku_ring_position": choices.reset()
+	if _volume_source != str(_state.get("source_uri", "")) or _volume_session != int(_state.get("audio_session", 0)):
 		_volume_hand = ""; _volume_breakthrough = false
 	_volume_source = str(_state.get("source_uri", ""))
+	_volume_session = int(_state.get("audio_session", 0))
+	if bookmarks.opened: _volume_open = false
 	if not _track_drag.is_empty() and _track_drag.source != str(_state.get("source_uri", "")): _track_drag.clear()
 	if _audio_open and (_audio_source != str(_state.get("source_uri", "")) or section != 0 or _subtitle_open or _mode_open or _volume_open):
 		_audio_open = false; choices.reset()
@@ -1032,7 +1047,7 @@ func _draw_menu() -> void:
 	_clear_layout()
 	if str(_state.get("error", "")).is_empty():
 		_failure_open = false; _error_details_open = false
-	choices.begin(str([section, _state.get("source_uri", ""), _state.get("bookmark_scope", ""), _state.get("subtitle_timing_key", ""), _state.get("narration_source", -1), _state.get("narration_resolved_language", "")]), Vector2(-0.43, 0.32))
+	choices.begin(str([section, _volume_source, _volume_session if _volume_open else 0, _state.get("bookmark_scope", ""), _state.get("subtitle_timing_key", ""), _state.get("narration_source", -1), _state.get("narration_resolved_language", "")]), Vector2(-0.43, 0.32))
 	_info = null
 	_info_live = {}
 	_title = null
@@ -1043,6 +1058,7 @@ func _draw_menu() -> void:
 	_duration = null
 	_status = null
 	_listening_status = null
+	_listening_detail_label = null
 	_interpolation_label = null
 	_subtitle_status_label = null
 	_subtitle_group_states.clear()
@@ -1051,6 +1067,7 @@ func _draw_menu() -> void:
 	_volume_fill = null
 	_volume_knob = null
 	_volume_label = null
+	_file_audio_target = -1
 	_depth_fill = null
 	_depth_knob = null
 	_depth_label = null
@@ -1131,6 +1148,9 @@ func _bar_target(target: int) -> bool:
 
 func editing_picture() -> bool:
 	return _adjustment == "picture"
+
+func _pip_button_x() -> float:
+	return -0.28
 
 func _picture_button_x() -> float:
 	var capture_shown: bool = _state.get("capture", {}).get("available", false)
@@ -1311,6 +1331,9 @@ void fragment() {
 	node.material_override = material
 	return node
 
+func _bookmark_caption(text: String, point: Vector3, size: int) -> void:
+	_label(text, point, size)
+
 func _back_filename(label: Label3D, width: float) -> void:
 	label.set_meta("filename_width", width)
 	# An opaque, close-fitting caption plate keeps fractional glyph coverage inside
@@ -1332,7 +1355,7 @@ func _back_filename(label: Label3D, width: float) -> void:
 ## sound and subtitles | previous, play, next | Alpha, 2D -> 3D, video mode, settings, then the timeline),
 ## round actions floating above it, icons only with their names on hover.
 func _draw_bar() -> void:
-	CastPanel.draw(self, cast_state, 0.42, false)
+	CastPanel.draw(self, cast_state, 0.65 if _volume_open else 0.42, false)
 	_set_backdrop(Vector2(1.16, 0.34), Vector2(0, -0.025))
 	_style_control_bar()
 	_backdrop.material_override.set_shader_parameter("corner_radius", 0.05)
@@ -1375,31 +1398,23 @@ func _draw_bar() -> void:
 	# Transient seek feedback must leave the bookmark endpoints readable.
 	var has_markers: bool = not _state.get("bookmarks", []).is_empty()
 	_status = _label("", Vector3(0, -0.044 if has_markers else -0.15, 0.004), 14 if has_markers else 20)
+	_video_caption = MediaInfoPage.video_bar_caption(_state)
 	_refresh_status()
 	_refresh_seek_card()
-	# Floating actions above the bar.
-	_round(PIP, "pip", Vector2(-0.28, 0.215), 0.08, bool(_state.get("has_video", false)) and bool(_state.get("pip_available", true)), int(_state.get("pip_count", 0)) > 0,
-		I18n.t("Finish recording to open picture in picture" if not _state.get("pip_available", true) and _state.get("capture", {}).get("recording", false) else "Picture in picture"))
-	if _pip_open:
-		pip_controls.draw()
-	_round(107, "close", Vector2(-0.14, 0.215), 0.08, _enabled("stop"), false, I18n.t("Return to picture-in-picture" if _state.get("cast", {}).get("live_mirror", false) else ("End cast" if _state.has("cast") else ("Close" if clone_panel.opened else "Close video"))))
-	_round(100, "folder", Vector2(0, 0.215), 0.08, true, false, I18n.t("Library"))
-	_round(108, "recenter", Vector2(0.14, 0.215), 0.08, true, false, I18n.t("Recenter"))
-	if _cast_allowed("favorite"): _draw_favorite(Vector2(0.28, 0.215))
-	disc_titles.draw_button(Vector2(0.56 if _state.get("capture", {}).get("available", false) else 0.42, 0.215))
-	_draw_capture_action()
-	if _state.get("has_video", false) and _cast_allowed("color_grade"):
-		var picture := Vector2(_picture_button_x(), 0.215)
-		_round(PICTURE_OPEN, "adjust", picture, 0.08, true, _adjustment == "picture", I18n.t("Picture quality & color"))
-		# Bilibili web playback or a validated companion file.
-		if _state.get("danmaku", {}).get("available", false): _draw_danmaku_button(picture + Vector2(0.14, 0.0))
 	var show_bookmarks := _cast_allowed("bookmarks")
-	if _state.get("audio_play_during_video", false):
-		if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): action_requested.emit("music_toggle"))
-		music_quick.draw(MUSIC_OPEN, Vector2(-0.56 if show_bookmarks and bookmarks.list_visible() else -0.42, 0.215), _state)
-	elif music_quick: music_quick.reset()
+	if _volume_open:
+		# Omit the whole shortcuts row, including hits and hover-only controls.
+		if music_quick: music_quick.reset()
+		_capture_time = null
+		var capture: Dictionary = _state.get("capture", {})
+		if capture.get("recording", false):
+			_round(CAPTURE_RECORD, "stop", Vector2(0.50, 0.215), 0.08, true, false, I18n.t("Stop recording · B"))
+			_buttons.back().node.get_child(1).material_override.albedo_color = UiTheme.color("record")
+			_capture_time = _label(preload("res://scripts/capture_overlay.gd").clock_text(int(capture.get("duration_ms", 0))), Vector3(0.39, 0.215, 0.008), 16)
+	else:
+		_draw_bar_shortcuts(show_bookmarks)
 	_place_device_status(Vector2(0, -0.245))
-	if show_bookmarks: bookmarks.draw()
+	if show_bookmarks: bookmarks.draw(not _volume_open)
 	_expand_bar_action_hits()
 	if _mode_open:
 		_draw_popup(_draw_modes)
@@ -1418,6 +1433,32 @@ func _draw_bar() -> void:
 	if _danmaku_open:
 		_draw_popup(_draw_danmaku)
 
+func _draw_bar_shortcuts(show_bookmarks: bool) -> void:
+	# Floating actions above the bar.
+	_round(PIP, "pip", Vector2(_pip_button_x(), 0.215), 0.08, bool(_state.get("has_video", false)) and bool(_state.get("pip_available", true)), int(_state.get("pip_count", 0)) > 0,
+		I18n.t("Finish recording to open picture in picture" if not _state.get("pip_available", true) and _state.get("capture", {}).get("recording", false) else "Picture in picture"))
+	if _pip_open:
+		pip_controls.draw()
+	_round(107, "close", Vector2(-0.14, 0.215), 0.08, _enabled("stop"), false, I18n.t("Return to picture-in-picture" if _state.get("cast", {}).get("live_mirror", false) else ("End cast" if _state.has("cast") else ("Close" if clone_panel.opened else "Close video"))))
+	_round(100, "folder", Vector2(0, 0.215), 0.08, true, false, I18n.t("Library"))
+	_round(108, "recenter", Vector2(0.14, 0.215), 0.08, true, false, I18n.t("Recenter"))
+	if _cast_allowed("favorite"): _draw_favorite(Vector2(0.28, 0.215))
+	disc_titles.draw_button(Vector2(0.56 if _state.get("capture", {}).get("available", false) else 0.42, 0.215))
+	_draw_capture_action()
+	if _state.get("has_video", false) and _cast_allowed("color_grade"):
+		var picture := Vector2(_picture_button_x(), 0.215)
+		_round(PICTURE_OPEN, "adjust", picture, 0.08, true, _adjustment == "picture", I18n.t("Picture quality & color"))
+		# Bilibili web playback or a validated companion file.
+		if _state.get("danmaku", {}).get("available", false): _draw_danmaku_button(picture + Vector2(0.14, 0.0))
+	if _state.get("audio_play_during_video", false):
+		if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): action_requested.emit("music_toggle"))
+		_draw_music_entry(show_bookmarks)
+	elif music_quick: music_quick.reset()
+
+func _draw_music_entry(show_bookmarks: bool) -> void:
+	var x := -0.56 if show_bookmarks and bookmarks.list_visible() else -0.42
+	music_quick.draw(MUSIC_OPEN, Vector2(x, 0.215), _state)
+
 func _draw_danmaku_button(centre: Vector2) -> void:
 	var enabled := bool(_state.danmaku.get("enabled", false))
 	_round(DANMAKU_OPEN, "", centre, 0.08, true, enabled, I18n.t("Danmaku") + " · " + I18n.t("On" if enabled else "Off"))
@@ -1426,6 +1467,9 @@ func _draw_danmaku_button(centre: Vector2) -> void:
 	label.font = ui_bold_font()
 	set_label_size(label, 24)
 
+func _danmaku_panel_x(width: float) -> float:
+	return _picture_button_x() + 0.18 - width * 0.5
+
 func _draw_danmaku() -> void:
 	var state: Dictionary = _state.danmaku
 	var enabled := bool(state.enabled)
@@ -1433,7 +1477,7 @@ func _draw_danmaku() -> void:
 	var outside: bool = not state.cover_screen and state.get("outside_available", false)
 	var width := 0.61
 	var height := 0.434 + (0.069 if outside else 0.0)
-	var x := _picture_button_x() + 0.18 - width * 0.5
+	var x := _danmaku_panel_x(width)
 	var top := POPUP_BOTTOM + height
 	var panel := _quad(Vector2(width, height), Vector3(x, POPUP_BOTTOM + height * 0.5, 0.001), Color(PANEL, 0.96), 10)
 	panel.material_override.set_shader_parameter("corner_radius", 0.025)
@@ -1456,7 +1500,17 @@ func _draw_danmaku() -> void:
 	_button(DANMAKU_COVER, I18n.t("On" if state.cover_screen else "Off"), Vector2(x + 0.202, top - 0.253),
 		Vector2(0.13, 0.05), true, "", state.cover_screen)
 	var y := top - 0.322
-	if outside:
+	if outside and state.mode == 0:
+		_danmaku_row_title("Placement", x, y)
+		choices.field(null, {"key": "danmaku_ring_position", "value": state.get("ring_position", "around"),
+			"dropdown": true, "width": 0.59, "choices": [
+				{"label": "Around the picture", "value": "around"},
+				{"label": "Above and below", "value": "both"},
+				{"label": "Above only", "value": "above"},
+				{"label": "Below only", "value": "below"}]}, Vector2(x + 0.097, y), 0.34, 0.05)
+		if choices.opened == "danmaku_ring_position": choices.anchor.x = x
+		y -= 0.069
+	elif outside:
 		_danmaku_row_title("Only outside the picture", x, y)
 		var only := bool(state.get("outside_only", false))
 		_button(DANMAKU_OUTSIDE, I18n.t("On" if only else "Off"), Vector2(x + 0.202, y), Vector2(0.13, 0.05), true, "", only)
@@ -1470,6 +1524,9 @@ func _draw_danmaku() -> void:
 		var status := _label(I18n.t(str(state.status)), Vector3(x - 0.264, y - 0.064, 0.004), TEXT_AUX)
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		status.modulate = MUTED
+	# Let the list extend above this short panel so its field remains visible.
+	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
+	choices.finish()
 
 func _danmaku_row_title(title: String, x: float, y: float) -> void:
 	var label := _label(I18n.t(title), Vector3(x - 0.264, y, 0.004), TEXT_BODY)
@@ -1572,6 +1629,12 @@ func _set_subtitle_detail(group: String) -> void:
 	choices.reset()
 	_subtitle_detail = group
 	if not group.is_empty(): _subtitle_last_detail = group
+
+func on_listening_auto_started() -> void:
+	# Prefer the active switch on the next open, without interrupting an open search or settings page.
+	_subtitle_last_detail = "listening"
+	# Don't wait for the next timed playback update. The switch's action must now be Off.
+	if visible: refresh_values()
 
 func _default_subtitle_detail() -> String:
 	var groups := _subtitle_groups().filter(func(group): return group.enabled).map(func(group): return group.group)
@@ -1780,6 +1843,13 @@ func _draw_subtitles() -> void:
 	if has_status: height += 0.075
 	var detail_height := 0.11
 	for row in rows: detail_height += _subtitle_detail_row_height(row)
+	# Use free space above the left status before growing the panel for live counters.
+	# A full track list keeps those counters in the detail column.
+	var counters := rows.find_custom(func(row): return row.get("listening_detail", false))
+	var counters_left := counters >= 0 and detail_height - _subtitle_detail_row_height(rows[counters]) >= height + 0.12
+	if counters_left:
+		detail_height -= _subtitle_detail_row_height(rows[counters])
+		rows.remove_at(counters)
 	if not rows.is_empty(): height = maxf(height, detail_height)
 	var top := 0.285 + height
 	_subtitle_main_bounds = Rect2(-SUBTITLE_MAIN_WIDTH / 2, 0.285, SUBTITLE_MAIN_WIDTH, height)
@@ -1861,6 +1931,12 @@ func _draw_subtitles() -> void:
 		_tips[int(group.target)] = I18n.t(group.title) + (" · " + I18n.t("On" if group.get("state", false) else "Off") if group.has("state") else "")
 		if not str(group.get("hint", "")).is_empty(): _tips[int(group.target)] = I18n.t(str(group.hint))
 		y -= SUBTITLE_ENTRY_PITCH
+	if counters_left:
+		_listening_detail_label = _label("", Vector3(0, 0.425, 0.004), TEXT_AUX)
+		_listening_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_listening_detail_label.width = 0.38 / _listening_detail_label.pixel_size
+		_listening_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_listening_detail_label.modulate = MUTED
 	if has_status:
 		_subtitle_status_label = _label("", Vector3(0, 0.325, 0.004), TEXT_AUX)
 		_subtitle_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1907,6 +1983,7 @@ func _update_subtitle_status() -> void:
 		label.modulate = ACCENT if on else MUTED
 
 func _subtitle_detail_row_height(row: Dictionary) -> float:
+	if row.get("column", 0) == 1: return 0.0
 	if row.get("search", false): return 0.71 if search_panel.page == "files" else 0.59
 	if row.get("listening_detail", false): return 0.10
 	if not row.has("field"): return SUBTITLE_SETTING_PITCH
@@ -1959,6 +2036,15 @@ func _draw_subtitle_details(rows: Array, top: float, height: float) -> void:
 			_draw_subtitle_task(y, row.get("subtitle_task_status", false)); y -= SUBTITLE_SETTING_PITCH; continue
 		var field: Dictionary = row.field.duplicate()
 		field["width"] = 0.58
+		if row.has("column"):
+			var x := -0.1485 if row.column == 1 else 0.1485
+			var caption := _label(_fit_title(I18n.t(row.title), "", 0.28, TEXT_BODY), Vector3(x - 0.137, y, 0.004), TEXT_BODY)
+			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			choices.field(null, field, Vector2(x, y - 0.045), 0.283, SUBTITLE_SETTING_HEIGHT)
+			# Expanded lists span the detail plate, including long language and download labels.
+			if choices.opened == field.key: choices.anchor.x = 0.0
+			y -= pitch
+			continue
 		if field.key in HEADING_SWITCHES:
 			choices.field(null, field, Vector2(0.185, top - 0.05), 0.09, SUBTITLE_SETTING_HEIGHT)
 			# Configuration remains accessible; only activation uses the existing capability gate.
@@ -2187,11 +2273,15 @@ func _press_quick_icon(hand: String, target: int) -> bool:
 		return false
 	_icon_tap.clear()
 	_close_depth_slider(); _volume_open = false
-	volume_requested.emit(float(_state.get("volume", 100.0)), not _state.get("muted", false))
+	volume_requested.emit(float(_state.get("unmute_volume", _state.get("volume", 100.0))), not _state.get("muted", false))
 	refresh()
 	return true
 
+func _depth_x() -> float:
+	return DEPTH_X
+
 func _draw_depth() -> void:
+	var rail_x := _depth_x()
 	var before := get_children()
 	var span := _depth_span()
 	var height := span.y - span.x
@@ -2210,43 +2300,43 @@ func _draw_depth() -> void:
 	const RAIL_END_PADDING := 0.02
 	const OFF_DIAMETER := 0.075
 	const CONTROL_GAP := 0.005
-	var rail_hit := Rect2(DEPTH_X - 0.055, span.x - RAIL_END_PADDING, 0.11, top - span.x + 2 * RAIL_END_PADDING)
+	var rail_hit := Rect2(rail_x - 0.055, span.x - RAIL_END_PADDING, 0.11, top - span.x + 2 * RAIL_END_PADDING)
 	var off_y := rail_hit.position.y - CONTROL_GAP - OFF_DIAMETER / 2
 	var bottom := off_y - OFF_DIAMETER / 2 - 0.003
 	var panel_top := cap_y + 0.038 if boost_available else span.y + 0.095
-	var panel := _quad(Vector2(0.13, panel_top - bottom), Vector3(DEPTH_X, (panel_top + bottom) / 2, 0.001), Color(PANEL, 1.0), 10)
+	var panel := _quad(Vector2(0.13, panel_top - bottom), Vector3(rail_x, (panel_top + bottom) / 2, 0.001), Color(PANEL, 1.0), 10)
 	panel.material_override.set_shader_parameter("corner_radius", 0.05)
 	add_child(panel)
 	_decorations.append(panel)
 	_block_rays(panel, panel.mesh.size, 0.05)
 	_button(DEPTH, "", rail_hit.get_center(), rail_hit.size, _can_depth())
 	_buttons.back().base_color = Color(TILE, 0.0)
-	_decoration(Vector2(0.012, height), Vector2(DEPTH_X, middle), UiTheme.color("track"))
+	_decoration(Vector2(0.012, height), Vector2(rail_x, middle), UiTheme.color("track"))
 	# Mark whole multiples of the original parallax within this media's range.
 	for value in [1.0, 2.0, 3.0]:
 		if value > _depth_maximum(): continue
 		if boost_available and value > DepthStrength.MAX: continue
-		_decoration(Vector2(0.035, 0.003), Vector2(DEPTH_X, span.x + height * DepthStrength.to_fraction(value, _depth_track_maximum())), MUTED)
+		_decoration(Vector2(0.035, 0.003), Vector2(rail_x, span.x + height * DepthStrength.to_fraction(value, _depth_track_maximum())), MUTED)
 	var recommended := _depth_recommended()
 	if recommended > 0.0:
 		var y := span.x + height * DepthStrength.to_fraction(recommended, _depth_track_maximum())
 		# A visual cue only (no text, no hit target): an accent tick across the rail and a star beside it.
-		_decoration(Vector2(0.05, 0.004), Vector2(DEPTH_X, y), ACCENT)
-		_icon("star_filled", Vector3(DEPTH_X - 0.048, y, 0.004), 0.022, ACCENT)
-	_depth_fill = _decoration(Vector2(0.012, height), Vector2(DEPTH_X, middle), ACCENT)
+		_decoration(Vector2(0.05, 0.004), Vector2(rail_x, y), ACCENT)
+		_icon("star_filled", Vector3(rail_x - 0.048, y, 0.004), 0.022, ACCENT)
+	_depth_fill = _decoration(Vector2(0.012, height), Vector2(rail_x, middle), ACCENT)
 	_depth_fill.material_override.render_priority = 13
 	if enhanced:
-		_decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(DEPTH_X, span.y + BOOST_HEIGHT / 2), Color(WARNING, 0.35))
-		_depth_boost_fill = _decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(DEPTH_X, span.y + BOOST_HEIGHT / 2), WARNING)
+		_decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(rail_x, span.y + BOOST_HEIGHT / 2), Color(WARNING, 0.35))
+		_depth_boost_fill = _decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(rail_x, span.y + BOOST_HEIGHT / 2), WARNING)
 		_depth_boost_fill.material_override.render_priority = 13
-		_decoration(Vector2(0.08, 0.004), Vector2(DEPTH_X, span.y), UiTheme.color("track_tick"))
-	_depth_knob = _decoration(Vector2(0.03, 0.03), Vector2(DEPTH_X, span.x), UiTheme.color("knob"))
+		_decoration(Vector2(0.08, 0.004), Vector2(rail_x, span.y), UiTheme.color("track_tick"))
+	_depth_knob = _decoration(Vector2(0.03, 0.03), Vector2(rail_x, span.x), UiTheme.color("knob"))
 	_style_slider_marker(_depth_knob)
 	_depth_knob.material_override.set_shader_parameter("corner_radius", 0.015)
 	_depth_knob.material_override.render_priority = 14
-	_depth_label = _label("", Vector3(DEPTH_X, top + (0.038 if boost_available else 0.045), 0.004), 16)
-	if boost_available: _compact_boost_button(DEPTH_BOOST, Vector2(DEPTH_X, cap_y), _can_depth())
-	_round(DEPTH_OFF, "power", Vector2(DEPTH_X, off_y), OFF_DIAMETER, false, false, I18n.t("Turn off 3D"))
+	_depth_label = _label("", Vector3(rail_x, top + (0.038 if boost_available else 0.045), 0.004), 16)
+	if boost_available: _compact_boost_button(DEPTH_BOOST, Vector2(rail_x, cap_y), _can_depth())
+	_round(DEPTH_OFF, "power", Vector2(rail_x, off_y), OFF_DIAMETER, false, false, I18n.t("Turn off 3D"))
 	_buttons.back().base_color = MUTE_TINT
 	_buttons.back().foreground = MUTE_INK
 	_refresh_depth()
@@ -2341,7 +2431,7 @@ func _set_depth_at(y: float) -> void:
 	depth_strength_requested.emit(strength)
 	refresh_values()
 
-## Compact cap shared by the sound and video-depth rails.
+## Compact cap for the video-depth rail.
 func _compact_boost_button(target: int, centre: Vector2, enabled: bool) -> void:
 	_button(target, I18n.t("Boost"), centre, BOOST_BUTTON_SIZE, enabled)
 	var label: Label3D = _buttons.back().node.get_child(0)
@@ -2350,45 +2440,89 @@ func _compact_boost_button(target: int, centre: Vector2, enabled: bool) -> void:
 	set_label_size(label, size)
 
 ## Volume: a slider rising from the sound icon; the bottom of the track is mute.
+func _volume_x() -> float:
+	return VOLUME_X
+
 func _draw_volume() -> void:
+	var rail_x := _volume_x()
 	var before := get_children()
 	var available: bool = _state.get("whisper_available", false)
-	var enhanced := int(_state.get("audio_whisper", 0)) > 0 and available
-	var top := VOLUME_SPAN.y + (BOOST_HEIGHT if enhanced else 0.0)
-	var height := top - VOLUME_SPAN.x
-	var middle := (VOLUME_SPAN.x + top) / 2
-	var cap_y := top + 0.09
-	# Leave a small gap above the sound button (row 0.025, diameter 0.075).
+	var height := VOLUME_SPAN.y - VOLUME_SPAN.x
+	var middle := (VOLUME_SPAN.x + VOLUME_SPAN.y) / 2
 	var bottom := VOLUME_SPAN.x - 0.025
-	var panel_top := cap_y + 0.038 if available else top + 0.09
-	var panel := _quad(Vector2(0.1, panel_top - bottom), Vector3(VOLUME_X, (panel_top + bottom) / 2, 0.001), Color(PANEL, 0.94), 10)
-	panel.material_override.set_shader_parameter("corner_radius", 0.05)
+	var panel_top := VOLUME_SPAN.y + 0.09
+	var extra := 0.51 if available else 0.0
+	var panel := _quad(Vector2(0.16 + extra, panel_top - bottom), Vector3(rail_x + extra / 2, (panel_top + bottom) / 2, 0.001), Color(PANEL, 0.98), 10)
+	panel.material_override.set_shader_parameter("corner_radius", 0.035)
 	add_child(panel); _decorations.append(panel)
 	_block_rays(panel, panel.mesh.size, 0.05)
-	_button(VOLUME, "", Vector2(VOLUME_X, middle), Vector2(0.10, height + 0.04), _enabled("mute") and _state.get("volume_writable", true))
+	_button(VOLUME, "", Vector2(rail_x, middle), Vector2(0.10, height + 0.04), _enabled("mute") and _state.get("volume_writable", true))
 	_buttons.back().base_color = Color(TILE, 0.0)
-	var normal_height := VOLUME_SPAN.y - VOLUME_SPAN.x
-	var normal_mid := (VOLUME_SPAN.y + VOLUME_SPAN.x) / 2
-	_decoration(Vector2(0.012, normal_height), Vector2(VOLUME_X, normal_mid), UiTheme.color("track"))
-	_volume_fill = _decoration(Vector2(0.012, normal_height), Vector2(VOLUME_X, normal_mid), ACCENT)
+	_decoration(Vector2(0.012, height), Vector2(rail_x, middle), UiTheme.color("track"))
+	_volume_fill = _decoration(Vector2(0.012, height), Vector2(rail_x, middle), ACCENT)
 	_volume_fill.material_override.render_priority = 13
-	_boost_fill = null; _boost_mark = null
-	if enhanced:
-		_decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(VOLUME_X, VOLUME_SPAN.y + BOOST_HEIGHT / 2), Color(WARNING, 0.35))
-		_boost_fill = _decoration(Vector2(0.012, BOOST_HEIGHT), Vector2(VOLUME_X, VOLUME_SPAN.y + BOOST_HEIGHT / 2), WARNING)
-		_boost_fill.material_override.render_priority = 13
-		_decoration(Vector2(0.08, 0.004), Vector2(VOLUME_X, VOLUME_SPAN.y), UiTheme.color("track_tick"))
-		_boost_mark = _decoration(Vector2(0.035, 0.004), Vector2(VOLUME_X, top), Color(WARNING, 0.55))
-	_volume_knob = _decoration(Vector2(0.03, 0.03), Vector2(VOLUME_X, VOLUME_SPAN.x), UiTheme.color("knob"))
+	_volume_knob = _decoration(Vector2(0.03, 0.03), Vector2(rail_x, VOLUME_SPAN.x), UiTheme.color("knob"))
 	_style_slider_marker(_volume_knob)
 	_volume_knob.material_override.set_shader_parameter("corner_radius", 0.015)
 	_volume_knob.material_override.render_priority = 14
-	_volume_label = _label("", Vector3(VOLUME_X, top + 0.038, 0.004), 16)
-	if available:
-		_compact_boost_button(WHISPER, Vector2(VOLUME_X, cap_y), _state.get("has_video", false) and _state.get("audio_available", false))
-		_tips[WHISPER] = I18n.t("Dialogue enhancement")
+	_volume_label = _label("", Vector3(rail_x, VOLUME_SPAN.y + 0.038, 0.004), 16)
+	if available: _draw_file_audio(rail_x + 0.10, bottom)
 	_refresh_volume()
 	_raise_quick_popup(before)
+
+func _draw_file_audio(x: float, bottom: float) -> void:
+	# Neither the track nor the switch moves when an effect changes.
+	var left := x + 0.018
+	var width := 0.445
+	_decoration(Vector2(0.002, 0.277), Vector2(x - 0.022, bottom + 0.178), UiTheme.color("track"))
+	var title := _label(I18n.t("Volume for this video"), Vector3(left, bottom + 0.301, 0.004), TEXT_TITLE)
+	title.font = ui_bold_font()
+	_glyph(VOLUME_CLOSE, "close", Vector2(left + width - 0.029, bottom + 0.301), 0.055, true, I18n.t("Close"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_tips[VOLUME] = I18n.t("System volume" if _state.get("system_volume", false) else "Volume")
+	if _file_volume_names.is_empty():
+		for step in range(-FileAudio.LIMIT_STEP, FileAudio.LIMIT_STEP + 1):
+			_file_volume_names.append("%.2f×" % FileAudio.multiplier(step))
+	var step := int(_state.get("file_volume_step", 0))
+	choices.field(null, {"key":"file_volume", "value":step, "slider":true, "unit":"", "value_width":0.104,
+		"value_labels":_file_volume_names, "span":Vector3(-FileAudio.LIMIT_STEP, FileAudio.LIMIT_STEP, 1),
+		"reset_value":0, "tick":0, "source_uri":_volume_source, "audio_key":str(_state.get("audio_session", 0))},
+		Vector2(left + width / 2, bottom + 0.218), width)
+	for target in choices.sliders:
+		if choices.targets[target].key == "file_volume":
+			_file_audio_target = target
+			break
+	var slider: Dictionary = choices.sliders[_file_audio_target]
+	for i in 3:
+		var marker := _label(["0.2×", "1×", "5×"][i], Vector3(slider.left + slider.width * i / 2.0, -0.041, 0.006), TEXT_AUX, slider.node)
+		marker.modulate = MUTED
+		marker.render_priority = 16
+	var caption := _label(I18n.t("Quiet sound boost"), Vector3(left, bottom + 0.098, 0.004), TEXT_BODY)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var explanation := _label(I18n.t("Soft voices and noise can sound louder."), Vector3(left, bottom + 0.041, 0.004), TEXT_AUX)
+	explanation.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	explanation.modulate = MUTED
+	choices.field(null, {"key":"quiet_boost", "value":int(_state.get("audio_whisper", 0)) > 0, "switch":true,
+		"choices":[], "hint":"Boosts quiet sounds more than loud ones"}, Vector2(left + width - 0.05, bottom + 0.098), 0.09, 0.05)
+	if not str(_state.get("whisper_error", "")).is_empty():
+		_tips[int(_buttons.back().target)] = I18n.t("Quiet sound boost unavailable")
+
+func _file_audio_choice(key: String, value: Variant, commit: bool) -> bool:
+	if key not in ["file_volume", "quiet_boost"]: return false
+	var session := int(_state.get("audio_session", 0))
+	var step := int(_state.get("file_volume_step", 0))
+	var enabled := int(_state.get("audio_whisper", 0)) > 0
+	if key == "file_volume":
+		if value.source_uri != _volume_source or int(value.audio_key) != session: return true
+		step = int(value.value)
+		if not commit and step >= FileAudio.WARNING_STEP and not _volume_breakthrough:
+			_volume_breakthrough = true
+			whisper_haptic.emit(choices.capture.get("hand", ""))
+		if commit: _volume_breakthrough = false
+	else:
+		enabled = bool(value)
+	file_audio_requested.emit(step, enabled, _volume_source, session, commit)
+	return true
 
 ## Shown level: 0 while muted.
 func _volume_level() -> int:
@@ -2414,38 +2548,22 @@ func _refresh_volume() -> void:
 	_volume_fill.mesh.size.y = maxf(0.001, height * fraction)
 	_volume_fill.position.y = VOLUME_SPAN.x + height * fraction / 2
 	_volume_fill.material_override.set_shader_parameter("surface_size", _volume_fill.mesh.size)
-	var enhanced := int(_state.get("audio_whisper", 0)) > 0
-	var boost := clampf((level - 100.0) / 50.0, 0.0, 1.0) if enhanced else 0.0
-	_volume_knob.position.y = VOLUME_SPAN.y + BOOST_HEIGHT * boost if boost > 0 else VOLUME_SPAN.x + height * fraction
-	_volume_knob.material_override.set_shader_parameter("surface_color", WARNING if boost > 0 else UiTheme.color("knob"))
+	_volume_knob.position.y = VOLUME_SPAN.x + height * fraction
 	_volume_label.text = "%d%%" % level
-	_volume_label.modulate = WARNING if boost > 0 else UiTheme.color("label")
-	if is_instance_valid(_boost_fill):
-		_boost_fill.visible = boost > 0
-		_boost_fill.mesh.size.y = maxf(0.001, BOOST_HEIGHT * boost)
-		_boost_fill.position.y = VOLUME_SPAN.y + BOOST_HEIGHT * boost / 2
-		_boost_fill.material_override.set_shader_parameter("surface_size", _boost_fill.mesh.size)
-	if is_instance_valid(_boost_mark):
-		var saved := int(_state.get("boost_saved", 0))
-		_boost_mark.visible = saved > 0 and boost == 0
-		_boost_mark.position.y = VOLUME_SPAN.y + BOOST_HEIGHT * clampf(saved / 50.0, 0.0, 1.0)
-	for button in _buttons:
-		if button.target != WHISPER: continue
-		button.base_color = SELECTED if enhanced else TILE
-		button.node.get_child(0).modulate = (WARNING if enhanced else UiTheme.color("label")) if button.enabled else MUTED
-		_tips[WHISPER] = I18n.t("Whisper enhancement unavailable" if not str(_state.get("whisper_error", "")).is_empty() else "Dialogue enhancement")
+	if _file_audio_target >= 0 and choices.sliders.has(_file_audio_target):
+		var slider: Dictionary = choices.sliders[_file_audio_target]
+		var step := int(_state.get("file_volume_step", 0))
+		if choices.capture.get("target", -1) != _file_audio_target and slider.value != step:
+			choices._refresh_slider(_file_audio_target, step)
+		slider.knob.material_override.set_shader_parameter("surface_color", WARNING if slider.value >= FileAudio.WARNING_STEP else UiTheme.color("knob"))
 	_update_highlights()
 
 func _set_volume_at(y: float) -> void:
-	var enhanced := int(_state.get("audio_whisper", 0)) > 0 and bool(_state.get("whisper_available", false))
 	var level := roundi(clampf((y - VOLUME_SPAN.x) / (VOLUME_SPAN.y - VOLUME_SPAN.x), 0.0, 1.0) * 100)
-	if enhanced and y > VOLUME_SPAN.y: level = 100 + roundi(clampf((y - VOLUME_SPAN.y) / BOOST_HEIGHT, 0.0, 1.0) * 50)
 	if level < VOLUME_MUTE: level = 0
 	if level == _volume_sent: return
 	_volume_sent = level
 	volume_requested.emit(float(level), level == 0)
-	if level > 100 and not _volume_breakthrough:
-		_volume_breakthrough = true; whisper_haptic.emit(_volume_hand)
 	refresh_values()
 
 ## Point on the menu plane (local), even off the track, so a drag past either end clamps.
@@ -2509,6 +2627,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 		_seek_hand = hand
 		_seek_start = _seek_at(_input_point(hit).x)
 		_seek_preview = _seek_start
+		_refresh_status()
 		return true
 	if not hit.is_empty() and hit.get("enabled", false) and not _nudge_row(int(hit.target)).is_empty():
 		_end_nudge()
@@ -2567,6 +2686,7 @@ func cancel_pointer(hand: String) -> void:
 	if hand == _seek_hand:
 		_seek_hand = ""
 		_seek_preview = -1
+		_refresh_status(); _refresh_seek_card()
 	release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
 	super(hand)
 
@@ -2598,6 +2718,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		if not tracked or not visible or not _can_seek():
 			_seek_hand = ""
 			_seek_preview = -1
+			_refresh_status(); _refresh_seek_card()
 		else:
 			var seek_point: Variant = _plane_point(origin, direction, SEEK)
 			if seek_point != null: _seek_preview = _seek_at(float(seek_point.x))
@@ -2651,7 +2772,7 @@ func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _track
 		var target := _seek_preview
 		_seek_hand = ""
 		_seek_preview = -1
-		_refresh_seek_card()
+		_refresh_status(); _refresh_seek_card()
 		if _tracked and visible and _can_seek() and target >= 0: seek_requested.emit(target)
 	if hand == _adjust_hand: _finish_adjustment()
 	if hand == _depth_hand: _finish_depth_drag()
@@ -2666,7 +2787,7 @@ func _bar_content_key() -> String:
 		_state.get("narration_voice_kind", "preset"), _state.get("narration_custom_voice", ""), _state.get("narration_personal_voices", []), _state.get("narration_voice_warning", ""), _state.get("narration_preview_status", ""), _state.get("narration_clone_state", {}).get("revision", 0)]) + _base_bar_key()
 
 func _base_bar_key() -> String:
-	return str([_state.get("listening_pack_action"), _state.get("listening_pack_code"), _state.get("listening_packs"), _state.get("listening_cast"), _state.get("listening_model"), _state.get("listening_model_available"), _state.get("listening_model_installed"), _state.get("listening_model_action"), _state.get("listening_model_progress")]) + str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
+	return str([_state.get("listening_pack_action"), _state.get("listening_pack_code"), _state.get("listening_packs"), _state.get("listening_cast"), _state.get("listening_model"), _state.get("listening_model_available"), _state.get("listening_model_installed"), _state.get("listening_model_action"), _state.get("listening_model_progress")]) + str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_auto_start", "off"), _state.get("listening_translation_only", true), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("whisper_error", ""), _state.get("audio_session", 0), _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
 		_state.get("spatial_video", false), _state.get("portrait_requested", false), _state.get("subtitle_below_screen", false), _state.get("subtitle_below_available", false), _state.get("error", ""),
 		_state.get("subtitle_stereo", false), _state.get("subtitle_eye", 0), _state.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT),
 		_state.get("subtitle_backdrop", false),
@@ -3387,9 +3508,11 @@ func _setting_choices(operation: String) -> Dictionary:
 func _ready() -> void:
 	super()
 	choices.changed.connect(func(key, value):
+		if _file_audio_choice(key, value, true): return
 		if key in ["trim_x","trim_y"]: return
 		if not clone_panel.sample.choose(key, value): setting_requested.emit(key, value))
 	choices.previewed.connect(func(key, value):
+		if _file_audio_choice(key, value, false): return
 		if not trim_panel.preview(key, value): adjustment_requested.emit(key, value))
 
 func _seek_bar(y: float) -> void:
@@ -3423,10 +3546,13 @@ func _refresh_progress() -> void:
 	if _seek_preview < 0 and feedback.is_empty() and position < duration: position -= position % 1000
 	var fraction := float(position) / duration if duration > 0 else 0.0
 	_progress.visible = fraction > 0
-	_progress.mesh.size.x = maxf(0.001, BAR_SEEK * fraction)
-	_progress.position.x = -BAR_SEEK / 2 + BAR_SEEK / 2 * fraction
-	_progress.material_override.set_shader_parameter("surface_size", _progress.mesh.size)
-	_thumb.position.x = -BAR_SEEK / 2 + BAR_SEEK * fraction
+	var filled := BAR_SEEK * fraction
+	var width := maxf(0.001, filled)
+	if not is_equal_approx(_progress.mesh.size.x, width):
+		_progress.mesh.size.x = width
+		_progress.material_override.set_shader_parameter("surface_size", _progress.mesh.size)
+	_progress.position.x = -BAR_SEEK / 2 + filled / 2
+	_thumb.position.x = -BAR_SEEK / 2 + filled
 	_thumb.visible = _can_seek()
 	_elapsed.text = _time(position)
 	_duration.text = I18n.t("Live") if _state.has("cast") and duration <= 0 else _time(duration) if duration > 0 else "--:--"
@@ -3435,13 +3561,27 @@ func _refresh_progress() -> void:
 		_seek_origin.position.x = -BAR_SEEK / 2 + BAR_SEEK * clampf(float(feedback.origin_ms) / maxf(1.0, duration), 0.0, 1.0)
 		_seek_origin.material_override.set_shader_parameter("surface_color", Color(MUTED, float(feedback.alpha)))
 
-## The line's resting content is the current chapter; notices, loading captions and seek
-## feedback take it over and hand it back when they end.
+## Reuse the chapter line and its smaller position above bookmark endpoints. A pointed chapter
+## or a transient message has the line to itself. Never shorten a chapter to fit video details.
 func _refresh_status() -> void:
 	if not is_instance_valid(_status): return
 	var text := _seek_status()
 	var transient := not text.is_empty()
-	if not transient: text = _chapter_caption()
+	var marked: bool = not _state.get("bookmarks", []).is_empty()
+	var size := 14 if marked else TEXT_TITLE
+	if not transient:
+		text = _chapter_caption()
+		if not _video_caption.is_empty() and _pointed_position() < 0:
+			var combined := _video_caption if text.is_empty() else text + "     ·     " + _video_caption
+			var compact := 14 if marked else TEXT_BODY
+			var width := text_width(combined, compact)
+			if not marked and width > BAR_SEEK:
+				compact = TEXT_AUX
+				width = text_width(combined, compact)
+			if width <= BAR_SEEK:
+				text = combined
+				size = compact
+	if _status.font_size != size * TEXT_RASTER_SCALE: set_label_size(_status, size)
 	_status.text = text
 	_status.visible = not text.is_empty()
 	_status.modulate = ACCENT if transient else UiTheme.color("label")
@@ -3522,6 +3662,11 @@ func _activate(target: int) -> void:
 	if screen_lock_ui.blocked(target): return
 	if space_lock_ui.blocked(target): return
 	if trim_panel.activate(target): return
+	if target == VOLUME_CLOSE and _volume_open:
+		_volume_open = false
+		_volume_hand = ""
+		refresh()
+		return
 	if section == 0 and _subtitle_open and target == SUBTITLE_CACHE_DELETE:
 		setting_requested.emit("listening_cache_delete", true); refresh(); return
 	if section == 0 and _subtitle_open and target in [SUBTITLE_GENERATE, SUBTITLE_TASK_CANCEL, SUBTITLE_TASKS]:
@@ -3544,6 +3689,7 @@ func _activate(target: int) -> void:
 			else: setting_requested.emit("danmaku_outside_only", not state.get("outside_only", false))
 		refresh()
 		return
+	if _danmaku_open and choices.action(target): return
 	if _danmaku_open and target == SLIDER_RESET_BASE + DANMAKU_TRANSPARENCY:
 		_activate_slider_reset(target); return
 	_danmaku_open = false
@@ -3607,11 +3753,6 @@ func _activate(target: int) -> void:
 	if _subtitle_open and target in [NARRATION_CLONE_START, NARRATION_VOICES]:
 		if not _narration_on() or _state.get("narration_voice_kind", "preset") != "custom" or not _state.get("narration_clone_supported", false): return
 		clone_panel.open(target == NARRATION_VOICES); return
-	if target == WHISPER:
-		if not _volume_hand.is_empty() or not _volume_open or not _state.get("has_video", false) or not _state.get("audio_available", false) or not _state.get("whisper_available", false): return
-		whisper_requested.emit(0 if int(_state.get("audio_whisper", 0)) > 0 else 1, str(_state.get("source_uri", "")))
-		refresh_values()
-		return
 	if target == DEPTH_BOOST:
 		if not _depth_hand.is_empty() or not _depth_open or not _can_depth() or not _depth_boost_available(): return
 		_depth_boost = not _depth_boost
@@ -3888,6 +4029,9 @@ func _capture_key() -> String:
 func _capture_popup_allowed() -> bool:
 	return not _pip_open and not _danmaku_open and section == 0 and _adjustment.is_empty() and not _mode_open and not _subtitle_open and not _audio_open and not disc_titles.opened and not _volume_open and not _depth_open and not bookmarks.opened and not _failure_open
 
+func _capture_hover_allowed() -> bool:
+	return _capture_popup_allowed()
+
 func _process_capture_hover() -> void:
 	if not visible: return
 	var value: Dictionary = _state.get("capture", {})
@@ -3898,7 +4042,7 @@ func _process_capture_hover() -> void:
 		_capture_leave_ms = now
 		if _capture_hover_ms == 0: _capture_hover_ms = now
 	else: _capture_hover_ms = 0
-	var opened: bool = _capture_popup_allowed() and (value.get("recording", false) or (hovered and now - _capture_hover_ms >= 150) or (_capture_open and now - _capture_leave_ms < 500))
+	var opened: bool = _capture_hover_allowed() and (value.get("recording", false) or (hovered and now - _capture_hover_ms >= 150) or (_capture_open and now - _capture_leave_ms < 500))
 	if opened != _capture_open:
 		_capture_open = opened; refresh()
 	if is_instance_valid(_capture_time):
@@ -3914,6 +4058,9 @@ func _draw_capture_action() -> void:
 	if not _capture_popup_allowed() or not (_capture_open or recording): return
 	var panel := _quad(Vector2(0.25, 0.17), Vector3(0.42, 0.36, 0.001), Color(PANEL, 0.98), 10)
 	add_child(panel); _decorations.append(panel); _block_rays(panel, Vector2(0.25, 0.17))
+	_draw_capture_buttons(value, recording)
+
+func _draw_capture_buttons(value: Dictionary, recording: bool) -> void:
 	_glyph(CAPTURE_PICTURE, "camera", Vector2(0.36, 0.33), 0.075, value.get("ready", false) and not value.get("picture_busy", false), I18n.t("Take screenshot"))
 	var record_hint := "Record with picture in picture · up to 4K/30 · B to stop" if value.get("pip", false) else "Record source clip · B to stop"
 	_glyph(CAPTURE_RECORD, "stop" if recording else "record", Vector2(0.48, 0.33), 0.075, recording or (value.get("ready", false) and not value.get("clip_busy", false)), I18n.t("Stop recording · B" if recording else record_hint))
@@ -4305,6 +4452,7 @@ func _flat_screen_groups() -> Dictionary:
 	var groups := {}
 	var limits: Dictionary = _state.get("cottage_film_limits", {})
 	var fixed := limits.is_empty() and CinemaFeature.enabled() and bool(_state.get("screen_scene_locked", false))
+	var cabin: Vector3 = _state.get("cabin_distance_range", Vector3.ZERO)
 	var free_screen := limits.is_empty() and not fixed
 	var upright := free_screen and bool(_state.get("screen_cinema", false))
 	if free_screen:
@@ -4321,7 +4469,6 @@ func _flat_screen_groups() -> Dictionary:
 	elif fixed:
 		# In a cinema only the picture inside the wall scales. The beach resizes the wall itself.
 		var picture: bool = _state.get("screen_scene_picture", true)
-		var cabin: Vector3 = _state.get("cabin_distance_range", Vector3.ZERO)
 		var preview := ["Picture size"] if picture else []
 		if cabin != Vector3.ZERO: preview.append("Screen distance")
 		if not preview.is_empty():
@@ -4340,8 +4487,8 @@ func _flat_screen_groups() -> Dictionary:
 		"preview": shape_preview,
 		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
 
-	var rotate := not fixed and not upright
-	var wrist: bool = rotate and (not free_screen or not _state.get("portrait_requested", false)) and _cast_allowed("screen_rotation")
+	var rotate := (not fixed or cabin != Vector3.ZERO) and _cast_allowed("screen_rotation")
+	var wrist: bool = rotate and not fixed and not upright and (not free_screen or not _state.get("portrait_requested", false))
 	var mirror := not bool(_state.get("disc_menu_session", false))
 	if rotate or mirror:
 		var preview := ["Straighten", GRIP_ROTATION_TITLE] if wrist else ["Straighten"]
@@ -4985,7 +5132,7 @@ func _activate_adjustment(target: int) -> void:
 	elif _adjustment == "screen" and target == ROTATION_RESET:
 		adjustment_requested.emit("screen_rotation", 0.0)
 		adjustment_committed.emit()
-	elif _adjustment == "screen" and target >= ROTATION_PRESET and target < ROTATION_PRESET + ROTATION_ANGLES.size() and _state.get("has_video", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("screen_cinema", false):
+	elif _adjustment == "screen" and target >= ROTATION_PRESET and target < ROTATION_PRESET + ROTATION_ANGLES.size() and _state.get("has_video", false) and int(_state.get("geometry", 0)) == 0 and _adjust_rows.has(452):
 		adjustment_requested.emit("screen_rotation", ROTATION_ANGLES[target - ROTATION_PRESET])
 		adjustment_committed.emit()
 	elif editing_picture():

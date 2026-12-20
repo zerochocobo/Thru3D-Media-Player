@@ -1,5 +1,5 @@
 extends "res://scripts/ray_menu.gd"
-## Hover-only replacement for the lower-left resize bracket on free flat media.
+## Hover-only rotation arrows at the visible lower-left corner of flat media.
 const ROTATE := 1
 const TIP := "Hold either curved arrow to keep turning, or drag to rotate; release to snap to the nearest 90°."
 const DRAG_START := 4.0
@@ -118,9 +118,9 @@ static func _epoch(surface: Node3D) -> int:
 	return surface.rotation_epoch() if surface.has_method("rotation_epoch") else surface.media.session_id
 
 ## Intersect the unrotated placement plane, so rotating the panel never feeds back into the drag.
-static func ray_angle(video: Node3D, ray: Variant) -> Variant:
+static func ray_angle(video: Node3D, ray: Variant, captured_inverse: Variant = null) -> Variant:
 	if ray == null or not ray[0].is_finite() or not ray[1].is_finite(): return null
-	var inverse: Transform3D = (video.global_transform * video.flat_pose).affine_inverse()
+	var inverse: Transform3D = captured_inverse if captured_inverse != null else (video.global_transform * video.flat_pose).affine_inverse()
 	var origin: Vector3 = inverse * ray[0]
 	var direction: Vector3 = inverse.basis * ray[1]
 	if direction.z >= -0.00001 or origin.z <= 0.0: return null
@@ -132,23 +132,27 @@ static func ray_angle(video: Node3D, ray: Variant) -> Variant:
 func begin(video: Node3D, hand: String, ray: Variant) -> Dictionary:
 	var corner := lower_left_corner(video)
 	if ray == null or not aimed_at(video, ray[0], ray[1], corner): return {}
-	var angle: Variant = ray_angle(video, ray)
-	if angle == null: return {}
 	var placement: Transform3D = video.global_transform * video.flat_pose
 	var inverse := placement.affine_inverse()
+	var angle: Variant = ray_angle(video, ray, inverse)
+	if angle == null: return {}
 	var origin: Vector3 = inverse * ray[0]
 	var direction: Vector3 = inverse.basis * ray[1]
 	var local_corner: Vector3 = inverse * video.panel.to_global(video.screen_corner(corner))
 	var offset := origin + direction * ((local_corner.z - origin.z) / direction.z) - local_corner
+	# An upright picture's centre rises as it turns about its fixed bottom.
+	# Measure the whole gesture from the original centre so a still ray stays still.
+	var upright: bool = video.get("cinema") != null and video.cinema.active(video)
 	return {"hand": hand, "uri": video.local_uri, "session": _epoch(video), "moved": false,
 		"rotate": {"start": video.screen_rotation, "last": float(angle), "travel": 0.0, "corner": corner,
+			"inverse": inverse if upright else null,
 			"dragging": false, "hold_direction": -1.0 if offset.x > offset.y + 0.001 else 1.0,
 			"next_hold": Time.get_ticks_msec() + HOLD_DELAY_MS}}
 
 static func drag(video: Node3D, grab: Dictionary, ray: Variant) -> void:
 	if not valid_capture(video, grab): return
-	var angle: Variant = ray_angle(video, ray)
 	var turn: Dictionary = grab.rotate
+	var angle: Variant = ray_angle(video, ray, turn.get("inverse"))
 	if angle == null:
 		turn["rebase"] = true
 		return

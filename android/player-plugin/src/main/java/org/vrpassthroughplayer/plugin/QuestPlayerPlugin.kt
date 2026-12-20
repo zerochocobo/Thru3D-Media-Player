@@ -91,6 +91,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         toolboxCamera.save(rgb, width, height, panorama)
     @UsedByGodot fun system_media_volume(): String = systemVolume.status()
     @UsedByGodot fun set_system_media_volume(percent: Double, showUi: Boolean): Long = systemVolume.set(percent, showUi)
+    @UsedByGodot fun restore_legacy_media_volume(percent: Double): Long = systemVolume.set(percent, false, onlyIfMax = true)
     // Co-watch voices (CoWatchVoice.kt); the microphone permission is declared only in Debug builds.
     private val coWatchVoice = CoWatchVoice { activity?.applicationContext }
     @UsedByGodot fun co_watch_voice_start(): String = if (closed.get()) "error" else coWatchVoice.start()
@@ -1221,6 +1222,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Godot's OpenXR handles (OpenXRAPIExtension); false when Android-surface swapchains are unavailable. */
     @UsedByGodot fun bind_video_layer(instance: Long, session: Long, getProcAddr: Long, playSpace: Long): Boolean =
         VideoLayerNative.bindSession(instance, session, getProcAddr, playSpace)
+    /** YVR only (yvr_vr_layer.gd): the next video Surface with this many array layers, 0 as the specification has it. */
+    @UsedByGodot fun set_video_surface_layers(layers: Int) { runCatching { VideoLayerNative.setSurfaceArrayLayers(layers) } }
     @UsedByGodot fun set_video_layers(count: Int, values: FloatArray): Boolean =
         runCatching { VideoLayerNative.setLayers(count, values) }.getOrDefault(false)
     // Picture layer: called on Godot's render thread (its GL context is current there).
@@ -1388,7 +1391,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         !closed.get() && mpv.setAudio(id, trackId, volume, muted)
     /** Stops a paused network video reading ahead, so an internet speed test has the line to itself. */
     @UsedByGodot fun set_mpv_read_hold(id: Int, hold: Boolean): Boolean = !closed.get() && mpv.setReadHold(id, hold)
-    @UsedByGodot fun set_mpv_whisper(id: Int, level: Int): Long = if (closed.get()) 0 else mpv.setWhisper(id, level)
+    @UsedByGodot fun mpv_file_audio_identity(id: Int): String = if (closed.get()) "" else mpv.fileAudioIdentity(id)
+    @UsedByGodot fun set_mpv_file_audio(id: Int, step: Int, enhanced: Boolean): Long = if (closed.get()) 0 else mpv.setFileAudio(id, step, enhanced)
     /** Compositor cadence for layer playback: a predicted display time (OpenXR clock), the refresh
      * period and the compositor's latch lead. The trace counter (display time minus System.nanoTime)
      * verifies the clock and calibrates the lead against compositor latches in atrace. */

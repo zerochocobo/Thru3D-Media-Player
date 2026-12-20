@@ -56,8 +56,63 @@ var _corners: Array[MeshInstance3D] = []
 var help: Label3D
 var stats_label: Label3D
 var _legend_back: MeshInstance3D
+var menu_shortcut := MenuShortcut.new()
+
+# Like the disc menu bar, this is an independent ray target below the image.
+# It follows the screen without becoming the active panel or taking a PC click.
+class MenuShortcut extends "res://scripts/ray_menu.gd":
+	const KEEP_MS := 600
+	var _until := 0
+	var _language := ""
+	var _size_scale := 1.0
+
+	func composition_root() -> Node3D: return self
+
+	func _ready() -> void:
+		super()
+		ray_max_distance = 100.0
+		set_meta("menu_capture_tight",true)
+		set_scene_overlay(true)
+
+	func _draw() -> void:
+		_clear_layout()
+		_backdrop.hide()
+		_backdrop.mesh.size = Vector2(.55,.11)
+		_round(1,"",Vector2.ZERO,.036,true,false,I18n.t("Open menu"))
+		var button: Dictionary = _buttons.back()
+		# Leave the bars visible around the controller dot on the smaller face.
+		_icon("menu",Vector3(0,0,.004),.032,button.foreground,button.node)
+		# Preserve the original ray target and tooltip anchor.
+		button.rect = Rect2(-.04,-.04,.08,.08)
+		button.tip_below = true
+		_language = I18n.language
+		apply_scene_overlay()
+
+	func sync(y: float, distance: float, right: Variant, left: Variant, now: int) -> void:
+		if right != null or left != null: _until = now + KEEP_MS
+		elif not visible: return
+		elif now >= _until:
+			dismiss()
+			return
+		# Size the button and the shared tooltip as seen at one metre. Keep the
+		# icon on its face's capture plane even across a large cinema. Avoid
+		# repainting the layers for every tiny tracked movement of the head.
+		if not visible or absf(distance - _size_scale) > .05 * _size_scale:
+			_size_scale = distance
+			scale = Vector3(distance,distance,minf(1.0,distance))
+			composition_layout_changed.emit()
+		position = Vector3(0,y,.0025 * distance)
+		if _language != I18n.language: refresh()
+		show()
+		for hand in ["right_hand","left_hand"]:
+			var ray: Variant = right if hand == "right_hand" else left
+			if ray == null: update_pointer(hand,Vector3.ZERO,Vector3.ZERO,false)
+			else:
+				miss_points[hand] = ray[0] + ray[1].normalized() * ray[0].distance_to(global_position)
+				update_pointer(hand,ray[0],ray[1],true)
 
 func _ready() -> void:
+	add_child(menu_shortcut)
 	mesh = QuadMesh.new()
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shade = _surface(self, Color(0, .015, .045, .46), 2)
@@ -230,12 +285,13 @@ func legend(text: String, font: Font) -> void:
 	_legend_back.visible = not text.is_empty()
 
 ## The middle of the lower edge stays on the window plane even when bent.
-## Keep the dot below the first-use legend.
+func lower_edge() -> float:
+	if _legend_back.visible: return _legend_back.position.y - _legend_back.mesh.size.y * .5
+	return -size.y * .5
+
 func move_dot_point() -> Variant:
 	if not is_visible_in_tree() or not cinema.is_empty() or size.y <= 0: return null
-	var low := -size.y * .5
-	if _legend_back.visible: low = _legend_back.position.y - _legend_back.mesh.size.y * .5
-	return Vector3(0, low - WebWindow.MOVE_DOT_GAP, 0)
+	return Vector3(0, lower_edge() - WebWindow.MOVE_DOT_GAP, 0)
 
 func set_width(value: float) -> void:
 	if not cinema.is_empty() or not is_finite(value): return
@@ -308,6 +364,11 @@ func waiting_for_matte() -> bool:
 func native_layer_shown() -> bool:
 	var output := depth if switched else desktop
 	return output is Layer and ready_for_input and is_visible_in_tree() and not waiting_for_matte()
+
+## The PC picture is drawn in the eye buffers, so a lower scene resolution would blur it.
+func eye_buffer_shown() -> bool:
+	var output := depth if switched else desktop
+	return output != null and not output is Layer and ready_for_input and is_visible_in_tree()
 
 func hide_layers() -> void:
 	if _direct: _direct.hide()
@@ -456,13 +517,21 @@ func present() -> String:
 		show()
 	return ""
 
-func hit(ray: Variant, limit := false) -> Vector2:
-	var point := _plane_point(ray,global_transform)
+func _picture_point(ray: Variant) -> Vector2:
 	if not shape.is_empty() and ray != null and visible:
 		var inv := global_transform.affine_inverse()
 		var at: Variant = Bend.hit(inv*ray[0],inv.basis*ray[1],shape.radius,shape.mode)
 		if at == null: return Vector2.INF
-		point = Vector2(at.x,-at.y)
+		return Vector2(at.x,-at.y)
+	return _plane_point(ray,global_transform)
+
+func below_picture(ray: Variant, bottom: float) -> bool:
+	if ray == null or global_basis.z.dot(ray[1]) >= 0.0: return false
+	var point := _picture_point(ray)
+	return absf(point.x) <= size.x * .5 and point.y > size.y * .5 and point.y <= bottom
+
+func hit(ray: Variant, limit := false) -> Vector2:
+	var point := _picture_point(ray)
 	if not point.is_finite(): return Vector2.INF
 	var uv := point / size + Vector2(.5,.5)
 	var bounded := uv.clamp(Vector2.ZERO,Vector2.ONE)
@@ -501,6 +570,7 @@ func preview(area: Rect2) -> void:
 		_corners[i].mesh.size = Vector2.ONE*.023
 
 func close() -> void:
+	menu_shortcut.dismiss()
 	hide()
 	stats_label.hide()
 	help.text = ""

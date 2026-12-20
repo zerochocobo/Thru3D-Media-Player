@@ -65,7 +65,8 @@ func run() -> void:
 	check(not capture.ready() and not capture.snapshot().available, "Flat support preserves embedded-mask restrictions")
 	video.packed_file = false; video.cast_token = "cast"
 	check(not capture.ready() and not capture.snapshot().available, "Flat support preserves cast restrictions")
-	photo.panorama_tiles.free(); photo.free(); exported.free(); menu.free(); video.free()
+	photo.panorama_tiles.free(); photo.portrait_model.free()
+	photo.free(); exported.free(); menu.free(); video.free()
 	Privacy.file_settings = previous_memory
 	print("Flat capture checks: %s (%d)" % ["passed" if failures.is_empty() else "FAILED", checks])
 	for failure in failures: push_error(failure)

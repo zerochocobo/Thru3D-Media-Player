@@ -37,6 +37,55 @@ func _comment(space: Node3D, time: int) -> Dictionary:
 		if int(comment.time) == time: return comment
 	return {}
 
+func _ring_positions(video: Node3D, state: ConfigFile) -> void:
+	var danmaku: Node3D = video.danmaku
+	var space: Node3D = danmaku._space
+	var legacy := ConfigFile.new()
+	legacy.set_value("danmaku", "outside_only", true)
+	danmaku.restore(legacy)
+	_check(danmaku.ring_position == "both", "Legacy outside-only keeps both bands")
+	danmaku.setting("danmaku_outside_only", false, legacy)
+	danmaku.restore(legacy)
+	_check(danmaku.ring_position == "both" and not danmaku.outside_only, "Rain edits preserve the migrated ring")
+	danmaku.restore(state)
+	_check(danmaku.ring_position == "around", "Legacy default keeps the side lanes")
+	danmaku.setting("danmaku_cover_screen", false, state)
+	var pose: Transform3D = video.panel.global_transform
+	# Wide, off-centre picture. The middle of the edge reaches higher than either corner.
+	var screen: AABB = video.panel.get_aabb()
+	video.panel.global_transform = Transform3D(Basis.from_scale(Vector3(10 / screen.size.x, 3 / screen.size.y, 1)), Vector3(0, 0.5, -4))
+	var upper := atan2(2.0, 4.0)
+	var lower := atan2(-1.0, 4.0)
+	for placement in ["both", "above", "below"]:
+		danmaku.setting("danmaku_ring_position", placement, state)
+		_check(space.active_count() == 0, "Changing side retires all previous labels")
+		for frame in 8: danmaku.tick(video, 0.0)
+		var lanes := Array(space._lanes)
+		var top := lanes.filter(func(angle): return angle > upper + 0.04)
+		var bottom := lanes.filter(func(angle): return angle < lower - 0.04)
+		_check(top.size() + bottom.size() == lanes.size() and top.is_empty() == (placement == "below")
+			and bottom.is_empty() == (placement == "above"), "Only requested bands for %s: %s" % [placement, lanes])
+		_check(space._comments.any(func(c): return c.label.visible), "Paused placement refills from cache: " + placement)
+		_check(space._comments.all(func(c):
+			return not space._blocked(space.point(c, c.time), space._axis(c, c.time), space._thickness() * c.size)),
+			"Comments clear the picture at their timestamp: " + placement)
+	var count: int = space.active_count()
+	danmaku.setting("danmaku_ring_position", "below", state)
+	_check(space.active_count() == count, "Reselecting a side keeps in-flight comments")
+	video.panel.global_position = Vector3(0, 0, -0.03)
+	danmaku.tick(video, 0.0)
+	_check(space._lanes.is_empty() and space._comments.all(func(c): return not c.label.visible),
+		"No opposite-side fallback when the lower edge reaches the floor")
+	video.panel.global_transform = pose
+	for frame in 8: danmaku.tick(video, 0.0)
+	_check(space._lanes[-1] < 0 and space._comments.any(func(c): return c.label.visible),
+		"Moving the screen back recovers lower comments even on pause")
+	danmaku.setting("danmaku_cover_screen", true, state)
+	danmaku.restore(state)
+	danmaku.tick(video, 0.0)
+	_check(danmaku.snapshot().ring_position == "below" and space._lanes[-1] > 0, "Allowing cover suspends the saved position")
+	danmaku.setting("danmaku_ring_position", "around", state)
+
 func _run() -> void:
 	var video := Video.new()
 	root.add_child(video)
@@ -129,6 +178,8 @@ func _run() -> void:
 	video.requested_play = false
 	danmaku.tick(video, 0.3)
 	_check(is_equal_approx(media_clock, danmaku._clock), "Pause freezes motion")
+	_ring_positions(video, state)
+	for frame in 8: danmaku.tick(video, 0.0)
 	video.requested_play = true
 	var started := Time.get_ticks_usec()
 	for frame in range(100): space.advance(danmaku._clock + frame * 14.0)
@@ -188,7 +239,7 @@ func _run() -> void:
 	_check(not space._blocked(Vector3(0, 0, 3.4), Vector3.ZERO, 0.05), "Back of the ring remains available")
 	_check(space.prepare(video, null, true) and not space._blocked(Vector3(0, 0, -3.4), Vector3.ZERO, 0.05), "Cover setting permits text over the picture")
 	for rain in [0, 1]:
-		space.configure(rain, 1, true)
+		space.configure(rain, 1, "both")
 		_check(space.prepare(video, null, false), "Outside-only layout available")
 		var picture: Vector2 = space._picture_range(video.panel.global_transform, video.panel.get_aabb())
 		var inside: Array = Array(space._lanes).filter(func(angle: float) -> bool: return angle > picture.x - 0.04 and angle < picture.y + 0.04)
@@ -232,7 +283,7 @@ func _run() -> void:
 	_check(danmaku.mode == 1 and danmaku.density == 2 and not danmaku.cover_screen, "Popup controls update mode, density and cover")
 	_check(not _button(menu, Menu.DANMAKU_OUTSIDE).is_empty() and not danmaku.outside_only, "Outside-only appears, off, once covering is off")
 	menu._activate(Menu.DANMAKU_OUTSIDE)
-	_check(danmaku.outside_only and danmaku._space._outside and menu._danmaku_open, "Outside-only toggles and the popup stays open")
+	_check(danmaku.outside_only and danmaku._space._placement == "both" and menu._danmaku_open, "Outside-only toggles and the popup stays open")
 	_check(menu._adjust_rows.has(Menu.DANMAKU_TRANSPARENCY), "Popup has a transparency slider")
 	menu.show()
 	menu.adjustment_requested.connect(func(key: String, value: Variant):
@@ -271,6 +322,10 @@ func _run() -> void:
 	video._on_state(10, '{"state":"playing","sidecar_danmaku":true}')
 	danmaku.tick(video, 0.0)
 	_check(host.calls.size() == 2 and space.active_count() == 1, "Repeated status leaves the current comments intact")
+	danmaku.setting("danmaku_mode", 0, state)
+	danmaku.setting("danmaku_ring_position", "above", state)
+	for frame in 3: danmaku.tick(video, 0.0)
+	_check(host.calls.size() == 2 and space.active_count() == 1 and space._lanes[0] > 0, "Local XML reuses the cache for single-sided display")
 	video.control.observe(740000, 780000)
 	danmaku.tick(video, 0.0)
 	_check(host.calls.back() == ["file", 10, 3] and space.active_count() == 0 and danmaku.snapshot().available,

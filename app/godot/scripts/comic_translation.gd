@@ -63,6 +63,8 @@ var urgent := false
 var urgent_keys := {}
 ## The viewer's own model translates video subtitles; reading stays on Bing and Edge.
 var llm_allowed := false
+## When a personal model is selected for automatic captions, never hand its text to Microsoft.
+var llm_only := false
 ## Shown in the translation log: live, film, comic.
 var use := "comic"
 ## The stored film on either side of the lines handed over; whole-film tasks only.
@@ -228,6 +230,10 @@ func tick(active: bool) -> void:
 		if not jobs[0].is_empty(): break
 		jobs.pop_front()
 	if jobs.is_empty(): _status(); return
+	# Leave the shared slot free during cooldown or when the selected service is unavailable.
+	if llm_only and not _llm_ready():
+		WorkGate.release(self)
+		return
 	if _wait_since < 0: _wait_since = Time.get_ticks_msec()
 	if not WorkGate.acquire(self, priority): return
 	_sample("gate_wait_ms", Time.get_ticks_msec() - _wait_since); _wait_since = -1
@@ -235,8 +241,8 @@ func tick(active: bool) -> void:
 	state = "translating"
 	_llm_note = ""; _tokens = [0, 0]; _context_count = 0; _batch_at = Time.get_ticks_msec(); _problem = {}; _model_reply = ""
 	if not current.is_empty():
-		# Lines on screen now go to the viewer's model only while it has been answering quickly.
-		if _llm_ready() and Service.urgent_ok(): _count("urgent_llm"); _llm()
+		# With a manual start, a slow model can hand urgent lines to Edge.
+		if _llm_ready() and (llm_only or Service.urgent_ok()): _count("urgent_llm"); _llm()
 		else: _count("urgent_edge"); _edge()
 		return
 	current = jobs.pop_front()
@@ -248,6 +254,9 @@ func _llm_ready() -> bool:
 
 ## Bing first, Edge when Bing is cooling down or the text holds our own markers.
 func _microsoft() -> void:
+	if llm_only:
+		_finish([])
+		return
 	# A batch sized for the viewer's model is too long for Microsoft: the rest waits its turn.
 	if current.size() > Protocol.MAX_BATCH:
 		jobs.push_front(current.slice(Protocol.MAX_BATCH)); current = current.slice(0, Protocol.MAX_BATCH)
@@ -262,6 +271,7 @@ func _microsoft() -> void:
 
 ## A new service, model or style note: lines it did not translate are asked again.
 func _service_changed() -> void:
+	if llm_only and _service_revision >= 0: reset(true)
 	_service_revision = Service.revision
 	_cooldown.LLM = 0; _llm_mismatches = 0
 	if not llm_allowed: return
@@ -282,6 +292,9 @@ func _llm() -> void:
 	_send("llm", url, Llm.headers(Service.key), HTTPClient.METHOD_POST, Llm.request_body(Service.config_for(use), current, context, Service.plain, film, Service.thinks))
 
 func _llm_reply(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	if llm_only and (_service_revision != Service.revision or not Service.ready()):
+		reset(true)
+		return
 	var elapsed := Time.get_ticks_msec() - _sent_at
 	var name := Service.label(use)
 	if result == HTTPRequest.RESULT_SUCCESS and code == 400 and not Service.plain:
@@ -292,7 +305,7 @@ func _llm_reply(result: int, code: int, headers: PackedStringArray, body: Packed
 		push_warning("Translation llm failed: result %d, HTTP %d" % [result, code]) # No text, address or key.
 		_count("failures", "llm_" + reason)
 		Service.count(name, current.size(), elapsed, reason, 0, 0, true)
-		if reason == "key": Service.key_invalid = true
+		if reason == "key" and _service_revision == Service.revision: Service.reject_key(Service.config, Service.key)
 		else:
 			var delay := 60000
 			var retry_after := header(headers, "retry-after")
@@ -411,6 +424,9 @@ func _bing_text() -> String:
 	return str(current[0].text) if current.size() == 1 and not WorkGate.legacy else Protocol.bing_text(current)
 
 func _edge() -> void:
+	if llm_only:
+		_finish([])
+		return
 	if Time.get_ticks_msec() < int(_cooldown.Edge):
 		# Both providers are cooling down. Keep the sentences queued instead
 		# of failing them without a request; resume when one is available.
@@ -467,7 +483,7 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 
 ## Removes up to one batch of due lines from the queue, keeping the rest in order.
 func _take_urgent() -> Array:
-	if WorkGate.legacy or urgent_keys.is_empty() or Time.get_ticks_msec() < int(_cooldown.Edge): return []
+	if WorkGate.legacy or urgent_keys.is_empty() or (not llm_only and Time.get_ticks_msec() < int(_cooldown.Edge)): return []
 	var taken := []
 	for batch: Array in jobs:
 		for entry: Dictionary in batch:
@@ -531,6 +547,9 @@ func _parse_session(html: String) -> bool:
 	return true
 
 func _failure(stage: String, code: int, headers: PackedStringArray) -> void:
+	if stage == "llm":
+		_llm_reply(HTTPRequest.RESULT_CANT_CONNECT, code, headers, PackedByteArray())
+		return
 	var engine := "Edge" if stage == "edge" else "Bing"
 	var delay := 60000 if code != 429 else 300000
 	var retry_after := header(headers, "retry-after")
@@ -591,6 +610,7 @@ func _status() -> void:
 
 ## Milliseconds until a provider is available again; 0 when one can be asked now.
 func cooldown_ms() -> int:
+	if llm_only: return maxi(0, int(_cooldown.LLM) - Time.get_ticks_msec())
 	return maxi(0, mini(int(_cooldown.Bing), int(_cooldown.Edge)) - Time.get_ticks_msec())
 
 func pending_count() -> int:

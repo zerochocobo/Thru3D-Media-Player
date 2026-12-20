@@ -1230,6 +1230,7 @@ func _icon(key: String, location: Vector3, size: float, color: Color, parent: No
 
 func _style_face(node: MeshInstance3D, role: Finish) -> void:
 	node.material_override.set_shader_parameter("finish", role)
+	node.material_override.set_shader_parameter("modern_surface", _modern_finish())
 	if role in [Finish.SHELL, Finish.CURRENT_TAB, Finish.CURRENT_NAV, Finish.CURRENT_CHOICE, Finish.TRANSPORT]:
 		node.material_override.set_shader_parameter("accent", ACCENT)
 
@@ -1248,6 +1249,9 @@ func _tab_face(current: bool) -> void:
 func _quiet_face(button: Dictionary) -> void:
 	button.base_color = Color(TILE, 0.0)
 	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
+
+func _modern_finish() -> bool:
+	return false
 
 func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> MeshInstance3D:
 	var node := MeshInstance3D.new()

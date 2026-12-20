@@ -27,7 +27,7 @@ internal class PcTrail(private val enabled: () -> Boolean = { PlaybackPrivacy.di
         if (!enabled()) return null
         load(dir)
         val op = when (operation) {
-            "scan", "probe", "pair", "repair", "forget", "start", "stop" -> operation
+            "scan", "probe", "pair", "repair", "forget", "start", "stop", "quit" -> operation
             else -> "other"
         }
         return Attempt(epoch, revision).also { it.note("begin op=$op") }

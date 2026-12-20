@@ -567,7 +567,11 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         val path = rest.substringAfter('/')
         val url = "smb://${server.host}/$path"
         // Recents and favorites can open an old guest record without browsing it first.
-        return readWithLogin(server, "file") { smbStreamSource(url, connection(it)) }
+        // Some servers list and measure a file for one passwordless identity and let only the other read it
+        // so probe one byte while the alternate identity is still available.
+        return readWithLogin(server, "file") { candidate ->
+            smbStreamSource(url, connection(candidate)).also { if (candidate.login != Login.ACCOUNT) checkReadable(it) }
+        }
     }
 
     fun thumbnailReader(uri: String): StreamSource.Reader {
@@ -576,9 +580,11 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         require(path.split('/').none { it.isEmpty() || it == "." || it == ".." } && '\\' !in path)
         val server = server(rest.substringBefore('/'))
         // A preview never waits on the browsing executor or retires its transport.
-        val context = server.newContext(preview = true)
-        val handle = try { smbReader("smb://${server.host}/$path", context) }
+        val (context, handle) = readWithLogin(server, "file") { candidate ->
+            val context = candidate.newContext(preview = true)
+            try { context to smbReader("smb://${server.host}/$path", context) }
             catch (error: Exception) { runCatching { context.close() }; throw error }
+        }
         return object : StreamSource.Reader by handle {
             private val closed = java.util.concurrent.atomic.AtomicBoolean()
             override fun close() {
@@ -721,6 +727,13 @@ internal fun smbSubtitleTracks(video: String, directory: String, connection: Smb
 private fun smbStreamSource(url: String, connection: SmbConnection<CIFSContext>): SmbStreamSource {
     val size = connection.read { current -> SmbClientPolicy.file(url, current).use { it.length() } }
     return SmbStreamSource(url, connection, size)
+}
+
+/** Throws what reading the file's first byte throws. */
+internal fun checkReadable(source: StreamSource) {
+    if (source.size <= 0) return
+    val reader = source.open()
+    try { reader.read(0, ByteArray(1), 1) } finally { runCatching { reader.close() } }
 }
 
 /** Each reader opens its own SMB handle, so a fork reads the same file independently. */

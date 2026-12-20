@@ -87,11 +87,11 @@ func run() -> void:
 	inspect(video, "video idle")
 	state.has_video = true
 	video.refresh()
-	# The real quick-slider blocker must still win over a larger target behind it.
+	var point: Vector2 = control(video, Video.MUSIC_OPEN).rect.get_center()
 	video._volume_open = true; video.refresh()
-	var music: Dictionary = control(video, Video.MUSIC_OPEN)
-	var point: Vector2 = music.rect.get_center() - Vector2(0.047, 0)
-	check(hit(video, point) != Video.MUSIC_OPEN, "Volume popup blocks expanded music target")
+	check(not video._buttons.any(func(b): return b.target in [Video.MUSIC_OPEN, Video.PIP, 100, 107, 108]) and hit(video, point) != Video.MUSIC_OPEN, "Volume replaces the upper actions and their hits")
+	video.navigate_back()
+	check(hit(video, point) == Video.MUSIC_OPEN, "Closing volume restores the upper actions")
 	video.free()
 	var photo := Photo.new()
 	root.add_child(photo)

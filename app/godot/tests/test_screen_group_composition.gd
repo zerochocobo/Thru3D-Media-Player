@@ -1,6 +1,6 @@
 extends SceneTree
 ## Exercise the tilted settings surface above the transport with the real five-slot allocator.
-const Player := preload("res://scripts/player_menu.gd")
+const Player := preload("res://scripts/modern_ui/player.gd")
 const Capture := preload("res://scripts/menu_composition.gd")
 const DiscBar := preload("res://scripts/disc_menu_bar.gd")
 const I18n := preload("res://scripts/i18n.gd")
@@ -79,6 +79,23 @@ func ratio_popup(disc: Node3D) -> void:
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, false)
 	verify("hint hidden", 4)
 
+func upright_arrows(world: Node3D, camera: Camera3D) -> void:
+	var video := preload("res://scripts/mpv_video_display.gd").new()
+	world.add_child(video); video.set_process(false); video.view_camera = camera
+	video.local_uri = "file:///test.mp4"; video.media.format = {"width": 1920, "height": 1080}
+	video.flat_pose = Transform3D(Basis.IDENTITY, Vector3(0, 0, -2))
+	video._apply_geometry(); video.panel.visible = true
+	video.cinema.configure(video, true, camera.global_transform)
+	video.set_screen_rotation(90)
+	var arrows := preload("res://scripts/screen_rotation_control.gd").new()
+	world.add_child(arrows); capture.register_companion(arrows)
+	arrows.sync(video, true)
+	verify("upright rotation with corner", 3)
+	arrows.sync(video, true, true, arrows.lower_left_corner(video))
+	verify("upright rotation with angle", 3)
+	capture.unregister_menu(arrows)
+	arrows.free(); video.free()
+
 func fixture(language: String, low_end: bool) -> void:
 	context = "%s low_end=%s" % [language, low_end]
 	I18n.use(language)
@@ -86,9 +103,12 @@ func fixture(language: String, low_end: bool) -> void:
 	var camera := Camera3D.new(); world.add_child(camera)
 	var state := {"has_video": true, "playing": true, "source_uri": "file:///test.mp4", "title": "test.mp4",
 		"duration_ms": 120000, "position_ms": 30000, "geometry": 0, "screen_curve_modes_available": true}
-	menu = Player.new(); world.add_child(menu); menu.set_process(false)
+	menu = Player.new()
+	menu.ui_prefs.layout = "modern" if OS.get_cmdline_user_args().has("modern") else "classic"
+	world.add_child(menu); menu.set_process(false)
 	menu.state_provider = func(): return state
 	menu.position = Vector3(0, -0.45, -1.4)
+	menu.transform = Player.LayoutPrefs.resized(menu.transform, menu.panel_centre(), menu.ui_prefs.size_factor(false))
 	menu.set_layout_viewer(Transform3D.IDENTITY)
 	menu.toggle(); menu._activate(Player.SCREEN_SETTINGS)
 	capture = Capture.new(); world.add_child(capture)
@@ -105,7 +125,17 @@ func fixture(language: String, low_end: bool) -> void:
 	menu.refresh()
 	check(control(Player.SCREEN_PRESET) != null and control(Player.SPATIAL_FOV) != null, "Longest upright placement shows presets and spatial FOV")
 	verify("upright placement")
-	state.merge({"screen_cinema": false, "spatial_video": false, "disc_menu_session": true}, true)
+	group(Player.SCREEN_ROTATION_GROUP, Player.SCREEN_ROTATION_GROUP, flat)
+	check(control(Player.ROTATION_PRESET) != null and control(Player.GRIP_ROTATION_ON) == null, "Upright rotation offers explicit angles without wrist tilt")
+	upright_arrows(world, camera)
+	state.merge({"screen_cinema": false, "spatial_video": false, "screen_scene_locked": true, "cabin_distance_range": Vector3(3., 6.545, .1)}, true)
+	menu.refresh()
+	check(control(Player.ROTATION_PRESET) != null and control(Player.GRIP_ROTATION_ON) == null, "Cabin offers manual rotation without wrist tilt")
+	verify("cabin rotation")
+	state.cabin_distance_range = Vector3.ZERO
+	menu.refresh()
+	check(control(Player.ROTATION_PRESET) == null and control(Player.MIRROR_HORIZONTAL) != null, "Other fixed screens keep flip only")
+	state.merge({"screen_scene_locked": false, "disc_menu_session": true}, true)
 	menu.refresh()
 	group(Player.SCREEN_SHAPE_GROUP, Player.SCREEN_SHAPE_GROUP, flat)
 	var disc := DiscBar.new(); world.add_child(disc)

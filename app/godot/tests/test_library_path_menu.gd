@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const PathMenu := Menu.PathMenu
 const LibraryFixture := preload("res://tests/test_library_navigation_memory.gd")
 const ViewFixture := preload("res://tests/render_library_views.gd")
@@ -80,6 +80,7 @@ func run() -> void:
 		quit(0 if failures.is_empty() else 1)
 		return
 	var menu := Menu.new()
+	if "modern" in OS.get_cmdline_user_args(): menu.ui_prefs.layout = "modern"
 	root.add_child(menu)
 	menu.set_process(false)
 	menu.attach_platform(Platform.new())
@@ -87,12 +88,14 @@ func run() -> void:
 	for compact in [false, true]:
 		menu.set_compact(compact)
 		set_depth(menu, Menu.Section.LOCAL, 1)
+		check_header_bounds(menu)
 		check(button(menu, PathMenu.TOGGLE).is_empty(), "Shallow layout does not add shortcut")
 		set_depth(menu, Menu.Section.LOCAL, 2)
 		check(not button(menu, PathMenu.TOGGLE).is_empty(), "Shortcut starts at level two")
 		check_header_position(menu)
 		for source in [Menu.Section.LOCAL, Menu.Section.SMB, Menu.Section.DLNA, Menu.Section.CLOUD, Menu.Section.RECENT]:
 			set_depth(menu, source, DEPTH)
+			check_header_bounds(menu)
 			var path := menu._crumbs()
 			for level in range(path.size() - 1):
 				set_depth(menu, source, DEPTH)
@@ -152,6 +155,17 @@ func check_hover(menu: Node3D) -> void:
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 	menu.path_menu.tick(Time.get_ticks_msec() + PathMenu.CLOSE_MS + 1)
 	check(not menu.path_menu.open, "Leaving the dropdown closes it after the grace period")
+
+func check_header_bounds(menu: Node3D) -> void:
+	if menu.compact: return
+	var size: Vector2 = menu._backdrop.mesh.size
+	var centre := Vector2(menu._backdrop.position.x, menu._backdrop.position.y)
+	var board := Rect2(centre - size * 0.5, size).grow(-0.005)
+	var height: float = button(menu, Menu.BACK).rect.get_center().y
+	for item in menu._buttons:
+		if item.node.get_parent() != menu or not item.node.visible: continue
+		if not is_equal_approx(item.rect.get_center().y, height): continue
+		check(board.encloses(item.rect), "Path control %d fits inside section %d" % [item.target, menu.section])
 
 func check_header_position(menu: Node3D) -> void:
 	var back: Rect2 = button(menu, Menu.BACK).rect

@@ -215,7 +215,7 @@ internal class MpvVideoBridge(
         @Volatile var closeStuckLogged = false
         @Volatile var closeRequestedMs = -1L // elapsedRealtime of the close request; diagnostics only
         @Volatile var closeReported = false
-        @Volatile var playing = true
+        @Volatile var playing = false // Godot starts after the first frame and per-file audio setup.
         /** The viewer steps through a paused video: every frame is shown and masked, whatever the rate limits. */
         @Volatile var stepping = false
         var speed = 1.0 // synchronized(host), retained across processing revisions
@@ -759,14 +759,14 @@ internal class MpvVideoBridge(
                 captions.filter { it.language.isNotBlank() }.forEach { host.subtitleLanguages[it.location] = it.language }
                 if (SidecarSubtitles.supportsDirectory(uri)) captions.forEach { host.subtitleLocations[it.title] = it.location }
                 if (host.closing || stopped) { host.closeDescriptors(); return@post }
-                val surfaceReleaseDeadline = android.os.SystemClock.elapsedRealtime() + 10_000L
+                val surfaceReleaseWait = RunningWait(10_000L)
                 render(object : Runnable {
                     override fun run() {
                         if (host.closing || stopped) return
                         // A layer return followed at once by an eye-buffer reopen leaves two sources
                         // still terminating (Quest 3, 2026-11-09): wait for a slot like the Surface below.
                         val output = layerSurfaceLease.selectOutput(host, host.layerRequested,
-                            closingSourcesFillSlots(host), android.os.SystemClock.elapsedRealtime() >= surfaceReleaseDeadline)
+                            closingSourcesFillSlots(host), surfaceReleaseWait.expired(android.os.SystemClock.elapsedRealtime()))
                         when (output) {
                             VideoSurfaceLease.Output.WAIT -> {
                                 worker.postDelayed({ render(this) }, 16L)
@@ -1045,11 +1045,16 @@ internal class MpvVideoBridge(
         if (!active(session) || session.host.handle <= 0) return false
         return runCatching { MpvSourceNative.setReadHold(session.host.handle, hold) }.getOrDefault(false)
     }
-    fun setWhisper(id: Int, level: Int): Long {
-        if (level !in 0..51) return 0
+    // Resolved before native creation. A first frame can beat the next status snapshot.
+    fun fileAudioIdentity(id: Int): String {
+        val session = sessions[id] ?: return ""
+        return if (active(session)) session.host.subtitleMemoryId else ""
+    }
+    fun setFileAudio(id: Int, step: Int, enhanced: Boolean): Long {
+        if (step !in -100..100) return 0
         val session = sessions[id] ?: return 0
         if (!active(session) || session.host.handle <= 0) return 0
-        return MpvSourceNative.setWhisper(session.host.handle, level)
+        return MpvSourceNative.setFileAudio(session.host.handle, step, enhanced)
     }
     fun setAudioDelay(id: Int, seconds: Double): Boolean {
         if (!seconds.isFinite() || seconds !in -10.0..10.0) return false

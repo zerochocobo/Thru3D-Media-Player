@@ -139,12 +139,14 @@ static func seed(cues: Array, client: RefCounted, source: String, target: String
 	# With the viewer's own model in use, saved lines from another service, model
 	# or style note are translated again; "~" marks ones this setup already passed on.
 	var wanted: String = Service.engine(client.use) if client.llm_allowed else ""
+	if client.llm_only and wanted.is_empty(): return
 	for cue: Dictionary in cues:
 		var translated := str(cue.get("translation", ""))
 		if translated.is_empty(): continue
 		var lang := Protocol.cue_language(cue, source)
 		if lang == target: continue
 		var engine := str(cue.get("engine", ""))
+		if client.llm_only and engine != wanted: continue
 		if not wanted.is_empty() and engine.trim_suffix("~") != wanted: continue
 		var key := Protocol.cache_key(Protocol.normalize(str(cue.text), lang), lang, target)
 		if not client.cache.has(key): client.cache[key] = {"text": translated, "provider": "cache", "engine": engine}

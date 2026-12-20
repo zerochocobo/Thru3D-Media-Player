@@ -72,6 +72,7 @@ func run() -> void:
 	Privacy.configure_file_settings("all")
 	var settings := ConfigFile.new()
 	item.load_settings(settings); item.reset_source("file:///movie-a.mp4")
+	check(item.auto_start == "off" and item.translation_only, "Fresh settings default to manual activation and translation only")
 	check(item.source == "ja" and item.target == "" and not item.enabled, "Japanese default; no global opt-in or translation")
 	check(item.set_option("listening_lead", 8.0) and item.lead == 8, "JSON integer-valued float uses the same lookahead choices as the UI")
 	check(not item.set_option("listening_lead", 8.5) and item.lead == 8, "Fractional lookahead remains invalid")
@@ -112,7 +113,18 @@ func run() -> void:
 	item.target = "zh-Hans"
 	var key: String = item.Protocol.cache_key("Hello", "en", "zh-Hans")
 	item.translator.cache[key] = {"text": "你好"}
-	check(item.text_at(6) == "你好\nHello", "Translation above original")
+	check(item.text_at(6) == "你好", "Translation alone by default")
+	var generation: int = item.translator.generation
+	check(item.set_option("listening_translation_only", false) and item.text_at(6) == "你好\nHello", "Bilingual shows translation above original")
+	item.save(settings, false); item.translation_only = true; item.load_settings(settings)
+	check(not item.translation_only and item.text_at(6) == "你好\nHello", "Remember an explicit bilingual preference")
+	check(item.set_option("listening_translation_only", true) and item.text_at(6) == "你好", "Translation only changes the current cue immediately")
+	item.save(settings, false); item.translation_only = false; item.load_settings(settings)
+	check(item.snapshot().listening_translation_only and item.text_at(6) == "你好", "Display preference survives reload")
+	item.translator.cache[key].text = "  "
+	check(item.text_at(6) == "Hello", "Blank translation leaves the recognized text visible")
+	item.translator.cache[key].text = "你好"
+	check(item.set_option("listening_translation_only", false) and item.text_at(6) == "你好\nHello" and generation == item.translator.generation, "Display changes preserve recognition and translation")
 	item.report.position = 6.0; item.report.playing = false; item.report.age = 0.0; item._received_at = Time.get_ticks_msec()
 	item._observe_shown(item.report.cues); item._observe_shown(item.report.cues)
 	check(item.translator.stats.due.size() == 1 and item.translator.stats.due[0][0] == 1, "A line shown translated is counted once")
@@ -204,7 +216,7 @@ func run() -> void:
 	client.failed.clear(); client.entries = []; item.target = saved_target; item.report = saved_report
 	check(Listening.rows({"listening_available": false}).is_empty(), "Unsupported playback has no listening controls")
 	var rows := Listening.rows({"listening_available": true, "listening_enabled": true})
-	check(rows.size() == 4 and rows.all(func(row): return not str(row.field.key).begins_with("narration")), "Source, translation and lead controls; no TTS")
+	check(rows.size() == 6 and rows.all(func(row): return not str(row.field.key).begins_with("narration")), "Live preferences without narration")
 	var menu := Menu.new()
 	menu.state_provider = func():
 		var state := {"has_video": true, "title": "Video", "duration_ms": 240000, "subtitle_options": [], "subtitle_track": 0}
@@ -229,7 +241,10 @@ func run() -> void:
 	menu.refresh()
 	check(choose(menu, "listening_enabled", false) and not item.enabled, "Ray switch disables listening")
 	menu.refresh(); controls = menu._subtitle_controls()
-	check(controls.size() == 4 and controls[0].field.key == "listening_enabled", "All listening preferences remain available while switched off")
+	check(controls.size() == 6 and controls[0].field.key == "listening_enabled", "All listening preferences remain available while switched off")
+	check(choose(menu, "listening_auto_start", "missing") and item.auto_start == "missing" and not item.enabled, "Player auto-start applies to new videos")
+	menu.refresh()
+	check(choose(menu, "listening_translation_only", true) and item.translation_only and not item.enabled, "Player display preference works while switched off")
 	check(menu._buttons.all(func(button): return button.target != menu.SUBTITLE_ROW), "Disabled listening does not add a redundant Off row")
 	var with_subtitles := {"has_video": true, "subtitle_options": [{"id": 1, "title": "English", "codec": "subrip"}], "subtitle_track": 1,
 		"listening_available": true, "listening_enabled": false, "narration_available": true,
@@ -263,11 +278,138 @@ func run() -> void:
 	check(not restored.memory.remember("file:///private.mp4", {"enabled": true}), "Privacy disables new activation persistence")
 	Privacy.configure_file_settings("all")
 	check_player_switching()
+	check_auto_start()
 	restored.translator.close(); menu.free()
 	item.memory.entries.clear(); item.memory.dirty = true; item.memory.save()
 	item.translator.close(); video.free()
 	print("Live interpretation: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func check_auto_start() -> void:
+	var player := Player.new(); root.add_child(player); player.set_process(false)
+	var host := Platform.new(); player.platform = host
+	player.media.begin(26); player._remember_file = false
+	player.local_uri = "file:///auto-listening.mp4"
+	var live := player.listening
+	live.memory = Memory.new("user://live-auto-start-test")
+	var settings := ConfigFile.new()
+	settings.set_value(Listening.SECTION, "auto_start", true)
+	settings.set_value(Listening.SECTION, "translation_only", "bad")
+	live.load_settings(settings)
+	check(live.translation_only and not live.set_option("listening_translation_only", 0), "Invalid display preference uses translation only")
+	check(live.auto_start == "off" and not live.set_option("listening_auto_start", "bad"), "An invalid preference never starts speech")
+	check(live.set_option("listening_auto_start", "missing"), "Accept the no-subtitles preference")
+	live.save(settings, false)
+	live.auto_start = "off"; live.load_settings(settings)
+	check(live.auto_start == "missing" and Listening.Tasks.new(player).snapshot().listening_auto_start == "missing", "The restored preference reaches global settings")
+	live.reset_source(player.local_uri)
+	player.media.playback = {"details": {"audio_tracks": [], "subtitle_tracks": []}}
+	player._restore_tracks()
+	check(not live.enabled, "Wait for audio")
+	player.media.playback.details.audio_tracks = [{"id": 1}]
+	player.media.playback.details.erase("subtitle_tracks")
+	player._restore_tracks()
+	check(not live.enabled, "A missing track report is not a video without subtitles")
+	player.media.playback.details.subtitle_tracks = [{"id": 2, "codec": "subrip"}]
+	player._subtitle_auto_pending = false
+	player._subtitle_load_request = 11; player._restore_tracks()
+	check(not live.enabled, "An external subtitle is still loading")
+	player._subtitle_load_request = 0; player._restore_tracks(); live.tick()
+	check(live.enabled and host.configurations.back().enabled and not live.translator.enabled, "Unselected tracks allow offline automatic listening")
+	live.save(settings)
+	check(live.memory.lookup(player.local_uri).is_empty(), "Automatic activation never creates a per-film preference")
+	player.subtitle_auto_load = true; player._subtitle_auto_pending = true
+	player.media.playback.details.subtitle_tracks.append({"id": 3, "external": true, "codec": "subrip"})
+	player._restore_tracks(); live.tick()
+	check(player.subtitles.requested_track == 3 and not live.enabled and not host.configurations.back().enabled and live.memory.lookup(player.local_uri).is_empty(), "A late automatic sidecar wins without persisting Off")
+	live.reset_source("file:///authored.mp4"); player._restore_tracks()
+	check(not live.enabled, "A selected subtitle wins over missing-only mode")
+	live.set_option("listening_auto_start", "always")
+	live.reset_source("file:///always.mp4"); player._restore_tracks()
+	check(live.enabled and player.subtitles.requested_track == 3, "Always keeps the original selection available underneath")
+	var reopening := live.capture_reopen()
+	live.reset_source(); live.reset_source("file:///always.mp4", false); live.restore_reopen(reopening)
+	check(live.enabled and not live.translator.llm_only and live.capture_reopen() == reopening, "Layer reopens retain the activation and selected service")
+	live.set_option("listening_enabled", false); live.save(settings)
+	live.reset_source("file:///next.mp4"); player._restore_tracks()
+	check(live.enabled, "Turning off one film does not affect the next")
+	live.reset_source("file:///always.mp4"); player._restore_tracks()
+	check(not live.enabled, "The saved per-film Off wins over Always")
+	live.reset_source("file:///manual.mp4"); player._restore_tracks()
+	check(player.set_subtitle_track(2) and not live.enabled and live.memory.lookup("file:///manual.mp4") == {"enabled": false}, "Manually selecting an authored track opts this film out")
+	live.target = "zh-Hans"
+	var microsoft := preload("res://tests/test_translation_llm_client.gd").FakeTranslator.new(player, false)
+	microsoft.llm_allowed = true; microsoft.use = "live"
+	live.translator.close(); live.translator = microsoft
+	live.reset_source("file:///microsoft.mp4"); player._restore_tracks()
+	check(live.enabled and not microsoft.llm_only, "Always uses Microsoft without an API key")
+	host.report.cues = [{"start": 0.0, "end": 1.0, "text": "こんにちは"}]
+	host.report.position = 0.1
+	live.tick()
+	microsoft._next_at = 0; Listening.WorkGate.next_at = 0; microsoft.tick(true)
+	check(microsoft.sent.size() == 1 and microsoft.sent[0].stage == "edge", "Microsoft receives an urgent line on automatic start")
+	live.set_option("listening_translation_only", true)
+	check(live.text_at(0.1) == "こんにちは", "Pending Microsoft line shows the original")
+	var response := [{"translations": [{"text": "你好", "to": "zh-Hans"}]}]
+	microsoft._reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify(response).to_utf8_buffer(), microsoft.generation, "edge")
+	check(live.text_at(0.1) == "你好" and microsoft.sent.size() == 1, "Translation replaces the original without a second request")
+	live.set_option("listening_enabled", true)
+	live.save(settings)
+	player.subtitles.select(0); player._subtitle_auto_pending = false
+	live.set_option("listening_auto_start", "missing")
+	live.reset_source("file:///missing-ms.mp4"); player._restore_tracks()
+	check(live.enabled and not microsoft.llm_only, "Missing subtitles also starts Microsoft")
+	host.report.cues = [{"start": 12.0, "end": 13.0, "text": "次"}]
+	live.tick()
+	microsoft._next_at = 0; Listening.WorkGate.next_at = 0; microsoft.tick(true)
+	check(microsoft.sent.back().stage == "session", "Lookahead follows the usual Microsoft request path")
+	for stage in ["session", "edge"]:
+		microsoft._reply(HTTPRequest.RESULT_SUCCESS, 429, PackedStringArray(["Retry-After: 360"]), PackedByteArray(), microsoft.generation, stage)
+	host.report.cues.append({"start": 0.0, "end": 1.0, "text": "今"})
+	host.ready.clear(); live._poll_at = 0; live.tick()
+	check(microsoft.cooldown_ms() > 350000 and microsoft.sent.size() == 3 and live.text_at(0.1) == "今" and host.ready == [1], "Both Microsoft routes respect Retry-After and release untranslated captions")
+	Listening.WorkGate.cooldown.Edge = 0; Listening.WorkGate.cooldown.Bing = 0
+	live.set_option("listening_auto_start", "always")
+	live.reset_source("file:///original.mp4"); live.target = "ja"; player._restore_tracks()
+	check(live.enabled, "A matching language needs no online translator")
+	live.target = "zh-Hans"
+	var untested := ConfigFile.new()
+	var saved_model := {"mode": "llm", "provider": "ollama", "base_url": "http://localhost:11434/v1", "model": "test"}
+	for field in saved_model: untested.set_value(Listening.Service.SECTION, field, saved_model[field])
+	Listening.Service.load_settings(untested)
+	live.reset_source("file:///untested-api.mp4"); player._restore_tracks()
+	check(not live.enabled and not Listening.Service.ready(), "An unverified legacy model cannot silently switch automatic captions to Microsoft")
+	Listening.Service.accept_test(saved_model, "")
+	live.reset_source("file:///microsoft.mp4"); player._restore_tracks()
+	check(live.enabled and live.translator.llm_only, "A previously enabled video also protects the API selected for automatic starts")
+	live.reset_source("file:///own-api.mp4"); player._restore_tracks()
+	check(live.enabled and live.translator.llm_only, "A configured model permits automatic translation")
+	var fake := preload("res://tests/test_translation_llm_client.gd").FakeTranslator.new(player, false)
+	fake.llm_allowed = true; fake.use = "live"
+	live.translator.close(); live.translator = fake
+	live.reset_source("file:///next-api.mp4"); player._restore_tracks()
+	host.report.cues = [{"start": 0.0, "end": 1.0, "text": "こんにちは"}]
+	host.report.position = 0.1
+	live.tick()
+	fake._next_at = 0; Listening.WorkGate.next_at = 0; fake.tick(true)
+	check(fake.sent.size() == 1 and fake.sent[0].stage == "llm", "A due cue reaches only the selected API through the live controller")
+	fake._reply(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray(), fake.generation, "llm")
+	host.report.cues.append({"start": 1.0, "end": 2.0, "text": "次"})
+	host.ready.clear(); live._poll_at = 0; live.tick()
+	check(fake.sent.size() == 1 and live.text_at(0.1) == "こんにちは" and not fake.jobs.is_empty() and host.ready == [1], "Cooldown releases the original even with more speech waiting")
+	check(live.choose_service("microsoft") and live.enabled and not fake.llm_only and fake.jobs.is_empty(), "An explicit Microsoft choice releases the old API queue")
+	check(live.choose_service("ollama") and live.enabled and fake.llm_only, "Switching back restores API-only automatic translation")
+	Listening.WorkGate.cooldown.LLM = 0
+	player.cast_token = 2; live.reset_source("http://test.invalid/cast.mp4"); player._restore_tracks()
+	check(not live.enabled and not live.translator.llm_only, "Casting never inherits automatic activation")
+	player.cast_token = 0; live.reset_source("file:///test.mp4", false); player._restore_tracks()
+	check(not live.enabled, "Diagnostic opens do not automatically start a model")
+	Listening.Service.apply({"mode": "microsoft"})
+	live.set_option("listening_auto_start", "off")
+	live.reset_source("file:///microsoft.mp4"); player._restore_tracks()
+	check(live.enabled and not live.translator.llm_only, "The previous explicit per-film On is still remembered")
+	live.memory.entries.clear(); live.memory.dirty = true; live.memory.save()
+	player.free()
 
 func check_player_switching() -> void:
 	var player := Player.new(); root.add_child(player); player.set_process(false)
@@ -285,6 +427,16 @@ func check_player_switching() -> void:
 	player.narration.apply(); player._poll_subtitles()
 	check(not host.narration.back().enabled and player.narration.enabled and not player.narration.hides_display(), "Listening suspends TTS without erasing narration preferences")
 	check(player.caption.visible and player.caption.text == "Live text" and player.subtitles.requested_track == 2, "Live text owns the display and retains the original track")
+	player.subtitle_line = 2
+	player.listening.set_option("listening_translation_only", true)
+	player.listening.target = "zh-Hans"
+	player._poll_subtitles()
+	check(player.caption.text == "Live text", "The second-line filter preserves the fallback original")
+	var key := Listening.Protocol.cache_key("Live text", "ja", "zh-Hans")
+	player.listening.translator.cache[key] = {"text": "译文"}
+	player._poll_subtitles()
+	check(player.caption.text == "译文", "The second-line filter preserves a single translation")
+	player.subtitle_line = 0
 	player.listening.set_option("listening_enabled", false); player.narration.hide_subtitles = false
 	player.narration.apply(); player._poll_subtitles()
 	check(host.narration.back().enabled and player.caption.text == "Authored English", "Turning listening off restores original text and narration")

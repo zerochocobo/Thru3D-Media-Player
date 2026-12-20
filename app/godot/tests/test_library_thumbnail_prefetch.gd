@@ -568,6 +568,8 @@ func _check_preview_admission() -> void:
 	player.recent_menu.section = Menu.Section.CLOUD
 	_check(not player._library_preview_can_run(), "A paused player keeps its connection ahead of cloud covers")
 	player.recent_menu.free()
+	# This fixture never enters the tree, so the photo viewer did not adopt its model.
+	player.photo.portrait_model.free()
 	player.photo.free()
 	player.video.free()
 	player.free()

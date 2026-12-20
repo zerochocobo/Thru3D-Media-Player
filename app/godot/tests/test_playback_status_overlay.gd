@@ -10,6 +10,7 @@ var checks := 0
 var failures: Array[String] = []
 class ListeningPlatform extends RefCounted:
 	func set_mpv_listening(_id: int, _value: String) -> bool: return true
+	func set_layer_picture_quality(_enabled: bool) -> void: pass
 
 func check(value: bool, message: String) -> void:
 	checks += 1
@@ -123,6 +124,10 @@ func run() -> void:
 	check(not overlay.visible and overlay.text.is_empty(), "Closing playback clears feedback")
 	video.media.begin(10); video.media.state = "playing"; video._waiting_first = false; video.requested_play = true
 	video.video_layer = preload("res://scripts/video_layer.gd").new(null)
+	video.platform = ListeningPlatform.new()
+	video.video_layer.bound = true
+	video.video_layer._flip = true
+	video.video_layer.picture_quality = true
 	video.video_layer.copy_cadence = true
 	video.picture_quality = true; video.picture_interpolation = true; video._quality_requested = true
 	var copy := {"quality": true, "interpolating": true, "output_frames": 100, "between": 60, "sample_ms": 1250}
@@ -133,6 +138,12 @@ func run() -> void:
 	main._next_interpolation_sample = 0; overlay.refresh()
 	var rate := "Interpolation · Source 24 → Output 72 FPS"
 	check(not overlay.visible and main._menu_state().interpolation_caption == rate, "Measured copy output belongs to the open menu")
+	video.media.format = {"width":1920, "height":1080}
+	copy.merge({"output_width":3840, "output_height":2160, "enlarged":true})
+	video._layer_session = true
+	menu.refresh_values()
+	check(menu._status.text == "1920×1080  24 fps   →   3840×2160  72 fps", "Measured interpolation is visible without the FPS overlay")
+	video._layer_session = false
 	menu.dismiss(); overlay.refresh()
 	check(overlay.text == rate and overlay.position == Fps.HUD_POSITION and not fps.visible, "Dismissing the player shows the preview at the FPS anchor with the preference off")
 	video.panel.visible = true
@@ -140,8 +151,49 @@ func run() -> void:
 	check(not overlay.visible and fps.text.contains(rate) and fps.text.contains("XR "), "Permanent FPS includes the same measurement in one overlay")
 	fps.set_shown(false); overlay.refresh()
 	check(not overlay.visible, "Switching off constant FPS does not replay the preview")
+	_output_rate(video, main.interpolation_feedback)
+	video.platform = previous_platform
 	video.changed.disconnect(main._on_video_changed)
 	main.free(); overlay.free(); fps.free(); menu.free(); video.free()
 	for failure in failures: push_error(failure)
 	print("Playback status overlay checks=%d failures=%d" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func _output_rate(video: Video, feedback: Video.InterpolationFeedback) -> void:
+	var now := Time.get_ticks_msec()
+	video.control.sequence += 1
+	check(video.menu_output_fps(feedback, now) == 0, "Seek invalidates the previous interpolation before the next HUD poll")
+	video.picture_interpolation = false
+	video.media.playback = {}
+	video.media.frame_counter = 10
+	check(video.menu_output_fps(feedback, now) == 0, "First observation starts a new window")
+	video.media.frame_counter += 24
+	check(video.menu_output_fps(feedback, now + 1000) == 24, "Eye buffer counts presented pairs")
+	video.media.frame_counter += 2
+	check(video.menu_output_fps(feedback, now + 1100) == 24, "Repeated menu refresh reuses the last measurement")
+	video.picture_quality = false
+	check(video.menu_output_fps(feedback, now + 1110) == 0, "Quality off stops sampling")
+	video.picture_quality = true
+	check(video.menu_output_fps(feedback, now + 1120) == 0, "Quality on starts a new sample")
+	video.media.state = "paused"
+	check(video.menu_output_fps(feedback, now + 1200) == 0, "Pause removes the current output rate")
+	video.media.state = "playing"
+	check(video.menu_output_fps(feedback, now + 1400) == 0, "Resume starts over")
+	video._binding.layer = true
+	var copy := {"output_frames":100, "drawn":190, "sample_ms":22000}
+	video.media.playback = {"layer_copy":copy}
+	check(video.menu_output_fps(feedback, now + 2400) == 0, "Changing the output path does not mix counters")
+	copy.merge({"output_frames":130, "drawn":262, "sample_ms":23000}, true)
+	check(video.menu_output_fps(feedback, now + 3500) == 30, "Native clock and distinct picture count, excluding repeated swaps")
+	check(video.menu_output_fps(feedback, now + 5500) == 0, "A frozen snapshot expires")
+	var details := {"estimated_frame_number":"321", "vo_frame_drop_count":"3", "observed_monotonic_ns":12000000000}
+	video.media.playback = {"details":details}
+	check(video.menu_output_fps(feedback, now + 6500) == 0, "Direct surface gets its own window")
+	details.merge({"estimated_frame_number":"381", "vo_frame_drop_count":"5", "observed_monotonic_ns":13000000000}, true)
+	check(video.menu_output_fps(feedback, now + 7500) == 58, "Direct surface excludes dropped frames")
+	video.server_playback.seek_serial += 1
+	details.merge({"estimated_frame_number":"900", "observed_monotonic_ns":14000000000}, true)
+	check(video.menu_output_fps(feedback, now + 8500) == 0, "A changed seek serial rejects a discontinuity")
+	details.paused_for_cache = "yes"
+	check(video.menu_output_fps(feedback, now + 9500) == 0, "Buffering does not count")
+	video._binding.layer = false

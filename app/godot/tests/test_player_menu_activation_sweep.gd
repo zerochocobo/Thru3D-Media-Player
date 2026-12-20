@@ -73,8 +73,11 @@ func _activate(path: Array) -> void:
 	await _frames()
 
 func _run() -> void:
+	var modern := "modern" in OS.get_cmdline_user_args()
+	if modern: output = output.path_join("modern")
 	DirAccess.make_dir_recursive_absolute(output)
 	var config := ConfigFile.new()
+	if modern: config.set_value("ui", "layout", "modern")
 	config.set_value("appearance", "background", "dark")
 	config.set_value("ui", "language", "en")
 	config.save(output.path_join("settings.cfg"))

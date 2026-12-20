@@ -47,10 +47,27 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     @Volatile private var refreshed = 0L
     /** The user stopped an update in this run: nothing starts one again but the user. */
     @Volatile private var updatesStopped = false
-    /** The background pictures' progress while a pass runs, for the folders page. */
-    private class Covers(@Volatile var done: Int, val total: Int) {
+    /** Missing artwork and failed reads finish a job, but only an actual picture counts as generated. */
+    internal class Covers(jobs: List<CoverJob>, names: Set<String>, failed: Set<String>) {
+        val total = jobs.size
+        val pending = jobs.filterNot { it.name in names || (it.missing != null && it.missing in names) || it.name in failed }
+        var done = total - pending.size
+            private set
+        var generated = jobs.count { it.name in names }
+            private set
         @Volatile var kind = ""
         @Volatile var lastEmit = 0L
+        private val added = ArrayList<String>()
+
+        @Synchronized fun finish(job: CoverJob, ok: Boolean) {
+            done++
+            if (ok) {
+                generated++
+                added.add(job.id)
+            }
+        }
+
+        @Synchronized fun takeAdded() = JSONArray(added).also { added.clear() }
     }
     @Volatile private var coverPass: Covers? = null
     /** Stopped by the user; kept until they continue, across restarts. */
@@ -117,7 +134,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     }
 
     /** One file of the simple view. */
-    data class Listed(val path: String, val kind: String, val size: Long, val modified: Long, val added: Long)
+    data class Listed(val path: String, val kind: String, val size: Long, val modified: Long, val added: Long, val cover: JSONObject?)
 
     /** Everything the library holds, for the simple view in Local files. The first visit with
      *  all-files access picks the usual folders and starts an update; a library chosen but never
@@ -135,10 +152,17 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         }
         val index = index()
         val files = ArrayList<Listed>(index.data.entries.size + index.data.items.size)
-        index.data.entries.forEach { files.add(Listed(it.path, "video", it.size, it.modified, it.added)) }
-        index.data.items.forEach { files.add(Listed(it.path, it.kind, it.size, it.modified, it.added)) }
+        index.data.entries.forEach { files.add(Listed(it.path, "video", it.size, it.modified, it.added, index.primaryImage(it))) }
+        index.data.items.forEach {
+            val image = when (it.kind) {
+                "image", "audio", "book", "pdf" -> index.itemImage(it)
+                else -> null
+            }
+            files.add(Listed(it.path, it.kind, it.size, it.modified, it.added, image))
+        }
         val state = JSONObject().put("built", index.data.built).put("locations", locations().size)
         scan.get()?.takeIf { !it.quiet }?.let { state.put("scan", progress(it)) }
+        if (!playing && scan.get() == null) makeFrames()
         refresh()
         return files to state
     }
@@ -251,34 +275,32 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     }
 
     /** One picture to make: a video's frame, or a picture's, song's or book's small picture. */
-    private class CoverJob(val kind: String, val name: String, val missing: String?, val make: (() -> Boolean) -> Boolean)
+    internal class CoverJob(val id: String, val kind: String, val name: String, val missing: String?, val make: (() -> Boolean) -> Boolean)
 
-    private fun coverJobs(app: Context): List<CoverJob> {
-        val data = index().data
+    private fun coverJobs(app: Context, library: LocalLibraryIndex): List<CoverJob> {
         val jobs = ArrayList<CoverJob>()
-        data.entries.filter { it.poster == null }.forEach { entry ->
-            jobs += CoverJob("video", frameFile(app, entry).name, null) { cancelled -> makeFrame(app, entry, cancelled, 60_000) }
+        library.data.entries.filter { it.poster == null }.forEach { entry ->
+            jobs += CoverJob(entry.id, "video", artName(entry.id, entry.modified, entry.size), null) { cancelled -> makeFrame(app, entry, cancelled, 60_000) }
         }
         // Then books, songs and pictures, in that order: there are fewest books and most pictures.
-        index().items().forEach { item ->
+        library.items().forEach { item ->
             val id = itemId(item)
-            jobs += CoverJob(if (item.kind == "pdf") "book" else item.kind, artFile(app, id, item.modified, item.size).name,
-                missingFile(app, id, item.modified, item.size).name) { cancelled -> makeItemArt(app, item, cancelled, 60_000) }
+            jobs += CoverJob(id, if (item.kind == "pdf") "book" else item.kind, artName(id, item.modified, item.size),
+                artName(id, item.modified, item.size, "none")) { cancelled -> makeItemArt(app, item, cancelled, 60_000) }
         }
         return jobs
     }
 
-    private fun CoverJob.finished(names: Set<String>) = name in names || (missing != null && missing in names) || name in failedArt
+    private fun countCovers(app: Context, jobs: List<CoverJob>) = Covers(jobs, frames(app).list().orEmpty().toHashSet(), failedArt)
 
     /** How far the pictures are: made (or found to have none) out of all, and whether they are being made. */
     private fun coverState(app: Context): JSONObject {
         val pass = coverPass
-        val (done, total) = if (pass != null) pass.done to pass.total else {
-            val names = frames(app).list().orEmpty().toHashSet()
-            val jobs = coverJobs(app)
-            jobs.count { it.finished(names) } to jobs.size
+        val counts = pass ?: countCovers(app, coverJobs(app, index()))
+        return synchronized(counts) {
+            JSONObject().put("state", coverStateName(counts.done, counts.total, stopped(), playing, pass != null))
+                .put("done", counts.done).put("total", counts.total).put("generated", counts.generated).put("kind", counts.kind)
         }
-        return JSONObject().put("state", coverStateName(done, total, stopped(), playing, pass != null)).put("done", done).put("total", total).put("kind", pass?.kind.orEmpty())
     }
 
     private fun emitCovers(force: Boolean = false) {
@@ -287,7 +309,12 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         val now = System.currentTimeMillis()
         if (pass != null && !force) { if (now - pass.lastEmit < 1000) return; pass.lastEmit = now }
         val app = context() ?: return
-        runCatching { event("local_covers", JSONObject().put("covers", coverState(app))) }
+        runCatching {
+            val body = JSONObject().put("covers", coverState(app))
+            // Only the progress event consumes the batch. Opening Settings must not steal it.
+            if (pass != null) body.put("added", pass.takeAdded())
+            event("local_covers", body)
+        }
     }
 
     private fun progress(job: Scan) = JSONObject().put("phase", job.progress.phase).put("folders", job.progress.folders)
@@ -352,7 +379,6 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         try {
             scans.execute { run(job, targets) }
         } catch (error: Exception) { scan.compareAndSet(job, null); throw MediaServerFailure("Server unavailable") }
-        if (!quiet) event("local_scan", JSONObject().put("scan", progress(job)))
     }
 
     private fun run(job: Scan, targets: List<String>) {
@@ -361,13 +387,20 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         var outcome = "failed"
         var detail = JSONObject()
         try {
+            // Keep start, progress and completion ordered even for a very small library.
+            if (!job.quiet) event("local_scan", JSONObject().put("scan", progress(job)))
             val scanner = LocalLibraryScanner(previous?.data ?: LocalLibraryData.EMPTY,
                 cancelled = { job.cancelled.get() || closed.get() },
                 pause = { while (playing && !job.cancelled.get() && !closed.get()) Thread.sleep(250) },
                 progress = { value ->
+                    val changedPhase = value.phase != job.progress.phase
                     job.progress = value
                     val now = System.currentTimeMillis()
-                    if (!job.quiet && now - job.lastEmit >= 500) { job.lastEmit = now; event("local_scan", JSONObject().put("scan", progress(job))) }
+                    val organized = value.phase == "organize" && value.total > 0 && value.organized == value.total
+                    if (!job.quiet && (changedPhase || organized || now - job.lastEmit >= 500)) {
+                        job.lastEmit = now
+                        event("local_scan", JSONObject().put("scan", progress(job)))
+                    }
                 })
             val scanned = scanner.scan(targets)
             synchronized(lock) {
@@ -379,6 +412,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                 val before = (now.data.entries.map { it.path } + now.data.items.map { it.path }).toSet()
                 val after = (built.entries.map { it.path } + built.items.map { it.path }).toSet()
                 detail = JSONObject().put("added", (after - before).size).put("removed", (before - after).size)
+                    .put("unavailable", built.locations.count { it.state != "ok" })
                     .put("videos", built.entries.count { it.category != "extra" }).put("files", built.entries.size + built.items.size)
                 current = next
             }
@@ -448,6 +482,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             mediaRequire(type == "Primary", "Cover unavailable")
             val made = artFile(app, itemId(item), item.modified, item.size)
             if (made.isFile) return JSONObject().put("scene_id", id).put("path", made.absolutePath)
+            if (request.optBoolean("existing_only")) return JSONObject().put("waiting", true)
             mediaRequire(!missingFile(app, itemId(item), item.modified, item.size).isFile, "Cover unavailable")
             // During playback, or once the user stopped the pictures, nothing is made: the card waits.
             if (playing || stopped()) throw MediaServerFailure("Cover pending")
@@ -468,6 +503,8 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         if (stamp == null) {
             // A 320×180 picture from the video, made ahead; any size asked for uses the same one.
             val made = frameFile(app, entry!!)
+            // Browsing the flat list must never open videos or compete with the background pass.
+            if (!made.isFile && request.optBoolean("existing_only")) return result.put("waiting", true)
             if (!made.isFile && (playing || stopped())) throw MediaServerFailure("Cover pending")
             if (!made.isFile && !makeFrame(app, entry, cancelled, FRAME_WAIT_MS)) {
                 makeFrames()
@@ -510,9 +547,10 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
 
     private fun frames(app: Context) = File(directory(app), "frames").apply { mkdirs() }
     private fun frameFile(app: Context, entry: LocalEntry) = artFile(app, entry.id, entry.modified, entry.size)
-    private fun artFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), "$id-$modified-$size.jpg")
+    private fun artName(id: String, modified: Long, size: Long, extension: String = "jpg") = "$id-$modified-$size.$extension"
+    private fun artFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), artName(id, modified, size))
     /** Marks a song or book found to have no picture, so it is not opened again for one. */
-    private fun missingFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), "$id-$modified-$size.none")
+    private fun missingFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), artName(id, modified, size, "none"))
 
     /** Makes one video's picture unless it exists. Waits at most [waitMs] for the reader, which
      *  takes one video at a time; a page asking first goes ahead of the background pass. */
@@ -565,15 +603,16 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             framer.execute {
                 var made = 0
                 var complete = false
+                var source: LocalLibraryData? = null
                 try {
                     val app = context() ?: return@execute
-                    val names = frames(app).list().orEmpty().toHashSet()
-                    val jobs = coverJobs(app)
-                    val pending = jobs.filter { !it.finished(names) }
-                    val pass = Covers(jobs.size - pending.size, jobs.size)
+                    val library = index()
+                    source = library.data
+                    val jobs = coverJobs(app, library)
+                    val pass = countCovers(app, jobs)
                     coverPass = pass
-                    if (pending.isNotEmpty()) emitCovers(force = true)
-                    for (job in pending) {
+                    if (pass.pending.isNotEmpty()) emitCovers(force = true)
+                    for (job in pass.pending) {
                         pass.kind = job.kind
                         while (true) {
                             if (playing) {
@@ -581,24 +620,25 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                                 while (playing && !closed.get() && !stopped()) Thread.sleep(500)
                                 emitCovers(force = true)
                             }
-                            if (closed.get() || scan.get() != null || stopped()) return@execute
+                            if (closed.get() || scan.get() != null || stopped() || index().data !== source) return@execute
                             val started = SystemClock.uptimeMillis()
                             val ok = job.make { closed.get() || playing || stopped() }
                             val spent = SystemClock.uptimeMillis() - started
                             // Stopped part way by playback or the user: the same file again once that ends.
                             if (!ok && (playing || stopped() || closed.get())) continue
                             if (ok) made++ else failedArt += job.name
-                            pass.done++
+                            pass.finish(job, ok)
                             emitCovers()
                             Thread.sleep(rest(spent))
                             break
                         }
                     }
+                    if (closed.get() || scan.get() != null || index().data !== source) return@execute
                     complete = true
                     val keep = HashSet<String>()
                     jobs.forEach { keep += it.name; it.missing?.let(keep::add) }
                     frames(app).listFiles().orEmpty().filter { it.name !in keep }.forEach { it.delete() }
-                    facts.retain((index().data.entries.map { it.path } + index().data.items.map { it.path }).toHashSet())
+                    facts.retain((library.data.entries.map { it.path } + library.data.items.map { it.path }).toHashSet())
                 } catch (_: InterruptedException) {
                 } catch (_: Exception) {
                 } finally {
@@ -606,6 +646,9 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                     coverPass = null
                     framing.set(false)
                     emitCovers(force = true)
+                    // A short scan can finish while an old frame is decoding. Its makeFrames()
+                    // then saw a busy worker, so pick up the replacement index here.
+                    if (!closed.get() && source != null && scan.get() == null && index().data !== source) makeFrames()
                     if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruLocalLibrary", "frames made=$made complete=$complete")
                 }
             }

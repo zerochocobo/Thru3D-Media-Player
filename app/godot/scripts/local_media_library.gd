@@ -1,8 +1,8 @@
 extends RefCounted
 ## The media-server view of the local media library, opened from its entry in Local files or its
 ## flat list. It answers as server "local": the home, poster wall and detail pages are the
-## media-server ones; this adds localized titles and two buttons of its own at the
-## left of the header, the switch to the flat list and the folders page. Playable items keep file://
+## media-server ones; this adds localized titles and the shared library tools at the
+## left of the header actions. Playable items keep file://
 ## addresses. The folders page and the picker are in Local files (local_library_pages.gd). Leaving
 ## it in any way leaves Media servers at its server list: the side list's Media servers never shows
 ## the library (2026-12-04, a page left behind without its server ignored every press).
@@ -13,7 +13,6 @@ const FILES := 1193 # the browser's ACTION + 193
 const FOLDERS := 1194
 
 var _owner: WeakRef
-var scanning := {}
 static var _busy := {} # what keeps the decoder busy: a video, a web video, a mirrored screen
 
 func _init(owner: RefCounted) -> void: _owner = weakref(owner)
@@ -32,6 +31,8 @@ static func server_entry() -> Dictionary:
 
 ## Scanning and the background covers wait while a video plays, so playback keeps the disk and decoder.
 static func set_playing(platform: Object, value: bool) -> void: set_busy(platform, "video", value)
+
+func paused() -> bool: return not _busy.is_empty()
 
 static func set_busy(platform: Object, reason: String, value: bool) -> void:
 	var before := not _busy.is_empty()
@@ -66,7 +67,6 @@ func forget() -> void:
 	var owner := browser()
 	owner.cancel(); owner.server = {}; owner.view = "servers"
 	owner.home_data = {}; owner.entries = []; owner.detail = {}; owner.history.clear(); owner.folder_path = []
-	scanning = {}
 
 ## Extra fields for the home request: the files opened recently, so the home row shows them.
 func home_extra() -> Dictionary:
@@ -86,7 +86,7 @@ func home_loaded() -> void:
 	localize_home(owner.home_data)
 	var state: Dictionary = owner.home_data.get("local", {})
 	# Not back here from that page: it would only come straight back.
-	if int(state.get("built", 0)) == 0 and scanning.is_empty(): open_settings(false)
+	if int(state.get("built", 0)) == 0 and owner.menu.local_library.scanning.is_empty(): open_settings(false)
 
 ## The folders page lives in Local files; Back from it returns here when the user opened it.
 func open_settings(from_here := true) -> void:
@@ -94,11 +94,12 @@ func open_settings(from_here := true) -> void:
 	menu._activate(menu.NAV_BASE + menu.Section.LOCAL)
 	menu.local_library.open_settings(from_here)
 
-## Left of the search button: the switch to the flat list, then the folders page.
+## The same order as the flat list: view, folders, update.
 func draw_header(top: float) -> void:
 	var menu: Node = browser().menu
-	menu._button(FILES, "", Vector2(0.31, top), Vector2(0.09, 0.07), true, "file_list"); menu._tips[FILES] = I18n.t("File list view")
-	menu._button(FOLDERS, "", Vector2(0.43, top), Vector2(0.09, 0.07), true, "folder_settings"); menu._tips[FOLDERS] = I18n.t("Library folders")
+	menu._button(FILES, "", Vector2(0.19, top), Vector2(0.09, 0.07), true, "file_list"); menu._tips[FILES] = I18n.t("File list view")
+	menu._button(FOLDERS, "", Vector2(0.31, top), Vector2(0.09, 0.07), true, "folder_settings"); menu._tips[FOLDERS] = I18n.t("Library folders")
+	menu.local_library.draw_update(Vector2(0.43, top), Vector2(0.09, 0.07))
 
 func action(target: int) -> bool:
 	if not active(): return false
@@ -129,9 +130,12 @@ func localize_home(data: Dictionary) -> void:
 		if group.get("library") is Dictionary: localize(group.library)
 		for node in group.get("items", []): if node is Dictionary: localize(node)
 
-## Only the library settings row of the options page is this module's.
 func choose(row: Dictionary) -> bool:
 	if row.has("local_settings"): open_settings(); return true
+	if active() and row.has("refresh_server"):
+		browser().back()
+		browser().menu.local_library.start_update()
+		return true
 	return false
 
 func back() -> bool: return false
@@ -159,16 +163,29 @@ func forgotten(uri: String) -> void:
 func gone(node: Dictionary) -> bool:
 	return active() and browser().menu.local_library.gone(str(node.get("uri", "")))
 
-## Progress and completion of an update, sent unasked by native code.
-func event(data: Dictionary) -> void:
+## Re-read the visible page without taking the user back to the top of the library.
+## Pages kept for Back must also stop serving the pre-scan index.
+func updated(quiet: bool) -> void:
 	var owner := browser()
-	match str(data.get("state", "")):
-		"local_scan": scanning = data.get("scan", {})
-		"local_scan_end":
-			scanning = {}
-			if not active() or owner.view != "home" or str(data.get("outcome", "")) != "done": return
-			# Found by itself on entering: the same page with the new contents, nothing said.
-			if bool(data.get("quiet", false)): owner.request("home", {"library_id": owner.library_id, "keep_latest": true})
-			else:
-				owner.open_home()
-				owner.menu.status = I18n.t("Library updated")
+	if quiet and owner.view != "home": return
+	for page in owner.history: page.local_refresh = true
+	# Retire reads from the old index without cancelling playback, artwork or input.
+	for id in owner.pending.keys():
+		if owner.pending[id].action in ["home", "home_latest", "browse", "candidates"]:
+			owner.menu.platform.media_server_cancel(id)
+			owner.pending.erase(id)
+			owner._browse_sent.erase(id)
+	owner.folder_artwork.clear()
+	refresh_view()
+
+func refresh_view() -> void:
+	var owner := browser()
+	match owner.view:
+		"home", "libraries":
+			owner.request("home", {"library_id": owner.library_id, "keep_latest": true})
+		"scenes":
+			owner.request("browse", owner.query.merged({"page": 1}, true))
+		"facets", "candidates":
+			owner.request("candidates", {"kind": owner.kind, "q": owner.candidate_q, "page": 1, "library_id": owner.library_id})
+		"detail":
+			if not owner.detail.is_empty() and not owner.busy: owner.request("detail", {"scene_id": str(owner.detail.id)})

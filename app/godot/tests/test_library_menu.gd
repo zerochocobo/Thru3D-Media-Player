@@ -17,7 +17,7 @@ class Catalog extends RefCounted:
 	func clear_all() -> bool: removed = true; undo.clear(); return true
 	func purge_keys(_keys: Array) -> bool: return true
 	func can_undo() -> bool: return not undo.is_empty()
-	func restore() -> bool: removed = false; undo.clear(); return true
+	func restore(_batch: Array = []) -> bool: removed = false; undo.clear(); return true
 
 class PagedCatalog extends RefCounted:
 	var count := 32
@@ -439,13 +439,14 @@ func _run() -> void:
 		and about_text.contains("ffskyteam@gmail.com") and about_text.contains("https://thru3d.com")
 		and about_text.contains("https://github.com/zerochocobo/Thru3D-Media-Player"), "About brand and support")
 	menu._activate(Menu.ROW_BASE + menu.rows.find_custom(func(row): return row.get("about_page") == 2))
-	check(menu.rows[0].title == "Belfast Sunset (Pure Sky)" and menu.rows[0].detail.contains("Poly Haven · CC0 1.0")
-		and menu.rows[0].detail.contains("Dimitrios Savva / Greg Zaal / Jarod Guest") and menu.rows.any(func(row): return str(row.title).begins_with("Godot ")),
+	var panorama := menu.rows.find_custom(func(row): return row.title == "Belfast Sunset (Pure Sky)")
+	check(panorama >= 0 and menu.rows[panorama].detail.contains("Poly Haven · CC0 1.0")
+		and menu.rows[panorama].detail.contains("Dimitrios Savva / Greg Zaal / Jarod Guest") and menu.rows.any(func(row): return str(row.title).begins_with("Godot ")),
 		"One panorama entry contains its source, license and all authors")
 	check(menu.rows.any(func(row): return str(row.title).begins_with("DA360") and str(row.detail).contains("Insta360") and str(row.detail).contains("Apache-2.0")),
 		"The 360 panorama depth model is credited with its author and both licenses")
-	var credit_detail: Label3D = menu._buttons.filter(func(button): return button.target == Menu.ROW_BASE)[0].node.get_child(2)
-	check(credit_detail.text == menu.rows[0].detail, "Combined panorama attribution remains visible without truncation")
+	var credit_detail: Label3D = menu._buttons.filter(func(button): return button.target == Menu.ROW_BASE + panorama)[0].node.get_child(2)
+	check(credit_detail.text == menu.rows[panorama].detail, "Combined panorama attribution remains visible without truncation")
 	var credit_origin := menu.to_global(Vector3(0.1, Menu.LIST_TOP, 1))
 	check(menu.ray_hit(credit_origin, -menu.global_basis.z).is_empty(), "Copyright information is not a fake clickable control")
 	menu.press_pointer("right_hand", credit_origin, -menu.global_basis.z, true)

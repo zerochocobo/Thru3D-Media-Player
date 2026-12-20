@@ -1,5 +1,5 @@
 extends SceneTree
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 var checks := 0
 var failures: Array[String] = []
 class Platform extends RefCounted:
@@ -35,6 +35,7 @@ func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var platform := Platform.new()
 	var menu := Menu.new(); root.add_child(menu); menu.set_process(false); menu.attach_platform(platform); menu.visible = true
+	if OS.get_cmdline_user_args().has("modern"): menu.ui_prefs.layout = "modern"
 	for source in [Menu.Section.LOCAL, Menu.Section.SMB, Menu.Section.DLNA]:
 		menu.section = source; menu.scroll = 0.0
 		menu._local_stack = [{"id": "/disk", "title": "Disk"}]

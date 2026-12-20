@@ -52,6 +52,48 @@ func reload_catalog() -> RefCounted:
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _test_capacity() -> void:
+	var store := Catalog.new(directory.path_join("mixed"))
+	var smb := "smb://test/photos/" + "长路径/".repeat(35)
+	for i in 32: store.opened("file:///v%d" % i, "Film", false)
+	check(store.save(), "Save 32 legacy videos")
+	store.load_saved()
+	for i in 300: store.opened(smb + str(i), "Photo", false, "image")
+	check(store.save(), "256 mixed entries can exceed the old byte budget")
+	store.load_saved()
+	var all := store.list_recent()
+	check(all.size() == 256 and all[0].uri == smb + "299" and not store.lookup(smb + "76").is_empty()
+		and store.lookup(smb + "75").is_empty(), "A photo session keeps 224 newest photos alongside 32 videos")
+	check(all.filter(func(e): return e.kind == "video").size() == 32, "Old videos survive browsing many more photos")
+	store.opened("file:///v32", "New", false)
+	check(store.save() and store.lookup("file:///v0").is_empty() and not store.lookup("file:///v1").is_empty(), "A new video can replace the oldest reserved video")
+	var seq := store.sequence
+	var uri := "file:///v32"
+	check(store.save_progress(uri, 6000, 60000, false, false) and store.save_progress(uri, 13500, 60000, false, false)
+		and store.sequence == seq, "Periodic progress does not rewrite the entire catalog")
+	var checkpoint := store._checkpoint_path()
+	var saved := FileAccess.get_file_as_string(checkpoint)
+	store.load_saved()
+	check(saved.length() < 512 and not saved.contains(uri) and store.resume_position(uri) == 13500, "Small anonymous checkpoint survives a restart")
+	write(checkpoint, saved.left(90))
+	store.load_saved()
+	check(store.resume_position(uri) == 0 and store.entries.size() == 256, "Damaged checkpoint leaves the catalog intact")
+	write(checkpoint, saved)
+	store.load_saved()
+	check(store.save_progress(uri, 14000, 60000, false, true) and not FileAccess.file_exists(checkpoint), "On close the position joins the normal history banks")
+	write(checkpoint, saved)
+	store.load_saved()
+	check(store.resume_position(uri) == 14000, "An old checkpoint cannot replace a newer position")
+	store.save_progress(uri, 18000, 60000, false, false)
+	check(store.forget(uri) and store.purge_keys([]) and not FileAccess.file_exists(checkpoint), "Forgetting a video removes the checkpoint")
+	store.load_saved()
+	check(store.lookup(uri).is_empty(), "Restart never resurrects forgotten progress")
+	store.clear_all()
+	for i in 270: store.opened(smb + str(i), "Photo", false, "image")
+	check(store.save() and store.entries.size() == 256 and store.lookup(smb + "13").is_empty(), "All 256 places are available to photos")
+	store.load_saved()
+	check(store.entries.size() == 256 and not store.lookup(smb + "269").is_empty(), "Long SMB paths survive an actual bank reload")
+
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en") # text checks are written in English
 	directory = ProjectSettings.globalize_path("res://../../build/output/recent-files-host/" + str(Time.get_ticks_usec()))
@@ -94,7 +136,8 @@ func _run() -> void:
 	for index in 40:
 		catalog.opened("file:///item%d" % index, "Item %d" % index, true)
 		check(catalog.save(), "Bounded recent item commits %d" % index)
-	check(reload_catalog().list_recent().size() == 32 and reload_catalog().list_recent()[0].uri == "file:///item39", "Catalog evicts oldest at 32 entries")
+	check(reload_catalog().list_recent().size() == 42 and reload_catalog().list_recent()[0].uri == "file:///item39", "Catalog retains earlier entries beyond 32")
+	_test_capacity()
 	check(catalog.forget("file:///item39") and catalog.save() and reload_catalog().lookup("file:///item39").is_empty(), "Forget persists without deleting media")
 	for index in 12:
 		catalog.opened("content://local/" + "界".repeat(7000) + str(index), "Large URI", true)

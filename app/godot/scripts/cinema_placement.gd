@@ -20,7 +20,7 @@ func capture(surface: Node3D, pose: Transform3D) -> void:
 
 func content_bottom(surface: Node3D) -> Transform3D:
 	var pose: Transform3D = bottom
-	pose.origin.y += (surface.screen_frame_height() - surface._flat.size.y) * 0.5
+	pose.origin.y += (surface.screen_frame_height() - surface.screen_content_height()) * 0.5
 	return pose
 
 func configure(surface: Node3D, value: bool, head: Variant) -> void:

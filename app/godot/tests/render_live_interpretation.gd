@@ -38,9 +38,11 @@ func run() -> void:
 			state.listening_model_installed = mode == "sense"
 			state.listening_model_action = {"download":"confirm", "progress":"loading"}.get(mode, "")
 			state.listening_model_progress = 56
+			if mode == "bilingual": state.listening_translation_only = false
 			if mode == "sense":
+				state.listening_auto_start = "missing"
 				state.listening_source = "ko"
-				state.listening_detail_caption = "12 s"
+				state.listening_detail_caption = I18n.t("Audio processed · %d s ahead") % 12 + "\n" + I18n.t("Upcoming · %d original / %d translated") % [15, 12]
 				state.subtitle_task = {"state":"listening", "progress":42, "id":"1"}
 			state.subtitle_options = [{"id": 1, "title": "English", "codec": "hdmv_pgs_subtitle" if mode in ["pgs", "cast-pgs"] else "subrip"}] if mode in ["embedded-off", "embedded-on", "pgs", "cast-failure", "cast-pgs"] else []
 			state.subtitle_track = 0 if state.subtitle_options.is_empty() else 1
@@ -50,9 +52,8 @@ func run() -> void:
 			# The viewer's own model translates; another one is saved to switch to.
 			Service.config = Service.defaults(); Service.keys = {}; Service.key = ""; Service.profiles = {}; Service.platform = null
 			if mode == "engine":
-				Service.keys = {"deepseek": "sk-preview-0001", "gemini": "g-preview-0002"}
-				Service.profiles = {"gemini": {"base_url": Service.Protocol.PRESETS.gemini.base, "model": "gemini-3.5-flash-lite", "film_model": ""}}
-				Service.apply({"mode": "llm", "provider": "deepseek", "style": "variety"})
+				Service.accept_test({"provider": "gemini"}, "g-preview-0002")
+				Service.accept_test({"provider": "deepseek", "style": "variety"}, "sk-preview-0001")
 			menu.refresh() # A source change closes popups before the user opens this one.
 			menu._subtitle_files_open = mode == "sidecars-open"
 			menu._subtitle_open = true; menu._set_subtitle_detail("appearance" if mode == "appearance" else "listening"); menu.refresh()

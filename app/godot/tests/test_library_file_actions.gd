@@ -1,5 +1,5 @@
 extends SceneTree
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const Actions := preload("res://scripts/library_file_actions.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -34,6 +34,7 @@ func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var platform := Platform.new()
 	var menu := Menu.new()
+	if OS.get_cmdline_user_args().has("modern"): menu.ui_prefs.layout = "modern"
 	root.add_child(menu); menu.attach_platform(platform)
 	menu.section = Menu.Section.LOCAL
 	menu._local_stack = [{"id": "/storage/test", "title": "Local"}]

@@ -15,6 +15,9 @@ func draw(panel: Node, session: Node) -> void:
 	if menu != pc:
 		base = BASE
 		center.x = .13
+	if pc.state == "quit_stream":
+		_quit_confirmation()
+		return
 	var title := str({"guide":"Setup guide","manual":"Enter IP","pin":"Pair PC","confirm":"Pair PC","forget":"Forget this PC"}.get(pc.state,"Connect to PC"))
 	var heading := str(pc.data.get("name","")).left(22) if pc.state=="apps" else I18n.t(title)
 	if base:
@@ -28,6 +31,7 @@ func draw(panel: Node, session: Node) -> void:
 		_glyph(menu.CLOSE,"close",Vector2(.655,.414),.084,true,I18n.t("Close"))
 	match pc.state:
 		"list","scanning","apps": _catalog(pc.state=="apps")
+		"quit_apps": _quit_confirmation()
 		"guide": _guide()
 		"manual":
 			_row(20,pc.ip if pc.ip else "IP",-.19,.196,.8,not pc.editing_port)
@@ -64,7 +68,16 @@ func draw(panel: Node, session: Node) -> void:
 				else: _row(7,"Retry" if pc.endpoint else "Enter IP",.3,-.26,.5,true)
 		_:
 			Art.draw(menu,"link",center+Vector2(0,.07),.86)
-			_line(I18n.t("Connecting…" if pc._closing.is_empty() else "Disconnecting…"),-.16)
+			var status := "Connecting…" if pc._closing.is_empty() else "Disconnecting…"
+			_line(I18n.t("Ending stream…" if pc._closing=="quit" else status),-.16)
+
+func _quit_confirmation() -> void:
+	_line(I18n.t("End stream on PC?"),.186,true)
+	_line(menu._fit_title(pc.quit_subject(),"",1.05,20),.083).modulate = menu.MUTED
+	var warning := _line(I18n.t("All clients will disconnect and the app may close. Save your work first."),-.027)
+	warning.width = 1.08 / warning.pixel_size
+	_row(1,"Cancel",-.266,-.183,.48,true)
+	_row(71,"End stream",.266,-.183,.48)
 
 func _guide() -> void:
 	Art.draw(menu,"link",center+Vector2(-.442,.271),.456)
@@ -86,6 +99,8 @@ func _guide() -> void:
 
 func _catalog(apps: bool) -> void:
 	var items: Array = pc.data.apps if apps else pc.data.hosts
+	if apps and int(pc.data.running) > 0:
+		_row(70,"End stream",0,.35,.42)
 	if not apps:
 		_glyph(2,"refresh",Vector2(.525,.46 if base else .414),.084,pc.state != "scanning",I18n.t("Find PCs"))
 		if not items.is_empty(): _glyph(4,"help",Vector2(.408,.46 if base else .414),.084,true,I18n.t("Setup guide"))
@@ -144,7 +159,7 @@ func _catalog(apps: bool) -> void:
 		_line("%d / %d" % [1+pc.offset/4,ceili(items.size()/4.0)],-.285)
 		_glyph(6,"next",Vector2(.14,-.285),.079,pc.offset+4<items.size())
 	if apps:
-		_line(I18n.t(pc._mouse_hint()),.337)
+		if int(pc.data.running) == 0: _line(I18n.t(pc._mouse_hint()),.337)
 		menu._icon("quality",Vector3(center.x-.627,-.39,.005),.07,menu.MUTED)
 		for i in 4: _row(10+i,pc.PROFILES[i],-.4+i*.307,-.39,.28,pc.profile==i)
 	else:

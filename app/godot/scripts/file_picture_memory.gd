@@ -95,6 +95,4 @@ func edited(picture: Dictionary, key: String, value: Variant) -> Dictionary:
 
 func clear_picture(uri: String) -> bool:
 	if not Privacy.settings_allowed(uri): return false
-	var key := entry_key(uri)
-	if skip_legacy_key(key): return purge_keys([key])
-	return not entries.has(key) or purge_keys([key])
+	return forget_key(entry_key(uri))

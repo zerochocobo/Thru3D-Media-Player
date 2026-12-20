@@ -111,4 +111,24 @@ class VideoSurfaceLeaseTest {
         assertTrue(lease.acquire(latest))
         assertFalse(lease.acquire(cancelled))
     }
+
+    @Test fun sleepDoesNotCountAsWaitingForTheSurface() {
+        val wait = RunningWait(10_000L)
+        var now = 5_000L
+        assertFalse(wait.expired(now))
+        repeat(100) { now += 16; assertFalse(wait.expired(now)) }
+        now += 600_000 // the headset slept ten minutes
+        assertFalse("A wake is not a timeout", wait.expired(now))
+        var checks = 0
+        while (!wait.expired(now)) { now += 16; checks++ }
+        assertTrue("The rest of the ten seconds still runs out", checks in 520..530)
+    }
+
+    @Test fun aWaitThatNeverSleepsEndsAfterItsLimit() {
+        val wait = RunningWait(10_000L)
+        assertFalse(wait.expired(0))
+        for (second in 1..9) assertFalse(wait.expired(second * 1_000L))
+        assertTrue(wait.expired(10_000L))
+        assertTrue(wait.expired(10_016L))
+    }
 }

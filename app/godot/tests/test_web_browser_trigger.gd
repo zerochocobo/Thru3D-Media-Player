@@ -292,6 +292,12 @@ func run() -> void:
 					trigger(main, hand)
 					check(host.visible and browser.active(), tag + ": outside trigger keeps the live webpage visible")
 					check(main._video_control_tap.is_empty() and main._grab.is_empty(), tag + ": no deferred menu dismissal or picture grab")
+					if mode == "cinema" and not toolbar:
+						# A page on the cinema's screen with its rows away: the press brings them back.
+						check(host.toolbar_shown and host.surface == surface and host.page_layout() == layout and platform.actions == actions
+							and platform.pointers.size() == pointer_count, tag + ": a missed trigger only brings the hidden rows back")
+						host.toolbar_shown = false; host.refresh(); browser.next_poll = 0; browser.tick()
+						continue
 					browser.next_poll = 0; browser.tick()
 					check(host._buttons_generation == generation and host.surface == surface and host.page_layout() == layout,
 						tag + ": native polling never has to reopen or rebuild the window")

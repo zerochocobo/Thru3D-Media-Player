@@ -1,5 +1,5 @@
 extends SceneTree
-const Menu := preload("res://scripts/library_menu.gd")
+const Menu := preload("res://scripts/modern_ui/library.gd")
 const Player := preload("res://scripts/background_audio.gd")
 const Music := preload("res://scripts/music_menu.gd")
 const Directory := preload("res://scripts/library_directory_music.gd")
@@ -99,6 +99,7 @@ func check_import_picker() -> void:
 func run() -> void:
 	check_import_picker()
 	var menu := Menu.new(); root.add_child(menu); menu.visible = true
+	if "modern" in OS.get_cmdline_user_args(): menu.ui_prefs.layout = "modern"
 	menu.section = Menu.Section.CLOUD; menu._cloud_stack = [{"id": "/music", "title": "Music"}]
 	var names := ["A.flac", "B.mp3", "Film.mp4", "Photo.png", "Novel.epub", "Film.srt", "Room.glb"]
 	for name in names: menu._cloud_entries.append({"title": name, "uri": "cloud:///music/" + name})
@@ -167,6 +168,10 @@ func run() -> void:
 		check(reports.size() == 1 and reports[0].added == 1 and reports[0].existing == 1 and reports[0].failed == 1, "Batch distinguishes success, duplicate and failure")
 		check(audio.library.playlist(dest).tracks == ["import_a"] and audio.snapshot().audio_directory_uri == song.uri, "Import preserves playing source and deduplicates destination")
 		if not reports.is_empty():
+			var retry := button(menu, Directory.RETRY)
+			if not retry.is_empty():
+				var caption: Label3D = retry.node.get_child(0)
+				check(caption.text == menu.I18n.t("Retry") and caption.render_priority > retry.node.material_override.render_priority, "Retry text is in front of its button")
 			click(menu, Directory.RETRY); platform.load_result("import_c"); await process_frame
 			check(platform.imports.size() == 4 and audio.library.playlist(dest).tracks == ["import_a", "import_c"], "Retry only the failed source in the chosen playlist")
 	chooser.dismiss(); menu.dismiss()

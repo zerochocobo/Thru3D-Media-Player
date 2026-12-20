@@ -89,7 +89,7 @@ func _run() -> void:
 	check(node._trigger_offset == TRIGGER_BYTE, "trigger byte found, got %d" % node._trigger_offset)
 	var fit := node._fit()
 	check(not fit.is_empty(), "fit found")
-	if fit.is_empty(): return _finish()
+	if fit.is_empty(): return _finish(node)
 	check(fit.quat == 0, "quaternion convention 0, got %s" % fit.quat)
 	check(fit.pos == 1, "position convention 1 (mm, z flipped), got %s" % fit.pos)
 	check(fit.map == [1, 0], "hand map, got %s" % [fit.map])
@@ -189,9 +189,10 @@ func _run() -> void:
 		press.call(outside, 0.0); node._clock += 0.18; node._follow()
 	node._clock += 0.3; node._follow()
 	check(menu.dismissed == 2, "repeated outside clicks close the keyboard")
-	_finish()
+	_finish(node)
 
-func _finish() -> void:
+func _finish(node: Node) -> void:
+	node.free() # The synthetic tracker is intentionally outside the scene tree.
 	if failures.is_empty(): print("PICO keyboard outside: %d checks passed" % checks)
 	else:
 		for failure in failures: push_error(failure)

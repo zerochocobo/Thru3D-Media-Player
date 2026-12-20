@@ -189,18 +189,47 @@ static func card(title: String, rows: Array) -> Dictionary:
 
 # ---- Video ------------------------------------------------------------------------------------
 
-## state: the player menu's state; media_details is the playback snapshot's details, media_format
-## the decoder's output format.
-static func video_page(state: Dictionary) -> Dictionary:
+## Use the same stream metadata and decoder fallbacks on the transport and the full page.
+static func video_format(state: Dictionary) -> Dictionary:
 	var details := dict(state.get("media_details"))
 	var stream := dict(details.get("video_stream"))
 	var format := dict(state.get("media_format"))
-	var uri := clean(state.get("source_uri", ""), 4096)
 	var width := int(number(stream.get("width"))); var height := int(number(stream.get("height")))
 	if width <= 0 or height <= 0:
 		width = int(number(format.get("width"))); height = int(number(format.get("height")))
 	var fps := number(stream.get("fps"))
-	if fps <= 0: fps = number(details.get("container_fps"))
+	if not is_finite(fps) or fps <= 0: fps = number(details.get("container_fps"))
+	return {"width": width, "height": height, "fps": fps if is_finite(fps) and fps > 0 else 0.0}
+
+static func _bar_format(width: int, height: int, fps: float, per_eye := false) -> String:
+	var size := "%d×%d" % [width, height] if width > 0 and height > 0 else ""
+	if per_eye and not size.is_empty(): size = I18n.t("Per eye") + " " + size
+	var rate := Facts.fps_text(fps) + " fps" if is_finite(fps) and fps > 0 else ""
+	return size + ("  " if not size.is_empty() and not rate.is_empty() else "") + rate
+
+static func video_bar_caption(state: Dictionary) -> String:
+	if not state.get("picture_quality", false) or not state.get("picture_quality_available", false): return ""
+	if not state.get("has_video", false) or not str(state.get("error", "")).is_empty() or dict(state.get("cast")).get("live_mirror", false): return ""
+	var source := video_format(state)
+	var original := _bar_format(source.width, source.height, source.fps)
+	if original.is_empty(): return ""
+	var shown := dict(state.get("shown_picture"))
+	var size := list(shown.get("size"))
+	var width := int(number(size[0])) if size.size() >= 2 else 0
+	var height := int(number(size[1])) if size.size() >= 2 else 0
+	var per_eye := bool(shown.get("for_3d", false))
+	var resized: bool = width > 0 and height > 0 and (per_eye or width != source.width or height != source.height)
+	var output := number(state.get("output_fps"))
+	# A one-second sample can straddle one extra frame. Keep ordinary 23.976/24 fps playback steady.
+	var rate_changed: bool = is_finite(output) and output > 0 and (source.fps <= 0 or absf(output - roundf(source.fps)) > 1.0)
+	if not resized and not rate_changed: return original
+	return original + "   →   " + _bar_format(width, height, output, per_eye)
+
+static func video_page(state: Dictionary) -> Dictionary:
+	var details := dict(state.get("media_details"))
+	var stream := dict(details.get("video_stream"))
+	var uri := clean(state.get("source_uri", ""), 4096)
+	var source := video_format(state)
 	var codec := codec_name(stream.get("codec", ""), stream.get("profile", ""))
 	if codec.is_empty(): codec = codec_name(clean(details.get("codec", ""), 80).get_slice(" (", 0))
 	var duration_ms := int(number(state.get("duration_ms", 0)))
@@ -212,8 +241,8 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var geometry := int(number(state.get("geometry", 0)))
 	var projection := I18n.t(PROJECTIONS[geometry]) if geometry >= 0 and geometry < PROJECTIONS.size() else ""
 	var video := card(I18n.t("Video"), [
-		[I18n.t("Resolution"), resolution(width, height)],
-		[I18n.t("Frame rate"), frame_rate(fps)],
+		[I18n.t("Resolution"), resolution(source.width, source.height)],
+		[I18n.t("Frame rate"), frame_rate(source.fps)],
 		[I18n.t("Codec"), codec],
 		[I18n.t("Dynamic range"), hdr if not hdr.is_empty() else ("SDR" if not stream.is_empty() and not codec.is_empty() else "")],
 		[I18n.t("Average bitrate"), bitrate(size, duration_ms / 1000.0)],

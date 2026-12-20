@@ -18,13 +18,21 @@ func ready_game(app: Node) -> void:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
-	var app := Main.new(); app.settings_path=output.path_join("settings.cfg"); root.add_child(app)
+	var app := Main.new()
+	app.settings_path = output.path_join("settings.cfg")
+	var fixture := ConfigFile.new()
+	fixture.set_value("appearance", "background", "wireframe")
+	if OS.get_cmdline_user_args().has("modern"): fixture.set_value("ui", "layout", "modern")
+	check(fixture.save(app.settings_path) == OK, "Isolate puzzle pose and options")
+	root.add_child(app)
 	app.set_process(false); app.photo.history_enabled=false; app.photo.mode_memory=Memory.new(output.path_join("modes"))
 	var image := Image.create(180,120,false,Image.FORMAT_RGB8); image.fill(Color(0.3,0.6,0.8))
 	var path := output.path_join("fixture.png"); image.save_png(path)
 	app._on_library_chosen("file://"+path,"fixture.png")
 	var deadline := Time.get_ticks_msec()+5000
 	while app.photo.loading and Time.get_ticks_msec()<deadline: await create_timer(0.01).timeout
+	# Match the active-player fixture in test_puzzle_mode.
+	app._background_app_paused = false
 	app.photo.finish_transition()
 	check(app.photo_active and not app.photo.loading and app.photo.error.is_empty(),"Fixture loads through normal photo viewer")
 	var original_pose: Transform3D=app.photo.flat_pose

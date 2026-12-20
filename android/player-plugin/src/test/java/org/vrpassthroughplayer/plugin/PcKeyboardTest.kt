@@ -10,6 +10,20 @@ class PcKeyboardTest {
     private val keys = PcKeyboard { vk, down, modifiers -> events += Triple(vk, down, modifiers) }
     private fun press(code: Int, down: Boolean = true) = keys.key(1, code, down)
 
+    @Test fun panelCommandOptionAndRightControl() {
+        keys.route(false)
+        for ((key, mask) in listOf(0x5b to 8, 0x5c to 8, 0xa4 to 4, 0xa5 to 4, 0xa3 to 2)) {
+            val extended = if (key == 0xa5 || key == 0xa3) 16 else 0
+            events.clear()
+            keys.panelKey(key, true)
+            keys.panelKey(0x43, true)
+            keys.panelKey(0x43, false)
+            keys.panelKey(key, false)
+            assertEquals(listOf(Triple(key, true, mask or extended), Triple(0x43, true, mask),
+                Triple(0x43, false, mask), Triple(key, false, extended)), events)
+        }
+    }
+
     @Test fun panelChordsKeepModifiersWhilePhysicalRoutingIsOff() {
         keys.route(false)
         keys.panelKey(0xa2,true)

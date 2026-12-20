@@ -1,5 +1,6 @@
 extends Node
 const FrameTimer := preload("res://scripts/frame_section_timer.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 ## High-density menus on OpenXR quad layers. Every flat surface of the visible 3D menu (main panel,
 ## angled side column, raised popups) is captured orthographically into its own quad layer, so the
 ## compositor resolves stereo parallax and head motion: a surface re-renders only when its content
@@ -37,6 +38,9 @@ const DENSITY := 1320.0
 ## display density (~908 px/m). Above ~1.4x the compositor's reads multiply for text the panel
 ## cannot resolve.
 const LOW_END_SCALE := 0.6875
+## YVR does not upscale menus in its compositor. To keep text sharp, use
+## the same display class, captured at about the 1.4x that Quest 3 reads at (1122 px/m).
+const YVR_SCALE := 0.85
 const HIDDEN_SIZE := Vector2(0.0005, 0.0005)
 ## Idle slots: above every eye-buffer and layer order in use, a kilometre below the floor.
 const PARKED_ORDER := 100
@@ -190,7 +194,10 @@ func _scaled(pixels: Vector2i) -> Vector2i:
 	return Vector2i(ceili(pixels.x * scale / 16) * 16, ceili(pixels.y * scale / 16) * 16)
 
 func _scale() -> float:
-	return debug_pixel_scale if debug_pixel_scale > 0.0 else (LOW_END_SCALE if low_end else 1.0)
+	return debug_pixel_scale if debug_pixel_scale > 0.0 else capture_scale(low_end, PlatformMethods.yvr_openxr())
+
+static func capture_scale(is_low_end: bool, yvr: bool) -> float:
+	return (YVR_SCALE if yvr else LOW_END_SCALE) if is_low_end else 1.0
 
 static func slot_pixels(metres: Vector2, scale: float) -> Vector2i:
 	return Vector2i(ceili(metres.x * DENSITY * scale / 16) * 16, ceili(metres.y * DENSITY * scale / 16) * 16)
@@ -698,7 +705,12 @@ static func _kind(group: Dictionary, root_inverse: Transform3D) -> String:
 	# (playback settings with every group open, 1.2 m wide) squeezed into that 0.5 m slot halved
 	# its capture density and blurred its text; the panel slot keeps it denser.
 	if size.y > size.x * 1.6 and size.x <= SLOT_METRES[1].x + MARGIN * 2: return "tall"
-	return "bar" if size.x > size.y * 1.6 else "panel"
+	if size.x <= size.y * 1.6: return "panel"
+	# A wider set of shortcuts must not permanently stretch the next movie's
+	# bar. Scope grow-only bounds to this horizontal layout. Only _collect
+	# reclassifies planes, so clock ticks and dragging keep the same pixel grid.
+	group.key += ":bar:%d:%d" % [roundi(lo.x / GRID), roundi(hi.x / GRID)]
+	return "bar"
 
 func _assign(slot: Dictionary, group: Dictionary, root: Transform3D, bit: int) -> void:
 	slot.used = true

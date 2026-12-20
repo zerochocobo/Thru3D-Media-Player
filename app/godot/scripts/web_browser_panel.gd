@@ -1108,6 +1108,15 @@ func relocate_view(previous: Transform3D, current: Transform3D) -> void:
 	var delta := current * previous.affine_inverse()
 	for item in windows.values():
 		if item.placed: item.relocate_view(delta)
+## A page on the cinema's screen hides its rows after three seconds, and only resting the ray on the strip
+## below the screen brought them back. A press that has nothing else to do now brings them back too.
+func recall_cinema_toolbar() -> bool:
+	for window in windows.values():
+		if window.visible and window.on_screen() and not window.toolbar_shown:
+			window.set_toolbar_shown(true)
+			return true
+	return false
+
 func window_state(id: int) -> Dictionary:
 	for item in data.get("windows", []):
 		if int(item.id) == id: return item

@@ -120,8 +120,10 @@ func run() -> void:
 	Tasks.seed(mixed,item.translator,item.source,item.target)
 	item.translator.observe_sentences(mixed,item.source,item.target)
 	check(item.translator.entries.size() == 2 and item.translator.entries[1].source == "yue", "Per-cue language reaches the provider")
-	check(item.text_at(0.5) == "A\n同" and item.text_at(1.5) == "B\n同", "Identical writing in two languages keeps independent translations")
+	check(item.text_at(0.5) == "A" and item.text_at(1.5) == "B", "Translation only respects the language of each cue")
 	check(item.text_at(2.5) == "同" and item.translation_at(2.5) == 1 and item._due_untranslated(mixed).is_empty(), "Same-language cues need no translation")
+	item.set_option("listening_translation_only", false)
+	check(item.text_at(0.5) == "A\n同" and item.text_at(1.5) == "B\n同", "Identical writing in two languages keeps independent translations")
 	var store := Store.new()
 	var sent := {}
 	for cue in mixed: cue.erase("translation")

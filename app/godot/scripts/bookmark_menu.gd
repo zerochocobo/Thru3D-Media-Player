@@ -146,7 +146,7 @@ func _draw_ticks() -> void:
 		var tick: MeshInstance3D = menu._decoration(Vector2(0.003, 0.017), Vector2(group.x, BAR_Y), menu.MUTED)
 		tick.material_override.render_priority = 13
 
-func draw() -> void:
+func draw(show_list_button: bool = true) -> void:
 	if scope != _scope():
 		reset(); notice = ""; scope = _scope()
 	# Validate before drawing the timeline as well as the inline editor.
@@ -157,12 +157,12 @@ func draw() -> void:
 	menu._glyph(ADD, "bookmark_add", Vector2(-0.22, 0.025), 0.06,
 		menu._state.get("bookmark_ready", false) and menu._seek_hand.is_empty(), menu.I18n.t("Add bookmark"))
 	var all: Array = menu._state.get("bookmarks", [])
-	if list_visible():
+	if show_list_button and list_visible():
 		menu._round(LIST, "bookmark", Vector2(-0.42, 0.215), 0.08, has_video, false, menu.I18n.t("Bookmarks"))
-		if not all.is_empty(): menu._label(str(all.size()), Vector3(-0.375, 0.245, 0.004), 13)
+		if not all.is_empty(): menu._bookmark_caption(str(all.size()), Vector3(-0.375, 0.245, 0.004), 13)
 	var inline_notice: bool = opened and menu._state.get("bookmark_undo", false) and notice in [menu.I18n.t("Bookmark deleted"), menu.I18n.t("Loop deleted")]
 	if Time.get_ticks_msec() < notice_until and not inline_notice:
-		menu._label(notice, Vector3(0, 0.152, 0.005), 14)
+		menu._bookmark_caption(notice, Vector3(0, 0.152, 0.005), 14)
 	_draw_ranges()
 	_draw_ticks()
 	var groups := Timeline.groups(all, int(menu._state.get("duration_ms", 0)), menu.BAR_SEEK)

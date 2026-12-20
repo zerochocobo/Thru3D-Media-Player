@@ -1,7 +1,7 @@
 extends SceneTree
 const InputMain := preload("res://tests/test_controller_bindings.gd").InputMain
 const Video := preload("res://scripts/mpv_video_display.gd")
-const Menu := preload("res://scripts/player_menu.gd")
+const Menu := preload("res://scripts/modern_ui/player.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -38,12 +38,16 @@ func run() -> void:
 	main.settings_path = ProjectSettings.globalize_path("res://../../build/output/cinema-placement/settings.cfg")
 	DirAccess.make_dir_recursive_absolute(main.settings_path.get_base_dir())
 	var video := Video.new(); video.history_enabled = false; root.add_child(video); video.set_process(false); main.video = video
+	var rotation_path := main.settings_path.get_base_dir().path_join("turns-" + str(Time.get_ticks_usec()))
+	video.mode_memory = Video.ModeMemory.new(rotation_path)
 	video.platform = preload("res://tests/test_player_menu.gd").Host.new()
 	var camera := Camera3D.new(); root.add_child(camera); camera.transform = main.head_pose; video.view_camera = camera
 	main.recent_menu = preload("res://scripts/library_menu.gd").new(); main.recent_menu.visible = false
-	var menu := Menu.new(); menu.state_provider = main._menu_state
+	main.ui_prefs.layout = "modern" if OS.get_cmdline_user_args().has("modern") else "classic"
+	var menu := Menu.new(); menu.ui_prefs = main.ui_prefs; menu.state_provider = main._menu_state
 	menu.adjustment_requested.connect(main._on_playback_adjustment); menu.adjustment_committed.connect(main._save_playback_adjustments)
 	menu.action_requested.connect(main._on_menu_action); root.add_child(menu); menu.set_process(false); main.player_menu = menu
+	menu.transform = Menu.LayoutPrefs.resized(menu.transform, menu.panel_centre(), menu.ui_prefs.size_factor(false))
 	video.open_local("file:///cinema/first.mp4", "First.mp4"); video.media.state = "playing"; video.panel.visible = true
 	main._restore_flat_video_settings(); main._place_screen()
 	check(not video.cinema.enabled, "Fresh installs remain free")
@@ -54,10 +58,41 @@ func run() -> void:
 	check(click(menu, Menu.SCREEN_CINEMA), "Cinema toggle is reachable by ray")
 	check(video.cinema.enabled and not main.view_follow.enabled, "Enabling cinema leaves follow mode")
 	check(video.screen_rotation == 0 and world(video).basis.y.is_equal_approx(Vector3.UP), "Cinema screen stands upright")
-	check(click(menu, Menu.SCREEN_ROTATION_GROUP) and not menu._adjust_rows.has(452), "Cinema omits incompatible content-rotation control")
+	check(click(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.has(452), "Upright placement keeps the rotation slider")
+	check(not click(menu, Menu.GRIP_ROTATION_ON) and not video.allows_wrist_tilt(), "A deliberate rotation does not enable wrist tilt")
+	var base: Transform3D = video.cinema.bottom
+	for index in Menu.ROTATION_ANGLES.size():
+		var angle: float = Menu.ROTATION_ANGLES[index]
+		check(click(menu, Menu.ROTATION_PRESET + index) and video.screen_rotation == angle, "Upright preset is actionable: " + str(angle))
+		var saved := Video.ModeMemory.new(rotation_path)
+		saved.load_saved()
+		check(Video.ModeMemory.flat_rotation(saved.lookup(video.local_uri)) == angle, "The preset commits the angle for this file")
+		var size: Vector2 = video._flat.size
+		var measured: Vector2 = main._menu_state().screen_dimensions
+		check(measured.is_equal_approx(Vector2(size.y, size.x) if absf(angle) == 90.0 else size), "The size readout follows the visible axes")
+		check(video.cinema.bottom.is_equal_approx(base) and world(video).basis.y.is_equal_approx(Vector3.UP), "Rotation preserves the upright placement")
+		check(video.subtitle_transform().basis.y.is_equal_approx(Vector3.UP), "Subtitles remain upright")
+	var rotation_row: Dictionary = menu._adjust_rows[452]
+	var track: Node3D = rotation_row.track
+	var ray := track.to_global(Vector3(0.1 * rotation_row.width, 0, 0.5))
+	menu.press_pointer("right_hand", ray, -track.global_basis.z, true)
+	menu.release_pointer("right_hand", ray, -track.global_basis.z, true)
+	check(is_equal_approx(video.screen_rotation, 36.0), "The upright slider accepts intermediate angles")
+	var saved_turn := Video.ModeMemory.new(rotation_path)
+	saved_turn.load_saved()
+	check(is_equal_approx(Video.ModeMemory.flat_rotation(saved_turn.lookup(video.local_uri)), 36.0), "Releasing the slider commits the angle")
+	check(click(menu, 452) and absf(video.screen_rotation) < 2.0, "The slider centre straightens the upright picture")
+	check(click(menu, Menu.ROTATION_PRESET) and click(menu, Menu.ROTATION_RESET) and video.screen_rotation == 0.0, "Reset straightens an upright picture")
+	saved_turn.load_saved()
+	check(not saved_turn.lookup(video.local_uri).has("flat_rotation"), "Reset also clears the saved turn")
+	main.settings.set_value("screen", "edit_locked", true)
+	main._on_playback_adjustment("screen_rotation", 90.0)
+	check(video.screen_rotation == 0.0, "The screen lock still blocks upright rotation")
+	main.settings.set_value("screen", "edit_locked", false)
 	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to cinema placement")
 	check(click(menu, Menu.SCREEN_CINEMA) and video.cinema.enabled, "Selecting On again keeps cinema enabled")
 	check(click(menu, Menu.SCREEN_CINEMA_OFF) and not video.cinema.enabled and click(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.has(452), "Off returns to free screen controls")
+	check(video.screen_rotation == 20, "Exiting upright placement restores the previous free angle")
 	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to free placement")
 	check(click(menu, Menu.SCREEN_CINEMA_OFF) and not video.cinema.enabled, "Selecting Off again keeps free mode")
 	check(click(menu, Menu.SCREEN_CINEMA) and video.cinema.enabled, "On restores cinema from free mode")
@@ -135,7 +170,7 @@ func run() -> void:
 				check(not main.adjustment_grid.mesh.visible, "Corner release hides the grid")
 			for corner in [2, 3]:
 				var target: Vector3 = video.panel.to_global(video.screen_corner(corner))
-				check(video.corner_at(camera.global_position, (target - camera.global_position).normalized()) == -1, "Lower corners cannot resize cinema screens")
+				check(main._resize_corner_at([camera.global_position, (target - camera.global_position).normalized()]) == -1, "Lower corners cannot resize cinema screens")
 			main.pose = Transform3D(Basis.IDENTITY, main.head_pose.origin + Vector3(0, 0, -0.3))
 			main.rays[hand] = [camera.global_position, (video.panel.global_position - camera.global_position).normalized()]
 			main._begin_interface_move(hand, "grip_click")
@@ -246,11 +281,23 @@ func run() -> void:
 		check(main._flat_video_defaults() == original_default, "Trying presets does not overwrite the saved default")
 		check(not main.adjustment_grid.mesh.visible, "Preset application does not flash the adjustment grid")
 		var preset_center := world(video).origin
+		for angle in [90.0, -32.0, 180.0, 0.0]:
+			video.set_screen_rotation(angle)
+			for corner in 4:
+				var point: Vector3 = world(video).affine_inverse() * video.panel.to_global(video.screen_corner(corner))
+				check(absf(point.x) <= preset.size.x * 0.5 + 0.001 and absf(point.y) <= preset.size.y * 0.5 + 0.001, "Turned picture fits " + preset.id)
+			check(world(video).origin.is_equal_approx(preset_center), "Turning leaves the physical preset centred")
 		for dimensions in [Vector2i(2390, 1000), Vector2i(1430, 1000), Vector2i(1080, 1920)]:
 			video.media.format = {"width": dimensions.x, "height": dimensions.y}; video._apply_geometry()
 			check(is_equal_approx(video._flat.size.x / video._flat.size.y, float(dimensions.x) / dimensions.y), "Preset preserves late-arriving source aspect")
 			check(world(video).origin.is_equal_approx(preset_center), "Aspect changes preserve nominal screen center and seat height")
 			check(video._flat.size.x <= preset.size.x + 0.001 and video._flat.size.y <= preset.size.y + 0.001, "Portrait and wide videos fit the preset envelope")
+	video.set_screen_rotation(90)
+	var turned_bottom: float = world(video).origin.y - video._flat.size.x * 0.5
+	video.set_screen_scale(video.screen_scale * 1.1)
+	check(is_equal_approx(world(video).origin.y - video._flat.size.x * 0.5, turned_bottom), "Manual resizing after a rotated preset keeps the picture bottom")
+	video.set_screen_rotation(0)
+	main._apply_screen_preset("giant32")
 	var before_height_size: Vector2 = video._flat.size
 	var before_height_distance: float = main._surface_distance(video)
 	check(click(menu, Menu.SCREEN_EYE_LEVEL + 1), "Centered eye level is reachable")

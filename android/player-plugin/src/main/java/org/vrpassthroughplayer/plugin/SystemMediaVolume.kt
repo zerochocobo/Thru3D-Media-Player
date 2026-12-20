@@ -24,7 +24,7 @@ internal class SystemMediaVolume private constructor(private val connect: () -> 
             (((index - minimum).toDouble() / (maximum - minimum)) * 100).roundToInt().coerceIn(0, 100)
         fun index(percent: Double): Int = (minimum + (maximum - minimum) * percent / 100).roundToInt().coerceIn(minimum, maximum)
     }
-    private data class Request(val serial: Long, val percent: Double, val showUi: Boolean)
+    private data class Request(val serial: Long, val percent: Double, val showUi: Boolean, val onlyIfMax: Boolean)
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private val foreground = AtomicBoolean(true)
@@ -65,11 +65,11 @@ internal class SystemMediaVolume private constructor(private val connect: () -> 
         }
     }
     fun status(): String { start(); return cached }
-    fun set(percent: Double, showUi: Boolean): Long {
+    fun set(percent: Double, showUi: Boolean, onlyIfMax: Boolean = false): Long {
         if (closed.get() || !percent.isFinite() || percent !in 0.0..100.0) return 0
         start()
         val serial = sequence.incrementAndGet()
-        pending.set(Request(serial, percent, showUi))
+        pending.set(Request(serial, percent, showUi, onlyIfMax))
         if (automatic && queued.compareAndSet(false, true)) {
             try { worker.execute { queued.set(false); poll() } }
             catch (_: RejectedExecutionException) { queued.set(false); return 0 }
@@ -86,6 +86,10 @@ internal class SystemMediaVolume private constructor(private val connect: () -> 
             if (reading.minimum < 0 || reading.maximum < reading.minimum) error("invalid range")
             if (request != null) {
                 writeOk = !reading.fixed && reading.maximum > reading.minimum
+                // The UI snapshot can lag a hardware key press. Legacy cleanup may only
+                // lower an output still at its actual maximum on this worker.
+                if (request.onlyIfMax) writeOk = writeOk && foreground.get() && pending.get() == null &&
+                    !reading.muted && reading.index == reading.maximum && reading.index(request.percent) < reading.maximum
                 if (writeOk) {
                     writeOk = backend.write(reading.index(request.percent), request.percent == 0.0, request.showUi) {
                         !closed.get() && foreground.get() && pending.get() == null

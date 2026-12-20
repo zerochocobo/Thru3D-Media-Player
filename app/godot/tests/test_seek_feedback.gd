@@ -11,7 +11,7 @@ var checks := 0
 class InputMain extends "res://scripts/main.gd":
 	func _update_menu_pointer(_hand: String, _activate: bool = false) -> bool: return false
 
-class CountMenu extends "res://scripts/player_menu.gd":
+class CountMenu extends "res://scripts/modern_ui/player.gd":
 	var value_refreshes := 0
 	func refresh_values() -> void:
 		value_refreshes += 1
@@ -75,6 +75,66 @@ func present(main: Node3D, host: RefCounted, actual_ms: int) -> void:
 		"width": 1920, "height": 1080, "alpha_requested": false, "inference_ran": false, "source_pts_verified": true}
 	main.video._pending_pair = host.pair
 	main.video._present_pending()
+
+func external_step(main: Node3D, source: String, direction: int, pressed: bool) -> void:
+	var event: InputEvent
+	match source:
+		"key":
+			event = InputEventKey.new()
+			event.keycode = KEY_RIGHT if direction > 0 else KEY_LEFT
+			event.pressed = pressed
+		"dpad":
+			event = InputEventJoypadButton.new()
+			event.button_index = JOY_BUTTON_DPAD_RIGHT if direction > 0 else JOY_BUTTON_DPAD_LEFT
+			event.pressed = pressed
+		_:
+			event = InputEventJoypadMotion.new()
+			event.axis = JOY_AXIS_RIGHT_X
+			event.axis_value = direction if pressed else 0
+	main._apply_external(main.external_input.feed(event))
+	tick(main, Vector2.ZERO, main._stick(main.right_controller))
+
+func check_external_seek(main: Node3D, host: RefCounted) -> void:
+	# Desktop preview and the Debug stick probe both bypass XR tracking checks.
+	var origin := XROrigin3D.new(); root.add_child(origin)
+	var controller := XRController3D.new(); controller.tracker = "right_hand"; controller.pose = "aim"
+	origin.add_child(controller); main.right_controller = controller
+	var tracker := XRControllerTracker.new(); tracker.type = XRServer.TRACKER_CONTROLLER; tracker.name = "right_hand"
+	XRServer.add_tracker(tracker)
+	tracker.set_pose("aim", Transform3D.IDENTITY, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	main.display.session_state = "session_focussed"
+	main.hand_pointers.right_hand = main.HandPointer.new()
+	main.hand_pointers.right_hand.source = "hand"
+	for source in ["key", "dpad", "axis"]:
+		for direction in [1, -1]:
+			reset(main, host); main.display.preview = false
+			main.video._layer_session = false # HDR conversion and software decode wait for release.
+			external_step(main, source, direction, true)
+			check(main.seek_feedback.phase == "preview" and host.revisions.is_empty(), "%s starts a deferred seek with optical hands" % source)
+			external_step(main, source, direction, false)
+			check(host.revisions == [[7, 30000 + direction * 10000, false]] and host.forwards == [direction > 0],
+				"%s release commits one 10 s step in direction %d" % [source, direction])
+	main.hand_pointers.erase("right_hand")
+	reset(main, host); main.display.preview = false; main.video._layer_session = false
+	tracker.set_input("primary", Vector2.RIGHT)
+	tick(main, Vector2.ZERO, main._stick(controller))
+	check(main.seek_feedback.phase == "preview", "A tracked VR stick starts a preview")
+	tracker.invalidate_pose("aim"); tracker.set_input("primary", Vector2.ZERO)
+	await process_frame
+	tick(main, Vector2.ZERO, main._stick(controller))
+	check(main.seek_feedback.phase.is_empty() and host.revisions.is_empty(), "Lost VR tracking cannot act as a release")
+	for cancel in ["none", "focus", "reset"]:
+		reset(main, host); main.display.preview = false; main.video._layer_session = false
+		main.display.session_state = "session_focussed"
+		for frame in 10: external_step(main, "axis", 1, true)
+		check(main.seek_feedback.target_ms == 50000 and host.revisions.is_empty(), "An external stick can hold without XR tracking")
+		if cancel == "focus": main.display.session_state = "session_visible"
+		if cancel == "reset": main._release_external()
+		external_step(main, "axis", 1, false)
+		check(host.revisions == ([[7, 50000, false]] if cancel == "none" else []), "Only a deliberate external release submits the hold: " + cancel)
+	XRServer.remove_tracker(tracker); origin.free(); main.right_controller = null
+	main.display.preview = true
 
 func check_seek_light(main: Node3D, host: RefCounted, video: Node3D) -> void:
 	var lamp := DelayedLamp.new()
@@ -155,11 +215,13 @@ func run() -> void:
 	main.settings_path = "user://seek_visibility_%d.cfg" % Time.get_ticks_usec()
 	video.changed.connect(main._on_video_changed)
 	video.seek_presented.connect(main._on_stick_seek_presented)
-	var menu := CountMenu.new(); menu.state_provider = main._menu_state
+	if "modern" in OS.get_cmdline_user_args(): main.ui_prefs.layout = "modern"
+	var menu := CountMenu.new(); menu.ui_prefs = main.ui_prefs; menu.state_provider = main._menu_state
 	root.add_child(menu); menu.set_process(false); main.player_menu = menu; main.video_menu = menu
 	var camera := XRCamera3D.new(); root.add_child(camera); main.xr_camera = camera
 	var overlay := Overlay.new(); overlay.source = main._seek_overlay_sample
 	camera.add_child(overlay); overlay.set_process(false); main.seek_overlay = overlay
+	await check_external_seek(main, host)
 	check_seek_light(main, host, video)
 	check_bookmarks_while_seeking(main, host, menu, video)
 	reset(main, host)

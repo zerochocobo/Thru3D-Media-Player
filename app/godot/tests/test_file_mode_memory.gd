@@ -48,6 +48,71 @@ func read_again() -> RefCounted:
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _test_large_library() -> void:
+	var folder := test_path.path_join("library")
+	var old := Memory.new(folder, false)
+	var base := {"geometry": 0, "stereo_sbs": false, "swap_eyes": false, "alpha_requested": false, "profile": "512x288"}
+	var uris: Array[String] = []
+	for i in 10001:
+		uris.append(("file:///library/" if i % 2 == 0 else "smb://server/share/") + str(i) + ".mp4")
+	var reset_key := Memory.key_for(uris[128])
+	old._legacy_skip[reset_key] = true
+	for i in 128:
+		old.remember(uris[i], base)
+		if i == 63: check(old.save(), "First legacy generation")
+	check(old.save(), "Full legacy generation")
+	var bank0 := FileAccess.get_sha256(old._bank_path(0))
+	var bank1 := FileAccess.get_sha256(old._bank_path(1))
+	var store := Memory.new(folder)
+	store.load_saved()
+	var turn := base.merged({"flat_rotation": -90.0})
+	var added := true
+	for i in range(128, uris.size()):
+		if not store.remember(uris[i], turn): added = false
+	check(added and store.save() and not store.dirty, "A growing library saves beyond 10,000 movies")
+	check(bank0 == FileAccess.get_sha256(old._bank_path(0)) and bank1 == FileAccess.get_sha256(old._bank_path(1)),
+		"Adding new movies leaves both original banks byte-for-byte unchanged")
+	store.load_saved()
+	check(store._pages.is_empty(), "Startup does not load additional banks")
+	check(store.lookup(uris[128]) == turn, "A prior reset in a full legacy bank cannot hide a new setting")
+	# Read in prefix order so the test verifies every movie without disk cache churn.
+	var by_key := {}
+	for i in uris.size(): by_key[Memory.key_for(uris[i])] = i
+	var keys := by_key.keys()
+	keys.sort()
+	var found := 0
+	for key in keys:
+		var i: int = by_key[key]
+		if store.lookup(uris[i]) == (base if i < 128 else turn): found += 1
+	check(found == uris.size() and store._pages.size() <= Memory.CLEAN_PAGES, "All entries survive restart with bounded cache: " + str(found))
+	var last := uris.back() as String
+	var renamed := "file:///library/renamed.mp4"
+	while Memory.key_for(renamed)[0] == Memory.key_for(last)[0]: renamed += "x"
+	var broken := Interrupted.new(folder)
+	broken.load_saved()
+	check(not broken.relocate_and_save(last, renamed) and broken.lookup(last) == turn and broken.lookup(renamed).is_empty(),
+		"Failed cross-page rename retains the original without publishing a phantom destination")
+	check(store.relocate_and_save(last, renamed), "Rename across pages")
+	store.load_saved()
+	check(store.lookup(last).is_empty() and store.lookup(renamed) == turn, "Only the renamed file restores its turn")
+	check(store.remember(renamed, base) and store.save(), "Update a single movie in a deep page")
+	var page := store._page_for(Memory.key_for(renamed))
+	write(page._bank_path(page.active_bank), "{")
+	store.load_saved()
+	check(store.lookup(renamed) == turn, "A truncated page restores its own preceding generation")
+	store.load_saved()
+	check(store.purge_scope(true), "Network-only removal includes uncached pages")
+	store.load_saved()
+	check(store.lookup(uris[0]) == base and store.lookup(uris[1]).is_empty() and store.lookup(uris[9999]).is_empty()
+		and store.lookup(renamed) == turn, "Clearing network data leaves local files and remembers their identity")
+	check(store.forget_key(Memory.key_for(renamed)), "Remove a single movie after parent pages have space again")
+	store.load_saved()
+	check(store.lookup(renamed).is_empty() and store.lookup(uris[9998]) == turn, "Single reset never leaks into a neighboring movie")
+	check(store.purge_scope(false), "Clear all generations of all pages")
+	store.load_saved()
+	check(store.lookup(uris[0]).is_empty() and store.lookup(uris[9998]).is_empty(), "Cleared data stays cleared on restart")
+	check(store._page_for(reset_key)._legacy_skip.has(reset_key), "A cleared movie cannot fall back to a protected legacy preference")
+
 func _run() -> void:
 	test_path = ProjectSettings.globalize_path("res://../../build/output/mode-memory-host/" + str(Time.get_ticks_usec()))
 	DirAccess.make_dir_recursive_absolute(test_path)
@@ -113,10 +178,12 @@ func _run() -> void:
 	check(not disk.contains(uri), "Format memory stores a hash rather than document identifiers")
 	for index in 129:
 		memory.remember("file:///movie_%d.mp4" % index, mode)
-		check(memory.save(), "Bounded map entry must save")
-	check(memory.entries.size() == 128 and memory.lookup("file:///movie_0.mp4").is_empty()
-		and not memory.lookup("file:///movie_128.mp4").is_empty(), "Oldest updated mode is evicted at the fixed limit")
-	check(read_again().entries.size() == 128, "Bounded map survives reload")
+		check(memory.save(), "Per-file entry must save")
+	check(memory.entries.size() == 128 and memory.lookup("file:///movie_0.mp4") == mode
+		and memory.lookup("file:///movie_128.mp4") == mode, "A full original bank keeps the oldest and saves new files separately")
+	var reloaded := read_again()
+	check(reloaded.lookup(uri) == mode and reloaded.lookup("file:///movie_128.mp4") == mode, "Both original and additional modes survive restart")
+	_test_large_library()
 	# A real Video instance exercises restore before native open and live eye swap.
 	var video := Video.new()
 	root.add_child(video)
@@ -159,6 +226,39 @@ func _run() -> void:
 	check(video.mode_memory.sequence == before, "Rejected source cannot overwrite its remembered settings")
 	# A file without a remembered mode: explicit markers win, exact unmarked 2:1 defaults to VR180 SBS.
 	host.next_id = 7
+	var turned := "file:///v/turned_flat.mp4"
+	check(video.open_local(turned, "turned_flat.mp4") and video.screen_rotation == 0, "Old and new files start upright")
+	before = video.mode_memory.sequence
+	video.set_screen_rotation(-90.0)
+	video.stage_file_rotation()
+	check(video.mode_memory.sequence == before, "Turn preview waits for the existing adjustment commit")
+	video.commit_stereo_view()
+	video.screen_rotation = 0.0
+	video._remember_mode(false)
+	loaded.load_saved()
+	check(loaded.lookup(turned).get("flat_rotation") == -90.0, "A forced screen placement cannot overwrite the file angle")
+	video.mode_memory = loaded
+	video.cinema.enabled = true
+	video.open_local(uri, "Other video")
+	check(video.screen_rotation == 0 and video.cinema.free_rotation == 0, "An unrelated video cannot inherit either angle")
+	video.open_local(turned, "turned_flat.mp4")
+	video._apply_geometry()
+	check(video.screen_rotation == -90 and video.cinema.free_rotation == -90, "Upright restores after a different projection")
+	video.set_screen_rotation(37.0)
+	video.stage_file_rotation()
+	video.commit_stereo_view()
+	video._reopen_after_context_loss(turned, "Recovered", 25, true)
+	check(video.screen_rotation == 37.0, "An internal reopen retains the live manual turn")
+	video.cinema.enabled = false
+	video.open_local(turned, "turned_flat.mp4")
+	check(video.screen_rotation == 37.0, "Free placement restores an exact slider angle")
+	video.set_screen_rotation(0.0)
+	video.stage_file_rotation()
+	video.commit_stereo_view()
+	loaded.load_saved()
+	check(not loaded.lookup(turned).has("flat_rotation"), "Straighten removes the saved turn")
+	check(Memory.flat_rotation({"flat_rotation": "90"}) == 0 and Memory.flat_rotation({"flat_rotation": INF}) == 0
+		and Memory.flat_rotation({"flat_rotation": -181}) == 0, "Bad angles cannot affect placement")
 	check(video.open_local("file:///v/show_RL_180.mp4", "show_RL_180.mp4") and host.calls.back()[2] == true
 		and video.geometry == 1 and video.swap_eyes and video._layout_pending == null, "Name markers reach native at open")
 	check(video.open_local("file:///v/clip.mp4", "clip.mp4") and host.calls.back()[2] == false and video._layout_pending != null,

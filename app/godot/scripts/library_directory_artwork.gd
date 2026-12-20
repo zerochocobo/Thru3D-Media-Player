@@ -67,8 +67,26 @@ static func descriptor(location: Dictionary, entry: Dictionary) -> Dictionary:
 	var art := str(entry.get("thumbnail_uri", entry.get("cover", "")))
 	var version := JSON.stringify([entry.get("kind"), entry.get("version"), entry.get("etag"),
 		entry.get("modified"), entry.get("size"), art.sha1_text()])
-	return {"identity": identity, "uri": uri, "version": version,
+	var item := {"identity": identity, "uri": uri, "version": version,
 		"quality": _photo_quality(title, location.get("type") == "cloud") if image else PLAYED_VIDEO}
+	if uri.begins_with("smb://"): item.smb_size = int(entry.get("size", -1))
+	return item
+
+## SMB servers sometimes return a different mtime or no file attributes. A
+## successful open can also precede the first directory scan after an upgrade.
+static func _matches(previous: Dictionary, item: Dictionary) -> bool:
+	if previous.get("version") == item.version.sha1_text(): return true
+	if not item.has("smb_size") or previous.get("picture", "") != item.uri.sha1_text(): return false
+	var size := int(item.smb_size)
+	if size <= 0: return true
+	var known := int(previous.get("smb_size", -1))
+	if known <= 0: known = int(Cache.Facts.lookup(item.uri).get("size", -1))
+	return known <= 0 or size == known
+
+static func _record_picture(folder: String, item: Dictionary, quality: int, previous_size := -1) -> void:
+	var size := int(item.get("smb_size", -1))
+	References.remember_fingerprint(folder, item.identity, item.uri, item.version, item.uri, 0,
+		quality, 0, size if size > 0 else previous_size)
 
 static func _photo_quality(title: String, cloud := false) -> int:
 	var stem := title.get_basename().to_lower()
@@ -121,7 +139,10 @@ func accept(location: Dictionary, result: Dictionary) -> void:
 	if freshness != "fresh": return
 	_revision += 1
 	_job = {"folder": folder, "location": location, "entries": result.get("entries", []), "index": 0,
-		"complete": bool(result.get("complete", false)), "best": {}, "generation": Cache.generation}
+		# An SMB share can answer successfully while a mount or subtree is offline.
+		# Explicit removal and rename still update the cache at the operation itself.
+		"complete": bool(result.get("complete", false)) and location.get("type") != "smb",
+		"best": {}, "generation": Cache.generation}
 
 func tick(folder: String) -> bool:
 	if _job.is_empty(): return false
@@ -182,12 +203,12 @@ func _compare(entry: Dictionary) -> void:
 	var uri: String = item.uri
 	var digest := uri.sha1_text()
 	var folder: String = _job.folder
-	if current.is_empty():
+	if current.is_empty() or (item.has("smb_size") and str(current.get("picture", "")).is_empty() and Cache.has_played_picture(uri)):
 		if Cache.has(uri):
-			References.remember_fingerprint(folder, item.identity, uri, item.version, uri)
+			_record_picture(folder, item, 0)
 		return
-	if current.get("version") != item.version.sha1_text():
-		_invalidate(identity, current)
+	if not _matches(current, item):
+		_invalidate(identity, current, "listing_changed")
 		return
 	var old_picture := str(current.get("picture", ""))
 	if old_picture.is_empty(): return
@@ -195,7 +216,7 @@ func _compare(entry: Dictionary) -> void:
 		Cache.relocate_digest(old_picture, uri)
 		current.picture = digest
 	var quality := int(item.quality) if int(current.get("quality", 0)) > 0 else 0
-	References.remember_fingerprint(folder, item.identity, uri, item.version, uri, 0, quality)
+	_record_picture(folder, item, quality, int(current.get("smb_size", -1)))
 	if _job.cover.get("identity") == identity: _job.cover_seen = true
 	if quality <= 0 or not Cache.has(uri): return
 	var best: Dictionary = _job.best
@@ -206,9 +227,9 @@ func _compare(entry: Dictionary) -> void:
 		current.erase("pending")
 		_job.best = current
 
-func _invalidate(identity: String, entry: Dictionary) -> void:
+func _invalidate(identity: String, entry: Dictionary, reason := "listing_missing") -> void:
 	var picture := str(entry.get("picture", ""))
-	if not picture.is_empty(): Cache.forget_digest(picture, false)
+	if not picture.is_empty(): Cache.forget_digest(picture, false, reason, "smb" if _job.location.get("type") == "smb" else "directory")
 	if References.cover(_job.folder).get("identity") == identity: References.forget_cover(_job.folder)
 	References.forget_identity(_job.folder, identity)
 
@@ -216,7 +237,8 @@ func allowed_picture(folder: String, item: Dictionary) -> bool:
 	if folder != _scope or item.is_empty(): return true
 	var previous := References.fingerprint(folder, item.identity)
 	if previous.is_empty(): return _freshness == "fresh" or (References.ready() and Cache.has_played_picture(item.uri))
-	return previous.get("version") == item.version.sha1_text() and previous.get("picture") == item.uri.sha1_text()
+	if item.has("smb_size") and str(previous.get("picture", "")).is_empty(): return Cache.has_played_picture(item.uri)
+	return _matches(previous, item) and previous.get("picture") == item.uri.sha1_text()
 
 func select(uri: String, folder: String, item: Dictionary) -> void:
 	selected.clear()
@@ -231,7 +253,7 @@ func observed(uri: String) -> bool:
 	selected = {}
 	if selection.revision != _revision and selection.folder == _scope:
 		var current := References.fingerprint(selection.folder, selection.item.identity)
-		if current.is_empty() or current.get("version") != selection.item.version.sha1_text(): return false
+		if current.is_empty() or not _matches(current, selection.item): return false
 	remember(selection.folder, selection.item)
 	return true
 
@@ -239,7 +261,7 @@ func remember(folder: String, item: Dictionary) -> void:
 	var uri: String = item.uri
 	var current := References.cover(folder)
 	var quality := int(item.quality)
-	References.remember_fingerprint(folder, item.identity, uri, item.version, uri, 0, quality)
+	_record_picture(folder, item, quality)
 	if current.is_empty() or quality >= int(current.get("quality", 0)) or current.get("identity") == item.identity.sha1_text():
 		References.remember_cover(folder, owner(folder), item.identity, uri, uri, quality, int(current.get("modified", -1)))
 

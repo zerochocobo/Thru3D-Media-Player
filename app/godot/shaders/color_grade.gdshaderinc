@@ -22,6 +22,7 @@ uniform float display_gamma = 1.0;
 // QIYU with a linear 8-bit eye buffer (QiyuController.linear_eye_buffer): half a step of noise keeps
 // the dark levels the decode would otherwise round together.
 uniform bool display_dither = false;
+#include "res://shaders/engine_dark_levels.gdshaderinc"
 
 float film_hash(vec2 p) {
 	uvec2 q = uvec2(p) * uvec2(1597334673u, 3812015801u);
@@ -63,5 +64,7 @@ vec3 color_grade(vec3 rgb, vec2 frag) {
 		c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
 	}
 	if (display_dither) { c = max(c + (fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, vec3(0.0)); }
+	// Every user writes this to ALBEDO, where the engine would turn the darkest decoded levels black.
+	if (display_decode) { c = keep_dark_levels(c); }
 	return c;
 }

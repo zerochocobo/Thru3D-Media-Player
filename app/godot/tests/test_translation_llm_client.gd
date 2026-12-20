@@ -64,6 +64,51 @@ func go(client: FakeTranslator) -> void:
 func answer(client: FakeTranslator, body: PackedByteArray, code: int = 200, result: int = HTTPRequest.RESULT_SUCCESS, headers: PackedStringArray = PackedStringArray()) -> void:
 	client._reply(result, code, headers, body, client.generation, client.sent.back().stage)
 
+func check_automatic(owner: Node3D) -> void:
+	Service._recent_ms.clear()
+	var client := fresh(owner)
+	client.llm_only = true
+	client.observe_sentences(cues(2), "ja", "ko")
+	client.urgent_keys = {client.entries[1].key: true}
+	go(client)
+	check(client.sent.size() == 1 and client.sent[0].stage == "llm" and client.current == [client.entries[1]], "Automatic urgent speech goes only to the chosen model even without latency samples")
+	answer(client, PackedByteArray(), 0, HTTPRequest.RESULT_TIMEOUT)
+	check(client.current.is_empty() and client.cache.is_empty() and client.failed.size() == 1 and client.cooldown_ms() > 0, "Automatic timeout leaves the original and reports the model cooldown")
+	go(client)
+	check(client.sent.size() == 1 and not Translator.WorkGate.owner, "The next batch neither uses Microsoft nor occupies the shared slot during cooldown")
+	client._cooldown.LLM = 0
+	go(client)
+	check(client.sent.size() == 2 and client.sent.back().stage == "llm", "Translation resumes on the chosen service")
+	answer(client, plain("I'm sorry, but I can't help with translating this kind of content. Please ask something else instead."))
+	check(client.sent.size() == 2 and client.current.is_empty() and client.cache.is_empty(), "No Edge or Bing on an unacceptable reply")
+	client.close()
+	for failure in ["401", "429", "connect", "change"]:
+		client = fresh(owner)
+		client.llm_only = true
+		client.observe_sentences(cues(2), "ja", "ko"); go(client)
+		match failure:
+			"connect": client._failure("llm", 0, PackedStringArray())
+			"change":
+				Service.apply({"mode": "microsoft"})
+				answer(client, PackedByteArray(), 400)
+			_: answer(client, PackedByteArray(), int(failure))
+		client.observe_sentences(cues(3, 8), "ja", "ko"); go(client)
+		check(client.sent.size() == 1 and client.sent.front().stage == "llm" and client.cache.is_empty() and client.current.is_empty(), "Automatic captions keep originals without Microsoft after " + failure)
+		client.close()
+		Service.accept_test({}, Service.key)
+	client = fresh(owner)
+	client.llm_only = true
+	var saved := [{"text": "一", "translation": "하나", "engine": Service.engine() + "~"},
+		{"text": "二", "translation": "둘", "engine": ""}, {"text": "三", "translation": "셋", "engine": Service.engine()}]
+	Tasks.seed(saved, client, "ja", "ko")
+	check(client.cache.size() == 1 and client.cache.values()[0].text == "셋", "Automatic mode only seeds translations actually made by this model")
+	client.observe_sentences(cues(1), "ja", "ko"); go(client)
+	Service.apply({"mode": "microsoft"}); go(client)
+	client.observe_sentences(cues(1), "ja", "ko"); go(client)
+	check(client.sent.size() == 1 and client.current.is_empty() and client.cache.is_empty(), "Changing global service while a request is running never forwards automatic captions")
+	client.close()
+	Service.apply({"mode": "llm"})
+
 func _initialize() -> void:
 	var owner := Node3D.new(); root.add_child(owner)
 	var settings := ConfigFile.new()
@@ -75,20 +120,21 @@ func _initialize() -> void:
 	Service.load_settings(settings, platform)
 	check(Service.config.mode == "microsoft" and not Service.ready() and Service.key == "sk-stored-0000001", "Microsoft stays the default; the key comes from the protected store")
 	check(Service.key_hint() == "••••0001", "Only the last four characters of the key are shown")
-	check(Service.apply({"mode": "llm", "provider": "deepseek", "model": "m-1"}) and Service.ready() and Service.config.base_url == Llm.PRESETS.deepseek.base, "Choosing a service and model makes it ready")
+	check(not Service.apply({"mode": "llm"}) and not Service.saved("deepseek"), "An old key and preset are not proof of a successful test")
+	check(Service.accept_test({"provider": "deepseek", "model": "m-1"}, Service.key) and Service.ready() and Service.config.base_url == Llm.PRESETS.deepseek.base, "A successful test makes the service ready")
 	var before := Service.revision
 	check(Service.apply({"model": "m-1"}) and Service.revision == before, "Saving the same settings changes nothing")
 	platform.fail = true
-	check(not Service.apply({}, "sk-new") and Service.key == "sk-stored-0000001", "A key that could not be stored is not used")
+	check(not Service.accept_test({"model": "unsaved"}, "sk-new") and Service.key == "sk-stored-0000001" and Service.config.model == "m-1" and Service.ready(), "A storage failure leaves the last working service intact")
 	platform.fail = false
-	check(Service.apply({}, " sk-new-key-123456 ") and Service.key == "sk-new-key-123456" and platform.stored == "sk-new-key-123456" and Service.revision == before + 1, "A new key is trimmed, stored and announced")
+	check(Service.accept_test({}, " sk-new-key-123456 ") and Service.key == "sk-new-key-123456" and platform.stored == "sk-new-key-123456" and Service.revision == before + 1, "A new key is trimmed, stored and announced")
 	Service.save(settings)
 	check(not str(settings.encode_to_text()).contains("sk-new") and settings.get_value("translation_service", "model") == "m-1", "The settings file holds the model and never the key")
-	check(Service.apply({}, "") and not Service.ready() and Service.apply({"provider": "ollama", "base_url": "http://192.168.1.5:11434/v1", "model": "qwen"}) and Service.ready(), "A local server needs no key")
+	check(not Service.accept_test({}, "") and Service.ready() and Service.accept_test({"provider": "ollama", "base_url": "http://192.168.1.5:11434/v1", "model": "qwen"}, "") and Service.ready(), "Only the local server can pass with no key here")
 	check(Service.proxy_for("https://x") == "" and platform.asked.is_empty(), "Requests connect directly by default")
 	Service.apply({"proxy": "browser"})
 	check(Service.proxy_for("https://x.test/v1") == "10.0.0.9:7890" and platform.asked == [["browser", "https://x.test/v1"]], "A chosen proxy route is asked for each address")
-	Service.apply({"provider": "deepseek", "model": "m-1", "proxy": "direct"}, "sk-new-key-123456")
+	Service.accept_test({"provider": "deepseek", "model": "m-1", "proxy": "direct"}, "sk-new-key-123456")
 	# Routing
 	var client := fresh(owner)
 	client.observe_sentences(cues(3), "ja", "ko"); go(client)
@@ -150,7 +196,8 @@ func _initialize() -> void:
 	check(Service.key_invalid and not Service.ready() and client.sent.back().stage == "bing" and Service.log.is_empty() == false, "A rejected key stops requests to the service")
 	answer(client, JSON.stringify([{"translations": [{"text": Translator.Protocol.marker(0) + "\n카\n\n" + Translator.Protocol.marker(1) + "\n타\n\n⟦T3DEND⟧", "to": "ko"}]}]).to_utf8_buffer())
 	check(Service.log[0].result == "key", "The log names the rejected key")
-	Service.apply({}, "sk-fixed-key-9999999")
+	check(not Service.saved("deepseek") and not Service.choose("deepseek") and Service.choice().is_empty(), "The rejected service cannot be reselected")
+	Service.accept_test({}, "sk-fixed-key-9999999")
 	check(not Service.key_invalid and Service.ready(), "Saving a key clears the rejection")
 	# A changed setup asks again for lines another engine made
 	client.tick(true); client.observe_sentences(cues(2, 60), "ja", "ko"); go(client)
@@ -270,6 +317,7 @@ func _initialize() -> void:
 	check(whole_batch > 1 and patchy.current.is_empty() and patchy.jobs[0].size() == whole_batch / 2 and Service.log[0].result == "format" and Service.log[0].problem == "not_json", "Broken JSON still halves the batch and is named")
 	check(Service.log[0].service == "" and Service.log[0].chain == Service.label("film"), "The failed row keeps the service it asked")
 	patchy.close()
+	check_automatic(owner)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Service.stats_path))
 	client.close(); other.close(); third.close(); owner.free()
 	print("Translation LLM client: %d checks, %d failures" % [checks, failures.size()])

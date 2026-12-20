@@ -2,13 +2,20 @@ extends "res://scripts/file_mode_memory.gd"
 
 # Private recent-file catalog. Unlike per-file mode keys, reopening requires
 # retaining the original URI. Permissions are checked again before each open.
-const RECENT_LIMIT := 32
+const RECENT_LIMIT := 256
+const KEEP_VIDEOS := 32
+const HISTORY_BYTES := 8 * 1024 * 1024
 const Location := preload("res://scripts/media_location.gd")
 var suppressed := {}
 var undo := {}
 var legacy_pending := true
 var skip_legacy_network := false
 var legacy_ignored := {}
+var _checkpoint_key := ""
+var _open_order := 0
+
+func _paged() -> bool: return false
+func _max_bytes() -> int: return HISTORY_BYTES
 
 func load_saved() -> void:
 	super()
@@ -16,6 +23,8 @@ func load_saved() -> void:
 	legacy_pending = bool(bank.get("legacy_pending", true))
 	skip_legacy_network = bool(bank.get("skip_legacy_network", false))
 	legacy_ignored = bank.get("legacy_ignored", {}).duplicate()
+	_checkpoint_key = ""
+	_load_checkpoint()
 
 func _payload(serial: int) -> Dictionary:
 	var value := super(serial)
@@ -48,7 +57,7 @@ static func valid_entry(entry: Variant, serial: int) -> bool:
 
 func _read_bank(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if not file or file.get_length() > MAX_BYTES:
+	if not file or file.get_length() > HISTORY_BYTES:
 		return {}
 	var envelope: Variant = _decode(file.get_as_text())
 	if not envelope is Dictionary:
@@ -90,15 +99,46 @@ func _read_bank(path: String) -> Dictionary:
 func lookup(uri: String) -> Dictionary:
 	return entries.get(key_for(uri), {}).duplicate(true)
 
+static func _newer(a: Dictionary, b: Dictionary) -> bool:
+	var left := float(a.get("opened_at", 0))
+	var right := float(b.get("opened_at", 0))
+	if left != right: return left > right
+	if a.opened != b.opened: return int(a.opened) > int(b.opened)
+	# A burst of cached pictures can share both a clock tick and a pending bank.
+	if a.get("order", 0) != b.get("order", 0): return int(a.get("order", 0)) > int(b.get("order", 0))
+	return str(a.uri) < str(b.uri)
+
 func list_recent() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for value in entries.values():
 		result.append(value.duplicate(true))
-	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var left: float = float(a.get("opened_at", 0)); var right: float = float(b.get("opened_at", 0))
-		if left != right: return left > right
-		return int(a.opened) > int(b.opened) if a.opened != b.opened else str(a.uri) < str(b.uri))
+	result.sort_custom(_newer)
 	return result
+
+## A single timeline. Unused video slots remain available to every kind of media.
+func _trim(keep := "", check_bytes := false) -> void:
+	var excess := entries.size() - RECENT_LIMIT
+	var over := JSON.stringify(entries).to_utf8_buffer().size() - HISTORY_BYTES / 3 if check_bytes else 0
+	if excess <= 0 and over <= 0: return
+	var keys := entries.keys()
+	keys.sort_custom(func(a, b): return _newer(entries[a], entries[b]))
+	var videos := 0
+	var candidates := []
+	var reserved := []
+	for key in keys:
+		if entries[key].get("kind", "video") == "video" and videos < KEEP_VIDEOS:
+			videos += 1
+			if key != keep: reserved.append(key)
+		elif key != keep: candidates.append(key)
+	# Only extremely long identifiers can exhaust the byte budget before the count.
+	candidates.reverse()
+	reserved.reverse()
+	candidates.append_array(reserved)
+	for key in candidates:
+		if excess <= 0 and over <= 0: break
+		if over > 0: over -= JSON.stringify({key: entries[key]}).to_utf8_buffer().size() - 1
+		entries.erase(key)
+		excess -= 1
 
 func opened(uri: String, title: String, persisted: bool, kind: String = "video") -> bool:
 	suppressed.erase(key_for(uri))
@@ -107,7 +147,9 @@ func opened(uri: String, title: String, persisted: bool, kind: String = "video")
 	if key.is_empty():
 		return false
 	var old := lookup(uri)
+	_open_order += 1
 	entries[key] = {"uri": uri, "title": title.replace("\n", " ").replace("\r", " ").replace("\t", " ").left(256),
+		"order": _open_order,
 		"kind": kind if kind in ["image", "archive", "pdf", "book", "scene"] else "video",
 		"persisted": persisted, "position_ms": int(old.get("position_ms", 0)),
 		"duration_ms": int(old.get("duration_ms", -1)), "opened": sequence + 1, "opened_at": Time.get_unix_time_from_system()}
@@ -116,12 +158,7 @@ func opened(uri: String, title: String, persisted: bool, kind: String = "video")
 	if old.get("book_at") is String: entries[key].book_at = old.book_at
 	if old.get("reading") is Dictionary: entries[key].reading = old.reading
 	if old.get("book_seconds") is float or old.get("book_seconds") is int: entries[key].book_seconds = maxi(0, int(old.book_seconds))
-	# Reserve room for the checksummed JSON envelope and its escaped payload.
-	while entries.size() > RECENT_LIMIT or JSON.stringify(entries).to_utf8_buffer().size() > MAX_BYTES / 3:
-		var oldest: String = str(entries.keys()[0])
-		for candidate in entries:
-			if int(entries[candidate].opened) < int(entries[oldest].opened): oldest = str(candidate)
-		entries.erase(oldest)
+	_trim(key)
 	dirty = true
 	return true
 
@@ -178,13 +215,7 @@ func set_cover(uri: String, cover: String) -> bool:
 	if not Privacy.record_allowed(uri): return false
 	var key := key_for(uri)
 	if not entries.has(key) or not valid_cover(cover) or entries[key].get("cover", "") == cover: return false
-	var old: Dictionary = entries[key]
-	var updated := old.duplicate(true)
-	updated["cover"] = cover
-	entries[key] = updated
-	if JSON.stringify(entries).to_utf8_buffer().size() > MAX_BYTES / 3:
-		entries[key] = old
-		return false
+	entries[key].cover = cover
 	dirty = true
 	return true
 
@@ -203,6 +234,65 @@ func progress(uri: String, position_ms: int, duration_ms: int, ended: bool = fal
 	value.position_ms = position
 	value.duration_ms = duration
 	dirty = true
+	return true
+
+## The five-second heartbeat updates just the current position. Opening, closing,
+## explicit saves and history edits still use the original two catalog banks.
+func save_progress(uri: String, position: int, duration: int, ended: bool, force: bool) -> bool:
+	var key := key_for(uri)
+	var incremental := not force and not dirty and not read_only and sequence > 0 \
+		and (_checkpoint_key.is_empty() or _checkpoint_key == key)
+	if not progress(uri, position, duration, ended): return save()
+	if incremental and dirty and _write_checkpoint(key):
+		_checkpoint_key = key
+		dirty = false
+		last_error = OK
+		return true
+	if force and not _checkpoint_key.is_empty(): dirty = true
+	return save()
+
+func _checkpoint_path() -> String:
+	return directory.path_join("recent_progress.json")
+
+func _write_checkpoint(key: String) -> bool:
+	var entry: Dictionary = entries[key]
+	var payload := JSON.stringify([sequence, key, entry.position_ms, entry.duration_ms])
+	var path := _checkpoint_path()
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if not file: return false
+	file.store_string(JSON.stringify({"payload": payload, "sha256": payload.sha256_text()}))
+	file.flush()
+	var ok := file.get_error() == OK
+	file.close()
+	return ok and _commit(path + ".tmp", path) == OK
+
+func _load_checkpoint() -> void:
+	if sequence == 0 or read_only: return
+	var file := FileAccess.open(_checkpoint_path(), FileAccess.READ)
+	if not file or file.get_length() > 1024: return
+	var data: Variant = _decode(file.get_as_text())
+	if not data is Dictionary or not data.get("payload") is String or data.payload.sha256_text() != data.get("sha256"): return
+	var fields: Variant = _decode(data.payload)
+	if not fields is Array or fields.size() != 4 or fields[0] != sequence or not entries.has(fields[1]): return
+	var updated: Dictionary = entries[fields[1]].duplicate()
+	updated.position_ms = fields[2]
+	updated.duration_ms = fields[3]
+	if not valid_entry(updated, sequence): return
+	_checkpoint_key = fields[1]
+	entries[_checkpoint_key].position_ms = int(fields[2])
+	entries[_checkpoint_key].duration_ms = int(fields[3])
+
+func _save_bank() -> bool:
+	if not dirty: return true
+	_trim("", true)
+	if not super(): return false
+	_checkpoint_key = ""
+	for path in [_checkpoint_path(), _checkpoint_path() + ".tmp"]:
+		if FileAccess.file_exists(path):
+			last_error = DirAccess.remove_absolute(path)
+			if last_error != OK:
+				dirty = true
+				return false
 	return true
 
 ## Every entry, and with them the resume positions.
@@ -270,13 +360,18 @@ func set_location(uri: String, location: Dictionary) -> void:
 	if entries.has(key_for(uri)):
 		entries[key_for(uri)].location = Location.clean(location); dirty = true
 
-func restore() -> bool:
+func restore(batch: Array = []) -> bool:
 	if undo.is_empty() or Time.get_ticks_msec() > int(undo.until): return false
-	var entry: Dictionary = undo.entry
-	legacy_ignored.erase(key_for(entry.uri))
-	entries[key_for(entry.uri)] = entry.duplicate(true); dirty = true
+	var records: Array = [undo.entry] if batch.is_empty() else batch
+	for entry in records:
+		var key := key_for(entry.uri)
+		legacy_ignored.erase(key)
+		entries[key] = entry.duplicate(true)
+	dirty = true
 	if not save(): return false
-	suppressed.erase(key_for(entry.uri)); undo.clear(); return true
+	for entry in records: suppressed.erase(key_for(entry.uri))
+	undo.clear()
+	return true
 
 func can_undo() -> bool: return not undo.is_empty() and Time.get_ticks_msec() < int(undo.until)
 
@@ -303,13 +398,8 @@ func import_legacy(vault: RefCounted) -> bool:
 		if not proposed.has(key): proposed[key] = value
 		cleanup.append(uri)
 	if cleanup.is_empty() and (remaining or not legacy_pending): return true
-	var ordered: Array = proposed.values()
-	ordered.sort_custom(func(a, b):return float(a.get("opened_at", 0)) > float(b.get("opened_at", 0)) if a.get("opened_at", 0) != b.get("opened_at", 0) else int(a.opened) > int(b.opened))
-	entries.clear()
-	for value in ordered:
-		if entries.size() >= RECENT_LIMIT: break
-		entries[key_for(value.uri)] = value
-	while JSON.stringify(entries).to_utf8_buffer().size() > MAX_BYTES / 3 and not entries.is_empty(): entries.erase(entries.keys().back())
+	entries = proposed
+	_trim()
 	legacy_pending = remaining
 	if not remaining: legacy_ignored.clear()
 	dirty = true

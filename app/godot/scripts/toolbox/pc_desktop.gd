@@ -18,6 +18,7 @@ const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const STATS_TITLE := "Show live stream info on screen"
 const RATES := [15,8,30,50]
 const MATTE_HINT := "Turn off AI passthrough to control the PC"
@@ -26,6 +27,8 @@ const ChineseInput := preload("res://scripts/chinese_input.gd")
 const DRAG_HOLD_MS := 160
 const DRAG_CONFIRM_MS := 40
 const CLICK_SETTLE_MS := 100
+const DOUBLE_CLICK_MS := 350
+const DOUBLE_CLICK_RADIUS_PX := 16.0
 const RIGHT_HOLD_MS := 550
 const EYE_HINT := "Look at the target · Pinch for left button · Hold for right button"
 const HAND_HINT := "Point at the target · Pinch for left button · Hold for right button"
@@ -33,8 +36,9 @@ const PINCH_HINT := "Move: Drag white dot    Menu: Pinch outside"
 const PROFILES := ["1080p", "720p", "2K", "4K"]
 const Browser := preload("res://scripts/web_browser_panel.gd")
 const MOUSE_HINT := "Left button: Trigger     Right button: A/X     Wheel: Stick up/down"
-const WINDOW_HINT := "Move: Grip    Distance: Grip + stick ↑↓    Size: Grip + stick ←→    Menu: B/Y"
-const CINEMA_HINT := "Menu: B/Y"
+const AX_MOUSE_HINT := "Left button: A/X     Right button: Trigger     Wheel: Stick up/down"
+const WINDOW_HINT := "Move: Grip    Distance: Grip + stick ↑↓    Size: Grip + stick ←→"
+const MENU_HINT := "Menu: B/Y or point below screen"
 const SITES := [
 	["Sunshine", "https://sunshine.lizardbyte.dev/"],
 	["Nightfall Meteor", "https://nightfallvr.com/"],
@@ -57,6 +61,7 @@ const ERRORS := {
 	"display":"No picture. Retry at 720p.",
 	"depth":"Effect unavailable. Returned to 2D.",
 	"ended":"The session ended on the PC",
+	"quit":"Could not confirm the stream ended. Check the PC.",
 	"stream":"Stream interrupted. Check the PC and network."
 }
 var active := false
@@ -72,6 +77,7 @@ var endpoint := {}
 var epoch := -1
 var profile := 0
 var playing_profile := 0
+var _playing_app := ""
 var tab := 0
 var fields := preload("res://scripts/choice_fields.gd").new(self)
 var info := Info.new()
@@ -87,6 +93,8 @@ var _signature := ""
 var _closing := ""
 var _buttons_down := {}
 var _mouse_paused := false
+var _mouse_left := "trigger_click"
+var _repeat_until := 0
 var _devices_remote := false
 var _mouse_owner := -1
 var _physical_buttons := 0
@@ -156,6 +164,7 @@ func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	platform = plugin
 	screen.preferences.load_preferences()
 	var config: ConfigFile = get_parent().settings
+	_mouse_left = "ax_button" if str(config.get_value("pc","mouse_left","trigger_click")) == "ax_button" else "trigger_click"
 	profile = clampi(int(config.get_value("pc","profile",0)),0,3)
 	show_stats = bool(config.get_value("pc","show_stats",false))
 	screen.matte_range = Vector2(clampf(float(config.get_value("pc","background",0)),0,45)*.01,
@@ -258,7 +267,7 @@ func _panel(next: String) -> void:
 	if not visible or state == "select": _place()
 	state = next
 	offset = 0
-	screen.shade.visible = next == "controls" and not screen.matte
+	screen.shade.visible = next in ["controls","quit_stream"] and not screen.matte
 	visible = true
 	refresh()
 
@@ -283,6 +292,7 @@ func _error(code: String) -> void:
 	_panel("error")
 
 func _release_all() -> void:
+	screen.menu_shortcut.dismiss()
 	_end_corner()
 	_hide_move_handle()
 	fields.reset()
@@ -297,6 +307,7 @@ func _release_all() -> void:
 	_tap = Vector2.INF
 	_outside_ms = -1
 	_settle_until = 0
+	_repeat_until = 0
 	_hover_ms = 0
 	_grip.cancel()
 	if _first.is_finite(): screen.preview(_draft)
@@ -317,7 +328,8 @@ func _stop(next: String) -> void:
 		_finish()
 		return
 	_closing = next
-	_command("stop")
+	if next == "quit": _command("quit", {"epoch":epoch})
+	else: _command("stop")
 
 func _finish() -> void:
 	_hide_move_handle()
@@ -348,6 +360,7 @@ func _launch(item: Dictionary) -> void:
 	_scene_key = "window_" + str(get_parent().pc_window_scene()).sha256_text()
 	_restore_window()
 	playing_profile = profile
+	_playing_app = str(item.name)
 	info = Info.new()
 	var args := endpoint.duplicate()
 	args.merge({"app":int(item.id), "profile":profile, "resume":int(data.running) == int(item.id)})
@@ -373,7 +386,7 @@ func _poll(now: int) -> void:
 		var next := _closing
 		_closing = ""
 		if next == "exit": _finish()
-		elif next == "scan": _command("scan")
+		elif next in ["scan","quit"]: _command("scan")
 		else: _error(next)
 		return
 	if phase == "playing":
@@ -399,16 +412,18 @@ func _poll(now: int) -> void:
 			_send(5)
 			if now - _last_frame > 6000: _stop("display")
 		return
-	if phase in ["checking","stopping"] or state in ["manual","guide","forget"]: return
+	if phase in ["checking","stopping"] or state in ["manual","guide","forget","quit_apps"]: return
 	var key := JSON.stringify(result)
 	if key == _signature: return
 	_signature = key
 	data = result
 	if phase == "error":
+		var code := str(data.error)
+		if _closing == "quit" and code not in ["identity","unpaired","busy"]: code = "quit"
 		_closing = ""
 		screen.close()
 		_sync_room()
-		_error(str(data.error))
+		_error(code)
 	elif phase in ["scanning","list","confirm","pin","apps"]:
 		if phase != state and phase in ["confirm","pin","apps"]:
 			DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":"show","page":phase})
@@ -449,13 +464,15 @@ func _mouse_hint() -> String:
 	if _pad == Pad.REMOTE: return PAD_RETURN
 	if _pad == Pad.WAITING: return PAD_WAIT
 	if _mouse_paused: return "Mouse input paused"
-	return EYE_HINT if _input_mode=="eye" else HAND_HINT if _input_mode=="hand" else MOUSE_HINT
+	if _input_mode == "eye": return EYE_HINT
+	if _input_mode == "hand": return HAND_HINT
+	return AX_MOUSE_HINT if _mouse_left == "ax_button" else MOUSE_HINT
 
 func _window_hint() -> String:
 	if _input_mode != "controller": return I18n.t(PINCH_HINT if screen.cinema.is_empty() else "Pinch outside for menu")
-	if screen.cinema.is_empty(): return I18n.t(WINDOW_HINT)
+	if screen.cinema.is_empty(): return I18n.t(WINDOW_HINT) + "    " + I18n.t(MENU_HINT)
 	return "    ".join([I18n.t("Screen distance")+"  "+I18n.t("Grip + stick ↑ / ↓"),
-		I18n.t("Screen size")+"  "+I18n.t("Grip + stick ← / →"),I18n.t(CINEMA_HINT)])
+		I18n.t("Screen size")+"  "+I18n.t("Grip + stick ← / →"),I18n.t(MENU_HINT)])
 
 func _input_help(mode: String) -> void:
 	if _input_mode == mode: return
@@ -559,7 +576,7 @@ func tick(delta: float) -> void:
 	if not active: return
 	_route_devices(state == "live" and get_parent()._input_focused())
 	if get_parent().has_method("pc_input_mode"): _input_help(get_parent().pc_input_mode())
-	if state in ["live","controls","keyboard","settings","scene","select"]:
+	if state in ["live","controls","quit_stream","keyboard","settings","scene","select"]:
 		var was_switched: bool = screen.switched
 		var waiting: bool = screen.waiting_for_matte()
 		var issue: String = screen.present()
@@ -595,6 +612,7 @@ func tick(delta: float) -> void:
 		return
 	if passthrough_window and passthrough_window.drawing():
 		_hide_move_handle()
+		screen.menu_shortcut.dismiss()
 		return
 	if _update_move_handle(): return
 	if state == "scene":
@@ -659,6 +677,7 @@ func _take_move_handle(hand: String) -> bool:
 		"pose":target.global_transform,"key":root._menu_key(target)}
 	var anchor := target.to_global(move_handle.local)
 	if _grip.begin(hand,"trigger_click",_grip.ray_pose(ray[0],ray[1]),[item],anchor,head,target != screen and root.view_follow.enabled):
+		screen.menu_shortcut.dismiss()
 		_grip.capture["dot"] = true
 		_pointer_hand = hand
 		_last = Vector2.INF
@@ -734,6 +753,7 @@ func external_mouse(data: Dictionary) -> void:
 		_wheel_remainder = Vector2.ZERO
 		_mouse_owner = device
 	_last = Vector2.INF
+	_repeat_until = 0
 	if kind == "mouse":
 		# Android primary, secondary, middle, back, forward -> Moonlight button numbers.
 		var buttons := [1,3,2,4,5]
@@ -767,6 +787,7 @@ func _send(kind: int, x := 0, y := 0, text := "") -> void:
 
 func _move(uv: Vector2) -> void:
 	if not uv.is_finite() or state == "select" or _last == uv: return
+	_repeat_until = 0
 	_last = uv
 	var pos := Screen.Focus.map_point(uv, screen.crop)
 	_send(0, roundi(pos.x*30000), roundi(pos.y*30000))
@@ -774,6 +795,13 @@ func _move(uv: Vector2) -> void:
 func _uv(hand: String) -> Vector2:
 	if not get_parent()._input_focused(): return Vector2.INF
 	return screen.hit(get_parent()._ray(hand), (_first.is_finite() or not _buttons_down.is_empty() or _pinch!="") and hand == _pointer_hand)
+
+# A small tremor stays at the exact first click coordinates. Limit the radius
+# on both the visible crop and the PC. The host receives real down/up pairs.
+func _near_click(uv: Vector2, now: int) -> bool:
+	if _repeat_until == 0 or now > _repeat_until: return false
+	var pixels: Vector2 = screen.crop.size * Vector2(screen.pixels)
+	return ((uv - _last) * pixels).length() <= minf(DOUBLE_CLICK_RADIUS_PX, pixels.x * .008)
 
 func _stable_point(uv: Vector2, now: int) -> Vector2:
 	if not _last.is_finite(): return uv
@@ -792,8 +820,9 @@ func _stable_point(uv: Vector2, now: int) -> Vector2:
 		if _outside_ms < 0: _outside_ms = now
 		if now-_pressed_ms < DRAG_HOLD_MS or now-_outside_ms < DRAG_CONFIRM_MS: return _tap
 		_tap = Vector2.INF
+		_repeat_until = 0
 	elif _buttons_down.is_empty():
-		if now < _settle_until: return _last
+		if now < _settle_until or _near_click(uv,now): return _last
 		var motion: Vector2 = (uv-_last)*screen.crop.size*Vector2(screen.pixels)
 		if motion.length() < Browser.HOVER_DEADZONE_CSS: return _last
 	return uv
@@ -831,18 +860,57 @@ func _point_corner() -> bool:
 			screen.resize()
 		_show_corner(_corner_drag.corner,ray)
 		return true
-	# Only an outside press can start resizing. A held desktop click keeps its owner
-	# even when the pointer leaves the picture or passes over another corner.
-	if state == "live" and not screen.cinema.is_empty() and screen.visible:
-		for hand in [_pointer_hand, "left_hand" if _pointer_hand == "right_hand" else "right_hand"]:
-			var ray: Variant = root._ray(hand)
-			if ray == null or screen.hit(ray).is_finite(): continue
-			var hit := _corner_hit(ray)
-			if not hit.is_empty():
-				_show_corner(hit.corner,ray)
-				return false
-	_corners.hide()
 	return false
+
+func _point_menu(now: int, right: Variant, left: Variant) -> void:
+	var button: Node3D = screen.menu_shortcut
+	if right == null and left == null and not button.visible: return
+	var head: Variant = get_parent()._head_pose()
+	var edge: float = screen.lower_edge()
+	var distance := screen.to_global(Vector3(0,edge,0)).distance_to(head.origin if head is Transform3D else Vector3.ZERO)
+	distance = maxf(.2,distance)
+	# At minimum cinema scale the two resize corners can reach past the centre.
+	var small: bool = not screen.cinema.is_empty() and screen.size.x < .21 * distance
+	var y := edge - (.11 if small else .055) * distance
+	var bottom := -y + .055 * distance
+	button.sync(y,distance,right if screen.below_picture(right,bottom) else null,
+		left if screen.below_picture(left,bottom) else null,now)
+
+# Sample each hand once for the desktop, the cinema corners and the shortcut.
+# A held click stays with its owner, even beyond the edge of the image.
+func _screen_hover(now: int, mouse: bool) -> Vector2:
+	var root := get_parent()
+	var held := not _buttons_down.is_empty() or _first.is_finite() or _pinch != ""
+	var outside: bool = state == "live" and screen.visible and not held and not _physical_buttons
+	var shortcut := outside and _input_mode == "controller"
+	var corner := false
+	var right: Variant
+	var left: Variant
+	var uv := Vector2.INF
+	for hand in [_pointer_hand,"left_hand" if _pointer_hand=="right_hand" else "right_hand"]:
+		if held and hand != _pointer_hand: break
+		var ray: Variant = root._ray(hand)
+		if ray == null: continue
+		var hit: Vector2 = screen.hit(ray,held)
+		if hit.is_finite():
+			if not mouse or uv.is_finite(): continue
+			uv = hit
+			if hand != _pointer_hand:
+				_pointer_hand = hand
+				_last = Vector2.INF
+			continue
+		if not outside: continue
+		var resize := _corner_hit(ray)
+		if not resize.is_empty():
+			if not corner: _show_corner(resize.corner,ray)
+			corner = true
+		elif shortcut and not root._gripless(hand) and not (hand_lock and hand_lock.blocked(hand)):
+			if hand == "right_hand": right = ray
+			else: left = ray
+	if not corner: _corners.hide()
+	if shortcut: _point_menu(now,right,left)
+	elif screen.menu_shortcut.visible: screen.menu_shortcut.dismiss()
+	return uv
 
 func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 	var root := get_parent()
@@ -867,14 +935,9 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		screen.set_distance(screen.window_distance(root._head_pose()),root._head_pose())
 		return
 	if _point_corner(): return
-	if state == "live" and (_mouse_blocked() or _mouse_owner != -1): return
-	var uv := _uv(_pointer_hand)
-	if not uv.is_finite() and _buttons_down.is_empty() and not _first.is_finite() and _pinch=="":
-		var alternate := "left_hand" if _pointer_hand == "right_hand" else "right_hand"
-		uv = _uv(alternate)
-		if uv.is_finite():
-			_pointer_hand = alternate
-			_last = Vector2.INF
+	var mouse := state != "live" or not (_mouse_blocked() or _mouse_owner != -1)
+	var uv := _screen_hover(now,mouse)
+	if not mouse: return
 	if not uv.is_finite():
 		if not _buttons_down.is_empty() or _first.is_finite() or _pinch!="": _release_all()
 		screen.pointer(Vector2.INF)
@@ -905,6 +968,7 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 	if absf(axis.y) < .35: _scrolled = 0; return
 	_scrolled += axis.y * delta * 12
 	if absf(_scrolled) >= 1:
+		_repeat_until = 0
 		_send(2, clampi(int(_scrolled),-5,5))
 		_scrolled -= int(_scrolled)
 
@@ -971,6 +1035,7 @@ func press_action(hand: String, action: String) -> void:
 		if action == "trigger_click":
 			var hit := _corner_hit(ray)
 			if not hit.is_empty():
+				screen.menu_shortcut.dismiss()
 				_corner_drag = Corners.begin(screen.global_transform,screen.size,hit.corner,ray,screen.cinema.scale,screen.shape,screen.cinema)
 				if not _corner_drag.is_empty():
 					_pointer_hand = hand
@@ -978,33 +1043,44 @@ func press_action(hand: String, action: String) -> void:
 					screen.pointer(Vector2.INF)
 					_show_corner(hit.corner,ray)
 				return
-		# A controller has B/Y. Only a tracked gripless pointer can open the menu outside.
+			if screen.menu_shortcut.visible and not app._gripless(hand) and _buttons_down.is_empty() and not _physical_buttons \
+					and screen.menu_shortcut.press_pointer(hand,ray[0],ray[1],true):
+				_controls("screen_menu")
+				return
+		# Gripless pointers still open the menu anywhere outside.
 		if action == "trigger_click" and app._gripless(hand):
 			var source: String = app.pc_input_mode(hand)
 			_controls("outside","head" if source == "controller" else source)
 		return
-	# A press uses the point already displayed before squeezing the trigger.
-	var mouse_action := action in ["trigger_click","ax_button"]
-	if mouse_action and hand == _pointer_hand and _last.is_finite() and Time.get_ticks_msec() - _hover_ms <= 80:
-		if ((uv-_last)*screen.size).length() < .06: uv = _last
 	if action == "grip_click":
 		_begin_grip(hand,uv)
-	elif mouse_action:
+	elif action in ["trigger_click","ax_button"]:
 		if _mouse_blocked() or screen.matte or not _buttons_down.is_empty() or _physical_buttons: return
+		if screen.menu_shortcut.visible: screen.menu_shortcut.dismiss()
+		var controller: bool = not app._gripless(hand)
+		var left := action == (_mouse_left if controller else "trigger_click")
+		_pressed_ms = Time.get_ticks_msec()
+		if hand == _pointer_hand and _last.is_finite():
+			# Use the displayed point before squeezing. On a repeat press,
+			# let a deliberate move to another target win, even during settling.
+			if _repeat_until != 0 and _pressed_ms <= _repeat_until:
+				if controller and left and _near_click(uv,_pressed_ms): uv = _last
+			elif _pressed_ms - _hover_ms <= 80 and ((uv-_last)*screen.size).length() < .06:
+				uv = _last
 		_pointer_hand = hand
 		_mouse_owner = -1
 		_tap = uv
 		_settled = uv
-		_pressed_ms = Time.get_ticks_msec()
 		_outside_ms = -1
 		_settle_until = 0
 		_scrolled = 0
 		_move(uv)
+		_repeat_until = _pressed_ms + DOUBLE_CLICK_MS if controller and left else 0
 		if action == "trigger_click" and get_parent().has_method("pc_input_mode") and get_parent().pc_input_mode(hand) != "controller":
 			_pinch = hand
 			_pinch_clicked = false
 			return
-		var button := 3 if action == "ax_button" else 1
+		var button := 1 if left else 3
 		_buttons_down[action] = button
 		_send(1, button, 1)
 
@@ -1067,6 +1143,10 @@ func release_action(hand: String, action: String) -> void:
 		refresh()
 
 func _back(reason := "back") -> void:
+	if state == "quit_apps":
+		state = "apps"
+		refresh()
+		return
 	if _library and _library.pc_setup == self and state not in ["manual","guide","forget","confirm","pin","apps"]:
 		var menu := _library
 		leave_setup()
@@ -1082,7 +1162,7 @@ func _back(reason := "back") -> void:
 		"keyboard":
 			if ChineseInput.active(): ChineseInput.popup.navigate_back()
 			else: _live()
-		"live","settings": _controls(reason)
+		"live","settings","quit_stream": _controls(reason)
 		"controls": _warn = ""; _live()
 		"manual","guide","forget","confirm","pin","apps": _command("scan")
 		_: _stop("exit")
@@ -1208,8 +1288,21 @@ func _stream_panel() -> void:
 	var window_tip := _line(I18n.t(pad_tip) if pad_tip else _window_hint(),-.216)
 	set_label_size(window_tip,17)
 	window_tip.modulate = MUTED.lerp(window_tip.modulate,.45)
-	_row(67,"Disconnect",-.297,-.302,.515)
-	_row(1,"Continue",.297,-.302,.515,true)
+	_row(67,"Disconnect",-.387,-.302,.336)
+	_tips[67] = I18n.t("Keep the session on the PC to resume later")
+	_row(70,"Disconnect & end stream",.025,-.302,.442)
+	_row(1,"Continue",.412,-.302,.286,true)
+
+func quit_subject() -> String:
+	var app := _playing_app
+	if state == "quit_apps":
+		app = ""
+		for item in data.apps:
+			if int(item.id) == int(data.running):
+				app = str(item.name)
+				break
+	var host := str(data.get("name","PC"))
+	return host + ("  ·  " + app.replace("\n"," ") if app else "")
 
 func has_pointer_capture() -> bool:
 	return footer_captured() or not fields.capture.is_empty() or _first.is_finite() or not _grip.capture.is_empty()
@@ -1293,6 +1386,10 @@ func _window_fields() -> void:
 func _setting(key: String, value: Variant, commit := true) -> void:
 	var p: RefCounted = screen.preferences
 	match key:
+		"mouse_left":
+			if not commit or value not in ["trigger_click","ax_button"] or value == _mouse_left: return
+			_mouse_left = value
+			_save(key,_mouse_left)
 		"scale","reach","degrees":
 			var panel: Dictionary = screen.cinema
 			if key=="scale": panel.scale = float(value)*.01
@@ -1312,6 +1409,8 @@ func _setting(key: String, value: Variant, commit := true) -> void:
 		"show_stats":
 			show_stats = bool(value)
 			_save("show_stats",show_stats)
+		QiyuController.SHADOW_LIFT_KEY:
+			if commit: get_parent()._on_setting_changed(key,bool(value))
 		"alpha_keep_background":
 			if commit: get_parent()._on_setting_changed(key,bool(value))
 		DepthFullSize.KEY:
@@ -1375,15 +1474,20 @@ func _settings() -> void:
 	match tab:
 		4: _window_fields()
 		0:
-			_caption(I18n.t("Next connection"),Vector2(-.55,.095))
-			_caption("%d Mbps   ·   60 fps" % RATES[profile],Vector2(.185,.095),18,true)
+			_caption(I18n.t("Next connection"),Vector2(-.55,.112))
+			_caption("%d Mbps   ·   60 fps" % RATES[profile],Vector2(.185,.112),18,true)
+			var lift: bool = QiyuController.runtime
 			var order := [1,0,2,3]
 			for j in 4:
 				var i: int = order[j]
-				_row(10+i,PROFILES[i],(j-1.5)*.284,-.007,.264,profile==i)
-			_button(76,I18n.t("Screen style"),Vector2(0,-.126),Vector2(1.11,.08),not screen.matte,"ambient_light")
-			set_label_size(_line(I18n.t(_matte_hint() if screen.matte else _mouse_hint()),-.252),18)
-			var help := _line(_window_hint(),-.312)
+				_row(10+i,PROFILES[i],(j-1.5)*.284,.025,.264,profile==i)
+			_field("Left mouse button",{"key":"mouse_left","value":_mouse_left,"choices":[
+				{"value":"trigger_click","label":"Trigger"},{"value":"ax_button","label":"A/X"}]},-.068 if lift else -.081)
+			# Only the QIYU factory runtime draws the stream through this decode.
+			if lift: _field(QiyuController.SHADOW_LIFT_TITLE,QiyuController.shadow_lift_choice(),-.148)
+			_button(76,I18n.t("Screen style"),Vector2(0,-.233 if lift else -.18),Vector2(1.11,.08),not screen.matte,"ambient_light")
+			set_label_size(_line(I18n.t(_matte_hint() if screen.matte else _mouse_hint()),-.305 if lift else -.276),18)
+			var help := _line(_window_hint(),-.352 if lift else -.337)
 			set_label_size(help,16)
 			help.modulate = MUTED
 		1:
@@ -1446,6 +1550,10 @@ func _draw() -> void:
 	_clear_layout()
 	if state == "select": _selection_bar(); return
 	if state == "controls": _stream_panel(); return
+	if state == "quit_stream":
+		_set_backdrop(Vector2(1.22,.56))
+		Setup.new().draw(self,self)
+		return
 	if state == "settings": _settings(); return
 	_set_backdrop(Vector2(1.52,1.02))
 	Setup.new().draw(self,self)
@@ -1453,6 +1561,11 @@ func _draw() -> void:
 static func use_chinese_keyboard(model: String) -> bool:
 	var id := model.to_lower().replace(" ","").replace("-","").replace("_","")
 	return ChineseInput.quest and ChineseInput.enabled() and id in ["quest3","oculusquest3","metaquest3"]
+
+func _keyboard_setting() -> String:
+	# Use the same host and port as the paired-PC list, without putting addresses in settings.
+	var address := "%s:%d" % [endpoint.get("ip",""),int(endpoint.get("port",47989))]
+	return "keyboard_" + address.sha256_text()
 
 func _open_keyboard() -> void:
 	if state != "controls" or screen.matte: return
@@ -1464,8 +1577,9 @@ func _open_keyboard() -> void:
 	var report: Variant = get_parent().get("android_report")
 	var model := str(report.get("model","")) if report is Dictionary else ""
 	var custom := use_chinese_keyboard(OS.get_model_name() if model.is_empty() else model)
-	ChineseInput.open(self,"pc",_pc_key,_keyboard_active,func(): return "PC",true,
-		not ChineseInput.system_ime_hidden(),PcKeyboard.new(_send,custom))
+	var mac: bool = get_parent().settings.get_value("pc",_keyboard_setting(),"windows") == "mac"
+	ChineseInput.open(self,"pc",_pc_key,_keyboard_active,func(): return I18n.t("Keyboard"),true,
+		not ChineseInput.system_ime_hidden(),PcKeyboard.new(_send,custom,mac))
 
 func _keyboard_active() -> bool: return active and state == "keyboard"
 
@@ -1477,6 +1591,7 @@ func _pc_key(operation: String, value: String) -> bool:
 	if not _keyboard_active(): return false
 	match operation:
 		"close": _live()
+		"layout": _save(_keyboard_setting(),value)
 		"system_keyboard","pinyin":
 			ChineseInput.close("pc")
 			entry.begin("pc","",512,Callable(),_submit_text,Callable(),_keyboard_active,operation == "system_keyboard")
@@ -1507,6 +1622,10 @@ func _manual(key: String) -> void:
 	refresh()
 
 func _activate(target: int) -> void:
+	if state in ["quit_stream","quit_apps"]:
+		if target == 1 or target == CLOSE: _back()
+		elif target == 71: _stop("quit")
+		return
 	match target:
 		HAND_LOCK:
 			if hand_lock and active and state == "controls": hand_lock.set_locked(not hand_lock.effective())
@@ -1545,7 +1664,14 @@ func _activate(target: int) -> void:
 			_live()
 		63: _restore_window(); _live()
 		66: _open_keyboard()
-		67: _stop("scan")
+		67:
+			if state == "controls": _stop("scan")
+		70:
+			if state == "controls": _panel("quit_stream")
+			elif state == "apps" and int(data.running) > 0:
+				# Keep the current app page when cancelling the confirmation.
+				state = "quit_apps"
+				refresh()
 		68: _mode(1-screen.layout,screen.matte)
 		74: _mode(screen.layout,not screen.matte)
 		75: tab = 0; _panel("settings")

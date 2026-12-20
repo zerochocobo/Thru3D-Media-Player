@@ -8,6 +8,7 @@ const SEGMENT_MS := 360000
 const PREFETCH_MS := 20000
 const FEED_BUDGET := 40
 const SETTINGS := "danmaku"
+const RING_POSITIONS := ["around", "both", "above", "below"]
 
 var cid := ""
 var enabled := false
@@ -15,6 +16,7 @@ var mode := 0
 var density := 1
 var cover_screen := true
 var outside_only := false
+var ring_position := "around"
 var transparency := 0.0
 var menu: Node3D
 var _platform: Object
@@ -47,9 +49,16 @@ func restore(config: ConfigFile) -> void:
 	density = clampi(int(config.get_value(SETTINGS, "density", 1)), 0, 2)
 	cover_screen = bool(config.get_value(SETTINGS, "cover_screen", true))
 	outside_only = bool(config.get_value(SETTINGS, "outside_only", false))
+	# Older versions used the same switch for ring and rain.
+	ring_position = str(config.get_value(SETTINGS, "ring_position", ""))
+	if ring_position not in RING_POSITIONS: ring_position = "both" if outside_only else "around"
 	transparency = clampf(float(config.get_value(SETTINGS, "transparency", 0.0)), 0.0, 90.0)
-	_space.configure(mode, density, outside_only)
+	_configure_space()
 	_space.set_transparency(transparency)
+
+func _configure_space() -> void:
+	var rain_position := "both" if outside_only else "around"
+	_space.configure(mode, density, ring_position if mode == Space.RING else rain_position)
 
 func setting(key: String, value: Variant, config: ConfigFile) -> bool:
 	if not _platform: return false
@@ -60,34 +69,34 @@ func setting(key: String, value: Variant, config: ConfigFile) -> bool:
 			if not enabled: _cancel()
 			_failed.clear()
 			_space.recenter()
-			_reset_timeline()
 		"danmaku_mode":
 			mode = clampi(int(value), 0, 1)
 			config.set_value(SETTINGS, "mode", mode)
-			_space.configure(mode, density, outside_only)
-			_reset_timeline()
 		"danmaku_density":
 			density = clampi(int(value), 0, 2)
 			config.set_value(SETTINGS, "density", density)
-			_space.configure(mode, density, outside_only)
-			_reset_timeline()
-		"danmaku_cover_screen", "danmaku_outside_only":
-			if key == "danmaku_cover_screen":
-				cover_screen = bool(value)
-				config.set_value(SETTINGS, "cover_screen", cover_screen)
-			else:
-				outside_only = bool(value)
-				config.set_value(SETTINGS, "outside_only", outside_only)
-				_space.configure(mode, density, outside_only)
-			# The lanes may change, and a paused frame also has to obey the new screen
-			# bounds right away: lay the comments out again from those in flight.
-			_reset_timeline()
+		"danmaku_cover_screen":
+			cover_screen = bool(value)
+			config.set_value(SETTINGS, "cover_screen", cover_screen)
+		"danmaku_outside_only":
+			outside_only = bool(value)
+			config.set_value(SETTINGS, "outside_only", outside_only)
+			# A first edit in rain mode must not change the legacy ring default on restart.
+			config.set_value(SETTINGS, "ring_position", ring_position)
+		"danmaku_ring_position":
+			if str(value) not in RING_POSITIONS or value == ring_position: return false
+			ring_position = str(value)
+			config.set_value(SETTINGS, "ring_position", ring_position)
 		"danmaku_transparency":
 			if not is_finite(float(value)): return false
 			transparency = clampf(float(value), 0.0, 90.0)
 			config.set_value(SETTINGS, "transparency", transparency)
 			_space.set_transparency(transparency)
+			return true
 		_: return false
+	# Refill from cached comments at the current time, including on pause.
+	_configure_space()
+	_reset_timeline()
 	return true
 
 func snapshot() -> Dictionary:
@@ -96,7 +105,7 @@ func snapshot() -> Dictionary:
 	var flat: bool = video != null and video.get("geometry") == Space.Geometry.Geometry.FLAT
 	return {"available": _platform != null, "enabled": enabled, "mode": mode,
 		"density": density, "cover_screen": cover_screen, "outside_only": outside_only,
-		"outside_available": flat, "status": _status}
+		"ring_position": ring_position, "outside_available": flat, "status": _status}
 
 func open(platform: Object, media_cid: String) -> void:
 	close()

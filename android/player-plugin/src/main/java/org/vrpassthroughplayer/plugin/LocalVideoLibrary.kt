@@ -306,6 +306,7 @@ internal class LocalVideoLibrary(
                 .put("management_available", editable).put("modified", if (file.modified > 0) file.modified else -1)
                 .put("delete_uri", uri).put("uri", uri).put("size", file.size).put("kind", MediaKinds.fileNameKind(name))
                 .put("added", file.added).put("can_delete", canWrite && editable)
+                .put("library_cover", file.cover)
                 .put("can_rename", canWrite && editable && MediaKinds.renameableFileName(name))
                 .put("delete_reason", "File deletion permission denied")
                 .also { LocalLibraryFacts.fields(source.facts(file.path, file.modified, file.size), it) })

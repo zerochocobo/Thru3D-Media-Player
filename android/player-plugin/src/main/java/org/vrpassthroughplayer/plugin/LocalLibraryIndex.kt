@@ -327,6 +327,9 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
     private fun imageNode(id: String, type: String, tag: String) = JSONObject()
         .put("id", id).put("image_type", type).put("image_index", 0).put("image_tag", tag.take(256))
 
+    // Both views must address the same version of the same picture, including sidecar posters.
+    fun primaryImage(entry: LocalEntry) = imageNode(entry.id, "Primary", entry.poster?.tag ?: "frame-${entry.modified}-${entry.size}")
+
     private fun withImages(node: JSONObject, variants: JSONObject): JSONObject {
         node.put("image_variants", variants)
         val type = listOf("Primary", "Thumb", "Backdrop").firstOrNull { variants.has(it) }
@@ -361,7 +364,7 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
         if (entry.episode >= 0) node.put("episode_number", entry.episode)
         val variants = JSONObject()
         // Without a poster the library shows a picture from the video itself.
-        variants.put("Primary", imageNode(entry.id, "Primary", entry.poster?.tag ?: ("frame-" + entry.modified + "-" + entry.size)))
+        variants.put("Primary", primaryImage(entry))
         entry.thumb?.let { variants.put("Thumb", imageNode(entry.id, "Thumb", it.tag)) }
         (entry.backdrop ?: series?.backdrop)?.let { variants.put("Backdrop", imageNode(entry.id, "Backdrop", it.tag)) }
         return withImages(node, variants)
@@ -423,7 +426,7 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
         return withImages(node, JSONObject().put("Primary", albumCover(album)))
     }
 
-    private fun itemImage(item: LocalItem) = imageNode(itemId(item), "Primary", "art-${item.modified}-${item.size}")
+    fun itemImage(item: LocalItem) = imageNode(itemId(item), "Primary", "art-${item.modified}-${item.size}")
     private fun albumCover(album: LocalAlbum) = itemImage(album.items.first())
 
     fun detail(id: String): JSONObject {

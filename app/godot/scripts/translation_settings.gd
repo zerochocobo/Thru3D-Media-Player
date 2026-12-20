@@ -63,10 +63,13 @@ func back() -> bool:
 	finish_edit()
 	_reset_armed = false
 	if page != "home":
+		var imported: bool = page == "form" and form.draft.has("imported")
 		if page == "model": home.leave_model()
 		if page == "form": form.shut()
+		if imported:
+			form.drafts.erase(form.provider); form.draft = {}
 		if page == "settings": form.result = ""
-		page = _parent(); notice = ""; menu.scroll = 0.0; menu.choices.reset()
+		page = "file" if imported else _parent(); notice = ""; menu.scroll = 0.0; menu.choices.reset()
 		if page == "form": form.open(form.provider)
 		menu.refresh(); return true
 	leave(); menu.scroll = 0.0; menu.refresh()
@@ -260,15 +263,14 @@ func import_text(text: String) -> void:
 		notice = message % str(file.detail) if "%s" in message else message
 		return
 	if not file.is_empty():
-		file.config.mode = "llm"
-		var stored := Service.apply(file.config, file.key if file.has_key else null)
-		notice = ("The file holds your key as plain text: delete it now" if file.has_key and page == "file" else "Settings imported") if stored else ""
-		_changed(stored); return
+		page = "form"; notice = ""; menu.scroll = 0.0; menu.choices.reset()
+		form.open(str(file.config.provider), file.config, str(file.key))
+		return
 	var key := Protocol.clean_key(text)
 	if key.is_empty() or key.length() < 8 or " " in text.strip_edges():
 		notice = "No key or settings found"; return
-	notice = "Key saved"
-	_changed(Service.apply({}, key))
+	page = "form"; notice = ""; menu.scroll = 0.0; menu.choices.reset()
+	form.open(str(Service.config.provider), {}, key)
 
 func _file_path() -> String:
 	for folder: String in file_folders:

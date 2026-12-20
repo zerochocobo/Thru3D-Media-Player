@@ -1,7 +1,7 @@
 extends SceneTree
 ## A file-type switch redraws only the files in folders, recent files and cloud listings; the page
 ## must match a full redraw.
-const Library := preload("res://scripts/library_menu.gd")
+const Library := preload("res://scripts/modern_ui/library.gd")
 const Favorites := preload("res://scripts/favorite_store.gd")
 const Recent := preload("res://scripts/recent_files.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
@@ -77,7 +77,17 @@ func row_nodes(menu: Node3D) -> Dictionary:
 			if menu._row_target(button.target): nodes[str(menu.rows[index].get("uri", index))] = button.node
 	return nodes
 
+func make_library() -> Node3D:
+	var menu := Library.new()
+	if OS.get_cmdline_user_args().has("modern"):
+		menu.ui_prefs.layout = "modern"
+		menu.ui_prefs.apply_theme(ConfigFile.new())
+	return menu
+
 func side_column(menu: Node3D) -> Node:
+	if menu.ui_prefs.modern():
+		for button in menu._buttons:
+			if button.target == Library.NAV_BASE: return button.node
 	return menu._side.get_child(0) if menu._side.get_child_count() > 0 else null
 
 ## Switches through [values]; each switch must draw what a full redraw draws. [settle] finishes
@@ -111,7 +121,7 @@ func click(menu: Node3D, target: int) -> void:
 	menu.press_pointer("right_hand", origin, direction, true); menu.release_pointer("right_hand", origin, direction, true)
 
 func run() -> void:
-	var menu: Node3D = Library.new(); menu.platform = Host.new()
+	var menu := make_library(); menu.platform = Host.new()
 	menu.collections.store = Favorites.new("user://library-filter-redraw")
 	root.add_child(menu); menu.set_process(false); menu.visible = true
 	var files: Array = []
@@ -128,11 +138,11 @@ func run() -> void:
 			var previous := 0
 			for value in [1, 2, Library.BOOK_FILTER, Library.MUSIC_FILTER, 0, 2, 1, Library.BOOK_FILTER, 0]:
 				var tag := "%s/%d entries/filter %d" % [view, listing.size(), value]
-				var side: Node = menu._side.get_child(0) if menu._side.get_child_count() > 0 else null
+				var side := side_column(menu)
 				click(menu, Library.FILTER_BASE + value)
 				check(menu.media_filter == value, tag + " switches the file type")
 				var fast := page(menu)
-				var kept: bool = side != null and is_instance_valid(side) and menu._side.get_child(0) == side
+				var kept: bool = side != null and is_instance_valid(side) and side_column(menu) == side
 				menu.refresh()
 				var full := page(menu)
 				check(fast == full, tag + " draws what a full redraw draws: " + str(fast.filter(func(item): return not full.has(item)).slice(0, 3)) + " vs " + str(full.filter(func(item): return not fast.has(item)).slice(0, 3)))
@@ -161,9 +171,10 @@ func recent_and_cloud() -> void:
 	Privacy.vault = null; Privacy.configure("all")
 	var recent := Recent.new("user://library-filter-redraw-recent/%d" % Time.get_ticks_usec())
 	for i in 9: recent.opened("file:///Clips/video%d.mp4" % i, "Video %d" % i, false)
+	recent.progress("file:///Clips/video8.mp4", 85000, 500000)
 	for i in 5: recent.opened("smb://nas/Photos/photo%d.jpg" % i, "Photo %d" % i, false, "image")
 	for view in ["grid", "list"]:
-		var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
+		var menu := make_library(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 		root.add_child(menu); menu.set_process(false); menu.visible = true
 		menu.catalog = recent; menu.section = Library.Section.RECENT; menu.view_mode = view; menu.refresh()
 		carried = 0
@@ -187,7 +198,7 @@ func recent_and_cloud() -> void:
 	mixed.opened("file:///Comics/set.zip", "Set", false, "archive")
 	for view in ["list", "grid"]: reflow_planes(mixed, view)
 	var cloud := Cloud.new()
-	var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
+	var menu := make_library(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 	root.add_child(menu); menu.set_process(false); menu.attach_platform(cloud); menu.visible = true
 	menu.section = Library.Section.CLOUD; menu.view_mode = "grid"
 	var paging: RefCounted = menu.cloud_pagination
@@ -240,7 +251,7 @@ func recent_and_cloud() -> void:
 func card_actions(recent: RefCounted) -> void:
 	var world := Node3D.new(); root.add_child(world)
 	var camera := Camera3D.new(); world.add_child(camera)
-	var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
+	var menu := make_library(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 	world.add_child(menu); menu.set_process(false); menu.visible = true; menu.position.z = -1.4
 	menu.catalog = recent; menu.section = Library.Section.RECENT; menu.view_mode = "grid"; menu.refresh()
 	var capture := Capture.new(); world.add_child(capture)
@@ -295,7 +306,7 @@ func card_actions(recent: RefCounted) -> void:
 func reflow_planes(recent: RefCounted, view: String) -> void:
 	var world := Node3D.new(); root.add_child(world)
 	var camera := Camera3D.new(); world.add_child(camera)
-	var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
+	var menu := make_library(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 	world.add_child(menu); menu.set_process(false); menu.visible = true; menu.position.z = -1.4
 	menu.catalog = recent; menu.section = Library.Section.RECENT; menu.view_mode = view; menu.media_filter = 0; menu.refresh()
 	var capture := Capture.new(); world.add_child(capture)
@@ -324,11 +335,18 @@ func reflow_planes(recent: RefCounted, view: String) -> void:
 		var same: bool = menu.media_filter == value
 		var held: Array = capture.slots.filter(func(slot): return slot.used and slot.nodes.any(func(node): return is_instance_valid(node) and list.is_ancestor_of(node))).map(func(slot): return slot.index)
 		click(menu, Library.FILTER_BASE + value)
+		if menu._feature_page():
+			var row: Dictionary = menu._resume_row()
+			var action := "Browse files" if row.is_empty() else "Continue watching"
+			check(menu._banner.caption.text == menu.I18n.t(action), "Banner binding after filter %d" % value)
+			check(menu._banner.elapsed.text.is_empty() == row.is_empty(), "Banner time follows filter %d" % value)
 		check(same or held.all(func(index): return capture._partial.has(index)),
 			"%s/filter %d repaints every plane its old rows were on: %s of %s" % [view, value, capture._partial, held])
 		check(menu._list == list and not capture.geometry_dirty, "%s/filter %d reflows without regathering the menu" % [view, value])
 		var used: int = capture.slots.filter(func(slot): return slot.used).size()
-		check(not capture.dirty and (same or not capture._partial.is_empty()) and capture._partial.size() < used,
+		# Modern navigation shares the list plane. Only classic has an untouched side slot.
+		var untouched := 0 if menu.ui_prefs.modern() else 1
+		check(not capture.dirty and (same or not capture._partial.is_empty()) and capture._partial.size() <= used - untouched,
 			"%s/filter %d repaints only the planes it changed: %d of %d" % [view, value, capture._partial.size(), used])
 		repainted.append(capture._partial.size())
 		capture.update()

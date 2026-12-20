@@ -123,7 +123,7 @@ func _run() -> void:
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
 	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "dynamic_resolution", "scene_foveation", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
+	check(rows.map(func(row): return row.key) == ["ui_layout", "color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "dynamic_resolution", "scene_foveation", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
 		"Expanded groups show each setting in order")
 	var fields := {}
 	for row in rows: fields[row.key] = row
@@ -300,14 +300,27 @@ func _run() -> void:
 	QiyuController.sharp_supported = true
 	QiyuController.sharp = true
 	check(sharp_rows.call().size() == 1 and sharp_rows.call()[0].value == true and sharp_rows.call()[0].hint == "", "Sharp display is on by default")
-	check(not main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "dynamic_resolution"), "Running sharp display hides dynamic resolution")
+	var offers_dynamic := func() -> bool: return main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "dynamic_resolution")
+	check(not offers_dynamic.call(), "Running sharp display hides dynamic resolution")
 	main._on_setting_changed("qiyu_sharp", false)
 	check(sharp_rows.call()[0].value == false and sharp_rows.call()[0].hint == "Restart to apply" and QiyuController.sharp, "Sharp display waits for a restart")
 	main._on_setting_changed("qiyu_sharp", true)
 	QiyuController.sharp_supported = false
 	QiyuController.sharp = false
+	var sphere_rows := func(shown: Dictionary) -> Array: return main.recent_menu._display_rendering_rows(shown).filter(func(row): return row.get("key", "") == "yvr_vr_layer")
+	check(sphere_rows.call(main._library_settings()).is_empty(), "Sharp VR video is only offered on YVR")
+	var yvr: Dictionary = main._library_settings()
+	yvr.yvr_vr_layer_supported = true
+	check(sphere_rows.call(yvr).size() == 1 and sphere_rows.call(yvr)[0].value == 0 and sphere_rows.call(yvr)[0].hint == "", "and starts off there")
+	yvr.yvr_vr_layer_refused = true
+	check(sphere_rows.call(yvr)[0].hint == "Not supported by this headset", "A refusal is said beside it")
+	check(offers_dynamic.call(), "Other headsets keep dynamic resolution")
+	QiyuController.vr700 = true
+	check(not offers_dynamic.call(), "VR700 without sharp display hides dynamic resolution")
+	QiyuController.vr700 = false
 	var was_runtime := QiyuController.runtime
 	QiyuController.runtime = true
+	check(not offers_dynamic.call(), "The QIYU factory runtime hides dynamic resolution")
 	main.video.color_grade.apply(main.video.material)
 	check(not QiyuController.shadow_lift and is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), 1.0), "QIYU shadow lift starts off: decode only")
 	var lift_rows: Array = main.recent_menu._display_rendering_rows(main._library_settings()).filter(func(row): return row.get("key", "") == "qiyu_shadow_lift")
@@ -329,6 +342,15 @@ func _run() -> void:
 	QiyuController.linear_eye_buffer = true
 	QiyuController.apply_menu_decode()
 	check(QiyuController.menu_decode_mode() == 2, "QIYU menus are dithered in a linear eye buffer")
+	for shader in ["web_browser_page", "airplay_mirror"]:
+		var page := ShaderMaterial.new()
+		page.shader = load("res://shaders/%s.gdshader" % shader)
+		QiyuController.apply_page_decode(page)
+		check(bool(page.get_shader_parameter("decode_srgb")) and bool(page.get_shader_parameter("decode_dither")), "%s is dithered like video in a linear eye buffer" % shader)
+		QiyuController.runtime = false
+		QiyuController.apply_page_decode(page)
+		check(not bool(page.get_shader_parameter("decode_srgb")) and not bool(page.get_shader_parameter("decode_dither")), "%s stays as it is on other headsets" % shader)
+		QiyuController.runtime = true
 	QiyuController.runtime = false
 	QiyuController.apply_menu_decode()
 	check(QiyuController.menu_decode_mode() == 0, "Other headsets never decode menus")

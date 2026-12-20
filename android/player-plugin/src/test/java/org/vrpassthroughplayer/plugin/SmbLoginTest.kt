@@ -75,6 +75,48 @@ class SmbLoginTest {
         assertEquals(Login.GUEST, library().servers().single().login)
     }
 
+    /** Both identities can read metadata, but only one can read the file. */
+    private fun file(refused: Exception?, onOpen: Boolean, closed: MutableList<String>, length: Long = 9) = object : StreamSource {
+        override val size = length
+        override fun open(): StreamSource.Reader {
+            if (onOpen) refused?.let { throw it }
+            return object : StreamSource.Reader {
+                override fun read(offset: Long, buffer: ByteArray, length: Int): Int { refused?.let { throw it }; return length }
+                override fun close() { closed.add("reader") }
+            }
+        }
+    }
+
+    @Test fun aFileOnlyTheOtherIdentityMayReadIsFoundOutWhenItOpens() {
+        for (onOpen in listOf(true, false)) {
+            store.delete()
+            store.writeText(JSONArray().put(saveRequest("nas/Movies")).toString())
+            val lib = library()
+            val calls = mutableListOf<Login>(); val closed = mutableListOf<String>()
+            lib.readWithLogin(lib.servers().single(), "file") { candidate ->
+                calls.add(candidate.login)
+                val refused = if (candidate.login == Login.GUEST) SmbException(0xc0000022.toInt(), false) else null
+                file(refused, onOpen, closed).also(::checkReadable)
+            }
+            assertEquals(listOf(Login.GUEST, Login.ANONYMOUS), calls)
+            assertEquals("Every opened reader is closed", if (onOpen) 1 else 2, closed.size)
+            assertEquals("The one that can read is kept", Login.ANONYMOUS, library().servers().single().login)
+        }
+        checkReadable(file(SmbException(0xc0000022.toInt(), false), true, mutableListOf(), length = 0)) // nothing to read
+    }
+
+    @Test fun aFileNeitherMayReadStaysRefusedAndKeepsTheLogin() {
+        store.writeText(JSONArray().put(saveRequest("nas/Movies")).toString())
+        val lib = library()
+        val failure = assertThrows(SmbException::class.java) {
+            lib.readWithLogin(lib.servers().single(), "file") {
+                file(SmbException(0xc0000022.toInt(), false), true, mutableListOf()).also(::checkReadable)
+            }
+        }
+        assertEquals("access_denied", PlaybackFailure.from(failure).reason)
+        assertEquals(Login.GUEST, library().servers().single().login)
+    }
+
     @Test fun rememberedLoginSurvivesRenameButNotChangeOfHostOrUser() {
         val lib = library()
         lib.readWithLogin(guest, "shares", discovered = true) { if (!it.anonymous) throw denied() }

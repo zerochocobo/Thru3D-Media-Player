@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
 #include "res://shaders/screen_edge.gdshaderinc"
+#include "res://shaders/engine_dark_levels.gdshaderinc"
 
 uniform samplerExternalOES page;
 uniform mat4 surface_transform = mat4(1.0);
@@ -9,6 +10,8 @@ uniform vec2 page_size = vec2(1.0);
 // QIYU factory runtime: white pages come out overexposed (user reports, 2026-11-17/18).
 uniform bool decode_srgb = false;
 uniform float decode_gamma = 1.0; // QiyuController.DISPLAY_GAMMA
+// As display_dither in color_grade.gdshaderinc: PC streams lost all shadow detail without it (QIYU user, 2026-12-20).
+uniform bool decode_dither = false;
 // Browser 3D: a side-by-side pair, left eye on the left; matte keeps the producer's alpha.
 uniform bool stereo = false;
 uniform bool matte = false;
@@ -38,6 +41,8 @@ void fragment() {
 	sum /= float(taps.x * taps.y);
 	vec3 color = sum.rgb;
 	if (decode_srgb) { color = pow(max(color, vec3(0.0)), vec3(decode_gamma)); color = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color)); }
+	if (decode_dither) color = max(color + (fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, vec3(0.0));
+	if (decode_srgb) color = keep_dark_levels(color);
 	ALBEDO = color;
 	float opacity = clamp((sum.a - matte_range.x) / max(matte_range.y - matte_range.x, 0.001), 0.0, 1.0);
 	ALPHA = (matte ? opacity : 1.0) * screen_coverage(UV);

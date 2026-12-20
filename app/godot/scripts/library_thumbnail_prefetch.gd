@@ -459,7 +459,7 @@ func _finish_write(current: bool) -> void:
 			menu.directory_artwork.remember(item.folder, child)
 			if not _stage_path.is_empty(): menu._update_thumbnail_buttons()
 		else:
-			References.remember_fingerprint(_job.scope, item.identity, key, item.version, key)
+			References.remember_fingerprint(_job.scope, item.identity, key, item.version, key, 0, 0, 0, int(item.get("smb_size", -1)))
 			if item.kind == "image": menu.directory_artwork.remember(_job.scope, item)
 		if _stage_path.is_empty(): menu._update_thumbnail_buttons()
 		else: Cache.texture(key)

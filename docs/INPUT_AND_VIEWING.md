@@ -1,5 +1,13 @@
 # Input and viewing controls
 
+## Playback and streaming
+
+The headset volume stays within 0–100%. Set the current video to 0.2–5× and enable Quiet sound boost separately. Both settings follow the video. Boosting quiet dialogue can also amplify background noise.
+
+The PC keyboard remembers the Windows or Mac layout for each host. Swap the trigger and A/X assignments for left and right mouse clicks. Disconnect to keep a Sunshine session available, or confirm that it should end. The application list also offers an end-session command.
+
+On YVR, Sharp VR video is experimental and off by default. It uses composition layers for 180°, 360° and fisheye playback. Use the vertical flip option if needed. The regular rendering path remains available if the runtime rejects the layer.
+
 ## PC controls and hand pointing
 
 During PC streaming, lock hand input to avoid unintended clicks. Drag the floating keyboard into reach and use its arrows, F1–F12 and Ctrl, Alt, Win or Shift keys for repeated shortcuts. Compatible headsets can switch between system and built-in Chinese input. The control and settings pages share the footer for time, battery, scene and passthrough controls.

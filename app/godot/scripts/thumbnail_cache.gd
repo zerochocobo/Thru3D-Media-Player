@@ -4,6 +4,7 @@ extends RefCounted
 ## here opens or reads a video file. Settings > clear cache empties the directory.
 
 const Privacy := preload("res://scripts/media_privacy.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
 const References := preload("res://scripts/thumbnail_references.gd")
 ## Resolution and frame rate learned alongside the pictures share their keeping and clearing.
 const Facts := preload("res://scripts/media_facts.gd")
@@ -14,8 +15,9 @@ const SIZE := Vector2i(320, 180)
 const SHADER_2D := preload("res://shaders/thumbnail.gdshader")
 const SHADER_OES := preload("res://shaders/thumbnail_oes.gdshader")
 const KEEP_TEXTURES := 96
-const MAX_BYTES := 256 * 1024 * 1024
+const MAX_BYTES := 1024 * 1024 * 1024
 const SPECULATIVE_BYTES := 64 * 1024 * 1024
+const INDEX_BYTES := 48 * 1024 * 1024
 const INDEX_FILE := DIRECTORY + "/index.bin"
 const INDEX_PENDING := INDEX_FILE + ".pending"
 
@@ -28,6 +30,7 @@ static var _read_key := ""
 static var _read_local := false
 static var _read_result: Image
 static var _read_discard := false
+static var _read_unavailable := false
 static var _last_upload_frame := -1
 static var loaded_key := ""
 static var revision := 0
@@ -44,6 +47,7 @@ static var _index_save_generation := -1
 static var _index_save_ok := false
 static var _index_touched := false
 static var _pending_writes: Dictionary = {}
+const MAX_PENDING := 32
 static var _write_frame := -1
 enum ClearScope { NONE, NETWORK, ALL }
 static var _clear_scope := ClearScope.NONE
@@ -51,10 +55,14 @@ static var _active_clear := ClearScope.NONE
 static var _clear_local: Dictionary = {}
 static var _clear_task := -1
 static var _removed_on_clear: Array[String] = []
+static var _clear_reason := ""
+static var _active_reason := ""
+static var _cleanup := {}
+static var _cleanup_at := 0
 
 static func protect_keys(keys: Array) -> void:
 	_protected.clear()
-	for key in keys.slice(0, 32):
+	for key in keys:
 		if key is String and not key.is_empty(): _protected[path_for(key)] = true
 
 static func path_for(key: String) -> String:
@@ -87,7 +95,7 @@ static func relocate_digest(old: String, new_uri: String) -> void:
 	var record: Dictionary = _records.get(old_path.get_file(), {}).duplicate()
 	if record.is_empty(): return
 	if not Privacy.cache_allowed(new_uri):
-		_remove_file(old_path.get_file())
+		_remove_file(old_path.get_file(), "privacy_relocation")
 	elif DirAccess.rename_absolute(old_path, new_path) == OK:
 		_untrack(old_path.get_file())
 		_untrack(new_path.get_file())
@@ -136,6 +144,7 @@ static func texture_by_digest(digest: String, local: bool, can_read_disk: bool =
 
 ## Called on the render thread. A cold read owns its slot until the worker exits.
 static func poll() -> void:
+	if _cleanup_at > 0 and Time.get_ticks_msec() >= _cleanup_at: _flush_cleanup()
 	References.poll()
 	Facts.poll()
 	if not _poll_index(): return
@@ -160,8 +169,8 @@ static func poll() -> void:
 				_last_upload_frame = Engine.get_process_frames()
 				loaded_key = _read_key
 				revision += 1
-			else:
-				_remove_file(_digest_path(_read_key).get_file())
+			elif not _read_unavailable:
+				_remove_file(_digest_path(_read_key).get_file(), "invalid_jpeg")
 				_misses[_read_key] = true
 				if _misses.size() > KEEP_TEXTURES * 4: _misses.erase(_misses.keys()[0])
 		_read_result = null
@@ -175,13 +184,21 @@ static func poll() -> void:
 		_read_key = ""
 		return
 	_read_discard = false
+	_read_unavailable = false
 	_read_task = WorkerThreadPool.add_task(_read_image.bind(path))
 
 static func _read_image(path: String) -> void:
 	# Cache files are small, generated JPEGs. The worker owns its Image until joined.
 	var file := FileAccess.open(path, FileAccess.READ)
-	if not file or file.get_length() <= 0 or file.get_length() > 512 * 1024: return
-	var bytes := file.get_buffer(file.get_length())
+	if not file:
+		_read_unavailable = FileAccess.file_exists(path)
+		return
+	var length := file.get_length()
+	if length <= 0 or length > 512 * 1024: return
+	var bytes := file.get_buffer(length)
+	if bytes.size() != length:
+		_read_unavailable = true
+		return
 	var image := Image.new()
 	if image.load_jpg_from_buffer(bytes) == OK and image.get_size() == SIZE:
 		_read_result = image
@@ -225,7 +242,7 @@ static func _read_index() -> void:
 	var records: Dictionary = {}
 	var prior: Dictionary = {}
 	var saved := FileAccess.open(INDEX_FILE, FileAccess.READ)
-	if saved and saved.get_length() <= 16 * 1024 * 1024:
+	if saved and saved.get_length() <= INDEX_BYTES:
 		var parsed: Variant = saved.get_var()
 		if parsed is Dictionary: prior = parsed
 	var directory := DirAccess.open(DIRECTORY)
@@ -234,12 +251,19 @@ static func _read_index() -> void:
 			if name in ["index.bin.tmp", "index.bin.pending"] or _generated_image(name.trim_suffix(".tmp")) and name.ends_with(".tmp") or _generated_image(name.trim_suffix(".prefetch")) and name.ends_with(".prefetch"):
 				directory.remove(name)
 			if not _generated_image(name): continue
-			var file := FileAccess.open(DIRECTORY.path_join(name), FileAccess.READ)
-			if not file: continue
 			var record: Dictionary = prior[name] if prior.get(name) is Dictionary else {}
-			records[name] = {"bytes": file.get_length(), "local": bool(record.get("local", false)),
+			# Directory membership is authoritative. Reuse metadata for known JPEGs
+			# instead of opening every image before the first tile can appear.
+			var length := int(record.get("bytes", 0))
+			if length <= 0 or length > 512 * 1024:
+				var file := FileAccess.open(DIRECTORY.path_join(name), FileAccess.READ)
+				if not file: continue
+				length = file.get_length()
+			var used := int(record.get("used", 0))
+			if used <= 0: used = FileAccess.get_modified_time(DIRECTORY.path_join(name)) * 1000
+			records[name] = {"bytes": length, "local": bool(record.get("local", false)),
 				"quality": "speculative" if record.get("quality") == "speculative" else "played",
-				"used": int(record.get("used", FileAccess.get_modified_time(DIRECTORY.path_join(name)) * 1000))}
+				"used": used}
 	var ordered := records.keys()
 	ordered.sort_custom(func(a, b): return records[a].used < records[b].used)
 	_index_result = {}
@@ -287,7 +311,7 @@ static func _write_index(path: String, records: Dictionary) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if not file: return false
 	file.store_var(records)
-	var written := file.get_error() == OK and file.get_position() <= 16 * 1024 * 1024
+	var written := file.get_error() == OK and file.get_position() <= INDEX_BYTES
 	file.close()
 	return written
 
@@ -324,9 +348,30 @@ static func _untrack(name: String) -> void:
 	_records.erase(name)
 	_dirty_index()
 
-static func _remove_file(name: String) -> bool:
+## Aggregate a sweep rather than logging individual media. No identifiers, paths or digests.
+static func _note_cleanup(reason: String, scope: String, count: int, bytes: int) -> void:
+	if Privacy.mode != Privacy.ALL: return
+	var bucket := reason + "/" + scope
+	if not _cleanup.has(bucket):
+		_cleanup[bucket] = {"reason": reason, "scope": scope, "removed": 0, "removed_bytes": 0}
+	_cleanup[bucket].removed += count
+	_cleanup[bucket].removed_bytes += bytes
+	if _cleanup_at == 0: _cleanup_at = Time.get_ticks_msec() + 3000
+
+static func _flush_cleanup() -> void:
+	for details in _cleanup.values():
+		details.remaining_bytes = _disk_bytes
+		details.remaining = _records.size()
+		Log.record("thumbnail_cleanup", details)
+	_cleanup.clear()
+	_cleanup_at = 0
+
+static func _remove_file(name: String, reason: String, scope := "") -> bool:
 	var path := DIRECTORY.path_join(name)
 	if DirAccess.remove_absolute(path) != OK and FileAccess.file_exists(path): return false
+	if _records.has(name):
+		var record: Dictionary = _records[name]
+		_note_cleanup(reason, scope if not scope.is_empty() else ("local" if record.local else "network"), 1, int(record.bytes))
 	_untrack(name)
 	_textures.erase(path)
 	var digest := name.get_basename()
@@ -373,7 +418,16 @@ static func store_encoded(key: String, jpg: PackedByteArray, speculative: bool =
 		var picture := Image.new()
 		return store(key, picture, speculative) if picture.load_jpg_from_buffer(jpg) == OK else false
 	if _index_task >= 0 and not WorkerThreadPool.is_task_completed(_index_task):
-		if _pending_writes.size() >= 16 and not _pending_writes.has(key): return false
+		# Keep space for pictures the user actually opens during a cold index scan.
+		if not _pending_writes.has(key) and _pending_writes.size() >= (16 if speculative else MAX_PENDING):
+			if speculative: return false
+			var replaced := false
+			for queued in _pending_writes.keys():
+				if _pending_writes[queued].speculative:
+					_pending_writes.erase(queued)
+					replaced = true
+					break
+			if not replaced: return false
 		if speculative and _pending_writes.has(key) and not _pending_writes[key].speculative: return false
 		_pending_writes[key] = {"bytes": jpg, "speculative": speculative}
 		return true
@@ -444,7 +498,7 @@ static func _evict(bytes: int, speculative_only: bool, keep: String, max_images:
 		var path := DIRECTORY.path_join(name)
 		var record: Dictionary = _records[name]
 		if path == keep or _protected.has(path) or (speculative_only and record.quality != "speculative"): continue
-		if _remove_file(name): bytes -= int(record.bytes)
+		if _remove_file(name, "prefetch_eviction" if record.quality == "speculative" else "capacity"): bytes -= int(record.bytes)
 
 ## Fills SIZE. Cropped (the default), every picture fills the tile from its centre, panoramas too.
 ## With [member whole] (Settings, "Preview shape") nothing is cropped: an upright poster or folder
@@ -498,12 +552,13 @@ static func usage(include_metadata: bool = false) -> Vector2i:
 static func clearing() -> bool:
 	return _clear_scope != ClearScope.NONE or _clear_task >= 0 or References.clearing()
 
-static func clear_in_background(network_only: bool = false, known_local: Array[String] = []) -> void:
+static func clear_in_background(network_only: bool = false, known_local: Array[String] = [], reason := "cache_clear") -> void:
 	var scope := ClearScope.NETWORK if network_only else ClearScope.ALL
 	if scope <= _active_clear or scope <= _clear_scope: return
 	clear_memory()
 	Facts.clear(network_only)
 	_clear_scope = scope
+	_clear_reason = reason
 	for uri in known_local:
 		if Privacy.is_local(uri): _clear_local[path_for(uri).get_file()] = true
 	References.clear(network_only)
@@ -516,6 +571,7 @@ static func _poll_clear() -> void:
 		if not WorkerThreadPool.is_task_completed(_read_task): return
 		_discard_cold_read()
 	_active_clear = _clear_scope
+	_active_reason = _clear_reason
 	_clear_scope = ClearScope.NONE
 	for name: String in _clear_local:
 		if _records.has(name):
@@ -535,8 +591,12 @@ static func _erase_jpegs(records: Dictionary, scope: ClearScope) -> void:
 static func _finish_clear() -> void:
 	WorkerThreadPool.wait_for_task_completion(_clear_task)
 	_clear_task = -1
-	_active_clear = ClearScope.NONE
+	var before := _disk_bytes
 	for name in _removed_on_clear: _untrack(name)
+	_note_cleanup(_active_reason, "network" if _active_clear == ClearScope.NETWORK else "all",
+		_removed_on_clear.size(), before - _disk_bytes)
+	_active_clear = ClearScope.NONE
+	_flush_cleanup()
 	_removed_on_clear.clear()
 	_index_save_at = maxi(1, Time.get_ticks_msec())
 
@@ -611,6 +671,14 @@ static func clear_memory() -> void:
 static func finish() -> void:
 	if _index_task >= 0: _ensure_index()
 	if clearing(): _wait_for_clear()
+	# A rapid close can precede the next render tick. Never drop accepted
+	# played pictures, and never resurrect a cache after a privacy clear.
+	for key in _pending_writes.keys():
+		var pending: Dictionary = _pending_writes[key]
+		if not pending.speculative and Privacy.cache_allowed(key):
+			store_encoded(key, pending.bytes)
+	_pending_writes.clear()
+	_flush_cleanup()
 	_discard_cold_read()
 	if _index_save_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_index_save_task)
@@ -634,7 +702,7 @@ static func forget(uri: String) -> void:
 	_pending_writes.erase(uri)
 	forget_digest(uri.sha1_text())
 
-static func forget_digest(digest: String, forget_references: bool = true) -> void:
+static func forget_digest(digest: String, forget_references: bool = true, reason := "forget", scope := "") -> void:
 	if not _valid_digest(digest): return
 	_ensure_index()
 	_invalidate(digest)
@@ -642,5 +710,5 @@ static func forget_digest(digest: String, forget_references: bool = true) -> voi
 		if key.sha1_text() == digest: _pending_writes.erase(key)
 	_private_images.erase(digest)
 	_private_speculative.erase(digest)
-	_remove_file(_digest_path(digest).get_file())
+	_remove_file(_digest_path(digest).get_file(), reason, scope)
 	if forget_references: References.forget_digest(digest)

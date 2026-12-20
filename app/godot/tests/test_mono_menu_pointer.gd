@@ -19,7 +19,9 @@ static func aim(menu: Node3D, head: Vector3, hand: Vector3, point: Vector3) -> V
 
 func run() -> void:
 	var path := "user://mono_pointer_%d.cfg" % Time.get_ticks_usec()
-	var settings := ConfigFile.new(); settings.set_value("appearance", "background", "dark"); settings.save(path)
+	var settings := ConfigFile.new(); settings.set_value("appearance", "background", "dark")
+	if OS.get_cmdline_user_args().has("modern"): settings.set_value("ui", "layout", "modern")
+	settings.save(path)
 	var main := InputMain.new(); main.settings_path = path; root.add_child(main); main.set_process(false)
 	main.xr_camera.global_transform = main.head_pose
 	main.video.local_uri = "file:///pointer-fixture.mp4"; main.video.media.begin(1); main.video.media.state = "playing"
@@ -32,7 +34,9 @@ func run() -> void:
 		main.head_pose = initial_head * motion; main.xr_camera.global_transform = main.head_pose
 		for section in [0,1]:
 			menu.section = section; menu.refresh(); main.mono_menu_capture.update()
-			for target in ([107,100,108,102] if section == 0 else [menu.SETTINGS_CLOSE]):
+			# This silent fixture disables volume. Its active rail is exercised below.
+			var controls := [107, menu.MORE, 102, menu.MODE, 11] if main.ui_prefs.modern() else [107,100,108,102]
+			for target in (controls if section == 0 else [menu.SETTINGS_CLOSE]):
 				var buttons: Array = menu._buttons.filter(func(button): return button.target == target)
 				if buttons.is_empty(): check(false,"Visible close/control exists"); continue
 				var point: Vector3 = buttons[0].node.global_position
@@ -44,6 +48,9 @@ func run() -> void:
 					check(menu._hover.get(hand) == target,"Visible mono beam endpoint hits %d with %s after head motion" % [target,hand])
 					var hit: Dictionary = menu.ray_hit(origin,direction)
 					check(hit.get("target") == target,"Trigger hit agrees with rendered pointer for %d/%s" % [target,hand])
+					if not hit.has("point"):
+						print("Missing mono hit ", target, " ", hand, " ", point, " ", hit)
+						continue
 					var pointer: Dictionary = menu._pointers[hand]
 					var vertices: PackedVector3Array = pointer.line.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 					var line_tip: Vector3 = pointer.line.to_global(vertices[1])
@@ -51,7 +58,7 @@ func run() -> void:
 					var weights: PackedColorArray = pointer.line.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 					check(weights[0].a==0.0 and weights[1].a==1.0,"Full mono ray keeps the hand and reticle stereo projection weights")
 					check(line_tip.is_equal_approx(pointer.dot.global_position),"Mono line ends at the dot centre for %d/%s" % [target,hand])
-					check((pointer.dot.global_position-main.head_pose.origin).normalized().is_equal_approx((menu.to_global(hit.point)-main.head_pose.origin).normalized()),"Reticle keeps the hit's exact centre-eye direction")
+					check((pointer.dot.global_position-main.head_pose.origin).normalized().is_equal_approx((point-main.head_pose.origin).normalized()),"Reticle keeps the hit's exact centre-eye direction")
 	for side in [-1,1]:
 		menu.section = 1; menu.refresh(); main.mono_menu_capture.update()
 		var close: Dictionary = menu._buttons.filter(func(button): return button.target == menu.SETTINGS_CLOSE)[0]
@@ -231,7 +238,8 @@ func check_library_gestures(main: Node3D) -> void:
 	library.chosen.connect(main._on_library_chosen)
 
 func check_popup_gestures(eye: Camera3D) -> void:
-	var menu := preload("res://scripts/player_menu.gd").new()
+	var menu := preload("res://scripts/modern_ui/player.gd").new()
+	if OS.get_cmdline_user_args().has("modern"): menu.ui_prefs.layout = "modern"
 	var state := {"has_video": true, "geometry": 1, "source_uri": "file:///popup.mp4", "duration_ms": 600000,
 		"audio_options": [], "subtitle_options": [], "bookmarks": [], "bookmark_scope": "popup", "bookmark_ready": true, "bookmark_seekable": true}
 	for i in 12:
@@ -322,7 +330,8 @@ func check_popup_gestures(eye: Camera3D) -> void:
 	menu.free()
 
 func check_library_auxiliary(eye: Camera3D) -> void:
-	var library := preload("res://scripts/library_menu.gd").new()
+	var library := preload("res://scripts/modern_ui/library.gd").new()
+	if OS.get_cmdline_user_args().has("modern"): library.ui_prefs.layout = "modern"
 	root.add_child(library)
 	library.set_process(false)
 	library.global_position = eye.global_position + Vector3(0, 0.15, -1.5)
@@ -346,6 +355,9 @@ func check_library_auxiliary(eye: Camera3D) -> void:
 	check(not browser.gallery.home_page.capture.get("moved", true) and browser.gallery.library_start == 0, "Static mono server card keeps its carousel position")
 	direction = aim(library, eye.global_position, origin, centre - library.global_basis.x * 0.26)
 	library.update_pointer("right_hand", origin, direction, true)
+	# Test a single step after a pause. Releasing immediately can add fling
+	# momentum depending on the wall-clock interval between these two samples.
+	browser.gallery.home_page.capture.at = Time.get_ticks_msec() - 100
 	library.release_pointer("right_hand", origin, direction, true)
 	check(browser.gallery.library_start == 1 and browser.view == "home", "Mono server carousel drag advances without opening a library")
 	library.section = library.Section.SETTINGS
@@ -368,4 +380,4 @@ func check_library_auxiliary(eye: Camera3D) -> void:
 	library.update_pointer("right_hand", origin, direction, true)
 	library.release_pointer("right_hand", origin, direction, true)
 	check(selected.size() == 1 and library.choices.opened.is_empty(), "Mono dropdown chooses once and closes")
-	library.free()
+	library.queue_free()

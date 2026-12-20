@@ -86,6 +86,8 @@ internal data class PlaybackFailure(
                 // own cache file, shown as "file not found" for a local video that was there).
                 chain.any { noSpace(it) } -> "storage_full"
                 SmbClientPolicy.needsCredentials(error) -> "access_denied"
+                // A file moved away on the share; the panel said "no specific cause".
+                smb != null && SmbClientPolicy.missing(smb) -> "not_found"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
                 typed is SSLException -> "tls_failed"

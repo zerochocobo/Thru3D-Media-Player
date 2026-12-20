@@ -25,6 +25,11 @@ internal object SmbClientPolicy {
             0xC0000224.toInt(), /* PASSWORD_MUST_CHANGE */ 0xC0000234.toInt()) /* ACCOUNT_LOCKED_OUT */
     }
 
+    /** The server answered that the file, its folder or the share is not there. */
+    fun missing(error: SmbException): Boolean = error.ntStatus in setOf(
+        0xC0000034.toInt(), /* OBJECT_NAME_NOT_FOUND */ 0xC000003A.toInt(), /* OBJECT_PATH_NOT_FOUND */
+        0xC000000F.toInt(), /* NO_SUCH_FILE */ 0xC00000CC.toInt()) /* BAD_NETWORK_NAME */
+
     /** Accept a server or a direct share (including Windows UNC form). */
     fun address(value: String): String {
         val normalized = value.trim().replace('\\', '/').removePrefix("smb://").trim('/')

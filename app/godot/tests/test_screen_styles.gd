@@ -22,6 +22,8 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory)
 	var settings := ConfigFile.new()
 	settings.set_value("appearance","background","dark")
+	var modern := OS.get_cmdline_user_args().has("modern")
+	if modern: settings.set_value("ui","layout","modern")
 	settings.set_value("video","ambient_light",true)
 	settings.set_value("video","ambient_soft_edge",true)
 	settings.set_value("video","ambient_range",65.0)
@@ -31,6 +33,7 @@ func run() -> void:
 	settings.save(main.settings_path)
 	root.add_child(main)
 	await process_frame
+	check(main.ui_prefs.modern() == modern, "Exercise requested screen style layout")
 	main._update_passthrough_relight(.016)
 	var style := main.screen_style
 	var video: Node3D = main.video
@@ -161,20 +164,38 @@ func _scene_notices(menu: Node) -> void:
 		var fixed := scene in ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]
 		var cinema := scene in ["cinema", "private_beach"]
 		menu.refresh()
-		for target in 2:
+		for target in ui.SCOPE.size():
 			menu._activate(ui.TARGET + target)
 			for tab in 4:
 				menu._activate(ui.TAB + tab)
-				var expected := false if tab == 2 else cinema if target == 1 else fixed
+				var expected: bool = cinema if tab == 2 else [fixed, cinema, false][target]
 				var message: String = ui.notice(menu)
 				check((not message.is_empty()) == expected, "%s tab %d scope %d gives the right restriction" % [scene, tab, target])
 				if expected:
 					check(menu._labels.any(func(label): return label.text == message), "Visible, untruncated notice in " + scene)
+				if tab == 2:
+					check(menu._buttons.any(func(b): return b.target == ui.CARD) == (not cinema), "Show ordinary light cards only outside the hall and beach")
+					check(menu._buttons.any(func(b): return b.target == menu.ADJUST and b.enabled) == cinema, "Offer scene adjustments in place of cards")
+					if cinema:
+						var sent := []
+						var collect := func(op, _data): sent.append(op)
+						menu.command.connect(collect)
+						menu._activate(ui.CARD+1)
+						menu._choice_changed("style_light_mode","breathing")
+						menu.command.disconnect(collect)
+						check(sent.is_empty(), "Stale light controls cannot change saved preferences")
+		if cinema:
+			menu._activate(ui.TAB+2)
+			menu._activate(menu.ADJUST)
+			check(menu.view == "adjust", "Light shortcut opens " + scene + " settings")
+			menu.styles.enter(menu)
 	state.choice = "cinema"
 	state.scene_import = {"active":"my-room"}
-	menu.refresh()
-	check(ui.notice(menu).is_empty(), "Imported scenes do not inherit the previous built-in screen's restriction")
+	menu._activate(ui.TAB+2)
+	check(ui.notice(menu).is_empty() and menu._buttons.any(func(b): return b.target == ui.CARD),
+		"Imported scenes do not inherit the previous built-in screen's restriction")
 	menu.state_provider = provider
+	menu.refresh()
 
 func _cutouts(main: Node, menu: Node) -> void:
 	var player: Node = main.video
