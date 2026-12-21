@@ -52,6 +52,12 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <!-- A second Godot instance needs its own process. No external launch or URI grants. -->
+        <activity android:name="org.vrpassthroughplayer.plugin.WindowPlaybackActivity"
+            android:exported="false" android:process=":window_playback"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode|navigation"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <!-- Restart helper: its own process and task, so it outlives the old instance it replaces. -->
         <activity android:name="org.vrpassthroughplayer.plugin.RelaunchActivity"
             android:exported="false" android:process=":relaunch" android:taskAffinity=":relaunch"

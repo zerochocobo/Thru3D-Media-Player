@@ -2780,7 +2780,7 @@ func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _track
 		_volume_hand = ""
 
 func _bar_key() -> String:
-	return str(_state.get("subtitle_search_revision", 0)) + ":" + _bar_content_key()
+	return str(_state.get("subtitle_search_revision", 0), ":", _state.get("window_playback_available", false), ":", _bar_content_key())
 
 func _bar_content_key() -> String:
 	return str([_state.get("danmaku", {}), _state.get("hand_lock_available", false), _state.get("subtitle_encoding_row", {}), _state.get("audio_play_during_video", false), _state.get("audio_current", ""), _state.get("audio_title", ""), _state.get("audio_paused", true), _state.get("audio_active", false),
@@ -3704,6 +3704,12 @@ func _activate(target: int) -> void:
 		if not _state.get("has_video", false) or not _state.get("pip_available", true): return
 		var opened := _pip_open
 		_reset_navigation(); _pip_open = not opened; refresh(); return
+	if target == PipControls.WINDOW:
+		if not _pip_open or not _state.get("window_playback_available", false): return
+		_reset_navigation()
+		refresh()
+		action_requested.emit("window_playback")
+		return
 	if target == PIP_ADD:
 		var slot := PipControls.next_slot(_state)
 		if slot > 0: action_requested.emit("pip_slot_%d" % slot)

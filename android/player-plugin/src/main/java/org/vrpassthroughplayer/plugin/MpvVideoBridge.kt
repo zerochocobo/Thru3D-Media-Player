@@ -894,6 +894,17 @@ internal class MpvVideoBridge(
     fun shareUrl(id: Int): String = sessions[id]?.takeIf(::active)?.host?.networkLease
         ?.takeIf { it.startsWith("http://127.0.0.1:") }.orEmpty()
 
+    /** Borrow only the active session's input. The immersive host owns the SMB lease. */
+    fun windowSource(id: Int): String? {
+        val host = sessions[id]?.takeIf(::active)?.host ?: return null
+        if (host.closing || host.handle <= 0 || host.discInput) return null
+        return when {
+            host.uri.startsWith("smb://") -> shareUrl(id).ifEmpty { null }
+            host.uri.startsWith("file://") || host.uri.startsWith("content://") -> host.uri
+            else -> null
+        }
+    }
+
     /** A nonblocking snapshot, also available while source resolution/ISO probing is on the worker. */
     fun loadingStatus(id: Int): String {
         val session = sessions[id]?.takeIf(::active) ?: return ""

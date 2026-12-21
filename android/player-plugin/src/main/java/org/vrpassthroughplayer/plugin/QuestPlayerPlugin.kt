@@ -1199,6 +1199,33 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** JSON with the opened disc's titles and the playing playlist; empty for other media. */
     @UsedByGodot fun mpv_disc_titles(id: Int): String = if (closed.get()) "" else mpv.discTitles(id)
     @UsedByGodot fun mpv_share_url(id: Int): String = if (closed.get()) "" else mpv.shareUrl(id)
+
+    private val windowPending = AtomicBoolean(false)
+    private val windowResult = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    @UsedByGodot fun window_playback_available(id: Int): Boolean =
+        !closed.get() && is_space_pro() && !windowPending.get() && mpv.windowSource(id) != null
+
+    @UsedByGodot fun window_playback_open(id: Int, title: String, position: Long, playing: Boolean,
+                                          muted: Boolean, speed: Double, language: String): Boolean {
+        val host = activity ?: return false
+        if (!window_playback_available(id)) return false
+        val source = mpv.windowSource(id) ?: return false
+        if (!windowPending.compareAndSet(false, true)) return false
+        host.runOnUiThread {
+            runCatching {
+                check(!host.isFinishing && !host.isDestroyed && mpv.windowSource(id) == source)
+                WindowPlaybackActivity.open(host, source, title.take(512), position, playing, muted, speed, language)
+            }.onFailure { windowResult.set("{}") }
+        }
+        return true
+    }
+
+    @UsedByGodot fun window_playback_poll(): String {
+        val result = windowResult.getAndSet(null) ?: return ""
+        windowPending.set(false)
+        return result
+    }
     /** The HDMV menu session's navigation state JSON. */
     @UsedByGodot fun mpv_disc_menu_state(): String = if (closed.get()) "{\"active\":false}" else MpvSourceNative.discMenuState()
     /** 24 bytes of little-endian int32 x, y, w, h, plane w, plane h, then premultiplied RGBA w*h; empty when unchanged. */
@@ -1615,6 +1642,16 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
             grantResults != null && grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED })
     }
     override fun onMainActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == WindowPlaybackActivity.REQUEST && windowPending.get()) {
+            val result = JSONObject()
+            if (resultCode == android.app.Activity.RESULT_OK && data != null) {
+                result.put("position", data.getLongExtra("position", -1L))
+                result.put("playing", data.getBooleanExtra("playing", false))
+                result.put("muted", data.getBooleanExtra("muted", false))
+            }
+            windowResult.set(result.toString())
+            return
+        }
         if (!closed.get()) { sources.onActivityResult(requestCode, resultCode, data); picker.result(requestCode, resultCode, data) }
     }
 

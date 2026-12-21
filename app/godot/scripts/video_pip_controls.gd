@@ -3,6 +3,7 @@ extends RefCounted
 const SLOT := 998010
 const CLOSE := 998020
 const ADD := 998030
+const WINDOW := 998031
 const I18n := preload("res://scripts/i18n.gd")
 var _menu: WeakRef
 var _faces: Array[Dictionary] = []
@@ -64,4 +65,11 @@ func draw() -> void:
 		icon.visible = false
 		menu._tips[SLOT + slot] = I18n.t("Close window %d") % slot
 		_faces.append({"slot": slot, "number": caption, "icon": icon})
+	if menu._state.get("window_playback_available", false):
+		# Leave the original slot positions intact, including a customized toolbar.
+		var offset := width * 0.5 + 0.14
+		var side := 1 if x <= 0.0 else -1
+		menu._button(WINDOW, I18n.t("Window playback"), Vector2(x + side * offset, 0.33),
+			Vector2(0.244, 0.085), true, "", true)
+		menu._fit_caption(menu._buttons.back(), 20)
 	update()

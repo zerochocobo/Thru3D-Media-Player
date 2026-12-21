@@ -364,6 +364,8 @@ var cast_session := preload("res://scripts/cast_session.gd").new()
 var airplay_session: Node3D
 var _external_video_uri := ""
 var _external_video_poll_ms := 0
+var _window_playback_session := -1
+var _window_was_playing := false
 var player_menu: Node3D
 var settings := ConfigFile.new()
 var shader_warmup: Node
@@ -427,6 +429,7 @@ var _vr_release_guard := {}
 var controlled_request := 0
 var controlled_report: Dictionary = {}
 var controlled_status := "Controlled decoder probe not run"
+var _window_instance := false
 
 func _init() -> void:
 	stick_controls.suspended.connect(seek_feedback.cancel_preview)
@@ -435,6 +438,13 @@ func _create_video_display() -> Node3D:
 	return Video.new()
 
 func _ready() -> void:
+	# Export templates disable command-line scene overrides. Route the private 2D
+	# activity before initializing XR, history, networking or session tracking.
+	if OS.get_name() == "Android" and OS.get_cmdline_user_args().has("--window-playback"):
+		_window_instance = true
+		process_mode = PROCESS_MODE_DISABLED
+		get_tree().change_scene_to_file.call_deferred("res://scenes/window_playback.tscn")
+		return
 	preload("res://scripts/session_usage.gd").start()
 	# Android frees the plugin before any _exit_tree runs; see app_teardown.gd.
 	preload("res://scripts/app_teardown.gd").install(get_tree())
@@ -3088,6 +3098,7 @@ func _process_main(delta: float) -> void:
 	_guard_alpha_rate(delta)
 	cast_session.tick()
 	if is_instance_valid(airplay_session): airplay_session.tick()
+	_poll_window_playback()
 	_poll_external_video()
 	_tick_window_passthrough()
 	if _vr_passthrough_active():
@@ -5584,6 +5595,38 @@ func _prepare_cast_switch() -> void:
 	_grab.clear(); interface_move.cancel(); stick_controls.suspend()
 	photo_hands.cancel(); photo_swipe.cancel(); memory_swipe.cancel()
 
+func _window_playback_available() -> bool:
+	return _pico_build and video != null and not photo_active and video.cast_token == 0 \
+		and _window_playback_session < 0 and video.media.accepts(video.media.session_id) \
+		and video.captures.recording.is_empty() and video.pip_available() \
+		and PlatformMethods.supports(platform_plugin, "window_playback_available") \
+		and platform_plugin.window_playback_available(video.media.session_id)
+
+func _open_window_playback() -> void:
+	if not _window_playback_available(): return
+	_window_was_playing = video.requested_play
+	_window_playback_session = video.media.session_id
+	video.pause_playback()
+	if not platform_plugin.window_playback_open(_window_playback_session, video.display_name,
+			video.control.display_position_ms(), _window_was_playing, video.audio_muted, video.playback_speed, I18n.language):
+		_window_playback_session = -1
+		if _window_was_playing: video.toggle_play()
+
+func _poll_window_playback() -> void:
+	if _window_playback_session < 0 or not _input_focused() or _background_app_paused: return
+	var response: String = platform_plugin.window_playback_poll()
+	if response.is_empty(): return
+	var session := _window_playback_session
+	_window_playback_session = -1
+	if not video or photo_active or not video.media.accepts(session): return
+	var result: Variant = JSON.parse_string(response)
+	if not result is Dictionary: result = {}
+	if int(result.get("position", -1)) >= 0:
+		video.seek_absolute(int(result.position))
+		if not video.system_volume.supported() and result.muted != video.audio_muted: video.toggle_mute()
+	if video.requested_play != result.get("playing", _window_was_playing): video.toggle_play()
+	if player_menu.visible: player_menu.refresh()
+
 func _poll_external_video() -> void:
 	if _vr_passthrough_active(): return
 	if not video or not recent_menu or not _input_focused() or Time.get_ticks_msec() < _external_video_poll_ms: return
@@ -7886,6 +7929,9 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 func _on_menu_action(operation: String) -> void:
 	if screen_edit_lock.guard(operation): return
 	if _vr_passthrough_active(): return
+	if operation == "window_playback":
+		_open_window_playback()
+		return
 	if operation.begins_with("pip_focus_") and video and not photo_active:
 		video.pip.focus(operation.trim_prefix("pip_focus_").to_int()); return
 	if operation.begins_with("pip_slot_") and video and not photo_active:
@@ -8222,6 +8268,7 @@ func _save_audio_preferences() -> void:
 	settings.save(settings_path)
 
 func _exit_tree() -> void:
+	if _window_instance: return
 	PointerRay.hand_starts.clear()
 	_cottage_screen.detach(settings, settings_path)
 	ThumbnailCache.finish()
@@ -8489,6 +8536,7 @@ func _menu_state() -> Dictionary:
 	result["pip_count"] = video.pip.windows.size()
 	result["pip_slots"] = video.pip.windows.keys()
 	result["pip_available"] = video.pip_available()
+	result["window_playback_available"] = _window_playback_available()
 	result.merge(video.dual_subtitles.snapshot())
 	result.merge(video.narration.snapshot())
 	result.merge(video.listening.snapshot())
@@ -12011,6 +12059,7 @@ func _finish_app(restart: bool, trial: bool = false) -> bool:
 var _focus_in_deferred := false
 
 func _notification(what: int) -> void:
+	if _window_instance: return
 	# Godot sends FOCUS_IN from the render thread's event queue before the EGL context is current
 	# again: a menu rebuilt here would get GPU buffers 0 and crash the next draw.
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and not _focus_in_deferred:
