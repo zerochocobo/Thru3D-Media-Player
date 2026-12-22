@@ -15,6 +15,7 @@ struct Shape {
     XrCompositionLayerCylinderKHR cylinder{};
     XrCompositionLayerEquirect2KHR equirect{};
     int type = 0;
+    bool swapEyes = false;
     void* address() { return type == 1 ? static_cast<void*>(&cylinder) : type == 2 ? static_cast<void*>(&equirect) : static_cast<void*>(&quad); }
 };
 // The three layer structures share their leading members (flags, space, visibility, image, pose).
@@ -110,8 +111,9 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jclass, jint id, jlong space, jfloatArray values) {
     auto* layer = slot(id);
     const auto count = values ? env->GetArrayLength(values) : 0;
-    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17)) return 0;
-    std::array<float, 17> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
+    // Optional field 17 is the eye order of an already packed desktop.
+    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17 && !(count == 18 && id == 8))) return 0;
+    std::array<float, 18> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
     if (env->ExceptionCheck()) return 0;
     for (auto f : v) if (!std::isfinite(f)) return 0;
     if (v[7] <= 0 || v[8] <= 0 || !quest::image_rect_valid(v.data() + 9, layer->width, layer->height)) return 0;
@@ -125,6 +127,7 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jc
     if (type == 2 && (v[7] / radius > kPi * 2 || v[8] / radius > kPi)) return 0;
     auto& shape = layer->whole;
     shape = {}; shape.type = type;
+    shape.swapEyes = v[17] == 1.0f;
     shape.quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
     shape.quad.size = {v[7], v[8]};
     shape.cylinder.type = XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR;
@@ -166,7 +169,7 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_updateEye(JNIEnv* env,
         even = rect.extent.width % 2 == 0;
         target.eyeVisibility = eye == 1 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
         rect.extent.width /= 2;
-        rect.offset.x += (eye - 1) * rect.extent.width;
+        rect.offset.x += (shape.swapEyes ? 2 - eye : eye - 1) * rect.extent.width;
     });
     return even ? static_cast<jlong>(reinterpret_cast<uintptr_t>(shape.address())) : 0;
 }

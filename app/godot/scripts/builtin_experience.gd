@@ -32,6 +32,10 @@ func _notification(what: int) -> void:
 func prepare() -> void:
 	if _task == -1 and not _catalog.is_empty(): _task = WorkerThreadPool.add_task(_prepare, false, "Experience files")
 
+## The home page must stay interactive while the first private copy is being made.
+func preparing() -> bool:
+	return _task >= 0 and not WorkerThreadPool.is_task_completed(_task)
+
 func _finish() -> void:
 	prepare()
 	if _task >= 0: WorkerThreadPool.wait_for_task_completion(_task); _task = -2
@@ -60,7 +64,7 @@ func entries(language: String, books: bool) -> Array:
 		var uri := file_uri(path) if not path.is_empty() else ""
 		result.append({"title": item.title.get(language, item.title.en), "kind": item.kind,
 			"uri": uri, "size": _catalog.files[file].size, "enabled": not uri.is_empty(),
-			"experience_thumbnail": item.thumbnail, "experience_action": item.get("experience", "")})
+			"experience_id": item.id, "experience_thumbnail": item.thumbnail, "experience_action": item.get("experience", "")})
 	return result
 
 func thumbnail(file: String) -> Texture2D:

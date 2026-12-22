@@ -31,6 +31,11 @@ class ReturnVideo extends Video:
 
 class ProjectionHost extends ModeFixture.Host:
 	var projection := {}
+	var lower_available := false
+	func web_video_fallback(_uri: String) -> bool:
+		if not lower_available: return false
+		lower_available = false
+		return true
 	func web_video_projection(_uri: String) -> String: return JSON.stringify(projection)
 
 var checks := 0
@@ -306,4 +311,43 @@ func format_checks() -> void:
 		player.open_library(uri, "Video", {"web_handoff": true, "web_fullscreen": true})
 		check(player.geometry == format[0] and player.stereo_sbs == (format[1] != 0) and player.top_bottom == format[2],
 			"Source metadata selects VR180/360 and mono/LR/TB correctly: " + str(format))
+	player.close_video()
+	var sample := "https://www.youtube.com/watch?v=2gO7I5bSrhw"
+	host.projection = {"version": 1, "source": "selected_stream_container", "kind": "mesh",
+		"geometry": 1, "stereo_mode": 2, "meshes": [{"indices": [0, 1, 2],
+		"vertices": [-1, 0, -1, 0, 0, 1, 0, -1, 1, 0, 0, 1, -1, 0.5, 1]}]}
+	var old := {"geometry": 1, "stereo_sbs": false, "swap_eyes": false, "alpha_requested": false,
+		"profile": "512x288", "view_zoom": 0.1}
+	check(player.mode_memory.remember(sample, old), "A mono layout from the previous stream was stored")
+	player.open_library(sample, "Video", {"web_handoff": true})
+	check(player.geometry == 1 and player.stereo_sbs and not player.top_bottom and host.calls.back()[2]
+		and is_equal_approx(player.view_zoom, 0.1), "A binocular stream replaces legacy mono without losing placement")
+	player.stereo_sbs = false
+	player._remember_mode()
+	check(player.mode_memory.lookup(sample).get("web_mesh_stereo") == true, "Source eyes are stored independently of the chosen mode")
+	player.open_library(sample, "Video", {"web_handoff": true})
+	check(not player.stereo_sbs, "A manual mono choice on a binocular stream survives replay")
+	player.stereo_sbs = true
+	player._remember_mode()
+	host.projection.stereo_mode = 0
+	player.open_library(sample, "Video", {"web_handoff": true})
+	check(not player.stereo_sbs, "A subsequent single-eye fallback is never split into two halves")
+	host.lower_available = true
+	host.projection.stereo_mode = 2
+	player.open_library(sample, "Video", {"web_handoff": true, "start_ms": 24000})
+	var session: int = player.media.session_id
+	var failure := JSON.stringify({"code": "MPV_OPEN_FAILED", "stage": "opening"})
+	player._on_error(session - 1, failure)
+	check(host.lower_available, "A late failure cannot consume the next stream's fallback")
+	player._on_error(session, failure)
+	check(player._recover and not host.lower_available, "A failed high-quality open requests a single lower track")
+	host.next_id += 1
+	player._on_released(session, "{}")
+	await process_frame
+	await process_frame
+	check(player.media.session_id != session, "Lower-quality playback reopens after release")
+	check(player.stereo_sbs and player.geometry == 1, "Lower-quality playback preserves both eyes")
+	check(host.calls.back()[1] == 24000, "Lower-quality playback preserves the timestamp, got %s" % host.calls.back()[1])
+	player._on_error(player.media.session_id, failure)
+	check(not player._recover, "Failure of the lower stream does not loop")
 	player.close_video(); player.free(); await process_frame

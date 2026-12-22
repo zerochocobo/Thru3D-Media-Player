@@ -12,6 +12,7 @@ class WebBrowserPlaybackHold {
         return true
     }
     fun protects(tab: Int, navigation: Long) = owner?.let { it.tab == tab && it.navigation == navigation } == true
+    fun owns(current: Owner) = owner == current
     fun release(request: Owner): Boolean {
         if (owner != request) return false
         owner = null

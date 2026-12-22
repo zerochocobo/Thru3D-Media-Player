@@ -1,4 +1,4 @@
-extends "res://scripts/ray_menu.gd"
+extends "res://scripts/floating_window.gd"
 ## Independent browser chrome. Reuses RayMenu hit testing and InterfaceMove placement math.
 const Move := preload("res://scripts/interface_move.gd")
 const Surface := preload("res://scripts/web_browser_surface.gd")
@@ -89,7 +89,6 @@ var title_move := Move.new()
 var placed := false
 var _save_at := 0
 var _last_pose := Transform3D.IDENTITY
-var _follow_applied: Variant = null
 var _screen_attached := false
 var _floating_pose := Transform3D.IDENTITY
 # Cinema mode: the page fills the far screen while its controls float near the viewer,
@@ -99,7 +98,8 @@ const CINEMA_IDLE_MS := 3000
 enum CinemaView { PAGE, VIDEO, FULLSCREEN }
 var _cinema_hide_at := 0
 var _cinema_view := CinemaView.PAGE
-var _floating_toolbar := true
+## Remember the floating toolbar only while projecting, even across a recenter.
+var _floating_toolbar: Variant = null
 ## Main owns the grip drag. InterfaceMove.cancel() clears this same dictionary.
 var grip_capture := {}
 var _near_pose: Variant = null
@@ -107,7 +107,7 @@ var _near_applied: Variant = null
 ## Recentering puts the controls back in front once; entering the screen otherwise reuses the remembered place.
 var _near_default := false
 var _near_save_at := 0
-## The window's own overlay choice while its controls sit in the hall, where seats would hide them.
+## Some runtimes already draw menus above the scene before entering a hall.
 var _overlay_before: Variant = null
 var browser: RefCounted:
 	get: return controller.get_ref()
@@ -118,19 +118,11 @@ func configure(owner: RefCounted, id: int) -> void:
 	ray_max_distance = 100.0
 func composition_root() -> Node3D: return self
 
-func sync_follow(follow: RefCounted, viewer: Transform3D, allowed: bool) -> void:
-	var key := StringName("browser_window_%d" % get_instance_id())
-	if not allowed or not visible or on_screen() or not follow.enabled:
-		follow.forget(key); _follow_applied = null; return
-	# Explicit moves recapture the offset; head motion never changes the saved offset.
-	if _follow_applied == null or not global_transform.is_equal_approx(_follow_applied) or not drag.is_empty():
-		follow.capture(key, viewer, global_transform)
-	else:
-		var pose: Variant = follow.pose(key, viewer)
-		if pose != null:
-			global_transform = pose
-			_last_pose = pose # Head motion is not a user layout edit.
-	_follow_applied = global_transform
+func window_follow_allowed() -> bool:
+	return browser != null and browser.active() and not on_screen() and super()
+
+func window_follow_applied() -> void:
+	_last_pose = global_transform # Head motion is not a user layout edit.
 
 func relocate_view(delta: Transform3D) -> void:
 	end_drag()
@@ -244,7 +236,7 @@ func head() -> Transform3D:
 	var value: Variant = provider.call() if provider.is_valid() else null
 	return value if value is Transform3D else Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
 func show_window() -> void:
-	if not visible and on_screen() and _overlay_before != null: _open_cinema_toolbar()
+	if not visible and on_screen() and _floating_toolbar != null: _open_cinema_toolbar()
 	visible = true
 	# A hidden page keeps its world pose while the viewer turns, recenters or watches
 	# a VR video. Reopen it where it can be seen instead of behind the viewer.
@@ -258,10 +250,10 @@ static func offset_in_view(offset: Vector3) -> bool:
 	return offset.z < -0.3 and absf(offset.x) <= -offset.z * 1.2 and absf(offset.y) <= -offset.z
 func view_offset() -> Vector3:
 	var pose := _floating_pose if _screen_attached else global_transform
-	return Move.menu_head(head()).affine_inverse() * (pose * CENTRE)
+	return Move.menu_head(head(), following_head()).affine_inverse() * (pose * CENTRE)
 func recenter(load_saved: bool = false) -> void:
 	_screen_attached = false; _near_pose = null; _near_applied = null; _near_default = not load_saved
-	var frame := Move.menu_head(head())
+	var frame := Move.menu_head(head(), following_head())
 	var offset: Vector3 = browser.default_window_offset(window_id)
 	var factor := 1.0
 	if load_saved and OS.get_name() == "Android":
@@ -277,7 +269,7 @@ func recenter(load_saved: bool = false) -> void:
 			mode = str(config.get_value(section, "mode", mode))
 			if mode not in ["floating", "cinema"]: mode = "floating"
 	var centre := frame * offset
-	global_transform = Transform3D(Move.face_viewer(centre, head()).scaled(Vector3.ONE * factor), centre)
+	global_transform = Transform3D(Move.face_viewer(centre, head(), following_head()).scaled(Vector3.ONE * factor), centre)
 	global_position -= global_basis * CENTRE
 	_sync_presentation()
 	_save_at = Time.get_ticks_msec() + 700
@@ -450,18 +442,31 @@ func _reshape_edge(change: Vector2, edge: int, reference_scale: float) -> void:
 ## The remembered controls keep their place towards the screen, wherever the viewer happens to look.
 func cinema_frame() -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, float(cinema().get("yaw", 0.0))), head().origin)
+
+func set_scene_overlay(enabled: bool) -> void:
+	# RayMenu visits existing children. The footer also builds new controls independently,
+	# and the page lives outside this window's tree for the lifetime of the native surface.
+	if effect_controls: effect_controls.scene_overlay = enabled
+	super(enabled)
+	if surface: surface.set_scene_overlay(enabled)
+
 func _sync_presentation() -> void:
-	# Like the player bar in the hall: chair backs and rails never cover the near controls.
-	if on_screen() and _overlay_before == null:
+	var in_hall := not cinema().is_empty()
+	# The floating page shares its library's protection even in rooms without web projection.
+	var over: bool = in_hall or browser.menu.scene_overlay
+	if over and _overlay_before == null:
 		_overlay_before = scene_overlay; set_scene_overlay(true)
+	elif not over and _overlay_before != null:
+		set_scene_overlay(bool(_overlay_before)); _overlay_before = null
+	var projected := in_hall and mode == "cinema"
+	if projected and _floating_toolbar == null:
 		_floating_toolbar = toolbar_shown
 		_open_cinema_toolbar()
-	elif not on_screen() and _overlay_before != null:
+	elif not projected and _floating_toolbar != null:
 		if drag.get("kind") == PROJECTION_RESIZE: end_drag()
 		_hide_corner()
-		set_scene_overlay(bool(_overlay_before)); _overlay_before = null
-		toolbar_shown = _floating_toolbar
-	if on_screen():
+		toolbar_shown = _floating_toolbar; _floating_toolbar = null
+	if projected:
 		if not _screen_attached: _floating_pose = global_transform; _screen_attached = true
 		var anchor := move_centre()
 		# A title or grip drag moved the bar: keep it where it was put.
@@ -1315,7 +1320,7 @@ func move_dot_point() -> Variant:
 func begin_dot_move(hand: String, origin: Vector3, direction: Vector3, point: Vector3) -> bool:
 	if on_screen() or not drag.is_empty(): return false
 	browser.focus_window(window_id)
-	if not title_move.begin(hand, "trigger", ray_pose(origin, direction), [move_target("browser")], point, head()): return false
+	if not title_move.begin(hand, "trigger", ray_pose(origin, direction), [move_target("browser")], point, head(), following_head()): return false
 	drag = {"hand": hand, "kind": MOVE, "dot": true}
 	return true
 func dismiss() -> void:
@@ -1349,7 +1354,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	if peer.depth_choices.press(hand, origin, direction, tracked): return true
 	if int(hit.target) == MOVE:
 		if peer.title_move.begin(hand, "trigger", ray_pose(origin, direction),
-			[peer.move_target("browser")], to_global(hit.point), peer.head()):
+			[peer.move_target("browser")], to_global(hit.point), peer.head(), peer.following_head()):
 			peer.drag = {"hand": hand, "kind": MOVE}
 		return true
 	if int(hit.target) in [RESIZE_RIGHT, RESIZE_BOTTOM, RESIZE] and not peer.on_screen():

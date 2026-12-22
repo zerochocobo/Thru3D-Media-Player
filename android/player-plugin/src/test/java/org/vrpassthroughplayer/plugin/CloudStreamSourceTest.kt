@@ -444,10 +444,17 @@ class CloudStreamSourceTest {
             exchange.responseHeaders.add("X-Thru3D-Provider-Code","43010")
             exchange.sendResponseHeaders(502,0);exchange.close()
         }
+        upstream.createContext("/refused") { exchange ->
+            exchange.responseHeaders.add("X-Thru3D-Read-Step","proxy")
+            exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","upstream_error")
+            exchange.responseHeaders.add("X-Thru3D-Refusal","AccessDenied/0003-00000903")
+            exchange.sendResponseHeaders(403,0);exchange.close()
+        }
         upstream.createContext("/odd") { exchange ->
             exchange.responseHeaders.add("X-Thru3D-Read-Step","https://private.invalid/token")
             exchange.responseHeaders.add("X-Thru3D-Read-Error","no such host cdn.private.invalid")
             exchange.responseHeaders.add("X-Thru3D-Provider-Code","43010 /Movies/private.mkv")
+            exchange.responseHeaders.add("X-Thru3D-Refusal","AccessDenied /Movies/private.mkv")
             exchange.sendResponseHeaders(500,0);exchange.close()
         }
         upstream.start()
@@ -471,7 +478,10 @@ class CloudStreamSourceTest {
             assertTrue(cloud.getInt("sources_ok")>=1); assertTrue(cloud.getLong("since_ok_s") in 0..60)
             val odd=failure("/odd").cloud!!
             assertEquals("",odd.getString("step")); assertEquals("",odd.getString("error")); assertEquals("",odd.getString("provider_code"))
+            assertEquals("",odd.getString("refusal"))
             assertEquals(1,odd.getInt("attempts"))
+            // the storage's own code word for a 403.
+            assertEquals("AccessDenied/0003-00000903",failure("/refused").cloud!!.getString("refusal"))
         } finally {upstream.stop(0)}
     }
 

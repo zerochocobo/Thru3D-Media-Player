@@ -201,6 +201,7 @@ func run() -> void:
 	check(events().size() == 4, "The interval record is still written without a rate")
 	blind.kind = ""
 	check(Stats.kind_of("webvideo://capture/12", {}) == "web", "A stream taken over from a web page is a network source")
+	check(Stats.kind_of("externalvideo://1b2c/video", {}) == "app", "So is a link another app sent (XFSTEWBB)")
 	check(Stats.link_text({"transport": "wifi", "band": "5", "tx_mbps": 866, "rx_mbps": 72, "rssi_dbm": -60}) == "5 GHz · receive 72 Mbps · -60 dBm", "The receive rate is the one shown, and it is named")
 
 	# Through the player's own open and close: the measurement belongs to the new file.
@@ -283,6 +284,30 @@ func run() -> void:
 		I18n.use(language)
 		for key in ["Network", "Read speed", "Fastest so far", "Buffered", "Paused, buffer full", "Wired", "receive %d Mbps", "Test internet speed", preload("res://scripts/library_menu.gd").SPEED_TEST_TIP]:
 			check(I18n.t(key) != key, "%s: %s" % [language, key.left(24)])
+	I18n.use("en")
+
+	# A source far below the film's own rate is measured, not guessed.
+	var crawl := Stats.new()
+	crawl.begin("cloud://1/film.ts", {})
+	check(crawl.shortfall().is_empty(), "Nothing is said before any reading")
+	now = 1000
+	for second in 4:
+		crawl.step(now, {"cache_speed": "100000", "cache_idle": "no", "file_size": "1352530000"}, true, 1000000, link); now += 1000
+	check(crawl.shortfall().is_empty(), "Four seconds are too few")
+	crawl.step(now, {"cache_speed": "100000", "cache_idle": "no"}, true, 1000000, link); now += 1000
+	check(crawl.shortfall() == {"kind": "cloud", "read": 100000, "need": 1352530}, "Both speeds, %s" % crawl.shortfall())
+	crawl.requests = {"forward_jumps": 9.0, "back_jumps": 9.0}
+	check(crawl.shortfall().is_empty(), "A file read in jumps (an AVI index) says nothing about the drive's rate")
+	crawl.requests = {"forward_jumps": 1, "back_jumps": 1}
+	crawl.step(now, {"cache_speed": "1500000"}, true, 1000000, link); now += 1000
+	check(crawl.shortfall().is_empty(), "One second at the film's rate shows the drive can do it")
+	stats = Stats.new()
+	stats.begin("file:///sdcard/a.mp4", {})
+	check(stats.shortfall().is_empty(), "A file on the headset has no source to blame")
+	for language in ["zh", "zh_Hant", "ja"]:
+		I18n.use(language)
+		for key in ["The cloud drive is sending only about %s; this video needs about %s.", "Data is arriving at only about %s; this video needs about %s."]:
+			check(I18n.t(key) != key and I18n.t(key).count("%s") == 2, "%s: %s" % [language, key.left(24)])
 	I18n.use("en")
 
 	print("Network stats: %d checks, %d failures" % [checks, failures.size()])

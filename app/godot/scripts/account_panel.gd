@@ -47,6 +47,7 @@ var choices: Texture2D
 var web_texture: ImageTexture
 var web_node: MeshInstance3D
 var web_hand := ""
+var web_recall_pending := false
 var web_drag_scroll := false
 var web_point := Vector2.ZERO
 var web_time := 0.0
@@ -92,7 +93,7 @@ func close() -> void:
 	prompt = null; choices = null; web_texture = null; web_node = null; selected.clear()
 	license_lines.clear(); revision = -1; challenge_revision = -1; paused = false; _defaults = {}
 	web_focus = Focus.FULL; web_selecting = false; web_selection = Rect2(); web_filters.clear(); _web_navigation = ""
-	_web_surface_status = ""
+	_web_surface_status = ""; web_recall_pending = false
 
 func _clear_private_labels() -> void:
 	menu._title_cache.clear()
@@ -245,6 +246,7 @@ func lifecycle(state: String) -> void:
 		return
 	if state == "pause": revealed = false
 	paused = state == "pause"
+	if view == "web" and state in ["pause", "resume"]: web_recall_pending = true
 	if paused: _end_field_input(); web_cancel()
 	else: poll()
 	if session > 0 and view == "web": preload("res://scripts/diagnostic_log.gd").record("account_session_lifecycle", {"provider": provider, "event": state, "view": view})
@@ -731,28 +733,31 @@ func draw_captcha(enabled: bool) -> void:
 
 func web_gecko() -> bool: return view == "web" and data.get("web", {}).get("renderer", "") == "gecko"
 func web_frame_rect() -> Rect2:
-	if data.get("web", {}).get("desktop", false): return Rect2(-0.90, -0.54, 1.80, 1.08)
-	# Keep the phone layout independent of a comfortable physical interaction surface.
+	# Physical size only. Gecko keeps the same CSS viewport and pixel density.
 	var info: Dictionary = data.get("web", {})
-	var size := Vector2(1.20, 1.20 * float(info.get("height", 600)) / maxf(1.0, float(info.get("width", 440))))
+	var size := Vector2(1.35, 0.81) if info.get("desktop", false) else Vector2(0.90, 0.90 * float(info.get("height", 600)) / maxf(1.0, float(info.get("width", 440))))
 	return Rect2(-size * 0.5, size)
 func web_rect() -> Rect2:
-	if not web_gecko(): return Rect2(-0.87, -0.38, 1.72, 1.032)
+	if not web_gecko(): return Rect2(-0.68, -0.38, 1.29, 0.774)
 	var frame := web_frame_rect()
 	var info: Dictionary = data.get("web", {})
 	var size := Focus.fitted(frame.size, Vector2(info.get("width", 440), info.get("height", 600)), web_focus)
 	return Rect2(frame.get_center() - size * 0.5, size)
+func web_scroll_track() -> Rect2:
+	var page := web_rect()
+	return Rect2(page.end.x + 0.04, page.position.y + 0.075, 0.045, page.size.y - 0.15)
+
 func draw_web() -> void:
 	if web_gecko(): draw_gecko(); return
 	var editing: bool = data.get("web", {}).get("editing", false)
-	menu._set_backdrop(Vector2(1.94, 1.94 if editing else 1.38), Vector2(0, -0.12 if editing else 0.16))
-	menu._button(BASE, "", Vector2(-0.85, 0.75), Vector2(0.1, 0.08), true, "up")
-	menu._button(BASE + 17, "", Vector2(-0.70, 0.75), Vector2(0.1, 0.08), true, "back")
-	menu._button(BASE + 18, "", Vector2(-0.55, 0.75), Vector2(0.1, 0.08), true, "refresh")
-	menu._label(provider_name(provider), Vector3(-0.05, 0.75, 0.009), 24)
-	menu._button(BASE + 24, "", Vector2(0.51, 0.75), Vector2(0.1, 0.08), true, "minus")
-	menu._button(BASE + 23, "", Vector2(0.66, 0.75), Vector2(0.1, 0.08), true, "plus")
-	menu._button(menu.CLOSE, "", Vector2(0.85, 0.75), Vector2(0.1, 0.08), true, "close")
+	menu._set_backdrop(Vector2(1.48, 1.60 if editing else 1.12), Vector2(0, -0.24 if editing else 0))
+	menu._button(BASE, "", Vector2(-0.62, 0.48), Vector2(0.1, 0.08), true, "up")
+	menu._button(BASE + 17, "", Vector2(-0.49, 0.48), Vector2(0.1, 0.08), true, "back")
+	menu._button(BASE + 18, "", Vector2(-0.36, 0.48), Vector2(0.1, 0.08), true, "refresh")
+	menu._label(provider_name(provider), Vector3(0.00, 0.48, 0.009), 24)
+	menu._button(BASE + 24, "", Vector2(0.36, 0.48), Vector2(0.1, 0.08), true, "minus")
+	menu._button(BASE + 23, "", Vector2(0.49, 0.48), Vector2(0.1, 0.08), true, "plus")
+	menu._button(menu.CLOSE, "", Vector2(0.62, 0.48), Vector2(0.1, 0.08), true, "close")
 	var rect := web_rect()
 	menu._button(WEB, "", rect.get_center(), rect.size)
 	web_node = texture_node(web_texture, rect.get_center(), rect.size)
@@ -760,12 +765,14 @@ func draw_web() -> void:
 	var range_px := maxf(1.0, float(info.get("scroll_range", 720)))
 	var page_px := float(info.get("height", 720))
 	var can_scroll := range_px > page_px + 1
-	menu._button(WEB_SCROLL, "", Vector2(0.91, 0.135), Vector2(0.045, 0.92), can_scroll)
-	var thumb := clampf(page_px / range_px, 0.08, 1.0) * 0.92
+	var track := web_scroll_track()
+	var x := track.get_center().x
+	menu._button(WEB_SCROLL, "", track.get_center(), track.size, can_scroll)
+	var thumb := clampf(page_px / range_px, 0.08, 1.0) * track.size.y
 	var fraction := clampf(float(info.get("scroll_y", 0)) / maxf(1.0, range_px - page_px), 0, 1)
-	menu._decoration(Vector2(0.025, thumb), Vector2(0.91, 0.595 - thumb * 0.5 - fraction * (0.92 - thumb)), menu.ACCENT if can_scroll else UiTheme.color("inactive_scroll"))
-	menu._button(BASE + 25, "", Vector2(0.91, 0.63), Vector2(0.06, 0.06), can_scroll, "arrow_up")
-	menu._button(BASE + 26, "", Vector2(0.91, -0.36), Vector2(0.06, 0.06), can_scroll, "arrow_down")
+	menu._decoration(Vector2(0.025, thumb), Vector2(x, track.end.y - thumb * 0.5 - fraction * (track.size.y - thumb)), menu.ACCENT if can_scroll else UiTheme.color("inactive_scroll"))
+	menu._button(BASE + 25, "", Vector2(x, track.end.y + 0.04), Vector2(0.06, 0.06), can_scroll, "arrow_up")
+	menu._button(BASE + 26, "", Vector2(x, track.position.y - 0.04), Vector2(0.06, 0.06), can_scroll, "arrow_down")
 	menu._button(BASE + 21, I18n.t("Finish sign-in"), Vector2(0, -0.48), Vector2(0.45, 0.08), true, "", true)
 	if editing:
 		draw_keyboard(true, Vector2(-0.17, -0.53))
@@ -793,8 +800,8 @@ func draw_gecko() -> void:
 	var frame := web_frame_rect()
 	var rect := web_rect()
 	var top := frame.end.y
-	var chrome_width := 1.98 if info.get("desktop", false) else 1.68
-	var pitch := 0.27 if info.get("desktop", false) else 0.23
+	var chrome_width := 1.50 if info.get("desktop", false) else 1.26
+	var pitch := 0.22 if info.get("desktop", false) else 0.19
 	menu._set_backdrop(Vector2(chrome_width, frame.size.y + 0.65), Vector2(0, 0.06))
 	# The account chrome is captured by MenuComposition, whose centre must stay transparent.
 	menu._backdrop.material_override.set_shader_parameter("surface_color", Color(0, 0, 0, 0))
@@ -917,7 +924,8 @@ func web_cancel() -> void:
 	update_web_outline()
 
 func web_scroll_to(point: Vector3) -> void:
-	web_action("scroll_to", Vector2(0, clampf((0.595 - point.y) / 0.92, 0, 1)))
+	var track := web_scroll_track()
+	web_action("scroll_to", Vector2(0, clampf((track.end.y - point.y) / track.size.y, 0, 1)))
 
 func show_license(name: String, text: String) -> void:
 	close(); view = "license"; title = name

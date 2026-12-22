@@ -65,6 +65,8 @@ func _photo_rooms(main: Node, directory: String) -> void:
 		main.scenery.select("global", id)
 		await wait_for(main.scenery)
 		check(main.background.choice == id, "Photo scene selection: " + id)
+		check(main.photo_menu.scene_overlay == (id != "dark") and main.recent_menu.scene_overlay == (id != "dark"),
+			"Photo controls and library follow the visible room: " + id)
 		if id in ["cinema", "private_beach"]: check(main._cinema_scene_active(), "Visible in photo mode: " + id)
 		if id == "magic_cottage": check(main._cottage_presented, "Attic stays present")
 		if id == "christmas_cabin": check(main._cabin_presented, "Cabin stays present")
@@ -130,13 +132,16 @@ func _photo_rooms(main: Node, directory: String) -> void:
 	while (scenes.library.busy or not scenes.pending_id.is_empty() or main.scenery.global_background_pending()) and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(scenes.movable() and not scenes.active_id.is_empty(), "An imported room can show the wall")
+	check(main.photo_menu.scene_overlay and main.recent_menu.scene_overlay, "Direct hall to import keeps the menus protected")
 	var room: String = scenes.active_id
 	p.gallery.focus = 0
 	main._update_background()
 	check(not scenes.movable() and scenes.active_id == room, "A panorama suspends the imported room")
+	check(not main.photo_menu.scene_overlay and not main.recent_menu.scene_overlay, "No stale hall protection under the panorama")
 	p.gallery.clear_focus()
 	main._update_background()
 	check(scenes.movable() and scenes.active_id == room, "Return to the same imported room")
+	check(main.photo_menu.scene_overlay and main.recent_menu.scene_overlay, "The imported room protects menus again")
 	# The renderer needs three frames plus its post-draw callback for the new card.
 	if DisplayServer.get_name() != "headless":
 		for frame in 5: await process_frame

@@ -2,16 +2,16 @@
   "purpose": "Skip non-reference pictures before MediaCodec when MPV asks (falling behind, exact-seek pre-roll)",
   "stall_patch_sha256": "bcaad46528971fb17d84ec08cc6fb18a56ca3b646c59873a7143e8f0c5706a63",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "3cde45e5ca91bc4e6c4e781bcb754b704143c615c24524baca32d78636cbd79b"
+    "libavcodec/mediacodecdec.c": "a428a050e583fe28f0cd48e4a4cec6e3a3545dd6a48baba7dcfa11885fd0b460"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "21f734dd8295630d1373c8ec057ee9aabe79acd5610a4ddc42a1e62032d1ccc0"
+    "libavcodec/mediacodecdec.c": "c8f6598cf775857704d85365842bc51290afa2f85027601dc63820b04157a060"
   },
-  "patch_sha256": "33052a2eed6835349470c797247f033e4b4bd9e7aec7ecf2f37d1942a4c7dde9",
+  "patch_sha256": "c213e8e9482e018e3000c07cd1138af6646351e1a34299b2bb13111aac0931ed",
   "inputs_sha256": {
-    "tools/environment/mpv-linux/create_mediacodec_skip_patch.py": "2794c65ae4a6fb743e86bc2559c07b629cbb5f49cdcf96ffd787055b1a44a6dd"
+    "tools/environment/mpv-linux/create_mediacodec_skip_patch.py": "9ac10b840b4dce6b4bb90a6ce42dc7f0d5893c011a4e19d7f4772bb5cd86133d"
   },
   "reference_inputs_sha256": {
-    "tools/environment/mpv-linux/create_mediacodec_skip_patch.py": "b2afc7e60a3fb5ed87262dd01caf663116d1e15dab579f4f257879c111c30ecb"
+    "tools/environment/mpv-linux/create_mediacodec_skip_patch.py": "5eda487824a62109ca37fd3f853a91f096cf10261311b577c711c341daad9591"
   }
 }

@@ -1,0 +1,1212 @@
+extends "res://scripts/environments/cinema_desktop_video.gd"
+## Render a complete decoded frame with the same per-eye material as the headset player.
+var _suspended := false
+var _frame_ready := false
+var _presenting := 0
+var _deadline := 0
+var _captions := preload("res://pcvr/captions.gd").new()
+var read_aloud := preload("res://pcvr/read_aloud.gd").new()
+var pc_device := preload("res://pcvr/device.gd").new()
+var _audio_tracks: Array[Dictionary] = []
+var _drawn_pts := -1
+var _submitted_pts := -1
+var _draw_epoch := 0
+var _waiting_audio := false
+const DVDInput := preload("res://pcvr/disc.gd")
+var _dvd: DVDInput
+var _next_dvd: DVDInput
+
+func _desktop_error(message: String) -> bool:
+	return super._desktop_error(preload("res://scripts/i18n.gd").t(message))
+
+func _load_dvd(request: Dictionary, playlist := -1) -> bool:
+	_cancel_candidate()
+	if not is_instance_valid(sources) or not _load_decoder(): return false
+	var reader := DVDInput.new()
+	if not reader.start(_local_path(request.uri),playlist,request): return _desktop_error("DVD unavailable")
+	if playlist>=0 and request.uri==disc.uri: reader.selection.main = disc.main
+	if playlist<0: reader.selection.first_view = recent_files.lookup(request.uri).is_empty()
+	_next_dvd = reader
+	return true
+
+func _open_disc_title(playlist: int,position_ms: int,_tracks: Dictionary = {}) -> void:
+	if not _dvd or playlist<0: return
+	if playlist==disc.main and history_enabled and ModeMemory.Privacy.record_allowed(local_uri) and not recent_files.suppressed.has(ModeMemory.key_for(local_uri)):
+		position_ms = maxi(0,int(recent_files.lookup(local_uri).get("position_ms",0)))
+	var context := _bookmark_metadata.duplicate(true)
+	context.location = source_location.duplicate(true)
+	_load_dvd({"uri":local_uri,"title":display_name,"start_ms":position_ms,
+		"metadata":context,"disc_change":true,"finished":false},playlist)
+
+func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
+	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	stream.set_meta("pcvr_dvd_map",PackedInt64Array(reader.report.addresses))
+	stream.set_meta("pcvr_dvd_interval",int(reader.report.interval))
+	for title in reader.report.titles:
+		if int(title.playlist)==int(reader.report.playlist): stream.set_meta("pcvr_dvd_ms",int(title.duration_ms))
+	_opening = sources._dispatch("stream",{"loopback":reader.address()},{"uri":request.uri,
+		"stream":stream,"audio":request.get("audio",-1),"gpu":stream.supports_gpu()},_network_ready.bind(request))
+	if _opening>0: return true
+	_cancel_candidate()
+	return false
+
+func _poll_dvd() -> void:
+	if _dvd:
+		_dvd.poll()
+		if _dvd.failed:
+			close_video()
+			_desktop_error("DVD read failed")
+	if not _next_dvd: return
+	_next_dvd.poll()
+	if _next_dvd.failed:
+		_cancel_candidate()
+		_desktop_error("DVD unavailable")
+	elif not _next_dvd.opening.is_empty() and _next_dvd.proxy:
+		var request := _next_dvd.opening
+		_next_dvd.opening = {}
+		_dvd_stream(_next_dvd,request)
+var _caption_epoch := 0
+var _caption_jobs := []
+var sources: Node
+var _opening := 0
+
+var vision := preload("res://pcvr/vision.gd").new()
+const PcSpeech := preload("res://pcvr/speech.gd")
+var _report := {}
+var _next_report := 0
+
+func _report_frame(force := false) -> void:
+	if _report.is_empty() or _drawn_pts<0 or not is_instance_valid(sources) or control.in_flight: return
+	var now := Time.get_ticks_msec()
+	_report.position_ms = _drawn_pts
+	if now < _next_report and not force: return
+	_report.paused = not requested_play or _suspended
+	_report.muted = audio_muted
+	_report.volume = audio_volume
+	_report.speed = playback_speed
+	_report.audio = audio_track_id
+	_report.subtitle = subtitles.requested_track
+	sources.media_server_playback(JSON.stringify(_report))
+	_report.event = "progress"
+	_next_report = now + sources.report_interval
+
+func _end_report() -> void:
+	if _report.get("event") == "progress" and is_instance_valid(sources):
+		_report.event = "stop"
+		sources.media_server_playback(JSON.stringify(_report))
+	_report = {}
+	_next_report = 0
+
+var pc_exports := preload("res://pcvr/capture.gd").new()
+var pc_picture := preload("res://pcvr/picture.gd").new()
+
+var _pc_caption := ""
+var _pc_caption_until := 0
+
+func _pc_check_stereo(name_hint: String, layout: Dictionary) -> void:
+	_pc_caption_until = 0
+	if layout.get("server_stereo",false): return
+	# The shared file naming logic assumes FS3D was already paired by mpv.
+	# The Windows decoder supplies individual frames. Do not split one frame
+	# down the middle or override a user's saved layout.
+	if layout.get("frame_sequential",false) or media.format.get("stereo_mode","") in ["al","ar"]:
+		layout.merge({"stereo":false,"top_bottom":false,"stereo_half":false,"swap":false},true)
+		layout.erase("frame_sequential")
+	elif not Naming._has(name_hint.get_file(),"mvc|mv[-_ ]?hevc"): return
+	_pc_caption = I18n.t("This 3D format cannot be paired on Windows")
+	_pc_caption_until = Time.get_ticks_msec()+5000
+
+func pc_model_message(text: String) -> void:
+	_pc_caption = I18n.t(text)
+	_pc_caption_until = Time.get_ticks_msec()+3200
+	preload("res://scripts/diagnostic_log.gd").record("pcvr_model",{"ok":text=="Using CPU","error_code":["Using CPU","3D unavailable","AI unavailable"].find(text)})
+
+func loading_caption() -> String:
+	if Time.get_ticks_msec()<_pc_caption_until and _has_desktop_video(): return _pc_caption
+	return super.loading_caption()
+
+func picture_quality_supported() -> bool: return true
+
+func picture_quality_available(_uri: String = "") -> bool:
+	return _has_desktop_video() and _desktop_texture!=null and not packed_file and not chroma.wanted() \
+		and not pip.active() \
+		and _desktop_texture.get_width()*_desktop_texture.get_height()<=16777216
+
+func _sync_picture_lock() -> void:
+	# Desktop grades are applied by the eye material, including without upscaling.
+	var mono := _mono_values()
+	if not color_grade.curves_locked and mono==color_grade.mono: return
+	color_grade.curves_locked = false
+	color_grade.mono = mono
+	color_grade.apply(material)
+
+func picture_interpolation_blocker() -> String: return "windows"
+func picture_anime4k_blocker() -> String: return "windows"
+
+func shown_picture() -> Dictionary:
+	if not _desktop_texture: return super.shown_picture()
+	var original := Vector2i(_desktop_texture.get_size())
+	var size := original if pc_picture.output==Vector2i.ZERO else pc_picture.output
+	return {"size":[size.x,size.y],"upscaled":size!=original,"reduced":false,"for_3d":false}
+
+func _init() -> void:
+	super()
+	_binding = preload("res://pcvr/texture_binding.gd").new()
+	decoder_extension_path = "res://pcvr/decoder/player.gdextension"
+	listening = PcSpeech.new(self)
+	dual_subtitles = preload("res://pcvr/dual_captions.gd").new(self)
+
+func open_local(uri: String, title: String, start_ms: int = 0, restore: bool = true, alpha: bool = false, basename: String = "", metadata: Dictionary = {}) -> bool:
+	if cast_token>0 and uri=="airplayvideo://"+str(cast_token) and is_instance_valid(sources):
+		var mirror: Node = sources.mirror
+		if not mirror or not mirror.player or mirror.epoch!=cast_token or not mirror.texture: return false
+		_cancel_candidate()
+		_candidate = _new_player()
+		_candidate_request = {"uri":uri,"title":title,"start_ms":0,"cast_play":true,
+			"metadata":{"external_temporary":true},"finished":false}
+		_candidate.stream = mirror.stream
+		_candidate.play()
+		bind_output(mirror.texture)
+		_commit_candidate(mirror.texture)
+		return local_uri==uri
+	if cast_token>0 and uri=="pcvr-cast://"+str(cast_token):
+		_cancel_candidate()
+		return _open_network({"uri":uri,"title":title,"start_ms":start_ms,"cast_play":requested_play,
+			"metadata":{"external_temporary":true},"finished":false})
+	var leaf := _local_path(uri).get_file()
+	if DiscTitles.folder_index(leaf) or leaf.to_upper()=="BDMV" or leaf.get_extension().to_lower()=="iso":
+		return _load_dvd({"uri":uri,"title":title,"start_ms":maxi(0,start_ms),"metadata":metadata.duplicate(true),"finished":false})
+	var accepted := super.open_local(uri,title,start_ms,restore,false,basename,metadata)
+	if accepted:
+		_candidate_request.restore = restore
+		if alpha: _candidate_request.pcvr_alpha = true
+	return accepted
+
+func open_library(uri: String, title: String, metadata: Dictionary = {}, from_start: bool = false) -> bool:
+	var position := int(metadata.get("start_ms", -1))
+	if uri.begins_with("webvideo://capture/"):
+		_cancel_candidate()
+		return _open_network({"uri":uri,"title":title,"start_ms":maxi(0,position),
+			"metadata":metadata.merged({"web_handoff":true,"external_temporary":true},true),"finished":false})
+	if uri.get_slice("://",0) in ["smb","cloud","medialib","dlna"]:
+		_cancel_candidate()
+		var start := 0 if from_start else (_resume(uri) if position < 0 else position)
+		return _open_network({"uri":uri,"title":title,"start_ms":maxi(0,start),"metadata":metadata.duplicate(true),"finished":false})
+	return open_local(uri, title, 0 if from_start else (_resume(uri) if position < 0 else position), true, false, "", metadata)
+
+func _pc_restore_cast(saved: Dictionary) -> void:
+	var metadata: Dictionary = saved.metadata.duplicate(true)
+	metadata.start_ms = int(saved.position)
+	metadata._pc_restore = {"mode":saved.mode,"playing":saved.playing}
+	open_library(saved.uri,saved.title,metadata)
+
+func open_recent(uri: String, from_start: bool = false, metadata: Dictionary = {}) -> bool:
+	var row := recent_files.lookup(uri)
+	if row.is_empty(): return false
+	var data := metadata.duplicate(true)
+	if row.has("location") and not data.has("location"): data.location = row.location
+	return open_library(uri, str(row.title), data, from_start)
+
+var room_pending := ""
+func cancel_room_stream(source: String) -> void:
+	if not source.is_empty() and source==room_pending: _cancel_candidate()
+
+var _room_owner: Node
+func open_room_stream(uri: String,info: Dictionary,start: int,playing := true,owner: Node = null) -> bool:
+	if not OS.is_debug_build() or not uri.begins_with("http://127.0.0.1:") or not is_instance_valid(sources): return false
+	if cast_token or not owner or not owner.get("co_watch") or owner.photo_active: return false
+	var proxy = owner.co_watch.room.media_proxy
+	if not proxy or proxy.url(int(info.stream),str(info.get("name","video")))!=uri: return false
+	var address := uri.get_slice("/",2)
+	var port := address.get_slice(":",1)
+	if not port.is_valid_int() or int(port)<1024 or int(port)>65535 or address!="127.0.0.1:"+str(int(port)): return false
+	if not _load_decoder(): return false
+	_cancel_candidate()
+	var request := {"uri":"pcvr-room://"+str(Time.get_ticks_usec())+"/"+str(int(info.stream)),"title":str(info.get("name","Video")).get_file().left(160),
+		"start_ms":maxi(0,start),"cast_play":playing,"metadata":{"external_temporary":true},"finished":false}
+	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	_opening = sources._dispatch("stream",{"loopback":uri},{"uri":request.uri,"stream":stream,"audio":-1,"gpu":stream.supports_gpu()},_network_ready.bind(request))
+	if _opening>0:
+		_room_owner = owner
+		room_pending = request.uri
+	return _opening>0
+
+func _open_network(request: Dictionary) -> bool:
+	if not is_instance_valid(sources) or not _load_decoder(): return _desktop_error("Server unavailable")
+	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"))
+	if _opening <= 0:
+		_cancel_candidate()
+		return _desktop_error("Server unavailable")
+	picker_error = ""
+	changed.emit()
+	return true
+
+func _network_ready(stream: VideoStream, request: Dictionary) -> void:
+	_opening = 0
+	if not stream:
+		_cancel_candidate()
+		_desktop_error("Server unavailable")
+		return
+	_candidate = _new_player()
+	_candidate.volume_db = -80.0
+	if stream.has_meta("pcvr_report"): request.report = stream.get_meta("pcvr_report")
+	_candidate_request = request
+	_candidate_request.started = Time.get_ticks_msec()
+	_candidate.stream = stream
+	_candidate.play()
+	if request.start_ms > 0: _candidate.stream_position = request.start_ms / 1000.0
+	_candidate.paused = _suspended
+
+func _cancel_candidate() -> void:
+	if _next_dvd:
+		_next_dvd.stop()
+		_next_dvd = null
+	room_pending = ""
+	if _opening and is_instance_valid(sources): sources.cancel_prepare(_opening)
+	_opening = 0
+	super._cancel_candidate()
+	if _waiting_audio:
+		_waiting_audio = false
+		_sync_transport()
+
+# Match the production material probe. Only the GL compatibility renderer exposes a GL name.
+static func bind_output(texture: Texture2D) -> void:
+	if not texture or texture.has_meta("pcvr_gl"): return
+	var gl := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	texture.set_meta("pcvr_gl", RenderingServer.texture_get_native_handle(texture.get_rid()) if gl else 0)
+
+func _poll_candidate() -> void:
+	bind_output(_candidate.get_video_texture())
+	super._poll_candidate()
+
+func _decoded_image_ready(texture: Texture2D) -> bool:
+	if not texture.has_meta("pcvr_pts_ms") or int(texture.get_meta("pcvr_seek_id", -1)) < 0:
+		return false
+	return not texture.has_meta("pcvr_request_id") or texture.get_meta("pcvr_seek_id") == texture.get_meta("pcvr_request_id")
+
+func _commit_candidate(texture: Texture2D) -> void:
+	var request := _candidate_request
+	if not room_pending.is_empty():
+		if request.uri!=room_pending or cast_token or not is_instance_valid(_room_owner) or _room_owner.photo_active:
+			_cancel_candidate()
+			return
+		room_pending = ""
+	var switching := _waiting_audio
+	if switching:
+		request.restore = _remember_file
+		request.metadata.external_temporary = not _remember_file
+		request.metadata.web_handoff = _web_handoff
+	if switching and int(request.audio) > 0 and int(texture.get_meta("pcvr_audio", 0)) != int(request.audio):
+		_cancel_candidate()
+		_desktop_error("Audio track unavailable")
+		return
+	captures.stop()
+	if not switching: captures.cancel_export(local_uri)
+	pc_picture.clear(self)
+	_binding.detach_windows()
+	var was_playing := requested_play
+	var keep_matte := switching and alpha_requested
+	var keep_packed := switching and packed_mask_on()
+	if switching and chroma.wanted() and chroma.material_or_null(): chroma.material_or_null().set_shader_parameter("color_texture",null)
+	var keep_depth := switching and depth_requested
+	var was_manual := switching and _depth_manual
+	if switching:
+		vision.clear(self)
+		listening.clear_audio()
+		listening.detach()
+	var layout := [geometry, stereo_sbs, top_bottom, stereo_half, swap_eyes]
+	_waiting_audio = false
+	if not switching:
+		_record_history(true)
+		_end_report()
+		_reset_media()
+		if request.has("report"): _report = request.report.merged({"event":"start","uri":request.uri})
+	_draw_epoch += 1
+	_submitted_pts = -1
+	_drawn_pts = -1
+	_presenting = 0
+	_frame_ready = false
+	_candidate.paused = true
+	var remember_before := _remember_file
+	super._commit_candidate(texture)
+	if switching: _remember_file = remember_before
+	_web_handoff = bool(request.metadata.get("web_handoff",false))
+	if not switching and _next_dvd:
+		_dvd = _next_dvd
+		_next_dvd = null
+		disc = _dvd.selection
+		disc.poll(_dvd,_desktop_session,Time.get_ticks_msec())
+	narration.reset_source(local_uri)
+	_binding.material = material
+	pc_exports.bind(self)
+	if request.has("cast_play"): requested_play = request.cast_play
+	if local_uri.begins_with("pcvr-room://"): loop_enabled = false
+	_desktop_player.speed_scale = 1.0 if local_uri.begins_with("airplayvideo://") else playback_speed
+	if request.metadata.get("location") is Dictionary:
+		source_location = request.metadata.location.duplicate(true)
+	if switching:
+		requested_play = was_playing
+		geometry = layout[0]
+		stereo_sbs = layout[1]
+		top_bottom = layout[2]
+		stereo_half = layout[3]
+		swap_eyes = layout[4]
+		audio_track_id = request.audio
+		audio_volume = request.volume
+		audio_muted = request.muted
+		audio_options_changed.emit(audio_volume, audio_muted)
+	else:
+		audio_track_id = -1
+		viewing_eye = 0
+		mirror_horizontal = false
+		mirror_vertical = false
+		stereo_horizontal = 0.0
+		stereo_vertical = 0.0
+		stereo_size = 0
+		file_rotation = 0.0
+		screen_rotation = 0.0
+		cinema.free_rotation = 0.0
+		if not pip.reopening and not _aspect_lock_applies():
+			video_aspect_preset = "original"
+			video_aspect_factor = 1.0
+		_default_depth_pending = false
+		black_bars.restore(null)
+		_depth_manual = false
+		for key in ImmersiveAdjustments.KEYS: set(key,0.0)
+		_layout_basename = display_name if not display_name.is_empty() else MediaUri.filename(local_uri)
+		_layout_pending = Naming.from_metadata(_layout_basename, request.metadata)
+		_pc_check_stereo(_layout_basename,_layout_pending)
+		keep_packed = bool(_layout_pending.get("packed",false))
+		swap_eyes = false
+		_resolve_layout(texture.get_width(), texture.get_height())
+		_remember_file = bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
+			and not request.metadata.get("external_temporary",false) and not request.metadata.get("web_fullscreen",false) \
+			and not local_uri.begins_with("pcvr-room://") and not local_uri.begins_with("cloud://hidden115-") \
+			and ModeMemory.Privacy.settings_allowed(local_uri)
+		_mode_user_changed = false
+		_mode_memory_cleared = false
+		var remembered := mode_memory.lookup(local_uri) if _remember_file else {}
+		if not remembered.is_empty():
+			_restore_saved_mode(remembered)
+			keep_packed = bool(remembered.get("packed_mask",keep_packed))
+		_open_picture(local_uri,_remember_file)
+		_picture_pending = false
+		_remember_last_picture()
+		var path := _local_path(local_uri)
+		_bookmark_metadata = request.metadata.duplicate(true)
+		_bookmark_metadata.basename = path.get_file() if not path.is_empty() else str(request.metadata.get("basename",_layout_basename))
+		_bookmark_metadata.size = FileAccess.get_size(path) if not path.is_empty() else int(request.metadata.get("size",0))
+		_bookmark_resolve()
+		if not request.get("disc_change",false): recent_files.suppressed.erase(ModeMemory.key_for(local_uri))
+		if local_uri.begins_with("airplayvideo://"):
+			_audio_tracks.append({"type":"audio","id":1,"title":"AirPlay"})
+		for item in texture.get_meta("pcvr_tracks", []):
+			if item.type == "audio": _audio_tracks.append(item)
+			else: _captions.tracks.append(item)
+		if subtitle_auto_load:
+			for track in _captions.tracks:
+				if track.get("forced", false) or track.get("default", false):
+					subtitles.select(track.id)
+					break
+		if not path.is_empty(): _read_captions(path, true)
+		if is_instance_valid(sources):
+			if _web_handoff and not str(request.metadata.get("bilibili_cid","")).is_empty(): danmaku.open(sources,str(request.metadata.bilibili_cid))
+			elif not path.is_empty(): sources.read_comments(path,media.session_id)
+	_apply_geometry()
+	_frame_ready = true
+	if request.metadata.has("_pc_restore"):
+		requested_play = bool(request.metadata._pc_restore.playing)
+		restore_cast_view(request.metadata._pc_restore.mode)
+		_bookmark_metadata.erase("_pc_restore")
+	if not switching: listening.reset_source(local_uri)
+	if local_uri!=_upscale_overloaded_uri: upscale_overloaded = false
+	_upscale_slow_seconds = 0
+	if switching and chroma.wanted():
+		chroma.bind_session(local_uri,media.session_id)
+		_sync_portrait()
+	elif keep_packed and packed_mask_available(): set_packed_mask(true)
+	else:
+		if keep_matte or request.get("pcvr_alpha",false): set_alpha(true)
+		if keep_depth or _default_depth_pending or (not switching and default_auto_depth and not stereo_sbs and geometry==0 and (not _remember_file or mode_memory.lookup(local_uri).is_empty())):
+			var remember := _remember_file
+			_remember_file = false
+			set_depth(true)
+			_remember_file = remember
+			_depth_manual = was_manual
+			_default_depth_pending = false
+	_sync_transport()
+	_update_desktop_state(true)
+	_sync_audio_timing()
+	var saved := str(texture.get_meta("pcvr_layout",""))
+	if not switching and not saved.is_empty() and local_uri.begins_with("file://"):
+		media.playback.details.capture_mode = saved
+		_capture_layout_pending = true
+		_capture_preference_exists = not mode_memory.lookup(local_uri).is_empty()
+		_mode_user_changed = false
+		_restore_capture_layout()
+	if switching:
+		_remember_track("audio",audio_track_id)
+	elif _remember_file:
+		var prefs := track_memory.lookup(local_uri)
+		_queue_track_restore(prefs)
+		var selected := TrackMemory.resolve(prefs.subtitle,_captions.tracks) if prefs.has("subtitle") else subtitles.requested_track
+		if selected!=TrackMemory.UNRESOLVED: set_subtitle_track(selected,false)
+		if not request.get("pcvr_alpha",false):
+			chroma.apply_saved(chroma_memory.lookup(local_uri))
+			if chroma.wanted():
+				chroma.requested = false
+				set_chroma_key(true)
+		if prefs.has("audio"):
+			var audio := TrackMemory.resolve(prefs.audio,_audio_tracks)
+			if audio!=TrackMemory.UNRESOLVED: set_audio_options(audio,audio_volume,audio_muted)
+
+func pip_available(count: int = 1) -> bool:
+	return not _suspended and not cast_token and not _dvd and captures.recording.is_empty() and super.pip_available(count)
+
+func pc_eye_light(owner: Node,pair: Dictionary) -> Image:
+	if not _frame_ready or not _desktop_texture or int(pair.get("session_id",-1))!=media.session_id: return null
+	var frame := _desktop_texture
+	var crop := Thumbnails.crop_for(geometry,Vector2(frame.get_size()))
+	var pixels := await Thumbnails.capture(owner,frame.get_rid(),false,stereo_sbs,crop,Vector2.ONE,top_bottom,Vector2i(16,9))
+	if not is_inside_tree() or frame!=_desktop_texture or pair.session_id!=media.session_id: return null
+	return pixels
+
+func _update_desktop_state(notify: bool) -> void:
+	if not _has_desktop_video(): return
+	super._update_desktop_state(false)
+	if not read_aloud.report.is_empty(): media.playback.narration = read_aloud.report
+	var hardware := bool(_desktop_texture.get_meta("pcvr_d3d11", false))
+	media.decoder = "FFmpeg D3D11VA" if hardware else "FFmpeg software"
+	media.playback.backend = "pcvr_ffmpeg"
+	var direct := bool(_desktop_texture.get_meta("pcvr_gpu", false))
+	media.playback.details.hwdec_current = "d3d11va" if direct else ("d3d11va-copy" if hardware else "no")
+	var hdr := int(_desktop_texture.get_meta("pcvr_hdr",0))
+	media.playback.details.hdr_source = hdr!=0
+	media.playback.details.video_hdr = "HDR10" if hdr==1 else ("HLG" if hdr==2 else "")
+	var convert := hdr if hdr_to_sdr_mode()==HdrToSdr.ON else 0
+	if material:
+		var key := chroma.material_or_null()
+		if key and key.get_shader_parameter("pc_hdr")!=convert: key.set_shader_parameter("pc_hdr",convert)
+		if material.get_shader_parameter("pc_hdr")!=convert: material.set_shader_parameter("pc_hdr",convert)
+		var matrix := bool(_desktop_texture.get_meta("pcvr_709",false))
+		if material.get_shader_parameter("pc_matrix709")!=matrix: material.set_shader_parameter("pc_matrix709",matrix)
+		if key and key.get_shader_parameter("pc_matrix709")!=matrix: key.set_shader_parameter("pc_matrix709",matrix)
+	media.playback.details.pcvr_transfer = "d3d11-gl" if direct else "cpu-rgba"
+	media.playback.details.playback_speed = _desktop_player.speed_scale
+	if local_uri.begins_with("airplayvideo://") and (media.format.width!=_desktop_texture.get_width() or media.format.height!=_desktop_texture.get_height()):
+		media.format.width = _desktop_texture.get_width()
+		media.format.height = _desktop_texture.get_height()
+		media.format_revision += 1
+		bind_output(_desktop_texture)
+		material.set_shader_parameter("source_size",_desktop_texture.get_size())
+		_apply_geometry()
+	media.playback.details.container_fps = str(_desktop_texture.get_meta("pcvr_fps",0.0))
+	media.playback.details.audio_tracks = _audio_tracks
+	media.playback.details.pcvr_model = vision.active
+	media.playback.details.pcvr_inference = vision.worker.backend
+	media.playback.details.audio_track_id = 0 if audio_track_id == 0 else int(_desktop_texture.get_meta("pcvr_audio", 0))
+	media.playback.details.subtitle_tracks = _captions.tracks
+	media.playback.details.subtitle_track_id = subtitles.requested_track
+	if _suspended and media.state == "playing":
+		media.state = "paused"
+		media.playback.state = media.state
+	if notify and _frame_ready:
+		_desktop_notify_after = Time.get_ticks_msec() + 200
+		changed.emit()
+
+func layout_snapshot() -> Dictionary:
+	var value := super.layout_snapshot()
+	value.backend = "pcvr_ffmpeg"
+	if value.has("subtitles"):
+		value.subtitles.erase("text")
+		value.subtitles.erase("cue")
+	value.device_validation = "unverified"
+	value["decoded_pts_ms"] = _desktop_texture.get_meta("pcvr_pts_ms", -1) if _desktop_texture else -1
+	value["decoded_seek"] = _desktop_texture.get_meta("pcvr_seek_id", -1) if _desktop_texture else -1
+	return value
+
+func snapshot() -> Dictionary:
+	var result := super.snapshot()
+	result.backend = "pcvr_ffmpeg"
+	result.media.backend = result.backend
+	result.media.device_validation = "unverified"
+	return result
+
+func mode_action_allowed(operation: String) -> bool:
+	return preload("res://pcvr/capabilities.gd").allows(operation)
+
+func _packed_mask_shown() -> bool:
+	return packed_mask_on() and packed_mask_available() and Geometry.packed_frame_compatible(media.format,stereo_sbs)
+
+func packed_mask_available() -> bool:
+	return _has_desktop_video() and super.packed_mask_available() and Geometry.packed_frame_compatible(media.format,stereo_sbs)
+
+func _apply_packed() -> void:
+	if not material: return
+	super._apply_packed()
+	if alpha_requested and (vision.mask_worker.preview if vision.mask_worker else vision.preview if vision.active!="depth" else null): alpha_enabled = true
+
+func set_packed_mask(enabled: bool) -> void:
+	if enabled and not packed_mask_available(): return
+	if enabled:
+		if chroma.wanted(): _stop_key()
+		if alpha_requested: set_alpha(false)
+		if depth_requested: set_depth(false)
+	packed_file = enabled
+	packed_alpha = enabled
+	_apply_packed()
+	_remember_mode()
+	changed.emit()
+
+func chroma_available() -> bool:
+	return _has_desktop_video() and not is_spatial_video()
+
+func _stop_key() -> void:
+	chroma.reset_and_restore(panel,_binding,material)
+	# Drop the reference to the decoder's texture on close or stream replacement.
+	if chroma.material_or_null(): chroma.material_or_null().set_shader_parameter("color_texture",null)
+
+func set_chroma_key(enabled: bool) -> bool:
+	if enabled==chroma.wanted(): return true
+	if enabled:
+		if not chroma_available(): return false
+		chroma.suspended_session = {"alpha":alpha_requested,"depth":depth_requested,"packed":packed_mask_on()}
+		if alpha_requested: set_alpha(false)
+		if depth_requested: set_depth(false)
+		if packed_mask_on(): set_packed_mask(false)
+		chroma.requested = true
+		chroma.bind_session(local_uri,media.session_id)
+		_sync_portrait()
+		if chroma.active: _remember_chroma()
+		else:
+			set_chroma_key(false)
+			return false
+	else:
+		_forget_chroma()
+		var saved := chroma.suspended_session.duplicate()
+		_stop_key()
+		if saved.get("packed",false): set_packed_mask(true)
+		else:
+			if saved.get("alpha",false): set_alpha(true)
+			if saved.get("depth",false): set_depth(true)
+	changed.emit()
+	return true
+
+
+func _sync_portrait() -> void:
+	if not chroma.wanted():
+		super._sync_portrait()
+		return
+	if not material or not panel or not _desktop_texture: return
+	if not chroma.material_or_null():
+		chroma._chroma_material = chroma.create_standalone_material()
+	var key := chroma.material_or_null()
+	if not key or not key.shader: return
+	# Same RGBA path and uniforms as the shared eye-buffer shader. The Windows
+	# decoder has no Android texture ticket and owns the texture lifetime.
+	for param in key.shader.get_shader_uniform_list():
+		var name := StringName(param.name)
+		if name.begins_with("chroma_"): continue
+		var value: Variant = material.get_shader_parameter(name)
+		if value!=null: key.set_shader_parameter(name,value)
+	key.set_shader_parameter("color_texture",_desktop_texture)
+	chroma.apply_uniforms(key)
+	panel.material_override = key
+	chroma.active = true
+
+# The key owns a copy of the picture material. No Android frame rebind refreshes
+# it here, so view changes and the per-frame eye axis have to reach both.
+func _apply_stereo_view() -> void:
+	super._apply_stereo_view()
+	if chroma.active and chroma.wanted(): _sync_portrait()
+
+func _apply_stereo_focus() -> void:
+	super._apply_stereo_focus()
+	var key := chroma.material_or_null()
+	if not material or not chroma.active or not key: return
+	for name in ["focus_scale","focus_offset","focus_centre"]:
+		key.set_shader_parameter(name,material.get_shader_parameter(name))
+
+func set_alpha(enabled: bool) -> bool:
+	if enabled and (not _has_desktop_video() or not vision.Inference.available()): return false
+	if enabled==alpha_requested: return true
+	if enabled and chroma.wanted(): _stop_key()
+	if enabled and packed_mask_on(): set_packed_mask(false)
+	# Toggling the independent mask must not reload the live depth model.
+	if depth_requested and vision.active=="depth":
+		vision.reset_matte(self)
+	else:
+		vision.clear(self,not depth_requested)
+	alpha_requested = enabled
+	_apply_geometry()
+	changed.emit()
+	return true
+
+func set_depth(enabled: bool) -> bool:
+	if enabled and (not _has_desktop_video() or geometry!=0 or stereo_sbs or not vision.Inference.available()): return false
+	if enabled==depth_requested: return true
+	if enabled and chroma.wanted(): _stop_key()
+	if enabled and packed_mask_on(): set_packed_mask(false)
+	vision.clear(self,true)
+	depth_requested = enabled
+	auto_depth = enabled
+	_depth_manual = enabled
+	_remember_mode()
+	_apply_geometry()
+	changed.emit()
+	return true
+
+func alpha_ready() -> bool: return alpha_enabled and (vision.mask_worker.shown if vision.mask_worker else vision.shown)>=0
+func depth_ready() -> bool: return depth_enabled and vision.shown>=0
+func depth_model_ready() -> bool: return vision.Inference.available()
+
+func set_projection(value: int) -> void:
+	if value < 0 or value > 3: return
+	if depth_requested and value!=0: set_depth(false)
+	if alpha_requested: vision.clear(self)
+	geometry = value
+	_clear_incompatible_packed_mask()
+	if geometry == Geometry.Geometry.HALF_EQUIRECT and not stereo_sbs:
+		stereo_sbs = true
+		top_bottom = false
+		stereo_half = false
+	_apply_geometry()
+	_remember_mode()
+	changed.emit()
+
+func cycle_projection() -> void:
+	set_projection((geometry + 1) % 4)
+
+func set_stereo_layout(layout: int) -> void:
+	if layout < 0 or layout > 4: return
+	if depth_requested and layout!=0: set_depth(false)
+	if alpha_requested: vision.clear(self)
+	stereo_sbs = layout != 0
+	top_bottom = layout in [2, 4]
+	stereo_half = layout in [3, 4]
+	_clear_incompatible_packed_mask()
+	_apply_geometry()
+	_remember_mode()
+	changed.emit()
+
+func toggle_stereo() -> void:
+	set_stereo_layout(0 if stereo_sbs and top_bottom else (2 if stereo_sbs else 1))
+
+func _request_revision(_position_ms: int = -1, _mode: String = "", _source_reset: bool = false,
+		_initial_layout: bool = false, _forward_keyframe: bool = false) -> void:
+	_apply_geometry()
+
+func suspend_for_xr(value: bool) -> void:
+	if _suspended == value: return
+	if value: captures.stop()
+	_suspended = value
+	if value:
+		read_aloud.reset()
+		vision.clear(self)
+		listening.clear_audio()
+		_clear_caption()
+	if _candidate: _candidate.paused = value
+	if not value:
+		if _candidate: _candidate_request.started = Time.get_ticks_msec()
+		if control.in_flight: _deadline = Time.get_ticks_msec() + open_timeout_ms
+	_sync_transport()
+	_update_desktop_state(true)
+
+func _apply_desktop_audio() -> void:
+	if _desktop_player and (not _frame_ready or _suspended or _waiting_audio or audio_track_id == 0 or control.in_flight != 0):
+		_desktop_player.volume_db = -80.0
+	else:
+		super._apply_desktop_audio()
+		if _desktop_player and system_volume.supported(): _desktop_player.volume_db = 0
+		if _desktop_player and read_aloud.duck<1.0:
+			_desktop_player.volume_db = maxf(-80,_desktop_player.volume_db+linear_to_db(maxf(0.0001,read_aloud.duck)))
+	if listening is PcSpeech and listening.capture: listening.volume()
+
+func _sync_transport() -> void:
+	if not _has_desktop_video(): return
+	_desktop_player.paused = _suspended or _waiting_audio or (_presenting != 0) or (not requested_play and control.in_flight == 0)
+	_apply_desktop_audio()
+
+func set_playback_speed(value: float, remember: bool = true) -> bool:
+	if local_uri.begins_with("airplayvideo://"): return false
+	if not _has_desktop_video() or not is_finite(value) or value < 0.25 or value > 3.0: return false
+	if not is_equal_approx(value,1.0): captures.stop()
+	_desktop_player.speed_scale = value
+	if not is_equal_approx(_desktop_player.speed_scale, value): return false
+	playback_speed = value
+	if remember: preferred_playback_speed = value
+	_update_desktop_state(true)
+	return true
+
+func _can_save_timing(uri: String) -> bool:
+	return not _web_handoff and cast_token==0 and ModeMemory.Privacy.persist_allowed(uri)
+
+func set_audio_delay(seconds: float) -> bool:
+	if not _has_desktop_video() or not is_finite(seconds): return false
+	audio_delay = AudioTiming.delay(seconds)
+	_desktop_texture.set_meta("pcvr_delay_ms",audio_delay*1000.0)
+	_audio_delay_pending = false
+	changed.emit()
+	return true
+
+func pause_playback() -> void:
+	read_aloud.reset()
+	requested_play = false
+	_sync_transport()
+	_update_desktop_state(true)
+
+func toggle_play() -> void:
+	super.toggle_play()
+	if not requested_play: read_aloud.reset()
+	_sync_transport()
+	_report_frame(true)
+
+func seek_absolute(position_ms: int, _mode: String = "", _loop_return: bool = false, _forward_keyframe: bool = false) -> bool:
+	if not _has_desktop_video() or control.duration_ms <= 0: return false
+	if _waiting_audio: _cancel_candidate()
+	captures.stop()
+	if not _loop_return: bookmark_loop.manual_seek(position_ms)
+	read_aloud.reset()
+	_draw_epoch += 1
+	_submitted_pts = -1
+	_drawn_pts = -1
+	vision.hold(self)
+	listening.clear_audio()
+	_clear_caption()
+	if media.state == "ended": _desktop_player.play()
+	_desktop_completed = false
+	control.seek_absolute(position_ms)
+	var request := control.take_pending()
+	_presenting = 0
+	_deadline = Time.get_ticks_msec() + maxi(open_timeout_ms,30000 if _local_path(local_uri).is_empty() else 15000)
+	_desktop_seek_after = _deadline
+	media.state = "seeking"
+	_sync_transport()
+	_desktop_player.stream_position = float(request.target_ms) / 1000.0
+	changed.emit()
+	return true
+
+func _process(_delta: float) -> void:
+	_poll_dvd()
+	_finish_captions()
+	if _suspended: return
+	if _candidate: _poll_candidate()
+	if not _has_desktop_video(): return
+	var now := Time.get_ticks_msec()
+	if control.in_flight:
+		if now >= _deadline:
+			control.reject()
+			_desktop_seek_after = 0
+			_presenting = 0
+			_sync_transport()
+			_desktop_error("Seek failed")
+		elif not _presenting and _desktop_texture.has_meta("pcvr_request_id") and _decoded_image_ready(_desktop_texture):
+			_presenting = control.in_flight
+			_sync_transport()
+			RenderingServer.frame_post_draw.connect(_presented.bind(_desktop_session, _presenting,
+				roundi(float(_desktop_texture.get_meta("pcvr_pts_ms")))), CONNECT_ONE_SHOT)
+	_update_desktop_state(now >= _desktop_notify_after)
+	if is_instance_valid(sources) and sources.comments_ready(media.session_id):
+		danmaku.open_sidecar(sources)
+		changed.emit()
+	danmaku.tick(self,_delta)
+	if panel and geometry!=Geometry.Geometry.FLAT:
+		_center_on_view()
+		# Stereo size and a locked view follow the viewer's current eye axis.
+		if stereo_size!=0 or stereo_focus_mode!=Focus.OFF or space_locked_view(): _apply_stereo_focus()
+	pip.sync()
+	# Run the shared view-angle controller at render cadence, even on pause.
+	_tick_subtitle_follow(_delta)
+	if not control.in_flight and _frame_ready and _decoded_image_ready(_desktop_texture):
+		var pts := roundi(float(_desktop_texture.get_meta("pcvr_pts_ms")))
+		if pts != _submitted_pts:
+			_submitted_pts = pts
+			RenderingServer.frame_post_draw.connect(_drawn.bind(_desktop_session, _draw_epoch, pts), CONNECT_ONE_SHOT)
+		vision.tick(self,pts)
+		pc_picture.tick(self,pts)
+		check_upscale_load()
+		if _caption_jobs.is_empty(): listening.try_auto_start()
+		listening.tick_audio()
+		if media.state!="ended" and not _waiting_audio and (narration.enabled or read_aloud.session>0 or read_aloud.preview):
+			narration.apply()
+			read_aloud.tick(self)
+		_poll_subtitles()
+		bookmark_loop.tick()
+
+func _drawn(session: int, epoch: int, pts: int) -> void:
+	if session != _desktop_session or epoch != _draw_epoch or _suspended or not _frame_ready or control.in_flight: return
+	if pts != _drawn_pts: media.frame_counter += 1
+	_drawn_pts = pts
+	media.last_pair = {"session_id":media.session_id,"source_pts_verified":true,"pts_us":pts*1000}
+	frame_step.presented(pts*1000)
+	_report_frame()
+	_record_history()
+
+func _presented(session: int, id: int, pts: int) -> void:
+	if session != _desktop_session or id != _presenting or id != control.in_flight: return
+	_presenting = 0
+	if _suspended or not control.first_frame(pts): return
+	_desktop_seek_after = 0
+	_sync_transport()
+	_update_desktop_state(true)
+	_drawn(session, _draw_epoch, pts)
+	seek_presented.emit(id, pts)
+
+func close_video() -> void:
+	captures.stop()
+	captures.cancel_export(local_uri)
+	_end_report()
+	if is_instance_valid(sources): sources._active_private.clear()
+	_record_history(true)
+	_presenting = 0
+	_frame_ready = false
+	_reset_media()
+	super.close_video()
+
+func _reset_media() -> void:
+	if _dvd:
+		_dvd.stop()
+		_dvd = null
+	disc.reset()
+	read_aloud.reset(true)
+	narration.reset_source()
+	pip.clear()
+	pc_picture.clear(self)
+	_binding.detach_windows()
+	frame_step.clear()
+	_audio_timing_key = ""
+	audio_delay = 0.0
+	danmaku.close()
+	if is_instance_valid(sources): sources.close_comments()
+	if chroma.wanted(): _stop_key()
+	packed_alpha = false
+	packed_file = false
+	if material: material.set_shader_parameter("packed_alpha",false)
+	vision.clear(self,true)
+	alpha_requested = false
+	depth_requested = false
+	auto_depth = false
+	listening.clear_audio()
+	listening.detach()
+	listening.reset_source()
+	_bookmark_scope_sequence += 1
+	bookmark_loop.reset()
+	_bookmark_metadata.clear()
+	_bookmark_media_id = ""
+	_bookmark_cache_revision = -1
+	_bookmark_rows.clear()
+	_timeline_points = []
+	_history_started = false
+	_history_save_ms = 0
+	_audio_tracks.clear()
+	_caption_epoch += 1
+	_reset_subtitle_files()
+	_subtitle_timing_key = ""
+	_remember_file = false
+	dual_subtitles.reset()
+	_captions.reset()
+	_clear_caption()
+	subtitles.select(0)
+	subtitle_delay = 0.0
+	subtitles.set_delay(0.0)
+
+# Reuse the same left-eye crop, GPU downsample and played-picture cache as
+# the standalone player. Take one sample per session, never a full 8K readback.
+var _pc_cover_session := -1
+
+func _pc_cover(session: int, uri: String, generation: int) -> void:
+	if not _desktop_texture or _desktop_session!=session or local_uri!=uri or _web_handoff: return
+	if not pc_exports.original_capture_supported() or Thumbnails.has_played_picture(uri): return
+	var size := Vector2(_desktop_texture.get_size())
+	if stereo_sbs: size *= Vector2(1,0.5) if top_bottom else Vector2(0.5,1)
+	var image := await Thumbnails.capture(self,_desktop_texture.get_rid(),false,stereo_sbs,Thumbnails.crop_for(geometry,size),Vector2.ONE,top_bottom)
+	if image and session==_desktop_session and local_uri==uri and generation==Thumbnails.generation and pc_exports.original_capture_supported():
+		Thumbnails.store(uri,image)
+
+func _record_history(force: bool = false) -> void:
+	if _web_handoff or local_uri.begins_with("webvideo://"): return
+	if disc.extra(): return
+	if cast_token>0 or local_uri.begins_with("pcvr-cast://") or local_uri.begins_with("pcvr-room://"): return
+	if not history_enabled or not _frame_ready or _drawn_pts < 0 or control.in_flight or not _has_desktop_video(): return
+	if not ModeMemory.Privacy.record_allowed(local_uri) or recent_files.suppressed.has(ModeMemory.key_for(local_uri)): return
+	var now := Time.get_ticks_msec()
+	if _pc_cover_session!=_desktop_session and _drawn_pts>=350 and pc_exports.original_capture_supported():
+		_pc_cover_session = _desktop_session
+		_pc_cover.call_deferred(_desktop_session,local_uri,Thumbnails.generation)
+	if not force and now < _history_save_ms: return
+	_history_save_ms = now + 5000
+	if not _history_started:
+		if not recent_files.opened(local_uri, display_name, true): return
+		recent_files.set_location(local_uri, source_location)
+		_history_started = true
+		force = true
+	if not recent_files.save_progress(local_uri, _drawn_pts, control.duration_ms, media.state == "ended", force):
+		Log.record("recent_file_save_failed", {"error": recent_files.last_error})
+
+func bookmark_snapshot() -> Dictionary:
+	if not _frame_ready or _suspended or _candidate or control.in_flight or control.pending or not bookmark_seekable(): return {}
+	if _drawn_pts < 0 or _drawn_pts >= control.duration_ms or not panel.visible: return {}
+	return {"scope": bookmark_scope(), "position_ms": _drawn_pts}
+
+func _on_desktop_finished(player: VideoStreamPlayer) -> void:
+	if player==_desktop_player: read_aloud.reset()
+	if player == _desktop_player: captures.stop()
+	if player == _desktop_player and loop_enabled and requested_play:
+		vision.clear(self)
+		listening.clear_audio()
+		_clear_caption()
+	super._on_desktop_finished(player)
+	if player == _desktop_player and media.state == "ended":
+		_end_report()
+		_record_history(true)
+		_clear_caption()
+
+func select_audio_track(track_id: int) -> bool:
+	return set_audio_options(track_id, audio_volume, audio_muted)
+
+func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
+	if not _has_desktop_video() or track_id < -1 or not is_finite(volume) or volume < 0 or volume > 100: return false
+	if track_id > 0 and not _audio_tracks.any(func(t): return t.id == track_id): return false
+	if not local_uri.begins_with("airplayvideo://") and track_id != audio_track_id and track_id != 0 and (track_id == -1 or track_id != int(_desktop_texture.get_meta("pcvr_audio", 0))):
+		if control.in_flight or _candidate or _opening or _next_dvd or media.state == "ended": return false
+		read_aloud.reset()
+		if _dvd:
+			_waiting_audio = true
+			_sync_transport()
+			return _dvd_stream(_dvd,{"uri":local_uri,"title":display_name,"start_ms":control.observed_position_ms,
+				"metadata":{"location":source_location.duplicate(true)},"finished":false,"audio":track_id,"volume":volume,"muted":muted})
+		if _local_path(local_uri).is_empty():
+			_waiting_audio = true
+			_sync_transport()
+			return _open_network({"uri":local_uri,"title":display_name,"start_ms":control.observed_position_ms,
+				"metadata":{"location":source_location.duplicate(true)},"finished":false,"audio":track_id,"volume":volume,"muted":muted})
+		var stream := ClassDB.instantiate("VideoStreamFFmpeg") as VideoStream
+		stream.file = _local_path(local_uri)
+		stream.set_meta("pcvr_audio", track_id)
+		_waiting_audio = true
+		_sync_transport()
+		var position := control.observed_position_ms
+		_candidate = _new_player()
+		_candidate.volume_db = -80.0
+		_candidate_request = {"uri": local_uri, "title": display_name, "start_ms": position,
+			"started": Time.get_ticks_msec(), "metadata": {"location": source_location.duplicate(true)},
+			"finished": false, "audio": track_id, "volume": volume, "muted": muted}
+		_candidate.stream = stream
+		_candidate.play()
+		if position > 0: _candidate.stream_position = position / 1000.0
+		return true
+	if _waiting_audio: _cancel_candidate()
+	audio_track_id = track_id
+	audio_volume = volume
+	audio_muted = muted or volume <= 0.0
+	_apply_desktop_audio()
+	audio_options_changed.emit(audio_volume, audio_muted)
+	_update_desktop_state(true)
+	_remember_track("audio",track_id)
+	_sync_audio_timing()
+	return true
+
+func set_subtitle_track(track_id: int, _remember: bool = true) -> bool:
+	if not _has_desktop_video() or track_id < -1: return false
+	if track_id > 0:
+		var index := _captions.tracks.find_custom(func(t): return t.id == track_id)
+		if index < 0: return false
+		var track := _captions.tracks[index]
+		if track.has("path") and not _captions.loaded(track_id): return select_subtitle_uri(track.path)
+	if dual_subtitles.enabled and (track_id<=0 or track_id==dual_subtitles.state.requested_track):
+		dual_subtitles.reset()
+	listening.subtitle_selected(track_id,_remember)
+	_caption_epoch += 1
+	subtitle_file_loading = ""
+	subtitle_file_error = ""
+	_clear_caption()
+	subtitles.select(maxi(track_id, 0))
+	if _remember: _remember_track("subtitle",track_id)
+	var key := ""
+	for item in _captions.tracks:
+		if item.id==track_id: key = SubtitleTiming.track_key(item)
+	if key!=_subtitle_timing_key:
+		_subtitle_timing_key = key
+		subtitle_delay = subtitle_timing.for_track(local_uri,key) if not key.is_empty() and _caption_preferences() else 0.0
+		subtitles.set_delay(subtitle_delay)
+	_update_desktop_state(true)
+	_poll_subtitles()
+	return true
+
+func set_subtitle_delay(seconds: float) -> bool:
+	if not _has_desktop_video() or not is_finite(seconds): return false
+	subtitle_delay = SubtitleTiming.delay(seconds)
+	subtitles.set_delay(subtitle_delay)
+	if not _subtitle_timing_key.is_empty() and _caption_preferences():
+		if subtitle_timing.remember_track(local_uri,_subtitle_timing_key,subtitle_delay): subtitle_timing.save()
+	_poll_subtitles()
+	changed.emit()
+	return true
+
+func select_subtitle_uri(uri: String, _restoring: bool = false, secondary: bool = false) -> bool:
+	if not _has_desktop_video() or (secondary and not dual_subtitles.enabled): return false
+	if uri.get_slice("://",0) in ["smb","cloud"]:
+		if not is_instance_valid(sources): return false
+		_caption_epoch += 1
+		if sources.fetch_caption(uri,_remote_caption.bind(_caption_epoch,_bookmark_scope_sequence,secondary))<=0: return false
+		subtitle_file_loading = MediaUri.filename(uri)
+		subtitle_file_error = ""
+		changed.emit()
+		return true
+	var path := _local_path(uri)
+	var ext := path.get_extension().to_lower()
+	if not path.is_absolute_path() or path.contains("://"): return false
+	if not _captions.CODECS.has(ext) and (secondary or not _captions.BITMAP.has(ext)): return false
+	return _start_captions(path,false,secondary)
+
+func _accept_caption(result: Dictionary, secondary: bool) -> bool:
+	if secondary and not dual_subtitles.enabled: return false
+	var keep := dual_subtitles.primary_id() if secondary else dual_subtitles.state.requested_track
+	var id := _captions.accept(result,keep) if result.has("path") else 0
+	if id<=0: return false
+	for item in _captions.tracks:
+		if item.id==id: _encoding_attempts.erase(SubtitleTiming.track_key(item))
+	if secondary:
+		_update_desktop_state(false)
+		if not dual_subtitles.select(id): return false
+	elif not set_subtitle_track(id): return false
+	_restore_subtitle_encodings()
+	return true
+
+func _caption_preferences() -> bool:
+	return _remember_file and _can_save_timing(local_uri) and not local_uri.begins_with("cloud://hidden115-") and ModeMemory.Privacy.settings_allowed(local_uri)
+
+func set_subtitle_encoding(value: Dictionary, restoring: bool = false) -> bool:
+	# A user's choice on the same track supersedes an in-flight automatic
+	# restore. Keep the original request alive if validation or dispatch fails.
+	if restoring or not _encoding_pending.get("restoring",false) or value.get("track_id")!=_encoding_pending.get("track_id"):
+		return super.set_subtitle_encoding(value,restoring)
+	var old := _encoding_pending
+	_encoding_pending = {}
+	if super.set_subtitle_encoding(value,false): return true
+	_encoding_pending = old
+	return false
+
+func _pc_encoding(session: int, request: int, id: int, encoding: String) -> bool:
+	if not _has_desktop_video() or session!=media.session_id or _caption_jobs.size()>=4 or not _captions.originals.has(id): return false
+	if id!=subtitles.requested_track and id!=dual_subtitles.state.requested_track: return false
+	for item in _captions.tracks:
+		if item.id!=id: continue
+		var reader := preload("res://pcvr/captions.gd").new()
+		var task := Thread.new()
+		if task.start(reader.reinterpret.bind(_captions.originals[id],item.duplicate(),encoding))!=OK: return false
+		_caption_jobs.append({"thread":task,"reader":reader,"scope":_bookmark_scope_sequence,"session":session,
+			"request":request,"track_id":id,"epoch":_caption_epoch,"encoding":encoding})
+		return true
+	return false
+
+func _encoding_completed(job: Dictionary, result: Dictionary) -> void:
+	if job.request!=_encoding_pending.get("request",-1): return
+	if job.epoch!=_caption_epoch or job.session!=media.session_id or job.track_id not in [subtitles.requested_track,dual_subtitles.state.requested_track]:
+		_encoding_attempts.erase(_encoding_pending.subtitle_key)
+		_encoding_pending.clear()
+		changed.emit()
+		return
+	var ok := _captions.replace_events(job.track_id,job.encoding,result.get("rows",[]))
+	_encoding_result = {"track_id":job.track_id,"state":"ready" if ok else "error"}
+	_finish_subtitle_encoding()
+	if ok: _poll_subtitles()
+	else: changed.emit()
+
+func _remote_caption(result: Dictionary, epoch: int, scope: int, secondary: bool) -> void:
+	if epoch!=_caption_epoch or scope!=_bookmark_scope_sequence or not _has_desktop_video(): return
+	subtitle_file_loading = ""
+	if not _accept_caption(result,secondary):
+		subtitle_file_error = "Unable to load subtitles"
+		changed.emit()
+
+func _read_captions(path: String, discover: bool) -> bool:
+	return _start_captions(path,discover,false)
+
+func _start_captions(path: String, discover: bool, secondary: bool) -> bool:
+	if _caption_jobs.size() >= 4: return false
+	var task := Thread.new()
+	var reader := preload("res://pcvr/captions.gd").new()
+	if task.start(reader.read_files.bind(path, discover, not discover or subtitle_auto_load)) != OK: return false
+	_caption_epoch += 1
+	_caption_jobs.append({"thread":task, "reader":reader, "epoch":_caption_epoch, "secondary":secondary, "discover":discover, "scope":_bookmark_scope_sequence})
+	if not discover:
+		subtitle_file_error = ""
+		subtitle_file_loading = path.get_file()
+		changed.emit()
+	return true
+
+func _finish_captions() -> void:
+	for index in range(_caption_jobs.size() - 1, -1, -1):
+		var job: Dictionary = _caption_jobs[index]
+		if job.thread.is_alive(): continue
+		var result: Dictionary = job.thread.wait_to_finish()
+		_caption_jobs.remove_at(index)
+		if job.scope != _bookmark_scope_sequence or not _has_desktop_video(): continue
+		if job.has("encoding"):
+			_encoding_completed(job,result)
+			continue
+		if job.discover:
+			for path in result.files: _captions.register(path)
+			_update_desktop_state(true)
+		if job.epoch != _caption_epoch: continue
+		subtitle_file_loading = ""
+		if not _accept_caption(result,job.secondary) and not job.discover:
+			subtitle_file_error = "Unable to load subtitles"
+			changed.emit()
+
+func _exit_tree() -> void:
+	if _dvd: _dvd.stop()
+	if _next_dvd: _next_dvd.stop()
+	read_aloud.reset(true)
+	pc_picture.clear(self)
+	pc_exports.stop()
+	pip.clear()
+	_binding.detach_windows()
+	if chroma.wanted(): _stop_key()
+	vision.clear(self,true)
+	listening.detach()
+	_end_report()
+	super._exit_tree()
+	listening.release_bus()
+	for job in _caption_jobs: job.thread.wait_to_finish()
+	_caption_jobs.clear()
+
+func _clear_caption() -> void:
+	if material: bitmap_subtitles.clear(material)
+	if _desktop_texture: _desktop_texture.set_meta("pcvr_sub",0)
+	subtitles.clear()
+	if caption:
+		caption.visible = false
+		caption.text = ""
+	if material and projected_subtitles: projected_subtitles.clear(material)
+	if _subtitle_surface: _subtitle_surface.visible = false
+
+func _poll_subtitles() -> void:
+	if not caption or not _frame_ready or control.in_flight or media.state == "ended": return
+	if not listening.active() and subtitles.requested_track <= 0: return
+	var clock_ms := _desktop_clock_ms if _desktop_clock_ms>=0 else maxi(0,_drawn_pts)
+	var pos := clock_ms - roundi(subtitle_delay * 1000.0)
+	var track := 0 if listening.active() else subtitles.requested_track
+	if _desktop_texture:
+		_desktop_texture.set_meta("pcvr_sub",track)
+		_desktop_texture.set_meta("pcvr_sub_delay",subtitle_delay*1000.0)
+		var rgb := SubtitleStyle.pgs_rgb(subtitle_pgs_tint)
+		_desktop_texture.set_meta("pcvr_tint",rgb)
+		_desktop_texture.set_meta("pcvr_opacity",roundi(100.0-subtitle_transparency))
+		var bitmap: Dictionary = _captions.bitmap(track,pos,rgb,roundi(100.0-subtitle_transparency)) if track>=1000000 else _desktop_texture.get_meta("pcvr_bitmap",{})
+		if track>0 and bitmap.get("id")==track:
+			bitmap_subtitles.apply(material,bitmap,_desktop_session,bitmap.pixels,subtitle_size,subtitle_flat_position,bitmap.tint,bitmap.opacity/100.0)
+		elif bitmap_subtitles.texture: bitmap_subtitles.clear(material)
+	var displayed: String
+	if listening.active(): displayed = listening.text_at(pos/1000.0)
+	else:
+		var embedded: Array = _desktop_texture.get_meta("pcvr_cues", [])
+		subtitles.text = _captions.text_at(subtitles.requested_track, pos, embedded)
+		dual_subtitles.render_at(clock_ms,embedded)
+		displayed = subtitles.text
+	caption.text = dual_subtitles.compose(displayed, subtitle_line)
+	caption.visible = not caption.text.is_empty() and not (narration.hides_display() and read_aloud.state not in ["error","language_required","line_missing"])
+	if caption.visible: _place_caption()
+	else: projected_subtitles.clear(material)
+	_sync_subtitle_surface()

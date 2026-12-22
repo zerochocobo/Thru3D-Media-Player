@@ -66,7 +66,7 @@ func _draw_menu() -> void:
 		toolbar_editor.draw(self, 0)
 		# A sender is waiting for the answer; the draft stays open underneath.
 		CastPanel.draw(self, cast_state, BarEditor.CAST_Y, false)
-		if cinema_world_anchor: apply_scene_overlay()
+		if scene_overlay: apply_scene_overlay()
 		return
 	if get_meta("menu_capture_region", "") == "toolbar-editor":
 		remove_meta("menu_capture_region")

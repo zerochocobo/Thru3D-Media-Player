@@ -19,7 +19,8 @@ func usb_state(video: Node, identity: String) -> void:
 	video._on_state(video.media.session_id, JSON.stringify({"state": "ready", "subtitle_memory_id": identity}))
 
 func drag_alignment(menu: Node, key: String, fraction: float) -> void:
-	var row: Dictionary = menu._adjust_rows[Menu.ALIGNMENT_HORIZONTAL if key == "stereo_horizontal" else Menu.ALIGNMENT_VERTICAL]
+	var targets := {"stereo_horizontal": Menu.ALIGNMENT_HORIZONTAL, "stereo_vertical": Menu.ALIGNMENT_VERTICAL, "stereo_size": Menu.STEREO_SIZE}
+	var row: Dictionary = menu._adjust_rows[targets[key]]
 	var point: Vector3 = row.knob.position
 	point.x = row.left + fraction * row.width; point.z += 1
 	var origin: Vector3 = row.knob.get_parent().to_global(point)
@@ -36,19 +37,27 @@ func check_persistence(video: Node, path: String) -> void:
 	menu.adjustment_committed.connect(main._save_playback_adjustments)
 	menu.visible = true; menu.section = 1; menu._adjustment = "stereo_view"
 	for prefix in ["file:///", "cloud://account/", "smb://server/share/", "medialib://server/"]:
-		var uri: String = prefix + "saved_LR.mp4"
-		video.open_library(uri, "saved_LR.mp4"); menu.refresh()
+		var uri: String = prefix + "saved_LR_180.mp4"
+		video.open_library(uri, "saved_LR_180.mp4"); menu.refresh()
 		drag_alignment(menu, "stereo_horizontal", 0.7)
 		drag_alignment(menu, "stereo_vertical", 0.4)
+		drag_alignment(menu, "stereo_size", 0.62)
 		var reloaded := Memory.new(path); reloaded.load_saved()
+		check(reloaded.lookup(uri).get("stereo_size") == 12, "Size slider release saves to disk: " + prefix)
 		check(is_equal_approx(float(reloaded.lookup(uri).get("stereo_horizontal", 0)), 4.0)
 			and is_equal_approx(float(reloaded.lookup(uri).get("stereo_vertical", 0)), -1.0), "Real slider release saves both axes: " + prefix)
 		video.close_video(); video.mode_memory = reloaded
 		video.open_library(prefix + "other_TB.mp4", "other_TB.mp4")
-		check(video.stereo_horizontal == 0 and video.stereo_vertical == 0, "Different movie starts neutral: " + prefix)
-		video.open_library(uri, "saved_LR.mp4")
+		check(video.stereo_horizontal == 0 and video.stereo_vertical == 0 and video.stereo_size == 0, "Different movie starts neutral: " + prefix)
+		video.open_library(uri, "saved_LR_180.mp4")
 		check(is_equal_approx(video.stereo_horizontal, 4.0) and is_equal_approx(video.stereo_vertical, -1.0), "Fresh memory reader restores the movie's own adjustments: " + prefix)
+		check(video.stereo_size == 12, "Size restored for the original movie: " + prefix)
+		menu.refresh()
+		menu._activate(Menu.SLIDER_RESET_BASE + Menu.STEREO_SIZE)
 		video.close_video()
+		reloaded = Memory.new(path); reloaded.load_saved()
+		check(reloaded.lookup(uri).get("stereo_size", 0) == 0 and reloaded.lookup(uri).get("stereo_horizontal") == 4.0,
+			"Size reset persists independently of alignment: " + prefix)
 	video.open_local("file:///mirror_2D.mp4", "mirror_2D.mp4")
 	menu._adjustment = "screen"
 	menu.refresh()
@@ -73,11 +82,13 @@ func check_persistence(video: Node, path: String) -> void:
 	check(video.active_mirror() == Vector2i.ZERO, "Reset is remembered for this file")
 	menu.free()
 	# Backgrounding can happen while the trigger is held, before a release event.
-	video.open_local("file:///background_LR.mp4", "background_LR.mp4")
+	video.open_local("file:///background_LR_180.mp4", "background_LR_180.mp4")
 	video.set_stereo_alignment("stereo_horizontal", 1.25)
 	video.set_stereo_alignment("stereo_vertical", -0.75)
+	video.set_stereo_size(8)
 	main._notification(NOTIFICATION_APPLICATION_PAUSED)
 	var fresh := Memory.new(path); fresh.load_saved()
+	check(fresh.lookup(video.local_uri).get("stereo_size") == 8, "Background checkpoint persists a held size preview")
 	check(fresh.lookup(video.local_uri).get("stereo_horizontal") == 1.25 and fresh.lookup(video.local_uri).get("stereo_vertical") == -0.75,
 		"Background checkpoint commits a held alignment slider before process loss")
 	video.close_video()
@@ -131,9 +142,10 @@ func check_persistence(video: Node, path: String) -> void:
 	video.close_video()
 	var tb_identity := identity.replace("movie.mp4", "top-bottom.mp4")
 	var tb := {"geometry": 1, "stereo_sbs": true, "top_bottom": true, "stereo_half": true,
-		"swap_eyes": false, "alpha_requested": false, "profile": "320x320", "stereo_vertical": 1.25}
+		"swap_eyes": false, "alpha_requested": false, "profile": "320x320", "stereo_vertical": 1.25, "stereo_size": -4}
 	check(fresh.remember(tb_identity, tb) and fresh.save(), "Save a USB top-bottom mode")
 	video.open_local("usb://connection-f/partition/top-bottom.mp4", "unmarked.mp4"); usb_state(video, tb_identity)
+	check(video.stereo_size == -4 and video.stereo_size_offset().x < 0, "Late USB identity restores a top-bottom movie's stereo size")
 	check(video.geometry == 1 and video.stereo_sbs and video.top_bottom and video.stereo_half and video.stereo_vertical == 1.25
 		and video._pending_revision.get("stereo", false) and video._pending_revision.get("top_bottom", false),
 		"Late restoration revises the decoder when the saved stereo packing differs")
@@ -166,19 +178,93 @@ func check_persistence(video: Node, path: String) -> void:
 	video.close_video()
 	var privacy_mode: String = Memory.Privacy.file_settings; Memory.Privacy.configure_file_settings(Memory.Privacy.NONE)
 	sequence = fresh.sequence
-	video.open_local("usb://private/partition/private.mp4", "private_LR.mp4")
+	video.open_local("usb://private/partition/private.mp4", "private_LR_180.mp4")
 	usb_state(video, identity.replace("movie.mp4", "private.mp4"))
+	check(video.set_stereo_size(9), "Size adjustment remains available with memory disabled")
 	video.set_stereo_alignment("stereo_horizontal", 1.0); video.commit_stereo_view(); video.close_video()
-	check(fresh.sequence == sequence, "Disabled settings memory prevents USB alignment persistence")
+	check(fresh.sequence == sequence, "Disabled settings memory prevents USB alignment and size persistence")
 	Memory.Privacy.configure_file_settings(privacy_mode)
 	main.free()
+
+func check_size(video: Node, layer: RefCounted, origin: Node3D) -> void:
+	var head := Camera3D.new()
+	origin.add_child(head)
+	video.view_camera = head
+	video.open_local("file:///size_LR_180.mp4", "size_LR_180.mp4")
+	var original_focus: float = video.stereo_focus
+	var calls: int = video.platform.calls.size()
+	check(video.stereo_size == 0 and not video.set_stereo_size(NAN), "Neutral size and finite inputs only")
+	check(video.set_stereo_size(-81) and video.stereo_size == -50 and video.stereo_size_offset().x < 0.0, "Smaller clamps with reversed offset")
+	check(video.set_stereo_size(81) and video.stereo_size == 50, "Larger clamps at the upper limit")
+	for projection in [1, 2]:
+		video.geometry = projection
+		video._apply_geometry()
+		head.rotation = Vector3.ZERO
+		video.set_stereo_size(0)
+		var base: PackedFloat32Array = layer.layer_values(video, origin)
+		video.set_stereo_size(10)
+		var sized: PackedFloat32Array = layer.layer_values(video, origin)
+		for eye in 2:
+			var at: int = eye * layer.STRIDE
+			var radius := base[at + 13]
+			check(is_equal_approx(sized[at + 2] - base[at + 2], (-0.01 if eye == 0 else 0.01) * radius)
+				and sized.slice(at + 3, at + layer.STRIDE) == base.slice(at + 3, at + layer.STRIDE),
+				"Symmetric displacement only, same crop, angles and radius for eye %d in projection %d" % [eye, projection])
+		head.rotation_degrees = Vector3(0, 45, 15)
+		video._tick_autofocus(0.01)
+		var across := head.global_basis.x
+		var offset: Vector3 = video.panel.global_basis * video.material.get_shader_parameter("focus_offset")
+		check(offset.is_equal_approx(across * base[13] * 0.01), "Mesh follows head tilt and yaw even with focus off")
+		check(video._hole_material.get_shader_parameter("size_shift").is_equal_approx(video.material.get_shader_parameter("focus_offset"))
+			and video._alignment_border.get_shader_parameter("size_shift").is_equal_approx(video.material.get_shader_parameter("focus_offset")),
+			"Compositor cutout and alignment edges follow the size adjustment")
+		sized = layer.layer_values(video, origin)
+		check(Vector3(sized[2] - base[2], sized[3] - base[3], sized[4] - base[4]).is_equal_approx(-offset), "Layer and mesh offsets agree")
+		video.set_stereo_focus(2.0)
+		video.set_stereo_focus_mode(Video.Focus.MANUAL)
+		var focused: Vector3 = video.material.get_shader_parameter("focus_offset")
+		video.set_stereo_size(0)
+		var neutral: Vector3 = video.material.get_shader_parameter("focus_offset")
+		check((video.panel.global_basis * (focused - neutral)).is_equal_approx(across * 0.02), "Size scales with manual radius, independently of the source baseline")
+		video.set_stereo_focus_mode(Video.Focus.AUTO)
+		video.autofocus.distance = 0.8
+		var before: PackedFloat32Array = layer.layer_values(video, origin)
+		video.set_stereo_size(-5)
+		var after: PackedFloat32Array = layer.layer_values(video, origin)
+		check(is_equal_approx(after[13], 0.8) and Vector3(after[2] - before[2], after[3] - before[3], after[4] - before[4]).is_equal_approx(across * 0.004),
+			"Measured focus is unchanged and size uses the measured radius")
+		video.autofocus.reset()
+		video.set_stereo_focus_mode(Video.Focus.OFF)
+	check(video.platform.calls.size() == calls, "Size changes never revise decoding")
+	video.set_stereo_size(7)
+	video.set_stereo_alignment("stereo_horizontal", 0.05, true)
+	check(is_equal_approx(video.stereo_horizontal, 0.05), "Fine horizontal calibration remains independent")
+	video.reset_stereo_alignment()
+	check(video.stereo_size == 7, "Alignment reset leaves size alone")
+	video.set_space_lock(true)
+	check(video.stereo_size_offset() == Vector3.ZERO and video._hole_material.get_shader_parameter("size_shift") == Vector3.ZERO and not video.set_stereo_size(12), "Lock temporarily suspends size")
+	video.set_space_lock(false)
+	check(video.stereo_size == 7 and not video.stereo_size_offset().is_zero_approx(), "Unlock restores size")
+	video.set_viewing_eye(1)
+	check(video.stereo_size_offset() == Vector3.ZERO and not video.set_stereo_size(-3), "Single eye suspends size")
+	video.set_viewing_eye(0)
+	video._reopen_after_context_loss(video.local_uri, video.display_name, 1200, true)
+	check(video.stereo_size == 7 and video.capture_cast_view().stereo_size == 7, "Recovery and cast snapshot keep the same size")
+	for projection in [0, 3]:
+		video.geometry = projection
+		check(video.stereo_size_offset() == Vector3.ZERO and not video.set_stereo_size(12), "Flat and 360 views ignore size")
+	video.close_video()
+	video.view_camera = null
+	video.set_stereo_focus(original_focus)
+	head.free()
 
 func _run() -> void:
 	var path := ProjectSettings.globalize_path("res://../../build/output/stereo-view/memory-" + str(Time.get_ticks_usec()))
 	var memory := Memory.new(path)
 	var base := {"geometry": 0, "stereo_sbs": true, "swap_eyes": false, "alpha_requested": false, "profile": "320x320"}
 	check(Memory.valid_mode(base), "Old saved modes without new fields remain readable")
-	for bad in [{"viewing_eye": 3}, {"viewing_eye": 0.5}, {"viewing_eye": "1"}, {"stereo_horizontal": NAN}, {"stereo_vertical": INF}, {"stereo_horizontal": 10.01}, {"stereo_horizontal": -10.01}, {"stereo_vertical": 5.01}, {"stereo_vertical": "0"}]:
+	for bad in [{"stereo_size": 51}, {"stereo_size": -51}, {"stereo_size": NAN}, {"stereo_size": 0.5}, {"stereo_size": "5"},
+			{"viewing_eye": 3}, {"viewing_eye": 0.5}, {"viewing_eye": "1"}, {"stereo_horizontal": NAN}, {"stereo_vertical": INF}, {"stereo_horizontal": 10.01}, {"stereo_horizontal": -10.01}, {"stereo_vertical": 5.01}, {"stereo_vertical": "0"}]:
 		var invalid := base.duplicate(); invalid.merge(bad, true)
 		check(not Memory.valid_mode(invalid), "Reject malformed display state " + str(bad))
 	var host := ExistingTests.Host.new()
@@ -250,6 +336,7 @@ func _run() -> void:
 	# rectangles. A fresh reader/controller must reopen them without deleting history.
 	var layer := preload("res://scripts/video_layer.gd").new(null)
 	var origin := Node3D.new(); root.add_child(origin)
+	check_size(video, layer, origin)
 	var legacy_uri := "cloud://old-account/previously-unopenable_LR_180.mp4"
 	for offset in [Vector2(-10, 0), Vector2(10, 0), Vector2(-5, 0), Vector2(5, 0), Vector2(0, -5), Vector2(0, 5), Vector2(2.05, -1.45)]:
 		var legacy := base.duplicate(true)
@@ -268,12 +355,12 @@ func _run() -> void:
 	# A checksummed legacy record may contain malformed alignment; repair only those
 	# display fields rather than throwing away its otherwise valid VR projection.
 	var corrupt := base.duplicate(true)
-	corrupt.merge({"geometry": 1, "swap_eyes": true, "stereo_horizontal": "bad", "stereo_vertical": 6.0, "viewing_eye": 8}, true)
+	corrupt.merge({"geometry": 1, "swap_eyes": true, "stereo_size": -99, "stereo_horizontal": "bad", "stereo_vertical": 6.0, "viewing_eye": 8}, true)
 	memory.entries[Memory.key_for(legacy_uri)] = {"mode": corrupt, "updated": memory.sequence + 1}; memory.dirty = true
 	check(memory.save(), "Create checksummed malformed legacy record")
 	var recovered := Memory.new(path); recovered.load_saved(); video.mode_memory = recovered
 	check(video.open_local(legacy_uri, "previously-unopenable_LR_180.mp4") and video.geometry == 1 and video.swap_eyes
-		and video.stereo_horizontal == 0 and video.stereo_vertical == 0 and video.viewing_eye == 0, "Malformed alignment recovers with VR layout and eye order intact")
+		and video.stereo_horizontal == 0 and video.stereo_vertical == 0 and video.viewing_eye == 0 and video.stereo_size == 0, "Malformed alignment recovers with VR layout and eye order intact")
 	video.close_video(); origin.queue_free()
 	check_persistence(video, path.path_join("persistence"))
 	video.queue_free()

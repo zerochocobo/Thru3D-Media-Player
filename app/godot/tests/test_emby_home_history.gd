@@ -64,7 +64,11 @@ func _run() -> void:
 	b.gallery.settle()
 	var start := card_ray(menu, Gallery.RECENT + 1); var moved := card_ray(menu, Gallery.RECENT + 1, -0.31)
 	check(menu.press_pointer("left_hand", start[0], start[1], true), "recent row ray press captures")
-	menu.update_pointer("left_hand", moved[0], moved[1], true); menu.release_pointer("left_hand", moved[0], moved[1], true)
+	menu.update_pointer("left_hand", moved[0], moved[1], true)
+	# This checks a one-card drag. Hold still past the 80 ms fling window
+	# before release, regardless of how long rendering the drag took.
+	b.gallery.home_page.capture.at = Time.get_ticks_msec() - 100
+	menu.release_pointer("left_hand", moved[0], moved[1], true)
 	check(b.view == "home" and b.gallery.recent_start == 2 and b.gallery.library_start == 1 and b.pending.is_empty(), "recent horizontal drag scrolls without selecting or moving libraries")
 	b.gallery.stick_at = 0; menu.stick_scroll_horizontal(1, 0.1)
 	check(b.gallery.recent_start == 3 and b.gallery.library_start == 1 and b.pending.is_empty(), "horizontal stick scrolls the recent row after pointing there")

@@ -3,7 +3,7 @@ extends RefCounted
 ## with their owners; soft edges and a stable visual width keep the beam unobtrusive.
 const SHADER := preload("res://shaders/pointer_ray.gdshader")
 static var _overlay_shader: Shader
-## Only this frame's Space Pro hand rays, indexed by their exact world-space
+## Only this frame's PICO hand rays, indexed by their exact world-space
 ## origins. All beam owners pass those through unchanged after picking.
 static var hand_starts: Dictionary[Vector3, Vector3] = {}
 

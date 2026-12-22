@@ -49,6 +49,8 @@ type cloudPlaybackLinks struct {
 	// Body bytes the provider has sent for this file, counted where they arrive: parts are
 	// held in memory before the player sees them, so what the player reads is not this.
 	received atomic.Int64
+	reads    atomic.Int64 // Timed reads since the last pause, and when the latest one ended (Unix ns).
+	ended    atomic.Int64
 	// Whether received says what the provider sent: 0 not read yet, 1 yes, 2 no (the driver's
 	// own multi-connection download holds data this proxy never sees arrive).
 	measured atomic.Int32
@@ -254,13 +256,37 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			trace.finish(c.Writer.Status(), c.Writer.Header(), result)
 		}()
 	}
+	var timing *readTiming
+	if !archiveRead {
+		timing = beginReadTiming(c.Request, lease, read)
+	}
+	if timing != nil {
+		defer func() {
+			result := "complete"
+			if readCtx.Err() != nil {
+				result = "cancelled"
+			} else if err != nil {
+				result = "error"
+			}
+			if timing.status == 0 && c.Writer.Written() {
+				timing.status = c.Writer.Status()
+			}
+			timing.finish(result)
+		}()
+	}
 	link, err := lease.link(ctx, c.Request.Header)
 	if trace != nil {
 		trace.linkMs = time.Since(trace.started).Milliseconds()
 	}
+	if timing != nil {
+		timing.link = time.Since(timing.started)
+	}
 	c.Request.Header.Del("X-Thru3D-Archive-Read") // Internal policy never goes to the provider.
 	cancel()                                      // Only link lookup is bounded here; media may stream for hours.
 	if err != nil {
+		if timing != nil {
+			timing.status, timing.reason = http.StatusBadGateway, "link_"+readErrorClass(err)
+		}
 		markReadFailure(c, "link", err)
 		c.Status(http.StatusBadGateway)
 		return
@@ -279,7 +305,7 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	if storage.GetStorage().ProxyRange && !archiveRead {
 		link = common.ProxyRange(c, link, lease.file.GetSize())
 	}
-	writer := &playbackStatusWriter{ResponseWriter: c.Writer, baiduTrace: trace}
+	writer := &playbackStatusWriter{ResponseWriter: c.Writer, baiduTrace: trace, timing: timing}
 	plain := link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil
 	served := false
 	if plain {
@@ -293,6 +319,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	if !served && plain {
 		// One connection passes the body straight through: what is written is what arrived.
 		writer.received = &lease.received
+		if timing != nil {
+			c.Request = c.Request.WithContext(timing.observe(readCtx))
+		}
 	}
 	if !served && plain && !coverRead && hedgedPlayback(storage) {
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
@@ -338,6 +367,12 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		}
 		c.Writer.Header().Del("Content-Length") // Set for the parted body that never came.
 		c.Writer.Header().Del("Content-Range")
+		if timing != nil && readCtx.Err() == nil { // A jump elsewhere is no refusal.
+			timing.status, timing.reason, timing.refusal = status, reason, refusalCode(err)
+			if reason == "upstream_error" {
+				timing.reason = readErrorClass(err)
+			}
+		}
 		recordReadDiagnostic(status, reason, message, link.Header.Get("User-Agent") == c.Request.Header.Get("User-Agent"))
 		step := "proxy"
 		if parted {
@@ -346,6 +381,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		markReadFailure(c, step, err)
 		if reason == "cdn_connections_limited" {
 			c.Header("X-Thru3D-Upstream-Detail", connectionsDetail(message, read))
+		}
+		if refusal := refusalCode(err); refusal != "" && reason == "upstream_error" {
+			c.Header("X-Thru3D-Refusal", refusal)
 		}
 		c.Header("X-Thru3D-Upstream-Reason", reason)
 		c.Status(status)
@@ -360,6 +398,7 @@ type playbackStatusWriter struct {
 	failed     int
 	written    bool
 	baiduTrace *baiduProxyRange
+	timing     *readTiming
 	received   *atomic.Int64
 }
 
@@ -376,6 +415,9 @@ func (w *playbackStatusWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	var started time.Time
+	if w.timing != nil {
+		started = time.Now()
+	}
 	if w.baiduTrace != nil {
 		started = time.Now()
 		if len(p) > 0 {
@@ -385,6 +427,9 @@ func (w *playbackStatusWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	if w.baiduTrace != nil {
 		w.baiduTrace.bodyWrite(started, n)
+	}
+	if w.timing != nil {
+		w.timing.wrote(started, n)
 	}
 	w.written = w.written || n > 0
 	if w.received != nil {

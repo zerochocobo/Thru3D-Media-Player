@@ -155,6 +155,54 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         return JSONObject().put("latest", sections)
     }
+    private fun readEpisodes(series: String, season: String, offset: Int, limit: Int, minimum: Int? = null): JSONObject {
+        val args = linkedMapOf<String, Any>(
+            "UserId" to user(), "SeasonId" to rawId(season), "StartIndex" to offset, "Limit" to limit,
+            "EnableTotalRecordCount" to true, "EnableImages" to false, "EnableUserData" to (limit > 1))
+        if (minimum != null) args["MinIndexNumber"] = minimum
+        val result = get("Shows/${pathId(series)}/Episodes", args)
+        mediaRequire(result.getJSONArray("Items").length() <= limit, "Server query unsupported")
+        return result
+    }
+
+    private fun unavailableEpisode(raw: JSONObject) = raw.optBoolean("IsMissing") ||
+        raw.optBoolean("IsVirtualItem") || raw.optString("LocationType") == "Virtual"
+
+    private fun episodeRow(raw: JSONObject, series: String, season: String): JSONObject? {
+        val number = raw.optInt("IndexNumber")
+        if (number !in 1..99999 || raw.optString("Type") != "Episode" ||
+            raw.optString("SeasonId", rawId(season)) != rawId(season) || raw.optString("SeriesId", rawId(series)) != rawId(series) ||
+            unavailableEpisode(raw)) return null
+        val id = appIdOrNull(raw.optString("Id")) ?: return null
+        val progress = raw.optJSONObject("UserData")
+        return JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
+            .put("kind", "video").put("type", "Episode").put("episode_number", number)
+            .put("series_id", series).put("season_id", season).put("title", raw.text("Name").take(256))
+            .put("watched", progress?.optBoolean("Played") == true)
+            .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
+            .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000)
+    }
+
+    /** Playback needs all playable numbers, including short seasons and episodes outside the picker's group.
+     * Count raw rows for pagination even if a page contains unavailable episodes or the server caps Limit. */
+    private fun episodeQueue(request: JSONObject, page: Int): JSONObject {
+        val series = mediaId(request.getString("series_id"))
+        val season = mediaId(request.getString("season_id"))
+        val offset = request.optInt("start_index", 0)
+        mediaRequire(offset in 0..99999, "Invalid server request")
+        val result = readEpisodes(series, season, offset, 200)
+        val items = result.getJSONArray("Items")
+        val total = result.getInt("TotalRecordCount")
+        val next = offset + items.length()
+        mediaRequire(items.length() > 0 || next >= total, "Invalid server response")
+        val entries = items.mediaRows("Id") { raw ->
+            episodeRow(raw, series, season)?.put("basename", basename(raw.text("Path").ifBlank { raw.text("FileName") }))
+                ?.put("video_3d_format", raw.text("Video3DFormat"))
+        }
+        return JSONObject().put("entries", JSONArray(entries)).put("page", page).put("total", total)
+            .put("next_offset", if (next < total) next else -1)
+    }
+
     /** Season-scoped, lightweight data for the detail page. Never run this on
      * the critical path of fetching the selected episode itself. */
     fun episodeGroup(request: JSONObject): JSONObject {
@@ -164,16 +212,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val page = request.getInt("page")
         mediaRequire(page in 1..4000, "Invalid server request")
         val first = (page - 1) * 25 + 1
-        val path = "Shows/${pathId(series)}/Episodes"
-        fun read(offset: Int, limit: Int, minimum: Int? = null): JSONObject {
-            val args = linkedMapOf<String, Any>(
-                "UserId" to user(), "SeasonId" to rawId(season), "StartIndex" to offset, "Limit" to limit,
-                "EnableTotalRecordCount" to true, "EnableImages" to false, "EnableUserData" to (limit > 1))
-            if (minimum != null) args["MinIndexNumber"] = minimum
-            val result = get(path, args)
-            mediaRequire(result.getJSONArray("Items").length() <= limit, "Server query unsupported")
-            return result
-        }
+        fun read(offset: Int, limit: Int, minimum: Int? = null) = readEpisodes(series, season, offset, limit, minimum)
         // Use the server's default episode order. Date/title/random ordering in
         // the original library is unrelated to the episode number in a season.
         val result = read(first - 1, 25)
@@ -194,18 +233,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val seen = mutableSetOf<Int>()
         for (raw in rows) {
             val number = raw.optInt("IndexNumber")
-            if (number !in first..minOf(first + 24, last) || raw.optString("Type") != "Episode" ||
-                raw.optString("SeasonId", rawId(season)) != rawId(season) || raw.optString("SeriesId", rawId(series)) != rawId(series) ||
-                raw.optBoolean("IsMissing") || raw.optBoolean("IsVirtualItem") || raw.optString("LocationType") == "Virtual") continue
-            val id = appIdOrNull(raw.optString("Id"))
-            if (id == null || !seen.add(number)) continue
-            val progress = raw.optJSONObject("UserData")
-            entries.put(JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
-                .put("kind", "video").put("type", "Episode").put("episode_number", number)
-                .put("series_id", series).put("season_id", season).put("title", raw.optString("Name").take(256))
-                .put("watched", progress?.optBoolean("Played") == true)
-                .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
-                .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000))
+            if (number !in first..minOf(first + 24, last)) continue
+            val row = episodeRow(raw, series, season) ?: continue
+            if (seen.add(number)) entries.put(row)
         }
         return JSONObject().put("episode_group", JSONObject().put("count", count).put("last", last)
             .put("page", page).put("items", entries))
@@ -287,6 +317,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     }
     override fun browse(request: JSONObject): JSONObject {
         val page = request.optInt("page", 1).coerceIn(1, 100000)
+        if (account.provider == "emby" && request.optString("mode") == "episode_queue") return episodeQueue(request, page)
         if (account.provider == "fnos" && request.optString("mode") == "folders" && request.optString("parent_type") in setOf("Series", "Season")) {
             return fnosChildren(request, page)
         }
@@ -516,6 +547,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         if (account.provider == "emby" && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
             val number = data.optInt("IndexNumber")
             if (number in 1..99999) result.put("episode_number", number)
+            if (unavailableEpisode(data)) result.put("unavailable", true)
         }
         val variants = JSONObject()
         for (type in listOf("Primary", "Thumb", "Backdrop")) {

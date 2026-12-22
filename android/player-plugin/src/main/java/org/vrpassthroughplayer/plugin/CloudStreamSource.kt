@@ -346,6 +346,7 @@ internal class CloudStreamSource(
                 .put("step", request.getHeaderField("X-Thru3D-Read-Step").orEmpty().takeIf { it in readSteps }.orEmpty())
                 .put("error", request.getHeaderField("X-Thru3D-Read-Error").orEmpty().takeIf { it in readErrors }.orEmpty())
                 .put("provider_code", request.getHeaderField("X-Thru3D-Provider-Code").orEmpty().takeIf { it.matches(providerCode) }.orEmpty())
+                .put("refusal", request.getHeaderField("X-Thru3D-Refusal").orEmpty().takeIf { it.matches(refusalCode) }.orEmpty())
                 .put("elapsed_ms", (System.nanoTime() - started) / 1_000_000).put("attempts", attempts)
                 .put("from_start", offset == 0L).put("sources_ok", deliveredSources.get())
                 .put("since_ok_s", if (last == 0L) -1 else (System.nanoTime() - last) / 1_000_000_000)
@@ -384,6 +385,8 @@ internal class CloudStreamSource(
         }
         /** The number a provider refused a download address with; never its message. */
         val providerCode = Regex("-?[0-9]{1,12}")
+        /** The code word in the page a download server refused with ("AccessDenied/0003-00000903"), or the kind of page. */
+        val refusalCode = Regex("[A-Za-z]{2,48}(?:/[0-9]{4}-[0-9]{8})?")
         /** Cloud sources in this process that received their first media response. */
         private val deliveredSources = AtomicInteger()
         @Volatile private var lastDelivered = 0L

@@ -84,6 +84,43 @@ func readDenial(err error) (string, string) {
 	return reason, message
 }
 
+var refusalCodes = []*regexp.Regexp{
+	regexp.MustCompile(`<Code>\s*([A-Za-z]{2,48})\s*</Code>`),
+	regexp.MustCompile(`"(?:code|Code)"\s*:\s*"([A-Za-z]{2,48})"`),
+}
+var refusalDetail = regexp.MustCompile(`<EC>\s*([0-9]{4}-[0-9]{8})\s*</EC>`)
+
+// refusalCode is the code word a download server put in the body it refused with. Aliyun's storage
+// answers XML ("AccessDenied", with the exact cause as "0003-00000903"), which readDenial does not
+// read (403 with nothing recorded). Without a code it names the kind of body. Letters and
+// digits only: the text beside it can carry an address or a path.
+func refusalCode(err error) string {
+	_, body, ok := strings.Cut(err.Error(), " response:")
+	if !ok {
+		return ""
+	}
+	for _, pattern := range refusalCodes {
+		if match := pattern.FindStringSubmatch(body); match != nil {
+			if detail := refusalDetail.FindStringSubmatch(body); detail != nil {
+				return match[1] + "/" + detail[1]
+			}
+			return match[1]
+		}
+	}
+	body = strings.ToLower(strings.TrimSpace(body))
+	switch {
+	case body == "":
+		return "empty"
+	case strings.HasPrefix(body, "{") || strings.HasPrefix(body, "["):
+		return "json"
+	case strings.Contains(body, "<html"):
+		return "html"
+	case strings.HasPrefix(body, "<"):
+		return "xml"
+	}
+	return "text"
+}
+
 func recordReadDiagnostic(status int, reason, message string, matches bool) {
 	cloudReads.Lock()
 	defer cloudReads.Unlock()

@@ -4,16 +4,28 @@
 
 [Offline release note authoring guide (Chinese)](docs/PLAYER_RELEASE_NOTES_FORMAT_CN.md)
 
-Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
+Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-Current source version: **0.20.6** (Android versionCode **182**). An experimental standard OpenXR Android export is also available.
+**0.20.7** · Android versionCode **184**
+
+| Target | Start here | Source |
+| --- | --- | --- |
+| Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
+| Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
+
+On Windows, the beta scans local media folders, plays stereo video and opens web pages in WebView2. The library supports filtering, sorting and multiple selection. Local deletions go to the Windows Recycle Bin. For a feature-by-feature history see the [PCVR changes](CHANGELOG.md#windows-pcvr-beta).
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 **Building from source?** Provide your own download sites for the scene gallery and optional Moonshine language packs. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default.
 
-## Features
+## Standalone headset features
 
+- Play Dolby Vision Profile 7 FEL using dual-layer hardware decoding and enhancement-layer reconstruction with SDR output. Verified on Quest 3. PICO 4 Ultra and Space Pro default to enabled and still need verification. Media details show FEL or MEL and enhancement-layer status.
+- Adjust stereo size per binocular VR180 or fisheye video. Hold the right grip and move the stick horizontally, or assign a shortcut. Recenter immersive video to your current head pose.
+- Pinch to aim and release to teleport in supported scenes, or push and pull to fly. Tilt the view in Wizard’s Attic and Christmas Cabin by up to 90°.
+- Stream full-screen side-by-side 3D with full or half width, eye swapping and a 3840 × 1080 option. Ray mouse control is unavailable in this mode.
+- Enable head following for the current session to move the stream, standalone keyboard, picture-in-picture and AirPlay windows with you. It starts off each time you launch the player.
 - In **Toolbox → Connect to PC (beta)**, pair with Sunshine or another Moonlight-compatible host on your LAN. Stream at up to 4K with full-resolution 2D-to-3D, select a region or use a curved screen. Bluetooth keyboards, mice and touchpads are forwarded automatically. Pause mouse control, use hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
 - Choose a compact Windows or Mac keyboard for each computer. The floating keyboard has arrow keys, F1–F12 and modifier keys for repeated shortcuts. Compatible headsets also offer system or built-in Chinese input. Swap the trigger and A/X mouse buttons or lock hand input while gaming. When you disconnect, keep the Sunshine session running or confirm that you want to end it. Scene audio resumes on disconnect.
 - Resize projected PC and browser screens in cinemas and on the beach by dragging a corner or holding the grip button and moving the stick. Floating browser windows remember size and zoom separately for portrait and landscape.

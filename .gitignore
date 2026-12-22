@@ -103,3 +103,12 @@ thru3d-signing.json
 thru3d-translation.json
 translation-key.bin*
 paired-pc.bin*
+
+# Windows PCVR runtime, settings and local toolchain payloads
+user_data/
+*.dll
+*.exe
+*.pck
+*.pdb
+*.msix
+*.dmp

@@ -1,11 +1,11 @@
 {
   "purpose": "Bound the MediaCodec feed loop so a decoder returning no frame cannot freeze the MPV core",
-  "priority_patch_sha256": "df1b36c3dcdf97ce273f0ef13adffe3d565c99ce8f94334acb1533f6b271ee11",
+  "priority_patch_sha256": "0add5efaf23d36398bc38d400e749765bbbfb0cd17a83d7750310f2c9171181f",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "9694eccdaa9ae8a07f6c86fc20168c99e1b1ecd102255c1f8e5823a11919dfa9"
+    "libavcodec/mediacodecdec.c": "f2e29a4746f4046b117243d09e1fe51f3a428a5bcf410d6d6d71585bf5fead44"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "3cde45e5ca91bc4e6c4e781bcb754b704143c615c24524baca32d78636cbd79b"
+    "libavcodec/mediacodecdec.c": "a428a050e583fe28f0cd48e4a4cec6e3a3545dd6a48baba7dcfa11885fd0b460"
   },
   "patch_sha256": "bcaad46528971fb17d84ec08cc6fb18a56ca3b646c59873a7143e8f0c5706a63",
   "inputs_sha256": {

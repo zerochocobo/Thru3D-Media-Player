@@ -1,0 +1,67 @@
+extends SceneTree
+const Pair = preload("res://pcvr/depth_pair.gd")
+func _initialize() -> void:
+	call_deferred("run")
+
+func run() -> void:
+	var pair := Pair.new()
+	var pic := Image.create_empty(512,288,false,Image.FORMAT_RGBA8)
+	pic.fill(Color(0.16,0.28,0.63))
+	pic.fill_rect(Rect2i(160,64,192,160),Color(0.9,0.85,0.1))
+	var map := Image.create_empty(1024,288,false,Image.FORMAT_R8)
+	map.fill(Color.BLACK)
+	for eye in [0,512]: map.fill_rect(Rect2i(eye+160,64,192,160),Color.WHITE)
+	var tex := ImageTexture.create_from_image(pic)
+	var matte := ImageTexture.create_from_image(map)
+	await RenderingServer.frame_post_draw
+	for angle in range(4):
+		var params := pair.options(tex,0.04375,0.35,angle,Vector4(0,0,1,1),true,512)
+		params.trim = Vector4(0.01,0.02,0.03,0.04)
+		params.fade = true
+		if not pair.render(tex,map.get_data(),params,1) or not pair.output:
+			push_error("PCVR_PAIR no output")
+			quit(1)
+			return
+		var result := pair.output.get_image()
+		var starts := []
+		for eye in [0,512]:
+			var first := -1
+			var changes := 0
+			var prior := false
+			for x in range(288 if angle%2 else 512):
+				var inside := (result.get_pixel(eye+256,x) if angle%2 else result.get_pixel(eye+x,144)).r>0.5
+				if inside!=prior: changes+=1
+				if inside and first<0: first=x
+				prior = inside
+			starts.append(first)
+			if changes!=2:
+				push_error("PCVR_PAIR contour transitions %d" % changes)
+				quit(1)
+				return
+		print("PCVR_PAIR ",angle," ",starts)
+		if abs(starts[0]-starts[1])<2 or (starts[0]>starts[1])!=(angle in [0,3]):
+			quit(2)
+			return
+		params=params.duplicate()
+		params.matte=RenderingServer.texture_get_native_handle(matte.get_rid())
+		if not pair.render(tex,map.get_data(),params,2) or not pair.output:
+			quit(4)
+			return
+		var cutout := pair.output.get_image()
+		for eye in [0,512]:
+			for x in range(288 if angle%2 else 512):
+				var p := Vector2i(eye+256,x) if angle%2 else Vector2i(eye+x,144)
+				var c := cutout.get_pixelv(p)
+				var expected := clampf((result.get_pixelv(p).r-0.16)/0.74,0.0,1.0)
+				if absf(c.a-expected)>0.025 or absf(c.r-result.get_pixelv(p).r)>0.01:
+					push_error("PCVR_PAIR colour/alpha mismatch %s %s %s" % [angle,p,c])
+					quit(5)
+					return
+		params=params.duplicate()
+		params.layered=false
+		if not pair.render(tex,map.get_data(),params,1) or pair.output or pair.limited==map.get_data():
+			quit(3)
+			return
+	pair.clear()
+	print("PCVR_PAIR passed")
+	quit(0)

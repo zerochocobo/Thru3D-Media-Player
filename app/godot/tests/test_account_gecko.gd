@@ -3,6 +3,17 @@ const Menu := preload("res://scripts/library_menu.gd")
 const Accounts := preload("res://scripts/account_panel.gd")
 const Filter := preload("res://scripts/web_pointer_filter.gd")
 const Surface := preload("res://scripts/account_login_surface.gd")
+class ProbeLayer extends RefCounted:
+	var crop: Rect2
+	func hide() -> void: pass
+	func present(_pose: Transform3D, _size: Vector2, area: Rect2) -> bool:
+		crop = area
+		return true
+class ProbeSurface extends "res://scripts/account_login_surface.gd":
+	var releases := 0
+	func _release() -> bool:
+		releases += 1
+		return true
 class Platform extends "res://tests/account_platform_fixture.gd":
 	var frame_calls := 0
 	func account_web_frame(_id: int) -> PackedByteArray: frame_calls += 1; return PackedByteArray()
@@ -14,6 +25,34 @@ func check(ok: bool, label: String) -> void:
 func origin(menu: Node3D, point: Vector2) -> Vector3: return menu.to_global(Vector3(point.x, point.y, 1))
 func at_uv(rect: Rect2, uv: Vector2) -> Vector3:
 	return Vector3(rect.position.x + rect.size.x * uv.x, rect.end.y - rect.size.y * uv.y, 0)
+func check_surface(menu: Node3D, panel: RefCounted) -> void:
+	var surface := ProbeSurface.new()
+	root.add_child(surface)
+	surface._setup_hole()
+	surface.layer = ProbeLayer.new()
+	surface.generation = 8
+	surface.attached = true
+	surface._attach_deadline = 3000
+	var stale := {"generation": 7, "attached": true}
+	check(not surface._attachment_ready(stale, 2999) and surface.releases == 0, "Do not show the old page or retire a queued native attach early")
+	check(not surface._attachment_ready(stale, 3000) and surface.releases == 1, "Retire an unacknowledged Surface before retrying")
+	surface.attached = false
+	check(not surface._attachment_ready(stale, 100) and surface.releases == 2, "A rejected, invalid Surface cannot be reused forever")
+	surface.attached = true
+	check(surface._attachment_ready({"generation": 8, "attached": true}, 5000) and surface.releases == 2, "An acknowledged generation stays live")
+	var page := ShaderMaterial.new()
+	page.shader = Surface.Page.SHADER
+	page.set_shader_parameter("crop", Vector4(.25, .25, .5, .5))
+	surface.hole.material_override = page
+	menu.set_scene_overlay(true)
+	surface._present(menu, panel)
+	check(surface.hole.material_override == page and "depth_test_disabled" in page.shader.code and surface.layer.crop == panel.web_focus,
+		"Textured login keeps the producer and selected region over the room")
+	menu.set_scene_overlay(false)
+	surface._present(menu, panel)
+	check(page.shader == Surface.Page.SHADER and page.get_shader_parameter("crop") == Vector4(.25, .25, .5, .5), "Leaving a room restores ordinary page depth without losing the crop")
+	surface.free()
+
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
 	var platform := Platform.new()
@@ -28,9 +67,9 @@ func _run() -> void:
 	state.revision += 1; panel.poll()
 	check(panel.web_gecko(), "Quark snapshot selects the dedicated producer")
 	var rect: Rect2 = panel.web_rect()
-	check(is_equal_approx(rect.size.x / rect.size.y, 440.0 / 600.0) and is_equal_approx(rect.size.x, 1.2), "Mobile form preserves its phone layout on a comfortable physical surface")
-	check(rect.get_area() <= 0.563 * (1.6 * 1.6 * 600.0 / 440.0), "Phone page area shrinks by at least 43 percent without changing CSS or cropping")
-	check(menu._backdrop.mesh.size.x <= 1.68 and menu._backdrop.mesh.size.y < 2.3, "Phone chrome fits the smaller page envelope")
+	check(is_equal_approx(rect.size.x / rect.size.y, 440.0 / 600.0) and is_equal_approx(rect.size.x, 0.90), "Mobile form preserves its phone layout on a comfortable physical surface")
+	check(rect.get_area() <= 0.563 * (1.2 * 1.2 * 600.0 / 440.0), "Phone page area shrinks by at least 43 percent without changing CSS or cropping")
+	check(menu._backdrop.mesh.size.x <= 1.261 and menu._backdrop.mesh.size.y < 1.9, "Phone chrome fits the smaller page envelope")
 	check(Surface.pixel_size(state.web) == Vector2i(587, 800), "Low-end phone Surface rounds only after density conversion")
 	check(Surface.pixel_size({"width": 440, "height": 600, "pixel_units": 5}) == Vector2i(733, 1000), "High-quality phone Surface preserves the requested logical width")
 	panel.tick(0.3); panel.tick(0.3)
@@ -107,6 +146,7 @@ func _run() -> void:
 	for uv in [Vector2.ZERO, Vector2.ONE, Vector2(0.5, 0.5), Vector2(0, 1), Vector2(1, 0)]:
 		check(panel.web_uv(at_uv(panel.web_rect(), uv)).distance_to(Vector2(0.25, 0.25) + uv * 0.5) < 0.00001, "Focused corners and centre address their original source pixels")
 	var crop: Rect2 = panel.web_focus
+	check_surface(menu, panel)
 	menu.press_pointer("right_hand", origin(menu, Vector2(-0.4, 0)), dir, true)
 	menu.update_pointer("right_hand", origin(menu, Vector2(0.4, 0)), dir, true)
 	check(panel.web_focus == crop and platform.web_calls.back()[1] == "move", "Focused drag keeps crop and viewport fixed")
@@ -153,7 +193,7 @@ func _run() -> void:
 		var desktop_only: bool = provider == "baidu"
 		state.state = "web"; state.web = {"renderer": "gecko", "surface_id": provider + "-session", "width": 1200 if desktop_only else 440, "height": 720 if desktop_only else 600, "desktop": desktop_only, "desktop_only": desktop_only}
 		panel.poll(); panel.tick(0.3)
-		check(panel.web_gecko() and is_equal_approx(panel.web_rect().size.x, 1.8 if desktop_only else 1.2), provider + " starts in its supported layout")
+		check(panel.web_gecko() and is_equal_approx(panel.web_rect().size.x, 1.35 if desktop_only else 0.90), provider + " starts in its supported layout")
 		check(menu._buttons.any(func(b): return b.target == Accounts.BASE + 30) != desktop_only, provider + " only shows supported layout switches")
 		check(not menu._buttons.any(func(b): return b.target == Accounts.BASE + 31), provider + " hides compatibility sign-in")
 		panel.action(Accounts.BASE + 29)
@@ -166,7 +206,7 @@ func _run() -> void:
 			check(platform.web_calls.size() == count and panel.web_focus != Accounts.Focus.FULL, "Baidu ignores stale mobile-switch targets without disturbing focus")
 		else: check(platform.web_calls.back()[1] == "desktop" and panel.web_focus == Accounts.Focus.FULL, provider + " supports the desktop switch")
 		state.web.desktop = true; state.web.width = 1200; state.web.height = 720; panel.poll()
-		check(is_equal_approx(panel.web_rect().size.x, 1.8), provider + " uses the desktop surface dimensions")
+		check(is_equal_approx(panel.web_rect().size.x, 1.35), provider + " uses the desktop surface dimensions")
 		var login_session: int = panel.session
 		var login_identity: String = state.web.surface_id
 		state.web.navigation = 3; panel.poll()

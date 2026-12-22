@@ -12,3 +12,6 @@ third_party/pinyin_simp/* -text
 app/godot/input/pinyin.* -text
 app/godot/input/pinyin_manifest.json -text
 app/godot/input/*.txt -text
+
+# Empty context lines in this hash-pinned unified diff carry a required space.
+native/mpv/patches/0001-quest-source-frame.patch whitespace=-blank-at-eol

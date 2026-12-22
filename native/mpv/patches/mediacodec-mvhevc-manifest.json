@@ -1,12 +1,12 @@
 {
   "purpose": "Device probe (THRU3D_MEDIACODEC_MVHEVC): multi-layer HEVC asks for a video/x-mvhevc decoder",
-  "framerate_patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
+  "framerate_patch_sha256": "4ef39250ea8a1a86fc812423c0cfa9ad4ba897ac76efb171bc54df078e9ea36b",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "892c04cf58ba39ab1e492db7ded629d32b65e95aa255186bc72a20c439994c39",
+    "libavcodec/mediacodecdec.c": "217984c78aed0920761d6369baa5417ff9502efae68740881dfc99def5ea36ed",
     "libavcodec/mediacodecdec_common.c": "383cf20a2d220410fd7bf2fa1a9dc53b1b3743dc16f0da339f8f229b589cb60f"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "6d914b09aecf68d351c4c9cd311aa019165838b2cc28c17da16166974576bc6b",
+    "libavcodec/mediacodecdec.c": "febfc085890dec548b7d39bd8f564e1f54390cb3195d27ed76fd41606513e2de",
     "libavcodec/mediacodecdec_common.c": "06b3430c8d050cccded44568a0d041db5ab4f0d3e79965da03cdde16d048a106"
   },
   "patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",

@@ -12,6 +12,20 @@ static func read(platform: Object, uri: String) -> Dictionary:
 static func stereo(data: Dictionary) -> bool:
 	return int(data.get("stereo_mode", 0)) != 0 or data.get("meshes", []).size() == 2
 
+static func youtube_vr180(uri: String, data: Dictionary) -> bool:
+	return uri.begins_with("https://www.youtube.com/watch?v=") and data.get("source") == "selected_stream_container" \
+		and data.get("kind") == "mesh" and int(data.get("geometry", -1)) == Geometry.Geometry.HALF_EQUIRECT
+
+## The same watch URL can alternate between a single eye and a binocular file.
+## Remember the source separately so a later manual layout on that source still wins.
+static func changed_eyes(uri: String, data: Dictionary, saved: Dictionary) -> bool:
+	if not youtube_vr180(uri, data) or saved.get("geometry") != Geometry.Geometry.HALF_EQUIRECT:
+		return false
+	var previous: Variant = saved.get("web_mesh_stereo")
+	if previous is bool: return previous != stereo(data)
+	# Legacy records also held the automatically selected mono layout.
+	return saved.get("stereo_sbs") == false and stereo(data)
+
 static func mesh(data: Dictionary) -> ArrayMesh:
 	if data.is_empty(): return null
 	var pose: Array = data.get("pose", [0, 0, 0])

@@ -5,6 +5,18 @@ import org.junit.Test
 
 class WebBrowserPlaybackHoldTest {
     private val original = WebBrowserPlaybackHold.Owner(4, 7, "https://weibo.com/", 13)
+    @Test fun retainedDecoderBelongsOnlyToTheAcknowledgedBilibiliHandoff() {
+        val hold = WebBrowserPlaybackHold()
+        val page = "https://www.bilibili.com/video/BV1TQ2ABMET1/"
+        val owner = original.copy(origin = page)
+        assertFalse(hold.owns(owner))
+        assertTrue(hold.retain(owner, owner, true))
+        assertTrue(hold.owns(owner.copy(origin = WebBrowserBilibiliPage.handoffPage(page + "?vd_source=abc"))))
+        for (other in listOf(owner.copy(tab = 5), owner.copy(navigation = 8), owner.copy(token = 14),
+                owner.copy(origin = page + "?p=2"), original)) assertFalse(hold.owns(other))
+        assertTrue(hold.release(owner))
+        assertFalse(hold.owns(owner))
+    }
     @Test fun onlyTheAcknowledgedCurrentDocumentCanBeRetained() {
         val hold = WebBrowserPlaybackHold()
         assertFalse(hold.retain(original, original, false))

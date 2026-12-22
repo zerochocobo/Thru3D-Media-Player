@@ -96,9 +96,9 @@ func _recover_saved_value(value: Variant) -> Variant:
 	# other valid per-file choices; other stores derived from this class keep strict reads.
 	if _value_field() != "mode" or not value is Dictionary: return null
 	var repaired: Dictionary = value.duplicate(true)
-	for field in ["viewing_eye", "stereo_horizontal", "stereo_vertical", "spatial_auto_disparity"] + ImmersiveAdjustments.KEYS + VideoAspect.FIELDS: repaired.erase(field)
+	for field in StereoView.FIELDS + ImmersiveAdjustments.KEYS + VideoAspect.FIELDS: repaired.erase(field)
 	if not valid_mode(repaired): return null
-	for field in ["viewing_eye", "stereo_horizontal", "stereo_vertical", "spatial_auto_disparity"]:
+	for field in StereoView.FIELDS:
 		if value.has(field):
 			repaired[field] = value[field] if StereoView.valid({field: value[field]}) else (true if field == "spatial_auto_disparity" else 0)
 	for field in ImmersiveAdjustments.KEYS:

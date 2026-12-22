@@ -536,8 +536,13 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 	# Space lock gives every sphere (mono, generated pairs too) one layer per eye about that eye's
 	# place beside the anchor: see MpvVideoDisplay.stereo_focus_shape.
 	var locked: bool = type == 2 and surface.has_method("space_locked_view") and surface.space_locked_view()
+	var stereo_sphere: bool = type == 2 and sbs and (not processed or surface.get("_alpha_picture_allowed") == true)
 	var focus: Vector2 = surface.stereo_focus_shape() * XRServer.world_scale \
-		if type == 2 and (locked or (sbs and (not processed or surface.get("_alpha_picture_allowed") == true))) and surface.has_method("stereo_focus_shape") else Vector2.ZERO
+		if (locked or stereo_sphere) and surface.has_method("stereo_focus_shape") else Vector2.ZERO
+	# Size uses the actual displayed radius, including the ordinary unfocused sphere.
+	var size_offset := Vector3.ZERO
+	if stereo_sphere and not locked and surface.has_method("stereo_size_offset"):
+		size_offset = pose.basis * surface.stereo_size_offset()
 	for eye in ([0] if not sbs and not locked else [1, 2]):
 		var source := 0
 		if sbs:
@@ -584,6 +589,8 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 			# Zoom and position keep their fraction of the smaller sphere.
 			if surface.has_method("stereo_focus_shift"): eye_pose.origin += origin.global_transform.affine_inverse().basis * surface.stereo_focus_shift()
 			eye_shape[0] = focus.x
+		if size_offset != Vector3.ZERO:
+			eye_pose.origin += size_offset * (eye_shape[0] if eye == 2 else -eye_shape[0])
 		var quat := eye_pose.basis.get_rotation_quaternion()
 		var values := PackedFloat32Array([float(type), float(eye), eye_pose.origin.x, eye_pose.origin.y, eye_pose.origin.z, quat.x, quat.y, quat.z, quat.w])
 		values.append_array(PackedFloat32Array([rect.position.x, rect.position.y, rect.size.x, rect.size.y]))

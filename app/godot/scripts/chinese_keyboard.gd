@@ -1,4 +1,4 @@
-extends "res://scripts/ray_menu.gd"
+extends "res://scripts/floating_window.gd"
 const Pinyin := preload("res://scripts/chinese_pinyin.gd")
 const Move := preload("res://scripts/interface_move.gd")
 const WINDOW_SCALE := 0.5
@@ -42,7 +42,7 @@ func head() -> Variant:
 
 func _remember_placement() -> void:
 	var viewer: Variant = head()
-	if viewer is Transform3D: placement = Move.menu_head(viewer).affine_inverse() * global_transform
+	if viewer is Transform3D: placement = Move.menu_head(viewer, following_head()).affine_inverse() * global_transform
 
 func _end_move() -> void:
 	if not title_move.capture.is_empty() and title_move.capture.moved: _remember_placement()
@@ -87,7 +87,7 @@ func _begin_move(hand: String, input: String, origin: Vector3, direction: Vector
 	if has_pointer_capture(): return false
 	return title_move.begin(hand, input, Move.ray_pose(origin, direction),
 		[{"node": self, "kind": "detail", "key": "keyboard", "pose": global_transform,
-		"upright_facing": true, "face_center": Vector3.ZERO}], anchor, head())
+		"upright_facing": true, "face_center": Vector3.ZERO}], anchor, head(), following_head())
 
 func begin_dot_move(hand: String, origin: Vector3, direction: Vector3, anchor: Vector3) -> bool:
 	return _begin_move(hand, "dot", origin, direction, anchor)

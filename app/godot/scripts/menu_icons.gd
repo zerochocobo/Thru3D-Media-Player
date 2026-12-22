@@ -6,6 +6,7 @@ static func provider(name: String, fallback: String = "cloud") -> String:
 	return Providers.key(name, fallback)
 
 # Original vector glyphs, generated once and shared by both ray menus.
+const PHOTO_ROTATE := '<path d="M5 8A8 8 0 0 1 20 8M20 3V8H15"/><rect x="5" y="12" width="10" height="8" rx="1"/><path d="M20 12A8 8 0 0 1 18 18"/>'
 const PATHS := {
 	"danmaku": '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="M5 9H11M15 9H19M8 14H17"/>',
 	"toolbox": '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 7V5Q8 3 10 3H14Q16 3 16 5V7M2 13H22M7 12V15M17 12V15"/>',
@@ -32,7 +33,8 @@ const PATHS := {
 	"keyboard_previous": '<path d="M16 3L6 12 16 21" stroke-width="2.5"/>',
 	"keyboard_next": '<path d="M8 3L18 12 8 21" stroke-width="2.5"/>',
 	"keyboard_backspace": '<path d="M8 3H22V21H8L1 12Z" stroke-width="2.5"/><path d="M11 8L18 16M18 8L11 16" stroke-width="2.5"/>',
-	"photo_rotate": '<path d="M5 8A8 8 0 0 1 20 8M20 3V8H15"/><rect x="5" y="12" width="10" height="8" rx="1"/><path d="M20 12A8 8 0 0 1 18 18"/>',
+	"photo_rotate": PHOTO_ROTATE,
+	"photo_rotate_left": '<g transform="translate(24 0) scale(-1 1)">' + PHOTO_ROTATE + '</g>',
 	"region_focus": '<path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16"/><rect x="7" y="7" width="10" height="10" rx="1"/>',
 	"video_focus": '<path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16"/><path d="M10 8.5L16 12 10 15.5Z" fill="white"/>',
 	"browser_frame": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9H21M6 6.5H6.1M9 6.5H9.1"/><path d="M7 12V16H11M17 17V13H13"/>',

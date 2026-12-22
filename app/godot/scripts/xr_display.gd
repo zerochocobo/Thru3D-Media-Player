@@ -528,9 +528,15 @@ func available_refresh_rates() -> Array:
 	if not (xr is OpenXRInterface) or not xr.is_initialized() or preview: return []
 	return xr.get_available_display_refresh_rates()
 
-static func menu_refresh_rate(available: Array) -> float:
+## Listed rates from 72 Hz up, slowest first. Quest 2 also lists 60 Hz, where its panel visibly flickers:
+## 30 and 60 fps videos went there at every cap (issue 27).
+static func steady_refresh_rates(available: Array) -> Array:
 	var rates: Array = available.map(func(rate): return float(rate)).filter(func(rate): return rate >= 71.5)
 	rates.sort()
+	return rates
+
+static func menu_refresh_rate(available: Array) -> float:
+	var rates := steady_refresh_rates(available)
 	return rates[0] if not rates.is_empty() else 0.0
 
 ## Interpolation can fill any refresh. Only Space Pro opts into the shorter 90 Hz
@@ -548,8 +554,7 @@ func interpolation_refresh_rate(available: Array, cap: float) -> float:
 ## 90 (log user 2026-12-06).
 static func video_refresh_rate(fps: float, available: Array, cap: float) -> float:
 	if not is_finite(fps) or fps < 10.0 or fps > 130.0: return 0.0
-	var panel: Array = available.map(func(rate): return float(rate)).filter(func(rate): return rate >= 59.5)
-	panel.sort()
+	var panel := steady_refresh_rates(available)
 	var rates: Array = panel.filter(func(rate): return rate <= cap + 0.5)
 	for rate in rates:
 		var repeats := roundf(rate / fps)

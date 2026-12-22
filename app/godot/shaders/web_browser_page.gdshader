@@ -14,6 +14,7 @@ uniform float decode_gamma = 1.0; // QiyuController.DISPLAY_GAMMA
 uniform bool decode_dither = false;
 // Browser 3D: a side-by-side pair, left eye on the left; matte keeps the producer's alpha.
 uniform bool stereo = false;
+uniform bool swap_eyes = false;
 uniform bool matte = false;
 // The default preserves the browser's original alpha.
 uniform vec2 matte_range = vec2(0.0, 1.0);
@@ -22,11 +23,16 @@ const int MAX_TAPS = 4;
 
 void fragment() {
 	vec2 at = crop.xy + UV * crop.zw;
-	if (stereo) at.x = (at.x + (VIEW_INDEX == VIEW_RIGHT ? 1.0 : 0.0)) * 0.5;
+	bool packed_pair = stereo;
+	float start = ((VIEW_INDEX == VIEW_RIGHT) != swap_eyes) ? 0.5 : 0.0;
+	if (packed_pair) at.x = start + at.x * 0.5;
 	vec2 uv = (surface_transform * vec4(at.x, 1.0 - at.y, 0.0, 1.0)).xy;
 	// The OES texture has no mipmaps: one bilinear tap per pixel drops text strokes once a
 	// pixel covers more than a texel (1440 eye buffers). Box-filter the pixel's footprint.
 	vec2 dx = dFdx(uv), dy = dFdy(uv);
+	// Limit each filter tap to the current eye, including when half SBS is enlarged.
+	vec2 eye_x = vec2(start, start + 0.5) * surface_transform[0].x + surface_transform[3].x;
+	vec2 bounds = vec2(min(eye_x.x,eye_x.y), max(eye_x.x,eye_x.y)) + vec2(0.5,-0.5) / page_size.x;
 	ivec2 taps = clamp(ivec2(ceil(vec2(length(dx * page_size), length(dy * page_size)))), ivec2(1), ivec2(MAX_TAPS));
 	vec4 sum = vec4(0.0);
 	for (int j = 0; j < MAX_TAPS; j++) {
@@ -34,7 +40,9 @@ void fragment() {
 		for (int i = 0; i < MAX_TAPS; i++) {
 			if (i >= taps.x) break;
 			vec2 f = (vec2(float(i), float(j)) + 0.5) / vec2(taps) - 0.5;
-			sum += texture(page, uv + f.x * dx + f.y * dy);
+			vec2 sample_uv = uv + f.x * dx + f.y * dy;
+			if (packed_pair && bounds.x < bounds.y) sample_uv.x = clamp(sample_uv.x, bounds.x, bounds.y);
+			sum += texture(page, sample_uv);
 		}
 	}
 	// The OES sampler yields SDR encoded RGB. Compatibility's lighting space is sRGB.

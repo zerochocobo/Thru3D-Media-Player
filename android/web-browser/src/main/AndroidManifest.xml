@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <application>
+        <provider android:name="org.vrpassthroughplayer.plugin.BilibiliSizeProvider"
+            android:authorities="${applicationId}.bili8k" android:exported="false" />
         <service android:name="org.vrpassthroughplayer.plugin.WebBookmarkService"
             android:exported="false" android:stopWithTask="true" android:foregroundServiceType="connectedDevice" />
     </application>

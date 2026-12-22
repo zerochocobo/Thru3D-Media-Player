@@ -43,7 +43,7 @@
          ret = mediacodec_decode_init_once(avctx);
      }
      return ret;
-@@ -897,6 +902,8 @@
+@@ -901,6 +906,8 @@
              OFFSET(operating_rate), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, VD },
      { "priority", "Codec priority: 0 real time, 1 best effort, -1 unspecified",
              OFFSET(priority), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 1, VD },

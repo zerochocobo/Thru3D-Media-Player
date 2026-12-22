@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. The 0.20.6 source omits production gallery and diagnostic upload endpoints. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. The 0.20.7 source omits production gallery and diagnostic upload endpoints. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 The deep-sea vista needs the matching canyon, focus, room and surface textures. Beach fireworks use separate sound effects. The public tree contains the scene scripts and shaders. Supply licensed assets and imports locally for packaging.
 

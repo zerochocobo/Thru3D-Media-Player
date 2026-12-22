@@ -267,6 +267,7 @@ func app_checks() -> void:
 	tap(menu, Menu.PHOTO_MAGAZINE_ORDER + 1); await settle(app.photo)
 	check(app.photo.magazine.active(), "Real ray activation enters magazine mode")
 	check(app.photo.magazine.right_to_left and app.photo._texture.get_image().get_pixel(30,100).b > .9, "Reading-order selection controls the actual composed pages")
+	await magazine_mode_checks(app)
 	config.load(app.settings_path)
 	check(config.get_value("photo_screen", "magazine_rtl", false), "Reading order is saved as a global photo preference")
 	menu.refresh()
@@ -328,8 +329,31 @@ func app_checks() -> void:
 	config.load(app_settings_path())
 	config.set_value("photo_background","background","cinema"); config.save(app_settings_path())
 	var invalid := Main.new(); invalid.settings_path = app_settings_path(); root.add_child(invalid); invalid.set_process(false)
+	await process_frame # Let deferred child attachments finish before freeing the app.
 	check(invalid.background.choice == "dark", "An old image choice cannot override the shared scene after restart")
 	invalid.free(); await process_frame
+
+func magazine_mode_checks(app: Node3D) -> void:
+	var menu: Node3D = app.photo_menu
+	var original: String = menu.ui_prefs.layout
+	var last: Dictionary = app.photo.last_mode.duplicate()
+	var saved: Dictionary = app.photo.mode_memory.lookup(entries[0].uri)
+	for layout in ["classic", "modern"]:
+		menu.ui_prefs.layout = layout
+		menu.refresh(); tap(menu, Menu.MODE)
+		check(button(menu, Menu.MODE_PROJECTION).is_empty() and button(menu, Menu.MODE_REUSE).is_empty(), "Magazine omits global photo controls")
+		tap(menu, Menu.MODE_STEREO + 1); await settle(app.photo)
+		check(app.photo.stereo_sbs and not app.photo.top_bottom and app.photo.magazine.count(0) == 2, layout + " SBS reopens both pages")
+		menu.refresh(); tap(menu, Menu.MODE_STEREO + 2)
+		check(app.photo.swap_eyes and app.photo.material.get_shader_parameter("swap_eyes"), layout + " swaps eyes without swapping page order")
+		tap(menu, Menu.MODE_STEREO + 2)
+		tap(menu, Menu.MODE_STEREO + 4); await settle(app.photo)
+		check(app.photo.stereo_sbs and app.photo.top_bottom and not app.photo.swap_eyes, layout + " TB uses the existing photo projection")
+		menu.refresh(); tap(menu, Menu.MODE_STEREO); await settle(app.photo)
+		check(not app.photo.stereo_sbs and app.photo._size == Vector2(220,200), layout + " returns to the 2D spread")
+		menu.refresh(); tap(menu, Menu.MODE)
+	menu.ui_prefs.layout = original
+	check(app.photo.last_mode == last and app.photo.mode_memory.lookup(entries[0].uri) == saved, "Spread controls leave per-photo and last mode memory untouched")
 
 func app_settings_path() -> String:
 	return folder.path_join("app.cfg")
@@ -473,6 +497,24 @@ func reading_preference_checks() -> void:
 	legacy.close_image(); legacy.free(); await process_frame
 
 func worker_ownership_checks() -> void:
+	# A scaled page can have an odd width, even with two equally wide input eyes.
+	var a := Image.create(100, 120, false, Image.FORMAT_RGB8)
+	var b := Image.create(144, 160, false, Image.FORMAT_RGB8)
+	a.fill(Color.RED); b.fill(Color.BLUE)
+	var spread := Photo.Magazine.compose(a, b, false, 1)
+	var seam := a.get_width() / 2
+	check(a.get_width() % 2 == 0 and spread.get_width() == 276, "Resized SBS pages have equal eye widths")
+	for eye in 2:
+		var x := eye * spread.get_width() / 2 + seam
+		check(spread.get_pixel(x - 1, 80) == Color.RED and spread.get_pixel(x, 80) == Color.BLUE, "No gap or drift at either eye's page seam")
+	var upper := Image.create(80, 240, false, Image.FORMAT_RGB8)
+	upper.fill(Color.RED); upper.fill_rect(Rect2i(0, 120, 80, 120), Color.GREEN)
+	var lower := Image.create(100, 240, false, Image.FORMAT_RGB8)
+	lower.fill(Color.BLUE); lower.fill_rect(Rect2i(0, 120, 100, 120), Color.YELLOW)
+	var stacked := Photo.Magazine.compose(upper, lower, true, 2)
+	check(stacked.get_pixel(20, 60) == Color.BLUE and stacked.get_pixel(150, 60) == Color.RED
+		and stacked.get_pixel(20, 180) == Color.YELLOW and stacked.get_pixel(150, 180) == Color.GREEN,
+		"Top-bottom pages reverse reading order in both eyes")
 	var first := Image.create(320,600,false,Image.FORMAT_RGBA8)
 	first.fill(Color(.2,.3,.6)); first.generate_mipmaps()
 	var second := Image.create(800,1000,false,Image.FORMAT_RGBA8); second.fill(Color(.7,.3,.2))

@@ -709,6 +709,10 @@ func _feet() -> Vector3:
 	var head := (app.xr_camera as Node3D).global_position
 	return Vector3(head.x, _floor_y(), head.z)
 
+## Aim at the floor as shown, which can differ from the real floor for a seated viewer.
+func movement_floor_y() -> float:
+	return _floor_y() + _raised
+
 func _eye_pose() -> Transform3D:
 	return (app.xr_camera as Node3D).global_transform
 

@@ -97,7 +97,7 @@ func decoded(result: Dictionary, job: Dictionary) -> bool:
 		photo._drop_prefetch(at)
 		return true
 	if not result.has("image") or result.image.get_data_size() > IMAGE_BYTES: fail(at); return true
-	if entry.stage == "first" and result.image.get_width() > result.image.get_height():
+	if entry.stage == "first" and photo.Magazine.wide(result.image.get_width(), result.image.get_height(), photo.magazine.source_layout):
 		photo.magazine.note_wide(at)
 	if entry.stage == "first" and photo.magazine.active() and photo.magazine.count(at) == 2:
 		entry["first"] = result; entry.stage = "second"
@@ -151,9 +151,7 @@ func pump() -> void:
 			if not photo._prefetched.has(at): return
 			var job := {"id":entry.id,"index":at,"info":entry.info,"prefetch":true,"epoch":photo._cache_epoch,"reading":true}
 			if entry.get("stage") == "second":
-				job["magazine_first"] = entry.first.duplicate()
-				job["magazine_rtl"] = photo.magazine.right_to_left
-				job["check_wide_second"] = photo.magazine.check_width(at + 1)
+				photo.magazine.prepare_pair(job, entry.first)
 				if not can_decode(job): return # Retry this partial spread when headroom recovers.
 				if photo.platform:
 					DirAccess.make_dir_recursive_absolute(photo.magazine.cache_directory)

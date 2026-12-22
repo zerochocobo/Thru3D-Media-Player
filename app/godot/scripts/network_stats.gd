@@ -57,7 +57,7 @@ var _link_ms := 0
 var _report_ms := 0
 var _reported := -1
 
-## "smb", "dlna", "cloud", "server", "http", "web" (a stream taken over from a web page) for a network source; "" for a file on the headset.
+## "smb", "dlna", "cloud", "server", "http", "web" (a stream taken over from a web page), "app" (a link another app sent) for a network source; "" for a file on the headset.
 static func kind_of(uri: String, location: Dictionary) -> String:
 	var placed := str(location.get("type", ""))
 	if placed in ["smb", "dlna", "cloud", "server"]: return placed
@@ -69,6 +69,7 @@ static func kind_of(uri: String, location: Dictionary) -> String:
 		"dlna": return "dlna"
 		"http", "https", "ftp", "sftp", "webdav", "dav", "davs": return "http"
 		"webvideo": return "web"
+		"externalvideo": return "app" # XFSTEWBB: "about 3 MB/s", and the log had no rate to check it with
 	return ""
 
 func begin(uri: String, location: Dictionary) -> void:
@@ -170,6 +171,18 @@ func finish() -> void:
 ## Bytes per second over the seconds the source was asked; 0 before any.
 func mean() -> float:
 	return total / reading if reading > 0 else 0.0
+
+## {"kind", "read", "need"} in bytes per second when this source never came near the speed the file plays
+## at (60-140 KB/s for 1.4-2 MB/s), else {}. A file read in many jumps
+## (an index spread along it) spends its time asking, which is not the source's rate.
+const SHORTFALL_SECONDS := 5
+const SHORTFALL_JUMPS := 6
+func shortfall() -> Dictionary:
+	if kind.is_empty() or bitrate <= 0 or reading < SHORTFALL_SECONDS or total <= 0: return {}
+	if _number(requests.get("forward_jumps", 0)) + _number(requests.get("back_jumps", 0)) > SHORTFALL_JUMPS: return {}
+	var need := bitrate / 8.0
+	if mean() >= need * 0.5 or peak >= need: return {}
+	return {"kind": kind, "read": roundi(mean()), "need": roundi(need)}
 
 func summary(final: bool) -> Dictionary:
 	var result := {"kind": kind, "final": final, "seconds": samples, "rated_seconds": rated, "reading_seconds": reading,

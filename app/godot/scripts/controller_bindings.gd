@@ -4,6 +4,7 @@ const I18n := preload("res://scripts/i18n.gd")
 const BUTTONS := ["ax_button", "by_button", "grip_click", "trigger_click", "primary_click"]
 const AXES := ["stick_left", "stick_right", "stick_up", "stick_down"]
 const HANDS := ["left_hand", "right_hand"]
+const DEFAULT_PINCH_HAND := "both"
 const MODIFIERS := ["grip_click", "trigger_click"]
 const FILE_CHORDS := ["trash_video", "trash_photo", "undo_trash_video", "undo_trash_photo"]
 const SCOPES := ["video", "video_flat", "video_immersive", "photo", "web"]
@@ -13,8 +14,10 @@ const WEB_CHORDS := ["web_orientation", "web_rotate_left", "web_rotate_right"]
 const CHORD_ONLY := ["capture_screenshot", "frame_back", "frame_forward"]
 var overrides := {}
 var move_scope := "panel"
-var pinch_hand := "right_hand"
-## Layers whose two hands trade their fixed stick jobs, e.g. "video_immersive/grip": left aligns.
+var pinch_hand := DEFAULT_PINCH_HAND
+## The horizontal job paired with depth / zoom follows the selected hand.
+var grip_stereo_axis := "stereo_size"
+## Layers whose two hands trade their fixed stick jobs.
 ## Only the keys of HAND_SWAPS are kept; the default is no swap.
 const HAND_SWAPS := ["video_immersive/grip"]
 var hand_swaps := {}
@@ -26,6 +29,7 @@ var _definitions: Array[Dictionary] = []
 func _init() -> void:
 	_definitions = [
 		entry("play", "Play / pause", "video", [bind("right_hand", "ax_button")]),
+		entry("add_bookmark", "Add bookmark", "video", []),
 		entry("library_video", "Open media library", "video", [bind("left_hand", "ax_button")]),
 		entry("library_photo", "Open media library", "photo", [bind("left_hand", "ax_button")]),
 		# Retain legacy IDs so saved custom bindings survive the shared configurable step.
@@ -59,7 +63,10 @@ func _init() -> void:
 		entry("move_web", "Move picture / interfaces", "web", [bind("left_hand", "grip_click"), bind("right_hand", "grip_click")], false, true),
 		entry("subtitles", "Subtitle panel", "video", []),
 		entry("narration_toggle", "Toggle subtitle narration", "video", []),
+		entry("stereo_size_up", "Stereo size +", "video_immersive", []),
+		entry("stereo_size_down", "Stereo size −", "video_immersive", []),
 		entry("turn_180_video", "Turn 180° (360°)", "video_immersive", []),
+		entry("recenter_head", "Recenter to head pose", "video_immersive", []),
 		entry("turn_180_photo", "Turn 180° (360°)", "photo", []),
 		entry("previous_video", "Previous video", "video", []),
 		entry("next_video", "Next video", "video", []),
@@ -246,7 +253,7 @@ func restore_one(id: String) -> bool:
 	reset_inputs(); return true
 
 func restore_all() -> void:
-	overrides.clear(); move_scope = "panel"; pinch_hand = "right_hand"; hand_swaps.clear(); reset_inputs()
+	overrides.clear(); move_scope = "panel"; pinch_hand = DEFAULT_PINCH_HAND; hand_swaps.clear(); grip_stereo_axis = "stereo_size"; reset_inputs()
 
 func allows_picture_pinch(hand: String) -> bool:
 	return hand in HANDS and (pinch_hand == "both" or pinch_hand == hand)
@@ -259,18 +266,19 @@ func set_swapped(layer: String, value: bool) -> void:
 	if value: hand_swaps[layer] = true
 	else: hand_swaps.erase(layer)
 
-## The hand whose grip + stick does stereo alignment and depth / zoom in immersive video.
+## The hand whose grip + stick adjusts stereo size (or alignment) and depth / zoom.
 func alignment_hand() -> String:
 	return "left_hand" if swapped("video_immersive/grip") else "right_hand"
 
 func snapshot() -> Dictionary:
-	return {"version": 1, "bindings": overrides.duplicate(true), "move_scope": move_scope, "pinch_hand": pinch_hand, "hand_swaps": hand_swaps.duplicate()}
+	return {"version": 1, "bindings": overrides.duplicate(true), "move_scope": move_scope, "pinch_hand": pinch_hand, "hand_swaps": hand_swaps.duplicate(), "grip_stereo_axis": grip_stereo_axis}
 
 func restore(data: Variant) -> void:
 	restore_all()
 	if not data is Dictionary or data.get("version", 0) != 1: return
 	if data.get("move_scope", "") in ["panel", "media", "all"]: move_scope = data.move_scope
 	if data.get("pinch_hand", "") in ["left_hand", "right_hand", "both"]: pinch_hand = data.pinch_hand
+	if data.get("grip_stereo_axis") == "stereo_horizontal": grip_stereo_axis = "stereo_horizontal"
 	var swaps: Variant = data.get("hand_swaps", {})
 	if swaps is Dictionary:
 		for layer in HAND_SWAPS:

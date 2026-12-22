@@ -615,6 +615,39 @@ func video() -> void:
 		check(choice_row.choices.front().value == ("off" if layout == "modern" else "on"), "playback HDR order")
 	menu.free()
 
+func stereo_size() -> void:
+	for layout in ["classic", "modern"]:
+		var menu := Player.new()
+		menu.ui_prefs.layout = layout
+		root.add_child(menu)
+		menu.set_process(false)
+		menu.visible = true
+		var state := Demo.stereo_state()
+		menu.state_provider = func(): return state
+		menu.adjustment_requested.connect(func(key, value): state[key] = value)
+		menu.section = 1
+		menu._adjustment = "stereo_view"
+		menu.refresh()
+		check(menu._adjust_rows[Player.STEREO_SIZE].label.text == "+12", layout + " signed size")
+		click(menu, Player.NUDGE_UP + Player.STEREO_SIZE)
+		check(state.stereo_size == 13, layout + " one size step up")
+		click(menu, Player.NUDGE_DOWN + Player.STEREO_SIZE)
+		check(state.stereo_size == 12, layout + " one size step down")
+		click(menu, Player.SLIDER_RESET_BASE + Player.STEREO_SIZE)
+		check(state.stereo_size == 0 and state.stereo_focus == 1.5, layout + " size reset leaves focus intact")
+		state.geometry = 2
+		state.space_lock = true
+		menu.refresh()
+		check(not target(menu, Player.STEREO_SIZE).enabled and not target(menu, Player.NUDGE_UP + Player.STEREO_SIZE).enabled,
+			layout + " space lock blocks size slider and nudges on fisheye")
+		state.space_lock = false
+		for mode in [[2, 1], [0, 0], [3, 0]]:
+			state.geometry = mode[0]
+			state.viewing_eye = mode[1]
+			menu.refresh()
+			check(not menu._adjust_rows.has(Player.STEREO_SIZE), layout + " size hidden outside binocular VR180 and fisheye")
+		menu.free()
+
 func video_details() -> void:
 	var menu := Player.new()
 	root.add_child(menu)
@@ -686,6 +719,110 @@ func video_details() -> void:
 			check(line.text.ends_with(plain) and line.modulate.a == 1.0, "Details return after seeking")
 	menu.free()
 	I18n.use(previous)
+
+class GuidePack extends "res://scripts/builtin_experience.gd":
+	var held := true
+	func preparing() -> bool: return held or super.preparing()
+
+func guide() -> void:
+	const Start := Library.StartPage
+	const TAB := Library.Collections.HOME_TAB
+	const GUIDE := TAB + Library.Collections.GUIDE
+	var editions := {"zh":"tao-zh-hans.epub", "zh_Hant":"tao-zh-hant.epub", "en":"peter-rabbit-en.epub", "ja":"yamanashi-ja.epub"}
+	for layout in ["classic", "modern"]:
+		var menu := Library.new()
+		menu.ui_prefs.layout = layout
+		menu.ui_prefs.apply_theme(ConfigFile.new())
+		var pack := GuidePack.new()
+		menu.experience = pack
+		menu.bind_experience_guide(ConfigFile.new(), "user://test-guide.cfg", true)
+		var chosen := []
+		var models := []
+		var scenes := []
+		menu.chosen.connect(func(uri, _title): chosen.append(uri))
+		menu.recent_model_chosen.connect(func(row): models.append(row))
+		menu.scenery_requested.connect(func(): scenes.append(true))
+		root.add_child(menu)
+		menu.toggle()
+		check(menu._start_page() and menu.rows.is_empty(), layout + " fresh install starts on guide")
+		check(not target(menu, Start.PLAY).get("enabled", true) and target(menu, Start.OPEN).enabled, "cold copy only disables examples")
+		menu._activate(Start.PLAY)
+		check(chosen.is_empty(), "no blocking play during copy")
+		click(menu, TAB)
+		pack.held = false
+		while pack.preparing(): await process_frame
+		await process_frame
+		check(menu.collections.home_tab == 0 and target(menu, Start.PLAY).is_empty(), "copy does not reopen guide")
+		menu.dismiss()
+		menu.toggle()
+		check(menu.collections.home_tab == 0, "empty history does not override a chosen tab")
+		pack.held = true
+		click(menu, GUIDE)
+		var loading: Node = target(menu, Start.PLAY).node
+		pack.held = false
+		await process_frame
+		await process_frame
+		check(target(menu, Start.PLAY).enabled and target(menu, Start.PLAY).node == loading, "ready in place")
+		menu.catalog = Demo.Fake.Catalog.new()
+		menu._local_stack = [{"id":"/Movies", "title":"Movies"}]
+		for language in editions:
+			I18n.use(language)
+			menu.refresh()
+			check(menu.rows.is_empty() and menu.video_queue().is_empty() and menu.image_queue().is_empty(), "guide does not expose history")
+			for id in [Library.Chrome.FEATURE, menu.VIEW_GRID, menu.FILTER_BASE, menu.RECENT_NEXT, menu.CLEAR_HISTORY]:
+				check(target(menu, id).is_empty(), "no file action in guide %s" % id)
+			for id in [TAB, TAB + 1, GUIDE, Start.PLAY, Start.PHOTO, Start.SCENE, Start.BOOK, Start.MODEL, Start.OPEN]:
+				var button := target(menu, id)
+				check(not button.is_empty() and button.enabled, "guide action %s %d" % [language, id])
+				if button.is_empty(): continue
+				var label: Label3D = button.node.get_child(0)
+				var box := label.get_aabb()
+				check(box.size.x <= button.rect.size.x, "guide caption fits " + label.text)
+				var aim := ray(button)
+				check(menu.ray_hit(aim[0], aim[1]).get("target") == id, "clear guide target %d" % id)
+			click(menu, Start.BOOK)
+			check(not chosen.is_empty() and chosen.back().ends_with(editions[language]), "localized reading sample " + language)
+			menu.set_compact(false, true)
+			menu.visible = true
+		click(menu, Start.SCENE)
+		check(scenes.size() == 1, "same scene chooser")
+		click(menu, Start.MODEL)
+		check(models.size() == 1 and models[0].uri.ends_with("star-lantern-owl.glb") and models[0].bytes > 0, "open real model")
+		for sample in [[Start.PLAY, "pottery-studio.mp4", "2d_to_3d"], [Start.PHOTO, "greenhouse-after-rain.jpg", "photo_2d_to_3d"]]:
+			var before := chosen.size()
+			click(menu, sample[0])
+			check(chosen.size() == before + 1 and chosen.back().ends_with(sample[1]), "single selection " + sample[1])
+			check(menu.take_experience_hint(chosen.back()) == sample[2], "sample cue")
+			menu.set_compact(false, true)
+			menu.visible = true
+			check(menu._start_page() and menu._local_path() == "/Movies", "guide return keeps local directory")
+		click(menu, Start.OPEN)
+		check(menu.navigate_back() and not menu.collections.choosing_source, "controller back to guide")
+		click(menu, Start.OPEN)
+		click(menu, Start.BACK)
+		for item in Start.sources(menu):
+			click(menu, Start.OPEN)
+			check(target(menu, Start.PLAY).is_empty(), "no poster under sources")
+			click(menu, Start.SOURCE + item.section)
+			check(menu.section == item.section, "guide opens " + item.title)
+			click(menu, menu.NAV_BASE + menu.Section.RECENT)
+		click(menu, TAB + 1)
+		check(menu.collections.home_tab == 1 and target(menu, Start.OPEN).is_empty(), "favorites still independent")
+		click(menu, TAB)
+		check(menu.rows.size() == 1 and menu.rows[0].title == "最近 A", "history stays intact")
+		click(menu, GUIDE)
+		menu.set_compact(true)
+		check(menu.collections.home_tab == 0 and target(menu, GUIDE).is_empty(), "no attached onboarding")
+		menu.set_compact(false)
+		menu.playback_expanded = true
+		menu.refresh()
+		check(target(menu, GUIDE).is_empty(), "no expanded onboarding")
+		menu.playback_expanded = false
+		pack._paths.clear()
+		menu.collections.switch_tab(menu.Collections.GUIDE)
+		check(not target(menu, Start.PLAY).enabled and target(menu, Start.OPEN).enabled, "missing samples leave source chooser usable")
+		menu.free()
+	I18n.use("en")
 
 func files() -> void:
 	var menu := Library.new()
@@ -778,6 +915,23 @@ func choice(menu: Node3D, key: String, value: Variant) -> int:
 		if field.get("key") == key and field.get("value") == value: return id
 	return -1
 
+func first_launch() -> void:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	root.add_child(viewport)
+	var main := Sweep.InputMain.new()
+	main.settings_path = "user://guide-first-%d.cfg" % Time.get_ticks_usec()
+	main.display = Sweep.SupportedDisplay.new()
+	viewport.add_child(main)
+	main.set_process(false)
+	main.report_timer.stop()
+	var logo: Node = main.xr_camera.get_node("StartupLogo")
+	logo._finish()
+	check(main.recent_menu.visible and main.recent_menu._start_page(), "startup logo opens the guide on a fresh install")
+	await process_frame
+	await process_frame
+	viewport.free()
+
 func integration() -> void:
 	var folder := ProjectSettings.globalize_path("res://../../build/second_ui")
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -799,6 +953,7 @@ func integration() -> void:
 	main.photo.set_process(false)
 	main.report_timer.stop()
 	var menu: Node3D = main.recent_menu
+	check(menu.collections.home_tab == 0, "existing settings do not open the tutorial")
 	var browser: Variant = menu.web_browser
 	var player: Node3D = main.video_menu
 	var session: int = main.video.media.session_id
@@ -1022,10 +1177,13 @@ func run() -> void:
 	photos()
 	video()
 	video_details()
+	stereo_size()
 	video_popups()
 	danmaku_placement()
 	conditional_shortcuts()
+	await guide()
 	await files()
+	await first_launch()
 	await integration()
 	for failure in failures: push_error(failure)
 	print("Second UI: %d checks, %d failures" % [checks, failures.size()])

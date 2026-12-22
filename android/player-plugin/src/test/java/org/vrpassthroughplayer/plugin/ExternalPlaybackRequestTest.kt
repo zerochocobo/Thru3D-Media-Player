@@ -264,4 +264,26 @@ class ExternalPlaybackRequestTest {
         val title = ExternalPlaybackRequest.parse(view, "https://media.example/stream", title = "\n" + "😀".repeat(300)).title
         assertEquals(256, title.codePointCount(0, title.length)); assertFalse(title.contains('\n'))
     }
+
+    /** XFSTEWBB: 1 MiB per request, one after another, each paying for a new connection and the server's wait. */
+    @Test fun aLinkFromAnotherAppIsReadOnWithoutAskingForEveryMegabyte() {
+        val bytes = ByteArray(6 * 1024 * 1024) { (it % 251).toByte() }
+        val requests = AtomicInteger()
+        Fixture { _, headers, _ ->
+            requests.incrementAndGet()
+            val range = headers.getValue("range").removePrefix("bytes=").split('-', limit = 2)
+            val start = range[0].toInt(); val end = range[1].toIntOrNull() ?: bytes.lastIndex
+            Reply(206, "Content-Range: bytes $start-$end/${bytes.size}\r\nContent-Type: video/mp4\r\n", bytes.copyOfRange(start, end + 1))
+        }.use { fixture -> LocalStreamServer().use { local -> ExternalPlaybackStreams { local }.use { streams ->
+            val uri = JSONObject(streams.receive(request(fixture.url + "/film.mp4"), 0)).getString("uri")
+            val url = URI(streams.playable(uri)!!)
+            java.net.Socket(url.host, url.port).use { socket ->
+                socket.soTimeout = 15000
+                socket.getOutputStream().write("GET ${url.path} HTTP/1.1\r\nRange: bytes=0-${bytes.lastIndex}\r\n\r\n".toByteArray())
+                val answer = socket.getInputStream().readBytes()
+                assertArrayEquals(bytes, answer.copyOfRange(answer.size - bytes.size, answer.size))
+            }
+            assertEquals("The size and one read", 2, requests.get())
+        } } }
+    }
 }

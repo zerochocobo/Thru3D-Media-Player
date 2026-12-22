@@ -1,0 +1,103 @@
+extends SceneTree
+## Exercise the real setup panel, child, DPAPI and picture. All endpoints are
+## fixtures. No advertisements, connection attempts or remote input.
+class Harness extends "res://pcvr/main.gd":
+	func _is_desktop_preview() -> bool: return true
+	func _input_focused() -> bool: return true
+
+var checks := 0
+var failed := false
+func check(ok: bool,label: String) -> void:
+	checks += 1
+	if not ok:
+		failed = true
+		push_error("PCVR_TEST "+label)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func wait_state(service: Node,phase: String) -> bool:
+	var deadline := Time.get_ticks_msec()+5500
+	while service._status.state!=phase and Time.get_ticks_msec()<deadline:
+		await process_frame
+	return service._status.state==phase
+
+func run() -> void:
+	var app := Harness.new()
+	app.settings_path = "user://pcvr-remote-test.cfg"
+	root.add_child(app)
+	current_scene = app
+	var remote: Node = app.video.sources.remote
+	remote.discovery = false
+	var desktop: Node = app.pc_desktop
+	check(remote._host.child.is_empty(),"No automatic browse at startup")
+	var store = remote._pairs
+	store.path = "user://pcvr-test-saved-"+str(Time.get_ticks_usec())+".dat"
+	var example := {"192.168.0.9:47989":{"name":"Fixture","ip":"192.168.0.9","port":47989,"id":"SECRET_EXAMPLE"}}
+	check(store.load_text("{}")=="{}" and store.write_text(JSON.stringify(example)),"Protect fixture")
+	# PcDesktop adds its screen deferred from _ready().
+	await process_frame
+	app._open_toolbox("pc")
+	check(desktop.platform==remote and desktop.screen.pc_source==remote,"Toolbox to remote adapter")
+	check(await wait_state(remote,"list"),"Read only saved hosts without discovery")
+	desktop._poll(Time.get_ticks_msec())
+	check(desktop.state=="list" and desktop.data.get("hosts",[]).size()==1,"Shared PC setup panel")
+	check(not remote.pc_status().contains("SECRET_EXAMPLE"),"Private record absent from status")
+	var old: int = remote._epoch
+	check(remote.pc_command("quit",JSON.stringify({"epoch":old+1}))==-1,"Reject stale confirmation")
+	desktop._command("forget",{"ip":"192.168.0.9","port":47989})
+	check(await wait_state(remote,"list"),"Forget waits for protected store")
+	check(remote._status.get("hosts",[1]).is_empty() and store.load_text("")=="{}","Removed only fixture")
+	desktop._probe({"ip":"127.0.0.1","port":47989})
+	check(await wait_state(remote,"error") and remote._status.get("error")=="address","Shared private endpoint guard")
+	desktop.data = {"pin":"0123","name":"Fixture"}
+	desktop._panel("pin")
+	check(app.recent_menu.pc_setup==desktop,"Pair prompt owned by setup")
+	app._remote_focus(false)
+	check(app.recent_menu.pc_setup==null and desktop.data.is_empty() and desktop.state=="","Focus loss dismisses stale PIN and clears setup")
+	check(await wait_state(remote,"idle"),"Close after cancelled setup")
+	app._remote_focus(true)
+	app._open_toolbox("pc")
+	check(await wait_state(remote,"list"),"Reopen after cancellation")
+	desktop.leave_setup()
+	check(await wait_state(remote,"idle"),"Repeated stop")
+	check(remote._host.child.is_empty(),"Child retired")
+	var screen: Node = desktop.screen
+	var dir := OS.get_cmdline_user_args()[0].get_base_dir()
+	for test in [[0,264,"air-wide.h264",320],[2,265,"remote.hevc",2560]]:
+		check(screen.open(test[0],Transform3D.IDENTITY),"Open shared screen")
+		check(screen.present()=="" and not screen.ready_for_input,"No blind input before first frame")
+		var stream: VideoStream = ClassDB.instantiate("PcvrLiveStream")
+		stream.use_desktop()
+		remote._stream = stream
+		var raw := FileAccess.get_file_as_bytes(dir.path_join(test[2]))
+		var unit := [[test[1],25,"",Marshalls.raw_to_base64(raw)],[0,25,"","AEAAwA=="]]
+		var result := preload("res://pcvr/airplay.gd")._decode(stream,unit)
+		check(result.picture.get("width",0)==test[3],"Decode real H264 or HEVC")
+		check(result.audio==PackedFloat32Array([.5,-.5]),"Stereo signed PCM")
+		if result.picture.is_empty(): break
+		remote._present(result)
+		screen.crop = Rect2(.25,0,.5,1)
+		screen.resize()
+		check(screen.present()=="" and screen.ready_for_input and screen.visible,"Present decoded frame")
+		check(remote._player.is_playing() and remote._player.stream==stream,"Single live audio owner")
+		check(screen.material_override.get_shader_parameter("page")==remote.texture,"Shared page shader")
+		check(screen.material_override.get_shader_parameter("crop")==Vector4(.25,0,.5,1),"Picture crop")
+		check(screen.hit([Vector3.ZERO,Vector3.FORWARD]).is_equal_approx(Vector2(.5,.5)),"Center ray hits cropped screen")
+		check(not screen.set_mode(1) and not screen.set_mode(0,true),"No false Android depth/matte success")
+		await process_frame
+		remote._status.state = "playing"
+		remote.pc_input(old,1,1,1,"")
+		check(remote._events.is_empty(),"Old input rejected")
+		remote.pc_input(remote._epoch,0,3,4,"")
+		remote.pc_input(remote._epoch,0,5,6,"")
+		remote.pc_input(remote._epoch,1,1,0,"")
+		check(remote._events.size()==2 and remote._events[0][1]==5,"Only consecutive pointer positions coalesce")
+		remote.focus(false)
+		check(remote._events.is_empty() and not remote.texture and not remote._player and remote.pc_command("pair","{}")==-1,"Focus loss releases input, video and audio")
+		screen.close()
+		remote.focus(true)
+	app.queue_free()
+	await process_frame
+	print("PCVR_TEST checks=",checks," failed=",failed)
+	quit(1 if failed else 0)

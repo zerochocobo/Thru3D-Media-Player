@@ -1,0 +1,82 @@
+// Quest 3 Bilibili 8K. The verified GeckoView dependency stays in the Gradle cache
+// unchanged. Both visitors are constrained to the pinned Java implementation.
+abstract class BiliSizeVisitorFactory implements com.android.build.api.instrumentation.AsmClassVisitorFactory<com.android.build.api.instrumentation.InstrumentationParameters.None> {
+    @Override boolean isInstrumentable(com.android.build.api.instrumentation.ClassData data) {
+        return data.className == 'org.mozilla.gecko.media.Codec' ||
+               data.className == 'org.mozilla.gecko.media.MediaManager'
+    }
+
+    @Override org.objectweb.asm.ClassVisitor createClassVisitor(com.android.build.api.instrumentation.ClassContext context, org.objectweb.asm.ClassVisitor next) {
+        return new BiliSizeClassVisitor(next, context.currentClassData.className)
+    }
+}
+
+class BiliSizeClassVisitor extends org.objectweb.asm.ClassVisitor {
+    final String target
+    int hooks = 0
+
+    BiliSizeClassVisitor(org.objectweb.asm.ClassVisitor next, String target) {
+        super(org.objectweb.asm.Opcodes.ASM9, next)
+        this.target = target
+    }
+
+    @Override org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] exceptions) {
+        def next = super.visitMethod(access, name, desc, sig, exceptions)
+        if (target.endsWith('.MediaManager') && name == 'onCreate' && desc == '()V') {
+            return new BiliSizeMethodVisitor(next, this, true)
+        }
+        if (target.endsWith('.Codec') && name == 'configureCodec' &&
+            desc == '(Ljava/lang/String;Landroid/media/MediaFormat;Landroid/view/Surface;ILjava/lang/String;)Lorg/mozilla/gecko/media/AsyncCodec;') {
+            return new BiliSizeMethodVisitor(next, this, false)
+        }
+        return next
+    }
+
+    @Override void visitEnd() {
+        if (hooks != 1) throw new GradleException("Review GeckoView adaptive playback in $target ($hooks sites)")
+        super.visitEnd()
+    }
+}
+
+class BiliSizeMethodVisitor extends org.objectweb.asm.MethodVisitor {
+    static final String HELPER = 'org/vrpassthroughplayer/plugin/BilibiliAdaptiveSize'
+    final BiliSizeClassVisitor parentVisitor
+    final boolean service
+
+    BiliSizeMethodVisitor(org.objectweb.asm.MethodVisitor next, BiliSizeClassVisitor parentVisitor, boolean service) {
+        super(org.objectweb.asm.Opcodes.ASM9, next)
+        this.parentVisitor = parentVisitor
+        this.service = service
+    }
+
+    @Override void visitCode() {
+        super.visitCode()
+        if (service) {
+            super.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0)
+            super.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, HELPER, 'attach', '(Landroid/content/Context;)V', false)
+            parentVisitor.hooks++
+        }
+    }
+
+    @Override void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
+        super.visitMethodInsn(opcode, owner, name, desc, itf)
+        if (!service && owner == 'org/mozilla/gecko/media/Codec' && name == 'setupAdaptivePlayback' &&
+            desc == '(Lorg/mozilla/gecko/media/AsyncCodec;Landroid/media/MediaFormat;)V') {
+            // After Gecko sets its defaults and before AsyncCodec.configure. The
+            // original call already needs three stack slots, with no new branches.
+            super.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 2)
+            super.visitVarInsn(org.objectweb.asm.Opcodes.ILOAD, 4)
+            super.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 5)
+            super.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, HELPER, 'adjust',
+                '(Landroid/media/MediaFormat;ILjava/lang/String;)V', false)
+            parentVisitor.hooks++
+        }
+    }
+}
+
+if (providers.environmentVariable('THRU3D_QUEST_GECKO_SIZE').orNull == '1') {
+    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(BiliSizeVisitorFactory,
+            com.android.build.api.instrumentation.InstrumentationScope.ALL) {}
+    }
+}

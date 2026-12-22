@@ -34,6 +34,76 @@ func release(main: Node, hand: String) -> void:
 	main._on_controller_release("grip_click", hand)
 	centre(main)
 
+func check_size_stick(main: Node, video: Node, path: String) -> void:
+	var bindings = main.controller_bindings
+	video.set_stereo_alignment("stereo_horizontal", 0.25)
+	video.commit_stereo_view()
+	var sequence: int = video.mode_memory.sequence
+	hold(main, "right_hand")
+	for frame in 120: main._process_stick_input(Vector2.ZERO, Vector2.RIGHT, 1.0 / 120.0)
+	check(video.stereo_size == 10 and video.stereo_horizontal == 0.25 and video.view_zoom == 0, "Right grip X accumulates size steps without changing calibration or zoom")
+	check(video.mode_memory.sequence == sequence, "No file write per frame during a size adjustment")
+	var sample: Dictionary = main._immersive_adjustment_sample().back()
+	check(sample.key == "stereo_size" and sample.value == 10 and sample.span == Vector2(-50, 50), "Size gauge follows the applied integer")
+	main._process_stick_input(Vector2.ZERO, Vector2(0, 1), .1)
+	check(video.view_zoom == 0, "No axis switch until the size stick recentres")
+	centre(main)
+	main._process_stick_input(Vector2.ZERO, Vector2.LEFT, .1)
+	release(main, "right_hand")
+	var disk := Memory.new(path); disk.load_saved()
+	check(video.stereo_size == 9 and disk.lookup(video.local_uri).get("stereo_size") == 9, "Grip release saves the smaller size for this movie")
+	hold(main, "right_hand")
+	main._on_controller_button("primary_click", "right_hand")
+	check(video.stereo_size == 0 and video.stereo_horizontal == 0.25, "Default reset preserves horizontal calibration")
+	main._on_controller_release("primary_click", "right_hand"); release(main, "right_hand")
+	bindings.set_swapped("video_immersive/grip", true)
+	hold(main, "left_hand")
+	main._process_stick_input(Vector2.LEFT, Vector2.ZERO, .1)
+	check(video.stereo_size == -1 and video.view_horizontal == 0, "Trading hands moves size to the left grip")
+	bindings.grip_stereo_axis = "stereo_horizontal"
+	main._process_stick_input(Vector2.LEFT, Vector2.ZERO, .1)
+	check(video.stereo_size == -1 and video.stereo_horizontal == 0.25, "Changing the job waits for centre")
+	centre(main)
+	main._on_controller_button("primary_click", "left_hand")
+	check(video.stereo_size == -1 and video.stereo_horizontal == 0, "Alignment reset leaves size untouched")
+	main._on_controller_release("primary_click", "left_hand"); release(main, "left_hand")
+	bindings.restore_all()
+	check(bindings.place("stereo_size_up", bindings.bind("right_hand", "ax_button"), "video_immersive", true).ok, "Map size up to A")
+	check(bindings.place("stereo_size_down", bindings.bind("right_hand", "stick_left", bindings.MODIFIERS), "video_immersive").ok, "Map size down to a stick chord")
+	main._on_controller_button("ax_button", "right_hand")
+	main._on_controller_release("ax_button", "right_hand")
+	check(video.stereo_size == 0, "A single button press increases the size by one")
+	for modifier in bindings.MODIFIERS: bindings.press("right_hand", modifier)
+	centre(main)
+	main._process_stick_input(Vector2.ZERO, Vector2.LEFT, .05)
+	check(video.stereo_size == -1, "Grip and trigger route to the user's size chord exactly once")
+	for modifier in bindings.MODIFIERS: bindings.release("right_hand", modifier)
+	centre(main)
+	bindings.restore_all()
+	video.set_space_lock(true)
+	hold(main, "right_hand")
+	main._process_stick_input(Vector2.ZERO, Vector2.RIGHT, .1)
+	check(video.stereo_size == -1 and not main._shortcut_allowed("stereo_size_up") and main._immersive_adjustment_sample().back().locked, "Space lock pauses stick and bound size steps")
+	release(main, "right_hand")
+	video.set_space_lock(false)
+	video.set_viewing_eye(1)
+	hold(main, "right_hand")
+	main._process_stick_input(Vector2.ZERO, Vector2.RIGHT, .1)
+	check(video.stereo_size == -1 and not main._shortcut_allowed("stereo_size_down"), "Single-eye viewing ignores stereo size")
+	release(main, "right_hand")
+	video.set_viewing_eye(0)
+	video.geometry = 3
+	hold(main, "right_hand")
+	main._process_stick_input(Vector2.ZERO, Vector2.RIGHT, .1)
+	check(video.stereo_size == -1 and video.stereo_horizontal == 0 and not main._shortcut_allowed("stereo_size_up"), "360 does not fall back to calibration")
+	release(main, "right_hand")
+	video.geometry = 2
+	main._execute_shortcut("stereo_size_up")
+	check(video.stereo_size == 0, "Fisheye accepts size actions")
+	video.geometry = 1
+	main.immersive_sticks.clear_feedback()
+	centre(main)
+
 func tap(menu: Node, target: int) -> void:
 	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
 	var origin: Vector3 = button.node.to_global(Vector3(0, 0, 1))
@@ -73,6 +143,9 @@ func _run() -> void:
 	check(video.open_local("file:///fixed_180_LR.mp4", "fixed_180_LR.mp4"), "Open VR180 stereo video")
 	check(video.geometry != 0 and video.stereo_sbs, "Fixture uses immersive projection")
 	centre(main)
+	check_size_stick(main, video, path)
+	# The optional alignment role retains its original precision, shortcuts and limits.
+	main.controller_bindings.grip_stereo_axis = "stereo_horizontal"
 	# Unmodified sticks retain seek and the original zoom direction.
 	main._process_stick_input(Vector2(.99, 0), Vector2.ZERO, .05)
 	check(main.seeks.size() == 1 and main.seeks[0][2] == preload("res://scripts/seek_step.gd").milliseconds(main.settings), "Bare left stick retains forward seek")
@@ -84,7 +157,7 @@ func _run() -> void:
 	check(video.mode_memory.sequence == zoom_sequence, "Continuous bare zoom does not write settings each frame")
 	centre(main)
 	check(video.mode_memory.sequence > zoom_sequence, "Centring bare zoom saves its final value")
-	video.reset_immersive_adjustments()
+	video.reset_immersive_adjustments(main.controller_bindings.grip_stereo_axis)
 	hold(main, "left_hand")
 	var basis: Basis = video.panel.global_basis
 	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, .1)
@@ -162,7 +235,7 @@ func _run() -> void:
 	check(values(video) == Vector4.ZERO, "Either reset suspends both held sticks")
 	main._on_controller_release("primary_click", "left_hand"); release(main, "left_hand"); release(main, "right_hand")
 	# Issue 18: with the jobs traded, the left grip aligns and zooms, the right grip moves.
-	video.reset_immersive_adjustments()
+	video.reset_immersive_adjustments(main.controller_bindings.grip_stereo_axis)
 	main.controller_bindings.set_swapped("video_immersive/grip", true)
 	hold(main, "left_hand")
 	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, .1)
@@ -182,7 +255,7 @@ func _run() -> void:
 	centre(main); main._process_stick_input(Vector2.ZERO, Vector2(0, 1), .1)
 	check(values(video).z > held.z and values(video).y == held.y, "After centring the right grip zooms again")
 	release(main, "right_hand")
-	video.reset_immersive_adjustments(); centre(main)
+	video.reset_immersive_adjustments(main.controller_bindings.grip_stereo_axis); centre(main)
 	# Input focus, menu capture and grip+trigger chords retain their boundaries.
 	hold(main, "left_hand"); main.display.preview = false
 	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, .1)
@@ -321,12 +394,12 @@ func _run() -> void:
 	var fixed := [guide.slot("left_hand", "primary_click"), guide.slot("right_hand", "primary_click")]
 	check(fixed.all(func(row): return row.get("locked", false) and row.text != "—") and guide.guide("video_immersive", "grip", "left_hand", "stick_right") == "Horizontal position"
 		and guide.guide("video_immersive", "grip", "left_hand", "stick_down") == "Vertical position" and guide.guide("video_immersive", "grip", "right_hand", "stick_down") == "Depth / zoom"
-		and guide.guide("video_immersive", "grip", "right_hand", "stick_right") == "Stereo horizontal alignment" and guide.guide("video_immersive", "grip", "right_hand", "primary_click") == "Reset VR adjustments",
+		and guide.guide("video_immersive", "grip", "right_hand", "stick_right") == "Stereo size +" and guide.guide("video_immersive", "grip", "right_hand", "primary_click") == "Reset VR adjustments",
 		"All five fixed operations are instructions, not editable bindings")
-	check(guide.guide("video_immersive", "grip", "left_hand", "stick_right", true) == "Stereo horizontal alignment" and guide.guide("video_immersive", "grip", "left_hand", "stick_up", true) == "Depth / zoom"
+	check(guide.guide("video_immersive", "grip", "left_hand", "stick_right", true) == "Stereo size +" and guide.guide("video_immersive", "grip", "left_hand", "stick_up", true) == "Depth / zoom"
 		and guide.guide("video_immersive", "grip", "right_hand", "stick_left", true) == "Horizontal position" and guide.guide("video_immersive", "grip", "right_hand", "stick_down", true) == "Vertical position"
 		and guide.guide("video_immersive", "grip", "right_hand", "primary_click", true) == "Reset VR adjustments", "Swapped guide trades the two jobs and keeps reset")
-	check(guide.roles_field("left_hand").value == "position" and guide.roles_field("right_hand").value == "alignment", "Picker starts on the default split")
+	check(guide.roles_field("left_hand").value == "position" and guide.roles_field("right_hand").value == "size", "Picker starts on the default split")
 	guide.choose_role("left_hand", "alignment")
 	check(guide.bindings.alignment_hand() == "left_hand" and guide.roles_field("right_hand").value == "position", "Giving the left hand alignment moves position to the right hand")
 	check(guide.slot("left_hand", "stick_left").text == preload("res://scripts/i18n.gd").t("Stereo horizontal alignment"), "Rows show the traded job")
@@ -335,19 +408,22 @@ func _run() -> void:
 	guide.choose_role("right_hand", "alignment")
 	check(guide.bindings.alignment_hand() == "right_hand", "The right hand can take alignment back")
 	var stored := preload("res://scripts/controller_bindings.gd").new()
-	check(not stored.snapshot().hand_swaps.has("video_immersive/grip") and stored.alignment_hand() == "right_hand", "Default split keeps alignment on the right hand")
+	check(not stored.snapshot().hand_swaps.has("video_immersive/grip") and stored.alignment_hand() == "right_hand", "Default split keeps the stereo stick on the right hand")
 	stored.set_swapped("video_immersive/grip", true); stored.set_swapped("roam/walk", true)
 	check(stored.snapshot().hand_swaps == {"video_immersive/grip": true}, "Only known layers can be swapped")
 	var reread := preload("res://scripts/controller_bindings.gd").new(); reread.restore(stored.snapshot())
-	check(reread.alignment_hand() == "left_hand", "Swapped split survives a save and reload")
+	check(reread.alignment_hand() == "left_hand" and reread.grip_stereo_axis == "stereo_size", "Swapped split survives a save and reload")
+	reread.restore({"version":1, "bindings":{}, "hand_swaps":{"video_immersive/grip":true}})
+	check(reread.alignment_hand() == "left_hand" and reread.grip_stereo_axis == "stereo_size", "Legacy swap retains the user's hand")
 	reread.restore({"version": 1, "bindings": {}, "move_scope": "all"})
 	check(reread.alignment_hand() == "right_hand" and reread.move_scope == "all", "Files saved before the split keep the old hands")
 	reread.restore({"version": 1, "bindings": {}, "hand_swaps": {"video_immersive/grip": "yes"}})
 	check(reread.alignment_hand() == "right_hand", "Malformed swap values fall back to the default")
 	reread.restore({"version": 1, "bindings": {}, "hand_swaps": [1]})
 	check(reread.alignment_hand() == "right_hand", "A malformed swap map falls back to the default")
+	stored.grip_stereo_axis = "stereo_horizontal"
 	stored.restore_all()
-	check(stored.alignment_hand() == "right_hand", "Restore defaults puts alignment back on the right hand")
+	check(stored.alignment_hand() == "right_hand" and stored.grip_stereo_axis == "stereo_size", "Restore defaults puts size and zoom on the right hand")
 	var feedback := Controls.new()
 	feedback.show_feedback("view_horizontal", .12, "movie", 1000)
 	check(feedback.feedback_snapshot("movie", 1000)[0].value == 12 and feedback.feedback_snapshot("movie", 1000)[0].span == Vector2(-50, 50), "Position gauge uses the settings percentage scale")

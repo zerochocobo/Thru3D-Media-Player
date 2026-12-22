@@ -31,6 +31,9 @@ var _sent := PackedFloat32Array()
 var _space := 0
 var _address := 0
 var stereo := false
+# A decoder can already contain a pair. Keep it independent of the AI producer.
+var packed_sbs := false
+var swap_eyes := false
 var alpha := false
 var effects: JavaClass
 var source_pixels := Vector2i.ZERO
@@ -143,6 +146,13 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 func hide() -> void:
 	if provider:
 		provider.entries.erase(id); provider.entries.erase(-id)
+
+func set_packed_sbs(enabled: bool, swap: bool) -> void:
+	if packed_sbs == enabled and swap_eyes == swap: return
+	hide()
+	_address = 0
+	packed_sbs = enabled
+	swap_eyes = swap
 
 func resize_decoder_producer(size: Vector2i) -> bool:
 	if id not in [6, 7]: return false
@@ -262,17 +272,21 @@ func present(pose: Transform3D, size: Vector2, crop: Rect2, shape: Dictionary = 
 	var q := local.basis.orthonormalized().get_rotation_quaternion()
 	var begin := Vector2i((crop.position * Vector2(pixels)).round())
 	var end := Vector2i((crop.end * Vector2(pixels)).round())
-	if stereo: begin = Vector2i.ZERO; end = pixels
+	var pair := stereo or packed_sbs
+	if pair: begin = Vector2i.ZERO; end = pixels
 	var values := PackedFloat32Array([local.origin.x, local.origin.y, local.origin.z,
 		q.x, q.y, q.z, q.w, size.x, size.y, begin.x, begin.y, end.x - begin.x, end.y - begin.y, flip_mode, kind, radius])
 	if _configure_screen_edge(Rect2i(begin, end - begin)): values.append(1.0)
+	if packed_sbs and swap_eyes:
+		if values.size() == 16: values.append(0.0)
+		values.append(1.0)
 	var space := api.get_play_space()
 	if values != _sent or space != _space or _address == 0:
-		_address = bridge.updateEyeAlpha(id, space, values, 1, alpha) if stereo else bridge.update(id, space, values)
+		_address = bridge.updateEyeAlpha(id, space, values, 1, alpha) if pair else bridge.update(id, space, values)
 		if JavaClassWrapper.get_exception() or _address == 0: hide(); return false
 		_sent = values; _space = space
 	provider.entries[id] = [_address, sort_order]
-	if stereo:
+	if pair:
 		var right: int = bridge.updateEyeAlpha(id, space, values, 2, alpha)
 		if JavaClassWrapper.get_exception() or right == 0: hide(); return false
 		provider.entries[-id] = [right, sort_order]

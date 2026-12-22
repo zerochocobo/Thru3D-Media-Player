@@ -43,6 +43,18 @@ if (-not $text.Contains($newCopy)) {
     $text = $text.Replace($oldCopy, $newCopy)
     [IO.File]::WriteAllText($build, $text, [Text.UTF8Encoding]::new($false))
 }
+# Apply the visitor from the app module, where GeckoView's Java classes are
+# actually converted to DEX. Keep the generated template idempotent across runs.
+$marker = '// Thru3D Gecko adaptive size'
+$block = [IO.File]::ReadAllText((Join-Path $workspace 'android/web-browser/quest-gecko-size.gradle'))
+$begin = $text.IndexOf("$marker begin", [StringComparison]::Ordinal)
+if ($begin -ge 0) {
+    $end = $text.IndexOf("$marker end", $begin, [StringComparison]::Ordinal)
+    if ($end -lt 0) { throw 'Incomplete Gecko adaptive size section in generated Android build.' }
+    $text = $text.Remove($begin, $end + "$marker end".Length - $begin)
+}
+$text = $text.TrimEnd() + "`n`n$marker begin`n" + $block.TrimEnd() + "`n$marker end`n"
+[IO.File]::WriteAllText($build, $text, [Text.UTF8Encoding]::new($false))
 $properties = Join-Path $exportRoot 'gradle.properties'
 $text = [IO.File]::ReadAllText($properties)
 $exportProperties = @{

@@ -75,7 +75,7 @@ DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player
 
 ## Optional Debug co-watch dependencies
 
-Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.20.6 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
+Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.20.7 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
 
 ## Play For Dream OpenXR
 
@@ -88,3 +88,7 @@ The portrait converter supports Microsoft DAViD Depth Base. See the [model attri
 ## PC streaming
 
 The Android streaming library uses Moonlight Common C with ENet and nanors, Expat for XML and Opus for audio. The [source preparation script](../tools/environment/prepare_pc_stream.py) pins revisions and archive checksums. See the [component license texts](player-licenses/pc-stream.txt). OpenSSL uses the existing AirPlay dependency. Sunshine runs separately on the host PC.
+
+## Windows PCVR beta
+
+The [Windows build](../docs/PCVR.md) uses the [desktop decoder notices](desktop-video/), [FFmpeg runtime notice](../tools/pcvr/FFmpeg-Runtime-NOTICE.txt) and the dependency inventory in [companions.py](../tools/pcvr/companions.py). Preserve the notices for every component included in your package.

@@ -398,7 +398,7 @@ func _draw_bar() -> void:
 	if int(_state.get("geometry", 0)) == 0 or _state.get("depth_panorama", false):
 		_sample_control(PHOTO_DEPTH, "depth", Vector2(DEPTH_X, 0.025), 0.075, _can_depth(), _depth_tip())
 		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
-	_glyph(MODE, "view_mode", Vector2(0.41, 0.025), 0.075, has and not portrait and int(_state.get("layout", 0)) != 4, I18n.t("Image mode"))
+	_glyph(MODE, "view_mode", Vector2(0.41, 0.025), 0.075, has and not portrait, I18n.t("Image mode"))
 	_glyph(11, "settings", Vector2(0.5, 0.025), 0.075, has, I18n.t("Settings"))
 	_draw_splat_controls()
 	_round(PHOTO_TRANSLATION, "translate", Vector2(0.4, -0.075), 0.065, has and _state.get("comic_supported", false), _state.get("translation_enabled", false), I18n.t("Comic translation"))
@@ -432,6 +432,8 @@ func _draw_bar() -> void:
 func _draw_photo_options() -> void:
 	if _layout_open:
 		_draw_layouts()
+	elif _mode_open and _state.get("layout", 0) == Photo.Gallery.Layout.MAGAZINE:
+		_draw_magazine_modes()
 	elif _mode_open:
 		_draw_modes()
 		if int(_state.get("geometry",0))==0 and not _state.get("native_stereo",false) and (_state.get("depth_requested",false) \
@@ -446,6 +448,18 @@ func _draw_photo_options() -> void:
 		_draw_gallery()
 	elif _depth_open:
 		_draw_depth()
+
+# The page format is local to this book. Omit projection and global photo locks.
+func _draw_magazine_modes() -> void:
+	_lit_modes.clear()
+	var ready := not bool(_state.get("loading", false))
+	var stereo := bool(_state.get("stereo", false))
+	var tb := stereo and bool(_state.get("top_bottom", false))
+	var mono := not stereo and not bool(_state.get("depth_requested", false))
+	_mode_tile(MODE_STEREO, "2D", "screen", Vector2(-0.3, 0.46), mono, ready and not mono)
+	_mode_tile(MODE_STEREO + 1, I18n.t("3D SBS"), "stereo", Vector2(-0.1, 0.46), stereo and not tb, ready and (not stereo or tb))
+	_mode_tile(MODE_STEREO + 4, I18n.t("3D TB"), "stacked", Vector2(0.1, 0.46), tb, ready and not tb)
+	_mode_tile(MODE_STEREO + 2, _caption("eyes"), "eyes", Vector2(0.3, 0.46), false, ready and stereo)
 
 func _draw_layouts() -> void:
 	if _magazine_order_open:

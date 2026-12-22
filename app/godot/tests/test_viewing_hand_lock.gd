@@ -572,9 +572,28 @@ class PointingHarness extends Harness:
 	func _input_feedback_visible() -> bool: return true
 	func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> void: last = inputs
 
+## Read the actual menu beam independently of the ray used for picking.
+func check_pico_beam(main: PointingHarness, menu: Node3D, hand: String, midpoint: Vector3) -> Vector3:
+	var ray: Array = main._device_ray(hand)
+	menu.update_pointer(hand, ray[0], ray[1], true)
+	var line: MeshInstance3D = menu._pointer(hand).line
+	var mark: MeshInstance3D = main.hand_marks[hand]
+	var start := line.to_global(line.material_override.get_shader_parameter("ray_start"))
+	check(line.visible and mark.visible and mark.global_position.is_equal_approx(midpoint)
+		and start.is_equal_approx(midpoint), hand + " beam and marker meet between the tips")
+	check(not ray[0].is_equal_approx(midpoint), hand + " picking stays independent of the tips")
+	return line.to_global(line.material_override.get_shader_parameter("ray_end"))
+
 ## At this spacing the two shoulder rays are parallel. Keep both index
 ## knuckles still and turn each wrist independently.
 func pico_wrist_cases() -> void:
+	# Test the time constant separately from the joint ray's distance-based filter.
+	for pair in [[0.5, 0.035], [3.0, 0.0235], [6.0, 0.012]]:
+		var yaw := deg_to_rad(pair[0])
+		var response := Hand.new()._steer_joints([Vector3.ZERO, Vector3.FORWARD], yaw, 0.014, false)
+		var expected := yaw * (1.0 - exp(-0.014 / pair[1]))
+		check(is_equal_approx(Vector3.FORWARD.signed_angle_to(response[1], Vector3.UP), expected),
+			"Wrist smoothing uses %.1f ms for a %.1f degree error" % [pair[1] * 1000, pair[0]])
 	var main := PointingHarness.new()
 	main.video = Viewer.new()
 	main.xr_origin = XROrigin3D.new(); root.add_child(main.xr_origin)
@@ -596,27 +615,72 @@ func pico_wrist_cases() -> void:
 			tracker.set_hand_joint_flags(joints[i], Hand.POSITION_FLAGS)
 			tracker.set_hand_joint_transform(joints[i], Transform3D(Basis.IDENTITY, points[i]))
 		XRServer.add_tracker(tracker)
-		main.hand_pointers["right_hand" if side == 1 else "left_hand"] = Hand.new()
+		var hand := "right_hand" if side == 1 else "left_hand"
+		main.hand_pointers[hand] = Hand.new()
+		var mark := MeshInstance3D.new(); main.xr_origin.add_child(mark); main.hand_marks[hand] = mark
 	var pointer: RefCounted = main.hand_pointers.right_hand
+	var menu := Main.RayMenuScript.new(); root.add_child(menu); menu.show()
+	var midpoint: Vector3 = Hand.pinch_position(right, Transform3D.IDENTITY, 1)
+	var left_midpoint: Vector3 = Hand.pinch_position(left, Transform3D.IDENTITY, 1)
 	var advance_frames := func(n: int) -> void:
 		for i in n: main._update_hand_input(0.014)
 	advance_frames.call(3)
 	var original: Array = pointer.ray
-	check(absf(original[1].x) < 0.001, "No wrist correction on other platforms")
+	check(absf(original[1].x) < 0.001 and Main.PointerRay.hand_starts.is_empty(), "No wrist or beam correction on other platforms")
 	main._pico_wrist_aim = true
-	advance_frames.call(32)
+	advance_frames.call(2)
+	check(pointer.ray[1].x < -0.39 and main.hand_pointers.left_hand.ray[1].x > 0.39, "Both wrists turn at least 23 degrees in 28 ms")
+	advance_frames.call(30)
 	var turned: Array = pointer.ray
-	check(turned[1].x < -0.26 and main.hand_pointers.left_hand.ray[1].x > 0.26, "PICO joint rays cross without moving either knuckle")
+	menu.position = turned[0] + turned[1] * 1.2
+	menu._button(1, "", Vector2.ZERO, Vector2(0.08, 0.08))
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	check(menu._hover.right_hand == 1, "The joint ray hits the menu button")
+	check_pico_beam(main, menu, "left_hand", left_midpoint)
+	main.mouse_pointer.press(main.xr_camera.global_transform); advance_frames.call(1)
+	check(Main.PointerRay.hand_starts.is_empty() and not main.hand_marks.right_hand.visible and not main.hand_marks.left_hand.visible,
+		"An active mouse hides both hand markers even while joints are tracked")
+	main.mouse_pointer.release()
+	main.display.preview = false; main._external_used_ms = Time.get_ticks_msec(); advance_frames.call(1)
+	check(Main.PointerRay.hand_starts.is_empty() and not main.hand_marks.right_hand.visible and not main.hand_marks.left_hand.visible,
+		"Head pointing leaves no hand markers")
+	main._external_used_ms = -Main.HEAD_POINTER_IDLE_MS; advance_frames.call(1)
+	check_pico_beam(main, menu, "right_hand", midpoint)
 	check(turned[0] == original[0] and absf(turned[1].y - original[1].y) < 0.001, "Palm steering preserves beam origin and pitch")
 	var rotated := Basis(Vector3.UP, 0.9)
-	check(is_equal_approx(Hand.wrist_yaw(right, rotated, rotated * original[1]), deg_to_rad(18)), "Wrist angle is relative to the XR origin")
+	for tracker: XRHandTracker in [right, left]:
+		var side := 1 if tracker == right else -1
+		check(is_equal_approx(Hand.wrist_yaw(tracker, rotated, rotated * original[1]), deg_to_rad(27 * side)), "30 degree wrist turn contributes 27 degrees in a rotated XR origin")
+		var old := tracker.get_hand_joint_transform(wrist)
+		var pose := tracker.get_hand_joint_transform(middle)
+		pose.origin += Vector3.BACK.rotated(Vector3.UP, deg_to_rad(60 * side)) * 0.09
+		tracker.set_hand_joint_transform(wrist, pose)
+		check(is_equal_approx(Hand.wrist_yaw(tracker, Basis.IDENTITY, original[1]), deg_to_rad(45 * side)), "Wrist correction stops at 45 degrees on either side")
+		tracker.set_hand_joint_transform(wrist, old)
+	right.set_hand_joint_flags(Hand.JOINTS[0], 0); advance_frames.call(2)
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	right.set_hand_joint_flags(Hand.JOINTS[0], Hand.JOINT_FLAGS); advance_frames.call(1)
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	check(main.last.right_hand.position == null, "Inferred tips draw the beam without supplying gesture positions")
+	right.set_hand_joint_flags(Hand.JOINTS[0], Hand.POSITION_FLAGS)
 	left.set_hand_joint_flags(wrist, 0)
-	advance_frames.call(40)
+	advance_frames.call(12)
+	check(main.hand_pointers.left_hand.ray[1].x > 0.39, "Brief wrist loss holds the correction")
+	advance_frames.call(35)
 	check(absf(main.hand_pointers.left_hand.ray[1].x) < 0.01 and pointer.ray[1].distance_to(turned[1]) < 0.002, "Losing one wrist restores just its shoulder ray")
+	right.set_hand_joint_flags(Hand.JOINTS[0], 0); advance_frames.call(18)
+	check(pointer.ray == null and not main.hand_marks.right_hand.visible and not Main.PointerRay.hand_starts.has(original[0]),
+		"A 252 ms joint gap removes the beam override and marker")
+	# Reacquire at a fixed yaw so no residual turn is settling during the pinch.
+	right.set_hand_joint_flags(Hand.JOINTS[0], Hand.POSITION_FLAGS); advance_frames.call(2)
+	var endpoint := check_pico_beam(main, menu, "right_hand", midpoint)
 	var tip := right.get_hand_joint_transform(Hand.JOINTS[1])
 	right.set_hand_joint_transform(Hand.JOINTS[0], tip)
 	advance_frames.call(2)
 	check(main.last.right_hand.pressed and pointer.down, "Wrist steering keeps joint pinch recognition")
+	var pressed_end := check_pico_beam(main, menu, "right_hand", tip.origin)
+	check(menu._hover.right_hand == 1 and pressed_end.is_equal_approx(endpoint) and pointer.ray[0] == original[0],
+		"Pinching moves only the visible start, keeping the button and endpoint")
 	right.set_hand_joint_flags(middle, 0); advance_frames.call(25)
 	check(pointer.down and pointer.ray[1].distance_to(turned[1]) < 0.002, "Missing palm axis cannot pull a drag sideways")
 	right.set_hand_joint_flags(middle, Hand.POSITION_FLAGS); advance_frames.call(2)
@@ -631,8 +695,28 @@ func pico_wrist_cases() -> void:
 	action.set_pose("aim", Transform3D(Basis.IDENTITY, original[0]), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 	XRServer.add_tracker(action); advance_frames.call(1)
 	check(pointer.provider == "hand_profile" and pointer.ray[1] == Vector3.FORWARD, "A runtime hand aim never receives a wrist correction")
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	right.has_tracking_data = false; advance_frames.call(1)
+	check(pointer.ray[1] == Vector3.FORWARD and not main.hand_marks.right_hand.visible and not Main.PointerRay.hand_starts.has(original[0]),
+		"An action-only native aim keeps tracking without a stale fingertip")
+	right.has_tracking_data = true
+	main.gaze_pinch.state = GazePinch.ON; main.gaze_pinch.system_pinch = true
+	main.gaze_pinch._minute = GazePinch._fresh_minute()
+	main._switch_gaze_pinch(false, false); advance_frames.call(2)
+	check(pointer.space_aim == "native" and pointer.ray[1] == Vector3.FORWARD, "Paused gaze keeps native aim unmodified")
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	action.invalidate_pose("aim"); advance_frames.call(4)
+	check(pointer.provider == "hand_profile" and pointer.ray[1].x < -0.39, "System clicks with a smoothed joint ray still get wrist steering")
+	check_pico_beam(main, menu, "right_hand", midpoint)
+	main._switch_gaze_pinch(true, false)
+	check(Main.PointerRay.hand_starts.is_empty() and not main.hand_marks.right_hand.visible and not pointer.has_beam_tip(),
+		"Switching to gaze immediately removes hand feedback")
+	main._switch_gaze_pinch(false, false); advance_frames.call(1)
+	main._sync_controller_takeover()
+	check(Main.PointerRay.hand_starts.is_empty() and not main.hand_marks.right_hand.visible and not main.hand_marks.left_hand.visible,
+		"A controller takeover between frames removes both hands' feedback")
 	XRServer.remove_tracker(action); XRServer.remove_tracker(left); XRServer.remove_tracker(right)
-	main.xr_origin.free(); main.video.free(); main.free()
+	main.xr_origin.free(); main.video.free(); main.free(); menu.free()
 
 ## Compare identical joints before and after switching to Space Pro hand pointing.
 ## Read the menu's actual beam endpoints, independently of the ray used to pick.

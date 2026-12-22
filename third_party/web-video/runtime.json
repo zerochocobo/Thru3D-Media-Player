@@ -1,9 +1,9 @@
 {
-  "version": "2026.11.23.232705",
+  "version": "2026.12.18.232715",
   "channel": "nightly",
-  "source_commit": "696c0673e9e06bf50514a11e6796644771ce330e",
-  "url": "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.11.23.232705/yt-dlp",
-  "sha256": "e5e36eda175ae4e0f747d2609c0eba4b99bf775e83b994adc07d538e88c6827d",
-  "bytes": 3073138,
+  "source_commit": "5069ada7332af7fa0f9ac3c770f402489621cbd7",
+  "url": "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp",
+  "sha256": "b43bcfe4fd430f7439fb9ad2bc01d5d0ea70846683166c22a9ccf5603f880d3b",
+  "bytes": 3081009,
   "android_runtime": "io.github.junkfood02.youtubedl-android:library:0.18.1"
 }

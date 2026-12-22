@@ -443,6 +443,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (closed.get() || selection.isEmpty() || selection.length > 512) 0 else webVideoResolver.begin(url, bilibiliBeta = true, selection = selection)
     @UsedByGodot fun web_video_status(): String = if (closed.get()) "{}" else webVideoResolver.snapshot()
     @UsedByGodot fun web_video_projection(uri: String): String = if (closed.get()) "{}" else sources.webVideoProjection(uri)
+    @UsedByGodot fun web_video_fallback(uri: String): Boolean =
+        !closed.get() && webVideoResolver.fallback(uri, sources::webVideoFallback)
     @UsedByGodot fun web_video_cancel() = webVideoResolver.cancel()
     @UsedByGodot fun web_video_needs_resolve(uri: String): Boolean = !closed.get() && sources.webVideoNeedsResolve(uri)
     @UsedByGodot fun bilibili_danmaku_fetch(cid: String, segment: Int): Int = bilibiliDanmaku.fetch(cid, segment)
@@ -455,7 +457,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::releaseMediaStream, sources::sidecarSubtitles, sources::streamProgress, sources::streamFailure,
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
-        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget, sources::recoveredDisc)
+        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget, sources::recoveredDisc,
+        sources::streamRefusal, sources::streamJumped)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -1177,11 +1180,22 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         discTitle = -1
         val alternating = videoFrameSequential
         videoFrameSequential = false
+        val software = videoSoftwareDecode
+        videoSoftwareDecode = false
+        val silent = videoSilentOutput
+        videoSilentOutput = false
         return if (closed.get()) -1 else mpv.open(uri, startMs, stereo, profile, alpha, vulkan,
-            depth = depth, topBottom = topBottom,
+            hardware = !software, depth = depth, topBottom = topBottom,
             exactSeek = exactSeek, layer = videoLayer, networkInterleaveCompat = interleave, discPlaylist = title,
-            frameSequential = alternating)
+            frameSequential = alternating, silent = silent)
     }
+    /** The next open only: decode on the CPU. Godot asks after the hardware decoder froze twice at one spot. */
+    @Volatile private var videoSoftwareDecode = false
+    @UsedByGodot fun set_mpv_software_decode(enabled: Boolean) { videoSoftwareDecode = enabled }
+    /** The next open only: no sound output. Godot asks after the sound clock stood still with the picture. */
+    @Volatile private var videoSilentOutput = false
+    @UsedByGodot fun set_mpv_silent_output(enabled: Boolean) { videoSilentOutput = enabled }
+    @UsedByGodot fun probe_sound_output(id: Int) = mpv.probeSoundOutput(id)
     /** The next open only: the file's frames alternate eyes (frame-sequential 3D). The source pairs
      * them into full side by side, or plays the file as it always did when it cannot. */
     @Volatile private var videoFrameSequential = false

@@ -9,6 +9,8 @@ const Distribution := preload("res://scripts/distribution_channel.gd")
 signal chosen(uri: String, title: String)
 signal experience_opened(version: int)
 const Experience := preload("res://scripts/builtin_experience.gd")
+const StartPage := preload("res://scripts/library_start.gd")
+var _start_waiting := {}
 var experience := Experience.new()
 var experience_seen_version := 0
 var _guide_experience_visit := false
@@ -277,6 +279,9 @@ const EDITOR_SYSTEM_KEYBOARD := 94
 const SIBLING_PREVIOUS := 95
 const SIBLING_NEXT := 96
 const EDITOR_REVEAL := 97
+const SWITCH_QUEST_MODE := 98
+const MUSIC_ENTRY_X := -0.48
+var quest_hybrid: Node
 var _usb_takeover_pending := false
 const USB_RECONNECT := "USB drive changed; open it again from Local files"
 const USB_BUSY_EJECT := "USB device is in use; eject it in system settings, then retry"
@@ -312,6 +317,7 @@ var section := Section.RECENT:
 		if section == Section.MEDIA_SERVER and value != section: server_browser.leave_section()
 		if section == Section.SMB and value != section: _cancel_smb_connect()
 		if value != section:
+			collections.choosing_source = false
 			_guide_experience_visit = false
 			_return_to_experience = false
 		section = value
@@ -587,7 +593,10 @@ func _place_device_status(centre: Vector2) -> void:
 
 func refresh_session_controls(force: bool = false) -> void:
 	if release_notes.opened or web_browser.active(): return
-	if not compact and not playback_expanded: super(force)
+	if compact or playback_expanded: return
+	super(force)
+	if quest_hybrid and device_status and music_quick and music_quick.active:
+		quest_hybrid.sync_footer(self)
 
 func refresh_background_audio() -> void:
 	var state: Dictionary = background_audio_provider.call() if background_audio_provider.is_valid() else {}
@@ -832,6 +841,9 @@ func subtitle_picker_location() -> Dictionary:
 	return {"source": {Section.LOCAL: "local", Section.SMB: "smb", Section.CLOUD: "cloud"}.get(section, "local"),
 		"local": _subtitle_folders(_local_stack), "cloud": _subtitle_folders(_cloud_stack), "server": _smb_server, "path": _smb_path}
 
+func _navigation_items() -> Array:
+	return NAV_ORDER
+
 func _picker_sections() -> Array:
 	if subtitle_picker_mode or film_picker_mode: return [Section.LOCAL, Section.SMB, Section.CLOUD]
 	return [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]
@@ -873,6 +885,9 @@ func _restore_audio_import_context() -> void:
 	_rebuild_rows()
 
 func _on_choice_changed(key: String, value: Variant) -> void:
+	if key == PcSetup.BITRATE:
+		if pc_setup and pc_setup.state == "apps": pc_setup._setting(key,value)
+		return
 	if key == UiTheme.EDIT_CUSTOM: theme_editor.open(); return
 	if voice_manager.sample.choose(key, value): return
 	if controls_page.choose(key, value): return
@@ -886,6 +901,7 @@ func _ready() -> void:
 	experience.prepare()
 	choices.changed.connect(_on_choice_changed)
 	choices.previewed.connect(func(key, value):
+		if key == PcSetup.BITRATE: return
 		if not voice_manager.sample.preview(key, value): setting_previewed.emit(key, value))
 	_side = Node3D.new()
 	_side.transform = Transform3D(Basis(Vector3.UP, deg_to_rad(24)), Vector3(-0.84, 0, 0.1))
@@ -1007,7 +1023,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 			_activate_hit(voice_hit)
 		return true
 	if audio_preview_seek.press(hand, origin, direction, tracked): return true
-	if section == Section.SETTINGS and choices.press(hand, origin, direction, tracked):
+	if (section == Section.SETTINGS or (pc_setup and pc_setup.state == "apps")) and choices.press(hand, origin, direction, tracked):
 		_fling = 0.0; return true
 	if account_panel.view == "web":
 		if not account_panel.web_hand.is_empty(): return true
@@ -1210,6 +1226,12 @@ func stick_scroll_horizontal(x: float, delta: float) -> void:
 		server_browser.gallery.stick_scroll(x, delta)
 
 func _process(delta: float) -> void:
+	if not _start_waiting.is_empty() and not experience.preparing():
+		var waiting := _start_waiting
+		_start_waiting = {}
+		if is_instance_valid(waiting[StartPage.PLAY].node):
+			StartPage.finish(self, waiting)
+			_repainted(waiting.values().map(func(button): return button.node))
 	system_text_input.tick(delta)
 	directory_music.tick()
 	server_browser.poll()
@@ -1556,6 +1578,8 @@ func _notice_y(_height: float) -> float:
 func _action_position(x: float) -> Vector2:
 	if archives.browsing: return Vector2(x, 0.445)
 	if browser_content():
+		# Eject, undo and lock sit between the third home tab and Clear history.
+		if section == Section.RECENT and x < 0.69: return Vector2(x - 0.11, _header_y())
 		return Vector2(x - 0.22, _header_y() if section == Section.RECENT else 0.445)
 	return Vector2(x, 0.46)
 
@@ -2755,6 +2779,9 @@ func _rebuild_rows() -> void:
 		return
 	match section:
 		Section.RECENT:
+			if collections.home_tab == Collections.GUIDE and not collections.guide_available():
+				collections.home_tab = 0
+				collections.choosing_source = false
 			rows.assign(collections.home_rows())
 		Section.LOCAL:
 			var entries := _local_entries
@@ -2933,10 +2960,10 @@ func _rebuild_rows() -> void:
 	subtitle_filter.filter_rows()
 	file_actions.sort_rows()
 	if section == Section.LOCAL and _local_stack.is_empty() and _experience_browse_mode():
-		var title := experience.title(I18n.language)
-		rows.push_front({"title": title, "detail": "", "icon": "folder", "folder": true,
+		var folder := _experience_folder()
+		rows.push_front({"title": folder.title, "detail": "", "icon": "folder", "folder": true,
 			"experience_guide": experience_seen_version < Experience.GUIDE_VERSION,
-			"container": {"id": Experience.FOLDER, "title": title, "container": true}})
+			"container": folder})
 		# After the experience content (user, 2026-12-04); in every build since the same day.
 		rows.insert(1, local_library.entry_row())
 	file_actions.reconcile()
@@ -2960,10 +2987,19 @@ func _local_path() -> String:
 func _experience_browse_mode() -> bool:
 	return not (image_picker_mode or audio_import_mode or subtitle_picker_mode or voice_picker_mode or scene_picker_mode)
 
+func _experience_folder() -> Dictionary:
+	return {"id": Experience.FOLDER, "title": experience.title(I18n.language), "container": true}
+
+func _start_page() -> bool:
+	return collections.home_tab == Collections.GUIDE and collections.guide_available()
+
 func experience_open() -> bool:
 	return section == Section.LOCAL and _local_path() == Experience.FOLDER and _experience_browse_mode()
 
-func bind_experience_guide(settings: ConfigFile, path: String) -> void:
+func bind_experience_guide(settings: ConfigFile, path: String, first_launch := false) -> void:
+	if first_launch:
+		section = Section.RECENT
+		collections.home_tab = Collections.GUIDE
 	experience_seen_version = int(settings.get_value("library", "experience_seen_version", 0))
 	experience_opened.connect(func(version: int):
 		settings.set_value("library", "experience_seen_version", version)
@@ -3386,6 +3422,9 @@ func _clear_storage_cache(category: String) -> void:
 ## Video state changes arrive several times a second: redraw only when the Alpha profiles
 ## (current, compiling, cold) shown on the Alpha tab change.
 func _activate(target: int) -> void:
+	if target == SWITCH_QUEST_MODE:
+		if quest_hybrid: quest_hybrid.switch_mode(self)
+		return
 	if target >= PcSetup.BASE and target < PcSetup.BASE + 1000:
 		if pc_setup: pc_setup._activate(target - PcSetup.BASE)
 		return
@@ -3437,6 +3476,10 @@ func _activate(target: int) -> void:
 	if _activate_footer(target): return
 	if cloud_error.action(target): return
 	if file_actions.action(target): return
+	if target >= StartPage.PLAY and target < StartPage.SOURCE + NAV.size():
+		if _start_page() and _buttons.any(func(button): return button.target == target and button.enabled):
+			StartPage.action(self, target)
+		return
 	if target == EXPAND_LIBRARY:
 		layout_requested.emit(); return
 	if target in [VIEW_LIST, VIEW_GRID]:
@@ -3750,7 +3793,7 @@ func _choose(row: Dictionary) -> void:
 		collections.selected_entry = row.duplicate(true)
 		# dismiss() clears the filter before the player receives chosen.
 		if book_pdf: collections.selected_entry.kind = "book"
-		if _guide_experience_visit and experience_open():
+		if (_guide_experience_visit and experience_open()) or (_start_page() and row.has("experience_thumbnail")):
 			_sample_hint = {"uri": row.uri, "action": row.get("experience_action", "")}
 		remember_playback_context(str(row.uri))
 		_return_to_experience = experience_open()
@@ -3917,6 +3960,9 @@ func navigate_back() -> bool:
 		else: return false
 	elif not _crumbs().is_empty():
 		_go_back()
+	elif _start_page() and collections.choosing_source:
+		collections.choosing_source = false
+		refresh()
 	elif section == Section.TOOLBOX:
 		if not translation_settings.back(): _activate(NAV_BASE + Section.RECENT)
 	elif section == Section.SETTINGS:
@@ -4476,6 +4522,7 @@ func _file_grid_top() -> float:
 	return GRID_TOP
 
 func _draw() -> void:
+	_start_waiting = {}
 	local_library.begin_draw()
 	_drawn_chrome = []
 	path_menu.present = false
@@ -4557,7 +4604,7 @@ func _draw() -> void:
 		if not reminder.is_empty() and not (image_picker_mode or voice_picker_mode or audio_import_mode or subtitle_picker_mode):
 			_button(WHATS_NEW, I18n.t("What's new"), Vector2(0.116, 0.49), Vector2(0.158, 0.065), true, "", true, _side)
 			_tips[WHATS_NEW] = I18n.t("What's new in %s") % reminder
-		var navigation: Array = _picker_sections() if not _file_browsing_plain() else NAV_ORDER
+		var navigation: Array = _picker_sections() if not _file_browsing_plain() else _navigation_items()
 		if not Distribution.web_browser_enabled(): navigation = navigation.filter(func(item): return item != Section.WEB)
 		var receive_toggle := not (image_picker_mode or voice_picker_mode or audio_import_mode or subtitle_picker_mode) and PlatformMethods.supports(platform, "dlna_receiver_enable")
 		# Distribute every row between the same endpoints, including the pinned receiver.
@@ -4580,7 +4627,7 @@ func _draw() -> void:
 		if web_video.home.active(): footer_y = web_video.home.footer_y()
 		if not audio_import_mode and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
 			if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): music_toggle_requested.emit())
-			music_quick.draw(MUSIC_OPEN, Vector2(-0.48, footer_y), music_state)
+			music_quick.draw(MUSIC_OPEN, Vector2(MUSIC_ENTRY_X, footer_y), music_state)
 		# Closing the menu is the shared footer's job and recentering the player's; only collapse floats here.
 		if playback_expanded: _round(EXPAND_LIBRARY, "collapse", Vector2(0.13, footer_y), 0.08, true, false, I18n.t("Collapse library"))
 		# With no floating row left, the footer takes its place right under the browser.
@@ -4679,6 +4726,12 @@ func _draw() -> void:
 	if not archives.browsing and section == Section.LOCAL: local_library.draw_header()
 	if not archives.browsing and section != Section.SETTINGS and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode: collections.draw_header()
 	elif archives.browsing and not image_picker_mode: collections.draw_folder_header(false)
+	if _start_page():
+		collections.forget_pending_actions()
+		_row_records.clear()
+		_start_waiting = StartPage.draw(self)
+		_update_highlights()
+		return
 	if not archives.browsing and section == Section.RECENT and collections.home_tab == 0:
 		# Drawn hidden over an empty list, so a file type with nothing in it shows it in place.
 		_button(CLEAR_HISTORY, "", _action_position(0.80), Vector2(0.09, 0.065), true, "trash")

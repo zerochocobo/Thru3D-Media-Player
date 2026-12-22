@@ -15,7 +15,11 @@
     "video/out/opengl/common.c": "14c96fd52ccbe7b9cbfd6d9572fb04410e16a02b14329f9f4cdba2afc60d6c78",
     "video/mp_image.h": "dd24eaacb29b8c16d450425db88904b33bc6ccc185e3b82e4689283f5fa1b92f",
     "video/mp_image.c": "99165df2282547cec1ec020338d472f594040a0d46d11c642a2828b778ed306c",
-    "filters/f_decoder_wrapper.c": "9832eddc01205675ef4e346bef6e2a16902672788c0b79d7650a57aabeac9e13"
+    "filters/f_decoder_wrapper.c": "9832eddc01205675ef4e346bef6e2a16902672788c0b79d7650a57aabeac9e13",
+    "options/options.c": "4cb496decb753311e33cba70d51f068bb0aa14c4f45e8ef318ce477f79d3384c",
+    "options/options.h": "ab4b148ed972d248140bf6c2b660c44a8896f0a619beb1260a74fcb486f0a758",
+    "demux/dovi_split.c": "0f9ff289379d5adc0eac2de2c65db57c2845bd192a811dc6a2dfd4a424491a68",
+    "demux/demux_lavf.c": "fc1980e15dbc85ac14a23ddb63f8694a1ebc587a85bd6810557538b258209cba"
   },
   "patched_files_sha256": {
     "video/out/vo_libmpv.c": "cbb962a20d737deffbc7f16e1b6e150fef0280acb5b97858ecf992109df517d1",
@@ -32,6 +36,11 @@
     "video/mp_image.h": "0274030f35a056d800f14ea1bea45f69b307d6cd8f74568e55f8fd661c81b575",
     "video/mp_image.c": "90d6b36b6edddd1a79ebc9ed06eaf0fb3408adc7adbaca68fad0c0d4f261984d",
     "filters/f_decoder_wrapper.c": "69a2249100a5a981c1f6c63d9f6b264759f0ca62a443a274dee047e1e904864d",
+    "options/options.c": "f0e8cad3c4ab317671a9340964cef074274db365b532a6febbea3a964f3989dc",
+    "options/options.h": "a31439ca52b8c2fe1c42f013de34a0fa00ae330d725e1eee0aa658c34041b825",
+    "demux/dovi_split.c": "bb1e72a6fe6463fd22b42db3328d48fcd47ee017c16978c0a352f4a79a39ddf3",
+    "demux/demux_lavf.c": "7cbc4ee3f486d474bff3d2fa8e80e99d1526a45be45c5a3ecdd1d1f8061e382e",
+    "demux/quest_fel_group.h": "12a8c057d2cba5993eb897a2dd1b2eb828a3c8f794dc5f90576c82970d62aa43",
     "video/quest_dovi_profile.h": "8c834716f744e3bfda4ac54aa280b0ac70be733b9a86a7eae097a5e9be57268e",
     "video/out/gpu/quest_dovi_gpu.h": "2be189b99e03ae3ec77cf144d1da4eaf06fd16d125418d6e6dc5cd2aa8f2b286",
     "video/out/gpu/quest_dovi_shader_cache.h": "613f8dbcca4a6cbe51ab8e4192934079a119eb5fa575f511a3fca1e400d09adf",
@@ -39,7 +48,7 @@
     "video/quest_spatial_metadata.h": "67e9d348aa304289110af726e8249f91aa67fceebb5a70a0bcc37e1c747e56ae",
     "include/mpv/quest_frame.h": "3c680fed7e92a8f5f52345825de42cac2e56a155f5c4fc47756839559a4b94fa"
   },
-  "patch_sha256": "90bb5e478aa281108062b4701bd409eea98c6a17766e5ad70d25505ba5b92ea7",
+  "patch_sha256": "6a1db5815270a03b774bbe8e67e47cfed97074cb0b24cecbfc462dd4b3447969",
   "private_header_sha256": "3c680fed7e92a8f5f52345825de42cac2e56a155f5c4fc47756839559a4b94fa",
   "api_version": 2,
   "state": "source_patch_generated; build_and_device_validation_pending"

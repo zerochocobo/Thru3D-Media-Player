@@ -27,6 +27,7 @@ func begin(hand: String, input: String, pose: Transform3D, targets: Array, ancho
 				if target.kind == "gallery": distance = target.node.view_distance
 			point = head.origin - pose.basis.z.normalized() * distance
 	capture = {"hand": hand, "input": input, "pose": pose, "targets": targets, "moved": false,
+		"following": following,
 		"local_anchor": pose.affine_inverse() * point, "anchor": point, "last_pose": pose,
 		"head": head, "last_motion": Transform3D.IDENTITY, "depth": 0.0, "depth_ready": false,
 		"last_angles": Vector2.ZERO, "last_displacement": Vector3.ZERO}
@@ -58,9 +59,10 @@ func begin(hand: String, input: String, pose: Transform3D, targets: Array, ancho
 			break
 	return true
 
-## Floating video/detail windows face the viewer using gravity as their up axis.
-## Use the same upright swing as menus instead of transporting roll along a sphere.
-static func face_viewer(position: Vector3, head: Transform3D) -> Basis:
+## Gravity is up unless a floating window is anchored to a tilted viewer.
+static func face_viewer(position: Vector3, head: Transform3D, following := false) -> Basis:
+	if following:
+		return head.basis * face_viewer(head.affine_inverse() * position, Transform3D.IDENTITY)
 	var direction := position - head.origin
 	if direction.length_squared() < 0.0001: return head.basis.orthonormalized()
 	if Vector2(direction.x, direction.z).length_squared() < 0.0001:
@@ -224,7 +226,7 @@ func update(pose: Transform3D, head: Variant, follow: RefCounted) -> bool:
 				# An off-centre grip moves the complete browser, but its normal points
 				# from the panel centre to the viewer, never from the grabbed corner.
 				var centre: Vector3 = world * target.face_center
-				world.basis = face_viewer(centre, head).scaled(target.pose.basis.get_scale())
+				world.basis = face_viewer(centre, head, capture.following).scaled(target.pose.basis.get_scale())
 				world.origin = centre - world.basis * target.face_center
 			if target.kind == "screen": target.node.set_flat_world_pose(world)
 			else:
@@ -233,7 +235,11 @@ func update(pose: Transform3D, head: Variant, follow: RefCounted) -> bool:
 					target.node.set_layout_viewer(head, follow.enabled)
 					world = target.node.global_transform
 			if head is Transform3D and not target.get("cinema", false):
-				if target.kind not in ["detail", "book"]: follow.capture(target.key, head, world)
+				if target.kind == "detail":
+					var session: RefCounted = target.node.get("window_follow")
+					if session: session.capture_window(target.node, head)
+				elif target.kind != "book":
+					follow.capture(target.key, head, world)
 				if target.kind in ["menu", "screen", "detail"]:
 					var frame: Transform3D = menu_head(head, follow.enabled) if target.kind == "menu" else head
 					placements[target.key] = frame.affine_inverse() * world

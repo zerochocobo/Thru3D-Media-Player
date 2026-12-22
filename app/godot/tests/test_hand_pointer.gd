@@ -27,6 +27,7 @@ class Viewer extends Node3D:
 	var cinema := Cinema.new()
 	var vr_passthrough := Passthrough.new()
 	var geometry := 1
+	var centered_with_head := false
 	var view_camera: XRCamera3D
 	var turned := Vector2.ZERO
 	var panel := Node3D.new()
@@ -399,7 +400,7 @@ func _run() -> void:
 	left_aim.set_input("menu_pressed", true)
 	left_aim.set_input("index_pinch", true)
 	main._update_hand_input(1.0 / 72)
-	check(not player.visible and main._grab.is_empty(), "Default right-hand preference blocks left official menu pinch")
+	check(not player.visible and main._grab.is_empty(), "Right-hand-only preference blocks left official menu pinch")
 	left_aim.set_input("menu_pressed", false); main._update_hand_input(1.0 / 72)
 	main.controller_bindings.pinch_hand = "left_hand"
 	left_aim.set_input("menu_pressed", true); main._update_hand_input(1.0 / 72)

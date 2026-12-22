@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -96,10 +96,12 @@ $filmLightTest = $DebugApplicationId -eq 'com.wapok.thru3d.filmlight'
 $pcTest = $DebugApplicationId -eq 'com.wapok.thru3d.pc'
 $drawingTest = $DebugApplicationId -eq 'com.wapok.thru3d.drawing'
 $secondUiTest = $DebugApplicationId -eq 'com.wapok.thru3d.secondui'
-if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest) {
+$hybridTest = $DebugApplicationId -eq 'com.wapok.thru3d.hybrid'
+if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
     $applicationName = if ($secondUiTest) { 'Thru3D UI Test' } elseif ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($pcTest) { 'Thru3D PC Test' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
+    if ($hybridTest) { $applicationName = 'Thru3D Hybrid' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
@@ -117,7 +119,7 @@ $projectDirectory = Join-Path $workspace 'app\godot'
 $appVersion = [regex]::Match((Get-Content (Join-Path $projectDirectory 'project.godot') -Raw), '(?m)^config/version="([^"]+)"').Groups[1].Value
 $releaseNotesPath = Join-Path $projectDirectory 'data\release_notes.json'
 $notesChecker = Join-Path $PSScriptRoot 'check_release_notes.py'
-& (Join-Path $workspace '.venv/Scripts/python.exe') $notesChecker $releaseNotesPath $appVersion --build-type $BuildType
+& (Join-Path $workspace '.venv/Scripts/python.exe') $notesChecker $releaseNotesPath $appVersion --build-type $BuildType --channel $distributionChannel
 if ($LASTEXITCODE -ne 0) { throw 'Release notes input check failed.' }
 & (Join-Path $workspace '.venv/Scripts/python.exe') (Join-Path $PSScriptRoot 'check_image_transfers.py')
 if ($LASTEXITCODE -ne 0) { throw 'Runtime image transfer guard failed.' }
@@ -135,7 +137,7 @@ $originalAndroidBuildScript = $null
 $uncompressedAndroidBuildScript = $null
 $originalProjectConfig = $null
 $channelProjectConfig = $null
-$originalSigningEnvironment = @{}
+$originalSigningEnvironment = @{ THRU3D_QUEST_GECKO_SIZE = $env:THRU3D_QUEST_GECKO_SIZE }
 foreach ($key in @('GODOT_ANDROID_KEYSTORE_DEBUG_PATH','GODOT_ANDROID_KEYSTORE_DEBUG_USER','GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD','GODOT_ANDROID_KEYSTORE_RELEASE_PATH','GODOT_ANDROID_KEYSTORE_RELEASE_USER','GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD','ORG_GRADLE_PROJECT_android.jetifier.ignorelist')) {
     $originalSigningEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
@@ -183,6 +185,9 @@ if ($XrVendor -eq 'Pico' -and $BuildType -eq 'Release' -and -not $customApkName)
     $channelName = if ($PicoChinaStore) { 'PICO-CN-STORE' } else { 'PICO' }
     $ApkName = "Thru3D-$channelName-$appVersion-vc$expectedVersionCode-release-${releaseStamp}.apk"
 }
+if ($hybridTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-hybrid-debug-${releaseStamp}.apk"
+}
 if ($secondUiTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-second-ui-debug-${releaseStamp}.apk"
 }
@@ -228,7 +233,7 @@ if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
         $packagePresets = $packagePresets.Replace('custom_features="quest"', 'custom_features="quest,second_ui_test"')
         if (-not $packagePresets.Contains('quest,second_ui_test')) { throw 'Quest UI test feature missing.' }
     }
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -381,6 +386,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Godot Android launch guard preparation failed.
 # The browser AAR declares SDK37.2, and Godot's generated build must use the same
 # compiler/runtime dependency versions as the plugin. Keep the device target unchanged.
 & "$workspace\tools\environment\Prepare-WebBrowserToolchain.ps1" -ToolRoot $ToolRoot -ForExport
+$env:THRU3D_QUEST_GECKO_SIZE = if ($XrVendor -eq 'Quest' -and -not $DouyinPlaybackLog) { '1' } else { '0' }
 # These are desktop OSGi manifests in multi-release jars, not Android runtime code.
 # BC and jspecify both provide them; keep the dependency classes and license resources.
 $osgiExclusion = "        exclude 'META-INF/versions/*/OSGI-INF/MANIFEST.MF'"
@@ -433,6 +439,9 @@ if ($applicationLabels.Count -eq 0 -or @($applicationLabels | Where-Object { $_.
     throw "APK application display name differs from $applicationName."
 }
 $manifestText = Get-Content (Join-Path $logDirectory 'apk-manifest.txt') -Raw
+foreach ($feature in @('org.vrpassthroughplayer.plugin.QuestPanelActivity','org.godotengine.plugin.v2.QuestHybrid','com.oculus.intent.category.2D')) {
+    if ($manifestText.Contains($feature) -ne $hybridTest) { throw "Unexpected hybrid window manifest state for $feature." }
+}
 & "$PSScriptRoot/Assert-ExternalPlaybackPackaged.ps1" -ManifestText $manifestText
 if ($manifestText -notmatch ('(?m)^\s*A: package="' + [regex]::Escape($applicationId) + '"')) {
     throw 'APK application id differs from the requested package.'
@@ -473,7 +482,7 @@ if ($DouyinPlaybackLog) {
     & (Join-Path $workspace '.venv/Scripts/python.exe') $probeTool @probeArgs --apk $apkPath
     if ($LASTEXITCODE -ne 0) { throw 'Packaged GeckoView differs from the diagnostic engine.' }
 }
-& (Join-Path $workspace '.venv/Scripts/python.exe') $notesChecker $releaseNotesPath $appVersion --build-type $BuildType --apk $apkPath
+& (Join-Path $workspace '.venv/Scripts/python.exe') $notesChecker $releaseNotesPath $appVersion --build-type $BuildType --channel $distributionChannel --apk $apkPath
 if ($LASTEXITCODE -ne 0) { throw 'Packaged release notes check failed.' }
 if ($manifestText -notmatch ('android:versionName[^\r\n]*="' + [regex]::Escape($appVersion) + '"')) {
     throw 'APK version differs from the project version.'

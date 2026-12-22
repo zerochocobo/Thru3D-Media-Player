@@ -801,15 +801,21 @@ class MediaServerClientTest {
                     val waited = (System.nanoTime() - started) / 1_000_000
                     assertTrue("300 ms, then 200 ms: $waited", waited in 450..850)
                     assertEquals("server_timeout", PlaybackFailure.from(error, "reading").reason)
-                    assertEquals(2, requests.get())
+                    assertAsked(2, requests)
                     // The one retry is spent: a later reader does not double every wait.
                     assertThrows(Exception::class.java) { source.open().use { it.read(0, ByteArray(10), 10) } }
-                    assertEquals(3, requests.get())
+                    assertAsked(3, requests)
                 }
             }
         }
     }
 
+    /** On a busy computer the client can give up before the test server's thread has counted the request. */
+    private fun assertAsked(expected: Int, counted: java.util.concurrent.atomic.AtomicInteger) {
+        val until = System.nanoTime() + 3_000_000_000L
+        while (counted.get() < expected && System.nanoTime() < until) Thread.sleep(10)
+        assertEquals(expected, counted.get())
+    }
     /** the first request for the video, the size probe, gets no response headers in time. */
     private fun silentProbeServer(stalls: Int, probes: java.util.concurrent.atomic.AtomicInteger, body: (String) -> Unit) {
         val bytes = ByteArray(10) { it.toByte() }
@@ -847,7 +853,7 @@ class MediaServerClientTest {
             val waited = (System.nanoTime() - started) / 1_000_000
             assertTrue("300 ms, then 200 ms: $waited", waited in 450..850)
             assertEquals("server_timeout", PlaybackFailure.from(error, "resolving").reason)
-            assertEquals(2, probes.get())
+            assertAsked(2, probes)
         }
     }
 }

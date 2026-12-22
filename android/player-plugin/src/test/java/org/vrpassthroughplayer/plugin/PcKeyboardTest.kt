@@ -100,6 +100,16 @@ class PcKeyboardTest {
         assertFalse(keys.key(2, KeyEvent.KEYCODE_A, true))
     }
 
+    @Test fun panelPassesStandaloneShiftPinyinAndNumberKeysWithNoStuckModifiers() {
+        val codes = listOf(0xa0, 0x4e, 0x49, 0x48, 0x41, 0x4f, 0x31, 0x20)
+        for (code in codes) {
+            keys.panelKey(code,true)
+            keys.panelKey(code,false)
+        }
+        keys.releasePanel()
+        assertEquals(codes.flatMap { listOf(Triple(it,true,if (it==0xa0) 1 else 0),Triple(it,false,0)) },events)
+    }
+
     @Test fun localShortcutsAndNumpadEnterAreRealKeysOnTheHost() {
         keys.device(1, true)
         keys.route(true)

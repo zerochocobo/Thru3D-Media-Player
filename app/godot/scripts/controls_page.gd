@@ -30,6 +30,7 @@ const LAYER := 7110
 const SLOT := 7200
 const SLOT_SPAN := 16
 const SLOT_KEY := "control_slot/"
+const KEY_ROW_PITCH := 0.0625
 const SCENES := [{"title": "Flat video", "context": "video_flat"}, {"title": "Immersive video", "context": "video_immersive"},
 	{"title": "Images", "context": "photo"}, {"title": "Web page", "context": "web"},
 	{"title": "Scene roaming", "context": "roam"}, {"title": "Scene decor", "context": "decor"}]
@@ -39,10 +40,11 @@ const LAYER_TITLES := {"single": "Single key", "grip": "Hold grip", "trigger": "
 const INPUTS := ["trigger_click", "grip_click", "by_button", "ax_button", "stick_up", "stick_down", "stick_left", "stick_right", "primary_click", "menu_button"]
 const SCOPE_LABELS := {"panel": "This panel", "media": "Picture + controls", "all": "All interfaces"}
 const SCOPE_KEY := "control_move_scope"
-## Immersive grip + stick: each hand takes one of two jobs; picking the other hand's job trades them.
+## One hand positions the video. The other zooms and adjusts either stereo size or alignment.
 const ROLES_KEY := "control_stick_roles/"
 const ROLES_LAYER := "video_immersive/grip"
-const ROLES := [{"value": "position", "label": "Horizontal / vertical position"}, {"value": "alignment", "label": "Stereo alignment + depth / zoom"}]
+const ROLES := [{"value": "position", "label": "Horizontal / vertical position"},
+	{"value": "size", "label": "Stereo size + depth / zoom"}, {"value": "alignment", "label": "Stereo alignment + depth / zoom"}]
 const COMBINATION_BASE_ACTIONS := ["volume_up", "volume_down", "library_video"]
 const GESTURES := [
 	{"title": "Pinch to select", "kind": "select", "scope": "Menus", "hint": "Point, pinch, release"},
@@ -126,7 +128,7 @@ static func key_label(binding: Dictionary) -> String:
 ## What a key does where the player decides it, not the user; "" where the user may choose or
 ## the key does nothing. "|" joins two jobs of one key.
 ## [swapped]: the immersive grip jobs trade hands (Settings → Controls).
-static func guide(context: String, layer: String, hand: String, input: String, swapped := false) -> String:
+static func guide(context: String, layer: String, hand: String, input: String, swapped := false, stereo_axis := "stereo_size") -> String:
 	if input == "menu_button":
 		return "Show / hide controls" if hand == "left_hand" and layer in ["single", "walk", "fly", "turn", "scale"] else ""
 	var keys := {}
@@ -140,6 +142,9 @@ static func guide(context: String, layer: String, hand: String, input: String, s
 				var across := "Stereo horizontal alignment" if aligning else "Horizontal position"
 				var along := "Depth / zoom" if aligning else "Vertical position"
 				keys = {"stick_left": across, "stick_right": across, "stick_up": along, "stick_down": along, "primary_click": "Reset VR adjustments"}
+				if aligning and stereo_axis == "stereo_size":
+					keys.stick_left = "Stereo size −"
+					keys.stick_right = "Stereo size +"
 			keys["grip_click"] = "Hold"
 		"trigger": keys = {"trigger_click": "Hold", "stick_up": "Push away", "stick_down": "Pull closer"}
 		"chord": keys = {"grip_click": "Hold", "trigger_click": "Hold"}
@@ -191,7 +196,7 @@ func slot(hand: String, input: String) -> Dictionary:
 	if input == "menu_button" and hand != "left_hand": return {}
 	if input == "grip_click" and layer == "single":
 		return {"text": I18n.t("Move") + " · " + I18n.t(SCOPE_LABELS.get(bindings.move_scope, "This panel")), "scope": true}
-	var fixed := guide(context(), layer, hand, input, bindings.swapped(ROLES_LAYER))
+	var fixed := guide(context(), layer, hand, input, bindings.swapped(ROLES_LAYER), bindings.grip_stereo_axis)
 	if context() + "/" + layer == ROLES_LAYER and input in Bindings.AXES:
 		return {"text": I18n.t(fixed), "roles": true}
 	if not fixed.is_empty():
@@ -298,15 +303,17 @@ func scope_field() -> Dictionary:
 	return {"key": SCOPE_KEY, "value": bindings.move_scope, "choices": [
 		{"value": "panel", "label": "This panel"}, {"value": "media", "label": "Picture + controls"}, {"value": "all", "label": "All interfaces"}], "heading": "Movement range", "all_visible": true}
 
-## Gives [hand] one of the two grip + stick jobs; the other hand takes the rest. True when it changed.
+## Switching the position hand preserves the other stick's selected stereo adjustment.
 func choose_role(hand: String, value: Variant) -> bool:
-	if hand not in Bindings.HANDS or value not in ["position", "alignment"]: return false
-	var swapped: bool = (value == "alignment") == (hand == "left_hand")
-	if swapped == bindings.swapped(ROLES_LAYER): return false
-	bindings.set_swapped(ROLES_LAYER, swapped); return true
+	if hand not in Bindings.HANDS or value not in ["position", "size", "alignment"] or value == role(hand): return false
+	if value != "position":
+		bindings.grip_stereo_axis = "stereo_size" if value == "size" else "stereo_horizontal"
+	bindings.set_swapped(ROLES_LAYER, (value != "position") == (hand == "left_hand"))
+	return true
 
 func role(hand: String) -> String:
-	return "alignment" if hand == bindings.alignment_hand() else "position"
+	if hand != bindings.alignment_hand(): return "position"
+	return "size" if bindings.grip_stereo_axis == "stereo_size" else "alignment"
 
 func roles_field(hand: String) -> Dictionary:
 	var heading: String = I18n.t("Left hand" if hand == "left_hand" else "Right hand") + " · " + I18n.t("Hold grip") + " + " + I18n.t("Stick")
@@ -427,7 +434,7 @@ func draw_controllers() -> void:
 			var input: String = INPUTS[index]
 			var state := slot(hand, input)
 			if state.is_empty(): continue
-			var y := 0.133 - index * 0.0625
+			var y := 0.133 - index * KEY_ROW_PITCH
 			var target: int = SLOT + column * SLOT_SPAN + index
 			# Fixed rows cannot show a tip, so a long name steps down a size before it is cut.
 			var size := 18 if menu._fit_title(str(state.text), "", 0.235, 18) == str(state.text) else 14
@@ -489,7 +496,9 @@ func shape(size: Vector2, centre: Vector2, radius: float, color: Color, priority
 
 func draw_picker() -> void:
 	var rows := ceili(selection.choices.size() / 3.0)
-	var bottom := 0.215 - rows * 0.069 - 0.02
+	# Twelve rows need the controller grid's spacing to clear the footer.
+	var pitch := KEY_ROW_PITCH if rows > 11 else 0.069
+	var bottom := 0.215 - rows * pitch - 0.02
 	var panel: MeshInstance3D = menu._decoration(Vector2(1.26, 0.37 - bottom), Vector2(0.12, (0.37 + bottom) / 2), menu.PANEL)
 	panel.position.z = 0.028; panel.material_override.render_priority = 30
 	selection_label(str(selection.heading), Vector2(0.12, 0.323), 1.0, menu.TEXT_TITLE, true)
@@ -497,7 +506,7 @@ func draw_picker() -> void:
 		var option: Dictionary = selection.choices[index].duplicate()
 		var full := I18n.t(str(option.label))
 		option.label = menu._fit_title(full, "", 0.365, 17)
-		menu.choices.option(option, Vector2(-0.285 + (index / rows) * 0.405, 0.235 - (index % rows) * 0.069), Vector2(0.395, 0.059))
+		menu.choices.option(option, Vector2(-0.285 + (index / rows) * 0.405, 0.235 - (index % rows) * pitch), Vector2(0.395, 0.059))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 		if option.label != full: menu._tips[menu._buttons.back().target] = full + ("   " + str(option.hint) if option.has("hint") else "")
 	menu._glyph(CANCEL, "close", Vector2(0.12 + 0.63 - 0.04, 0.323), 0.045, true, I18n.t("Cancel"))

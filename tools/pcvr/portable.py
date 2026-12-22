@@ -1,0 +1,88 @@
+"""Create and re-read an unsigned Windows preview archive from a pinned player build."""
+import hashlib
+import json
+import re
+import sys
+import zipfile
+
+from isolation import ROOT, safe, git
+from package import listing, check
+import companions
+import rooms
+
+
+def layout(name):
+    return name if name in (companions.LAUNCHER, "README.txt") else "runtime/" + name
+
+
+def members(folder):
+    # Strictly two levels, including hidden entries. Never follow a junction or
+    # pick up data from a previously used copy.
+    if {safe(p).name for p in folder.iterdir()} != {companions.LAUNCHER, "README.txt", "runtime"}:
+        raise ValueError("Unexpected portable root")
+    runtime = safe(folder / "runtime")
+    paths = [folder / companions.LAUNCHER, folder / "README.txt", *runtime.iterdir()]
+    if not all(safe(p).is_file() for p in paths):
+        raise ValueError("Expected regular portable files")
+    return {p.relative_to(folder).as_posix() for p in paths}
+
+
+def validate(build, inputs, names):
+    if (build["mode"] != "Player" or build["source"] != "Revision"
+            or build["build"] not in ("Debug", "Release") or inputs.get("dirty_paths")
+            or inputs["revision"] != build["head"] or inputs["mode"] != build["mode"]
+            or inputs["build"] != build["build"] or inputs["input_hash"] != build["input_hash"]):
+        raise ValueError("Not a matching revision build")
+    expected = companions.EXPECTED | {"Thru3D-Engine.exe", "Thru3D-Engine.pck", "LICENSE", "README.txt",
+                "LICENSE-ffmpeg.txt", "LICENSE-EIRTeam-gdextension.txt", "LICENSE-godot-cpp.txt"}
+    deps = json.loads((ROOT / "third_party/desktop-video/manifest.json").read_text())
+    expected.update(entry["name"] for entry in deps["files"])
+    if inputs["build"]=="Debug":
+        expected.update((rooms.DLL, rooms.NOTICE))
+    expected = {layout(name) for name in expected}
+    if names != expected or len(build["files"]) != len(expected) or {entry["name"] for entry in build["files"]} != expected:
+        raise ValueError("Unexpected portable files " + repr(names ^ expected))
+
+
+def pack(run):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", run):
+        raise ValueError("Invalid run")
+    out = safe(ROOT / "build/output/pcvr" / run)
+    inputs = json.loads(safe(ROOT / "build/pcvr" / run / "inputs.json").read_text())
+    build = json.loads(safe(out / "build.json").read_text(encoding="utf-8-sig"))
+    folder = safe(out / "Thru3D-PCVR")
+    names = members(folder)
+    validate(build, inputs, names)
+    entries = listing(folder / layout("Thru3D-Engine.pck"))
+    check(entries, "Player")
+    if (rooms.CONFIG in entries) != (build["build"] == "Debug"):
+        raise ValueError("Mismatched room extension in PCVR package")
+    for relative in names:
+        name = relative.rsplit("/", 1)[-1]
+        if name == "README.txt" or name.startswith("LICENSE") or name in companions.NOTICES:
+            source = (companions.NOTICES[name] if name in companions.NOTICES else
+                      "app/pcvr/portable/START.txt" if name == "README.txt" else
+                      name if name == "LICENSE" else "third_party/desktop-video/" + name)
+            actual = (folder / relative).read_bytes().replace(b"\r\n", b"\n")
+            if actual != git("show", build["head"] + ":" + source).replace(b"\r\n", b"\n"):
+                raise ValueError("Notice differs from pinned source " + name)
+    hashes = {entry["name"]: entry["sha256"].lower() for entry in build["files"]}
+    title = f'Thru3D-PCVR-Windows-x64-{build["build"]}-{build["head"][:10]}'
+    archive = safe(out / (title + ".zip"))
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=4) as target:
+        for name in sorted(names):
+            target.write(folder / name, "Thru3D-PCVR/" + name)
+    with zipfile.ZipFile(archive) as bundle:
+        for name, expected in hashes.items():
+            with bundle.open("Thru3D-PCVR/" + name) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("Content mismatch " + name)
+    with archive.open("rb") as stream:
+        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    with safe(out / (archive.name + ".sha256")).open("x", encoding="ascii") as dest:
+        dest.write(checksum + "  " + archive.name + "\n")
+    print("Verified internal portable preview", archive, checksum)
+
+
+if __name__ == "__main__":
+    pack(sys.argv[1])

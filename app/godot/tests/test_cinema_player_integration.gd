@@ -1073,6 +1073,22 @@ func _seat_routes() -> void:
 		_release("right_hand", optical)
 		check(main.xr_camera.global_position.distance_to(before) > .3, "Owning controller/optical release teleports")
 		check(main._active_menu() == null, "Teleport does not reveal playback controls")
+	# A bare hand has an aim ray but no controller grip pose.
+	var pointer: RefCounted = main.hand_pointers.right_hand
+	var old_source: String = pointer.source
+	pointer.source = "hand"
+	var cushion: Vector3 = main.cinema_environment._movement.seat_targets.marker("N11")
+	main.rays.right_hand = [cushion + Vector3.UP * 2.0, Vector3.DOWN]
+	var pinch := {"source":"hand", "down":true, "sample_valid":true, "tracked":true}
+	main._dispatch_hand_input({"right_hand":pinch.merged({"pressed":true})})
+	main._dispatch_hand_input({"right_hand":pinch}, .32)
+	main._update_controller_feedback(.016)
+	check(main.cinema_environment.snapshot().capture_hand == "right_hand", "Hand holds a seat preview through the feedback pass")
+	check(main.cinema_environment._capture.get("target_id") == "N11", "The preview marks the selected cushion")
+	main._dispatch_hand_input({"right_hand":pinch.merged({"down":false,"released":true},true)})
+	check(main.cinema_environment.interaction == "watch" and main.cinema_environment.snapshot().seat == "N11" and not main._active_menu(),
+		"Releasing the pinch sits in the targeted seat without opening controls", main.cinema_environment.snapshot().seat)
+	pointer.source = old_source
 
 func _movement_routes() -> void:
 	check(main._cinema_request_interaction("move"), "Move mode leaves seat at authored safe aisle exit")

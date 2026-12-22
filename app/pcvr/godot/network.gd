@@ -1,0 +1,1563 @@
+extends "res://pcvr/platform_services.gd"
+## Only attached to the PC library. Work on per-request snapshots. Never expose auth via media_list.
+signal cover_ready(id: int, image: Image)
+const Sources := preload("res://pcvr/sources.gd")
+const FIELDS := ["name","base","client","host","port","username","password"]
+var vault := preload("res://pcvr/vault.gd").new()
+
+func favorites_vault_begin(operation: String, path: String, password: String, payload: String) -> int:
+	return vault.begin(operation,path,password,payload)
+
+func favorites_vault_result(id: int) -> String:
+	return vault.result(id)
+
+func favorites_vault_open(path: String,password: String) -> String:
+	return vault.sync("open",path,password,"")
+
+func favorites_vault_create(path: String,password: String,payload: String) -> String:
+	return vault.sync("create",path,password,payload)
+
+func favorites_vault_save(path: String,payload: String) -> bool:
+	return vault.save(path,payload)
+
+func favorites_vault_lock() -> void:
+	vault.stop()
+
+var catalog := "user://pcvr-sources.dat"
+const TRANSLATION_KEYS := "user://pcvr-translation.dat"
+var _translation_locked := false
+
+# The Windows user account holds the decryption key. Preserve an unreadable store
+# when a portable copy has been opened by somebody else.
+func translation_key_load() -> String:
+	if not FileAccess.file_exists(TRANSLATION_KEYS): return ""
+	_translation_locked = true
+	var file := FileAccess.open(TRANSLATION_KEYS,FileAccess.READ)
+	if not file or file.get_length()>16384: return ""
+	var store = ClassDB.instantiate("PcvrStorage")
+	var clear: PackedByteArray = store.protect(file.get_buffer(file.get_length()),false)
+	if clear.is_empty() or clear.size()>4097 or clear[0]!=1: return ""
+	var result := clear.slice(1).get_string_from_utf8()
+	clear.fill(0)
+	_translation_locked = false
+	return result
+
+func translation_key_save(value: String) -> bool:
+	if _translation_locked: return false
+	var data := PackedByteArray([1])
+	data.append_array(value.to_utf8_buffer())
+	if data.size()>4097: return false
+	var store = ClassDB.instantiate("PcvrStorage")
+	var encrypted: PackedByteArray = store.protect(data,true)
+	data.fill(0)
+	if encrypted.is_empty(): return false
+	var pending := TRANSLATION_KEYS+".new"
+	var file := FileAccess.open(pending,FileAccess.WRITE)
+	if not file or not file.store_buffer(encrypted): return false
+	file.flush()
+	if file.get_error()!=OK: return false
+	file.close()
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(pending),ProjectSettings.globalize_path(TRANSLATION_KEYS))==OK
+
+const Cloud := preload("res://pcvr/cloud.gd")
+var _cloud := Cloud.new()
+var _saved := {}
+var _hidden := {}
+var _tickets := {}
+var _active_private := {}
+
+var _found := {}
+
+func _servers() -> Array:
+	var rows := []
+	var servers := _found.duplicate()
+	for a in _saved.values():
+		if a.kind == "dlna": servers[a.id] = a
+	for server in servers.values():
+		rows.append({"id":server.id,"name":server.name,"location":server.location,"manual":_saved.has(server.id)})
+	return rows
+
+func media_dlna_servers() -> int:
+	return _reply({"state":"ready","servers":_servers()})
+
+func media_dlna_discover() -> int:
+	return _dlna({"action":"discover"})
+
+func media_dlna_save(raw: String) -> int:
+	var q: Variant = JSON.parse_string(raw)
+	if not q is Dictionary: return 0
+	var host := str(q.get("host","")).strip_edges()
+	var port := str(q.get("port",""))
+	var scheme := str(q.get("scheme","http"))
+	if not Sources.valid_host(host) or not port.is_valid_int() or int(port)<1 or int(port)>65535 or scheme not in ["http","https"]: return _reply(Sources.ERROR)
+	var location := "%s://%s:%d" % [scheme,host,int(port)]
+	var id := str(q.get("id",""))
+	if not id.is_empty():
+		var old: Dictionary = _saved.get(id,{})
+		if old.get("kind") != "dlna": return 0
+		if q.get("location")==old.location: location = old.location
+	return _dlna({"action":"save","location":location,"id":id})
+
+func media_dlna_remove(id: String) -> int:
+	if _saved.get(id,{}).get("kind") != "dlna" or not _store(id,{}): return _reply(Sources.ERROR)
+	return media_dlna_servers()
+
+func media_dlna_browse(server: String, object_id: String) -> int:
+	var a: Dictionary = _saved.get(server,_found.get(server,{}))
+	if a.get("kind")!="dlna": return _reply({"state":"error","error":"DLNA server unavailable"})
+	return _dlna({"action":"browse","server_id":server,"object_id":object_id,"control_url":a.control_url,"service_type":a.service_type})
+
+func _dlna(q: Dictionary) -> int:
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"dlna","owner":q.get("server_id",""),"args":q}
+	_cloud.send(_serial,"dlna",{"provider":"dlna"},q)
+	return _serial
+
+func _dlna_result(id: int,q: Dictionary,r: Dictionary) -> void:
+	_pending.erase(id)
+	var reply := {"state":"ready","source":"dlna"}
+	match q.action:
+		"computers":
+			var local: Array = [smb_local_host()]
+			for host in r.get("hosts",[]):
+				if Sources.valid_host(host) and not local.has(host) and not IP.get_local_addresses().has(host): local.append(host)
+			return _deliver(id,{"state":"ready","discovered":local.map(func(h): return {"name":h,"host":h})})
+		"discover":
+			if not r.get("servers",[]).is_empty(): _found.clear()
+			for row in r.get("servers",[]):
+				row.merge({"kind":"dlna","provider":"dlna"})
+				_found[row.id] = row
+		"save":
+			if not r.has("control_url"): return _deliver(id,Sources.ERROR)
+			var key := str(q.id) if not q.id.is_empty() else str(r.id)
+			r.merge({"kind":"dlna","provider":"dlna","id":key},true)
+			if not _store(key,r): return _deliver(id,Sources.ERROR)
+		"browse":
+			if not r.has("entries"): return _deliver(id,{"state":"error","error":"DLNA server unavailable"})
+			reply.merge({"server_id":q.server_id,"object_id":q.object_id,"entries":r.entries})
+			for entry in reply.entries:
+				if not entry.container: entry.uri = "dlna://" + str(q.server_id) + "/" + str(entry.id).uri_encode()
+			return _deliver(id,reply)
+	reply.servers = _servers()
+	_deliver(id,reply)
+
+var report_interval := 10000
+var _reports := []
+var _report_state := {}
+var _epochs := {}
+var _sending := false
+var _network_history := true
+
+func set_playback_privacy(mode: String,_legacy: bool) -> void:
+	_network_history = mode=="all"
+	pc_web.record_history = _network_history
+	if not _network_history:
+		_report_state.clear()
+		_reports.clear()
+		for id in _saved:
+			if _saved[id].get("kind")=="server": _epochs[id] = _epochs.get(id,0)+1
+
+func clear_playback_private_data() -> bool:
+	var cleared := pc_web.clear_history()
+	_reports.clear()
+	_moves.clear()
+	_shares.clear()
+	_local_files.clear()
+	_objects.clear()
+	_targets.clear()
+	_tickets.clear()
+	_active_private.clear()
+	clear_media_server_cache()
+	for key in _forms.keys():
+		if str(_forms[key].view.state).begins_with("hidden"):
+			account_cancel(key)
+	for id in _saved:
+		var account: Dictionary = _saved[id]
+		if account.get("kind")=="server": _epochs[id] = _epochs.get(id,0)+1
+		if _hidden.has(id) and _hidden[id]!="locking" and account.has("mount"):
+			_revoke(id)
+			_hidden[id] = "locking"
+			_hidden_request(account,0,{"action":"close"})
+	return cleared
+
+func set_media_server_report_interval(value: int) -> void:
+	report_interval = preload("res://scripts/media_server_playback.gd").normalize_interval(value)
+
+# Serial delivery prevents a delayed progress packet from overtaking Stop.
+func media_server_playback(raw: String) -> void:
+	if not _network_history: return
+	var state: Variant = JSON.parse_string(raw)
+	if not state is Dictionary or state.get("event") not in ["start","progress","stop"]: return
+	var uri := str(state.get("uri",""))
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	if a.get("kind") != "server" or not uri.begins_with("medialib://"+a.id+"/scene/"): return
+	if a.get("provider") not in ["emby","jellyfin"] or state.get("epoch") != _epochs.get(a.id,0): return
+	var item := str(state.get("item",Sources.MediaUri.decode_path(uri.get_slice("/",4).get_slice("?",0))))
+	if not Sources.valid_part(item): return
+	var data := {"ItemId":item,"PositionTicks":maxi(0,int(state.position_ms))*10000}
+	for pair in [["session","PlaySessionId"],["source","MediaSourceId"]]:
+		if not str(state.get(pair[0],"")).is_empty(): data[pair[1]]=state[pair[0]]
+	if state.event!="stop" or a.provider=="emby":
+		data.merge({"IsPaused":bool(state.paused),"IsMuted":bool(state.muted),"CanSeek":true,
+			"PlayMethod":"DirectPlay","VolumeLevel":clampi(int(state.volume),0,100)})
+	if a.provider=="emby":
+		data.PlaybackRate = state.speed
+		data.QueueableMediaTypes = ["Video"]
+		if state.event=="progress":
+			data.EventName = "TimeUpdate"
+			if _report_state.get("session")==state.get("session") and not _report_state.is_empty():
+				if state.paused!=_report_state.paused: data.EventName = "Pause" if state.paused else "Unpause"
+				elif state.get("audio")!=_report_state.get("audio"): data.EventName = "AudioTrackChange"
+				elif state.get("subtitle")!=_report_state.get("subtitle"): data.EventName = "SubtitleTrackChange"
+				elif state.volume!=_report_state.volume or state.muted!=_report_state.muted: data.EventName = "VolumeChange"
+				elif state.speed!=_report_state.speed: data.EventName = "PlaybackRateChange"
+	_report_state = {} if state.event=="stop" else state
+	var row := {"server_id":a.id,"event":state.event,"body":data}
+	if state.event == "progress" and not _reports.is_empty() and _reports.back().event == "progress" and _reports.back().server_id == a.id:
+		_reports.pop_back()
+	if _reports.size()<32: _reports.append(row)
+	_flush_reports()
+
+func _flush_reports() -> void:
+	if _sending or _closing: return
+	while not _reports.is_empty():
+		var row: Dictionary = _reports.pop_front()
+		if not _saved.has(row.server_id): continue
+		_sending = true
+		_dispatch("report",_saved[row.server_id],row)
+		return
+
+func media_cloud_page(path: String, offset: int, refresh: bool) -> int:
+	return media_cloud_page_options(path,offset,refresh,"source","",48,false)
+
+func media_cloud_sorted_page(path: String, offset: int, refresh: bool, order: String) -> int:
+	return media_cloud_page_options(path,offset,refresh,order,"",48,false)
+
+func media_cloud_directory_page(path: String, offset: int, refresh: bool, order: String, folder_id: String) -> int:
+	return media_cloud_page_options(path,offset,refresh,order,folder_id,48,false)
+
+func media_clipboard_text() -> String:
+	return DisplayServer.clipboard_get()
+
+func _cloud_lost() -> void:
+	_tickets.clear()
+	_active_private.clear()
+	for id in _hidden:
+		_hidden[id] = "locking"
+		_invalidate_targets(id)
+	for form in _forms.values():
+		if not _hidden.has(form.id): continue
+		form.view.result = {}
+		form.view.state = "hidden_lock"
+		form.view.busy = false
+		form.view.error = "Could not confirm hidden mode. Try again."
+		form.view.revision += 1
+
+func media_cloud_search(path: String, query: String, scope: String, kind: String, cursor: String, refresh: bool) -> int:
+	return _search(path,{"query":query,"scope":scope,"kind":kind,"cursor":cursor,"refresh":refresh})
+
+func media_cloud_search_resolve(path: String, token: String) -> int:
+	return _search(path,{"token":token})
+
+func _search(path: String, q: Dictionary) -> int:
+	var id := path.get_slice("/",1)
+	var a: Dictionary = _saved.get(id,{})
+	if not a.has("mount") or not path.begins_with("/"+id): return 0
+	if q.has("scope") and q.scope not in Cloud.scopes(a.provider): return 0
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"search","owner":id,"args":q.merged({"path":path,"orders":Cloud.orders(a.provider)})}
+	q.remote = "/" if path == "/"+id else path.trim_prefix("/"+id)
+	_cloud.send(_serial,"searchresolve" if q.has("token") else "search",a,q)
+	return _serial
+
+func fetch_caption(uri: String, callback: Callable) -> int:
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	if a.get("kind") not in ["cloud","smb"] or uri.get_slice("://",0) != a.kind: return 0
+	var ext := Sources.MediaUri.filename(uri).get_extension().to_lower()
+	if ext not in TEXT.CODECS: return 0
+	return _dispatch("caption",a,{"uri":uri,"ext":ext},callback)
+
+# Same page-session ownership as PdfDocuments. The menu and the image viewer
+# hold separate references. Pages and credentials are never written to disk.
+var _documents := {}
+
+func pdf_open(uri: String) -> int:
+	if not preload("res://scripts/pdf_pages.gd").komga(uri): return -1
+	var account: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	if account.get("provider")!="komga": return -1
+	var id := _dispatch("document",account,{"uri":uri,"action":"komga_open"})
+	_documents[str(id)] = {"refs":1,"uri":uri,"count":0}
+	return id
+
+func _book_ready(id: int,result: Dictionary) -> void:
+	var key := str(id)
+	if not _documents.has(key): return
+	var n := int(result.get("page_count",0))
+	if n<1 or n>20000 or result.get("uri")!=_documents[key].uri:
+		archive_ready.emit(id,JSON.stringify({"state":"error","error":"PDF_NETWORK_UNAVAILABLE"}))
+		return
+	_documents[key].count = n
+	var rows := []
+	for page in n:
+		rows.append({"title":"%05d.png"%(page+1),"kind":"image","uri":"pdfpage://%s/%d"%[key,page],
+			"pdf_page":page,"pdf_pages":n,"book_at":"page/"+str(page)})
+	archive_ready.emit(id,JSON.stringify({"state":"ready","session":key,"source_file":result,"entries":rows}))
+
+func pdf_retain(key: String) -> bool:
+	if not _documents.has(key) or _documents[key].get("expired",false) or not _documents[key].count: return false
+	_documents[key].refs += 1
+	return true
+
+func pdf_close(key: String) -> void:
+	if not _documents.has(key): return
+	_documents[key].refs -= 1
+	if not _documents[key].refs: _documents.erase(key)
+
+func fetch_photo(uri: String, callback: Callable) -> int:
+	if uri.begins_with("pdfpage://"):
+		var key := uri.get_slice("/",2)
+		var doc: Dictionary = _documents.get(key,{})
+		var page := int(uri.get_slice("/",3))
+		if doc.get("expired",false) or page<0 or page>=doc.get("count",0) or uri!="pdfpage://%s/%d"%[key,page]: return 0
+		var owner := str(doc.uri).get_slice("/",2)
+		if not _saved.has(owner): return 0
+		return _dispatch("document",_saved[owner],{"uri":doc.uri,"action":"komga_page","page":page,"key":key},callback)
+	if uri.begins_with("dlna://"):
+		var dlna: Dictionary = _saved.get(uri.get_slice("/",2),_found.get(uri.get_slice("/",2),{}))
+		if dlna.get("kind")!="dlna" or uri.get_slice("/",3).is_empty(): return 0
+		return _dispatch("photo",dlna,{"uri":uri},callback)
+	if uri.begins_with("comic://"):
+		_serial += 1
+		return _serial if _volume.request(uri,callback) else 0
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	if a.get("kind") not in ["cloud","smb"] or uri.get_slice("://",0)!=a.kind: return 0
+	if Sources.MediaUri.filename(uri).get_extension().to_lower() not in Sources.Images: return 0
+	if a.has("mount") and not Sources.safe_path(Sources.MediaUri.decode_path(uri.get_slice("://",1).trim_prefix(str(a.id)+"/"))): return 0
+	return _dispatch("photo",a,{"uri":uri},callback)
+
+func _read_remote(a: Dictionary,q: Dictionary,limit: int) -> PackedByteArray:
+	var target := {"url":a.loopback} if a.has("loopback") else Sources.resolve(a,q.uri)
+	var bytes := PackedByteArray()
+	if target.has("file"):
+		var reader := FileAccess.open(target.file,FileAccess.READ)
+		if not reader or reader.get_length() > limit: return PackedByteArray()
+		bytes = reader.get_buffer(reader.get_length())
+	elif target.has("url"):
+		var client = ClassDB.instantiate("PcvrStorage")
+		var data: Dictionary = client.request(target.url,target.get("headers",""),"GET","")
+		if not data.has("body") or data.get("code")!=200: return PackedByteArray()
+		bytes = data.body
+	return bytes if bytes.size()<=limit else PackedByteArray()
+
+func _caption_data(a: Dictionary,q: Dictionary) -> Dictionary:
+	var bytes := _read_remote(a,q,TEXT.MAX_BYTES)
+	if bytes.is_empty(): return {}
+	var events := TEXT.new().parse(TEXT.decode(bytes),q.ext in ["ssa","ass"])
+	return {} if events.is_empty() else {"path":q.uri,"rows":events,"bytes":bytes}
+
+var _shares := {}
+
+# Only an entry from the current SMB listing can grant read access to a
+# UNC thumbnail. Never interpret the path in an incoming URI as a host.
+func local_thumbnail_request(json: String) -> int:
+	var item: Variant = JSON.parse_string(json)
+	if not item is Dictionary: return -1
+	var uri := str(item.get("uri",""))
+	if not uri.begins_with("smb://"): return super.local_thumbnail_request(json)
+	var account: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	var row: Dictionary = _shares.get(uri,{})
+	var source := {}
+	if account.get("kind")=="smb" and not row.is_empty() and item.get("kind")==row.kind \
+			and Sources.valid_host(str(account.host).get_slice("/",0)) and Sources.safe_path(account.host) \
+			and Sources.safe_path(row.local) and uri=="smb://"+account.id+"/"+row.local:
+		source = row.duplicate()
+		source.path = "//"+account.host+"/"+row.local
+		source.validate = _current_share.bind(uri,row)
+	return _thumbnails.start(json,source)
+
+func _current_share(uri: String, row: Dictionary) -> bool:
+	return is_same(_shares.get(uri),row)
+
+const FileOps := preload("res://pcvr/file_operations.gd")
+var _write_epoch := 0
+
+func _writable(epoch: int) -> bool:
+	_guard.lock()
+	var allowed := _editing and epoch == _write_epoch
+	_guard.unlock()
+	return allowed
+
+func _manage_file(action: String,uri: String,q: Dictionary) -> int:
+	var smb := uri.begins_with("smb://")
+	var file: Dictionary = (_shares if smb else _local_files).get(uri,{})
+	if action not in ["delete","delete_status","rename_prepare","rename"] or file.is_empty() or file.get("stamp","").is_empty(): return 0
+	if q.get("folder",false) or q.get("size") != file.size or q.get("modified") != file.modified: return 0
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{}) if smb else {}
+	if smb and a.get("kind") != "smb": return 0
+	return _dispatch("delete_file",a,{"action":action,"uri":uri,"file":file.duplicate(),"epoch":_write_epoch,
+		"new_name":str(q.get("new_name","")),"include_same_name":q.get("include_same_name",false)==true and file.get("kind")=="video","plan":str(q.get("plan",""))})
+
+func _delete_verified(a: Dictionary, q: Dictionary) -> Dictionary:
+	var file: Dictionary = q.file
+	var client = ClassDB.instantiate("PcvrStorage")
+	var path: String = file.local if a.is_empty() else Sources.smb_root(a,file.local)
+	if path.is_empty(): return {}
+	var stamp: String = client.file_stamp(path)
+	if stamp.is_empty(): return {"state":"uncertain","error":"Delete result needs checking"}
+	if q.action == "delete_status": return {"state":"ready","exists":true,"changed":stamp!=file.stamp}
+	if not _writable(q.epoch) or stamp != file.stamp: return FileOps.CHANGED.duplicate()
+	if q.action.begins_with("rename"): return FileOps.rename(client,path,q,_writable.bind(q.epoch))
+	return FileOps.remove(client,path,stamp,not a.is_empty(),_writable.bind(q.epoch)).duplicate()
+
+func account_hidden115_active(id: String) -> bool:
+	return _hidden.get(id.trim_prefix("/")) in ["active","locking"]
+
+func _revoke(id: String) -> void:
+	for uri in _tickets.keys():
+		if _tickets[uri].owner == id: _tickets.erase(uri)
+	if _active_private.get("owner") == id: _active_private.clear()
+	for job in _pending.keys():
+		if not _pending.has(job) or _pending[job].owner != id: continue
+		if _pending[job].op == "copy": media_file_copy_cancel(job)
+		elif _pending[job].op in ["stream","photo","caption"]: _expire_stream(job)
+	_invalidate_targets(id)
+
+func _hidden_action(session: int, form: Dictionary, action: String, payload: String) -> void:
+	var account: Dictionary = _saved.get(form.id,{})
+	if account.get("provider") != "115_client" or not account.has("mount"): return
+	var view: Dictionary = form.view
+	var args: Variant = JSON.parse_string(payload) if not payload.is_empty() else {}
+	if not args is Dictionary: return
+	if _hidden.get(form.id) == "opening": return
+	if _write_busy(form.id,action in ["hidden_key","hidden_close"] and _hidden.has(form.id)): return
+	var op := action.trim_prefix("hidden_")
+	var request := {}
+	view.error = ""
+	if op == "key" and view.state == "form":
+		form.password = ""
+		view.password_length = 0
+		form.remote = str(args.get("path","/"))
+		view.state = "hidden_key"
+		if not _hidden.has(form.id): return
+		if _hidden[form.id] == "locking":
+			view.state = "hidden_lock"
+			view.error = "Could not confirm hidden mode. Try again."
+			return
+		view.state = "hidden115"
+		op = "resume"
+	elif op == "unlock" and view.state == "hidden_key" and form.password.length() == 6:
+		request.key = form.password
+		form.password = ""
+		view.password_length = 0
+		request.id = form.remote
+		_hidden[form.id] = "opening"
+		_invalidate_targets(form.id)
+	elif op == "close" and view.state in ["hidden115","hidden_lock"]:
+		view.state = "hidden_lock"
+		view.result = {}
+		_hidden[form.id] = "locking"
+		_revoke(form.id)
+	elif view.state == "hidden115" and op in ["parent","prev","next","pick"]:
+		request.id = str(args.get("id",""))
+	else: return
+	view.busy = true
+	request.action = op
+	_hidden_request(account,session,request)
+
+func _hidden_request(account: Dictionary, session: int, request: Dictionary) -> void:
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"hidden","owner":account.id,"args":{"session":session,"action":request.action,"mount":account.mount}}
+	_cloud.send(_serial,"hidden",account,request)
+
+func _hidden_result(id: String, q: Dictionary, result: Dictionary) -> void:
+	var account: Dictionary = _saved.get(id,{})
+	if account.get("mount") != q.mount: return
+	if _hidden.get(id) == "locking" and q.action != "close": return
+	var form: Dictionary = _forms.get(q.session,{})
+	var view: Dictionary = form.get("view",{})
+	if not view.is_empty():
+		view.busy = false
+		view.revision += 1
+	if result.get("closed",false):
+		_hidden.erase(id)
+		view.state = "hidden_closed"
+		view.result = {}
+	elif result.get("locking",false) or q.action == "close":
+		_hidden[id] = "locking"
+		view.state = "hidden_lock"
+		view.result = {}
+		view.error = "Could not confirm hidden mode. Try again."
+	elif q.action == "unlock" and not result.has("page"):
+		_hidden.erase(id)
+		view.error = "Could not unlock. Check your 115 security key."
+	elif form.is_empty():
+		if q.action == "unlock":
+			_hidden[id] = "locking"
+			_hidden_request(account,0,{"action":"close"})
+	elif result.has("page"):
+		_hidden[id] = "active"
+		view.state = "hidden115"
+		view.result = result.page
+	elif result.has("ticket") and _hidden.get(id) == "active":
+		var remote := str(result.public_path)
+		var uri := "cloud://hidden115-" + _id() + "/" + str(result.name) if remote.is_empty() else "cloud://" + id + Sources.encoded(remote)
+		_tickets.clear()
+		_tickets[uri] = {"owner":id,"ticket":result.ticket,"mount":q.mount}
+		view.state = "hidden_play"
+		view.result = {"uri":uri} if remote.is_empty() else {"uri":uri,"title":result.name}
+	else: view.error = "Could not open this item."
+
+const UPLOAD := ["115_open","115_client","baidu","aliyun_open","123_open","onedrive","webdav"]
+var _editing := false
+var _targets := {}
+var _local_files := {}
+var _moves := {}
+
+func _remember_move(row: Dictionary, file: Dictionary) -> void:
+	if file.kind not in ["video","image","audio","archive","scene","book"] or not row.can_delete: return
+	row.move_key = file.stamp
+	row.move_scope = row.uri.get_slice("/",2)+"/"+row.id.get_slice("/",0) if row.uri.begins_with("smb://") else row.id.get_base_dir().sha256_text()
+	if _moves.size()>=4096: _moves.erase(_moves.keys()[0])
+	_moves[row.uri] = file.duplicate()
+
+func media_file_move(raw: String) -> int:
+	var request: Variant = JSON.parse_string(raw)
+	if not _editing or not request is Dictionary or request.get("operation") not in ["move","trash","restore"]: return 0
+	var uri := str(request.get("uri",""))
+	var file: Dictionary = _moves.get(uri,{})
+	if file.is_empty() or file.size!=request.get("size") or file.modified!=request.get("modified"): return 0
+	if request.get("move_key","")!=file.stamp: return 0
+	if request.get("title")!=file.local.get_file() or not request.get("destination") is String: return 0
+	var a: Dictionary = {}
+	if uri.begins_with("smb://"):
+		a = _saved.get(uri.get_slice("/",2),{})
+		if a.get("kind")!="smb" or _write_busy(a.id): return 0
+	return _dispatch("move",a,{"uri":uri,"file":file.duplicate(),"epoch":_write_epoch,"request":request})
+var _objects := {}
+
+func _deliver(id: int, result: Dictionary) -> void:
+	if result.get("source") == "local" and result.get("state") == "ready" and id == _latest:
+		_local_files.clear()
+		for row in result.get("entries",[]):
+			if row.get("kind") not in ["video","image","audio","archive","scene","book"] or row.get("modified",0) <= 0: continue
+			if not row.id.begins_with("//") and row.id.substr(1,2) == ":/" and row.id.simplify_path() == row.id and not row.get("_stamp","").is_empty():
+				_local_files[row.uri] = {"name":row.title,"local":row.id,"size":row.size,"modified":row.modified,"stamp":row._stamp,"kind":row.kind}
+				_remember_move(row,_local_files[row.uri])
+			row.erase("_stamp")
+	if result.get("source") == "smb" and result.get("state") == "ready":
+		_shares.clear()
+		for row in result.get("entries",[]):
+			if row.get("can_delete",false):
+				_shares[row.uri] = {"local":row.id,"size":row.size,"modified":row.modified,"stamp":row._stamp,"kind":row.kind}
+				_remember_move(row,_shares[row.uri])
+				row.erase("_stamp")
+	super._deliver(id,result)
+	_drain_posters()
+
+func _remember_objects(page: Dictionary, q: Dictionary) -> void:
+	if q.subtitle: return
+	for row in page.get("entries",[]):
+		if not row.get("can_delete",false) and not row.get("can_rename",false): continue
+		var uri := str(row.get("uri",row.get("delete_uri","")))
+		if _objects.size() >= 4096: _objects.erase(_objects.keys()[0])
+		_objects[uri] = {"object_id":row.cloud_id,"folder_id":q.folder_id,"folder":row.container,
+			"size":int(row.get("size",0)),"modified":row.modified,"remote":str(row.id).trim_prefix("/"+uri.get_slice("/",2)),
+			"can_delete":row.can_delete,"can_rename":row.can_rename}
+
+func _invalidate_targets(id: String) -> void:
+	for uri in _moves.keys():
+		if uri.begins_with("smb://"+id+"/"): _moves.erase(uri)
+	for token in _targets.keys():
+		if _targets[token].id == id: _targets.erase(token)
+	for uri in _objects.keys():
+		if uri.get_slice("/",2) == id: _objects.erase(uri)
+
+func media_file_management_enabled(enabled: bool) -> void:
+	_guard.lock()
+	if _editing!=enabled: _write_epoch += 1
+	_editing = enabled
+	_guard.unlock()
+	if enabled: return
+	_targets.clear()
+	for id in _pending.keys():
+		if _pending[id].op in ["copy","manage"]: _cloud.cancel(id)
+
+func _write_busy(owner: String,allow_copy := false) -> bool:
+	for job in _pending.values():
+		if allow_copy and job.op=="copy": continue
+		if job.owner!=owner: continue
+		if job.op in ["manage","copy","share_path","remove","login","hidden","move","delete_file"] or _server_delete(job): return true
+	return false
+
+func media_file_copy_cancel(id: int) -> void:
+	if _pending.get(id,{}).get("op") == "share_path": _pending[id].args.cancelled = true
+	elif _pending.get(id,{}).get("op") == "copy": _cloud.cancel(id)
+
+func media_file_copy(raw: String) -> int:
+	if not _editing: return 0
+	var q: Variant = JSON.parse_string(raw)
+	if not q is Dictionary: return 0
+	var action := str(q.get("op",""))
+	if action == "targets":
+		_targets.clear()
+		var entries := []
+		for a in _saved.values():
+			if a.kind != "smb" and (a.kind != "cloud" or a.provider not in UPLOAD or _hidden.get(a.id,"") in ["opening","locking"]): continue
+			var token := _id()
+			_targets[token] = {"id":a.id,"folders":{},"unlocked":_hidden.get(a.id) == "active"}
+			entries.append({"title":a.name,"target":token,"provider":a.provider})
+		return _reply({"state":"ready","source":"file_copy","entries":entries})
+	var target := str(q.get("target",""))
+	var endpoint: Dictionary = _targets.get(target,{})
+	var a: Dictionary = _saved.get(endpoint.get("id"),{})
+	if a.is_empty() or _write_busy(a.id) or action not in ["folders","mkdir","copy"]: return 0
+	var remote := str(q.get("path","/"))
+	var folder := str(q.get("folder",""))
+	var selected: Dictionary = endpoint.folders.get(folder,{})
+	if remote == "/":
+		if not folder.is_empty(): return 0
+	elif selected.get("path") != remote: return 0
+	var args := {"action":action,"unlocked":endpoint.unlocked,"remote":remote,"folder":selected.get("id",""),"offset":int(q.get("offset",0))}
+	if action == "mkdir":
+		var name := str(q.get("name",""))
+		if not Sources.valid_part(name) or name.begins_with("."): return 0
+		args.name = name
+	if action == "copy":
+		var files: Variant = q.get("files")
+		if not files is Array or files.is_empty() or files.size()>1000: return 0
+		args.files = []
+		for file in files:
+			if not file is Dictionary: return 0
+			var entry: Dictionary = _local_files.get(file.get("uri"),{})
+			if entry.is_empty() or entry.name != file.get("title") or entry.size != file.get("size") or entry.modified != file.get("modified"): return 0
+			args.files.append(entry)
+	if a.kind=="smb":
+		if remote=="/" and not a.host.contains("/") and action!="folders": return 0
+		return _dispatch("share_path",a,{"target":target,"action":action,"remote":remote,"name":args.get("name",""),"epoch":_write_epoch,"data":args})
+	if a.provider == "webdav": args.merge({"address":a.url,"username":a.username,"password":a.password})
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"copy","owner":a.id,"args":{"action":action,"target":target,"remote":remote,"name":args.get("name","")}}
+	_cloud.send(_serial,"copy",a,args)
+	return _serial
+
+func _copy_folder(q: Dictionary, item: Dictionary) -> Dictionary:
+	var token := _id()
+	var path := str(q.remote).trim_suffix("/") + "/" + str(item.name)
+	_targets[q.target].folders[token] = {"path":path,"id":item.id}
+	return {"title":item.name,"path":path,"folder":token,"hidden":item.get("hidden",false)}
+
+func _copy_result(id: int,q: Dictionary,r: Dictionary) -> void:
+	var reply := {"source":"file_copy","state":"error","done":int(r.get("done",0))}
+	if r.has("progress"):
+		reply.state = "copying"
+		reply.percent = int(r.progress)
+	elif q.action == "folders" and _targets.has(q.target) and r.has("items"):
+		reply.merge({"entries":[],"next":int(r.next),"can_copy":r.get("can_copy",true)})
+		reply.state = "ready"
+		for item in r.items:
+			if not str(item.id).is_empty(): reply.entries.append(_copy_folder(q,item))
+	elif q.action == "mkdir" and _targets.has(q.target) and r.get("result") == "created":
+		reply.state = "ready"
+		reply.entry = _copy_folder(q,{"name":q.name,"id":r.folder})
+	elif q.action == "copy" and r.get("result") == "copied":
+		reply.state = "ready"
+		reply.percent = 100
+	else:
+		reply.error = {"exists":"A file with that name already exists","changed":"File changed; refresh the folder",
+			"folder":"Could not open destination","check":"Copy result uncertain. Check destination"}.get(r.get("result",""),"Copy failed")
+	if not r.has("progress"): _pending.erase(id)
+	_deliver(id,reply)
+
+func media_file_delete_prepare(raw: String) -> int: return _manage("delete_prepare",raw)
+func media_file_delete_status(raw: String) -> int: return _manage("delete_status",raw)
+func media_file_delete(raw: String) -> int: return _manage("delete",raw)
+func media_file_rename_prepare(raw: String) -> int: return _manage("rename_prepare",raw)
+func media_file_rename(raw: String) -> int: return _manage("rename",raw)
+
+func _manage(action: String, raw: String) -> int:
+	var q: Variant = JSON.parse_string(raw)
+	if not q is Dictionary or not _editing: return 0
+	var uri := str(q.get("uri",""))
+	if uri.begins_with("file://") or uri.begins_with("smb://"): return _manage_file(action,uri,q)
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	var row: Dictionary = _objects.get(uri,{})
+	if row.is_empty() or a.get("provider") not in ["115_client","115_open"] or _write_busy(a.id): return 0
+	var rename := action.begins_with("rename")
+	if not row["can_rename" if rename else "can_delete"]: return 0
+	if q.get("cloud_id") != row.object_id or q.get("folder",false) != row.folder: return 0
+	if not row.folder and (q.get("size") != row.size or q.get("modified") != row.modified): return 0
+	var args := row.merged({"action":action,"plan":str(q.get("plan","")),"new_name":str(q.get("new_name","")),"include_same_name":q.get("include_same_name",false)==true})
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"manage","owner":a.id,"args":{"uri":uri,"action":action}}
+	_cloud.send(_serial,"manage",a,args)
+	return _serial
+
+# The shared file list updates rows in place after a rename. Follow only
+# previously listed objects that are still bound to the same identities.
+func media_local_library_gone(uri: String) -> bool: return _index.gone(uri)
+
+func _follow_rename(uri: String, result: Dictionary) -> void:
+	var records := _shares if uri.begins_with("smb://") else _local_files
+	var stamps: Array = result.get("_stamps",[])
+	result.erase("_stamps")
+	for i in result.moves.size():
+		var move: Dictionary = result.moves[i]
+		var old: Dictionary = records.get(move.old_uri,{})
+		if i >= stamps.size() or old.is_empty() or old.stamp != stamps[i]: continue
+		records.erase(move.old_uri)
+		if records.has(move.new_uri): continue
+		var entry := old.duplicate()
+		entry.local = str(old.local).get_base_dir().path_join(move.to)
+		if entry.has("name"): entry.name = move.to
+		records[move.new_uri] = entry
+
+func _mutation_result(id: int,q: Dictionary,r: Dictionary) -> void:
+	_pending.erase(id)
+	r.uri = q.uri
+	if not r.has("state"): r.state = "uncertain" if q.action == "delete" else "error"
+	if r.get("deleted",false) or r.get("renamed",false): _objects.erase(q.uri)
+	for move in r.get("moves",[]):
+		if move.has("new_uri"): continue
+		move.old_uri = str(q.uri).get_base_dir() + "/" + str(move.from).uri_encode()
+		move.new_uri = str(q.uri).get_base_dir() + "/" + str(move.to).uri_encode()
+	if r.get("renamed",false): r.new_uri = r.moves[0].new_uri
+	_deliver(id,r)
+
+var _readable := true
+var _recovered := false
+var _index := preload("res://pcvr/local_index.gd").new()
+var _idle_services := []
+
+func _server_call(a: Dictionary,q: Dictionary,kind := "server") -> Dictionary:
+	_guard.lock()
+	var session: RefCounted = Host.new() if _idle_services.is_empty() else _idle_services.pop_back()
+	_guard.unlock()
+	var reply := {}
+	match kind:
+		"login": reply = Sources.login(a,session)
+		"media": reply = Sources.media(a,q,session)
+		"stream": reply = Sources.resolve(a,q.uri,session)
+		_: reply = Sources.server(a,q,session)
+	_guard.lock()
+	var keep := _latest>=0 and _idle_services.size()<3
+	if keep: _idle_services.append(session)
+	_guard.unlock()
+	if not keep: session.close()
+	return reply
+
+func media_local_browse(path: String) -> int:
+	if path=="library://all":
+		_serial += 1
+		var id := _serial
+		_guard.lock()
+		_latest = id
+		_guard.unlock()
+		_index.when_ready(func(): _index.list_all(func(text: String,known: Dictionary):
+			if _closing or _obsolete(id): return
+			_local_files = known
+			media_list.emit(id,text if not text.is_empty() else JSON.stringify({"source":"local","state":"error","path":path,"error":"Folder unavailable"}))))
+		return id
+	return super.media_local_browse(path)
+
+var _forms := {}
+var _pending := {}
+const MAX_WORKERS := 10
+const MAX_POSTER_WORKERS := 6
+var _poster_queue: Array[int] = []
+
+func _ready() -> void:
+	_load_policy()
+	_cloud.response.connect(_cloud_response)
+	_cloud.disconnected.connect(_cloud_lost)
+	_index.setup(self)
+	var base := catalog
+	var store = ClassDB.instantiate("PcvrStorage")
+	# Never replace another Windows profile's sealed account list. Try existing
+	# slots before assigning this profile a fresh one, and keep all originals.
+	var available := ""
+	for slot in 64:
+		catalog = base if slot==0 else base.get_basename()+"-"+str(slot)+".dat"
+		if not FileAccess.file_exists(catalog):
+			if available.is_empty(): available = catalog
+			continue
+		_readable = false
+		var data := FileAccess.get_file_as_bytes(catalog)
+		var clear: PackedByteArray = store.protect(data,false)
+		var accounts: Variant = JSON.parse_string(clear.get_string_from_utf8()) if not clear.is_empty() else null
+		clear.fill(0)
+		if not accounts is Dictionary:
+			_recovered = true
+			continue
+		_saved = accounts
+		_readable = true
+		for account in _saved.values():
+			if account.provider != "115_client" or not account.has("mount"): continue
+			var filename := "pcvr-relock-" + str(account.mount).trim_prefix("/") + ".pending"
+			if FileAccess.file_exists(preload("res://pcvr/portable.gd").data_dir(_cloud.program).path_join(filename)):
+				_hidden[account.id] = "locking"
+				_hidden_request(account,0,{"action":"close"})
+		return
+	_readable = not available.is_empty()
+	if _readable: catalog = available
+
+func _store(id: String, value: Dictionary) -> bool:
+	if not _readable or id.is_empty(): return false
+	var copy := _saved.duplicate(true)
+	if value.is_empty(): copy.erase(id)
+	else: copy[id] = value
+	var bytes := JSON.stringify(copy).to_utf8_buffer()
+	var store = ClassDB.instantiate("PcvrStorage")
+	var sealed: PackedByteArray = store.protect(bytes,true)
+	bytes.fill(0)
+	if sealed.is_empty(): return false
+	var file := FileAccess.open(catalog + ".new",FileAccess.WRITE)
+	if not file or not file.store_buffer(sealed): return false
+	file.flush()
+	var ok := file.get_error() == OK
+	file.close()
+	if not ok or DirAccess.rename_absolute(ProjectSettings.globalize_path(catalog + ".new"),ProjectSettings.globalize_path(catalog)) != OK:
+		return false
+	_saved = copy
+	for key in _documents.keys():
+		if str(_documents[key].uri).get_slice("/",2)==id: _documents[key].expired = true
+	_epochs[id] = _epochs.get(id,0) + 1
+	for uri in _shares.keys():
+		if uri.get_slice("/",2)==id: _shares.erase(uri)
+	_invalidate_targets(id)
+	_hidden.erase(id)
+	_reports = _reports.filter(func(row): return row.server_id!=id)
+	for job_id in _pending.keys():
+		if not _pending.has(job_id) or _pending[job_id].owner != id: continue
+		if _pending[job_id].op in ["stream","photo","caption","document"]: _expire_stream(job_id)
+		elif _pending[job_id].op not in ["login","report"]: _pending.erase(job_id)
+	return true
+
+func _public(kind: String) -> Array:
+	var rows := []
+	for a in _saved.values():
+		if a.kind != kind: continue
+		var row := {"id":a.id,"name":a.name,"provider":a.provider}
+		if kind == "smb": row.merge({"host":a.host,"user":a.user,"has_password":not a.password.is_empty()})
+		elif kind == "cloud": row.merge({"title":a.name,"container":true,"can_delete":false,"can_rename":false,"sort_orders":Cloud.orders(a.provider),"search_scopes":Cloud.scopes(a.provider)})
+		else: row.capabilities = a.get("capabilities",Sources.CAP)
+		rows.append(row)
+	return rows
+
+func account_list(kind: String) -> String:
+	return JSON.stringify(_public(kind))
+
+func _id() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+const SERVER_PORTS := {"emby":"8096","jellyfin":"8096","fnos":"8005","plex":"32400","komga":"25600","stash":"","xbvr":""}
+
+func account_open(kind: String, provider: String, id: String, defaults: String) -> int:
+	if kind=="discover":
+		_serial += 1
+		var session := _serial
+		_forms[session] = {"id":"","provider":"","kind":kind,"view":{"state":"discover","busy":true,"revision":1}}
+		_dispatch("form",{"provider":""},{"session":session,"action":"discover","form":true,"local":true})
+		return session
+	if not ((kind == "cloud" and (provider == "webdav" or provider in Cloud.PROVIDERS)) or (kind == "server" and provider in SERVER_PORTS)): return 0
+	var old: Dictionary = _saved.get(id,{})
+	if not id.is_empty() and old.get("provider") != provider: return 0
+	var fields := {"host":"","base":"","username":"","port":SERVER_PORTS.get(provider,""),"name":"","client":""}
+	if provider in Cloud.PROVIDERS: fields.name = Cloud.PROVIDERS[provider]
+	var values: Variant = JSON.parse_string(defaults) if old.is_empty() else old
+	if values is Dictionary:
+		for key in fields:
+			if values.has(key): fields[key] = str(values[key])
+	_serial += 1
+	_forms[_serial] = {"kind":kind,"provider":provider,"id":_id() if id.is_empty() else id,"password":"",
+		"view":{"revision":1,"state":"form","fields":fields,"password_length":0,"busy":false,"has_password":not old.is_empty(),"editing_account":not old.is_empty(),
+		"https":old.get("https",false),"port_default":"443" if old.get("https",false) else "80","error":""}}
+	var session := _serial
+	_forms[session].port_auto = old.is_empty()
+	if _recovered and _saved.is_empty():
+		_forms[session].view.error = "Saved accounts belong to another Windows profile. Sign in again."
+	if kind=="server" and not str(fields.base).is_empty():
+		account_input(session,"host","replace",fields.base)
+	return session
+
+func account_web_frame(session: int) -> PackedByteArray:
+	var form: Dictionary = _forms.get(session,{})
+	var bytes: PackedByteArray = form.get("frame",PackedByteArray())
+	form.erase("frame")
+	return bytes
+
+func account_web_action(session: int, action: String, x: float, y: float, value: String) -> void:
+	var form: Dictionary = _forms.get(session,{})
+	if form.get("view",{}).get("state")!="web" or not form.has("job") or form.view.busy: return
+	if action=="paste": value = DisplayServer.clipboard_get()
+	if action=="move":
+		form.motion = {"action":action,"x":x,"y":y}
+		return
+	form.erase("motion")
+	_cloud.web_input(form.job,{"action":action,"x":x,"y":y,"text":value.left(2048)})
+
+# Reuse the browser's Kotlin policy parser. No credential or signed URL
+# crosses this service boundary. Cancel an obsolete form before launching it.
+func _start_grant(id: int, session: int, credentials: Dictionary, sms: bool) -> void:
+	var policy := Host.active_policy
+	var route := {"server":"","bypass":""}
+	if not policy.is_empty():
+		var proxy := Host.new()
+		var job := {"op":"web","event":"init","policy":policy,"saved":""}
+		if policy=="invalid" or not proxy.begin(job):
+			_cloud_response(id,{"error":"Proxy unavailable"})
+			return
+		var result: Variant = proxy.poll()
+		while result==null:
+			await get_tree().process_frame
+			if _closing or not _pending.has(id) or _forms.get(session,{}).get("job")!=id:
+				_pending.erase(id)
+				proxy.close()
+				return
+			result = proxy.poll()
+		proxy.close()
+		if not result.has("server") or not result.has("bypass") or policy!=Host.active_policy:
+			_cloud_response(id,{"error":"Proxy unavailable"})
+			return
+		route.server = result.server
+		route.bypass = result.bypass
+	_cloud.send(id,"login",credentials,{"sms":sms,"server":route.server,"bypass":route.bypass})
+
+func account_cancel(session: int) -> void:
+	if not _forms.erase(session): return
+	for job in _pending.keys():
+		if _pending[job].args.get("session") == session and _pending[job].args.get("action") != "close": _cloud.cancel(job)
+
+func account_snapshot(session: int) -> String:
+	var form: Dictionary = _forms.get(session,{})
+	if form.has("job") and form.view.state=="web" and Time.get_ticks_msec()-form.last_web_ms>30000:
+		# Abort this attempt only. A late mount must be discarded even if this
+		# same account form has already issued a second login.
+		if _pending.has(form.job):
+			_pending[form.job].args.session = -1
+			_pending[form.job].owner = ""
+		_cloud.cancel(form.job)
+		for field in ["job","frame","motion","last_web_ms"]: form.erase(field)
+		form.view.erase("web")
+		form.view.merge({"state":"form","busy":false,"error":"Cloud connection failed"},true)
+		form.view.revision += 1
+	return JSON.stringify(_forms.get(session,{}).get("view",{}))
+
+func account_input_draft(session: int, key: String) -> String:
+	var form: Dictionary = _forms.get(session,{})
+	return form.get("password","") if key == "password" and form.get("view",{}).get("state") == "form" else ""
+
+# Same policy as AccountManager.setHttps. Never overwrite an edited port.
+func _form_scheme(form: Dictionary, https: bool) -> void:
+	var view: Dictionary = form.view
+	if view.https==https: return
+	view.https = https
+	view.port_default = "443" if https else "80"
+	if not form.port_auto: return
+	var usual := str(SERVER_PORTS.get(form.provider,""))
+	if https and view.fields.port==usual: view.fields.port = ""
+	elif not https and view.fields.port.is_empty(): view.fields.port = usual
+
+func account_input(session: int, key: String, action: String, text: String) -> void:
+	if key not in FIELDS or not _forms.has(session): return
+	var form: Dictionary = _forms[session]
+	var view: Dictionary = form.view
+	if view.busy: return
+	if view.state == "hidden_key":
+		if key != "password": return
+		if action == "append" and text.length()==1 and "0123456789".contains(text) and form.password.length()<6: form.password += text
+		elif action == "backspace": form.password = str(form.password).left(maxi(0,form.password.length()-1))
+		elif action == "clear": form.password = ""
+		view.password_length = form.password.length()
+		view.error = ""
+		view.revision += 1
+		return
+	if view.state != "form": return
+	var value := str(form.password if key == "password" else view.fields[key])
+	match action:
+		"append": value += text
+		"paste": value += DisplayServer.clipboard_get()
+		"backspace": value = value.left(maxi(0,value.length()-1))
+		"replace": value = text
+		"clear": value = ""
+		_: return
+	if key=="port": form.port_auto = false
+	value = value.replace("\n","").replace("\r","").left(2048)
+	if key == "host":
+		var explicit := value.to_lower().begins_with("http://") or value.to_lower().begins_with("https://")
+		if explicit:
+			_form_scheme(form,value.to_lower().begins_with("https://"))
+			value = value.substr(value.find("://")+3)
+		# Keep an inline port intact during typing. The shared Kotlin address
+		# parser gives it precedence, including for a pasted URL with a path.
+	if key == "password":
+		form.password = value
+		view.password_length = value.length()
+	else: view.fields[key] = value
+	view.error = ""
+	view.revision += 1
+
+func account_action(session: int, action: String, extra: String) -> void:
+	if not _forms.has(session): return
+	var form: Dictionary = _forms[session]
+	var view: Dictionary = form.view
+	if view.busy: return
+	view.revision += 1
+	if action.begins_with("hidden_"):
+		_hidden_action(session,form,action,extra)
+		return
+	if action in ["plex_authorize","plex_confirm","plex_select"] and form.provider=="plex":
+		var data: Variant = JSON.parse_string(extra)
+		if not data is Dictionary: return
+		var account: Dictionary = view.fields.merged({"id":form.id,"https":view.https,"kind":"server","provider":"plex"})
+		view.busy = true
+		_dispatch("form",account,{"action":action,"form":true,"session":session,"private":form.get("private",{}),"server_id":data.get("server_id","")})
+		return
+	if view.state != "form" or _write_busy(form.id): return
+	if _hidden.has(form.id):
+		view.error = "Hide private files"
+		return
+	if action == "scheme":
+		var data: Variant = JSON.parse_string(extra)
+		if not data is Dictionary: return
+		_form_scheme(form,bool(data.get("https",false)))
+	elif action == "rename" and _saved.has(form.id):
+		var renamed: Dictionary = _saved[form.id].duplicate()
+		renamed.name = str(view.fields.name).strip_edges()
+		if renamed.name.is_empty() or not _store(form.id,renamed): view.error = "Account settings unavailable"
+		else: view.state = "done"
+	elif form.provider in Cloud.PROVIDERS:
+		if (form.provider == "thunder" and action != "password") or (form.provider != "thunder" and action not in ["web","web_sms"]): return
+		if not _readable:
+			view.error = "Account settings unavailable"
+			return
+		var label := str(view.fields.name).strip_edges()
+		var account := {"id":form.id,"kind":"cloud","provider":form.provider,
+			"name":Cloud.PROVIDERS[form.provider] if label.is_empty() else label}
+		view.busy = true
+		view.error = ""
+		_serial += 1
+		_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"login","owner":form.id,"args":{"session":session},"account":account}
+		var credentials := account.merged({"username":view.fields.username,"password":form.password})
+		form.job = _serial
+		if action in ["web","web_sms"]:
+			view.state = "web"
+			view.web = {}
+			form.last_web_ms = Time.get_ticks_msec()
+		_start_grant(_serial,session,credentials,action=="web_sms")
+		form.password = ""
+		view.password_length = 0
+	elif action in ["save_server","save_webdav"]:
+		var value: Dictionary = view.fields.duplicate()
+		value.merge({"https":view.https, "kind":form.kind,"provider":form.provider,"id":form.id,"password":form.password})
+		var old: Dictionary = _saved.get(form.id,{})
+		if not old.is_empty() and form.password.is_empty() and old.username == value.username:
+			if old.has("password") and old.provider=="webdav" and old.url==Sources.endpoint(value):
+				value.password = old.password
+			elif old.has("token") and old.provider==form.provider:
+				value.previous = {"token":old.token,"uid":old.uid,"url":old.url,
+					"provider":old.provider,"username":old.username,"id":old.id}
+		view.busy = true
+		if form.kind=="server":
+			view.error = ""
+			view.error_detail = ""
+			_dispatch("form",value,{"session":session,"action":"login","form":true})
+		else: _dispatch("login",value,{"session":session})
+
+func _discard(account: Dictionary) -> void:
+	if not account.has("mount"): return
+	_serial += 1
+	_cloud.send(_serial,"remove",account,{})
+
+func _cloud_response(id: int, result: Dictionary) -> void:
+	if _closing or not _pending.has(id): return
+	var job: Dictionary = _pending[id]
+	var q: Dictionary = job.args
+	if job.op in ["dlna","manage","copy","login","remove","search"] and not result.get("web",false):
+		_trace_source(job,result)
+	match job.op:
+		"dlna": _dlna_result(id,q,result)
+		"hidden":
+			_pending.erase(id)
+			_hidden_result(job.owner,q,result)
+		"copy": _copy_result(id,q,result)
+		"manage": _mutation_result(id,q,result)
+		"login":
+			if result.get("web",false):
+				if not _forms.has(q.session): return
+				var form: Dictionary = _forms[q.session]
+				if form.get("job")!=id: return
+				if form.has("motion"):
+					_cloud.web_input(id,form.motion)
+					form.erase("motion")
+				if form.view.state!="web" or form.view.busy: form.view.revision += 1
+				form.last_web_ms = Time.get_ticks_msec()
+				form.view.state = "web"
+				form.view.busy = false
+				form.view.web = {"editing":result.get("editing",false),"height":result.get("height",720),
+					"scroll_range":result.get("scroll_range",720),"scroll_y":result.get("scroll_y",0)}
+				form.frame = Marshalls.base64_to_raw(result.frame)
+				return
+			_pending.erase(id)
+			var account: Dictionary = job.account
+			if result.has("mount"):
+				account.mount = result.mount
+				account.core_id = int(result.core_id)
+			if not _forms.has(q.session):
+				_discard(account)
+				return
+			var view: Dictionary = _forms[q.session].view
+			view.busy = false
+			view.revision += 1
+			_forms[q.session].erase("job")
+			_forms[q.session].erase("frame")
+			_forms[q.session].erase("last_web_ms")
+			_forms[q.session].erase("motion")
+			view.state = "form"
+			view.erase("web")
+			var previous: Dictionary = _saved.get(account.id,{})
+			if not account.has("mount"): view.error = str(result.get("error","Connection failed"))
+			elif not _store(account.id,account):
+				_discard(account)
+				view.error = "Account settings unavailable"
+			else:
+				_discard(previous)
+				view.state = "done"
+		"remove":
+			_pending.erase(id)
+			if result.get("ok",false) and _store(job.owner,{}):
+				_deliver(id,{"state":"ready","accounts":_public("cloud")})
+			else: _deliver(id,Sources.ERROR)
+		"search":
+			_pending.erase(id)
+			_deliver(id,Cloud.search_page(q,result))
+		"cloud":
+			var page := _cloud.page(q,result) if result.has("items") else {"state":"error","error":"Cloud connection failed"}
+			page.search_scopes = Cloud.scopes(_saved[job.owner].provider)
+			_remember_objects(page,q)
+			_finish(id,page)
+		"stream","caption","photo":
+			var url := str(result.get("url",""))
+			var valid := (url.begins_with("http://") or url.begins_with("https://")) if q.get("dlna",false) else url.begins_with("http://127.0.0.1:")
+			if not valid or _workers.size() >= MAX_WORKERS:
+				_finish(id,{})
+				return
+			if q.has("ticket"): _active_private = {"uri":q.uri,"url":url,"owner":job.owner}
+			var worker := Thread.new()
+			_workers[id] = worker
+			if worker.start(_work.bind(id,job.op,{"loopback":url},q)) != OK:
+				_workers.erase(id)
+				_finish(id,{})
+
+func _reply(result: Dictionary) -> int:
+	_serial += 1
+	_deliver.call_deferred(_serial,result)
+	return _serial
+
+# Source names and phases are fixed, never supplied by a server. These
+# events survive the numeric-only support export without including a URI,
+# search term, media title, server error text or account identifier.
+const LOG_OPERATIONS := ["form","login","smb_connect","smb","cloud","dlna","server","stream","photo","caption","document","remove","manage","copy","search"]
+const LOG_PHASES := ["request","discover","browse","list","search","login","connect","stream","save","delete","rename","upload","latest","details","playback","computers"]
+static func _trace_source(job: Dictionary,result: Dictionary,timeout := false) -> void:
+	var args: Dictionary = job.get("args",{})
+	if args.has("ticket") or args.get("private_replay",false): return
+	var op := str(job.get("op",""))
+	var action := str(args.get("action",""))
+	if op not in LOG_OPERATIONS or action=="cover": return
+	if action not in LOG_PHASES: action = "request"
+	var now := Time.get_ticks_msec()
+	var status := int(result.get("http_status",0))
+	var reason := 0
+	if timeout: reason = 1
+	elif result.is_empty(): reason = 2
+	elif status in [401,403] or result.get("auth_required",false): reason = 3
+	elif status>=400: reason = 4
+	elif result.get("state","") in ["error","uncertain"] or not str(result.get("error","")).is_empty() or result.get("ok",true)==false: reason = 5
+	var details := {"ok":reason==0,"error_code":reason,"status":status,
+		"elapsed_ms":maxi(0,now-int(job.get("begin_ms",now))),
+		"latest_rows":result.latest.size() if result.get("latest") is Array else 0}
+	preload("res://scripts/diagnostic_log.gd").record("pcvr_source_"+op+"_"+action,details)
+
+func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := Callable()) -> int:
+	_serial += 1
+	var id := _serial
+	var worker := Thread.new()
+	_pending[id] = {"begin_ms":Time.get_ticks_msec(),"op":op,"args":query,"callback":callback,"owner":account.get("id","")}
+	if op in ["photo","caption","document"]: get_tree().create_timer(35.0 if op=="document" else 25.0).timeout.connect(_expire_stream.bind(id))
+	if op in ["stream","photo"] and account.get("kind")=="dlna":
+		query.dlna = true
+		get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
+		_cloud.send(id,"dlna",account,{"action":"stream","control_url":account.control_url,"service_type":account.service_type,
+			"object_id":Sources.MediaUri.decode_path(str(query.uri).get_slice("/",3))})
+		return id
+	if query.has("loopback"): account = {"loopback":query.loopback}
+	if account.has("mount") and op in ["cloud","stream","remove","caption","photo"]:
+		if op == "stream": get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
+		_cloud.send(id,"list" if op == "cloud" else op,account,query)
+		return id
+	if op=="server" and query.get("action")=="cover" and _workers.size()>=MAX_POSTER_WORKERS:
+		# Keep only request IDs. Cancellations discard their arguments, and
+		# the account is looked up again when a worker becomes available.
+		_poster_queue.append(id)
+		return id
+	if _workers.size() >= MAX_WORKERS:
+		_finish.call_deferred(id,{})
+		return id
+	if op == "stream": get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
+	_workers[id] = worker
+	if worker.start(_work.bind(id,op,account.duplicate(true),query)) != OK:
+		_workers.erase(id)
+		_finish.call_deferred(id,{})
+	return id
+
+func _expire_stream(id: int) -> void:
+	if _closing or not _pending.has(id): return
+	var callback: Callable = _pending[id].callback
+	var direct: bool = _pending[id].op=="stream"
+	var document: bool = _pending[id].op=="document"
+	_trace_source(_pending[id],{},true)
+	_pending.erase(id)
+	_cloud.cancel(id)
+	if callback.is_valid(): callback.call(null if direct else {})
+	elif document: _book_ready(id,{})
+
+func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
+	var result := {}
+	match op:
+		"move": result = preload("res://pcvr/move_store.gd").new().run(a,q,_writable.bind(q.epoch))
+		"delete_file": result = _delete_verified(a,q).duplicate()
+		"caption": result = _caption_data(a,q)
+		"document":
+			result = _server_call(a,q)
+			if q.has("page"): result = {"bytes":Marshalls.base64_to_raw(result.get("page_data",""))}
+		"photo": result = {"bytes":_read_remote(a,q,16*1024*1024)}
+		"login": result = _server_call(a,q,"login")
+		"form": result = _server_call(a,q,"media")
+		"smb_connect": result = Sources.smb(a,"",false)
+		"share_path":
+			if q.remote=="/" and not a.host.contains("/"):
+				var list := Sources.smb(a,"",false)
+				if list.has("entries"):
+					result = {"items":[],"next":-1,"can_copy":false}
+					for row in list.entries: result.items.append({"name":row.title,"id":row.title})
+			else: result.address = Sources.smb_root(a,str(q.remote).trim_prefix("/"))
+		"report":
+			var suffix: String = {"start":"","progress":"/Progress","stop":"/Stopped"}[q.event]
+			_server_call(a,{"action":"report","suffix":suffix,"body":q.body},"media")
+		"smb": result = Sources.smb(a,q.path,q.subtitle)
+		"cloud": result = Cloud.dav_page(q,Sources.dav(a,q.path,q.subtitle))
+		"server":
+			if q.action!="delete_file" or _writable(q.get("_epoch",-1)): result = _server_call(a,q)
+		"stream":
+			var resolved := {"url":a.loopback,"headers":a.get("web_headers","")} if a.has("loopback") else (_server_call(a,q,"stream") if a.get("kind")=="server" else Sources.resolve(a,q.uri))
+			var direct := Sources.direct_media(resolved) if a.get("kind")=="server" else ""
+			# Retry the same selected source through its media server on open failure.
+			# The external reader receives neither server credentials nor its proxy.
+			var opened := false
+			if not direct.is_empty():
+				opened = q.stream.prepare_source("",direct,"",q.audio,q.gpu,Host.route(direct))
+			if not opened and not resolved.is_empty():
+				opened = q.stream.prepare_source(resolved.get("file",""),resolved.get("url",""),
+					resolved.get("headers",""),q.audio,q.gpu,
+					"" if a.get("kind","") in ["cloud","smb"] or str(q.uri).begins_with("cloud://") else Host.route(resolved.get("url","")))
+			if opened:
+				if resolved.has("report"): q.stream.set_meta("pcvr_report",resolved.report.merged({"epoch":q.get("epoch",0)}))
+				result.stream = q.stream
+	_finish.call_deferred(id,result)
+
+func _drain_posters() -> void:
+	while not _closing and not _poster_queue.is_empty() and _workers.size()<MAX_POSTER_WORKERS:
+		var id: int = _poster_queue.pop_front()
+		if not _pending.has(id): continue
+		var job: Dictionary = _pending[id]
+		var account: Dictionary = _saved.get(job.owner,{})
+		if account.get("kind","")!="server":
+			_finish.call_deferred(id,{})
+			continue
+		var worker := Thread.new()
+		_workers[id] = worker
+		if worker.start(_work.bind(id,job.op,account.duplicate(true),job.args))!=OK:
+			_workers.erase(id)
+			_finish.call_deferred(id,{})
+
+func _finish(id: int, result: Dictionary) -> void:
+	if _workers.has(id):
+		_workers[id].wait_to_finish()
+		_workers.erase(id)
+		_drain_posters()
+	if _closing or not _pending.has(id): return
+	var job: Dictionary = _pending[id]
+	_pending.erase(id)
+	var q: Dictionary = job.args
+	_trace_source(job,result)
+	if job.op=="form":
+		if not _forms.has(q.session): return
+		var form: Dictionary = _forms[q.session]
+		var view: Dictionary = form.view
+		view.busy = false
+		view.revision += 1
+		view.error = ""
+		view.error_detail = ""
+		if result.has("account"):
+			if not _store(result.account.id,result.account): view.error = "Account settings unavailable"
+			else:
+				form.erase("private")
+				form.password = ""
+				view.state = "done"
+		elif result.has("private"):
+			form.private = result.private
+			view.state = result.state
+			view.result = {"code":result.code,"link":"plex.tv/link"} if result.has("code") else {"servers":result.servers}
+		elif q.action=="discover":
+			if q.get("local",false):
+				view.result = {"servers":result.get("servers",[])}
+				_dispatch("form",{"provider":""},{"session":q.session,"action":"discover","form":true,"local":false})
+			else:
+				var seen := {}
+				for row in view.result.servers: seen[row.base] = true
+				for row in result.get("servers",[]):
+					if not seen.has(row.base): view.result.servers.append(row)
+				if view.result.servers.is_empty() and not result.has("servers"): view.error = "Connection failed"
+		else:
+			view.error = result.get("form_error","Connection failed")
+			view.error_detail = result.get("server_message","")
+		return
+	if job.op == "login":
+		if not _forms.has(q.session): return
+		var view: Dictionary = _forms[q.session].view
+		view.busy = false
+		view.revision += 1
+		if result.is_empty(): view.error = "Connection failed"
+		elif not _store(result.id,result): view.error = "Account settings unavailable"
+		else: view.state = "done"
+		return
+	if job.op=="share_path":
+		if not _writable(q.epoch) or not _targets.has(q.target) or q.get("cancelled",false) or not _saved.has(job.owner):
+			_copy_result(id,q,{})
+		elif not str(result.get("address","")).is_empty():
+			job.op = "copy"
+			_pending[id] = job
+			_cloud.send(id,"copy",_saved[job.owner],q.data.merged({"address":result.address}))
+		else: _copy_result(id,q,result)
+		return
+	if job.op == "report":
+		_sending = false
+		_flush_reports()
+		return
+	if job.op == "smb_connect":
+		if result.get("state")!="ready":
+			var failure := {"state":"error","auth_required":result.get("auth_required",false)}
+			if result.has("error"): failure.error = result.error
+			_deliver(id,failure)
+		elif not _store(q.account.id,q.account): _deliver(id,Sources.ERROR)
+		else: _deliver(id,{"state":"ready","server_id":q.account.id,"entries":result.entries,"servers":_public("smb")})
+		return
+	if job.op=="document":
+		if not _saved.has(job.owner): result = {}
+		if q.has("page"):
+			if job.callback.is_valid(): job.callback.call(result if _documents.has(q.key) else {})
+		else: _book_ready(id,result)
+		return
+	if job.op in ["caption","photo"]:
+		if not _saved.has(job.owner) and not (q.get("dlna",false) and _found.has(job.owner)): result = {}
+		if job.callback.is_valid(): job.callback.call(result)
+		return
+	if job.op == "move":
+		if result.get("state")=="ready":
+			var file: Dictionary = q.file.duplicate()
+			file.local = result._path
+			file.name = result.new_title
+			result.erase("_path")
+			_moves.erase(q.uri)
+			_moves[result.new_uri] = file
+			_local_files.erase(q.uri)
+			_shares.erase(q.uri)
+		result.merge({"state":"error","error":"Move result unknown. Check both folders"} if result.is_empty() else {})
+		result.uri = q.uri
+		result.source = "file_move"
+		_deliver(id,result)
+		return
+	if job.op == "delete_file":
+		if result.get("renamed",false): _follow_rename(q.uri,result)
+		elif result.get("deleted",false):
+			_local_files.erase(q.uri)
+			_shares.erase(q.uri)
+		_mutation_result(id,q,result)
+		_index.changed(str(q.uri),result)
+		return
+	if job.op == "stream":
+		if not result.has("stream") and q.has("ticket"): _active_private.clear()
+		if job.callback.is_valid(): job.callback.call(result.get("stream"))
+		return
+	if job.op == "server" and result.get("image") is Image:
+		cover_ready.emit(id,result.image)
+		return
+	var response := result.duplicate()
+	if response.is_empty(): response = Sources.ERROR.duplicate()
+	response.source = job.op
+	if q.has("path"): response.path = q.path
+	if q.has("generation"): response.generation = q.generation
+	if q.has("server_id"): response.server_id = q.server_id
+	_deliver(id,response)
+
+func media_smb_servers() -> int:
+	return _reply({"state":"ready","servers":_public("smb")})
+
+func media_smb_save(raw: String) -> int:
+	var data: Variant = JSON.parse_string(raw)
+	if not data is Dictionary: return _reply(Sources.ERROR)
+	var host := str(data.get("host","")).strip_edges().replace("\\","/").trim_prefix("//").trim_suffix("/")
+	if not Sources.safe_path(host) or not Sources.valid_host(host.get_slice("/",0)): return _reply(Sources.ERROR)
+	var id := str(data.get("id",""))
+	if not id.is_empty() and (_write_busy(id) or _saved.get(id,{}).get("kind") != "smb"): return _reply(Sources.ERROR)
+	if id.is_empty(): id = _id()
+	var account := {"id":id,"kind":"smb","provider":"smb","user":str(data.get("user","")),
+		"name":str(data.get("name","")).strip_edges(),"host":host,"password":str(data.get("password",""))}
+	if account.name.is_empty(): account.name = host
+	var old: Dictionary = _saved.get(id,{})
+	if account.password.is_empty() and old.get("host") == host and old.get("user") == account.user:
+		account.password = old.password
+	if not _store(id,account): return _reply(Sources.ERROR)
+	return _reply({"state":"ready","servers":_public("smb"),"saved_id":id})
+
+func media_smb_remove(id: String) -> int:
+	if _write_busy(id) or _saved.get(id,{}).get("kind") != "smb" or not _store(id,{}): return _reply(Sources.ERROR)
+	return media_smb_servers()
+
+func media_smb_browse(id: String, path: String) -> int:
+	return _dispatch("smb",_saved.get(id,{}),{"server_id":id,"path":path,"subtitle":false})
+
+func media_subtitle_smb_browse(id: String, path: String) -> int:
+	return _dispatch("smb",_saved.get(id,{}),{"server_id":id,"path":path,"subtitle":true})
+
+func media_smb_cancel_browse() -> void:
+	for id in _pending.keys():
+		if _pending[id].op in ["smb","smb_connect"]: _pending.erase(id)
+
+func smb_local_host() -> String:
+	var host := OS.get_environment("COMPUTERNAME").strip_edges()
+	return host if Sources.valid_host(host) else "localhost"
+
+func media_smb_discover() -> int:
+	# NetServerEnum blocked for over 45 seconds on a local machine. The
+	# helper's bounded WS-Discovery request never waits for the legacy browser.
+	return _dlna({"action":"computers"})
+
+func media_smb_connect(raw: String) -> int:
+	var q: Variant = JSON.parse_string(raw)
+	if not q is Dictionary or not Sources.valid_host(str(q.get("host",""))): return 0
+	var a := {"kind":"smb","provider":"smb","id":_id(),"name":str(q.get("name",q.host)),"host":q.host,"user":"","password":""}
+	return _dispatch("smb_connect",a,{"account":a})
+
+func media_cloud_accounts() -> int:
+	return _reply({"state":"ready","accounts":_public("cloud")})
+
+func media_cloud_browse(path: String, refresh: bool) -> int:
+	return media_cloud_page_options(path,0,refresh,"source","",48,false)
+
+func media_subtitle_cloud_page(path: String, offset: int, refresh: bool, order: String, folder_id: String) -> int:
+	return media_cloud_page_options(path,offset,refresh,order,folder_id,48,true)
+
+func media_cloud_page_options(path: String, offset: int, refresh: bool, order: String, folder_id: String, size: int, subtitle: bool) -> int:
+	if path.is_empty():
+		var rows := _public("cloud")
+		for row in rows: row.id = "/" + row.id
+		return _reply({"source":"cloud","state":"ready","entries":rows,"path":"","total":rows.size()})
+	var a: Dictionary = _saved.get(path.get_slice("/",1),{})
+	if a.get("kind") != "cloud" or offset < 0 or size < 1 or size > 1000: return _reply(Sources.ERROR)
+	var orders := Cloud.orders(a.provider)
+	var actual := order if order in orders else ("name_asc" if a.provider == "quark_open" else "source")
+	return _dispatch("cloud",a,{"path":path,"subtitle":subtitle,"offset":offset,"page_size":size,"folder_id":folder_id,
+		"order":actual,"orders":orders,"fallback":actual!=order,"refresh":refresh})
+
+func media_cloud_remove(id: String) -> int:
+	var account: Dictionary = _saved.get(id,{})
+	if account.get("kind") != "cloud" or _write_busy(id): return _reply(Sources.ERROR)
+	_revoke(id)
+	if account.has("mount"): return _dispatch("remove",account,{})
+	if not _store(id,{}): return _reply(Sources.ERROR)
+	return media_cloud_accounts()
+
+func media_cloud_cancel(id: int) -> void:
+	if _pending.has(id) and _pending[id].op in ["cloud","search"]:
+		_cloud.cancel(id)
+		_pending.erase(id)
+
+func media_server_request(raw: String) -> int:
+	var q: Variant = JSON.parse_string(raw)
+	if not q is Dictionary: return 0
+	var id := str(q.get("server_id",""))
+	if id=="local" and str(q.get("action","")).begins_with("local_"):
+		_serial += 1
+		var ticket := _serial
+		_index.when_ready(func(): _deliver(ticket,_index.request(q)))
+		return ticket
+	var response := {"server_id":id,"generation":int(q.get("generation",0)),"state":"ready"}
+	match q.get("action"):
+		"servers": response.servers = _public("server")
+		"remove":
+			if _write_busy(id) or _saved.get(id,{}).get("kind") != "server" or not _store(id,{}):
+				response.merge(Sources.ERROR,true)
+		"home","home_latest","detail","browse","cover","favorite","candidates","book_info","book_refresh","komga_stars","episode_group","folder_artwork","preview","preview_backdrops":
+			return _dispatch("server",_saved.get(id,{}),q)
+		"delete_file":
+			if not _editing or _write_busy(id) or str(q.get("token","")).is_empty(): return _reply(Sources.ERROR)
+			q._epoch = _write_epoch
+			return _dispatch("server",_saved.get(id,{}),q)
+		_: response.merge(Sources.ERROR,true)
+	return _reply(response)
+
+static func _server_delete(job: Dictionary) -> bool:
+	return job.get("op")=="server" and job.args.get("action")=="delete_file"
+
+func media_server_cancel(id: int) -> void:
+	_poster_queue.erase(id)
+	if not _server_delete(_pending.get(id,{})): _pending.erase(id)
+
+func prepare(uri: String, audio: int, callback: Callable, switching := false) -> int:
+	if not switching: _active_private.clear()
+	if uri.begins_with("webvideo://capture/"):
+		if uri!=_web_ticket or _web_stream.is_empty(): return 0
+		var web_stream = ClassDB.instantiate("VideoStreamFFmpeg")
+		if not _web_extra.is_empty(): web_stream.set_meta("pcvr_web",_web_extra)
+		return _dispatch("stream",{"loopback":_web_stream,"web_headers":_web_headers},
+			{"uri":uri,"stream":web_stream,"audio":audio,"gpu":web_stream.supports_gpu()},callback)
+	if _cast_token>0 and uri=="pcvr-cast://"+str(_cast_token):
+		if not (_cast_address.begins_with("http://") or _cast_address.begins_with("https://")): return 0
+		var cast_stream = ClassDB.instantiate("VideoStreamFFmpeg")
+		return _dispatch("stream",{"loopback":_cast_address},
+			{"uri":uri,"stream":cast_stream,"audio":audio,"gpu":cast_stream.supports_gpu()},callback)
+	var ticket: Dictionary = _tickets.get(uri,{})
+	_tickets.erase(uri)
+	var replay: bool = switching and _active_private.get("uri")==uri
+	var account: Dictionary = _saved.get(ticket.get("owner",_active_private.owner if replay else uri.get_slice("/",2)),{})
+	if uri.begins_with("dlna://"):
+		if account.is_empty(): account = _found.get(uri.get_slice("/",2),{})
+		if account.get("kind") != "dlna": return 0
+	elif account.get("kind") == "dlna": return 0
+	if account.is_empty(): return 0
+	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	if not stream.has_method("prepare_source"): return 0
+	var args := {"uri":uri,"stream":stream,"audio":audio,"gpu":stream.supports_gpu()}
+	if account.kind == "server": args.epoch = _epochs.get(account.id,0)
+	if not ticket.is_empty():
+		if account.get("mount") != ticket.mount or _hidden.get(account.id) != "active": return 0
+		args.ticket = ticket.ticket
+	elif replay:
+		if _hidden.get(account.id) != "active": return 0
+		args.private_replay = true
+		args.loopback = _active_private.url
+	return _dispatch("stream",account,args,callback)
+
+func cancel_prepare(id: int) -> void:
+	_cloud.cancel(id)
+	_pending.erase(id)
+
+func _exit_tree() -> void:
+	_poster_queue.clear()
+	vault.stop()
+	_cloud.stop()
+	_index.shutdown()
+	super._exit_tree()
+	for session in _idle_services: session.close()
+	_idle_services.clear()

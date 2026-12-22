@@ -313,17 +313,15 @@ internal class PcConnection(private val context: () -> Context?) {
                     publish(epoch,"apps",data.put("apps",apps).put("running",running))
                     return@execute
                 }
-                val profile = request.optInt("profile")
-                val width = when(profile) { 1 -> 1280; 2 -> 2560; 3 -> 3840; else -> 1920 }
-                val height = width * 9 / 16
+                val profile = streamProfile(request.optInt("profile"),request.optInt("bitrate_mbps",0))
                 val appId = request.optInt("app")
                 if (appId <= 0) throw PcProblem("launch")
                 if (epoch != generation.get()) return@execute
                 nativeOpen = true
                 starting = true
                 val rc = try {
-                    host.launch(info,appId,width,height,when(profile) { 1 -> 8000; 2 -> 30000; 3 -> 50000; else -> 15000 },
-                        request.optBoolean("resume"),profile >= 2)
+                    host.launch(info,appId,profile.width,profile.height,profile.kbps,
+                        request.optBoolean("resume"),profile.hevc)
                 } finally { starting = false }
                 trace?.note("stream_start rc=$rc")
                 if (rc != 0) throw PcProblem("stream")
@@ -356,6 +354,21 @@ internal class PcConnection(private val context: () -> Context?) {
             }
         }
         return epoch
+    }
+
+    // Persisted IDs match PcScreen.RESOLUTIONS. Match PcDesktop.RATES at 60 fps.
+    data class StreamProfile(val width: Int, val height: Int, val kbps: Int, val hevc: Boolean)
+    companion object {
+        fun streamProfile(id: Int, mbps: Int = 0): StreamProfile {
+            val preset = when (id) {
+                1 -> StreamProfile(1280, 720, 10000, false)
+                2 -> StreamProfile(2560, 1440, 40000, true)
+                3 -> StreamProfile(3840, 2160, 80000, true)
+                4 -> StreamProfile(3840, 1080, 44000, true)
+                else -> StreamProfile(1920, 1080, 20000, false)
+            }
+            return if (mbps in 5..150) preset.copy(kbps = mbps * 1000) else preset
+        }
     }
 
     @Synchronized fun pause() {

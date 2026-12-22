@@ -41,6 +41,7 @@ internal class MediaSources(
     private val externalVideo = ExternalPlaybackStreams(::streams)
     fun externalPlayback(request: ExternalPlaybackRequest, startMs: Int): String = externalVideo.receive(request, startMs)
     fun rememberWebVideo(descriptor: WebVideoDescriptor) = webVideo.remember(descriptor)
+    fun webVideoFallback(uri: String) = webVideo.fallback(uri)
     fun webVideoProjection(uri: String): String = webVideo.descriptor(uri)?.projection?.toString() ?: "{}"
     /** A video page kept in the history whose stream session is gone (restart, or one of more than 16).
      * True exactly when directPlayable would refuse it with "Resolve this video from the browser". */
@@ -77,6 +78,8 @@ internal class MediaSources(
     fun streamProgress(uri: String): TransferMeter.Snapshot? = server?.progress(uri)
     fun streamFailure(uri: String): PlaybackFailure? = server?.failure(uri)
     fun streamReadState(uri: String): Map<String, Long> = server?.readState(uri) ?: emptyMap()
+    fun streamRefusal(uri: String): PlaybackFailure? = server?.refusal(uri)
+    fun streamJumped(uri: String) { server?.jumped(uri) }
     fun prepareListening(uri: String) { server?.shareReadAhead(uri) }
     fun retainListeningAudio(uri: String, ranges: LongArray) { server?.retainAudio(uri,ranges) }
     fun listeningInput(uri: String): ListeningInput? = server?.listeningInput(uri)
@@ -603,7 +606,13 @@ internal class MediaSources(
         discFolder(uri) -> discPlayable(uri, cancellation)
         blurayFolder(uri) -> blurayPlayable(uri, cancellation)
         uri.startsWith("externalvideo://") -> externalVideo.playable(uri) ?: error("External video unavailable")
-        webVideo.descriptor(uri) != null -> webVideo.prepare(webVideo.descriptor(uri)!!)
+        webVideo.descriptor(uri) != null -> webVideo.descriptor(uri)!!.let { descriptor ->
+            // Exercise the real open-error and release/reopen path in headset tests.
+            if (BuildConfig.DEBUG && descriptor.fallback != null &&
+                context()?.filesDir?.resolve("web_video_fail_high")?.isFile == true)
+                error("Debug high quality open failure")
+            webVideo.prepare(descriptor)
+        }
         uri.startsWith("webvideo:") -> error("Captured video session is no longer available")
         runCatching { WebVideoPage.parse(uri) }.isSuccess -> error("Resolve this video from the browser before playing")
         uri.startsWith("dlna://") -> dlna.playable(uri).let { resolved ->

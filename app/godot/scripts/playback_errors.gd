@@ -25,6 +25,7 @@ const MESSAGES := {
 	"MPV_BUFFER_TIMEOUT": "Media buffering timed out. Check the connection.",
 	"MPV_READ_STALL": "The media server stopped sending data. Check the server and network.",
 	"MPV_CLOUD_TIMEOUT": "The cloud drive did not respond in time. Try again later.",
+	"MPV_READ_REFUSED": "Media access was denied.",
 	"MPV_PLAYBACK_STUCK": "Playback is stuck here. Restart the app or skip ahead.",
 	"MPV_AUDIO_UNAVAILABLE": "This audio track can't be played.",
 	"MPV_RVM_FAILED": "AI passthrough failed. Turn it off to play the video."
@@ -78,6 +79,8 @@ const REASONS := {
 	"ai_gpu_unavailable": "AI passthrough GPU initialization failed. Turn it off to play the video.",
 	"ai_processing_failed": "AI passthrough failed. Turn it off to play the video."
 }
+## Waits that ran out: the source's own speed explains them better than the wait does, when it is known.
+const SLOW_CODES := ["MPV_OPEN_TIMEOUT", "MPV_OUTPUT_TIMEOUT", "MPV_BUFFER_TIMEOUT"]
 const STAGES := {"resolving": "Resolving media", "reading": "Reading media", "parsing": "Parsing media",
 	"decoding": "Decoding video", "audio": "Decoding audio", "output": "Initializing output", "opening": "Opening media",
 	"ai_initialization": "Initializing AI passthrough", "ai_processing": "Processing AI passthrough"}
@@ -88,7 +91,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
 	"download_limited", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
-const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
+const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 
 static func report_category(report: Dictionary, code: String = "") -> String:
@@ -116,6 +119,9 @@ static func message(report: Dictionary) -> String:
 	# both advertise 8192×4320@48 and play 8K59.94 HEVC in hardware (MP09).
 	var rate_only: bool = decoder_info is Dictionary and decoder_info.get("size_supported", false) == true 		and decoder_info.get("rate_supported", true) == false
 	var over_limit: bool = decoder_info is Dictionary and decoder_info.get("exceeded", false) == true and not rate_only 		and reason in ["output_timeout", "video_output_failed"]
+	if not over_limit and (reason in ["output_timeout", "network_timeout"] or reason.is_empty() and code in SLOW_CODES):
+		var slow := _speed_text(report.get("speed", {}))
+		if not slow.is_empty(): return slow
 	# An output timeout with nothing buffered and little read means no video data reached the
 	# decoder (8K59.94 over WebDAV, 0 s cached at about 1 KB/s).
 	if reason == "output_timeout" and _starved(report.get("output_wait", {})): return REASONS.network_timeout
@@ -225,6 +231,17 @@ static func _video_text(report: Dictionary) -> String:
 	var fps := float(video.get("fps", 0.0))
 	if fps > 0.0: text += " " + ("%.2f" % fps).trim_suffix("0").trim_suffix("0").trim_suffix(".") + "fps"
 	return text.strip_edges()
+
+## A source far slower than the file plays (network_stats.gd shortfall): both speeds, so the viewer can
+## tell it from a broken file. "" when it was fast enough or not measured.
+static func _speed_text(speed) -> String:
+	if not speed is Dictionary or float(speed.get("read", 0)) <= 0 or float(speed.get("need", 0)) <= 0: return ""
+	var text := "The cloud drive is sending only about %s; this video needs about %s." if str(speed.get("kind", "")) == "cloud" \
+		else "Data is arriving at only about %s; this video needs about %s."
+	return I18n.t(text) % [_bytes_text(float(speed.read)), _bytes_text(float(speed.need))]
+
+static func _bytes_text(per_second: float) -> String:
+	return "%.1f MB/s" % (per_second / 1000000.0) if per_second >= 1000000.0 else "%d KB/s" % maxi(roundi(per_second / 1000.0), 1)
 
 static func _limit_text(decoder) -> String:
 	if not decoder is Dictionary or not bool(decoder.get("hardware", false)): return ""

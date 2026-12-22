@@ -12,6 +12,7 @@ const WINDOWS := 343
 const MAC := 344
 const CAPS := 345
 const RIGHT_SHIFT := 346
+const IME_SHIFT := 347
 const SHIFT := 0xa0
 const SPECIAL := [
 	["Esc",0x1b],["Tab",0x09],["Ctrl",0xa2],["Alt",0xa4],["Win",0x5b],
@@ -86,13 +87,16 @@ func draw(menu: Node3D) -> void:
 	for i in 3: _special(menu,[5,7,8][i],13+i,5)
 
 	var y := -.407
-	menu._button(WINDOWS,"Windows",Vector2(-.737,y),Vector2(.276,.085),true,"",not mac)
-	menu._button(MAC,"Mac",Vector2(-.482,y),Vector2(.214,.085),true,"",mac)
-	menu._button(PASTE,menu.I18n.t("Paste"),Vector2(-.214,y),Vector2(.226,.085))
-	menu._button(COMBINATIONS,menu.I18n.t("Combinations"),Vector2(.086,y),Vector2(.346,.085),true,"",combinations)
+	menu._button(WINDOWS,"Windows",Vector2(-.752,y),Vector2(.246,.085),true,"",not mac)
+	menu._button(MAC,"Mac",Vector2(-.531,y),Vector2(.176,.085),true,"",mac)
+	menu._button(PASTE,menu.I18n.t("Paste"),Vector2(-.334,y),Vector2(.19,.085))
+	menu._button(COMBINATIONS,menu.I18n.t("Combinations"),Vector2(-.064,y),Vector2(.322,.085),true,"",combinations)
+	if not mac:
+		menu._button(IME_SHIFT,menu.I18n.t("IME Shift"),Vector2(.186,y),Vector2(.15,.085))
+		menu._tips[IME_SHIFT] = menu.I18n.t("Send Shift to PC")
 	if menu.allow_system:
-		if pinyin: menu._button(PINYIN,"中",Vector2(.367,y),Vector2(.124,.085))
-		menu._button(menu.SYSTEM_KEYBOARD,menu.I18n.t("System input method"),Vector2(.66 if pinyin else .59,y),Vector2(.43 if pinyin else .57,.085))
+		if pinyin: menu._button(PINYIN,"拼音",Vector2(.346,y),Vector2(.142,.085))
+		menu._button(menu.SYSTEM_KEYBOARD,menu.I18n.t("System input method"),Vector2(.653 if pinyin else .575,y),Vector2(.444 if pinyin else .600,.085))
 
 func clear_modifiers(menu: Node3D, redraw := false) -> void:
 	if not redraw and selected.is_empty() and not menu.shift: return
@@ -108,9 +112,14 @@ func activate(menu: Node3D, target: int) -> void:
 		clear_modifiers(menu,true)
 		return
 	if target == CAPS:
-		# Text is sent as Unicode. Keep Caps local so closing the panel can't leave it on remotely.
+		# Apply local Caps with a Shift chord. Never toggle the host's lock state.
 		caps = not caps
 		menu.refresh()
+		return
+	if target == IME_SHIFT and not mac:
+		clear_modifiers(menu)
+		send.call(3,SHIFT,1)
+		send.call(3,SHIFT,0)
 		return
 	if target == COMBINATIONS:
 		combinations = not combinations
@@ -131,6 +140,7 @@ func activate(menu: Node3D, target: int) -> void:
 		menu.refresh()
 		return
 	var code := 0
+	var shifted: bool = menu.shift
 	if target >= COMMAND and target < COMMAND + SPECIAL.size():
 		code = SPECIAL[target-COMMAND][1]
 		if code in MODIFIERS:
@@ -147,17 +157,14 @@ func activate(menu: Node3D, target: int) -> void:
 	elif target >= menu.KEY and target < menu.KEY + KEYS.length():
 		var key := KEYS[target-menu.KEY]
 		var symbol := SYMBOLS.find(key)
-		if selected.is_empty() and not (combinations and menu.shift):
-			var text := key.to_upper() if menu.shift != caps else key
-			if symbol >= 0 and menu.shift: text = SHIFTED[symbol]
-			menu._send("text",text)
-			if menu.shift: menu.shift = false; menu.refresh()
-			return
+		# Let the host IME compose letters, handle separators and select numbered candidates.
+		if caps and symbol < 0 and selected.is_empty() and not (combinations and menu.shift):
+			shifted = not shifted
 		code = PUNCTUATION[symbol-10] if symbol >= 10 else key.to_upper().unicode_at(0)
 	else: code = {4:0x08,5:0x20,6:0x0d,12:0x25,13:0x27}.get(target,0)
 	if not code: return
 	var chord := selected.duplicate()
-	if menu.shift: chord.push_front(shift_key)
+	if shifted: chord.push_front(shift_key if menu.shift else SHIFT)
 	for modifier in chord: send.call(3,modifier,1)
 	send.call(3,code,1)
 	send.call(3,code,0)

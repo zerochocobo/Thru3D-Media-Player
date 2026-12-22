@@ -561,14 +561,20 @@ func _reset_projection_view() -> void:
 	reset_view()
 
 func reset_view(reset_adjustments: bool = true) -> void:
+	_reset_view_pose(reset_adjustments, false)
+
+func _reset_view_pose(reset_adjustments: bool, include_roll: bool) -> void:
 	view_yaw = 0.0
 	view_pitch = 0.0
 	if reset_adjustments:
 		view_zoom = 0.0
 		view_horizontal = 0.0
 		view_vertical = 0.0
-	if view_camera and view_camera.is_inside_tree():
-		# Centre on the gaze once, keeping the picture free of head roll.
+	if include_roll and view_camera and view_camera.is_inside_tree():
+		# Capture once, including at the zenith where forward alone cannot determine roll.
+		_view_basis = view_camera.global_basis.orthonormalized()
+	elif view_camera and view_camera.is_inside_tree():
+		# Level recentering keeps the picture free of head roll.
 		var forward := -view_camera.global_basis.orthonormalized().z
 		var yaw := atan2(-forward.x, -forward.z)
 		_view_basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, asin(clampf(forward.y, -1.0, 1.0)))

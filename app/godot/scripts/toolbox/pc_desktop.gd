@@ -10,6 +10,9 @@ const MENU_PAGES := ["controls","settings"]
 const HAND_LOCK := 79
 const HandLockIndicator := preload("res://scripts/hand_lock_indicator.gd")
 const PcKeyboard := preload("res://scripts/toolbox/pc_keyboard.gd")
+const StickControls := preload("res://scripts/player_stick_controls.gd")
+const KEY_DELAY_MS := 450
+const KEY_REPEAT_MS := 160
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
 var _scene_key := ""
@@ -20,23 +23,31 @@ const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const STATS_TITLE := "Show live stream info on screen"
-const RATES := [15,8,30,50]
+# Moonlight defaults at 60 fps in profile ID order. DFHD is 10% of the way
+# from 1440p to 4K by pixel count, giving 40 + (80 - 40) * 0.1 = 44 Mbps.
+const RATES := [20,10,40,80,44]
 const MATTE_HINT := "Turn off AI passthrough to control the PC"
 const TextEntry := preload("res://scripts/system_text_input.gd")
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 const DRAG_HOLD_MS := 160
 const DRAG_CONFIRM_MS := 40
 const CLICK_SETTLE_MS := 100
-const DOUBLE_CLICK_MS := 350
+const DOUBLE_CLICK_MS := 467
 const DOUBLE_CLICK_RADIUS_PX := 16.0
 const RIGHT_HOLD_MS := 550
 const EYE_HINT := "Look at the target · Pinch for left button · Hold for right button"
 const HAND_HINT := "Point at the target · Pinch for left button · Hold for right button"
 const PINCH_HINT := "Move: Drag white dot    Menu: Pinch outside"
-const PROFILES := ["1080p", "720p", "2K", "4K"]
+const PROFILES := ["1080p", "720p", "2K", "4K", "DFHD"]
+const PROFILE_ORDER := [1,0,2,3,4]
+const SBS_TAB := 5
+const SBS_BUTTON := 72
+var _before_sbs := {}
 const Browser := preload("res://scripts/web_browser_panel.gd")
-const MOUSE_HINT := "Left button: Trigger     Right button: A/X     Wheel: Stick up/down"
-const AX_MOUSE_HINT := "Left button: A/X     Right button: Trigger     Wheel: Stick up/down"
+const MOUSE_HINT := "Left: Trigger    Right: A/X    ↑↓ Wheel    ←→ Arrow keys    Stick click: Space"
+const AX_MOUSE_HINT := "Left: A/X    Right: Trigger    ↑↓ Wheel    ←→ Arrow keys    Stick click: Space"
+const ARROWS_HINT := "Left: Trigger    Right: A/X    Stick: Arrow keys    Stick click: Space"
+const AX_ARROWS_HINT := "Left: A/X    Right: Trigger    Stick: Arrow keys    Stick click: Space"
 const WINDOW_HINT := "Move: Grip    Distance: Grip + stick ↑↓    Size: Grip + stick ←→"
 const MENU_HINT := "Menu: B/Y or point below screen"
 const SITES := [
@@ -94,6 +105,7 @@ var _closing := ""
 var _buttons_down := {}
 var _mouse_paused := false
 var _mouse_left := "trigger_click"
+var _stick_y := "wheel"
 var _repeat_until := 0
 var _devices_remote := false
 var _mouse_owner := -1
@@ -130,7 +142,9 @@ var _settle_until := 0
 var _settled := Vector2.INF
 var _hover_ms := 0
 var _scrolled := 0.0
-var _wheel_blocked := {}
+var _stick_hand := ""
+var _stick_key := 0
+var _next_stick_ms := 0
 var _played_at := 0
 const LEGEND_MS := 10000
 var _legend_until := 0
@@ -165,7 +179,9 @@ func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	screen.preferences.load_preferences()
 	var config: ConfigFile = get_parent().settings
 	_mouse_left = "ax_button" if str(config.get_value("pc","mouse_left","trigger_click")) == "ax_button" else "trigger_click"
-	profile = clampi(int(config.get_value("pc","profile",0)),0,3)
+	_stick_y = "arrows" if str(config.get_value("pc","stick_y","wheel")) == "arrows" else "wheel"
+	profile = int(config.get_value("pc","profile",0))
+	if profile not in PROFILE_ORDER: profile = 0
 	show_stats = bool(config.get_value("pc","show_stats",false))
 	screen.matte_range = Vector2(clampf(float(config.get_value("pc","background",0)),0,45)*.01,
 		1.0-clampf(float(config.get_value("pc","opacity",0)),0,45)*.01)
@@ -312,7 +328,7 @@ func _release_all() -> void:
 	_grip.cancel()
 	if _first.is_finite(): screen.preview(_draft)
 	_first = Vector2.INF
-	_scrolled = 0
+	_reset_stick()
 	screen.pointer(Vector2.INF)
 
 func _stop(next: String) -> void:
@@ -321,6 +337,7 @@ func _stop(next: String) -> void:
 	_close_scene()
 	_close_keyboard()
 	_before_pick.clear()
+	_before_sbs.clear()
 	screen.hide()
 	screen.hide_layers()
 	_sync_room()
@@ -351,7 +368,12 @@ func _probe(item: Dictionary) -> void:
 	endpoint = {"ip":item.ip, "port":int(item.port)}
 	_command("probe", endpoint)
 
+func bitrate(index: int) -> int:
+	var rate: Variant = get_parent().settings.get_value("pc","bitrate_mbps_%d" % index,0)
+	return rate if rate is int and rate >= Setup.RATE_SPAN.x and rate <= Setup.RATE_SPAN.y else RATES[index]
+
 func _launch(item: Dictionary) -> void:
+	_before_sbs.clear()
 	_mouse_paused = false
 	_mouse_owner = -1
 	if get_parent()._has_open_media(): get_parent()._close_current_media(false)
@@ -363,7 +385,8 @@ func _launch(item: Dictionary) -> void:
 	_playing_app = str(item.name)
 	info = Info.new()
 	var args := endpoint.duplicate()
-	args.merge({"app":int(item.id), "profile":profile, "resume":int(data.running) == int(item.id)})
+	args.merge({"app":int(item.id), "profile":profile, "bitrate_mbps":bitrate(profile),
+		"resume":int(data.running) == int(item.id)})
 	_command("start", args)
 
 func _poll(now: int) -> void:
@@ -464,8 +487,11 @@ func _mouse_hint() -> String:
 	if _pad == Pad.REMOTE: return PAD_RETURN
 	if _pad == Pad.WAITING: return PAD_WAIT
 	if _mouse_paused: return "Mouse input paused"
+	# The mouse toggle still applies to relative external mice. XR rays have no unique desktop X.
+	if screen.sbs: return "Full SBS" if screen.sbs == Screen.SBS.FULL else "Half-width SBS"
 	if _input_mode == "eye": return EYE_HINT
 	if _input_mode == "hand": return HAND_HINT
+	if _stick_y == "arrows": return AX_ARROWS_HINT if _mouse_left == "ax_button" else ARROWS_HINT
 	return AX_MOUSE_HINT if _mouse_left == "ax_button" else MOUSE_HINT
 
 func _window_hint() -> String:
@@ -508,6 +534,7 @@ func _full_size() -> bool:
 	return DepthFullSize.load_enabled(app.settings,app.get("modern_gpu") == true)
 
 func _mode(mode: int, matte := false, stay := false) -> void:
+	if screen.sbs: return
 	var full := _full_size()
 	var change_size: bool = mode == 1 and screen.full_size != full
 	screen.full_size = full
@@ -527,7 +554,30 @@ func _mode(mode: int, matte := false, stay := false) -> void:
 		if visible: refresh()
 	else: _live()
 
+func _set_sbs(format: int) -> void:
+	if format == screen.sbs or format not in [Screen.SBS.OFF,Screen.SBS.FULL,Screen.SBS.HALF]: return
+	_release_all()
+	if format == Screen.SBS.OFF:
+		var previous := _before_sbs
+		_before_sbs = {}
+		screen.crop = previous.get("crop",Screen.FULL)
+		screen.set_sbs(format,false)
+		_mode(previous.get("layout",0),previous.get("matte",false),true)
+		return
+	if not screen.sbs:
+		_before_sbs = {"crop":screen.crop,"layout":screen.layout,"matte":screen.matte}
+		# Release the AI producer before changing its baked-in source crop.
+		if (screen.layout or screen.matte) and not screen.set_mode(0):
+			_stop("display")
+			return
+		screen.crop = Screen.FULL
+		_sync_room()
+		if _before_sbs.layout or _before_sbs.matte: _send(5)
+	screen.set_sbs(format,screen.swap_eyes)
+	refresh()
+
 func _pick() -> void:
+	if screen.sbs: return
 	_release_all()
 	_before_pick = {"layout":screen.layout, "matte":screen.matte, "cinema":screen.cinema.duplicate(),
 		"pose":screen.global_transform, "width":screen.width}
@@ -536,10 +586,16 @@ func _pick() -> void:
 	screen.apply_style({},false)
 	_sync_room()
 	screen.reset_pose(get_parent()._head_pose())
+	# Keep the previous desktop relative to the temporary picking screen. If the
+	# viewer turns, both applying and cancelling should restore it in front of them.
+	_before_pick.picker = screen.global_transform
 	_draft = Rect2()
 	_too_small = false
 	screen.preview(_draft)
 	_panel("select")
+	align_selection_bar()
+
+func align_selection_bar() -> void:
 	global_transform = screen.global_transform * Transform3D(Basis.IDENTITY, Vector3(0,-screen.size.y*.5-.13,.025))
 
 func _finish_pick(apply: bool) -> void:
@@ -548,7 +604,10 @@ func _finish_pick(apply: bool) -> void:
 	screen.preview(Rect2())
 	screen.crop = _draft if apply else Screen.FULL
 	screen.cinema = _before_pick.cinema
-	screen.global_transform = _before_pick.pose
+	if not screen.global_transform.is_equal_approx(_before_pick.picker):
+		screen.global_transform = screen.global_transform * _before_pick.picker.affine_inverse() * _before_pick.pose
+	else:
+		screen.global_transform = _before_pick.pose
 	screen.width = _before_pick.width
 	var previous: int = _before_pick.layout
 	var matte: bool = _before_pick.matte
@@ -604,7 +663,9 @@ func tick(delta: float) -> void:
 		clear_pointer_visuals()
 		return
 	if state == "keyboard":
-		if ChineseInput.active(): get_parent()._update_eye_move_handle()
+		if ChineseInput.active():
+			get_parent()._update_eye_move_handle()
+			_point_menu(now,_keyboard_shortcut_ray("right_hand"),_keyboard_shortcut_ray("left_hand"))
 		elif not entry.active("pc"): _live()
 		elif _ime_resume_delay > 0:
 			_ime_resume_delay -= delta
@@ -676,7 +737,8 @@ func _take_move_handle(hand: String) -> bool:
 	var item := _window_target() if target == screen else {"kind":"menu","node":target,
 		"pose":target.global_transform,"key":root._menu_key(target)}
 	var anchor := target.to_global(move_handle.local)
-	if _grip.begin(hand,"trigger_click",_grip.ray_pose(ray[0],ray[1]),[item],anchor,head,target != screen and root.view_follow.enabled):
+	if _grip.begin(hand,"trigger_click",_grip.ray_pose(ray[0],ray[1]),[item],anchor,head,root.view_follow.enabled):
+		_reset_stick()
 		screen.menu_shortcut.dismiss()
 		_grip.capture["dot"] = true
 		_pointer_hand = hand
@@ -776,8 +838,11 @@ func external_mouse(data: Dictionary) -> void:
 		_wheel_remainder -= Vector2(ticks)
 		if ticks != Vector2i.ZERO: _send(12,ticks.x,ticks.y)
 
-func _mouse_blocked() -> bool:
+func _controller_blocked() -> bool:
 	return _mouse_paused or gamepad_forwarding()
+
+func _mouse_blocked() -> bool:
+	return _controller_blocked() or screen.sbs != Screen.SBS.OFF
 
 func _send(kind: int, x := 0, y := 0, text := "") -> void:
 	# A game may change input scheme on even one absolute mouse sample.
@@ -862,6 +927,25 @@ func _point_corner() -> bool:
 		return true
 	return false
 
+func _keyboard_shortcut_ray(hand: String) -> Variant:
+	var app := get_parent()
+	if _input_mode != "controller" or app._gripless(hand) or (hand_lock and hand_lock.blocked(hand)): return null
+	var popup := ChineseInput.popup
+	if not popup.key_layout or popup.has_pointer_capture(): return null
+	var ray: Variant = app._ray(hand)
+	if ray == null or not popup.grab_hit(ray[0],ray[1]).is_empty() or screen.hit(ray).is_finite(): return null
+	return ray
+
+func _press_shortcut(hand: String, ray: Variant) -> bool:
+	if ray == null or not screen.menu_shortcut.visible: return false
+	match screen.menu_shortcut.press_shortcut(hand,ray):
+		Screen.MenuShortcut.MENU: _controls("screen_menu")
+		Screen.MenuShortcut.KEYBOARD:
+			if state == "keyboard": _live()
+			else: _open_keyboard()
+		_: return false
+	return true
+
 func _point_menu(now: int, right: Variant, left: Variant) -> void:
 	var button: Node3D = screen.menu_shortcut
 	if right == null and left == null and not button.visible: return
@@ -870,15 +954,17 @@ func _point_menu(now: int, right: Variant, left: Variant) -> void:
 	var distance := screen.to_global(Vector3(0,edge,0)).distance_to(head.origin if head is Transform3D else Vector3.ZERO)
 	distance = maxf(.2,distance)
 	# At minimum cinema scale the two resize corners can reach past the centre.
-	var small: bool = not screen.cinema.is_empty() and screen.size.x < .21 * distance
+	var small: bool = not screen.cinema.is_empty() and screen.size.x < .38 * distance
 	var y := edge - (.11 if small else .055) * distance
 	var bottom := -y + .055 * distance
-	button.sync(y,distance,right if screen.below_picture(right,bottom) else null,
-		left if screen.below_picture(left,bottom) else null,now)
+	# On tiny screens the keyboard icon can extend past the right edge.
+	if right != null and not screen.below_picture(right,bottom) and (not button.visible or button.ray_hit(right[0],right[1]).is_empty()): right = null
+	if left != null and not screen.below_picture(left,bottom) and (not button.visible or button.ray_hit(left[0],left[1]).is_empty()): left = null
+	button.sync(y,distance,right,left,now,not screen.matte,state=="keyboard")
 
 # Sample each hand once for the desktop, the cinema corners and the shortcut.
 # A held click stays with its owner, even beyond the edge of the image.
-func _screen_hover(now: int, mouse: bool) -> Vector2:
+func _screen_hover(now: int, pointing: bool) -> Vector2:
 	var root := get_parent()
 	var held := not _buttons_down.is_empty() or _first.is_finite() or _pinch != ""
 	var outside: bool = state == "live" and screen.visible and not held and not _physical_buttons
@@ -893,7 +979,7 @@ func _screen_hover(now: int, mouse: bool) -> Vector2:
 		if ray == null: continue
 		var hit: Vector2 = screen.hit(ray,held)
 		if hit.is_finite():
-			if not mouse or uv.is_finite(): continue
+			if not pointing or uv.is_finite(): continue
 			uv = hit
 			if hand != _pointer_hand:
 				_pointer_hand = hand
@@ -918,9 +1004,6 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		var pose: Variant = root._move_pose(_pointer_hand)
 		if pose == null: _release_all(); return
 		var stick: Vector2 = root._stick(root.right_controller if _pointer_hand == "right_hand" else root.left_controller)
-		# Let a displaced stick return to centre before handing it back to the PC.
-		if stick.length() >= .3: _wheel_blocked[_pointer_hand] = true
-		else: _wheel_blocked.erase(_pointer_hand)
 		var moved := _grip.adjust_distance(stick,delta)
 		if _grip.capture.depth_ready and stick.is_finite() and absf(stick.x) > maxf(.2,absf(stick.y)):
 			screen.grip_zoom(stick.x,delta)
@@ -934,11 +1017,17 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		_grip.update(pose,root._head_pose(),null)
 		screen.set_distance(screen.window_distance(root._head_pose()),root._head_pose())
 		return
-	if _point_corner(): return
-	var mouse := state != "live" or not (_mouse_blocked() or _mouse_owner != -1)
-	var uv := _screen_hover(now,mouse)
-	if not mouse: return
+	if _point_corner():
+		_reset_stick()
+		return
+	# SBS still has a screen to aim at for keys, but no unique desktop mouse position.
+	var pointing := state != "live" or not (_controller_blocked() or _mouse_owner != -1)
+	var uv := _screen_hover(now,pointing)
+	if not pointing:
+		_reset_stick()
+		return
 	if not uv.is_finite():
+		_reset_stick()
 		if not _buttons_down.is_empty() or _first.is_finite() or _pinch!="": _release_all()
 		screen.pointer(Vector2.INF)
 		_last = Vector2.INF
@@ -947,7 +1036,12 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		screen.pointer(uv)
 		if _first.is_finite(): screen.preview(Screen.Focus.selection(_first,uv,screen.size))
 		return
-	if screen.matte: return
+	if screen.matte:
+		_reset_stick()
+		return
+	if screen.sbs:
+		_desktop_stick(delta,now)
+		return
 	if _pinch_clicked: return
 	uv = _stable_point(uv,now)
 	if _pinch != "":
@@ -961,11 +1055,48 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 	_hover_ms = now
 	_move(uv)
 	if not _buttons_down.is_empty(): return
-	var axis: Vector2 = root._stick(root.right_controller if _pointer_hand == "right_hand" else root.left_controller)
-	if _wheel_blocked.has(_pointer_hand):
-		if axis.length() >= .3: return
-		_wheel_blocked.erase(_pointer_hand)
-	if absf(axis.y) < .35: _scrolled = 0; return
+	_desktop_stick(delta,now)
+
+func _reset_stick() -> void:
+	_stick_hand = ""
+	_stick_key = 0
+	_scrolled = 0
+
+# Send complete taps like the on-screen keyboard. Focus loss or a lost ray cannot leave a key down.
+func _tap_key(vk: int) -> void:
+	_repeat_until = 0
+	_send(3,vk,1)
+	_send(3,vk,0)
+
+func _desktop_stick(delta: float, now: int) -> void:
+	var app := get_parent()
+	var axis: Vector2 = app._stick(app.right_controller if _pointer_hand == "right_hand" else app.left_controller)
+	if not axis.is_finite() or (hand_lock and hand_lock.blocked(_pointer_hand)):
+		_reset_stick()
+		return
+	# Arm only while pointing at the desktop with a centred stick. Grip, menus and drags disarm it.
+	if axis.length() < .3:
+		_reset_stick()
+		_stick_hand = _pointer_hand
+		return
+	if _stick_hand != _pointer_hand:
+		_reset_stick()
+		return
+	var vk := 0
+	if StickControls.cardinal(axis.x,axis.y): vk = 0x25 if axis.x < 0 else 0x27
+	elif _stick_y == "arrows" and StickControls.cardinal(axis.y,axis.x): vk = 0x26 if axis.y > 0 else 0x28
+	if _stick_key and vk != _stick_key:
+		_reset_stick()
+		return
+	if vk:
+		if not _stick_key or now >= _next_stick_ms:
+			_tap_key(vk)
+			_next_stick_ms = now + (KEY_REPEAT_MS if _stick_key else KEY_DELAY_MS)
+			_stick_key = vk
+		return
+	if _stick_y != "wheel" or screen.sbs or absf(axis.y) < .35 or absf(axis.x) >= absf(axis.y):
+		_scrolled = 0
+		return
 	_scrolled += axis.y * delta * 12
 	if absf(_scrolled) >= 1:
 		_repeat_until = 0
@@ -979,10 +1110,10 @@ func _begin_grip(hand: String, uv: Vector2) -> void:
 	if pose == null or head == null: return
 	_release_all()
 	_pointer_hand = hand
-	_wheel_blocked[hand] = true
 	var projected: bool = not screen.cinema.is_empty()
 	var anchor: Vector3 = screen.global_position if projected else screen.to_global(screen.position_at(uv))
-	if not _grip.begin(hand,"grip_click",pose,[_window_target()],anchor,head): return
+	var following: bool = screen.window_follow and screen.window_follow.enabled and not projected
+	if not _grip.begin(hand,"grip_click",pose,[_window_target()],anchor,head,following): return
 	if projected:
 		var panel: Dictionary = screen.cinema
 		_grip.capture.projection_distance = panel.distance
@@ -992,14 +1123,17 @@ func _begin_grip(hand: String, uv: Vector2) -> void:
 func press_action(hand: String, action: String) -> void:
 	if not get_parent()._input_focused(): return
 	if hand_lock and hand_lock.blocked(hand): return
-	if action not in ["trigger_click","grip_click","ax_button","by_button","menu_button"]: return
+	if action not in ["trigger_click","grip_click","ax_button","by_button","menu_button","primary_click"]: return
+	if action == "primary_click" and state != "live": return
 	if passthrough_window and passthrough_window.drawing():
 		get_parent()._pointer_window_draw("menu_button" if action == "by_button" else action,hand)
 		return
 	if _grip.capture.get("dot",false): return
 	if action in ["by_button","menu_button"]: _back(action); return
 	if state == "keyboard":
-		if ChineseInput.active(): get_parent()._press_keyboard(hand,action)
+		if ChineseInput.active():
+			if action == "trigger_click" and _press_shortcut(hand,_keyboard_shortcut_ray(hand)): return
+			get_parent()._press_keyboard(hand,action)
 		return
 	if action == "trigger_click" and _take_move_handle(hand): return
 	if state == "select":
@@ -1038,14 +1172,13 @@ func press_action(hand: String, action: String) -> void:
 				screen.menu_shortcut.dismiss()
 				_corner_drag = Corners.begin(screen.global_transform,screen.size,hit.corner,ray,screen.cinema.scale,screen.shape,screen.cinema)
 				if not _corner_drag.is_empty():
+					_reset_stick()
 					_pointer_hand = hand
 					_last = Vector2.INF
 					screen.pointer(Vector2.INF)
 					_show_corner(hit.corner,ray)
 				return
-			if screen.menu_shortcut.visible and not app._gripless(hand) and _buttons_down.is_empty() and not _physical_buttons \
-					and screen.menu_shortcut.press_pointer(hand,ray[0],ray[1],true):
-				_controls("screen_menu")
+			if not app._gripless(hand) and _buttons_down.is_empty() and not _physical_buttons and _press_shortcut(hand,ray):
 				return
 		# Gripless pointers still open the menu anywhere outside.
 		if action == "trigger_click" and app._gripless(hand):
@@ -1054,6 +1187,10 @@ func press_action(hand: String, action: String) -> void:
 		return
 	if action == "grip_click":
 		_begin_grip(hand,uv)
+	elif action == "primary_click":
+		if _controller_blocked() or screen.matte or not _buttons_down.is_empty() or _physical_buttons: return
+		_reset_stick()
+		_tap_key(0x20)
 	elif action in ["trigger_click","ax_button"]:
 		if _mouse_blocked() or screen.matte or not _buttons_down.is_empty() or _physical_buttons: return
 		if screen.menu_shortcut.visible: screen.menu_shortcut.dismiss()
@@ -1073,7 +1210,7 @@ func press_action(hand: String, action: String) -> void:
 		_settled = uv
 		_outside_ms = -1
 		_settle_until = 0
-		_scrolled = 0
+		_reset_stick()
 		_move(uv)
 		_repeat_until = _pressed_ms + DOUBLE_CLICK_MS if controller and left else 0
 		if action == "trigger_click" and get_parent().has_method("pc_input_mode") and get_parent().pc_input_mode(hand) != "controller":
@@ -1100,7 +1237,7 @@ func release_action(hand: String, action: String) -> void:
 			if move_handle.menu == screen and _grip.capture.moved: _save_window()
 			_grip.cancel()
 		return
-	if action == "trigger_click" and (state == "scene" or state in MENU_PAGES):
+	if action == "trigger_click" and (state in ["scene","apps"] or state in MENU_PAGES):
 		var ray: Variant = get_parent()._ray(hand)
 		var start: Vector3 = ray[0] if ray != null else Vector3.ZERO
 		var direction: Vector3 = ray[1] if ray != null else Vector3.ZERO
@@ -1109,7 +1246,7 @@ func release_action(hand: String, action: String) -> void:
 			if panel: panel.release_pointer(hand,start,direction,ray != null)
 		else:
 			_release_footer(hand,start,direction,ray != null)
-			if state == "settings": fields.release(hand,start,direction,ray != null)
+			if state in ["settings","apps"]: fields.release(hand,start,direction,ray != null)
 		return
 	if hand != _pointer_hand: return
 	if action == "trigger_click" and _pinch == hand:
@@ -1229,6 +1366,7 @@ func hand_lock_changed(resume: bool) -> void:
 
 func cancel_pointer(hand: String) -> void:
 	super(hand)
+	if fields.capture.get("item",{}).get("key") == Setup.BITRATE: fields.cancel(hand)
 	# Don't interrupt a physical mouse or the other controller when a hand is blocked.
 	if hand == _pointer_hand and (_pinch != "" or not _buttons_down.is_empty() or not _corner_drag.is_empty() \
 			or not _grip.capture.is_empty() or _first.is_finite()):
@@ -1268,9 +1406,12 @@ func _stream_panel() -> void:
 	_glyph(76,"ambient_light",Vector2(.301,.291),.083,not screen.matte,I18n.t("Screen style"))
 	_glyph(75,"settings",Vector2(.416,.291),.083,true,I18n.t("Settings"))
 	_glyph(CLOSE,"close",Vector2(.531,.291),.083,true,I18n.t("Close"))
-	_tile(68,"3D","depth",Vector2(-.37,.122),screen.layout==1)
-	_tile(74,"AI passthrough","alpha",Vector2(0,.122),screen.matte)
-	_tile(60,"Select region","pick_region",Vector2(.37,.122),screen.crop!=Screen.FULL)
+	var packed: bool = screen.sbs != Screen.SBS.OFF
+	var pitch := 1.11 / 4
+	_tile(68,"2D to 3D","depth",Vector2(-1.5*pitch,.122),screen.layout==1,not packed,pitch-.023)
+	_tile(SBS_BUTTON,"SBS 3D","stereo",Vector2(-.5*pitch,.122),packed,true,pitch-.023)
+	_tile(74,"AI passthrough","alpha",Vector2(.5*pitch,.122),screen.matte,not packed,pitch-.023)
+	_tile(60,"Select region","pick_region",Vector2(1.5*pitch,.122),screen.crop!=Screen.FULL,not packed,pitch-.023)
 	var cinema: bool = not get_parent()._cinema_browser_screen().is_empty() or not screen.cinema.is_empty()
 	var step := 1.11 / (4 if cinema else 3)
 	var x := -.555 + step * .5
@@ -1308,7 +1449,7 @@ func has_pointer_capture() -> bool:
 	return footer_captured() or not fields.capture.is_empty() or _first.is_finite() or not _grip.capture.is_empty()
 
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
-	if state == "settings" and fields.press(hand,origin,direction,tracked): return true
+	if state in ["settings","apps"] and fields.press(hand,origin,direction,tracked): return true
 	return super(hand,origin,direction,tracked)
 
 func _activate_hit(hit: Dictionary) -> void:
@@ -1321,7 +1462,7 @@ func _activate_hit(hit: Dictionary) -> void:
 
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	super(hand,origin,direction,tracked)
-	if state == "settings": fields.update(hand,origin,direction,tracked)
+	if state in ["settings","apps"]: fields.update(hand,origin,direction,tracked)
 
 func _save(key: String, value: Variant) -> void:
 	var app := get_parent()
@@ -1386,10 +1527,27 @@ func _window_fields() -> void:
 func _setting(key: String, value: Variant, commit := true) -> void:
 	var p: RefCounted = screen.preferences
 	match key:
+		Setup.BITRATE:
+			if not commit: return
+			var rate := roundi(value)
+			if rate == bitrate(profile) or rate < Setup.RATE_SPAN.x or rate > Setup.RATE_SPAN.y: return
+			_save("bitrate_mbps_%d" % profile,0 if rate == RATES[profile] else rate)
+			refresh()
+		"sbs":
+			if commit: _set_sbs(int(value))
+		"swap_eyes":
+			if commit and screen.sbs:
+				screen.set_sbs(screen.sbs,bool(value))
+				refresh()
 		"mouse_left":
 			if not commit or value not in ["trigger_click","ax_button"] or value == _mouse_left: return
 			_mouse_left = value
 			_save(key,_mouse_left)
+		"stick_y":
+			if not commit or value not in ["wheel","arrows"] or value == _stick_y: return
+			_stick_y = value
+			_reset_stick()
+			_save(key,_stick_y)
 		"scale","reach","degrees":
 			var panel: Dictionary = screen.cinema
 			if key=="scale": panel.scale = float(value)*.01
@@ -1458,9 +1616,25 @@ func _field(label: String, row: Dictionary, y: float) -> void:
 func _effect_switch(current: bool) -> void:
 	_caption(I18n.t(TABS[tab]),Vector2(-.118,.333),18)
 	for i in 2:
-		_button(94+i,I18n.t("Off" if i == 0 else "On"),Vector2(.184+.174*i,.333),Vector2(.158,.066),true,"",current == (i == 1))
+		_button(94+i,I18n.t("Off" if i == 0 else "On"),Vector2(.184+.174*i,.333),Vector2(.158,.066),not screen.sbs,"",current == (i == 1))
+
+func _sbs_settings() -> void:
+	_set_backdrop(Vector2(1.04,.414))
+	_glyph(1,"back",Vector2(-.439,.132),.083,true,I18n.t("Back"))
+	_caption(I18n.t("SBS 3D"),Vector2(-.356,.132),24)
+	_glyph(CLOSE,"close",Vector2(.439,.132),.083,true,I18n.t("Close"))
+	fields.begin("pc_sbs")
+	fields.field(null,{"key":"sbs","value":screen.sbs,"compact":true,"choices":[
+		{"value":Screen.SBS.OFF,"label":"Off"},{"value":Screen.SBS.FULL,"label":"Full SBS"},
+		{"value":Screen.SBS.HALF,"label":"Half-width SBS"}]},Vector2.ZERO,.922,.076)
+	if screen.sbs:
+		_caption(I18n.t("Swap eyes"),Vector2(-.452,-.122),19)
+		fields.field(null,{"key":"swap_eyes","value":screen.swap_eyes,"switch":true,"choices":[],"hint":"Swap eyes"},Vector2(.402,-.122),.111,.064)
 
 func _settings() -> void:
+	if tab == SBS_TAB:
+		_sbs_settings()
+		return
 	_set_backdrop(Vector2(1.22,.81))
 	_glyph(1,"back",Vector2(-.529,.333),.083,true,I18n.t("Back"))
 	_caption(I18n.t("Settings"),Vector2(-.45,.333),24)
@@ -1470,24 +1644,25 @@ func _settings() -> void:
 		var width := .263 if i in [1,2] else .18
 		_button(98 if i==4 else 90+i,I18n.t(TABS[i]),Vector2(x_tab+width*.5,.213),Vector2(width,.082),true,"",tab==i)
 		x_tab += width+.015
-	fields.begin("pc_%d" % tab)
+	fields.begin("pc_quality_%d" % profile if tab == 0 else "pc_%d" % tab)
 	match tab:
 		4: _window_fields()
 		0:
-			_caption(I18n.t("Next connection"),Vector2(-.55,.112))
-			_caption("%d Mbps   ·   60 fps" % RATES[profile],Vector2(.185,.112),18,true)
+			_button(76,I18n.t("Screen style"),Vector2(.249,.333),Vector2(.385,.075),not screen.matte,"ambient_light")
+			_caption(I18n.t("Next connection"),Vector2(-.55,.122),18)
+			_caption("60 fps",Vector2(.42,.122),17,true)
 			var lift: bool = QiyuController.runtime
-			var order := [1,0,2,3]
-			for j in 4:
-				var i: int = order[j]
-				_row(10+i,PROFILES[i],(j-1.5)*.284,.025,.264,profile==i)
+			Setup.profile_row(self,self,10,Vector2(0,.046),1.11)
+			var spacing := .079 if lift else .09
+			_field("Target bitrate",Setup.bitrate_row(self),-.038)
 			_field("Left mouse button",{"key":"mouse_left","value":_mouse_left,"choices":[
-				{"value":"trigger_click","label":"Trigger"},{"value":"ax_button","label":"A/X"}]},-.068 if lift else -.081)
+				{"value":"trigger_click","label":"Trigger"},{"value":"ax_button","label":"A/X"}]},-.038-spacing)
+			_field("Stick up/down",{"key":"stick_y","value":_stick_y,"choices":[
+				{"value":"wheel","label":"Mouse wheel"},{"value":"arrows","label":"Up/down keys"}]},-.038-2*spacing)
 			# Only the QIYU factory runtime draws the stream through this decode.
-			if lift: _field(QiyuController.SHADOW_LIFT_TITLE,QiyuController.shadow_lift_choice(),-.148)
-			_button(76,I18n.t("Screen style"),Vector2(0,-.233 if lift else -.18),Vector2(1.11,.08),not screen.matte,"ambient_light")
-			set_label_size(_line(I18n.t(_matte_hint() if screen.matte else _mouse_hint()),-.305 if lift else -.276),18)
-			var help := _line(_window_hint(),-.352 if lift else -.337)
+			if lift: _field(QiyuController.SHADOW_LIFT_TITLE,QiyuController.shadow_lift_choice(),-.038-3*spacing)
+			set_label_size(_line(I18n.t(_matte_hint() if screen.matte else _mouse_hint()),-.337 if lift else -.293),17 if lift else 18)
+			var help := _line(_window_hint(),-.376 if lift else -.35)
 			set_label_size(help,16)
 			help.modulate = MUTED
 		1:
@@ -1568,8 +1743,12 @@ func _keyboard_setting() -> String:
 	return "keyboard_" + address.sha256_text()
 
 func _open_keyboard() -> void:
-	if state != "controls" or screen.matte: return
+	if state not in ["controls","live"] or screen.matte: return
 	_release_all()
+	_route_devices(false)
+	_legend_until = 0
+	screen.legend("",ui_font())
+	screen.stats_label.hide()
 	dismiss()
 	screen.shade.hide()
 	state = "keyboard"
@@ -1593,6 +1772,7 @@ func _pc_key(operation: String, value: String) -> bool:
 		"close": _live()
 		"layout": _save(_keyboard_setting(),value)
 		"system_keyboard","pinyin":
+			screen.menu_shortcut.dismiss()
 			ChineseInput.close("pc")
 			entry.begin("pc","",512,Callable(),_submit_text,Callable(),_keyboard_active,operation == "system_keyboard")
 		"text","paste":
@@ -1655,6 +1835,7 @@ func _activate(target: int) -> void:
 			_probe({"ip":ip, "port":47989 if port.is_empty() else int(port) if port.is_valid_int() else 0})
 		25: _command("forget" if state=="forget" else "pair", endpoint)
 		60:
+			if screen.sbs: return
 			# Same toggle as WebBrowserWindow.toggle_focus().
 			if screen.crop == Screen.FULL: _pick()
 			else: _restore_desktop()
@@ -1672,6 +1853,9 @@ func _activate(target: int) -> void:
 				# Keep the current app page when cancelling the confirmation.
 				state = "quit_apps"
 				refresh()
+		SBS_BUTTON:
+			tab = SBS_TAB
+			_panel("settings")
 		68: _mode(1-screen.layout,screen.matte)
 		74: _mode(screen.layout,not screen.matte)
 		75: tab = 0; _panel("settings")
@@ -1705,7 +1889,7 @@ func _activate(target: int) -> void:
 			elif tab == 2: _mode(screen.layout,target==95,true)
 		69: _finish_pick(true)
 		_:
-			if target in range(10,14): profile = target-10; _save("profile",profile); refresh()
+			if target-10 in PROFILE_ORDER: profile = target-10; _save("profile",profile); refresh()
 			elif target in range(80,80+SITES.size()):
 				_copied = target-80
 				_copy_site(SITES[_copied][1])

@@ -27,6 +27,14 @@ func capture(menu: Node, uri: String) -> void:
 			"from_first": menu._cloud_page == 0, "location": Location.capture(menu, {})}
 	elif menu.section == menu.Section.MEDIA_SERVER:
 		var browser: RefCounted = menu.server_browser
+		var episode: Dictionary = browser.episodes.playback_episode()
+		if episode.get("uri") == uri:
+			# Only the independent season scan may extend this queue. Never
+			# append the next page of the library, search or history underneath.
+			context = {"type":"server", "server_id":browser.server.id, "episode":episode, "query":{}}
+			if browser.episodes.identified(episode):
+				context.query = {"mode":"episode_queue", "series_id":episode.series_id, "season_id":episode.season_id}
+			return
 		if browser.loaded_page <= 0 or browser.detail.get("parts", []).any(func(item): return item.get("uri", "") == uri): return
 		context = {"type": "server", "server_id": str(browser.server.get("id", "")),
 			"query": browser.query.duplicate(true), "next": browser.loaded_page + 1 if not browser.end_reached else -1,

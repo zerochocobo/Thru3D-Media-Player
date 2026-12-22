@@ -1,0 +1,277 @@
+extends RefCounted
+## PC transport for the same library_menu, account_panel and media_server_browser contracts.
+## Never put resolved URLs, service responses, headers or passwords in public rows.
+const Shared := preload("res://pcvr/services.gd")
+const MediaUri := preload("res://scripts/media_uri.gd")
+const Videos := preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS
+const Images := preload("res://pcvr/files.gd").IMAGE_EXTENSIONS
+const Subtitles := preload("res://pcvr/captions.gd").CODECS
+const CAP := {"navigation":["libraries"], "search":true, "sorts":["title","created_at"],
+	"facets":[], "filters":["watched"], "favorite_scope":"server", "home_layout":"libraries", "artwork":false}
+const ERROR := {"state":"error", "error":"Server unavailable"}
+
+static func valid_part(value: String) -> bool:
+	if value.is_empty() or value.length() > 255 or value.strip_edges() != value or value.ends_with("."): return false
+	for ch in value:
+		if ch.unicode_at(0) < 32 or ch in ['"',":","/","\\","<",">","|","?","*"]: return false
+	return true
+
+static func safe_path(path: String) -> bool:
+	if path.length() > 8192: return false
+	for part in path.split("/"):
+		if not valid_part(part): return false
+	return true
+
+static func valid_host(host: String) -> bool:
+	return valid_part(host) \
+		and not host.contains("@") and not host.contains(" ") and not host.contains("%") and not host.contains("#")
+
+static func media(a: Dictionary,q: Dictionary,service: RefCounted = null) -> Dictionary:
+	var session: RefCounted = service if service else Shared.new()
+	return session.send({"op":"media","account":a,"query":q})
+
+static func endpoint(form: Dictionary) -> String:
+	if form.provider != "webdav": return media(form,{"action":"endpoint"}).get("url","")
+	var raw: String = form.base.strip_edges()
+	if not raw.contains("://"): raw = "https://" + raw
+	var scheme := raw.get_slice("://",0).to_lower()
+	if scheme not in ["http","https"] or raw.count("://") != 1 or raw.contains("?") or raw.contains("#") or raw.contains("\\"): return ""
+	var rest := raw.get_slice("://",1)
+	var authority := rest.get_slice("/",0)
+	var host := authority.get_slice(":",0)
+	var port := authority.get_slice(":",1) if authority.contains(":") else str(form.port)
+	if authority.count(":") > 1 or not valid_host(host): return ""
+	if not port.is_empty():
+		if not port.is_valid_int() or int(port) < 1 or int(port) > 65535: return ""
+		host += ":" + str(int(port))
+	var path := rest.substr(authority.length()).trim_suffix("/")
+	if not path.is_empty():
+		path = MediaUri.decode_path(path.trim_prefix("/"))
+		if not safe_path(path): return ""
+		path = "/" + encoded(path)
+	return scheme + "://" + host + path
+
+static func encoded(path: String) -> String:
+	var parts := path.split("/")
+	for i in parts.size(): parts[i] = parts[i].uri_encode()
+	return "/".join(parts)
+
+static func headers(a: Dictionary) -> String:
+	if a.provider == "webdav":
+		if a.username.is_empty(): return ""
+		return "Authorization: Basic " + Marshalls.utf8_to_base64(a.username + ":" + a.password) + "\r\n"
+	return ""
+
+static func login(a: Dictionary,service: RefCounted = null) -> Dictionary:
+	if a.provider != "webdav": return media(a,{"action":"login"},service).get("account",{})
+	a.url = endpoint(a)
+	if a.url.is_empty(): return {}
+	if a.name.is_empty(): a.name = a.url.get_slice("/",2)
+	return a if dav(a,"/"+a.id,false).get("state")=="ready" else {}
+
+static func _cover(bytes: PackedByteArray, width := 1024) -> Dictionary:
+	if bytes.size() < 16 or bytes.size() > 8388608: return ERROR
+	var image := Image.new()
+	var rc := ERR_INVALID_DATA
+	if bytes[0] == 0xff and bytes[1] == 0xd8: rc = image.load_jpg_from_buffer(bytes)
+	elif bytes[0] == 0x89 and bytes[1] == 0x50: rc = image.load_png_from_buffer(bytes)
+	elif bytes.slice(8,12).get_string_from_ascii() == "WEBP": rc = image.load_webp_from_buffer(bytes)
+	if rc != OK or image.is_empty(): return ERROR
+	width = clampi(width,64,2048)
+	if image.get_width() > width or image.get_height() > width*1.5:
+		var scale := minf(float(width) / image.get_width(),width*1.5 / image.get_height())
+		image.resize(maxi(1,roundi(image.get_width()*scale)),maxi(1,roundi(image.get_height()*scale)))
+	return {"image":image}
+
+static func server(a: Dictionary,q: Dictionary,service: RefCounted = null) -> Dictionary:
+	if a.get("kind")!="server": return ERROR
+	var value: Dictionary = media(a,q,service)
+	if value.is_empty(): return ERROR
+	if value.get("state")=="error": return value
+	if q.action=="cover": return _cover(Marshalls.base64_to_raw(value.get("image","")),int(q.get("max_width",1024)))
+	if q.action=="preview" and value.has("pc_cell"):
+		var rect: Array = value.pc_cell
+		var sheet := Image.new()
+		if rect.size()!=4 or sheet.load_jpg_from_buffer(Marshalls.base64_to_raw(value.image))!=OK: return ERROR
+		var crop := Rect2i(int(rect[0]),int(rect[1]),int(rect[2]),int(rect[3]))
+		if not crop.has_area() or not Rect2i(Vector2i.ZERO,sheet.get_size()).encloses(crop): return ERROR
+		value.image = Marshalls.raw_to_base64(sheet.get_region(crop).save_jpg_to_buffer(0.94))
+		value.erase("pc_cell")
+	value.state = "ready"
+	return value
+
+static func directory_entry(path: String, name: String, folder: bool, uri: String, size: int, subtitle: bool, remote := false) -> Dictionary:
+	if remote:
+		if name in ["",".",".."] or name.contains("/") or name.contains("\\") or name.length() > 1024: return {}
+	elif not valid_part(name): return {}
+	var row := {"id":path, "title":name, "container":folder, "can_delete":false, "can_rename":false}
+	if not folder:
+		var ext := name.get_extension().to_lower()
+		if subtitle and not Subtitles.has(ext): return {}
+		row.kind = "subtitle" if subtitle else preload("res://pcvr/files.gd").media_kind(name)
+		if row.kind.is_empty(): return {}
+		row.size = size
+		row.uri = uri
+	return row
+
+static func listed(rows: Array) -> Dictionary:
+	rows.sort_custom(func(a,b):
+		if a.container != b.container: return a.container
+		return str(a.title).naturalnocasecmp_to(str(b.title)) < 0)
+	return {"state":"ready","entries":rows, "total":rows.size()}
+
+static func share_error(status: int) -> Dictionary:
+	match status:
+		1219: return {"state":"error","error":"Windows is connected to this server with another account"}
+		5,86,1326,1909,1331: return {"state":"error","auth_required":true,"error":"Check the SMB account and permissions"}
+		53,67: return {"state":"error","error":"SMB server or share not found"}
+	return ERROR.duplicate()
+
+static func smb_root(a: Dictionary, relative: String, failure: Dictionary = {}) -> String:
+	if a.get("kind") != "smb" or not safe_path(a.host) or not valid_host(a.host.get_slice("/",0)): return ""
+	if not relative.is_empty() and not safe_path(relative): return ""
+	var root := "//" + str(a.host)
+	var full := root if relative.is_empty() else root + "/" + relative
+	var share := full.get_slice("/",3)
+	if not a.user.is_empty():
+		var network = ClassDB.instantiate("PcvrStorage")
+		var target := "\\\\" + full.get_slice("/",2) + "\\" + ("IPC$" if share.is_empty() else share)
+		var status := int(network.connect_share(target,a.user,a.password))
+		if status!=0:
+			failure.merge(share_error(status),true)
+			return ""
+	return full
+
+static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
+	var failure := {}
+	var root := smb_root(a,path,failure)
+	if root.is_empty(): return ERROR if failure.is_empty() else failure
+	var rows := []
+	if root.count("/") == 2:
+		var network = ClassDB.instantiate("PcvrStorage")
+		for name in network.shares(root.replace("/","\\")):
+			if valid_part(name): rows.append(directory_entry(name,name,true,"",0,false))
+		return listed(rows) if not rows.is_empty() else ERROR
+	var storage = ClassDB.instantiate("PcvrStorage")
+	var folder := DirAccess.open(root)
+	if not folder or folder.list_dir_begin() != OK: return ERROR
+	var name := folder.get_next()
+	while not name.is_empty():
+		var relative := name if path.is_empty() else path + "/" + name
+		var row := directory_entry(relative,name,folder.current_is_dir(),"smb://" + a.id + "/" + relative,0,subtitle)
+		if not row.is_empty():
+			if not row.container:
+				var file := root.path_join(name)
+				row.size = maxi(0,FileAccess.get_size(file))
+				if not subtitle and storage.has_method("file_stamp"):
+					row.modified = FileAccess.get_modified_time(file)*1000
+					row._stamp = storage.file_stamp(file)
+					row.can_delete = not row._stamp.is_empty()
+					row.can_rename = row.can_delete
+			rows.append(row)
+		if rows.size() > 10000:
+			folder.list_dir_end()
+			return {"state":"error","error":"Too many files in this folder"}
+		name = folder.get_next()
+	folder.list_dir_end()
+	return listed(rows)
+
+static func dav_time(value: String) -> int:
+	var fields := value.strip_edges().split(" ",false)
+	if fields.size()!=6 or fields[5]!="GMT": return 0
+	var month := ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].find(fields[2])+1
+	var clock := fields[4].split(":")
+	if month==0 or clock.size()!=3: return 0
+	for item in [fields[1],fields[3],clock[0],clock[1],clock[2]]:
+		if not str(item).is_valid_int() or str(item).length()>4: return 0
+	var day := int(fields[1])
+	var year := int(fields[3])
+	if year<1970 or year>9999 or day<1 or day>31 or int(clock[0]) not in range(24) or int(clock[1]) not in range(60) or int(clock[2]) not in range(60): return 0
+	return Time.get_unix_time_from_datetime_dict({"year":year,"month":month,"day":day,
+		"hour":int(clock[0]),"minute":int(clock[1]),"second":int(clock[2])})*1000
+
+static func dav(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
+	if a.get("kind") != "cloud" or (path != "/" + a.id and not path.begins_with("/" + a.id + "/")): return ERROR
+	var relative := path.trim_prefix("/" + a.id).trim_prefix("/")
+	if not relative.is_empty() and not safe_path(relative): return ERROR
+	var url := str(a.url) + "/" + (encoded(relative) + "/" if not relative.is_empty() else "")
+	var http = ClassDB.instantiate("PcvrStorage")
+	var response: Dictionary = http.request(url,headers(a) + "Depth: 1\r\nContent-Type: application/xml\r\n","PROPFIND",
+		'<propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/></prop></propfind>')
+	if not response.has("body") or response.code != 207: return ERROR
+	var parser := XMLParser.new()
+	if parser.open_buffer(response.body) != OK: return ERROR
+	var prefix := MediaUri.decode_path(url.substr(url.find("/",url.find("://") + 3)))
+	var rows := []
+	var field := ""
+	var href := ""
+	var modified := 0
+	var size := 0
+	var folder := false
+	var complete := false
+	while parser.read() == OK:
+		match parser.get_node_type():
+			XMLParser.NODE_ELEMENT:
+				field = parser.get_node_name().get_slice(":",parser.get_node_name().count(":")).to_lower()
+				if field == "response":
+					href = ""
+					modified = 0
+					size = 0
+					folder = false
+				elif field == "collection": folder = true
+			XMLParser.NODE_TEXT:
+				if field == "href": href = parser.get_node_data().strip_edges()
+				elif field == "getcontentlength": size = int(parser.get_node_data())
+				elif field == "getlastmodified": modified = dav_time(parser.get_node_data())
+			XMLParser.NODE_ELEMENT_END:
+				field = ""
+				var tag := parser.get_node_name().to_lower()
+				if tag.ends_with("multistatus"): complete = true
+				if tag != "response" and not tag.ends_with(":response"): continue
+				if href.begins_with(url): href = prefix.uri_encode().replace("%2F","/") + href.substr(url.length())
+				var full := MediaUri.decode_path(href).trim_suffix("/")
+				if not full.begins_with(prefix): continue
+				var name := full.substr(prefix.length())
+				if not valid_part(name): continue
+				var id := path + "/" + name
+				var row := directory_entry(id,name,folder,"cloud://" + encoded(id.trim_prefix("/")),size,subtitle)
+				if not row.is_empty():
+					row.modified = modified
+					rows.append(row)
+	return listed(rows) if complete else ERROR
+
+# The service already parsed both URLs and rejected embedded credentials.
+# Allow same-origin streams. For alternate origins require standard HTTPS,
+# and keep LAN aliases and literal addresses on the selected server.
+static func direct_media(resolved: Dictionary) -> String:
+	var url := str(resolved.get("direct",""))
+	var server := str(resolved.get("url",""))
+	if url.is_empty() or server.is_empty(): return ""
+	for ch in ["@", "\\", "\r", "\n", "#"]:
+		if url.contains(ch): return ""
+	var authority := url.get_slice("/",2).get_slice("?",0).to_lower()
+	if authority.is_empty(): return ""
+	if url.get_slice("/",0)==server.get_slice("/",0) and authority==server.get_slice("/",2).to_lower(): return url
+	if not url.begins_with("https://"): return ""
+	var host := authority.trim_suffix(":443").trim_suffix(".")
+	if host.contains(":") or host.is_valid_ip_address() or not host.contains("."): return ""
+	if host.get_extension() in ["lan","local","localhost","internal","localdomain","home","arpa","intranet"]: return ""
+	return url
+
+static func resolve(a: Dictionary, uri: String, service: RefCounted = null) -> Dictionary:
+	if a.is_empty(): return {}
+	var scheme := str(uri.get_slice("://",0))
+	var prefix := scheme + "://" + str(a.id) + "/"
+	if not uri.begins_with(prefix): return {}
+	var relative := uri.substr(prefix.length())
+	if scheme == "smb":
+		var local := smb_root(a,relative)
+		return {"file":local} if not local.is_empty() and FileAccess.file_exists(local) else {}
+	if scheme == "cloud" and a.kind == "cloud":
+		var path := MediaUri.decode_path(relative)
+		if not safe_path(path): return {}
+		return {"url":a.url + "/" + encoded(path), "headers":headers(a)}
+	if scheme == "medialib" and a.kind == "server" and relative.begins_with("scene/"):
+		var stream := media(a,{"action":"stream","uri":uri},service)
+		return stream if not str(stream.get("url","")).is_empty() else {}
+	return {}

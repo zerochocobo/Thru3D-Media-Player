@@ -1269,6 +1269,37 @@ test('paused video readiness updates on track arrival and resize without a playb
   assert.equal(v.playCalls || 0, 0);
 });
 
+test('Bilibili 8K binds a redirected audio GET to this part and keeps only destination headers', () => {
+  const page = 'https://www.bilibili.com/video/BV1234567890/';
+  const state = {cid:123,videoData:{bvid:'BV1234567890',aid:1,pages:[{page:1,cid:123,duration:100}]}};
+  const f = fixture(1, true, {page,scripts:[{textContent:'window.__INITIAL_STATE__='+JSON.stringify(state)+';'}]});
+  const v = f.videos[0]; v.videoWidth = 8192; v.videoHeight = 4096; v.paused = true;
+  f.native.onMessage.fire({action:'network_policy',bilibili:true}); f.flush();
+  const video = 'https://cdn.test/123-127.m4s';
+  const original = 'https://dispatch.bilivideo.com/upgcxcode/23/01/123/123-30280.m4s?q=1';
+  const target = 'https://edge.test:9443/v1/resource/upgcxcode/23/01/123/123-30280.m4s?q=2';
+  const data = {id:'BV1234567890',page,part:1,cid:'123',duration:100,
+    video:[{id:127,width:8192,height:4096,urls:[video]}],audio:[{urls:[original]}]};
+  const audio = {kind:'file',original_url:original,url:target,bilibili_http_status:206,at:f.clock.now,headers:{referer:page}};
+  const send = candidates => {
+    f.network.onMessage.fire({type:'network',page,bilibili:[data],candidates}); f.flush();
+    return f.report()[0];
+  };
+  const picture = {kind:'file',url:video,at:f.clock.now};
+  for (const invalid of [{original_url:original+'x'}, {url:target.replaceAll('123','456')},
+    {url:target.replace('https:', 'http:')}, {bilibili_http_status:302}, {kind:'segment'}, {at:f.clock.now-1800001}]) {
+    assert.equal(send([picture,{...audio,...invalid}]).bilibili_ready,false,JSON.stringify(invalid));
+  }
+  const bound = send([picture,audio]);
+  assert.equal(bound.bilibili_ready,true);
+  assert.ok(bound.bilibili.audio[0].urls.includes(target));
+  assert.deepEqual(bound.network[1],audio);
+  assert.deepEqual(data.audio[0].urls,[original]);
+  assert.equal(send([]).bilibili_ready,true);
+  v.currentSrc='blob:new'; v.emit('loadstart'); f.flush();
+  assert.equal(f.report()[0].bilibili_ready,false);
+});
+
 test('Bilibili webpage button selects the verified owner and retires its click after source replacement',()=>{
   const page='https://www.bilibili.com/video/BV1234567890/';
   const state={cid:123,videoData:{bvid:'BV1234567890',aid:1,pages:[{page:1,cid:123,duration:100}]}};
@@ -1412,6 +1443,58 @@ test('Bilibili return writes only the exact original media and keeps a delayed a
   f.native.onMessage.fire(command);assert.equal(video.currentTime,55);assert(video.paused);
   video.play();assert(video.paused);
   f.emit('pointerdown',{isTrusted:true});video.play();assert(!video.paused);
+});
+test('Bilibili can append vd_source to a paused page between Beta handoff and return',()=>{
+  const {f,video,command}=returnBiliFixture();
+  video.pause();video.played={length:0};video.currentTime=0;
+  f.native.onMessage.fire({action:'pause_media',token:7});
+  f.location.href=pageBili+'?vd_source='+'a'.repeat(32);
+  f.native.onMessage.fire({action:'suspend',keep_pause:true,pause_token:7});
+  assert.equal(f.native.messages.at(-1).pause_token,7);
+  f.native.onMessage.fire({action:'resume'});
+  f.native.onMessage.fire({action:'release_pause_media',token:7,play:false});
+  f.native.onMessage.fire(command);
+  assert.equal(video.currentTime,55);assert(video.paused);assert(!video.playCalls);
+  video.currentTime=59;video.emit('seeked');
+  assert.equal(video.currentTime,55);
+  f.emit('pointerdown',{isTrusted:true});video.play();assert(!video.paused);
+});
+test('Bilibili source tag cannot mask a new page, extra parameters or a user seek',()=>{
+  for(const extra of ['&p=2','&t=4','&vd_source=again','#other']){
+    const {f,video,command}=returnBiliFixture();
+    f.location.href=pageBili+'?vd_source=abc'+extra;
+    f.native.onMessage.fire(command);assert.equal(video.currentTime,3);
+  }
+  const {f,video,command}=returnBiliFixture();
+  video.pause();video.played={length:0};
+  f.native.onMessage.fire(command);
+  f.emit('pointerdown',{isTrusted:true});video.currentTime=12;video.emit('seeked');
+  assert.equal(video.currentTime,12);
+});
+test('Bilibili restores a never-played retained video while track evidence is unavailable',()=>{
+  const {f,video,command}=returnBiliFixture();
+  video.pause();video.currentTime=0;
+  f.native.onMessage.fire({action:'pause_media',token:7});
+  f.native.onMessage.fire({action:'suspend',keep_pause:true,pause_token:7});
+  // Expire the request evidence while preserving the exact DOM video and size.
+  f.clock.now+=1801000;
+  f.native.onMessage.fire({action:'resume'});
+  f.native.onMessage.fire({action:'release_pause_media',token:7,play:false});
+  assert.equal(f.report()[0].bilibili_ready,false);
+  f.native.onMessage.fire(command);
+  assert.equal(video.currentTime,55);assert(video.paused);assert(!video.playCalls);
+  assert.equal(f.report()[0].bilibili_ready,false);
+  video.play();assert(video.paused);
+  f.emit('pointerdown',{isTrusted:true});video.play();assert(!video.paused);
+});
+test('Bilibili cold return never follows a replaced source or a changed part',()=>{
+  for(const change of [v=>v.currentSrc='blob:new',v=>v.emit('loadstart'),v=>v.emit('encrypted'),
+      v=>v.mediaKeys={},v=>v.isConnected=false,(_,c)=>c.part=2,(_,c)=>c.cid='999']) {
+    const {f,video,command}=returnBiliFixture();
+    video.pause();video.currentTime=0;f.clock.now+=1801000;
+    change(video,command);f.native.onMessage.fire(command);
+    assert.equal(video.currentTime,0);assert(video.paused);
+  }
 });
 test('Bilibili return rejects changed part, episode, document, source, element, epoch and protection',()=>{
   for(const [field,value] of [['id','99'],['epoch',99],['source','blob:other'],['page',pageBili+'?p=2'],['content','BV0987654321'],['cid','124'],['part',2],['ep','9'],['time',NaN]]) {

@@ -13,9 +13,11 @@ uniform vec4 keep_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform vec4 content_rect = vec4(0.0, 0.0, 1.0, 1.0);
 #include "res://shaders/video_coordinates.gdshaderinc"
 
+uniform vec3 size_shift = vec3(0.0);
 void vertex() {
 	eye_index = int(VIEW_INDEX);
 	media_direction = VERTEX;
+	VERTEX += eye_index == 0 ? -size_shift : size_shift;
 }
 
 void fragment() {

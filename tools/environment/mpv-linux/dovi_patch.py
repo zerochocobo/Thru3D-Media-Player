@@ -1,4 +1,4 @@
-"""Reproducible, Profile-5-only additions to the pinned hardware/render path."""
+"""Reproducible Dolby Vision additions to the pinned hardware/render path."""
 import difflib
 import hashlib
 import json
@@ -11,6 +11,49 @@ HEADERS = ROOT / "native/mpv/dovi"
 
 
 def apply_mpv_dovi(edited, replace):
+    # A second decoder in mpv's generic pairing filter competes for the
+    # same Android Surface and cannot feed vo_libmpv's exported AImage.
+    # Only skip virtual tracks for the opted-in player instance.
+    for p, anchor, addition in (
+        ("options/options.h", "    bool property_print_help;\n", "    bool quest_fel;\n"),
+        ("options/options.c", '    {"terminal", OPT_BOOL(use_terminal), .flags = M_OPT_PRE_PARSE | UPDATE_TERM},\n',
+         '    {"quest-fel", OPT_BOOL(quest_fel)},\n'),
+        ("demux/dovi_split.c", '#include "demux.h"\n',
+         '#include "options/m_config_core.h"\n#include "options/options.h"\n'),
+    ):
+        edited[p] = replace(edited[p], anchor, anchor + addition)
+    p = "demux/dovi_split.c"
+    anchor = '    const AVBitStreamFilter *def = av_bsf_get_by_name("dovi_split");\n'
+    edited[p] = replace(edited[p], anchor,
+        '    struct m_config_cache *cache = m_config_cache_alloc(NULL, demuxer->global, &mp_opt_root);\n'
+        '    bool quest_fel = ((struct MPOpts *)cache->opts)->quest_fel;\n'
+        '    talloc_free(cache);\n'
+        '    if (quest_fel)\n'
+        '        return NULL; // Thru3D receives the original BL + EL packet in MediaCodec.\n\n' + anchor)
+    edited["demux/quest_fel_group.h"] = (HEADERS / "quest_fel_group.h").read_text()
+    p = "demux/demux_lavf.c"
+    s = edited[p]
+    anchor = 'typedef struct lavf_priv {\n'
+    s = replace(s, anchor, '#include "quest_fel_group.h"\n\n' + anchor +
+                '    struct quest_fel_group *quest_fel;\n')
+    anchor = '        st->discard = selected ? AVDISCARD_DEFAULT : AVDISCARD_ALL;\n'
+    s = replace(s, anchor,
+        '        if (priv->quest_fel && st == priv->quest_fel->el) {\n'
+        '            struct sh_stream *bl = priv->streams[priv->quest_fel->bl->index]->sh;\n'
+        '            selected = bl && demux_stream_is_selected(bl);\n'
+        '        }\n' + anchor)
+    anchor = '    // Group storage is attached to the BL so its lifetime tracks the demuxer.\n'
+    s = replace(s, anchor,
+        '    if (priv->quest_fel && el_st == priv->quest_fel->el) {\n'
+        '        el_sh->dependent_track = true;\n'
+        '        return; // Already paired by the packet reader.\n'
+        '    }\n\n' + anchor)
+    anchor = '    add_new_streams(demuxer);\n    build_editions(demuxer);\n'
+    s = replace(s, anchor, '    priv->quest_fel = quest_fel_group_open(demuxer, avfc);\n' + anchor)
+    s = replace(s, '    int r = av_read_frame(priv->avfc, pkt);\n',
+                '    int r = quest_fel_read(priv->quest_fel, priv->avfc, pkt);\n')
+    anchor = '    TA_FREEP(&priv->pending_pkt);\n    for (int n = 0; n < priv->num_streams; n++) {\n'
+    edited[p] = replace(s, anchor, '    quest_fel_group_reset(priv->quest_fel);\n' + anchor)
     p = "video/out/opengl/common.c"
     edited[p] = replace(edited[p], '            DEF_FN(Uniform3f),\n',
                         '            DEF_FN(Uniform3f),\n            DEF_FN(Uniform4f),\n')
@@ -126,7 +169,13 @@ def create_ffmpeg_patch():
                 '        ret = ff_decode_get_packet(avctx, &s->buffered_pkt);\n'
                 '        if (ret >= 0) {\n'
                 '            ret = quest_dovi_packet(&s->quest_dovi, avctx, &s->buffered_pkt);\n'
-                '            if (ret < 0)\n                return ret;\n        }\n')
+                '            if (ret < 0)\n                return ret;\n        }\n'
+                '        if (s->quest_dovi.enabled == 3)\n'
+                '            ret = quest_fel_delay(&s->quest_dovi, &s->buffered_pkt, ret);\n')
+    anchor = 'static const AVOption ff_mediacodec_vdec_options[] = {\n'
+    s = replace(s, anchor, anchor +
+                '    { "quest_fel_session", "Thru3D Profile 7 enhancement stream identifier",\n'
+                '            OFFSET(quest_dovi.fel_session), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, VD },\n')
     s = replace(s, '    ff_mediacodec_dec_flush(avctx, s->ctx);\n',
                 '    quest_dovi_flush(&s->quest_dovi);\n    ff_mediacodec_dec_flush(avctx, s->ctx);\n')
     edited[p] = s
@@ -148,7 +197,7 @@ def create_ffmpeg_patch():
         "base_files_sha256": {p: sha(s.encode()) for p, s in original.items()},
         "patched_files_sha256": {p: sha(s.encode()) for p, s in edited.items()},
         "patch_sha256": sha(patch.encode()),
-        "scope": "HEVC MediaCodec Dolby Vision Profile 5 RPU only; other profiles unchanged",
+        "scope": "HEVC MediaCodec Dolby Vision Profile 5, 20 and opt-in Profile 7 enhancement stream",
     }
     (patch_dir / "dovi-rpu-manifest.json").write_text(json.dumps(record, indent=2) + '\n', encoding="utf-8")
 

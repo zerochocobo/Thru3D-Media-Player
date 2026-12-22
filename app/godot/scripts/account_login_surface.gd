@@ -3,13 +3,16 @@ extends Node3D
 const AppTeardown := preload("res://scripts/app_teardown.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
-const HOLE := preload("res://shaders/web_browser_hole.gdshader")
+const BrowserSurface := preload("res://scripts/web_browser_surface.gd")
+const ATTACH_TIMEOUT_MS := 3000
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var target: WeakRef
 var bridge: JavaClass
 var layer: RefCounted
 var hole: MeshInstance3D
+var _hole_material: ShaderMaterial
+var _attach_deadline := 0
 var identity := ""
 var generation := 0
 var attached := false
@@ -32,9 +35,12 @@ func _ready() -> void:
 	xr.session_stopping.connect(_release)
 	xr.session_loss_pending.connect(_release)
 	xr.instance_exiting.connect(_release)
+	_setup_hole()
+
+func _setup_hole() -> void:
 	hole = MeshInstance3D.new(); hole.mesh = QuadMesh.new()
-	var material := ShaderMaterial.new(); material.shader = HOLE; material.render_priority = 25
-	hole.material_override = material; hole.visible = false; add_child(hole)
+	_hole_material = ShaderMaterial.new(); _hole_material.shader = BrowserSurface.HOLE; _hole_material.render_priority = 25
+	hole.material_override = _hole_material; hole.visible = false; hole.set_meta("menu_overlay_own", true); add_child(hole)
 	set_meta("menu_eye_buffer", true)
 
 func _release() -> bool:
@@ -74,23 +80,36 @@ func _process(_delta: float) -> void:
 		layer = Page.new() if page else Layer.new(); pixels = desired; identity = next_id
 		if not layer.create(5, pixels):
 			layer = null; status = "surface_unavailable"; retry_at = Time.get_ticks_msec() + 1000; return
-		if page:
-			# The page keeps updating this material: a menu overlay must not swap in a copy.
-			hole.material_override = layer.material; hole.set_meta("menu_overlay_own", true)
+		# Preserve the producer's live material, including when a new session switches paths.
+		hole.material_override = layer.material if page else _hole_material
 		menu.set_meta("menu_browser_layer", true)
 	if not attached:
-		generation += 1
+		generation = maxi(generation, int(info.get("generation", 0))) + 1
 		attached = bool(bridge.attach(identity, layer.surface, pixels.x, pixels.y, generation))
 		if JavaClassWrapper.get_exception(): attached = false
+		_attach_deadline = Time.get_ticks_msec() + ATTACH_TIMEOUT_MS
 		retry_at = Time.get_ticks_msec() + 100
-	if attached and str(info.get("surface_id", "")) == identity and int(info.get("generation", 0)) == generation and info.get("attached", false):
-		var rect: Rect2 = panel.web_rect()
-		global_transform = menu.global_transform * Transform3D(Basis.IDENTITY, Vector3(rect.get_center().x, rect.get_center().y, 0.007))
-		hole.mesh.size = rect.size
-		hole.visible = layer.present(global_transform, rect.size, panel.web_focus)
+	if _attachment_ready(info, Time.get_ticks_msec()):
+		_present(menu, panel)
 		status = ""
-	else:
-		layer.hide(); hole.visible = false
+
+# attach() only queues a UI-thread request. A Surface invalidated while asleep may
+# be rejected outright or go unacknowledged. Retire it before retrying the same page.
+func _attachment_ready(info: Dictionary, now: int) -> bool:
+	if attached and int(info.get("generation", 0)) == generation and info.get("attached", false): return true
+	layer.hide(); hole.visible = false
+	if not attached or now >= _attach_deadline:
+		if _release(): retry_at = now + 500
+	return false
+
+func _present(menu: Node3D, panel: RefCounted) -> void:
+	BrowserSurface.apply_scene_overlay(hole.material_override, hole.material_override == _hole_material, menu.scene_overlay)
+	var rect: Rect2 = panel.web_rect()
+	global_transform = menu.global_transform * Transform3D(Basis.IDENTITY, Vector3(rect.get_center().x, rect.get_center().y, 0.007))
+	hole.mesh.size = rect.size
+	# OpenXR takes an orthonormal pose and explicit metres, unlike the local hit quad.
+	var size := rect.size * Vector2(global_basis.x.length(), global_basis.y.length())
+	hole.visible = layer.present(global_transform, size, panel.web_focus)
 
 ## Generic OpenXR runtimes (QIYU) may not show the system IME in VR: as in the browser
 ## (web_browser_panel.gd), the player's keyboard types into the focused login field.

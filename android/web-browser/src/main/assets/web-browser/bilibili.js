@@ -16,6 +16,18 @@ const Thru3DBilibili = (() => {
       return { id, part: pgc ? 1 : part, ...(pgc ? { pgc: true } : {}), ...(playlist ? {playlist:true} : {}) };
     } catch (_) { return null; }
   };
+  // Same narrow rule as WebBrowserBilibiliPage.handoffPage. Do not rewrite
+  // the actual page, media URLs or other query fields.
+  const handoffPage = value => {
+    if (!/^https:\/\/www\.bilibili\.com\/video\/(?:BV[A-Za-z0-9]{10}|av[0-9]+)\/?\?/.test(value) ||
+        !value.includes('vd_source=') || !page(value)) return value;
+    const base = value.split('#', 1)[0], at = base.indexOf('?');
+    const fields = base.slice(at + 1).split('&');
+    const source = fields.filter(f => f.split('=', 1)[0] === 'vd_source');
+    if (source.length !== 1 || !/^vd_source=[A-Za-z0-9_-]{1,128}$/.test(source[0])) return value;
+    const rest = fields.filter(f => f !== source[0]);
+    return base.slice(0, at) + (rest.length ? '?' + rest.join('&') : '') + value.slice(base.length);
+  };
   const sameDocumentPage = (a, b) => {
     const x = page(a), y = page(b);
     // SPA navigation keeps the document's original request documentUrl. The caller
@@ -139,6 +151,24 @@ const Thru3DBilibili = (() => {
       return old ? {...track,urls:[...new Set([...old.urls,...track.urls])].slice(-9)} : track;
     });
     return JSON.stringify(result).length <= 96 * 1024 ? result : current;
+  };
+  // A playurl entry can be a 302 dispatcher. Bind only the successful final GET
+  // from that exact request chain, never a similar filename seen elsewhere.
+  // The network record (including headers) stays keyed to the final URL.
+  const bindRedirects = (data, requests) => {
+    const redirects = requests.filter(r => r.kind === 'file' && r.original_url && r.original_url !== r.url &&
+      [200, 206].includes(r.bilibili_http_status) && mediaCid(r.url) === data.cid && address(r.url, data.cid));
+    if (!redirects.length) return data;
+    const declared = new Set([...data.video, ...data.audio].flatMap(t => t.urls));
+    const bind = track => {
+      const targets = redirects.filter(r => track.urls.includes(r.original_url) && !declared.has(r.url))
+        .map(r => r.url);
+      if (!targets.length) return track;
+      const urls = [...new Set([...targets, ...track.urls])].slice(0, 9);
+      return {...track, urls};
+    };
+    const bound = {...data, video:data.video.map(bind), audio:data.audio.map(bind)};
+    return JSON.stringify(bound).length <= 96 * 1024 ? bound : data;
   };
   // Scheduling hint only: wait for both observed tracks before pausing a loading
   // player. Native validation still checks the complete pair after the pause.
@@ -313,6 +343,6 @@ const Thru3DBilibili = (() => {
       return {room, quality, url:info.playurl, page:href, stream};
     } catch (_) { return null; }
   };
-  return { page, sameDocumentPage, view, viewIdentity, sameIdentity, mediaCid, address, normalize, normalizePgc, merge, ready, episode, initial, initialStatus: () => initialStatus,
+  return { page, handoffPage, sameDocumentPage, view, viewIdentity, sameIdentity, mediaCid, address, normalize, normalizePgc, merge, bindRedirects, ready, episode, initial, initialStatus: () => initialStatus,
     liveRoom, livePlaylist, liveRendition, livePlaylistBody, liveDeclaration };
 })();

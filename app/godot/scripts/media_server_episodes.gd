@@ -30,6 +30,56 @@ var _confirm := {}
 func _init(owner: RefCounted) -> void:
 	_owner = weakref(owner)
 
+func needs_identity(node: Dictionary) -> bool:
+	return browser.server.get("provider") == "emby" and node.get("recent_source") == "local" and not node.has("type")
+
+## Freeze the selected file, not the list being browsed. The latter can be a
+## history, a search, or even the history behind a different "Latest" card.
+func playback_episode() -> Dictionary:
+	var selected: Dictionary = browser.selection
+	if browser.server.get("provider") != "emby": return {}
+	if selected.get("type") != "Episode" and not needs_identity(selected): return {}
+	var uri := str(selected.get("uri", ""))
+	if not uri.begins_with("medialib://" + str(browser.server.id) + "/scene/"): return {}
+	if browser.detail.get("parts", []).any(func(part): return part.get("id") == selected.get("id")): return {}
+	var episode := {}
+	for key in ["id", "uri", "title", "kind", "type", "series_id", "season_id", "episode_number", "source_id", "basename", "video_3d_format", "duration_ms"]:
+		if selected.has(key): episode[key] = selected[key]
+	return episode
+
+static func identified(episode: Dictionary) -> bool:
+	return int(episode.get("episode_number", 0)) > 0 and not str(episode.get("series_id", "")).is_empty() and not str(episode.get("season_id", "")).is_empty()
+
+## Until the season arrives only use consecutive numbers around the selection.
+## A gap in history says nothing about which episodes are available on Emby.
+static func ordered(episode: Dictionary, rows: Array, complete: bool) -> Array[Dictionary]:
+	var result: Array[Dictionary] = [episode]
+	if not identified(episode): return result
+	var current := int(episode.episode_number)
+	var prefix := str(episode.uri).get_slice("/scene/", 0) + "/scene/"
+	var by_number := {}
+	for row in rows:
+		if row.get("type") != "Episode" or row.get("series_id") != episode.series_id or row.get("season_id") != episode.season_id: continue
+		var number := int(row.get("episode_number", 0))
+		if number <= 0 or row.get("unavailable", false) or not str(row.get("uri", "")).begins_with(prefix): continue
+		if number == current:
+			if row.get("id") == episode.id: by_number[current] = episode
+		elif row.get("id") != episode.id and not by_number.has(number):
+			by_number[number] = row
+	if complete and not by_number.has(current): return []
+	by_number[current] = episode
+	var numbers := by_number.keys()
+	numbers.sort()
+	var first := 0
+	var last := numbers.size() - 1
+	if not complete:
+		first = numbers.find(current); last = first
+		while first > 0 and numbers[first - 1] == numbers[first] - 1: first -= 1
+		while last + 1 < numbers.size() and numbers[last + 1] == numbers[last] + 1: last += 1
+	result.clear()
+	for index in range(first, last + 1): result.append(by_number[numbers[index]])
+	return result
+
 func cancel() -> void:
 	loading = false
 	mode = 0
@@ -55,8 +105,8 @@ func start(previous: Dictionary) -> void:
 	if detail.get("type") != "Episode" or not detail.has("episode_number") or not detail.has("season_id") or not detail.has("series_id"): return
 	if not previous.is_empty() and matches(detail, previous):
 		group = previous
-		# Preserve the original play order whenever it already contains this
-		# episode. A jump outside that list needs a queue containing the new URI.
+		# Keep the original browsing list for a known episode. A jump outside
+		# that list needs a compact list containing the new URI.
 		if not browser.entries.any(func(item): return item.get("id") == detail.id):
 			browser.entries = previous.items.duplicate(true)
 			browser.total = browser.entries.size()

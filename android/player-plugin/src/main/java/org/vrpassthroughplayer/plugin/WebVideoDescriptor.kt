@@ -171,7 +171,8 @@ internal class WebVideoTrack(
 
 internal class WebVideoDescriptor(val page: WebVideoPage, val title: String, val video: WebVideoTrack,
     val audio: WebVideoTrack?, val durationSeconds: Double, val resolvedAtMs: Long = System.currentTimeMillis(),
-    val projection: JSONObject? = null, val silent: Boolean = false, val bilibiliCid: String? = null) {
+    val projection: JSONObject? = null, val silent: Boolean = false, val bilibiliCid: String? = null,
+    val fallback: WebVideoDescriptor? = null) {
     init {
         require(video.hasVideo && (video.hasAudio || audio?.hasAudio == true || silent)) { "Video or audio stream missing" }
         require(audio == null || !audio.hasVideo) { "Invalid separate audio track" }

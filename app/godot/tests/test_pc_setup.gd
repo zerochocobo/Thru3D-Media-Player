@@ -31,8 +31,8 @@ class Host extends Camera3D:
 	func pc_window_scene() -> String: return "room"
 
 class Surface extends "res://scripts/toolbox/pc_screen.gd":
-	func open(_profile: int, head: Variant) -> bool:
-		pixels = Vector2i(1920,1080)
+	func open(profile: int, head: Variant) -> bool:
+		pixels = RESOLUTIONS[profile]
 		desktop = preload("res://scripts/web_browser_page.gd").new()
 		reset_pose(head)
 		return true
@@ -76,15 +76,48 @@ func _press(id: int, panel: Node = menu) -> void:
 		host.aim = null
 	else: menu.release_pointer("right_hand",Vector3.ZERO,ray,true)
 
-func _choose_left(action: String) -> void:
+func _choose_mapping(key: String, action: String) -> void:
 	for id in pc.fields.targets:
 		var choice: Dictionary = pc.fields.targets[id]
-		if choice.get("key") == "mouse_left" and choice.value == action:
+		if choice.get("key") == key and choice.value == action:
 			_press(id,pc)
 			var saved := ConfigFile.new()
-			_check(saved.load(host.settings_path)==OK and saved.get_value("pc","mouse_left")==action,"Persist mouse button")
+			_check(saved.load(host.settings_path)==OK and saved.get_value("pc",key)==action,"Persist " + key)
 			return
-	_check(false,"Missing mouse choice " + action)
+	_check(false,"Missing choice " + key + ": " + action)
+
+func _check_profiles(panel: Node, first: int) -> void:
+	var sizes := ["1920×1080","1280×720","2560×1440","3840×2160","3840×1080"]
+	for i in PC.PROFILE_ORDER:
+		var button := _button(first+i,panel)
+		var ray: Vector3 = button.node.global_position.normalized()
+		panel.update_pointer("right_hand",Vector3.ZERO,ray,true)
+		var tip := "%s · %s · %d Mbps" % [sizes[i],"32:9" if i==4 else "16:9",pc.bitrate(i)]
+		_check(panel._tooltip and panel._tooltip.visible and panel._tooltip.get_child(0).text == tip,"Hover "+tip)
+		if i==4:
+			_check(button.node.get_children().any(func(n): return n is Label3D and n.text=="DFHD"),"DFHD label")
+			await _shot("apps-dfhd" if panel==menu else "general-dfhd")
+	panel.update_pointer("right_hand",Vector3.ZERO,Vector3.ZERO,false)
+
+func _rate_button(fields: RefCounted, kind: String, step := 0) -> int:
+	for id in fields.targets:
+		var item: Dictionary = fields.targets[id]
+		if item.key==PC.Setup.BITRATE and item.kind==kind and item.get("step",0)==step: return id
+	_check(false,"Missing bitrate control "+kind)
+	return -1
+
+func _drag_rate(rate: int, cancel := false) -> void:
+	var slider: Dictionary = menu.choices.sliders[_rate_button(menu.choices,"slider")]
+	var previous := pc.bitrate(pc.profile)
+	var x: float = slider.left + slider.width * inverse_lerp(slider.span.x,slider.span.y,rate)
+	var ray: Vector3 = slider.node.to_global(Vector3(x,0,0)).normalized()
+	_check(menu.press_pointer("right_hand",Vector3.ZERO,ray,true),"Press bitrate slider")
+	menu.update_pointer("right_hand",Vector3.ZERO,ray,true)
+	menu.release_pointer("left_hand",Vector3.ZERO,ray,true)
+	_check(slider.label.text=="%d Mbps" % rate and pc.bitrate(pc.profile)==previous,"Only preview while held")
+	if cancel: menu.cancel_pointer("right_hand")
+	else: menu.release_pointer("right_hand",Vector3.ZERO,ray,true)
+	_check(pc.bitrate(pc.profile)==(previous if cancel else rate) and not menu.has_pointer_capture(),"Release or cancel bitrate")
 
 func _reply(phase: String, extra := {}) -> void:
 	host.status = {"state":phase,"epoch":host.epoch}
@@ -208,23 +241,61 @@ func _run() -> void:
 	_reply("apps",catalog)
 	_check(_button(BASE+70).is_empty(),"Idle PC has no session to end")
 	_check(_button(BASE+12).node.get_children().any(func(n): return n is Label3D and n.text=="2K"),"2K before launch")
-	for i in 4: _press(BASE+10+i)
+	for i in 5:
+		_press(BASE+10+i)
+		_check(pc.bitrate(i)==[20,10,40,80,44][i],"Moonlight 60 fps default for "+PC.PROFILES[i])
 	await _shot("apps")
+	await _check_profiles(menu,BASE+10)
+	_drag_rate(150,true)
+	_drag_rate(5)
+	_drag_rate(150)
+	_press(_rate_button(menu.choices,"reset"))
+	_check(pc.bitrate(4)==44,"Reset bitrate to DFHD default")
+	_drag_rate(55)
+	_press(BASE+10)
+	_check(pc.bitrate(0)==20 and pc.bitrate(4)==55,"Bitrate overrides are per resolution")
+	_press(BASE+14)
+	_check(menu.text_snapshot().contains("55 Mbps"),"Restore selected profile bitrate")
+	_press(_rate_button(menu.choices,"reset"))
 	_press(BASE+100)
-	_check(host.op=="start" and host.args.profile==3 and host.args.app==1,"Launch 4K")
+	_check(host.op=="start" and host.args.profile==4 and host.args.bitrate_mbps==44 and host.args.app==1,"Launch 3840×1080")
 	var running := catalog.duplicate(true)
 	running.running = 1
 	_reply("playing",running)
 	_check(pc.active and not menu.visible and not menu.pc_setup,"Release menu on stream start")
+	_check(pc.screen.pixels==Vector2i(3840,1080),"Requested desktop keeps its width and height")
 	pc._controls()
+	_press(PC.SBS_BUTTON,pc)
+	_press(pc.fields.targets.keys()[1],pc)
+	_check(pc.screen.sbs==PC.Screen.SBS.FULL and is_equal_approx(pc.screen.size.aspect(),16.0/9),"Full SBS via panel")
+	_press(pc.fields.targets.keys()[3],pc)
+	_check(pc.screen.swap_eyes,"Swap eyes via panel")
+	await _shot("sbs")
+	_press(pc.fields.targets.keys()[0],pc)
+	_check(not pc.screen.sbs and is_equal_approx(pc.screen.size.aspect(),32.0/9),"Return to 32:9")
+	_press(1,pc)
 	_press(75,pc)
+	await _check_profiles(pc,10)
+	_press(_rate_button(pc.fields,"nudge",1),pc)
+	_check(pc.bitrate(4)==45 and host.args.bitrate_mbps==44,"Rate change targets the next connection")
+	_press(_rate_button(pc.fields,"reset"),pc)
+	_check(pc.bitrate(4)==44 and pc.text_snapshot().contains("44 Mbps"),"Reset via settings")
+	_press(_rate_button(pc.fields,"nudge",-1),pc)
+	_check(pc.bitrate(4)==43 and pc._tips[14].contains("43 Mbps"),"Tip follows custom value")
 	_check(pc._mouse_hint()==PC.MOUSE_HINT,"Default trigger")
-	_choose_left("ax_button")
+	_choose_mapping("mouse_left","ax_button")
 	_check(pc._mouse_hint()==PC.AX_MOUSE_HINT and pc.text_snapshot().contains("右键：扳机键"),"Updated PC hint")
 	_check(pc.text_snapshot().contains("B/Y 或指向屏幕下方"),"Controller menu hint")
 	await _shot("mouse-left-ax")
-	_choose_left("trigger_click")
-	_choose_left("ax_button")
+	_choose_mapping("mouse_left","trigger_click")
+	_check(pc._stick_y=="wheel" and pc.text_snapshot().contains("鼠标滚轮"),"Wheel by default")
+	_choose_mapping("stick_y","arrows")
+	_check(pc._mouse_hint()==PC.ARROWS_HINT and pc.text_snapshot().contains("按下：空格"),"Arrow keys and Space hint")
+	_choose_mapping("stick_y","wheel")
+	_check(pc._mouse_hint()==PC.MOUSE_HINT,"Wheel restored")
+	_choose_mapping("stick_y","arrows")
+	_choose_mapping("mouse_left","ax_button")
+	_check(pc._mouse_hint()==PC.AX_ARROWS_HINT,"Independent mouse and stick choices")
 	_press(1,pc)
 	_press(70,pc)
 	_check(pc.state=="quit_stream" and pc.quit_subject().contains("Desktop") and host.op=="start","Confirm first")
@@ -249,7 +320,7 @@ func _run() -> void:
 	_press(Menu.BACK)
 	_check(pc.state=="apps" and host.op=="probe","Back leaves PC app intact")
 	_press(BASE+100)
-	_check(host.op=="start" and host.args.resume,"Resume after disconnect")
+	_check(host.op=="start" and host.args.resume and host.args.bitrate_mbps==43,"Resume with edited bitrate")
 	_reply("playing",running)
 	pc._controls()
 	var playing_epoch := host.epoch
@@ -266,6 +337,7 @@ func _run() -> void:
 	var paged := running.duplicate(true)
 	for i in range(2,6): paged.apps.append({"id":i,"name":"App %d" % i})
 	_reply("apps",paged)
+	await _shot("apps-paged")
 	_press(BASE+6)
 	_press(BASE+70)
 	_check(pc.quit_subject().contains("Desktop"),"Show the running app even when it is off the current page")
@@ -297,11 +369,12 @@ func _run() -> void:
 	_reply("idle")
 	_check(menu.section==Menu.Section.RECENT and not pc.screen.desktop,"Late callback leaves library alone")
 	pc._mouse_left = "trigger_click"
+	pc._stick_y = "wheel"
 	host.settings = ConfigFile.new()
 	_check(host.settings.load(host.settings_path)==OK,"Read saved settings")
 	_press(Menu.NAV_BASE+Menu.Section.TOOLBOX)
 	_press(Menu.ToolCards.BASE)
-	_check(pc._mouse_hint()==PC.AX_MOUSE_HINT,"Reopening PC restores A/X from disk")
+	_check(pc._mouse_hint()==PC.AX_ARROWS_HINT and pc._stick_y=="arrows","Reopening PC restores both mappings from disk")
 	_reply("scanning",{"hosts":[]})
 	_press(Menu.BACK)
 	_check(not menu.pc_setup and not _button(Menu.ToolCards.BASE).is_empty(),"One back to toolbox")

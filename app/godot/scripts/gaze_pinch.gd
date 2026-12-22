@@ -377,6 +377,9 @@ func observe(hand: String, sample: Dictionary, event: Dictionary, pointer: RefCo
 ## This hand's ray is the eyes': menus draw only its dot (a beam from between the eyes reads as two).
 func drives(hand: String) -> bool: return bool(_driving.get(hand, false))
 
+## A blink may keep a reticle visible, but a cached position cannot confirm a landing.
+func live_ray() -> Variant: return ray if _gaze_gap == 0.0 else null
+
 ## The eyes have given a ray in this run: from then on no hand points by itself (main.gd).
 func owns_hands() -> bool: return active() and _gaze_reported
 

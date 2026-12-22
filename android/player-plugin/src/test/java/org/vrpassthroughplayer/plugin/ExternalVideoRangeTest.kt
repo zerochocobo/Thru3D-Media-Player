@@ -50,7 +50,7 @@ class ExternalVideoRangeTest {
             val start = LocalStreamServer.parseRange(headers.getValue("range"), bytes.size.toLong())!!.first.toInt()
             Reply(206, "Content-Range: bytes $start-${bytes.lastIndex}/${bytes.size}\r\n", bytes.copyOfRange(start, bytes.size))
         }.use { origin -> withVideo(origin.url) { url ->
-            readRange(url, 0, 1048600) // crosses the 1 MiB upstream window
+            readRange(url, 0, 1048600) // more than two of the proxy's 512 KiB buffers
             readRange(url, bytes.size - 64, bytes.size - 1)
             readRange(url, 13, 43)
         } }
@@ -69,7 +69,7 @@ class ExternalVideoRangeTest {
         }.use { origin -> withVideo(origin.url) { url ->
             readRange(url, 0, 31)
             readRange(url, 900000, 900031)
-            assertEquals(listOf("bytes=0-0", "bytes=900000-${bytes.lastIndex}"), requests.toList())
+            assertEquals(listOf("bytes=0-0", "bytes=900000-"), requests.toList()) // one read to the end, not a window
         } }
     }
 

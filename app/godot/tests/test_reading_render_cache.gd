@@ -70,6 +70,7 @@ func make_photo(double: bool, scheme: String) -> Array:
 
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(folder)
+	await stereo_spread_checks()
 	for double in [false, true]:
 		for scheme in ["comic", "pdfpage", "file"]:
 			if not double and scheme == "file": continue # Existing ordinary single-photo suite covers it.
@@ -270,6 +271,53 @@ func mixed_page_checks() -> void:
 	reader.set_layout_mode(reader.Gallery.Layout.MAGAZINE); await settle(reader,source)
 	check(reader.index == 2 and reader.snapshot().magazine_pages == 2 and reader._size.x == 170, "Old starts do not split a new pairing after changing layout")
 	reader.close_image(); reader.free()
+
+func stereo_spread_checks() -> void:
+	var pair := make_photo(false, "comic")
+	var photo: Node3D = pair[0]; var host: Host = pair[1]
+	# Each eye is a portrait. The packed image alone looks like a wide scan.
+	for i in 5:
+		var width := 80 if i % 2 == 0 else 100
+		var page := Image.create(width * 2, 120, false, Image.FORMAT_RGB8)
+		page.fill(Color.RED if i % 2 == 0 else Color.BLUE)
+		page.fill_rect(Rect2i(width, 0, width, 120), Color.GREEN if i % 2 == 0 else Color.YELLOW)
+		page.save_png(folder.path_join("original-%d.png" % i))
+	photo.queue.resize(5)
+	photo._select(0); await settle(photo, host)
+	photo.set_stereo_layout(1); photo.toggle_eye_order()
+	photo.auto_depth = true
+	photo.set_layout_mode(Photo.Gallery.Layout.MAGAZINE); await settle(photo, host)
+	check(photo.stereo_sbs and photo.swap_eyes and not photo.top_bottom, "Entering Magazine preserves manual SBS and eye order")
+	check_sbs(photo, false)
+	if not photo.stereo_sbs or photo._size.x != 360:
+		photo.close_image(); photo.free(); return
+	await settle(photo, host, 2)
+	var opens := host.opens
+	photo.navigate(1); await settle(photo, host)
+	check(photo.index == 2 and host.opens == opens and photo.swap_eyes, "Prefetched SBS spread promotes without reopening either page")
+	check_sbs(photo, false)
+	photo.navigate(1); await settle(photo, host)
+	check(photo.index == 4 and photo.snapshot().magazine_pages == 1 and photo.stereo_sbs and photo._size.x == 160, "Odd final page keeps both eyes")
+	photo.navigate(-1); await settle(photo, host)
+	photo.magazine.right_to_left = true; photo.magazine.reload(); await settle(photo, host)
+	check_sbs(photo, true)
+	check(host.depth_calls == 0 and not photo.depth_requested, "Already stereo pages skip automatic depth")
+	photo.set_stereo_layout(0); await settle(photo, host)
+	check(not photo.stereo_sbs and photo.magazine.count(2) == 1, "Mono rechecks wide scans")
+	photo.set_stereo_layout(1); await settle(photo, host)
+	check_sbs(photo, true)
+	photo.close_image(); photo.free()
+	check(host.held.is_empty(), "Closing releases all stereo spreads")
+
+func check_sbs(photo: Node3D, rtl: bool) -> void:
+	check(photo._size == Vector2(360,120) and photo.snapshot().magazine_pages == 2, "Two SBS portraits form one spread")
+	if photo._size.x != 360: return
+	var image: Image = photo._texture.get_image()
+	check(image.get_pixel(10,60) == (Color.BLUE if rtl else Color.RED) and image.get_pixel(170,60) == (Color.RED if rtl else Color.BLUE)
+		and image.get_pixel(190,60) == (Color.YELLOW if rtl else Color.GREEN) and image.get_pixel(350,60) == (Color.GREEN if rtl else Color.YELLOW),
+		"Each eye sees both pages in reading order, RTL=%s" % rtl)
+	check(photo.material.get_shader_parameter("stereo_sbs") and is_equal_approx(photo._flat.size.x / photo._flat.size.y, 1.5),
+		"Flat surface uses the two-page aspect of one eye")
 
 func copy_headroom_checks() -> void:
 	var pair := make_photo(true, "pdfpage")

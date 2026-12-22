@@ -38,6 +38,20 @@ func _run() -> void:
 		"media_details": details, "shown_picture": {"size": [3840, 1920], "reduced": true}, "position_ms": 723000, "duration_ms": 3735000,
 		"subtitle_track": 3, "stereo": true, "geometry": 1, "capabilities_available": true}
 	await _video(viewport, camera, video, output.path_join("info_video_%s.png" % language))
+	var dv := video.duplicate(true)
+	dv.title = "UHD Blu-ray · 4K"
+	dv.media_details.dolby_vision_profile = "7"
+	dv.media_details.dolby_vision_el_type = "FEL"
+	dv.shown_picture = {"size": [3840, 2160], "fel_composited": true}
+	dv.media_details.video_stream.width = 3840
+	dv.media_details.video_stream.height = 2160
+	dv.geometry = 0
+	dv.stereo = false
+	await _video(viewport, camera, dv, output.path_join("info_fel_%s.png" % language))
+	await _video(viewport, camera, dv, output.path_join("info_fel_modern_%s.png" % language), true)
+	dv.media_details.dolby_vision_el_type = "MEL"
+	dv.shown_picture.erase("fel_composited")
+	await _video(viewport, camera, dv, output.path_join("info_mel_%s.png" % language))
 	# A network file that has said little yet: rows it has nothing for are left out.
 	await _video(viewport, camera, {"has_video": true, "title": "clip\u0001name.mkv", "source_uri": "smb://user:pw@nas/share/films/clip.mkv",
 		"media_details": {"audio_tracks": ["bad", {"id": "x"}], "video_stream": "bad"}, "duration_ms": 0}, output.path_join("info_sparse_%s.png" % language))
@@ -76,8 +90,8 @@ func _click_tab(menu: Node3D, target: int) -> void:
 	menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
 	menu.cancel_pointer("right_hand")
 
-func _video(viewport: SubViewport, camera: Camera3D, state: Dictionary, path: String) -> void:
-	var menu: Node3D = PlayerMenu.new()
+func _video(viewport: SubViewport, camera: Camera3D, state: Dictionary, path: String, modern := false) -> void:
+	var menu: Node3D = preload("res://scripts/modern_ui/player.gd").new() if modern else PlayerMenu.new()
 	menu.state_provider = func(): return state
 	camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.position = Vector3(0, -0.62, -1.25)

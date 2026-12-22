@@ -69,7 +69,7 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 		var started: bool = effects.start(id, surface, size.x, size.y, pixels.x / 2, pixels.y,
 			PackedFloat32Array([crop.position.x, crop.position.y, crop.size.x, crop.size.y]), matte)
 		if JavaClassWrapper.get_exception() or not started: effects = null; destroy(); return false
-	material = ShaderMaterial.new(); material.shader = _shader(); material.render_priority = 25
+	material = ShaderMaterial.new(); material.shader = shader_for_scene(); material.render_priority = 25
 	material.set_shader_parameter("page", _texture)
 	material.set_shader_parameter("page_size", Vector2(pixels))
 	material.set_shader_parameter("stereo", stereo)
@@ -78,11 +78,10 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 		"decode": QiyuController.runtime and QiyuController.page_decode})
 	return true
 
-static func _shader() -> Shader:
-	if not over_scene: return SHADER
+static func shader_for_scene(overlay := false) -> Shader:
+	if not (over_scene or overlay): return SHADER
 	if not _over_shader:
-		_over_shader = Shader.new()
-		_over_shader.code = SHADER.code.replace("render_mode ", "render_mode depth_test_disabled, ")
+		_over_shader = preload("res://scripts/video_scene_overlay.gd").overlay_shader(SHADER)
 	return _over_shader
 
 func hide() -> void: pass

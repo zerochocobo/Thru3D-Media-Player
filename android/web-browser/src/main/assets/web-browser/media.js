@@ -29,11 +29,13 @@
   });
   const keepDirectReturnPaused = video => directReturn.holds(video);
   let bilibiliReturnPause = null;
+  const sameBiliPage = (a, b) => a === b || typeof Thru3DBilibili !== 'undefined' &&
+    Thru3DBilibili.handoffPage(a) === Thru3DBilibili.handoffPage(b);
   const keepBilibiliReturnPaused = video => {
     const saved = bilibiliReturnPause;
     if (!saved) return false;
     const age = Date.now() - saved.at;
-    if (age < 0 || age > 30000 || saved.page !== location.href || !saved.video.isConnected ||
+    if (age < 0 || age > 30000 || !sameBiliPage(saved.page, location.href) || !saved.video.isConnected ||
         saved.video.currentSrc !== saved.source || mediaEpoch.get(saved.video)?.id !== saved.epoch ||
         (saved.live ? Thru3DBilibili.liveRoom(saved.page) !== saved.room || encrypted.has(saved.video) ||
           !!saved.video.mediaKeys : bilibiliOwner?.video !== saved.video || biliKey(bilibiliOwner.data) !== saved.key)) {
@@ -176,7 +178,7 @@
     }
     if(event.isTrusted){bilibiliReturnPause=null;iqiyiReturnPause=null;douyinReturnPause=null;niconicoReturnPause=null;tencentReturnPause=null;tiktokReturnPause=null;instagramReturnPause=null;instagramRestore=null;tedReturnPause=null;redbullReturnPause=null;streamableReturnPause=null;redditReturnPause=null;naverReturnPause=null;archiveReturnPause=null;odyseeReturnPause=null;dailymotionReturnPause=null;}
   },true);
-  const sameHeldPage = (left, right) => left === right || typeof Thru3DTwitch !== 'undefined' &&
+  const sameHeldPage = (left, right) => sameBiliPage(left, right) || typeof Thru3DTwitch !== 'undefined' &&
     Thru3DTwitch.handoffPage(left) === Thru3DTwitch.handoffPage(right);
   const holdPaused = video => {
     if (pauseLease && !sameHeldPage(pauseLease.page, location.href)) pauseLease = null;
@@ -945,7 +947,7 @@
   const bilibiliQuality = video => {
     const player = video.closest?.('.bpx-player-container');
     const choice = player && bilibiliManualQuality.get(player);
-    return choice?.page === location.href ? choice.quality : 0;
+    return choice && sameBiliPage(choice.page, location.href) ? choice.quality : 0;
   };
   addEventListener('click', event => {
     if (!bilibiliEnabled || !event.isTrusted) return;
@@ -1227,7 +1229,8 @@
     spatialGesture = null;
     odyseeReturnPause = null;
     if (pauseLease && !sameHeldPage(pauseLease.page, location.href)) pauseLease = null;
-    if (twitchEnabled && sameHeldPage(networkPage, location.href)) {
+    if ((twitchEnabled && sameHeldPage(networkPage, location.href)) ||
+        (bilibiliEnabled && sameBiliPage(networkPage, location.href))) {
       networkPage = location.href;
       networkContext();
       return true;
@@ -1331,7 +1334,7 @@
         if(epoch.douyinIdentity!==undefined&&epoch.douyinIdentity!==identity){epoch.id=++nextId;epoch.since=Date.now();videos.set(video,nextId);}
         epoch.douyinIdentity=identity;
       }
-      const retained = bilibiliOwner?.video === video && bilibiliOwner.page === location.href &&
+      const retained = bilibiliOwner?.video === video && sameBiliPage(bilibiliOwner.page, location.href) &&
         bilibiliOwner.source === currentSource && bilibiliOwner.epoch === epoch.id ? bilibiliOwner : null;
       let biliIdentity = typeof Thru3DBilibili !== 'undefined' && Thru3DBilibili.viewIdentity(bilibiliViews, location.href) || bilibiliInitial?.identity || retained?.data;
       // Requests for previews/other parts must not discard the current part's inline
@@ -1349,7 +1352,7 @@
       // An already verified owner survives reparenting, but never a new source/epoch/CID.
       const matching = !bilibiliEnabled || !bili ? [] : live.filter(v => !encrypted.has(v) && !v.mediaKeys &&
         Math.abs(bili.duration - v.duration) <= Math.max(2, bili.duration * .01));
-      const remembered = matching.find(v => bilibiliOwner?.video === v && bilibiliOwner.page === location.href &&
+      const remembered = matching.find(v => bilibiliOwner?.video === v && sameBiliPage(bilibiliOwner.page, location.href) &&
         bilibiliOwner.cid === biliCid && bilibiliOwner.source === v.currentSrc && bilibiliOwner.epoch === mediaEpoch.get(v)?.id);
       const primary = remembered || (matching.length === 1 ? matching[0] : null);
       const mangoPrimary=mangoEnabled?Thru3DMango.owner(mangoData,location.href,live.filter(v=>!encrypted.has(v))):null;
@@ -1398,23 +1401,26 @@
         !(biliIdentity.expected_duration > 0) ? 'full_duration_missing' :
         Math.abs(bili.duration - biliIdentity.expected_duration) > Math.max(2, bili.duration * .01) ? 'full_duration_mismatch' :
         primary !== video ? 'other_player' : 'matched';
-      const biliMatched = bilibiliEnabled && !protectedMedia && primary === video && bili &&
+      const biliDeclared = bilibiliEnabled && !protectedMedia && primary === video && bili &&
         sameVideo && bili.cid === biliCid &&
         (!bili.avid || bili.avid === biliIdentity.aid) &&
         biliIdentity.expected_duration > 0 &&
         Math.abs(bili.duration - biliIdentity.expected_duration) <= Math.max(2, bili.duration * .01) &&
         Math.abs(bili.duration - video.duration) <= Math.max(2, video.duration * .01)
           ? { ...bili, ...biliIdentity } : null;
-      if (biliMatched) {
+      let biliMatched = biliDeclared;
+      if (biliDeclared) {
         // Discovery is a rolling 24-item list, not the lifetime of a playing stream.
         // Retain only previously verified tracks for this exact owner/part/source;
         // preserve original timestamps and the same 30-minute observation limit.
-        const urls = new Set([...biliMatched.video,...biliMatched.audio].flatMap(t => t.urls));
         const seen = new Set();
         requests = [...requests,...(retained?.cid === biliCid ? retained.requests || [] : [])].filter(c => {
-          if (!urls.has(c.url) || seen.has(c.url) || (Number.isFinite(c.at) && Date.now() - c.at > 1800000)) return false;
+          if (seen.has(c.url) || (Number.isFinite(c.at) && Date.now() - c.at > 1800000)) return false;
           seen.add(c.url);return true;
-        }).slice(0,24);
+        });
+        biliMatched = Thru3DBilibili.bindRedirects(biliDeclared, requests);
+        const urls = new Set([...biliMatched.video,...biliMatched.audio].flatMap(t => t.urls));
+        requests = requests.filter(c => urls.has(c.url)).slice(0,24);
       }
       const biliQuality = biliMatched ? bilibiliQuality(video) : 0;
       const displayReady = !!biliMatched && Thru3DBilibili.ready(biliMatched, requests, video.videoWidth, video.videoHeight, biliQuality);
@@ -1427,7 +1433,7 @@
       if (biliMatched && biliQuality) {
         const key = biliKey(biliMatched);
         const previous = bilibiliSelections.get(video);
-        const settled = previous?.page === location.href && previous.key === key && previous.quality === biliQuality &&
+        const settled = previous && sameBiliPage(previous.page, location.href) && previous.key === key && previous.quality === biliQuality &&
           previous.source === currentSource && previous.epoch === epoch.id;
         if (selectedReady) bilibiliSelections.set(video, {page:location.href,key,quality:biliQuality,source:currentSource,epoch:epoch.id});
         else if (!settled) bilibiliSelections.delete(video);
@@ -1440,7 +1446,12 @@
       const biliReady = selectedReady || !!biliMatched && effectiveBiliQuality !== biliQuality &&
         Thru3DBilibili.ready(biliMatched, requests, trackWidth, trackHeight);
       if (biliReady) bilibiliCurrent = bilibiliOwner = {video, page:location.href, cid:biliCid, source:currentSource, epoch:epoch.id,
-        data:biliMatched,requests:requests.filter(c=>Number.isFinite(c.at))};
+        data:biliDeclared,requests:requests.filter(c=>Number.isFinite(c.at))};
+      // On a cold handoff the paused page may lose track evidence while hidden.
+      // Only the previously verified owner can receive a seek. Still require the
+      // current document to identify that same full video/part and source epoch.
+      else if (retained && biliDeclared && biliKey(retained.data) === biliKey(biliDeclared))
+        bilibiliCurrent = retained;
       if (biliMatched) bilibiliTarget={video,source:currentSource,epoch:epoch.id,key:biliKey(biliMatched),quality:biliQuality,
         width:video.videoWidth,height:video.videoHeight,trackWidth,trackHeight,ready:biliReady};
       const biliClicked = biliReady && bilibiliChoice?.video === video && bilibiliChoice.key === biliKey(biliMatched) &&
@@ -1991,13 +2002,29 @@
       const owner = bilibiliCurrent, video = owner?.video;
       const key = [message.content, message.cid, message.part, message.ep || ''].join(':');
       if (!owner || String(videos.get(video)) !== message.id || owner.epoch !== message.epoch ||
-          owner.source !== message.source || owner.page !== message.page || owner.page !== location.href ||
+          owner.source !== message.source || !sameBiliPage(owner.page, message.page) || !sameBiliPage(owner.page, location.href) ||
           biliKey(owner.data) !== key || encrypted.has(video) || video.mediaKeys ||
           !Number.isFinite(message.time) || message.time < 0) return;
       suspended = false;
       bilibiliReturnPause = message.play === true ? null : {...owner, key, at:Date.now()};
       video.pause();
-      try { video.currentTime = Math.min(message.time, Math.max(0, video.duration - .05)); }
+      const target = Math.min(message.time, Math.max(0, video.duration - .05));
+      const pending = bilibiliReturnPause;
+      // A cold seek can finish at the start of the buffered segment while the
+      // site is completing its own initial seek. Correct once after it settles.
+      // A gesture, a new handoff or a different source cancels this check.
+      if (pending && video.played?.length === 0 && video.currentTime !== target) {
+        const settled = () => {
+          if (bilibiliReturnPause !== pending || !keepBilibiliReturnPaused(video) ||
+              !video.paused || video.played.length || video.seeking || video.readyState < 2 || video.mediaKeys || encrypted.has(video) ||
+              Math.abs(video.currentTime - target) <= .75) return;
+          send();
+          if (bilibiliCurrent?.video !== video || biliKey(bilibiliCurrent.data) !== key || !keepBilibiliReturnPaused(video)) return;
+          try { video.currentTime = target; } catch (_) {}
+        };
+        video.addEventListener('seeked', settled, {once:true});
+      }
+      try { video.currentTime = target; }
       catch (_) { bilibiliReturnPause = null; return; }
       if (message.play === true) { try { Promise.resolve(video.play()).catch(() => {}); } catch (_) {} }
       send();

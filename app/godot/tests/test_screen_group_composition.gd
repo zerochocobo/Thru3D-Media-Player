@@ -151,6 +151,9 @@ func fixture(language: String, low_end: bool) -> void:
 	var immersive := {Player.VR_VIEW_GROUP: Player.VR_HORIZONTAL, Player.VR_LOCK_GROUP: Player.VR_SPACE_LOCK_DISTANCE,
 		Player.VR_ORIENTATION_GROUP: 452}
 	group(0, Player.VR_VIEW_GROUP, immersive)
+	group(Player.VR_RECENTER_GROUP, Player.VR_RECENTER_GROUP, immersive)
+	var options: Array = menu.choices.targets.values().filter(func(item): return item.get("key") == "recenter_with_head")
+	check(options.size() == 2, "Two recenter modes share the screen settings surface")
 	group(Player.VR_LOCK_GROUP, Player.VR_LOCK_GROUP, immersive)
 	group(Player.VR_ORIENTATION_GROUP, Player.VR_ORIENTATION_GROUP, immersive)
 	group(Player.VR_ORIENTATION_GROUP, 0, immersive)

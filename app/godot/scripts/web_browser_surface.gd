@@ -46,6 +46,7 @@ var _trail_sent := ""
 var _quad := Vector2.ZERO
 var _flat_mesh: QuadMesh
 var _hole_material: ShaderMaterial
+static var _overlay_hole: Shader
 var _bent_mesh: ArrayMesh
 var _bent_key := []
 var _screen_edge := Vector2.ZERO
@@ -182,7 +183,21 @@ func _create_layer() -> void:
 		hole.material_override = layer.material; hole.set_meta("menu_overlay_own", true)
 	else:
 		hole.material_override = _hole_material; hole.remove_meta("menu_overlay_own")
-	if menu: menu.set_meta("menu_browser_layer", true)
+	if menu:
+		set_scene_overlay(menu.scene_overlay)
+		menu.set_meta("menu_browser_layer", true)
+
+## The XR aperture and the directly textured page both meet scenery depth. Only swap
+## the shader, keeping the producer's material, texture and screen mask across scene changes.
+func set_scene_overlay(enabled: bool) -> void:
+	if not hole: return
+	apply_scene_overlay(hole.material_override, hole.material_override == _hole_material, enabled)
+
+static func apply_scene_overlay(material: ShaderMaterial, aperture: bool, enabled: bool) -> void:
+	if aperture and enabled and not _overlay_hole:
+		_overlay_hole = preload("res://scripts/video_scene_overlay.gd").overlay_shader(HOLE)
+	var shader := (_overlay_hole if enabled else HOLE) if aperture else Page.shader_for_scene(enabled)
+	if material.shader != shader: material.shader = shader
 
 ## The existing quality producer also draws at native resolution with just the screen mask.
 ## Without either effect, Gecko continues to write directly into the OpenXR layer.

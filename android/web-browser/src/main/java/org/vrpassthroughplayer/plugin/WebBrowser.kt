@@ -378,7 +378,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         ui.post {
             val tab = current()
             val candidates = if (!closed.get() && active && tab != null && (tab.url == url || selection.isNotEmpty() &&
-                WebBrowserTwitch.sameHandoffPage(tab.url, url))) extractionSources(tab) else emptyList()
+                sameHandoffPage(tab.url, url))) extractionSources(tab) else emptyList()
             val chosen = if (selection.isEmpty()) WebBrowserMediaPolicy.extractionCandidate(candidates)
                 else WebBrowserMediaPolicy.selectedCandidate(candidates, selection)
             result.complete(chosen?.let { JSONObject(it.toString()).put("title", tab?.title.orEmpty()) })
@@ -750,7 +750,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 // Gecko's initial about:blank must not replace a queued URL or a proxy error.
                 if (!ownsSession(tab, session) || !proxyStartup.ready) return
                 if (current() === tab && url != null && tab.url != url) clearTabError()
-                if (tab.url != url && (url == null || !WebBrowserTwitch.sameHandoffPage(tab.url, url))) {
+                if (tab.url != url && (url == null || !sameHandoffPage(tab.url, url))) {
                     tab.pauseToken = 0; tab.pauseReports.clear()
                     tab.sources.clear()
                     // SPA navigation has no onPageStart. Do not leave the previous video's
@@ -1054,6 +1054,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             override fun onConnect(port: WebExtension.Port) {
                 if (!tab.awake || port.sender.session !== tab.session || port.sender.webExtension.id != EXTENSION_ID) { port.disconnect(); return }
                 tab.ports[port] = tab.navigation
+                syncBilibiliDecoder()
                 port.setDelegate(object : WebExtension.PortDelegate {
                     override fun onPortMessage(message: Any, port: WebExtension.Port) {
                         if (closed.get() || !tab.awake || tab.ports[port] != tab.navigation) return
@@ -1157,7 +1158,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             val dailymotionEnabled = WebBrowserDailymotion.enabled(tab.url)
                             val network = if (networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || miguEnabled || cctvEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) WebBrowserNetworkMedia.candidates(item,includeSegments=tencentEnabled || mangoEnabled || iqiyiEnabled || niconicoEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) else JSONArray()
                             val bilibili = item.optJSONObject("bilibili")?.takeIf { bilibiliEnabled &&
-                                !item.optBoolean("protected") && it.toString().length <= 96 * 1024 && it.optString("page") == tab.url }
+                                !item.optBoolean("protected") && it.toString().length <= 96 * 1024 &&
+                                WebBrowserBilibiliPage.sameHandoffPage(it.optString("page"), tab.url) }
                             val biliLive = if (bilibiliEnabled && port.sender.isTopLevel && item.optString("frame") == port.sender.url)
                                 WebBrowserBilibiliLive.metadata(item, tab.url, network) else null
                             val serverHeaders = item.optJSONObject("server_headers")?.let { data ->
@@ -1760,10 +1762,12 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     /** Only the source worker waits. Never wait on Android UI from the frame thread. */
     fun awaitMediaRelease(): Boolean = mediaRelease.await(5000)
 
+    private fun handoffPage(url: String) = WebBrowserBilibiliPage.handoffPage(WebBrowserTwitch.handoffPage(url))
+    private fun sameHandoffPage(a: String, b: String) = a == b || handoffPage(a) == handoffPage(b)
     private fun holdOwner(request: JSONObject) = WebBrowserPlaybackHold.Owner(request.optInt("tab"),
-        request.optLong("navigation", -1), WebBrowserTwitch.handoffPage(request.optString("origin")), request.optLong("pause_token"))
+        request.optLong("navigation", -1), handoffPage(request.optString("origin")), request.optLong("pause_token"))
     private fun holdOwner(tab: Tab) = WebBrowserPlaybackHold.Owner(tab.id, tab.navigation,
-        WebBrowserTwitch.handoffPage(tab.url), tab.pauseToken)
+        handoffPage(tab.url), tab.pauseToken)
     private fun pauseConfirmed(tab: Tab): Boolean = tab.pauseToken > 0 &&
         tab.ports.filterValues { it == tab.navigation }.keys.let { ports ->
             ports.isNotEmpty() && ports.all { tab.pauseReports[it]?.first == tab.pauseToken } &&
@@ -1798,7 +1802,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun resumeRetainedPage(request: JSONObject) {
         val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == request.optInt("window") }
         if (tab == null || !tab.awake || tab.navigation != request.optLong("navigation", -1) ||
-            !WebBrowserTwitch.sameHandoffPage(tab.url, request.optString("origin"))) {
+            !sameHandoffPage(tab.url, request.optString("origin"))) {
             // A killed/navigated document cannot be reconstructed as a successful return.
             // Show surviving live windows; only an explicit user action may reload.
             active = true
@@ -2127,7 +2131,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (playbackHold.release(holdOwner(request))) {
                     syncPlaybackPriority()
                     tabs.firstOrNull { it.id == request.optInt("tab") && it.navigation == request.optLong("navigation", -1) &&
-                        WebBrowserTwitch.sameHandoffPage(it.url, request.optString("origin")) && it.pauseToken == request.optLong("pause_token") }?.let { tab ->
+                        sameHandoffPage(it.url, request.optString("origin")) && it.pauseToken == request.optLong("pause_token") }?.let { tab ->
                         tab.ports.keys.forEach { runCatching { it.postMessage(JSONObject().put("action", "release_pause_media")
                             .put("token", tab.pauseToken).put("play", false)) } }
                         tab.pauseToken = 0; tab.pauseReports.clear(); tab.pauseWasPlaying = false; tab.pauseHasDom = false
@@ -2168,19 +2172,20 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             "restore_bilibili" -> {
                 val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
                 if (!tab.awake || window(id).tab != tab.id || tab.navigation != request.optLong("navigation", -1) ||
-                    tab.url != request.optString("origin")) return@dispatch
+                    !WebBrowserBilibiliPage.sameHandoffPage(tab.url, request.optString("origin"))) return@dispatch
                 for ((port, list) in tab.sources) for (index in 0 until list.length()) {
                     val item = list.getJSONObject(index)
-                    if (WebBrowserMediaPolicy.selectedCandidate(listOf(item), request.optString("selection")) == null) continue
+                    val selection = request.optString("selection")
                     val live = WebBrowserBilibiliLive.metadata(item, tab.url)
                     if (live != null) {
+                        if (WebBrowserMediaPolicy.selectedCandidate(listOf(item), selection) == null) continue
                         port.postMessage(JSONObject().put("action", "restore_bilibili_live").put("id", item.optString("id"))
                             .put("epoch", item.optLong("network_epoch")).put("source", item.optString("bilibili_source"))
                             .put("page", live.getString("page")).put("room", live.getString("room"))
                             .put("revision", live.getInt("revision")).put("play", request.optBoolean("play")))
                         continue
                     }
-                    val data = item.optJSONObject("bilibili") ?: continue
+                    val data = WebBrowserMediaPolicy.bilibiliReturnTarget(item, selection, tab.url) ?: continue
                     port.postMessage(JSONObject().put("action", "restore_bilibili").put("id", item.optString("id"))
                         .put("epoch", item.optLong("network_epoch")).put("source", item.optString("bilibili_source"))
                         .put("page", data.optString("page")).put("content", data.optString("id"))
@@ -2203,7 +2208,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             "pause_tab", "resume_tab" -> {
                 val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
                 if (!tab.awake || window(id).tab != tab.id || tab.navigation != request.optLong("navigation", -1) ||
-                    !WebBrowserTwitch.sameHandoffPage(tab.url, request.optString("origin"))) return@dispatch
+                    !sameHandoffPage(tab.url, request.optString("origin"))) return@dispatch
                 if (request.optString("action") == "pause_tab") {
                     val token = request.optLong("pause_token")
                     if (token <= 0 || token <= tab.pauseToken) return@dispatch
@@ -2775,7 +2780,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("captured_fullscreen_request", tab?.capturedFullscreenRequest ?: 0)
             .put("video_locate", tab?.videoLocate?.takeIf { it.optLong("navigation") == tab.navigation } ?: JSONObject())
             .put("url", tab?.url ?: "about:blank").put("title", tab?.title.orEmpty())
-            .put("handoff_url", WebBrowserTwitch.handoffPage(tab?.url ?: "about:blank"))
+            .put("handoff_url", handoffPage(tab?.url ?: "about:blank"))
             .put("bookmark_url", tab?.url?.let(WebBrowserAddress::recordable).orEmpty())
             .put("progress", tab?.progress ?: 0).put("back", tab?.back == true || tab?.fullScreen == true).put("forward", tab?.forward == true)
             .put("loading", tab?.loading == true)
@@ -2810,7 +2815,22 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     .put("media_report_age_ms", if (tab.lastMediaReport > 0) (SystemClock.uptimeMillis() - tab.lastMediaReport).coerceIn(0, 3_600_000) else -1)
             } }
     }
+    private fun syncBilibiliDecoder() {
+        if (android.os.Build.MODEL != "Quest 3") return
+        val tab = current()
+        // Gecko may finish configuring the original decoder after Beta pauses
+        // the page. The same instance must still be able to seek on return.
+        // Exclude other open windows even while the browser is hidden.
+        BilibiliAdaptiveSize.eligiblePage = !closed.get() && !changingLayout && tab != null && tab.awake &&
+            BilibiliAdaptiveSize.videoPage(tab.url) && (displayed(tab) || playbackHold.owns(holdOwner(tab))) &&
+            tabs.none { it !== tab && it.awake && window(it.window).tab == it.id } &&
+            tab.ports.any { (port, navigation) -> navigation == tab.navigation &&
+                port.sender.isTopLevel && port.sender.url.orEmpty().startsWith("https://www.bilibili.com/") } &&
+            tab.media.none { (port, items) -> !port.sender.isTopLevel && items.length() > 0 }
+    }
+
     private fun publish() {
+        syncBilibiliDecoder()
         if (changingLayout) return
         val slots = JSONArray()
         windows.forEach { slot ->
@@ -2892,6 +2912,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        BilibiliAdaptiveSize.eligiblePage = false
         bookmarkShare.close()
         downloads.close()
         WebBrowserSurfaceBridge.remove(this)

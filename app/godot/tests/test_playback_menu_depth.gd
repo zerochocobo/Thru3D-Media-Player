@@ -16,11 +16,11 @@ class TestDisplay extends "res://scripts/xr_display.gd":
 func check_spatial_policy(main: InputMain) -> void:
 	var original := main.display
 	main.display = TestDisplay.new()
-	main.video.media.playback = {"details": {"container_fps": "30"}}
+	main.video.media.playback = {"details": {"container_fps": "24"}}
 	main.video.stereo_sbs = true
 	main.video._spatial_video = true
 	main._sync_display_policy()
-	check(not main.display.performance_demand and main._refresh_wanted == 60.0 and not main._playback_diagnostic_sample().has("yvr_spatial"),
+	check(not main.display.performance_demand and main._refresh_wanted == 72.0 and not main._playback_diagnostic_sample().has("yvr_spatial"),
 		"Other devices retain power saving, source-matched refresh and their usual diagnostics for spatial video")
 	main._yvr_openxr = true
 	main.video._spatial_video = false
@@ -41,7 +41,7 @@ func check_spatial_policy(main: InputMain) -> void:
 	main.video._spatial_video = false
 	main._sync_display_policy()
 	main.display.request_performance_demand(false, Time.get_ticks_msec() + main.display.PERFORMANCE_SETTLE_MS)
-	check(not main.display.performance_demand and main._refresh_wanted == 60.0 and not main.settings.has_section_key("video", "refresh_cap"),
+	check(not main.display.performance_demand and main._refresh_wanted == 72.0 and not main.settings.has_section_key("video", "refresh_cap"),
 		"Leaving spatial playback restores power saving without changing settings")
 	main.display = original
 	main._yvr_openxr = false

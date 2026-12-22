@@ -38,6 +38,7 @@
 #include "pgs_bitmap.h"
 #include "frame_geometry.h"
 #include "mvhevc_views.h"
+#include "dovi/fel_gpu.h"
 #include "playback_failure.h"
 #include "decoder_memory.h"
 #include "disc_probe.h"
@@ -166,15 +167,17 @@ std::pair<int64_t, int64_t> video_track_size(mpv_handle* core) {
 // MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
 // (59.94 -> 60), as ExoPlayer configures it, plus KEY_FRAME_RATE (exact). Unknown rates leave both
 // unset; priority stays real time.
-void set_decoder_rate(mpv_handle* core) {
+void set_decoder_rate(mpv_handle* core, quest::FelStream* fel) {
     int64_t count = 0;
     double fps = 0.0;
+    bool profile7 = false;
     if (mpv_get_property(core, "track-list/count", MPV_FORMAT_INT64, &count) >= 0) {
         for (int64_t i = 0; i < count && i < 64; ++i) {
             const auto prefix = "track-list/" + std::to_string(i) + "/";
             if (property(core, (prefix + "type").c_str()) != "video") continue;
             int albumart = 0;
             if (mpv_get_property(core, (prefix + "albumart").c_str(), MPV_FORMAT_FLAG, &albumart) >= 0 && albumart) continue;
+            if (fel && property(core, (prefix + "dolby-vision-profile").c_str()) == "7") profile7 = true;
             double rate = 0.0;
             if (mpv_get_property(core, (prefix + "demux-fps").c_str(), MPV_FORMAT_DOUBLE, &rate) >= 0 &&
                 std::isfinite(rate) && rate > fps) fps = rate;
@@ -212,6 +215,21 @@ void set_decoder_rate(mpv_handle* core) {
         char exact[32];
         snprintf(exact, sizeof(exact), ",frame_rate=%.3f", fps);
         options += exact;
+    }
+    if (fel && profile7) {
+        int cookie = fel->attach();
+        if (cookie) options += ",quest_fel_session=" + std::to_string(cookie);
+        // The BL and EL random access points in a remux need not coincide.
+        // Give the EL a GOP of preroll for exact seeks. Fast seeks retain
+        // the user's ordinary keyframe selection and can start on BL alone.
+        if (cookie) {
+            // Raw M2TS seeks land on a PES near the requested time, not on
+            // the preceding CLPI entry. Allow for the decoder to discard up
+            // to a BL GOP before the next independent EL access point.
+            const bool transport = property(core, "file-format") == "mpegts";
+            mpv_set_property_string(core, "file-local-options/hr-seek-demuxer-offset",
+                                    transport ? "3.0" : "1.0");
+        }
     }
     mpv_set_property_string(core, "file-local-options/vd-lavc-o", options.c_str());
     __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Decoder options %s", options.c_str());
@@ -278,6 +296,7 @@ struct Slot {
     Phase phase = Phase::free;
     uint64_t token = 0;
     bool allow_repeat = false;
+    bool fel_composited = false;
     int out_width = 0, out_height = 0; // color size; smaller than the source when output is capped
     quest_mpv_source_frame ticket{};
     quest_mpv_spatial_metadata spatial{};
@@ -336,6 +355,7 @@ struct Source final {
     const std::vector<std::pair<std::string, std::string>> audio_files;
     bool required_primary_audio = false; // fixed before start(); split A/V, not optional dubbing
     bool live_mirror = false;
+    bool silent = false; // fixed before start(): the sound is timed by the null output, not played
     // Preflight confirmed two-PID MVC in a transport stream; only then is its pairing demuxer named.
     bool ts_mvc = false;
     // Frame-sequential 3D. fs3d: the preflight's frame grid ("start=..:fps=..:first=.."); the decoder
@@ -386,6 +406,12 @@ struct Source final {
     // MV-HEVC probe (render thread): views per decoder image once known, and the pair drawing.
     int probe_views = 0; int64_t probe_draw_us = 0; uint64_t probe_draws = 0;
     quest::MvhevcViews probe_view_draw;
+    // P7 uses two independent codecs, never the multiview decoder. The
+    // ordinary compositor surface cannot carry the second texture.
+    const bool fel_device = quest::fel_supported();
+    std::atomic<bool> fel_reopen{false};
+    quest::FelStream fel;
+    quest::FelGpu fel_gpu;
     // FFmpeg patch 0002 parses this stream's Profile 20 RPUs for the view draw (set from its log line).
     std::atomic<bool> dolby_views{false}; bool dolby_views_missing = false;
     std::atomic<uint64_t> probe_joined_frames{0};
@@ -883,8 +909,13 @@ struct Source final {
         const auto json = "{\"codec\":" + quote(codec) + ",\"hwdec_current\":" + quote(hwdec) +
             ",\"video_stream\":" + video_stream +
             ",\"dolby_vision_profile\":" + quote(property(core, "current-tracks/video/dolby-vision-profile")) +
+            ",\"dolby_vision_el_type\":" + quote(fel.layer_type()) +
+            ",\"fel_enabled\":" + (fel_device && hardware ? "true" : "false") +
             ",\"dolby_profile5\":" + (dolby_profile5.load() ? "true" : "false") +
-            ",\"dolby_color_path\":" + quote(dolby_profile5.load() ? "GPU_RPU_RGBA16F_PQ_to_SDR" : "existing") +
+            ",\"dolby_color_path\":" + quote(fel.available() && fel.frames.load() ? "GPU_P7_FEL_to_SDR" :
+                dolby_profile5.load() ? "GPU_RPU_RGBA16F_PQ_to_SDR" : "existing") +
+            ",\"fel_frames\":" + std::to_string(fel.frames.load()) +
+            ",\"fel_base_frames\":" + std::to_string(fel.missed.load()) +
             ",\"hdr_source\":" + (hdr_source.load() ? "true" : "false") +
             ",\"sdr_color_conversion\":" + (!layer() && needs_color_conversion() ? "true" : "false") +
             ",\"color_conversion_ready\":" + (color_conversion_ready.load() ? "true" : "false") +
@@ -1115,6 +1146,9 @@ struct Source final {
             }
             if (!fs3d.empty()) option("vf", ("lavfi=[thru3d_fs3d=" + fs3d + "]").c_str());
             option("hwdec-codecs", "all");
+            // Keep single-track Dolby Vision intact for our independent EL
+            // surface. The default mpv virtual track would use the BL window.
+            if (fel_device && hardware) option("quest-fel", "yes");
             // With an MV-HEVC hardware decoder the hardware returns both views: spatial video stays off
             // the software pair decoder, unless this open decodes in software anyway.
             option("vd-lavc-spatial-video", hardware && mvhevc_hardware() && !hardware_remembered_abandoned ? "no" : "yes");
@@ -1150,7 +1184,7 @@ struct Source final {
             // Initial/continued playback must use the same policy as subsequent seeks.
             // Explicit seek flags below still allow an independent bookmark override.
             option("hr-seek", exact_start ? "yes" : "no");
-            if (audio) { option("ao", "aaudio"); option("aaudio-performance-mode", "low-latency"); }
+            if (audio) { option("ao", silent ? "null" : "aaudio"); option("aaudio-performance-mode", "low-latency"); }
             if (audio) {
                 // Ask mpv to mix for headphones before AAudio (issue 18). This does not
                 // enable ad-lavc-downmix. Keep system mixing as a diagnostic A/B only.
@@ -1172,6 +1206,8 @@ struct Source final {
             {
                 std::string lavf;
                 if (network_interleave_compat) lavf = "interleaved_read=no";
+                if (iso_input && iso_playlist != -2 && fel_device && hardware)
+                    lavf += (lavf.empty() ? "" : ",") + std::string("export_fel=1");
                 if (iso_input && iso_playlist >= 0) lavf += (lavf.empty() ? "" : ",") + std::string("playlist=") + std::to_string(iso_playlist);
                 if (iso_input && iso_playlist == -2) lavf += (lavf.empty() ? "" : ",") + std::string("menu=1");
                 if (!lavf.empty()) option("demuxer-lavf-o", lavf.c_str());
@@ -1655,8 +1691,10 @@ struct Source final {
                     }
                 } else if (event->event_id == MPV_EVENT_HOOK && event->reply_userdata == kDecoderRateHook) {
                     control_call.enter("decoder_rate_hook", startup_us());
-                    // The file is open and its decoders do not exist yet.
-                    set_decoder_rate(core);
+                    // The file is open and its decoders do not exist yet; the seek to its start comes after this.
+                    if (!iso_input && !live_mirror && quest::reads_from_first_packet(property(core, "file-format"), start_ms))
+                        mpv_set_property_string(core, "start", "none");
+                    set_decoder_rate(core, fel_device && hardware && !layer() ? &fel : nullptr);
                     const auto [frame_w, frame_h] = video_track_size(core);
                     if (hardware && !software_layer && !iso_input && !live_mirror && fs3d.empty() &&
                         quest::remote_avi_in_software(path, android_get_device_api_level(), property(core, "file-format"), frame_w, frame_h)) {
@@ -1691,7 +1729,7 @@ struct Source final {
                                 "Sidecar option reset %s: %s", key, mpv_error_string(result));
                         };
                         reset("demuxer-lavf-format", "");
-                        if (iso_input && (iso_playlist >= 0 || iso_playlist == -2)) reset("demuxer-lavf-o", "");
+                        if (iso_input && (iso_playlist != -1 || (fel_device && hardware))) reset("demuxer-lavf-o", "");
                         if (iso_input && iso_playlist == -2) reset("demuxer-lavf-probe-info", "auto");
                     }
                     if (!loaded && audio) for (const auto& [location, title] : audio_files) {
@@ -1719,6 +1757,8 @@ struct Source final {
                         // The container already names these before the decoder's first output reaches
                         // the layer surface; VIDEO_RECONFIG would only confirm them after it is shown.
                         if (property(core, "current-tracks/video/dolby-vision-profile") == "5") dolby_profile5.store(true);
+                        if (fel_device && property(core, "current-tracks/video/dolby-vision-profile") == "7")
+                            fel_reopen.store(true);
                         const std::string rotate = property(core, "current-tracks/video/demux-rotation");
                         if (!rotate.empty() && rotate.find_first_not_of("-0123456789") == std::string::npos && rotate.size() < 6)
                             source_rotation.store(quest::frame_rotation(std::stoi(rotate)));
@@ -2073,19 +2113,26 @@ struct Source final {
                 const bool view_probe = multiview.load() && hardware_decoding.load() && !texture_redraw && rotation == 0;
                 const bool own_draw = view_probe && !direct_render; // nobody else wants the decoder image
                 if (view_probe) direct_render = true;
-                if (direct_render) { out_width = 16; out_height = 8; } // MPV still selects and times the frame
+                const bool fel_draw = fel.available() && hardware_decoding.load() && rotation == 0 && !view_probe;
+                if (fel_draw) direct_render = true;
+                else if (direct_render) { out_width = 16; out_height = 8; } // MPV still selects and times the frame
                 if (view_probe && (probe_views == 2 || (probe_views == 1 && own_draw))) {
                     const auto joined_size = quest::frame_color_size(width * probe_views, height, 0, max_output_width.load());
                     out_width = joined_size.width; out_height = joined_size.height;
                 }
                 bool joined = false;
+                bool fel_composited = false;
                 if (target->color && (target->out_width != out_width || target->out_height != out_height)) {
                     glDeleteFramebuffers(1, &target->fbo); glDeleteTextures(1, &target->color); target->fbo = target->color = 0;
                 }
                 if (!target->color) { allocate(*target, out_width, out_height); target->out_width = out_width; target->out_height = out_height; }
                 quest_mpv_source_frame ticket{}; ticket.struct_size = sizeof(ticket); ticket.api_version = QUEST_MPV_SOURCE_FRAME_API_VERSION;
                 quest_mpv_spatial_metadata spatial{}; spatial.struct_size = sizeof(spatial);
-                mpv_opengl_fbo fbo{static_cast<int>(target->fbo), out_width, out_height, GL_RGBA8}; int flip = 0;
+                // MPV must select the image on its clock but its BL-only draw
+                // is overwritten by the full-size FEL (or HDR fallback) pass.
+                // Use the same small viewport as the direct decoder export.
+                mpv_opengl_fbo fbo{static_cast<int>(target->fbo), fel_draw ? 16 : out_width,
+                                   fel_draw ? 8 : out_height, GL_RGBA8}; int flip = 0;
                 quest_mpv_export exported{}; exported.struct_size = sizeof(exported);
                 mpv_render_param frame[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &fbo}, {MPV_RENDER_PARAM_FLIP_Y, &flip},
                     {MPV_RENDER_PARAM_QUEST_SOURCE_FRAME, &ticket},
@@ -2112,6 +2159,39 @@ struct Source final {
                         continue;
                     }
                     if (render_result >= 0) dolby_frames.fetch_add(1);
+                }
+                if (fel_draw && exported.exported && exported.image && exported.hardware_buffer) {
+                    auto* image = reinterpret_cast<AImage*>(static_cast<uintptr_t>(exported.image));
+                    auto* bl = reinterpret_cast<AHardwareBuffer*>(static_cast<uintptr_t>(exported.hardware_buffer));
+                    int64_t ns = 0;
+                    const int64_t pts = AImage_getTimestamp(image, &ns) == AMEDIA_OK ? ns/1000 : ticket.media_pts_us;
+                    quest::FelMetadata metadata{};
+                    AHardwareBuffer* el = nullptr;
+                    const bool paired = fel.match(pts, &el, &metadata);
+                    if (paired) {
+                        joined = fel_gpu.draw(bl, el, metadata, width, height, target->fbo, out_width, out_height);
+                        if (!joined) fel.abandon();
+                    }
+                    if (joined) {
+                        fel_composited = true;
+                        if ((fel.frames.fetch_add(1) % 240) == 0)
+                            __android_log_print(ANDROID_LOG_INFO,"QuestMpvSource",
+                                "P7 FEL composed %llu base=%llu pts=%lld ticket=%lld %dx%d",
+                                (unsigned long long)fel.frames.load(),(unsigned long long)fel.missed.load(),
+                                (long long)pts,(long long)ticket.media_pts_us,out_width,out_height);
+                    } else {
+                        if (fel.missed.fetch_add(1) % 120 == 0)
+                            __android_log_print(ANDROID_LOG_WARN,"QuestMpvSource",
+                                "P7 FEL no pair pts=%lld ticket=%lld",(long long)pts,(long long)ticket.media_pts_us);
+                        // The raw decoder surface is PQ. Never publish it as the
+                        // SDR output. Use the same base conversion for this gap.
+                        const char* why = "";
+                        joined = probe_view_draw.draw(bl,1,width,height,target->fbo,out_width,out_height,false,&why,
+                                                      &quest::fel_base_curve());
+                        if (!joined) fel.abandon();
+                    }
+                    AImage_delete(image);
+                    exported.exported = 0;
                 }
                 if (view_probe && exported.exported && exported.image && exported.hardware_buffer) {
                     AImage* image = reinterpret_cast<AImage*>(static_cast<uintptr_t>(exported.image));
@@ -2247,6 +2327,7 @@ struct Source final {
                 target->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
                 require(target->fence != nullptr && glGetError() == GL_NO_ERROR, "MPV producer completion fence failed");
                 glFlush(); target->ticket = ticket; target->spatial = spatial;
+                target->fel_composited = fel_composited;
                 target->token = ++token_sequence; target->allow_repeat = forced;
                 target->phase = Phase::ready; published.fetch_add(1);
                 int64_t unset = -1; first_published_us.compare_exchange_strong(unset, startup_us());
@@ -2260,6 +2341,8 @@ struct Source final {
         // No more frames can be claimed. A normal close can interrupt a producer fence wait:
         // return these queued decoder images only after the same fences signal.
         if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context) {
+            fel_gpu.release();
+            probe_view_draw.release();
             render_stage.store("consumer_wait");
             {
                 std::lock_guard<std::mutex> lock(frames_mutex);
@@ -2325,7 +2408,9 @@ struct Source final {
             if ((!newest || slot.token > newest->token) && ((acquire_wait && in_acquire_jni) || slot_fence_complete(slot))) newest = &slot;
         }
         if (!newest) return "";
-        if (ordered.load()) {
+        // A delayed eye-buffer draw can leave two completed FEL pictures.
+        // Present both in sequence with the existing bounded backlog.
+        if (ordered.load() || fel.available()) {
             // The oldest of the last ORDERED_BACKLOG frames up to that newest one.
             int ahead = 0;
             for (auto& slot : slots) ahead += slot.phase == Phase::ready && slot.token > last_acquired_token && slot.token < newest->token &&
@@ -2382,6 +2467,7 @@ struct Source final {
             ",\"frame_id\":" + std::to_string(t.frame_id) + ",\"pts_us\":" + std::to_string(t.media_pts_us) +
             ",\"source_epoch\":" + std::to_string(t.source_epoch) + ",\"render_sequence\":" + std::to_string(t.render_sequence) +
             ",\"source_flags\":" + std::to_string(t.flags) +
+            (fel.active ? (newest->fel_composited ? ",\"fel_composited\":true" : ",\"fel_composited\":false") : "") +
             ",\"spatial_video\":" + std::string(t.flags & QUEST_MPV_SPATIAL_VIDEO ? "true" : "false") +
             ",\"spatial_metadata\":" + spatial_json +
             ",\"multiview\":" + (multiview.load() && hardware_decoding.load() ? "true" : "false") +
@@ -2486,7 +2572,7 @@ struct Source final {
             ",\"close_wait\":" + close_wait() +
             ",\"render_failed\":" + (render_failed_copy ? "true" : "false") + ",\"closing\":" + (closing.load() ? "true" : "false") +
             ",\"rendered\":" + std::to_string(rendered.load()) + ",\"published\":" + std::to_string(published.load()) +
-            ",\"ordered\":" + (ordered.load() ? "true" : "false") + ",\"ordered_late\":" + std::to_string(ordered_late.load()) +
+            ",\"ordered\":" + (ordered.load() || fel.available() ? "true" : "false") + ",\"ordered_late\":" + std::to_string(ordered_late.load()) +
             ",\"ordered_dropped\":" + std::to_string(ordered_dropped.load()) +
             ",\"skipped\":" + std::to_string(skipped.load()) + ",\"acquired\":" + std::to_string(acquired.load()) +
             ",\"released\":" + std::to_string(released.load()) + ",\"held_slots\":" + std::to_string(held) +
@@ -2535,7 +2621,7 @@ struct Source final {
             ",\"layer_software_fallback\":" + (software_fallback.load() ? "true" : "false") +
             ",\"layer_surface_width\":" + std::to_string(layer_width) +
             ",\"layer_surface_height\":" + std::to_string(layer_height) +
-            ",\"layer_compatible\":" + (!layer() || ((software_layer || hardware_decoding.load() || dimensions.load() == 0) && !dolby_profile5.load() && !dolby_views.load() && !software_fallback.load()) ? "true" : "false") +
+            ",\"layer_compatible\":" + (!layer() || ((software_layer || hardware_decoding.load() || dimensions.load() == 0) && !dolby_profile5.load() && !dolby_views.load() && !fel_reopen.load() && !software_fallback.load()) ? "true" : "false") +
             ",\"details\":" + snapshot + "}";
     }
 };
@@ -2731,7 +2817,8 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
                                                          jboolean software_layer, jint layer_width, jint layer_height, jboolean iso_input,
                                                          jstring ca_file, jboolean interleave_compat, jint iso_playlist,
                                                          jint network_cache_mib, jboolean required_primary_audio, jboolean live_mirror,
-                                                         jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential, jstring proxy) {
+                                                         jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential, jstring proxy,
+                                                         jboolean silent) {
     try {
         require(extension_available(), "MPV source requires the verified private source-frame build");
         require(path && start >= 0, "Invalid MPV local source request");
@@ -2786,6 +2873,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
         source->http_proxy = quest::proxy_text(env, proxy);
         source->required_primary_audio = required_primary_audio == JNI_TRUE;
         source->live_mirror = live_mirror == JNI_TRUE;
+        source->silent = silent == JNI_TRUE;
         source->ts_mvc = ts_mvc == JNI_TRUE;
         source->fs3d = std::move(fs3d);
         source->fs3d_detect = detect_frame_sequential == JNI_TRUE;

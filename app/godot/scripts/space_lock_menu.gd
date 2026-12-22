@@ -1,7 +1,7 @@
 extends RefCounted
 ## Presentation of the space lock in the VR screen page and the stereo focus controls: what it
 ## pauses shows a lock where its value was, and touching it points back at the switch.
-const KEYS := ["view_horizontal", "view_vertical", "view_zoom", "stereo_focus"]
+const KEYS := ["view_horizontal", "view_vertical", "view_zoom", "stereo_focus", "stereo_size"]
 var menu: Node3D
 var flash_until := 0
 
@@ -11,6 +11,7 @@ func active() -> bool:
 	return menu._state.get("space_lock", false) and int(menu._state.get("geometry", 0)) != 0
 
 func protected_target(target: int) -> bool:
+	if target == menu.NUDGE_UP + menu.STEREO_SIZE or target == menu.NUDGE_DOWN + menu.STEREO_SIZE: return true
 	if target >= menu.STEREO_FOCUS_MODE and target < menu.STEREO_FOCUS_MODE + menu.FOCUS_MODES.size(): return true
 	if menu._adjust_rows.has(target): return menu._adjust_rows[target].key in KEYS
 	if menu._adjust_rows.has(target - menu.SLIDER_RESET_BASE): return menu._adjust_rows[target - menu.SLIDER_RESET_BASE].key in KEYS

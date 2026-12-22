@@ -14,7 +14,9 @@ TARGETS = ("video/out/vo_libmpv.c", "video/out/gpu/libmpv_gpu.c",
            "video/decode/vd_lavc.c", "video/out/hwdec/hwdec_aimagereader.c", "audio/out/buffer.c",
            "video/out/gpu/hwdec.h", "video/out/gpu/shader_cache.c",
            "video/out/gpu/shader_cache.h", "video/out/opengl/common.c",
-           "video/mp_image.h", "video/mp_image.c", "filters/f_decoder_wrapper.c")
+           "video/mp_image.h", "video/mp_image.c", "filters/f_decoder_wrapper.c",
+           "options/options.c", "options/options.h", "demux/dovi_split.c",
+           "demux/demux_lavf.c")
 
 
 def replace_once(text, old, new):

@@ -84,6 +84,64 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
             latest?.optBoolean("protected") == true -> "protected_content"
             else -> null
         }
+
+        /** A signed-in YouTube catalogue can offer only a one-eye mesh for a
+         * stereo VR180 upload. Only replace a playable pair with a complete,
+         * independently verified pair from the same public video. */
+        internal fun preferStereo180(original: WebVideoDescriptor, publicInfo: () -> JSONObject,
+            accepts: (WebVideoTrack) -> Boolean, inspect: (WebVideoTrack) -> JSONObject?,
+            checkActive: () -> Unit): WebVideoDescriptor {
+            val mono = original.projection ?: return original
+            if (original.page.site != "youtube" || mono.optInt("geometry") != 1 ||
+                mono.optInt("stereo_mode", -1) != 0 || mono.optJSONArray("meshes")?.length() != 1) return original
+            return try {
+                checkActive()
+                val info = publicInfo()
+                checkActive()
+                if (info.optString("id") != original.page.id) return original
+                val candidate = WebVideoFormats.select(original.page, info, accepts)
+                if (candidate.durationSeconds <= 0 || original.durationSeconds <= 0 ||
+                    kotlin.math.abs(candidate.durationSeconds - original.durationSeconds) > 2) return original
+                val projection = inspect(candidate.video) ?: return original
+                if (projection.optInt("geometry") != 1 || (projection.optInt("stereo_mode") !in 1..4 &&
+                    projection.optJSONArray("meshes")?.length() != 2)) return original
+                WebVideoDescriptor(original.page, original.title, candidate.video, candidate.audio,
+                    candidate.durationSeconds, projection = projection)
+            } catch (_: Exception) {
+                checkActive() // Cancellation must still terminate the handoff.
+                original
+            }
+        }
+        /** Upgrade within the catalogue that supplied both eyes and audio. A higher resolution
+         * can have a completely different projection, even for the same watch URL. */
+        internal fun preferHigherQuality(base: WebVideoDescriptor, info: JSONObject,
+            accepts: (WebVideoTrack) -> Boolean, inspect: (WebVideoTrack) -> JSONObject?,
+            checkActive: () -> Unit): WebVideoDescriptor {
+            if (base.page.site != "youtube" || info.optString("id") != base.page.id) return base
+            return try {
+                checkActive()
+                val high = WebVideoFormats.select(base.page, info) { track ->
+                    val long = maxOf(track.width, track.height)
+                    val short = minOf(track.width, track.height)
+                    (short > 2160 || long > 4320) && long <= 8192 && short in 1..4320 &&
+                        long * short > base.video.width * base.video.height && track.videoCodec != "unknown" &&
+                        track.transport == "file" && accepts(track)
+                }
+                val actual = inspect(high.video)
+                checkActive()
+                val prior = base.projection
+                if (actual == null && (prior != null || high.video.projectionHint.isNotEmpty())) return base
+                if (actual != null && (prior == null || actual.optInt("geometry") != prior.optInt("geometry") ||
+                    actual.optInt("stereo_mode") != prior.optInt("stereo_mode") ||
+                    actual.optJSONArray("meshes")?.length() != prior.optJSONArray("meshes")?.length())) return base
+                WebVideoDescriptor(base.page, base.title, high.video, high.audio, high.durationSeconds,
+                    projection = actual, fallback = base)
+            } catch (_: Exception) {
+                checkActive()
+                base
+            }
+        }
+
         internal fun failureCode(error: Exception, stage: String): String {
             if (error is ExtractionFailure) return error.code
             if (error is MediaServerFailure) {
@@ -247,8 +305,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 val requireBrowserQuality = browserQuality && !cctvEnabled
                 // The browser already selected this quality using the user's site session.
                 // Do not force its member/4K stream through the extractor's default 1080p cap.
-                // YouTube's own app plays 4K HDR (2026-12 Space Pro feedback): its extractor route
-                // takes up to 2160p and HDR. Other extractor sites keep 1080p SDR.
+                // Establish the playable baseline before trying higher YouTube qualities.
                 val youtube = page.site == "youtube"
                 val maxHeight = WebVideoBrowserCapture.maximumHeight(media, browserQuality, BuildConfig.DEBUG)
                     .let { if (youtube && !browserQuality) maxOf(it, 2160) else it }
@@ -358,8 +415,17 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 require(selected.video.projectionHint.isEmpty() || projection != null) { "Missing immersive metadata" }
                 require(selected.video.pageLayout.isEmpty() || projection != null) { "Unsupported page layout" }
                 val bilibiliCid = if (bilibiliEnabled) info.getString("bilibili_cid") else null
-                val descriptor = WebVideoDescriptor(selected.page, selected.title, selected.video, selected.audio,
+                val resolved = WebVideoDescriptor(selected.page, selected.title, selected.video, selected.audio,
                     selected.durationSeconds, projection = projection, silent = selected.silent, bilibiliCid = bilibiliCid)
+                val descriptor = if (youtube && route == "extractor" && !browserQuality) {
+                    val publicInfo by lazy {
+                        extract(app, page, attempt, org.json.JSONArray(), stereoRetry = true)
+                    }
+                    val base = if (session.length() == 0) resolved else preferStereo180(resolved, { publicInfo },
+                        capabilities, { track -> inspectProjection(track, attempt) }, attempt::check)
+                    preferHigherQuality(base, if (base === resolved) info else publicInfo,
+                        WebVideoCapabilities(4320, hdr = true)::accepts, { track -> inspectProjection(track, attempt) }, attempt::check)
+                } else resolved
                 // EME or SPA replacement can arrive while network probes run. Never publish an
                 // old representation after the page switched content or acquired MediaKeys.
                 if (media != null && route == "extractor" && !pgc && startTab != null) {
@@ -469,6 +535,13 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         return id
     }
     @Synchronized fun snapshot(): String = state.toString()
+    @Synchronized fun fallback(uri: String, take: (String) -> WebVideoDescriptor?): Boolean {
+        val lower = take(uri) ?: return false
+        if (state.optString("uri") == uri && state.optString("state") == "ready")
+            state = lower.publicJson().put("id", state.optInt("id")).put("state", "ready")
+                .put("resolution_route", "extractor").put("quality_fallback", true)
+        return true
+    }
     @Synchronized fun cancel() {
         active?.cancel(); active = null; job?.cancel(true); job = null
         state = JSONObject().put("state", "idle")
@@ -544,7 +617,8 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         } finally { attempt.probe = null; http.close() }
     }
 
-    private fun extract(app: Context, page: WebVideoPage, attempt: Attempt, cookies: org.json.JSONArray): JSONObject {
+    private fun extract(app: Context, page: WebVideoPage, attempt: Attempt, cookies: org.json.JSONArray,
+        stereoRetry: Boolean = false): JSONObject {
         // Bootstrap the pinned Android Python/QuickJS distribution; no downloader/update API is used.
         YoutubeDL.init(app)
         attempt.check()
@@ -558,7 +632,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         attempt.check()
         attempt.stage = "extraction"
         val command = listOf(File(bin, "libpython.so").absolutePath, "-c", bootstrap,
-            script.absolutePath, File(bin, "libqjs.so").absolutePath, page.url)
+            script.absolutePath, if (stereoRetry) "" else File(bin, "libqjs.so").absolutePath, page.url)
         val process = ProcessBuilder(command).apply {
             environment().apply {
                 put("LD_LIBRARY_PATH", File(python, "lib").absolutePath)
@@ -582,7 +656,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
             val out = readers.submit<String> { readBounded(process.inputStream, 8 * 1024 * 1024, process) }
             val err = readers.submit<String> { readBounded(process.errorStream, 64 * 1024, process) }
             try { process.outputStream.use { it.write(session) } } finally { session.fill(0) }
-            if (!process.waitFor(75, TimeUnit.SECONDS)) throw ExtractionFailure("timeout")
+            if (!process.waitFor(if (stereoRetry) 25L else 75L, TimeUnit.SECONDS)) throw ExtractionFailure("timeout")
             attempt.check()
             if (process.exitValue() != 0) {
                 // Only a fixed category crosses into diagnostics; raw errors can contain credentials

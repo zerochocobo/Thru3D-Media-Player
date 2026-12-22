@@ -8,7 +8,7 @@ namespace fixture {
 int created = 0, destroyed = 0, global_refs = 0;
 bool fail_create = false;
 XrSwapchainCreateInfo last_info{};
-struct Floats { jsize length = 14; std::array<float, 14> data{}; };
+struct Floats { jsize length = 14; std::array<float, 18> data{}; };
 jobject JNICALL new_ref(JNIEnv*, jobject value) { ++global_refs; return value; }
 jobject JNICALL new_local(JNIEnv*, jobject value) { return value; }
 void JNICALL delete_ref(JNIEnv*, jobject) { --global_refs; }
@@ -53,7 +53,7 @@ int main() {
         return reinterpret_cast<const XrCompositionLayerQuad*>(Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(
             &env, nullptr, id, 3, reinterpret_cast<jfloatArray>(&values)));
     };
-    check(!create(0) && !create(8) && fixture::created == 0, "Invalid window cannot create a producer");
+    check(!create(0) && !create(10) && fixture::created == 0, "Invalid window cannot create a producer");
     check(create(1) && fixture::created == 1 && fixture::global_refs == 1, "Creating holds exactly one Surface reference");
     check(fixture::last_info.width == 2400 && fixture::last_info.height == 1500 && fixture::last_info.format == 0 && fixture::last_info.sampleCount == 0,
         "Browser retains its original raster and Android Surface creation requirements");
@@ -132,6 +132,24 @@ int main() {
     destroy(7);
     destroy(1);
     check(fixture::global_refs == 0, "AirPlay teardown releases all producer references");
+    for (int width : {1920,3840}) {
+        check(Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_create(&env, nullptr, 8, 1, 2,
+            static_cast<jlong>(reinterpret_cast<uintptr_t>(fixture::get_proc)), width, 1080) != nullptr, "PC desktop surface");
+        for (bool swap : {false,true}) {
+            values = {18, {0,0,-2,0,0,0,1,1.6f,.9f,0,0,static_cast<float>(width),1080,1,0,0,0,swap ? 1.f : 0.f}};
+            for (int side : {1,2}) {
+                auto* quad = reinterpret_cast<const XrCompositionLayerQuad*>(Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_updateEyeAlpha(
+                    &env, nullptr, 8, 3, reinterpret_cast<jfloatArray>(&values), side, false));
+                check(quad && quad->eyeVisibility == (side == 1 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT) &&
+                    quad->subImage.imageRect.offset.x == (swap ? 2-side : side-1)*width/2 &&
+                    quad->subImage.imageRect.extent.width == width/2 && quad->subImage.imageRect.extent.height == 1080 &&
+                    quad->size.width == 1.6f && quad->size.height == .9f, "Full desktop SBS image and eye order");
+            }
+        }
+        values.length = 16;
+        check(update(8)->eyeVisibility == XR_EYE_VISIBILITY_BOTH && update(8)->subImage.imageRect.extent.width == width, "Return to mono");
+        destroy(8);
+    }
     fixture::fail_create = true;
     check(!create(1) && fixture::global_refs == 0 && !update(1), "Failed creation cannot expose a dangling layer");
     std::cout << "Browser native layer: " << checks << " checks, " << failures << " failures\n";

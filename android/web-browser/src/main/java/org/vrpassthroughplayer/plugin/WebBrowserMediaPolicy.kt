@@ -6,6 +6,18 @@ import org.json.JSONObject
 
 /** Website-owned EME playback. Keys and protected media never cross the native handoff. */
 internal object WebBrowserMediaPolicy {
+    // The original selection includes the port, element, source epoch, part and
+    // quality. Returning its position needs no new stream URLs. Extraction still
+    // requires bilibili_ready in selectedCandidate below.
+    fun bilibiliReturnTarget(item: JSONObject, selection: String, page: String): JSONObject? {
+        if (selection.isEmpty() || selection.length > 512 || item.optString("capture_identity") != selection ||
+            !item.optBoolean("bilibili_enabled") || item.optBoolean("protected") ||
+            !WebBrowserBilibiliPage.sameHandoffPage(item.optString("frame"), page) || item.optString("bilibili_source").isEmpty()) return null
+        return item.optJSONObject("bilibili")?.takeIf {
+            it.optString("page") == item.optString("frame") && Regex("[1-9][0-9]{0,19}").matches(it.optString("cid"))
+        }
+    }
+
     fun selectedCandidate(candidates: List<JSONObject>, selection: String): JSONObject? =
         candidates.singleOrNull { selection.isNotEmpty() && selection.length <= 512 &&
             it.optString("capture_identity") == selection && !it.optBoolean("protected") &&

@@ -23,17 +23,22 @@ func _initialize() -> void: call_deferred("run")
 
 func run() -> void:
 	var bindings := Bindings.new()
-	check(bindings.pinch_hand == "right_hand", "Picture pinches default to the right hand")
+	check(bindings.pinch_hand == "both", "Picture pinches default to either hand")
 	for preferred in ["left_hand", "right_hand", "both"]:
 		bindings.pinch_hand = preferred
 		var restored := Bindings.new(); restored.restore(bindings.snapshot())
 		check(restored.pinch_hand == preferred, "Gesture hand survives settings reload: " + preferred)
 		for hand in Bindings.HANDS:
 			check(restored.allows_picture_pinch(hand) == (preferred == "both" or preferred == hand), "Gesture hand selection: " + preferred + "/" + hand)
+	bindings.pinch_hand = "left_hand"
+	bindings.restore_all()
+	check(bindings.pinch_hand == "both", "Resetting controls restores both hands")
+	bindings.pinch_hand = "right_hand"
 	bindings.restore({"version": 1, "bindings": {}, "pinch_hand": "invalid"})
-	check(bindings.pinch_hand == "right_hand", "Invalid gesture hand falls back to right")
+	check(bindings.pinch_hand == "both", "Invalid gesture hand falls back to both hands")
+	bindings.pinch_hand = "left_hand"
 	bindings.restore({"version": 1, "bindings": {}})
-	check(bindings.pinch_hand == "right_hand", "Existing settings without a gesture hand default to right")
+	check(bindings.pinch_hand == "both", "Existing settings without a gesture hand allow both hands")
 	var page_menu := Node3D.new()
 	var page := preload("res://scripts/controls_page.gd").new(page_menu)
 	page.scene = 0
@@ -68,6 +73,13 @@ func run() -> void:
 		for modifier in Bindings.MODIFIERS: reloaded.press(hand, modifier)
 		check(reloaded.resolve(hand, "by_button", "video_flat") == "narration_toggle" and reloaded.resolve(hand, "by_button", "video_immersive") == "narration_toggle", "Saved narration chord works in flat and immersive video")
 		check(reloaded.resolve(hand, "by_button", "photo").is_empty(), "Narration chord does not apply to photos")
+	for direction in ["stereo_size_up", "stereo_size_down"]:
+		check(direction in combinations and bindings.bindings(direction).is_empty(), "Optional stereo size steps can be assigned to chords")
+		var size_map := Bindings.new()
+		check(size_map.assign(direction, Bindings.bind("left_hand", "primary_click", Bindings.MODIFIERS), true).ok, "Size step accepts a chord")
+		var from_disk := Bindings.new(); from_disk.restore(size_map.snapshot())
+		for modifier in Bindings.MODIFIERS: from_disk.press("left_hand", modifier)
+		check(from_disk.resolve("left_hand", "primary_click", "video_immersive") == direction and from_disk.resolve("left_hand", "primary_click", "video_flat") != direction, "Size chord restores for immersive video only")
 	check(["turn_180_video", "turn_180_photo", "previous_video", "next_video"].all(func(id): return id in combinations and bindings.bindings(id).is_empty()), "360 turns and video navigation are optional combinations without new defaults")
 	page.bindings.clear("play")
 	check("play" not in chord_ids.call(), "Clearing a standard binding does not reinsert it in combinations")
@@ -219,6 +231,7 @@ func run() -> void:
 	check(saved.get_value("input", "controller_bindings") == data, "Main persists actual binding data")
 	main.free()
 	runtime()
+	for layout in ["classic", "modern"]: bookmark_shortcut(layout)
 	combination_media_actions()
 	combination_media_actions(true)
 	grip_chord_arbitration()
@@ -879,6 +892,63 @@ func pick(main: Node3D, menu: Node3D, hand: String, input: String, value: String
 	var key := "control_slot/" + hand + "/" + input
 	return menu.choices.opened == key and tap_ui(main, menu, choice_target(menu, key, value))
 
+func bookmark_shortcut(layout: String) -> void:
+	var main := InputMain.new()
+	main.ui_prefs.layout = layout
+	var directory := ProjectSettings.globalize_path("res://../../build/output/controller-controls/bookmarks/" + str(Time.get_ticks_usec()))
+	DirAccess.make_dir_recursive_absolute(directory)
+	main.settings_path = directory.path_join("settings.cfg")
+	var video := preload("res://scripts/mpv_video_display.gd").new()
+	video.bookmark_store = preload("res://scripts/bookmark_store.gd").new(directory)
+	root.add_child(video); video.set_process(false); main.video = video
+	video.local_uri = "file:///bookmark.mp4"; video.media.begin(7); video.media.state = "playing"
+	video.media.playback = {"details": {"seekable": "yes"}}; video.control.observe(5000, 60000)
+	video._bookmark_resolve(); video.panel.visible = true
+	video._binding.ticket = {"session_id": 7, "generation": video.media.generation, "width": 1920, "height": 1080,
+		"pts_us": 12345000, "source_pts_verified": true}
+	var menu := preload("res://scripts/modern_ui/player.gd").new()
+	menu.ui_prefs = main.ui_prefs; menu.state_provider = main._menu_state
+	root.add_child(menu); menu.set_process(false); main.player_menu = menu; main.video_menu = menu
+	var library := preload("res://scripts/modern_ui/library.gd").new()
+	library.ui_prefs = main.ui_prefs; library.controls_page.bindings = main.controller_bindings
+	library.setting_changed.connect(main._on_setting_changed)
+	root.add_child(library); library.set_process(false); main.recent_menu = library
+	library.section = library.Section.SETTINGS; library.tab = library.CONTROLS_TAB; library.visible = true; library.refresh()
+	check(main.controller_bindings.bindings("add_bookmark").is_empty(), "Bookmarks claim no default key")
+	check(pick(main, library, "right_hand", "ax_button", "add_bookmark"), "Choose bookmark on a flat video button: " + layout)
+	var page: RefCounted = library.controls_page
+	page.scene = 1; page.layer = "chord"; library.refresh()
+	check(pick(main, library, "left_hand", "stick_up", "add_bookmark"), "Choose bookmark on an immersive stick chord: " + layout)
+	var saved := ConfigFile.new(); saved.load(main.settings_path)
+	main.controller_bindings.restore(saved.get_value("input", "controller_bindings"))
+	check(main.controller_bindings.bindings("add_bookmark").size() == 2 and main.controller_bindings.resolve("right_hand", "ax_button", "photo") == "photo_close", "Both video bindings survive reload and leave photos alone")
+	library.dismiss(); main.rays.clear()
+	main._on_controller_button("ax_button", "right_hand")
+	video._binding.ticket.pts_us = 23456000
+	main._on_controller_button("ax_button", "right_hand"); main._on_controller_release("ax_button", "right_hand")
+	check(video.bookmarks_snapshot().bookmarks.map(func(mark): return mark.position_ms) == [12345], "One press saves the displayed frame once")
+	check(not menu.visible and main._playback_status_caption().get("caption") == I18n.t("Bookmark added") + " · 00:12", "Hidden controls stay hidden with timed confirmation")
+	video._bookmark_scope_sequence += 1
+	check(not str(main._playback_status_caption().get("caption", "")).contains("00:12"), "Confirmation cannot carry to a new playback session")
+	for phase in ["preview", "waiting"]:
+		main.seek_feedback.phase = phase; tap(main, "ax_button")
+		check(video.bookmarks_snapshot().bookmarks.size() == 1, "No bookmark behind a seek " + phase)
+	main.seek_feedback.phase = ""; video.cast_token = 1
+	check(not main._shortcut_allowed("add_bookmark"), "Casting cannot add video bookmarks")
+	video.cast_token = 0; video.geometry = 1; video.media.state = "paused"
+	menu.visible = true; menu.refresh()
+	main._on_controller_button("grip_click", "left_hand"); main._on_controller_button("trigger_click", "left_hand")
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
+	main._process_sticks(Vector2(0, 1), Vector2.ZERO, 0.1)
+	video._binding.ticket.pts_us = 34567000
+	main._process_sticks(Vector2(0, 1), Vector2.ZERO, 0.1)
+	main._on_controller_release("trigger_click", "left_hand"); main._on_controller_release("grip_click", "left_hand")
+	check(video.bookmarks_snapshot().bookmarks.map(func(mark): return mark.position_ms) == [12345, 23456], "A held stick chord adds once while paused")
+	check(menu.visible and menu.bookmarks.notice == I18n.t("Bookmark added") + " · 00:23" and not menu.bookmarks.flash_id.is_empty(), "Visible bar highlights the saved bookmark: " + layout)
+	video._binding.ticket.clear()
+	check(not main._shortcut_allowed("add_bookmark"), "No bookmark without a verified frame")
+	library.free(); menu.free(); video.free(); main.free()
+
 ## Back uses the same production dispatch on either hand; no left controller is required.
 func back_navigation() -> void:
 	var Library := preload("res://scripts/library_menu.gd")
@@ -1247,9 +1317,20 @@ func runtime() -> void:
 	check(page.slot("left_hand", "stick_right").text == I18n.t("Stereo horizontal alignment") and page.slot("right_hand", "stick_up").text == I18n.t("Vertical position"), "Rows show the traded jobs")
 	persisted.load(main.settings_path)
 	var swapped_file := Bindings.new(); swapped_file.restore(persisted.get_value("input", "controller_bindings"))
-	check(swapped_file.alignment_hand() == "left_hand", "The traded jobs are saved")
+	check(swapped_file.alignment_hand() == "left_hand" and swapped_file.grip_stereo_axis == "stereo_horizontal", "Traded hand and explicit alignment job persist")
 	check(tap_ui(main, library, slot_target(library, "right_hand", "stick_down")) and library.choices.opened == "control_stick_roles/right_hand"
 		and tap_ui(main, library, choice_target(library, "control_stick_roles/right_hand", "alignment")) and main.controller_bindings.alignment_hand() == "right_hand", "Right stick row trades the jobs back")
+	check(tap_ui(main, library, slot_target(library, "right_hand", "stick_right"))
+		and tap_ui(main, library, choice_target(library, "control_stick_roles/right_hand", "size")), "Switch the same hand from alignment to stereo size")
+	check(page.slot("right_hand", "stick_left").text == I18n.t("Stereo size −") and page.slot("right_hand", "stick_right").text == I18n.t("Stereo size +")
+		and page.slot("right_hand", "stick_up").text == I18n.t("Depth / zoom"), "Grip rows explain both directions and unchanged zoom")
+	for mode in ["single", "chord"]:
+		page.layer = mode
+		var available: Array = page.options("left_hand", "ax_button").map(func(entry): return entry.value)
+		check("stereo_size_up" in available and "stereo_size_down" in available, "Size actions offered in immersive " + mode)
+		page.scene = 0
+		check(not page.options("left_hand", "ax_button").any(func(entry): return entry.value.begins_with("stereo_size_")), "No size actions in flat " + mode)
+		page.scene = 1
 	page.scene = shown_scene; page.layer = shown_layer; library.refresh()
 	library.scroll = 0; library.refresh()
 	check(tap_ui(main, library, play_row) and library.choices.opened == "control_slot/right_hand/ax_button", "Dialog still opens after repeated changes")

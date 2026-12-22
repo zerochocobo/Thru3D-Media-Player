@@ -6,6 +6,21 @@ import java.net.URLDecoder
 /** A playlist is a browsing context, never a content identity of its own. */
 object WebBrowserBilibiliPage {
     data class Page(val id: String, val part: Int, val playlist: Boolean = false)
+
+    // The ordinary video page can append vd_source after the native handoff.
+    // Match the extension's handoffPage. Keep all other fields byte-for-byte.
+    private val source = Regex("vd_source=[A-Za-z0-9_-]{1,128}")
+    fun handoffPage(url: String): String {
+        if (!url.startsWith("https://www.bilibili.com/video/") || !url.contains("vd_source=") || parse(url) == null) return url
+        val base = url.substringBefore('#')
+        val fields = base.substringAfter('?', "").split('&')
+        if (fields.count { it.substringBefore('=') == "vd_source" } != 1 || fields.none { source.matches(it) }) return url
+        val rest = fields.filterNot { source.matches(it) }
+        return base.substringBefore('?') + (if (rest.isEmpty()) "" else "?" + rest.joinToString("&")) + url.substring(base.length)
+    }
+
+    fun sameHandoffPage(a: String, b: String) = a == b || handoffPage(a) == handoffPage(b)
+
     fun parse(value: String): Page? = runCatching {
         val uri = URI(value)
         require(uri.scheme == "https" && uri.host == "www.bilibili.com" && uri.port == -1 && uri.rawUserInfo == null)

@@ -40,11 +40,12 @@ func _run() -> void:
 	menu.browser_opened.connect(main._on_web_browser_opened)
 	menu._activate(Menu.NAV_BASE + Menu.Section.WEB)
 	var browser: RefCounted = menu.web_browser
-	browser.cinema_provider = func(): return {"position": [0, 3, -12], "width": 10.0, "height": 5.625, "yaw": 0.0}
+	browser.cinema_provider = func(): return {"position": [0, 3, -12], "width": 10.0, "height": 5.625, "yaw": 0.0} if main.hall else {}
 	browser.cinema_video_provider = main._browser_keeps_cinema_video
 	browser.open("http://192.168.31.185:8096/web/index.html#!/home"); browser.tick()
 	var host: Node3D = browser.windows[1]
 	check(movie.requested_play and not host.on_screen(), "Opening floating web beside a cinema movie preserves playback")
+	check(host.scene_overlay and host.effect_controls.scene_overlay, "The floating page and its footer start above the hall")
 	# A missed trigger must not hide an independent window that tick() then reopens.
 	for hand in ["left_hand", "right_hand"]:
 		main.hand_pointers[hand] = preload("res://scripts/hand_pointer.gd").new()
@@ -74,8 +75,9 @@ func _run() -> void:
 	browser.next_poll = 0; browser.tick()
 	check(not host.on_screen(), "A floating page stays floating after the player")
 	movie.requested_play = true
-	main.hall = false; browser.open()
+	main.hall = false; browser.open(); host._process(0)
 	check(not movie.requested_play, "Opening web outside the cinema retains the previous pause behavior")
+	check(not host.scene_overlay and not host.effect_controls.scene_overlay, "The floating controls recover normal depth outside the hall")
 	main.hall = true; movie.requested_play = true
 	platform.browser.merge({"tab_id": 1, "navigation": 1, "fullscreen_video": true, "fullscreen_request": 1}, true)
 	browser.next_poll = 0; browser.tick()
@@ -133,7 +135,10 @@ func _run() -> void:
 	check(not moved_rel.origin.is_equal_approx(default_rel.origin), "The fixture moved the bar away from its default place")
 	host.set_mode("floating"); browser.refresh_windows(); host._process(0)
 	check(not host.on_screen(), "The page leaves the screen")
-	check(not host.scene_overlay, "Off the screen the window keeps its own depth again")
+	host.effect_controls.refresh()
+	check(host.scene_overlay and host.effect_controls.scene_overlay and
+		"depth_test_disabled" in host.effect_controls._buttons[0].node.material_override.shader.code,
+		"Returning to floating in the same hall keeps even redrawn controls above the seats")
 	main.eye = Transform3D(Basis(Vector3.UP, -0.6), Vector3(-0.3, 1.6, 0.5))
 	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
 	var back_rel: Transform3D = host.cinema_frame().affine_inverse() * host.global_transform
@@ -159,6 +164,7 @@ func _run() -> void:
 	browser.next_poll = 0; browser.tick()
 	var second: Node3D = browser.windows[2]
 	check(host.visible and host.on_screen() and second.visible and not second.on_screen(), "Splitting preserves the cinema webpage plus a separate floating window")
+	check(host.scene_overlay and second.scene_overlay, "Both windows stay above the same hall")
 	check(host._buttons.any(func(button): return button.target == host.MOVE and button.enabled), "Cinema window retains its visible draggable narrow bar")
 	for id in [1, 2, 1]:
 		browser.focus_window(id)

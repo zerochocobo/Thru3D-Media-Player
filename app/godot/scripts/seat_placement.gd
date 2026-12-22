@@ -28,6 +28,46 @@ static func pitch_view(rig: Node3D, camera: Node3D, level: Basis, right: Vector3
 	rig.global_basis = Basis(right, -deg_to_rad(degrees)) * level
 	rig.global_position += eye - camera.global_position
 
+## The attic and cabin move the room to the viewer when seating. Only the
+## tilt moves tracking. Share its angle for this run, never its origin.
+signal view_relocated(previous: Transform3D, current: Transform3D)
+var view_tilt_degrees := 0
+var _rig: Node3D
+var _camera: Node3D
+var _room: Node3D
+var _level: Variant = null
+
+func configure(rig: Node3D, camera: Node3D) -> void:
+	_rig = rig
+	_camera = camera
+
+func set_view_tilt(degrees: int) -> void:
+	var value := clampi(degrees, 0, 90)
+	if not _room or value == view_tilt_degrees: return
+	view_tilt_degrees = value
+	_apply_tilt(false)
+
+## A full recenter must use the uncorrected heading even at 90 degrees.
+func level_head(head: Transform3D) -> Transform3D:
+	return _level * _camera.transform if _level != null else head
+
+func present(room: Node3D, recenter := false) -> void:
+	if room == _room and not recenter: return
+	_room = room
+	_apply_tilt(true)
+
+func _apply_tilt(reseat: bool) -> void:
+	var previous := _rig.global_transform
+	if _room and view_tilt_degrees > 0:
+		if _level == null: _level = previous
+		elif reseat: _rig.global_transform = _level
+		pitch_view(_rig, _camera, _level.basis, _room.global_basis.x, view_tilt_degrees)
+	else:
+		if _level == null: return
+		_rig.global_transform = _level
+		_level = null
+	view_relocated.emit(previous, _rig.global_transform)
+
 var _start := -1
 var _since := -1
 var _sample := Transform3D.IDENTITY

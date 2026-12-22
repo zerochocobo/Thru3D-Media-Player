@@ -4,6 +4,8 @@ extends RefCounted
 const I18n := preload("res://scripts/i18n.gd")
 const Art := preload("res://scripts/toolbox/pc_illustration.gd")
 const BASE := 982000
+const BITRATE := "pc_bitrate"
+const RATE_SPAN := Vector3(5,150,1)
 var menu: Node
 var pc: Node
 var base := 0
@@ -97,6 +99,22 @@ func _guide() -> void:
 	_caption(I18n.t("Same network · enter the PIN on your PC"),Vector2(-.66,-.425),18,true)
 	_row(2,"Find PCs",.481,-.425,.39,true)
 
+static func profile_row(panel: Node, session: Node, first: int, centre: Vector2, width: float) -> void:
+	var pitch: float = (width+.015)/session.PROFILE_ORDER.size()
+	for j in session.PROFILE_ORDER.size():
+		var i: int = session.PROFILE_ORDER[j]
+		var pixels: Vector2i = session.Screen.RESOLUTIONS[i]
+		var xy := centre+Vector2(pitch*(j+.5)-.5*(width+.015),0)
+		panel._button(first+i,session.PROFILES[i],xy,Vector2(pitch-.015,.078),true,"",session.profile==i)
+		panel._tips[first+i] = "%d×%d · %s · %d Mbps" % [pixels.x,pixels.y,
+			"32:9" if pixels.x*9 == pixels.y*32 else "16:9",session.bitrate(i)]
+
+static func bitrate_row(session: Node) -> Dictionary:
+	var preset: int = session.RATES[session.profile]
+	return {"key":BITRATE,"value":session.bitrate(session.profile),"slider":true,"span":RATE_SPAN,
+		"unit":" Mbps","decimals":0,"value_width":.21,"nudge_step":1,"tick":preset,
+		"reset_value":preset,"release_only":true}
+
 func _catalog(apps: bool) -> void:
 	var items: Array = pc.data.apps if apps else pc.data.hosts
 	if apps and int(pc.data.running) > 0:
@@ -114,13 +132,15 @@ func _catalog(apps: bool) -> void:
 		return
 	var n := mini(4,items.size()-pc.offset)
 	var large := items.size() <= 2
+	var paged_apps := apps and items.size()>4
 	for i in n:
 		var item: Dictionary = items[i+pc.offset]
 		var xy := Vector2(-.346 if i%2==0 else .346, .158 - (i/2)*.265)
+		if paged_apps: xy.y = .178 - (i/2)*.232
 		if large: xy = Vector2(0 if n==1 else xy.x, .018)
 		var running: bool = apps and int(item.id)==int(pc.data.running)
 		var available: bool = not apps or running or int(pc.data.running)==0
-		_button(100+pc.offset+i,"",xy,Vector2(.658,.543 if large else .242),available)
+		_button(100+pc.offset+i,"",xy,Vector2(.658,.543 if large else .212 if paged_apps else .242),available)
 		var card: Dictionary = menu._buttons.back()
 		card.caption_grown = true
 		card.fixed_ink = true
@@ -155,13 +175,18 @@ func _catalog(apps: bool) -> void:
 			menu._buttons.back().node.position.z += .009
 		elif available: menu._icon("play",Vector3(.26,-.055,.005),.045,menu.ACCENT,card.node)
 	if items.size()>4:
-		_glyph(5,"previous",Vector2(-.14,-.285),.079,pc.offset>0)
-		_line("%d / %d" % [1+pc.offset/4,ceili(items.size()/4.0)],-.285)
-		_glyph(6,"next",Vector2(.14,-.285),.079,pc.offset+4<items.size())
+		var y := -.22 if apps else -.285
+		_glyph(5,"previous",Vector2(-.14,y),.079,pc.offset>0)
+		_line("%d / %d" % [1+pc.offset/4,ceili(items.size()/4.0)],y)
+		_glyph(6,"next",Vector2(.14,y),.079,pc.offset+4<items.size())
 	if apps:
 		if int(pc.data.running) == 0: _line(I18n.t(pc._mouse_hint()),.337)
-		menu._icon("quality",Vector3(center.x-.627,-.39,.005),.07,menu.MUTED)
-		for i in 4: _row(10+i,pc.PROFILES[i],-.4+i*.307,-.39,.28,pc.profile==i)
+		menu._icon("quality",Vector3(center.x-.627,-.32,.005),.07,menu.MUTED)
+		profile_row(menu,pc,base+10,center+Vector2(.055,-.32),1.22)
+		_caption(I18n.t("Target bitrate"),Vector2(-.656,-.422),18)
+		var fields: RefCounted = menu.choices if base else pc.fields
+		fields.begin("pc_apps_%d" % pc.profile)
+		fields.field(null,bitrate_row(pc),center+Vector2(.18,-.422),.97,.069)
 	else:
 		_caption(I18n.t("Searching…" if pc.state=="scanning" else "Same local network · or enter the PC address"),Vector2(-.665,-.385),17,true)
 		_row(3,"Enter IP",.488,-.387,.375,true)

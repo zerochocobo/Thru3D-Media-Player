@@ -68,6 +68,18 @@ def check_files(files):
             for region in (b'WORLD', b'MAINLAND'):
                 if not re.search(rb'(?m)^const ' + region + rb': Array = \[\]\s*$', data):
                     errors.append(f'{name}: scene download list must be empty')
+        if name == 'app/pcvr/godot/log_upload.gd':
+            declarations = re.findall(rb'(?m)^\s*static var endpoint\s*:=\s*([^\r\n]*)', data)
+            if declarations != [b'""'] or b'if endpoint.is_empty(): return' not in data:
+                errors.append(f'{name}: Windows diagnostic upload must be disabled')
+        if name == 'app/pcvr/tests/test_log_upload.gd':
+            if b'Upload.endpoint.is_empty()' not in data or any(
+                    not line.strip().startswith(b'Upload.endpoint = "http://127.0.0.1:')
+                    for line in data.splitlines() if re.search(rb'Upload\.endpoint\s*=', line)):
+                errors.append(f'{name}: Windows upload test must use a local server')
+        if name.startswith(('app/pcvr/', 'tools/pcvr/', 'tests/pcvr/')) and (
+                'user_data' in path.parts or path.suffix.lower() in {'.dll', '.exe', '.pck', '.pdb', '.dmp', '.msix'}):
+            errors.append(f'{name}: local PCVR settings or executable payload')
         if name.endswith('/plugin/DiagnosticLogs.kt') and b'private const val UPLOAD_URL = ""' not in data:
             errors.append(f'{name}: diagnostic upload must be disabled')
         if name.endswith('/plugin/SubtitleSearchClient.kt') and b'https://subtitles.example.invalid/v1/subtitles/' not in data:

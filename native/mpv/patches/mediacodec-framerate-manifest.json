@@ -1,15 +1,15 @@
 {
   "purpose": "MediaCodec KEY_FRAME_RATE option (PICO OS 6 video enhancement policy reads it); VP9 keeps the container PQ/HLG transfer",
-  "skip_patch_sha256": "33052a2eed6835349470c797247f033e4b4bd9e7aec7ecf2f37d1942a4c7dde9",
+  "skip_patch_sha256": "c213e8e9482e018e3000c07cd1138af6646351e1a34299b2bb13111aac0931ed",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "21f734dd8295630d1373c8ec057ee9aabe79acd5610a4ddc42a1e62032d1ccc0",
+    "libavcodec/mediacodecdec.c": "c8f6598cf775857704d85365842bc51290afa2f85027601dc63820b04157a060",
     "libavcodec/mediacodecdec_common.c": "be4c92ebf2d3c3557b3e64591251b1837776c85a3d751ef5b470bc9fc893cced"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "892c04cf58ba39ab1e492db7ded629d32b65e95aa255186bc72a20c439994c39",
+    "libavcodec/mediacodecdec.c": "217984c78aed0920761d6369baa5417ff9502efae68740881dfc99def5ea36ed",
     "libavcodec/mediacodecdec_common.c": "383cf20a2d220410fd7bf2fa1a9dc53b1b3743dc16f0da339f8f229b589cb60f"
   },
-  "patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
+  "patch_sha256": "4ef39250ea8a1a86fc812423c0cfa9ad4ba897ac76efb171bc54df078e9ea36b",
   "inputs_sha256": {
     "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "e396c7b6779c5cf9f4ff389b53d81761d95f56558f20e342831c9dcf0c0704f7"
   },

@@ -4,6 +4,7 @@ const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const QUEST3 := [72.0, 80.0, 90.0, 120.0]
+const QUEST2 := [60.0, 72.0, 80.0, 90.0, 120.0]
 const PICO := [72.0, 90.0]
 const NEO3_120 := [72.0, 90.0, 120.0]
 
@@ -27,6 +28,20 @@ func _initialize() -> void:
 	expect(30.0, QUEST3, 72, 0.0, "Power saving keeps 30 fps at the default")
 	expect(24.0, QUEST3, 72, 72.0, "Power saving still shows 24 fps evenly")
 	expect(60.0, QUEST3, 72, 0.0, "Power saving keeps 60 fps at the default")
+	# Quest 2 also lists 60 Hz, which flickers (issue 27): the listed rate must change nothing.
+	for fps in [29.97, 30.0, 59.94, 60.0]:
+		expect(fps, QUEST2, 72, 0.0, "Quest 2 power saving keeps %s fps at 72 Hz, not 60" % fps)
+	expect(24.0, QUEST2, 72, 72.0, "Quest 2 power saving still shows 24 fps evenly")
+	expect(29.97, QUEST2, 90, 90.0, "Quest 2 29.97 fps uses 90 Hz under a 90 Hz cap")
+	expect(30.0, QUEST2, 90, 90.0, "Quest 2 30 fps uses 90 Hz under a 90 Hz cap")
+	expect(59.94, QUEST2, 90, 0.0, "Quest 2 59.94 fps keeps the default under a 90 Hz cap")
+	expect(60.0, QUEST2, 90, 0.0, "Quest 2 60 fps keeps the default under a 90 Hz cap")
+	expect(20.0, QUEST2, 90, 80.0, "Quest 2 20 fps takes 80 Hz, not 60")
+	for cap in [72, 90, 120]:
+		for fps in [20.0, 23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 72.0, 90.0, 120.0]:
+			setting(is_equal_approx(Display.video_refresh_rate(fps, QUEST2, cap), Display.video_refresh_rate(fps, QUEST3, cap)),
+				"A listed 60 Hz mode changes nothing: %s fps, cap %d" % [fps, cap])
+	expect(60.0, [60.0], 72, 0.0, "A panel that lists only 60 Hz is left alone")
 	expect(30.0, PICO, 120, 90.0, "PICO 30 fps uses 90 Hz")
 	expect(60.0, PICO, 120, 90.0, "Without 120 Hz uneven rates take the fastest panel")
 	expect(59.94, PICO, 90, 90.0, "A 90 Hz cap at the panel's top rate gives 60 fps 90 Hz (Space Pro)")
@@ -39,6 +54,8 @@ func _initialize() -> void:
 	expect(30.0, [], 120, 0.0, "No reported rates keep the default")
 	checks += 1
 	if not is_equal_approx(Display.menu_refresh_rate(QUEST3), 72.0): failures.append("Menus use 72 Hz on Quest 3")
+	checks += 1
+	if not is_equal_approx(Display.menu_refresh_rate(QUEST2), 72.0): failures.append("Menus use 72 Hz on Quest 2")
 	checks += 1
 	if not is_equal_approx(Display.menu_refresh_rate([60.0, 90.0]), 90.0): failures.append("Menus skip rates below 72 Hz")
 	checks += 1

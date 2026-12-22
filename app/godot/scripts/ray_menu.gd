@@ -1320,8 +1320,11 @@ func _label(text: String, location: Vector3, size: int, parent: Node = self) -> 
 ## This opt-in policy belongs to one menu. Preserve each node's original depth
 ## setting and shader so leaving the cinema restores normal scene occlusion.
 func set_scene_overlay(enabled: bool) -> void:
+	var changed := scene_overlay != enabled
 	scene_overlay = enabled
 	apply_scene_overlay()
+	# A stationary HD menu also needs its projection hole reassigned on a depth change.
+	if changed: composition_layout_changed.emit()
 
 func apply_scene_overlay() -> void:
 	_apply_overlay_node(self)

@@ -57,6 +57,30 @@ class ReleaseNotesChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differ'):
                 check(self.snapshot, '0.17.12', archive=archive)
 
+    def test_china_store_package_excludes_site_references_in_all_languages(self):
+        from check_release_notes import channel_entries
+        original = copy.deepcopy(self.current)
+        self.current['items'].append({'id': 'web-video', 'text': {
+            'zh': '影片', 'zh_Hant': '影片', 'en': 'Video', 'ja': 'YouTube'}})
+        legacy = {'version': '0.15.0', 'date': '2026-10-01', 'title': original['title'],
+                  'notes': {lang: ['common', 'YOUTUBE'] for lang in original['title']}}
+        self.data['entries'].append(legacy)
+        self.write()
+        expected = [original, dict(legacy, notes={lang: ['common'] for lang in original['title']})]
+        rows = [self.current, legacy]
+        self.assertEqual(channel_entries(rows, 'standard'), rows)
+        self.assertEqual(channel_entries(rows, 'pico_cn_store'), expected)
+        self.assertEqual(len(self.current['items']), 2)
+        archive = self.snapshot.with_suffix('.apk')
+        with zipfile.ZipFile(archive, 'w') as apk:
+            apk.writestr('assets/data/release_notes.json', json.dumps({'schema': 1, 'entries': expected}))
+        self.assertEqual(check(self.snapshot, '0.17.12', archive=archive, channel='pico_cn_store'), 2)
+        with zipfile.ZipFile(archive, 'w') as apk:
+            apk.writestr('assets/data/release_notes.json', json.dumps({'schema': 1, 'entries': rows}))
+        with self.assertRaisesRegex(ValueError, 'YouTube references'):
+            check(self.snapshot, '0.17.12', archive=archive, channel='pico_cn_store')
+        self.assertEqual(check(self.snapshot, '0.17.12', archive=archive), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

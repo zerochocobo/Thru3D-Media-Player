@@ -42,8 +42,7 @@ func gaze(state: int, pico := true) -> RefCounted:
 func logged() -> Array:
 	var events := []
 	if not FileAccess.file_exists(Log.path): return events
-	for line in FileAccess.get_file_as_string(Log.path).split("
-", false):
+	for line in FileAccess.get_file_as_string(Log.path).split("\n", false):
 		var entry: Variant = JSON.parse_string(line)
 		if entry is Dictionary and entry.event == "gaze_pinch": events.append(entry.details)
 	return events
@@ -266,9 +265,11 @@ func _run() -> void:
 	# A blink keeps the last gaze ray for a second; once the eyes were seen no hand points by itself.
 	var blink: RefCounted = gaze(2)
 	expect(not blink.owns_hands() and blink.track(null, 0.1) == null, "Before the eyes are seen the hands keep their rays")
-	expect(blink.track(look, 0.1) == look and blink.owns_hands(), "Seen once, the eyes own the hands")
+	blink.ray = blink.track(look, 0.1)
+	expect(blink.live_ray() == look and blink.owns_hands(), "Seen once, the eyes own the hands")
 	var held_rays := range(9).map(func(_i): return blink.track(null, 0.1))
 	expect(held_rays.all(func(ray): return ray == look), "A blink keeps the last gaze ray")
+	expect(blink.live_ray() == null, "The retained ray is unavailable for landing confirmation")
 	blink.track(null, 0.1)
 	expect(blink.track(null, 0.1) == null and blink.owns_hands(), "A longer gap gives no ray, and still no hand ray")
 	var lost: Dictionary = blink.sample("right_hand", lap_hand(Vector3(0.25, 0.85, -0.05), 0.8), null, null, false, 1.0)

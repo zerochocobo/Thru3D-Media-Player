@@ -76,6 +76,26 @@ func run() -> void:
 	check(lines(page, "Audio") == ["Japanese · AAC · 2.0 · 48 kHz", "Director s cut · English · E-AC-3 · 5.1 → Stereo audio · 48 kHz*"], "Only the active track shows actual output")
 	check(lines(page, "Subtitles") == ["Chinese · SRT · External*", "Track 4 · PGS · Embedded"], "Subtitle tracks")
 	check(not MediaPage_key_changes(state), "The page's key ignores the moving position")
+	var dv := {"media_details": {"dolby_vision_profile": "7", "dolby_vision_el_type": "FEL",
+		"fel_frames": 240, "fel_base_frames": 4, "dolby_color_path": "GPU_P7_FEL_to_SDR"},
+		"shown_picture": {"fel_composited": true}}
+	var active := Page.video_page(dv)
+	check(rows(active).get("Dynamic range") == "Dolby Vision P7 FEL" and rows(active).get("Enhancement layer") == "Applied", "FEL on the displayed frame")
+	dv.shown_picture.fel_composited = false
+	check(Page.live_text(dv, "dv_layer") == "Base layer only" and Page.page_key(active) == Page.page_key(Page.video_page(dv)), "A fallback updates the live label without rebuilding the page")
+	dv.shown_picture.clear()
+	check(Page.live_text(dv, "dv_layer") == "Unconfirmed", "Cumulative counters cannot prove that the current image uses FEL")
+	dv.media_details.dolby_vision_el_type = "MEL"
+	var minimal := rows(Page.video_page(dv))
+	check(minimal.get("Dynamic range") == "Dolby Vision P7 MEL" and minimal.get("Enhancement layer") == "No picture residual", "MEL is identified separately from decoder failure")
+	dv.media_details.erase("dolby_vision_el_type")
+	dv.media_details.fel_enabled = false
+	var disabled := rows(Page.video_page(dv))
+	check(disabled.get("Dynamic range") == "Dolby Vision P7" and disabled.get("Enhancement layer") == "Base layer only", "Unsupported device does not infer MEL")
+	for profile in [5, 8, 20]:
+		dv.media_details.dolby_vision_profile = profile
+		var single := rows(Page.video_page(dv))
+		check(single.get("Dynamic range") == "Dolby Vision P%d" % profile and not single.has("Enhancement layer"), "No P7 state on other profiles")
 	var bar := state.merged({"has_video":true, "output_fps":60, "alpha_mask_fps":18, "picture_quality":true, "picture_quality_available":true})
 	check(Page.video_bar_caption(bar) == "7680×3840  59.94 fps   →   3840×1920  60 fps", "Bar keeps exact source rate and uses video output, not masks")
 	bar.shown_picture = {"size":[7680,3840]}

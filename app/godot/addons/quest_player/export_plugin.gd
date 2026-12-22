@@ -28,6 +28,7 @@ class QuestPlayerExport extends EditorExportPlugin:
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 		var version := str(ProjectSettings.get_setting("application/config/version"))
 		data.entries = data.entries.filter(func(row): return History.compare(row.version, version) <= 0)
+		data.entries = History.channel_entries(data.entries, str(ProjectSettings.get_setting("application/config/distribution_channel", "standard")))
 		add_file(path, JSON.stringify(data).to_utf8_buffer(), false)
 		skip()
 
@@ -53,7 +54,27 @@ class QuestPlayerExport extends EditorExportPlugin:
 	# PICO Store matches eye tracking against boolean true, unlike the integer 1 for controllers.
 	# https://developer-cn.picoxr.com/document/distribute/app-feature-mapping/
 	# Keep launch calibration off. Gaze and pinch requests permission only when enabled.
+	func _hybrid_export(debug: bool) -> bool:
+		return debug and get_option("xr_features/enable_meta_plugin") and get_option("package/unique_name") == "com.wapok.thru3d.hybrid"
+
 	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		if _hybrid_export(_debug):
+			# Separate tasks/processes: destroying a GodotActivity can terminate its process.
+			return """
+        <meta-data android:name="org.godotengine.plugin.v2.QuestHybrid" android:value="org.vrpassthroughplayer.plugin.QuestHybrid" />
+        <activity android:name="org.vrpassthroughplayer.plugin.QuestPanelActivity"
+            android:exported="false" android:process=":panel" android:taskAffinity="com.wapok.thru3d.hybrid.panel"
+            android:resizeableActivity="true" android:screenOrientation="landscape"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+            <layout android:defaultWidth="1080dp" android:defaultHeight="720dp" android:minWidth="560dp" android:minHeight="380dp" />
+        </activity>
+"""
 		if get_option("xr_features/enable_pico_plugin"):
 			return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n" \
 				+ "        <meta-data android:name=\"picovr.software.eye_tracking\" android:value=\"true\" />\n" \
@@ -104,6 +125,8 @@ class QuestPlayerExport extends EditorExportPlugin:
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):
 			gecko = OS.get_environment("THRU3D_PROBE_COORDINATE")
 		var libraries := PackedStringArray(["androidx.media3:media3-exoplayer:1.11.1", "com.squareup.okhttp3:okhttp:4.12.0", "org.slf4j:slf4j-api:1.7.36", "org.bouncycastle:bcprov-jdk18on:1.85", "io.github.junkfood02.youtubedl-android:library:0.18.1", gecko])
+		if _hybrid_export(_debug):
+			libraries.append("com.meta.metavrx.util:util:1.0.0")
 		if get_option("xr_features/enable_pico_plugin"):
 			libraries.append("com.pico.spatial.ml:readback:6.3.4")
 		return libraries

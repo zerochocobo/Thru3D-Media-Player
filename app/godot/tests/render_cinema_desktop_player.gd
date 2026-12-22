@@ -1,5 +1,6 @@
 extends SceneTree
 const Desktop := preload("res://scripts/environments/cinema_desktop_player.gd")
+const PlayerMenu := preload("res://scripts/player_menu.gd")
 const Files := preload("res://scripts/environments/cinema_desktop_files.gd")
 var output := ProjectSettings.globalize_path("res://../../build/output/cinema-desktop-validation")
 var samples := ProjectSettings.globalize_path("res://../../build/output/cinema-desktop-video/samples")
@@ -32,9 +33,15 @@ func _run() -> void:
 	check(main._cinema_scene_active(), "Production cinema becomes ready in the desktop entry")
 	if not main._cinema_scene_active(): await _finish(); return
 	main.recent_menu.dismiss(); main._look_at_cinema(); main._show_player_menu()
+	# The first visible frame starts compilation. Its veil darkens even an
+	# unshaded foreground object, so let it finish before sampling pixels.
+	await RenderingServer.frame_post_draw
+	deadline = Time.get_ticks_msec() + 30000
+	while main.shader_warmup.busy() and Time.get_ticks_msec() < deadline: await process_frame
+	check(not main.shader_warmup.busy(), "Cinema shader warm-up finished before the depth test")
 	check(main.video.get_script() == preload("res://scripts/environments/cinema_desktop_video.gd"), "Main uses the real desktop decoder adapter")
 	var transport: Node3D = main.player_menu
-	check(transport.get_script() == preload("res://scripts/player_menu.gd"), "The original production PlayerMenu is reused")
+	check(transport is PlayerMenu and transport.get_script() == Desktop.PlayerHost, "The production layout host reuses PlayerMenu")
 	check(_tap(transport, 100), "Mouse operates the original file-folder control")
 	check(main._active_menu() == main.recent_menu, "File-folder action opens the production library")
 	var library: Node3D = main.recent_menu

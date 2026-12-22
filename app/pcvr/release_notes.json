@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "version": "0.20.7",
+      "date": "2026-12-22",
+      "title": {
+        "zh": "立体大小、本地媒体库与网页改进",
+        "zh_Hant": "立體大小、本機媒體庫與網頁改進",
+        "en": "Stereo size, local media library and web improvements",
+        "ja": "立体サイズ、ローカルメディアライブラリ、Web の改善"
+      },
+      "items": [
+        {
+          "id": "pcvr-stereo-size",
+          "text": {
+            "zh": "双目 VR180 和鱼眼影片可调整「立体大小」，每部影片单独记忆。默认按住右握持键并左右推摇杆，也可以自定义快捷键。",
+            "zh_Hant": "雙目 VR180 和魚眼影片可調整「立體大小」，每部影片單獨記憶。預設按住右握持鍵並左右推搖桿，也可以自訂快捷鍵。",
+            "en": "Adjust Stereo size for binocular VR180 and fisheye videos. Each video keeps its own value. Hold the right grip and move the stick left or right, or assign your own shortcut.",
+            "ja": "両眼 VR180 と魚眼動画で「立体サイズ」を調整できます。値は動画ごとに保存されます。既定では右グリップを押しながらスティックを左右に倒します。ショートカットの割り当ても可能です。"
+          }
+        },
+        {
+          "id": "pcvr-library-scan",
+          "text": {
+            "zh": "本地媒体库首次打开时自动扫描视频、音乐、图片和下载等常用文件夹，再次进入时自动更新，并支持筛选、排序和多选。",
+            "zh_Hant": "本機媒體庫首次開啟時自動掃描影片、音樂、圖片和下載等常用資料夾，再次進入時自動更新，並支援篩選、排序和多選。",
+            "en": "The local media library scans common folders such as Videos, Music, Pictures and Downloads on first use and updates itself when you return. Filter, sort and select multiple items.",
+            "ja": "ローカルメディアライブラリは、初回にビデオ、ミュージック、ピクチャ、ダウンロードなどのフォルダーを自動でスキャンし、次回以降は自動で更新します。絞り込み、並べ替え、複数選択に対応します。"
+          }
+        },
+        {
+          "id": "pcvr-recycle",
+          "text": {
+            "zh": "在本机删除影片和文件时移到 Windows 回收站。",
+            "zh_Hant": "在本機刪除影片和檔案時移至 Windows 資源回收筒。",
+            "en": "Files deleted from this PC now go to the Windows Recycle Bin.",
+            "ja": "この PC で削除したファイルは Windows のごみ箱に移動します。"
+          }
+        },
+        {
+          "id": "pcvr-seek-3d",
+          "text": {
+            "zh": "拖动进度时尽量保持自动 3D 和 AI 抠像，减少画面闪回平面。",
+            "zh_Hant": "拖曳進度時盡量保持自動 3D 和 AI 去背，減少畫面閃回平面。",
+            "en": "Auto 3D and AI matting are held while you seek, so the picture flashes flat less often.",
+            "ja": "シーク中も自動 3D と AI 切り抜きをできるだけ維持し、映像が一瞬平面に戻る現象を減らしました。"
+          }
+        },
+        {
+          "id": "pcvr-web-beta",
+          "text": {
+            "zh": "网页浏览器新增「播放 Beta」，支持 B 站、TED、TikTok、Instagram 等网站，网页视频开始播放后可交给播放器观看，返回时回到原网页。",
+            "zh_Hant": "網頁瀏覽器新增「播放 Beta」，支援 B 站、TED、TikTok、Instagram 等網站，網頁影片開始播放後可交給播放器觀看，返回時回到原網頁。",
+            "en": "Added Play Beta to the web browser for sites including Bilibili, TED, TikTok and Instagram. Once a web video is playing, open it in the player, then return to the same page.",
+            "ja": "ウェブブラウザーに「再生 Beta」を追加しました。Bilibili、TED、TikTok、Instagram などで再生中の動画をプレーヤーで開き、戻ると元のページに戻ります。"
+          }
+        },
+        {
+          "id": "pcvr-log-upload",
+          "text": {
+            "zh": "设置 → 常规 → 反馈问题可以把诊断日志上传给开发者，得到一个编号用于反馈。播放失败时也可以一键发送。",
+            "zh_Hant": "設定 → 一般 → 回報問題可以將診斷日誌上傳給開發者，取得一組編號用於回報。播放失敗時也可以一鍵傳送。",
+            "en": "Send the diagnostic log to the developer from Settings → General → Report a problem and get a code to quote. A failed playback offers the same in one tap.",
+            "ja": "設定 → 一般 → 問題を報告から診断ログを開発者に送信し、問い合わせ用のコードを受け取れます。再生に失敗したときもワンタップで送信できます。"
+          }
+        },
+        {
+          "id": "pcvr-web-recovery",
+          "text": {
+            "zh": "改善网页稳定性，单个页面卡住或崩溃时不影响播放器和其他页面。网页附件可保存到下载文件夹。",
+            "zh_Hant": "改善網頁穩定性，單一頁面卡住或當機時不影響播放器和其他頁面。網頁附件可儲存到下載資料夾。",
+            "en": "A page that hangs or crashes no longer affects the player or other pages. Web attachments can be saved to Downloads.",
+            "ja": "ページが応答しなくなったりクラッシュしたりしても、プレーヤーや他のページに影響しなくなりました。Web の添付ファイルをダウンロードフォルダーに保存できます。"
+          }
+        },
+        {
+          "id": "pcvr-room-tilt",
+          "text": {
+            "zh": "魔法阁楼和圣诞小屋可倾斜视角，方便躺着观影。",
+            "zh_Hant": "魔法閣樓和聖誕小屋可傾斜視角，方便躺著觀影。",
+            "en": "Tilt the view in the Wizard's Attic and Christmas Cabin for watching while lying down.",
+            "ja": "魔法使いの屋根裏とクリスマスの山小屋で視点を傾けられるようになり、横になって視聴しやすくなりました。"
+          }
+        },
+        {
+          "id": "pcvr-follow",
+          "text": {
+            "zh": "开启头显跟随后，网页、画中画、投屏小窗和电脑串流画面会随头部移动和倾斜。",
+            "zh_Hant": "開啟頭顯跟隨後，網頁、子母畫面、投放小視窗和電腦串流畫面會隨頭部移動和傾斜。",
+            "en": "With headset follow on, web pages, picture-in-picture, cast windows and PC streams follow your head as it moves and tilts.",
+            "ja": "ヘッドセット追従を有効にすると、Web、ピクチャー イン ピクチャー、キャストの小窓、PC ストリーミングの画面が頭の動きと傾きに追従します。"
+          }
+        },
+        {
+          "id": "pcvr-shortcuts",
+          "text": {
+            "zh": "可将「添加书签」设为手柄快捷键。电脑串流时，摇杆左右发送方向键，按下发送空格，上下可选滚轮或方向键。",
+            "zh_Hant": "可將「新增書籤」設為控制器快捷鍵。電腦串流時，搖桿左右傳送方向鍵，按下傳送空白鍵，上下可選滾輪或方向鍵。",
+            "en": "Assign Add bookmark to a controller button. While streaming a PC, move the stick left or right for arrow keys, press it for Space, and choose the wheel or arrow keys for up and down.",
+            "ja": "「ブックマークを追加」をコントローラーに割り当てられます。PC ストリーミングでは、スティックの左右で方向キー、押し込みでスペースを送信し、上下はホイールか方向キーを選べます。"
+          }
+        },
+        {
+          "id": "pcvr-room-menus",
+          "text": {
+            "zh": "3D 场景中的物体不再遮挡菜单和网页窗口。",
+            "zh_Hant": "3D 場景中的物體不再遮擋選單和網頁視窗。",
+            "en": "Objects in 3D environments no longer hide menus and web windows.",
+            "ja": "3D シーン内の物体がメニューや Web ウィンドウを隠さなくなりました。"
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.6",
+      "date": "2026-12-21",
+      "title": {
+        "zh": "Windows PCVR 内测版",
+        "zh_Hant": "Windows PCVR 內測版",
+        "en": "Windows PCVR preview",
+        "ja": "Windows PCVR テスト版"
+      },
+      "items": [
+        {
+          "id": "pcvr-vision",
+          "text": {
+            "zh": "影片可用 AI 抠像、绿幕或蓝幕抠像。平面单目影片和照片可开启自动 3D。AI 抠像和深度转换优先用 DirectML，无法启用时改用 CPU，速度取决于电脑配置。",
+            "zh_Hant": "影片可使用 AI 去背、綠幕或藍幕去背。平面單眼影片和相片可開啟自動 3D。AI 去背和深度轉換優先使用 DirectML，無法啟用時改用 CPU，速度依電腦配備而異。",
+            "en": "Use AI matting or a green or blue screen for videos. Try Auto 3D on flat, mono videos and photos. AI matting and depth use DirectML when available and fall back to the CPU. Speed varies by PC.",
+            "ja": "動画で AI 切り抜きや緑・青のクロマキーを利用できます。平面の 2D 動画と写真は自動 3D に対応します。AI 切り抜きと奥行き変換は DirectML を優先し、使えない場合は CPU で処理します。速度は PC の性能によって異なります。"
+          }
+        },
+        {
+          "id": "pcvr-asr",
+          "text": {
+            "zh": "在字幕中开启实时听译。内置 Moonshine 可离线识别普通话、日语和英语。也可以下载 SenseVoice。选择翻译语言后，识别出的文字会发给翻译服务。",
+            "zh_Hant": "在字幕中開啟即時聽譯。內建 Moonshine 可離線辨識國語、日語和英語。也可以下載 SenseVoice。選擇翻譯語言後，辨識的文字會傳給翻譯服務。",
+            "en": "Enable live captions under Subtitles. The built-in Moonshine model recognizes Mandarin, Japanese and English offline. SenseVoice is an optional download. Choosing a translation language sends recognized text to the translation service.",
+            "ja": "字幕でリアルタイム文字起こしを有効にできます。内蔵の Moonshine は中国語（標準語）、日本語、英語をオフラインで認識します。SenseVoice もダウンロードできます。翻訳言語を選ぶと、認識した文章が翻訳サービスに送信されます。"
+          }
+        },
+        {
+          "id": "pcvr-dual",
+          "text": {
+            "zh": "可同时显示两条文字字幕，分别调整延迟。",
+            "zh_Hant": "可同時顯示兩條文字字幕，分別調整延遲。",
+            "en": "Show two text subtitle tracks at once and adjust each delay separately.",
+            "ja": "テキスト字幕を 2 つ同時に表示し、それぞれのタイミングを調整できます。"
+          }
+        },
+        {
+          "id": "pcvr-local-media",
+          "text": {
+            "zh": "连接 OpenXR 头显后，可在本地文件中打开电脑上的影片和照片，也可浏览 Windows 已映射的网络驱动器。",
+            "zh_Hant": "連接 OpenXR 頭戴裝置後，可在本機檔案開啟電腦上的影片和相片，也可瀏覽 Windows 已對應的網路磁碟。",
+            "en": "Connect your OpenXR headset and open videos and photos from Local files, including drives mapped in Windows.",
+            "ja": "OpenXR ヘッドセットを接続し、ローカルファイルからパソコンの動画や写真を開けます。Windows で割り当てたネットワークドライブも利用できます。"
+          }
+        },
+        {
+          "id": "pcvr-8k",
+          "text": {
+            "zh": "兼容的显卡可直接传送视频画面，减少播放 8K 影片时的卡顿。改善了部分标为 Main 10 的 8 位 HEVC 影片的硬解兼容性。",
+            "zh_Hant": "相容的顯示卡可直接傳送影片畫面，減少播放 8K 影片時的卡頓。改善部分標為 Main 10 的 8 位元 HEVC 影片的硬體解碼相容性。",
+            "en": "Compatible GPUs transfer frames directly for smoother 8K playback. Hardware decoding now handles more 8-bit HEVC videos marked Main 10.",
+            "ja": "対応する GPU では映像を直接転送し、8K 動画のコマ落ちを軽減します。Main 10 と表示される一部の 8 ビット HEVC 動画でハードウェアデコードが使えるようになりました。"
+          }
+        },
+        {
+          "id": "pcvr-network",
+          "text": {
+            "zh": "可手动添加 SMB 共享，在媒体服务器中连接 Emby 和 Jellyfin，或在网盘中添加 WebDAV，直接浏览和播放影片。",
+            "zh_Hant": "可手動新增 SMB 共用資料夾，在媒體伺服器中連接 Emby 和 Jellyfin，或在雲端硬碟中新增 WebDAV，直接瀏覽和播放影片。",
+            "en": "Add SMB shares manually, connect to Emby and Jellyfin in Media servers, or add WebDAV in Cloud drives to browse and play videos.",
+            "ja": "SMB 共有を手動で追加できます。メディアサーバーから Emby や Jellyfin に接続したり、クラウドに WebDAV を追加したりして、動画を探して再生できます。"
+          }
+        },
+        {
+          "id": "pcvr-cloud",
+          "text": {
+            "zh": "网盘新增 115、百度、阿里、夸克、123、OneDrive、迅雷、光鸭和 PikPak。需要网页授权时，请在电脑的登录窗口中完成。",
+            "zh_Hant": "雲端硬碟新增 115、百度、阿里、夸克、123、OneDrive、迅雷、光鴨和 PikPak。若需網頁授權，請在電腦的登入視窗中完成。",
+            "en": "Cloud drives now include 115, Baidu, Aliyun, Quark, 123, OneDrive, Thunder, Guangya and PikPak. Complete web authorization in the sign-in window on your PC.",
+            "ja": "クラウドに 115、百度、阿里、夸克、123、OneDrive、迅雷、光鴨、PikPak を追加しました。Web 認証は PC のログイン画面で行ってください。"
+          }
+        },
+        {
+          "id": "pcvr-management",
+          "text": {
+            "zh": "115 客户端支持隐藏空间。开启文件管理后，可将本机影片复制到支持上传的网盘，在 115 中删除或改名。网盘还支持搜索和选择字幕。",
+            "zh_Hant": "115 用戶端支援隱藏空間。開啟檔案管理後，可將本機影片複製到支援上傳的雲端硬碟，在 115 中刪除或重新命名。雲端硬碟也支援搜尋和選取字幕。",
+            "en": "Use hidden mode with 115 Client. Enable file management to copy videos to supported cloud drives and delete or rename items on 115. You can also search cloud drives and select subtitles.",
+            "ja": "115 クライアントで非表示モードを利用できます。ファイル管理を有効にすると、対応するクラウドに動画をコピーしたり、115 で削除や名前の変更ができます。クラウド検索と字幕の選択にも対応しました。"
+          }
+        },
+        {
+          "id": "pcvr-server-sync",
+          "text": {
+            "zh": "可从 DLNA 服务器浏览和播放影片。Emby 和 Jellyfin 的收藏与播放进度会同步到服务器。",
+            "zh_Hant": "可從 DLNA 伺服器瀏覽和播放影片。Emby 和 Jellyfin 的收藏與播放進度會同步到伺服器。",
+            "en": "Browse and play videos from DLNA servers. Favorites and playback progress now sync to Emby and Jellyfin.",
+            "ja": "DLNA サーバーの動画を参照、再生できます。お気に入りと再生位置を Emby と Jellyfin に同期します。"
+          }
+        },
+        {
+          "id": "pcvr-portable",
+          "text": {
+            "zh": "设置、历史记录、缓存和加密账号保存在 EXE 旁。请把播放器解压到可写目录。旧版数据不会自动迁移。",
+            "zh_Hant": "設定、歷程、快取和加密帳號與 EXE 儲存在同一個資料夾。請解壓縮到可寫入的資料夾。舊版資料不會自動移轉。",
+            "en": "Settings, history, caches and encrypted accounts are saved beside the EXE. Extract to a writable folder. Previous data is not imported automatically.",
+            "ja": "設定、履歴、キャッシュ、暗号化されたアカウントは EXE と同じ場所に保存されます。書き込み可能なフォルダーに展開してください。旧版のデータは自動移行されません。"
+          }
+        },
+        {
+          "id": "pcvr-controls",
+          "text": {
+            "zh": "在播放栏切换音轨、调整倍速、添加书签或切换立体格式。开启历史记录后，重新打开影片可继续播放。",
+            "zh_Hant": "在播放列切換音軌、調整倍速、新增書籤或切換立體格式。開啟歷史記錄後，重新開啟影片可繼續播放。",
+            "en": "Use the player bar to switch audio tracks, change speed, add bookmarks and select a stereo layout. Enable history to resume videos.",
+            "ja": "再生バーで音声の切り替え、速度調整、ブックマークの追加、立体形式の変更ができます。履歴を有効にすると続きから再生できます。"
+          }
+        },
+        {
+          "id": "pcvr-captions",
+          "text": {
+            "zh": "可选内嵌文字字幕，也可加载 UTF-8 格式的 SRT、VTT、ASS 和 SSA 文件。ASS 和 SSA 仅显示文字。",
+            "zh_Hant": "可選內嵌文字字幕，也可載入 UTF-8 格式的 SRT、VTT、ASS 和 SSA 檔案。ASS 和 SSA 僅顯示文字。",
+            "en": "Select embedded text subtitles or load UTF-8 SRT, VTT, ASS and SSA files. ASS and SSA display as plain text.",
+            "ja": "埋め込みテキスト字幕を選ぶか、UTF-8 の SRT、VTT、ASS、SSA ファイルを読み込めます。ASS と SSA はテキストのみ表示します。"
+          }
+        }
+      ]
+    }
+  ]
+}

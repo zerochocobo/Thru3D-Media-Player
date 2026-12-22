@@ -1,0 +1,214 @@
+extends RefCounted
+## Dedicated helper with private length-framed pipes. Only the main thread sends.
+signal response(job: int, result: Dictionary)
+signal disconnected
+const Sources := preload("res://pcvr/sources.gd")
+const PROVIDERS := {"115_open":"115","115_client":"115 Client","baidu":"百度网盘","aliyun_open":"阿里云盘",
+	"quark_open":"夸克网盘","123_open":"123云盘","onedrive":"OneDrive","thunder":"迅雷云盘","guangya":"光鸭云盘","pikpak":"PikPak"}
+const MAX_FRAME := 8388608
+var program := OS.get_executable_path().get_base_dir().path_join("Thru3D-Cloud.exe")
+var _child := {}
+var _reader: Thread
+var _waiting := {}
+var _stopped := false
+var _hints := {}
+
+func _start() -> bool:
+	if _stopped: return false
+	if not _child.is_empty(): return true
+	if not FileAccess.file_exists(program): return false
+	_child = OS.execute_with_pipe(program, [], true)
+	if _child.is_empty(): return false
+	_reader = Thread.new()
+	if _reader.start(_read.bind(_child.stdio)) != OK:
+		_close()
+		return false
+	return true
+
+func _write(data: Dictionary) -> bool:
+	var bytes := JSON.stringify(data).to_utf8_buffer()
+	if bytes.size() > MAX_FRAME: return false
+	var frame := PackedByteArray()
+	frame.resize(4)
+	frame.encode_u32(0,bytes.size())
+	frame.append_array(bytes)
+	var pipe: FileAccess = _child.stdio
+	var ok := pipe.store_buffer(frame)
+	bytes.fill(0)
+	frame.fill(0)
+	return ok
+
+func _read(pipe: FileAccess) -> void:
+	while true:
+		var header := pipe.get_buffer(4)
+		if header.size() != 4: break
+		var length := header.decode_u32(0)
+		if length < 1 or length > MAX_FRAME: break
+		var body := pipe.get_buffer(length)
+		if body.size() != length: break
+		var value: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if not value is Dictionary or not value.has("job"): break
+		_received.call_deferred(int(value.job),value)
+	_disconnected.call_deferred()
+
+func _received(job: int, result: Dictionary) -> void:
+	if _stopped or not _waiting.has(job): return
+	if not result.has("progress"): _waiting.erase(job)
+	result.erase("job")
+	response.emit(job,result)
+
+func _disconnected() -> void:
+	if _stopped: return
+	_close()
+	disconnected.emit()
+	for id in _waiting.keys(): _received(id,{"error":"Cloud connection failed"})
+
+func _close() -> void:
+	if _child.is_empty(): return
+	var pid := int(_child.pid)
+	if _reader and _reader.is_alive() and OS.is_process_running(pid): OS.kill(pid)
+	if _reader and _reader.is_started(): _reader.wait_to_finish()
+	_child.clear()
+
+func stop() -> void:
+	if not _child.is_empty() and _reader and _reader.is_alive():
+		_write({"op":"shutdown","job":0})
+		# Keep the long acknowledgement deadline only when a cancelled write
+		# or hidden-space transaction must reconcile with the server.
+		var writing := _waiting.values().any(func(op): return op in ["manage","hidden","copy","remove","login"])
+		var deadline := Time.get_ticks_msec() + (76000 if writing else 2500)
+		while _reader.is_alive() and Time.get_ticks_msec() < deadline: OS.delay_msec(20)
+	_stopped = true
+	_waiting.clear()
+	_close()
+
+func web_input(id: int,command: Dictionary) -> void:
+	if _waiting.has(id): _write({"op":"web_input","job":id}.merged(command))
+
+func cancel(id: int) -> void:
+	if _waiting.has(id): _write({"op":"cancel","job":id})
+
+func send(id: int, op: String, account: Dictionary, args: Dictionary) -> void:
+	var data := {"job":id,"op":op,"provider":account.provider,"mount":account.get("mount",""),"core_id":int(account.get("core_id",0))}
+	match op:
+		"dlna","hidden","copy","manage","search","searchresolve":
+			data.merge(args)
+		"login":
+			data.vr = true
+			data.server = args.get("server","")
+			data.bypass = args.get("bypass","")
+			data.sms = args.get("sms",false)
+			if account.provider == "thunder":
+				data.username = account.username
+				data.password = account.password
+		"list":
+			var root := "/" + str(account.id)
+			if args.path != root and not str(args.path).begins_with(root + "/"):
+				response.emit.call_deferred(id,{})
+				return
+			data.remote = "/" if args.path == root else str(args.path).trim_prefix(root)
+			for k in ["page_size","offset","order","refresh","folder_id"]: data[k] = args[k]
+		"stream","caption","photo":
+			data.op = "stream"
+			if args.has("ticket"):
+				data.merge({"action":"consume","ticket":args.ticket})
+				data.op = "hidden"
+				return _send_job(id,data)
+			var prefix := "cloud://" + str(account.id) + "/"
+			if not str(args.uri).begins_with(prefix):
+				response.emit.call_deferred(id,{})
+				return
+			data.remote = "/" + Sources.MediaUri.decode_path(str(args.uri).trim_prefix(prefix))
+			data.merge(_hints.get(args.uri,{"modified":-1}))
+	_send_job(id,data)
+
+func _send_job(id: int, data: Dictionary) -> void:
+	_waiting[id] = data.get("op","")
+	if not _start() or not _write(data): _received.call_deferred(id,{"error":"Cloud connection failed"})
+
+static func scopes(provider: String) -> Array:
+	if provider not in PROVIDERS: return []
+	if provider in ["onedrive","baidu"]: return ["current","tree","all"]
+	if provider in ["115_open","115_client"]: return ["current","all"]
+	return ["current"]
+
+static func search_page(q: Dictionary,result: Dictionary) -> Dictionary:
+	var resolve := q.has("token")
+	var response := {"state":"ready","source":"cloud_search_resolve" if resolve else "cloud_search","path":q.path}
+	var error := {"state":"error","error":"Cloud search failed"}
+	if resolve: response.token = q.token
+	else:
+		for key in ["scope","kind","cursor","query"]: response[key] = q[key]
+		response.merge({"entries":[],"next_cursor":str(result.get("next_cursor","")),"limited":result.get("limited",false)})
+	if not resolve and not result.get("content") is Array: return response.merged(error,true)
+	for raw in ([result] if resolve else result.content):
+		var path := str(raw.get("path",""))
+		var name := str(raw.get("name",""))
+		if not path.begins_with("/") or name.is_empty() or path.get_file()!=name or path.simplify_path()!=path: continue
+		var full := "/" + str(q.path).get_slice("/",1) + path
+		var uri := "cloud://" + Sources.encoded(full.trim_prefix("/"))
+		var row := Sources.directory_entry(full,name,raw.is_dir,uri,int(raw.size),q.get("kind")=="subtitle" or (resolve and name.get_extension().to_lower() in Sources.Subtitles),true)
+		if row.is_empty(): continue
+		if resolve:
+			row.cloud_id = str(raw.id)
+			row.sort_orders = q.orders
+			response.entry = row
+		else:
+			row.search_token = str(raw.token)
+			row.relative_path = path
+			row.search_path = q.path
+			response.entries.append(row)
+	if resolve and not response.has("entry"): return response.merged(error,true)
+	return response
+
+static func orders(provider: String) -> Array:
+	if provider=="webdav": return ["source","name_asc","name_desc","modified_desc","modified_asc"]
+	if provider in ["123_open","thunder","guangya","pikpak"]: return ["source"]
+	var values := ["source","name_asc","name_desc","modified_desc","modified_asc"]
+	if provider != "quark_open": values.append_array(["size_desc","size_asc"])
+	if provider == "115_client": values.append_array(["created_desc","created_asc"])
+	if provider in ["115_client","115_open"]:
+		for key in values.slice(1): values.append("mixed_" + key)
+	return values
+
+func page(q: Dictionary, result: Dictionary) -> Dictionary:
+	var items: Array = result.get("items",[])
+	var rows := []
+	var identities := []
+	for item in items:
+		var path: String = q.path + "/" + item.name
+		identities.append(str(item.id) if not str(item.id).is_empty() else path)
+		var uri := "cloud://" + Sources.encoded(path.trim_prefix("/"))
+		var row := Sources.directory_entry(path,item.name,item.folder,uri,int(item.size),q.subtitle,true)
+		if row.is_empty(): continue
+		row.cloud_id = str(item.id)
+		row.modified = int(item.modified)
+		row.created = int(item.created)
+		row.can_delete = not q.subtitle and item.get("can_delete",false)
+		row.can_rename = not q.subtitle and item.get("can_rename",false)
+		if row.can_delete: row.delete_effect = "recycle"
+		if row.container and (row.can_delete or row.can_rename): row.delete_uri = uri
+		if not row.container:
+			if _hints.size() >= 4096: _hints.erase(_hints.keys()[0])
+			_hints[uri] = {"object_id":row.cloud_id,"size":row.size,"modified":row.modified,"folder_id":q.folder_id}
+		rows.append(row)
+	return {"state":"ready","entries":rows,"total":int(result.total),"offset":int(result.offset),
+		"page_size":int(result.page_size),"next_offset":int(result.next_offset),"raw_count":items.size(),"order":q.order,
+		"sort_orders":q.orders,"order_fallback":q.fallback,"raw_ids":identities}
+
+static func dav_page(q: Dictionary, result: Dictionary) -> Dictionary:
+	if not q.has("offset") or not result.has("entries"): return result
+	var all: Array = result.entries
+	if q.order!="source":
+		all.sort_custom(func(a,b):
+			if a.container!=b.container: return a.container
+			if str(q.order).begins_with("modified") and a.get("modified",0)!=b.get("modified",0):
+				return a.get("modified",0)>b.get("modified",0) if q.order=="modified_desc" else a.get("modified",0)<b.get("modified",0)
+			var cmp := str(a.title).naturalnocasecmp_to(str(b.title))
+			return cmp>0 if q.order=="name_desc" else cmp<0)
+	var end := mini(all.size(),q.offset+q.page_size)
+	result.entries = all.slice(q.offset,end)
+	result.merge({"offset":q.offset,"raw_count":result.entries.size(),"page_size":q.page_size,
+		"next_offset":end if end < all.size() else -1,"order":q.order,"sort_orders":orders("webdav"),"order_fallback":q.fallback,
+		"raw_ids":result.entries.map(func(row): return row.id)})
+	return result

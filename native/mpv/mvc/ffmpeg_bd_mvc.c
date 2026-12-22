@@ -91,6 +91,7 @@ struct BdMvc {
     const AVClass *class;
     ThruDvd *dvd;
     int header_only;
+    int export_fel;
     int playlist;
     /* HDMV disc menu session: libbluray navigation, not a seekable title. */
     int menu;
@@ -1219,6 +1220,24 @@ int avformat_thru3d_bd_menu_input(int kind, int x, int y)
     return ret;
 }
 
+/* The inner MPEG-TS demuxer associates the two PIDs using the PMT. Do not
+ * infer a pair from resolution, HEVC stream count, or playlist order. */
+static AVStream *disc_dovi_el(BdMvc *s)
+{
+    if (!s->export_fel || s->is_mvc || s->base_pid != 0x1011) return NULL;
+    for (unsigned i = 0; i < s->inner->nb_stream_groups; ++i) {
+        AVStreamGroup *g = s->inner->stream_groups[i];
+        if (g->type != AV_STREAM_GROUP_PARAMS_DOLBY_VISION || g->nb_streams != 2 ||
+            !g->params.layered_video || g->params.layered_video->el_index > 1) continue;
+        unsigned el = g->params.layered_video->el_index;
+        AVStream *base = g->streams[1 - el], *extra = g->streams[el];
+        if (base->id == s->base_pid && extra->id == 0x1015 &&
+            base->codecpar->codec_id == AV_CODEC_ID_HEVC &&
+            extra->codecpar->codec_id == AV_CODEC_ID_HEVC) return extra;
+    }
+    return NULL;
+}
+
 static int disc_header(AVFormatContext *context)
 {
     BdMvc *s = context->priv_data;
@@ -1347,6 +1366,7 @@ static int disc_header(AVFormatContext *context)
     av_dict_set_int(&context->metadata, "thru3d_clip_count", s->title->clip_count, 0);
     if (s->header_only) return 0;
     if ((ret = open_transport(s)) < 0) return ret;
+    AVStream *el = disc_dovi_el(s);
     s->mapped_streams = s->inner->nb_streams;
     s->stream_map = av_malloc_array(s->mapped_streams, sizeof(*s->stream_map));
     if (!s->stream_map) return AVERROR(ENOMEM);
@@ -1355,7 +1375,7 @@ static int disc_header(AVFormatContext *context)
         AVStream *in = s->inner->streams[i], *out;
         s->stream_map[i] = -1;
         if (in->id == s->dependent_pid) continue;
-        if (in->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && in->id != s->base_pid) continue;
+        if (in->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && in->id != s->base_pid && in != el) continue;
         out = avformat_new_stream(context, NULL);
         if (!out) return AVERROR(ENOMEM);
         s->stream_map[i] = out->index;
@@ -1404,6 +1424,20 @@ static int disc_header(AVFormatContext *context)
                 av_dict_set(&out->metadata, "language", (const char *)named->pg_streams[p].lang, 0);
     }
     if (s->video_stream < 0) return AVERROR_INVALIDDATA;
+    if (el) {
+        AVStream *bl = context->streams[s->video_stream];
+        AVStream *extra = context->streams[s->stream_map[el->index]];
+        AVStreamGroup *group = avformat_stream_group_create(context, AV_STREAM_GROUP_PARAMS_DOLBY_VISION, NULL);
+        if (!group) return AVERROR(ENOMEM);
+        if ((ret = avformat_stream_group_add_stream(group, bl)) < 0 ||
+            (ret = avformat_stream_group_add_stream(group, extra)) < 0) return ret;
+        group->id = extra->id;
+        group->params.layered_video->el_index = 1;
+        group->params.layered_video->width = bl->codecpar->width;
+        group->params.layered_video->height = bl->codecpar->height;
+        extra->disposition |= AV_DISPOSITION_DEPENDENT;
+        av_log(context, AV_LOG_INFO, "UHD Blu-ray Dolby Vision PIDs BL=%#x EL=%#x\n", bl->id, extra->id);
+    }
     context->duration = av_rescale(s->title->duration, AV_TIME_BASE, 90000);
     context->start_time = 0;
     av_dict_set(&context->metadata, "thru3d_mvc_iso", s->is_mvc ? "1" : "0", 0);
@@ -1874,6 +1908,8 @@ int avformat_thru3d_bd_probe(const char *url, int *width, int *height, int64_t *
 }
 
 static const AVOption bd_options[] = {
+    { "export_fel", "Expose the UHD Blu-ray Dolby Vision PID pair to the player", offsetof(BdMvc, export_fel), AV_OPT_TYPE_BOOL,
+      { .i64 = 0 }, 0, 1, AV_OPT_FLAG_DECODING_PARAM },
     { "header_only", "Read optical-disc title metadata without stream probing", offsetof(BdMvc, header_only), AV_OPT_TYPE_BOOL,
       { .i64 = 0 }, 0, 1, AV_OPT_FLAG_DECODING_PARAM },
     { "playlist", "Blu-ray playlist or DVD title number; -1 selects the longest title", offsetof(BdMvc, playlist), AV_OPT_TYPE_INT,

@@ -1,6 +1,8 @@
 extends "res://scripts/media_surface.gd"
 const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 var source_location := {}
+## A video another app handed over as a file of its own (content://), not a link: nothing to time on the network.
+var _external_file_uri := ""
 const MediaUri := preload("res://scripts/media_uri.gd")
 const StreamProjection := preload("res://scripts/stream_projection.gd")
 var _stream_projection := {}
@@ -59,6 +61,7 @@ const StereoView := preload("res://scripts/stereo_view.gd")
 var viewing_eye := 0 # 0 binocular; 1/2 duplicate the logical left/right view after eye swap.
 var stereo_horizontal := 0.0
 var stereo_vertical := 0.0
+var stereo_size := 0
 ## Stereo focus: each eye's sphere centred on that eye, its radius where the viewed depth's two
 ## pictures meet. Off keeps the shared sphere; automatic follows the depth at the centre of the view.
 enum Focus { OFF, AUTO, MANUAL }
@@ -79,6 +82,11 @@ var _stereo_view_dirty := false
 ## placement change the displayed angle without changing this file preference.
 var file_rotation := 0.0
 var _immersive_view_dirty := false
+## The preference lasts for this run. A one-shot shortcut only changes the current pose.
+var recenter_with_head := false
+var _head_centered_projection := Geometry.Geometry.FLAT
+var centered_with_head: bool:
+	get: return geometry != Geometry.Geometry.FLAT and _head_centered_projection == geometry
 var _mode_user_changed := false # Late USB identity must not replace this open's manual choices.
 var _mode_memory_cleared := false # Automatic frames must not resurrect explicitly cleared settings.
 const RecentFiles := preload("res://scripts/recent_files.gd")
@@ -172,7 +180,7 @@ func capture_cast_view() -> Dictionary:
 	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical, "_depth_manual": _depth_manual}
 	for key in ImmersiveAdjustments.KEYS: result[key] = get(key)
 	for key in VideoAspect.FIELDS: result[key] = get(key)
-	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
+	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "stereo_size", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
 		result[key] = get(key)
 	result.tracks = _capture_track_choices()
 	return result
@@ -444,6 +452,7 @@ var _mode_recorded: Array = []
 var _fixture := -1
 var _recover := false
 var _recover_ms := 0
+var _open_start_ms := 0
 const FORMAT_RECOVERY_STEPS_MS: Array[int] = [1000, 4000]
 const FORMAT_RECOVERY_NEAR_MS := 8000
 var _format_recovery: Array = ["", 0, 0] # uri, reopen position, attempts at that spot
@@ -464,6 +473,29 @@ const READ_STALL_CACHE_SECONDS := 1.0
 var _waiting_first := false
 const StallWatch := preload("res://scripts/playback_stall_watch.gd")
 var _stall_watch := StallWatch.new()
+## Files whose hardware decoder froze twice at the same spot in this run (4 frames of a 720p
+## H.264 clip, then sound only, at every reopen). They decode in software until the app is restarted.
+const SOFTWARE_RETRY_PIXELS := 1920 * 1088 # a software decoder keeps pace up to here on every headset
+const SOFTWARE_FILES_KEPT := 32
+## The headset's sound output stopped taking samples (known on Quest 3 after hours of
+## uptime, until the headset restarts): mpv's clock follows the sound, so every film with sound froze where it
+## opened. Such a file is opened again with a silent output, until the user opens it anew.
+const SILENT_NOTICE := "The headset's sound output has stopped. Playing without sound · restart the headset to get it back"
+const SILENT_NOTICE_MS := 12000
+## A sound clock that moved less than this while the picture stood still stood still too. In one case, where only
+## the picture froze, moved seconds.
+const STILL_SOUND_US := 500000.0
+var _silent_uri := ""
+## Where the silent reopen started; the picture playing on from there proves the sound was what held it. -1 once proved.
+var _silent_from_ms := -1
+## A file that froze without sound as well: not this fault.
+var _silent_failed_uri := ""
+## Proved once in this run: the next film does not wait for a second freeze.
+var _sound_stopped := false
+var _silent_notice_until := 0
+## [session, position, sound clock] where the playback clock last moved.
+var _still_since := [0, "", ""]
+var _software_files: Array[String] = []
 ## [session, position_ms, first seen ms] of a standstill that is a starving read, not a stuck player.
 var _starved_stall := [0, 0, 0]
 var _opening_deadline_ms := 0
@@ -477,6 +509,8 @@ var _busy_session := 0
 const OUTPUT_TIMEOUT_MS := 30000
 ## A gap this long between two frames is the headset asleep, not a slow frame.
 const SUSPENSION_GAP_MS := 3000
+## For a clock that stands still, a gap this long already means the app was not running.
+const STALL_GAP_MS := 1000
 ## Longest cold Alpha compile seen in reports is about 5 minutes (iQIYI A091).
 const ALPHA_MODEL_WAIT_MS := 360000
 var _thumbnail_busy := false
@@ -1060,6 +1094,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if source_location.is_empty(): source_location = preload("res://scripts/media_location.gd").infer(uri)
 	recent_files.suppressed.erase(ModeMemory.key_for(uri))
 	_open_trace = [{"stage": "requested", "time_ms": Time.get_ticks_msec(), "start_ms": start_ms}]
+	_open_start_ms = maxi(0, start_ms)
 	if not platform or not platform.mpv_supported():
 		picker_error = "MPV playback backend unavailable"
 		changed.emit()
@@ -1070,7 +1105,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	close_video()
 	_keep_interleave_during_close = false
 	# After the old session is gone: closing it ends its own measurement.
-	network.begin(uri, source_location)
+	if metadata.has("external_scheme"): _external_file_uri = uri if metadata.external_scheme == "content" else ""
+	network.begin("" if uri == _external_file_uri else uri, source_location)
 	if not pip.reopening:
 		file_rotation = 0.0
 		screen_rotation = 0.0
@@ -1085,7 +1121,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_stream_projection = StreamProjection.read(platform, uri)
 	_stream_mesh = StreamProjection.mesh(_stream_projection)
 	_capture_layout_pending = restore_mode
-	_capture_preference_exists = not mode_memory.lookup(uri).is_empty()
+	var saved := mode_memory.lookup(uri)
+	_capture_preference_exists = not saved.is_empty()
 	# Alpha-packed and Alpha-wanted files say so in their names (PTMediaServer / DeoVR markers).
 	_layout_basename = basename if not basename.is_empty() else (title if not title.is_empty() else MediaUri.filename(uri))
 	var stated := Naming.from_metadata(_layout_basename, metadata)
@@ -1113,7 +1150,6 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		frame_sequential = false
 		_frame_sequential_declined = false
 		_frame_sequential_refused = ""
-		var saved := mode_memory.lookup(uri)
 		if not saved.is_empty():
 			# The user's own choice for this file wins over its name and shape.
 			_restore_saved_mode(saved)
@@ -1156,7 +1192,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		auto_depth = depth_requested
 	if not _stream_projection.is_empty():
 		_layout_pending = null
-		if not restore_mode or mode_memory.lookup(uri).is_empty():
+		if not restore_mode or saved.is_empty() or StreamProjection.changed_eyes(uri, _stream_projection, saved):
 			geometry = int(_stream_projection.geometry)
 			stereo_sbs = StreamProjection.stereo(_stream_projection)
 			top_bottom = int(_stream_projection.stereo_mode) == 1
@@ -1235,6 +1271,11 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	# layer session leaves it to the next eye-buffer session (Alpha, 3D, effects) instead of switching.
 	# A disc menu draws its buttons over the eye-buffer picture; it is not a detour to return from.
 	var disc_menu_open := disc.menu_requested(uri)
+	var software := uri in _software_files and PlatformMethods.supports(platform, "set_mpv_software_decode")
+	if restore_mode: _silent_uri = ""; _silent_failed_uri = "" # the sound may be back: try it again
+	if PlatformMethods.supports(platform, "set_mpv_silent_output"):
+		platform.set_mpv_silent_output(uri == _silent_uri)
+	if software: _layer_blocked_uri = uri # software frames cannot enter the layer's decoder surface
 	var layer := _layer_wanted() and not _eye_buffer_only and uri != _layer_blocked_uri and not disc_menu_open
 	_layer_alpha_host = layer and alpha_requested and _layer_alpha()
 	# Opened in the eye buffers only for a setting of the moment (colour grade, 3D, Alpha): go to the
@@ -1266,6 +1307,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		platform.set_mpv_video_layer(layer)
 	if PlatformMethods.supports(platform, "set_mpv_interleave_compat"):
 		platform.set_mpv_interleave_compat(network_interleave)
+	if PlatformMethods.supports(platform, "set_mpv_software_decode"):
+		platform.set_mpv_software_decode(software)
 	_frame_sequential_pending = false
 	if frame_sequential and (not _frame_sequential_possible() or not stereo_sbs or top_bottom or alpha_requested):
 		frame_sequential = false
@@ -1383,6 +1426,7 @@ func close_video() -> void:
 		mirror_vertical = false
 	stereo_horizontal = 0.0
 	stereo_vertical = 0.0
+	stereo_size = 0
 	for key in ImmersiveAdjustments.KEYS: set(key, 0.0)
 	_spatial_video = false
 	_spatial_metadata.clear()
@@ -3459,11 +3503,23 @@ func set_viewing_eye(value: int) -> bool:
 	changed.emit()
 	return true
 
-func set_stereo_alignment(key: String, value: float) -> bool:
+func supports_stereo_size() -> bool:
+	return stereo_sbs and viewing_eye == 0 and StereoView.supports_size(geometry)
+
+func set_stereo_size(value: float) -> bool:
+	if not supports_stereo_size() or space_locked_view() or not is_finite(value): return false
+	stereo_size = roundi(clampf(value, StereoView.SIZE.x, StereoView.SIZE.y))
+	_stereo_view_dirty = true
+	_mode_user_changed = true
+	_apply_stereo_focus()
+	return true
+
+func set_stereo_alignment(key: String, value: float, fine := false) -> bool:
 	if not stereo_sbs or viewing_eye != 0 or not is_finite(value): return false
 	if key not in ["stereo_horizontal", "stereo_vertical"]: return false
 	var span := StereoView.limits(key)
-	set(key, clampf(snappedf(value, StereoView.step(key)), span.x, span.y))
+	var step := StereoView.FINE_STEP if fine and key == "stereo_horizontal" and StereoView.supports_size(geometry) else StereoView.step(key)
+	set(key, clampf(snappedf(value, step), span.x, span.y))
 	_stereo_view_dirty = true
 	_mode_user_changed = true
 	_apply_stereo_view()
@@ -3537,22 +3593,29 @@ func _seat_materials() -> Array:
 	return targets
 
 func _reset_projection_view() -> void:
-	reset_view(false)
+	# A shortcut can arrive after opening a movie but before its first frame builds the sphere.
+	# Do not replace a pose already captured for this projection when the mesh catches up.
+	if not centered_with_head: reset_view(false)
 
 func reset_view(reset_adjustments: bool = true) -> void:
+	reset_video_view(reset_adjustments, recenter_with_head)
+
+func reset_video_view(reset_adjustments: bool, include_roll: bool) -> void:
 	# Space lock suspends position and depth / zoom; recentering re-anchors without clearing them.
 	if space_locked_view(): reset_adjustments = false
 	var changed_adjustments := reset_adjustments and (view_zoom != 0.0 or view_horizontal != 0.0 or view_vertical != 0.0)
-	super.reset_view(reset_adjustments)
+	_head_centered_projection = geometry if include_roll else Geometry.Geometry.FLAT
+	_reset_view_pose(reset_adjustments, centered_with_head)
 	if changed_adjustments:
 		_immersive_view_dirty = true
 		_mode_user_changed = true
 
-## Either grip-stick click and the VR settings button reset exactly these four values.
-func reset_immersive_adjustments() -> void:
+## Reset only the four assigned axes. Keep the other stereo adjustment and vertical calibration.
+func reset_immersive_adjustments(stereo_axis := "stereo_size") -> void:
 	if geometry == Geometry.Geometry.FLAT: return
 	for key in ImmersiveAdjustments.KEYS: set_immersive_adjustment(key, 0.0)
-	stereo_horizontal = 0.0
+	if stereo_axis == "stereo_horizontal": stereo_horizontal = 0.0
+	elif supports_stereo_size() and not space_locked_view(): stereo_size = 0
 	_stereo_view_dirty = true
 	_apply_stereo_view()
 	commit_stereo_view()
@@ -3727,6 +3790,7 @@ func _restore_saved_mode(saved: Dictionary) -> void:
 	viewing_eye = int(saved.get("viewing_eye", 0))
 	stereo_horizontal = float(saved.get("stereo_horizontal", 0.0))
 	stereo_vertical = float(saved.get("stereo_vertical", 0.0))
+	stereo_size = int(saved.get("stereo_size", 0))
 	spatial_auto_disparity = bool(saved.get("spatial_auto_disparity", true))
 	_portrait_auto_explicit = bool(saved.get("portrait_auto_explicit", false))
 	portrait.automatic = _portrait_auto_explicit and bool(saved.get("portrait_auto", false))
@@ -3830,6 +3894,9 @@ func _remember_mode(user_change: bool = true) -> void:
 		"alpha_requested": false, "profile": profile, "depth_requested": saved_depth,
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
 		"packed_mask": saved_packed}
+	if stereo_size != 0: mode.stereo_size = stereo_size
+	if StreamProjection.youtube_vr180(local_uri, _stream_projection):
+		mode.web_mesh_stereo = StreamProjection.stereo(_stream_projection)
 	if saved_depth and _depth_manual: mode.depth_manual = true
 	# Written only once it was on or the viewer turned it off: other files keep their records as they were.
 	if frame_sequential or _frame_sequential_declined: mode.frame_sequential = frame_sequential
@@ -4022,6 +4089,11 @@ func _on_state(id: int, payload: String) -> void:
 		if _software_notice_uri != local_uri and software_decode_limited():
 			_software_notice_uri = local_uri
 			_software_notice_until = Time.get_ticks_msec() + SOFTWARE_DECODE_NOTICE_MS
+		if _silent_from_ms >= 0 and silent_output() and absi(position_ms - _silent_from_ms) >= int(StallWatch.SAME_POSITION_S * 1000.0):
+			_silent_from_ms = -1
+			_sound_stopped = true
+			_silent_notice_until = Time.get_ticks_msec() + SILENT_NOTICE_MS
+			DiagnosticLog.record("sound_output_stopped", {"session_id": media.session_id, "position_ms": position_ms})
 	# A rejected software frame can reach END_FILE before the next display frame.
 	# Consume its Surface incompatibility before marking this session failed; the
 	# bridge may already have queued mpv_error, which must belong to the retired id.
@@ -4062,6 +4134,8 @@ func _on_error(id: int, payload: String) -> void:
 		var resume := maxi(0, int(recent_files.lookup(local_uri).get("position_ms", 0))) if history_enabled and _remember_file else 0
 		call_deferred("_open_disc_title", disc.main, resume)
 		return
+	var slow := network.shortfall()
+	if not slow.is_empty(): report["speed"] = slow
 	media.error = PlaybackErrors.message(report if report is Dictionary else {})
 	media.error_report = report.duplicate(true) if report is Dictionary else {}
 	media.state = "failed"
@@ -4107,6 +4181,10 @@ func _on_error(id: int, payload: String) -> void:
 			_recover = true; _output_rescue_wait = true
 			Log.record("output_wait_reopen", {"session_id": id, "position_ms": _recover_ms})
 			DiagnosticLog.record("output_wait_reopen", {"session_id": id, "position_ms": _recover_ms})
+	if not _recover and _take_web_quality_fallback():
+		# A failed open may have no native clock sample yet.
+		if not seeking and media.frame_counter == 0 and _recover_ms <= 0: _recover_ms = _open_start_ms
+		_recover = true
 	if chroma.wanted():
 		if _recover:
 			# The reopen skips the saved lookup (pip.reopening) and keeps the suspended modes, so the key stays on.
@@ -4141,6 +4219,11 @@ func _on_detach(id: int, _payload: String) -> void:
 func _skip_suspension(now_ms: int) -> void:
 	var away := now_ms - _timeout_tick_ms if _timeout_tick_ms > 0 else 0
 	_timeout_tick_ms = now_ms
+	if away >= STALL_GAP_MS:
+		# Taking the headset off and on again reopened the film at once (56 times in 40 reports): the
+		# hours asleep counted as a clock standing still.
+		_stall_watch.slept(away)
+		if int(_starved_stall[0]) > 0: _starved_stall[2] = int(_starved_stall[2]) + away
 	if away < SUSPENSION_GAP_MS: return
 	var waiting := false
 	if _opening_deadline_ms > 0: _opening_deadline_ms += away; waiting = true
@@ -4159,6 +4242,7 @@ func _check_playback_timeout(now_ms: int) -> void:
 	elif _output_deadline_ms > 0 and now_ms >= _output_deadline_ms - (OUTPUT_TIMEOUT_MS - OUTPUT_RESCUE_MS) and _output_rescue_ready() 			and not _output_starving(_wait_timeout_reading(now_ms)): code = "MPV_OUTPUT_TIMEOUT"
 	var buffering := requested_play and media.frame_counter > 0 and not _waiting_first \
 		and str(media.playback.get("details", {}).get("paused_for_cache", "no")) == "yes"
+	if (buffering or _output_deadline_ms > 0) and _report_refused_read(now_ms): return
 	if not buffering: _buffering_deadline_ms = 0
 	elif _buffering_deadline_ms == 0: _buffering_deadline_ms = now_ms + OUTPUT_TIMEOUT_MS
 	elif now_ms >= _buffering_deadline_ms: code = "MPV_BUFFER_TIMEOUT"
@@ -4180,18 +4264,48 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"source_epoch": media.playback.get("last_source_epoch", 0), "epoch_floor": media.playback.get("epoch_floor", 0),
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
 		"seek_render_retries": media.playback.get("seek_render_retries", 0),
-		# Where a frame for this session stopped (the source had one and none was bound):
-		# native counters, the bridge's captures and claims, and what kept an offered pair unclaimed.
-		"frame_path": {"published": media.playback.get("published", -1), "acquired": media.playback.get("acquired", -1),
-			"released": media.playback.get("released", -1), "held_slots": media.playback.get("held_slots", -1),
-			"stale_discarded": media.playback.get("stale_seek_frames_discarded", -1),
-			"captured": media.playback.get("captured_frames", -1), "claims": media.playback.get("display_claims", -1),
-			"copy_pending": media.playback.get("producer_copy_pending", false),
-			"pair_offered": not _pending_pair.is_empty(), "thumbnail_busy": _thumbnail_busy, "pixel_busy": _pixel_busy,
-			"freeze_request": _freeze_request, "transition_capturing": mode_transition.capturing(),
-			"passthrough_hold": vr_passthrough.active() and vr_passthrough.source_session == id}}.merged(reading))
+		"frame_path": _frame_path()}.merged(reading))
 	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "resolving" if code == "MPV_CLOUD_TIMEOUT" else "reading"}))
 	if platform: platform.close_mpv_video(id)
+
+## The picture waits for data its source keeps refusing (403 to every read after a jump, then
+## "the media server stopped sending data" after 30 s). The player's proxy asks at growing intervals and
+## hands over the refusal once those are used up; say that instead of waiting on.
+func _report_refused_read(now_ms: int) -> bool:
+	var refused: Variant = _loading_status.get("refused")
+	if not refused is Dictionary or refused.is_empty(): return false
+	var id: int = media.session_id
+	DiagnosticLog.record("mpv_wait_timeout", {"code": "MPV_READ_REFUSED", "session_id": id, "state": media.state,
+		"frames": media.frame_counter, "waiting_first": _waiting_first}.merged(_wait_timeout_reading(now_ms)))
+	_on_error(id, JSON.stringify({"code": "MPV_READ_REFUSED", "stage": "reading"}.merged(refused)))
+	if platform: platform.close_mpv_video(id)
+	return true
+
+## Where a frame for this session stopped (the source had one and none was bound):
+## native counters, the bridge's captures and claims, and what kept an offered pair unclaimed.
+func _frame_path() -> Dictionary:
+	return {"published": media.playback.get("published", -1), "acquired": media.playback.get("acquired", -1),
+		"released": media.playback.get("released", -1), "held_slots": media.playback.get("held_slots", -1),
+		"stale_discarded": media.playback.get("stale_seek_frames_discarded", -1),
+		"captured": media.playback.get("captured_frames", -1), "claims": media.playback.get("display_claims", -1),
+		"copy_pending": media.playback.get("producer_copy_pending", false),
+		"pair_offered": not _pending_pair.is_empty(), "thumbnail_busy": _thumbnail_busy, "pixel_busy": _pixel_busy,
+		"freeze_request": _freeze_request, "transition_capturing": mode_transition.capturing(),
+		"passthrough_hold": vr_passthrough.active() and vr_passthrough.source_session == media.session_id}
+
+## A frozen picture's record: whether the decoder still returned frames (their count and times), mpv
+## dropped them, or data was missing. Numbers and the codec profile only.
+func _stall_reading() -> Dictionary:
+	var details: Dictionary = media.playback.get("details", {})
+	var stream: Variant = details.get("video_stream", {})
+	var result := {"frames": media.frame_counter, "hwdec": str(details.get("hwdec_current", "")).left(32),
+		"width": int(media.format.get("width", 0)), "height": int(media.format.get("height", 0)),
+		"profile": str(stream.get("profile", "")).left(32) if stream is Dictionary else "", "frame_path": _frame_path()}
+	for field in ["audio_pts_us", "video_pts_us", "decoder_frame_drop_count", "vo_frame_drop_count", "vo_delayed_frame_count",
+			"estimated_frame_number", "cache_duration", "avsync_seconds"]:
+		var value := str(details.get(field, ""))
+		if value.is_valid_float(): result[field] = float(value)
+	return result
 
 ## The cloud drive never produced an address to read: no player source exists yet, so nothing
 ## about the picture has been tried.
@@ -4253,6 +4367,8 @@ func _check_playback_stall(now_ms: int) -> void:
 		and str(details.get("paused", "yes")) == "no" and str(details.get("paused_for_cache", "no")) != "yes" \
 		and str(details.get("eof_reached", "no")) != "yes"
 	var position := str(details.get("position_seconds", ""))
+	if _still_since[1] != position or _still_since[0] != media.session_id:
+		_still_since = [media.session_id, position, str(details.get("audio_pts_us", ""))]
 	var verdict := _stall_watch.observe(active, float(position) if position.is_valid_float() else NAN, now_ms)
 	if verdict == StallWatch.NONE: return
 	var at := int(float(position) * 1000.0)
@@ -4270,10 +4386,22 @@ func _check_playback_stall(now_ms: int) -> void:
 		_on_error(starved, JSON.stringify({"code": "MPV_BUFFER_TIMEOUT", "stage": "reading"}))
 		if platform: platform.close_mpv_video(starved)
 		return
+	if verdict == StallWatch.STUCK and _silent_from_ms >= 0 and local_uri == _silent_uri:
+		_silent_failed_uri = _silent_uri # it froze without sound too: back to how it was opened
+		_silent_uri = ""; _silent_from_ms = -1
+	var silent := (verdict == StallWatch.STUCK or _sound_stopped) and _silent_retry_ready()
+	var software := not silent and verdict == StallWatch.STUCK and _software_retry_ready()
 	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session,
-		"decoder": media.decoder, "audio_pts_us": details.get("audio_pts_us", null), "verdict": verdict})
+		"decoder": media.decoder, "verdict": "silent_retry" if silent else "software_retry" if software else verdict}.merged(_stall_reading()))
+	if silent:
+		call_deferred("_reopen_stalled_silent", media.session_id, at, _layer_session, audio_track_id)
+		return
 	if verdict == StallWatch.RECOVER:
 		call_deferred("_reopen_stalled", media.session_id, at, _layer_session, audio_track_id)
+		return
+	# The same decoder froze at the same spot again. A small picture gets one try without it.
+	if software:
+		call_deferred("_reopen_stalled_in_software", media.session_id, at, audio_track_id)
 		return
 	# The reopen froze at the same spot again: stop instead of reopening every minute.
 	var id: int = media.session_id
@@ -4287,6 +4415,51 @@ func _reopen_stalled(id: int, at: int, layer: bool, track: int) -> void:
 		_stall_watch.forget()
 		return
 	_reopen_at(at, layer, "stall")
+
+## Hardware decoding, a size software decoding can carry, and not tried for this file yet. Frame-sequential
+## and spatial files need the decoder their open chose.
+func _software_retry_ready() -> bool:
+	if local_uri.is_empty() or local_uri in _software_files or not PlatformMethods.supports(platform, "set_mpv_software_decode"): return false
+	if str(media.playback.get("details", {}).get("hwdec_current", "")) in ["", "no"]: return false
+	if frame_sequential or bool(media.format.get("spatial_video", false)): return false
+	var pixels := int(media.format.get("width", 0)) * int(media.format.get("height", 0))
+	return pixels > 0 and pixels <= SOFTWARE_RETRY_PIXELS
+
+## Playing through the null output: the picture runs, nothing is heard.
+func silent_output() -> bool:
+	return str(media.playback.get("details", {}).get("audio_output", "")) == "null"
+
+## The sound clock stood still with the picture, on a real output.
+func _silent_retry_ready() -> bool:
+	if local_uri.is_empty() or local_uri in [_silent_uri, _silent_failed_uri] or not PlatformMethods.supports(platform, "set_mpv_silent_output"): return false
+	var details: Dictionary = media.playback.get("details", {})
+	if str(details.get("audio_output", "")) in ["", "null"]: return false
+	var before := str(_still_since[2]); var now := str(details.get("audio_pts_us", ""))
+	return before.is_valid_float() and now.is_valid_float() and absf(float(now) - float(before)) < STILL_SOUND_US
+
+func _reopen_stalled_silent(id: int, at: int, layer: bool, track: int) -> void:
+	if not media.accepts(id): return
+	if track != audio_track_id:
+		_stall_watch.forget()
+		return
+	_silent_uri = local_uri
+	_silent_from_ms = at
+	_stall_watch.restarted(at / 1000.0)
+	# Whether the headset takes any sound at all, for the diagnostic log.
+	if PlatformMethods.supports(platform, "probe_sound_output"): platform.probe_sound_output(id)
+	_reopen_at(at, layer, "stall_silent")
+
+func _reopen_stalled_in_software(id: int, at: int, track: int) -> void:
+	if not media.accepts(id): return
+	if track != audio_track_id:
+		_stall_watch.forget()
+		return
+	if _software_files.size() >= SOFTWARE_FILES_KEPT: _software_files.pop_front()
+	_software_files.append(local_uri)
+	_layer_blocked_uri = local_uri
+	_layer_return_uri = ""
+	_stall_watch.restarted(at / 1000.0)
+	_reopen_at(at, false, "stall_software")
 
 func _on_released(id: int, _payload: String) -> void:
 	if id == media.session_id and _recover:
@@ -4302,6 +4475,7 @@ func hud_caption() -> String:
 	if not caption.is_empty(): return caption
 	if _software_notice_uri == local_uri and Time.get_ticks_msec() < _software_notice_until and software_decode_limited():
 		return I18n.t("Hardware decoding unavailable for %s · playback may stutter") % ("%d×%d" % [int(media.format.width), int(media.format.height)])
+	if Time.get_ticks_msec() < _silent_notice_until and silent_output(): return I18n.t(SILENT_NOTICE)
 	return listening.status_caption(listening.playback_position(control.display_position_ms() / 1000.0 - audio_delay))
 
 func library_preview_idle() -> bool:
@@ -4437,6 +4611,7 @@ func _reopen_after_context_loss(uri: String, title: String, position_ms: int, re
 	var mode_memory_cleared := _mode_memory_cleared
 	var eye := viewing_eye
 	var alignment := Vector2(stereo_horizontal, stereo_vertical)
+	var saved_size := stereo_size
 	var placement := Vector3(view_horizontal, view_vertical, view_zoom)
 	var spatial := [_spatial_video, spatial_metadata(), spatial_auto_disparity]
 	var tracks := _capture_track_choices()
@@ -4471,6 +4646,7 @@ func _reopen_after_context_loss(uri: String, title: String, position_ms: int, re
 		viewing_eye = eye
 		stereo_horizontal = alignment.x
 		stereo_vertical = alignment.y
+		stereo_size = saved_size
 		_spatial_video = spatial[0]
 		_spatial_metadata = spatial[1]
 		spatial_auto_disparity = spatial[2]
@@ -5135,6 +5311,7 @@ func _show_trim_preview() -> void:
 	_trim_overlay.material_override.set_shader_parameter("selected_edge", black_bars.edge)
 
 func _apply_geometry() -> void:
+	if geometry == Geometry.Geometry.FLAT: _head_centered_projection = Geometry.Geometry.FLAT
 	# Immersive roll and the upright picture's orientation do not carry across projections.
 	if (cinema.enabled or not is_zero_approx(file_rotation)) and (geometry == Geometry.Geometry.FLAT) != (_applied_geometry == Geometry.Geometry.FLAT):
 		screen_rotation = file_rotation if geometry == Geometry.Geometry.FLAT else 0.0
@@ -5202,6 +5379,7 @@ func layout_snapshot() -> Dictionary:
 			"source": _stream_projection.get("source", "")},
 		"portrait": portrait.snapshot() if portrait_requested() else {"requested": false, "active": false},
 		"viewing_eye": viewing_eye, "stereo_horizontal": stereo_horizontal, "stereo_vertical": stereo_vertical,
+		"stereo_size": stereo_size,
 		"stereo_focus": {"mode": stereo_focus_mode, "manual_m": stereo_focus, "shown_m": stereo_focus_shape().x, "measured_m": autofocus.distance,
 			"subtitle_follow": subtitle_follow_view, "subtitle_m": subtitle_shown_distance(), "probe": autofocus.report,
 			"follow_degrees": [rad_to_deg(subtitle_follow.centre.x), rad_to_deg(subtitle_follow.centre.y)]},
@@ -5427,6 +5605,19 @@ func stereo_focus_axis() -> Vector3:
 	across.y = 0.0
 	return across.normalized() if across.length() > 0.01 else Vector3.RIGHT
 
+## Additional right-eye sphere displacement in video axes, as a fraction of its radius.
+## Equal and opposite for the left eye. Positive values reduce convergence. The size
+## correction follows the viewer's eyes even when the focus baseline stays with the film.
+func stereo_size_offset() -> Vector3:
+	if stereo_size == 0 or not supports_stereo_size() or space_locked_view(): return Vector3.ZERO
+	var across := Vector3.RIGHT
+	if view_camera and view_camera.is_inside_tree() and panel.is_inside_tree():
+		var origin := view_camera.get_parent_node_3d()
+		var eyes := ProjectedSubtitles.runtime_eye_vector(origin.global_transform if origin else Transform3D.IDENTITY)
+		if eyes.is_zero_approx(): eyes = view_camera.global_basis.x
+		across = panel.global_basis.orthonormalized().inverse() * eyes.normalized()
+	return across * (stereo_size * StereoView.SIZE_STEP)
+
 func set_stereo_focus(distance: float) -> void:
 	if is_finite(distance) and distance > 0.0: stereo_focus = clampf(distance, FOCUS_LIMITS.x, FOCUS_LIMITS.y)
 	_apply_stereo_focus()
@@ -5451,8 +5642,7 @@ func set_space_lock(enabled: bool) -> void:
 	changed.emit()
 
 ## The focused sphere's size as a fraction of the shared sphere; 1 when not focused.
-func _stereo_focus_scale() -> float:
-	var focus := stereo_focus_shape()
+func _stereo_focus_scale(focus: Vector2 = stereo_focus_shape()) -> float:
 	if focus.x <= 0.0: return 1.0
 	return focus.x * XRServer.world_scale / maxf((panel.global_basis if panel.is_inside_tree() else panel.basis).get_scale().x, 0.0001) / SPHERE_RADIUS
 
@@ -5460,8 +5650,8 @@ func _stereo_focus_scale() -> float:
 ## sphere is smaller, so its centre moves towards the viewer to keep that fraction: the picture then
 ## looks the same size at every focus distance. Zoomed out past 1, the viewer is outside both.
 ## The movement in the sphere's own axes and units.
-func _stereo_focus_centre() -> Vector3:
-	return view_offset() * SPHERE_RADIUS * (_stereo_focus_scale() - 1.0)
+func _stereo_focus_centre(focus_scale: float = _stereo_focus_scale()) -> Vector3:
+	return view_offset() * SPHERE_RADIUS * (focus_scale - 1.0)
 
 ## The same movement in world space, for the compositor layer.
 func stereo_focus_shift() -> Vector3:
@@ -5479,9 +5669,15 @@ func _apply_stereo_focus() -> void:
 	if not material or not panel: return
 	var focus := stereo_focus_shape()
 	var units := XRServer.world_scale / maxf((panel.global_basis if panel.is_inside_tree() else panel.basis).get_scale().x, 0.0001)
-	material.set_shader_parameter("focus_scale", _stereo_focus_scale())
-	material.set_shader_parameter("focus_offset", stereo_focus_axis() * focus.y * units)
-	material.set_shader_parameter("focus_centre", _stereo_focus_centre())
+	var focus_scale := _stereo_focus_scale(focus)
+	var size_shift := stereo_size_offset() * SPHERE_RADIUS
+	material.set_shader_parameter("focus_scale", focus_scale)
+	material.set_shader_parameter("focus_offset", stereo_focus_axis() * focus.y * units + size_shift * focus_scale)
+	material.set_shader_parameter("focus_centre", _stereo_focus_centre(focus_scale))
+	# The compositor's cutout and alignment edges stay on the original, full-radius mesh.
+	if _hole_material:
+		_hole_material.set_shader_parameter("size_shift", size_shift)
+		_alignment_border.set_shader_parameter("size_shift", size_shift)
 
 ## Automatic focus measures while it places the picture or the captions: a native stereo sphere on
 ## the compositor layer, or a fisheye frame wherever it shows (an eye-buffer equirect picture keeps
@@ -5508,8 +5704,8 @@ func _tick_autofocus(delta: float) -> void:
 	else:
 		moved = autofocus.tick(platform, media.session_id, frame, _picture_direction(panel.global_basis.orthonormalized().inverse() * -view_camera.global_basis.z),
 			span, top_bottom, swap_eyes, stereo_offset_uv().x, ProjectedSubtitles.runtime_ipd(), delta, lens)
-	# Every frame: zoom and position move the focused sphere too.
-	if (stereo_focus_mode != Focus.OFF or space_locked_view()) and geometry != Geometry.Geometry.FLAT: _apply_stereo_focus()
+	# Size follows the eye axis every frame even with focus off.
+	if (stereo_focus_mode != Focus.OFF or space_locked_view() or stereo_size != 0) and geometry != Geometry.Geometry.FLAT: _apply_stereo_focus()
 
 ## The decoder's fisheye frame as automatic focus reads it (the lens has no layer surface to copy);
 ## empty when this frame cannot be read.
@@ -6166,7 +6362,12 @@ func shown_picture() -> Dictionary:
 	# A remapped fisheye picture differs from the source by its projection, not by being reduced.
 	var remapped := _fisheye_picture or (_chroma_picture and geometry == Geometry.Geometry.FISHEYE)
 	var reduced := not upscaled and not remapped and size.x > 0 and source.x > 0 and size.x < source.x
-	return {"size": [size.x, size.y], "upscaled": upscaled, "reduced": reduced, "for_3d": for_3d}
+	var shown := {"size": [size.x, size.y], "upscaled": upscaled, "reduced": reduced, "for_3d": for_3d}
+	# Use the bound image, including while paused. The decoder may already be
+	# several frames ahead, or still have counters from before a seek.
+	if not _layer_session and _binding.ticket.has("fel_composited"):
+		shown.fel_composited = _binding.ticket.fel_composited
+	return shown
 
 ## The source has something to enlarge (unknown sizes count as that).
 func picture_upscale_available() -> bool:
@@ -6603,10 +6804,20 @@ func _recover_layer_output() -> bool:
 		or (media.playback.get("layer_compatible", true) != false and not hdr) or local_uri.is_empty():
 		return false
 	if not hdr and _await_web_decoder(): return true
+	if not hdr and software_decode_limited() and _take_web_quality_fallback():
+		_reopen_at(-1, true, "web_quality_fallback", false)
+		return true
 	if hdr: _block_layer_for_hdr()
 	else: _layer_blocked_uri = local_uri
 	# Profile 5, software decode, rotation or HDR: MPV must normalize.
 	_reopen_on_eye_buffer(-1, "hdr_to_sdr" if hdr else "layer_incompatible")
+	return true
+
+func _take_web_quality_fallback() -> bool:
+	if not local_uri.begins_with("https://www.youtube.com/watch?") or not PlatformMethods.supports(platform, "web_video_fallback"):
+		return false
+	if not platform.web_video_fallback(local_uri): return false
+	Log.record("web_quality_fallback", {"session_id": media.session_id})
 	return true
 
 func hdr_to_sdr_mode() -> String:
@@ -7572,8 +7783,9 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	var persisted := _file_permission_persisted
 	var eye := viewing_eye
 	var alignment := Vector2(stereo_horizontal, stereo_vertical)
+	var saved_size := stereo_size
 	var spatial := [_spatial_video, spatial_metadata(), spatial_auto_disparity]
-	var view := [_view_basis, view_yaw, view_pitch, view_zoom, view_horizontal, view_vertical]
+	var view := [_view_basis, view_yaw, view_pitch, view_zoom, view_horizontal, view_vertical, _head_centered_projection]
 	var rotation := base_screen_rotation
 	var tilt := wrist_tilt
 	var speed := playback_speed
@@ -7621,6 +7833,7 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 		viewing_eye = eye
 		stereo_horizontal = alignment.x
 		stereo_vertical = alignment.y
+		stereo_size = saved_size
 		_spatial_video = spatial[0]
 		_spatial_metadata = spatial[1]
 		spatial_auto_disparity = spatial[2]
@@ -7631,6 +7844,7 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 		view_zoom = view[3]
 		view_horizontal = view[4]
 		view_vertical = view[5]
+		_head_centered_projection = view[6]
 		screen_rotation = rotation
 		wrist_tilt = tilt
 		set_playback_speed(speed, false)

@@ -37,6 +37,41 @@ class RuntimeCompatibilityTest(unittest.TestCase):
         self.assertIn('yt-dlp-ejs ' + version + ' ', notice)
         self.assertTrue(solver.core())
         self.assertTrue(solver.lib())
+        headers = (ROOT / 'third_party/web-video/NOTICE.ejs.txt').read_text(encoding='utf-8')
+        with zipfile.ZipFile(RUNTIME) as archive:
+            for name in ('core.min.js', 'lib.min.js'):
+                path = 'yt_dlp_ejs/yt/solver/' + name
+                original = archive.read(path).decode('utf-8').split('*/', 1)[0] + '*/'
+                self.assertIn(path + '\n\n' + '\n'.join(line.rstrip() for line in original.splitlines()), headers)
+
+    def test_youtube_keeps_expanded_hls_without_requesting_each_variant(self):
+        from yt_dlp.extractor.common import InfoExtractor
+        spec = importlib.util.spec_from_file_location('runtime_runner', ROOT / 'android/player-plugin/src/main/assets/web-video/extract.py')
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        master = 'https://cdn.example.test/master.m3u8'
+        variants = [
+            dict(protocol='m3u8_native', manifest_url=master, url='https://cdn.example.test/audio.m3u8',
+                 vcodec='none', acodec='mp4a', format_id='233'),
+            dict(protocol='m3u8', manifest_url=master, url='https://cdn.example.test/video.m3u8',
+                 width=3840, height=2160, format_id='617', http_headers={'Referer': 'https://www.youtube.com/'}),
+        ]
+        direct = dict(protocol='https', url='https://cdn.example.test/8k.webm', width=7680)
+        with patch.object(InfoExtractor, '_extract_m3u8_formats', return_value=[]) as expand:
+            formats = [direct, *variants]
+            info = runner.normalize_manifests(dict(extractor_key='Youtube', formats=formats), None)
+            expand.assert_not_called()
+            self.assertEqual(info['formats'], formats)
+            for extractor, item in (
+                ('Youtube', dict(protocol='m3u8', url=master)),
+                ('Youtube', dict(protocol='m3u8_native', manifest_url=master, url=master)),
+                ('Other', variants[0]),
+            ):
+                with self.subTest(extractor=extractor, url=item['url']):
+                    expand.reset_mock()
+                    runner.normalize_manifests(dict(extractor_key=extractor, formats=[item]), None)
+                    expand.assert_called_once()
+                    self.assertEqual(expand.call_args.args[0], item['url'])
 
     def test_extractor_uses_browser_bypass_on_each_target(self):
         import urllib.request
@@ -66,6 +101,31 @@ class RuntimeCompatibilityTest(unittest.TestCase):
                     self.assertEqual(not lan, proxied('http://' + host + ':80/b'), host)
                 for host in ('example.test.other', 'otherexample.test', '192.169.2.1', '[2001:db8::1:8443]', '100.128.0.1'):
                     self.assertTrue(proxied('https://' + host + '/b'), host)
+
+    def test_only_public_youtube_vr_retry_skips_manifests(self):
+        from yt_dlp.extractor.bilibili import BilibiliBaseIE
+        from yt_dlp.globals import plugin_dirs
+        spec = importlib.util.spec_from_file_location('runtime_runner', ROOT / 'android/player-plugin/src/main/assets/web-video/extract.py')
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        page = 'https://www.youtube.com/watch?v=2gO7I5bSrhw'
+        for url, js, cookies, retry in (
+            (page, '', b'[]', True),
+            (page, 'libqjs.so', b'[]', False),
+            (page, '', b'[{}]', False),
+            ('https://www.bilibili.com/video/BV1TQ2ABMET1/', '', b'[]', False),
+        ):
+            with self.subTest(url=url, js=js, cookies=cookies), \
+                    patch.object(sys, 'argv', ['extract.py', str(RUNTIME), js, url]), \
+                    patch.object(sys, 'stdin', io.TextIOWrapper(io.BytesIO(cookies))), \
+                    patch.object(plugin_dirs, 'value', []), \
+                    patch.object(BilibiliBaseIE, 'extract_formats', BilibiliBaseIE.extract_formats), \
+                    patch('yt_dlp.YoutubeDL', side_effect=StopIteration) as create:
+                with self.assertRaises(StopIteration):
+                    runner.main()
+                options = create.call_args.args[0]
+                self.assertEqual(bool(options['js_runtimes']), bool(js))
+                self.assertEqual(options.get('extractor_args'), {'youtube': {'skip': ['hls', 'dash']}} if retry else None)
 
     def test_production_entrypoint_keeps_output_and_cookie_boundary(self):
         from yt_dlp import YoutubeDL

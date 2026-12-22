@@ -1072,7 +1072,7 @@ func max_windows() -> int: return int(data.get("max_windows", 2 if low_end else 
 func default_window_offset(id: int) -> Vector3:
 	var peers: Array = windows.values().filter(func(item): return item.window_id != id and item.visible)
 	if peers.is_empty(): return Vector3(0, -0.05, -1.8)
-	var frame: Transform3D = preload("res://scripts/interface_move.gd").menu_head(peers[0].head())
+	var frame: Transform3D = preload("res://scripts/interface_move.gd").menu_head(peers[0].head(), peers[0].following_head())
 	var candidates := [Vector3(1.55, -0.05, -2.2), Vector3(-1.55, -0.05, -2.2), Vector3(0, 1.15, -2.2), Vector3(0, -1.25, -2.2)]
 	var best: Vector3 = candidates[0]; var clearance := -1.0
 	for candidate in candidates:
@@ -1095,9 +1095,6 @@ func _sync_footer_window(ids: Array) -> void:
 	footer_window_id = focused_window if ids.has(focused_window) else int(ordered[0]) if not ordered.is_empty() else 0
 	for item in windows.values():
 		item.effect_controls.set_global_footer(item.window_id == footer_window_id)
-
-func sync_follow(follow: RefCounted, head: Transform3D, allowed: bool) -> void:
-	for item in windows.values(): item.sync_follow(follow, head, allowed and active())
 
 func refresh_windows() -> void:
 	for item in windows.values():

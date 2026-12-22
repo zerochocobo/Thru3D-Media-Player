@@ -2,6 +2,246 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.7",
+      "date": "2026-12-22",
+      "title": {
+        "zh": "杜比视界 FEL、裸手移动与串流",
+        "zh_Hant": "杜比視界 FEL、裸手移動與串流",
+        "en": "Dolby Vision FEL, hand-tracked locomotion and streaming",
+        "ja": "Dolby Vision FEL・ハンドトラッキングによる移動・ストリーミング"
+      },
+      "items": [
+        {
+          "id": "dolby-vision-p7-fel",
+          "text": {
+            "zh": "新增杜比视界 P7 FEL 双层硬解与增强层重建（SDR 输出），支持 MKV／MP4（含双轨 MP4）、UHD 蓝光 ISO／BDMV／M2TS。Quest 3 已验证，PICO 4 Ultra、Space Pro 默认开启待测。信息页显示 FEL／MEL 及增强层状态。",
+            "zh_Hant": "新增杜比視界 Profile 7 FEL 雙層硬體解碼與影像增強層重建（SDR 輸出），支援 單軌 MKV／MP4、雙軌 MP4及 UHD 藍光 ISO、BDMV、M2TS。Quest 3 已驗證，PICO 4 Ultra、Space Pro 預設開啟，待實機驗證。播放資訊可區分 FEL／MEL 及增強層是否生效。",
+            "en": "Added dual-layer hardware decoding and enhancement-layer reconstruction for Dolby Vision Profile 7 FEL (SDR output), including single-track MKV/MP4, dual-track MP4 and UHD Blu-ray ISO, BDMV and M2TS. Verified on Quest 3 and enabled by default on PICO 4 Ultra and Space Pro, pending device testing. Playback info identifies FEL/MEL and whether the enhancement layer is active.",
+            "ja": "Dolby Vision Profile 7 FELの2層ハードウェアデコードと拡張レイヤーの映像再構成（SDR出力）に対応しました。単一トラックのMKV・MP4、2トラックのMP4、UHD Blu-rayのISO・BDMV・M2TSに対応します。Quest 3で検証済み、PICO 4 Ultra・Space Proでは既定で有効ですが実機検証は未実施です。再生情報でFEL／MELと拡張レイヤーの適用状況を確認できます。"
+          }
+        },
+        {
+          "id": "scene-hand-roaming",
+          "text": {
+            "zh": "新增场景裸手瞬移、飞行，捏住瞄准、松手瞬移，推拉飞行，眼动选落点。",
+            "zh_Hant": "新增場景裸手瞬移和飛行，捏住瞄準、鬆手瞬移，前後推拉手部飛行。眼動瞬移可捏住後用視線選擇落點。",
+            "en": "Added hand-tracked teleportation and flight in scenes with free movement. Hold a pinch to aim and release to teleport, or move your hand forward/backward to fly. With eye tracking, hold a pinch and look at the desired landing point.",
+            "ja": "自由移動できるシーンでハンドトラッキングによるテレポートと飛行を追加しました。ピンチを保持して狙い、放すと移動し、手を前後に動かすと飛行できます。視線追跡によるテレポートはピンチ中に視線で着地点を選べます。"
+          }
+        },
+        {
+          "id": "per-video-vr-stereo-size",
+          "text": {
+            "zh": "新增双目 VR180、鱼眼逐片「立体大小」，右握持＋摇杆左右调节，可绑快捷键，水平校正更细。",
+            "zh_Hant": "新增雙目 VR180 和魚眼影片「立體大小」調整，逐片記憶。預設右握持鍵＋搖桿左右調整，可自訂快捷鍵，水平校正更精細。",
+            "en": "Added per-video Stereo size adjustment for binocular VR180 and fisheye videos. By default, hold the right grip and move the stick left or right. Custom shortcuts and finer horizontal alignment are also available.",
+            "ja": "両眼VR180と魚眼動画に、動画別に記憶する「立体サイズ」調整を追加しました。既定では右グリップを押しながらスティックを左右に倒して調整でき、ショートカットの割り当てや、より細かな水平補正にも対応します。"
+          }
+        },
+        {
+          "id": "immersive-recenter-mode",
+          "text": {
+            "zh": "新增沉浸视频随头姿居中及快捷键，重启恢复水平居中。",
+            "zh_Hant": "新增沉浸影片「隨頭姿置中」，支援躺姿、側躺時校正畫面及獨立控制器快捷鍵，重新啟動恢復預設水平置中。",
+            "en": "Added head-pose recentering for immersive videos, including lying down and lying on your side, with a dedicated controller shortcut. Horizontal recentering remains the default after restart.",
+            "ja": "没入型動画に「頭部姿勢に合わせて中央揃え」を追加しました。仰向けや横向きでも映像を調整でき、専用コントローラーショートカットにも対応します。再起動すると既定の水平中央揃えに戻ります。"
+          }
+        },
+        {
+          "id": "getting-started-guide",
+          "text": {
+            "zh": "新增首页「新手引导」，直达体验和媒体来源。",
+            "zh_Hant": "新增首頁「新手引導」，可快速體驗影片、立體照片、場景、電子書、3D 模型及開啟自己的媒體。",
+            "en": "Added a Getting Started tab on the home screen with quick access to videos, 3D photos, environments, e-books, 3D models and your own media.",
+            "ja": "ホーム画面に「はじめに」を追加しました。動画、立体写真、シーン、電子書籍、3Dモデルの体験や、自分のメディアをすばやく開けます。"
+          }
+        },
+        {
+          "id": "room-view-tilt",
+          "text": {
+            "zh": "新增魔法阁楼、圣诞小屋 0–90° 倾斜。",
+            "zh_Hant": "新增魔法閣樓和聖誕小屋的 0–90° 視角傾斜，方便躺姿觀影。",
+            "en": "Added 0–90° view tilt in the Wizard's Attic and Christmas Cabin for comfortable viewing while lying down.",
+            "ja": "魔法使いの屋根裏とクリスマスの山小屋に0～90°の視点傾斜を追加し、横になって視聴しやすくしました。"
+          }
+        },
+        {
+          "id": "controller-add-bookmark",
+          "text": {
+            "zh": "新增手柄自定义「添加书签」快捷键。",
+            "zh_Hant": "新增影片控制器自訂「新增書籤」快捷鍵，播放或暫停時可記錄目前畫面位置。",
+            "en": "Added a custom Add bookmark controller shortcut for videos, saving the displayed position during playback or while paused.",
+            "ja": "動画用のコントローラーショートカットに「ブックマークを追加」を追加し、再生中や一時停止中の映像位置を記録できます。"
+          }
+        },
+        {
+          "id": "pc-stream-full-sbs-dfhd",
+          "text": {
+            "zh": "串流新增全屏左右3D（全／半宽、换眼）、3840×1080 DFHD、键盘快捷键。左右3D 暂不支持射线鼠标。",
+            "zh_Hant": "連線電腦新增全螢幕左右3D（全寬／半寬、左右眼互換）、3840×1080 DFHD 檔及下緣鍵盤快捷鍵。左右3D 時射線滑鼠暫不可用。",
+            "en": "Added full-screen side-by-side 3D (full/half SBS and eye swapping), a 3840×1080 DFHD streaming profile, and a keyboard shortcut below the desktop. Pointer-ray mouse input is unavailable in SBS mode.",
+            "ja": "PC接続に全画面左右3D（フル／ハーフSBS・左右眼の入れ替え）、3840×1080のDFHD設定、画面下部のキーボードショートカットを追加しました。左右3Dではレイによるマウス操作は利用できません。"
+          }
+        },
+        {
+          "id": "pc-stream-controller-ime",
+          "text": {
+            "zh": "改善串流双击、中文输入、中英切换。摇杆左右发方向键、按下空格、上下可选滚轮或方向键。",
+            "zh_Hant": "改善串流中文輸入與雙擊，支援 Windows 中／英切換。控制器搖桿左右傳送方向鍵，按下傳送空白鍵，上下可選滾輪或方向鍵。",
+            "en": "Improved remote Chinese IME input and controller double-click assistance, with Windows Chinese/English switching. Left/right stick sends arrow keys, pressing it sends Space, and up/down can send wheel or arrow input.",
+            "ja": "PC側の中国語入力とダブルクリック補助を改善し、Windowsの中国語／英語切り替えに対応しました。スティック左右は方向キー、押し込みはスペースキー、上下はホイールまたは方向キーを送信できます。"
+          }
+        },
+        {
+          "id": "pc-stream-bitrate-profiles",
+          "text": {
+            "zh": "串流采用 Moonlight 60 帧推荐码率，分档手调记忆、悬停查参数。",
+            "zh_Hant": "改善電腦串流預設位元率，採用 Moonlight 的 60 幀建議值，懸停可查看解析度與位元率，各檔位元率可手動調整並記憶。",
+            "en": "Improved default PC streaming bitrates using Moonlight's 60 fps recommendations. Hover to view resolution and bitrate, and manually adjust and remember each profile's bitrate.",
+            "ja": "PCストリーミングの既定ビットレートをMoonlightの60 fps推奨値に改善しました。ホバーで解像度とビットレートを確認でき、設定ごとに手動調整して記憶できます。"
+          }
+        },
+        {
+          "id": "floating-window-head-follow",
+          "text": {
+            "zh": "串流、独立键盘、画中画、AirPlay 小窗支持头显跟随。",
+            "zh_Hant": "改善頭戴裝置跟隨，電腦串流畫面、獨立鍵盤、子母畫面、AirPlay 鏡像小視窗等可隨頭戴裝置轉動、平移和傾斜。",
+            "en": "Improved headset following for the streamed PC desktop, standalone keyboards, picture-in-picture and AirPlay mirroring windows, including head rotation, translation and tilt.",
+            "ja": "ヘッドセット追従を改善し、PCストリーミング画面、独立キーボード、ピクチャーインピクチャー、AirPlayミラーリングの小ウィンドウなどが、頭部の回転・移動・傾きに追従します。"
+          }
+        },
+        {
+          "id": "cloud-login-window-recovery",
+          "text": {
+            "zh": "网盘登录页缩小 25%，摘戴自动找回，也可按菜单键。",
+            "zh_Hant": "改善網盤登入，登入網頁縮小 25%，重新戴上頭戴裝置後自動找回，選單鍵也可找回。",
+            "en": "Improved cloud drive sign-in with a 25% smaller window, automatic repositioning when putting the headset back on, and recovery via the menu button.",
+            "ja": "クラウドドライブのログイン画面を25%小さくしました。ヘッドセットを再装着すると画面が自動で視野内に戻り、メニューボタンからも呼び戻せます。"
+          }
+        },
+        {
+          "id": "youtube-hardware-8k",
+          "text": {
+            "zh": "更新 YouTube 解析组件，减少重复请求，最高 8K（视硬解能力）、自动降档，修复双目 VR180 误判单眼。",
+            "zh_Hant": "升級 YouTube 解析元件，減少重複解析，最高 8K（依硬體解碼能力）、自動降檔，修正雙目 VR180 誤判單眼。",
+            "en": "Updated the YouTube extractor and reduced redundant requests. Hardware-supported quality up to 8K, automatic lower-quality retry and fixes for binocular VR180 being treated as mono.",
+            "ja": "YouTubeの解析機能を更新し、重複リクエストを削減しました。ハードウェアデコード能力に応じて最大8K、自動で低画質を再試行し、両眼VR180が単眼と誤認識される問題も修正しました。"
+          }
+        },
+        {
+          "id": "pico-hand-pointer",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善普通 PICO 裸手射线对齐捏合标记，转腕更灵敏。",
+            "zh_Hant": "改善一般 PICO 頭戴裝置的裸手操作，射線與捏合指尖標記對齊，轉腕指向反應更快。",
+            "en": "Improved hand tracking on standard PICO headsets, aligning the visible ray with the pinch marker and making wrist aiming more responsive.",
+            "ja": "通常のPICOヘッドセットのハンドトラッキングを改善し、レイとピンチ位置のマーカーを揃え、手首を回したときのポインターの反応を向上しました。"
+          }
+        },
+        {
+          "id": "photo-gaze-actions",
+          "text": {
+            "zh": "眼追看图注视白点展开旋转、翻图、返回按钮，减少误触。",
+            "zh_Hant": "改善眼動追蹤看圖，注視移動白點才展開旋轉、翻圖等按鈕，減少誤觸，並可返回照片牆、記憶牆。",
+            "en": "Improved eye-tracked photo viewing. Look at the white move handle to reveal rotate, navigation and other controls, reducing accidental actions. Return to Photo Wall and Memory Wall is also available.",
+            "ja": "視線追跡での写真閲覧を改善しました。白い移動ポイントを注視すると回転・前後移動などのボタンが表示され、誤操作を減らします。写真ウォールや思い出ウォールにも戻れます。"
+          }
+        },
+        {
+          "id": "slow-source-speed-message",
+          "text": {
+            "zh": "速度不足显示实测／所需读速，被拒时延长重试并提示原因。",
+            "zh_Hant": "改善網路提示，速度不足時顯示實測速率及影片需求，持續被拒時延長重試間隔並提示原因。",
+            "en": "Improved network messages with observed and required read speeds for slow sources. Repeatedly refused reads retry at longer intervals and report the server's reason.",
+            "ja": "通信速度が不足している場合に実測速度と動画に必要な速度を表示します。読み込みを繰り返し拒否された場合は再試行間隔を延ばし、拒否理由を表示します。"
+          }
+        },
+        {
+          "id": "external-link-continuous-read",
+          "text": {
+            "zh": "外部应用直链连续读取，显示网络读速。",
+            "zh_Hant": "改善其他應用程式的直連播放，連續讀取並顯示網路讀速。",
+            "en": "Improved direct-link playback from other apps with continuous reads and visible network read speed.",
+            "ja": "他のアプリから開いた直接リンクの再生を改善し、連続読み込みと通信速度の表示に対応しました。"
+          }
+        },
+        {
+          "id": "small-video-software-retry",
+          "text": {
+            "zh": "1080p 及以下反复硬解卡画面自动试软解，音频输出故障可无声续播并提示重启头显。",
+            "zh_Hant": "改善反覆硬體解碼卡住畫面（1080p 及以下）時自動嘗試軟體解碼。頭戴裝置音訊輸出故障時可無聲續播並提示重新啟動。",
+            "en": "Improved automatic software decoding recovery for repeated hardware-decoder freezes on videos up to 1080p. If headset audio output stops, playback can continue silently and prompt a headset restart.",
+            "ja": "1080p以下の動画でハードウェアデコード時に映像が繰り返し停止する場合、ソフトウェアデコードを自動で試みます。ヘッドセットの音声出力が停止した場合は無音で再生を続け、再起動を案内します。"
+          }
+        },
+        {
+          "id": "headset-wake-playback-stall",
+          "text": {
+            "zh": "修复休眠唤醒误判卡顿、重开影片。",
+            "zh_Hant": "修正頭戴裝置休眠喚醒時誤判播放卡住、反覆重新開啟影片。",
+            "en": "Fixed headset wake-up being misinterpreted as a playback stall and unnecessarily reopening the video.",
+            "ja": "ヘッドセットのスリープ復帰を再生停止と誤判定し、動画が再び開かれる問題を修正しました。"
+          }
+        },
+        {
+          "id": "bilibili-beta-audio-redirect",
+          "text": {
+            "zh": "修复 Quest 3 B 站网页 8K 无画面、Beta 音轨跳转失败及返回进度问题。",
+            "zh_Hant": "修正 Quest 3 B 站網頁 8K 無畫面、音軌網址重新導向導致「播放 Beta」失敗及離開 Beta 後網頁進度遺失。",
+            "en": "Fixed missing video in 8K Bilibili webpages on Quest 3, audio URL redirects causing Play Beta failures, and lost web playback position when exiting Beta.",
+            "ja": "Quest 3のbilibili Web動画の8K再生で映像が表示されない問題、音声URLのリダイレクトによる「再生 Beta」の失敗、Beta終了後にWeb動画の再生位置が失われる問題を修正しました。"
+          }
+        },
+        {
+          "id": "magazine-stereo-double-page",
+          "text": {
+            "zh": "修复立体漫画、杂志双页 3D 丢失，支持左右／上下3D 和换眼。",
+            "zh_Hant": "修正立體漫畫、雜誌切換雙頁後失去立體效果的問題，支援左右／上下3D 雙頁及眼序調整。",
+            "en": "Fixed stereo comics and magazines losing 3D in two-page view, with SBS/top-bottom stereo spreads and eye-order adjustment.",
+            "ja": "立体漫画・雑誌の見開き表示で立体効果が失われる問題を修正し、左右／上下3Dの見開きと左右眼の調整に対応しました。"
+          }
+        },
+        {
+          "id": "cinema-browser-occlusion",
+          "text": {
+            "zh": "修复影院、阁楼、圣诞小屋模型遮挡菜单、网页、键盘。",
+            "zh_Hant": "修正影院、魔法閣樓和聖誕小屋模型遮擋主選單、播放列、網頁及鍵盤等問題。",
+            "en": "Fixed scene geometry obscuring the main menu, playback controls, web pages, and keyboard in cinemas, the Wizard's Attic and Christmas Cabin.",
+            "ja": "映画館、魔法使いの屋根裏、クリスマスの山小屋で、シーンのモデルがメインメニュー、再生バー、Webページやキーボードなどを遮る問題を修正しました。"
+          }
+        },
+        {
+          "id": "quest-2-refresh-flicker",
+          "text": {
+            "zh": "修复 Quest 2 60 Hz 播放可能屏闪，自动刷新率最低 72 Hz。",
+            "zh_Hant": "修正影片自動更新率切到 60 Hz 可能導致 Quest 2 螢幕閃爍的問題，自動選擇從 72 Hz 起。",
+            "en": "Prevented automatic video playback refresh from switching to 60 Hz, which could cause flicker on Quest 2. Automatic selection starts at 72 Hz.",
+            "ja": "動画再生時にリフレッシュレートが60Hzに自動切り替えされ、Quest 2でちらつく可能性がある問題を修正しました。自動選択は72Hzからとなります。"
+          }
+        },
+        {
+          "id": "mpeg-ts-start",
+          "text": {
+            "zh": "修复 TS／M2TS 起播漏开头，缩短等待。",
+            "zh_Hant": "修正 TS、M2TS 等影片從頭播放時可能漏掉開頭幾秒的問題，縮短開啟影片的等待時間。",
+            "en": "Fixed TS, M2TS and other MPEG-TS videos potentially skipping the first few seconds when started from the beginning, reducing startup delays.",
+            "ja": "TS・M2TSなどのMPEG-TS動画を先頭から再生した際に冒頭数秒が欠落する場合がある問題を修正し、再生開始の待ち時間を短縮しました。"
+          }
+        },
+        {
+          "id": "emby-season-episode-navigation",
+          "text": {
+            "zh": "修复 Emby 续播切集错乱，按同剧同季集序连播。",
+            "zh_Hant": "修正 Emby 最近開啟、最新清單續播時切集錯亂，依同劇同季集數連播。",
+            "en": "Fixed incorrect episode navigation when resuming from Emby's Recently Opened or Latest lists. Previous/next and sequential playback follow episode order within the same season.",
+            "ja": "Embyの最近開いた項目や最新リストから再生を再開した際に話数移動が乱れる問題を修正し、同じ作品・シーズンの話数順で前後移動や連続再生を行います。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.6",
       "date": "2026-12-21",
       "title": {

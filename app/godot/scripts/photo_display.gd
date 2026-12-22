@@ -318,6 +318,7 @@ var _logged_key := ""
 func _init() -> void:
 	gallery.photo = self
 	add_child(gallery); add_child(directory); add_child(panorama_tiles)
+	add_child(portrait_model)
 	screen_curve = DEFAULT_CURVE
 	screen_distance = DEFAULT_DISTANCE
 	flat_pose.origin.z = -DEFAULT_DISTANCE
@@ -448,7 +449,6 @@ func pan_hand(step: Vector2) -> void:
 	_apply_flat_pose()
 
 func _ready() -> void:
-	add_child(portrait_model)
 	initialize_surface(SHADER)
 	panorama_tiles.photo = self
 	# Tile vertices are already in the sphere's local coordinates.
@@ -633,6 +633,8 @@ func set_layout_mode(value: int) -> void:
 	magazine.cancel()
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested or auto_portrait: set_portrait(false)
+	if value == Gallery.Layout.MAGAZINE and _texture != null and geometry == Geometry.Geometry.FLAT:
+		magazine.set_source_layout(current_lock().layout, swap_eyes)
 	gallery.set_mode(value, "layout_selection")
 	if reload_spread:
 		magazine.reload()
@@ -1304,7 +1306,8 @@ static func _decode(job: Dictionary) -> Dictionary:
 					Info.orient(thumbnail, int(job.info.get("orientation", 1)))
 					return {"uncached": true, "thumbnail": thumbnail, "info": info}
 			return {"uncached": true, "info": info}
-	if job.get("check_wide_second", false) and width > height:
+	var magazine_layout := int(job.get("magazine_layout", 0))
+	if job.get("check_wide_second", false) and Magazine.wide(width, height, magazine_layout):
 		return {"wide_second":true}
 	var image := Image.new()
 	if raw or header.codec == "rgba":
@@ -1356,7 +1359,7 @@ static func _decode(job: Dictionary) -> Dictionary:
 		# object (its pixel buffer stays copy-on-write until modified).
 		var first_page := job.magazine_first.image.duplicate() as Image
 		var second_page := image
-		image = Magazine.compose(first_page, image, bool(job.get("magazine_rtl", false)))
+		image = Magazine.compose(first_page, image, bool(job.get("magazine_rtl", false)), magazine_layout)
 		var left_width: int = second_page.get_width() if job.get("magazine_rtl", false) else first_page.get_width()
 		var split := float(left_width) / image.get_width()
 		comic_rects = [Rect2(0, 0, split, 1), Rect2(split, 0, 1 - split, 1)]
@@ -2007,7 +2010,19 @@ func _valid_cached_depth(data: Dictionary, at: int = -1) -> bool:
 		(data.has("stereo_image") and _pair_matches(data, at) and _rotation_matches(data, at)))
 
 func _resolved_mode(target: int, info: Dictionary) -> Dictionary:
-	if magazine.active(): return {"geometry": 0, "stereo_sbs": false, "top_bottom": false, "swap_eyes": false, "fisheye_fov": 180}
+	if magazine.active():
+		var layout := magazine.source_layout
+		var swapped := magazine.swap_eyes
+		# A book can open directly in Magazine. Resolve the original page once,
+		# before registration replaces its metadata with the joined texture's.
+		if layout < 0 and not queue[target].has("retained_source"):
+			var source := _source_mode(target, info)
+			layout = (2 if source.top_bottom else 1) if source.geometry == 0 and source.stereo_sbs else 0
+			swapped = source.swap_eyes
+		return {"geometry": 0, "stereo_sbs": layout > 0, "top_bottom": layout == 2, "swap_eyes": swapped, "fisheye_fov": 180}
+	return _source_mode(target, info)
+
+func _source_mode(target: int, info: Dictionary) -> Dictionary:
 	var retained: Dictionary = queue[target].get("retained_source", {})
 	if not retained.is_empty():
 		return {"geometry":3 if retained.get("projection")=="sphere" else 0,"stereo_sbs":int(retained.get("layout",0))!=0,
@@ -2030,7 +2045,7 @@ func _resolved_mode(target: int, info: Dictionary) -> Dictionary:
 		mode.stereo_sbs = int(mode_lock.layout) != 0
 		mode.top_bottom = int(mode_lock.layout) == 2
 		mode.fisheye_fov = int(mode_lock.fisheye_fov)
-	elif saved.is_empty() and reuse_last_mode and not last_mode.is_empty() and not archive_mode \
+	elif saved.is_empty() and reuse_last_mode and not last_mode.is_empty() and not archive_mode and not magazine.active() \
 		and not stated.has("geometry") and not stated.has("stereo") and not info.get("panorama", false) and not native_stereo:
 		mode = LastMode.resolved(last_mode)
 	return mode
@@ -2550,15 +2565,19 @@ func cycle_projection() -> void:
 	set_projection((geometry + 1) % 4)
 
 func set_stereo_layout(layout: int) -> void:
-	if magazine.active(): return
+	if layout not in [0, 1, 2]: return
+	if magazine.active():
+		if layout != magazine.source_layout:
+			magazine.set_source_layout(layout, swap_eyes)
+			magazine.reload()
+		return
 	_stop_portrait_splat()
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested or auto_portrait: set_portrait(false)
-	if layout not in [0, 1, 2]: return
 	if layout != current_lock().layout: _unlock_mode()
 	stereo_sbs = layout != 0; top_bottom = layout == 2
 	if stereo_sbs: _suspend_conversion()
-	elif auto_depth and not magazine.active() and geometry == 0: set_depth(true)
+	elif auto_depth and geometry == 0: set_depth(true)
 	_apply_geometry(); _remember_mode(); changed.emit()
 
 func toggle_stereo() -> void:
@@ -2567,7 +2586,10 @@ func toggle_stereo() -> void:
 func toggle_eye_order() -> bool:
 	if spatial_requested: set_spatial(false, true)
 	if not stereo_sbs: return false
-	swap_eyes = not swap_eyes; _apply_geometry(); _remember_mode(); changed.emit(); return true
+	swap_eyes = not swap_eyes
+	if magazine.active(): magazine.swap_eyes = swap_eyes
+	else: _remember_mode()
+	_apply_geometry(); changed.emit(); return true
 
 func set_fisheye_fov(value: int) -> void:
 	if value not in FISHEYE_FOVS or value == fisheye_fov: return

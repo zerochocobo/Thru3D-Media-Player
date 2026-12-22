@@ -6,6 +6,40 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class WebBrowserMediaPolicyTest {
+    @Test fun onlyTheSourceTagMayChangeOnAnOrdinaryBilibiliVideo() {
+        val url = "https://www.bilibili.com/video/BV1TQ2ABMET1/"
+        val tag = "vd_source=" + "a".repeat(32)
+        assertTrue(WebBrowserBilibiliPage.sameHandoffPage(url, "$url?$tag"))
+        assertTrue(WebBrowserBilibiliPage.sameHandoffPage("$url?p=2&$tag&t=3#x", "$url?p=2&t=3#x"))
+        for (different in listOf("$url?p=2&$tag", "$url?$tag&t=1", "$url?$tag#other", "$url?$tag&$tag",
+                "$url?vd_source=", "$url?vd_source=foo%26p%3D2", url.replace("MET1", "MET2") + "?$tag")) {
+            assertFalse(different, WebBrowserBilibiliPage.sameHandoffPage(url, different))
+        }
+        for (other in listOf("https://www.youtube.com/watch?v=1", "https://live.bilibili.com/123",
+                "https://www.bilibili.com/bangumi/play/ep123", "https://www.bilibili.com/list/watchlater",
+                "https://www.bilibili.com.example.org/video/BV1TQ2ABMET1/")) {
+            assertEquals("$other?$tag", WebBrowserBilibiliPage.handoffPage("$other?$tag"))
+        }
+    }
+
+    @Test fun pausedBilibiliReturnDoesNotReopenExtractionOrTargetAnotherVideo() {
+        val page = "https://www.bilibili.com/video/BV1234567890/"
+        val selection = "original:cid123"
+        val data = JSONObject().put("page", page).put("cid", "123")
+        val item = JSONObject().put("capture_identity", selection).put("frame", page)
+            .put("bilibili", data).put("bilibili_source", "blob:original")
+            .put("bilibili_enabled", true).put("bilibili_ready", false)
+        assertNull(WebBrowserMediaPolicy.selectedCandidate(listOf(item), selection))
+        assertSame(data, WebBrowserMediaPolicy.bilibiliReturnTarget(item, selection, page))
+        assertSame(data, WebBrowserMediaPolicy.bilibiliReturnTarget(item, selection, "$page?vd_source=abc"))
+        assertNull(WebBrowserMediaPolicy.bilibiliReturnTarget(item, selection, page + "?p=2"))
+        for ((key, value) in listOf("capture_identity" to "other", "frame" to page + "?p=2",
+                "protected" to true, "bilibili_enabled" to false, "bilibili_source" to "",
+                "bilibili" to JSONObject().put("page", page).put("cid", "0"))) {
+            assertNull(key, WebBrowserMediaPolicy.bilibiliReturnTarget(JSONObject(item.toString()).put(key, value), selection, page))
+        }
+    }
+
     @Test fun explicitBilibiliButtonKeepsItsExactReadyPartAcrossPause() {
         val page="https://www.bilibili.com/video/BV1234567890/"
         val main=JSONObject().put("capture_identity","clicked:cid123").put("frame",page)

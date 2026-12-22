@@ -1,0 +1,20 @@
+Thru3D PCVR | Windows x64 | Beta
+
+Extract the whole archive and keep the runtime folder next to Thru3D-PCVR.exe.
+Connect your headset, start its OpenXR runtime and launch Thru3D-PCVR.exe.
+Install the Visual C++ x64 runtime and WebView2 for browser features.
+Use a separate folder for each user. Settings, cache and browser data stay in user_data.
+Check local diagnostics before sharing. Public builds have no log upload destination.
+
+请完整解压，保留与 Thru3D-PCVR.exe 同级的 runtime 文件夹。
+连接头显并启动 OpenXR 运行时后，打开 Thru3D-PCVR.exe。
+需要 Visual C++ x64 运行库，浏览器功能还需要 WebView2。
+设置、缓存和浏览器数据保存在 user_data 中，不同用户请分别解压。
+分享前请检查本地诊断文件。公开源码默认关闭日志上传。
+
+請完整解壓縮並保留 runtime 資料夾。連接頭戴裝置並啟動 OpenXR 後執行 Thru3D-PCVR.exe。
+請勿分享 user_data。公開原始碼預設關閉記錄上傳。
+
+アーカイブ全体を展開し、runtime フォルダーを残してください。
+ヘッドセットを接続し、OpenXR を起動してから Thru3D-PCVR.exe を実行します。
+user_data は共有しないでください。公開版ではログの送信は無効です。

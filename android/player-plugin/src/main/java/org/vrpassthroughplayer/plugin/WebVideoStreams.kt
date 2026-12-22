@@ -25,6 +25,11 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
         while (descriptors.size > 16) descriptors.remove(descriptors.keys.first())
     }
     @Synchronized fun descriptor(page: String): WebVideoDescriptor? = descriptors[page]
+    @Synchronized fun fallback(page: String): WebVideoDescriptor? {
+        val lower = descriptors[page]?.fallback ?: return null
+        descriptors[page] = lower
+        return lower
+    }
     fun liveSyncStart(video: String): Boolean {
         val live = synchronized(this) { leases[video]?.manifests?.filterIsInstance<WebVideoLiveHls>()?.singleOrNull() }
         return live?.startsAtSync() == true

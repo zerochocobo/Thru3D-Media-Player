@@ -48,7 +48,7 @@ func run() -> void:
 			gallery._show_pointer(hand, origin, {"point":target})
 			full_ray(gallery._pointers[hand].line, origin, target, "photo " + label)
 			check(gallery._pointers[hand].dot.visible, label + ": gallery retains its dot")
-	# Same world-space aim as other hands, different visible start on Space Pro.
+	# PICO keeps the world-space aim while drawing from the fingertips.
 	var knuckle := target + menu.global_basis.z.normalized()
 	var pinch := knuckle + Vector3(0.036, -0.024, -0.018)
 	var aim := (target - knuckle).normalized()
@@ -108,6 +108,18 @@ func pixels() -> void:
 		check(beginning > middle * 0.6, "Hand end is not faded away at %sm" % distance)
 		var across := camera.unproject_position(origin.lerp(end,0.8)) + Vector2(0,5)
 		check(sample(image, across, 0) < 0.01, "Soft ray remains narrow at %sm" % distance)
+	# Closing the thumb moves the visible start but leaves the hit fixed.
+	var knuckle := Vector3(0.16, -0.12, -0.4)
+	var hit := Vector3(-0.35, 0.2, -1.5)
+	for midpoint: Vector3 in [Vector3(0.135, -0.12, -0.47), Vector3(0.16, -0.12, -0.47)]:
+		Ray.hand_starts[knuckle] = midpoint
+		Ray.draw(line, knuckle, hit)
+		Ray.hand_starts.clear()
+		await frames()
+		var image := view.get_texture().get_image()
+		check(sample(image, camera.unproject_position(midpoint)) > 0.2, "PICO beam reaches the fingertip marker")
+		check(sample(image, camera.unproject_position(knuckle)) < 0.01, "No second beam at the knuckle")
+		check(sample(image, camera.unproject_position(hit)) > 0.2, "PICO beam still reaches the same hit")
 	# A full ray can start on or behind the eye plane while still pointing at the page.
 	for hand_z: float in [0.1, 0.0, -0.001, -0.02]:
 		var start := Vector3(-0.2,-0.15,hand_z)

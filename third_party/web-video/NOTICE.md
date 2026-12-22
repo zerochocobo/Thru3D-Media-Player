@@ -4,8 +4,8 @@ The application uses yt-dlp for local media discovery, and the Android Python an
 QuickJS distribution from youtubedl-android. It does not use its download manager,
 automatic updates, FFmpeg or aria2c packages.
 
-- yt-dlp 2026.11.23.232705 (official nightly): https://github.com/yt-dlp/yt-dlp/tree/696c0673e9e06bf50514a11e6796644771ce330e
-  (Unlicense; see LICENSE.yt-dlp). The pinned Python zip includes EJS 0.8.0;
+- yt-dlp 2026.12.18.232715 (official nightly): https://github.com/yt-dlp/yt-dlp/tree/5069ada7332af7fa0f9ac3c770f402489621cbd7
+  (Unlicense; see LICENSE.yt-dlp). The pinned Python zip includes EJS 0.9.0;
   its Meriyah and Astring notices are embedded in the solver JavaScript headers,
   not standalone license files. NOTICE.ejs.txt makes those original headers
   available to the in-app reader.

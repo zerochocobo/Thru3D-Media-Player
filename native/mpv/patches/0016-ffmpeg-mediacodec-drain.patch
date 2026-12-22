@@ -69,7 +69,7 @@
  
      /* poll for new frame */
      ret = s->quest_emulate_stall ? AVERROR(EAGAIN) : quest_mediacodec_receive(avctx, s, frame, false);
-@@ -919,7 +959,7 @@
+@@ -921,7 +961,7 @@
              ret = ff_mediacodec_dec_send(avctx, s->ctx, &null_pkt, true);
              if (ret < 0)
                  return ret;

@@ -534,6 +534,22 @@ func TestCdnConnectionLimitDoesNotInvalidateTheVerifiedDownloadTicket(t *testing
 	}
 }
 
+func TestStorageRefusalReportsItsCodeWord(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte(`<Error><Code>AccessDenied</Code><Message>private</Message><EC>0003-00000903</EC></Error>`))
+	}))
+	defer upstream.Close()
+	d := &playbackProxyFixture{origin: upstream.URL}
+	file := &model.Object{ID: "9", Name: "film.avi", Size: 1000, Modified: time.Unix(0, 0)}
+	handler, uri, _ := playbackRecoveryHandler(t, d, file)
+	w := playbackRecoveryRequest(handler, uri)
+	if w.Code != 403 || w.Header().Get("X-Thru3D-Refusal") != "AccessDenied/0003-00000903" ||
+		w.Header().Get("X-Thru3D-Upstream-Reason") != "upstream_error" || w.Body.Len() != 0 {
+		t.Fatal("storage refusal mislabelled", w.Code, w.Header())
+	}
+}
+
 func TestArchivePlaybackUsesOneTicketPastTheVideoRefreshPeriod(t *testing.T) {
 	payload := bytes.Repeat([]byte("0123456789abcdef"), 32)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

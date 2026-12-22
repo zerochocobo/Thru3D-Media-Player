@@ -62,7 +62,7 @@ static func open(host: Node, id: String, action: Callable, valid: Callable, prev
 	keyboard.present(id, action, valid, preview, english, allow_system, layout)
 	var head: Variant = head_provider.call() if head_provider.is_valid() else null
 	if head is Transform3D:
-		var frame := Keyboard.Move.menu_head(head)
+		var frame := Keyboard.Move.menu_head(head, keyboard.following_head())
 		var offset := Transform3D(Basis.from_scale(Vector3.ONE * Keyboard.WINDOW_SCALE), Vector3(0, -0.38, -1.20))
 		keyboard.global_transform = frame * (keyboard.placement if keyboard.placement is Transform3D else offset)
 	elif host is Node3D:

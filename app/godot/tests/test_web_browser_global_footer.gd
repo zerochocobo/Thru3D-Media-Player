@@ -89,6 +89,7 @@ func run() -> void:
 	menu._activate(Menu.NAV_BASE+Menu.Section.WEB)
 	var browser: RefCounted = menu.web_browser
 	browser.window_created = func(window):
+		main.view_follow.register_window(window)
 		main._connect_session_controls(window.effect_controls)
 		window.app_actions.now_provider = func(): return now
 		window.effect_controls.app_actions.now_provider = func(): return now
@@ -235,7 +236,14 @@ func run() -> void:
 	var a: Node3D = browser.windows[2]; var b: Node3D = browser.windows[3]
 	var relative: Transform3D = a.global_transform.affine_inverse() * b.global_transform
 	var before: Transform3D = a.global_transform; var old_head: Transform3D = main.eye
-	main.eye = Transform3D(Basis(Vector3.UP,.45),Vector3(.4,1.8,.2)); main._update_view_follow()
+	var page_before: Transform3D = a.page_layout().pose
+	var uv := Vector2(.31,.67)
+	var pixel: Vector3 = a.page_world_point(uv)
+	main.eye = Transform3D(Basis.from_euler(Vector3(.24,.45,-.6)),Vector3(.4,1.8,.2)); main._update_view_follow()
+	var change := main.eye * old_head.affine_inverse()
+	var hit: Variant = a.page_point(main.eye.origin, (change * pixel - main.eye.origin).normalized())
+	check(a.page_layout().pose.is_equal_approx(change * page_before), "Web page follows the floating toolbar including roll")
+	check(hit is Vector2 and hit.distance_to(uv) < .0001, "Rotating the ray with the head preserves the web pixel")
 	check(a.global_transform.is_equal_approx(main.eye*old_head.affine_inverse()*before), "Browser actually follows head translation and rotation")
 	check((a.global_transform.affine_inverse()*b.global_transform).is_equal_approx(relative), "Following preserves multi-window arrangement")
 	a.position += Vector3(.2,.1,0); main._update_view_follow()

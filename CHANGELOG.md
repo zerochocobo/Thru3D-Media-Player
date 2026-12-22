@@ -4,6 +4,52 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.7 — 2026-12-22
+
+### Standalone headsets
+
+- Added dual-layer hardware decoding and enhancement-layer reconstruction for Dolby Vision Profile 7 FEL (SDR output), including single-track MKV/MP4, dual-track MP4 and UHD Blu-ray ISO, BDMV and M2TS. Verified on Quest 3 and enabled by default on PICO 4 Ultra and Space Pro, pending device testing. Playback info identifies FEL/MEL and whether the enhancement layer is active.
+- Added hand-tracked teleportation and flight in scenes with free movement. Hold a pinch to aim and release to teleport, or move your hand forward/backward to fly. With eye tracking, hold a pinch and look at the desired landing point.
+- Added per-video Stereo size adjustment for binocular VR180 and fisheye videos. By default, hold the right grip and move the stick left or right. Custom shortcuts and finer horizontal alignment are also available.
+- Added head-pose recentering for immersive videos, including lying down and lying on your side, with a dedicated controller shortcut. Horizontal recentering remains the default after restart.
+- Added a Getting Started tab on the home screen with quick access to videos, 3D photos, environments, e-books, 3D models and your own media.
+- Added 0–90° view tilt in the Wizard's Attic and Christmas Cabin for comfortable viewing while lying down.
+- Added a custom Add bookmark controller shortcut for videos, saving the displayed position during playback or while paused.
+- Added full-screen side-by-side 3D (full/half SBS and eye swapping), a 3840×1080 DFHD streaming profile, and a keyboard shortcut below the desktop. Pointer-ray mouse input is unavailable in SBS mode.
+- Improved remote Chinese IME input and controller double-click assistance, with Windows Chinese/English switching. Left/right stick sends arrow keys, pressing it sends Space, and up/down can send wheel or arrow input.
+- Improved default PC streaming bitrates using Moonlight's 60 fps recommendations. Hover to view resolution and bitrate, and manually adjust and remember each profile's bitrate.
+- Improved headset following for the streamed PC desktop, standalone keyboards, picture-in-picture and AirPlay mirroring windows, including head rotation, translation and tilt.
+- Improved cloud drive sign-in with a 25% smaller window, automatic repositioning when putting the headset back on, and recovery via the menu button.
+- Updated the YouTube extractor and reduced redundant requests. Hardware-supported quality up to 8K, automatic lower-quality retry and fixes for binocular VR180 being treated as mono.
+- Improved hand tracking on standard PICO headsets, aligning the visible ray with the pinch marker and making wrist aiming more responsive.
+- Improved eye-tracked photo viewing. Look at the white move handle to reveal rotate, navigation and other controls, reducing accidental actions. Return to Photo Wall and Memory Wall is also available.
+- Improved network messages with observed and required read speeds for slow sources. Repeatedly refused reads retry at longer intervals and report the server's reason.
+- Improved direct-link playback from other apps with continuous reads and visible network read speed.
+- Improved automatic software decoding recovery for repeated hardware-decoder freezes on videos up to 1080p. If headset audio output stops, playback can continue silently and prompt a headset restart.
+- Fixed headset wake-up being misinterpreted as a playback stall and unnecessarily reopening the video.
+- Fixed missing video in 8K Bilibili webpages on Quest 3, audio URL redirects causing Play Beta failures, and lost web playback position when exiting Beta.
+- Fixed stereo comics and magazines losing 3D in two-page view, with SBS/top-bottom stereo spreads and eye-order adjustment.
+- Fixed scene geometry obscuring the main menu, playback controls, web pages, and keyboard in cinemas, the Wizard's Attic and Christmas Cabin.
+- Prevented automatic video playback refresh from switching to 60 Hz, which could cause flicker on Quest 2. Automatic selection starts at 72 Hz.
+- Fixed TS, M2TS and other MPEG-TS videos potentially skipping the first few seconds when started from the beginning, reducing startup delays.
+- Fixed incorrect episode navigation when resuming from Emby's Recently Opened or Latest lists. Previous/next and sequential playback follow episode order within the same season.
+
+### Windows PCVR beta
+
+The [Windows source](docs/PCVR.md) is now part of this repository. It shares the Godot player and keeps a separate Windows build and release history.
+
+- Adjust Stereo size for binocular VR180 and fisheye videos. Each video keeps its own value. Hold the right grip and move the stick left or right, or assign your own shortcut.
+- The local media library scans common folders such as Videos, Music, Pictures and Downloads on first use and updates itself when you return. Filter, sort and select multiple items.
+- Files deleted from this PC now go to the Windows Recycle Bin.
+- Auto 3D and AI matting are held while you seek, so the picture flashes flat less often.
+- Added Play Beta to the web browser for sites including Bilibili, TED, TikTok and Instagram. Once a web video is playing, open it in the player, then return to the same page.
+- Configured builds can send a diagnostic report from Settings → General → Report a problem or after playback fails, and show a reference code. Public builds have no upload destination by default.
+- A page that hangs or crashes no longer affects the player or other pages. Web attachments can be saved to Downloads.
+- Tilt the view in the Wizard's Attic and Christmas Cabin for watching while lying down.
+- With headset follow on, web pages, picture-in-picture, cast windows and PC streams follow your head as it moves and tilts.
+- Assign Add bookmark to a controller button. While streaming a PC, move the stick left or right for arrow keys, press it for Space, and choose the wheel or arrow keys for up and down.
+- Objects in 3D environments no longer hide menus and web windows.
+
 ## 0.20.6 — 2026-12-21
 
 - Added per-video volume (0.2–5×) and independent Quiet sound boost, remembered per video. Quiet dialogue is easier to hear, and background sounds may also become louder. System volume remains within 0–100%, with volume jumps and panel obstruction fixed.

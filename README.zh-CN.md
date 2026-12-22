@@ -4,16 +4,28 @@
 
 发版维护见[播放器内置更新记录格式](docs/PLAYER_RELEASE_NOTES_FORMAT_CN.md)。
 
-面向 Meta Quest 和 PICO 的独立 VR/MR 媒体播放器，可直接在头显中观看视频和照片、浏览媒体库，并使用支持内容的透视与立体效果。
+Thru3D 支持在 Android 一体机和连接 OpenXR 头显的 Windows 电脑上播放平面与沉浸式媒体。两端共用 Godot 播放器，Windows 版目前处于测试阶段。
 
-当前源码版本：**0.20.6**，Android versionCode **182**；另提供实验性的标准 OpenXR Android 导出目标。
+**0.20.7** · Android versionCode **184**
+
+| 平台 | 入门指南 | 源码 |
+| --- | --- | --- |
+| 一体机 | [Quest、PICO 和实验性 Android OpenXR 构建](docs/BUILD.md) | [共享播放器](app/godot)、[Android](android)、[原生代码](native) |
+| Windows PCVR 测试版 | [在连接 OpenXR 头显的 Windows x64 电脑上运行](docs/PCVR.zh-CN.md) | [Windows 适配](app/pcvr)、[工具](tools/pcvr)、[宿主机测试](tests/pcvr) |
+
+Windows 测试版支持自动扫描本地媒体、立体视频和 WebView2 浏览器。媒体库可筛选、排序和多选，本机删除会移入 Windows 回收站。各平台的更新分别列在[更新日志](CHANGELOG.zh-CN.md)中。
 
 最低兼容目标为 **Quest 2、PICO Neo3**。源码和构建兼容不等于所有机型的性能、显示及交互均已实机验收。
 
 **自行构建时**，请为场景馆和 Moonshine 可选语言包配置自己的下载站点。在线字幕搜索需要配置[字幕中继服务](docs/LIVE_SUBTITLES.md)。诊断日志上传默认关闭。
 
-## 功能
+## 一体机功能
 
+- 杜比视界 Profile 7 FEL 支持双层硬解和增强层重建，输出 SDR。Quest 3 已验证，PICO 4 Ultra 和 Space Pro 默认开启，仍待验证。媒体信息页可查看 FEL／MEL 与增强层状态。
+- 双目 VR180 和鱼眼影片可逐片调整立体大小，默认按住右握持键并左右推摇杆，也可自定义快捷键。沉浸视频可按当前头姿居中。
+- 支持裸手移动的场景中，捏住瞄准、松手瞬移，推拉可飞行。魔法阁楼和圣诞小屋可将视角倾斜至 90°。
+- 电脑串流支持全屏左右 3D，可选全宽、半宽、换眼和 3840 × 1080 分辨率。此模式暂不支持射线鼠标。
+- 开启头显跟随后，串流、独立键盘、画中画和 AirPlay 小窗可随头部移动。每次启动时默认关闭。
 - 在**工具箱 → 连接电脑（测试版）**中配对局域网内的 Sunshine 或其他兼容 Moonlight 的主机。串流最高可选 4K，支持全分辨率 2D 转 3D、选区和曲面屏。蓝牙键鼠和触控板自动转发，可暂停鼠标控制，也可使用手势、眼动或转发游戏手柄输入。见[构建依赖](docs/BUILD.md#pc-streaming)。
 - 串流悬浮键盘提供 Windows 和 Mac 两种紧凑布局，按电脑记忆。支持方向键、F1–F12 和连续组合键，兼容头显可切换系统或内置中文输入法。扳机与 A/X 对应的鼠标左右键可互换，游戏时可锁定手势。断开时可保留或确认结束 Sunshine 会话，场景环境音会恢复。
 - 在影院和沙滩中，可拖动四角或按住握持键配合摇杆，调整电脑和网页投屏大小。浮动网页可切换横竖屏，分别记忆窗口大小和缩放。

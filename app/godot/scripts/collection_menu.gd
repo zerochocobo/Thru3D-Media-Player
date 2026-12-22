@@ -3,6 +3,8 @@ extends RefCounted
 const Location := preload("res://scripts/media_location.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
 const HOME_TAB := 12000
+const GUIDE := 2
+const HOME_TITLES := ["Recent", "Favorites", "Getting started"]
 const MORE := 12100
 const OPEN_LOCATION := 12200
 const REMOVE := 12300
@@ -34,7 +36,8 @@ var store: RefCounted:
 		store = value
 		if store: store.lock_changed.connect(_store_lock_changed)
 var home_tab := 0
-var home_positions := [{"page": 0, "scroll": 0.0}, {"page": 0, "scroll": 0.0}]
+var home_positions := [{"page": 0, "scroll": 0.0}, {"page": 0, "scroll": 0.0}, {"page": 0, "scroll": 0.0}]
+var choosing_source := false
 var home_return := {}
 var selected_location := {}
 var selected_entry := {}
@@ -301,6 +304,7 @@ func home_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	if home_tab != 1 or menu.view_mode != "grid": pending_favorites.clear()
 	_expire_pending(Time.get_ticks_msec())
+	if home_tab == GUIDE: return rows
 	if home_tab == 1 and store and store.locked:
 		rows.append({"title": menu.I18n.t("Unlock favorites"), "icon": "lock", "unlock_favorites": true}); return rows
 	var entries: Array = store.list_favorites() if home_tab == 1 and store else (menu.catalog.list_recent() if menu.catalog else [])
@@ -334,21 +338,28 @@ func home_rows() -> Array[Dictionary]:
 	return rows
 
 func switch_tab(value: int) -> void:
+	if value == GUIDE and not guide_available(): return
+	choosing_source = false
 	selection.clear(); history_undo.clear(); pending_favorites.clear()
 	home_positions[home_tab] = {"page": menu._recent_page, "scroll": menu.scroll}
-	home_tab = clampi(value, 0, 1)
+	home_tab = clampi(value, 0, GUIDE)
 	menu._recent_page = int(home_positions[home_tab].page); menu.scroll = float(home_positions[home_tab].scroll); menu.media_filter = menu.media_browse_intent
 	menu._confirm = ""; menu.refresh()
 
+func guide_available() -> bool:
+	return menu.section == menu.Section.RECENT and not menu.compact and not menu.playback_expanded \
+		and menu._file_browsing_plain() and not menu.archives.browsing
+
 func draw_header() -> void:
 	if menu.section == menu.Section.RECENT:
-		for i in 2:
-			menu._button(HOME_TAB + i, menu.I18n.t("Recent" if i == 0 else "Favorites"), Vector2(-0.35 + i * 0.30, menu._header_y()), Vector2(0.28, 0.07))
+		for i in (HOME_TITLES.size() if guide_available() else 2):
+			menu._button(HOME_TAB + i, menu.I18n.t(HOME_TITLES[i]), Vector2(-0.4 + i * 0.24, menu._header_y()), Vector2(0.226, 0.07))
 			menu._lit(home_tab == i)
 			menu._tab_face(home_tab == i)
 		if store and store.protected and not store.locked:
 			menu._button(LOCK, "", menu._action_position(0.58), Vector2(0.08, 0.065), true, "lock")
 			menu._tips[LOCK] = menu.I18n.t("Lock favorites")
+		if home_tab == GUIDE: return
 		var catalog: RefCounted = store if home_tab == 1 else menu.catalog
 		var undo_available: bool = catalog != null and catalog.has_method("can_undo") and catalog.can_undo()
 		if undo_available:
@@ -494,7 +505,7 @@ func action(id: int) -> bool:
 			else: batch = selection.values().duplicate(true); message = ""; modal = "batch_remove"; menu.refresh()
 			return true
 		if id == CLEAR_SELECTION: selection.clear(); menu.refresh(); return true
-	if id >= HOME_TAB and id < HOME_TAB + 2: switch_tab(id - HOME_TAB); return true
+	if id >= HOME_TAB and id < HOME_TAB + HOME_TITLES.size(): switch_tab(id - HOME_TAB); return true
 	if id == LOCK: store.lock(); return true
 	if id == RETURN_HOME:
 		if home_return.is_empty(): return true

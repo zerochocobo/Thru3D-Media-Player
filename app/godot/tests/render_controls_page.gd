@@ -50,14 +50,22 @@ func run() -> void:
 				check(slots.size() == 19, "Ten left and nine right keys are listed: %s/%s/%s" % [language, page.context(), page.layer])
 				check(page.context() not in ["roam", "decor"] or slots.all(func(button): return not button.enabled), "Roaming and decorating keys are shown locked: " + language)
 				await shot(viewport, menu, output.path_join("%s-%s-%s.png" % [language, page.context(), page.layer]))
-		# Issue 18: the immersive grip stick rows open the two-job picker.
+		# Issue 18: the immersive grip stick rows let users trade hands and choose the stereo axis.
 		page.action(Page.SCENE + 1); page.action(Page.LAYER + page.layers().find("grip"))
 		var stick := slot_button(menu, "left_hand", "stick_left")
 		check(stick.enabled, "Immersive grip stick rows can be opened: " + language)
 		page.action(stick.target)
-		check(menu.choices.opened == Page.ROLES_KEY + "left_hand" and shown(menu).contains(I18n.t("Stereo alignment + depth / zoom")), "Stick row opens the two-job picker: " + language)
+		check(menu.choices.opened == Page.ROLES_KEY + "left_hand" and shown(menu).contains(I18n.t("Stereo alignment + depth / zoom"))
+			and shown(menu).contains(I18n.t("Stereo size + depth / zoom")), "Stick picker offers size and alignment: " + language)
 		await shot(viewport, menu, output.path_join(language + "-immersive-grip-roles.png"))
 		page.action(Page.CANCEL)
+		for mode in ["single", "chord"]:
+			page.action(Page.LAYER + page.layers().find(mode))
+			open_picker(menu, "right_hand", "ax_button", Page.SLOT_KEY + "right_hand/ax_button")
+			check(shown(menu).contains(I18n.t("Add bookmark")), "Bookmark action fits the immersive " + mode + " picker: " + language)
+			check(shown(menu).contains(I18n.t("Stereo size +")) and shown(menu).contains(I18n.t("Stereo size −")), "Both size actions in " + mode + language)
+			await pointer_shot(viewport, camera, menu, "stereo_size_up" if mode == "single" else "stereo_size_down", output.path_join(language + "-immersive-" + mode + "-size.png"))
+			page.action(Page.CANCEL)
 		page.action(Page.SCENE)
 		var play := slot_button(menu, "right_hand", "ax_button")
 		menu.update_pointer("right_hand", play.node.to_global(Vector3(0.05, 0, 1)), -menu.global_basis.z, true)
@@ -71,7 +79,11 @@ func run() -> void:
 		await shot(viewport, menu, output.path_join(language + "-move-scope.png"))
 		menu.choices.reset(); page.reset(); menu.refresh()
 		open_picker(menu, "right_hand", "ax_button", "control_slot/right_hand/ax_button")
-		check(menu.choices.popup.value == "play" and menu.choices.popup.choices[1].value == "subtitles", "The key's action is selected and free actions lead the list: " + language)
+		check(shown(menu).contains(I18n.t("Add bookmark")), "Bookmark action fits the flat video picker: " + language)
+		var listed: Array = menu.choices.popup.choices.map(func(item): return item.value)
+		check(menu.choices.popup.value == "play" and listed.has("subtitles") and listed.has("file_volume_up")
+			and listed.find("subtitles") < listed.find("play") and listed.find("file_volume_up") < listed.find("play"),
+			"The selected action follows the free subtitle and volume actions: " + language)
 		await shot(viewport, menu, output.path_join(language + "-binding-dropdown.png"))
 		await pointer_shot(viewport, camera, menu, "mute", output.path_join(language + "-binding-pointer.png"), language == "zh")
 		menu.choices.reset(); page.choose("control_slot/right_hand/ax_button", "mute"); menu.refresh()
@@ -158,7 +170,7 @@ func grip_frames(viewport: SubViewport, camera: Camera3D, menu: Node3D, output: 
 		var frame := await shot(viewport, menu, output.path_join("zh-grip-%d.png" % index), false)
 		check(amber_pixels(frame, camera.unproject_position(pointer.dot.global_position), 6) >= 10, "Live grip reticle pixels remain visible on the panel")
 		var line_point: Vector3 = main.pose.origin.lerp(main.interface_move.capture.anchor, 0.85)
-		check(amber_pixels(frame, camera.unproject_position(line_point), 4) > 0, "Live grip line pixels track the current hand origin")
+		check(amber_pixels(frame, camera.unproject_position(line_point), 4, true) > 0, "Live grip line pixels track the current hand origin")
 	for step in 8: main._process_sticks(Vector2.ZERO, Vector2(0, 1), 0.05)
 	check(menu.global_position.distance_to(camera.global_position) > radius + 0.3, "Grip plus stick up visibly pushes the menu away")
 	var depth_pointer: Dictionary = menu._pointers.right_hand
@@ -227,12 +239,15 @@ func check_headers(menu: Node3D) -> void:
 	var headers: Array = menu._labels.filter(func(caption): return caption.text in expected)
 	check(headers.size() == expected.size() and headers.all(func(caption): return caption.font_size == menu.TEXT_TITLE * menu.TEXT_RASTER_SCALE and caption.modulate == menu.ControlsPage.INK and caption.font == menu.ui_bold_font()), "The mapping table uses white bold headers distinct from body text")
 
-func amber_pixels(image: Image, point: Vector2, radius: int) -> int:
+func amber_pixels(image: Image, point: Vector2, radius: int, beam := false) -> int:
 	var result := 0
 	for y in range(maxi(0, floori(point.y) - radius), mini(image.get_height(), ceili(point.y) + radius + 1)):
 		for x in range(maxi(0, floori(point.x) - radius), mini(image.get_width(), ceili(point.x) + radius + 1)):
 			var pixel := image.get_pixel(x, y)
-			if pixel.r > 0.8 and pixel.g > 0.35 and pixel.b < 0.5 and pixel.r - pixel.g > 0.07: result += 1
+			# RayMenu uses a half-opacity beam and an opaque dot. Check both against the popup.
+			if beam:
+				if pixel.r > 0.44 and pixel.g > 0.25 and pixel.r - pixel.g > 0.07 and pixel.g - pixel.b > 0.08: result += 1
+			elif pixel.r > 0.8 and pixel.g > 0.35 and pixel.b < 0.5 and pixel.r - pixel.g > 0.07: result += 1
 	return result
 
 func pointer_shot(viewport: SubViewport, camera: Camera3D, menu: Node3D, value: String, path: String, reproduce_old: bool = false) -> void:
@@ -252,12 +267,12 @@ func pointer_shot(viewport: SubViewport, camera: Camera3D, menu: Node3D, value: 
 	if reproduce_old:
 		pointer.line.material_override.render_priority = 14; pointer.dot.material_override.render_priority = 15
 		var old := await shot(viewport, menu, path.get_base_dir().path_join("zh-binding-pointer-before.png"))
-		check(amber_pixels(old, dot_pixel, 5) == 0 and amber_pixels(old, line_pixel, 3) == 0, "Pixel fixture reproduces old dialog hiding line and reticle")
+		check(amber_pixels(old, dot_pixel, 5) == 0 and amber_pixels(old, line_pixel, 3, true) == 0, "Pixel fixture reproduces old dialog hiding line and reticle")
 		pointer.line.material_override.render_priority = menu.POINTER_LINE_PRIORITY
 		pointer.dot.material_override.render_priority = menu.POINTER_DOT_PRIORITY
 	var rendered := await shot(viewport, menu, path)
 	check(amber_pixels(rendered, dot_pixel, 5) >= 15, "Reticle pixels remain visible over the dialog")
-	check(amber_pixels(rendered, line_pixel, 3) > 0, "Ray pixels remain visible over the dialog")
+	check(amber_pixels(rendered, line_pixel, 3, true) > 0, "Ray pixels remain visible over the dialog")
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 
 func shot(viewport: SubViewport, menu: Node3D, path: String, bounds: bool = true) -> Image:

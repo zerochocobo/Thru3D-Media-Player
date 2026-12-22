@@ -7,6 +7,7 @@ const Page := preload("res://scripts/web_browser_page.gd")
 class Menu extends Node:
 	var picture_failed := false
 	var quality := false
+	func page_input_blocked() -> bool: return false
 	func picture_enhanced() -> bool: return quality and not picture_failed
 
 var checks := 0
@@ -26,6 +27,7 @@ func _initialize() -> void:
 	surface.add_child(surface.hole)
 	var mat := ShaderMaterial.new()
 	mat.shader = Surface.HOLE
+	surface._hole_material = mat
 	surface.hole.material_override = mat
 	var size := Vector2(1.6, 1.0)
 	var edge := Vector2(.03, .04)
@@ -35,6 +37,11 @@ func _initialize() -> void:
 	surface._apply_screen_style(size)
 	check(mat.get_shader_parameter("screen_edge") == params and page.screen_edge == Vector4.ZERO,
 		"Scenery dissolves the projection's hole, leaving the native page opaque")
+	surface.set_scene_overlay(true)
+	check("depth_test_disabled" in mat.shader.code and mat.get_shader_parameter("screen_edge") == params,
+		"Cinema keeps the native aperture's feathering above scenery")
+	surface.set_scene_overlay(false)
+	check(mat.shader == Surface.HOLE, "The ordinary aperture returns outside the cinema")
 	check(not surface._processed_2d(menu, false), "Scenery alone needs no Android pass")
 	surface._shape_hole(size, {"mode":"horizontal", "radius":2.0})
 	check(surface.hole.mesh is ArrayMesh and surface.hole.material_override == mat,
@@ -88,6 +95,17 @@ func _initialize() -> void:
 	surface.set_screen_style(edge, false)
 	surface._apply_screen_style(size)
 	check(fallback.get_shader_parameter("screen_edge") == params, "Reshaping updates the same page")
+	fallback.set_shader_parameter("crop", Vector4(.1, .2, .7, .6))
+	surface.set_scene_overlay(true)
+	check(surface.hole.material_override == fallback and "depth_test_disabled" in fallback.shader.code
+		and fallback.get_shader_parameter("screen_edge") == params and fallback.get_shader_parameter("crop") == Vector4(.1, .2, .7, .6),
+		"The eye-buffer page retains its live material, crop and screen mask in the hall")
+	surface.set_scene_overlay(false)
+	check(fallback.shader == Page.SHADER, "Eye-buffer pages recover normal depth on leaving the hall")
+	Page.over_scene = true
+	surface.set_scene_overlay(false)
+	check("depth_test_disabled" in fallback.shader.code, "Runtime-wide eye-buffer overlays survive leaving the hall")
+	Page.over_scene = false
 	surface.layer = null
 	surface.free()
 	menu.free()

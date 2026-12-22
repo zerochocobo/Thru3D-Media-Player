@@ -282,7 +282,7 @@ static int quest_skip_packet(AVCodecContext *avctx, MediaCodecContext *s, const 
         if (ret >= 0) {
 ''', '''        /* fetch new packet or eof */
         ret = ff_decode_get_packet(avctx, &s->buffered_pkt);
-        if (ret >= 0 && quest_skip_packet(avctx, s, &s->buffered_pkt)) {
+        if (ret >= 0 && s->quest_dovi.enabled != 3 && quest_skip_packet(avctx, s, &s->buffered_pkt)) {
             /* Thru3D patch 0010: a picture nothing references, skipped as MPV asked */
             av_packet_unref(&s->buffered_pkt);
             continue;

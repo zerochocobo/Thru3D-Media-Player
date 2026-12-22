@@ -2,12 +2,12 @@
   "purpose": "Keep polling a draining MediaCodec decoder until a picture or the end of stream",
   "mvhevc_patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "6d914b09aecf68d351c4c9cd311aa019165838b2cc28c17da16166974576bc6b"
+    "libavcodec/mediacodecdec.c": "febfc085890dec548b7d39bd8f564e1f54390cb3195d27ed76fd41606513e2de"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "422da4f274814eb989c78dd73f374bce9a87f6efdf9e6421e1dc3f4525e81afb"
+    "libavcodec/mediacodecdec.c": "31fa977e78abd9b0ebe98b90e1eab3255a499c04f1f375c4dbbd6b8f2c652d7e"
   },
-  "patch_sha256": "312bc1fc5eb8cebd00ab35a2c029fb3b1eef25e0c98a6c131b2a68bfd118e4b2",
+  "patch_sha256": "1b3f3945219c5ac0a79139cb8922ae3f80b9d754cbaa4094d9648fdcde1ba820",
   "inputs_sha256": {
     "tools/environment/mpv-linux/create_mediacodec_drain_patch.py": "896db1ed12dc97a58d68010115246f77cd37baf1ed4a05d7cd914b9d0f46ae5e"
   },

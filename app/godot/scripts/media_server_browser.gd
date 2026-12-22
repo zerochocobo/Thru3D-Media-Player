@@ -99,8 +99,8 @@ var _decode_lock := Mutex.new()
 var _refresh_due := false
 # Same-run navigation only; never written to history or account preferences.
 var _section_return := {}
-## A multi-part film started without its detail page waits for the part list,
-## so previous/next stay within its parts instead of the surrounding library.
+## Compact playback may need the part list or the identity of a local-only
+## history entry before it can distinguish a film from an episode.
 var _play_after_detail := {}
 const PART_MARKER := "(?i)(?:^|[ ._-])(?:cd|part|pt|disc|disk)[ ._-]?[0-9]{1,9}(?=[ ._-]|$)"
 
@@ -1049,7 +1049,7 @@ func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
 		if local.gone(node): return
 		menu.directory_song_requested.emit(str(node.get("uri", "")), str(node.get("title", "")))
 		menu.refresh(); return
-	if load_parts and _needs_parts(node):
+	if load_parts and _needs_playback_detail(node):
 		cancel(); _play_after_detail = {"node": node.duplicate(true), "position": position}
 		request("detail", {"scene_id": str(node.id)}); menu.refresh(); return
 	if local.gone(node): return
@@ -1063,8 +1063,9 @@ func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
 		menu.collections.selected_entry.kind = "book"; title = str(node.get("basename", title))
 	menu.dismiss(); menu.chosen.emit(str(node.uri), title)
 
-func _needs_parts(node: Dictionary) -> bool:
+func _needs_playback_detail(node: Dictionary) -> bool:
 	if node.get("kind", "video") in ["image", "audio", "book", "pdf"] or str(node.get("id", "")).is_empty() or server.get("provider") == "fnos": return false
+	if episodes.needs_identity(node): return true
 	var uri := str(node.get("uri", ""))
 	if detail.get("parts", []).any(func(part): return part.get("uri", "") == uri or part.get("versions", []).any(func(version): return version.get("uri", "") == uri)): return false
 	if int(node.get("part_count", 1)) > 1: return true
@@ -1079,7 +1080,10 @@ func _play_with_parts(loaded: Dictionary) -> void:
 	for part in parts:
 		if str(part.get("id", "")) == str(node.id): chosen = part; break
 	if chosen.is_empty() and not parts.is_empty() and str(loaded.get("id", "")) == str(node.id): chosen = parts[0]
-	if chosen.is_empty(): _play(node, position, false); return
+	if chosen.is_empty():
+		if episodes.needs_identity(node) and loaded.get("id") == node.id:
+			node = loaded.merged(node, true) # retain the opened URI (including version) and local position
+		_play(node, position, false); return
 	# The current view stays as it was; only the part list feeds the playback queue.
 	detail = loaded; gallery.selected_versions.clear()
 	var playing: Dictionary = gallery.version_node(chosen)
@@ -1097,6 +1101,9 @@ func playback_entries() -> Array:
 	if uri.is_empty() and (view == "detail" or menu.compact) and menu.current_file_provider.is_valid(): uri = str(menu.current_file_provider.call())
 	if parts.any(func(part): return part.get("uri", "") == uri or part.get("versions", []).any(func(version): return version.get("uri", "") == uri)):
 		return parts.map(func(part): return gallery.version_node(part))
+	var episode: Dictionary = episodes.playback_episode()
+	if not episode.is_empty():
+		return episodes.ordered(episode, episodes.group.get("items", []) + entries, false)
 	return entries.map(func(item): return selection if selection.has("source_id") and str(item.get("uri", "")).get_slice("?", 0) == str(selection.get("uri", "")).get_slice("?", 0) else item)
 
 func image_entries() -> Array:

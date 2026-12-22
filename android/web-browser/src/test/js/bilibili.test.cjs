@@ -369,6 +369,28 @@ test('PGC response started before SPA navigation survives but stays bound to its
   assert.equal(f.last().bilibili[0].ep, '123'); assert.equal(f.last().bilibili[0].id, 'ep123');
 });
 
+test('Bilibili follows an observed CDN redirect without replaying dispatcher credentials', () => {
+  const f = fixture(), source = mediaUrl(30280);
+  const target = 'https://edge.example:8443/v1/resource/upgcxcode/45/23/12345/12345-30280.m4s?cdn=2';
+  const d = {requestId:'audio', url:source, method:'GET', tabId:1, frameId:0,
+    documentId:'doc', documentUrl:page, type:'xmlhttprequest'};
+  f.webRequest.onSendHeaders.fire({...d, requestHeaders:[{name:'Cookie',value:'synthetic'}]});
+  f.webRequest.onHeadersReceived.fire({...d,statusCode:302,responseHeaders:[]});
+  f.webRequest.onBeforeRedirect.fire({...d, redirectUrl:target});
+  f.webRequest.onSendHeaders.fire({...d, url:target, requestHeaders:[{name:'Referer',value:page}]});
+  f.webRequest.onHeadersReceived.fire({...d, url:target, statusCode:206,
+    responseHeaders:[{name:'Content-Type',value:'audio/mp4'}]});
+  f.webRequest.onCompleted.fire({...d,url:target});
+  f.finish(f.begin().stream);
+  const {candidates,bilibili} = f.last();
+  const bound = api.bindRedirects(bilibili[0],candidates);
+  assert.ok(bound.audio[0].urls.includes(target));
+  assert.equal(candidates[0].original_url,source);
+  assert.equal(candidates[0].url,target);
+  assert.equal(candidates[0].headers.referer,page);
+  assert.equal(candidates[0].headers.cookie,undefined);
+});
+
 test('Bilibili cache hits cannot replace observed credentials or nominate a headerless alternate', () => {
   const f = fixture();
   const d = {requestId: 'media', url: mediaUrl(30280), method: 'GET', tabId: 1, frameId: 0,

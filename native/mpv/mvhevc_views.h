@@ -9,8 +9,8 @@
 #pragma once
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <GLES2/gl2ext.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
 #include <dlfcn.h>
 #include <algorithm>
@@ -90,7 +90,7 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
         glUseProgram(dovi ? dovi_program_ : program_); glActiveTexture(GL_TEXTURE0);
-        if (dovi) dovi_uniforms(*dovi);
+        if (dovi) dovi_uniforms(dovi_program_, *dovi);
         glUniform1i(dovi ? dovi_flip_ : flip_, flip ? 1 : 0);
         glUniform2f(dovi ? dovi_scale_ : scale_, desc.width ? static_cast<float>(crop_width) / desc.width : 1.0f,
                     desc.height ? static_cast<float>(crop_height) / desc.height : 1.0f);
@@ -196,8 +196,9 @@ private:
         dovi_scale_ = glGetUniformLocation(program, "scale"); dovi_flip_ = glGetUniformLocation(program, "flip");
         return true;
     }
-    void dovi_uniforms(const MvhevcDovi& d) {
-        auto at = [this](const char* name) { return glGetUniformLocation(dovi_program_, name); };
+public:
+    static void dovi_uniforms(GLuint program, const MvhevcDovi& d) {
+        auto at = [program](const char* name) { return glGetUniformLocation(program, name); };
         glUniform1fv(at("pivots"), 21, &d.pivots[0][0]);
         glUniform2fv(at("range"), 3, &d.range[0][0]);
         glUniform4fv(at("coeffs"), 24, &d.coeffs[0][0][0]);
@@ -217,6 +218,7 @@ private:
         const float nits = 10000.0f * std::pow(std::max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
         glUniform1f(at("peak"), std::min(std::max(nits, 400.0f), 4000.0f) / 100.0f);
     }
+private:
     GLuint dovi_program_ = 0; GLint dovi_scale_ = -1, dovi_flip_ = -1; bool dovi_failed_ = false;
     PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC client_ = nullptr;
     PFNEGLCREATEIMAGEKHRPROC create_ = nullptr;

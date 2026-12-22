@@ -1,0 +1,789 @@
+"""Transform only the staged Windows scripts. Never give a cache ownership of the install directory."""
+import re
+
+
+def change(text, old, new):
+    if old not in text:
+        raise ValueError("Review changed shared storage code: " + old)
+    return text.replace(old, new)
+
+
+def scene_storage(name, text):
+    """Map only library-owned names. Never map a recursive cleanup onto the EXE folder."""
+    if name in ("scene_import_library", "scene_props_library"):
+        props = name == "scene_props_library"
+        prefix = "pcvr-prop-" if props else "pcvr-scene-"
+        text = change(text, '"user://scene_props"' if props else '"user://scene_import"', '"user://"')
+        text = change(text, 'return directory.path_join("sources")', '''return directory
+
+func _pc_source(filename: String) -> String:
+	return directory.path_join("''' + prefix + '''source-" + filename)''')
+        text = change(text, '_sources().path_join(', '_pc_source(')
+        text = change(text, 'directory.path_join("thumbs").path_join(id + ".jpg")',
+                      'directory.path_join("'+prefix+'thumb-" + id + ".jpg")')
+        text = change(text, 'directory.path_join("library.json', 'directory.path_join("'+prefix+'library.json')
+        text = change(text, 'var output := FileAccess.open(target, FileAccess.WRITE)',
+                      'if FileAccess.file_exists(target): return {"state":"error"}\n\tvar output := FileAccess.open(target, FileAccess.WRITE)')
+        if props:
+            # A matching file without a catalogue record belongs to someone else.
+            a = text.index('\t\tif existing:\n\t\t\tvar existing_id := GaussianFile.source_id')
+            b = text.index('\t\telif DirAccess.rename_absolute(saved, target)',a)
+            text = text[:a]+'\t\tif existing: error = "Could not copy file"\n'+text[b:]
+            text = change(text,'str(items[id].file).nocasecmp_to(saved.get_file())','source_path(str(id)).simplify_path().nocasecmp_to(saved)')
+            text = change(text,'ProjectSettings.globalize_path(_sources()).simplify_path()','ProjectSettings.globalize_path(_sources()).simplify_path().trim_suffix("/")')
+            for ext,kind in [('glb','drawing'),('splat','generated')]:
+                marker = 'if saved.get_base_dir() != folder or saved.get_extension().to_lower() != "'+ext+'" or not FileAccess.file_exists(saved):'
+                text = change(text,marker,marker[:-1]+' or not preload("res://pcvr/scene_cache.gd").consume(saved,"'+kind+'"):')
+            text = change(text, 'return directory.path_join("poses").path_join(id)', 'return directory')
+            for path in ('_pose_dir(id).path_join(ref)', 'dir.path_join(ref)'):
+                text = change(text,path,'directory.path_join("pcvr-pose-"+id+"-"+ref)')
+            # Remove only revisions for this exact ID; users' other files are never candidates.
+            a = text.index('\t\tvar pose_dir := _pose_dir(str(id))')
+            b = text.index('\t\tif FileAccess.file_exists(thumbnail_path',a)
+            text = text[:a]+'''		var prefix := "pcvr-pose-"+str(id)+"-"
+		for ref in items[str(id)].get("poses",{}).values():
+			if not _pose_ref(ref): continue
+			var owned := directory.path_join(prefix+str(ref))
+			if FileAccess.file_exists(owned) and FileAccess.get_sha256(owned)==ref: DirAccess.remove_absolute(owned)
+''' + text[b:]
+        else:
+            text = change(text, 'if DirAccess.rename_absolute(saved, ProjectSettings.globalize_path(_pc_source(file))) != OK:',
+                          'if FileAccess.file_exists(_pc_source(file)) or DirAccess.rename_absolute(saved, ProjectSettings.globalize_path(_pc_source(file))) != OK:')
+    elif name == "scene_import_cache":
+        text = change(text, 'const ROOT := "user://scene_import"', 'const ROOT := "user://"')
+        text = change(text, 'base.path_join(entry_key).path_join("scene.scn")', 'base.path_join("pcvr-model-"+entry_key+".scn")')
+        text = change(text, 'var directory := base.path_join(entry_key)', 'var directory := base')
+        for path in ['directory.path_join("summary.json")', 'base.path_join(entry_key).path_join("summary.json")']:
+            text = change(text,path,'base.path_join("pcvr-model-"+entry_key+".json")')
+        text = change(text,'directory.path_join("scene.partial.scn")','base.path_join("pcvr-model-"+entry_key+".partial.scn")')
+        text = change(text,'for entry_key in DirAccess.get_directories_at(base):','''for filename in DirAccess.get_files_at(ProjectSettings.globalize_path(base)):
+		if not filename.begins_with("pcvr-model-") or not filename.ends_with(".scn"): continue
+		var entry_key := filename.trim_prefix("pcvr-model-").trim_suffix(".scn")
+		if entry_key.length()!=32 or not entry_key.is_valid_hex_number(false): continue''')
+        text = change(text,'''if not entry_key.is_valid_hex_number(): return
+	var directory := base
+	if not DirAccess.dir_exists_absolute(directory): return
+	for file in DirAccess.get_files_at(directory): DirAccess.remove_absolute(directory.path_join(file))
+	DirAccess.remove_absolute(directory)''','''if entry_key.length()!=32 or not entry_key.is_valid_hex_number(false): return
+	for suffix in [".scn",".json",".partial.scn"]:
+		var owned := base.path_join("pcvr-model-"+entry_key+suffix)
+		if FileAccess.file_exists(owned): DirAccess.remove_absolute(owned)''')
+        text = change(text,'if entry_key.is_empty() or not FileAccess.file_exists(path): return null',
+                      'if not has(entry_key,base): return null')
+        text = change(text,'return not entry_key.is_empty() and FileAccess.file_exists(_scene_path(entry_key, base))',
+                      'return preload("res://pcvr/scene_cache.gd").owns(base,entry_key)')
+        text = change(text,'if not FileAccess.file_exists(_scene_path(entry_key, base)): continue',
+                      'if not has(entry_key,base): continue')
+        text = change(text,'result = ResourceSaver.save(packed, partial,',
+                      '''if FileAccess.file_exists(partial) or FileAccess.file_exists(_scene_path(entry_key,base)) or FileAccess.file_exists(base.path_join("pcvr-model-"+entry_key+".json")): return ERR_ALREADY_EXISTS
+	result = ResourceSaver.save(packed, partial,''')
+        text = change(text,'if listing: listing.store_string(JSON.stringify(summary))',
+                      '''if not listing: return ERR_FILE_CANT_WRITE
+	var data := preload("res://pcvr/scene_cache.gd").marked(base,entry_key,summary)
+	if data.is_empty() or not listing.store_string(data): return ERR_FILE_CANT_WRITE''')
+        text = change(text,'for suffix in [".scn",".json",".partial.scn"]:', 'if not has(entry_key,base): return\n\tfor suffix in [".scn",".json"]:')
+    elif name == "scene_gallery":
+        text = change(text,'"user://scene_gallery"','"user://"')
+        # Language packs and model installers inherit this downloader. Change only
+        # the local filename of gallery downloads, never a remote path or model.
+        text = change(text,'var target := folder.path_join(str(job.file))','''var target := folder.path_join(str(job.file))
+	if get_script().resource_path=="res://scripts/scene_import/scene_gallery.gd":
+		target = folder.path_join("pcvr-gallery-"+Crypto.new().generate_random_bytes(16).hex_encode()+"."+str(job.file).get_extension())
+		if FileAccess.file_exists(target) or FileAccess.file_exists(target+".partial"): return {"error":"Could not save scene"}
+	elif get_script().resource_path=="res://scripts/book_fonts.gd":
+		target = folder.path_join("pcvr-font-"+str(job.file))
+		if FileAccess.file_exists(target) or FileAccess.file_exists(target+".partial"): return {"error":"Could not save scene"}''')
+        text = change(text,'\t\t\tDirAccess.remove_absolute(target)','''			if get_script().resource_path in ["res://scripts/book_fonts.gd","res://scripts/scene_import/scene_gallery.gd"]:
+				if FileAccess.file_exists(target): return {"error":"Could not save scene"}
+			else:
+				DirAccess.remove_absolute(target)''')
+        text = change(text,'var partial := target + ".partial"','''var partial := target + ".partial"
+	if get_script().resource_path=="res://scripts/book_fonts.gd":
+		partial = target+"."+Crypto.new().generate_random_bytes(16).hex_encode()+".partial"
+		if FileAccess.file_exists(partial): return {"error":"Could not save scene"}''')
+        text = change(text,'if FileAccess.file_exists(target) or FileAccess.file_exists(target+".partial"): return {"error":"Could not save scene"}\n\tvar partial', 'if FileAccess.file_exists(target): return {"error":"Could not save scene"}\n\tvar partial')
+    elif name == "scene_props":
+        text = change(text,'"user://scene_props/cache"','"user://"')
+    elif name == "scene_decor":
+        text = change(text,'str(scenes.library.directory).path_join("sources")','str(scenes.library.directory)')
+        text = change(text,'folder.path_join("%d.%s"','folder.path_join("pcvr-scene-copy-%d.%s"')
+    elif name == "scene_import_loader":
+        text = change(text,'cache_dir.path_join("work")','cache_dir')
+    elif name == "scene_import_unity":
+        text = change(text,'work_dir.path_join("unpack-%d-%d.t3ds"','work_dir.path_join("pcvr-unpack-%d-%d.t3ds"')
+        text = change(text,'var problem := _unpack(path, container,','if FileAccess.file_exists(container): return {"error":"Scene import unavailable"}\n\tvar problem := _unpack(path, container,')
+    elif name == "scene_import_platform":
+        text = change(text,'elif Unity.unpacker_executable.is_empty() and not OS.has_feature("template"):','elif Unity.unpacker_executable.is_empty():')
+        text = change(text,'ProjectSettings.globalize_path(DESKTOP_TOOL)','preload("res://pcvr/inference.gd").program().get_base_dir().path_join("Thru3D-Scene.exe")')
+    return text
+
+
+def hdr_shader(text, marker):
+    return change(text, marker, marker + """
+uniform int pc_hdr = 0;
+uniform bool pc_matrix709 = false;
+vec3 pc_to_sdr(vec3 v) {
+    if (pc_hdr == 0) return v;
+    vec3 signal = clamp(v, vec3(0.0), vec3(1.0));
+    if (pc_matrix709) {
+        float y709 = dot(signal,vec3(0.2126,0.7152,0.0722));
+        float cb = (signal.b-y709) / 1.8556;
+        float cr = (signal.r-y709) / 1.5748;
+        signal = clamp(vec3(y709+1.4746*cr,y709-0.164553*cb-0.571353*cr,y709+1.8814*cb),vec3(0.0),vec3(1.0));
+    }
+    vec3 light;
+    if (pc_hdr == 1) {
+        // PQ (ST 2084), in multiples of 100 nits.
+        vec3 p = pow(signal, vec3(32.0/2523.0));
+        light = 100.0 * pow(max(p - 3424.0/4096.0,vec3(0.0)) /
+            max(2413.0/128.0 - 2392.0/128.0*p,vec3(0.00001)), vec3(16384.0/2610.0));
+    } else {
+        // HLG inverse OETF and reference 1000 nit display OOTF.
+        vec3 scene = mix(signal*signal/3.0,(exp((signal-0.55991073)/0.17883277)+0.28466892)/12.0,
+                         step(vec3(0.5),signal));
+        light = scene * (10.0 * pow(max(dot(scene,vec3(0.2627,0.6780,0.0593)),0.0),0.2));
+    }
+    vec3 rgb = max(vec3(dot(light,vec3(1.66049,-0.58764,-0.07285)),
+                        dot(light,vec3(-0.12455,1.1329,-0.00835)),
+                        dot(light,vec3(-0.01815,-0.10058,1.11873))),vec3(0.0));
+    float y = dot(rgb,vec3(0.2126,0.7152,0.0722));
+    return pow(clamp(rgb/(1.0+y),vec3(0.0),vec3(1.0)),vec3(1.0/2.2));
+}
+""")
+
+def chroma_shader(text):
+    text = hdr_shader(text, "uniform vec2 color_uv_scale = vec2(1.0);")
+    return change(text, "#define CHROMA_SAMPLE_COLOR(q) texture(color_texture, (q)).rgb",
+                  "#define CHROMA_SAMPLE_COLOR(q) pc_to_sdr(texture(color_texture, (q)).rgb)")
+
+
+def video_pair_shader(text):
+    text = hdr_shader(text, "uniform bool plain_fast_path = false;")
+    for rgb in ["plain_rgb","rgb"]:
+        text = change(text, "color_grade("+rgb+", FRAGCOORD.xy)", "color_grade(pc_to_sdr("+rgb+"), FRAGCOORD.xy)")
+    # Matte and depth arrive from independent workers on desktop.
+    text = change(text, "uniform bool depth_enabled = false;",
+                  "uniform sampler2D pc_depth_map : filter_linear, repeat_disable;\nuniform bool depth_enabled = false;")
+    text = change(text, "vec2 p = clamp(model_content_rect.xy + uv * model_content_rect.zw, vec2(0.5) / model_size, vec2(1.0) - vec2(0.5) / model_size);",
+                  "vec2 p = clamp(uv, vec2(0.5) / vec2(512.,288.), vec2(1.) - vec2(0.5) / vec2(512.,288.));")
+    text = change(text, "protected_near(texture(alpha_texture,", "protected_near(texture(pc_depth_map,")
+    # Read alpha from the unfiltered stereo pair. Post-processing viewports
+    # can sharpen colour without replacing the warped mask with opaque pixels.
+    text = change(text, "uniform bool depth_enabled = false;",
+                  "uniform bool pc_warped_matte = false;\nuniform bool depth_enabled = false;")
+    return change(text, "ALPHA = alpha_enabled && !depth_enabled ?",
+                  "ALPHA = pc_warped_matte && alpha_enabled ? edge_alpha(texture(alpha_texture, color_p).a) : alpha_enabled ?")
+
+
+def web_page_shader(text):
+    # Retain the original window crop, edge coverage and text antialiasing.
+    # WebView2 supplies a top-down RGB frame instead of an Android OES surface.
+    text = change(text, "uniform samplerExternalOES page;", """uniform sampler2D page : source_color, filter_linear, repeat_disable;
+uniform sampler2D pc_depth : filter_linear, repeat_disable;
+uniform sampler2D pc_mask : filter_linear, repeat_disable;
+uniform vec2 pc_parallax = vec2(0.0, 0.35);
+uniform bool pc_desktop = false;""")
+    # Only WebView2 synthesizes depth. Remote desktops can already contain both eyes.
+    text = change(text, "bool packed_pair = stereo;", """bool packed_pair = stereo && pc_desktop;
+    if (stereo && !pc_desktop) {
+        float shift = (VIEW_INDEX == VIEW_RIGHT ? -1.0 : 1.0) * pc_parallax.x;
+        float x = at.x;
+        // WebBrowserDepthBridge uses half the total shift for each eye.
+        float a = x - (1.0 - pc_parallax.y) * shift;
+        float b = x + pc_parallax.y * shift;
+        float lo = min(a,b), hi = max(a,b);
+        for (int i = 0; i < 6; ++i) {
+            at.x = (lo + hi) * 0.5;
+            float delta = (textureLod(pc_depth, at, 0.0).r - pc_parallax.y) * shift;
+            if (at.x + delta > x) { hi = at.x; } else { lo = at.x; }
+        }
+        at.x = (lo + hi) * 0.5;
+        at.x = clamp(x - (textureLod(pc_depth, at, 0.0).r - pc_parallax.y) * shift, 0.0, 1.0);
+    }""")
+    text = change(text, "(surface_transform * vec4(at.x, 1.0 - at.y, 0.0, 1.0)).xy", "at")
+    return change(text, "float opacity = clamp((sum.a", "if (matte && !pc_desktop) { sum.a = texture(pc_mask, at).r; }\n\tfloat opacity = clamp((sum.a")
+
+
+BANK_SCRIPTS = {
+    'scripts/atmosphere/atmosphere_memory.gd',
+    'scripts/book_mark_memory.gd',
+    'scripts/file_audio_timing.gd',
+    'scripts/file_chroma_key_memory.gd',
+    'scripts/file_listening_memory.gd',
+    'scripts/file_mode_memory.gd',
+    'scripts/file_narration_memory.gd',
+    'scripts/file_photo_grade_memory.gd',
+    'scripts/file_picture_memory.gd',
+    'scripts/file_subtitle_encoding.gd',
+    'scripts/file_subtitle_layout_memory.gd',
+    'scripts/file_subtitle_timing.gd',
+    'scripts/file_track_memory.gd',
+    'scripts/file_whisper_memory.gd',
+    'scripts/photo_display.gd',
+    'scripts/recent_files.gd',
+}
+
+PORTABLE_PATHS = {
+    'scripts/book_mark_memory.gd': {'"user://settings"': 1},
+    'scripts/bookmark_store.gd': {'"user://bookmarks"': 1},
+    'scripts/comic_reader_device_probe.gd': {'user://diagnostics/': 1, '"user://diagnostics"': 1},
+    'scripts/diagnostic_log.gd': {'user://diagnostics/': 2},
+    'scripts/favorite_store.gd': {'"user://favorites"': 1},
+    'scripts/library_path_device_probe.gd': {'user://diagnostics/': 2, '"user://diagnostics"': 1},
+    'scripts/local_library_pages.gd': {'user://settings/': 1},
+    'scripts/main.gd': {'user://diagnostics/': 7, '"user://diagnostics"': 4},
+    'scripts/media_server_browser.gd': {'user://settings/': 5, '"user://settings"': 2},
+    'scripts/media_server_device_probe.gd': {'user://diagnostics/': 2, '"user://diagnostics"': 1},
+    'scripts/mpv_pixel_probe.gd': {'user://diagnostics/': 1, '"user://diagnostics"': 1},
+    'scripts/perf_sample_probe.gd': {'user://diagnostics/': 1, '"user://diagnostics"': 1},
+    'scripts/photo_preview_cache.gd': {'"user://photo_gallery_previews"': 1},
+    'scripts/playback_recovery_probe.gd': {'user://diagnostics/': 1},
+    'scripts/scene_import/scene_import_debug.gd': {'user://diagnostics/': 1, '"user://diagnostics"': 1},
+    'scripts/stream_projection_probe.gd': {'user://diagnostics/': 1, '"user://diagnostics"': 1},
+    'scripts/system_video_volume.gd': {'user://settings/': 1},
+    'scripts/thumbnail_cache.gd': {'"user://thumbnails"': 1},
+    'scripts/thumbnail_references.gd': {'user://thumbnails/': 1},
+    'scripts/version_history.gd': {'user://diagnostics/': 1},
+}
+
+
+def portable_script(name, text):
+    if not name.startswith("scripts/"):
+        return text
+    if name == "scripts/subtitle_sources.gd":
+        # Preserve the shared name and path checks. Only local drives can
+        # provide bitmap sidecars, never redirected or network locations.
+        text = change(text, 'static func supported(filename: String) -> bool:',
+                      'static func supported(filename: String, bitmap := false) -> bool:')
+        text = change(text, 'and filename.get_extension().to_lower() in EXTENSIONS',
+                      'and (filename.get_extension().to_lower() in EXTENSIONS or (bitmap and filename.get_extension().to_lower() in ["sup","idx"]))')
+        text = change(text, 'return supported(filename(uri))',
+                      'var local := scheme=="file" and decoded.length()>4 and decoded[0]=="/" and decoded.substr(2,2)==":/" and decoded[1].to_upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"\n\treturn supported(filename(uri),local)')
+    if name == "scripts/environments/cinema_desktop_video.gd":
+        # PC inherits the production per-file implementation past the demo stub.
+        text = change(text, "func _remember_mode(_user_change: bool = true) -> void:\n\tpass\n", "")
+    if name == "scripts/environments/eye_film_light.gd":
+        text = change(text,'static func supported(video: Node) -> bool:',
+                      'static func supported(video: Node) -> bool:\n\tif is_instance_valid(video) and video.has_method("pc_eye_light"): return true')
+        text = change(text,'var platform: Object = video.platform',
+                      'if video.has_method("pc_eye_light"): return await video.pc_eye_light(owner,pair)\n\tvar platform: Object = video.platform')
+    if name == "scripts/environments/cinema_film_light.gd":
+        text = change(text, 'var async_eye := not layer and fast_eye_active(video)',
+                      'var async_eye := not layer and (video.has_method("pc_eye_light") or fast_eye_active(video))')
+    if name == "scripts/library_copy.gd":
+        # The desktop browser retains its encoded file://C%3A... identities.
+        # Keep the permission check in the same rewrite the preflight runs.
+        check = 'begins_with("file:///")'
+        if text.count(check) != 1:
+            raise ValueError("Expected one local file check: " + check)
+        text = text.replace(check, 'begins_with("file://") and row.get("can_delete", false)')
+    if name == "scripts/environments/cinema_desktop_video.gd":
+        # A raw DVD program stream has no container duration. Use the authored PGC time.
+        text = change(text, 'int(_desktop_player.get_stream_length() * 1000.0)',
+                      'int(_desktop_player.stream.get_meta("pcvr_dvd_ms",_desktop_player.get_stream_length() * 1000.0))')
+    if name == "scripts/web_video_home.gd":
+        text = change(text,'var native_playback := Sites.supports_native(site)','var native_playback := false')
+        text = change(text,'var beta_playback := Sites.supports_beta(site)','var beta_playback := false')
+    if name == "scripts/web_video_panel.gd":
+        text = change(text, 'if not supported(): return [{"title": I18n.t("Headset only"), "enabled": false}]',
+                      '''if not supported() and menu.web_browser.supported():
+		return menu.web_browser.saved_rows() if not menu.web_browser.list_mode.is_empty() else []
+	if not supported(): return [{"title": I18n.t("Headset only"), "enabled": false}]''')
+    if name == "scripts/display_quality.gd":
+        text = change(text, "Eye-buffer resolution for the 3D scene and shader-drawn media; normal video, photos and menus are unaffected.", "Render scale")
+        text = change(text, "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise", "Auto")
+        text = change(text, 'if base.x > 0 and base.y > 0:', 'if choice!=AUTO and base.x > 0 and base.y > 0:')
+        text = change(text, 'var number := adreno_number(adapter)', """var name := adapter.to_lower()
+	if name.contains("microsoft basic render") or name.contains("radeon(tm) graphics") or (name.contains("intel") and (name.contains("iris") or name.contains("hd graphics"))):
+		return GpuTier.ADRENO_BELOW_700
+	var number := adreno_number(adapter)""")
+    if name == "scripts/ray_menu.gd":
+        text = change(text, '"Passthrough unavailable on this headset right now"', '"Unavailable on Windows"')
+    if name == "scripts/bookmark_menu.gd":
+        text = change(text,'\t_draw_seek_options()\n','')
+    if name == "scripts/player_menu.gd":
+        for effect in ("INTERPOLATION", "ANIME4K"):
+            prefix = "const PICTURE_" + effect + "_BLOCKERS := {"
+            text = change(text, prefix, prefix + '\n\t"windows": "Unavailable on Windows",')
+    if name in ("scripts/depth_backend.gd","scripts/matte_backend.gd"):
+        # CPU and DirectML consume the same model on Windows.
+        for key, label in {"GPU_LABEL":"GPU","CPU_LABEL":"CPU","GPU_HINT":"DirectML",
+                           "CPU_HINT":"CPU","INFO":"DirectML / CPU"}.items():
+            if key.endswith("_LABEL") and name.endswith("/matte_backend.gd"):
+                continue
+            text, count = re.subn(r'^const ' + key + r' := ".*"$', 'const ' + key + ' := "' + label + '"', text, flags=re.M)
+            if count != 1:
+                raise ValueError("Expected one backend label: " + key)
+    if name == "scripts/background_library.gd":
+        text = change(text, 'func allowed(mode: String, id: String) -> bool:', 'func allowed(mode: String, id: String) -> bool:\n\tif id == "passthrough": return false')
+    if name == "scripts/scenery_menu.gd":
+        text = change(text, ',["passthrough","Passthrough"]', '')
+    if name == "scripts/controls_page.gd":
+        text = change(text, 'var tabs := [0, 1, MAPPING]', 'mode = 0\n\tvar tabs := [0]')
+    if name == "scripts/chinese_input.gd":
+        # The Windows desktop IME is not visible inside the headset.
+        text = change(text, "return QiyuController.runtime or QiyuController.vr700", "return true")
+    if name == "scripts/web_browser_panel.gd":
+        text = change(text, 'if OS.get_name() == "Android":', 'if OS.get_name() == "Windows":')
+        text = change(text, 'if _cinema_bar == null or OS.get_name() != "Android": return', 'if _cinema_bar == null: return')
+        # WebView2 supplies a playable HTML5 source, not a Gecko site adapter.
+        for signature in ('beta_media_ready(current: Dictionary, selection: String = "")',
+                          'beta_site_available(current: Dictionary)'):
+            key = 'func ' + signature + ' -> bool:'
+            text = change(text, key, key + '\n\tif current.has("pc_media"): return bool(current.pc_media)')
+        key = 'func beta_available(current: Dictionary) -> bool:'
+        text = change(text, key, key + '\n\tif current.has("pc_media") and not current.get("start_page",false): return true')
+        text = change(text, 'var replaces_legacy: bool = not sports_target(current).is_empty()',
+                      'var replaces_legacy: bool = current.has("pc_media") or not sports_target(current).is_empty()')
+    if name == "scripts/web_browser_library_panel.gd":
+        text = change(text, 'if not FileAccess.file_exists(path): return null\n\tvar image := Image.load_from_file(path)',
+                      'var image: Image = menu().platform.pc_web.bookmark_image(path)')
+    if name == "scripts/web_browser_window.gd":
+        text = change(text, 'for field in fields:\n\t\tvar row: Dictionary = field[1]',
+                      'for field in fields:\n\t\tvar row: Dictionary = field[1]\n\t\tif row.key == "web_login_offer": continue')
+        text = change(text, 'if load_saved and OS.get_name() == "Android":', 'if load_saved:')
+        text = change(text, 'if not placed or OS.get_name() != "Android": return', 'if not placed: return')
+        text = change(text,'preload("res://scripts/web_browser_surface.gd")','preload("res://pcvr/web_surface.gd")')
+    if name == "scripts/media_privacy.gd":
+        for fn in ("record_allowed","settings_allowed"):
+            signature = f'static func {fn}(uri: String) -> bool:'
+            text = change(text, signature, signature+'\n\tif uri.begins_with("pcvr-room://"): return false')
+    if name.startswith("scripts/co_watch/"):
+        import rooms
+        text = rooms.adapt(name,text,change)
+    if name.startswith("scripts/scene_import/"):
+        text = scene_storage(name.split("/")[-1][:-3], text)
+    if name == "scripts/model_viewer/model_viewer.gd":
+        text = change(text,'str(target.directory).path_join("sources")','str(target.directory)')
+        text = change(text,'folder.path_join("generated-%d.splat" % Time.get_ticks_usec())',
+                      'preload("res://pcvr/scene_cache.gd").allocate(folder,"generated")')
+        text = change(text,'if FileAccess.file_exists(path) or DirAccess.make_dir_recursive_absolute(folder)',
+                      'if path.is_empty() or FileAccess.file_exists(path) or DirAccess.make_dir_recursive_absolute(folder)')
+    # Keep the existing checksums, recovery banks and sparse pages. Each page
+    # now has its own filename instead of an extra directory per hash prefix.
+    if name == "scripts/media_facts.gd":
+        text = change(text, "user://media_facts.bin", "user://pcvr-media_facts.bin")
+    if name in ("scripts/wrist_watch.gd","scripts/device_status.gd"):
+        text = change(text,'if not status_provider.is_valid() and Engine.has_singleton("QuestPlayer"):',
+                      'if not status_provider.is_valid(): status_provider = preload("res://pcvr/device.gd").battery\n\tif not status_provider.is_valid() and Engine.has_singleton("QuestPlayer"):')
+    if name == "scripts/system_video_volume.gd":
+        text = change(text,'return Methods.supports(video.platform, "system_media_volume") and Methods.supports(video.platform, "set_system_media_volume")',
+                      'return video.get("pc_device")!=null and video.pc_device.device_ok and not video.get("cast_token")')
+        text = change(text,'video.platform.system_media_volume()', 'video.pc_device.system_media_volume()')
+        text = change(text,'video.platform.set_system_media_volume(', 'video.pc_device.set_system_media_volume(')
+        text = change(text,'if not _recovered: _recover(percent)', '_recovered = true')
+    if name == "scripts/narration_settings.gd":
+        # Keep video.platform null for desktop decoding. Route just the TTS
+        # payload. Voice management has a separate Android lifecycle.
+        text = change(text, 'Methods.supports(video.platform, "set_mpv_narration")',
+                      '(video.read_aloud.supported() if video.get("read_aloud")!=null else Methods.supports(video.platform,"set_mpv_narration"))')
+        text = change(text, "video.platform.set_mpv_narration(", '(video.get("read_aloud") if video.get("read_aloud")!=null else video.platform).set_mpv_narration(')
+        text = change(text, 'return clone_command({"operation": "preview", "id": selected_voice(), "language": resolved_language()})',
+                      'return video.read_aloud.audition(video,selected_voice(),resolved_language())')
+        text = change(text, 'func _normal_preview_busy() -> bool:',
+                      'func _normal_preview_busy() -> bool:\n\tif video.get("read_aloud")!=null: return video.read_aloud.preview')
+        text = change(text, 'result.append({"title": "Voice type",',
+                      'if state.get("narration_clone_supported",false): result.append({"title": "Voice type",')
+    if name == "scripts/book_fonts.gd":
+        text = change(text,'"user://book_fonts"','"user://"')
+        text = change(text,'.path_join(str(tier.file))','.path_join("pcvr-font-"+str(tier.file))')
+        text = change(text,'if not path.is_empty():\n\t\tDirAccess.remove_absolute(path)\n\t\tDirAccess.remove_absolute(path + ".partial")',
+                      'if not path.is_empty() and FileAccess.file_exists(path) and FileAccess.get_sha256(path)==file_of(id).sha256:\n\t\tDirAccess.remove_absolute(path)')
+    if name == "scripts/book_paper_picture.gd":
+        text = change(text,'"user://book/paper_picture.png"','"user://pcvr-paper.png"')
+        text = change(text,'return texture.save_png(PATH) == OK',
+                      'return preload("res://pcvr/scene_cache.gd").write_paper(PATH,path,texture)')
+    if name == "scripts/toolbox/doodle_store.gd":
+        text = change(text,'"user://doodles"','"user://"')
+        text = change(text,'"current.draw"','"pcvr-current.draw"')
+        text = change(text,'var temp := path + ".part"','''var temp := path + ".part"
+	if FileAccess.file_exists(temp): return false
+	for candidate in [path,path+".bak"]:
+		if FileAccess.file_exists(candidate) and _read_file(candidate).is_empty(): return false''')
+        text = change(text,'path.path_join("drawing-" + Crypto.new().generate_random_bytes(16).hex_encode() + ".glb")',
+                      'preload("res://pcvr/scene_cache.gd").allocate(path,"drawing")')
+        text = change(text,'var folder := base.path_join("Thru3D/Drawings")','var folder := ProjectSettings.globalize_path("user://")')
+        text = change(text,'var base := desktop_downloads if not desktop_downloads.is_empty() else OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)','var base := ProjectSettings.globalize_path("user://")')
+        text = change(text,'folder.path_join(path.get_file())','folder.path_join(path.get_file().trim_prefix("pcvr-"))')
+        text = change(text,'if DirAccess.copy_absolute(path, partial)','if FileAccess.file_exists(partial): return false\n\tif DirAccess.copy_absolute(path, partial)')
+    if name == "scripts/toolbox/doodle_output.gd":
+        text = change(text,'_finish("Saved to Download/Thru3D/Drawings")','_finish("Drawing saved to user_data")')
+    if name == "scripts/library_thumbnail_prefetch.gd":
+        text = change(text, 'func _eligibility(item: Dictionary) -> String:',
+                      'func _eligibility(item: Dictionary) -> String:\n\tif not preload("res://pcvr/local_thumbnail.gd").eligible(item): return "unsupported"')
+        # The Windows index makes no covers itself. Visible rows of the flat
+        # library use the same prefetcher as any folder.
+        text = change(text, 'if path.is_empty() or path.begins_with("content://"): return ""',
+                      'if path.is_empty() or path.begins_with("content://"): return ""\n\tif menu.local_library.listing(): return path')
+    if name == "scripts/book_reader.gd":
+        text = change(text, "WorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))",
+                      'if path.begins_with("pcvr-book://"):\n\t\t_decoded(id, _generation, index, path, platform.take_book_page(path))\n\t\treturn\n\tWorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))')
+    if name == "scripts/main.gd":
+        marker = 'var raw := controller.get_vector2("primary") if controller else Vector2.ZERO'
+        text = change(text, marker, marker + """
+	if raw != Vector2.ZERO and not controller.is_button_pressed("primary_click"):
+		var pad_tracker := _hand_action_tracker(hand)
+		if pad_tracker and str(pad_tracker.get_tracker_profile()).ends_with("/htc/vive_controller"): raw = Vector2.ZERO""")
+        text = change(text,'Log.record("android_plugin_unavailable", {"desktop_preview": desktop})','Log.record("pcvr_backend", {"desktop_preview": desktop})')
+        text = change(text,'if not video.PlatformMethods.supports(video.platform, "external_playback_poll"): return',
+                      'var external: Object = video.get("sources") if video.get("sources") else video.platform\n\tif not video.PlatformMethods.supports(external, "external_playback_poll"): return')
+        text = change(text,'video.platform.external_playback_poll()', 'external.external_playback_poll()')
+        # Neighbouring episodes and further pages come from the PC sources; the player's own platform stays null.
+        text = change(text,'\tvideo_queue_pages.platform = video.platform', '\tvideo_queue_pages.platform = video.get("sources") if video.get("sources") else video.platform')
+        text = change(text,'\tvideo_directory.platform = video.platform', '\tvideo_directory.platform = video.get("sources") if video.get("sources") else video.platform')
+        text = change(text,'pc_desktop.begin(platform_plugin, recording, recent_menu)',
+                      'pc_desktop.begin(video.sources.remote if is_instance_valid(video.sources) else null, recording, recent_menu)')
+        text = change(text, "book.platform = platform_plugin", "book.platform = video.sources")
+        text = change(text, "func _open_book(uri: String, title: String) -> void:",
+                      'func _open_book(uri: String, title: String) -> void:\n\tcast_session.local_selection()')
+        text = change(text, "background_audio.set_context(has_video, focused)",
+                      'background_audio.set_context(has_video, focused and (not has_method("_pc_present") or bool(call("_pc_present"))))')
+        text = change(text, "photo = PhotoDisplay.new()", 'photo = preload("res://pcvr/photo.gd").new()')
+        text = change(text, 'subtitle_tasks = preload("res://scripts/subtitle_tasks.gd")',
+                      'subtitle_tasks = preload("res://pcvr/film_tasks.gd")')
+    if name == "scripts/toolbox/tool_cards.gd":
+        # Keep card indices consistent in both layouts. Only the desktop tools with an implementation.
+        entries = re.findall(r'^\s*\{"kind": "(?:translation|doodle|pc)".*$', text, re.M)
+        if len(entries) != 3 or text.count("const ITEMS := [") != 1:
+            raise ValueError("Review PCVR toolbox")
+        a = text.index("const ITEMS := [") + len("const ITEMS := [")
+        text = text[:a] + "".join("\n\t"+e.strip() for e in entries) + text[text.index("\n]", a):]
+    if name == "scripts/translation_service.gd":
+        # A single untagged key cannot be associated with a service after a switch
+        # to a previously saved keyless endpoint. Windows has no legacy store.
+        text = change(text, '\tif keys.size() == 1 and keys.has(current): text = str(keys[current])\n'
+                      '\telif not keys.is_empty(): text = JSON.stringify({"keys": keys})',
+                      '\tif not keys.is_empty(): text = JSON.stringify({"keys": keys})')
+        text = change(text, 'if not single.is_empty(): result[current] = single',
+                      'if not single.is_empty(): return {}')
+    if name == "scripts/i18n.gd":
+        text = change(text, 'return parsed', 'return preload("res://pcvr/locale.gd").merge(parsed)')
+    if name == "scripts/translation_settings.gd":
+        text = change(text, """step.call("3. Copy the file into the headset's Download folder, then import")""",
+                      """step.call("3. Copy the file to Downloads, then import it")""")
+    if name == "scripts/subtitle_tool_page.gd":
+        text = change(text, 'Methods.supports(menu.platform, "subtitle_tasks_request")',
+                      'bool(defaults().get("subtitle_task_supported", false))')
+        text = change(text, 'if chosen.operation == "play": menu.chosen.emit(str(chosen.uri), str(chosen.title))',
+                      'if chosen.operation == "play":\n\t\t\t\tmenu.chosen.emit(str(chosen.uri), str(chosen.title))\n'
+                      '\t\t\t\tmenu.setting_changed.emit("subtitle_task_command", {"operation":"attach", "id":chosen.id})')
+    if name == "scripts/local_library_pages.gd":
+        # The desktop index serves the shared flat list and folder picker only.
+        text = change(text, 'return "server" if mode == "server" and Methods.supports(menu.platform, "media_server_request") else "files"', 'return "files"')
+        text = change(text, '\tmenu._button(SERVER_MODE, "", menu._action_position(0.25), Vector2(0.09, 0.065), Methods.supports(menu.platform, "media_server_request"), "media_library")\n\tmenu._tips[SERVER_MODE] = I18n.t("Media server view")', '')
+    if name == "scripts/library_menu.gd":
+        text = change(text, 'if _mobi_comic(row):', 'if _mobi_comic(row) and PlatformMethods.supports(platform, "mobi_open"):')
+        text = change(text, '"delete_effect", "move_scope",', '"delete_effect", "move_scope", "move_key",')
+    if name == "scripts/background_audio_catalog.gd":
+        text = change(text,"const MAX_BYTES := 64 * 1024 * 1024","const MAX_BYTES := 512 * 1024 * 1024")
+        # Keep the original desktop loaders for existing media and the same
+        # queue, timer, fade, seek, ownership and volume controls for new formats.
+        text = change(text, 'var stream: AudioStream\n\tmatch extension(path):',
+                      'var stream: AudioStream\n\tif extension(path) in EXTENSIONS and extension(path) not in DESKTOP_EXTENSIONS:\n\t\treturn preload("res://pcvr/music_decode.gd").load_track(path,MAX_BYTES)\n\tmatch extension(path):')
+    if name == "scripts/background_audio_import.gd":
+        text = change(text, ' or (not native_import and Catalog.extension(filename) not in Catalog.DESKTOP_EXTENSIONS)', '')
+        text = change(text, 'match extension:\n\t\t"mp3":',
+                      'if extension in Catalog.EXTENSIONS and extension not in Catalog.DESKTOP_EXTENSIONS:\n\t\treturn preload("res://pcvr/music_decode.gd").load_track(path,Catalog.MAX_BYTES)\n\tmatch extension:\n\t\t"mp3":')
+    if name == "scripts/main.gd":
+        text = change(text, 'BackgroundAudio.Catalog.DESKTOP_EXTENSIONS.map', 'BackgroundAudio.Catalog.EXTENSIONS.map')
+    if name in ("scripts/background_audio.gd", "scripts/background_audio_import.gd", "scripts/audio_library.gd"):
+        if name == "scripts/background_audio_import.gd":
+            text = change(text, '"user://background_audio/imports"', '"user://"')
+        if name in ("scripts/audio_library.gd","scripts/background_audio.gd"):
+            text = change(text, '"user://background_audio"', '"user://"')
+        if name == "scripts/audio_library.gd":
+            text = change(text, 'directory.path_join("library.cfg")', 'directory.path_join("pcvr-audio-library.cfg")')
+            text = change(text, 'directory.path_join("imports.cfg")', 'directory.path_join("pcvr-audio-imports.cfg")')
+            text = change(text, 'if not id.begins_with("import_") or seen.has(id)',
+                          'if local.get_file().get_basename() != "pcvr-audio-" + id or not preload("res://scripts/background_audio_import.gd").owned(local) or seen.has(id)')
+        if name == "scripts/background_audio_import.gd":
+            text = change(text, 'directory.path_join(id + "."', 'directory.path_join("pcvr-audio-" + id + "."')
+            text = change(text, 'if not path.simplify_path().begins_with(directory.simplify_path() + "/"): return false',
+                          'if not owned(path, true): return false')
+            text = change(text, 'var partial := target + ".part"',
+                          'var partial := target + "." + Crypto.new().generate_random_bytes(16).hex_encode() + ".part"')
+            text = change(text, 'if FileAccess.file_exists(target):\n\t\tDirAccess.remove_absolute(partial)',
+                          'if FileAccess.file_exists(target):\n\t\tDirAccess.remove_absolute(partial)\n\t\tif not owned(target, true): return {"error":"Audio file conflict"}')
+            text += """
+static func owned(path: String, verify := false) -> bool:
+    var filename := path.get_file()
+    if path!="user://"+filename or not RegEx.create_from_string("^pcvr-audio-import_[0-9a-f]{64}[.](mp3|wav|ogg|flac|m4a|opus|mka|ac3|eac3|dts|dtshd)$").search(filename): return false
+    var parent := DirAccess.open("user://")
+    if not parent or parent.is_link(filename): return false
+    return not verify or not FileAccess.file_exists(path) or FileAccess.get_sha256(path)==filename.get_basename().trim_prefix("pcvr-audio-import_")
+""".replace("    ", "\t")
+    if name == "scripts/file_audio_timing.gd":
+        # Interleaved demux cannot guarantee audio ahead of the video queue.
+        text = change(text, "STEP), -MAX_DELAY, MAX_DELAY", "STEP), 0.0, MAX_DELAY")
+        text = change(text, '"span": Vector3(-MAX_DELAY, MAX_DELAY, STEP)', '"hint": "Windows playback only delays audio", "span": Vector3(0.0, MAX_DELAY, STEP)')
+    if name == "scripts/mpv_video_display.gd":
+        # Keep the original validation, choices, track keys, persistence and restore
+        # flow. PC re-decodes the selected raw bytes in place, retaining both delays.
+        a = text.index("func subtitle_encoding_row(")
+        b = text.index("func _raw_tracks(", a)
+        part = text[a:b]
+        check = 'PlatformMethods.supports(platform, "set_mpv_subtitle_encoding")'
+        if part.count(check) != 2 or part.count("_remember_file") != 4:
+            raise ValueError("Review subtitle encoding lifecycle")
+        part = change(change(part, check,'has_method("_pc_encoding")'),"_remember_file", '_can_save_timing(local_uri) and not local_uri.begins_with("cloud://hidden115-")')
+        part = change(part, 'platform.set_mpv_subtitle_encoding(', 'call("_pc_encoding", ')
+        part = change(part, 'if subtitles.requested_track == int(pending.track_id):',
+                      'if id != int(pending.track_id) and subtitles.requested_track == int(pending.track_id):')
+        part = change(part, 'if dual_subtitles.state.requested_track == int(pending.track_id):',
+                      'if id != int(pending.track_id) and dual_subtitles.state.requested_track == int(pending.track_id):')
+        text = text[:a]+part+text[b:]
+        a = text.index("func _sync_audio_timing()")
+        b = text.index("func set_audio_delay(", a)
+        part = change(text[a:b],"audio_track_id","timing_id")
+        part = change(part, "var key := str(timing_id)", 'var timing_id := int(media.playback.get("details", {}).get("audio_track_id", audio_track_id))\n\tvar key := str(timing_id)')
+        part = change(part, "if _remember_file else 0.0", "if _can_save_timing(local_uri) else 0.0")
+        text = text[:a] + 'func _can_save_timing(_uri: String) -> bool:\n\treturn _remember_file\n\n' + part + text[b:]
+        text = change(text, "if not _remember_file: return true\n\treturn audio_timing.remember_track",
+                      "if not _can_save_timing(uri): return true\n\treturn audio_timing.remember_track")
+    if name == "scripts/frame_step.gd":
+        # FFmpeg returns the frame containing the target. The displayed PTS
+        # has already been rounded to milliseconds. Land inside the interval.
+        text = change(text, 'int(_target_us() / 1000.0)',
+                      '(ceili(_target_us() / 1000.0 + 0.5) if _target_us() > 0 else 0)')
+    if name == "scripts/toolbox/pc_screen.gd":
+        text = change(text,'var desktop: RefCounted','var pc_source: Node\nvar desktop: RefCounted')
+        text = change(text,'func open(profile: int, head: Variant) -> bool:', '''func open(profile: int, head: Variant) -> bool:
+	if is_instance_valid(pc_source):
+		pixels = RESOLUTIONS[profile]
+		desktop = pc_source.pc_page()
+		_direct_failed = true
+		reset_pose(head)
+		return set_mode(0)''')
+        text = change(text,'var process := mode == 1 or with_matte',
+                      'var process := mode == 1 or with_matte\n\tif process and is_instance_valid(pc_source): return false')
+    if name == "scripts/toolbox/pc_desktop.gd":
+        text = change(text,'platform = plugin\n\tscreen.preferences.load_preferences()',
+                      'platform = plugin\n\tscreen.pc_source = plugin if is_instance_valid(plugin) and plugin.has_method("pc_page") else null\n\tscreen.preferences.load_preferences()')
+    if name == "scripts/airplay_window.gd":
+        text = change(text, 'if _remembered() and not _watching():', 'if _remembered() and not _watching() and not (host.get("book") and host.book.active):')
+        text = change(text, 'if host.cast_session.busy_editor(): return',
+                      'if host.cast_session.busy_editor() or (host.get("book") and host.book.active): return')
+        # The original early return on lost XR focus precedes the PIN refresh.
+        text = change(text,'status = data\n\tfor released', '''status = data
+	if pairing_code!="" and (not data.get("foreground",true) or str(data.get("pin","")).is_empty()):
+		pairing_code = ""; _last_pin = ""
+		host.cast_session.refresh()
+	for released''')
+        # Borrow the Windows decoder's ImageTexture. Preserve the original host test path.
+        text = change(text,"var texture: ExternalTexture","var texture")
+        text = change(text,"if not _attach_layer(data):",'''if platform.has_method("attach_window"):
+		texture = platform.attach_window(epoch)
+		if not texture: return false
+	elif not _attach_layer(data):''')
+        text = change(text,'load("res://shaders/airplay_mirror.gdshader")',
+                      'platform.mirror_shader() if platform.has_method("attach_window") else load("res://shaders/airplay_mirror.gdshader")')
+    if name == "scripts/cast_session.gd":
+        text = change(text, 'if is_instance_valid(airplay): airplay.return_to_pip()', '''if is_instance_valid(airplay):
+		var returning: bool = airplay.player_mode and host.video.local_uri==airplay.player_uri()
+		airplay.return_to_pip()
+		if returning:
+			host.video.close_video()
+			host.video.cast_token = 0
+			host.video.cast_navigation = {}''')
+        text = change(text, 'if pending.is_empty() or _presented == int(pending.token): return',
+                      'if pending.is_empty() or _presented == int(pending.token): return\n\tif host.get("book") and host.book.active: _hold("reading"); return')
+        text = change(text, 'func _save_previous() -> void:',
+                      'func _save_previous() -> void:\n\tif host.has_method("_pc_private_cast") and host.call("_pc_private_cast"): return')
+        text = change(text, 'host.video.open_local(str(saved.uri), str(saved.title), int(saved.position), true, false, "", saved.metadata)\n\t\thost.video.restore_cast_view(saved.mode)',
+                      'host.video.call("_pc_restore_cast", saved)')
+    if name == "scripts/player_menu.gd":
+        text = change(text, 'recording or (value.get("ready", false) and not value.get("clip_busy", false))',
+                      'recording or (value.get("can_record", true) and value.get("ready", false) and not value.get("clip_busy", false))')
+    if name == "scripts/video_capture.gd":
+        text = change(text,'var value: Dictionary = video.bookmark_snapshot()',
+                      'var value: Dictionary = _bridge().current_frame() if video.get("pc_exports") else video.bookmark_snapshot()')
+        text = change(text,'value["loop_available"] = loop_available()',
+                      'value["can_record"] = not video.get("pc_exports") or _bridge().can_record()\n\tvalue["loop_available"] = value.can_record and loop_available()')
+        text = change(text, "video.platform", "_bridge()")
+        text = change(text, 'if result.state == "saved": saved.emit(result)',
+                      'if int(result.get("lead_us",0)) > 0:\n\t\t\t\tnotice += "\\n%.3f s → %.3f s (−%.3f s)" % [result.start_us/1000000.0,result.end_us/1000000.0,result.lead_us/1000000.0]\n\t\t\tif result.state == "saved": saved.emit(result)')
+        text += '\nfunc _bridge() -> Object:\n\treturn video.get("pc_exports") if video.get("pc_exports") else video.platform\n'
+    if name == "scripts/panorama_tiles.gd":
+        text = change(text,'_thread.start(_decode.bind(str(report.path),stereo),Thread.PRIORITY_LOW)',
+                      '_thread.start(platform.decode_job(report) if platform.has_method("decode_job") else _decode.bind(str(report.path),stereo),Thread.PRIORITY_LOW)')
+    if name == "scripts/archive_panel.gd":
+        # Projected PC windows and the VR mirror must not reveal the password book.
+        text = change(text, 'func(): return menu.visible and opened and pending == 0)',
+                      'func(): return menu.visible and opened and pending == 0, false, true)')
+        text = change(text, 'menu._fit_title(password if not password.is_empty()',
+                      'menu._fit_title("•".repeat(mini(16,password.length())) if not password.is_empty()')
+        text = change(text, 'menu._tips[INPUT] = password', 'menu._tips.erase(INPUT)')
+        text = change(text, 'menu._fit_title(value, "", 0.83, 20)',
+                      'str(page*5+i+1)+"    "+"•".repeat(mini(16,value.length()))')
+        text = change(text, 'menu._tips[SELECT+i] = value', 'menu._tips.erase(SELECT+i)')
+    if name == "scripts/photo_display.gd":
+        text = change(text, 'not Methods.supports(platform, "pdf_retain") or not platform.pdf_retain(pdf_key)',
+                      'not has_method("_page_owner") or not call("_page_owner") or not call("_page_owner").pdf_retain(pdf_key)')
+        text = change(text, 'and Methods.supports(platform, "pdf_close"): platform.pdf_close(_pdf_session)',
+                      'and has_method("_page_owner") and call("_page_owner"): call("_page_owner").pdf_close(_pdf_session)')
+        # An archive page may be password protected. Never persist decoded pages
+        # via the separate container-cover or page-thumbnail paths.
+        text = change(text, 'if archive_mode and foreground and decode_index == 0',
+                      'if archive_mode and foreground and decode_index == 0 and not preload("res://scripts/pdf_pages.gd").container_page(str(queue[0].uri))')
+        text = change(text, 'and preload("res://scripts/pdf_pages.gd").page(str(queue[decode_index].uri))',
+                      'and preload("res://scripts/pdf_pages.gd").container_page(str(queue[decode_index].uri))')
+        text = change(text, 'if result.has("thumbnail") and local_uri != ephemeral_uri',
+                      'if result.has("thumbnail") and not preload("res://scripts/pdf_pages.gd").container_page(local_uri) and local_uri != ephemeral_uri')
+        text = change(text,'panorama_tiles.configure(_metadata,platform)',
+                      'panorama_tiles.configure(_metadata,get("regions") if get("regions")!=null else platform)')
+        text = change(text, 'if int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024:',
+                      '''var detail := pc_bytes.is_empty() and not raw and preload("res://pcvr/panorama.gd").eligible(path,header)
+	if not detail and (int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024):''')
+        text = change(text,'if raw or header.codec == "rgba":','''if detail:
+		image = preload("res://pcvr/panorama.gd").overview(path,Vector2i(width,height))
+		if not image: return {"error":"Image unavailable"}
+		info.region_source = path
+	elif raw or header.codec == "rgba":''')
+        text = change(text, 'if header.is_empty() or int(header.width) <= 0 or int(header.height) <= 0:', """var extended_image: Image
+	if not raw and header.is_empty() and (Info.is_image(path) or not pc_bytes.is_empty()):
+		extended_image = preload("res://pcvr/panorama.gd").extended(path,pc_bytes)
+		if extended_image:
+			header = {"width":extended_image.get_width(),"height":extended_image.get_height(),"codec":"rgba","orientation":1}
+	if header.is_empty() or int(header.width) <= 0 or int(header.height) <= 0:""")
+        text = change(text,'elif raw or header.codec == "rgba":','elif extended_image:\n\t\timage = extended_image\n\telif raw or header.codec == "rgba":')
+        text = change(text,'if not raw and header.codec != "rgba":','if not detail and not raw and header.codec != "rgba":')
+        text = change(text,'var spread := job.has("magazine_first")',
+                      'if job.get("pc_thumbnail_only",false) and thumbnail:\n\t\treturn {"jpeg":Thumbnails.encode(thumbnail),"facts":{"kind":"image","width":image.get_width(),"height":image.get_height()}}\n\tvar spread := job.has("magazine_first")')
+        text = change(text, 'info.merge(job.info, true)',
+                      'info.merge(job.info, true)\n\tif path.get_file().begins_with("pcvr-capture-"): info.capture_mode = preload("res://pcvr/capture.gd").read_layout(path)')
+        text = change(text, 'if not platform:\n\t\tvar path := MediaUri.decode_path(str(item.uri).trim_prefix("file://"))',
+                      'if not platform and str(item.uri).get_slice("://",0) in ["smb","cloud","comic","pdfpage","dlna"] and has_method("_pc_open_remote"):\n\t\tcall("_pc_open_remote",_request,item.uri)\n\telif not platform and str(item.uri).begins_with("pcvr-cast://"):\n\t\t_on_ready(_request, JSON.stringify({"state":"ready","path":item.uri}))\n\telif not platform:\n\t\tvar path := MediaUri.decode_path(str(item.uri).trim_prefix("file://"))')
+        text = change(text, 'var raw: bool = job.info.get("raw_rgba", false)',
+                      'var pc_bytes := PackedByteArray()\n\tif job.has("pc_loader"):\n\t\tpc_bytes = job.pc_loader.call()\n\t\tif pc_bytes.is_empty(): return {"error":"Image unavailable"}\n\tvar raw: bool = job.info.get("raw_rgba", false)')
+        text = change(text, 'if raw else Info.read_header(path)',
+                      'if raw else (Info.inspect_header(pc_bytes.slice(0,1048576)) if not pc_bytes.is_empty() else Info.read_header(path))')
+        text = change(text, 'var bytes := FileAccess.get_file_as_bytes(path)',
+                      'var bytes := pc_bytes if not pc_bytes.is_empty() else FileAccess.get_file_as_bytes(path)')
+        text = change(text, 'if orientation >= 5 and orientation <= 8 and int(header.width)',
+                      'if pc_bytes.is_empty() and orientation >= 5 and orientation <= 8 and int(header.width)')
+    if name == "scripts/quick_media_move.gd":
+        text = change(text, 'uri.get_base_dir().get_file().to_lower()', '_pc_folder(uri).get_file().to_lower()')
+        text = change(text, 'entry.row.uri.get_base_dir() == uri.get_base_dir()', '_pc_folder(entry.row.uri) == _pc_folder(uri)')
+        text = change(text, 'str(e.get("uri", "")).get_base_dir() == row.uri.get_base_dir()',
+                      '_pc_folder(str(e.get("uri", ""))) == _pc_folder(row.uri)')
+        text += """
+static func _pc_folder(uri: String) -> String:
+    if uri.begins_with("file://"):
+        return preload("res://scripts/media_uri.gd").decode_path(uri.trim_prefix("file://")).get_base_dir()
+    return uri.get_base_dir()
+""".replace("    ", "\t")
+    if name == "scripts/library_move.gd":
+        text = change(text, 'folder().begins_with("/")', 'folder().substr(1, 2) == ":/"')
+        text = change(text, 'uri.begins_with("file:///")', 'uri.begins_with("file://")')
+    if name == "scripts/library_file_actions.gd":
+        text = change(text, 'menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request")',
+                      'menu.settings_provider.is_valid() and menu.settings_provider.call().get("subtitle_defaults", {}).get("subtitle_task_supported", false)')
+        text = change(text, 'uri.get_slice("://", 0) in ["file", "smb", "cloud", "medialib", "dlna"]',
+                      'uri.begins_with("file://")')
+    if name == "scripts/subtitle_tasks.gd":
+        # The desktop queue owns the cues. Keep the common batch, prompt, cooldown and cache logic.
+        text = change(text, "JSON.parse_string(video.platform.subtitle_translation_work())",
+                      'self.call("_pc_work")')
+        text = change(text, "store(video.platform, _work, rows, translator, _sent)",
+                      "store(self, _work, rows, translator, _sent)")
+    if name == "scripts/file_mode_memory.gd":
+        text = change(text, 'var directory := "user://settings"', '''var directory := "user://"
+var _pc_scope := "pcvr-settings-"
+var _pc_page := ""''')
+        text = change(text, '\tdirectory = path\n', '''\tif path in ["user://settings", "user://photo_settings", "user://atmosphere"]:
+\t\t_pc_scope = "pcvr-" + path.get_file() + "-"
+\t\tdirectory = "user://"
+\telse: directory = path
+''')
+        text = change(text, 'return directory.path_join("pages").path_join(_bank_path(0).get_file().trim_suffix("_0.json"))',
+                      '''return directory
+
+func _pc_path(prefix: String, bank: int) -> String:
+\treturn directory.path_join(prefix + "-" + _bank_path(bank).get_file())''')
+        text = change(text, 'get_script().new(_page_root().path_join(prefix))',
+                      'get_script().new(directory)\n\tpage._pc_scope = _pc_scope\n\tpage._pc_page = prefix + "-"')
+        text = change(text, 'not DirAccess.dir_exists_absolute(root.path_join(prefix))',
+                      'not FileAccess.file_exists(_pc_path(prefix,0)) and not FileAccess.file_exists(_pc_path(prefix,1))')
+        text = change(text, 'for prefix in folder.get_directories():', '''for filename in folder.get_files():
+\t\t\tvar prefix := filename.get_slice("-",0)
+\t\t\tif filename not in [_pc_path(prefix,0).get_file(),_pc_path(prefix,1).get_file()] or prefix in prefixes: continue''')
+    if ("func _bank_path(bank: int)" in text) != (name in BANK_SCRIPTS):
+        raise ValueError("Review Windows bank storage: " + name)
+    if name in BANK_SCRIPTS:
+        text, matches = re.subn(r'directory\.path_join\("(\w+_%d\.json)" % bank\)',
+                      r'directory.path_join(_pc_page + _pc_scope + "\1" % bank)', text)
+        if matches != 1:
+            raise ValueError("Review Windows storage pattern: " + name)
+    if name == "scripts/recent_files.gd":
+        text = change(text, '"recent_progress.json"', '"pcvr-recent_progress.json"')
+    if name == "scripts/builtin_experience.gd":
+        # The bundled books, models, video and cards have duplicate basenames.
+        # Keep the member's category and never claim ownership of all neighbours.
+        text = change(text, 'const CACHE_DIR := "user://builtin_experience"', 'const CACHE_DIR := "user://"')
+        text = change(text, 'const STAMP := ".ready.json"', 'const STAMP := "pcvr-demo.ready.json"')
+        text = change(text, 'file_uri(ProjectSettings.globalize_path(CACHE_DIR)) + "/"',
+                      'file_uri(OS.get_user_data_dir().simplify_path().path_join("pcvr-demo-"))')
+        text = change(text, 'var root := ProjectSettings.globalize_path(cache_dir)',
+                      'var root := ProjectSettings.globalize_path(cache_dir).simplify_path()')
+        text = change(text, 'root.path_join(file)', 'root.path_join("pcvr-demo-" + str(file).replace("/", "-"))')
+        text = change(text, '".pack.tmp"', '"pcvr-demo.pack.tmp"')
+    if name == "scripts/scenery_controller.gd":
+        text = change(text, 'app.settings_path.get_base_dir().path_join("background_library")',
+                      'app.settings_path.get_base_dir()')
+    if name in ("scripts/app_background.gd", "scripts/background_library.gd"):
+        text = change(text, '"user://background_library"', '"user://"')
+        if name == "scripts/app_background.gd":
+            text = change(text, '"user://backgrounds"', '"user://"')
+            text = change(text, '"custom_', '"pcvr-custom_')
+            text = change(text, 'var filename := clean.get_file().trim_suffix(".image")',
+                          'if not clean.get_file().begins_with("pcvr-bg-"): return false\n\tvar filename := clean.get_file().trim_prefix("pcvr-bg-").trim_suffix(".image")')
+        else:
+            text = change(text, 'directory.path_join(id + ', 'directory.path_join("pcvr-bg-" + id + ')
+            text = change(text, '"catalog.', '"pcvr-bg-catalog.')
+            text = change(text, '"source_%d.pending"', '"pcvr-bg-source_%d.pending"')
+    if name == "scripts/bookmark_store.gd":
+        text = change(text, '"%s_%d.json"', '"pcvr-mark-%s_%d.json"')
+        text = change(text, 'if filename.length() != 71', 'if not filename.begins_with("pcvr-mark-"): continue\n\t\tvar leaf := filename.trim_prefix("pcvr-mark-")\n\t\tif leaf.length() != 71')
+        text = change(text, 'filename.substr(64, 2)', 'leaf.substr(64, 2)')
+        text = change(text, 'filename.left(64)', 'leaf.left(64)')
+    if name == "scripts/favorite_store.gd":
+        text = change(text, '"favorites.json"', '"pcvr-favorites.json"')
+        text = change(text, '"favorites.vault"', '"pcvr-favorites.vault"')
+    if name == "scripts/thumbnail_cache.gd":
+        text = change(text, 'DIRECTORY + "/index.bin"', '"user://pcvr-index.bin"')
+        text = change(text, 'DIRECTORY.path_join(digest + ".jpg")', 'DIRECTORY.path_join("pcvr-thumb-" + digest + ".jpg")')
+        text = change(text, 'return name.length() == 44', 'if not name.begins_with("pcvr-thumb-"): return false\n\tname = name.trim_prefix("pcvr-thumb-")\n\treturn name.length() == 44')
+        text = change(text, 'var digest := name.get_basename()', 'var digest := name.get_basename().trim_prefix("pcvr-thumb-")')
+        text = change(text, '"index.bin', '"pcvr-index.bin')
+        text = change(text, '"references.bin"', '"pcvr-references.bin"')
+        text = change(text, 'var path := DIRECTORY.path_join(name)\n\tif DirAccess.remove_absolute',
+                      'if not _generated_image(name): return false\n\tvar path := DIRECTORY.path_join(name)\n\tif DirAccess.remove_absolute')
+        text = change(text, 'for name: String in records:\n\t\tif scope ==',
+                      'for name: String in records:\n\t\tif not _generated_image(name): continue\n\t\tif scope ==')
+    if name == "scripts/photo_preview_cache.gd":
+        text = change(text, 'var stem := name.trim_suffix(".json")', 'if not name.begins_with("pcvr-photo-"): return false\n\tvar stem := name.trim_prefix("pcvr-photo-").trim_suffix(".json")')
+        text, matches = re.subn(r'DIRECTORY\.path_join\(([^;\n]+?) \+ "\.t3di"\)',r'DIRECTORY.path_join("pcvr-photo-" + \1 + ".t3di")',text)
+        if matches != 3:
+            raise ValueError("Review photo preview cache paths")
+    # This includes generic directory redirects. Report removed, moved or
+    # newly introduced paths until the corresponding scope is reviewed.
+    observed = {}
+    for key in ("diagnostics", "settings", "thumbnails", "bookmarks", "favorites", "photo_gallery_previews"):
+        for old, new in (("user://"+key+"/", "user://pcvr-"), ('"user://'+key+'"', '"user://"')):
+            if old == '"user://settings"' and name == "scripts/file_mode_memory.gd":
+                continue
+            if old in text:
+                observed[old] = text.count(old)
+                text = text.replace(old, new)
+    if observed != PORTABLE_PATHS.get(name, {}):
+        raise ValueError(f"Review Windows directory redirects in {name}: {observed}")
+    # On Windows the root-only custom directory ends in a slash. Godot's
+    # user:// DirAccess then refuses that exact directory, although file
+    # operations succeed. Normalize the path before opening the directory.
+    for leaf, key in (("file_mode_memory", "root"), ("bookmark_store", "directory"),
+                      ("photo_preview_cache", "DIRECTORY"), ("thumbnail_cache", "DIRECTORY"),
+                      ("library_menu", '"user://"')):
+        if name == f"scripts/{leaf}.gd":
+            text = change(text, f"DirAccess.open({key})",
+                          f"DirAccess.open(ProjectSettings.globalize_path({key}).simplify_path())")
+    return text

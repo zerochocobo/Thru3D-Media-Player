@@ -49,7 +49,7 @@ internal class ExternalPlaybackStreams(private val server: () -> LocalStreamServ
         }
         val source = HttpRangeStreamSource(MediaServerAccount("external-video", "External video", "http://127.0.0.1", ""), externalVideo = true) {
             MediaStreamLink(address, uri, remote = true, headers = request.headers)
-        }.boundedRanges(1024 * 1024L)
+        } // Read on like any other film. 1 MiB per request meant a new connection and the server's wait for each: 3 MB/s (XFSTEWBB).
         return try { synchronized(this) { check(!closed); local.publish(source, "video.mp4") } }
         catch (failure: Exception) { source.close(); throw failure }
     }

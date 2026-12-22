@@ -39,6 +39,11 @@ func run() -> void:
 	var hole := MeshInstance3D.new(); hole.mesh = QuadMesh.new()
 	var material := ShaderMaterial.new(); material.shader = Surface.HOLE; material.render_priority = 25
 	hole.material_override = material; world.add_child(hole)
+	host.surface.hole = hole; host.surface._hole_material = material
+	# A solid rail between the viewer and the page extends past both sides of the page.
+	var rail := MeshInstance3D.new(); rail.mesh = QuadMesh.new(); world.add_child(rail)
+	rail.material_override = StandardMaterial3D.new()
+	rail.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for mode in ["floating", "cinema"]:
 		host.set_mode(mode); host.refresh(); host._process(0)
 		for enabled in [false, true]:
@@ -47,11 +52,14 @@ func run() -> void:
 			var footer: Node3D = host.effect_controls
 			footer.sync(1000); footer.visible = true
 			host._activate(footer.CHROME); host._process(0)
-			# A missed trigger and the row's normal leave timeout remove every HD control.
+			# A missed trigger recalls the cinema toolbar. Let it time out again before checking the page alone.
 			var layout: Dictionary = host.page_layout()
 			main.rays.right_hand = [layout.pose * Vector3(layout.size.x * 2, 0, 0.4), -layout.pose.basis.z]
 			main._update_menu_pointer("right_hand")
 			InputFixture.trigger(main, "right_hand")
+			if host.on_screen():
+				check(host.toolbar_shown, "The missed trigger recalls the projected page's controls")
+				host._cinema_hide_at = 0; host._process(0)
 			footer.near_hands.clear(); footer.last_near = 0; footer.sync(2000)
 			host._update_feedback(); capture.invalidate(); capture.update()
 			check(host.chrome_hidden() and not footer.visible and not capture._any_placed, mode + ": hiding both bars releases the menu layers")
@@ -61,16 +69,22 @@ func run() -> void:
 				mode + ": the browser alone keeps projection alpha after HD controls disappear")
 			if render:
 				hole.global_transform = layout.pose; hole.mesh.size = layout.size
+				rail.global_transform = layout.pose * Transform3D(Basis.IDENTITY, Vector3(0, 0, layout.size.x * 0.5))
+				rail.mesh.size = Vector2(layout.size.x, layout.size.y * 0.2)
 				camera.global_position = layout.pose * Vector3(0, 0, layout.size.x)
 				camera.look_at(layout.pose.origin)
 				await settle(capture)
 				var pixels := viewport.get_texture().get_image()
 				var alpha := pixels.get_pixelv(viewport.size / 2).a
 				print("Pure-page projection alpha (%s, depth=%s): %.4f" % [mode, enabled, alpha])
-				check(alpha < 0.02, mode + ": rendered page hole stays clear with no visible menu")
+				check(pixels.get_pixel(40, 450).a > 0.98, mode + ": the rail remains opaque beside the page")
+				check(alpha < 0.02, mode + ": the nearer rail cannot cover the page with both bars hidden")
 				var output := ProjectSettings.globalize_path("res://../../build/output/browser-trigger")
 				DirAccess.make_dir_recursive_absolute(output)
 				pixels.save_png(output.path_join("pure-page-%s-depth-%s.png" % [mode, enabled]))
+	browser.cinema_provider = Callable()
+	host._process(0)
+	check(material.shader == Surface.HOLE, "Leaving the hall restores the ordinary page aperture")
 	# A hidden window or an internal tab sheet must not stand in for a live page.
 	browser.tabs_open = true; host._process(0); main._sync_display_policy()
 	check(not viewport.transparent_bg, "The tab sheet releases the hidden webpage's transparency request")

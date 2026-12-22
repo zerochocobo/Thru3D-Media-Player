@@ -19,6 +19,17 @@ func run() -> void:
 	var browser: RefCounted = menu.web_browser
 	browser.window_created = capture.register_companion
 	browser.open("https://example.com/page"); browser.tick()
+	var floating: Node3D = browser.windows[1]
+	floating._process(0); capture.update()
+	# The same floating bar can stay in place as the background changes.
+	for hall in [true, false]:
+		browser.cinema_provider = func(): return {"position":[0,3,-12],"width":10.0,"height":5.625} if hall else {}
+		floating._process(0); capture.update()
+		var chrome: Array = capture.slots.filter(func(slot): return slot.used and not slot.empty)
+		var expected := Capture.OVERLAY_HOLE_SHADER if hall else Capture.HOLE_SHADER
+		check(not chrome.is_empty() and chrome.all(func(slot): return slot.hole.material_override.shader == expected),
+			"Stationary HD browser controls follow the hall's depth policy on entry and exit")
+	browser.cinema_provider = Callable()
 	for count in [1, 2, 3, 4]:
 		if count > 1:
 			platform.browser.tab_list = []; platform.browser.windows = []
@@ -53,10 +64,12 @@ func run() -> void:
 				for window in browser.windows.values():
 					var address: Node = window._buttons.filter(func(button): return button.target == browser.BASE + 3)[0].node
 					if not slot.nodes.has(address): continue
-					var local: Vector3 = slot.camera.global_transform.affine_inverse() * window.page_layout().pose.origin
-					var x := int((local.x / slot.layer.quad_size.x + 0.5) * pixels.get_width())
-					var y := int((0.5 - local.y / slot.layer.quad_size.y) * pixels.get_height())
-					check(pixels.get_pixel(x, y).a < 0.01, "Native webpage centre remains transparent in the HD chrome texture")
+					# A tight header capture can end above the page centre altogether.
+					var bounds := Rect2(Vector2.ZERO, Vector2(pixels.get_size()))
+					check(bounds.has_point(slot.camera.unproject_position(address.global_position)), "HD texture covers the address bar")
+					var centre: Vector2 = slot.camera.unproject_position(window.page_layout().pose.origin)
+					check(not bounds.has_point(centre) or pixels.get_pixelv(Vector2i(centre)).a < 0.01,
+						"HD controls leave the native page centre clear")
 				check(clear > 100 and ink > 10, "Rendered texture %d/%d contains transparency=%d and glyphs=%d" % [count, slot.index, clear, ink])
 	var portrait: Node3D = browser.windows[1]
 	var minimum_chrome_density := INF

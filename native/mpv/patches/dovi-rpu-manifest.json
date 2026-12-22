@@ -6,10 +6,10 @@
     "configure": "10cd7c275b2aed339ec5e72d984f4a538c95e0f9acc2f4d3328668c4039f844e"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "5e6011fcee888fb77cc43478bead9a5fedd9f627d599579b700baae4151a20a4",
+    "libavcodec/mediacodecdec.c": "fb2ec1c18b7f91c47560bc39f8bfc3fbfe285187f99aa15cc8b40a949bf5f0d6",
     "configure": "2c215a40a0bae811e325d3395b2d2a33697fd574a55945ccd9c44b3b8f88fb94",
-    "libavcodec/quest_dovi_mediacodec.h": "663f8569d99338c23cd09d7c5febb628a1ab477ee034ff0d3b8597e5274f27b3"
+    "libavcodec/quest_dovi_mediacodec.h": "2d5fd50a52a1d6444e1694ac9158b7e6bb1835696dfbc73092e9fb87c7980efc"
   },
-  "patch_sha256": "2288b7b19fad121154c952566a491b03a55ccb5d3160217ef613d0e58dc14562",
-  "scope": "HEVC MediaCodec Dolby Vision Profile 5 RPU only; other profiles unchanged"
+  "patch_sha256": "58800604c17b86afca91c4ade990ee45906fcb938f5b64dde29bfe5552455ff4",
+  "scope": "HEVC MediaCodec Dolby Vision Profile 5, 20 and opt-in Profile 7 enhancement stream"
 }

@@ -12,9 +12,38 @@ const SIZE := 0.008
 const DISC_ALPHA := 0.35
 const CORE_SCALE := 0.42
 const ON_SCALE := 1.2
-## The eyes take it within HOVER_DEGREES and keep it to KEEP_DEGREES: it has no neighbours.
+## Keep neighbouring actions clear of the whole retention area, including their gaze snap.
 const HOVER_DEGREES := 1.3
 const KEEP_DEGREES := 2.2
+
+## Optional actions around a stationary handle. A look only reveals them. The host
+## retains the usual ray/pinch dispatch and hides the entire row at zero opacity.
+class QuickActions:
+	const ENTER_MS := 200
+	const LEAVE_MS := 800
+	const FADE_MS := 100
+	var _entered := -1
+	var _opened := -1
+	var _last_near := -1
+
+	func reset() -> void:
+		_entered = -1; _opened = -1; _last_near = -1
+
+	func update(now: int, degrees: float, over_actions: bool) -> float:
+		var near := degrees <= (HOVER_DEGREES if _entered < 0 else KEEP_DEGREES)
+		if _opened < 0:
+			if not near:
+				_entered = -1
+				return 0.0
+			if _entered < 0: _entered = now
+			if now - _entered < ENTER_MS: return 0.0
+			_opened = _entered + ENTER_MS
+		if near or over_actions: _last_near = now
+		elif now - _last_near >= LEAVE_MS:
+			reset()
+			return 0.0
+		return clampf(float(now - _opened) / FADE_MS, 0.1, 1.0)
+
 var menu: Node3D
 ## The dot's place in the menu's space; kept while the eyes are on it or a move holds it.
 var local := Vector3.ZERO

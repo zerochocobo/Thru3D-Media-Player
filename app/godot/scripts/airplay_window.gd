@@ -218,8 +218,9 @@ func _place_new_window(window: Node3D) -> void:
 	var distance := 0.85
 	var menu: Node3D = host._active_menu()
 	if menu: distance = minf(distance, maxf(0.42, head.origin.distance_to(menu.to_global(menu.panel_centre())) * 0.72))
-	var point := Windows.level_head(head) * (Vector3(0.32, 0.15, -1).normalized() * distance)
-	window.global_transform = Transform3D(Windows.Move.face_viewer(point, head), point)
+	var following: bool = window.following_head()
+	var point := (head if following else Windows.level_head(head)) * (Vector3(0.32, 0.15, -1).normalized() * distance)
+	window.global_transform = Transform3D(Windows.Move.face_viewer(point, head, following), point)
 
 func _layer_order(window: Node3D) -> int:
 	var menu: Node3D = host._active_menu()

@@ -49,6 +49,8 @@ internal class MpvVideoBridge(
     private val networkReadState: (String) -> Map<String, Long> = { emptyMap() },
     private val subtitleTarget: (String) -> SubtitleExport.Target? = { null },
     private val recoveredDisc: (String, DiscStreamRecovery.Plan) -> String? = { _, _ -> null },
+    private val networkRefusal: (String) -> PlaybackFailure? = { null },
+    private val networkJumped: (String) -> Unit = {},
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -519,7 +521,7 @@ internal class MpvVideoBridge(
                            alpha: Boolean, vulkan: Boolean, hardware: Boolean = true, audio: Boolean = true,
                            depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false, layer: Boolean = false,
                            networkInterleaveCompat: Boolean = false, discPlaylist: Int = -1,
-                           frameSequential: Boolean = false): Int {
+                           frameSequential: Boolean = false, silent: Boolean = false): Int {
         val refused = when {
             stopped -> "stopped"
             !MpvSourceNative.supported() -> "unsupported"
@@ -824,7 +826,7 @@ internal class MpvVideoBridge(
                                 networkCacheMiB(app, host.remote, session.inference, host.memorySaver),
                                 requiredPrimaryAudio = extra.any { it.requiredPrimary }, liveMirror = mirror, tsMvc = tsMvc != null,
                                 frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential,
-                                proxyUrl = proxyUrl)
+                                proxyUrl = proxyUrl, silent = silent)
                             check(host.handle > 0)
                             host.markStartup("native_created_ms")
                             host.loadingPhase = "reading"
@@ -904,6 +906,8 @@ internal class MpvVideoBridge(
                 if (progress != null) put("bytes", progress.bytes).put("bytes_per_second", progress.bytesPerSecond)
                 // Whether a first frame waits on response headers, a stopped body, or a retry.
                 host.networkLease?.let(networkReadState)?.takeIf { it.isNotEmpty() }?.let { put("read", JSONObject(it)) }
+                // The source refused every try in a row: the reason is known, waiting on tells nothing more.
+                host.networkLease?.let(networkRefusal)?.let { put("refused", it.json()) }
                 // A cold Alpha model compiles for 40 s (Quest 3S) to minutes (PICO Neo3) and holds the first frame.
                 if (session.alpha) session.model?.let { model ->
                     if (!model.isReady()) {
@@ -973,6 +977,7 @@ internal class MpvVideoBridge(
         // A layer host has no frame images for the shader effects; the owner reopens it instead. The Alpha
         // plan B prototype host fans its frames out to RVM, so it keeps the layer for Alpha.
         if (host.layer && (depth || (alpha && !host.alphaLayer))) return -1
+        if (positionMs >= 0) host.networkLease?.let(networkJumped)
         if (positionMs >= 0 && (host.handle <= 0 || !MpvSourceNative.seek(host.handle, positionMs.toLong(), exactSeek, forwardKeyframe))) return -1
         if (positionMs >= 0) host.narration?.transportChanged()
         if (positionMs >= 0) host.listening?.transportChanged()
@@ -1835,6 +1840,10 @@ internal class MpvVideoBridge(
     private fun closingMs(host: Host) =
         if (host.closeRequestedMs < 0) -1L else android.os.SystemClock.elapsedRealtime() - host.closeRequestedMs
     private fun emitSource(id: Int, json: JSONObject) = emit("mpv_source_diagnostic", id, json.toString())
+    /** Diagnostics: whether the headset takes any sound, asked when a film's sound clock stopped. */
+    fun probeSoundOutput(id: Int) {
+        Thread({ runCatching { emitSource(id, SoundOutputProbe.run().put("kind", "sound_output_probe")) } }, "SoundOutputProbe").apply { isDaemon = true }.start()
+    }
     /** Diagnostics only, once per source: where a close still waits after five seconds. A source that never
      * finishes keeps its native slot, and later opens wait behind it. */
     private fun reportStuckCloses() {

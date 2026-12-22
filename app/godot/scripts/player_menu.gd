@@ -244,6 +244,7 @@ const STEREO_FOCUS := 489
 const FOCUS_SPAN := Vector3(0.3, 5.0, 0.05) # metres, the manual focus slider
 const FOCUS_DEFAULT := 1.5
 const STEREO_FOCUS_MODE := 630 # + off, automatic, manual
+const STEREO_SIZE := 633
 const FOCUS_MODES := ["Off", "Auto", "Manual"]
 ## Settings is a popup above the bar like subtitles: its own tab, tile and close targets keep the
 ## bar's controls (100+) usable while it is open.
@@ -255,6 +256,7 @@ const SCREEN_RECENTER_GROUP := 653
 const VR_VIEW_GROUP := 654
 const VR_ORIENTATION_GROUP := 655
 const VR_LOCK_GROUP := 656
+const VR_RECENTER_GROUP := 657
 const SCREEN_ROW := 0.09
 var _expanded_screen_group := SCREEN_PLACEMENT_GROUP # 0 keeps all groups closed.
 var trim_panel := preload("res://scripts/video_trim_panel.gd").new(self)
@@ -1124,7 +1126,7 @@ func _finish_surface_layout() -> void:
 	if cinema_world_anchor:
 		for button in _buttons:
 			if button.node.get_parent() == self: button["tip_below"] = true
-		apply_scene_overlay()
+	if scene_overlay: apply_scene_overlay()
 	_update_highlights()
 
 ## Video settings open as a popup above the bar; the photo menu (a subclass) still swaps its bar
@@ -3444,7 +3446,8 @@ func _settings_key() -> String:
 		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
-		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
+		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("grip_stereo_axis", "stereo_size"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
+		_state.get("recenter_with_head", false),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("grip_rotation", false),
 		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
@@ -4255,7 +4258,7 @@ const ADJUST_CLEAR_MS := 250
 ## Only sliders whose every step shows on the picture itself: its colours and sharpness, its depth
 ## and stereo alignment, its matte and its shape. Placing the screen, playback pace and the menu's
 ## own look keep the menu.
-const ADJUST_CLEAR_KEYS := ["picture_sharpness", "alpha_feather", "alpha_shrink", "stereo_horizontal", "stereo_vertical", "stereo_focus",
+const ADJUST_CLEAR_KEYS := ["picture_sharpness", "alpha_feather", "alpha_shrink", "stereo_horizontal", "stereo_vertical", "stereo_size", "stereo_focus",
 	"screen_curve", "video_aspect_factor", "edge_feather_strength",
 	"chroma_similarity", "chroma_smoothness", "chroma_despill"]
 ## The menu comes back when the held hand's ray has not been routed here for this long.
@@ -4699,9 +4702,20 @@ func _immersive_screen_groups() -> Dictionary:
 		VR_ORIENTATION_GROUP: {"title": "Rotation & alignment" if stereo else "Screen rotation", "icon": "photo_rotate",
 			"preview": ["Stereo horizontal alignment", "Screen rotation"] if stereo else ["Straighten"],
 			"height": (2 if stereo else 1) * SCREEN_ROW, "draw": _draw_immersive_orientation.bind(stereo)},
+		VR_RECENTER_GROUP: {"title": "Recenter mode", "icon": "recenter",
+			"preview": ["Recenter to head pose" if _state.get("recenter_with_head", false) else "Level recenter"],
+			"height": 1.65 * SCREEN_ROW, "draw": _draw_immersive_recenter},
 		VR_LOCK_GROUP: {"title": "Space lock", "icon": "lock", "preview": ["On" if _state.get("space_lock", false) else "Off", "Lock distance"],
 			"height": 2 * SCREEN_ROW, "draw": _draw_immersive_lock},
 	}
+
+func _draw_immersive_recenter(y: float) -> void:
+	choices.field(null, {"key": "recenter_with_head", "value": _state.get("recenter_with_head", false),
+		"choices": [{"value": false, "label": "Level recenter", "hint": "Center the video without tilting it sideways."},
+			{"value": true, "label": "Recenter to head pose", "hint": "Match your head tilt once, then keep the video steady."}]},
+		Vector2(0, y), 1.0)
+	var note := _label(I18n.t("Restarting the player restores level recentering."), Vector3(0, y - 0.065, 0.004), TEXT_AUX)
+	note.modulate = MUTED
 
 func _draw_immersive_lock(y: float) -> void:
 	var locked: bool = _state.get("space_lock", false)
@@ -4754,17 +4768,30 @@ func _draw_immersive_orientation(y: float, stereo: bool) -> void:
 		_horizontal_alignment_ticks(y)
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button.enabled = int(_state.get("viewing_eye", 0)) == 0
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button["hover_disabled"] = true
-		_tips[ALIGNMENT_HORIZONTAL] = I18n.t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes." if swapped_hands
-			else "Hold right Grip and move the right stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
+		_tips[ALIGNMENT_HORIZONTAL] = _alignment_tip(swapped_hands)
 		y -= SCREEN_ROW
 	_adjustment_row(452, "screen_rotation", "Screen rotation", Vector3(-90, 90, 1), y)
 	_tips[452] = I18n.t("Screen rotation has no controller shortcut. Point at this slider and hold the trigger to drag; Straighten restores 0 degrees.")
 	_slider_tick(452, 0.0, "0°", y)
 	_inline_reset(ROTATION_RESET, "Straighten", "screen_rotation", 0.0, y)
 
+func _alignment_tip(swapped_hands: bool) -> String:
+	if _state.get("grip_stereo_axis", "stereo_size") != "stereo_horizontal":
+		return I18n.t("Adjust the horizontal offset between the two views. Available only when viewing with both eyes.")
+	return I18n.t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes." if swapped_hands
+		else "Hold right Grip and move the right stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
+
+func _size_tip() -> String:
+	if space_lock_ui.active(): return I18n.t("Space lock pauses stereo size.")
+	if _state.get("grip_stereo_axis", "stereo_size") != "stereo_size":
+		return I18n.t("Move right to make objects look bigger in this video.")
+	return I18n.t("Hold left Grip and move the left stick left to reduce stereo size or right to increase it for this video." if _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
+		else "Hold right Grip and move the right stick left to reduce stereo size or right to increase it for this video.")
+
 func _draw_immersive_reset(y: float) -> void:
 	_button(VR_RESET, I18n.t("Reset VR adjustments"), Vector2(0, y), Vector2(0.48, 0.055))
-	_tips[VR_RESET] = I18n.t("Hold either Grip and press the same controller's stick to reset horizontal position, vertical position, depth / zoom and stereo horizontal alignment.")
+	_tips[VR_RESET] = I18n.t("Hold either Grip and press the same controller's stick to reset horizontal position, vertical position, depth / zoom and stereo horizontal alignment."
+		if _state.get("grip_stereo_axis", "stereo_size") == "stereo_horizontal" else "Hold either Grip and press the same stick to reset position, depth / zoom and stereo size.")
 	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 
 func _horizontal_alignment_ticks(y: float) -> void:
@@ -4778,7 +4805,8 @@ func _draw_stereo_view() -> void:
 	# Immersive spheres only: the focus choice, and the distance slider while it is manual.
 	var focus_mode := int(_state.get("stereo_focus_mode", 0))
 	var focus := 0.0 if int(_state.get("geometry", 0)) == 0 else (0.25 if focus_mode == 2 else 0.16)
-	var top := _settings_frame((0.70 if spatial else 0.62) + focus if mode == 0 else 0.40)
+	var show_size := _enabled("stereo_view") and StereoView.supports_size(int(_state.get("geometry", 0)))
+	var top := _settings_frame((0.70 if spatial else 0.62) + focus + (0.09 if show_size else 0.0) if mode == 0 else 0.40)
 	_settings_heading("Stereo viewing", top)
 	for i in StereoView.MODES.size():
 		_button(VIEWING_EYE + i, I18n.t(StereoView.MODES[i]), Vector2(-0.335 + i * 0.335, top - 0.13), Vector2(0.32, 0.065), _enabled("stereo_view"))
@@ -4786,11 +4814,20 @@ func _draw_stereo_view() -> void:
 		if mode == i: _buttons.back().base_color = SELECTED
 	_button(EYE_SWAP, I18n.t("Swap eyes") + "  " + _caption("eyes"), Vector2(0, top - 0.215), Vector2(0.52, 0.06), _enabled("eyes"), "eyes")
 	if mode == 0:
+		if show_size:
+			var y := top - 0.305
+			_adjustment_row(STEREO_SIZE, "stereo_size", "Stereo size", StereoView.SIZE, y)
+			_slider_tick(STEREO_SIZE, 0.0, "0", y)
+			_tips[STEREO_SIZE] = _size_tip()
+			top -= 0.09
 		var title := _label(I18n.t("Stereo alignment"), Vector3(-0.50, top - 0.29, 0.004), TEXT_BODY)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		title.modulate = MUTED
-		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Horizontal alignment", StereoView.HORIZONTAL, top - 0.36)
+		var horizontal := StereoView.HORIZONTAL
+		if show_size: horizontal.z = StereoView.FINE_STEP
+		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Horizontal alignment", horizontal, top - 0.36)
 		_horizontal_alignment_ticks(top - 0.36)
+		_tips[ALIGNMENT_HORIZONTAL] = _alignment_tip(_state.get("immersive_alignment_hand", "right_hand") == "left_hand")
 		_adjustment_row(ALIGNMENT_VERTICAL, "stereo_vertical", "Vertical alignment", StereoView.VERTICAL, top - 0.45)
 		_slider_tick(ALIGNMENT_VERTICAL, 0.0, "0", top - 0.45)
 		if focus > 0.0:
@@ -4832,8 +4869,8 @@ const SLIDER_WIDTH := 0.40
 
 func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: float, geometry: Dictionary = {}) -> void:
 	var g := geometry if not geometry.is_empty() else _slider_geometry()
-	# The log track is too coarse for exact placement, so it gives up both ends to − and +.
-	var nudge := _adjustment == "screen" and key in NUDGE_KEYS and geometry.is_empty() and not editing_picture()
+	# Sliders with fine adjustments give up both ends of the track to − and +.
+	var nudge := (key == "stereo_size" or (_adjustment == "screen" and key in NUDGE_KEYS)) and geometry.is_empty() and not editing_picture()
 	if nudge:
 		g = g.duplicate()
 		g.left += 0.065; g.width -= 0.13; g.hit = 0.02
@@ -4885,9 +4922,14 @@ func _nudge_row(target: int) -> Dictionary:
 
 func _nudge_slider(target: int) -> bool:
 	var row := _nudge_row(target)
-	if row.is_empty(): return false
+	if row.is_empty() or not row.button.enabled: return false
 	var current := float(row.get("value", row.span.x))
-	var value := ScreenPresets.nudged(current, target >= NUDGE_UP, row.span, row.key in ["screen_distance", "cabin_screen_distance"])
+	var up := target >= NUDGE_UP
+	var value: float
+	if row.key == "stereo_size":
+		value = clampf(current + (row.span.z if up else -row.span.z), row.span.x, row.span.y)
+	else:
+		value = ScreenPresets.nudged(current, up, row.span, row.key in ["screen_distance", "cabin_screen_distance"])
 	if is_equal_approx(value, current): return false
 	adjustment_requested.emit(row.key, value)
 	refresh_values()
@@ -4928,7 +4970,7 @@ func _adjustment_default(key: String) -> Variant:
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
 		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0,
 		"chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0,
-		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_focus": FOCUS_DEFAULT, "space_lock_distance": 1.0}.get(key)
+		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_size": 0.0, "stereo_focus": FOCUS_DEFAULT, "space_lock_distance": 1.0}.get(key)
 
 func _activate_slider_reset(target: int) -> bool:
 	for button in _buttons:
@@ -5008,6 +5050,7 @@ func _refresh_adjustments() -> void:
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0
 		defaults["stereo_focus"] = FOCUS_DEFAULT
+		defaults["stereo_size"] = 0
 		defaults["space_lock_distance"] = 1.0
 		defaults[DepthPosition.KEY] = 0.0
 		defaults[DepthForeground.KEY] = 0.0
@@ -5037,7 +5080,7 @@ func _refresh_adjustments() -> void:
 		elif row.key == "screen_curve": row.label.text = _curve_caption(value)
 		elif row.key == "screen_rotation": row.label.text = _rotation_caption(value)
 		elif row.key == "playback_speed": row.label.text = "%.2f×" % value
-		elif row.key in [DepthPosition.KEY, DepthForeground.KEY]: row.label.text = "%+.0f" % value if value != 0 else "0"
+		elif row.key in [DepthPosition.KEY, DepthForeground.KEY, "stereo_size"]: row.label.text = "%+.0f" % value if value != 0 else "0"
 		elif row.key == "video_aspect_factor": row.label.text = "%.3f×" % value
 		elif row.key == "alpha_fps": row.label.text = "%d FPS" % roundi(value)
 		elif row.key in ["alpha_feather", "alpha_shrink", "chroma_similarity", "chroma_smoothness", "chroma_despill", "bar_transparency", "danmaku_transparency"]: row.label.text = "%d%%" % roundi(value)

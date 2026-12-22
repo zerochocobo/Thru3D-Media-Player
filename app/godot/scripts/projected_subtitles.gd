@@ -118,10 +118,16 @@ static func projection_plane(surface_pose: Transform3D, anchor: Basis, distance:
 	var scale := SubtitleDepth.distance(distance) * maxf(world_scale, 0.0001) / maxf(offset.length(), 0.0001)
 	return Transform3D(reference_basis.scaled(Vector3.ONE * PROJECTION_RADIUS * scale), viewer_position + offset * scale)
 
-static func runtime_ipd() -> float:
+## The vector from the displayed left eye to the right, including head yaw and roll.
+static func runtime_eye_vector(origin := Transform3D.IDENTITY) -> Vector3:
 	var xr := XRServer.primary_interface
 	if xr and xr.is_initialized() and xr.get_view_count() == 2:
-		var left := xr.get_transform_for_view(0, Transform3D.IDENTITY)
-		var right := xr.get_transform_for_view(1, Transform3D.IDENTITY)
-		return left.origin.distance_to(right.origin) / maxf(XRServer.world_scale, 0.0001)
+		var left := xr.get_transform_for_view(0, origin)
+		var right := xr.get_transform_for_view(1, origin)
+		return right.origin - left.origin
+	return Vector3.ZERO
+
+static func runtime_ipd() -> float:
+	var eyes := runtime_eye_vector()
+	if not eyes.is_zero_approx(): return eyes.length() / maxf(XRServer.world_scale, 0.0001)
 	return 0.063 # Desktop preview; physical XR obtains the current runtime eye positions.

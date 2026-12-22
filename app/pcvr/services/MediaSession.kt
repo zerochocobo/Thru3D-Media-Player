@@ -1,0 +1,195 @@
+package org.vrpassthroughplayer.plugin
+
+import java.util.Base64
+import java.net.NetworkInterface
+import java.net.Inet4Address
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Map the DPAPI account record to the same clients as the standalone player. */
+internal object MediaSession {
+    private fun subnets() = NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }.flatMap { it.interfaceAddresses }
+        .filter { it.address is Inet4Address && it.address.isSiteLocalAddress && it.networkPrefixLength.toInt() in 1..30 }
+        .map { MediaServerDiscovery.Subnet(it.address.hostAddress, it.networkPrefixLength.toInt()) }.distinct()
+
+    // Publish loopback results before the LAN pass, even on an offline PC.
+    private fun discover(local: Boolean): JSONObject {
+        val found = java.util.concurrent.ConcurrentHashMap<String,JSONObject>()
+        val addresses = subnets()
+        fun publish(row: MediaServerDiscovery.Found) {
+            found[row.address] = JSONObject().put("name",row.name).put("base",row.address).put("provider",row.provider)
+        }
+        if(local) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+            try {
+                val ports = listOf(8096,8005,32400,9999,KomgaClient.DEFAULT_PORT)
+                val tasks = ports.map { port -> java.util.concurrent.Callable {
+                    MediaServerDiscovery().use { scanner ->
+                        for(host in listOf("127.0.0.1")+addresses.take(4).map { it.address }) {
+                            val row = scanner.identify("http://"+host+":"+port) ?: continue
+                            publish(row)
+                            break
+                        }
+                    }
+                } }
+                pool.invokeAll(tasks,5,java.util.concurrent.TimeUnit.SECONDS)
+            } finally { pool.shutdownNow() }
+        } else {
+            for (net in addresses.take(3)) {
+                MediaServerDiscovery().use { scanner -> scanner.scan(net,::publish) }
+            }
+        }
+        return JSONObject().put("servers",JSONArray(found.toSortedMap().values.toList()))
+    }
+
+    private fun plex(a: JSONObject, q: JSONObject): JSONObject {
+        val id = a.getString("id")
+        return PlexAuth(id).use { auth ->
+            if (q.getString("action") == "plex_authorize") {
+                val pin = auth.createPin()
+                return JSONObject().put("state","plex_link").put("code",pin.code)
+                    .put("private", JSONObject().put("id",pin.id).put("code",pin.code).put("seconds",pin.expiresIn)
+                        .put("until", System.currentTimeMillis()+pin.expiresIn*1000L))
+            }
+            val session = q.getJSONObject("private")
+            mediaRequire(System.currentTimeMillis()<session.getLong("until"),"Pairing code expired")
+            val token = session.optString("token").ifEmpty {
+                auth.confirm(PlexAuth.Pin(session.getString("id"),session.getString("code"),session.getInt("seconds")))
+            }
+            val servers = auth.servers(token)
+            mediaRequire(servers.isNotEmpty(),"No Plex servers available")
+            val manual = if(a.optString("host").isBlank()) "" else
+                MediaServerAddressForm.normalize(a.optBoolean("https"),a.getString("host"),a.optString("port"),"plex").second.base
+            val chosen = if (manual.isBlank()) q.optString("server_id") else auth.identify(manual)
+            if(chosen.isEmpty() && servers.size>1) {
+                return JSONObject().put("state","plex_servers").put("private",session.put("token",token))
+                    .put("servers",JSONArray(servers.map { it.publicJson() }))
+            }
+            val server = servers.firstOrNull { chosen.isEmpty() || chosen==it.id }
+                ?: throw MediaServerFailure("Server authentication required")
+            val targets = if(manual.isEmpty()) server.connections else listOf(PlexAuth.Connection(manual,true,false))
+            val options = PlexAuth.preferredConnections(targets,subnets()).filter { !server.httpsRequired || it.base.startsWith("https://") }
+            val name = a.optString("name").ifBlank { server.name }
+            val account = PlexConnectionSelector.select(options, {false}, {auth.cancelProbes()}) { connection ->
+                mediaRequire(auth.identify(connection.base,2500,3000)==server.id,"Wrong server type")
+                auth.probe(MediaServerAccount(id,name,connection.base,server.token,"plex",server.id))
+            }
+            saved(a,account)
+        }
+    }
+
+    private fun saved(a: JSONObject, account: MediaServerAccount): JSONObject {
+        val parts = MediaServerAddressForm.split(account.base)
+        a.remove("password")
+        a.remove("previous")
+        a.put("host",parts.host).put("https",parts.https).put("port",parts.port)
+            .put("url",account.base).put("uid",account.userId).put("token",account.key)
+            .put("name",account.name).put("client",account.client).put("username",account.username)
+        MediaServerHttp(account).use { http -> a.put("capabilities",mediaClient(account,http).capabilities()) }
+        return JSONObject().put("account",a)
+    }
+
+    fun run(input: JSONObject): JSONObject {
+        val query = input.getJSONObject("query")
+        return try { handle(input) } catch(e: MediaServerFailure) {
+            if(query.optBoolean("form")) JSONObject().put("form_error",e.code).put("server_message",e.serverMessage)
+            else JSONObject().put("state","error").put("error",e.code).put("http_status",e.httpStatus)
+        }
+    }
+
+    private fun handle(input: JSONObject): JSONObject {
+        val a = input.getJSONObject("account")
+        val q = input.getJSONObject("query")
+        val action = q.getString("action")
+        val provider = a.getString("provider")
+        if (action=="discover") return discover(q.optBoolean("local"))
+        require(provider in setOf("emby","jellyfin","fnos","plex","xbvr","komga","stash"))
+        if(provider=="plex" && action.startsWith("plex_")) return plex(a,q)
+        val base = if (action in setOf("login", "endpoint"))
+            MediaServerAddressForm.normalize(a.optBoolean("https"), a.getString("host"), a.optString("port"), provider).second.base
+        else a.getString("url")
+        if (action == "endpoint") return JSONObject().put("url", base)
+        val id = a.getString("id")
+        require(id.matches(Regex("[a-zA-Z0-9-]{1,128}")))
+        if (action == "login") {
+            require(!a.has("token"))
+            val previous = a.remove("previous") as? JSONObject
+            if (previous != null) {
+                require(previous.getString("url") == base && previous.getString("provider") == provider &&
+                    previous.getString("id") == id && previous.getString("username") == a.getString("username"))
+                a.put("token", previous.getString("token")).put("uid", previous.getString("uid"))
+            }
+        }
+        val name = a.optString("name").ifBlank { java.net.URI(base).authority }
+        var account = MediaServerAccount(id, name, base, a.optString("token"), provider, a.optString("uid"),
+            a.optString("username").trim(), MediaServerAccount.clientName(a.optString("client")))
+        val emby = provider in setOf("emby","jellyfin","fnos")
+        if (action=="login" && !a.has("token")) {
+            mediaRequire(provider!="plex","Server authentication required")
+            account = if(emby) MediaServerHttp(account).use { EmbyClient(account,it).login(account.username,a.getString("password")) }
+                else account.copy(key=a.optString("password"))
+        }
+        if(emby || provider=="plex") require(account.key.length in 1..4096 && account.key.all { it.code in 33..126 && it.code !in setOf(34,92) })
+        return MediaServerHttp(account).use { http ->
+            val client = mediaClient(account, http)
+            val item = q.optString("scene_id")
+            when (action) {
+                "login" -> {
+                    client.probe()
+                    saved(a,account)
+                }
+                "komga_open", "komga_page" -> {
+                    val (owner,bookId)=KomgaUri.parse(q.getString("uri"),true)
+                    mediaRequire(owner==id && client is KomgaClient,"Book unavailable")
+                    if (action=="komga_open") {
+                        val komga=client as KomgaClient
+                        val detail=komga.book(komga.rawBook(bookId))
+                        mediaRequire(detail.optBoolean("ready") && detail.optString("uri")==q.getString("uri"),"Book unavailable")
+                        detail
+                    } else {
+                        val image=pageBytes(account,http,bookId,q.getInt("page"))
+                        JSONObject().put("page_data",Base64.getEncoder().encodeToString(image))
+                    }
+                }
+                // PCVR_SHARED_MEDIA_ACTIONS
+                "cover", "cover_animation" -> {
+                    val type=q.optString("image_type","Primary")
+                    val width=q.optInt("max_width",q.optInt("width",512)).coerceIn(64,2048)
+                    val bytes=client.readImage(item,type,q.optInt("image_index",q.optInt("index")),
+                        q.optString("image_tag",q.optString("tag")),width) { http.picture(it,8388608) }
+                    JSONObject().put("image",Base64.getEncoder().encodeToString(bytes))
+                }
+                "stream" -> {
+                    val (owner, scene, source) = MediaLibraryUri.identity(q.getString("uri"))
+                    require(owner == id)
+                    val link = client.stream(scene, source)
+                    // A remote path may not inherit a server's credential headers.
+                    val media = if (link.remote) requireNotNull(link.server) else link
+                    require(account.accepts(media.url) && !media.remote)
+                    val c = media.playback
+                    // Keep the authenticated server URL strictly separate. The reader
+                    // disables automatic redirects, cookies and Windows authentication.
+                    val direct = if (link.remote && link.headers.isEmpty() &&
+                        link.url.scheme in setOf("http", "https") && link.url.rawUserInfo == null &&
+                        link.url.rawFragment == null && !link.url.host.isNullOrEmpty() &&
+                        (link.url.host.equals(media.url.host, true) ||
+                            (link.url.host.contains('.') && link.url.host.any { it.isLetter() } &&
+                                !link.url.host.endsWith(".localhost",true) && !link.url.host.endsWith(".local",true))))
+                        link.url.toASCIIString().takeIf { it.length <= 8192 } else null
+                    JSONObject().put("url", media.url.toASCIIString()).put("headers", playbackHeaders(account))
+                        .apply { if (direct != null) put("direct",direct) }
+                        .apply { if(c!=null && provider in setOf("emby","jellyfin")) put("report", JSONObject().put("source",c.mediaSourceId)
+                            .put("session",c.playSessionId).put("item",c.itemId)) }
+                }
+                "report" -> {
+                    val suffix = q.getString("suffix")
+                    require(suffix in setOf("", "/Progress", "/Stopped"))
+                    http.bytes(account.endpoint("Sessions/Playing" + suffix), 65536, q.getJSONObject("body"))
+                    JSONObject()
+                }
+                else -> error("Unknown media action")
+            }
+        }
+    }
+}

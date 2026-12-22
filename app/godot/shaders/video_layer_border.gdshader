@@ -3,9 +3,11 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix, shadows_disabled, fog_disabled;
 #include "res://shaders/video_coordinates.gdshaderinc"
 #include "res://shaders/screen_edge.gdshaderinc"
+uniform vec3 size_shift = vec3(0.0);
 void vertex() {
 	eye_index = int(VIEW_INDEX);
 	media_direction = VERTEX;
+	VERTEX += eye_index == 0 ? -size_shift : size_shift;
 }
 void fragment() {
 	if (near_side(media_direction)) { discard; }

@@ -1,6 +1,8 @@
 extends SceneTree
 const Menu := preload("res://scripts/puzzle/puzzle_photo_menu.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const UiTheme := preload("res://scripts/ui_theme.gd")
+const Handle := preload("res://scripts/eye_move_handle.gd")
 class InlineHost extends Node3D:
 	var photo: Node3D
 	var xr_camera: Camera3D
@@ -15,6 +17,10 @@ class InlineHost extends Node3D:
 	var photo_hands := {"owners":{}}
 	var display := {"preview":false}
 	var test_ray: Variant
+	var eye_move_handle := Handle.new()
+	var gaze_pinch := preload("res://scripts/gaze_pinch.gd").new()
+	var eyes := false
+	func _photo_gaze_mode() -> bool: return eyes
 	func _input_focused() -> bool: return true
 	func _ray(_hand: String) -> Variant: return test_ray
 
@@ -44,6 +50,7 @@ func run() -> void:
 		print("Photo inline renders: %d checks, %d failures" % [checks, failures.size()])
 		quit(0 if failures.is_empty() else 1)
 		return
+	await render_stereo_spread(view, camera)
 	for language in ["en","zh","zh_Hant","ja"]:
 		I18n.use(language)
 		for scene in ["wall","layouts","rows","background-actions","background-actions-saving","background-actions-set","background-actions-error","magazine","archive","reading-order","magazine-rtl","magazine-depth","magazine-portrait","failed"]:
@@ -99,6 +106,48 @@ func run() -> void:
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
 
+func render_stereo_spread(view: SubViewport, camera: Camera3D) -> void:
+	var photo := preload("res://scripts/photo_display.gd").new()
+	photo.history_enabled = false; view.add_child(photo); photo.view_camera = camera
+	photo.gallery.set_mode(4)
+	camera.position = Vector3(0, 0, 5); camera.size = 5
+	# Different colours for every (page, eye) pair expose both a flat four-up
+	# spread and the incorrect shortcut of treating each whole page as one eye.
+	var colours := [[Color.RED, Color.GREEN], [Color.BLUE, Color.YELLOW]]
+	var entries: Array[Dictionary] = []
+	for i in 2:
+		var source := Image.create(600, 400, false, Image.FORMAT_RGB8)
+		source.fill(colours[i][0])
+		source.fill_rect(Rect2i(300, 0, 300, 400), colours[i][1])
+		var path := ProjectSettings.globalize_path(output.path_join("page-%d_SBS.png" % i))
+		source.save_png(path)
+		entries.append({"uri":"file://" + path, "title":path.get_file(), "kind":"image"})
+	for rtl in [false, true]:
+		photo.magazine.right_to_left = rtl
+		if rtl: photo.magazine.reload()
+		else: photo.open_image(entries[0].uri, entries[0].title, entries)
+		var until := Time.get_ticks_msec() + 5000
+		while photo.loading and Time.get_ticks_msec() < until: await create_timer(.01).timeout
+		check(photo.stereo_sbs and not photo.loading and photo.error.is_empty(), "Direct Magazine open honours the SBS filename")
+		photo.finish_transition(); photo._reveal_seconds = 0; photo._placeholder.visible = false
+		photo.material.set_shader_parameter("reveal_progress", 1.0)
+		photo.set_flat_world_pose(Transform3D.IDENTITY)
+		for swapped in [false, true]:
+			if photo.swap_eyes != swapped: photo.toggle_eye_order()
+			for eye in 2:
+				photo.material.set_shader_parameter("test_eye", eye)
+				for frame in 3: await RenderingServer.frame_post_draw
+				var spread := view.get_texture().get_image()
+				var tag := "sbs-rtl%d-swap%d-eye%d" % [int(rtl), int(swapped), eye]
+				spread.save_png(output.path_join(tag + ".png"))
+				for side in 2:
+					var point := Vector3(photo._flat.size.x * (0.5 * side - 0.25), 0, 0)
+					var pixel := spread.get_pixelv(Vector2i(camera.unproject_position(photo.panel.to_global(point))))
+					var expected: Color = colours[1 - side if rtl else side][1 - eye if swapped else eye]
+					check(pixel.is_equal_approx(expected), "%s page %d rendered %s" % [tag, side, pixel])
+	photo.close_image(); photo.free()
+	camera.size = 1.9; camera.position = Vector3(0,.20,2)
+
 func render_spread(view: SubViewport, camera: Camera3D) -> void:
 	const Photo := preload("res://scripts/photo_display.gd")
 	var photo := Photo.new(); photo.history_enabled = false; view.add_child(photo)
@@ -148,6 +197,7 @@ func render_spread(view: SubViewport, camera: Camera3D) -> void:
 
 func render_inline_controls(view: SubViewport, camera: Camera3D, photo: Node3D) -> void:
 	var host := InlineHost.new(); view.add_child(host)
+	host.add_child(host.eye_move_handle)
 	host.photo = photo; host.xr_camera = camera
 	for field in ["photo_menu","recent_menu","music_menu"]:
 		var panel := Node3D.new(); host.add_child(panel); panel.visible = false; host.set(field,panel)
@@ -197,4 +247,70 @@ func render_inline_controls(view: SubViewport, camera: Camera3D, photo: Node3D) 
 	check(not composition.geometry_dirty and composition.active == controls, "Changing picture scale rebuilds native capture bounds")
 	composition.shutdown("fixture_complete")
 	photo.screen_rotation = 0; photo._apply_geometry()
+	await render_gaze_actions(view, host, controls)
 	host.free(); photo.set_screen_scale(1.0)
+
+func render_gaze_actions(view: SubViewport, host: InlineHost, controls: Node3D) -> void:
+	var camera := host.xr_camera
+	var photo := host.photo
+	var dot := host.eye_move_handle
+	var eye := camera.global_position
+	host.eyes = true
+	# Keep the same decoded image in place across layouts. Advancing a wall
+	# animation here would replace it with the thumbnail and hide the panel.
+	photo.gallery.set_process(false)
+	controls.head_pointers["right_hand"] = true
+	controls.eye_pointers["right_hand"] = true
+	controls.HeadDot.unseen["right_hand"] = true
+	photo.set_screen_scale(1.0)
+	photo.set_flat_world_pose(Transform3D.IDENTITY)
+	controls.sync()
+	camera.look_at(controls.global_position)
+	camera.fov = 26
+	for sample in [[0,"zh","default"], [1,"en","default"], [2,"zh","pearl"], [3,"zh_Hant","custom"], [4,"ja","default"]]:
+		var layout: int = sample[0]
+		I18n.use(sample[1]); UiTheme.use(sample[2])
+		photo.gallery.mode = layout; photo.gallery.focus = 0 if layout in [2,3] else -1
+		controls.dismiss(); controls.sync()
+		var ray := [eye, (controls.global_position - eye).normalized()]
+		host.gaze_pinch.ray = ray
+		dot.place(controls, {}, eye, false)
+		var now := Time.get_ticks_msec()
+		controls.sync(now)
+		check(dot.visible and not controls.visible, "Only the move handle shows before dwell in layout %d" % layout)
+		if layout == 0:
+			for frame in 3: await RenderingServer.frame_post_draw
+			view.get_texture().get_image().save_png(output.path_join("gaze-folded.png"))
+		dot.place(controls, {"right_hand":ray}, eye, false)
+		controls.sync(now + Handle.QuickActions.ENTER_MS + Handle.QuickActions.FADE_MS)
+		check(controls.visible and dot.local.is_zero_approx(), "Gaze actions share the central handle in layout %d" % layout)
+		if not controls.visible: continue
+		var target: int = controls.RETURN_TO_WALL if layout in [2,3] else (2 if layout == 4 else controls.ROTATE_LEFT)
+		var action: Dictionary = controls._buttons.filter(func(b): return b.target == target)[0]
+		ray = [eye, (action.node.global_position - eye).normalized()]
+		dot.place(controls, {"right_hand":ray}, eye, false)
+		controls._tip_dwell["right_hand"] = {"target":target, "since":now - controls.TOOLTIP_GAZE_DWELL_MS}
+		controls.update_pointer("right_hand", ray[0], ray[1], true)
+		check(action.hover_marks[0].visible and controls._tooltip.visible, "Layout %d has a rim and translated tip" % layout)
+		for frame in 3: await RenderingServer.frame_post_draw
+		view.get_texture().get_image().save_png(output.path_join("gaze-%d.png" % layout))
+	# Measure and save the full, two-row group in each real capture budget.
+	for low in [false, true]:
+		var capture := preload("res://scripts/menu_composition.gd").new(); host.add_child(capture)
+		capture.configure(host, camera, null, [controls], low, true); capture.set_process(false)
+		capture.update()
+		for frame in 3: await RenderingServer.frame_post_draw
+		var groups := capture.slots.filter(func(slot): return slot.used and not slot.empty and slot.nodes.has(controls._buttons[0].node))
+		check(groups.size() == 1, "Gaze actions use a shared HD plane")
+		if not groups.is_empty():
+			var slot: Dictionary = groups[0]
+			check(controls._buttons.all(func(b): return slot.nodes.has(b.node)), "All gaze buttons on the same HD plane")
+			var px: float = controls.DIAMETER * controls.global_basis.x.length() * slot.raw.size.y / slot.camera.size
+			print("Gaze button diameter in capture (low=",low,"): ",px)
+			check(px >= (85 if low else 125), "Action capture preserves icon detail")
+			slot.raw.get_texture().get_image().save_png(output.path_join("gaze-layer-%s.png" % ("low" if low else "normal")))
+		capture.shutdown("fixture_complete"); capture.free()
+	photo.gallery.mode = 4; photo.gallery.focus = -1
+	photo.gallery.set_process(true)
+	controls.HeadDot.unseen.erase("right_hand")
+	UiTheme.use("default")

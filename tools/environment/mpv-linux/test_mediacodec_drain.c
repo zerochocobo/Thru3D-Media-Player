@@ -19,7 +19,7 @@
 typedef struct { void *data; int size; } AVPacket;
 typedef struct { int id; } AVFrame;
 typedef struct { void *priv_data; } AVCodecContext;
-typedef struct { int unused; } QuestDoviContext;
+typedef struct { int enabled; } QuestDoviContext;
 typedef struct { void *codec; int draining, eos, current_input_buffer; } MediaCodecDecContext;
 typedef struct {
     MediaCodecDecContext *ctx;
@@ -45,6 +45,7 @@ static ssize_t ff_AMediaCodec_dequeueInputBuffer(void *c, int64_t t) { (void)c; 
 static int ff_AMediaCodec_infoTryAgainLater(void *c, ssize_t i) { (void)c; return i == -1; }
 static int quest_dovi_frame(QuestDoviContext *s, AVCodecContext *a, AVFrame *f, int ret) { (void)s; (void)a; (void)f; return ret; }
 static int quest_dovi_packet(QuestDoviContext *s, AVCodecContext *a, AVPacket *p) { (void)s; (void)a; (void)p; return 0; }
+static int quest_fel_delay(QuestDoviContext *s, AVPacket *p, int ret) { (void)s; (void)p; return ret; }
 static int quest_skip_packet(AVCodecContext *a, MediaCodecContext *s, AVPacket *p) { (void)a; (void)s; (void)p; return 0; }
 static void av_packet_unref(AVPacket *p) { p->data = NULL; p->size = 0; }
 static char byte;

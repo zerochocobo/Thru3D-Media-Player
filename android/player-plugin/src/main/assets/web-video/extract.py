@@ -158,9 +158,15 @@ def normalize_manifests(info, ydl):
     """Expand site-supplied master playlists, keeping real metadata and credentials."""
     from yt_dlp.extractor.common import InfoExtractor
     ie = InfoExtractor(ydl)
+    youtube = info.get("extractor_key") == "Youtube"
     formats = []
     for item in info.get("formats", []):
         if item.get("protocol") not in ("m3u8", "m3u8_native") or item.get("has_drm"):
+            formats.append(item)
+            continue
+        # YoutubeIE already expanded the master. Fetching every audio/video
+        # variant again took 22–27 s on Quest 3, even for direct-file playback.
+        if youtube and item.get("manifest_url") and item["manifest_url"] != item["url"]:
             formats.append(item)
             continue
         headers = {**info.get("http_headers", {}), **item.get("http_headers", {})}
@@ -257,9 +263,15 @@ def main():
     # Measured on Quest 3 (2026-10-28): enabling yt-dlp's preprocessed-player cache left a cold
     # YouTube resolution at 22-24 s, so the network round trips dominate; keep upstream's default.
     cache = False
+    # The optional public VR180 retry uses yt-dlp's JS-free client set. It
+    # needs neither the browser session nor a second player JS evaluation.
     options = dict(quiet=True, no_warnings=True, noprogress=True, cachedir=cache,
                    noplaylist=True, skip_download=True, socket_timeout=15, retries=1,
-                   extractor_retries=1, js_runtimes={"quickjs": {"path": quickjs}})
+                   extractor_retries=1, js_runtimes={"quickjs": {"path": quickjs}} if quickjs else {})
+    if not quickjs and not cookies and urlsplit(page).hostname == "www.youtube.com":
+        # The VR180 retry can verify only direct files. Expanding every HLS
+        # variant here took 25–49 s on Quest 3, exhausting its 25 s budget.
+        options["extractor_args"] = {"youtube": {"skip": ["hls", "dash"]}}
     with YoutubeDL(options, auto_init=False) as ydl:
         add_spatial_extractor(ydl)
         ydl.add_default_info_extractors()

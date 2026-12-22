@@ -1,0 +1,191 @@
+# Called with a fresh, already imported Test project by Build-PCVR.ps1.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Stage,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [Parameter(Mandatory)][string]$Engine
+)
+$ErrorActionPreference = 'Stop'
+$metadata = Get-Content -LiteralPath "$Stage\inputs.json" -Raw -Encoding utf8 | ConvertFrom-Json
+if ($metadata.mode -ne 'Test') { throw 'Test project required' }
+$project = Join-Path $Stage 'app\godot'
+$localTools = Join-Path $Stage 'tools'
+New-Item -ItemType Directory -Path $localTools | Out-Null
+# The original generator resolves output relative to its own location.
+$clips = 'Generate-CinemaDesktopTestClips.ps1'
+Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) $clips) -Destination $localTools
+& (Join-Path $localTools $clips) | Out-Null
+& (Join-Path $PSScriptRoot 'New-TestMedia.ps1') -Stage $Stage
+$sample = Join-Path $Stage 'build\output\cinema-desktop-video\samples\synthetic-audio.mp4'
+$rangeSample = Join-Path (Split-Path -Parent $sample) 'pcvr-range.mp4'
+& python -B (Join-Path $PSScriptRoot 'inference.py') --stage $Stage
+if ($LASTEXITCODE) { throw 'PCVR inference build failed' }
+& python -B (Join-Path $PSScriptRoot 'test_inference.py') (Join-Path $Stage 'inference')
+if ($LASTEXITCODE) { throw 'PCVR inference protocol failed' }
+$aiInput = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.wav'
+$aiClip = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
+$aiExtra = @()
+$voice = $null
+try {
+    Add-Type -AssemblyName System.Speech
+    $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+    $english = $voice.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'en-US' } | Select-Object -First 1
+    if ($english) {
+        $voice.SelectVoice($english.VoiceInfo.Name)
+        $voice.SetOutputToWaveFile($aiInput)
+        $voice.Speak('Hello world. This is a test of the video player. The quick brown fox jumps over the lazy dog.')
+        $aiExtra = @('speech')
+    }
+} catch {
+    Write-Output 'PCVR_AI No local English voice. Testing silent PCM.'
+} finally {
+    if ($voice) { $voice.Dispose() }
+}
+$audioArgs = @('-f','lavfi','-i','anullsrc=r=48000:cl=stereo')
+if ($aiExtra.Count) { $audioArgs = @('-i',$aiInput) }
+& ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=960x540:rate=30:duration=20' @audioArgs -t 20 -c:v libx264 -preset ultrafast -c:a aac -ar 48000 -ac 2 -af apad $aiClip
+if ($LASTEXITCODE) { throw 'PCVR speech fixture failed' }
+& python -B (Join-Path $PSScriptRoot '../../app/pcvr/tests/pgs_fixture.py') (Split-Path -Parent $sample) --audit
+if ($LASTEXITCODE) { throw 'PCVR audit fixtures failed' }
+$bindingLog = Join-Path $OutputDirectory 'test_translation_binding.log'
+& $Engine --path $project --headless --xr-mode off --script res://pcvr_tests/test_translation_binding.gd *> $bindingLog
+if ($LASTEXITCODE -or -not (Select-String -LiteralPath $bindingLog -Pattern 'PCVR_KEY_BINDING setup=true wrong_provider=false retained=true')) {
+    throw "Translation provider binding failed. See $bindingLog"
+}
+if ($metadata.revision) {
+    $vaultInputs = @('native/pc-stream','tools/environment/prepare_pc_stream.py','app/pcvr/remote','native/airplay','third_party/airplay','app/pcvr/airplay','tools/pcvr/vault.py','app/pcvr/vault','models/licenses/DepthAnythingV2_Apache-2.0.txt',
+        'android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/FavoritesVault.kt',
+        'android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/FavoritesVaultTasks.kt')
+    $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path.Replace('\','/')
+    $vaultInputs += @(& python -B (Join-Path $PSScriptRoot 'services.py') --inputs)
+    if ($LASTEXITCODE) { throw 'Cannot enumerate shared Kotlin inputs' }
+    & git -c "safe.directory=$repo" -C $repo diff --quiet $metadata.revision -- @vaultInputs
+    if ($LASTEXITCODE) { throw 'Unpinned Kotlin inputs in PCVR test' }
+}
+& python -B (Join-Path $PSScriptRoot 'services.py') (Join-Path $Stage 'inference')
+if ($LASTEXITCODE) { throw 'Kotlin services unavailable' }
+& python -B (Join-Path $PSScriptRoot 'companions.py') --test-host $Stage
+if ($LASTEXITCODE) { throw 'Windows test companions unavailable' }
+& python -B (Join-Path $PSScriptRoot 'test_launcher.py') (Join-Path $Stage 'inference/Thru3D-PCVR.exe')
+if ($LASTEXITCODE) { throw 'Windows child process containment failed' }
+& python -B (Join-Path $PSScriptRoot 'ffmpeg_runtime.py') $Stage
+if ($LASTEXITCODE) { throw 'Windows codec capability check failed' }
+& python -B (Join-Path $PSScriptRoot 'test_airplay.py') $Stage
+if ($LASTEXITCODE) { throw 'Windows AirPlay loopback or samples failed' }
+& python -B (Join-Path $PSScriptRoot 'test_services.py') (Join-Path $Stage 'inference/Thru3D-Services.exe')
+if ($LASTEXITCODE) { throw 'Shared Kotlin rules failed' }
+$oldProfile = $env:APPDATA
+$sceneLog = Join-Path $OutputDirectory 'test_scene.log'
+try {
+    $env:APPDATA = Join-Path $Stage ('scene-profile-' + [Guid]::NewGuid().ToString('N'))
+    & $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 1200 --script res://pcvr_tests/test_scene.gd *> $sceneLog
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $sceneLog -Pattern 'ERROR:|SCRIPT ERROR') -or
+        -not (Select-String -LiteralPath $sceneLog -Pattern '^PCVR_SCENE checks=[1-9][0-9]* failed=false$')) {
+        throw "Scene and prop import failed. See $sceneLog"
+    }
+} finally { $env:APPDATA = $oldProfile }
+& python -B (Join-Path $PSScriptRoot 'vault.py') (Join-Path $Stage 'inference')
+if ($LASTEXITCODE) { throw 'PCVR favorites build failed' }
+$vaultLog = Join-Path $OutputDirectory 'test_vault.log'
+& $Engine --path $project --headless --xr-mode off --max-fps 60 --quit-after 6000 --script res://pcvr_tests/test_vault.gd *> $vaultLog
+if ($LASTEXITCODE -or (Select-String -LiteralPath $vaultLog -Pattern 'ERROR:|SCRIPT ERROR') -or
+    -not (Select-String -LiteralPath $vaultLog -Pattern '^PCVR_VAULT checks=[1-9][0-9]* failures=0$')) {
+    throw "Protected favorites failed. See $vaultLog"
+}
+$previousBackend = $env:THRU3D_PCVR_AI
+try {
+    foreach ($backend in @('auto','cpu')) {
+        $env:THRU3D_PCVR_AI = $backend
+        $log = Join-Path $OutputDirectory "test_inference-$backend.log"
+        & $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 4900 --script res://pcvr_tests/test_inference.gd -- $aiClip @aiExtra *> $log
+        if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'ERROR:|SCRIPT ERROR|ObjectDB instances leaked') -or
+            -not (Select-String -LiteralPath $log -Pattern '^PCVR_INFERENCE checks=[1-9][0-9]* errors=0$')) {
+            throw "PCVR inference ($backend) failed. See $log"
+        }
+        Select-String -LiteralPath $log -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+    }
+} finally {
+    [Environment]::SetEnvironmentVariable('THRU3D_PCVR_AI',$previousBackend,'Process')
+}
+$managementLog = Join-Path $OutputDirectory 'test_cloud_management.log'
+& $Engine --path $project --xr-mode off --headless --quit-after 300 --script res://pcvr_tests/test_cloud_management.gd *> $managementLog
+if ($LASTEXITCODE -or (Select-String -LiteralPath $managementLog -Pattern 'ERROR:|SCRIPT ERROR') -or
+    -not (Select-String -LiteralPath $managementLog -Pattern '^PCVR_MANAGEMENT checks=[1-9][0-9]* failures=0$')) {
+    throw "PCVR cloud management failed. See $managementLog"
+}
+Select-String -LiteralPath $managementLog -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+$keyboardLog = Join-Path $OutputDirectory 'test_windows_input.log'
+& $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 1800 --script res://pcvr_tests/test_windows_input.gd *> $keyboardLog
+if ($LASTEXITCODE -or (Select-String -LiteralPath $keyboardLog -Pattern 'ERROR:|SCRIPT ERROR|ObjectDB instances leaked') -or
+    -not (Select-String -LiteralPath $keyboardLog -Pattern '^PCVR_SYSTEM_INPUT passed=[1-9][0-9]* failed=0$')) {
+    throw "PCVR Windows input regression failed. See $keyboardLog"
+}
+Select-String -LiteralPath $keyboardLog -Pattern '^PCVR_SYSTEM_INPUT' | ForEach-Object { Write-Output $_.Line }
+$networkLog = Join-Path $OutputDirectory 'test_network.log'
+& python -B (Join-Path $PSScriptRoot 'test_network.py') $Engine $project $rangeSample *> $networkLog
+if ($LASTEXITCODE) { throw "PCVR network regression failed. See $networkLog" }
+Select-String -LiteralPath $networkLog -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+$cloudLog = Join-Path $OutputDirectory 'test_cloud.log'
+& python -B (Join-Path $PSScriptRoot 'test_cloud.py') $Engine $project $rangeSample *> $cloudLog
+if ($LASTEXITCODE -or -not (Select-String -LiteralPath $cloudLog -SimpleMatch 'PCVR_CLOUD_OK')) {
+    throw "PCVR cloud regression failed. See $cloudLog"
+}
+Write-Output 'PCVR_CLOUD_OK'
+$oldDecoder = $env:THRU3D_PCVR_DECODER
+try {
+    foreach ($decoder in @('auto','software')) {
+        $env:THRU3D_PCVR_DECODER = $decoder
+        # The player remembers layout, tracks and delay per film. The second round
+        # opens the same clips, so it starts without the first round's choices.
+        if ($decoder -eq 'software') { $env:APPDATA = Join-Path $Stage ('software-profile-' + [Guid]::NewGuid().ToString('N')) }
+        $cases = @('test_decoder','test_web_stream','test_player','test_media','test_narration','test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
+        if ($decoder -eq 'auto') { $cases += @('test_audit','test_log_upload','test_pages','test_depth_pair','test_library','test_recycle','test_seek_depth','test_web_capture','test_web_faults') }
+        if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
+        foreach ($test in $cases) {
+            if ($decoder -eq 'software' -and $test -in @('test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote')) { continue }
+            if ($test -eq 'test_rooms' -and -not (Test-Path -LiteralPath "$project/pcvr/decoder/rooms.gdextension")) { throw "Missing Debug room support" }
+            $log = Join-Path $OutputDirectory "$test-$decoder.log"
+            $options = @('--path',$project,'--xr-mode','off','--audio-driver','Dummy','--position','-2400,-1200',
+                         '--max-fps','60','--quit-after','2400','--script',"res://pcvr_tests/$test.gd",'--',$sample)
+            # The web cases wait for real browser processes to hang, die and return.
+            if ($test -like 'test_web*') { $options[11] = '12000' }
+            if ($test -in @('test_library','test_recycle')) { $options[11] = '6000' }
+            if ($test -eq 'test_seek_depth') {
+                $options[11] = '6000'
+                $options[-1] = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
+            }
+            if ($test -eq 'test_dvd') {
+                $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path
+            }
+            # Codec libraries print harmless notes to stderr. Judge the exit code, the
+            # result line and engine errors, not the stream a line arrived on.
+            $ErrorActionPreference = 'Continue'
+            & $Engine @options *> $log
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            $result = Get-Content -LiteralPath $log -Raw -Encoding utf8
+            $required = switch ($test) {
+                'test_decoder' {'PCVR_DECODER_OK'}
+                'test_web_stream' {'PCVR_WEB_STREAM_OK'}
+                'test_audit' {'PCVR_AUDIT checks=\d+ failed=0'}
+                'test_pages' {'PCVR_PAGES checks=\d+ failures=0'}
+                'test_library' {'PCVR_LIBRARY checks=\d+ failures=0'}
+                'test_recycle' {'PCVR_RECYCLE checks=\d+ failures=0'}
+                'test_seek_depth' {'PCVR_SEEK checks=\d+ failures=0'}
+                'test_web_capture' {'PCVR_CAPTURE checks=\d+ failures=0'}
+                'test_web_faults' {'PCVR_FAULTS checks=\d+ failures=0'}
+                'test_depth_pair' {'PCVR_PAIR passed'}
+                'test_stress' {'PCVR_STRESS switches=30 confirmed=100 errors=0'}
+                default {'PCVR_TEST checks=\d+ failed=false'}
+            }
+            if ($code -ne 0 -or $result -notmatch $required -or
+                $result -match '(?m)^(?:\S+\.exe : )?(?:SCRIPT ERROR|SHADER ERROR|ERROR):|ObjectDB instances leaked') {
+                throw "PCVR $test ($decoder) failed ($code). See $log"
+            }
+            Select-String -LiteralPath $log -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+        }
+    }
+} finally {
+    [Environment]::SetEnvironmentVariable('THRU3D_PCVR_DECODER',$oldDecoder,'Process')
+    $env:APPDATA = $oldProfile
+}

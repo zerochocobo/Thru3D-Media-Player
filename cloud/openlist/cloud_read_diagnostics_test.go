@@ -48,6 +48,26 @@ func TestCloudReadDiagnosticsKeepOnlyBoundedNonAddressMessages(t *testing.T) {
 	}
 }
 
+func TestRefusalCodeKeepsTheProvidersCodeAndNothingBesideIt(t *testing.T) {
+	for body, want := range map[string]string{
+		`<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>Request has expired.</Message><HostId>private.invalid</HostId><EC>0003-00000903</EC></Error>`: "AccessDenied/0003-00000903",
+		`<Error><Code>SignatureDoesNotMatch</Code><StringToSign>GET /private</StringToSign></Error>`:                                                                 "SignatureDoesNotMatch",
+		`{"code":"ExceedMaxConcurrency","message":"private"}`:                                                                                                        "ExceedMaxConcurrency",
+		`<Error><Code>/private/film.mp4</Code></Error>`:                                                                                                              "xml",
+		`{"code":43010,"message":"private"}`:                                                                                                                         "json",
+		`<!DOCTYPE HTML><HTML>private</HTML>`:                                                                                                                        "html",
+		`private words`:                                                                                                                                              "text",
+		``:                                                                                                                                                           "empty",
+	} {
+		if got := refusalCode(errors.New("http request [https://private.invalid/?secret] failure,status:403 response:" + body)); got != want {
+			t.Fatal(got, want)
+		}
+	}
+	if refusalCode(errors.New("dial tcp: private.invalid")) != "" {
+		t.Fatal("an answer that never came has no code")
+	}
+}
+
 func TestPlaybackReadsCountOthersAndTheLastDeliveredEnd(t *testing.T) {
 	mount := "/reads-" + t.Name()
 	first := beginPlaybackRead(mount)

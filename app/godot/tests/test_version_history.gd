@@ -55,6 +55,18 @@ func filters() -> void:
 	var structured := [{"version":"1.0", "date":"2026-11-20", "title":langs,
 		"items":[{"id":"common","text":langs},{"id":"pico","scope":["pico"],"text":langs}]}]
 	check(History.visible_entries(structured, "1.0", "zh_Hant", {"vendor":"quest","channel":"","runtime":""})[0].notes == PackedStringArray(["更新記錄"]), "Traditional Chinese uses its own structured text and shares scope")
+	structured[0].items.append({"id":"youtube-specific","text":langs})
+	var cn_fixture := History.channel_entries(structured, "pico_cn_store")
+	check(cn_fixture[0].items.size() == 2 and structured[0].items.size() == 3, "China store removes only the site-specific item without changing the source")
+	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(History.DATA))
+	var china := History.channel_entries(catalog.entries, "pico_cn_store")
+	check(not JSON.stringify(china).to_lower().contains("youtube"), "China store export contains no site references in any language or historical release")
+	check(History.channel_entries(catalog.entries, "standard") == catalog.entries and JSON.stringify(catalog.entries).to_lower().contains("youtube"), "International release catalog retains original notes")
+	for lang in ["zh", "zh_Hant", "en", "ja"]:
+		var cn := History.visible_entries(catalog.entries, "0.20.7", lang, {"vendor":"pico","channel":"pico_cn_store","runtime":"other"})
+		var global := History.visible_entries(catalog.entries, "0.20.7", lang, {"vendor":"pico","channel":"standard","runtime":"other"})
+		check(not JSON.stringify(cn).to_lower().contains("youtube"), lang + " China store reader hides site references")
+		check(JSON.stringify(global).to_lower().contains("youtube"), lang + " international reader retains site references")
 
 func ray(menu: Menu, target: int) -> void:
 	var buttons := menu._buttons.filter(func(b): return b.target == target)

@@ -1,0 +1,9 @@
+[
+  {"name":"org.vrpassthroughplayer.plugin.PcHost","methods":[
+    {"name":"exchange","parameterTypes":["java.lang.String","java.lang.String","java.lang.String","int","java.lang.String","byte[]"]}
+  ]},
+  {"name":"org.vrpassthroughplayer.plugin.WindowsAirplay","methods":[
+    {"name":"event","parameterTypes":["java.lang.String","java.lang.String"]},
+    {"name":"packet","parameterTypes":["boolean","byte[]","long","int"]}
+  ]}
+]

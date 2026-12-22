@@ -44,7 +44,8 @@ class Gauge extends "res://scripts/seek_overlay.gd":
 		thumb.visible = not locked
 		lock.visible = locked; lock.position.x = origin.position.x
 		lock_backing.visible = locked; lock_backing.position.x = origin.position.x; origin.visible = not locked
-		minimum.text = "%+.0f%%" % span.x; maximum.text = "%+.0f%%" % span.y; detail.text = "0"
+		var endpoint := "%+.0f" if sample.key == "stereo_size" else "%+.0f%%"
+		minimum.text = endpoint % span.x; maximum.text = endpoint % span.y; detail.text = "0"
 		var alpha: float = sample.alpha
 		for i in _surfaces.size():
 			var tint := _colors[i]; tint.a *= alpha

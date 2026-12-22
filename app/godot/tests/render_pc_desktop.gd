@@ -77,6 +77,10 @@ func _render() -> void:
 	await process_frame
 	var path := output
 	DirAccess.make_dir_recursive_absolute(path)
+	if not await _check_sbs(viewport,camera,pc):
+		push_error("PC source SBS geometry / eye order / edge pixels failed")
+		quit(1)
+		return
 	if not await _check_alpha(viewport,pc):
 		push_error("PC stream failed the empty / foreground mask check")
 		quit(1)
@@ -92,8 +96,12 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"]:
+		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"]:
+			pc.profile = 4
+			pc.playing_profile = 4
+			pc.screen.sbs = Desktop.Screen.SBS.FULL if state in ["sbs","sbs-controls"] else Desktop.Screen.SBS.OFF
 			pc._mouse_left = "ax_button" if state=="general-ax" else "trigger_click"
+			pc._stick_y = "arrows" if state=="general-ax" else "wheel"
 			pc._pad = Desktop.Pad.LOCAL if state=="pad-local" else Desktop.Pad.REMOTE if state=="pad-remote" else Desktop.Pad.ABSENT
 			pc.endpoint = {"ip":"192.168.1.10","port":47989}
 			pc.data = {"hosts":[] if state == "empty" else [{"ip":"192.168.1.10","port":47989,"name":"Studio PC","paired":true},{"ip":"192.168.1.15","port":47989,"name":"Living Room","paired":false}],"pin":"1234","name":"Studio PC","apps":[{"id":1,"name":"Desktop"},{"id":2,"name":"Steam Big Picture"}],"running":0}
@@ -153,8 +161,9 @@ func _render() -> void:
 					pc.screen.resize()
 				pc.screen.window_curve = 60.0 if state=="window" else 0.0
 				pc.tab = 0 if state in ["general-ax","general-qiyu"] else ["general","depth","matte","info","window"].find(state)
-				pc.info.values = {"size":"1920 × 1080","codec":"H.264","fps":"60 fps","frames":"59.9 / 59.8 fps",
-					"bitrate":"15.0 Mbps","rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms",
+				var stream: Vector2i = Desktop.Screen.RESOLUTIONS[pc.playing_profile]
+				pc.info.values = {"size":"%d × %d" % [stream.x,stream.y],"codec":"HEVC","fps":"60 fps","frames":"59.9 / 59.8 fps",
+					"bitrate":"%.1f Mbps" % pc.bitrate(pc.playing_profile),"rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms",
 					"link":Desktop.Info.Network.link_text({"transport":"wifi","band":"5","rx_mbps":1200,"rssi_dbm":-49})}
 				pc._panel("settings")
 			elif state == "select":
@@ -168,6 +177,10 @@ func _render() -> void:
 				camera.size = 1.68
 				pc.screen.position.y += .11
 				pc.position.y += .11
+			elif state == "sbs":
+				pc.tab = Desktop.SBS_TAB
+				pc._panel("settings")
+			elif state == "sbs-controls": pc._controls()
 			elif state == "running": pc._panel("apps")
 			elif state not in ["live","stats","controls","pad-local","pad-remote"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
 			if state == "stats":
@@ -243,6 +256,61 @@ func _render() -> void:
 	if passed: print("PC previews and menu composition checks passed")
 	else: push_error("PC controls or selection captured below the desktop")
 	quit(0 if passed else 1)
+
+func _check_sbs(viewport: SubViewport, camera: Camera3D, pc: Node3D) -> bool:
+	var old_size := viewport.size
+	var height := camera.size
+	viewport.size = Vector2i(1920,1080)
+	var screen: Node3D = pc.screen
+	var page := Desktop.Screen.Page.new()
+	var shader := Shader.new()
+	shader.code = Desktop.Screen.Page.SHADER.code.replace("samplerExternalOES","sampler2D").replace(
+		"VIEW_INDEX == VIEW_RIGHT","probe_right").replace("void fragment()", "uniform bool probe_right;\nvoid fragment()")
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	page.material = mat
+	screen.desktop = page
+	screen.material_override = mat
+	screen.show()
+	var passed := true
+	for half in [false,true]:
+		var w := 1920 if half else 3840
+		var side := 120 if half else 240
+		var src := Image.create(w,1080,false,Image.FORMAT_RGBA8)
+		src.fill(Color.RED)
+		src.fill_rect(Rect2i(w/2,0,w/2,1080),Color.GREEN)
+		for i in 2: src.fill_rect(Rect2i(w/4+i*w/2-side/2,420,side,240),Color.WHITE)
+		mat.set_shader_parameter("page",ImageTexture.create_from_image(src))
+		mat.set_shader_parameter("page_size",Vector2(w,1080))
+		screen.pixels = src.get_size()
+		screen.reset_pose(null)
+		camera.size = screen.width*9.0/16
+		for swap in [false,true]:
+			screen.set_sbs(Desktop.Screen.SBS.HALF if half else Desktop.Screen.SBS.FULL,swap)
+			if not is_equal_approx(screen.size.aspect(),16.0/9): passed = false
+			for right in [false,true]:
+				mat.set_shader_parameter("probe_right",right)
+				for frame in 3: await RenderingServer.frame_post_draw
+				var image := viewport.get_texture().get_image()
+				var expected := Color.GREEN if right != swap else Color.RED
+				for x in [0,180,1919]:
+					if image.get_pixel(x,200) != expected: passed = false
+				var width := 0
+				var rows := 0
+				for x in 1920:
+					if image.get_pixel(x,540).b > .5: width += 1
+				for y in 1080:
+					if image.get_pixel(960,y).b > .5: rows += 1
+				print("PC SBS ",w," swap=",swap," right=",right," patch=",width,"x",rows," passed=",passed)
+				if absi(width-240)>2 or absi(rows-240)>2: passed = false
+	screen.set_sbs(Desktop.Screen.SBS.OFF,false)
+	if mat.get_shader_parameter("stereo") or mat.get_shader_parameter("swap_eyes"): passed = false
+	screen.desktop = null
+	screen.material_override = null
+	screen.hide()
+	viewport.size = old_size
+	camera.size = height
+	return passed
 
 func _check_alpha(viewport: SubViewport, pc: Node3D) -> bool:
 	# Use the real page shader with a desktop 2D sampler in place of Android OES.
@@ -357,27 +425,25 @@ func _check_shortcut_layers(camera: View, pc: Node3D, capture: Node) -> bool:
 		if not button.is_visible_in_tree(): return false
 		camera.ray = [Vector3.ZERO,button.global_position.normalized()]
 		pc._screen_hover(110,false)
-		if not button._tooltip or not button._tooltip.visible: return false
+		if button._buttons.size()!=2 or not button._tips.is_empty() or (button._tooltip and button._tooltip.visible): return false
 		capture.update()
 		await process_frame
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var layers: Array = capture.slots.filter(func(s): return s.used and not s.empty)
-		if capture.active != button or layers.size()!=2 or capture.layer_reservation()!=5: return false
+		if capture.active != button or layers.size()!=1 or capture.layer_reservation()!=5: return false
 		var face: Node = button._buttons.front().node
 		var icon: Node = face.get_children().filter(func(n): return n is MeshInstance3D).front()
-		var text: Label3D = button._tooltip.get_child(0)
-		# Keep the smaller disc independent of the original ray target and caption size.
+		var keyboard: Node = button._buttons[1].node
+		# Both icon-only discs keep the original menu's generous ray target.
 		var distance := camera.global_position.distance_to(button.global_position)
 		var diameter: float = face.mesh.size.y * face.global_basis.y.length() / distance
 		if diameter < .033 or diameter > .039: return false
 		if not button._buttons.front().rect.size.is_equal_approx(Vector2(.08,.08)): return false
-		if text.font_size * text.pixel_size * text.global_basis.y.length() < .02 * distance: return false
+		if keyboard.mesh.size != face.mesh.size or button._buttons.front().rect.intersects(button._buttons[1].rect): return false
 		for slot in layers:
 			if not slot.companion or not slot.hole.visible or slot.nodes.has(pc.screen): return false
-			if slot.tooltip:
-				if not slot.nodes.has(button._tooltip) or not slot.nodes.has(text): return false
-			elif not slot.nodes.has(face) or not slot.nodes.has(icon): return false
+			if slot.tooltip or not slot.nodes.has(face) or not slot.nodes.has(icon) or not slot.nodes.has(keyboard): return false
 			var image: Image = slot.raw.get_texture().get_image()
 			var bounds := image.get_used_rect()
 			if not bounds.has_area(): return false

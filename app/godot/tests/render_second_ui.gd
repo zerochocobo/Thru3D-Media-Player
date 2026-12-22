@@ -27,6 +27,10 @@ static func photo_state() -> Dictionary:
 		"can_save_pictures":true, "comic_supported":true, "portrait_available":true, "depth_available":true,
 		"watch_available":true, "hand_lock_available":true, "splat_available":true}
 
+static func magazine_state() -> Dictionary:
+	return photo_state().merged({"layout":4, "archive_mode":true, "magazine_pages":2, "stereo":true,
+		"title":"017_SBS.png", "portrait_available":false, "depth_available":false}, true)
+
 static func extra_actions() -> Dictionary:
 	return {"audio_play_during_video":true, "audio_active":true, "audio_title":"海岸 · Coastline",
 		"audio_current":"coastline", "audio_paused":false, "danmaku_transparency":15.0,
@@ -42,6 +46,9 @@ static func listening_state() -> Dictionary:
 		"listening_model": "moonshine", "listening_source": "ja", "listening_target": "zh-Hans", "listening_auto_start": "missing",
 		"listening_detail_caption": I18n.t("Audio processed · %d s ahead") % 12 + "\n" + I18n.t("Upcoming · %d original / %d translated") % [15, 12],
 		"subtitle_task_supported": true, "subtitle_options": []})
+
+static func stereo_state() -> Dictionary:
+	return video_state().merged({"geometry":1, "stereo":true, "stereo_size":12, "stereo_focus_mode":2, "stereo_focus":1.5}, true)
 
 static func video_state() -> Dictionary:
 	return {"media_details":{"video_stream":{"width":3840, "height":2160, "fps":"23.976"}},
@@ -106,10 +113,10 @@ func start() -> void:
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(view)
 	view.add_child(camera)
-	library.experience._catalog.clear()
 	library.catalog = book
 	library.settings_provider = func(): return {ThemeColors.KEY: ThemeColors.current}
 	camera.add_child(library)
+	while library.experience.preparing(): await process_frame
 	library.set_process(false)
 	library.attach_platform(platform)
 	library.toggle()
@@ -127,6 +134,14 @@ func start() -> void:
 			if palette == "defaults": library.ui_prefs.apply_theme(ConfigFile.new())
 			library.section = Library.Section.RECENT
 			library.load_view_mode("grid")
+			for language in (["zh", "zh_Hant", "en", "ja"] if palette == "defaults" else ["zh"]):
+				I18n.use(language)
+				library.collections.switch_tab(Library.Collections.GUIDE)
+				await grab(palette + "-" + layout + "-guide-" + language)
+				library._activate(Library.StartPage.OPEN)
+				await grab(palette + "-" + layout + "-sources-" + language)
+			I18n.use("zh")
+			library.collections.switch_tab(0)
 			library.refresh()
 			await settle()
 			var n := 0
@@ -234,6 +249,18 @@ func player(palette: String) -> void:
 			await grab(palette + "-" + layout + "-video-chapter")
 			camera.fov = 64
 			p.position.y = -0.44
+			var immersive := video_state().merged({"geometry":1, "stereo":true, "recenter_with_head":true}, true)
+			p.state_provider = func(): return immersive
+			p._activate(p.SCREEN_SETTINGS)
+			p._activate(p.VR_RECENTER_GROUP)
+			await grab(palette + "-" + layout + "-recenter")
+			p._reset_navigation()
+			p.state_provider = stereo_state
+			p.section = 1
+			p._adjustment = "stereo_view"
+			p.refresh()
+			await grab(palette + "-" + layout + "-stereo-size")
+			p._reset_navigation()
 			p.state_provider = listening_state
 			p._subtitle_open = true
 			p._set_subtitle_detail("listening")
@@ -329,6 +356,12 @@ func photo() -> void:
 		camera.fov = 46
 		p._activate(p.PHOTO_LAYOUT)
 		await grab("defaults-" + layout + "-photo-layout")
+		p._reset_navigation()
+		p.state_provider = magazine_state
+		p.refresh()
+		p._activate(p.MODE)
+		await grab("defaults-" + layout + "-magazine-sbs")
+		p.state_provider = photo_state
 		p.position.y = -0.04
 	p.free()
 

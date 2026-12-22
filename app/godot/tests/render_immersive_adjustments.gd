@@ -85,7 +85,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("instructions_%s.png" % language)) == OK, "Render fixed instructions " + language)
 		var shown := "\n".join(library.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		for title in ["Horizontal position", "Vertical position", "Depth / zoom", "Stereo horizontal alignment", "Reset VR adjustments"]:
+		for title in ["Horizontal position", "Vertical position", "Depth / zoom", "Stereo size −", "Stereo size +", "Reset VR adjustments"]:
 			check(shown.contains(I18n.t(title)), "Fixed instruction visible " + language + " " + title)
 		var Page := Library.ControlsPage
 		var rows: Array = library._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
@@ -95,11 +95,13 @@ func _run() -> void:
 		library.visible = false; menu.visible = false
 		for key in Controls.TITLES:
 			var meter := Controls.new()
-			meter.show_feedback(key, -7.75 if key == "stereo_horizontal" else -.125, "movie", 1000)
+			meter.show_feedback(key, -12.0 if key == "stereo_size" else (-7.75 if key == "stereo_horizontal" else -.125), "movie", 1000)
 			feedback = meter.feedback_snapshot("movie", 1000); overlay.refresh()
 			await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			var gauge: Node3D = overlay.rows[0]
-			check(overlay.visible and gauge.clock.text.contains(I18n.t(Controls.TITLES[key])) and gauge.clock.text.contains("%"), "Gauge identifies active metric and value " + language + key)
+			check(overlay.visible and gauge.clock.text.contains(I18n.t(Controls.TITLES[key])) and gauge.clock.text.contains("%") == (key != "stereo_size"), "Gauge identifies active metric and value " + language + key)
+			if key == "stereo_size":
+				check(gauge.clock.text.ends_with("-12") and gauge.minimum.text == "-50" and gauge.maximum.text == "+50", "Size uses signed steps without percent signs " + language)
 			check(gauge.clock.get_aabb().size.x <= gauge.WIDTH + .01, "Localized gauge caption fits " + language + key)
 			check(gauge.thumb.position.x < gauge.origin.position.x and gauge.fill.visible, "Negative adjustment fills left of zero")
 			check(view.get_texture().get_image().save_png(output.path_join("gauge_%s_%s.png" % [language, key])) == OK, "Render live gauge " + language + key)

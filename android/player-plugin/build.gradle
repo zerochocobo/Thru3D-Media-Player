@@ -263,6 +263,8 @@ dependencies {
     // Debug Activity subclasses GodotActivity. The matching Godot export template
     // supplies Fragment 1.8.6; compile only, never package another host framework.
     debugCompileOnly 'androidx.fragment:fragment:1.8.6'
+    // Only the isolated hybrid export adds this library to the APK.
+    debugCompileOnly 'com.meta.metavrx.util:util:1.0.0'
     // @Keep on classes native code calls. Debug got it through Fragment only, so Release did not compile.
     compileOnly 'androidx.annotation:annotation:1.11.0'
 }

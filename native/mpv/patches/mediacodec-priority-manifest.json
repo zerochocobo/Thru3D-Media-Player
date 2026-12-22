@@ -1,13 +1,13 @@
 {
   "purpose": "MediaCodec KEY_PRIORITY option for real-time video decoding",
-  "dovi_patch_sha256": "2288b7b19fad121154c952566a491b03a55ccb5d3160217ef613d0e58dc14562",
+  "dovi_patch_sha256": "58800604c17b86afca91c4ade990ee45906fcb938f5b64dde29bfe5552455ff4",
   "base_files_sha256": {
-    "libavcodec/mediacodecdec.c": "5e6011fcee888fb77cc43478bead9a5fedd9f627d599579b700baae4151a20a4"
+    "libavcodec/mediacodecdec.c": "fb2ec1c18b7f91c47560bc39f8bfc3fbfe285187f99aa15cc8b40a949bf5f0d6"
   },
   "patched_files_sha256": {
-    "libavcodec/mediacodecdec.c": "9694eccdaa9ae8a07f6c86fc20168c99e1b1ecd102255c1f8e5823a11919dfa9"
+    "libavcodec/mediacodecdec.c": "f2e29a4746f4046b117243d09e1fe51f3a428a5bcf410d6d6d71585bf5fead44"
   },
-  "patch_sha256": "df1b36c3dcdf97ce273f0ef13adffe3d565c99ce8f94334acb1533f6b271ee11",
+  "patch_sha256": "0add5efaf23d36398bc38d400e749765bbbfb0cd17a83d7750310f2c9171181f",
   "inputs_sha256": {
     "tools/environment/mpv-linux/create_mediacodec_priority_patch.py": "7505873763c6a84c94e1d5b3ef52913813cc276b85b5edfd3e55183d6039678e"
   },

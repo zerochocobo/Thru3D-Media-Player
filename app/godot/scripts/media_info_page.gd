@@ -225,6 +225,20 @@ static func video_bar_caption(state: Dictionary) -> String:
 	if not resized and not rate_changed: return original
 	return original + "   →   " + _bar_format(width, height, output, per_eye)
 
+static func _dv_profile(details: Dictionary) -> int:
+	var value := number(details.get("dolby_vision_profile"))
+	return int(value) if value >= 1 and value <= 127 and value == floor(value) else 0
+
+static func _dv_layer(state: Dictionary) -> String:
+	var details := dict(state.get("media_details"))
+	if _dv_profile(details) != 7: return ""
+	# Only a successful residual draw on this very image confirms FEL use.
+	var applied: Variant = dict(state.get("shown_picture")).get("fel_composited")
+	if applied is bool and applied: return I18n.t("Applied")
+	if details.get("dolby_vision_el_type") == "MEL": return I18n.t("No picture residual")
+	if applied is bool or is_same(details.get("fel_enabled"), false): return I18n.t("Base layer only")
+	return I18n.t("Unconfirmed")
+
 static func video_page(state: Dictionary) -> Dictionary:
 	var details := dict(state.get("media_details"))
 	var stream := dict(details.get("video_stream"))
@@ -235,6 +249,11 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var duration_ms := int(number(state.get("duration_ms", 0)))
 	var size := number(details.get("file_size"))
 	var hdr := Facts.hdr_name(details)
+	var profile := _dv_profile(details)
+	if profile:
+		hdr = "Dolby Vision P%d" % profile
+		var el := clean(details.get("dolby_vision_el_type"), 12)
+		if profile == 7 and el in ["FEL", "MEL"]: hdr += " " + el
 	var layout := "2D"
 	if bool(state.get("frame_sequential", false)): layout = "FS3D"
 	elif bool(state.get("stereo", false)): layout = I18n.t("Top and bottom 3D" if bool(state.get("top_bottom", false)) else "Side by side 3D")
@@ -265,6 +284,7 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var mask_fps := number(state.get("alpha_mask_fps", 0))
 	var playing := card(I18n.t("Now playing"), [
 		[I18n.t("Shown at"), shown_text], [I18n.t("Decoding"), decoding],
+		[I18n.t("Enhancement layer"), _dv_layer(state), "dv_layer"],
 		[I18n.t("Position"), position_text(state), "position"], [I18n.t("2D to 3D"), depth],
 		# What the matting model manages, beside the limit the user set: frames between two masks mix them.
 		[I18n.t("Cut-out rate"), "%d FPS" % roundi(mask_fps) if mask_fps >= 1.0 else ""]])
@@ -285,6 +305,7 @@ static func video_page(state: Dictionary) -> Dictionary:
 		var summary := audio_summary(details if current else {}, track)
 		audio_lines.append({"line": _track_text(track, [summary]), "summary": summary, "current": current})
 	if audio_tracks.size() > TRACKS: audio_lines.append({"line": I18n.t("%d more") % (audio_tracks.size() - TRACKS)})
+	if str(details.get("audio_output", "")) == "null": audio_lines.append({"line": I18n.t("No sound output · restart the headset")})
 	var current_subtitle := int(number(state.get("subtitle_track", 0)))
 	var subtitle_lines: Array = []
 	var subtitle_tracks := list(details.get("subtitle_tracks")).filter(func(track): return track is Dictionary and int(number(track.get("id", 0))) > 0)
@@ -308,6 +329,7 @@ static func video_page(state: Dictionary) -> Dictionary:
 ## The text of a row the menu keeps up to date without drawing the page again.
 static func live_text(state: Dictionary, key: String) -> String:
 	if key == "position": return position_text(state)
+	if key == "dv_layer": return _dv_layer(state)
 	return NetworkStats.text(dict(state.get("network")), key)
 
 static func position_text(state: Dictionary) -> String:

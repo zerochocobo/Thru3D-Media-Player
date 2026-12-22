@@ -97,7 +97,7 @@ func _open(slot: int, head: Transform3D) -> void:
 		else [Vector3(0.75, 0.47, -1.21), Vector3(-0.75, 0.47, -1.21), Vector3(0, 0.75, -1.30)][slot - 1]
 	# Panoramic slots share a fixed group layout. A newly opened flat window uses
 	# the current viewer, even if another window keeps an older group anchor alive.
-	var placement: Transform3D = anchor if window.panorama else level_head(head)
+	var placement: Transform3D = head if window.following_head() else (anchor if window.panorama else level_head(head))
 	window.global_transform = placement * Transform3D(Basis.looking_at(offset.normalized()), offset.normalized() * 1.5)
 	window.crop_basis = _default_basis()
 	window.requested.connect(_action)
@@ -237,11 +237,11 @@ func press(hand: String, action: String, ray: Variant, pose: Variant, head: Vari
 	if selecting > 0: return true
 	if not target.is_empty() and target.body and pose is Transform3D and head is Transform3D:
 		var window: Node3D = windows[target.slot]
-		window.global_basis = Move.face_viewer(window.global_position, head)
+		window.global_basis = Move.face_viewer(window.global_position, head, window.following_head())
 		var point: Variant = window.plane_point(ray[0], ray[1])
 		var anchor_point: Vector3 = window.to_global(point) if point is Vector3 else window.global_position
 		return movement.begin(hand, action, pose, [{"node": window, "kind": "detail", "pose": window.global_transform,
-			"key": "pip_%d" % target.slot, "upright_facing": true}], anchor_point, head)
+			"key": "pip_%d" % target.slot, "upright_facing": true}], anchor_point, head, window.following_head())
 	return false
 
 ## The dot under a window's bar was pinched (eye_move_handle.gd): the window follows the hand's ray
@@ -249,9 +249,9 @@ func press(hand: String, action: String, ray: Variant, pose: Variant, head: Vari
 func begin_dot_move(window: Node3D, hand: String, pose: Transform3D, head: Transform3D, local: Vector3) -> bool:
 	if windows.get(window.slot) != window or selecting > 0 or capturing(): return false
 	_raise(window.slot)
-	window.global_basis = Move.face_viewer(window.global_position, head)
+	window.global_basis = Move.face_viewer(window.global_position, head, window.following_head())
 	if not movement.begin(hand, "trigger_click", pose, [{"node": window, "kind": "detail", "pose": window.global_transform,
-		"key": "pip_%d" % window.slot, "upright_facing": true}], window.to_global(local), head): return false
+		"key": "pip_%d" % window.slot, "upright_facing": true}], window.to_global(local), head, window.following_head()): return false
 	movement.capture["dot"] = true
 	return true
 

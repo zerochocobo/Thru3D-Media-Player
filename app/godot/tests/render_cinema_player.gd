@@ -33,6 +33,7 @@ func _start_player() -> bool:
 		quit(2); return false
 	var config := ConfigFile.new()
 	config.set_value("appearance", "background", "dark"); config.set_value("ui", "language", "en")
+	if OS.get_cmdline_user_args().has("modern"): config.set_value("ui", "layout", "modern")
 	config.save(output.path_join("settings.cfg"))
 	viewport = SubViewport.new(); viewport.size = Vector2i(1440, 960)
 	viewport.own_world_3d = true; viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -170,7 +171,7 @@ func _run() -> void:
 		I18n.use(language); _background_page()
 		main.rays.clear(); main._update_controller_feedback(0.01)
 		await _shot("03-background-page-" + language)
-	await _check_menu_occlusion()
+	await _check_menu_occlusion(main.recent_menu, main.recent_menu.FOLLOW, "04-menu")
 	I18n.use("en")
 	_close_menus(); main._show_player_menu()
 	main.player_menu._adjustment = "screen"; main.player_menu.refresh(); main._place_menu(main.player_menu, true)
@@ -246,14 +247,15 @@ func _close_menus() -> void:
 		if menu: menu.dismiss()
 	main.player_menu = main.video_menu
 
-func _check_menu_occlusion() -> void:
-	var menu: Node3D = main.recent_menu
-	var controls: Array = menu._buttons.filter(func(button): return button.target == menu.FOLLOW)
-	check(not controls.is_empty(), "Lower-left library footer has a production control")
+func _check_menu_occlusion(menu: Node3D, target: int, label: String) -> void:
+	var controls: Array = menu._buttons.filter(func(button): return button.target == target)
+	check(menu.visible and menu.scene_overlay and not controls.is_empty(), label + " has a protected control")
 	if controls.is_empty(): return
 	var point: Vector3 = controls[0].node.global_position
 	var pixel := Vector2i(main.xr_camera.unproject_position(point).round())
-	var reference := await _shot("04-menu-unobstructed")
+	check(Rect2i(Vector2i.ZERO, viewport.size).has_point(pixel), label + " button in view", pixel)
+	if not Rect2i(Vector2i.ZERO, viewport.size).has_point(pixel): return
+	var reference := await _shot(label + "-unobstructed")
 	var blocker := MeshInstance3D.new()
 	blocker.mesh = QuadMesh.new(); blocker.mesh.size = Vector2(.3, .3)
 	var material := StandardMaterial3D.new()
@@ -262,15 +264,21 @@ func _check_menu_occlusion() -> void:
 	blocker.material_override = material
 	viewport.add_child(blocker)
 	blocker.global_transform = Transform3D(main.xr_camera.global_basis, main.xr_camera.global_position.lerp(point, .6))
+	# Capture the automatic policy before touching it, then disable it for the control.
+	var protected := await _shot(label + "-occlusion-fixed")
+	var eye: Vector3 = main.xr_camera.global_position
+	if target != menu.FOLLOW: # Follow can be disabled for fixed screens.
+		check(menu.ray_hit(eye, eye.direction_to(point)).get("target") == target, label + " ray reaches button through mesh")
+	var enabled: bool = menu.scene_overlay
 	menu.set_scene_overlay(false)
-	var obstructed := await _shot("04-menu-occlusion-control")
-	menu.set_scene_overlay(true)
-	var protected := await _shot("04-menu-occlusion-fixed")
+	var obstructed := await _shot(label + "-occlusion-control")
+	check(not menu.scene_overlay, label + " control frame has depth testing enabled")
+	menu.set_scene_overlay(enabled)
 	var before := reference.get_pixelv(pixel)
 	check(Vector3(before.r, before.g, before.b).distance_to(Vector3(obstructed.get_pixelv(pixel).r, obstructed.get_pixelv(pixel).g, obstructed.get_pixelv(pixel).b)) > .2,
-		"Opaque foreground reproduces lower-left menu occlusion with protection disabled")
+		label + " opaque foreground blocks this button with protection disabled")
 	check(Vector3(before.r, before.g, before.b).distance_to(Vector3(protected.get_pixelv(pixel).r, protected.get_pixelv(pixel).g, protected.get_pixelv(pixel).b)) < .03,
-		"Cinema overlay preserves the actual lower-left footer pixels through foreground geometry")
+		label + " button pixels survive foreground geometry")
 	blocker.free()
 
 func _prepare_cinema_capture() -> void:

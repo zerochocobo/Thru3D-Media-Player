@@ -50,6 +50,13 @@ inline bool needs_sdr_color_conversion(std::string_view transfer, bool dolby_pro
 // first frame arrives, so refusing such a frame froze every seek back to the start.
 // They are shown as zero.
 inline int64_t shown_pts_us(int64_t pts_us) { return pts_us < 0 ? 0 : pts_us; }
+// A file opened from the beginning is told to start precisely at 0, for MP4 edit lists. MPEG-TS has no
+// index: mpv then searches it by time, jumping between its tail and head a dozen times, and lands past
+// the first keyframe, so the picture began at the second one, seconds in (0.20.6). Reading
+// from the first packet is already the beginning.
+inline bool reads_from_first_packet(std::string_view file_format, int start_ms) {
+    return start_ms == 0 && file_format == "mpegts";
+}
 inline double shown_position(double seconds) { return seconds < 0 ? 0.0 : seconds; }
 
 inline bool can_export_decoder_image(bool requested, bool redraw, int rotation,

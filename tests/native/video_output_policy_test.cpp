@@ -115,6 +115,10 @@ int main() {
     check_opening_seek_wait();
     check_busy_server_retry();
     // A frame just before zero is shown at zero instead of being refused.
+    // a transport stream opened from the beginning; a resume point still needs its seek.
+    assert(quest::reads_from_first_packet("mpegts", 0) && !quest::reads_from_first_packet("mpegts", 1500));
+    assert(!quest::reads_from_first_packet("mov,mp4,m4a,3gp,3g2,mj2", 0) && !quest::reads_from_first_packet("hls", 0) &&
+           !quest::reads_from_first_packet("", 0));
     assert(quest::shown_pts_us(-66733) == 0 && quest::shown_pts_us(0) == 0 && quest::shown_pts_us(33367) == 33367);
     assert(quest::shown_position(-0.066733) == 0.0 && quest::shown_position(291.9) == 291.9);
     // A seek read with the old playing intent still arms; Godot's pause follows it.

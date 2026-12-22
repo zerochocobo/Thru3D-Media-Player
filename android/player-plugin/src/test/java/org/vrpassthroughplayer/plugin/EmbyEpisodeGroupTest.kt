@@ -23,6 +23,9 @@ class EmbyEpisodeGroupTest {
             }
             assertEquals(837, detail().getInt("episode_number"))
             assertFalse(detail("jellyfin").has("episode_number"))
+            raw.put("IsMissing", true)
+            assertTrue(detail().getBoolean("unavailable"))
+            raw.remove("IsMissing")
             raw.put("ParentIndexNumber", 0)
             assertFalse(detail().has("episode_number"))
             raw.put("ParentIndexNumber", 1).put("Type", "Movie")
@@ -88,6 +91,31 @@ class EmbyEpisodeGroupTest {
             assertThrows(MediaServerFailure::class.java) { client.episodeGroup(request(0)) }
             assertThrows(MediaServerFailure::class.java) { client.episodeGroup(request(4001)) }
             assertEquals(1, calls.size)
+        }
+    }
+
+    @Test fun playbackReadsShortSeasonsWithoutThePickerThresholdOrLibrarySort() {
+        season(listOf(2, 1, 4)) { client, calls ->
+            val data = client.browse(request(1).put("mode", "episode_queue").put("sort", "random").put("q", "old search"))
+            assertEquals(setOf(1, 2, 4), data.getJSONArray("entries").objects().map { it.getInt("episode_number") }.toSet())
+            assertEquals(-1, data.getInt("next_offset"))
+            assertEquals("/emby/Shows/series/Episodes", calls.single().path)
+            assertTrue(calls.single().query.contains("SeasonId=season"))
+            assertFalse(calls.single().query.contains("SortBy") || calls.single().query.contains("SearchTerm"))
+        }
+    }
+
+    @Test fun playbackCursorCountsSkippedRowsAndReachesTheEndOfLongSeasons() {
+        season((1..205).toList()) { client, calls ->
+            val page = client.browse(request(1).put("mode", "episode_queue"))
+            val entries = page.getJSONArray("entries").objects()
+            assertEquals(198, entries.size)
+            assertFalse(entries.any { it.getInt("episode_number") in 52..53 })
+            assertEquals(200, page.getInt("next_offset"))
+            val tail = client.browse(request(2).put("mode", "episode_queue").put("start_index", page.getInt("next_offset")))
+            assertEquals((201..205).toList(), tail.getJSONArray("entries").objects().map { it.getInt("episode_number") })
+            assertEquals(-1, tail.getInt("next_offset"))
+            assertTrue(calls.last().query.contains("StartIndex=200"))
         }
     }
 }

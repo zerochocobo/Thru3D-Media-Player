@@ -69,7 +69,7 @@ func _draw_top_navigation() -> bool:
 	set_meta("ui_rendered", LayoutPrefs.MODERN)
 	set_meta("menu_capture_region", "modern-library")
 	# Keep the full host backdrop. The shared path controls reach its top inset.
-	var items: Array = NAV_ORDER
+	var items: Array = _navigation_items()
 	if not Distribution.web_browser_enabled(): items = items.filter(func(item): return item != Section.WEB)
 	Chrome.navigation(self, items, _reminder_version(), PlatformMethods.supports(platform, "dlna_receiver_enable"))
 	if _feature_page(): _banner = Chrome.feature(self, _resume_row())

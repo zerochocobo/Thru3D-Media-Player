@@ -461,7 +461,7 @@
   },
   {
     "id": "yt-dlp",
-    "name": "yt-dlp 2026.11.23.232705 / EJS 0.8.0",
+    "name": "yt-dlp 2026.12.18.232715 / EJS 0.9.0",
     "license": "Unlicense / ISC / MIT",
     "assets": [
       "web-video/RUNTIME-NOTICE.txt",

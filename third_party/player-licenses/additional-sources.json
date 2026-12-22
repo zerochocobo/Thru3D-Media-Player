@@ -212,10 +212,10 @@
     },
     {
       "path": "web-video/NOTICE.ejs.txt",
-      "source": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp",
-      "sha256": "f973b327a7897dc56ef2c78322ecae0d24b36ac65ffb03aa39632e34c6f38ee3",
-      "archive_sha256": "e51e69e89489f199530f13d32a4342da3ddb2cf34842f364603a066db05afbf3",
-      "component": "yt-dlp-ejs 0.8.0"
+      "source": "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp",
+      "sha256": "a52bd5213e734bc5dcde4b4a910024d99f66c36d8210bd37bdae97ef38de2dcf",
+      "archive_sha256": "b43bcfe4fd430f7439fb9ad2bc01d5d0ea70846683166c22a9ccf5603f880d3b",
+      "component": "yt-dlp-ejs 0.9.0"
     },
     {
       "path": "player-licenses/java/slf4j-api-1.7.36.txt",

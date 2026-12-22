@@ -81,34 +81,53 @@ static func media_line(button: Dictionary) -> void:
 	button.thumbnail_placeholder.position.x = preview.position.x
 
 ## Recent rows can have their privacy fields stripped. Use bundled artwork only.
-## The shortcut opens a row through the same selection and playback policy as its tile.
-static func feature(menu: Node3D, row: Dictionary) -> Dictionary:
-	var cover := MeshInstance3D.new()
-	var size := Vector2(1.29, 0.265)
+static func cover(menu: Node3D, y: float, height: float, art: Texture2D = null) -> void:
+	var surface := _artwork(menu, Vector2(1.29, height), art if art else Landscape, 1 if art else 0)
+	surface.position = Vector3(0.135, y, 0.002)
+	menu.add_child(surface)
+	menu._decorations.append(surface)
+
+static func _artwork(menu: Node3D, size: Vector2, picture: Texture2D, style: int) -> MeshInstance3D:
+	var surface := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
 	mesh.size = size
-	cover.mesh = mesh
-	cover.position = Vector3(0.135, 0.2475, 0.002)
-	cover.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	surface.mesh = mesh
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var material := ShaderMaterial.new()
 	material.shader = Banner
-	material.render_priority = 11
-	material.set_shader_parameter("panorama", Landscape)
-	material.set_shader_parameter("panel", menu.TILE)
+	material.render_priority = 12 if style == 2 else 11
+	material.set_shader_parameter("panorama", picture)
+	material.set_shader_parameter("artwork", style)
+	material.set_shader_parameter("panel", menu.UiTheme.color("hud_outline") if style else menu.TILE)
 	material.set_shader_parameter("surface_size", size)
-	cover.material_override = material
-	menu.add_child(cover)
-	menu._decorations.append(cover)
-	var heading: Label3D = menu._label("", Vector3(-0.451, 0.297, 0.005), menu.TEXT_PAGE_TITLE)
-	heading.font = menu.ui_bold_font()
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	heading.render_priority = 13
-	var width := 0.305
-	for title in ["Continue watching", "Browse files"]:
-		width = maxf(width, menu.text_width(I18n.t(title), menu.TEXT_BODY) + 0.124)
-	menu._button(FEATURE, "", Vector2(-0.451 + width * 0.5, 0.198), Vector2(width, 0.073), true, "", true)
-	var elapsed: Label3D = menu._label("", Vector3(-0.451 + width + 0.09, 0.198, 0.005), menu.TEXT_BODY)
-	elapsed.render_priority = 15
+	surface.material_override = material
+	return surface
+
+static func picture_action(menu: Node3D, target: int, title: String, picture: Texture2D, center: Vector2, enabled := true) -> Dictionary:
+	var size := Vector2(0.634, 0.295)
+	menu._button(target, title, center, size, enabled)
+	var button: Dictionary = menu._buttons.back()
+	button.caption_grown = true
+	button.base_color = Color(menu.TILE, 0)
+	button.foreground = menu.UiTheme.color("hud_text")
+	var frame := _artwork(menu, size - Vector2.ONE * 0.012, picture, 2)
+	frame.position.z = 0.002
+	button.node.add_child(frame)
+	button.picture = frame
+	var ink: Color = button.foreground if enabled else menu.MUTED
+	var caption: Label3D = button.node.get_child(0)
+	caption.position = Vector3(-0.278, -0.091, 0.005)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	caption.modulate = ink
+	caption.font = menu.ui_bold_font()
+	menu.set_label_size(caption, menu.TEXT_TITLE)
+	caption.render_priority = 14
+	var arrow: MeshInstance3D = menu._icon("next", Vector3(0.27, -0.091, 0.005), 0.032, ink, button.node)
+	arrow.material_override.render_priority = 14
+	return button
+
+static func feature_button(menu: Node3D, target: int, caption: String, glyph: String, center: Vector2, width: float) -> Dictionary:
+	menu._button(target, caption, center, Vector2(width, 0.073), true, "", true)
 	menu._buttons.back().caption_grown = true
 	var button: MeshInstance3D = menu._buttons.back().node
 	button.position.z = 0.005
@@ -116,10 +135,25 @@ static func feature(menu: Node3D, row: Dictionary) -> Dictionary:
 	button.material_override.set_shader_parameter("corner_radius", 0.036)
 	button.get_child(0).position.x = 0.021
 	button.get_child(0).render_priority = 15
-	var icon: MeshInstance3D = menu._icon("folder", Vector3(-width * 0.5 + 0.046, 0, 0.004),
+	var icon: MeshInstance3D = menu._icon(glyph, Vector3(-width * 0.5 + 0.046, 0, 0.004),
 		0.032, menu.UiTheme.color("primary_ink"), button)
 	icon.material_override.render_priority = 15
-	var banner := {"heading":heading, "elapsed":elapsed, "caption":button.get_child(0), "icon":icon}
+	return {"caption":button.get_child(0), "icon":icon}
+
+## The shortcut opens a row through the same selection and playback policy as its tile.
+static func feature(menu: Node3D, row: Dictionary) -> Dictionary:
+	cover(menu, 0.2475, 0.265)
+	var heading: Label3D = menu._label("", Vector3(-0.451, 0.297, 0.005), menu.TEXT_PAGE_TITLE)
+	heading.font = menu.ui_bold_font()
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	heading.render_priority = 13
+	var width := 0.305
+	for title in ["Continue watching", "Browse files"]:
+		width = maxf(width, menu.text_width(I18n.t(title), menu.TEXT_BODY) + 0.124)
+	var banner := feature_button(menu, FEATURE, "", "folder", Vector2(-0.451 + width * 0.5, 0.198), width)
+	banner.heading = heading
+	banner.elapsed = menu._label("", Vector3(-0.451 + width + 0.09, 0.198, 0.005), menu.TEXT_BODY)
+	banner.elapsed.render_priority = 15
 	update_feature(menu, banner, row)
 	return banner
 

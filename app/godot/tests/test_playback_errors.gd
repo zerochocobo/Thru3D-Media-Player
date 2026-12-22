@@ -13,7 +13,11 @@ class Host extends RefCounted:
 	func close_mpv_video(id: int) -> void: closed.append(id)
 	func mpv_supported() -> bool: return false
 
+class InactiveBrowser extends RefCounted:
+	func active() -> bool: return false
+
 class ExternalLibrary extends Node3D:
+	var web_browser := InactiveBrowser.new()
 	var status := ""
 	func refresh() -> void: pass
 
@@ -533,6 +537,18 @@ func _run() -> void:
 	var waiting := rate_only.duplicate(true)
 	waiting.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 30000000.0, "paused_for_cache": true}
 	check(Errors.message(Errors.clean(waiting)) == Errors.REASONS.network_timeout, "Pausing for the cache blames reading")
+	# a drive at a fourteenth of the film's rate is named with both speeds, whatever ran out first.
+	I18n.use("en")
+	var crawl := starved.duplicate(true)
+	crawl["speed"] = {"kind": "cloud", "read": 140825, "need": 2028250}
+	check(Errors.message(crawl) == "The cloud drive is sending only about 141 KB/s; this video needs about 2.0 MB/s.", "A slow drive is named: " + Errors.message(crawl))
+	var crawl_wait := {"code": "MPV_BUFFER_TIMEOUT", "stage": "reading", "speed": {"kind": "smb", "read": 98647, "need": 1352530}}
+	check(Errors.message(crawl_wait) == "Data is arriving at only about 99 KB/s; this video needs about 1.4 MB/s.", "Other sources too: " + Errors.message(crawl_wait))
+	crawl_wait.code = "MPV_READ_STALL"
+	check(Errors.message(crawl_wait) == Errors.MESSAGES.MPV_READ_STALL, "A server that went silent keeps its own message")
+	var oversize := crawl.duplicate(true)
+	oversize.decoder = {"hardware": true, "max_width": 4096, "max_height": 2176, "size_supported": false, "exceeded": true}
+	check(not Errors.message(oversize).contains("needs about"), "A size the decoder refuses is not blamed on the drive: " + Errors.message(oversize))
 	# 16 MB/s arriving with nothing usable is not a slow read.
 	var fast_read := rate_only.duplicate(true)
 	fast_read.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 15795057.0, "paused_for_cache": false}

@@ -2,10 +2,12 @@ package org.vrpassthroughplayer.plugin
 
 import java.io.BufferedInputStream
 import java.io.Closeable
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -52,6 +54,7 @@ internal class LocalStreamServer : Closeable {
         private var success = 0L
         private var failed = 0L
         private var cause: PlaybackFailure? = null
+        val pace = ReadPacer()
         @Synchronized fun begin() = ++sequence
         @Synchronized fun success(attempt: Long) {
             success = maxOf(success, attempt)
@@ -101,9 +104,14 @@ internal class LocalStreamServer : Closeable {
     fun cachedArchive(url: String): Boolean = token(url)?.let { sources[it] is CachedRarSource } == true
     fun progress(url: String): TransferMeter.Snapshot? = token(url)?.let { meters[it]?.snapshot() }
     fun failure(url: String): PlaybackFailure? = token(url)?.let { diagnostics[it]?.failure() }
+    /** What the source answers, once it has refused every request of ReadPacer's schedule in a row. */
+    fun refusal(url: String): PlaybackFailure? = token(url)?.let { diagnostics[it] }?.takeIf { it.pace.refused() }?.failure()
+    /** The user jumped elsewhere in the file: ask for that at once. */
+    fun jumped(url: String) { token(url)?.let { diagnostics[it]?.pace?.jumped() } }
     /** Upstream request state of a remote source (OriginReadState), empty for other sources. */
     fun readState(url: String): Map<String, Long> = token(url)?.let { key ->
-        (sources[key]?.readSnapshot()?.filterKeys { it.startsWith("origin_") } ?: emptyMap()) + (traces[key]?.snapshot() ?: emptyMap())
+        (sources[key]?.readSnapshot()?.filterKeys { it.startsWith("origin_") } ?: emptyMap()) + (traces[key]?.snapshot() ?: emptyMap()) +
+            (diagnostics[key]?.pace?.snapshot() ?: emptyMap())
     } ?: emptyMap()
     fun shareReadAhead(url: String) { token(url)?.let { key -> sources[key]?.shareReadAhead { meters[key]?.add(it) } } }
     fun listeningInput(url: String): ListeningInput? {
@@ -245,6 +253,18 @@ internal class LocalStreamServer : Closeable {
         } catch (error: Exception) { record(token, source, attempt, error); throw error }
     }
 
+    /** Holds a request back until its source may be asked again. False when the player dropped it meanwhile:
+     * a jump or a close ends its connection, which this read notices. */
+    private fun awaitTurn(client: Socket, input: InputStream, token: String, pace: ReadPacer): Boolean {
+        while (!closed && sources.containsKey(token)) {
+            val left = pace.waitMs()
+            if (left <= 0) { client.soTimeout = 30_000; return true }
+            client.soTimeout = left.coerceIn(1, 250).toInt()
+            try { if (input.read() < 0) return false } catch (_: SocketTimeoutException) {}
+        }
+        return false
+    }
+
     private fun serve(client: Socket): Unit = client.use {
         var baiduRange: BaiduPlaybackReadTrace.PlayerRange? = null
         var rangeComplete = false
@@ -292,18 +312,25 @@ internal class LocalStreamServer : Closeable {
             if (partial) head.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(source.size).append("\r\n")
             val responseHead = head.append("Connection: close\r\n\r\n").toString().toByteArray()
             if (parts[0] == "HEAD") { output.write(responseHead); return }
+            val pace = diagnostics[token]?.pace
+            if (pace != null && !awaitTurn(client, input, token, pace)) return
+            val asked = pace?.now() ?: 0
+            fun refused(error: Exception) {
+                if (!PlaybackFailure.cancelled(error)) pace?.failed(asked, PlaybackFailure.from(error, "reading").httpStatus)
+            }
             baiduRange = (source as? AdaptiveInterleaveSource)?.baiduPlaybackTrace?.playerRange(start, range.second, end)
             trace = traces[token]?.also { it.begin(start) }
             traceEnd = end; traceNext = start
             val opening = diagnostics[token]?.begin() ?: 0
-            val opened = try { source.open() } catch (error: Exception) { record(token, source, opening, error); return respond(output, 502, "Bad Gateway") }
+            val opened = try { source.open() } catch (error: Exception) { record(token, source, opening, error); refused(error); return respond(output, 502, "Bad Gateway") }
             opened.use { reader ->
                 if (reader is BoundedStreamReader) reader.setRangeEnd(end)
                 val buffer = ByteArray(if (reader is UpstreamMeteredReader) 64 * 1024 else 512 * 1024)
                 var offset = start
                 // Validate the upstream status/range before committing a successful HTTP response.
                 val first = try { read(token, source, reader, offset, buffer, minOf(buffer.size.toLong(), end - offset + 1).toInt()) }
-                    catch (_: Exception) { return respond(output, 502, "Bad Gateway") }
+                    catch (error: Exception) { refused(error); return respond(output, 502, "Bad Gateway") }
+                pace?.delivered()
                 if (first <= 0) return respond(output, 502, "Bad Gateway")
                 baiduRange?.firstByte()
                 if (reader !is UpstreamMeteredReader && !source.sharedReadAheadActive) meter?.add(first)

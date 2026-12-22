@@ -66,8 +66,8 @@ func run() -> void:
 		display.configure(viewport, world.environment, null, true)
 		var library := Files.new()
 		library.catalog = Fixture.Catalog.new()
-		library.experience._catalog.clear()
 		origin.add_child(library)
+		while library.experience.preparing(): await process_frame
 		library.attach_platform(Navigation.Platform.new())
 		var player := Video.new()
 		player.state_provider = Fixture.video_state
@@ -92,6 +92,15 @@ func run() -> void:
 			library.ui_prefs.apply_theme(ConfigFile.new())
 			library.refresh()
 			await measure(capture, layout + " home", scale, 0)
+			library.collections.switch_tab(Files.Collections.GUIDE)
+			await measure(capture, layout + " getting started", scale, 0)
+			var main: Dictionary = capture.slots[0]
+			for button in library._buttons:
+				if button.target in [Files.StartPage.PLAY, Files.StartPage.PHOTO, Files.StartPage.SCENE, Files.StartPage.BOOK, Files.StartPage.MODEL, Files.StartPage.OPEN]:
+					check(main.nodes.has(button.node), layout + " guide action on main plane " + str(button.target))
+			library._activate(Files.StartPage.OPEN)
+			await measure(capture, layout + " sources", scale, 0)
+			library.collections.switch_tab(0)
 		library.section = Files.Section.LOCAL
 		library._local_stack = [{"id": "/disk", "title": "Disk"}]
 		library._load_section()
@@ -186,6 +195,14 @@ func run() -> void:
 			check(player._subtitle_panel_bounds.size.y < 0.80, layout + " automatic start and display fit within the previous listening panel")
 			check(used(capture).any(func(slot): return slot.index == 1 and slot.nodes.has(player._listening_detail_label)), layout + " counters use spare space on the left")
 			player._reset_navigation()
+			player.state_provider = Fixture.stereo_state
+			player.section = 1
+			player._adjustment = "stereo_view"
+			player.refresh()
+			await measure(capture, layout + " stereo size", scale, 4)
+			var size_label: Label3D = player._adjust_rows[player.STEREO_SIZE].label
+			check(used(capture).any(func(slot): return slot.index == 0 and slot.nodes.has(size_label)), layout + " stereo size in full-width settings panel")
+			player._reset_navigation()
 			player.state_provider = Fixture.video_state
 		var extra := Fixture.video_state().merged(Fixture.extra_actions(), true)
 		player.state_provider = func(): return extra
@@ -276,6 +293,18 @@ func run() -> void:
 			photo._activate(action)
 			# The vertical depth rail and bar form a single tall plane in the main slot.
 			await measure(capture, "photo action %d" % action, scale, 0 if action == photo.PHOTO_DEPTH else 4)
+		photo.state_provider = Fixture.magazine_state
+		for layout in ["classic", "modern"]:
+			photo.ui_prefs.layout = layout
+			photo.scale = Vector3.ONE * photo.ui_prefs.size_factor(false)
+			photo._reset_navigation()
+			photo.refresh()
+			photo._activate(photo.MODE)
+			# Classic captures the complete photo menu in the main slot. Modern
+			# marks photo_options separately and keeps the bar in slot 4.
+			await measure(capture, layout + " magazine SBS", scale, 4 if layout == "modern" else 0)
+			var tile: Dictionary = photo._buttons.filter(func(b): return b.target == photo.MODE_STEREO + 1)[0]
+			check(capture.slots[0].nodes.has(tile.node), layout + " SBS choice in main slot")
 		viewport.free()
 		await frames()
 	for failure in failures: push_error(failure)

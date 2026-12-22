@@ -2,6 +2,10 @@ extends RefCounted
 ## Sequential source requests reuse PhotoDisplay's decoder, cancellation and compositor.
 ## Pair corrections belong to the current album session, never to global file-mode memory.
 var single_pages := {}
+var _wide_pages := {}
+# Both pages use the same packing for this reading session. -1 resolves from the opening page.
+var source_layout := -1
+var swap_eyes := false
 # A page seen on its own before a wide scan must also be reachable on the way back.
 var _starts := {}
 var _back_pair := false
@@ -19,7 +23,22 @@ func active() -> bool:
 	return photo.gallery.mode == photo.Gallery.Layout.MAGAZINE
 
 func single(at: int) -> bool:
-	return at >= 0 and at < photo.queue.size() and single_pages.get(str(photo.queue[at].uri), false)
+	if at < 0 or at >= photo.queue.size(): return false
+	var uri := str(photo.queue[at].uri)
+	return single_pages.get(uri, _wide_pages.has(uri))
+
+func set_source_layout(layout: int, swapped: bool) -> void:
+	if source_layout != layout:
+		# Width and pairing boundaries depend on one eye's aspect. Keep manual corrections.
+		_wide_pages.clear()
+		_starts.clear()
+	source_layout = layout
+	swap_eyes = swapped
+
+static func wide(width: int, height: int, layout: int) -> bool:
+	if layout == 1: return width > 2 * height
+	if layout == 2: return 2 * width > height
+	return width > height
 
 func begin_turn(at: int, direction: int) -> void:
 	var from: int = photo.pending_index if photo.pending_index >= 0 else photo.index
@@ -35,7 +54,7 @@ func check_width(at: int) -> bool:
 	return photo.archive_mode and active() and at >= 0 and at < photo.queue.size() and not single_pages.has(str(photo.queue[at].uri))
 
 func note_wide(at: int) -> void:
-	if check_width(at): single_pages[str(photo.queue[at].uri)] = true
+	if check_width(at): _wide_pages[str(photo.queue[at].uri)] = true
 
 func count(at: int) -> int:
 	if at < 0 or at >= photo.queue.size(): return 0
@@ -58,14 +77,15 @@ func cancel() -> void:
 		remove_file(str(transfer.path)); transfer = {}
 
 func reset() -> void:
-	cancel(); single_pages.clear(); _starts.clear()
+	cancel(); single_pages.clear(); set_source_layout(-1, false)
 
 func reload() -> void:
-	if not active(): _starts.clear()
+	if not active(): set_source_layout(-1, false)
 	var at: int = photo.pending_index if photo.pending_index >= 0 else photo.index
 	if at < 0: return
 	photo._release_full_photo(true, false) # Pairing changes can reuse the original page files.
-	photo._select(at)
+	# Reloading the same index is not a turn backwards. Keep prefetch moving in reading order.
+	photo._select(at, photo._navigation_direction)
 
 func toggle_single() -> void:
 	if not active() or photo.loading or photo.index < 0: return
@@ -109,7 +129,10 @@ func prepare(result: Dictionary, job: Dictionary) -> bool:
 		if photo._request <= 0: ready(photo._request, {"state":"error"})
 		return true
 	var at := int(job.index)
-	if result.image.get_width() > result.image.get_height() and check_width(at):
+	if source_layout < 0:
+		var mode: Dictionary = photo._resolved_mode(at, result.info)
+		set_source_layout((2 if mode.top_bottom else 1) if mode.stereo_sbs else 0, mode.swap_eyes)
+	if wide(result.image.get_width(), result.image.get_height(), source_layout) and check_width(at):
 		note_wide(at)
 		# Opening in the middle of an unread volume, the nearer page comes first.
 		if _back_pair:
@@ -139,11 +162,15 @@ func _show_first(job: Dictionary) -> void:
 	first_request = 0
 	photo._prepare_display(page, {"id":photo._request, "serial":job.serial, "index":at, "info":page.info, "direction":job.direction})
 
+func prepare_pair(job: Dictionary, page: Dictionary) -> void:
+	job["magazine_first"] = page.duplicate() # Cancellation must not clear the worker's source snapshot.
+	job["magazine_rtl"] = right_to_left
+	job["magazine_layout"] = source_layout
+	job["check_wide_second"] = job.has("index") and check_width(int(job.index) + 1)
+
 func decorate(job: Dictionary) -> void:
 	if first.is_empty(): return
-	job["magazine_first"] = first.duplicate() # Cancellation must not clear the worker's source snapshot.
-	job["magazine_rtl"] = right_to_left
-	job["check_wide_second"] = job.has("index") and check_width(int(job.index) + 1)
+	prepare_pair(job, first)
 	if photo.Methods.supports(photo.platform, "prepare_photo_3d") or photo.Methods.supports(photo.platform, "prepare_photo_depth"):
 		DirAccess.make_dir_recursive_absolute(cache_directory)
 		job["magazine_path"] = cache_directory.path_join("spread-%d-%d-%d.t3di" % [Time.get_ticks_usec(), photo.get_instance_id(), photo._serial])
@@ -202,21 +229,32 @@ static func save_raw(image: Image, path: String) -> bool:
 	return preload("res://scripts/raw_image.gd").write(image, path)
 
 ## Equal-height pages with no crop or gap. Bound the finished spread to 8192 x 4096.
-static func compose(left: Image, right: Image, rtl: bool) -> Image:
+static func compose(left: Image, right: Image, rtl: bool, layout: int = 0) -> Image:
 	var ratio := float(left.get_width()) / left.get_height() + float(right.get_width()) / right.get_height()
-	var height := maxi(1, mini(4096, mini(maxi(left.get_height(), right.get_height()), int(8192.0 / ratio))))
+	var columns := 2 if layout == 1 else 1
+	var rows := 2 if layout == 2 else 1
+	var limit := 8192.0 / ratio
+	var height := mini(4096, mini(maxi(left.get_height(), right.get_height()), int(limit)))
+	height = maxi(1, height / rows) * rows
 	# Callers must supply worker-owned Image objects, never a cache-owned first page.
 	# Consume those private images without another two full-size copies here.
 	var pages: Array[Image] = [left, right]
 	for page in pages:
 		page.clear_mipmaps()
 		page.convert(Image.FORMAT_RGBA8)
-		page.resize(maxi(1, int(float(page.get_width()) * height / page.get_height())), height, Image.INTERPOLATE_CUBIC)
-	var width := pages[0].get_width() + pages[1].get_width()
-	if width > 8192:
-		for page in pages: page.resize(maxi(1, int(page.get_width() * 8192.0 / width)), height, Image.INTERPOLATE_CUBIC)
+		# Round in eye pixels so both eyes have exactly the same page seam.
+		var span := int(page.get_width() * minf(height, limit) / page.get_height() / columns)
+		var page_width := clampi(span, 1, 8192 / columns - 1) * columns
+		if page_width != page.get_width() or height != page.get_height():
+			page.resize(page_width, height, Image.INTERPOLATE_CUBIC)
 	if rtl: pages.reverse()
 	var joined := Image.create(pages[0].get_width() + pages[1].get_width(), height, false, Image.FORMAT_RGBA8)
-	joined.blit_rect(pages[0], Rect2i(Vector2i.ZERO, pages[0].get_size()), Vector2i.ZERO)
-	joined.blit_rect(pages[1], Rect2i(Vector2i.ZERO, pages[1].get_size()), Vector2i(pages[0].get_width(), 0))
+	# The shader and OpenXR layer split the finished texture in half. Pack SBS as
+	# [A-left B-left | A-right B-right]. TB already lines up when placed side by side.
+	var x := 0
+	for eye in columns:
+		for page in pages:
+			var span := page.get_width() / columns
+			joined.blit_rect(page, Rect2i(eye * span, 0, span, height), Vector2i(x, 0))
+			x += span
 	return joined

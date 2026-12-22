@@ -32,8 +32,8 @@ var down := false
 var armed := false
 var _confirmed := 0
 var _lost := 0.0
-## Only used for Space Pro hand pointing. Keep the visible start relative to the
-## tracked knuckle through brief tip occlusion, never across a change of input.
+## PICO hand pointing only. Keep the visible start relative to the hit ray
+## through brief tip occlusion, never across a change of input.
 var _tip_offset: Variant = null
 var space_aim := ""
 var _aim_gap := 0.0
@@ -325,7 +325,7 @@ static func wrist_yaw(tracker: XRHandTracker, basis: Basis, direction: Vector3) 
 	# An upright palm has no reliable horizontal heading. Ease out as it turns back.
 	if palm.length() < 0.2 or forward.length_squared() < 0.001: return null
 	var weight := smoothstep(0.2, 0.55, palm.length()) * smoothstep(0.0, 0.4, forward.normalized().dot(palm.normalized()))
-	return clampf(forward.signed_angle_to(palm, Vector3.UP) * 0.6, -PI / 6, PI / 6) * weight
+	return clampf(forward.signed_angle_to(palm, Vector3.UP) * 0.9, -PI / 4, PI / 4) * weight
 
 func _steer_joints(raw: Array, yaw: Variant, delta: float, first: bool) -> Array:
 	var dt := maxf(delta, 0.0)
@@ -333,7 +333,10 @@ func _steer_joints(raw: Array, yaw: Variant, delta: float, first: bool) -> Array
 	# Never drop the correction under a held pinch or on its release frame.
 	if yaw != null or (not down and _wrist_gap >= JOINT_HOLD_SECONDS):
 		var target := float(yaw) if yaw != null else 0.0
-		_wrist_yaw = target if first else lerpf(_wrist_yaw, target, 1.0 - exp(-dt / 0.035))
+		# Follow deliberate turns quickly, but damp tremor and ease out a lost axis.
+		var turn := smoothstep(1.0, 5.0, rad_to_deg(absf(target - _wrist_yaw))) if yaw != null else 0.0
+		var response := lerpf(0.035, 0.012, turn)
+		_wrist_yaw = target if first else lerpf(_wrist_yaw, target, 1.0 - exp(-dt / response))
 	return [raw[0], raw[1].rotated(Vector3.UP, _wrist_yaw)]
 
 func update(input: Dictionary, delta: float) -> Dictionary:
@@ -353,8 +356,7 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	if next_source == "hand" and ((native and not input.get("pinched") is bool) or (not native and not is_finite(ratio))): next_ray = null
 	if next_source == "hand" and next_provider == "hand_profile" and runtime_trusted: _audit_runtime(input, delta)
 	var changed := next_source != source or next_provider != provider
-	var hand_pointing := input.has("tip_midpoint")
-	if changed or not hand_pointing: _tip_offset = null
+	if changed: _tip_offset = null
 	# A still-tracked knuckle can keep aiming when the tips disappear together.
 	# Only continue an established hand ray. PICO still owns both click edges.
 	var partial: bool = native and next_ray != null and input.get("knuckle_only", false)
@@ -367,7 +369,6 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 		if _lost < JOINT_HOLD_SECONDS:
 			return {"pressed": false, "released": false, "cancelled": false, "menu": false}
 	if not partial: _lost = 0
-	if next_ray == null: _tip_offset = null
 	var cancelled := changed or (ray != null and next_ray == null)
 	if cancelled:
 		down = false
@@ -390,8 +391,13 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 		ray = [_decay(ray[0], next_ray[0], half), _decay(ray[1], next_ray[1], RAY_HALF_LIFE).normalized()]
 	else:
 		ray = next_ray
-	if hand_pointing and ray != null and input.tip_midpoint is Vector3:
-		_tip_offset = input.tip_midpoint - ray[0]
+	# A joint dropout returns above with both ray and marker intact. Only
+	# Space Pro's knuckle-only samples may carry the offset onto a new ray.
+	var tip: Variant = input.get("tip_midpoint")
+	if ray != null and tip is Vector3:
+		_tip_offset = tip - ray[0]
+	elif ray == null or not partial:
+		_tip_offset = null
 	var menu_down: bool = native and next_provider == "meta_aim" and input.get("menu_pressed", false) == true
 	var event := {"pressed": false, "released": false, "cancelled": cancelled,
 		"menu": menu_down and not _menu_down and not changed}
@@ -438,6 +444,12 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 
 func beam_start() -> Vector3:
 	return ray[0] + _tip_offset if _tip_offset != null else ray[0]
+
+func has_beam_tip() -> bool:
+	return source == "hand" and ray != null and _tip_offset != null
+
+func clear_beam_tip() -> void:
+	_tip_offset = null
 
 ## MRTK3 StabilizedRay.DynamicExpDecay: jitter is damped, deliberate motion passes.
 static func _decay(from: Vector3, to: Vector3, half_life: float) -> Vector3:

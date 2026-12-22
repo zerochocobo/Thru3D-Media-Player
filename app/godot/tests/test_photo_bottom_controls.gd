@@ -2,6 +2,7 @@ extends SceneTree
 const Controls := preload("res://scripts/photo_magazine_controls.gd")
 const RayMenu := preload("res://scripts/ray_menu.gd")
 const Gaze := preload("res://scripts/gaze_pinch.gd")
+const QuickActions := preload("res://scripts/eye_move_handle.gd").QuickActions
 const Geometry := preload("res://scripts/video_geometry.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var checks := 0
@@ -52,6 +53,66 @@ func aim(point: Vector3, hand: String = "right_hand") -> Array:
 	var ray := [origin, (point - origin).normalized()]
 	app.rays[hand] = ray
 	return ray
+
+func look(point: Vector3, hand: String) -> Array:
+	var ray := aim(point, hand)
+	app.gaze_pinch.ray = ray
+	RayMenu.eye_rays[hand] = ray
+	return ray
+
+func unfold(hand: String) -> void:
+	var dot: Node3D = app.eye_move_handle
+	var anchor := dot.global_position
+	look(anchor, hand)
+	var start := Time.get_ticks_msec() - QuickActions.ENTER_MS - QuickActions.FADE_MS
+	controls.sync(start); controls.sync(start + QuickActions.ENTER_MS - 1)
+	check(not controls.visible, "A glance shorter than 200 ms cannot open the row")
+	controls.sync(start + QuickActions.ENTER_MS + 40)
+	check(controls.visible and controls._opacity > 0.0 and controls._opacity < 1.0, "The buttons fade in")
+	controls.sync()
+	app._update_eye_move_handle()
+	check(controls.visible and controls._opacity == 1.0 and dot.global_position.is_equal_approx(anchor), "Unfolding keeps the dot fixed")
+
+func pinch(point: Vector3, hand: String) -> void:
+	var ray := look(point, hand)
+	var pointer: RefCounted = app.hand_pointers[hand]
+	pointer.ray = ray
+	var position: Vector3 = ray[0] + Vector3.FORWARD * 0.4
+	app._update_eye_move_handle()
+	pointer.down = true
+	app._dispatch_hand_input({hand:{"source":"hand", "pressed":true, "down":true, "tracked":true, "position":position}})
+	pointer.down = false
+	app._dispatch_hand_input({hand:{"source":"hand", "released":true, "down":false, "tracked":true, "position":position}})
+	app._update_eye_move_handle()
+
+func gaze_action_checks() -> void:
+	for layout in [2, 3]:
+		for via_button in [false, true]:
+			await open_photo(layout)
+			var hand := "left_hand" if layout == 2 else "right_hand"
+			app.gaze_pinch._driving[hand] = true
+			look(app.photo.panel.global_position, hand)
+			app._update_eye_move_handle()
+			if via_button:
+				unfold(hand)
+				pinch(button(Controls.RETURN_TO_WALL).node.global_position, hand)
+			else:
+				pinch(app.photo.panel.global_position, hand)
+			app.photo.gallery._process(1.0)
+			check(app.photo.gallery.overview() and not app.photo_menu.visible, "Layout %d returns to its wall by %s" % [layout, "arrow" if via_button else "picture pinch"])
+			app.gaze_pinch._driving.clear(); app.gaze_pinch.ray = null; RayMenu.eye_rays.clear()
+	for target in [Controls.NEXT_IMAGE, 1, 2]:
+		await open_photo(4)
+		var hand := "right_hand"
+		app.gaze_pinch._driving[hand] = true
+		look(app.photo.panel.global_position, hand)
+		app._update_eye_move_handle()
+		unfold(hand)
+		pinch(button(target).node.global_position, hand)
+		await settle()
+		check(app.photo.index == (2 if target == Controls.NEXT_IMAGE else 1 if target == 1 else 0), "Magazine pinch executes one action %d" % target)
+		check(app.photo.magazine.single(0) == (target == 2), "Only the single-page control changes the page count")
+		app.gaze_pinch._driving.clear(); app.gaze_pinch.ray = null; RayMenu.eye_rays.clear()
 
 func reveal() -> void:
 	controls.dismiss(); controls._entered_ms = -1; controls._last_near_ms = -1
@@ -162,17 +223,65 @@ func move_dot_checks() -> void:
 		app._update_eye_move_handle()
 		check(not dot.visible, "Controllers keep grip movement without a dot")
 		app.gaze_pinch._driving[hand] = true
+		look(app.photo.panel.global_position, hand)
 		app._update_eye_move_handle()
 		check(dot.visible and dot.menu == controls, "Gaze offers the full-photo dot in layout %d" % layout)
 		if not dot.visible: return
-		var low: float = -Controls.ROW_GAP if layout == 4 else 0.0
-		check(dot.local.y < low - Controls.DIAMETER and dot.local.y > controls.to_local(controls.puzzle_pose().origin).y + 0.08, "Dot clears the buttons and puzzle entry")
-		var rotate := aim(button(Controls.ROTATE_IMAGE).node.global_position, hand)
-		RayMenu.eye_rays[hand] = rotate
+		check(dot.local.is_zero_approx() and not controls.visible, "Looking at the picture leaves only the centred handle")
+		look(dot.global_position, hand)
+		controls.sync()
+		app.gaze_pinch._gaze_gap = 0.1
+		controls.sync(Time.get_ticks_msec() + QuickActions.ENTER_MS)
+		check(not controls.visible, "A held ray during a blink cannot finish a glance")
+		app.gaze_pinch._gaze_gap = 0.0
+		check(controls._buttons.size() == (7 if layout == 4 else (5 if layout in [2, 3] else 4)), "All applicable gaze actions are present")
+		for item in controls._buttons:
+			var hidden := look(item.node.global_position, hand)
+			controls.sync(); controls.sync(Time.get_ticks_msec() + 1000)
+			check(not controls.visible and not controls.owns_ray(hidden[0], hidden[1]) and controls.pointer_hit(hidden[0], hidden[1]).is_empty()
+				and not controls.press_pointer(hand, hidden[0], hidden[1], true), "Covered action %d cannot wake, snap or click" % item.target)
+		unfold(hand)
+		app.photo.loading = true
+		look(button(Controls.NEXT_IMAGE).node.global_position, hand)
+		app._update_eye_move_handle(); controls.sync()
+		check(controls.visible and dot.visible and not controls.can_move_by_dot() and not button(Controls.NEXT_IMAGE).enabled,
+			"Loading the next image keeps the row in place without allowing a second action")
+		app.photo.loading = false
+		controls.sync()
+		for item in controls._buttons:
+			var target := look(item.node.global_position, hand)
+			check(controls.ray_hit(target[0], target[1]).get("target") == item.target, "Every revealed button is reachable")
+			check(dot.degrees_from(target) > dot.KEEP_DEGREES + Controls.ANGLE_DEGREES * 0.5 + RayMenu.KEEP_DEGREES, "Gaze retention avoids the drag handle")
+			var glyphs: Array = item.node.find_children("*", "MeshInstance3D", true, false)
+			check(glyphs.any(func(g):
+				var material = g.material_override
+				if not material is StandardMaterial3D: return false
+				return material.albedo_texture.get_width() == 256 and material.albedo_texture.get_image().has_mipmaps() and material.albedo_color.a > 0.9
+			), "Full-resolution, mipmapped action glyph")
+			if item.target in [0, 1, 2, Controls.RETURN_TO_WALL]:
+				check(item.rect.get_center().y < 0, "Wall return and pairing use a second row")
+			else:
+				check(item.rect.get_center().y == 0, "Transport and turns share the handle's row")
+		var now := Time.get_ticks_msec()
+		controls.sync(now + 1000)
+		check(controls.visible, "Looking at the outer or lower action keeps the group awake")
+		look(app.photo.panel.global_position, hand)
+		controls.sync(now + 1000 + QuickActions.LEAVE_MS - 1)
+		check(controls.visible, "Moving the eyes briefly away retains the row")
+		controls.sync(now + 1000 + QuickActions.LEAVE_MS)
+		check(not controls.visible and dot.visible, "Looking back at the photo folds the row after 800 ms")
+		unfold(hand)
+		look(button(Controls.ROTATE_IMAGE).node.global_position, hand)
 		app._update_eye_move_handle()
 		check(not dot.hovered(hand) and not app._eye_handle_press(hand), "A pinch on Rotate still belongs to the button")
-		var ray := aim(dot.global_position, hand)
-		RayMenu.eye_rays[hand] = ray
+		for turn in [Controls.ROTATE_LEFT, Controls.ROTATE_IMAGE]:
+			var turn_ray := look(button(turn).node.global_position, hand)
+			var before: float = app.photo.screen_rotation
+			check(controls.press_pointer(hand, turn_ray[0], turn_ray[1], true), "Gaze pinch accepts a turn")
+			check(app.photo.screen_rotation == fposmod(before + (-90 if turn == Controls.ROTATE_LEFT else 90), 360), "Turn executes once in its own direction")
+			app._controller_consumed.clear()
+			controls.sync(); app._update_eye_move_handle()
+		var ray := look(dot.global_position, hand)
 		app._update_eye_move_handle()
 		check(dot.hovered(hand) and app._active_menu() == null and app._gaze_lands(hand, ray), "Dot takes a pinch outside the menu without button snap")
 		var edge := aim(controls.to_global(dot.local + Vector3.DOWN * 0.04), hand)
@@ -184,6 +293,8 @@ func move_dot_checks() -> void:
 		pointer.down = true; pointer.ray = ray
 		var input := {"source":"hand", "pressed":true, "down":true, "tracked":true, "position":point}
 		app._dispatch_hand_input({hand: input})
+		app._update_eye_move_handle()
+		check(not controls.visible and dot.held, "A drag immediately folds every action but keeps the handle")
 		check(app.interface_move.capture.get("photo_dot", false) and app.photo_hands.owners.is_empty() and not app.photo.gallery.has_capture(), "Only the picture move takes the pinch")
 		input.pressed = false
 		var lock := {"origin":ray[0], "direction":ray[1], "point":point}
@@ -199,12 +310,17 @@ func move_dot_checks() -> void:
 		pointer.down = false
 		app._update_eye_move_handle()
 		check(app.interface_move.capture.is_empty() and app.photo.index == 0 and not app.photo_menu.visible and not app.photo.gallery.returning, "Release neither changes pictures nor opens a menu")
-		app.rays.clear(); RayMenu.eye_rays.clear()
+		app.rays.clear(); RayMenu.eye_rays.clear(); app.gaze_pinch.ray = null
 		controls.sync(Time.get_ticks_msec() + Controls.LEAVE_MS + 1)
 		app._update_eye_move_handle()
-		check(not controls.visible and not dot.visible, "Dot hides with the photo controls")
+		check(not controls.visible and dot.visible, "Gaze keeps its idle handle without a ray")
+		app.photo_menu.visible = true; app._update_eye_move_handle()
+		check(dot.menu != controls and not controls.visible, "Opening a menu releases the photo handle and all actions")
+		app.photo_menu.dismiss()
 		app.gaze_pinch._driving.clear()
 		app.pinch_reach.cancel()
+		controls.sync()
+		check(button(Controls.ROTATE_LEFT).is_empty(), "Leaving gaze restores the existing controls")
 
 func aspect_checks() -> void:
 	for layout in [0, 1, 2, 3]:
@@ -411,7 +527,7 @@ func run() -> void:
 	controls = app.photo_magazine_controls; controls.set_process(false)
 	await visibility_checks(); await gaze_checks(); await aspect_checks(); await rotation_checks(); await rotation_shortcut_checks()
 	await interaction_checks(); await magazine_checks()
-	await move_dot_checks()
+	await move_dot_checks(); await gaze_action_checks()
 	app.queue_free(); await process_frame
 	for failure in failures: push_error(failure)
 	print("Photo bottom controls: %d checks, %d failures" % [checks, failures.size()])

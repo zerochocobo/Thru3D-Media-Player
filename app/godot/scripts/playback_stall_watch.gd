@@ -35,6 +35,17 @@ func forget() -> void:
 	_allowance_ms = 0
 	_allowed_until_ms = 0
 
+## A reopen of another kind starts at this position: freezing there again is stuck at once.
+func restarted(seconds: float) -> void:
+	reset()
+	recovered_at = seconds
+
+## The app itself did not run for this long (a sleeping headset): the clock had no chance to move,
+## so it is watched afresh from now, and a running allowance keeps what was left of it.
+func slept(ms: int) -> void:
+	reset()
+	if _allowed_until_ms > 0: _allowed_until_ms += ms
+
 ## The clock may stand still this much longer; calls add up (a slider drag arrives in steps).
 func allow(ms: int) -> void:
 	if ms > 0: _allowance_ms = mini(_allowance_ms + ms, ALLOWANCE_LIMIT_MS)

@@ -1,4 +1,15 @@
 extends MeshInstance3D
+var window_follow: RefCounted
+
+func _enter_tree() -> void:
+	preload("res://scripts/view_follow.gd").attach(self)
+
+func window_follow_allowed() -> bool:
+	return cinema.is_empty()
+
+func window_follow_applied() -> void:
+	pass
+
 ## One decoder, one desktop. Switch producer targets only after depth has an input Surface.
 const Page := preload("res://scripts/web_browser_page.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
@@ -16,7 +27,10 @@ const FULL := Rect2(0, 0, 1, 1)
 # Keep the stream and its local tools below the standard menu hole (9)
 # and the eye-buffer fallback backdrop (10), including on cinema screens.
 const VIDEO_PRIORITY := 1
-const WIDTHS := [1920, 1280, 2560, 3840]
+const RESOLUTIONS := [Vector2i(1920,1080), Vector2i(1280,720), Vector2i(2560,1440), Vector2i(3840,2160), Vector2i(3840,1080)]
+enum SBS { OFF, FULL, HALF }
+var sbs := SBS.OFF
+var swap_eyes := false
 var desktop: RefCounted
 var _direct: Layer
 var _fallback: Page
@@ -62,8 +76,13 @@ var menu_shortcut := MenuShortcut.new()
 # It follows the screen without becoming the active panel or taking a PC click.
 class MenuShortcut extends "res://scripts/ray_menu.gd":
 	const KEEP_MS := 600
+	const MENU := 1
+	const KEYBOARD := 2
+	const KEYBOARD_X := .085
 	var _until := 0
-	var _language := ""
+	var _keyboard_enabled := true
+	var _keyboard_open := false
+	var _pressed := 0
 	var _size_scale := 1.0
 
 	func composition_root() -> Node3D: return self
@@ -78,31 +97,40 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 		_clear_layout()
 		_backdrop.hide()
 		_backdrop.mesh.size = Vector2(.55,.11)
-		_round(1,"",Vector2.ZERO,.036,true,false,I18n.t("Open menu"))
-		var button: Dictionary = _buttons.back()
-		# Leave the bars visible around the controller dot on the smaller face.
-		_icon("menu",Vector3(0,0,.004),.032,button.foreground,button.node)
-		# Preserve the original ray target and tooltip anchor.
-		button.rect = Rect2(-.04,-.04,.08,.08)
-		button.tip_below = true
-		_language = I18n.language
+		for target in [MENU,KEYBOARD]:
+			if target == KEYBOARD and not _keyboard_enabled: continue
+			var centre := Vector2.ZERO if target == MENU else Vector2(KEYBOARD_X,0)
+			_round(target,"",centre,.036,true,target == KEYBOARD and _keyboard_open)
+			var button: Dictionary = _buttons.back()
+			_icon("menu" if target == MENU else "keyboard",Vector3(0,0,.004),.032,button.foreground,button.node)
+			button.rect = Rect2(centre-Vector2(.04,.04),Vector2(.08,.08))
 		apply_scene_overlay()
 
-	func sync(y: float, distance: float, right: Variant, left: Variant, now: int) -> void:
+	func _activate(target: int) -> void:
+		_pressed = target
+
+	func press_shortcut(hand: String, ray: Array) -> int:
+		_pressed = 0
+		press_pointer(hand,ray[0],ray[1],true)
+		return _pressed
+
+	func sync(y: float, distance: float, right: Variant, left: Variant, now: int, keyboard_enabled: bool, keyboard_open: bool) -> void:
 		if right != null or left != null: _until = now + KEEP_MS
 		elif not visible: return
 		elif now >= _until:
 			dismiss()
 			return
-		# Size the button and the shared tooltip as seen at one metre. Keep the
-		# icon on its face's capture plane even across a large cinema. Avoid
+		# Keep both icons on the same capture plane even across a large cinema. Avoid
 		# repainting the layers for every tiny tracked movement of the head.
 		if not visible or absf(distance - _size_scale) > .05 * _size_scale:
 			_size_scale = distance
 			scale = Vector3(distance,distance,minf(1.0,distance))
 			composition_layout_changed.emit()
 		position = Vector3(0,y,.0025 * distance)
-		if _language != I18n.language: refresh()
+		if _buttons.is_empty() or _keyboard_enabled != keyboard_enabled or _keyboard_open != keyboard_open:
+			_keyboard_enabled = keyboard_enabled
+			_keyboard_open = keyboard_open
+			refresh()
 		show()
 		for hand in ["right_hand","left_hand"]:
 			var ray: Variant = right if hand == "right_hand" else left
@@ -174,8 +202,7 @@ func open(profile: int, head: Variant) -> bool:
 	if not OS.has_feature("android"): return false
 	api = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.PcSurface")
 	if JavaClassWrapper.get_exception() or not api: return false
-	var w: int = WIDTHS[profile]
-	pixels = Vector2i(w, w * 9 / 16)
+	pixels = RESOLUTIONS[profile]
 	_direct_failed = Page.needed()
 	if not _desktop_output(not _direct_failed) and not _desktop_output(false):
 		close()
@@ -218,6 +245,7 @@ func projection_limit() -> float:
 
 func resize() -> void:
 	var ratio := float(pixels.x) / pixels.y * crop.size.x / crop.size.y
+	if sbs == SBS.FULL: ratio *= .5
 	size = Vector2(width, width / ratio)
 	if crop != FULL and cinema.is_empty():
 		size *= minf(1.0, width * .72 / size.y)
@@ -341,6 +369,7 @@ func _desktop_output(direct: bool) -> bool:
 		if direct: _direct_failed = true
 		return false
 	if not direct and _direct: _direct.hide()
+	_apply_sbs()
 	_sync_picture()
 	DiagnosticLog.record("pc_display",{"layer":direct,"width":pixels.x,"height":pixels.y})
 	return true
@@ -435,8 +464,22 @@ func _fallback_effect(reason: String) -> String:
 	_sync_picture()
 	return ""
 
+func set_sbs(format: int, swap: bool) -> void:
+	sbs = format
+	swap_eyes = swap and sbs != SBS.OFF
+	_apply_sbs()
+	resize()
+
+func _apply_sbs() -> void:
+	if desktop is Layer:
+		desktop.set_packed_sbs(sbs != SBS.OFF,swap_eyes)
+	elif desktop and desktop.material is ShaderMaterial:
+		desktop.material.set_shader_parameter("stereo",sbs != SBS.OFF)
+		desktop.material.set_shader_parameter("swap_eyes",swap_eyes)
+
 func set_mode(mode: int, with_matte := false) -> bool:
 	var process := mode == 1 or with_matte
+	if process and sbs != SBS.OFF: return false
 	var limit := DepthFullSize.FULL_WIDTH if full_size else DepthFullSize.LIMITED_WIDTH
 	if mode != 1: limit = MATTE_LIMIT
 	var pair := Layer.pair_pixels(pixels,crop,limit,9) if process else Vector2i.ZERO
@@ -601,5 +644,7 @@ func close() -> void:
 	switched = false
 	ready_for_input = false
 	layout = 0
+	sbs = SBS.OFF
+	swap_eyes = false
 	crop = FULL
 	cinema = {}

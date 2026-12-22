@@ -1,4 +1,4 @@
-extends "res://scripts/ray_menu.gd"
+extends "res://scripts/floating_window.gd"
 ## A world-fixed crop of the current video. Controls use the same ray UI as playback.
 signal requested(slot: int, operation: String, value: float)
 const ZOOMS := [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]

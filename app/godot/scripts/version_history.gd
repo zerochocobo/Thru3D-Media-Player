@@ -81,6 +81,29 @@ static func applies(scope: Array, context: Dictionary) -> bool:
 			_: return true
 	return false
 
+## The China store's offline release history must not carry YouTube references,
+## including historical entries and translations that aren't currently displayed.
+static func china_store_note(item: Variant) -> bool:
+	return not JSON.stringify(item).to_lower().contains("youtube")
+
+static func channel_entries(catalog: Array, channel: String) -> Array:
+	if channel != "pico_cn_store": return catalog
+	var result := []
+	for row: Dictionary in catalog:
+		if china_store_note(row):
+			result.append(row)
+			continue
+		var copy := row.duplicate(true)
+		if copy.has("items"):
+			copy.items = copy.items.filter(china_store_note)
+			if copy.items.is_empty(): continue
+		else:
+			for lang in copy.notes:
+				copy.notes[lang] = copy.notes[lang].filter(china_store_note)
+			if copy.notes.values().any(func(notes): return notes.is_empty()): continue
+		if china_store_note(copy): result.append(copy)
+	return result
+
 static func localized_notes(row: Dictionary, lang: String, context: Dictionary = {}) -> PackedStringArray:
 	var notes := PackedStringArray()
 	if not row.title.get(lang) is String or row.title[lang].strip_edges().is_empty(): return notes
@@ -98,7 +121,7 @@ static func localized_notes(row: Dictionary, lang: String, context: Dictionary =
 static func visible_entries(catalog: Array, installed: String, language: String, context: Dictionary) -> Array:
 	var result := []
 	var lang := locale(language)
-	for row: Dictionary in catalog:
+	for row: Dictionary in channel_entries(catalog, str(context.get("channel", ""))):
 		if compare(row.version, installed) > 0: continue
 		var notes := localized_notes(row, lang, context)
 		if not notes.is_empty():

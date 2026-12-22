@@ -150,11 +150,12 @@ func _run() -> void:
 		if not main.hand_pointers.has(hand): main.hand_pointers[hand] = main.HandPointer.new()
 		main.hand_pointers[hand].source = "hand"
 		main.rays[hand] = [eye, (model_node.global_position - eye).normalized()]
-	check(main.controller_bindings.pinch_hand == "right_hand", "Fixture: the right hand calls menus")
-	main._on_pointer_button("trigger_click", "right_hand")
-	main._on_pointer_release("trigger_click", "right_hand")
-	check(main.model_viewer_bar.visible, "A pinch on the model is a tap that shows the menu")
-	main._toggle_player_menu()
+	for hand in ["left_hand", "right_hand"]:
+		main._on_pointer_button("trigger_click", hand)
+		main._on_pointer_release("trigger_click", hand)
+		check(main.model_viewer_bar.visible, "Either hand can tap the model for the menu by default: " + hand)
+		main._toggle_player_menu()
+	main.controller_bindings.pinch_hand = "right_hand"
 	main._on_pointer_button("trigger_click", "left_hand")
 	check(viewer.spinning("left_hand"), "The other hand's pinch reaches the viewer too")
 	main._on_pointer_release("trigger_click", "left_hand")

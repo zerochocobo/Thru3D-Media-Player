@@ -85,6 +85,9 @@ internal object DiagnosticLogs {
         append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
             .append(" · Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
         append("Build: ").append(Build.FINGERPRINT).append('\n')
+        // A Quest 3 whose sound output stops does so after hours of uptime.
+        append("Uptime: ").append(android.os.SystemClock.elapsedRealtime() / 60000).append(" min since boot, ")
+            .append(android.os.SystemClock.uptimeMillis() / 60000).append(" min awake\n")
     }
 
     /** Installed package identity, independent of the Godot display version in [header]. */

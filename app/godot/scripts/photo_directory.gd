@@ -63,7 +63,14 @@ func receive(id: int, payload: String) -> void:
 	if _context.get("type") == "server":
 		if result.get("server_id") != _context.server_id or int(result.get("generation", -1)) != _generation or int(result.get("page", -1)) != _offset:
 			_finish(false, "Images unavailable"); return
-		if _offset * 48 < int(result.get("total", 0)):
+		if _context.query.get("mode") == "episode_queue":
+			var cursor := int(result.get("next_offset", -1))
+			if cursor >= 0:
+				if cursor <= int(_context.query.get("start_index", 0)):
+					_finish(false, "Images unavailable"); return
+				_context.query.start_index = cursor
+				next = _offset + 1
+		elif _offset * 48 < int(result.get("total", 0)):
 			if result.entries.is_empty(): _finish(false, "Images unavailable"); return
 			next = _offset + 1
 	elif str(result.get("path", "")) != str(_context.path) \
