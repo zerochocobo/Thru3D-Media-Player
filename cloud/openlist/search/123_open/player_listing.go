@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/go-resty/resty/v2"
 )
@@ -121,6 +122,7 @@ func (d *Open123) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, or
 		seen[file.FileId] = true
 		// Upstream also filters trashed rows: the API can ignore this parameter.
 		if file.Trashed == 0 {
+			file.FileName = playername.Safe(file.FileName)
 			rows = append(rows, file)
 		}
 	}

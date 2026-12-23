@@ -3,6 +3,9 @@ extends RefCounted
 const FOLDER := "builtin://experience"
 # Advance only when there is a new experience worth introducing.
 const GUIDE_VERSION := 1
+## The effects each sample invites the viewer to try (user, 2026-12-23): icons of the playback bar's controls.
+const GUIDES := {"pottery-studio": ["depth"], "studio-portrait": ["alpha"],
+	"window-portrait": ["alpha", "depth"], "greenhouse-after-rain": ["depth"]}
 const PACK := "res://data/experience.dat"
 # Lists what the private copy holds; written only after every file verified.
 const STAMP := ".ready.json"
@@ -64,8 +67,23 @@ func entries(language: String, books: bool) -> Array:
 		var uri := file_uri(path) if not path.is_empty() else ""
 		result.append({"title": item.title.get(language, item.title.en), "kind": item.kind,
 			"uri": uri, "size": _catalog.files[file].size, "enabled": not uri.is_empty(),
-			"experience_id": item.id, "experience_thumbnail": item.thumbnail, "experience_action": item.get("experience", "")})
+			"experience_id": item.id, "experience_thumbnail": item.thumbnail})
 	return result
+
+## The samples still to be introduced, for the player opening [uri]: uri -> icons. Empty for any other file,
+## so that opening one never waits for the private copy.
+func guides(uri: String, tried: Array) -> Dictionary:
+	var result := {}
+	if not owns(uri): return result
+	for entry in entries("en", false):
+		if GUIDES.has(entry.experience_id) and not tried.has(entry.experience_id) and entry.enabled:
+			result[entry.uri] = GUIDES[entry.experience_id]
+	return result
+
+func sample_id(uri: String) -> String:
+	for entry in entries("en", false):
+		if entry.uri == uri: return entry.experience_id
+	return ""
 
 func thumbnail(file: String) -> Texture2D:
 	_finish()

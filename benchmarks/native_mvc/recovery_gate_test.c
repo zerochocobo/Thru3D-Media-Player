@@ -5,6 +5,20 @@
 
 int main(void)
 {
+    uint8_t sync[200] = {0xa0, 100, 0, 0, 0xf8, 0x72, 0x6f, 0xba};
+    /* A real clip starts at 54000000. Its next major sync is 30 units later. */
+    assert(mvc_truehd_leading_sync(sync, sizeof(sync), 53999970, 54000000));
+    assert(mvc_truehd_leading_sync(sync, sizeof(sync), 26, 100));
+    assert(mvc_truehd_leading_sync(sync, sizeof(sync), 99, 100));
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync), 25, 100));
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync), 100, 100));
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync), INT64_MIN, 100));
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync), INT64_MIN, INT64_MIN));
+    assert(!mvc_truehd_leading_sync(NULL, sizeof(sync), 70, 100));
+    assert(!mvc_truehd_leading_sync(sync, 7, 70, 100));
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync) - 2, 70, 100));
+    sync[7] = 0xbb;
+    assert(!mvc_truehd_leading_sync(sync, sizeof(sync), 70, 100));
     int count = -1;
     const uint8_t zero[] = {6, 1, 0xc0, 0x80};
     const uint8_t two[] = {6, 1, 0x70, 0x80};

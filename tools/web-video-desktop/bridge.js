@@ -15,7 +15,7 @@ browser.webRequest.onHeadersReceived.addListener(d => {
   }
   if (!/\.m4s$/i.test(u.pathname)) return;
   requests.delete(d.url);
-  requests.set(d.url, {status: d.statusCode, frame: d.frameId, type: d.type, cached: !!d.fromCache});
+  requests.set(d.url, {status: d.statusCode, frame: d.frameId, type: d.type, cached: !!d.fromCache, received: Date.now()});
   while (requests.size > 96) requests.delete(requests.keys().next().value);
 }, {urls: ['https://*/*']}, ['responseHeaders']);
 function summarize(item) {

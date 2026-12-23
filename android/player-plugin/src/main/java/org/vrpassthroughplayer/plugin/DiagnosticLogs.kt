@@ -122,6 +122,7 @@ internal object DiagnosticLogs {
         }
         append(webBrowserSection()).append('\n')
         append(redact(CastTrail.shared.section())).append('\n')
+        SmbTrail.shared.section().let { if (it.isNotEmpty()) append(redact(it)).append('\n') }
         append(redact(PcTrail.shared.section(context.noBackupFilesDir)))
         if (DouyinPlaybackLog.enabled && PlaybackPrivacy.diagnostics) {
             append("== Douyin hardware decoder Surface and Gecko composite (same draw) ==\n")

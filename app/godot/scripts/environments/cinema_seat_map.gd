@@ -85,7 +85,7 @@ func _target(menu, target: int, centre: Vector2, size: Vector2, caption: String 
 	b.fixed_ink = true
 	b.node.material_override.set_shader_parameter("rim",0.)
 	b.node.material_override.set_shader_parameter("corner_radius",.015)
-	b.hover_color = Color(menu.ACCENT,.29)
+	b.hover_color = Color(menu.PANEL.lerp(menu.ACCENT,.29),1.) # Solid: a translucent one hides the seats in the headset.
 	return b
 
 func _overview(menu) -> void:
@@ -205,7 +205,7 @@ func header(menu, y: float) -> void:
 				var circle: MeshInstance3D = menu._quad(Vector2(.05,.05),tick,menu.ACCENT,13)
 				circle.material_override.set_shader_parameter("corner_radius",.025)
 				b.node.add_child(circle)
-				var icon: MeshInstance3D = menu._icon("check",tick+Vector3(0,0,.002),.033,Color("0d2629"),b.node)
+				var icon: MeshInstance3D = menu._icon("check",tick+Vector3(0,0,.002),.033,menu.UiTheme.color("primary_ink"),b.node)
 				icon.material_override.render_priority=14
 		x += pitch
 

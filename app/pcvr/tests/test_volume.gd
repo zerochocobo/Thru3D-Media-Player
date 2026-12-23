@@ -13,6 +13,16 @@ func check(ok: bool,label: String) -> void:
 		failed = true
 		push_error("PCVR_TEST "+label)
 
+## Page 2 is blue and page 10 red. Side by side they are 524 pixels wide.
+func spread(photo: Node,both: bool) -> bool:
+	var end := Time.get_ticks_msec()+15000
+	while Time.get_ticks_msec()<end:
+		await process_frame
+		if photo.loading or not photo._texture or photo._texture.get_width()!=(524 if both else 258): continue
+		var image: Image = photo._texture.get_image()
+		return image.get_pixel(60,180).b>0.9 and image.get_pixel(image.get_width()-60,180).r>0.9 if both else image.get_pixel(60,180).b>0.9
+	return false
+
 func run() -> void:
 	var file := ProjectSettings.globalize_path("user://漫画 + 1.cbz")
 	var z := ZIPPacker.new()
@@ -90,6 +100,22 @@ func run() -> void:
 				end = Time.get_ticks_msec()+6000
 				while Time.get_ticks_msec()<end and (not photo._texture or photo._texture.get_width()!=266): await process_frame
 				check(photo._texture and photo._texture.get_width()==266,"Second page decoded")
+				# Both pages side by side, from the first page and again from the reading record.
+				check(photo.select_image(0,-1) and await spread(photo,false),"Back to the first page")
+				app._on_photo_action("photo_layout_%d"%photo.Gallery.Layout.MAGAZINE)
+				check(await spread(photo,true),"Two pages at once")
+				photo.close_image()
+				photo.reading_layout = photo.Gallery.Layout.SINGLE
+				menu.section = menu.Section.RECENT
+				menu.collections.switch_tab(0)
+				menu._load_section()
+				end = Time.get_ticks_msec()+8000
+				while Time.get_ticks_msec()<end and not menu.rows.any(func(row): return row.get("uri","")==uri): await process_frame
+				var last: Array = menu.rows.filter(func(row): return row.get("uri","")==uri)
+				check(last.size()==1 and last[0].get("reading",{}).get("mode","")=="magazine","Two pages remembered")
+				if last.size()==1: menu._choose(last[0])
+				check(await spread(photo,true) and photo.magazine.active(),"Continued with two pages")
+				old_uri = photo.queue[0].uri if not photo.queue.is_empty() else old_uri
 			photo.close_image()
 			files.archive_close("")
 			check(not files.fetch_photo(old_uri,func(_response): pass),"Old session cannot fetch data")

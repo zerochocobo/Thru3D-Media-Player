@@ -44,9 +44,29 @@ def check_photos(folder):
             assert len(data)==side*side*2 and max(data)>min(data)
             assert all(data[i:i+side]==data[i+side:i+2*side] for i in range(0,len(data),2*side))
             print("PCVR_AI photo",mode,provider,backend,side,flush=True)
+    # The cutout of a photo starts afresh for every square: no memory of the one before.
+    noise, plain = random.Random(23).randbytes(512*512*4), bytes(512*512*4)
+    for provider in ("cpu","auto"):
+        rows = exercise(folder,"photo-matte",[(1,noise),(1,plain),(1,noise)],provider)
+        assert all(len(data)==512*512*2 for _,data in rows) and rows[0][1]==rows[2][1]
+        print("PCVR_AI photo photo-matte",provider,rows[0][0],512,flush=True)
+
+def check_panorama(folder):
+    # A near floor under a far sky, and nothing at all.
+    width, height = 1036, 518
+    noise = random.Random(23).randbytes(width*height*4)
+    maps = {}
+    for provider in ("cpu", "auto"):
+        rows = exercise(folder,"panorama",[(1,noise),(1,bytes(width*height*4)),(1,noise)],provider)
+        assert all(len(data)==width*height*4 for _,data in rows) and rows[0][1]==rows[2][1]
+        maps[provider] = struct.unpack("<%df" % (width*height), rows[0][1])
+        assert min(maps[provider])>=0 and 0.9<max(maps[provider])<=1
+        print("PCVR_AI panorama",provider,rows[0][0],flush=True)
+    assert max(abs(a-b) for a,b in zip(maps["cpu"],maps["auto"])) < 0.05
 
 def check(folder):
     check_photos(folder)
+    check_panorama(folder)
     for mode, width, height in (("matte",256,256),("rvm",256,256),("depth",512,288)):
         rgb = random.Random(23).randbytes(width*height*4)
         request = (257,rgb)
@@ -68,6 +88,11 @@ def check(folder):
         else:
             pair = exercise(folder,mode,[(259,rgb*2)])[0][1]
             assert len(pair) == len(reference)
+            # The chosen size comes with the picture. Back at the first one, nothing is left of the others.
+            sizes = [(1,rgb), *[(256,bytes(side*side*4)) for side in (512,320,384)], (256,rgb)]
+            replies = exercise(folder,mode,sizes)
+            assert [len(data) for _,data in replies] == [2*side*side for side in (256,512,320,384,256)]
+            assert replies[0][1] == replies[-1][1]
         fallback = exercise(folder,mode,[request],"auto",9999)[0][1]
         assert fallback == reference
         existing = set(folder.glob("pcvr-provider*.json"))

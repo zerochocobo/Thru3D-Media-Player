@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
 
@@ -35,9 +36,10 @@ func (r resource) object(dir model.Obj) (*model.Object, error) {
 	if id == "" {
 		id = r.ResourceUID
 	}
+	r.Name = playername.Safe(r.Name)
 	if !validID(id) || id == dir.GetID() || (r.ParentID != "" && r.ParentID != dir.GetID()) ||
 		r.Name == "" || r.Name == "." || r.Name == ".." || len(r.Name) > 1024 ||
-		strings.ContainsAny(r.Name, "/\\") || strings.IndexFunc(r.Name, unicode.IsControl) >= 0 {
+		strings.IndexFunc(r.Name, unicode.IsControl) >= 0 {
 		return nil, ErrReply
 	}
 	obj := &model.Object{ID: id, Name: r.Name, Path: path.Join(dir.GetPath(), r.Name), IsFolder: r.ResourceType == 1}

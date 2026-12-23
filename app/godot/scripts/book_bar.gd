@@ -380,7 +380,7 @@ func _draw_settings() -> void:
 	_set_backdrop(Vector2(1.16, 0.84), Vector2(0, 0.10)); _backdrop.visible = true
 	_backdrop.material_override.set_shader_parameter("corner_radius", 0.028)
 	_backdrop.material_override.set_shader_parameter("solid", true)
-	_glyph(BACK, "back", Vector2(-0.51, 0.455), 0.075, true, I18n.t("Back"))
+	_glyph(BACK, _back_icon(), Vector2(-0.51, 0.455), 0.075, true, I18n.t("Back"))
 	_row_step = 0.13 if section in ["look", "book"] else ROW_STEP
 	var fixed: bool = reader.info.get("fixed", false)
 	for i in SECTIONS.size():
@@ -705,7 +705,7 @@ func _draw_list() -> void:
 	_backdrop.material_override.set_shader_parameter("corner_radius", 0.028)
 	# Opaque: the sharp page layer beneath would show its words through a translucent panel.
 	_backdrop.material_override.set_shader_parameter("solid", true)
-	_glyph(BACK, "back", Vector2(-0.51, 0.455), 0.075, true, I18n.t("Back"))
+	_glyph(BACK, _back_icon(), Vector2(-0.51, 0.455), 0.075, true, I18n.t("Back"))
 	var tabs := [[TAB_CONTENTS, "Contents", "contents", not reader.contents.is_empty()], [TAB_MARKS, "Bookmarks", "marks", true],
 		[TAB_SEARCH, "Search", "search", not reader.info.get("fixed", false)]]
 	for i in tabs.size():

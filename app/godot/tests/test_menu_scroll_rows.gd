@@ -29,8 +29,10 @@ func frames(count := 1) -> void:
 func shown_rows(library: Node) -> Dictionary:
 	var result := {}
 	for button in library._buttons:
-		if not library._row_target(int(button.target)) or not button.node.is_visible_in_tree(): continue
-		var index: int = library._row_index(int(button.target) - Library.ROW_BASE)
+		var target := int(button.get("list_row", button.target))
+		if button.has("list_row") and not button.has("settings_row"): continue # A control on a row, not the row.
+		if not library._row_target(target) or not button.node.is_visible_in_tree(): continue
+		var index: int = library._row_index(target - Library.ROW_BASE)
 		var label: Label3D = button.node.get_child(0)
 		result[int(index)] = [str(library.rows[index].title), label.text]
 	return result
@@ -62,9 +64,8 @@ func run() -> void:
 	# Settings: one drawn list for the whole scroll.
 	library._activate(Library.NAV_BASE + Library.Section.SETTINGS)
 	library._activate(Library.TAB_BASE + Library.DISPLAY_TAB)
-	# The collapsed Display page fits on one screen.
-	var rendering_group := library.rows.find_custom(func(row): return row.get("display_settings_group") == "rendering")
-	library._activate(Library.ROW_BASE + rendering_group)
+	# The Display tab fits on one screen; the picture-in-picture of About does not matter here.
+	library.open_settings_page("interface")
 	await frames(2); capture.update()
 	check(library._full_list() and library._max_scroll() > 0, "Display settings scroll as one full list")
 	var settings_list: Node3D = library._list
@@ -75,7 +76,9 @@ func run() -> void:
 	library.scroll = roundf(library.scroll); library._place_list(); moved = shown_rows(library)
 	library.refresh()
 	check(shown_rows(library) == moved, "Scrolled settings rows match a fresh draw")
-	check(moved.size() == Library.VISIBLE_ROWS, "Settings show %d rows: %d" % [Library.VISIBLE_ROWS, moved.size()])
+	# A caption between two groups takes a line of its own and is no button.
+	var captions: int = library.rows.slice(int(library.scroll), int(library.scroll) + Library.VISIBLE_ROWS).filter(func(row): return row.get("section", false)).size()
+	check(moved.size() + captions == Library.VISIBLE_ROWS, "Settings show %d rows: %d + %d" % [Library.VISIBLE_ROWS, moved.size(), captions])
 	for index in moved: check(moved[index][1].begins_with(moved[index][0].left(4)), "Settings row %d shows its title: %s" % [index, moved[index]])
 
 	# Files: list and grid recycle lines.

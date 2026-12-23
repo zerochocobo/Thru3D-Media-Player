@@ -110,7 +110,7 @@ static int stream_bd(BLURAY *bd,int request){
     if(!info || !info->bluray_detected)return -1;
     if(info->aacs_detected || info->bdplus_detected)return 2;
     uint32_t count=bd_get_titles(bd,TITLES_RELEVANT,0);
-    int selected=-1,playlist=-1,at=0;
+    int selected=-1,playlist=-1,at=0,clips=0;
     uint64_t duration=0;
     static char titles[250*1024],meta[256*1024];
     for(uint32_t i=0;i<count;i++){
@@ -118,7 +118,7 @@ static int stream_bd(BLURAY *bd,int request){
         if(!t)continue;
         if(t->duration && t->clip_count){
             if((request<0 && t->duration>duration) || (request>=0 && t->playlist==(uint32_t)request)){
-                selected=i;playlist=t->playlist;duration=t->duration;
+                selected=i;playlist=t->playlist;duration=t->duration;clips=t->clip_count;
             }
             int n=snprintf(titles+at,sizeof(titles)-at,
                 "%s{\"playlist\":%u,\"duration_ms\":%llu,\"chapters\":%u,\"audio\":%u,\"subtitles\":%u}",
@@ -129,11 +129,14 @@ static int stream_bd(BLURAY *bd,int request){
         }
         bd_free_title_info(t);
     }
-    if(selected<0 || !bd_select_title(bd,selected))return 3;
-    int64_t size=(int64_t)bd_get_title_size(bd);
-    int n=snprintf(meta,sizeof(meta),"{\"menu\":\"unsupported\",\"bluray\":true,\"size\":%lld,\"playlist\":%d,"
-        "\"titles\":[%s],\"interval\":0,\"addresses\":[0]}",size,playlist,titles);
-    if(size<=0 || n<=0 || n>=sizeof(meta) || !reply(meta,n))return 5;
+    if(selected<0)return 3;
+    // An unpacked 3D disc can hold its films only as interleaved pairs, with empty files for one eye.
+    // Nothing is served from those here: the player reads the disc as one image.
+    int64_t size=bd_select_title(bd,selected) ? (int64_t)bd_get_title_size(bd) : 0;
+    if(size<=0 && !info->content_exist_3D)return 3;
+    int n=snprintf(meta,sizeof(meta),"{\"menu\":\"unsupported\",\"bluray\":true,\"stereo\":%s,\"clips\":%d,\"size\":%lld,\"playlist\":%d,"
+        "\"titles\":[%s],\"interval\":0,\"addresses\":[0]}",info->content_exist_3D?"true":"false",clips,size,playlist,titles);
+    if(size<0 || n<=0 || n>=sizeof(meta) || !reply(meta,n))return 5;
     static uint8_t data[131072];
     int64_t offset;
     int32_t len;

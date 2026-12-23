@@ -6,14 +6,14 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.7** · Android versionCode **184**
+**0.20.8** · Android versionCode **186**
 
 | Target | Start here | Source |
 | --- | --- | --- |
 | Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
 | Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
 
-On Windows, the beta scans local media folders, plays stereo video and opens web pages in WebView2. The library supports filtering, sorting and multiple selection. Local deletions go to the Windows Recycle Bin. For a feature-by-feature history see the [PCVR changes](CHANGELOG.md#windows-pcvr-beta).
+The Windows beta plays stereo video and opens web pages in WebView2. Browse local films and series by poster, search for subtitles, or read PDF files and comics. The [PCVR source update](CHANGELOG.md#windows-pcvr-beta) includes work from later 0.20.7 builds. The latest packaged Windows beta is 0.20.7.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -21,7 +21,10 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Standalone headset features
 
-- Play Dolby Vision Profile 7 FEL using dual-layer hardware decoding and enhancement-layer reconstruction with SDR output. Verified on Quest 3. PICO 4 Ultra and Space Pro default to enabled and still need verification. Media details show FEL or MEL and enhancement-layer status.
+- Switch between Classic and **Modern (Beta)** in Settings → Display → UI layout. Classic is the default. In Modern, hover over the source icons to see labels and choose which controls appear on the playback toolbar.
+- Play original Insta360 **.insv** files from the X5, X6, ONE X and ONE RS 1-Inch locally or over the network. For two-file recordings, keep both lenses in the same folder. The player stitches up to 8K 360° video during playback. Horizon leveling and stabilization are on by default. A matching .lrv preview can help when the headset cannot decode both streams.
+- Play Dolby Vision Profile 7 FEL with dual-layer hardware decoding and enhancement-layer reconstruction for SDR output. Enabled by default on first-generation XR2 headsets. Verified on Quest 2, Quest 3 and PICO 4. Media details show FEL or MEL and enhancement-layer status.
+- Mirror VR video horizontally or vertically. The player remembers the choice for each video and swaps eyes automatically when mirroring horizontally to preserve stereo depth.
 - Adjust stereo size per binocular VR180 or fisheye video. Hold the right grip and move the stick horizontally, or assign a shortcut. Recenter immersive video to your current head pose.
 - Pinch to aim and release to teleport in supported scenes, or push and pull to fly. Tilt the view in Wizard’s Attic and Christmas Cabin by up to 90°.
 - Stream full-screen side-by-side 3D with full or half width, eye swapping and a 3840 × 1080 option. Ray mouse control is unavailable in this mode.
@@ -40,7 +43,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
 - Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection. Search and favorites span all libraries on the selected server, including series and collections.
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
-- Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder.
+- Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder. Record full-width side-by-side 3D MP4 video with optional audio. Resolution and support for 30 or 60 fps depend on the headset.
 - Regular photos start in 2D and remember your 3D preference. On PICO Space Pro, Smart mode uses fast depth while you flip through photos and refines the current image when you pause.
 - Keep the magnifier open at the same zoom while turning pages in comics and PDFs or browsing photos. It starts on the right and faces you.
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.

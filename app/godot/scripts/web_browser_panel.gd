@@ -1296,6 +1296,7 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 		var target: int = entries[i]
 		var selected: bool = true if target == LOGIN_OFFER else host.picking if target == PICK else host.depth.enabled if target == BASE + 16 else host.depth_settings if target == BASE + 17 else (host.is_focused() or host.selecting) if target == BASE + 19 else current.get("network_capture_enabled", false) if target == BASE + 15 else false
 		host._button(target, "", Vector2(layout.right - 0.06 - (entries.size() - 1 - i) * 0.128, host.PLAY_Y), host.TOOL_SIZE, not start_page.active(host.window_id) if target == BASE + 19 else true, icons[target], selected)
+		host._mark_on()
 		host._tips[target] = I18n.t(tips[target])
 		if target == BASE + 16:
 			if not host.depth.error.is_empty(): host._tips[target] += "\n" + I18n.t(host.depth.error)

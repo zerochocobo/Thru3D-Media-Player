@@ -1,5 +1,5 @@
 extends Node
-## The same settings file must be safe with either engine, including stale actions.
+## Both engines start in the classic layout and offer the modern one as a beta, with the same settings file.
 const Main := preload("res://scripts/main.gd")
 const Prefs := preload("res://scripts/modern_ui/preferences.gd")
 const Library := preload("res://scripts/modern_ui/library.gd")
@@ -17,16 +17,18 @@ func check(ok: bool, message: String) -> void:
 		failures.append(message)
 		printerr("FAIL: " + message)
 
-func _display(menu: Node3D, debug: bool, modern: bool) -> void:
+func _display(menu: Node3D, modern: bool) -> void:
 	menu.visible = true
 	menu.section = Library.Section.SETTINGS
 	menu.tab = Library.DISPLAY_TAB
 	menu.scroll = 0
 	menu.refresh()
 	check(menu.rows.any(func(row): return row.get("key") == ThemeColors.KEY), "Display still offers the shared palette")
-	check(menu.rows.any(func(row): return row.get("key") == Prefs.LayoutKey) == debug, "Layout row is Debug only")
+	var layouts: Array = menu.rows.filter(func(row): return row.get("key") == Prefs.LayoutKey)
+	check(layouts.size() == 1 and layouts[0].value == (Prefs.MODERN if modern else Prefs.CLASSIC), "Display offers the layout and shows the current one")
+	check(layouts.size() == 1 and layouts[0].choices.any(func(item): return item.value == Prefs.MODERN and "Beta" in str(item.label)), "The modern choice says it is a beta")
 	check(menu.rows.any(func(row): return row.get("setting") == [Prefs.EditKey, true]) == modern, "Editor row only in modern layout")
-	check(menu.choices.targets.values().any(func(item): return item.get("key") == Prefs.LayoutKey) == debug, "Layout choice targets match visibility")
+	check(menu.choices.targets.values().any(func(item): return item.get("key") == Prefs.LayoutKey), "The layout can be pressed")
 
 func _run() -> void:
 	var debug := OS.is_debug_build()
@@ -42,7 +44,7 @@ func _run() -> void:
 	prefs.restore(config)
 	check(not prefs.modern(), "Ordinary clean install starts in Classic")
 	prefs.layout = Prefs.MODERN
-	check(prefs.modern() == debug, "Direct assignments obey the build policy")
+	check(prefs.modern(), "Either build can turn the modern layout on")
 	config.set_value("ui", "layout", 1)
 	prefs.restore_layout(config)
 	check(not prefs.modern(), "An invalid preference falls back to Classic")
@@ -64,37 +66,38 @@ func _run() -> void:
 	await get_tree().process_frame
 	var menu: Node3D = main.recent_menu
 	var player: Node3D = main.video_menu
-	check(main.ui_prefs.modern() == debug and main.ui_prefs.toolbar == saved.slots, "Startup honors build and retains toolbar")
+	check(main.ui_prefs.modern() and main.ui_prefs.toolbar == saved.slots, "Startup returns to the chosen layout and toolbar")
 	check(ThemeColors.current == "ocean", "Explicit palette survives startup")
-	check(menu.ui_prefs == player.ui_prefs and menu.ui_prefs == main.photo_menu.ui_prefs, "One policy for all hosts")
-	check(is_equal_approx(main.ui_prefs.size_factor(false), 0.86 if debug else 1.0), "Playback scale matches build")
-	_display(menu, debug, debug)
+	check(menu.ui_prefs == player.ui_prefs and menu.ui_prefs == main.photo_menu.ui_prefs, "One choice for all hosts")
+	check(is_equal_approx(main.ui_prefs.size_factor(false), 0.86), "Playback scale matches the layout")
+	_display(menu, true)
 	menu._on_choice_changed(Prefs.LayoutKey, Prefs.CLASSIC)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	check(not main.ui_prefs.modern(), "Classic after Classic request")
-	check(main.settings.get_value("ui", "layout") == (Prefs.CLASSIC if debug else Prefs.MODERN), "Release ignores requests without rewriting the saved choice")
-	_display(menu, debug, false)
+	check(main.settings.get_value("ui", "layout") == Prefs.CLASSIC, "Going back to Classic is saved")
+	check(is_equal_approx(main.ui_prefs.size_factor(false), 1.0), "Classic keeps its size")
+	_display(menu, false)
+	menu._on_choice_changed(Prefs.EditKey, true)
+	check(not menu.toolbar_editor.opened(), "Stale editor request respects the layout")
 	menu._on_choice_changed(Prefs.LayoutKey, Prefs.MODERN)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	check(main.ui_prefs.modern() == debug, "Modern request only accepted by Debug")
+	check(main.ui_prefs.modern(), "Modern after Modern request")
 	main._refresh_ui_layout(true)
-	check(main.ui_prefs.modern() == debug, "Deferred settings restore cannot bypass the policy")
-	_display(menu, debug, debug)
+	check(main.ui_prefs.modern(), "Deferred settings restore keeps the choice")
+	_display(menu, true)
 	menu._on_choice_changed(Prefs.EditKey, true)
-	check(menu.toolbar_editor.opened() == debug, "Stale editor request respects the build")
+	check(menu.toolbar_editor.opened(), "The playback bar can be edited")
 	menu.dismiss()
 	player.visible = true
 	player.refresh()
-	check(player.get_meta("ui_rendered") == (Prefs.MODERN if debug else Prefs.CLASSIC), "Actual player drawing path")
-	check(player._buttons.any(func(b): return b.target == Player.MORE) == debug, "More is modern only")
+	check(player.get_meta("ui_rendered") == Prefs.MODERN, "Actual player drawing path")
+	check(player._buttons.any(func(b): return b.target == Player.MORE), "More is on the modern bar")
 	player._activate(Player.MORE)
 	player._activate(Player.EDIT)
-	check(player.toolbar_editor.opened() == debug, "Stale player targets respect the build")
-	if not debug:
-		main.ui_prefs.apply_toolbar(Prefs.DEFAULT_BAR)
-		check(main.ui_prefs.toolbar == saved.slots, "Release rejects toolbar edits")
+	check(player.toolbar_editor.opened(), "The player opens the same editor")
+	check("\"selected\":\"modern\"" in main._diagnostic_header().replace(" ", ""), "An uploaded log names the layout in use")
 	main._on_setting_changed(ThemeColors.KEY, "ocean")
 	var disk := ConfigFile.new()
 	check(disk.load(path) == OK and disk.get_value("ui", "layout") == Prefs.MODERN, "Stored modern choice is retained on disk")

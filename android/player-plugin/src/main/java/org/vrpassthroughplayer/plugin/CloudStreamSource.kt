@@ -64,6 +64,9 @@ internal class CloudStreamSource(
     private val origin = OriginReadState()
     /** Response wait for a range, then for its one retry after a stall (tests shorten both). */
     internal var readTimeouts = READ_TIMEOUT_MS to RETRY_READ_TIMEOUT_MS
+    /** The first wait when the drive's connections are all taken, and how long a film's first read may go on
+     * waiting (tests shorten both). */
+    internal var busyWaits = BUSY_STEP_MS to OPENING_BUSY_MS
     /** Body bytes the drive itself has sent for a stream URL, where the proxy behind the link counts
      * them (it may hold parts in memory ahead of every reader here); negative when it cannot say. */
     var received: ((String) -> Long)? = null
@@ -98,7 +101,7 @@ internal class CloudStreamSource(
         check(!closed)
         return CloudStreamSource(size, resolve, connect).also {
             it.linkConnection = linkConnection; it.rangeWindow = rangeWindow
-            it.provider = provider; it.received = received; it.readTimeouts = readTimeouts
+            it.provider = provider; it.received = received; it.readTimeouts = readTimeouts; it.busyWaits = busyWaits
             it.baiduPlaybackTrace = baiduPlaybackTrace
             it.archivePacer = archivePacer
             it.completeRanges = completeRanges
@@ -226,6 +229,7 @@ internal class CloudStreamSource(
             var selected = currentLink()
             var refreshed=false;var gatewayRetried=false;var linkRetries=0;var busyRetries=0;var attempts=0;var timeoutRetried=false
             val requestedEnd=minOf(rangeEnd, offset+minOf(windowBytes,size-offset)-1)
+            val asked=System.nanoTime()
             while(true) {
                 var retry=false
                 var target = URI(selected.url)
@@ -273,9 +277,12 @@ internal class CloudStreamSource(
                         continue
                     }
                     val reason=request.getHeaderField("X-Thru3D-Upstream-Reason").orEmpty().takeIf { it in upstreamReasons }.orEmpty()
-                    if(archivePacer == null && status in setOf(403,429,503)&&reason=="cdn_connections_limited"&&busyRetries<6) {
-                        disconnect();Thread.sleep(250L*++busyRetries);retry=true
-                        break
+                    if(archivePacer == null && status in setOf(403,429,503)&&reason=="cdn_connections_limited") {
+                        val pause=busyPauseMs(busyRetries,(System.nanoTime()-asked)/1_000_000,!delivered,busyWaits)
+                        if(pause>0) {
+                            busyRetries++;disconnect();origin.busyWaited();pauseWhileOpen(pause);retry=true
+                            break
+                        }
                     }
                     if (!coverRead && status in setOf(401, 403, 410) && reason !in setOf("cdn_connections_limited", "cdn_rate_limited") && !refreshed) {
                         disconnect(); selected = currentLink(selected);refreshed=true;retry=true
@@ -338,6 +345,15 @@ internal class CloudStreamSource(
                 if(!retry)throw PlaybackFailureException(PlaybackFailure("redirect_failed", "reading", "Upstream redirect limit exceeded"))
             }
         }
+        /** The wait may be seconds long: a film closed or left meanwhile must not hold its thread. */
+        private fun pauseWhileOpen(ms: Long) {
+            val until=System.nanoTime()+ms*1_000_000
+            while(!closed&&!done&&!originRetired) {
+                val left=(until-System.nanoTime())/1_000_000
+                if(left<=0)return
+                Thread.sleep(minOf(left,100))
+            }
+        }
         /** Where the loopback read failed, how long the failing request took, and whether this
          * process read any cloud media before it: labels and numbers only, never the address. */
         private fun readContext(request: HttpURLConnection, started: Long, attempts: Int, offset: Long): JSONObject {
@@ -368,6 +384,17 @@ internal class CloudStreamSource(
         private class OriginSwitched : IOException("Origin ownership changed")
         const val READ_TIMEOUT_MS = 20000
         const val RETRY_READ_TIMEOUT_MS = 8000
+        const val BUSY_STEP_MS = 250L
+        /** FASBJZCM: 115 counted the films just left for ten-odd seconds more; the user's own second try worked.
+         * Below the 30 s a player or disc preflight waits on the loopback, less a few requests. */
+        const val OPENING_BUSY_MS = 20_000L
+        /** How long to wait before asking a drive again whose connections are all taken; 0 to give up. Six growing
+         * waits for any read; a film's first read goes on at a steady pace until [waits]' limit. */
+        fun busyPauseMs(retries: Int, waitedMs: Long, opening: Boolean, waits: Pair<Long, Long>): Long {
+            if (retries < 6) return waits.first * (retries + 1)
+            val steady = waits.first * 8
+            return if (opening && waitedMs + steady <= waits.second) steady else 0
+        }
         /** Waits before asking again for an address the network could not fetch; shortened in tests. */
         @Volatile internal var LINK_RETRY_WAITS_MS = longArrayOf(1000, 2000)
         val readSteps = setOf("lease", "storage", "link", "proxy", "first_part", "panic", "legacy")

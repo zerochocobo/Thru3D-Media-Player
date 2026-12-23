@@ -1,7 +1,7 @@
 extends RefCounted
 ## Same decisions for toolbar, overflow, direct commands and the video backend.
 const LAYOUT := ["projection", "projection_0", "projection_1", "projection_2", "projection_3",
-	"stereo", "stereo_view", "stereo_2d", "stereo_sbs", "stereo_tb", "stereo_half_sbs", "stereo_half_tb",
+	"stereo", "stereo_view", "stereo_2d", "stereo_sbs", "stereo_tb", "stereo_half_sbs", "stereo_half_tb", "stereo_fs3d",
 	"eyes", "fov_180", "fov_190", "fov_200", "fov_220"]
 const UNAVAILABLE := ["clone_voice", "lock_mode",
 	"seek_mode", "capabilities", "calibration",
@@ -18,7 +18,7 @@ static func allows(operation: String) -> bool:
 # Shared settings use choice, slider, switch and action rows. Apply the
 # same policy before hit targets are generated in either menu layout.
 const PC_UNAVAILABLE := ["scene_foveation","refresh_cap","supersampling","output_width",
-	"memory_mode","alpha_mask_blend","alpha_profile","alpha_precision",
+	"memory_mode","alpha_mask_blend","alpha_precision",
 	"depth_edge_steady","depth_motion","depth_text_protection","seek_mode"]
 
 static func supports_row(row: Dictionary) -> bool:

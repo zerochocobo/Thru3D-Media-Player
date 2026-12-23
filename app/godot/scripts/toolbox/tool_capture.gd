@@ -90,9 +90,56 @@ var _direct_photo := false
 var photo := {}
 var photo_config := {}
 var frame_size := Vector2(1.41,1.41)
+## Recording options while the camera is open for video, empty for stills. Changing over keeps
+## the last status, so the viewfinder and its controls stay where they are.
+var clip := {}
+var switching := false
+var switch_failed := false
+var awaiting_permission := false
+var _switch_by := 0
+
+func switch_camera(options: Dictionary = {}) -> void:
+	clip = options
+	switching = true
+	switch_failed = false
+	awaiting_permission = false
+	_switch_by = Time.get_ticks_msec()+20000
+	photo_config = {}
+	_open_stereo()
+
+func _open_stereo() -> void:
+	if not clip.is_empty(): _platform.toolbox_camera_start_video(JSON.stringify(clip))
+	elif Methods.supports(_platform,"toolbox_camera_start_photo"): _platform.toolbox_camera_start_photo()
+	else: _platform.toolbox_camera_start(true)
+
+## True once the camera has settled one way or the other.
+func _switched(status: Dictionary) -> bool:
+	var now := Time.get_ticks_msec()
+	awaiting_permission = status.get("state","")=="permission"
+	if awaiting_permission: _switch_by = now+20000
+	if status.get("state","") in ["permission","starting"] and now<=_switch_by: return false
+	switching = false
+	if status.get("state","")=="ready":
+		if status.get("finder") is Dictionary: finder = Frames.finder_pose(status.finder)
+		return true
+	if clip.is_empty(): return true
+	# Stills may well work where a video mode does not. The panel goes back to them.
+	switch_failed = true
+	return false
+
+func record(sound: bool) -> bool:
+	if state != "ready" or switching or photo.get("recording",false) or photo.pending > 0: return false
+	var request := photo_config.duplicate()
+	request.sound = sound
+	if not _platform.toolbox_video_record(JSON.stringify(request)): return false
+	photo.recording = true
+	return true
+
+func finish_recording() -> void:
+	if photo.get("recording",false) and _platform.toolbox_video_finish(): photo.recording = false
 
 func shutter(options: Dictionary) -> bool:
-	if photo.is_empty() or state != "ready" or photo.exposing or photo.pending >= photo.limit: return false
+	if photo.is_empty() or switching or state != "ready" or photo.exposing or photo.pending >= photo.limit: return false
 	var request := options.duplicate()
 	request.merge(photo_config)
 	if not _platform.toolbox_photo_shoot(JSON.stringify(request)): return false
@@ -100,7 +147,7 @@ func shutter(options: Dictionary) -> bool:
 	return true
 
 func _photo_ready(status: Dictionary) -> void:
-	if photo.is_empty() and not status.get("direct_photo",false):
+	if photo_config.is_empty() and not status.get("direct_photo",false):
 		# Share the scanner's exact optical axes and common crop. Only the
 		# calibration travels to Godot, not multi-megabyte photo buffers.
 		var cfg: Dictionary = status.get("finder",{}).duplicate()
@@ -133,8 +180,7 @@ func begin(plugin: Object, mode: String, stereo_panorama: bool = false) -> void:
 	_started = true
 	state = "starting"
 	_wait = Time.get_ticks_msec()+20000
-	if mode == "stereo" and Methods.supports(plugin,"toolbox_camera_start_photo"):
-		_platform.toolbox_camera_start_photo()
+	if mode == "stereo": _open_stereo()
 	elif mode == "panorama" and Methods.supports(plugin,"toolbox_camera_start_panorama"):
 		_platform.toolbox_camera_start_panorama(stereo_sphere)
 	else:
@@ -404,6 +450,7 @@ func _status(now: int) -> void:
 	if not status is Dictionary:
 		fail("Camera unavailable on this headset")
 		return
+	if switching and not _switched(status): return
 	match status.get("state",""):
 		"permission":
 			state = "permission"

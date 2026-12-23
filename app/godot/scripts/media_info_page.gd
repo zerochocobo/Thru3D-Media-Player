@@ -197,6 +197,9 @@ static func video_format(state: Dictionary) -> Dictionary:
 	var width := int(number(stream.get("width"))); var height := int(number(stream.get("height")))
 	if width <= 0 or height <= 0:
 		width = int(number(format.get("width"))); height = int(number(format.get("height")))
+	# An Insta360 original's track is one lens: name the panorama both make.
+	if bool(format.get("insv", false)) and number(format.get("source_width")) > 0:
+		width = int(number(format.get("source_width"))); height = int(number(format.get("source_height")))
 	var fps := number(stream.get("fps"))
 	if not is_finite(fps) or fps <= 0: fps = number(details.get("container_fps"))
 	return {"width": width, "height": height, "fps": fps if is_finite(fps) and fps > 0 else 0.0}

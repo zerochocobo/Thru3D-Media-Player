@@ -24,7 +24,7 @@ func _run() -> void:
 				{"title":"教程 02.mp4","uri":"file:///storage/emulated/0/Movies/tutorial02.mp4","size":30000000,"modified":200,"can_delete":false}]
 			if view == "settings":
 				menu.section = Menu.Section.SETTINGS; menu.tab = Menu.GENERAL_TAB
-				menu._set_general_settings_group("files", true)
+				menu.open_settings_page("files")
 			if view == "cloud_sort":
 				menu.section = Menu.Section.CLOUD; menu._cloud_stack = [{"id":"/account","title":"Cloud"}]
 				menu._cloud_entries = [{"title":"Cloud.mp4","uri":"cloud://account/Cloud.mp4","size":1000,"modified":100}]

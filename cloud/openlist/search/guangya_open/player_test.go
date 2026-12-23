@@ -77,7 +77,7 @@ func TestPlayerGuangyaListingAndPlayback(t *testing.T) {
 			}
 			if query.Get("page") == "0" {
 				w.Write([]byte(`{"code":0,"data":{"total":3,"list":[{"fileId":"d1","fileName":"Movies","resType":2},` +
-					`{"fileId":"f1","fileName":"a/b.mp4","resType":1,"fileSize":5}]}}`))
+					`{"fileId":"f1","fileName":"..","resType":1,"fileSize":5}]}}`))
 			} else {
 				w.Write([]byte(`{"code":0,"data":{"total":3,"list":[{"fileId":"f2","fileName":"c.mp4","resType":1,"fileSize":9,"ctime":10}]}}`))
 			}

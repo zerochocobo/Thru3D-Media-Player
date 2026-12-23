@@ -749,7 +749,7 @@ func columns() -> int:
 	return [5, 4, 3][scene_size()] if media_content() and grid() else menu.COLS
 
 func tile_size() -> Vector2:
-	var width: float = (1.38 - (columns() - 1) * 0.025) / columns()
+	var width: float = (menu._media_span().y - (columns() - 1) * 0.025) / columns()
 	return Vector2(width, width * 1.05 + 0.055 if tile_mode() == "poster" else width * 0.5625 + 0.07)
 
 func movie_folders() -> bool:
@@ -1796,7 +1796,7 @@ func wrapped_lines(value: String, width: float, size: int) -> Array[String]:
 	return result
 
 func media_row(target: int, row: Dictionary, center: Vector2) -> void:
-	menu._button(target, "", center, Vector2(1.38, 0.112), true, "", false, menu._list)
+	menu._button(target, "", center, Vector2(menu._media_span().y, 0.112), true, "", false, menu._list)
 	var card: MeshInstance3D = menu._buttons.back().node
 	if shelf.active():
 		shelf.stars.star_button(shelf.stars.STAR_ROW+target-menu.ROW_BASE,cover_node(row),center+Vector2(0.64,0),menu._list)
@@ -1816,7 +1816,7 @@ func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 		menu._tips[target] = name + ("\n" + original if not original.is_empty() and original != name else "")
 
 func draw() -> void:
-	if focused(): _draw_sources_button()
+	if focused() and menu._sources_key(): _draw_sources_button()
 	_forget_cover_slots()
 	if not keyboard.is_empty():
 		_home_preloads.clear()
@@ -1824,10 +1824,13 @@ func draw() -> void:
 		return
 	prioritize_covers()
 	var top: float = 0.62 if focused() else 0.46
-	menu._button(ACTION, "", Vector2(-0.40 if focused() else -0.52, top), Vector2(0.09, 0.07), view != "servers", "up")
+	var back_x: float = menu._media_back_x() if focused() else menu._back_x()
+	# The list of servers is a page of its own: the modern layout heads it like any other source.
+	var headed: bool = view == "servers" and not focused() and menu._draw_page_title(str(server.get("name", I18n.t("Media servers"))))
+	if not headed: menu._button(ACTION, "", Vector2(back_x, top), Vector2(0.09, 0.07), view != "servers", "up"); menu._style_action(menu._buttons.back())
 	var management := view in ["servers", "remove_servers", "confirm_remove"]
 	var caption := I18n.t("Remove server") if view in ["remove_servers", "confirm_remove"] else str(server.get("name", I18n.t("Media servers")))
-	var heading_x := -0.32 if focused() else -0.43
+	var heading_x: float = back_x + (0.08 if focused() else 0.09)
 	var heading_width := 0.64 if view == "servers" else (0.73 if focused() else 0.77)
 	if shelf.active() and not management:
 		heading_width -= 0.18
@@ -1837,9 +1840,12 @@ func draw() -> void:
 		menu._icon(menu.Icons.provider(str(server.get("provider", "")), "media_library"), Vector3(heading_x + 0.025, top, 0.004), 0.055, UiTheme.color("provider_ink"))
 		heading_x += 0.070; heading_width -= 0.070
 		if local.active(): heading_width = 0.125 - heading_x # Leave a gap before the view switch.
-	var heading: Label3D = menu._label(menu._fit_title(caption, "", heading_width, 22), Vector3(heading_x, top, 0.004), 22); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var heading: Label3D = menu._label("" if headed else menu._fit_title(caption, "", heading_width, 22), Vector3(heading_x, top, 0.004), 22); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if menu._modern_finish(): heading.font = menu.ui_bold_font()
+	var tools: int = menu._buttons.size()
 	if view == "servers":
 		for item in [[1, "plus"], [14, "edit"], [12, "refresh"], [13, "trash"], [180, "settings"]]: menu._button(ACTION + item[0], "", Vector2(0.31 + (0.12 * ([1, 14, 12, 13, 180].find(item[0]))), 0.46), Vector2(0.09, 0.07), not busy or int(item[0]) in [1, 14, 180], item[1])
+		if headed: menu._pack_tools(menu._buttons.slice(-5), 0.0)
 		menu._tips[ACTION + 180] = I18n.t("Settings")
 	elif not management:
 		if local.active(): local.draw_header(top)
@@ -1854,12 +1860,14 @@ func draw() -> void:
 				menu._tips[ACTION + 17] = I18n.t("Show book details")
 		else: menu._button(ACTION + 17, "", Vector2(0.67, top), Vector2(0.09, 0.07), not busy and view != "filters", "heart"); menu._tips[ACTION + 17] = I18n.t("Favorites" if capabilities.get("favorite_scope", "local") == "server" else "On-device favorites")
 		menu._button(ACTION + 15, "", Vector2(0.79, top), Vector2(0.09, 0.07), view != "filters", "more"); menu._tips[ACTION + 15] = I18n.t("Server options")
+		menu._style_tools(menu._buttons.slice(tools))
 		var tabs: Array = [] if view in ["detail", "picture", "overview", "versions"] and capabilities.get("artwork", false) else _navigation()
 		for i in tabs.size():
 			var name: String = {"home": "Home", "all": "All", "folders": "Folders"}.get(tabs[i], FILTER_NAMES.get(tabs[i], tabs[i]))
 			if shelf.active(): name = shelf.TABS.get(tabs[i],name)
 			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
 			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (shelf.selected_tab() if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "all"))) or (view == "facets" and tabs[i] == kind))
+		if not tabs.is_empty(): menu._style_tabs(menu._buttons.slice(-tabs.size()), true)
 		if view not in ["detail", "overview"] or not capabilities.get("artwork", false): _draw_context()
 	chips = []
 	for category in FILTER_NAMES:
@@ -1873,11 +1881,13 @@ func draw() -> void:
 				if scene_view() == ["poster", "thumb", "list"][i]:
 					var node: MeshInstance3D = menu._buttons.back().node
 					node.material_override.set_shader_parameter("surface_color", menu.SELECTED)
-					node.add_child(menu._quad(Vector2(0.028, 0.003), Vector3(0, -0.025, 0.006), menu.ACCENT, 14))
+					if not menu._modern_finish(): node.add_child(menu._quad(Vector2(0.028, 0.003), Vector3(0, -0.025, 0.006), menu.ACCENT, 14))
+			menu._group_filters(menu._buttons.slice(-3))
 			menu._button(ACTION + 163, I18n.t(["Small", "Medium", "Large"][scene_size()]), Vector2(0.655, 0.365), Vector2(0.14, 0.065), scene_view() != "list")
 			menu._tips[ACTION + 163] = I18n.t("Poster size")
+			menu._style_action(menu._buttons.back())
 		else: menu.draw_view_modes(0.245, 0.44)
-		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._tips[ACTION + 3] = I18n.t("Filters")
+		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._style_action(menu._buttons.back()); menu._tips[ACTION + 3] = I18n.t("Filters")
 		if shelf.active() and shelf.stars.listed():
 			for i in 2:
 				menu._button(ACTION+85+i,I18n.t(["Book series","Individual books"][i]),Vector2(-0.27+i*0.34,0.365),Vector2(0.32,0.065))
@@ -1887,6 +1897,7 @@ func draw() -> void:
 		else:
 			menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
 			if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
+			menu._style_action(menu._buttons.back())
 			menu._tips[ACTION + 4] = I18n.t("Sort") + " · " + sort_caption()
 		for i in mini(3, chips.size()): menu._button(ACTION + 200 + i, menu._fit_title(str(chips[i].label), "", 0.32, 14) + " ×", Vector2(-0.27 + i * 0.42, -0.595 if media_content() else -0.435), Vector2(0.40, 0.055))
 	if view == "candidates":
@@ -1896,11 +1907,17 @@ func draw() -> void:
 		var count := candidate_total if view in ["facets", "candidates"] else total; var loaded := candidates.size() if view in ["facets", "candidates"] else entries.size()
 		var bottom: float = -0.655 if media_content() else -0.515
 		var has_more := not candidate_end if view in ["facets", "candidates"] else not end_reached
-		menu._label("%d+" % loaded if total_open and has_more else "%d / %d" % [loaded, loaded if total_open else count], Vector3(-0.36, bottom, 0.004), 15)
-		if loaded < count and has_more: menu._button(ACTION + 6, I18n.t("More"), Vector2(0.73, bottom), Vector2(0.18, 0.065), not busy)
+		var tally: Label3D = menu._label("%d+" % loaded if total_open and has_more else "%d / %d" % [loaded, loaded if total_open else count], Vector3(-0.36, bottom, 0.004), 15)
+		if menu._modern_finish():
+			tally.position.x = menu._media_span().x if focused() else menu._footer_left()
+			tally.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; menu.set_label_size(tally, menu.TEXT_AUX)
+		var foot: int = menu._buttons.size()
+		if loaded < count and has_more: menu._button(ACTION + 6, I18n.t("More"), Vector2(0.73, bottom), Vector2(0.18, 0.065), not busy); menu._style_action(menu._buttons.back())
 		if view == "scenes" and not (shelf.active() and (shelf.stars.listed() or query.get("sample",false))):
-			menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search")
-	elif view == "filters": menu._button(ACTION + 11, I18n.t("Apply"), Vector2(0.55, -0.345), Vector2(0.30, 0.065))
+			menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search"); menu._style_action(menu._buttons.back())
+		menu._align_end(menu._buttons.slice(foot))
+	elif view == "filters":
+		menu._button(ACTION + 11, I18n.t("Apply"), Vector2(0.55, -0.345), Vector2(0.30, 0.065)); menu._style_action(menu._buttons.back())
 	if not menu.status.is_empty() and menu.status != "Server authentication required":
 		menu._label(I18n.t(menu.status), Vector3(0.15, -0.57, 0.004), 15)
 		if not busy and menu.status != "File deleted": menu._button(ACTION + 12, "", Vector2(0.79, -0.565), Vector2(0.08, 0.06), true, "refresh")
@@ -1981,6 +1998,16 @@ func _draw_settings() -> void:
 	_draw_settings_toggle(AUTO_COVERS, I18n.t("Auto-play animated covers"), -0.366, artwork.auto_covers)
 
 func _draw_settings_toggle(target: int, caption: String, y: float, selected: bool) -> void:
+	if menu._modern_finish():
+		# One row, all of it the switch.
+		_dialog_button(target, menu._fit_title(caption, "", 0.74, 18), Vector2(0.12, y), Vector2(0.93, 0.085), false, "switch_on" if selected else "switch_off")
+		var row: Dictionary = menu._buttons.back()
+		row.caption_grown = true
+		var name: Label3D = row.node.get_child(0); var mark: MeshInstance3D = row.node.get_child(1)
+		name.position = Vector3(-0.445, 0, 0.004); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		mark.position = Vector3(0.415, 0, 0.004); mark.mesh.size = Vector2.ONE * 0.075
+		mark.material_override.albedo_color = menu.ACCENT if selected else menu.MUTED
+		return
 	var label: Label3D = menu._label(caption, Vector3(-0.325, y, 0.043), 18)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
 	_dialog_button(target, I18n.t("On" if selected else "Off"), Vector2(0.45, y), Vector2(0.20, 0.08), selected)
@@ -2000,6 +2027,7 @@ func _dialog_panel(size: Vector2, center: Vector2, dismiss: int) -> void:
 	menu._buttons.back().node.position.z = 0.026
 	var panel: MeshInstance3D = menu._quad(size, Vector3(center.x, center.y, 0.032), menu.PANEL, 30)
 	menu.add_child(panel); menu._decorations.append(panel); menu._block_rays(panel, size)
+	menu._modern_panel(panel)
 
 func _draw_sort() -> void:
 	var sorts := available_sorts(); var rows := ceili(sorts.size() / 2.0)
@@ -2015,7 +2043,7 @@ func _draw_sort() -> void:
 	if sort_query.sort != "random":
 		for i in 2:
 			_dialog_button(ACTION + 175 + i, I18n.t("Ascending" if i == 0 else "Descending") + (" ↑" if i == 0 else " ↓"), Vector2(-0.115 + i * 0.46, direction_y), Vector2(0.42, 0.065), sort_query.direction == ("ASC" if i == 0 else "DESC"))
-	_dialog_button(ACTION + 11, I18n.t("Apply"), Vector2(0.12, apply_y), Vector2(0.30, 0.065))
+	_dialog_button(ACTION + 11, I18n.t("Apply"), Vector2(0.12, apply_y), Vector2(0.30, 0.065)); menu._style_action(menu._buttons.back())
 
 func _dialog_button(target: int, text_value: String, center: Vector2, size: Vector2, selected: bool = false, icon: String = "", enabled: bool = true) -> void:
 	menu._button(target, text_value, center, size, enabled, icon)
@@ -2027,10 +2055,11 @@ func _dialog_button(target: int, text_value: String, center: Vector2, size: Vect
 		if child is MeshInstance3D and child.material_override: child.material_override.render_priority = 32
 	menu.set_label_size(node.get_child(0), 18)
 	(node.get_child(0) as Label3D).render_priority = 32
+	if icon == "close" and menu._modern_finish(): menu._quiet_face(menu._buttons.back())
 
 func _draw_sign_in_required() -> void:
 	menu._label(I18n.t("Server authentication required"), Vector3(0.16, 0.045, 0.009), 26)
-	menu._button(ACTION + 18, I18n.t("Sign in again"), Vector2(0.16, -0.08), Vector2(0.46, 0.10), not busy, "", true)
+	menu._button(ACTION + 18, I18n.t("Sign in again"), Vector2(0.16, -0.08), Vector2(0.46, 0.10), not busy, "", true); menu._style_action(menu._buttons.back())
 
 func _draw_context() -> void:
 	var context := ""
@@ -2051,7 +2080,10 @@ func _draw_context() -> void:
 		if not str(query.get("reading","")).is_empty(): selections.append(I18n.t({"READ":"Finished reading","IN_PROGRESS":"Reading","UNREAD":"Unread"}.get(query.reading,"")))
 		if not selections.is_empty(): context = " · ".join(selections)
 	if not folder_path.is_empty(): context += " / " + " / ".join(folder_path.map(func(node): return str(node.title)))
-	var label: Label3D = menu._label(menu._fit_title(context, "", 0.30 if media_content() else (0.84 if view == "scenes" else 1.0), 15), Vector3(-0.48, 0.365 if media_content() else (0.395 if focused() else 0.245), 0.004), 15); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu.MUTED
+	var modern: bool = menu._modern_finish()
+	var size: int = menu.TEXT_AUX if modern else 15
+	var left: float = -0.48 if not modern else menu._media_span().x if focused() else menu._footer_left()
+	var label: Label3D = menu._label(menu._fit_title(context, "", 0.30 if media_content() else (0.84 if view == "scenes" else 1.0), size), Vector3(left, 0.365 if media_content() else (0.395 if focused() else 0.245), 0.004), size); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu.MUTED
 
 func _draw_home() -> void:
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list); menu._bar_thumb = null
@@ -2081,7 +2113,7 @@ func _draw_home() -> void:
 
 func _draw_filters() -> void:
 	var background: MeshInstance3D = menu._decoration(Vector2(1.16, 0.68), Vector2(0.16, -0.03), menu.PANEL)
-	background.position.z = -0.001
+	background.position.z = -0.001; background.visible = not menu._modern_finish()
 	background.material_override.render_priority = 9
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list); menu._bar_thumb = null
 	var first: int = menu._first_line()
@@ -2114,11 +2146,12 @@ func _draw_detail() -> void:
 func _draw_bar() -> void:
 	if menu._max_scroll() > 0:
 		var span := bar_span(); var x := 0.75 if view == "filters" else 0.835
-		menu._button(menu.SCROLLBAR, "", Vector2(x, span.x - span.y * 0.5), Vector2(0.04, span.y))
-		var thumb: float = span.y * visible_lines() / menu._line_count(); menu._bar_thumb = menu._decoration(Vector2(0.012, thumb), Vector2(x, span.x - thumb * 0.5), menu.MUTED)
+		menu._button(menu.SCROLLBAR, "", Vector2(x, span.x - span.y * 0.5), Vector2(0.04, span.y)); menu._style_scrollbar(menu._buttons.back())
+		var thumb: float = span.y * visible_lines() / menu._line_count(); menu._bar_thumb = menu._decoration(Vector2(menu._bar_width(), thumb), Vector2(x, span.x - thumb * 0.5), menu._bar_color())
 
 func _draw_keyboard() -> void:
 	menu._label(I18n.t("Save search" if keyboard == "save" else "Search"), Vector3(0.15, 0.46, 0.004), 23)
 	menu._button(ACTION + 27, text.right(60) + "│", Vector2(0.15, 0.33), Vector2(1.24, 0.09))
 	for item in [[25, "Cancel"], [28, "Paste"], [29, "Clear"], [26, "Save" if keyboard == "save" else "Search"]]:
 		menu._button(ACTION + item[0], I18n.t(item[1]), Vector2(-0.36 + [25,28,29,26].find(item[0]) * 0.33, 0.12), Vector2(0.30, 0.08))
+		menu._style_action(menu._buttons.back())

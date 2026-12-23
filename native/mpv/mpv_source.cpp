@@ -45,6 +45,7 @@
 #include "mkv_mvc_probe.h"
 #include "ts_mvc_probe.h"
 #include "fs3d_probe.h"
+#include "insv/insv_film.h"
 #include "whisper_audio.h"
 #include "capture_audio_layout.h"
 #include "audio_layout_state.h"
@@ -548,6 +549,11 @@ struct Source final {
     double pixel_aspect = 1.0; // status_mutex; output coordinates remain packed source pixels
     std::string stereo_mode; // status_mutex; MPV's demuxed stereo-in, never inferred from title
     std::atomic<bool> hardware_decoding{false};
+    /** Insta360 recording: the panorama is drawn here from MPV's lens picture and the film's other one. In layer
+     * mode the layer copy draws it instead, and this only passes seeks on. Immutable after create. */
+    std::shared_ptr<quest::insv::Film> insv;
+    int insv_width = 0; // the panorama's width in the eye buffers' path; half as high
+    bool insv_hold = false; // source thread: MPV is paused until the second lens has data again
     std::thread control_thread, render_thread;
     // Layer mode: MediaCodec decodes straight into this OpenXR swapchain surface (vo=mediacodec_embed)
     // and the runtime compositor shows it. There is no render thread and no frame image: each
@@ -774,12 +780,13 @@ struct Source final {
         const auto seekable = property(core, "seekable"), partial = property(core, "partially-seekable");
         const auto file_size = property(core, "file-size");
         const auto matrix = property(core, "video-params/colormatrix"), range = property(core, "video-params/colorlevels");
-        const auto transfer = property(core, "video-params/gamma"), paused = property(core, "pause");
+        const auto transfer = property(core, "video-params/gamma");
+        const auto paused = insv_hold ? std::string("no") : property(core, "pause"); // reported as the buffering it is
         const auto audio_codec = property(core, "audio-codec"), ao = property(core, "current-ao");
         const auto volume = property(core, "volume"), mute = property(core, "mute");
         const auto rate = property(core, "audio-params/samplerate"), channels = property(core, "audio-params/channel-count");
         const auto output_channels=property(core,"audio-out-params/channel-count"), output_layout=property(core,"audio-out-params/channels");
-        const auto avsync = property(core, "avsync"), cache_pause = property(core, "paused-for-cache");
+        const auto avsync = property(core, "avsync"), cache_pause = insv_hold ? std::string("yes") : property(core, "paused-for-cache");
         const auto decoder_drops = property(core, "decoder-frame-drop-count");
         // Layer mode has no frame tickets: the frames MPV released to the surface, minus its drops.
         const auto frame_number = property(core, "estimated-frame-number"), vo_drops = property(core, "frame-drop-count");
@@ -1196,6 +1203,11 @@ struct Source final {
             option("cache", "auto"); option("demuxer-readahead-secs", "20");
             // 256 MiB holds only ~20 s of 100 Mbit/s 8K; a deeper reserve rides out CDN dips.
             option("demuxer-max-bytes", (std::to_string(network_cache_mib) + "MiB").c_str());
+            if (insv && (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0)) {
+                // As far ahead as the second lens's reader, so that bytes of a shared file are fetched once.
+                const auto seconds = std::to_string(quest::insv::network_ahead_seconds(network_cache_mib));
+                option("cache-secs", seconds.c_str()); option("demuxer-readahead-secs", seconds.c_str());
+            }
             if (path.rfind("http://127.0.0.1:", 0) == 0 && path.find("?thru3d_interleaved=1") != std::string::npos) {
                 // Only our verified playback view: build a small time reserve
                 // before output so a bitrate peak does not immediately underrun.
@@ -1335,6 +1347,8 @@ struct Source final {
                 load_submitted_us.store(startup_us());
             }
             bool loaded = false;
+            const bool insv_remote = insv && (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0);
+            std::chrono::steady_clock::time_point insv_beside{};
             double ordinary_cache_seconds = 3600000.0, ordinary_readahead_seconds = 20.0;
             mpv_get_property(core, "cache-secs", MPV_FORMAT_DOUBLE, &ordinary_cache_seconds);
             mpv_get_property(core, "demuxer-readahead-secs", MPV_FORMAT_DOUBLE, &ordinary_readahead_seconds);
@@ -1594,6 +1608,26 @@ struct Source final {
                 if (step_watch.active() && step_watch.poll(property(core, "pause") == "yes",
                         property(core, "paused-for-cache") == "yes", startup_us()))
                     checked(mpv_set_property_string(core, "pause", "yes"), "MPV pause after frame step");
+                if (insv) {
+                    if (set_play) insv_hold = false; // the command above has just decided
+                    if (insv_remote && loaded && std::chrono::steady_clock::now() >= insv_beside) {
+                        double read = 0; // unknown right after a seek: then only what is about to be shown
+                        const bool known = mpv_get_property(core, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &read) >= 0;
+                        insv->beside(known && read > 0 ? static_cast<int64_t>(read * 1e6) : 0);
+                        insv_beside = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+                    }
+                    const bool short_of_data = loaded && insv->short_of_data();
+                    if (short_of_data && !insv_hold && property(core, "pause") == "no") {
+                        mpv_set_property_string(core, "pause", "yes");
+                        insv_hold = true;
+                        next_snapshot = std::chrono::steady_clock::now();
+                        __android_log_print(ANDROID_LOG_INFO, "QuestInsv", "Waiting for the second lens's data");
+                    } else if (!short_of_data && insv_hold) {
+                        insv_hold = false;
+                        mpv_set_property_string(core, "pause", "no");
+                        next_snapshot = std::chrono::steady_clock::now();
+                    }
+                }
                 control_call.enter("wait_event", startup_us());
                 auto* event = mpv_wait_event(core, 0.01);
                 control_call.enter("event", startup_us());
@@ -1622,7 +1656,7 @@ struct Source final {
                         format_deadline = quest::LeadingAudioWait::extended(format_deadline, now, opening_limit,
                             std::chrono::seconds(quest::OpeningSeekWait::wait_seconds));
                     }
-                    if (loaded && audio && !network_interleave_compat && !interleave_suspect.load() &&
+                    if (loaded && audio && !insv && !network_interleave_compat && !interleave_suspect.load() &&
                         (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) &&
                         std::string(log->prefix) == "curl") {
                         unsigned long long from = 0, to = 0;
@@ -2114,7 +2148,13 @@ struct Source final {
                 const bool own_draw = view_probe && !direct_render; // nobody else wants the decoder image
                 if (view_probe) direct_render = true;
                 const bool fel_draw = fel.available() && hardware_decoding.load() && rotation == 0 && !view_probe;
-                if (fel_draw) direct_render = true;
+                const bool insv_draw = insv != nullptr && !view_probe && !fel_draw;
+                if (insv_draw) {
+                    // One lens of two as MPV decoded it is no picture to show: without a decoder image nothing is.
+                    require(hardware_decoding.load() && rotation == 0, "Insta360 recording needs the hardware decoder");
+                    direct_render = true; out_width = insv_width; out_height = insv_width / 2;
+                }
+                else if (fel_draw) direct_render = true;
                 else if (direct_render) { out_width = 16; out_height = 8; } // MPV still selects and times the frame
                 if (view_probe && (probe_views == 2 || (probe_views == 1 && own_draw))) {
                     const auto joined_size = quest::frame_color_size(width * probe_views, height, 0, max_output_width.load());
@@ -2131,8 +2171,8 @@ struct Source final {
                 // MPV must select the image on its clock but its BL-only draw
                 // is overwritten by the full-size FEL (or HDR fallback) pass.
                 // Use the same small viewport as the direct decoder export.
-                mpv_opengl_fbo fbo{static_cast<int>(target->fbo), fel_draw ? 16 : out_width,
-                                   fel_draw ? 8 : out_height, GL_RGBA8}; int flip = 0;
+                mpv_opengl_fbo fbo{static_cast<int>(target->fbo), fel_draw || insv_draw ? 16 : out_width,
+                                   fel_draw || insv_draw ? 8 : out_height, GL_RGBA8}; int flip = 0;
                 quest_mpv_export exported{}; exported.struct_size = sizeof(exported);
                 mpv_render_param frame[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &fbo}, {MPV_RENDER_PARAM_FLIP_Y, &flip},
                     {MPV_RENDER_PARAM_QUEST_SOURCE_FRAME, &ticket},
@@ -2192,6 +2232,16 @@ struct Source final {
                     }
                     AImage_delete(image);
                     exported.exported = 0;
+                }
+                if (insv_draw && exported.exported && exported.image && exported.hardware_buffer) {
+                    auto* image = reinterpret_cast<AImage*>(static_cast<uintptr_t>(exported.image));
+                    int64_t ns = 0;
+                    const int64_t pts = AImage_getTimestamp(image, &ns) == AMEDIA_OK ? ns / 1000 : ticket.media_pts_us;
+                    joined = insv->draw(reinterpret_cast<AHardwareBuffer*>(static_cast<uintptr_t>(exported.hardware_buffer)), pts,
+                                        width, height, target->fbo, out_width, out_height, false);
+                    AImage_delete(image);
+                    exported.exported = 0;
+                    require(joined || closing.load(), "Insta360 panorama could not be drawn");
                 }
                 if (view_probe && exported.exported && exported.image && exported.hardware_buffer) {
                     AImage* image = reinterpret_cast<AImage*>(static_cast<uintptr_t>(exported.image));
@@ -2307,7 +2357,10 @@ struct Source final {
                 const bool full_crop = ticket.crop_x0 == 0 && ticket.crop_y0 == 0 && ticket.crop_x1 == width && ticket.crop_y1 == height;
                 require(ticket.width == width && ticket.height == height && quest::frame_rotation(ticket.rotation_degrees) == rotation && (default_crop || full_crop),
                         quest::kSourceFrameFormatChanged);
-                if (joined && probe_views == 2) {
+                if (insv_draw && joined) {
+                    ticket.width = insv->panorama_width(); ticket.height = ticket.width / 2;
+                    if (!default_crop) { ticket.crop_x1 = ticket.width; ticket.crop_y1 = ticket.height; }
+                } else if (joined && probe_views == 2) {
                     // The published picture is the full-width pair, as the software pair decoder's is.
                     ticket.width = width * 2;
                     if (!default_crop) ticket.crop_x1 = width * 2;
@@ -2342,6 +2395,7 @@ struct Source final {
         // return these queued decoder images only after the same fences signal.
         if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context) {
             fel_gpu.release();
+            if (insv) insv->release_gl();
             probe_view_draw.release();
             render_stage.store("consumer_wait");
             {
@@ -2692,6 +2746,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jcla
         return env->NewStringUTF(json.c_str());
     } catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
+namespace quest { std::shared_ptr<DiscProbe> disc_probe_job(int64_t handle) { return ::disc_probes.get(handle); } } // insv_film.cpp
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeFrameSequential(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca, jstring proxy) {
     try {
@@ -2818,7 +2873,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
                                                          jstring ca_file, jboolean interleave_compat, jint iso_playlist,
                                                          jint network_cache_mib, jboolean required_primary_audio, jboolean live_mirror,
                                                          jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential, jstring proxy,
-                                                         jboolean silent) {
+                                                         jboolean silent, jlong insv, jint insv_width) {
     try {
         require(extension_available(), "MPV source requires the verified private source-frame build");
         require(path && start >= 0, "Invalid MPV local source request");
@@ -2874,6 +2929,13 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
         source->required_primary_audio = required_primary_audio == JNI_TRUE;
         source->live_mirror = live_mirror == JNI_TRUE;
         source->silent = silent == JNI_TRUE;
+        if (insv != 0) {
+            source->insv = quest::insv::find_film(insv);
+            require(source->insv != nullptr, "Insta360 recording was closed");
+            require(!iso_input && !live_mirror && !software_layer && !ts_mvc && fs3d.empty(), "Insta360 recording is an ordinary file");
+            require(insv_width >= 512 && insv_width <= 8192 && insv_width % 4 == 0, "Insta360 panorama size out of range");
+            source->insv_width = insv_width;
+        }
         source->ts_mvc = ts_mvc == JNI_TRUE;
         source->fs3d = std::move(fs3d);
         source->fs3d_detect = detect_frame_sequential == JNI_TRUE;
@@ -3113,6 +3175,8 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_seek(JNIEnv* env, jclass, jl
         source->epoch_floor.store(epoch+1); source->core_eof.store(false);
         source->pending_seek_ms = position; source->pending_seek_exact = exact == JNI_TRUE;
         source->pending_seek_forward = forward == JNI_TRUE;
+        if (source->insv) source->insv->hint(static_cast<int64_t>(position) * 1000, exact == JNI_TRUE ? quest::insv::Seek::exact :
+            forward == JNI_TRUE ? quest::insv::Seek::next_keyframe : quest::insv::Seek::keyframe);
         source->wake.notify_one(); return JNI_TRUE;
     } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
 }

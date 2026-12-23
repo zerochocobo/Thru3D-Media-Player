@@ -88,7 +88,7 @@ func _run() -> void:
 	menu.navigate_back();tap(menu,110); tap(menu,menu.SUBTITLE_NARRATION)
 	check(option(menu,"narration_enabled",true)>=0,"Only subtitle panel offers narration")
 	tap(menu,option(menu,"narration_enabled",true))
-	check(not menu.text_snapshot().contains("Voice sample") and button(menu,menu.NARRATION_PREVIEW).rect.size.x>0.06 and menu._tips[menu.NARRATION_PREVIEW]=="Preview voice","Voice audition is an icon with a hover hint, without a separate sample row")
+	check(not menu.text_snapshot().contains("Voice sample") and button(menu,menu.NARRATION_PREVIEW).rect.size.x>0.045 and menu._tips[menu.NARRATION_PREVIEW]=="Preview voice","Voice audition is an icon with a hover hint, without a separate sample row")
 	check(host.calls.back()[1].enabled and host.calls.back()[1].source == -1 and host.calls.back()[1].line == 0,"Narration follows displayed subtitles, default all lines")
 	check(host.calls.back()[1].language=="en" and not video.narration.snapshot().narration_language_required and button(menu,menu.NARRATION_PREVIEW).enabled,"Untagged external subtitle starts with a usable default and voice preview")
 	check(not video.narration.hide_subtitles and not video.narration.hides_display(),"Narration keeps visual subtitles visible by default")
@@ -103,13 +103,13 @@ func _run() -> void:
 	check(not video.narration.set_option("narration_voice","invalid") and video.narration._values()==preset_values,"Invalid combined preset choice preserves the current voice and origin")
 	var enable_targets: Array = menu.choices.targets.keys().filter(func(target):return menu.choices.targets[target].get("key","")=="narration_enabled")
 	var enable_target: int = enable_targets[0]
-	check(enable_targets.size()==1 and menu.choices.targets[enable_target].value==false and button(menu,enable_target).node.get_child_count()==2 and button(menu,enable_target).node.get_child(0).text.is_empty(),"Narration uses one slider-style toggle that offers the opposite state on release")
+	check(enable_targets.size()==1 and menu.choices.targets[enable_target].value==false and menu.choices.targets[enable_target].get("row",false),"Narration uses one switch row that offers the opposite state on release")
 	var language_target: int = menu.choices.targets.keys().filter(func(target):return menu.choices.targets[target].get("key","")=="narration_language")[0]
 	check(button(menu,enable_target).rect.position.y > button(menu,language_target).rect.end.y,"Narration toggle and target language have separate hit areas in the narrow right column")
-	check(button(menu,language_target).node is MeshInstance3D and button(menu,language_target).node.get_child(0).text.begins_with("Read: English"),"Target language is a visible button with an explicit reading label")
+	check(button(menu,language_target).node is MeshInstance3D and button(menu,language_target).node.get_child(0).text.begins_with("English"),"Target language is a visible button with an explicit reading label")
 	check(["narration_duck","narration_volume"].all(func(key):return menu.choices.targets.values().any(func(item):return item.get("key","")==key)) and not menu.choices.targets.values().any(func(item):return item.get("key","")=="narration_offset") and option(menu,"narration_hide_subtitles",true)>=0,"Narration levels and hide switch are directly visible without sync controls")
 	var hide_target := option(menu,"narration_hide_subtitles",true)
-	check(is_equal_approx(button(menu,hide_target).rect.size.x,0.09),"Hide subtitles uses the compact slide switch")
+	check(menu.choices.targets[hide_target].get("row",false),"Hide subtitles uses the shared switch row")
 	tap(menu,hide_target)
 	check(video.narration.hides_display() and video.narration.enabled and video.subtitles.requested_track==3 and menu.choices.opened.is_empty(),"Ray switch hides display while retaining narration and track without opening a subpage")
 	tap(menu,option(menu,"narration_hide_subtitles",false))
@@ -214,7 +214,7 @@ func _run() -> void:
 	check(not button(menu,menu.NARRATION_PREVIEW).is_empty() and not menu._narration_on(),"Off retains explicit voice audition without enabling narration")
 	check(menu.choices.targets.values().any(func(item): return item.get("key", "") == "narration_language"),"Off retains the reading language for configuration before startup")
 	var off_target: int = menu.choices.targets.keys().filter(func(target): return menu.choices.targets[target].get("key", "") == "narration_enabled")[0]
-	check(is_equal_approx(button(menu,off_target).rect.size.x,0.09),"Off keeps the compact switch size after hiding language")
+	check(menu.choices.targets[off_target].get("row",false),"Off keeps the shared switch row")
 	for locale in ["zh","zh_Hant","ja","en"]:
 		I18n.use(locale);menu.refresh();check(not button(menu,menu.SUBTITLE_CLOSE).is_empty(),"Subtitle panel draws " + locale)
 	_test_per_video(main, video, host, narration_path + "-scope")

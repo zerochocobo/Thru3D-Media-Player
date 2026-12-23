@@ -70,6 +70,7 @@ func _process(_dt: float) -> bool:
 <a style="display:block;height:20vh" href="/other">Go</a>
 <a style="display:block;height:20vh" href="/poster.png">Save image</a>"""
 		if request.begins_with("GET /watch "):page = "<title>Watch</title><video controls preload=auto src='/sample.mp4'></video>"
+		if request.begins_with("GET /fed "):page = "<title>Fed</title><video muted autoplay loop></video><script>fetch('/sample.mp4').then(r=>r.blob()).then(b=>{document.querySelector('video').src=URL.createObjectURL(b)})</script>"
 		if request.begins_with("GET /other "):page = "<title>Next</title><body style='background:#be4805'>Second</body>"
 		var response := ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"%[page.length(),page]).to_utf8_buffer()
 		if defer_next and request.begins_with("GET /other "):
@@ -192,6 +193,7 @@ func run() -> void:
 		check(image.get_size()==window.surface.pixels_at(window.render_size(),library.web_browser.pixel_units),"WebView2 raster matches clarity and window aspect")
 		check(library.web_browser.beta_available(library.web_browser.data) and not library.web_browser.beta_media_ready(library.web_browser.data),"Play Beta present before detection")
 		check(library.web_browser.play_buttons(window,library.web_browser.window_state(1))==[true,false],"Beta replaces unavailable legacy button")
+		await filters(window,library.web_browser)
 		window._activate(library.web_browser.BASE+16)
 		check(window.depth.enabled,"Shared 3D button toggles the page effect")
 		var until := Time.get_ticks_msec()+20000
@@ -207,6 +209,19 @@ func run() -> void:
 		var shift: Vector2 = window.surface.page.get_shader_parameter("pc_parallax")
 		check(is_equal_approx(shift.x,0.0175) and is_equal_approx(window.surface._web_pair.last.get("shift",-1.0),0.035),"Web 200 percent cap, pair gradient and half disparity per eye")
 		check(window.surface._web_pair.output!=null and window.surface.page.get_shader_parameter("pc_desktop"),"Web layered pair")
+		library.web_browser.picture_quality = true
+		await process_frame
+		await process_frame
+		check(window.surface._picture.passes.size()==3 and window.surface.page.get_shader_parameter("page")==window.surface._picture.output
+			and window.surface._picture.recipe[2]==2,"Picture filters keep to one eye of the pair")
+		# The strength of the 3D shows on a page that stands still.
+		var pair_drawn: int = window.surface._web_pair.serial
+		var filtered: int = window.surface._picture.serial-2*files.pc_web.frame_number
+		window.depth.strength = 1.5
+		await process_frame
+		await process_frame
+		check(window.surface._web_pair.serial>pair_drawn and window.surface._picture.serial-2*files.pc_web.frame_number>filtered,"Picture filters follow a changed pair")
+		library.web_browser.picture_quality = false
 		window.depth.render_mode = "stretch"
 		await process_frame
 		await process_frame
@@ -329,6 +344,30 @@ func run() -> void:
 		app._close_current_media()
 		await create_timer(0.6).timeout
 		check(library.web_browser.active() and await see("Watch"),"Return to the same web page")
+		# A video the page's own script feeds: no address, but it still pauses for the player and goes on after it.
+		files.web_browser_navigate("http://127.0.0.1:%d/fed"%http.get_local_port())
+		var shown := func(playing: bool) -> bool:
+			var end := Time.get_ticks_msec()+8000
+			while Time.get_ticks_msec()<end:
+				var rows: Array = files.pc_web.state.get("videos",[])
+				if files.pc_web.state.get("title")=="Fed" and rows.size()==1 and rows[0].playing==playing: return true
+				await process_frame
+			return false
+		check(await shown.call(true) and not files.pc_web.state.pc_media,"Script-fed video is seen without an address")
+		var hold := {"action":"pause_tab","tab":int(files.pc_web.state.tab_id),"navigation":int(files.pc_web.state.navigation),
+			"origin":files.pc_web.state.url,"pause_token":7}
+		files.web_browser_command(JSON.stringify(hold))
+		check(await shown.call(false) and files.pc_web.state.pause_confirmed and int(files.pc_web.state.pause_token)==7,"Script-fed video pauses for the player")
+		files.web_browser_command(JSON.stringify(hold.merged({"action":"resume_tab","was_playing":true,"position_ms":500},true)))
+		check(await shown.call(true) and int(files.pc_web.state.pause_token)==0,"Script-fed video goes on after the player")
+		# The address button and Play Beta are separate offers, by what each page has.
+		var offer := func(state: Dictionary) -> Array: return library.web_browser.play_buttons(window,state)
+		var there := {"url":"https://www.youtube.com/watch?v=aqz-KE-bpKQ","window":1}
+		check(offer.call(there.merged({"pc_media":false,"native_supported":true}))==[false,true],"A video page offers the player by address")
+		check(offer.call(there.merged({"pc_media":true,"native_supported":true}))==[true,true],"A page with both keeps both buttons")
+		check(offer.call(there.merged({"pc_media":true,"native_supported":false}))==[true,false],"Plain media keeps Play Beta alone")
+		files.web_browser_navigate("http://127.0.0.1:%d/watch"%http.get_local_port())
+		check(await see("Watch"),"Back to the plain movie page")
 	library.web_browser.close()
 	await create_timer(0.5).timeout
 	check(files.pc_web.paused and files.pc_web.active,"Menu hides without closing browser")
@@ -400,3 +439,33 @@ func run() -> void:
 	await process_frame
 	print("PCVR_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)
+
+func _tone(frame: Texture2D) -> Color:
+	var image := frame.get_image()
+	image.convert(Image.FORMAT_RGBA8)
+	image.resize(1,1,Image.INTERPOLATE_TRILINEAR)
+	return image.get_pixel(0,0)
+
+## Sharpening and denoising leave the page's overall colour alone, a colour setting does not.
+func filters(window: Node, browser: Object) -> void:
+	var look := {"picture_sharpness":0.9,"picture_denoise":2,"color_grade":{}}
+	browser.picture_provider = func() -> Variant: return look.duplicate(true)
+	browser.picture_quality = true
+	for i in 3: await process_frame
+	var kept: Object = window.surface._picture
+	var shown: Texture2D = window.surface.page.get_shader_parameter("page")
+	check(kept.passes.size()==2 and shown==kept.output and shown.get_size()==files.pc_web_frame().get_size(),"Page denoised and sharpened at its own size")
+	await RenderingServer.frame_post_draw
+	var plain := _tone(files.pc_web_frame())
+	var filtered := _tone(shown)
+	check(absf(plain.get_luminance()-filtered.get_luminance())<0.03 and filtered.a>0.99,"Same page through the filters %s %s"%[plain,filtered])
+	var grade := preload("res://scripts/color_grade.gd").new()
+	grade.adjust("saturation",0.0)
+	look.color_grade = grade.snapshot()
+	for i in 3: await process_frame
+	await RenderingServer.frame_post_draw
+	var grey := _tone(window.surface.page.get_shader_parameter("page"))
+	check(kept.passes.size()==3 and absf(grey.r-grey.g)<0.02 and absf(grey.g-grey.b)<0.02,"Colour setting reaches the page "+str(grey))
+	browser.picture_quality = false
+	for i in 2: await process_frame
+	check(kept.passes.is_empty() and window.surface.page.get_shader_parameter("page")==files.pc_web_frame(),"Filters released")

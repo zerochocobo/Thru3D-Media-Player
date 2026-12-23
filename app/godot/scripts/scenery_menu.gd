@@ -477,6 +477,7 @@ func _draw() -> void:
 	_set_backdrop(Vector2(1.50,height))
 	var header_y:=_top-.10
 	_button(CLOSE,"",Vector2(.64,header_y),Vector2(.075,.075),true,"close")
+	_modern_panel(_backdrop, _buttons.back())
 	var back:=view!="scene" or not modal.is_empty()
 	if back: _glyph(BACK,"up",Vector2(-.65,header_y),.07,true,I18n.t("Back"))
 	var title:=I18n.t("Scene")
@@ -932,11 +933,14 @@ func _loading_overlay(card: Node3D,layout: Dictionary,stage: String = "") -> voi
 	shade.position=Vector3(0,layout.image_y,.008); shade.material_override=_material(Color(0,0,0,.45),13); card.add_child(shade)
 	# With a stage to name, the spinner moves up and the stage reads beneath it.
 	_spinner=Node3D.new(); _spinner.position=Vector3(0,layout.image_y+(.022 if not stage.is_empty() else 0.0),.010); card.add_child(_spinner)
-	if not stage.is_empty(): _label(_fit_title(stage,"",layout.image.x-.02,12),Vector3(0,layout.image_y-.045,.012),12,card).render_priority=15
+	if not stage.is_empty():
+		var words:=_label(_fit_title(stage,"",layout.image.x-.02,12),Vector3(0,layout.image_y-.045,.012),12,card)
+		words.render_priority=15; words.modulate=Color.WHITE # On the dark shade in every palette, like the dots.
 	for index in SPINNER_DOTS:
 		var angle := TAU*index/SPINNER_DOTS
 		var dot:=_quad(Vector2.ONE*.014,Vector3(cos(angle),sin(angle),0)*.036,Color(1,1,1,.15+.85*index/float(SPINNER_DOTS-1)),14)
 		dot.material_override.set_shader_parameter("corner_radius",.007); _spinner.add_child(dot)
+		dot.material_override.set_shader_parameter("keep_opacity",true) # The fading tail is what shows it turning.
 
 func _builtin_title(id: String) -> String:
 	for item in BUILTINS:

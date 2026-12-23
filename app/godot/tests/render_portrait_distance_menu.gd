@@ -22,13 +22,16 @@ func run() -> void:
 			I18n.use(language)
 			for expanded in [false,true]:
 				menu._alpha_expanded = expanded; menu.refresh()
-				if not menu.text_snapshot().contains(I18n.t("Keep background during passthrough")): failures.append("Missing keep-background row: " + language)
-				if not menu._adjust_rows.has(457): failures.append("Missing distance slider: " + language)
+				# Keeping the background is on the playback tab, the portrait's placement on the AI passthrough tab.
+				if not expanded:
+					if not menu.text_snapshot().contains(I18n.t("Keep background during passthrough")): failures.append("Missing keep-background row: " + language)
+					if menu._adjust_rows.has(457): failures.append("Portrait placement on the playback tab: " + language)
+				elif not menu._adjust_rows.has(457): failures.append("Missing distance slider: " + language)
 				elif menu._adjust_rows[457].label.text != "18.4 m": failures.append("Distance value: " + language)
-				if not menu._adjust_rows.has(Menu.PORTRAIT_SIZE): failures.append("Missing size slider: " + language)
-				elif menu._adjust_rows[Menu.PORTRAIT_SIZE].label.text != "600%": failures.append("Size value: " + language)
+				if expanded and not menu._adjust_rows.has(Menu.PORTRAIT_SIZE): failures.append("Missing size slider: " + language)
+				elif expanded and menu._adjust_rows[Menu.PORTRAIT_SIZE].label.text != "600%": failures.append("Size value: " + language)
 				if menu._adjust_rows.has(Menu.ALPHA_GROUP): failures.append("Alpha fold header intercepted by a slider")
-				if menu._buttons.filter(func(button): return button.target == Menu.PORTRAIT_SIZE).size() != 1: failures.append("Size slider target is not unique")
+				if expanded and menu._buttons.filter(func(button): return button.target == Menu.PORTRAIT_SIZE).size() != 1: failures.append("Size slider target is not unique")
 				if stereo and (menu.text_snapshot().contains(I18n.t("Automatic distance")) or menu.text_snapshot().contains(I18n.t("Detailed depth"))): failures.append("Mono depth controls leaked into native stereo")
 				await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 				view.get_texture().get_image().save_png(output.path_join(language + ("-stereo" if stereo else "") + ("-expanded" if expanded else "") + ".png"))
@@ -42,7 +45,7 @@ func run() -> void:
 	var photo_state := {"has_image": true, "geometry": 0, "portrait_requested": true, "portrait_enabled": true, "alpha_keep_background": false}
 	photo.state_provider = func(): return photo_state
 	photo.section = 1; photo.visible = true
-	photo._activate(PhotoMenu.PHOTO_BACKGROUND_GROUP)
+	photo._activate(PhotoMenu.PHOTO_PICTURE_GROUP)
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
 		for enabled in [false, true]:

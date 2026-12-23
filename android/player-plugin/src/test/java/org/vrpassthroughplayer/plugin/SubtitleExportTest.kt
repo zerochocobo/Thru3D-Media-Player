@@ -1,5 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -65,7 +66,7 @@ class SubtitleExportTest {
 
     @Test fun failedUploadsKeepDownloadAndReportActionableErrors() {
         for ((result, code) in mapOf("exists" to "export_exists", "folder" to "export_folder",
-            "check" to "export_check", "failed" to "export_failed", "changed" to "export_changed",
+            "check" to "export_check", "failed" to "export_failed", "changed" to "export_failed",
             "denied" to "export_denied", "disabled" to "export_disabled", "login" to "export_login")) {
             val reply = save(SubtitleExport.Target(video) { _, _ ->
                 when (result) {
@@ -155,6 +156,64 @@ class SubtitleExportTest {
                 SubtitleExport.cloudFolder(movie.id, "45") { Drive(mapOf("/shows" to wrong)) }
             }
         }
+    }
+
+    private fun row(id: String, name: String = video, folder: Boolean = false) = JSONObject()
+        .put("id", id).put("name", name).put("is_dir", folder).put("size", if (folder) 0 else 100)
+
+    private fun drive115(provider: String = CloudDrive.OPEN115, search: JSONArray = JSONArray(),
+                         list: (String, Int) -> Pair<Int, JSONArray>): (String) -> CloudClient = { folder ->
+        OpenListBackend.Client("/12345678-1234-1234-1234-123456789abc", provider, folder) { _, route, body ->
+            val dir = body!!.getString("path")
+            assertEquals(if (dir == "/") "" else "45", body.getString("folder_id"))
+            val data = when (route) {
+                "/matches115" -> JSONObject().put("content", search)
+                "/list115" -> {
+                    val offset = body.getInt("offset")
+                    assertEquals(200, body.getInt("page_size"))
+                    assertEquals(offset == 0, body.getBoolean("refresh"))
+                    val (total, rows) = list(dir, offset)
+                    JSONObject().put("total", total).put("content", rows)
+                }
+                else -> error(route)
+            }
+            JSONObject().put("data", data)
+        }
+    }
+
+    @Test fun missing115SearchHitIsCheckedInTheOriginalDirectoryForToolboxAndPlayback() {
+        val movie = CloudFile(video, false, 100, "/shows/$video", objectId = "123")
+        for (provider in listOf(CloudDrive.OPEN115, CloudDrive.CLIENT115)) {
+            val drive = drive115(provider) { dir, offset ->
+                when (dir) {
+                    "/" -> 1 to JSONArray().put(row("45", "shows", true))
+                    "/shows" -> 2 to JSONArray().put(if (offset == 0) row("99", "other.mp4") else row("123"))
+                    else -> error(dir)
+                }
+            }
+            assertEquals("45", SubtitleExport.cloudFolder(movie.id, "", drive))
+            assertEquals("45", SubtitleExport.cloudFolder(movie, "45", drive))
+            val other = CloudFile(video, false, 100, movie.id, objectId = "124")
+            assertThrows(SubtitleExport.Failure::class.java) { SubtitleExport.cloudFolder(other, "45", drive) }
+        }
+    }
+
+    @Test fun neverPickTheFirst115HitFromAnAmbiguousOrIncompleteDirectory() {
+        fun failed(drive: (String) -> CloudClient) = assertThrows(SubtitleExport.Failure::class.java) {
+            SubtitleExport.cloudFolder("/shows/$video", "45", drive)
+        }.code
+        val first = row("123")
+        val other = row("124")
+        assertEquals("45", SubtitleExport.cloudFolder("/shows/$video", "45",
+            drive115(search = JSONArray().put(first)) { _, _ -> error("unnecessary listing") }))
+        assertEquals("export_changed", failed(drive115(search = JSONArray().put(first).put(other)) { _, _ -> error("ambiguous") }))
+        assertEquals("export_large", failed(drive115 { _, _ -> 1001 to JSONArray().put(first) }))
+        for (last in listOf(other, row("123", "other.mp4"), row("", video))) {
+            assertEquals("export_changed", failed(drive115 { _, offset -> 2 to JSONArray().put(if (offset == 0) first else last) }))
+        }
+        assertEquals("export_changed", failed(drive115 { _, offset ->
+            if (offset == 0) 2 to JSONArray().put(first) else 3 to JSONArray().put(row("125", "other.mp4"))
+        }))
     }
 
     @Test fun generatedSubtitlesBecomeNumberedSrtBesideTheFilm() {

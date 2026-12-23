@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"golang.org/x/text/unicode/norm"
 )
@@ -32,11 +33,21 @@ func (d *Open115) PlayerPlaybackTarget(ctx context.Context, remote, id string) (
 	} else {
 		info, err = d.client.GetFolderInfoByPath(ctx, path.Join(d.parentPath, remote))
 	}
-	if err != nil {
-		return nil, err // Never fall back to Get/List or filename search.
+	if err == nil {
+		playerInfoNames(info)
+		if reason := playbackRejection(info, remote, id); reason != "" {
+			err = errors.New("invalid playback object: " + reason)
+		}
 	}
-	if reason := playbackRejection(info, remote, id); reason != "" {
-		return nil, errors.New("invalid playback object: " + reason)
+	if err != nil {
+		// Never fall back to Get/List or filename search, except for a name 115 cannot find
+		// by path because the player spells its slash differently.
+		if id == "" && playername.Replaced(remote) && (info != nil || errors.Is(err, sdk.ErrObjectNotFound)) {
+			if found, e := d.playerReplacedFile(ctx, remote); e == nil {
+				return d.PlayerPlaybackTarget(ctx, remote, found)
+			}
+		}
+		return nil, err
 	}
 	// The same file under the name it was opened by: the listing and this lookup
 	// do not always spell a name alike, and callers compare it with their own.
@@ -65,6 +76,48 @@ func (d *Open115) PlayerPlaybackTarget(ctx context.Context, remote, id string) (
 		obj.(*Obj).Pid = info.Paths[parent].FileID
 	}
 	return obj, nil
+}
+
+// playerReplacedFile finds the ID behind a path with a stand-in slash: 115 resolves the part before
+// the first such name, and the rest is looked up folder by folder.
+func (d *Open115) playerReplacedFile(ctx context.Context, remote string) (string, error) {
+	names := strings.Split(strings.TrimPrefix(remote, "/"), "/")
+	plain := 0
+	for !playername.Replaced(names[plain]) {
+		plain++
+	}
+	current := model.Obj(&Obj{Fid: d.GetRootId(), Fc: "0"})
+	if plain > 0 {
+		if err := d.WaitLimit(ctx); err != nil {
+			return "", err
+		}
+		info, err := d.client.GetFolderInfoByPath(ctx, path.Join(d.parentPath, "/"+strings.Join(names[:plain], "/")))
+		if err != nil {
+			return "", err
+		}
+		if info.FileID == "" || info.FileCategory != "0" {
+			return "", errNoCloudChild
+		}
+		current = &Obj{Fid: info.FileID, Fc: "0"}
+	}
+	for _, name := range names[plain:] {
+		var err error
+		if current, err = d.PlayerLookupChild(ctx, current, name); err != nil {
+			return "", err
+		}
+	}
+	if current.IsDir() || current.GetID() == "" {
+		return "", errNoCloudChild
+	}
+	return current.GetID(), nil
+}
+
+// playerInfoNames spells an object's own name and its folders' the way the player lists them.
+func playerInfoNames(info *sdk.GetFolderInfoResp) {
+	info.FileName = playername.Safe(info.FileName)
+	for i := range info.Paths {
+		info.Paths[i].FileName = playername.Safe(info.Paths[i].FileName)
+	}
 }
 
 // playbackRejection names what keeps this object from playing, as a fixed label for

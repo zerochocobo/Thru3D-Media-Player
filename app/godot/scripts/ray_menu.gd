@@ -47,6 +47,7 @@ const PASSTHROUGH_FULL := -1020
 const PASSTHROUGH_WINDOW := -1021
 const PASSTHROUGH_REDRAW := -1022
 const EYE_SWITCH := -1023
+const SWITCH_QUEST_MODE := -1024
 const VIEW_TILT := -1025 # The next target belongs to the reset button.
 var _tilt_fields := preload("res://scripts/choice_fields.gd").new(self, VIEW_TILT)
 const PASSTHROUGH_CHOICES := [PASSTHROUGH_FULL, PASSTHROUGH_WINDOW, PASSTHROUGH_REDRAW]
@@ -196,6 +197,8 @@ var device_status: Node3D
 var app_actions := preload("res://scripts/app_actions.gd").new(self)
 var session_controls_provider: Callable
 var _footer_state := {}
+## Only the isolated Quest test package has one, see quest_hybrid.gd.
+var quest_hybrid: Node
 var _footer_centre := Vector2.ZERO
 const SurfaceLayout := preload("res://scripts/menu_surface_layout.gd")
 var _layout_eye: Variant = null
@@ -326,7 +329,8 @@ func _refresh_theme() -> void:
 	if is_instance_valid(_tooltip): _tooltip.free()
 	_tooltip = null
 	# Disc and capture overlays retain the shell but draw their own footers.
-	if _backdrop.get_meta("menu_original_shader", _backdrop.material_override.shader) == SURFACE:
+	# The picture-in-picture window has no board at all.
+	if is_instance_valid(_backdrop) and _backdrop.get_meta("menu_original_shader", _backdrop.material_override.shader) == SURFACE:
 		_backdrop.material_override.set_shader_parameter("accent", ACCENT)
 	_redraw_theme()
 	transform = pose
@@ -693,6 +697,9 @@ func _activate_hit(hit: Dictionary) -> void:
 	_activate(int(hit.target))
 
 func _activate_footer(target: int) -> bool:
+	if target == SWITCH_QUEST_MODE:
+		if quest_hybrid: quest_hybrid.switch_mode(self)
+		return true
 	if target == EYE_SWITCH:
 		session_control_requested.emit("toggle_eye_pointing")
 		return true
@@ -806,6 +813,7 @@ func _clear_layout() -> void:
 		decoration.free()
 	_decorations.clear()
 	_tips.clear()
+	_invited.clear()
 	_footer_state.clear()
 	if _tooltip:
 		_tooltip.visible = false
@@ -861,7 +869,7 @@ func _grow_captions() -> void:
 		for child in node.get_children():
 			if child is Label3D and not child.text.is_empty(): captions.append(child)
 		if captions.is_empty() or captions[0].autowrap_mode != TextServer.AUTOWRAP_OFF: continue
-		var row: bool = node.mesh.size.x > 1.0
+		var row: bool = node.mesh.size.x > 1.0 or button.has("card_row")
 		if not row and captions.size() != 1: continue
 		var neighbours := _caption_neighbours(button)
 		# The padding menus keep inside a control: 0.025 across both sides.
@@ -879,6 +887,7 @@ func _grow_captions() -> void:
 				changed.append(node); changed.append_array(moved.marks)
 				break
 	if not changed.is_empty(): _repainted(changed)
+	if _modern_finish(): cards.reach()
 
 const CAPTION_STEPS := [CAPTION_GROW, 1.10, 1.07, 1.04]
 
@@ -959,7 +968,11 @@ func _text_button(target: int, text: String, centre: Vector2, size: Vector2, ena
 ## Text-only table rows get a surface just behind the editable value column.
 func _select_face(button: Dictionary, caption: Label3D, centre: Vector2, size: Vector2) -> void:
 	set_label_size(caption, TEXT_BODY)
-	caption.text = _fit_title(caption.text, "", maxf(0.01, size.x - 0.09), TEXT_BODY)
+	# A choice slightly too long for its field is set smaller before it is cut.
+	var room := maxf(0.01, size.x - 0.09)
+	var squeeze := clampf(room / maxf(0.001, text_width(caption.text, TEXT_BODY)), 0.84, 1.0)
+	caption.pixel_size *= squeeze
+	caption.text = _fit_title(caption.text, "", room / squeeze, TEXT_BODY)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	caption.position.x = centre.x - size.x / 2 + 0.018
 	caption.position.y = centre.y
@@ -986,6 +999,7 @@ func _glyph(target: int, icon: String, centre: Vector2, size: float, enabled: bo
 	_button(target, "", centre, Vector2.ONE * size, enabled, icon)
 	var button: Dictionary = _buttons.back()
 	button.base_color = Color(TILE, 0.0)
+	if _modern_finish(): _quiet_face(button) # no tile at rest, as after the first hover
 	button.node.material_override.set_shader_parameter("corner_radius", size * 0.5)
 	if not tip.is_empty():
 		_tips[target] = tip
@@ -1002,6 +1016,7 @@ func place_session_controls(centre: Vector2) -> void:
 		device_status.minimum_width = STATUS_WIDTH
 		add_child(device_status)
 	_footer_centre = centre
+	device_status.set_corner(DeviceStatus.HEIGHT * 0.5 if _modern_finish() else 0.022)
 	refresh_session_controls(true)
 	if scene_overlay: _apply_overlay_node(device_status)
 
@@ -1216,6 +1231,7 @@ func _icon(key: String, location: Vector3, size: float, color: Color, parent: No
 			color = Color(gray, gray, gray, color.a)
 		size *= float(Icons.Providers.MARK_SCALE.get(key, 1.0))
 	var node := MeshInstance3D.new()
+	if Icons.Providers.TEXTURES.has(key): node.set_meta("own_ink", true) # A mark keeps its own colours.
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2.ONE * size
 	node.mesh = mesh
@@ -1238,20 +1254,109 @@ func _style_face(node: MeshInstance3D, role: Finish) -> void:
 ## gives the whole button its hover colour and restores its resting appearance.
 func _tab_face(current: bool) -> void:
 	var button: Dictionary = _buttons.back()
+	if _modern_finish(): button.node.material_override.set_shader_parameter("corner_radius", button.rect.size.y * 0.5)
 	if current:
 		_style_face(button.node, Finish.CURRENT_TAB)
 		var label: Label3D = button.node.get_child(0)
-		if ui_bold_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size < button.rect.size.x - 0.025:
-			label.font = ui_bold_font()
+		if _modern_finish():
+			# Ink of its own accent hue reads at about 3.4:1 on the selected fill of the light palettes.
+			button.foreground = UiTheme.color("text")
+			if button.enabled: label.modulate = button.foreground
+		_embolden(label, button.rect.size.x - 0.025)
 	else:
 		_quiet_face(button)
+
+## The current choice is set in bold, a little smaller where bold is too wide for [room].
+static func _embolden(label: Label3D, room: float) -> void:
+	var width := ui_bold_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
+	if width > room * 1.12: return
+	label.font = ui_bold_font()
+	if width > room: label.pixel_size *= room / width
+
+## A dot on a tab marks what is running, whichever tab is open.
+func _tab_dot(tab: Dictionary, shown: bool) -> MeshInstance3D:
+	var dot := _quad(Vector2.ONE * 0.010, Vector3(tab.rect.size.x * 0.5 - 0.013, 0.019, 0.006), ACCENT, 14)
+	dot.material_override.set_shader_parameter("corner_radius", 0.005)
+	dot.visible = shown
+	tab.node.add_child(dot)
+	return dot
+
+## A card standing on a panel: whiter in light schemes, a shade lighter in dark ones. Always a solid
+## colour: a menu's own layer paints every translucent plate solid, so a faint wash of white is a white
+## card in the headset, under white words.
+static func _card_tone() -> Color:
+	return Color(UiTheme.color("panel").lerp(Color.WHITE, 0.72 if UiTheme.light() else 0.07), 1.0)
+
+## The fill of a control standing on a card. A dark card is as bright as TILE, so it goes further there.
+static func _card_fill() -> Color:
+	return UiTheme.color("tile") if UiTheme.light() else Color(UiTheme.color("panel").lerp(Color.WHITE, 0.16), 1.0)
+
+## A strip of tabs between [from] and [to]. Each is [target, title, current, enabled] and as wide as its
+## name asks for; when the names are too long together they all become smaller by the same measure.
+func _tab_strip(tabs: Array, from: float, to: float, y: float) -> void:
+	var widths := tabs.map(func(tab: Array) -> float: return ui_bold_font().get_string_size(I18n.t(tab[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_BODY * TEXT_RASTER_SCALE).x * TEXT_PIXEL_SIZE)
+	var total: float = widths.reduce(func(sum: float, width: float) -> float: return sum + width, 0.0)
+	var scale := minf(CAPTION_GROW, (to - from - tabs.size() * 0.030) / maxf(0.001, total))
+	var pad := (to - from - total * scale) / tabs.size()
+	var x := from
+	for index in tabs.size():
+		var tab: Array = tabs[index]
+		var width: float = widths[index] * scale + pad
+		_button(tab[0], I18n.t(tab[1]), Vector2(x + width * 0.5, y), Vector2(width - 0.006, 0.058), tab[3])
+		var button: Dictionary = _buttons.back()
+		set_label_size(button.node.get_child(0), TEXT_BODY)
+		button.node.get_child(0).pixel_size *= scale
+		button["caption_grown"] = true
+		if tab[2]: button.base_color = UiTheme.color("selected")
+		_tab_face(tab[2])
+		x += width
 
 func _quiet_face(button: Dictionary) -> void:
 	button.base_color = Color(TILE, 0.0)
 	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
 
+## The player's layout choice, for the menus that have no layout of their own (scenes, music, browser,
+## floating windows): they keep their places and take the same surfaces and segmented choices.
+static var layout_prefs: RefCounted
+
 func _modern_finish() -> bool:
-	return false
+	return layout_prefs != null and layout_prefs.modern()
+
+## Card rows and joined choices of the modern panels; off in the classic layout.
+var cards := preload("res://scripts/modern_ui/panel_rows.gd").new(self)
+
+## Whether what is open is drawn in cards in the classic layout too.
+func _card_pages() -> bool: return false
+
+## The modern outline of a menu panel, and its close button without a tile. Call after drawing them.
+func _modern_panel(panel: MeshInstance3D, close: Dictionary = {}) -> void:
+	if not _modern_finish(): return
+	panel.material_override.set_shader_parameter("corner_radius", 0.045)
+	if not close.is_empty(): _quiet_face(close)
+
+## The arrow of every way back; the classic layout keeps the double one some panels had.
+func _back_icon() -> String: return "previous" if _modern_finish() else "back"
+
+## A tool that is on, drawn last: the selection fill. The strong one stays with a panel's main action.
+func _mark_on() -> void:
+	var button: Dictionary = _buttons.back()
+	if not _modern_finish() or button.base_color != ACCENT: return
+	button.base_color = UiTheme.color("selected"); button.foreground = UiTheme.color("text")
+	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
+	if not button.enabled: return
+	for child in button.node.get_children():
+		if child is Label3D: child.modulate = button.foreground
+		elif child is MeshInstance3D and child.material_override is BaseMaterial3D: child.material_override.albedo_color = button.foreground
+
+## One capsule behind choices or tools that belong together, in the modern layout. Whatever is
+## chosen in it has the only fill, so its place and shape tell it apart as well as its colour.
+func _tray(span: Rect2, priority: int, parent: Node3D = null, z: float = 0.001, fill: Color = TILE) -> MeshInstance3D:
+	var centre := span.get_center()
+	var plate := _quad(span.size, Vector3(centre.x, centre.y, z), fill, priority)
+	plate.material_override.set_shader_parameter("corner_radius", span.size.y * 0.5)
+	if parent: parent.add_child(plate)
+	else: add_child(plate); _decorations.append(plate)
+	return plate
 
 func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -1425,7 +1530,7 @@ func _update_highlights() -> void:
 			if button.select_arrow.material_override.albedo_color != ink:
 				button.select_arrow.material_override.albedo_color = ink; changed.append(button.select_arrow)
 		if button.has("select_surface"):
-			var fill := UiTheme.color("hover") if hovered else TILE
+			var fill: Color = UiTheme.color("hover") if hovered else TILE
 			if not button.enabled: fill = UiTheme.color("disabled")
 			if button.select_surface.material_override.get_shader_parameter("surface_color") != fill:
 				button.select_surface.material_override.set_shader_parameter("surface_color", fill); changed.append(button.select_surface)
@@ -1442,11 +1547,52 @@ func _update_highlights() -> void:
 		if not button.enabled: color = UiTheme.color("primary_disabled") if button.get("hover_disabled", false) and primary else Color(UiTheme.color("disabled"), button.base_color.a)
 		elif hovered: color = button.get("hover_color", UiTheme.color("primary_hover") if primary else UiTheme.color("hover"))
 		color = _surface_color(button, color)
-		if button.node.material_override.get_shader_parameter("surface_color") != color:
+		if button.has("invite_plate") and button.enabled and not hovered: color = Color(TILE.lerp(ACCENT, 0.5) if _invite_lit else TILE, 1.0)
+		var filled: bool = button.node.material_override.get_shader_parameter("surface_color") != color
+		if filled:
 			button.node.material_override.set_shader_parameter("surface_color", color)
 			changed.append(button.node)
+		if hovered or button.get("lit_inks", false): _light_inks(button, color, hovered, filled, changed)
 	_update_tooltip()
 	if not changed.is_empty(): _repainted(changed)
+
+## Quiet and coloured inks standing straight on a hovered button turn towards the text just as far as
+## the hover fill asks, and back once the ray leaves. What has a plate of its own is left alone, and so is
+## an ink its owner writes on every pass (own_ink): that one asks _ink_over.
+func _light_inks(button: Dictionary, fill: Color, hovered: bool, filled: bool, changed: Array[Node]) -> void:
+	for child: Node in button.node.get_children():
+		if child.has_meta("own_ink"): continue
+		var words := child is Label3D
+		if not words and not (child is MeshInstance3D and child.mesh is QuadMesh and child.mesh.size.x < 0.11 and child.material_override is StandardMaterial3D and child.material_override.albedo_texture != null): continue
+		var ink: Color = child.modulate if words else child.material_override.albedo_color
+		var kept: Array = child.get_meta("rest_ink", [])
+		if not kept.is_empty() and ink != kept[1]: kept = [] # Its owner has repainted it meanwhile.
+		elif hovered and not filled: continue
+		var rest: Color = ink if kept.is_empty() else kept[0]
+		var next := rest
+		if hovered and not _on_own_plate(child, button.node): next = UiTheme.ink_on(rest, fill, 4.5 if words else 3.0)
+		if next != rest: child.set_meta("rest_ink", [rest, next])
+		elif child.has_meta("rest_ink"): child.remove_meta("rest_ink")
+		if next == ink: continue
+		if words: child.modulate = next
+		else: child.material_override.albedo_color = next
+		changed.append(child)
+	button["lit_inks"] = hovered
+
+static func _on_own_plate(ink: Node3D, face: Node3D) -> bool:
+	for plate in face.get_children():
+		if plate == ink or not plate is MeshInstance3D or not plate.visible or not plate.mesh is QuadMesh: continue
+		var material: Material = plate.material_override
+		if material is StandardMaterial3D and material.albedo_texture != null: continue
+		if material is ShaderMaterial and material.get_shader_parameter("surface_color") is Color and material.get_shader_parameter("surface_color").a <= 0.0: continue
+		var away: Vector3 = ink.position - plate.position
+		if absf(away.x) < plate.mesh.size.x * 0.5 and absf(away.y) < plate.mesh.size.y * 0.5: return true
+	return false
+
+## [ink] of an icon on [button], as it reads on the button's fill of the moment.
+func _ink_over(button: Dictionary, ink: Color) -> Color:
+	if not button.enabled or not _hover.values().has(button.target): return ink
+	return UiTheme.ink_on(ink, button.node.material_override.get_shader_parameter("surface_color"), 3.0)
 
 ## Menus with state-driven surfaces (current section, active toggles) decide them here, inside the
 ## single highlight write: a colour reapplied after this pass would differ from it on every pass and
@@ -1475,7 +1621,7 @@ func _update_tooltip() -> void:
 		hovered_targets.append(_hover[hand])
 	for button in _buttons:
 		if not hovered_targets.has(button.target) or not (button.enabled or button.get("hover_disabled", false)): continue
-		if not button.node.is_visible_in_tree(): continue
+		if not button.node.is_visible_in_tree() or button.get("tip_muted", false): continue
 		var candidate := tooltip_text(_tips.get(button.target))
 		if not candidate.is_empty():
 			shown = button
@@ -1496,14 +1642,7 @@ func _update_tooltip() -> void:
 		text.render_priority = 41
 	var label: Label3D = _tooltip.get_child(0)
 	var changed := not _tooltip.visible or label.text != tip
-	if changed:
-		label.text = tip; label.font = ui_font()
-		var width := minf(text_width(tip, TEXT_BODY) + 0.006, 0.86)
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.width = width / label.pixel_size
-		var measured := ui_font().get_multiline_string_size(tip, HORIZONTAL_ALIGNMENT_CENTER, label.width, label.font_size, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
-		_tooltip.mesh.size = Vector2(width + 0.04, maxf(0.046, measured.y * label.pixel_size + 0.02))
-		_tooltip.material_override.set_shader_parameter("surface_size", _tooltip.mesh.size)
+	if changed: _set_plate_text(_tooltip, tip)
 	var size: Vector2 = _tooltip.mesh.size
 	var rect: Rect2 = shown.rect
 	# List tiles move with their scrolling parent; use their actual menu-space centre.
@@ -1520,6 +1659,84 @@ func _update_tooltip() -> void:
 	_tooltip.position = Vector3(x, centre.y + (-1 if shown.get("tip_below", false) else 1) * (rect.size.y * 0.5 + size.y * 0.5 + 0.017), 0.012)
 	_tooltip.visible = true
 	if changed: composition_layout_changed.emit()
+
+## A caption plate (hover tips, invitations) sized to its wrapped text.
+func _set_plate_text(plate: MeshInstance3D, tip: String) -> void:
+	var label: Label3D = plate.get_child(0)
+	label.text = tip; label.font = ui_font()
+	var width := minf(text_width(tip, TEXT_BODY) + 0.006, 0.86)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.width = width / label.pixel_size
+	var measured := ui_font().get_multiline_string_size(tip, HORIZONTAL_ALIGNMENT_CENTER, label.width, label.font_size, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
+	plate.mesh.size = Vector2(width + 0.04, maxf(0.046, measured.y * label.pixel_size + 0.02))
+	plate.material_override.set_shader_parameter("surface_size", plate.mesh.size)
+
+## A control the viewer is invited to try (the sample content, user 2026-12-23): it keeps an accent ring, its
+## face brightens on a slow beat and its name stands above it without a hover, until it is used. A page
+## draws the control as usual and passes it here on each redraw; [method tick_invites] keeps the beat.
+const INVITE_BEAT_MS := 600
+const INVITE_GAP := 0.012
+var _invited: Array[Dictionary] = []
+var _invite_lit := true
+
+func _invite(button: Dictionary, caption: String) -> void:
+	var size: Vector2 = button.rect.size
+	# Below the popups' priority: it stays, so it belongs to the menu's own layer instead of costing one more.
+	var plate := _quad(Vector2(0.2, 0.05), Vector3(0, 0, 0.01), UiTheme.color("tooltip"), 16)
+	_label("", Vector3(0, 0, 0.002), TEXT_BODY, plate).render_priority = 17
+	_set_plate_text(plate, caption)
+	plate.position.y = (size.y + plate.mesh.size.y) * 0.5 + 0.017
+	button.node.add_child(plate)
+	button.node.material_override.set_shader_parameter("marker_outline", Color(ACCENT, 0.9))
+	# Its name already stands there.
+	button["tip_muted"] = true
+	button["invite_plate"] = plate
+	_invited.append(button)
+
+func inviting() -> bool:
+	return not _invited.is_empty()
+
+## Plates of neighbouring controls share one row: each stands over its own control as far as the others, the
+## menu's edges and the buttons in that row allow. A plate that stays must not cover something to press.
+func _spread_invites() -> void:
+	if _invited.is_empty(): return
+	var row := _invited.duplicate()
+	row.sort_custom(func(a, b): return a.node.position.x < b.node.position.x)
+	var total := -INVITE_GAP
+	var middle := 0.0
+	var overlapping := false
+	for i in row.size():
+		var width: float = row[i].invite_plate.mesh.size.x
+		total += width + INVITE_GAP
+		middle += row[i].node.position.x / row.size()
+		if i > 0 and row[i].node.position.x - row[i - 1].node.position.x < (width + row[i - 1].invite_plate.mesh.size.x) * 0.5 + INVITE_GAP: overlapping = true
+	var centres: Array[float] = []
+	var x := middle - total * 0.5
+	for button in row:
+		var width: float = button.invite_plate.mesh.size.x
+		centres.append(x + width * 0.5 if overlapping else button.node.position.x)
+		x += width + INVITE_GAP
+	var left: float = _backdrop.position.x - _backdrop.mesh.size.x * 0.5
+	var right: float = left + _backdrop.mesh.size.x
+	var plate: MeshInstance3D = row[0].invite_plate
+	var y: float = row[0].node.position.y + plate.position.y
+	for button in _buttons:
+		if button.has("invite_plate") or button.node.get_parent() != self or not button.node.visible: continue
+		var at: Vector2 = button.rect.get_center()
+		var half: Vector2 = button.rect.size * 0.5
+		if absf(at.y - y) >= half.y + plate.mesh.size.y * 0.5: continue
+		if at.x > row.back().node.position.x: right = minf(right, at.x - half.x - 0.004)
+		elif at.x < row.front().node.position.x: left = maxf(left, at.x + half.x + 0.004)
+	var shift := minf(0.0, right - (centres.back() + row.back().invite_plate.mesh.size.x * 0.5))
+	if shift == 0.0: shift = maxf(0.0, left - (centres.front() - row.front().invite_plate.mesh.size.x * 0.5))
+	for i in row.size(): row[i].invite_plate.position.x = centres[i] + shift - row[i].node.position.x
+
+func tick_invites() -> void:
+	if _invited.is_empty(): return
+	var lit := Time.get_ticks_msec() / INVITE_BEAT_MS % 2 == 0
+	if lit == _invite_lit: return
+	_invite_lit = lit
+	_update_highlights()
 
 ## Dynamic filenames and optional metadata can bypass _round/_glyph's empty-string guard.
 ## Decide in the shared renderer so no menu can draw an empty background or stale caption.

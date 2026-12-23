@@ -21,10 +21,13 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Normal-mode login producer using the browser profile. No login URLs or fields in snapshots. */
+/** Login producer. It uses the browser profile, or a private session of its own when [privateMode] is set.
+ *  No login URLs or fields in snapshots. */
 class GeckoLoginSession(private val host: () -> Activity?, private val desktopOnly: Boolean = false,
     private val touchOnly: Boolean = false,
     initialDesktop: Boolean = desktopOnly,
+    /** Start signed out every time: no cookies from the browser or an earlier sign-in, nothing kept afterwards. */
+    private val privateMode: Boolean = false,
     private val verification: GeckoLoginVerification? = null,
     /** Step names and page addresses for opt-in diagnostics; callers strip queries before recording. */
     private val trace: (String, String?) -> Unit = { _, _ -> },
@@ -66,6 +69,16 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
     private var lastPointerDrop = ""
     private var lastDownResult = -1
 
+    companion object {
+        /** Ordinary logins match ordinary browsing. A private one also gets a context per window: Gecko
+         *  drops private data only after the last private window is gone, so a reload would still find it. */
+        internal fun settings(id: String, privateMode: Boolean, desktop: Boolean): GeckoSessionSettings =
+            GeckoSessionSettings.Builder().usePrivateMode(privateMode).apply { if (privateMode) contextId("login-$id") }
+                .userAgentMode(if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+                .viewportMode(if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+                .suspendMediaWhenInactive(true).build()
+    }
+
     init { GeckoLoginSurfaceBridge.install(this); publish() }
     fun snapshot(): JSONObject = JSONObject(state)
     private fun dispatch(block: () -> Unit) { ui.post { if (!closed) block() } }
@@ -76,10 +89,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
             val activity = host() ?: error("Activity unavailable")
             val runtime = WebBrowser.engine(activity)
             diagnostics = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            // Match ordinary browsing, including its font visibility and site-data behavior.
-            val current = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false)
-                .userAgentMode(if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
-                .viewportMode(if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).suspendMediaWhenInactive(true).build())
+            val current = GeckoSession(settings(id, privateMode, desktop))
             session = current
             current.navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onLoadRequest(s: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {

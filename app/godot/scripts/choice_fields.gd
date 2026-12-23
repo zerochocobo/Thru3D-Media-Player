@@ -7,6 +7,17 @@ var sliders: Dictionary = {}
 const BASE := 8000
 const POPUP_ROWS := 6
 const PITCH := 0.071
+const CLOSE_PITCH := 0.056 # rows of a list that would otherwise have to scroll
+const ARROWS := 0.030 # what a list gains in height when it scrolls
+const FIELD_ARROWS := 0.073 # the same for a field's list, which has no spare room at its foot
+const SIDE_LIMIT := 0.42 # how far out a list beside its field may reach
+## Controls of a settings row (metres).
+const SWITCH_SIZE := Vector2(0.085, 0.046)
+const SELECT_WIDTH := 0.32
+const SLIDER_WIDTH := 0.60
+const SEGMENTS_LIMIT := 0.78
+const ROW_FILL := 0.66 # how much of a row's height a control on it takes at most
+const SEGMENTS_MOST := 8
 var menu: Node3D
 var _base: int
 var targets: Dictionary = {}
@@ -35,6 +46,10 @@ static func same(a: Variant, b: Variant) -> bool:
 	if (a is int or a is float) and (b is int or b is float): return is_equal_approx(float(a), float(b))
 	return a == b
 
+var _on_card := false
+var _shown := POPUP_ROWS # options of the open list on show at once
+var _fill := Color.WHITE # of the controls of the field being drawn
+
 func _button(item: Dictionary, label: String, centre: Vector2, size: Vector2, parent: Node3D = null, selected: bool = false) -> int:
 	var target := _base + targets.size()
 	targets[target] = item
@@ -48,7 +63,7 @@ func _button(item: Dictionary, label: String, centre: Vector2, size: Vector2, pa
 	menu._button(target, menu._fit_title(label, "", size.x - 0.025, menu.TEXT_BODY), centre, size, true, "", false, parent)
 	var button: Dictionary = menu._buttons.back()
 	if field_z > 0: button.node.position.z = field_z
-	button.base_color = menu.SELECTED if selected else menu.TILE
+	button.base_color = menu.SELECTED if selected else _fill
 	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
 	button.node.material_override.render_priority = 13
 	menu.set_label_size(button.node.get_child(0), menu.TEXT_BODY)
@@ -90,7 +105,150 @@ func _appearance(option: Dictionary) -> void:
 	label.outline_render_priority = 15
 	label.render_priority = 16
 
+## An on/off setting, whichever way round its two options are listed: {"on": option, "off": option}.
+static func toggle_options(row: Dictionary) -> Dictionary:
+	if row.get("switch", false): return {"on": {"value": true, "hint": row.get("hint", "")}, "off": {"value": false, "hint": row.get("hint", "")}}
+	var options: Array = row.get("choices", [])
+	if options.size() != 2 or row.get("dropdown", false) or row.get("swatches", false): return {}
+	for index in 2:
+		if str(options[index].label) == "On" and str(options[1 - index].label) == "Off": return {"on": options[index], "off": options[1 - index]}
+	return {}
+
+## Makes a whole settings row the switch it holds: the row takes the ray, the pill at its end shows
+## the state. The option values stay as the setting stores them.
+func toggle_row(button: Dictionary, row: Dictionary, right: float) -> void:
+	var pair := toggle_options(row)
+	var on := same(row.value, pair.on.value)
+	var target := _base + targets.size()
+	targets[target] = {"kind": "choose", "key": str(row.key), "value": pair.off.value if on else pair.on.value, "row": true}
+	button.target = target
+	button.enabled = bool(row.get("enabled", true))
+	_switch_pill(button.node, right - SWITCH_SIZE.x * 0.5, on, button.enabled)
+
+## Off on the left and dim, on on the right in the accent colour: place and colour both tell.
+func _switch_pill(node: MeshInstance3D, x: float, on: bool, enabled: bool = true) -> void:
+	var pill: MeshInstance3D = menu._quad(SWITCH_SIZE, Vector3(x, 0, 0.004), Color(menu.ACCENT if on else UiTheme.color("track"), 1.0 if enabled else 0.45), 13)
+	pill.name = "Switch"
+	pill.set_meta("switch_on", on)
+	pill.material_override.set_shader_parameter("corner_radius", SWITCH_SIZE.y * 0.5)
+	node.add_child(pill)
+	var diameter := SWITCH_SIZE.y - 0.012
+	var travel := (SWITCH_SIZE.x - SWITCH_SIZE.y) * 0.5
+	var knob: MeshInstance3D = menu._quad(Vector2.ONE * diameter, Vector3(x + (travel if on else -travel), 0, 0.006), UiTheme.color("primary_ink" if on else "knob"), 14)
+	knob.material_override.set_shader_parameter("corner_radius", diameter * 0.5)
+	node.add_child(knob)
+
+## A row that opens a tool of its own: the whole row reports the setting.
+func link_row(button: Dictionary, row: Dictionary) -> void:
+	var target := _base + targets.size()
+	targets[target] = {"kind": "choose", "key": str(row.setting[0]), "value": row.setting[1]}
+	button.target = target
+	button.enabled = bool(row.get("enabled", true))
+
+## What pointing at an on/off setting says: its explanation, once per state where they differ.
+func toggle_tip(row: Dictionary) -> String:
+	var info := str(row.get("info", row.get("tooltip", "")))
+	var pair := toggle_options(row)
+	var shared := str(row.get("hint", "")) # said once for both states
+	var on := str(pair.on.get("hint", shared)); var off := str(pair.off.get("hint", shared))
+	if on != off:
+		var lines := PackedStringArray()
+		if not info.is_empty(): lines.append(menu.I18n.t(info))
+		if not on.is_empty(): lines.append(menu.I18n.t("On") + " · " + menu.I18n.t(on))
+		if not off.is_empty(): lines.append(menu.I18n.t("Off") + " · " + menu.I18n.t(off))
+		return "\n".join(lines)
+	if info.is_empty(): info = on
+	var text: String = menu.I18n.t(info)
+	return "" if text == str(row.get("title", "")) else text
+
+## The control at the end of a settings row, its right edge at [right]. What the setting is decides
+## the control, so the same kind of setting looks and works alike on every page. Returns the left
+## edge, which bounds the row's title.
+func setting(node: MeshInstance3D, row: Dictionary, right: float) -> float:
+	if not toggle_options(row).is_empty(): return right - SWITCH_SIZE.x
+	var width := SELECT_WIDTH
+	var shown := row
+	if row.get("slider", false):
+		# Every slider keeps the reset column, so values line up down the page.
+		width = minf(SLIDER_WIDTH, node.mesh.size.x * 0.64) - (0.0 if row.has("reset_value") else 0.08)
+		if not row.has("reset_value"): right -= 0.08
+		shown = row.merged({"reset_when_changed": true, "plain_midpoint": true})
+	elif row.get("swatches", false):
+		width = _swatch_width(row, 0.06, 0.020)
+	else:
+		var options: Array = row.choices
+		var samples: bool = options.any(func(option): return option.has("text_color"))
+		# The control may take whatever the title leaves of the row.
+		var room := minf(SEGMENTS_LIMIT, node.mesh.size.x - 0.12 - _longest_name(str(row.title)) - (0.05 if row.has("info") else 0.0))
+		var cell := clampf(room / options.size(), 0.052, 0.072) if samples else maxf(0.11 if options.size() <= 3 else 0.085, _widest(options) * 1.12 + 0.036)
+		if not row.get("dropdown", false) and options.size() <= SEGMENTS_MOST and cell * options.size() <= room:
+			width = cell * options.size()
+			shown = row.merged({"compact": true}, true)
+		else:
+			shown = row.duplicate()
+			shown.dropdown = true; shown.erase("compact")
+			var widest := SELECT_WIDTH
+			var chosen := str(row.get("display_value", row.value))
+			for option in options:
+				var need: float = menu.text_width(_option_label(option), menu.TEXT_BODY) + (0.25 if option.has("theme_preview") else 0.10)
+				widest = maxf(widest, need)
+				if same(row.value, option.value): width = clampf(need, SELECT_WIDTH, 0.52); chosen = _option_label(option)
+			if node.mesh.size.x < 0.6: width = _shared_width(node.mesh.size.x, str(row.title), chosen, right + node.mesh.size.x * 0.5)
+			shown.width = clampf(widest + 0.07, 0.40, 0.72); shown.align_right = true
+	_on_card = true
+	field(node, shown, Vector2(right - width * 0.5, 0), width, minf(0.06, node.mesh.size.y * ROW_FILL))
+	_on_card = false
+	return right - width
+
+## How wide a list is on a row that shares its line: its choice in full while the title fits beside it,
+## then both give way by the same measure.
+func _shared_width(width: float, title: String, chosen: String, end: float) -> float:
+	var room := end - 0.048 - 0.095
+	var text: float = menu.text_width(chosen, menu.TEXT_BODY)
+	var name: float = menu.text_width(title, menu.TEXT_BODY)
+	return maxf(width * 0.42 if name + text < room * 0.9 else 0.0, 0.095 + text * minf(1.0, room / maxf(0.001, name + text)))
+
+## Whether a setting can share its line with another on [width], names and choices still readable.
+func shares(row: Dictionary, title: String, width: float) -> bool:
+	if row.get("slider", false) or row.get("swatches", false): return false
+	var name: float = menu.text_width(menu.I18n.t(title), menu.TEXT_BODY) * 0.84
+	if not toggle_options(row).is_empty(): return name <= width - 0.076 - SWITCH_SIZE.x
+	var chosen := str(row.get("display_value", row.value))
+	for option in row.choices:
+		if same(row.value, option.value): chosen = _option_label(option)
+	return name + menu.text_width(chosen, menu.TEXT_BODY) * 0.84 <= width - 0.171
+
+## How wide a name is in the language it is longest in, so a setting is the same control in all of them.
+static var _names := {}
+func _longest_name(text: String) -> float:
+	var known: String = menu.I18n.language + text
+	if not _names.has(known):
+		var source: Variant = menu.I18n.translations.get(menu.I18n.language, {}).find_key(text)
+		_names[known] = _widest([{"label": text if source == null else source}])
+	return _names[known]
+
+## The longest label in any language, so a setting is the same control in all of them.
+static var _widths := {}
+func _widest(options: Array) -> float:
+	var key := "|".join(options.map(func(option): return str(option.label)))
+	if not _widths.has(key):
+		var widest := 0.0
+		for option in options:
+			widest = maxf(widest, menu.text_width(str(option.label), menu.TEXT_BODY))
+			if not option.get("literal", false):
+				for language in menu.I18n.translations: widest = maxf(widest, menu.text_width(str(menu.I18n.translations[language].get(option.label, option.label)), menu.TEXT_BODY))
+		_widths[key] = widest
+	return _widths[key]
+
+func _swatch_width(row: Dictionary, height: float, gap: float) -> float:
+	var total := 0.0
+	for option in row.choices:
+		total += (height if option.has("swatch") or option.has("picture") else maxf(height * 2.1, menu.text_width(_option_label(option), menu.TEXT_BODY) + 0.03)) + gap
+	var edit: Dictionary = row.get("edit", {})
+	return minf(0.72, total - gap if edit.is_empty() else total + maxf(0.11, menu.text_width(menu.I18n.t(str(edit.get("label", ""))), menu.TEXT_BODY) + 0.025))
+
 func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, height: float = 0.06) -> void:
+	_fill = menu._card_fill() if _on_card or menu._card_pages() else menu.TILE
 	if row.get("range_slider", false):
 		_range_slider(parent, row, centre, width, height)
 		return
@@ -99,7 +257,7 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 		return
 	if row.has("button_label"):
 		var label: String = menu.I18n.t(row.button_label)
-		var button_width := minf(width, maxf(0.20, menu.text_width(label, menu.TEXT_BODY) + 0.05))
+		var button_width: float = row.get("button_width", minf(width, maxf(0.20, menu.text_width(label, menu.TEXT_BODY) + 0.05)))
 		_button({"kind": "choose", "key": row.setting[0], "value": row.setting[1]}, label,
 			centre + Vector2((width - button_width) / 2, 0), Vector2(button_width, height), parent)
 		return
@@ -163,25 +321,27 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 		var on := bool(row.value)
 		var target := _button({"kind": "choose", "key": key, "value": not on}, "", centre, Vector2(width, height), parent)
 		var button: Dictionary = menu._buttons.back()
-		button.base_color = menu.SELECTED if on else menu.TILE
-		button.node.material_override.set_shader_parameter("surface_color", button.base_color)
-		button.node.material_override.set_shader_parameter("corner_radius", 0.025)
-		var knob: MeshInstance3D = menu._quad(Vector2(0.032, 0.032), Vector3(0.023 if on else -0.023, 0, 0.004), menu.ACCENT if on else menu.MUTED, 14)
-		knob.material_override.set_shader_parameter("corner_radius", 0.016)
-		button.node.add_child(knob)
+		menu._quiet_face(button)
+		button.node.material_override.set_shader_parameter("corner_radius", height * 0.5)
+		_switch_pill(button.node, 0.0, on)
 		menu._tips[target] = menu.I18n.t(str(row.get("hint", ""))) + " · " + menu.I18n.t("On" if on else "Off")
 		return
 	if (options.size() <= 2 and not row.get("dropdown", false)) or row.get("compact", false):
-		var cell := (width - 0.014 * (options.size() - 1)) / options.size()
+		var grouped: bool = menu._modern_finish()
+		var gap := 0.0 if grouped else 0.014
+		var cell := (width - gap * (options.size() - 1)) / options.size()
+		if grouped: menu._tray(Rect2(centre - Vector2(width, height) * 0.5, Vector2(width, height)).grow(0.004), 12, parent, 0.002, _fill)
 		for index in options.size():
 			var option: Dictionary = options[index]
 			var selected := same(row.value, option.value)
 			var target := _button({"kind": "choose", "key": key, "value": option.value}, _option_label(option),
-				Vector2(centre.x - width/2 + cell/2 + index*(cell+0.014), centre.y), Vector2(cell, height), parent, selected)
+				Vector2(centre.x - width/2 + cell/2 + index*(cell+gap), centre.y), Vector2(cell, height), parent, selected)
 			var face: MeshInstance3D = menu._buttons.back().node
 			face.material_override.set_shader_parameter("corner_radius", height * 0.5)
-			if selected: menu._style_face(face, menu.Finish.CURRENT_CHOICE)
+			if grouped: menu._tab_face(selected)
+			elif selected: menu._style_face(face, menu.Finish.CURRENT_CHOICE)
 			_appearance(option)
+			_refuse(option)
 			menu._tips[target] = menu.I18n.t(str(option.get("hint", row.get("hint", ""))))
 	else:
 		var label := ""
@@ -200,8 +360,11 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 		menu._tips[target] = label if hint.is_empty() and button.select_caption.text != label else hint
 		if opened == key:
 			popup = row.duplicate(true)
+			popup["field"] = true
 			var point: Vector3 = menu.to_local(menu._buttons.back().node.global_position)
 			anchor = Vector2(point.x, point.y)
+			popup["field_ends"] = Vector2(point.x - width * 0.5, point.x + width * 0.5)
+			if row.get("align_right", false): anchor.x += (width - float(row.get("width", 0.72))) * 0.5
 
 # A wide invisible hit target surrounds the rail; graphics follow the button's plane.
 func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, height: float) -> void:
@@ -222,8 +385,9 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
 	var node: MeshInstance3D = button.node
 	var left := -field_width / 2 + 0.015
-	var y := -0.008 if row.get("midpoint", false) else 0.0
-	var rail: MeshInstance3D = menu._quad(Vector2(rail_width, 0.007), Vector3(left + rail_width / 2, y, 0.004), menu.MUTED, 14)
+	var worded: bool = row.get("midpoint", false) and not row.get("plain_midpoint", false)
+	var y := -0.008 if worded else 0.0
+	var rail: MeshInstance3D = menu._quad(Vector2(rail_width, 0.007), Vector3(left + rail_width / 2, y, 0.004), UiTheme.color("track"), 14)
 	node.add_child(rail)
 	var fill: MeshInstance3D = menu._quad(Vector2(rail_width, 0.007), rail.position, menu.ACCENT, 15)
 	node.add_child(fill)
@@ -231,8 +395,9 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 		var tick: MeshInstance3D = menu._quad(Vector2(0.003, 0.023), Vector3(left + rail_width / 2, y, 0.005), UiTheme.color("knob"), 16)
 		menu._style_slider_marker(tick)
 		node.add_child(tick)
-		var middle: Label3D = menu._label(menu.I18n.t("Middle"), Vector3(left + rail_width / 2, 0.023, 0.006), 12, node)
-		middle.render_priority = 16
+		if worded:
+			var middle: Label3D = menu._label(menu.I18n.t("Middle"), Vector3(left + rail_width / 2, 0.023, 0.006), 12, node)
+			middle.render_priority = 16
 	var ticks: Array = row.get("ticks", [])
 	if row.has("tick"): ticks = [row.tick]
 	for tick in ticks:
@@ -248,11 +413,13 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 	label.position = Vector3(field_width / 2 - 0.005, 0, 0.006)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if nudge_sides:
-		label.position = Vector3(0, 0.045, 0.006)
+		label.position = Vector3(0, minf(0.045, height * 0.5), 0.006)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sliders[target] = {"span": row.span, "left": left, "width": rail_width, "fill": fill, "knob": knob,
 		"label": label, "unit": row.unit, "node": node, "signed": row.get("signed", false), "decimals": row.get("decimals", 1),
-		"value_labels": row.get("value_labels", []), "times": float(row.get("times", 0.0))}
+		"value_labels": row.get("value_labels", []), "times": float(row.get("times", 0.0)),
+		# A range with a middle fills from there, so nothing is filled at rest.
+		"origin": 0.5 if row.get("midpoint", false) else clampf(inverse_lerp(row.span.x, row.span.y, 0.0), 0.0, 1.0) if row.span.x < 0.0 and row.span.y > 0.0 else 0.0}
 	if row.has("nudge_step"):
 		for index in 2:
 			var step := float(row.nudge_step) * (-1 if index == 0 else 1)
@@ -277,7 +444,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 		if row.has("audio_key"): targets[reset_target].audio_key = row.audio_key
 		reset.base_color = Color(menu.TILE, 0)
 		reset.node.material_override.set_shader_parameter("surface_color", reset.base_color)
-		menu._icon("refresh", Vector3(0, 0, 0.006), 0.032, menu.MUTED, reset.node)
+		menu._icon("reset", Vector3(0, 0, 0.006), 0.032, menu.MUTED, reset.node)
 		menu._tips[reset_target] = menu.I18n.t("Reset")
 		sliders[target]["reset"] = reset
 		sliders[target]["reset_value"] = row.reset_value
@@ -291,9 +458,10 @@ func _refresh_slider(target: int, value: float) -> void:
 	var slider: Dictionary = sliders[target]
 	slider.value = value
 	var fraction := clampf(inverse_lerp(slider.span.x, slider.span.y, value), 0, 1)
-	slider.fill.visible = fraction > 0
-	slider.fill.mesh.size.x = maxf(0.001, fraction * slider.width)
-	slider.fill.position.x = slider.left + fraction * slider.width / 2
+	var filled := absf(fraction - slider.origin)
+	slider.fill.visible = filled > 0.0
+	slider.fill.mesh.size.x = maxf(0.001, filled * slider.width)
+	slider.fill.position.x = slider.left + (fraction + slider.origin) * slider.width / 2
 	slider.fill.material_override.set_shader_parameter("surface_size", slider.fill.mesh.size)
 	slider.knob.position.x = slider.left + fraction * slider.width
 	slider.label.text = ("%.0f" % value if slider.unit in ["%", " FPS"] else ("%+.0f" % value if slider.unit == "°" and value != 0 else ("%.0f" % value if slider.unit == "°" else "%.1f" % value))) + slider.unit
@@ -308,7 +476,9 @@ func _refresh_slider(target: int, value: float) -> void:
 	if times > 0.0: slider.label.text += " · ×" + _short_number(times * value / 100.0)
 	if slider.has("reset"):
 		slider.reset.enabled = not same(value, slider.reset_value)
-		if slider.get("reset_when_changed", false): slider.reset.node.visible = slider.reset.enabled
+		if slider.get("reset_when_changed", false):
+			slider.reset.node.visible = slider.reset.enabled
+			slider.reset.node.set_meta("idle", not slider.reset.enabled)
 		slider.reset.node.get_child(1).material_override.albedo_color = menu.ACCENT if slider.reset.enabled else menu.MUTED
 
 func _range_slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, height: float) -> void:
@@ -419,7 +589,15 @@ func option(option: Dictionary, centre: Vector2, size: Vector2) -> void:
 	node.position.z = 0.036; node.material_override.render_priority = 31
 	(node.get_child(0) as Label3D).render_priority = 32
 	_appearance(option)
+	_refuse(option)
 	menu._tips[target] = menu.I18n.t(str(option.get("hint", "")))
+
+## A choice that cannot be taken now ("disabled") stays on show, with the reason as its hint.
+func _refuse(option: Dictionary) -> void:
+	if not option.get("disabled", false): return
+	var button: Dictionary = menu._buttons.back()
+	button.enabled = false; button["hover_disabled"] = true
+	(button.node.get_child(0) as Label3D).modulate = menu.MUTED
 
 func finish() -> void:
 	if opened.is_empty(): return
@@ -429,20 +607,50 @@ func finish() -> void:
 		if targets.has(button.target):
 			var item: Dictionary = targets[button.target]
 			button.enabled = item.kind == "open" and item.key == opened
+	_fill = menu.TILE
 	var options: Array = popup.choices
-	var capacity := clampi(int(popup.get("rows", POPUP_ROWS)), 1, POPUP_ROWS)
-	offset = clampi(offset, 0, maxi(0, options.size() - capacity))
-	var count := mini(capacity, options.size())
 	var header: String = str(popup.get("heading", ""))
 	var footer: String = str(popup.get("footer", ""))
 	var header_height := 0.065 if not header.is_empty() else 0.0
 	var footer_height := (0.085 + 0.035 * footer.count("\n")) if not footer.is_empty() else 0.0
 	var width := float(popup.get("width", 0.72))
-	var height := count * PITCH + 0.055 + header_height + footer_height
-	var top := anchor.y - 0.04
-	if top - height < bounds.x: top = anchor.y + 0.04 + height
-	top = clampf(top, bounds.x + height, bounds.y)
+	var field: bool = popup.has("field")
+	var fixed := (0.012 if field else 0.055) + header_height + footer_height
+	var arrows := FIELD_ARROWS if field else ARROWS
+	# A list hangs under its field, or stands on it, whichever side shows more of it: a second press on
+	# the field must not land on an option.
+	_shown = mini(clampi(int(popup.get("rows", POPUP_ROWS)), 1, POPUP_ROWS), options.size())
+	var below := anchor.y - 0.04 - bounds.x
+	var above := bounds.y - anchor.y - 0.04
+	var under := below >= _shown * PITCH + fixed or (field and below >= above)
+	var room := below if under else above
+	var pitch := PITCH
+	if field and _shown * PITCH + fixed + (arrows if _shown < options.size() else 0.0) > room:
+		# A little closer together before anything has to scroll.
+		if _shown == options.size() and _shown * CLOSE_PITCH + fixed <= room: pitch = (room - fixed) / _shown
+		else:
+			_shown = clampi(floori((room - fixed - arrows) / CLOSE_PITCH + 0.01), mini(3, _shown), _shown)
+			pitch = clampf((room - fixed - arrows) / _shown, CLOSE_PITCH, PITCH)
+	# A long list that shows little of itself there stands beside its field, as tall as the panel allows.
+	var beside := NAN
+	if field and _shown < options.size():
+		var rows := mini(mini(int(popup.get("rows", POPUP_ROWS)), POPUP_ROWS), floori((bounds.y - bounds.x - fixed - arrows) / CLOSE_PITCH + 0.01))
+		var ends: Vector2 = popup.field_ends
+		var side := ends.x - 0.012 - width * 0.5
+		if side - width * 0.5 < -SIDE_LIMIT: side = ends.y + 0.012 + width * 0.5
+		if rows > _shown + 1 and side + width * 0.5 <= SIDE_LIMIT:
+			beside = side; _shown = rows
+			pitch = clampf((bounds.y - bounds.x - fixed - arrows) / _shown, CLOSE_PITCH, PITCH)
+	var scrolls := _shown < options.size()
+	offset = clampi(offset, 0, options.size() - _shown)
+	var count := _shown
+	var height := count * pitch + fixed + (arrows if scrolls else 0.0)
+	var first := 0.006 + pitch * 0.5 if field else 0.039
+	var top := clampf(anchor.y - 0.04 if under else anchor.y + 0.04 + height, bounds.x + height, maxf(bounds.y, bounds.x + height))
 	var x := clampf(anchor.x, -0.39, 0.46)
+	if not is_nan(beside):
+		top = clampf(anchor.y + height * 0.5, bounds.x + height, bounds.y)
+		x = beside
 	var panel: MeshInstance3D = menu._quad(Vector2(width, height), Vector3(x, top-height/2, 0.028), menu.PANEL, 30)
 	menu._pointer_panels.append(panel)
 	menu.add_child(panel); menu._decorations.append(panel)
@@ -450,16 +658,16 @@ func finish() -> void:
 		var heading: Label3D = menu._label(menu.I18n.t(header), Vector3(x, top - 0.032, 0.039), 20)
 		heading.render_priority = 32
 	for row_index in count:
-		option(options[offset + row_index], Vector2(x, top - header_height - 0.039 - row_index*PITCH), Vector2(width - 0.07, 0.061))
+		option(options[offset + row_index], Vector2(x, top - header_height - first - row_index * pitch), Vector2(width - 0.07, minf(0.061, pitch - 0.006)))
 	if not footer.is_empty():
 		var hint: Label3D = menu._label(menu.I18n.t(footer), Vector3(x, top-height + footer_height / 2, 0.039), 16)
 		hint.modulate = menu.MUTED; hint.render_priority = 32
-	if options.size() > capacity:
-		_button({"kind": "scroll", "step": -1}, "↑", Vector2(x-width/2+0.07, top-height+footer_height+0.016), Vector2(0.07, 0.03))
+	if scrolls:
+		_button({"kind": "scroll", "step": -1}, "↑", Vector2(x-width/2+0.095, top-height+footer_height+0.032), Vector2(0.12, 0.05))
 		menu._buttons.back().node.position.z = 0.038
 		menu._buttons.back().node.material_override.render_priority = 31
 		(menu._buttons.back().node.get_child(0) as Label3D).render_priority = 32
-		_button({"kind": "scroll", "step": 1}, "↓", Vector2(x+width/2-0.07, top-height+footer_height+0.016), Vector2(0.07, 0.03))
+		_button({"kind": "scroll", "step": 1}, "↓", Vector2(x+width/2-0.095, top-height+footer_height+0.032), Vector2(0.12, 0.05))
 		menu._buttons.back().node.position.z = 0.038
 		menu._buttons.back().node.material_override.render_priority = 31
 		(menu._buttons.back().node.get_child(0) as Label3D).render_priority = 32
@@ -490,7 +698,7 @@ func action(target: int) -> bool:
 			var value: Variant = item.value
 			reset(); changed.emit(key, value); menu.refresh()
 		"scroll":
-			offset = clampi(offset + int(item.step), 0, maxi(0, popup.choices.size() - int(popup.get("rows", POPUP_ROWS)))); menu.refresh()
+			offset = clampi(offset + int(item.step), 0, maxi(0, popup.choices.size() - _shown)); menu.refresh()
 	return true
 
 func press(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
@@ -531,9 +739,9 @@ func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) ->
 		_preview_slider(point)
 		return
 	var delta: Vector2 = Vector2(point.x-capture.point.x, point.y-capture.point.y)
-	if delta.length() > 0.018: capture.moved = true
+	if _strayed(capture.item, delta): capture.moved = true
 	if capture.moved and not opened.is_empty() and not popup.get("all_visible", false):
-		var next := clampi(int(capture.offset) + roundi(delta.y / PITCH), 0, maxi(0, popup.choices.size()-int(popup.get("rows", POPUP_ROWS))))
+		var next := clampi(int(capture.offset) + roundi(delta.y / PITCH), 0, maxi(0, popup.choices.size() - _shown))
 		if next != offset: offset = next; menu.refresh()
 
 func _capture_point(origin: Vector3, direction: Vector3) -> Variant:
@@ -549,8 +757,14 @@ func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -
 	var hit: Dictionary = menu.ray_hit(origin, direction)
 	if int(hit.get("target", -1)) != request.target or targets.get(request.target, {}) != request.item: return
 	var point: Vector3 = menu.control_point(hit)
-	if Vector2(point.x-request.point.x, point.y-request.point.y).length() > 0.018: return
+	if _strayed(request.item, Vector2(point.x-request.point.x, point.y-request.point.y)): return
 	action(int(request.target))
+
+const ROW_DRAG := 0.025 # as a settings page starts to scroll (library_menu DRAG_START)
+## A pinch shakes the ray. A switch is its whole row, so only leaving the row, or moving far enough to
+## be scrolling, gives the press up.
+func _strayed(item: Dictionary, delta: Vector2) -> bool:
+	return absf(delta.y) > ROW_DRAG if item.get("row", false) else delta.length() > 0.018
 
 func cancel(hand: String) -> void:
 	if capture.get("hand", "") == hand:
@@ -562,5 +776,5 @@ func stick_scroll(y: float, delta: float) -> bool:
 	if not capture.is_empty() or not is_finite(y) or absf(y) < 0.3: return true
 	scroll -= y*delta*7
 	if absf(scroll) >= 1:
-		offset = clampi(offset + int(scroll), 0, maxi(0, popup.choices.size()-int(popup.get("rows", POPUP_ROWS)))); scroll -= int(scroll); menu.refresh()
+		offset = clampi(offset + int(scroll), 0, maxi(0, popup.choices.size() - _shown)); scroll -= int(scroll); menu.refresh()
 	return true

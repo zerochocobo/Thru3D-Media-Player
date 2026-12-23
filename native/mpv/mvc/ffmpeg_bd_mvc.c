@@ -18,6 +18,7 @@
 #include "libavutil/opt.h"
 #include "libavutil/stereo3d.h"
 #include "libavutil/time.h"
+#include "libavcodec/mvc_recovery.h"
 #include "avformat.h"
 #include "demux.h"
 #include "internal.h"
@@ -50,6 +51,7 @@ static int refuse(int code, const char *tag)
 static char stereo_fallback[80];
 /* Pinned libbluray 1.4.1's internal CPI lookup, linked statically in this library. */
 uint32_t clpi_lookup_spn(const CLPI_CL *cl, uint32_t timestamp, int before, uint8_t stc_id);
+uint32_t clpi_access_point(const CLPI_CL *cl, uint32_t pkt, int next, int angle_change, uint32_t *time);
 CLPI_CL *thru3d_clpi_from_file(BD_FILE_H *file);
 
 typedef struct PacketNode {
@@ -74,6 +76,8 @@ typedef struct MvcClip {
     char dependent_id[6];
     int64_t size;
     int copies_checked; /* its 3D-only base extents matched the M2TS once */
+    int independent; /* validated logical mapping, no dependency on shared sectors */
+    int silent_pcm; /* short closing clip with zero-filled LPCM instead of DTS */
 } MvcClip;
 
 /* SSIF bytes read from the base M2TS instead (use_extent_points). */
@@ -124,6 +128,7 @@ struct BdMvc {
     SsifCopy copies[8];
     unsigned copy_count;
     int64_t ssif_at; /* SSIF read position while copies are spliced in */
+    int blank_bytes;
     int title_stream;
     int packet_clip;
     int clip_tag_pending;
@@ -131,6 +136,9 @@ struct BdMvc {
     MvcCandidate *candidates;
     unsigned candidate_count;
     int candidates_ready;
+    /* A disc can repeat the same few SSIF files in hundreds of playlists. */
+    uint8_t ssif_ids[100000 / 8];
+    int ssif_listed;
     int64_t *clip_offsets;
     SectorCache *sector_cache;
     unsigned cache_cursor;
@@ -158,7 +166,11 @@ struct BdMvc {
 static int64_t ssif_position(BdMvc *s, UDFFILE *file, int64_t position);
 static int64_t ssif_sector_position(BdMvc *s, UDFFILE *file, int64_t position);
 static int use_extent_points(BdMvc *s, MvcClip *known);
+static int select_independent(BdMvc *s, MvcClip *known, const char *base_id);
+static int verify_independent(BdMvc *s, UDFFILE *dependent, const CLPI_CL *other, int checked);
 static const BLURAY_CLIP_INFO *reference_clip(const BLURAY_TITLE_INFO *title);
+static const BLURAY_CLIP_INFO *mvc_reference(const BLURAY_TITLE_INFO *title);
+static int pcm_tail(const BLURAY_TITLE_INFO *title, unsigned i);
 static int map_late_streams(BdMvc *s);
 static void menu_close(BdMvc *s);
 
@@ -229,6 +241,29 @@ static int disc_blocks(void *opaque, void *buffer, int lba, int blocks)
     return ret > 0 ? ret / 2048 : 0;
 }
 
+/* A broken image or range reader can wrap byte offsets at 32 bits. UDF
+   still looks good but both eyes can then point into the same base video.
+   Only investigate when the first SSIF sector is not packet-aligned. Require
+   exact repetition of two independent sectors, including the UDF anchor's
+   original tag location, before refusing the input. No guess on short reads. */
+static int volume_repeats_4g(BdMvc *s)
+{
+    enum { stride = 1 << 21 }; /* 4 GiB in 2048-byte sectors */
+    uint8_t video[2048], anchor[2048], other[2048];
+    if (s->logical || s->size <= (int64_t)(2 * stride + 256) * 2048) return 0;
+    uint32_t lba = udfread_file_lba(s->ssif, 0);
+    if (!lba || lba > INT_MAX || disc_blocks(s, video, lba, 1) != 1) return 0;
+    unsigned i;
+    for (i = 4; i < sizeof(video) && video[i] == 0x47; i += 192) {}
+    if (i >= sizeof(video) || !memcmp(video, video + 1, sizeof(video) - 1)) return 0;
+    if (disc_blocks(s, anchor, 256, 1) != 1 || AV_RL16(anchor) != 2 || AV_RL32(anchor + 12) != 256 ||
+        !memcmp(video, anchor, sizeof(video))) return 0;
+    for (unsigned n = 1; n <= 2; n++)
+        if (disc_blocks(s, other, 256 + stride * n, 1) != 1 || memcmp(anchor, other, sizeof(other))) return 0;
+    return disc_blocks(s, other, lba >= stride ? lba - stride : lba + stride, 1) == 1 &&
+           !memcmp(video, other, sizeof(other));
+}
+
 static int udf_blocks(udfread_block_input *input, uint32_t lba, void *buffer, uint32_t blocks, int flags)
 {
     IsoInput *source = (IsoInput *)input;
@@ -261,12 +296,26 @@ static ssize_t spliced_read(BdMvc *s, uint8_t *buffer, int size)
     return count;
 }
 
+#define MVC_BLANK_LIMIT (512 * 1024)
+
 static int stream_read(void *opaque, uint8_t *buffer, int size)
 {
     BdMvc *s = opaque;
+    /* A newly selected SSIF also goes through avformat_open_input and
+       find_stream_info before disc_packet can observe a resync failure.
+       Stop the source here as well, even during that initial probe. */
+    if (s->is_mvc && s->blank_bytes >= MVC_BLANK_LIMIT) return AVERROR(EIO);
     ssize_t count = s->title_stream ? bd_read(s->disc, buffer, size) :
                     s->copy_count ? spliced_read(s, buffer, size) : udfread_file_read(s->ssif, buffer, size);
     if (!count && s->is_mvc && (s->copy_count ? s->ssif_at : udfread_file_tell(s->ssif)) < s->size) return AVERROR(EIO);
+    /* Keep a short run of genuinely all-zero buffers distinct from a
+       transient MPEG-TS resync. No additional reads or scan of valid TS. */
+    if (s->is_mvc && count > 0) {
+        if (count >= 2048 && !AV_RB32(buffer) && !memcmp(buffer, buffer + 1, count - 1))
+            s->blank_bytes += FFMIN(MVC_BLANK_LIMIT - s->blank_bytes, count);
+        else
+            s->blank_bytes = 0;
+    }
     if (s->reads++ < 4)
         av_log(s->outer, AV_LOG_VERBOSE, "Blu-ray read %d -> %zd bytes\n", size, count);
     return count < 0 ? AVERROR(EIO) : count ? count : AVERROR_EOF;
@@ -277,6 +326,7 @@ static int64_t stream_seek(void *opaque, int64_t offset, int whence)
     BdMvc *s = opaque;
     if (whence == AVSEEK_SIZE)
         return s->size;
+    s->blank_bytes = 0;
     if (s->title_stream) {
         whence &= ~AVSEEK_FORCE;
         if (whence == SEEK_CUR) offset += bd_tell(s->disc);
@@ -460,6 +510,61 @@ static int streams_are_clear(BdMvc *s)
     return checked > 0;
 }
 
+/* Both indexes must describe one and the same presentation. libbluray
+   exposes these times in 45 kHz units, while packets use 90 kHz. */
+static const CLPI_STC_SEQ *shared_timeline(const CLPI_CL *base, const CLPI_CL *dependent)
+{
+    const CLPI_SEQ_INFO *a = &base->sequence, *b = &dependent->sequence;
+    if (a->num_atc_seq != 1 || b->num_atc_seq != 1 ||
+        a->atc_seq[0].num_stc_seq != 1 || b->atc_seq[0].num_stc_seq != 1) return NULL;
+    const CLPI_STC_SEQ *x = a->atc_seq[0].stc_seq, *y = b->atc_seq[0].stc_seq;
+    if (x->presentation_start_time != y->presentation_start_time ||
+        x->presentation_end_time != y->presentation_end_time ||
+        x->presentation_start_time >= x->presentation_end_time) return NULL;
+    return x;
+}
+
+/* A closing credit reel can have a few seconds of zero-filled LPCM followed
+   by video alone. Validate the head of every declared track without opening
+   the full reader during title preflight. Recheck every PES during playback. */
+static int silent_samples(const uint8_t *p, int n)
+{
+    for (int j = 0; j < n; j++) if (p[j]) return 0;
+    return 1;
+}
+
+static int silent_pcm_head(BdMvc *s, const BLURAY_CLIP_INFO *part)
+{
+    unsigned seen[32] = {0};
+    uint8_t block[6144];
+    if (!s->base || udfread_file_seek(s->base, 0, UDF_SEEK_SET) != 0) return 0;
+    for (int n = 0; n < 128; n++) {
+        if (ff_check_interrupt(&s->outer->interrupt_callback) ||
+            udfread_file_read(s->base, block, sizeof(block)) != sizeof(block)) return 0;
+        for (unsigned j = 4; j < sizeof(block); j += 192) {
+            const uint8_t *ts = block + j;
+            if (*ts != 0x47 || (ts[1] & 0x80) || (ts[3] & 0xc0)) return 0;
+            if (!(ts[3] & 0x10)) continue;
+            unsigned a = 0;
+            while (a < part->audio_stream_count &&
+                   part->audio_streams[a].pid != (AV_RB16(ts + 1) & 0x1fff)) a++;
+            if (a == part->audio_stream_count) continue;
+            int p = ts[3] & 0x20 ? 5 + ts[4] : 4;
+            if (p > 188) return 0;
+            if (ts[1] & 0x40) {
+                if (p + 9 > 188 || AV_RB24(ts + p) != 1) return 0;
+                p += 9 + ts[p + 8];
+                if (p + 4 > 188 || ts[p + 2] != 0x31) return 0;
+                p += 4;
+                seen[a]++;
+            }
+            if (!silent_samples(ts + p, 188 - p)) return 0;
+        }
+    }
+    for (unsigned a = 0; a < part->audio_stream_count; a++) if (seen[a] < 2) return 0;
+    return 1;
+}
+
 static int select_mvc_clip(BdMvc *s, unsigned number)
 {
     BLURAY_CLIP_INFO *clip = &s->title->clips[number];
@@ -467,6 +572,7 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
     char path[128];
     close_clip(s);
     s->packet_clip = number;
+    s->blank_bytes = 0;
     s->origin = clip->in_time; s->end = clip->out_time;
     snprintf(path, sizeof(path), "BDMV/STREAM/SSIF/%s.ssif", clip->clip_id);
     s->ssif = udfread_file_open(s->udf, path);
@@ -474,30 +580,31 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
     s->base = udfread_file_open(s->udf, path);
     snprintf(path, sizeof(path), "BDMV/CLIPINF/%s.clpi", clip->clip_id);
     s->base_index = read_index(s, path);
-    if (!s->ssif || !s->base || !index_has_pid(s->base_index, s->base_pid))
+    if (!s->ssif || !index_has_pid(s->base_index, s->base_pid))
         return refuse(AVERROR_INVALIDDATA, "mvc_clip_files");
     s->size = udfread_file_size(s->ssif);
-    if (s->size <= 0 || udfread_file_size(s->base) <= 0 || udfread_file_size(s->base) >= s->size ||
+    int64_t base_size = s->base ? udfread_file_size(s->base) : 0;
+    if (s->size <= 0 || (s->base && base_size <= 0) || base_size >= s->size ||
         (known->size && known->size != s->size)) return refuse(AVERROR_INVALIDDATA, "mvc_clip_sizes");
     {
-        int start = ssif_position(s, s->base, 0) < 0;
-        int end = ssif_position(s, s->base, udfread_file_size(s->base) - 1) < 0;
+        int start = !s->base || ssif_position(s, s->base, 0) < 0;
+        int end = !s->base || ssif_position(s, s->base, base_size - 1) < 0;
         /* Checked once the dependent view is known: the extent points need both. */
-        if (start || end) s->outside_end = start && end ? "both" : start ? "start" : "end";
+        s->outside_end = start && end ? "both" : start ? "start" : end ? "end" : NULL;
     }
     if (known->dependent_id[0]) {
         snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", known->dependent_id);
         s->dependent = udfread_file_open(s->udf, path);
         snprintf(path, sizeof(path), "BDMV/CLIPINF/%s.clpi", known->dependent_id);
         s->dependent_index = read_index(s, path);
-        if (!s->dependent || !dependency_in_ssif(s, s->dependent) ||
+        if (!s->dependent || (!known->independent && (!s->base || !dependency_in_ssif(s, s->dependent))) ||
             !index_has_pid(s->dependent_index, s->dependent_pid)) return refuse(AVERROR_INVALIDDATA, "mvc_dependent_changed");
     } else {
-        int64_t wanted = s->size - udfread_file_size(s->base);
+        int64_t wanted = s->size - base_size;
         int ret = list_candidates(s);
         if (ret < 0) return ret;
         /* Size is a cheap filter; physical allocation and PID confirm the pair. */
-        for (unsigned i = 0; i < s->candidate_count; i++) {
+        for (unsigned i = 0; s->base && i < s->candidate_count; i++) {
             MvcCandidate *candidate = &s->candidates[i];
             UDFFILE *file;
             CLPI_CL *index;
@@ -520,18 +627,45 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
             s->dependent = file; s->dependent_index = index;
             memcpy(known->dependent_id, candidate->id, 5);
         }
+        if (!s->dependent && s->outside_end && (ret = select_independent(s, known, clip->clip_id)) < 0) return ret;
         if (!s->dependent) {
             av_log(s->outer, AV_LOG_ERROR, "MVC dependency index not found for %.5s\n", clip->clip_id);
             return refuse(AVERROR_INVALIDDATA, "mvc_dependent_missing");
         }
         known->size = s->size;
     }
-    if (s->outside_end) {
+    if (known->independent) {
+        if (!verify_independent(s, s->dependent, s->dependent_index, 1))
+            return refuse(AVERROR_INVALIDDATA, "mvc_dependent_changed");
+        s->logical = 1;
+        av_log(s->outer, AV_LOG_VERBOSE, "MVC clip %u/%u: verified independent SSIF with %u extents per view\n",
+               number + 1, s->title->clip_count, s->points);
+        s->outside_end = NULL;
+    } else if (s->outside_end) {
         if (!use_extent_points(s, known)) return refuse(AVERROR(ENOSYS), "mvc_base_outside_ssif");
         av_log(s->outer, AV_LOG_WARNING, "MVC clip %u/%u: base view %s outside the SSIF sectors; "
                "paired by %u CLPI extent points, %u base extents read from the M2TS\n",
                number + 1, s->title->clip_count, s->outside_end, s->points, s->copy_count);
         s->outside_end = NULL;
+    }
+    if (!known->silent_pcm && pcm_tail(s->title, number)) {
+        if (!silent_pcm_head(s, clip)) return refuse(AVERROR(ENOSYS), "clip_audio_differs");
+        known->silent_pcm = 1;
+        av_log(s->outer, AV_LOG_VERBOSE, "MVC closing clip has zero-filled LPCM padding\n");
+    }
+    /* A remux may shift both streams and indexes but retain an old MPLS
+       origin. Correct only a complete, single-clip presentation with two
+       agreeing clocks and <= 1 ms duration difference. Keep real trims. */
+    if (s->title->clip_count == 1) {
+        const CLPI_STC_SEQ *stc = shared_timeline(s->base_index, s->dependent_index);
+        int64_t length = s->end - s->origin;
+        if (stc && s->origin + 90000 < (int64_t)stc->presentation_start_time * 2 &&
+            llabs((int64_t)(stc->presentation_end_time - stc->presentation_start_time) * 2 - length) <= 90) {
+            av_log(s->outer, AV_LOG_VERBOSE, "MVC full clip origin %"PRId64" -> %"PRId64" from both CLPI clocks\n",
+                   s->origin, (int64_t)stc->presentation_start_time * 2);
+            s->origin = (int64_t)stc->presentation_start_time * 2;
+            s->end = s->origin + length;
+        }
     }
     s->clip_tag_pending = 1;
     s->first_pair_dts = AV_NOPTS_VALUE;
@@ -539,6 +673,59 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
            number + 1, s->title->clip_count, clip->clip_id, known->dependent_id,
            clip->start_time / 90000., (clip->out_time - clip->in_time) / 90000.);
     return 0;
+}
+
+/* The PMT can advertise DTS long before the first audio PES. A stream with
+   zero channels is invisible to automatic track selection. Only when ALL
+   audio is unresolved, probe an independent demuxer at a later base-view
+   entry. Do not perturb the first demuxer's packet queue or copy timestamps. */
+static int resolve_delayed_audio(BdMvc *s)
+{
+    unsigned audio = 0;
+    if (!s->is_mvc || s->outer->nb_streams || s->end - s->origin < 90 * 90000) return 0;
+    for (unsigned i = 0; i < s->inner->nb_streams; i++) {
+        const AVCodecParameters *par = s->inner->streams[i]->codecpar;
+        if (par->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+        if (par->ch_layout.nb_channels && par->sample_rate) return 0;
+        audio++;
+    }
+    if (!audio) return 0;
+    uint32_t tick = (s->origin + (s->end - s->origin) / 2) / 2;
+    int64_t at = ssif_position(s, s->base, (int64_t)clpi_lookup_spn(s->base_index, tick, 1, 0) * 192);
+    if (at <= 0 || avio_seek(s->stream_io, at, SEEK_SET) < 0) return 0;
+    AVFormatContext *probe = avformat_alloc_context();
+    if (!probe) return AVERROR(ENOMEM);
+    probe->pb = s->stream_io;
+    probe->flags |= AVFMT_FLAG_CUSTOM_IO | AVFMT_FLAG_NOPARSE | AVFMT_FLAG_NOFILLIN;
+    probe->interrupt_callback = s->outer->interrupt_callback;
+    probe->probesize = 8 * 1024 * 1024;
+    probe->max_analyze_duration = 3000000;
+    probe->skip_estimate_duration_from_pts = 1;
+    probe->codec_whitelist = av_strdup(s->inner->codec_whitelist);
+    if (!probe->codec_whitelist) { avformat_free_context(probe); return AVERROR(ENOMEM); }
+    int ret = 0;
+    if (avformat_open_input(&probe, NULL, av_find_input_format("mpegts"), NULL) >= 0 &&
+        avformat_find_stream_info(probe, NULL) >= 0) {
+        for (unsigned i = 0; i < s->inner->nb_streams; i++) {
+            AVStream *out = s->inner->streams[i];
+            if (out->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+            for (unsigned j = 0; j < probe->nb_streams; j++) {
+                const AVStream *in = probe->streams[j];
+                const AVCodecParameters *par = in->codecpar;
+                if (out->id != in->id || out->codecpar->codec_id != par->codec_id ||
+                    par->codec_type != AVMEDIA_TYPE_AUDIO || !par->ch_layout.nb_channels || !par->sample_rate)
+                    continue;
+                ret = avcodec_parameters_copy(out->codecpar, par);
+                if (ret < 0) goto done;
+                av_log(s->outer, AV_LOG_VERBOSE, "MVC delayed audio PID %04x: %d channels at %d Hz\n",
+                       out->id, par->ch_layout.nb_channels, par->sample_rate);
+                break;
+            }
+        }
+    }
+done:
+    avformat_close_input(&probe);
+    return ff_check_interrupt(&s->outer->interrupt_callback) ? AVERROR_EXIT : ret;
 }
 
 static int open_transport(BdMvc *s)
@@ -559,6 +746,7 @@ static int open_transport(BdMvc *s)
     s->inner->max_analyze_duration = 15000000;
     s->inner->skip_estimate_duration_from_pts = 1;
     s->inner->codec_whitelist = av_strdup(s->is_mvc ? "dca,ac3,eac3,mlp,truehd,pcm_bluray,pgssub" : "h264,hevc,mpeg2video,vc1,dca,ac3,eac3,mlp,truehd,pcm_bluray,pgssub");
+    if (!s->inner->codec_whitelist) return AVERROR(ENOMEM);
     if (s->is_mvc) {
         /* An SSIF can begin with many seconds of dependent-view packets.
            Probe at the base M2TS's first sector for the base and audio PMT.
@@ -574,11 +762,51 @@ static int open_transport(BdMvc *s)
     av_dict_set(&options, "max_packet_size", "16777216", 0);
     ret = avformat_open_input(&s->inner, NULL, av_find_input_format("mpegts"), &options);
     av_dict_free(&options);
+    if (ret >= 0 && (!s->is_mvc || s->blank_bytes < MVC_BLANK_LIMIT))
+        ret = avformat_find_stream_info(s->inner, NULL);
+    if (s->is_mvc && s->blank_bytes >= MVC_BLANK_LIMIT && ret != AVERROR_EXIT) {
+        av_log(s->outer, AV_LOG_ERROR, "MVC SSIF: zero-filled transport in clip %u/%u\n",
+               s->packet_clip + 1, s->title->clip_count);
+        return AVERROR(EIO);
+    }
     if (ret < 0) return ret;
-    ret = avformat_find_stream_info(s->inner, NULL);
-    if (ret < 0) return ret;
+    if ((ret = resolve_delayed_audio(s)) < 0) return ret;
     avformat_flush(s->inner);
     return avio_seek(s->stream_io, 0, SEEK_SET) < 0 ? AVERROR(EIO) : 0;
+}
+
+/* One Blu-ray PID can yield both a TrueHD stream and its AC-3 core.
+   Match the complete track identity, independent of demuxer stream order.
+   Only the base H.264 stream changes codec when we publish the MVC pair. */
+static int transport_track(const BdMvc *s, const AVStream *in)
+{
+    if (in->id == s->dependent_pid) return -1;
+    const BLURAY_CLIP_INFO *part = s->is_mvc && !s->menu ? &s->title->clips[s->packet_clip] : NULL;
+    const BLURAY_STREAM_INFO *streams = NULL;
+    unsigned count = 0;
+    if (part && in->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+        streams = part->audio_streams;
+        count = part->audio_stream_count;
+    } else if (part && in->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+        streams = part->pg_streams;
+        count = part->pg_stream_count;
+    }
+    for (unsigned j = 0; j < s->outer->nb_streams; j++) {
+        const AVStream *out = s->outer->streams[j];
+        if (out->id != in->id || out->codecpar->codec_type != in->codecpar->codec_type)
+            continue;
+        /* A short intro can reuse a feature PID for another language. */
+        const AVDictionaryEntry *lang = av_dict_get(out->metadata, "language", NULL, 0);
+        for (unsigned k = 0; lang && k < count; k++)
+            if (streams[k].pid == in->id && streams[k].lang[0] && lang->value[0] &&
+                strncmp(lang->value, (const char *)streams[k].lang, 3)) return -1;
+        if (out->codecpar->codec_id == in->codecpar->codec_id ||
+            (s->is_mvc && (int)j == s->video_stream &&
+             out->codecpar->codec_id == AV_CODEC_ID_H264_MVC &&
+             in->codecpar->codec_id == AV_CODEC_ID_H264))
+            return j;
+    }
+    return -1;
 }
 
 static int remap_transport(BdMvc *s)
@@ -587,23 +815,22 @@ static int remap_transport(BdMvc *s)
     s->mapped_streams = s->inner->nb_streams;
     s->stream_map = av_malloc_array(s->mapped_streams, sizeof(*s->stream_map));
     if (!s->stream_map) return AVERROR(ENOMEM);
-    for (unsigned i = 0; i < s->mapped_streams; i++) {
-        AVStream *in = s->inner->streams[i];
-        s->stream_map[i] = -1;
-        if (in->id == s->dependent_pid) continue;
-        for (unsigned j = 0; j < s->outer->nb_streams; j++) {
-            AVStream *out = s->outer->streams[j];
-            if (out->id != in->id) continue;
-            if (out->codecpar->codec_type != in->codecpar->codec_type ||
-                (out->codecpar->codec_id != in->codecpar->codec_id && (int)j != s->video_stream))
-                return AVERROR_INVALIDDATA;
-            s->stream_map[i] = j;
-        }
-    }
+    for (unsigned i = 0; i < s->mapped_streams; i++)
+        s->stream_map[i] = transport_track(s, s->inner->streams[i]);
     for (unsigned j = 0; j < s->outer->nb_streams; j++) {
         int found = 0;
         for (unsigned i = 0; i < s->mapped_streams; i++) found |= s->stream_map[i] == (int)j;
-        if (!found) return AVERROR_INVALIDDATA;
+        if (!found) {
+            const AVStream *out = s->outer->streams[j];
+            /* A localized branch may lack a dub or subtitle even when the
+               playlist advertises it. Leave a gap for that track only. Never
+               fill the slot with a different codec, PID or language. */
+            int required = (int)j == s->video_stream;
+            av_log(s->outer, required ? AV_LOG_ERROR : AV_LOG_VERBOSE,
+                   "MVC clip %d missing PID %04x codec %s\n",
+                   s->packet_clip + 1, out->id, avcodec_get_name(out->codecpar->codec_id));
+            if (required) return AVERROR_INVALIDDATA;
+        }
     }
     return 0;
 }
@@ -671,9 +898,62 @@ static const BLURAY_CLIP_INFO *reference_clip(const BLURAY_TITLE_INFO *title)
     return &title->clips[0];
 }
 
-/* Every clip keeps the reference clip's video/audio layout (and, for MVC, its
-   rate and PG streams); ordinary titles may also contain silent clips. Shared
-   by playback and the title list, so a listed title passes once selected. */
+/* A short leading or trailing logo can have an empty or reduced PMT. Never
+   choose it as the feature's track template, or relax video checks for it. */
+static int mvc_bookend(const BLURAY_TITLE_INFO *title, unsigned i)
+{
+    const BLURAY_CLIP_INFO *part = &title->clips[i];
+    return title->clip_count > 1 && title->duration >= 30 * 90000 &&
+           (i == 0 || i + 1 == title->clip_count) &&
+           part->out_time > part->in_time && part->out_time - part->in_time <= 3 * 90000;
+}
+
+static const BLURAY_CLIP_INFO *mvc_reference(const BLURAY_TITLE_INFO *title)
+{
+    if (mvc_bookend(title, 0)) {
+        for (unsigned i = 1; i < title->clip_count; i++)
+            if (!mvc_bookend(title, i) && title->clips[i].audio_stream_count) return &title->clips[i];
+    }
+    return &title->clips[0];
+}
+
+/* A silent logo doesn't make a feature longer. When the same movie exists
+   with and without one, keep the earlier full-length edition and its tracks. */
+static uint64_t feature_duration(const BLURAY_TITLE_INFO *title)
+{
+    uint64_t length = title->duration;
+    if (title->clip_count > 1 && title->clip_count <= 4096) {
+        for (unsigned i = 0; i < title->clip_count; i += title->clip_count - 1) {
+            const BLURAY_CLIP_INFO *c = &title->clips[i];
+            if (mvc_bookend(title, i) && !c->audio_stream_count)
+                length -= c->out_time - c->in_time;
+        }
+    }
+    return length;
+}
+
+/* Keep the feature's audio slots through a silent credit reel. This is not
+   a general permission to discard a change of codec or language. */
+static int pcm_tail(const BLURAY_TITLE_INFO *title, unsigned i)
+{
+    if (i != 1 || title->clip_count != 2) return 0;
+    const BLURAY_CLIP_INFO *a = &title->clips[0], *b = &title->clips[1];
+    int64_t length = b->out_time - b->in_time;
+    if (length <= 3 * 90000 || length > 180 * 90000 || length * 20 > title->duration ||
+        !a->audio_stream_count || a->audio_stream_count > 32 ||
+        a->audio_stream_count != b->audio_stream_count || a->pg_stream_count || b->pg_stream_count) return 0;
+    for (unsigned k = 0; k < a->audio_stream_count; k++) {
+        const BLURAY_STREAM_INFO *from = &a->audio_streams[k], *to = &b->audio_streams[k];
+        if (from->pid != to->pid || memcmp(from->lang, to->lang, 3) ||
+            (from->coding_type != BLURAY_STREAM_TYPE_AUDIO_DTSHD_MASTER &&
+             from->coding_type != BLURAY_STREAM_TYPE_AUDIO_DTSHD) ||
+            to->coding_type != BLURAY_STREAM_TYPE_AUDIO_LPCM ||
+            to->format != BLURAY_AUDIO_FORMAT_STEREO || to->rate != BLURAY_AUDIO_RATE_48) return 0;
+    }
+    return 1;
+}
+
+/* Validate the same layouts for playback and the title list. */
 static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
 {
     const BLURAY_CLIP_INFO *clip;
@@ -681,7 +961,7 @@ static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
     if (!title || !title->clip_count || title->clip_count > 4096) return refuse(AVERROR_INVALIDDATA, "title_clip_count");
     if (!title->clips[0].video_stream_count || title->clips[0].still_mode != BLURAY_STILL_NONE)
         return refuse(AVERROR_INVALIDDATA, "title_still_or_no_video");
-    clip = mvc ? &title->clips[0] : reference_clip(title);
+    clip = mvc ? mvc_reference(title) : reference_clip(title);
     if (!clip->video_stream_count) return refuse(AVERROR_INVALIDDATA, "reference_clip_no_video");
     video = &clip->video_streams[0];
     if (video->format >= FF_ARRAY_ELEMS(format_widths) || !format_widths[video->format]) return refuse(AVERROR(ENOSYS), "video_format");
@@ -696,6 +976,10 @@ static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
             part->video_streams[0].coding_type != video->coding_type ||
             part->video_streams[0].format != video->format)
             return refuse(AVERROR(ENOSYS), "clip_video_differs");
+        if (mvc && part->video_streams[0].rate != video->rate)
+            return refuse(AVERROR(ENOSYS), "mvc_clip_rate_or_pg_count");
+        if (mvc && part != clip && mvc_bookend(title, i)) continue;
+        if (mvc && pcm_tail(title, i)) continue;
         if (part->audio_stream_count != clip->audio_stream_count && (mvc || part->audio_stream_count))
             return refuse(AVERROR(ENOSYS), "clip_audio_count");
         for (unsigned a = 0; a < part->audio_stream_count; a++)
@@ -703,7 +987,7 @@ static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
                 part->audio_streams[a].coding_type != clip->audio_streams[a].coding_type)
                 return refuse(AVERROR(ENOSYS), "clip_audio_differs");
         if (mvc) {
-            if (part->video_streams[0].rate != video->rate || part->pg_stream_count != clip->pg_stream_count)
+            if (part->pg_stream_count != clip->pg_stream_count)
                 return refuse(AVERROR(ENOSYS), "mvc_clip_rate_or_pg_count");
             for (unsigned a = 0; a < part->audio_stream_count; a++)
                 if (part->audio_streams[a].format != clip->audio_streams[a].format ||
@@ -716,14 +1000,55 @@ static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
     return 0;
 }
 
-static int title_is_mvc(BdMvc *s, const BLURAY_TITLE_INFO *title)
+/* ISO clip names are five decimal digits. Preserve file-open behaviour for
+   other names or an incomplete directory listing. */
+static int clip_number(const char *id)
+{
+    int n = 0;
+    for (int i = 0; i < 5; i++) {
+        if (id[i] < '0' || id[i] > '9') return -1;
+        n = 10 * n + id[i] - '0';
+    }
+    return n;
+}
+
+static int clip_has_ssif(BdMvc *s, const char *id)
 {
     char path[128];
     UDFFILE *file;
-    snprintf(path, sizeof(path), "BDMV/STREAM/SSIF/%s.ssif", title->clips[0].clip_id);
+    int n = clip_number(id);
+    if (!s->ssif_listed) {
+        UDFDIR *dir = udfread_opendir(s->udf, "BDMV/STREAM/SSIF");
+        s->ssif_listed = -1;
+        if (dir) {
+            struct udfread_dirent entry;
+            int count = 0;
+            while (udfread_readdir(dir, &entry)) {
+                if (++count > 8192) break;
+                if (strlen(entry.d_name) != 10 || av_strcasecmp(entry.d_name + 5, ".ssif")) continue;
+                int k = clip_number(entry.d_name);
+                if (k >= 0) s->ssif_ids[k >> 3] |= 1u << (k & 7);
+            }
+            if (count <= 8192) s->ssif_listed = 1;
+            udfread_closedir(dir);
+        }
+    }
+    if (n >= 0 && s->ssif_listed > 0) return !!(s->ssif_ids[n >> 3] & (1u << (n & 7)));
+    snprintf(path, sizeof(path), "BDMV/STREAM/SSIF/%.5s.ssif", id);
     file = udfread_file_open(s->udf, path);
     if (file) udfread_file_close(file);
     return file != NULL;
+}
+
+/* Return -1 for a partial set: it cannot be played through the MVC reader.
+   An explicit playlist still gets the full preflight and its exact reason. */
+static int title_views(BdMvc *s, const BLURAY_TITLE_INFO *title)
+{
+    if (!title->clip_count || title->clip_count > 4096 ||
+        !clip_has_ssif(s, title->clips[0].clip_id)) return 0;
+    for (unsigned i = 1; i < title->clip_count; i++)
+        if (!clip_has_ssif(s, title->clips[i].clip_id)) return -1;
+    return 1;
 }
 
 /* ---- HDMV disc menu session --------------------------------------------
@@ -1244,7 +1569,7 @@ static int disc_header(AVFormatContext *context)
     BLURAY_STREAM_INFO *video;
     BLURAY_CLIP_INFO *clip;
     const BLURAY_DISC_INFO *info;
-    uint64_t longest = 0;
+    uint64_t best_score = 0;
     int titles, ret, selected = -1;
     char path[128];
     s->outer = context;
@@ -1282,24 +1607,30 @@ static int disc_header(AVFormatContext *context)
         /* An explicit title chosen from avformat_thru3d_bd_titles(). libbluray
            expects its title scan before a playlist is opened directly. */
         bd_get_titles(s->disc, TITLES_RELEVANT, 0);
-        if (!bd_select_playlist(s->disc, s->playlist)) return refuse(AVERROR(EINVAL), "playlist_missing");
         s->title = bd_get_playlist_info(s->disc, s->playlist, 0);
+        if (!s->title) return refuse(AVERROR(EINVAL), "playlist_missing");
     } else {
         titles = bd_get_titles(s->disc, TITLES_RELEVANT, 0);
         for (int i = 0; i < titles; i++) {
             if (ff_check_interrupt(&context->interrupt_callback)) return AVERROR_EXIT;
             BLURAY_TITLE_INFO *candidate = bd_get_title_info(s->disc, i, 0);
-            /* The longest title this demuxer can play: an incompatible main
-               feature layout must not hide every other title on the disc. */
-            if (candidate && candidate->duration > longest &&
-                title_layout(candidate, candidate->clip_count && candidate->clip_count <= 4096 &&
-                             title_is_mvc(s, candidate)) >= 0) {
-                selected = i;
-                longest = candidate->duration;
+            /* Allow at most a two-second logo difference between 2D and
+               stereo editions. Don't replace a full feature with a 3D extra. */
+            const uint64_t bonus = 2 * 90000;
+            if (candidate && candidate->duration && candidate->duration + bonus >= best_score) {
+                int mvc = title_views(s, candidate);
+                uint64_t score = mvc > 0 && candidate->duration >= 30 * 90000 ?
+                                 feature_duration(candidate) + bonus : candidate->duration;
+                if (mvc < 0) {
+                    refuse(AVERROR_INVALIDDATA, "mvc_clip_files");
+                } else if (score > best_score && title_layout(candidate, mvc) >= 0) {
+                    selected = i;
+                    best_score = score;
+                }
             }
             if (candidate) bd_free_title_info(candidate);
         }
-        if (selected < 0 || !bd_select_title(s->disc, selected)) {
+        if (selected < 0) {
             /* Keep why the last candidate was passed over: with one feature title that is the cause. */
             char last[40];
             snprintf(last, sizeof(last), "%s", refusal);
@@ -1349,9 +1680,20 @@ static int disc_header(AVFormatContext *context)
                 break;
             }
         }
-        if (s->is_mvc && s->packet_clip && (ret = select_mvc_clip(s, 0)) < 0) return ret;
+        if (s->is_mvc) {
+            unsigned probe = mvc_reference(s->title) - s->title->clips;
+            if (s->packet_clip != probe && (ret = select_mvc_clip(s, probe)) < 0) return ret;
+            if (volume_repeats_4g(s)) {
+                av_log(context, AV_LOG_ERROR, "MVC ISO: input repeats the same UDF anchor and media data every 4 GiB\n");
+                return refuse(AVERROR_INVALIDDATA, "volume_repeats_4g");
+            }
+        }
     }
     if (!s->is_mvc) {
+        /* Only the ordinary title reader needs a libbluray playback cursor.
+           Selecting it for SSIF would open a possibly absent 2D M2TS. */
+        if (!(s->playlist >= 0 ? bd_select_playlist(s->disc, s->playlist) : bd_select_title(s->disc, selected)))
+            return refuse(AVERROR_INVALIDDATA, "clip_files");
         snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", clip->clip_id);
         s->base = udfread_file_open(s->udf, path);
         s->ssif = udfread_file_open(s->udf, path);
@@ -1364,6 +1706,8 @@ static int disc_header(AVFormatContext *context)
     context->duration = av_rescale(s->title->duration, AV_TIME_BASE, 90000);
     context->start_time = 0;
     av_dict_set_int(&context->metadata, "thru3d_clip_count", s->title->clip_count, 0);
+    av_dict_set_int(&context->metadata, "thru3d_playlist", s->title->playlist, 0);
+    av_dict_set_int(&context->metadata, "thru3d_mvc_iso", s->is_mvc, 0);
     if (s->header_only) return 0;
     if ((ret = open_transport(s)) < 0) return ret;
     AVStream *el = disc_dovi_el(s);
@@ -1415,7 +1759,7 @@ static int disc_header(AVFormatContext *context)
             *stereo = (AVStereo3D){.type = AV_STEREO3D_SIDEBYSIDE, .view = AV_STEREO3D_VIEW_PACKED};
             out->disposition |= AV_DISPOSITION_DEFAULT;
         }
-        const BLURAY_CLIP_INFO *named = s->is_mvc ? clip : reference_clip(s->title);
+        const BLURAY_CLIP_INFO *named = s->is_mvc ? mvc_reference(s->title) : reference_clip(s->title);
         for (unsigned a = 0; a < named->audio_stream_count; a++)
             if (named->audio_streams[a].pid == in->id)
                 av_dict_set(&out->metadata, "language", (const char *)named->audio_streams[a].lang, 0);
@@ -1424,6 +1768,9 @@ static int disc_header(AVFormatContext *context)
                 av_dict_set(&out->metadata, "language", (const char *)named->pg_streams[p].lang, 0);
     }
     if (s->video_stream < 0) return AVERROR_INVALIDDATA;
+    /* Probe the feature's PMT, but always start playback at the real first
+       clip. Keep the logo on the playlist clock, even when it is silent. */
+    if (s->is_mvc && s->packet_clip && (ret = switch_mvc_clip(s, 0)) < 0) return ret;
     if (el) {
         AVStream *bl = context->streams[s->video_stream];
         AVStream *extra = context->streams[s->stream_map[el->index]];
@@ -1440,7 +1787,6 @@ static int disc_header(AVFormatContext *context)
     }
     context->duration = av_rescale(s->title->duration, AV_TIME_BASE, 90000);
     context->start_time = 0;
-    av_dict_set(&context->metadata, "thru3d_mvc_iso", s->is_mvc ? "1" : "0", 0);
     for (unsigned c = 0; c < s->title->chapter_count; c++)
         avpriv_new_chapter(context, c, (AVRational){1,90000}, s->title->chapters[c].start,
                           s->title->chapters[c].start + s->title->chapters[c].duration, NULL);
@@ -1461,13 +1807,8 @@ static int map_late_streams(BdMvc *s)
     grown = av_realloc_array(s->stream_map, s->inner->nb_streams, sizeof(*grown));
     if (!grown) return AVERROR(ENOMEM);
     s->stream_map = grown;
-    for (unsigned i = old; i < s->inner->nb_streams; i++) {
-        AVStream *in = s->inner->streams[i];
-        s->stream_map[i] = -1;
-        for (unsigned j = 0; in->id != s->dependent_pid && j < s->outer->nb_streams; j++)
-            if (s->outer->streams[j]->id == in->id &&
-                s->outer->streams[j]->codecpar->codec_type == in->codecpar->codec_type) s->stream_map[i] = j;
-    }
+    for (unsigned i = old; i < s->inner->nb_streams; i++)
+        s->stream_map[i] = transport_track(s, s->inner->streams[i]);
     s->mapped_streams = s->inner->nb_streams;
     return 0;
 }
@@ -1487,6 +1828,13 @@ static int disc_packet(AVFormatContext *context, AVPacket *output)
         if (ret < 0) {
             av_log(context, AV_LOG_VERBOSE, "MVC inner read returned %d at %"PRId64"\n", ret, avio_tell(s->stream_io));
             av_packet_free(&packet);
+            /* The inner demuxer can translate read errors to EOF. Never
+               advance past a hole as if the clip had ended normally. */
+            if (ret != AVERROR_EXIT && s->is_mvc && s->blank_bytes >= MVC_BLANK_LIMIT) {
+                av_log(context, AV_LOG_ERROR, "MVC SSIF: lost TS sync in zero-filled data at byte %"PRId64"\n",
+                       avio_tell(s->stream_io));
+                return AVERROR(EIO);
+            }
             if (ret == AVERROR_EOF && s->is_mvc && s->packet_clip + 1 < s->title->clip_count) {
                 /* Starting at the earlier of two CLPI points can read one
                    view before the other's first access unit. Only these
@@ -1543,7 +1891,22 @@ static int disc_packet(AVFormatContext *context, AVPacket *output)
             packet->pts != AV_NOPTS_VALUE && packet->pts >= end) { av_packet_free(&packet); continue; }
         if (!s->is_mvc || (pid != s->base_pid && pid != s->dependent_pid)) {
             int mapped = s->stream_map[packet->stream_index];
-            if (mapped < 0 || (packet->pts != AV_NOPTS_VALUE && packet->pts < origin)) {
+            if (mapped < 0 && s->is_mvc && s->mvc_clips[s->packet_clip].silent_pcm &&
+                s->inner->streams[packet->stream_index]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO &&
+                (s->inner->streams[packet->stream_index]->codecpar->codec_id != AV_CODEC_ID_PCM_BLURAY ||
+                 packet->size < 4 || AV_RB16(packet->data) != packet->size - 4 ||
+                 !silent_samples(packet->data + 4, packet->size - 4))) {
+                av_log(context, AV_LOG_ERROR, "MVC closing clip changed to non-silent PCM\n");
+                av_packet_free(&packet);
+                return AVERROR(ENOSYS);
+            }
+            /* At a seamless join the first TrueHD major sync can start
+               between the last audio timestamp and the video in-point.
+               Preserve its original PTS, including the sub-ms overlap. */
+            if (mapped < 0 || (packet->pts != AV_NOPTS_VALUE && packet->pts < origin &&
+                !(s->is_mvc && s->packet_clip > 0 &&
+                  s->inner->streams[packet->stream_index]->codecpar->codec_id == AV_CODEC_ID_TRUEHD &&
+                  mvc_truehd_leading_sync(packet->data, packet->size, packet->pts, origin)))) {
                 av_packet_free(&packet); continue;
             }
             packet->stream_index = mapped;
@@ -1553,14 +1916,23 @@ static int disc_packet(AVFormatContext *context, AVPacket *output)
             av_packet_free(&packet);
             return 0;
         }
-        int terminator = 0, picture = 0;
+        int terminator = 0, picture = 0, delimiter = 0, other_nal = 0;
         for (int at = 0; at + 3 < packet->size; at++) {
             if (packet->data[at] || packet->data[at+1] || packet->data[at+2] != 1) continue;
             int type = packet->data[at+3] & 31;
             terminator |= type == 10 || type == 11;
             picture |= (type >= 1 && type <= 5) || type == 20;
+            delimiter |= type == 9;
+            other_nal |= type != 9;
         }
-        if (terminator && !picture) { av_packet_free(&packet); continue; }
+        /* Some discs put only the access unit delimiter in the first PES.
+           It shares the following IDR's PTS and DTS. Pairing the delimiter
+           would consume the dependent picture before the base SPS/PPS/IDR.
+           A PES containing parameter sets or slices must remain intact. */
+        if ((terminator && !picture) || (delimiter && !other_nal)) {
+            av_packet_free(&packet);
+            continue;
+        }
         if (packet->pts == AV_NOPTS_VALUE || packet->size <= 0 || packet->size > 16*1024*1024) {
             av_log(context, AV_LOG_ERROR, "MVC invalid PES pid=%x pts=%"PRId64" dts=%"PRId64" bytes=%d\n",
                    pid, packet->pts, packet->dts, packet->size);
@@ -1664,24 +2036,141 @@ static int64_t ssif_logical_position(BdMvc *s, int dependent, int64_t position)
     return position + before * 192;
 }
 
-/* At a layer break a BD 3D base view can have a 2D-only extent in its M2TS and a
-   3D-only copy in the SSIF at other sectors, so sector matching fails there. Pair by
-   the extent points instead when every dependent extent and every other base extent
-   is the shared sector they give; the copied base extents are then read from the M2TS
-   (see same_units). At most a few, as around one layer break. */
-static int use_extent_points(BdMvc *s, MvcClip *known)
+/* An independent SSIF has its own allocation. Trust no name or size on its
+   own: both CLPI packet counts, the two timelines and the interleaving table
+   must agree. This path reads only the SSIF for playback. */
+static int load_extent_points(BdMvc *s, const CLPI_CL *other, int64_t base_packets, int64_t dependent_packets)
 {
-    const CLPI_EXTENT_START *base = &s->base_index->extent_start, *dependent = &s->dependent_index->extent_start;
-    int64_t base_bytes = udfread_file_size(s->base), dependent_bytes = udfread_file_size(s->dependent);
-    int64_t copied = 0;
+    const CLPI_EXTENT_START *base = &s->base_index->extent_start, *dependent = &other->extent_start;
     unsigned count = base->num_point;
-    if (!count || count != dependent->num_point || base_bytes % 6144 || dependent_bytes % 192 ||
-        base_bytes + dependent_bytes != s->size || base->point[0] || dependent->point[0]) return 0;
-    s->base_packets = base_bytes / 192; s->dependent_packets = dependent_bytes / 192;
+    if (!count || count != dependent->num_point || !base->point || !dependent->point ||
+        base->point[0] || dependent->point[0] || base_packets <= 0 || dependent_packets <= 0 ||
+        base_packets + dependent_packets != s->size / 192 || s->size % 192) return 0;
     for (unsigned k = 1; k < count; k++)
         if (base->point[k] <= base->point[k - 1] || dependent->point[k] <= dependent->point[k - 1]) return 0;
-    if (base->point[count - 1] >= s->base_packets || dependent->point[count - 1] >= s->dependent_packets) return 0;
+    if (base->point[count - 1] >= base_packets || dependent->point[count - 1] >= dependent_packets) return 0;
+    s->base_packets = base_packets; s->dependent_packets = dependent_packets;
     s->base_points = base->point; s->dependent_points = dependent->point; s->points = count;
+    return 1;
+}
+
+static int view_sample(BdMvc *s, int view, UDFFILE *file, int64_t pos, int *pid_seen)
+{
+    uint8_t data[6144], copy[6144];
+    int64_t offset = ssif_logical_position(s, view, pos);
+    if (ff_check_interrupt(&s->outer->interrupt_callback) || offset < 0 ||
+        offset > s->size - (int64_t)sizeof(data) ||
+        udfread_file_seek(s->ssif, offset, UDF_SEEK_SET) != offset ||
+        udfread_file_read(s->ssif, data, sizeof(data)) != sizeof(data)) return 0;
+    for (int i = 0; i < (int)sizeof(data); i += 192) {
+        /* Validate the transport itself. The four-byte M2TS arrival stamp
+           can have nonzero copy-permission bits on an ordinary clear stream.
+           Disc encryption checks happen before any layout is considered. */
+        if (data[i + 4] != 0x47 || (data[i + 5] & 0x80) ||
+            (data[i + 7] & 0xc0) || !(data[i + 7] & 0x30)) return 0;
+        int pid = AV_RB16(data + i + 5) & 0x1fff;
+        if (pid == (view ? s->base_pid : s->dependent_pid)) return 0;
+        if (pid == (view ? s->dependent_pid : s->base_pid)) *pid_seen = 1;
+    }
+    if (file && pos <= udfread_file_size(file) - (int64_t)sizeof(copy) &&
+        (udfread_file_seek(file, pos, UDF_SEEK_SET) != pos ||
+         udfread_file_read(file, copy, sizeof(copy)) != sizeof(copy) ||
+         memcmp(data, copy, sizeof(data)))) return 0;
+    return 1;
+}
+
+static int verify_independent(BdMvc *s, UDFFILE *dependent, const CLPI_CL *other, int checked)
+{
+    int64_t base_count = s->base_index->clip.num_source_packets;
+    int64_t dep_count = other->clip.num_source_packets;
+    if (!shared_timeline(s->base_index, other) ||
+        base_count % 32 || dep_count % 32 ||
+        !load_extent_points(s, other, base_count, dep_count)) return 0;
+    for (unsigned k = 0; k < s->points; k++)
+        if ((s->base_points[k] | s->dependent_points[k]) & 31) return 0;
+    if (checked) return 1;
+    for (int view = 0; view < 2; view++) {
+        int found = 0;
+        UDFFILE *file = view ? dependent : s->base;
+        const uint32_t *map = view ? s->dependent_points : s->base_points;
+        int64_t size = (view ? dep_count : base_count) * 192;
+        int64_t available = file ? udfread_file_size(file) : 0;
+        if ((file && available < 6144) || available > size) return 0;
+        /* Some M2TS copies contain only a prefix followed by padding. Check
+           two interior units as well as the head, then check the full SSIF.
+           Playback never reads an incomplete M2TS. */
+        int64_t samples[] = {0, (int64_t)map[s->points / 2] * 192,
+                             (int64_t)map[s->points - 1] * 192, size - 6144};
+        for (unsigned i = 0; i < FF_ARRAY_ELEMS(samples); i++) {
+            if (i && samples[i] == samples[i - 1]) continue;
+            if (!view_sample(s, view, file, samples[i], &found)) return 0;
+        }
+        if (file && available < size &&
+            (available < 4 * 6144 ||
+             !view_sample(s, view, file, available / (4 * 6144) * 6144, &found) ||
+             !view_sample(s, view, file, available / (2 * 6144) * 6144, &found))) return 0;
+        if (!found) return 0;
+    }
+    return udfread_file_seek(s->ssif, 0, UDF_SEEK_SET) == 0;
+}
+
+/* A standalone SSIF can have two complete copies, a missing 2D file,
+   or truncated M2TS prefixes. Infer the stream sizes from the indexes only
+   for the logical path. Look for full-sized candidates first. */
+static int select_independent(BdMvc *s, MvcClip *known, const char *base_id)
+{
+    int64_t base_size = (int64_t)s->base_index->clip.num_source_packets * 192;
+    int64_t wanted = s->size - base_size;
+    int partial = s->base && udfread_file_size(s->base) < base_size;
+    unsigned tried = 0;
+    char path[128];
+    if (wanted <= 0 || !base_size || !s->base_index->extent_start.num_point) return 0;
+    for (unsigned pass = 0; pass <= partial; pass++) {
+        for (unsigned i = 0; i < s->candidate_count; i++) {
+            const MvcCandidate *candidate = &s->candidates[i];
+            if (!memcmp(base_id, candidate->id, 5) || candidate->size < 6144 ||
+                (pass ? candidate->size >= wanted : candidate->size != wanted)) continue;
+            if (ff_check_interrupt(&s->outer->interrupt_callback)) return AVERROR_EXIT;
+            if (++tried > 64) return refuse(AVERROR(ENOSYS), "mvc_dependent_ambiguous");
+            snprintf(path, sizeof(path), "BDMV/CLIPINF/%s.clpi", candidate->id);
+            CLPI_CL *index = read_index(s, path);
+            if (!index_has_pid(index, s->dependent_pid) ||
+                (int64_t)index->clip.num_source_packets * 192 != wanted) {
+                if (index) bd_free_clpi(index);
+                continue;
+            }
+            snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", candidate->id);
+            UDFFILE *file = udfread_file_open(s->udf, path);
+            if (!file || !verify_independent(s, file, index, 0)) {
+                if (file) udfread_file_close(file);
+                bd_free_clpi(index);
+                continue;
+            }
+            if (s->dependent) {
+                udfread_file_close(file); bd_free_clpi(index);
+                return refuse(AVERROR(ENOSYS), "mvc_dependent_ambiguous");
+            }
+            s->dependent = file; s->dependent_index = index;
+            memcpy(known->dependent_id, candidate->id, 5);
+        }
+        if (s->dependent) break;
+    }
+    if (s->dependent) known->independent = 1;
+    return 0;
+}
+
+/* At a layer break a BD 3D base view can have a 2D-only extent in its M2TS
+   and a 3D-only copy at other sectors. First classify the whole map without
+   fetching video, keeping all dependent extents physically matched. */
+static int use_extent_points(BdMvc *s, MvcClip *known)
+{
+    int64_t base_bytes = udfread_file_size(s->base), dependent_bytes = udfread_file_size(s->dependent);
+    int64_t copied = 0;
+    SsifCopy separate[64];
+    unsigned separate_count = 0;
+    if (base_bytes % 6144 || dependent_bytes % 192 ||
+        !load_extent_points(s, s->dependent_index, base_bytes / 192, dependent_bytes / 192)) return 0;
+    unsigned count = s->points;
     s->copy_count = 0;
     for (int view = 0; view < 2; view++) {
         UDFFILE *file = view ? s->dependent : s->base;
@@ -1694,13 +2183,33 @@ static int use_extent_points(BdMvc *s, MvcClip *known)
             int64_t at_first = ssif_sector_position(s, file, first), at_last = ssif_sector_position(s, file, last);
             if (logical >= 0 && at_first == logical && at_last == logical + last - first) continue;
             if (view || logical < 0 || at_first >= 0 || at_last >= 0 || points[k] % 32 ||
-                s->copy_count == FF_ARRAY_ELEMS(s->copies) || (copied += last + 192 - first) > 64 << 20 ||
-                (!known->copies_checked && !same_units(s, first, logical, last + 192 - first))) {
-                s->base_points = s->dependent_points = NULL; s->points = 0; s->copy_count = 0;
-                return 0;
-            }
-            s->copies[s->copy_count++] = (SsifCopy){logical, first, last + 192 - first};
+                separate_count == FF_ARRAY_ELEMS(separate)) return 0;
+            separate[separate_count++] = (SsifCopy){logical, first, last + 192 - first};
+            copied += last + 192 - first;
         }
+    }
+    if (separate_count <= FF_ARRAY_ELEMS(s->copies) && copied <= 64 << 20) {
+        for (unsigned i = 0; i < separate_count; i++) {
+            SsifCopy c = separate[i];
+            if (!known->copies_checked && !same_units(s, c.base, c.ssif, c.bytes)) return 0;
+            s->copies[s->copy_count++] = c;
+        }
+    } else {
+        /* Some titles have many distinct but identical extents. Do not
+           increase the 64 MiB splice budget. Only use the SSIF directly when
+           both clocks and sizes agree, and three full units of EACH separate
+           extent match byte for byte. */
+        if (s->base_packets != s->base_index->clip.num_source_packets ||
+            s->dependent_packets != s->dependent_index->clip.num_source_packets ||
+            !shared_timeline(s->base_index, s->dependent_index)) return 0;
+        for (unsigned i = 0; !known->copies_checked && i < separate_count; i++) {
+            SsifCopy c = separate[i];
+            int seen = 0;
+            if (c.bytes % 6144 || !view_sample(s, 0, s->base, c.base, &seen) ||
+                !view_sample(s, 0, s->base, c.base + c.bytes / 12288 * 6144, &seen) ||
+                !view_sample(s, 0, s->base, c.base + c.bytes - 6144, &seen)) return 0;
+        }
+        if (udfread_file_seek(s->ssif, 0, UDF_SEEK_SET) != 0) return 0;
     }
     known->copies_checked = 1;
     s->logical = 1;
@@ -1731,6 +2240,79 @@ static int64_t ssif_sector_position(BdMvc *s, UDFFILE *file, int64_t position)
     }
     if (udfread_file_lba(s->ssif, low) != target) return AVERROR(ENOSYS);
     return (int64_t)low * 2048 + position % 2048;
+}
+
+/* The CLPI marks intra pictures, even in an open GOP without a recovery
+   point. The decoder cannot present those after a flush. Inspect just the
+   start of the indexed base PES, keeping the SSIF playback cursor intact.
+   Unknown data leaves the original seek and decoder checks unchanged. */
+static int mvc_entry_kind(BdMvc *s, uint32_t spn)
+{
+    uint8_t ts[192 * 32], nal[8192];
+    int used = 0, started = 0;
+    int64_t at = (int64_t)spn * 192;
+    if (!s->base || udfread_file_seek(s->base, at, UDF_SEEK_SET) != at) return -1;
+    /* One unit normally suffices. With many audio tracks the SPS and PPS
+       can be separated by tens of KiB of audio. Gather a bounded prefix. */
+    for (int n = 0; n < 16 && used < 1024; n++) {
+        if (ff_check_interrupt(&s->outer->interrupt_callback) ||
+            udfread_file_read(s->base, ts, sizeof(ts)) != sizeof(ts)) break;
+        for (unsigned offset = 4; offset < sizeof(ts); offset += 192) {
+            const uint8_t *pkt = ts + offset;
+            if (*pkt != 0x47 || (pkt[1] & 0x80) || (pkt[3] & 0xc0)) return -1;
+            if ((AV_RB16(pkt + 1) & 0x1fff) != s->base_pid || !(pkt[3] & 0x10)) continue;
+            int p = pkt[3] & 0x20 ? 5 + pkt[4] : 4;
+            if (pkt[1] & 0x40) {
+                if (p + 9 > 188 || AV_RB24(pkt + p) != 1) return -1;
+                p += 9 + pkt[p + 8];
+                started = 1;
+            }
+            if (p > 188) return -1;
+            if (!started) continue;
+            memcpy(nal + used, pkt + p, 188 - p);
+            used += 188 - p;
+        }
+    }
+    int sps = 0;
+    for (int i = 0; i + 3 < used; i++) {
+        if (AV_RB24(nal + i) != 1) continue;
+        int type = nal[i + 3] & 31;
+        if (type == 5) return 1;
+        if (type == 1) return sps ? 0 : -1;
+        if (type == 7) sps = 1;
+        if (type == 6) {
+            int first = i + 4, end = first, count;
+            while (end + 3 < used && AV_RB24(nal + end) != 1) end++;
+            if (end + 3 >= used) return -1;
+            while (end > first && !nal[end - 1]) end--;
+            if (!mvc_recovery_sei(nal + first, end - first, &count)) return -1;
+            if (count >= 0) return 1;
+        }
+    }
+    return -1;
+}
+
+static uint32_t mvc_seek_tick(BdMvc *s, uint32_t tick)
+{
+    const CLPI_CL *index = s->base_index;
+    if (!index->cpi.num_stream_pid || !index->cpi.entry || !index->cpi.entry[0].num_ep_coarse ||
+        !index->cpi.entry[0].num_ep_fine) return tick;
+    uint32_t spn = clpi_lookup_spn(index, tick, 1, 0);
+    if (!spn || mvc_entry_kind(s, spn) != 0) return tick;
+    /* Only a confirmed unusable entry incurs additional reads. Limit both
+       the number of probes and the time to decode before the target. */
+    for (unsigned i = 0; i < 20 && spn; i++) {
+        if (ff_check_interrupt(&s->outer->interrupt_callback)) break;
+        uint32_t earlier, previous = clpi_access_point(index, spn - 1, 0, 0, &earlier);
+        if (previous >= spn || earlier >= tick || tick - earlier > 20 * 45000) break;
+        spn = previous;
+        if (mvc_entry_kind(s, spn) == 1) {
+            av_log(s->outer, AV_LOG_VERBOSE, "MVC open GOP: backed up %u entries, %.3f seconds\n",
+                   i + 1, (tick - earlier) / 45000.);
+            return earlier;
+        }
+    }
+    return tick;
 }
 
 static int disc_seek(AVFormatContext *context, int stream, int64_t timestamp, int flags)
@@ -1767,6 +2349,8 @@ static int disc_seek(AVFormatContext *context, int stream, int64_t timestamp, in
         return 0;
     }
     uint32_t tick = (s->origin + timestamp) / 2;
+    if (s->is_mvc && timestamp) tick = mvc_seek_tick(s, tick);
+    if (ff_check_interrupt(&context->interrupt_callback)) return AVERROR_EXIT;
     base = (int64_t)clpi_lookup_spn(s->base_index, tick, 1, 0) * 192;
     if (s->is_mvc) base = ssif_position(s, s->base, base);
     dependent = s->is_mvc ? ssif_position(s, s->dependent,
@@ -1774,6 +2358,7 @@ static int disc_seek(AVFormatContext *context, int stream, int64_t timestamp, in
     if (base < 0 || dependent < 0) return AVERROR(ENOSYS);
     position = timestamp ? FFMIN(base, dependent) : 0;
     clear_views(s);
+    s->blank_bytes = 0;
     avformat_flush(s->inner);
     if (avio_seek(s->stream_io, position, SEEK_SET) < 0) return AVERROR(EIO);
     av_log(context, AV_LOG_VERBOSE, "MVC seek %.3f sec -> SSIF byte %"PRId64"\n", timestamp / 90000., position);
@@ -1812,7 +2397,16 @@ static int movie_objects_valid(BdMvc *s)
    reader and sector cache: no second disc open and no stream probing. */
 static void list_titles(BdMvc *s, char *json, int capacity)
 {
-    unsigned listed = 0;
+    /* The UI accepts 48 entries. A disc can have more than 48 trailers
+       before the first feature. Keep the active title, the longest cuts
+       and at least one available stereo choice, without retaining CLPIs. */
+    enum { limit = 48 };
+    typedef struct TitleRow {
+        uint64_t duration;
+        unsigned playlist, chapters, clips, angles, height, stereo, audio, subtitles;
+    } TitleRow;
+    TitleRow rows[limit], longest_mvc = {0};
+    unsigned listed = 0, pinned = 0;
     uint32_t count = bd_get_titles(s->disc, TITLES_RELEVANT, 30);
     const BLURAY_DISC_INFO *info = bd_get_disc_info(s->disc);
     /* Without a Java VM libbluray leaves a BD-J top menu unsupported (and unnamed):
@@ -1821,25 +2415,50 @@ static void list_titles(BdMvc *s, char *json, int capacity)
                        !info->top_menu_supported || !info->top_menu ? (info->bdj_detected ? "bdj" : "none") :
                        info->top_menu->bdj ? "bdj" : movie_objects_valid(s) ? "hdmv" : "none";
     snprintf(json, capacity, "{\"menu\":\"%s\",\"titles\":[", menu);
-    for (uint32_t i = 0; i < count && listed < 48; i++) {
+    for (int64_t i = -1; i < count; i++) {
         if (ff_check_interrupt(&s->outer->interrupt_callback)) break;
-        BLURAY_TITLE_INFO *title = bd_get_title_info(s->disc, i, 0);
-        char item[256];
+        BLURAY_TITLE_INFO *title = i < 0 ? s->title : bd_get_title_info(s->disc, i, 0);
         if (!title) continue;
-        int mvc = title->clip_count && title->clip_count <= 4096 && title_is_mvc(s, title);
-        /* Silent playlists are menu loops and logos, not something to watch. */
-        if (title_layout(title, mvc) >= 0 && reference_clip(title)->audio_stream_count) {
-            const BLURAY_CLIP_INFO *clip = reference_clip(title);
-            snprintf(item, sizeof(item), "%s{\"playlist\":%u,\"duration_ms\":%"PRIu64",\"chapters\":%u,"
-                     "\"clips\":%u,\"angles\":%u,\"height\":%d,\"stereo\":%s,\"audio\":%u,\"subtitles\":%u}",
-                     listed ? "," : "", title->playlist, title->duration / 90, title->chapter_count, title->clip_count,
-                     title->angle_count, format_heights[clip->video_streams[0].format], mvc ? "true" : "false",
-                     clip->audio_stream_count, clip->pg_stream_count);
-            if (strlen(json) + strlen(item) + 3 > (size_t)capacity) { bd_free_title_info(title); break; }
-            av_strlcat(json, item, capacity);
-            listed++;
+        if (i >= 0 && (title->playlist == s->title->playlist ||
+            (listed == limit && title->duration <= rows[limit - 1].duration &&
+             title->duration <= longest_mvc.duration))) {
+            bd_free_title_info(title);
+            continue;
         }
-        bd_free_title_info(title);
+        int mvc = i < 0 ? s->is_mvc : title_views(s, title);
+        if (title->duration >= 30 * 90000 && mvc >= 0 && title_layout(title, mvc) >= 0) {
+            const BLURAY_CLIP_INFO *clip = mvc ? mvc_reference(title) : reference_clip(title);
+            if (clip->audio_stream_count) {
+                TitleRow row = {title->duration, title->playlist, title->chapter_count, title->clip_count,
+                                title->angle_count, format_heights[clip->video_streams[0].format], mvc,
+                                clip->audio_stream_count, clip->pg_stream_count};
+                if (mvc && row.duration > longest_mvc.duration) longest_mvc = row;
+                unsigned at = listed;
+                while (at > pinned && row.duration > rows[at - 1].duration) {
+                    if (at < limit) rows[at] = rows[at - 1];
+                    at--;
+                }
+                if (at < limit) rows[at] = row;
+                if (listed < limit) listed++;
+                if (i < 0) pinned = 1;
+            }
+        }
+        if (i >= 0) bd_free_title_info(title);
+    }
+    if (listed == limit && longest_mvc.duration) {
+        unsigned i = 0;
+        while (i < listed && !rows[i].stereo) i++;
+        if (i == listed) rows[listed - 1] = longest_mvc;
+    }
+    for (unsigned i = 0; i < listed; i++) {
+        char item[256];
+        const TitleRow *r = &rows[i];
+        snprintf(item, sizeof(item), "%s{\"playlist\":%u,\"duration_ms\":%"PRIu64",\"chapters\":%u,"
+                 "\"clips\":%u,\"angles\":%u,\"height\":%u,\"stereo\":%s,\"audio\":%u,\"subtitles\":%u}",
+                 i ? "," : "", r->playlist, r->duration / 90, r->chapters, r->clips, r->angles,
+                 r->height, r->stereo ? "true" : "false", r->audio, r->subtitles);
+        if (strlen(json) + strlen(item) + 3 > (size_t)capacity) break;
+        av_strlcat(json, item, capacity);
     }
     av_strlcat(json, "]}", capacity);
 }

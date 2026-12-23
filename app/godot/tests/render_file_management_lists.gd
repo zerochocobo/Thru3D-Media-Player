@@ -49,7 +49,7 @@ func _run() -> void:
 				menu.file_actions.rename.open({"title":"旅行.2026", "uri":"cloud://account/folder", "folder":true, "can_rename":true})
 			if view in ["settings", "settings_hint"]:
 				menu.section = Menu.Section.SETTINGS; menu.tab = Menu.GENERAL_TAB
-				menu._set_general_settings_group("files", true); menu.refresh()
+				menu.open_settings_page("files"); menu.refresh()
 			if view == "settings_entry":
 				menu.section = Menu.Section.LOCAL; menu.refresh(); menu._activate(Actions.EDIT_MODE)
 			menu._draw()

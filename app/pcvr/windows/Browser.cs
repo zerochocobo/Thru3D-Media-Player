@@ -48,20 +48,24 @@ sealed class VRBrowser : Form {
     }
     // Select a visible video, including same-origin embeds. Keep pause and resume
     // tied to the exact URL validated by the parent. Do not scrape page traffic.
+    // A video fed by script has no address: src stays empty, and the key alone
+    // lets the page be paused and resumed while the player opens it by its address.
     const string FindVideo=@"(wanted=>{
         const hits=[];
         function visit(root,width,height){
             for(const v of root.querySelectorAll('video')){
-                if(v.mediaKeys||v.srcObject||!v.videoWidth||v.readyState<1)continue;
+                const fed=v.srcObject;
+                if(v.mediaKeys||Object.prototype.toString.call(fed)==='[object MediaStream]'||!v.videoWidth||v.readyState<1)continue;
                 const r=v.getBoundingClientRect();
                 const area=Math.max(0,Math.min(width,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(height,r.bottom)-Math.max(0,r.top));
                 if(!area||v.ownerDocument.defaultView.getComputedStyle(v).visibility==='hidden')continue;
-                let src=v.currentSrc;
+                let src=fed?'':v.currentSrc;
                 if(src.startsWith('blob:')){
                     const links=[...new Set([...v.querySelectorAll('source')].map(s=>s.src).filter(u=>/^https?:/.test(u)))];
                     if(links.length===1)src=links[0];
                 }
-                if(/^https?:/.test(src)&&(!wanted||src===wanted))hits.push({v,src,area});
+                const file=/^https?:/.test(src),key=file?src:'page:'+(fed?'':v.currentSrc);
+                if(!wanted||key===wanted)hits.push({v,src:file?src:'',key,area});
             }
             for(const f of root.querySelectorAll('iframe')){
                 const r=f.getBoundingClientRect();
@@ -70,16 +74,16 @@ sealed class VRBrowser : Form {
             }
         }
         visit(document,innerWidth,innerHeight);
-        return hits.sort((a,b)=>Number(a.v.paused)-Number(b.v.paused)||b.area-a.area)[0];
+        return hits.sort((a,b)=>Number(!!b.src)-Number(!!a.src)||Number(a.v.paused)-Number(b.v.paused)||b.area-a.area)[0];
     })";
     readonly Dictionary<int,ulong> navigating=new Dictionary<int,ulong>();
     readonly HashSet<int> uncommitted=new HashSet<int>();
     bool loading { get {return navigating.ContainsKey(current);} }
     bool pressed, keyboard;
     int httpStatus;
-    string issue = "", streamUrl = "";
+    string issue = "", streamUrl = "", videoKey = "";
     int pauseToken;
-    bool pausedByPlayer;
+    bool pausedByPlayer, nothingPlays;
     DateTime inspectAfter;
     Map video, videoLocate;
     async Task Locate(Map command) {
@@ -302,22 +306,23 @@ sealed class VRBrowser : Form {
         int generation=nav;
         string page=web.Source;
         var state=json.Deserialize<Map>(await ReadDocument("(()=>{const hit="+FindVideo+"("+
-            (pausedByPlayer?json.Serialize(streamUrl):"null")+@");
+            (pausedByPlayer && videoKey!=""?json.Serialize(videoKey):"null")+@");
             if(!hit)return null;
             const v=hit.v;
-            return {src:hit.src,time:v.currentTime||0,playing:!v.paused,width:v.videoWidth,height:v.videoHeight};
+            return {src:hit.src,key:hit.key,time:v.currentTime||0,playing:!v.paused,width:v.videoWidth,height:v.videoHeight};
         })()"));
         if(nav!=generation || page!=web.Source)return;
         streamUrl="";
         video=null;
         if(state==null)return;
-        string link=Field(state,"src");
-        state.Remove("src");
+        string link=Field(state,"src"),key=Field(state,"key");
+        state.Remove("src");state.Remove("key");
+        if(link==""){videoKey=key;video=state;return;}
         if(!Page(link)||link=="about:blank")return;
         Uri target=new Uri(link),origin=new Uri(page);
         if(!origin.IsLoopback && (target.IsLoopback || target.HostNameType!=UriHostNameType.Dns && origin.Host!=target.Host))return;
         if(origin.Scheme=="https" && target.Scheme!="https")return;
-        streamUrl=link;
+        streamUrl=videoKey=link;
         video=state;
     }
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -563,13 +568,35 @@ sealed class VRBrowser : Form {
             if(title.Length>200)title=title.Substring(0,200);
         }
         Reply(new {success=true,arrived,delivered,previews,surface=surfaceEpoch,window=nativeReady?Handle.ToInt64():0,
-            client=new[]{ClientSize.Width,ClientSize.Height},pixel_width=view.Width,pixel_height=view.Height,bytes=frame==null?0:frame.Length,media=streamUrl,referer=MediaReferer(),sites=sites.Take(),state=new {active=true,viewport_width=logicalWidth,viewport_height=logicalHeight,
-            video_locate=videoLocate??new Map(),videos=video==null?new Map[0]:new[]{video},pc_media=video!=null,
-            pause_token=pauseToken,pause_confirmed=pauseToken>0 && video!=null && !Convert.ToBoolean(video["playing"]),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,http_status=httpStatus,
+            client=new[]{ClientSize.Width,ClientSize.Height},pixel_width=view.Width,pixel_height=view.Height,bytes=frame==null?0:frame.Length,media=streamUrl,referer=MediaReferer(),sites=sites.Take(),session=TakeSession(),state=new {active=true,viewport_width=logicalWidth,viewport_height=logicalHeight,
+            video_locate=videoLocate??new Map(),videos=video==null?new Map[0]:new[]{video},pc_media=video!=null && streamUrl!="",
+            pause_token=pauseToken,pause_confirmed=pauseToken>0 && (video==null?nothingPlays:!Convert.ToBoolean(video["playing"])),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,http_status=httpStatus,
             focused_window=1,tab_id=current,navigation=nav,prompt=prompt??new Map(),element=element??new Map(),max_windows=1,downloads=downloads,editing=keyboard,can_back=web.CanGoBack,can_forward=web.CanGoForward,
             keyboard_visible=keyboard,keyboard_epoch=epoch, start_page=url=="about:blank",
             tab_list=tabs.Select(p=>new {id=p.Key,window=1,title=(p.Value.CoreWebView2.DocumentTitle??"").Substring(0,Math.Min(200,(p.Value.CoreWebView2.DocumentTitle??"").Length)),
                 url=Page(p.Value.CoreWebView2.Source)?p.Value.CoreWebView2.Source:"about:blank",active=p.Key==current}).Concat(reopen.Select(p=>new {id=p.Key,window=1,title="",url=p.Value,active=false})).ToArray()}},frame);
+    }
+    // The sign-in of one site, for the page the user just asked to open in the player.
+    // Goes to the parent once, over its pipe. Only the paired domains of WebVideoSessionScope.
+    Map session;
+    Map TakeSession() {var value=session;session=null;return value;}
+    async Task Session(string address,object request) {
+        var kept=new List<Map>();
+        Uri uri;
+        if(Page(address) && Uri.TryCreate(address,UriKind.Absolute,out uri)) {
+            var group=json.Deserialize<string[][]>(Adapter("web-scope.json")).FirstOrDefault(g=>g.Any(d=>Under(uri.Host,d)));
+            if(group!=null)foreach(var c in await web.CookieManager.GetCookiesAsync("")) {
+                if(kept.Count>=256 || c.Value.Length>8192 || !group.Any(d=>Under(c.Domain.TrimStart('.'),d)))continue;
+                var row=new Map{{"name",c.Name},{"value",c.Value},{"domain",c.Domain},{"path",c.Path},{"secure",c.IsSecure},
+                    {"httpOnly",c.IsHttpOnly},{"hostOnly",!c.Domain.StartsWith(".")}};
+                if(!c.IsSession)row["expirationDate"]=(c.Expires.ToUniversalTime()-new DateTime(1970,1,1)).TotalSeconds;
+                kept.Add(row);
+            }
+        }
+        session=new Map{{"id",request},{"cookies",kept}};
+    }
+    static bool Under(string host,string domain) {
+        return host.Equals(domain,StringComparison.OrdinalIgnoreCase) || host.EndsWith("."+domain,StringComparison.OrdinalIgnoreCase);
     }
     void ResetPage() {
         ClearElement();requestedDownload=null;deferred.Clear();EndPrompt();
@@ -577,7 +604,7 @@ sealed class VRBrowser : Form {
         documentChanged.TrySetResult(true);
         documentChanged=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         surfaceEpoch++;StopCast();
-        lastGesture=DateTime.MinValue;nav++;videoLocate=null;referred.Clear();video=null;streamUrl="";pauseToken=0;pausedByPlayer=false;
+        lastGesture=DateTime.MinValue;nav++;videoLocate=null;referred.Clear();video=null;streamUrl=videoKey="";pauseToken=0;pausedByPlayer=nothingPlays=false;
         keyboard=false;pressed=false;dragging=false;httpStatus=0;issue="";inspectAfter=DateTime.MinValue;
     }
     void ActivateTab(int id) {
@@ -952,6 +979,7 @@ sealed class VRBrowser : Form {
         switch(action) {
             case "prompt":await Answer(item);break;
             case "site_restart":sites.Disconnect();break;
+            case "site_session":await Session(Field(item,"url"),item["request"]);break;
             case "site_post":sites.Send(Field(item,"port"),Field(item,"data"));break;
             case "locate_video":await Locate(item);break;
             case "navigate":
@@ -989,18 +1017,21 @@ sealed class VRBrowser : Form {
                 if(action=="resume_tab"){
                     if(!pausedByPlayer || !item.ContainsKey("pause_token") || Convert.ToInt32(item["pause_token"])!=pauseToken)break;
                     // Release the page even if a single-page app removed/replaced its video.
-                    pauseToken=0;pausedByPlayer=false;inspectAfter=DateTime.MinValue;
-                    if(pausedStream!=streamUrl)break;
+                    pauseToken=0;pausedByPlayer=nothingPlays=false;inspectAfter=DateTime.MinValue;
+                    if(pausedStream!=videoKey)break;
                 }
-                if(Field(item,"origin")!=web.Source || video==null)break;
+                if(Field(item,"origin")!=web.Source || video==null && action!="pause_tab")break;
                 if(action=="pause_tab"){
-                    var ok=await ReadDocument("(()=>{let v="+FindVideo+"("+json.Serialize(streamUrl)+")?.v;if(!v)return false;v.pause();return v.paused;})()",4000); // the player waits 5 s for this
+                    // The address can be opened before the page has shown its video at all.
+                    string wanted=video==null?"":videoKey;
+                    var ok=await ReadDocument(wanted==""?"(()=>{if("+FindVideo+"(null))return false;"+PauseMedia+";return true;})()":
+                        "(()=>{let v="+FindVideo+"("+json.Serialize(wanted)+")?.v;if(!v)return false;v.pause();return v.paused;})()",4000); // the player waits 5 s for this
                     if(lifetime.IsCompleted)return;
-                    if(ok=="true"){ClearElement();downloadNavigation="";requestedDownload=null;lastGesture=DateTime.MinValue;pausedStream=streamUrl;pausedByPlayer=true;pauseToken=Convert.ToInt32(item["pause_token"]);}
+                    if(ok=="true"){ClearElement();downloadNavigation="";requestedDownload=null;lastGesture=DateTime.MinValue;pausedStream=videoKey=wanted;nothingPlays=wanted=="";pausedByPlayer=true;pauseToken=Convert.ToInt32(item["pause_token"]);}
                 } else {
                     int at=item.ContainsKey("position_ms")?Convert.ToInt32(item["position_ms"]):0;
                     bool play=item.ContainsKey("was_playing") && Convert.ToBoolean(item["was_playing"]);
-                    await ReadDocument("(()=>{let v="+FindVideo+"("+json.Serialize(streamUrl)+")?.v;if(!v)return;"+
+                    await ReadDocument("(()=>{let v="+FindVideo+"("+json.Serialize(videoKey)+")?.v;if(!v)return;"+
                         (at>0?"v.currentTime="+at+"/1000;":"")+(play?"v.play().catch(()=>{});":"")+"})()");
                     if(lifetime.IsCompleted)return;
                 }

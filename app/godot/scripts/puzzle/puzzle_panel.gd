@@ -123,6 +123,7 @@ func _draw_hub() -> void:
 		var record: Dictionary=records[index]
 		var y := 0.14-row*0.11
 		_button(100+row,"",Vector2(-0.04,y),Vector2(0.65,0.078))
+		var face: MeshInstance3D=_buttons.back().node
 		if history_mode: _glyph(100+row,"image",Vector2(0.25,y),0.04,true,I18n.t("Open image"))
 		if thumbnail_provider.is_valid():
 			var texture: Texture2D=thumbnail_provider.call(record.source)
@@ -132,14 +133,14 @@ func _draw_hub() -> void:
 				cover.material_override.albedo_texture=texture; add_child(cover); _decorations.append(cover)
 		var title := str(record.source.title)
 		while title.length()>1 and text_width(title,19)>0.46: title=title.left(title.length()-1)
-		_label(title,Vector3(-0.04,y+0.016,0.008),19)
+		_label(title,Vector3(0,0.016,0.006),19,face)
 		var local_time := int(record.get("updated",0))+int(Time.get_time_zone_from_system().bias)*60
 		var date := Time.get_datetime_string_from_unix_time(local_time).replace("T"," ").substr(5,11)
 		var posture := I18n.t("Standing" if record.snapshot.standing else "Seated")
 		if record.source.get("projection","flat")=="sphere": posture="360° "+posture
 		var detail := "%d / %d  ·  %s  ·  %s" % [record.done,record.total,posture,date]
 		if history_mode: detail=I18n.t("%d pieces") % record.total+"  ·  "+posture+"  ·  "+date
-		_label(detail,Vector3(-0.04,y-0.018,0.008),14).modulate=MUTED
+		_label(detail,Vector3(0,-0.018,0.006),14,face).modulate=MUTED
 		_glyph(200+row,"trash",Vector2(0.34,y),0.065,true,I18n.t("Delete"))
 	if records.is_empty(): _label(I18n.t("No puzzle history" if history_mode else "No unfinished games"),Vector3(0,-0.07,0.006),20).modulate=MUTED
 	_round(20,"previous",Vector2(-0.15,-0.34),0.062,page>0)

@@ -81,7 +81,7 @@ func TestPlayerPikPakListingAndPlayback(t *testing.T) {
 			case query.Get("parent_id") == "" && query.Get("page_token") == "":
 				// Three rows in one native batch, then a further native page.
 				w.Write([]byte(`{"files":[{"id":"d1","kind":"drive#folder","name":"Movies"},` +
-					`{"id":"x1","kind":"drive#file","name":"a/b.mp4","size":"5"},` +
+					`{"id":"x1","kind":"drive#file","name":"..","size":"5"},` +
 					`{"id":"f0","kind":"drive#file","name":"top.mkv","size":"7","modified_time":"2026-12-01T10:00:00Z"}],"next_page_token":"p2"}`))
 			case query.Get("parent_id") == "" && query.Get("page_token") == "p2":
 				w.Write([]byte(`{"files":[{"id":"f9","kind":"drive#file","name":"last.mp4","size":"3"}],"next_page_token":""}`))

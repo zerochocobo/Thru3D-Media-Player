@@ -25,6 +25,12 @@ internal object SmbClientPolicy {
             0xC0000224.toInt(), /* PASSWORD_MUST_CHANGE */ 0xC0000234.toInt()) /* ACCOUNT_LOCKED_OUT */
     }
 
+    /** The menu's words when the saved name leads nowhere; null for every other failure. */
+    fun nameFailure(error: Throwable): String? = NAME_UNANSWERED.takeIf {
+        generateSequence(error) { it.cause }.take(16).any { it is SmbNames.Unanswered }
+    }
+    const val NAME_UNANSWERED = "This server name does not answer. Enter its IP address instead"
+
     /** The server answered that the file, its folder or the share is not there. */
     fun missing(error: SmbException): Boolean = error.ntStatus in setOf(
         0xC0000034.toInt(), /* OBJECT_NAME_NOT_FOUND */ 0xC000003A.toInt(), /* OBJECT_PATH_NOT_FOUND */

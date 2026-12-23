@@ -160,6 +160,9 @@ func run() -> void:
 	browser.configure_quality(false, "ultra")
 	check(browser.clarity == "high" and browser.pixel_units == 5, "A saved ultra clarity falls back to high")
 
+	menu.free()
+	platform.free()
+	await process_frame
 	print("web browser picture quality checks: %d, failures: %d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)

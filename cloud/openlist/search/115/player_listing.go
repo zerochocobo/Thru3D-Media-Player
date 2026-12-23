@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	sdk "github.com/SheltonZhu/115driver/pkg/driver"
@@ -55,7 +56,8 @@ func (item raw115) object(private bool) (*FileObj, error) {
 	if folder {
 		id, parent = string(item.CID), string(item.PID)
 	}
-	if !validID(id) || (parent != "0" && !validID(parent)) || !validName(item.N) || (item.AID != "" && item.AID != "1") {
+	name := playername.Safe(item.N)
+	if !validID(id) || (parent != "0" && !validID(parent)) || !validName(name) || (item.AID != "" && item.AID != "1") {
 		return nil, invalidRow
 	}
 	if !private && item.marked() {
@@ -65,7 +67,7 @@ func (item raw115) object(private bool) (*FileObj, error) {
 	if size < 0 || (!folder && err != nil) {
 		return nil, invalidRow
 	}
-	f := &FileObj{sdk.File{FileID: id, ParentID: parent, IsDirectory: folder, Name: item.N, Size: size, PickCode: item.PC, Sha1: item.Sha}}
+	f := &FileObj{sdk.File{FileID: id, ParentID: parent, IsDirectory: folder, Name: name, Size: size, PickCode: item.PC, Sha1: item.Sha}}
 	if sec, _ := item.TE.Int64(); sec > 0 {
 		f.UpdateTime = time.Unix(sec, 0)
 	}
@@ -140,6 +142,9 @@ func (d *Player115) readPage(ctx context.Context, id string, offset int64, size 
 	out, _, err := d.request(ctx, endpoint, q, nil)
 	if err != nil {
 		return nil, 0, out, err
+	}
+	for i := range out.Path {
+		out.Path[i].Name = playername.Safe(out.Path[i].Name)
 	}
 	total, e1 := out.Count.Int64()
 	at, e2 := out.Offset.Int64()
@@ -244,19 +249,9 @@ func (d *Player115) PlayerFolder(ctx context.Context, remote, id string) (model.
 	if id == "" {
 		// Search indexing can lag behind folder creation. Use the authoritative
 		// path endpoint and verify the resulting hierarchy instead of guessing.
-		d.privateMu.RLock()
-		if d.privateDirty {
-			d.privateMu.RUnlock()
-			return nil, privateBusy
-		}
-		out, _, err := d.request(ctx, sdk.ApiDirName2CID, url.Values{"path": {remote}}, nil)
-		d.privateMu.RUnlock()
-		if err != nil {
+		var err error
+		if id, err = d.folderID(ctx, remote); err != nil {
 			return nil, err
-		}
-		id = string(out.ID)
-		if !validID(id) {
-			return nil, errs.ObjectNotFound
 		}
 		actual, err := d.PlayerSearchParent(ctx, id)
 		if err != nil {
@@ -271,6 +266,42 @@ func (d *Player115) PlayerFolder(ctx context.Context, remote, id string) (model.
 	}
 	return &model.Object{ID: id, Name: path.Base(remote), IsFolder: true}, ctx.Err()
 }
+
+// folderID asks 115 for a folder by its path. 115 knows a folder with a slash in its name only by
+// that name, so such a folder is looked up in its parent, by the name the player shows.
+func (d *Player115) folderID(ctx context.Context, remote string) (string, error) {
+	if remote == "/" {
+		return "0", ctx.Err()
+	}
+	d.privateMu.RLock()
+	if d.privateDirty {
+		d.privateMu.RUnlock()
+		return "", privateBusy
+	}
+	out, _, err := d.request(ctx, sdk.ApiDirName2CID, url.Values{"path": {remote}}, nil)
+	d.privateMu.RUnlock()
+	if err != nil {
+		return "", err
+	}
+	if id := string(out.ID); validID(id) {
+		return id, nil
+	}
+	if !playername.Replaced(remote) {
+		return "", errs.ObjectNotFound
+	}
+	parent, err := d.folderID(ctx, path.Dir(remote))
+	if err != nil {
+		return "", err
+	}
+	folder, err := d.PlayerLookupChild(ctx, &model.Object{ID: parent, IsFolder: true}, path.Base(remote))
+	if err != nil {
+		return "", err
+	}
+	if !folder.IsDir() {
+		return "", errs.ObjectNotFound
+	}
+	return folder.GetID(), nil
+}
 func (d *Player115) PlayerLookup(ctx context.Context, remote string) (model.Obj, error) {
 	if !validRemote(remote) {
 		return nil, invalidRow
@@ -278,22 +309,9 @@ func (d *Player115) PlayerLookup(ctx context.Context, remote string) (model.Obj,
 	if remote == "/" {
 		return d.PlayerFolder(ctx, "/", "")
 	}
-	parent := "0"
-	if path.Dir(remote) != "/" {
-		d.privateMu.RLock()
-		if d.privateDirty {
-			d.privateMu.RUnlock()
-			return nil, privateBusy
-		}
-		out, _, err := d.request(ctx, sdk.ApiDirName2CID, url.Values{"path": {path.Dir(remote)}}, nil)
-		d.privateMu.RUnlock()
-		if err != nil {
-			return nil, err
-		}
-		parent = string(out.ID)
-		if !validID(parent) {
-			return nil, errs.ObjectNotFound
-		}
+	parent, err := d.folderID(ctx, path.Dir(remote))
+	if err != nil {
+		return nil, err
 	}
 	return d.PlayerLookupChild(ctx, &model.Object{ID: parent, IsFolder: true}, path.Base(remote))
 }

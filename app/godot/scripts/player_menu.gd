@@ -1,33 +1,26 @@
 extends "res://scripts/ray_menu.gd"
 const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 
-var _sample_uri := ""
-var _sample_icon := ""
-var _sample_until := 0
-var _sample_target := -1
-var _sample_dot: MeshInstance3D
+## Bundled samples whose effect has not been tried yet: uri -> icons of the controls to point out
+## (builtin_experience.gd GUIDES). Using any one of them is enough.
+signal sample_guide_used(uri: String)
+var sample_guides := {}
 
-func guide_sample(uri: String, action: String) -> void:
-	if is_instance_valid(_sample_dot): _sample_dot.hide()
-	_sample_uri = uri
-	_sample_icon = {"2d_to_3d": "depth", "portrait_passthrough": "alpha",
-		"photo_2d_to_3d": "depth", "photo_viewer": "zoom"}.get(action, "")
-	_sample_until = 0
-	_sample_target = -1
-
-func _sample_control(target: int, icon: String, centre: Vector2, size: float, enabled: bool, tip: String) -> void:
+func _sample_control(target: int, icon: String, centre: Vector2, size: float, enabled: bool, tip: String, caption: String) -> void:
 	_glyph(target, icon, centre, size, enabled, tip)
-	if not enabled or _sample_icon != icon or _state.get("source_uri", "") != _sample_uri: return
-	var now := Time.get_ticks_msec()
-	if not _sample_until: _sample_until = now + 12000
-	if now >= _sample_until: return
-	_sample_target = target
-	_sample_dot = _quad(Vector2.ONE * 0.014, Vector3(size * 0.37, size * 0.37, 0.006), ACCENT, 13)
-	_buttons.back().node.add_child(_sample_dot)
-	_sample_dot.create_tween().tween_callback(_sample_dot.hide).set_delay(float(_sample_until - now) / 1000.0)
+	# An effect already on needs no introduction: the same button would switch it off. A picture that opened in 3D
+	# (automatic, after 3D was used on another one) still has its passthrough to show.
+	if not enabled or section != 0 or not sample_guides.get(_state.get("source_uri", ""), []).has(icon) \
+		or _state.get("alpha_requested", false) or _state.get("portrait_requested", false) \
+		or (icon == "depth" and _state.get("depth_requested", false)): return
+	_invite(_buttons.back(), caption)
 
 func _consume_sample_control(target: int) -> void:
-	if target == _sample_target: guide_sample("", "")
+	if not _invited.any(func(button): return button.target == target): return
+	var uri := str(_state.get("source_uri", ""))
+	sample_guides.erase(uri)
+	_invited.clear()
+	sample_guide_used.emit(uri)
 
 signal screen_lock_blocked(hand: String)
 const ScreenLockMenu := preload("res://scripts/screen_lock_menu.gd")
@@ -185,7 +178,6 @@ const SUBTITLE_SECONDARY := 288
 const SUBTITLE_BROWSE := 289
 const SUBTITLE_LISTENING := 22300
 const SUBTITLE_NARRATION := 22301
-const SUBTITLE_DETAIL_CLOSE := 22302
 const SUBTITLE_COMMON := 22303
 const SUBTITLE_PLACEMENT := 22304
 const SUBTITLE_COLORS := 22305
@@ -193,10 +185,9 @@ const SubtitleSearchPanel := preload("res://scripts/subtitle_search_panel.gd")
 var search_panel := SubtitleSearchPanel.new(self)
 # Keep the left plate and seam within the 0.50 m side layer after margin and grid rounding.
 const SUBTITLE_MAIN_WIDTH := 0.43
-const SUBTITLE_DETAIL_WIDTH := 1.10 - SUBTITLE_MAIN_WIDTH
+const SUBTITLE_DETAIL_WIDTH := 0.85
 const SUBTITLE_DETAIL_X := (SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH) / 2
-const SUBTITLE_MAIN_PITCH := 0.067
-const SUBTITLE_ENTRY_PITCH := 0.072
+const SUBTITLE_MAIN_PITCH := 0.064
 const HEADING_SWITCHES := ["listening_enabled", "narration_enabled"]
 const SUBTITLE_FILE_ROW := 22000
 const PLAYBACK_SETTINGS := 470
@@ -255,12 +246,13 @@ const SCREEN_ROTATION_GROUP := 652
 const SCREEN_RECENTER_GROUP := 653
 const VR_VIEW_GROUP := 654
 const VR_ORIENTATION_GROUP := 655
-const VR_LOCK_GROUP := 656
 const VR_RECENTER_GROUP := 657
-const SCREEN_ROW := 0.09
+const SCREEN_ROW := SETTINGS_ROW
 var _expanded_screen_group := SCREEN_PLACEMENT_GROUP # 0 keeps all groups closed.
 var trim_panel := preload("res://scripts/video_trim_panel.gd").new(self)
 var _group_headers: Array[int] = []
+var _tab_targets: Array[int] = []
+## Card rows of the modern layout; the classic one never draws with it.
 const CINEMA_SEAT := 9101
 const CINEMA_PICTURE_SIZE := 9108
 const SETTINGS_CLOSE := 474
@@ -304,14 +296,16 @@ const DANMAKU_COVER := 998307
 const DANMAKU_TRANSPARENCY := 998308
 const DANMAKU_OUTSIDE := 998309
 var _danmaku_open := false
+var _popups_drawn := [] # which panels the last full draw showed
 const PICTURE_CLOSE := 11281
 const PICTURE_QUALITY_TAB := 11282
 const PICTURE_ADVANCED := 11284
 const PICTURE_CLEAR := 11286
 const PICTURE_SOURCE := 11287
 const PICTURE_PLUGIN_TAB := 11288
-const PICTURE_PANEL_WIDTH := 0.76
-const PICTURE_PANEL_X := 0.24
+const PICTURE_PANEL_WIDTH := 0.90
+const PICTURE_PANEL_HEIGHT := 0.63
+const PICTURE_PANEL_X := 0.17
 var picture_controls_open_id := 0
 var _picture_tab := 0
 var _picture_advanced := false
@@ -320,6 +314,7 @@ var _picture_drawn: Array = []
 var _interpolation_label: Label3D
 ## The 2D to 3D settings fold under one header above Alpha's, closed each time like it.
 const DEPTH_GROUP := 462
+const ALPHA_TUNING := 658
 const DEPTH_FOREGROUND := 463
 const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
@@ -380,11 +375,17 @@ const PICTURE_MONO_GRAIN_HINT := "Film grain, new in every frame."
 const PICTURE_MONO_REPLACES := "Monochrome film is on: the picture is black and white."
 const PICTURE_UPSCALE_FULL := {false: "This video is already %d×%d: flat video is enlarged up to 4K, so there is nothing to enlarge.", true: "This video is already %d×%d: VR video is enlarged up to 6K, so there is nothing to enlarge."}
 ## The three Alpha sliders fold under one header, as in the library's video settings; closed each time.
-var _alpha_expanded := false
-var _depth_expanded := false
+var _alpha_expanded := false # the AI passthrough tab
+var _alpha_tuning := false # the page behind it
+var _depth_expanded := false # the 2D to 3D tab
 const EYE_BUFFER_NOTE := 7000
 const POPUP_WIDTH := 1.10
 const POPUP_BOTTOM := 0.285
+## Every page under the settings' tabs has this height: the tabs stay under the ray, and the film stays
+## in view over the panel. What does not fit shares a line or opens a page; the panel does not grow.
+const SETTINGS_HEIGHT := 0.63
+const SETTINGS_ROW := 0.078
+const SETTINGS_HEAD := 0.11 # from the panel's top to its first row
 static var WARNING: Color:
 	get: return UiTheme.color("warning")
 ## Grade sliders the compositor layer cannot apply: they move playback to the eye buffers.
@@ -401,7 +402,6 @@ const OPERATIONS := [
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
 	DepthMotion.TITLE, DepthFullSize.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
-const SETTING_ICONS := ["adjust", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
@@ -581,7 +581,8 @@ var _matte_busy: MeshInstance3D
 var _subtitle_open := false
 var _subtitle_detail := ""
 var _subtitle_last_detail := ""
-var _subtitle_section := SUBTITLE_COMMON # 0 folds all three sections until the source changes.
+var _subtitle_page_title := "" # the group open as a page of its own
+var _subtitle_section := SUBTITLE_COMMON
 var _listening_detail_label: Label3D
 ## Older callers address the appearance column by its former disclosure flag.
 var _subtitle_appearance_open: bool:
@@ -784,6 +785,25 @@ func _close_depth_slider() -> void:
 	_depth_open = false
 
 ## Pop controls above the transport before the owning app hides the transport itself.
+## Leaves the page a group of settings opened in the modern layout; false on a panel's first page.
+func _close_group_page() -> bool:
+	if _subtitle_open:
+		if _subtitle_detail_group() != "appearance" or _subtitle_section not in [SUBTITLE_PLACEMENT, SUBTITLE_COLORS]: return false
+		_subtitle_section = SUBTITLE_COMMON
+	elif _adjustment == "screen":
+		var main := VR_VIEW_GROUP if int(_state.get("geometry", 0)) != 0 else SCREEN_PLACEMENT_GROUP
+		if _expanded_screen_group in [0, main]: return false
+		_finish_adjustment()
+		_expanded_screen_group = main
+	elif _adjustment == "picture":
+		if not _picture_advanced or (_picture_tab != 1 and _state.get("picture_quality_supported", false)): return false
+		_finish_adjustment()
+		_picture_advanced = false; _grade_page = 0
+	elif section == 1 and _adjustment.is_empty() and _alpha_tuning: _alpha_tuning = false
+	else: return false
+	choices.reset()
+	return true
+
 func navigate_back() -> bool:
 	if _controls_pointer_capture():
 		for hand in ["left_hand", "right_hand"]: cancel_pointer(hand)
@@ -794,20 +814,25 @@ func navigate_back() -> bool:
 		choices.reset(); refresh()
 	elif _danmaku_open:
 		_danmaku_open = false; refresh()
+	elif _pip_open:
+		_pip_open = false; refresh()
 	elif _audio_open:
 		_audio_open = false; refresh()
 	elif disc_titles.opened:
 		disc_titles.reset(); refresh()
 	elif bookmarks.opened:
-		bookmarks.reset(); refresh()
+		if not cards.on() or not bookmarks.back(): bookmarks.reset()
+		refresh()
 	elif _adjustment == "screen" and trim_panel.editing():
 		choices.reset(); trim_panel.cancel(); refresh()
+	elif cards.on() and _close_group_page():
+		refresh()
+	elif cards.on() and _adjustment == "screen":
+		_reset_navigation(); refresh() # a tab of the settings, not a page under Playback
 	elif not _adjustment.is_empty():
 		_finish_adjustment(); _adjustment = ""; refresh()
 	elif _subtitle_open and _subtitle_detail == "search" and search_panel.back():
 		refresh()
-	elif _subtitle_open and not _subtitle_detail_group().is_empty():
-		_set_subtitle_detail(""); refresh()
 	elif _subtitle_open and _subtitle_files_open:
 		_subtitle_files_open = false; refresh()
 	elif _subtitle_open:
@@ -844,7 +869,7 @@ func dismiss() -> void:
 	_seek_preview = -1
 	_finish_adjustment()
 	_adjustment = ""
-	_alpha_expanded = false
+	_alpha_expanded = false; _alpha_tuning = false
 	_depth_expanded = false
 	_subtitle_open = false
 	_subtitle_detail = ""
@@ -870,7 +895,7 @@ func _reset_navigation() -> void:
 	_seek_preview = -1
 	_finish_adjustment()
 	_adjustment = ""
-	_alpha_expanded = false
+	_alpha_expanded = false; _alpha_tuning = false
 	_depth_expanded = false
 	_subtitle_open = false
 	_subtitle_detail = ""
@@ -943,7 +968,7 @@ func _refresh_values() -> void:
 		return
 	for button in _buttons:
 		if button.target in [SCREEN_SET_DEFAULT, SCREEN_AUTO_DEFAULT]:
-			button.base_color = SELECTED if (button.target == SCREEN_SET_DEFAULT) == bool(_state.get("screen_default_locked", false)) else TILE
+			_mark_choice(button, (button.target == SCREEN_SET_DEFAULT) == bool(_state.get("screen_default_locked", false)))
 		# Tiles drawn with a choice field keep their value label empty: the field shows the value.
 		if section == 1 and _choice_tile(button.target): continue
 		if button.target == BookmarkMenu.ADD:
@@ -964,7 +989,9 @@ func _refresh_values() -> void:
 		var operation: String = OPERATIONS[0][button.target - 100] if bar else OPERATIONS[section][button.target - SETTINGS_TILE]
 		button.enabled = _enabled(operation)
 		var label: Label3D = button.node.get_child(0)
-		label.text = "" if bar else _caption(operation)
+		if button.has("card_row"):
+			if is_instance_valid(button.get("value_label")): button.value_label.text = _fit_title(_caption(operation), "", 0.45, TEXT_AUX)
+		else: label.text = "" if bar else _caption(operation)
 		if _modes.has(button.target):
 			_modes[button.target].text = _caption(operation)
 		label.modulate = button.foreground if button.enabled else UiTheme.color("disabled_ink")
@@ -1013,6 +1040,7 @@ func _process(_delta: float) -> void:
 	FrameTimer.stop("menu.player_process", _ft)
 
 func _process_menu() -> void:
+	tick_invites()
 	_apply_held_choice()
 	_repeat_nudge()
 	_sync_adjust_clear()
@@ -1028,11 +1056,21 @@ func _draw() -> void:
 	if not _subtitle_open or _subtitle_detail != "search": search_panel.close()
 	var started := Time.get_ticks_usec()
 	_draw_menu()
+	_popups_drawn = _open_popups()
 	redraws += 1
 	redraw_usec += Time.get_ticks_usec() - started
 
+func _open_popups() -> Array:
+	return [section, _adjustment, _subtitle_open, _mode_open, _volume_open, _audio_open, _depth_open, _danmaku_open, _pip_open, _failure_open,
+		bookmarks.opened, disc_titles.opened]
+
+## After an action: values in place, or the whole menu when the action also closed a panel that is still drawn.
+func _refresh_action() -> void:
+	if _open_popups() == _popups_drawn: refresh_values()
+	else: refresh()
+
 func _draw_menu() -> void:
-	_group_headers.clear()
+	_group_headers.clear(); _tab_targets.clear()
 	if not _state.get("danmaku", {}).get("available", false) or section != 0:
 		_danmaku_open = false
 	if not _danmaku_open and choices.opened == "danmaku_ring_position": choices.reset()
@@ -1120,6 +1158,12 @@ func _draw_menu() -> void:
 	_finish_surface_layout()
 
 func _finish_surface_layout() -> void:
+	_spread_invites()
+	if inviting() and is_instance_valid(_title) and _title.has_meta("filename_plate"):
+		# A file name the invitations reach is put away whole rather than cut in half.
+		var plate: MeshInstance3D = _title.get_meta("filename_plate")
+		var end: float = _title.position.x + plate.position.x + plate.mesh.size.x * 0.5
+		if _invited.any(func(button): return button.node.position.x + button.invite_plate.position.x - button.invite_plate.mesh.size.x * 0.5 < end): _title.visible = false
 	if _popup_surfaces.is_empty() and not has_expanded_library():
 		_popup_layout_key = ""
 		_cinema_popup_centres.clear()
@@ -1134,15 +1178,8 @@ func _finish_surface_layout() -> void:
 func _settings_popup() -> bool:
 	return true
 
-## Slider row geometry: title/value positions, track [left, width], reset position.
 func _slider_geometry() -> Dictionary:
-	if editing_picture():
-		var x := PICTURE_PANEL_X
-		return {"title_x": x - 0.33, "title_size": TEXT_AUX, "value_x": x - 0.076, "value_size": TEXT_AUX,
-			"left": x - 0.05, "width": 0.33, "hit": 0.04, "height": 0.058, "thickness": 0.007, "knob": 0.021,
-			"reset_x": x + 0.328, "reset_size": 0.046}
-	return {"title_x": -0.50, "title_size": TEXT_BODY, "value_x": -0.03, "value_size": TEXT_BODY, "left": SLIDER_LEFT,
-		"width": SLIDER_WIDTH, "hit": 0.06, "height": 0.065, "thickness": 0.008, "knob": 0.022, "reset_x": 0.475, "reset_size": 0.05}
+	return cards.slider(0.34 if editing_picture() else 0.36)
 
 ## Bar controls (100+) stay active under the settings popup; settings tiles use SETTINGS_TILE.
 func _bar_target(target: int) -> bool:
@@ -1190,103 +1227,145 @@ func _open_picture_controls() -> void:
 	_capture_open = false
 	refresh()
 
+## Picture quality, colour and plugins are tabs of one height; the colour tab's advanced values are a
+## page of their own, whose three groups are the tabs.
 func _draw_picture_panel() -> void:
+	const ROW := 0.064
 	var x := PICTURE_PANEL_X
 	var has_mode: bool = _state.get("picture_quality_supported", false)
 	var in_color := _picture_tab == 1 or not has_mode
-	var in_plugins := _picture_tab == 2 and has_mode
-	var keys: Array = Grade.PAGES[_grade_page] if _picture_advanced else ["exposure", "contrast", "saturation"]
-	# The plugins tab: each plugin's switch, and its two rows beneath it while it is on.
-	var plugin_rows := (3 if _state.get("picture_anime4k", false) else 1) + (3 if _state.get("picture_mono", false) else 1)
-	var height := (0.41 + 0.064 * keys.size()) if in_color and _picture_advanced \
-		else (0.55 if in_color else 0.243 + 0.064 * plugin_rows if in_plugins else 0.499)
-	if not in_color and not in_plugins and _show_interpolation_caption(): height += 0.042
-	if not has_mode: height -= 0.10
-	var bottom := POPUP_BOTTOM
-	var top := bottom + height
+	var advanced := in_color and _picture_advanced
+	var rows: Array = _grade_rows(Grade.PAGES[_grade_page] if advanced else ["exposure", "contrast", "saturation"]) if in_color \
+		else _picture_plugin_rows() if _picture_tab == 2 else _picture_quality_rows()
+	if in_color and not advanced: rows.append([func(y: float) -> void: cards.link(PICTURE_ADVANCED, I18n.t("Advanced color"), y), 1])
+	var foot := []
+	if advanced: foot.append([func(y: float) -> void: cards.link(440, I18n.t("Reset custom"), y, "", "reset"), 2])
+	elif _state.get("picture_inherit_available", false):
+		# Clearing keeps its place with nothing to clear, so a second press finds no other control there.
+		foot.append([func(y: float) -> void: cards.setting(I18n.t("Reuse last picture settings"), {"key": "reuse_last_picture", "value": _state.get("reuse_last_picture", false), "switch": true, "choices": []}, y), 2])
+	var clearable: bool = _state.get("picture_clear_available", false)
+	if clearable or not foot.is_empty(): foot.append([func(y: float) -> void: cards.link(PICTURE_CLEAR, I18n.t("Clear video settings"), y, "", "trash", clearable), 2])
+	var tail: float = 0.030 + (ROW + cards.GAP if not foot.is_empty() else 0.0)
+	var height := PICTURE_PANEL_HEIGHT if has_mode or advanced else SETTINGS_HEAD + 0.074 + rows.size() * ROW + tail
+	var top := POPUP_BOTTOM + height
 	var size := Vector2(PICTURE_PANEL_WIDTH, height)
-	_picture_panel_bounds = Rect2(Vector2(x - size.x / 2, bottom), size)
-	var panel := _quad(size, Vector3(x, bottom + height / 2, 0.001), Color(PANEL, 0.96), 10)
-	panel.material_override.set_shader_parameter("corner_radius", 0.025)
-	add_child(panel); _decorations.append(panel)
-	_block_rays(panel, size)
+	_picture_panel_bounds = Rect2(Vector2(x - size.x / 2, POPUP_BOTTOM), size)
+	cards.frame(size, Vector2(x, POPUP_BOTTOM + height / 2))
 	_picture_drawn = _picture_key()
-	_label(I18n.t("Picture quality & color"), Vector3(x, top - 0.039, 0.004), TEXT_TITLE).font = ui_bold_font()
-	_glyph(PICTURE_CLOSE, "close", Vector2(x + 0.33, top - 0.039), 0.054, true, I18n.t("Close"))
+	cards.open(x - 0.42, x + 0.42, ROW)
+	var head := top - 0.055
+	var end: float = cards.right - 0.075
+	_glyph(PICTURE_CLOSE, "close", Vector2(cards.right - 0.036, head), 0.055, true, I18n.t("Close"))
 	var source: String = _state.get("picture_source", "")
 	if source in ["file", "last"]:
-		_glyph(PICTURE_SOURCE, "history", Vector2(x - 0.33, top - 0.039), 0.054, true,
-			I18n.t("Saved for this video" if source == "file" else "Reuse last picture settings"))
-	var tabs_y := top - 0.155
-	if has_mode:
-		_picture_quality_switch(top - 0.101)
-		for index in 3:
-			_button(PICTURE_PLUGIN_TAB if index == 2 else PICTURE_QUALITY_TAB + index,
-				_fit_title(I18n.t(["Picture quality", "Color", "Plugins"][index]), "", 0.2, TEXT_BODY),
-				Vector2(x + 0.227 * (index - 1), tabs_y), Vector2(0.215, 0.05))
-			if index == _picture_tab: _buttons.back().base_color = SELECTED
-	if in_color: _draw_picture_color(x, top - (0.214 if has_mode else 0.114), keys)
-	elif in_plugins: _picture_plugin_rows(top - 0.215)
-	else: _picture_quality_rows(top - 0.215)
-	_draw_picture_footer(x, bottom + 0.035)
+		# A mark, not a button.
+		_glyph(PICTURE_SOURCE, "history", Vector2(cards.right - 0.104, head), 0.054, false, I18n.t("Saved for this video" if source == "file" else "Reuse last picture settings"))
+		_buttons.back()["hover_disabled"] = true
+		end -= 0.066
+	var back := section == 1 and not advanced # opened from the Playback tab
+	if back:
+		_glyph(400, "previous", Vector2(cards.left + 0.030, head), 0.058, true, I18n.t("Back"))
+		_buttons.back().base_color = TILE
+	if advanced:
+		_glyph(PICTURE_ADVANCED, "previous", Vector2(cards.left + 0.030, head), 0.058, true, I18n.t("Back"))
+		_buttons.back().base_color = TILE
+		_glyph(GRADE_PAGE_RESET, "reset", Vector2(end - 0.029, head), 0.054, _grade_page_needs_reset(), I18n.t("Reset page"))
+		_tab_strip(GRADE_PAGES.map(func(title: String) -> Array: return [430 + GRADE_PAGES.find(title), title, GRADE_PAGES[_grade_page] == title, true]), cards.left + 0.075, end - 0.066, head)
+	elif has_mode:
+		_tab_strip([[PICTURE_QUALITY_TAB, "Picture quality", _picture_tab == 0, true], [PICTURE_QUALITY_TAB + 1, "Color", _picture_tab == 1, true], [PICTURE_PLUGIN_TAB, "Plugins", _picture_tab == 2, true]], cards.left + (0.075 if back else 0.0), end, head)
+	else: cards.header(I18n.t("Picture quality & color"), head, 0, 400 if back else 0)
+	var y := top - SETTINGS_HEAD
+	if has_mode and not advanced:
+		_picture_quality_switch(y - ROW * 0.5)
+		cards.close()
+		y -= ROW + cards.GAP
+	if in_color and not advanced:
+		_draw_picture_presets(x, y - 0.027)
+		cards.segments(Grade.PRESETS.size(), 0.832, x)
+		y -= 0.074
+	cards.pitch = cards.fit_pitch(rows, y - POPUP_BOTTOM - tail, ROW + 0.008 if advanced else ROW)
+	cards.flow(rows, y - cards.pitch * 0.5)
+	cards.close()
+	cards.pitch = ROW
+	cards.flow(foot, POPUP_BOTTOM + 0.030 + ROW * 0.5)
+	cards.close()
 	_refresh_adjustments()
+	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.01)
+	choices.finish()
 
-func _draw_picture_footer(x: float, y: float) -> void:
-	if _state.get("picture_clear_available", false):
-		_button(PICTURE_CLEAR, I18n.t("Clear video settings"), Vector2(x - 0.207, y), Vector2(0.252, 0.045))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-	if _state.get("picture_inherit_available", false):
-		var carry := _fit_title(I18n.t("Reuse last picture settings"), "", 0.29, TEXT_AUX)
-		var label := _label(carry, Vector3(x + 0.225, y, 0.005), TEXT_AUX)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		choices.field(null, {"key": "reuse_last_picture", "value": _state.get("reuse_last_picture", false), "switch": true,
-			"choices": [], "hint": "Reuse last picture settings"}, Vector2(x + 0.291, y), 0.086, 0.045)
+const GRADE_PAGES := ["Basic", "RGB gain", "RGB gamma / offset"]
 
-func _draw_picture_color(x: float, y: float, keys: Array) -> void:
+func _draw_picture_presets(x: float, y: float) -> void:
 	for index in Grade.PRESETS.size():
 		var preset: String = Grade.PRESETS[index]
 		_button(410 + index, I18n.t(preset), Vector2(x + (index - 1.5) * 0.17, y), Vector2(0.157, 0.05))
 		set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
 		_preset_buttons[preset] = _buttons.back()
-	if _picture_advanced:
-		y -= 0.06
-		for index in 3:
-			var title: String = ["Basic", "RGB gain", "RGB gamma / offset"][index]
-			_button(430 + index, _fit_title(I18n.t(title), "", 0.205, TEXT_AUX),
-				Vector2(x + (index - 1) * 0.23, y), Vector2(0.216, 0.05))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-			if index == _grade_page: _buttons.back().base_color = SELECTED
-	for index in keys.size():
+
+## One slider row per colour value, for cards.flow.
+func _grade_rows(keys: Array) -> Array:
+	return range(keys.size()).map(func(index: int) -> Array:
 		var key: String = keys[index]
-		var row_y := y - 0.061 - index * 0.064
-		_adjustment_row(450 + index, key, "Brightness" if key == "exposure" and not _picture_advanced else Grade.NAMES[key], Grade.limits(key), row_y)
-		if _grade_locked(key): _lock_row(450 + index, row_y)
-		elif key == "saturation" and _mono_on(): _lock_row(450 + index, row_y, PICTURE_MONO_REPLACES)
-	var last := y - 0.053 - keys.size() * 0.064
-	_button(PICTURE_ADVANCED, I18n.t("Advanced color" if not _picture_advanced else "Back"), Vector2(x - 0.215, last), Vector2(0.25, 0.05))
-	set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-	if _picture_advanced:
-		_button(GRADE_PAGE_RESET, I18n.t("Reset page"), Vector2(x + 0.011, last), Vector2(0.176, 0.05), _grade_page_needs_reset())
-		_fit_caption(_buttons.back(), TEXT_AUX)
-		_button(440, I18n.t("Reset custom"), Vector2(x + 0.225, last), Vector2(0.224, 0.05))
-		_fit_caption(_buttons.back(), TEXT_AUX)
+		return [func(y: float) -> void:
+			_adjustment_row(450 + index, key, "Brightness" if key == "exposure" and not _picture_advanced else Grade.NAMES[key], Grade.limits(key), y)
+			if _grade_locked(key): _lock_row(450 + index)
+			elif key == "saturation" and _mono_on(): _lock_row(450 + index, PICTURE_MONO_REPLACES), 1])
 
 func _settings_open() -> bool:
 	return _failure_open or section != 0 or not _adjustment.is_empty()
 
 ## The settings popup's panel above the bar, like the subtitle and video mode popups; returns its top.
-func _settings_frame(height: float) -> float:
+## The settings popup's panel above the bar, like the subtitle and video mode popups; returns its top.
+func _settings_frame(height: float = SETTINGS_HEIGHT) -> float:
 	var panel := _quad(Vector2(POPUP_WIDTH, height), Vector3(0, POPUP_BOTTOM + height / 2, 0.001), Color(PANEL, 0.96), 10)
-	panel.material_override.set_shader_parameter("corner_radius", 0.025)
+	panel.material_override.set_shader_parameter("corner_radius", 0.045 if _modern_finish() else 0.025)
 	add_child(panel); _decorations.append(panel)
 	_block_rays(panel, Vector2(POPUP_WIDTH, height))
 	return POPUP_BOTTOM + height
 
-## A sub-page header: back to the tabs, title, close.
-func _settings_heading(title: String, top: float) -> void:
-	_glyph(400, "up", Vector2(-0.47, top - 0.05), 0.055, true, I18n.t("Back"))
-	_label(I18n.t(title), Vector3(0, top - 0.05, 0.004), TEXT_TITLE).font = ui_bold_font()
-	_glyph(SETTINGS_CLOSE, "close", Vector2(0.47, top - 0.05), 0.055, true, I18n.t("Close"))
+## Both layouts draw the playback settings and the subtitle panel as the same rows.
+func _card_pages() -> bool:
+	if not _settings_popup() or _failure_open: return false
+	return _subtitle_open and not clone_panel.opened or _settings_open() and _adjustment in ["", "screen", "stereo_view", "picture"]
+
+## Pages under the tabs: the video's own playback, its screen, then the two effects with many rows.
+func _settings_tabs() -> Array:
+	var tabs := [[PLAYBACK_SETTINGS, "Playback"], [SCREEN_SETTINGS, "Screen"]]
+	if _has_depth_settings(): tabs.append([DEPTH_GROUP, "2D to 3D"])
+	if _enabled("alpha"): tabs.append([ALPHA_GROUP, "AI passthrough"])
+	return tabs + [[12, "Info"]]
+
+func _settings_tab() -> int:
+	if _adjustment == "screen": return SCREEN_SETTINGS
+	if section == 2: return 12
+	if _depth_expanded and _has_depth_settings(): return DEPTH_GROUP
+	return ALPHA_GROUP if _alpha_expanded and _enabled("alpha") else PLAYBACK_SETTINGS
+
+var _settings_left := PLAYBACK_SETTINGS
+
+func _open_settings_tab(target: int) -> void:
+	_settings_left = target
+	trim_panel.cancel()
+	_failure_open = false; _error_details_open = false
+	_finish_adjustment()
+	choices.reset()
+	_subtitle_open = false; _mode_open = false; _volume_open = false
+	_close_depth_slider()
+	section = 2 if target == 12 else 1
+	if target == SCREEN_SETTINGS and _adjustment != "screen": _expanded_screen_group = SCREEN_PLACEMENT_GROUP
+	_adjustment = "screen" if target == SCREEN_SETTINGS else ""
+	_depth_expanded = target == DEPTH_GROUP; _alpha_expanded = target == ALPHA_GROUP; _alpha_tuning = false
+	refresh()
+
+func _tab_strip(tabs: Array, from: float, to: float, y: float) -> void:
+	super(tabs, from, to, y)
+	for tab: Array in tabs: _tab_targets.append(int(tab[0]))
+
+## The head of a page behind the tabs: the way back, its title, close.
+func _settings_heading(title: String, top: float, back: int = 400) -> void:
+	cards.open()
+	cards.header(I18n.t(title), top - 0.055, SETTINGS_CLOSE, back)
+	if _adjustment == "screen": _group_headers.append(back)
 
 ## Yellow "!" before an option that leaves the compositor layer; the ray tooltip explains why.
 func _eye_buffer_note(target: int, centre: Vector2, parent: Node3D = null, diameter: float = 0.036) -> void:
@@ -1389,10 +1468,10 @@ func _draw_bar() -> void:
 	if _cast_allowed("next_video"): _glyph(103, "next_video", Vector2(0.13, row), 0.08, _enabled("next_video"), I18n.t("Next video"))
 	var spatial := bool(_state.get("spatial_video", false))
 	if spatial: _close_depth_slider()
-	_sample_control(104, "alpha", Vector2(0.26 if spatial else 0.23, row), 0.075, _enabled("alpha"), I18n.t("AI portrait passthrough"))
+	_sample_control(104, "alpha", Vector2(0.26 if spatial else 0.23, row), 0.075, _enabled("alpha"), I18n.t("AI portrait passthrough"), I18n.t("AI portrait passthrough"))
 	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
 	if not spatial:
-		_sample_control(112, "depth", Vector2(0.32, row), 0.075, _enabled("depth"), _depth_tip())
+		_sample_control(112, "depth", Vector2(0.32, row), 0.075, _enabled("depth"), _depth_tip(), I18n.t("2D to 3D"))
 		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
 	_glyph(MODE, "view_mode", Vector2(0.38 if spatial else 0.41, row), 0.075, true, I18n.t("Video mode"))
 	_glyph(11, "settings", Vector2(0.5, row), 0.075, true, I18n.t("Settings"))
@@ -1404,7 +1483,7 @@ func _draw_bar() -> void:
 	_refresh_status()
 	_refresh_seek_card()
 	var show_bookmarks := _cast_allowed("bookmarks")
-	if _volume_open:
+	if _shortcuts_yield():
 		# Omit the whole shortcuts row, including hits and hover-only controls.
 		if music_quick: music_quick.reset()
 		_capture_time = null
@@ -1416,7 +1495,7 @@ func _draw_bar() -> void:
 	else:
 		_draw_bar_shortcuts(show_bookmarks)
 	_place_device_status(Vector2(0, -0.245))
-	if show_bookmarks: bookmarks.draw(not _volume_open)
+	if show_bookmarks: bookmarks.draw(not _shortcuts_yield())
 	_expand_bar_action_hits()
 	if _mode_open:
 		_draw_popup(_draw_modes)
@@ -1435,10 +1514,14 @@ func _draw_bar() -> void:
 	if _danmaku_open:
 		_draw_popup(_draw_danmaku)
 
+## The row of shortcuts gives its place to a panel opened from the bar below it.
+func _shortcuts_yield() -> bool: return _volume_open
+
 func _draw_bar_shortcuts(show_bookmarks: bool) -> void:
 	# Floating actions above the bar.
 	_round(PIP, "pip", Vector2(_pip_button_x(), 0.215), 0.08, bool(_state.get("has_video", false)) and bool(_state.get("pip_available", true)), int(_state.get("pip_count", 0)) > 0,
 		I18n.t("Finish recording to open picture in picture" if not _state.get("pip_available", true) and _state.get("capture", {}).get("recording", false) else "Picture in picture"))
+	if not _state.get("pip_available", true) and _state.get("capture", {}).get("recording", false): _buttons.back()["hover_disabled"] = true
 	if _pip_open:
 		pip_controls.draw()
 	_round(107, "close", Vector2(-0.14, 0.215), 0.08, _enabled("stop"), false, I18n.t("Return to picture-in-picture" if _state.get("cast", {}).get("live_mirror", false) else ("End cast" if _state.has("cast") else ("Close" if clone_panel.opened else "Close video"))))
@@ -1477,6 +1560,9 @@ func _draw_danmaku() -> void:
 	var enabled := bool(state.enabled)
 	# Outside the picture only applies while the comments may not cover it.
 	var outside: bool = not state.cover_screen and state.get("outside_available", false)
+	if cards.on():
+		_draw_danmaku_page(state, enabled, outside)
+		return
 	var width := 0.61
 	var height := 0.434 + (0.069 if outside else 0.0)
 	var x := _danmaku_panel_x(width)
@@ -1530,6 +1616,50 @@ func _draw_danmaku() -> void:
 	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
 	choices.finish()
 
+func _draw_danmaku_page(state: Dictionary, enabled: bool, outside: bool) -> void:
+	const ROW := 0.075
+	const WIDTH := 0.70
+	var status := str(state.status) if enabled else ""
+	var height: float = 0.056 + ROW + cards.GAP + (4 + int(outside)) * ROW + (0.04 if not status.is_empty() else 0.0)
+	var x := _danmaku_panel_x(WIDTH)
+	var top := POPUP_BOTTOM + height
+	cards.frame(Vector2(WIDTH, height), Vector2(x, POPUP_BOTTOM + height * 0.5))
+	cards.open(x - 0.322, x + 0.322, ROW)
+	var y := top - 0.028 - ROW * 0.5
+	cards.toggle(DANMAKU_TOGGLE, DANMAKU_TOGGLE, I18n.t("Danmaku"), enabled, y)
+	cards.named.font = ui_bold_font()
+	cards.close()
+	y -= ROW + cards.GAP
+	cards.plate(y)
+	for index in 2:
+		_button(DANMAKU_MODE + index, I18n.t(["360° surround", "Vertical rain"][index]), Vector2(x + (index - 0.5) * 0.279, y), Vector2(0.264, 0.055))
+		if state.mode == index: _buttons.back().base_color = SELECTED
+	cards.segments(2, 0.588, x)
+	y -= ROW
+	cards.plate(y)
+	cards.title(I18n.t("Danmaku density"), y, 0.26)
+	for index in 3:
+		_button(DANMAKU_DENSITY + index, I18n.t(["Low", "Medium", "High"][index]), Vector2(x + 0.05 + index * 0.105, y), Vector2(0.094, 0.055))
+		if state.density == index: _buttons.back().base_color = SELECTED
+	cards.segments(3, 0.31, cards.right - cards.PAD - 0.155)
+	y -= ROW
+	cards.toggle(DANMAKU_COVER, DANMAKU_COVER, I18n.t("Allow covering the picture"), bool(state.cover_screen), y)
+	y -= ROW
+	if outside and state.mode == 0:
+		cards.setting(I18n.t("Placement"), {"key": "danmaku_ring_position", "value": state.get("ring_position", "around"), "dropdown": true, "choices": [
+			{"label": "Around the picture", "value": "around"}, {"label": "Above and below", "value": "both"},
+			{"label": "Above only", "value": "above"}, {"label": "Below only", "value": "below"}]}, y)
+		y -= ROW
+	elif outside:
+		cards.toggle(DANMAKU_OUTSIDE, DANMAKU_OUTSIDE, I18n.t("Only outside the picture"), bool(state.get("outside_only", false)), y)
+		y -= ROW
+	_adjustment_row(DANMAKU_TRANSPARENCY, "danmaku_transparency", "Transparency", Vector3(0, 90, 5), y, cards.slider(0.21))
+	cards.close()
+	_refresh_adjustments()
+	if not status.is_empty(): cards.caption(I18n.t(status), y - ROW * 0.5 - 0.024)
+	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
+	choices.finish()
+
 func _danmaku_row_title(title: String, x: float, y: float) -> void:
 	var label := _label(I18n.t(title), Vector3(x - 0.264, y, 0.004), TEXT_BODY)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1540,10 +1670,48 @@ func danmaku_exclusions() -> Array[Dictionary]:
 		areas.append({"pose": surface.global_transform, "rect": surface.get_meta("menu_surface_bounds", Rect2())})
 	return areas
 
+## Tracks as rows with the playing one checked, then the sync slider.
+func _draw_audio_page(tracks: Array, scrolling: bool) -> void:
+	const ROW := 0.078
+	var shown := mini(4, tracks.size())
+	var height: float = 0.105 + shown * ROW + (0.072 if scrolling else 0.0) + (cards.GAP if shown > 0 and not scrolling else 0.0) + 0.09 + 0.03
+	var top := _settings_frame(height)
+	cards.open(-0.51, 0.51, ROW)
+	cards.header(I18n.t("Audio"), top - 0.055, AUDIO_CLOSE)
+	var y := top - 0.105 - ROW * 0.5
+	for index in range(_audio_offset, _audio_offset + shown):
+		var track: Dictionary = tracks[index]
+		var target := AUDIO_ROW + index
+		_audio_ids[target] = int(track.value)
+		var title := I18n.t(str(track.label))
+		var suffix := str(track.get("suffix", ""))
+		var button: Dictionary = cards.button(target, _fit_title(title, suffix, 0.88, TEXT_BODY), y)
+		_tips[target] = title + suffix
+		if int(track.value) == int(_state.get("audio_track_id", -1)):
+			button.base_color = SELECTED
+			_icon("check", Vector3(0.466, 0, 0.004), 0.029, ACCENT, button.node)
+		y -= ROW
+	cards.close()
+	if scrolling:
+		y += ROW * 0.5 - 0.036
+		_button(AUDIO_UP, "↑", Vector2(-0.075, y), Vector2(0.13, 0.054), _audio_offset > 0)
+		_button(AUDIO_DOWN, "↓", Vector2(0.075, y), Vector2(0.13, 0.054), _audio_offset + 4 < tracks.size())
+		y -= 0.036 + 0.045
+	else: y += ROW * 0.5 - 0.045 - (cards.GAP if shown > 0 else 0.0)
+	cards.plate(y, 0.09)
+	cards.title(I18n.t("Audio sync"), y, 0.26)
+	choices.field(null, AudioTiming.slider_row(float(_state.get("audio_delay", 0.0)), str(_state.get("source_uri", "")), str(_state.get("audio_timing_key", ""))), Vector2(0.162, y), 0.64, 0.056)
+	cards.close()
+	choices.bounds = Vector2(POPUP_BOTTOM, top - 0.08)
+	choices.finish()
+
 func _draw_audio() -> void:
 	var tracks: Array = _state.get("audio_options", [])
 	_audio_offset = clampi(_audio_offset, 0, maxi(0, tracks.size() - 4))
 	var scrolling := tracks.size() > 4
+	if cards.on():
+		_draw_audio_page(tracks, scrolling)
+		return
 	var height := 0.23 + mini(4, tracks.size()) * 0.075 + (0.06 if scrolling else 0.0)
 	var top := POPUP_BOTTOM + height
 	var panel := _quad(Vector2(POPUP_WIDTH, height), Vector3(0, POPUP_BOTTOM + height / 2, 0.001), Color(PANEL, 0.96), 10)
@@ -1676,7 +1844,6 @@ func _subtitle_controls() -> Array:
 		for row in narration_rows:
 			if row.field.key == "narration_language": language_field = row.field
 		language_field.hint = "Reading language"
-		language_field.display_format = "Read: %s"
 		var clone_after := "narration_voice_kind" if _state.get("narration_personal_voices", []).is_empty() else "narration_custom_voice"
 		for row in narration_rows:
 			if row.field.key == "narration_language": continue
@@ -1772,26 +1939,18 @@ func _subtitle_section_rows(controls: Array) -> Array:
 		short_color = "Backdrop on" if fields.subtitle_backdrop else "Backdrop off"
 		appearance.append(short_color)
 
-	var quick := []
-	var short_quick := "%d%%" % fields.subtitle_size
-	for key in ["subtitle_delay", "secondary_subtitle_delay"]:
-		if fields.has(key):
-			quick.append(I18n.t("Sync %.1f s") % fields[key])
-			short_quick = "%.1f s · " % fields[key] + short_quick
-	quick.append(I18n.t("Size %d%%") % fields.subtitle_size)
-
-	var rows := []
+	_subtitle_page_title = ""
 	var place_title := "Position & depth" if fields.has("subtitle_eye") or fields.has("subtitle_follow_view") else "Subtitle position"
 	var color_title := "Color & transparency" if fields.has("subtitle_pgs_tint") else "Color & backdrop"
-	_append_subtitle_section(rows, SUBTITLE_COMMON, "Quick adjustments", "adjust", quick, short_quick, common)
-	_append_subtitle_section(rows, SUBTITLE_PLACEMENT, place_title, "move", positions, short_position, placement)
-	_append_subtitle_section(rows, SUBTITLE_COLORS, color_title, "image", appearance, short_color, colors)
-	return rows
+	# The common values are the page itself; the other two groups each open one.
+	if _subtitle_section == SUBTITLE_PLACEMENT and not placement.is_empty(): _subtitle_page_title = place_title; return placement
+	if _subtitle_section == SUBTITLE_COLORS and not colors.is_empty(): _subtitle_page_title = color_title; return colors
+	_append_subtitle_section(common, SUBTITLE_PLACEMENT, place_title, "move", positions, short_position, placement)
+	_append_subtitle_section(common, SUBTITLE_COLORS, color_title, "image", appearance, short_color, colors)
+	return common
 
 func _append_subtitle_section(rows: Array, target: int, title: String, icon: String, preview: Array, brief: String, controls: Array) -> void:
-	if controls.is_empty(): return
-	rows.append({"section": target, "title": title, "icon": icon, "preview": preview, "brief": brief})
-	if target == _subtitle_section: rows.append_array(controls)
+	if not controls.is_empty(): rows.append({"section": target, "title": title, "icon": icon, "preview": preview, "brief": brief})
 
 func video_text_subtitle(track: Dictionary) -> bool:
 	return str(track.get("codec", "")) in ["subrip", "ass", "ssa", "webvtt", "mov_text", "text", "sami", "microdvd", "subviewer", "ttml"]
@@ -1809,6 +1968,7 @@ func _subtitle_order(tracks: Array, secondary: bool) -> Array:
 			order.push_front(first)
 	return order
 
+## The tracks on the left; what belongs to subtitles in tabs beside them, all in one low panel.
 func _draw_subtitles() -> void:
 	if clone_panel.opened:
 		clone_panel.draw()
@@ -1827,140 +1987,122 @@ func _draw_subtitles() -> void:
 		search_panel.focused = ""
 	_subtitle_offset = clampi(_subtitle_offset, 0, maxi(0, tracks.size() - SUBTITLE_ROWS))
 	var groups := _subtitle_groups()
-	if not _subtitle_detail_group().is_empty() and not groups.any(func(group): return group.group == _subtitle_detail_group() and group.enabled):
-		_set_subtitle_detail("")
+	if not groups.any(func(group): return group.group == _subtitle_detail_group() and group.enabled):
+		_set_subtitle_detail(_default_subtitle_detail())
 	var rows := _subtitle_controls()
 	if _subtitle_appearance_open: rows = _subtitle_section_rows(rows)
-	var scrolling := tracks.size() > SUBTITLE_ROWS
-	var other_subtitles := _has_other_subtitles()
-	var files_error: bool = not str(_state.get("subtitle_file_error", "")).is_empty()
-	var listening_only := bool(_state.get("listening_available", false)) and tracks.is_empty() and not other_subtitles
-	if not other_subtitles and _state.get("subtitle_files_state", "idle") == "ready": _subtitle_files_open = false
-	var height := 0.20 + ((0 if listening_only else 1) + mini(tracks.size(), SUBTITLE_ROWS)) * SUBTITLE_MAIN_PITCH + groups.size() * SUBTITLE_ENTRY_PITCH + (0.06 if scrolling else 0.0)
-	if dual: height += SUBTITLE_MAIN_PITCH
-	if other_subtitles: height += _subtitle_files_height()
-	elif files_error: height += 0.075
-	# Reserve the footer independently of expanded details and transient status text.
-	var has_status := groups.any(func(group): return group.has("state"))
-	if has_status: height += 0.075
-	var detail_height := 0.11
-	for row in rows: detail_height += _subtitle_detail_row_height(row)
-	# Use free space above the left status before growing the panel for live counters.
-	# A full track list keeps those counters in the detail column.
-	var counters := rows.find_custom(func(row): return row.get("listening_detail", false))
-	var counters_left := counters >= 0 and detail_height - _subtitle_detail_row_height(rows[counters]) >= height + 0.12
-	if counters_left:
-		detail_height -= _subtitle_detail_row_height(rows[counters])
-		rows.remove_at(counters)
-	if not rows.is_empty(): height = maxf(height, detail_height)
-	var top := 0.285 + height
-	_subtitle_main_bounds = Rect2(-SUBTITLE_MAIN_WIDTH / 2, 0.285, SUBTITLE_MAIN_WIDTH, height)
-	var panel := _quad(Vector2(SUBTITLE_MAIN_WIDTH, height), Vector3(0, 0.285 + height / 2, 0.001), Color(PANEL, 0.96), 10)
-	panel.material_override.set_shader_parameter("corner_radius", 0.025)
-	panel.material_override.set_shader_parameter("round_right", rows.is_empty())
+	if not _has_other_subtitles() and _state.get("subtitle_files_state", "idle") == "ready": _subtitle_files_open = false
+	var height := SETTINGS_HEIGHT
+	var top := POPUP_BOTTOM + height
+	var alone := groups.is_empty()
+	_subtitle_main_bounds = Rect2(-SUBTITLE_MAIN_WIDTH / 2, POPUP_BOTTOM, SUBTITLE_MAIN_WIDTH, height)
+	var panel := _quad(_subtitle_main_bounds.size, Vector3(0, POPUP_BOTTOM + height / 2, 0.001), Color(PANEL, 0.96), 10)
+	panel.material_override.set_shader_parameter("corner_radius", 0.045 if _modern_finish() else 0.025)
+	panel.material_override.set_shader_parameter("round_right", alone)
 	add_child(panel); _decorations.append(panel)
 	_block_rays(panel, panel.mesh.size)
-	var heading := _label(I18n.t("Subtitles"), Vector3(-0.17, top - 0.05, 0.004), TEXT_TITLE)
+	var heading := _label(I18n.t("Subtitles"), Vector3(-0.17, top - 0.055, 0.004), TEXT_TITLE)
 	heading.font = ui_bold_font()
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_glyph(SUBTITLE_CLOSE, "close", Vector2(0.175, top - 0.05), 0.055, true, I18n.t("Close"))
+	var tool_x := 0.165
+	if alone:
+		_glyph(SUBTITLE_CLOSE, "close", Vector2(tool_x, top - 0.055), 0.055, true, I18n.t("Close"))
+		tool_x -= 0.07
+	if _state.get("subtitle_browse_available", false):
+		_glyph(SUBTITLE_BROWSE, "folder", Vector2(tool_x, top - 0.055), 0.055, str(_state.get("subtitle_file_loading", "")).is_empty(), I18n.t("Browse subtitles"))
+		tool_x -= 0.07
 	if _state.get("dual_subtitles_available", false) or dual:
-		_glyph(SUBTITLE_DUAL, "subtitle_dual", Vector2(0.025, top - 0.05), 0.055, true, I18n.t("Dual subtitles"))
-		var dual_mark: MeshInstance3D = _buttons.back().node.get_child(1)
-		dual_mark.scale.x = 1.35
+		_glyph(SUBTITLE_DUAL, "subtitle_dual", Vector2(tool_x, top - 0.055), 0.055, true, I18n.t("Dual subtitles"))
+		_buttons.back().node.get_child(1).scale.x = 1.35
 		if dual: _buttons.back().base_color = SELECTED
-	var browsing: bool = _state.get("subtitle_browse_available", false)
-	if browsing: _glyph(SUBTITLE_BROWSE, "folder", Vector2(0.095, top - 0.05), 0.055, str(_state.get("subtitle_file_loading", "")).is_empty(), I18n.t("Browse subtitles"))
+	cards.open(-0.187, 0.187, SUBTITLE_MAIN_PITCH)
+	var y := top - 0.10 - SUBTITLE_MAIN_PITCH * 0.5
 	var auto_caption := "Loading subtitle…" if not str(_state.get("subtitle_file_loading", "")).is_empty() else "Loading subtitles…" if _state.get("subtitle_files_state", "idle") == "loading" else "Auto-load subtitles"
-	var auto_label := _label(_fit_title(I18n.t(auto_caption), "", 0.23, TEXT_AUX), Vector3(-0.16, top - 0.115, 0.004), TEXT_AUX)
-	auto_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var automatic := bool(_state.get("subtitle_auto_load", true))
-	_button(SUBTITLE_AUTO, "", Vector2(0.135, top - 0.115), Vector2(0.09, SUBTITLE_SETTING_HEIGHT))
-	var toggle: Dictionary = _buttons.back()
-	toggle.base_color = SELECTED if automatic else TILE
-	toggle.node.material_override.set_shader_parameter("corner_radius", 0.025)
-	var knob := _quad(Vector2(0.032, 0.032), Vector3(0.023 if automatic else -0.023, 0, 0.004), ACCENT if automatic else MUTED, 12)
-	knob.material_override.set_shader_parameter("corner_radius", 0.016)
-	toggle.node.add_child(knob)
+	cards.toggle(SUBTITLE_AUTO, SUBTITLE_AUTO, I18n.t(auto_caption), automatic, y)
 	_tips[SUBTITLE_AUTO] = I18n.t("Auto-load subtitles") + " · " + I18n.t("On" if automatic else "Off")
-	var y := top - 0.19
+	cards.close()
+	y -= SUBTITLE_MAIN_PITCH + 0.012
 	if dual:
 		for slot in [false, true]:
-			_button(SUBTITLE_SECONDARY if slot else SUBTITLE_PRIMARY, I18n.t("Secondary" if slot else "Primary"), Vector2(0.093 if slot else -0.093, y), Vector2(0.174, 0.055))
+			_button(SUBTITLE_SECONDARY if slot else SUBTITLE_PRIMARY, I18n.t("Secondary" if slot else "Primary"), Vector2(0.093 if slot else -0.093, y), Vector2(0.174, 0.052))
 			if secondary == slot: _buttons.back().base_color = SELECTED
+		cards.segments(2, 0.366, 0.0)
 		y -= SUBTITLE_MAIN_PITCH
-	if not listening_only:
-		_subtitle_row(SUBTITLE_ROW, 0, I18n.t("Off"), y)
-		y -= SUBTITLE_MAIN_PITCH
-	for i in range(_subtitle_offset, mini(tracks.size(), _subtitle_offset + SUBTITLE_ROWS)):
-		var index: int = order[i]
-		var track: Dictionary = tracks[index]
-		var pending := not track.has("id")
-		_subtitle_row(SUBTITLE_ROW + index + 1, track.source_uri if pending else int(track.id), _subtitle_label(track), y)
-		if pending:
-			_buttons.back().enabled = str(_state.get("subtitle_file_loading", "")).is_empty()
-		elif dual:
-			var other_id := int(_state.get("subtitle_track", 0) if secondary else _state.get("secondary_subtitle_track", 0))
-			if (secondary and not video_text_subtitle(track)) or int(track.id) == other_id: _buttons.back().enabled = false
-		_tips[SUBTITLE_ROW + index + 1] = str(track.get("title", ""))
-		y -= SUBTITLE_MAIN_PITCH
-	if scrolling:
-		_button(SUBTITLE_UP, "↑", Vector2(-0.07, y + 0.01), Vector2(0.10, 0.05), _subtitle_offset > 0)
-		_button(SUBTITLE_DOWN, "↓", Vector2(0.07, y + 0.01), Vector2(0.10, 0.05), _subtitle_offset + SUBTITLE_ROWS < tracks.size())
-		y -= 0.06
-	if other_subtitles: y = _draw_subtitle_files(y - 0.01)
-	elif files_error:
-		var error := _label(_fit_title(I18n.t(str(_state.get("subtitle_file_error", "Unable to list subtitle files"))), "", 0.28, 16), Vector3(-0.17, y, 0.004), 16)
-		error.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		if _state.get("subtitle_files_available", false): _glyph(SUBTITLE_FILES_RETRY, "refresh", Vector2(0.165, y), 0.05, true, I18n.t("Retry"))
-		y -= 0.075
-	y -= 0.01
-	for group in groups:
-		var opened: bool = group.group == _subtitle_detail_group()
-		_button(int(group.target), _fit_title(I18n.t(group.title), "", 0.25 if group.has("state") else 0.30, TEXT_BODY), Vector2(0, y), Vector2(0.36, SUBTITLE_SETTING_HEIGHT), group.enabled)
-		var entry: Dictionary = _buttons.back()
-		if not group.enabled and not str(group.get("hint", "")).is_empty(): entry.hover_disabled = true
-		if opened:
-			entry.base_color = SELECTED
-		var title: Label3D = entry.node.get_child(0)
-		title.position.x = -0.16
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		_icon("next", Vector3(0.157, 0, 0.005), 0.020, ACCENT if opened else MUTED, entry.node)
-		if group.has("state"):
-			var state_label := _label(I18n.t("On" if group.state else "Off"), Vector3(0.118, 0, 0.005), TEXT_AUX, entry.node)
-			state_label.modulate = ACCENT if group.state else MUTED
-			_subtitle_group_states[group.group] = state_label
-		_tips[int(group.target)] = I18n.t(group.title) + (" · " + I18n.t("On" if group.get("state", false) else "Off") if group.has("state") else "")
-		if not str(group.get("hint", "")).is_empty(): _tips[int(group.target)] = I18n.t(str(group.hint))
-		y -= SUBTITLE_ENTRY_PITCH
-	if counters_left:
-		_listening_detail_label = _label("", Vector3(0, 0.425, 0.004), TEXT_AUX)
+	if _subtitle_files_open: _draw_subtitle_files(y)
+	else:
+		if not (bool(_state.get("listening_available", false)) and tracks.is_empty() and not _has_other_subtitles()):
+			_subtitle_row(SUBTITLE_ROW, 0, I18n.t("Off"), y)
+			y -= SUBTITLE_MAIN_PITCH
+		for i in range(_subtitle_offset, mini(tracks.size(), _subtitle_offset + SUBTITLE_ROWS)):
+			var index: int = order[i]
+			var track: Dictionary = tracks[index]
+			var pending := not track.has("id")
+			_subtitle_row(SUBTITLE_ROW + index + 1, track.source_uri if pending else int(track.id), _subtitle_label(track), y)
+			if pending:
+				_buttons.back().enabled = str(_state.get("subtitle_file_loading", "")).is_empty()
+			elif dual:
+				var other_id := int(_state.get("subtitle_track", 0) if secondary else _state.get("secondary_subtitle_track", 0))
+				if (secondary and not video_text_subtitle(track)) or int(track.id) == other_id: _buttons.back().enabled = false
+			_tips[SUBTITLE_ROW + index + 1] = str(track.get("title", ""))
+			y -= SUBTITLE_MAIN_PITCH
+	cards.close()
+	_draw_subtitle_list_tools(POPUP_BOTTOM + 0.102, tracks.size())
+	var counters := rows.find_custom(func(row): return row.get("listening_detail", false))
+	if counters >= 0 and y > POPUP_BOTTOM + 0.17:
+		rows.remove_at(counters)
+		_listening_detail_label = _label("", Vector3(0, POPUP_BOTTOM + 0.160, 0.004), TEXT_AUX)
 		_listening_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_listening_detail_label.width = 0.38 / _listening_detail_label.pixel_size
 		_listening_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_listening_detail_label.modulate = MUTED
-	if has_status:
-		_subtitle_status_label = _label("", Vector3(0, 0.325, 0.004), TEXT_AUX)
+	if groups.any(func(group): return group.has("state")):
+		_subtitle_status_label = _label("", Vector3(0, POPUP_BOTTOM + 0.042, 0.004), TEXT_AUX)
 		_subtitle_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_subtitle_status_label.width = 0.34 / _subtitle_status_label.pixel_size
 		_subtitle_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_update_subtitle_status()
 		if str(_state.get("narration_status", "")) in ["model_missing", "model_error", "timeline_error", "speech_error"]:
-			_glyph(NARRATION_RETRY, "refresh", Vector2(0.185, 0.325), 0.04, true, I18n.t("Retry"))
+			_glyph(NARRATION_RETRY, "refresh", Vector2(0.185, POPUP_BOTTOM + 0.042), 0.04, true, I18n.t("Retry"))
 	for child in get_children():
 		if child is Node3D and not before.has(child): child.set_meta("menu_capture_region", "subtitle_main")
-	if not rows.is_empty(): _draw_subtitle_details(rows, top, height)
-	else: choices.finish()
+	if alone:
+		choices.finish()
+		_subtitle_panel_bounds = _subtitle_main_bounds
+	else: _draw_subtitle_details(rows, groups, top, height)
 	_update_subtitle_status()
-	# The left column keeps one position whether or not details are open, so the entry
-	# under the ray stays put; the expanded plate is centered over the playback bar.
-	var shift := SUBTITLE_DETAIL_WIDTH / 2
+	# The two columns together are centred over the playback bar.
+	var shift := 0.0 if alone else SUBTITLE_DETAIL_WIDTH / 2
 	_subtitle_main_bounds.position.x -= shift
-	_subtitle_panel_bounds = Rect2(-0.55, 0.285, 1.10, height)
+	if not alone: _subtitle_panel_bounds = Rect2(-(SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH) / 2, POPUP_BOTTOM, SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH, height)
 	for child in get_children():
 		if child is Node3D and not before.has(child): child.position.x -= shift
 	for button in _buttons:
 		if not before.has(button.node) and button.node.get_parent() == self: button.rect.position.x -= shift
+
+## Under the list: the files beside the video that are not loaded yet, then the arrows of what is listed.
+func _draw_subtitle_list_tools(y: float, tracks: int) -> void:
+	var files := _other_subtitle_files().size() if _has_other_subtitles() else 0
+	var error := str(_state.get("subtitle_file_error", ""))
+	var count := files if _subtitle_files_open else tracks
+	var arrows := count > SUBTITLE_ROWS
+	if arrows:
+		var up := SUBTITLE_FILES_UP if _subtitle_files_open else SUBTITLE_UP
+		var offset := _subtitle_files_offset if _subtitle_files_open else _subtitle_offset
+		_glyph(up, "chevron_up", Vector2(0.095, y), 0.052, offset > 0, I18n.t("Previous page"))
+		_glyph(up + 1, "chevron_down", Vector2(0.160, y), 0.052, offset + SUBTITLE_ROWS < count, I18n.t("Next page"))
+	if files > 0:
+		var right := 0.052 if arrows else 0.187
+		_button(SUBTITLE_FILES, _fit_title(I18n.t("Choose other subtitles"), "", right + 0.187 - 0.075, TEXT_BODY), Vector2((right - 0.187) / 2, y), Vector2(right + 0.187, 0.056))
+		_tips[SUBTITLE_FILES] = I18n.t("Choose other subtitles")
+		var entry: Dictionary = _buttons.back()
+		var title: Label3D = entry.node.get_child(0)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.position.x = -(right + 0.187) / 2 + 0.024
+		_icon("chevron_down" if _subtitle_files_open else "next", Vector3((right + 0.187) / 2 - 0.026, 0, 0.005), 0.020, MUTED, entry.node)
+		if _subtitle_files_open: entry.base_color = SELECTED
+	elif not error.is_empty():
+		var label := _label(_fit_title(I18n.t(error), "", 0.22 if arrows else 0.28, 16), Vector3(-0.17, y, 0.004), 16)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if _state.get("subtitle_files_available", false): _glyph(SUBTITLE_FILES_RETRY, "refresh", Vector2(0.030 if arrows else 0.165, y), 0.05, true, I18n.t("Retry"))
 
 func _update_subtitle_status() -> void:
 	if not is_instance_valid(_subtitle_status_label): return
@@ -1979,105 +2121,44 @@ func _update_subtitle_status() -> void:
 			lines.append(_fit_title(line, "", 0.58, TEXT_AUX))
 		_listening_detail_label.text = "\n".join(lines)
 	for group in _subtitle_group_states:
-		var label: Label3D = _subtitle_group_states[group]
-		var on: bool = listening if group == "listening" else _narration_on()
-		label.text = I18n.t("On" if on else "Off")
-		label.modulate = ACCENT if on else MUTED
+		_subtitle_group_states[group].visible = listening if group == "listening" else _narration_on()
 
-func _subtitle_detail_row_height(row: Dictionary) -> float:
-	if row.get("column", 0) == 1: return 0.0
-	if row.get("search", false): return 0.71 if search_panel.page == "files" else 0.59
-	if row.get("listening_detail", false): return 0.10
-	if not row.has("field"): return SUBTITLE_SETTING_PITCH
-	# The feature switch sits in the column heading; only its language picker takes a row.
-	if row.field.key in HEADING_SWITCHES: return SUBTITLE_SETTING_PITCH if row.has("language_field") else 0.0
-	if row.field.key in ["narration_hide_subtitles", "subtitle_below_screen", "subtitle_backdrop"]: return SUBTITLE_SETTING_PITCH
-	return 0.115
+func _subtitle_tabs(groups: Array, y: float) -> void:
+	_tab_strip(groups.map(func(group: Dictionary) -> Array: return [int(group.target), group.title, group.group == _subtitle_detail_group(), group.enabled]), cards.left, cards.right - 0.075, y)
+	for index in groups.size():
+		var group: Dictionary = groups[index]
+		var tab: Dictionary = _buttons[_buttons.size() - groups.size() + index]
+		_tips[tab.target] = I18n.t(group.title) + (" · " + I18n.t("On" if group.state else "Off") if group.has("state") else "")
+		if not str(group.get("hint", "")).is_empty():
+			_tips[tab.target] = I18n.t(str(group.hint))
+			if not group.enabled: tab.hover_disabled = true
+		if not group.has("state"): continue
+		_subtitle_group_states[group.group] = _tab_dot(tab, group.state)
 
-func _draw_subtitle_details(rows: Array, top: float, height: float) -> void:
+func _draw_subtitle_details(rows: Array, groups: Array, top: float, height: float) -> void:
 	var before := get_children()
 	var panel := _quad(Vector2(SUBTITLE_DETAIL_WIDTH, height), Vector3(0, top - height / 2, 0.001), Color(PANEL, 0.96), 10)
-	panel.material_override.set_shader_parameter("corner_radius", 0.025)
+	panel.material_override.set_shader_parameter("corner_radius", 0.045 if _modern_finish() else 0.025)
 	panel.material_override.set_shader_parameter("round_left", false)
 	add_child(panel); _decorations.append(panel); _block_rays(panel, panel.mesh.size)
-	var group := _subtitle_detail_group()
-	var switched := group in ["listening", "narration"]
-	var heading := _label(_fit_title(I18n.t({"listening": "Live captions", "narration": "Subtitle narration", "appearance": "Subtitle adjustments", "search": "Search subtitles"}[group]), "", 0.40 if switched else 0.50, TEXT_TITLE), Vector3(-0.285, top - 0.05, 0.004), TEXT_TITLE)
-	heading.font = ui_bold_font(); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_glyph(SUBTITLE_DETAIL_CLOSE, "close", Vector2(0.28, top - 0.05), 0.055, true, I18n.t("Close"))
-	var y := top - 0.13
-	for row in rows:
-		var pitch := _subtitle_detail_row_height(row)
-		if row.get("search", false):
-			search_panel.draw(y, top - height + 0.055)
-			continue
-		if row.has("section"):
-			_group_header(row.section, row.title, row.section == _subtitle_section, y, row.icon, row.preview, 0.59, row.brief)
-			y -= pitch
-			continue
-		if row.get("listening_detail", false):
-			_listening_detail_label = _label("", Vector3(-0.285, y, 0.004), TEXT_AUX)
-			_listening_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_listening_detail_label.modulate = MUTED
-			y -= pitch
-			continue
-		if row.get("clone_actions", false):
-			if _state.get("narration_personal_voices", []).is_empty():
-				_button(NARRATION_CLONE_START, I18n.t("Start cloning"), Vector2(0, y), Vector2(0.58, SUBTITLE_SETTING_HEIGHT), not str(_state.get("narration_resolved_language", "")).is_empty())
-				y -= pitch
-				continue
-			var width := (0.58 - 0.014) / 2
-			_button(NARRATION_CLONE_START, _fit_title(I18n.t("Start cloning"), "", width - 0.02, TEXT_BODY), Vector2(-(width + 0.014) / 2, y), Vector2(width, SUBTITLE_SETTING_HEIGHT), not str(_state.get("narration_resolved_language", "")).is_empty())
-			_button(NARRATION_VOICES, _fit_title(I18n.t("My cloned voices"), "", width - 0.02, TEXT_BODY), Vector2((width + 0.014) / 2, y), Vector2(width, SUBTITLE_SETTING_HEIGHT))
-			y -= pitch
-			continue
-		if row.get("subtitle_task", false) or row.get("subtitle_task_status", false):
-			if row.get("subtitle_task", false):
-				var footer_rows := rows.filter(func(item): return item.get("subtitle_task", false) or item.get("subtitle_task_status", false)).size()
-				y = minf(y, top - height + 0.06 + (footer_rows - 1) * SUBTITLE_SETTING_PITCH)
-			_draw_subtitle_task(y, row.get("subtitle_task_status", false)); y -= SUBTITLE_SETTING_PITCH; continue
-		var field: Dictionary = row.field.duplicate()
-		field["width"] = 0.58
-		if row.has("column"):
-			var x := -0.1485 if row.column == 1 else 0.1485
-			var caption := _label(_fit_title(I18n.t(row.title), "", 0.28, TEXT_BODY), Vector3(x - 0.137, y, 0.004), TEXT_BODY)
-			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choices.field(null, field, Vector2(x, y - 0.045), 0.283, SUBTITLE_SETTING_HEIGHT)
-			# Expanded lists span the detail plate, including long language and download labels.
-			if choices.opened == field.key: choices.anchor.x = 0.0
-			y -= pitch
-			continue
-		if field.key in HEADING_SWITCHES:
-			choices.field(null, field, Vector2(0.185, top - 0.05), 0.09, SUBTITLE_SETTING_HEIGHT)
-			# Configuration remains accessible; only activation uses the existing capability gate.
-			var can_start: bool = _state.get("listening_available", false) if field.key == "listening_enabled" else (_state.get("narration_available", false) and not _state.get("listening_enabled", false))
-			if not can_start and not bool(field.value):
-				var toggle_button: Dictionary = _buttons.back()
-				toggle_button.enabled = false; toggle_button.hover_disabled = true
-				choices.targets[toggle_button.target].kind = "unavailable"
-				var reason := str(_state.get("listening_unavailable_hint", "")) if field.key == "listening_enabled" else ("Turn off live captions to narrate" if _state.get("listening_enabled", false) else "Select text subtitles to narrate")
-				_tips[toggle_button.target] = I18n.t(reason)
-			if row.has("language_field"):
-				var language_field: Dictionary = row.language_field.duplicate()
-				language_field["width"] = 0.58
-				choices.field(null, language_field, Vector2(0, y), 0.58, SUBTITLE_SETTING_HEIGHT)
-			y -= pitch
-			continue
-		var toggle: bool = row.field.key in ["narration_hide_subtitles", "subtitle_below_screen", "subtitle_backdrop"]
-		var title := _label(_fit_title(I18n.t(row.title), "", 0.43 if toggle else 0.58, TEXT_BODY), Vector3(-0.285, y, 0.004), TEXT_BODY)
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		if field.key in ["subtitle_delay", "secondary_subtitle_delay"]: field["nudge_sides"] = true
-		if toggle:
-			choices.field(null, field, Vector2(0.245, y), 0.09, SUBTITLE_SETTING_HEIGHT)
-			y -= pitch
-			continue
-		var voice_row: bool = row.field.key in ["narration_voice", "narration_custom_voice"]
-		choices.field(null, field, Vector2(-0.04 if voice_row else 0, y - 0.045), 0.50 if voice_row else 0.58, SUBTITLE_SETTING_HEIGHT)
-		if voice_row: _draw_narration_preview(y - 0.045)
-		y -= pitch
-	choices.bounds = Vector2(top - height, top - 0.08)
+	cards.open(0.028 - SUBTITLE_DETAIL_WIDTH / 2, SUBTITLE_DETAIL_WIDTH / 2 - 0.028, SETTINGS_ROW)
+	if _subtitle_page_title.is_empty() or _subtitle_detail_group() != "appearance":
+		_subtitle_tabs(groups, top - 0.055)
+		_glyph(SUBTITLE_CLOSE, "close", Vector2(cards.right - 0.036, top - 0.055), 0.055, true, I18n.t("Close"))
+	else:
+		_group_headers.append(_subtitle_section)
+		cards.header(I18n.t(_subtitle_page_title), top - 0.055, SUBTITLE_CLOSE, _subtitle_section)
+	if _subtitle_detail_group() == "search":
+		search_panel.draw(top - SETTINGS_HEAD - 0.032, top - height + 0.050)
+	else:
+		var lines := _subtitle_detail_lines(rows)
+		cards.pitch = cards.fit_pitch(lines, height - SETTINGS_HEAD - 0.022, SETTINGS_ROW)
+		cards.flow(lines, top - SETTINGS_HEAD - cards.pitch * 0.5)
+	cards.close()
+	choices.bounds = Vector2(top - height, top - 0.01)
 	# Build choice popups in the same local coordinates as before, then translate the
 	# complete detail area. Sliders and ray captures retain their original control planes.
+	if not choices.opened.is_empty() and not choices.popup.get("align_right", false): choices.anchor.x = 0.0
 	choices.finish()
 	for child in get_children():
 		if child is Node3D and not before.has(child):
@@ -2085,49 +2166,136 @@ func _draw_subtitle_details(rows: Array, top: float, height: float) -> void:
 			child.set_meta("menu_capture_region", "subtitle_detail")
 	for button in _buttons:
 		if not before.has(button.node) and button.node.get_parent() == self: button.rect.position.x += SUBTITLE_DETAIL_X
-	# Same divider treatment as the bookmark/loop panel, within one continuous plate.
-	var divider := _decoration(Vector2(0.003, height - 0.08), Vector2(SUBTITLE_MAIN_WIDTH / 2, top - height / 2), Color(MUTED, 0.70))
+	# Both halves are one plate; the classic layout rules a line between them.
+	var divider := _decoration(Vector2(0.003, height - 0.08), Vector2(SUBTITLE_MAIN_WIDTH / 2, top - height / 2), Color(MUTED, 0.0 if _modern_finish() else 0.70))
 	divider.set_meta("menu_capture_region", "subtitle_main")
 	# The inside edge is square: cover the half-plates' rounded ray-test corners.
 	_block_rays(divider, Vector2(0.05, height), 0.0)
 
-func _draw_subtitle_task(y: float, status: bool) -> void:
+## Settings that share a line where both fit, by key: the first with the one after it.
+const SUBTITLE_PAIRS := {"listening_enabled": "listening_lead", "listening_source": "listening_target", "translation_style": "listening_translation_only",
+	"narration_enabled": "narration_hide_subtitles", "narration_language": "narration_line", "subtitle_eye": "subtitle_below_screen"}
+
+## The rows of a subtitle tab for cards.flow, those that share a line next to each other.
+func _subtitle_detail_lines(rows: Array) -> Array:
+	var source := []
+	for row in rows:
+		source.append(row)
+		if row.has("language_field"): source.append({"title": "Reading language", "field": row.language_field})
+	var fields := {}
+	for row in source:
+		if row.has("field"): fields[row.field.key] = row
+	var half: float = (cards.right - cards.left) * 0.5
+	var lines := []; var placed := []
+	for row: Dictionary in source:
+		if row in placed: continue
+		if row.has("section"): lines.append([func(y: float) -> void: _group_header(row.section, row.title, false, y, row.icon, row.preview, 0.59, row.brief), 2])
+		elif row.get("listening_detail", false): lines.append([_draw_listening_detail, 1, 0.050])
+		elif row.get("clone_actions", false):
+			var ready := not str(_state.get("narration_resolved_language", "")).is_empty()
+			lines.append([func(y: float) -> void: cards.link(NARRATION_CLONE_START, I18n.t("Start cloning"), y, "", "next", ready), 2])
+			if not _state.get("narration_personal_voices", []).is_empty(): lines.append([func(y: float) -> void: cards.link(NARRATION_VOICES, I18n.t("My cloned voices"), y), 2])
+		elif row.get("subtitle_task", false): lines.append([_draw_subtitle_task.bind(false), 1])
+		elif row.get("subtitle_task_status", false):
+			if not _subtitle_task_settled(): lines.append([_draw_subtitle_task.bind(true), 1, 0.046])
+		elif row.field.key in ["subtitle_delay", "secondary_subtitle_delay"]: lines.append([_draw_subtitle_setting.bind(row), 1, 0.094])
+		else:
+			var other: Dictionary = fields.get(SUBTITLE_PAIRS.get(row.field.key, ""), {})
+			var shared := not other.is_empty() and choices.shares(row.field, row.title, half) and choices.shares(other.field, other.title, half)
+			lines.append([_draw_subtitle_setting.bind(row), 2 if shared else 1])
+			if shared: lines.append([_draw_subtitle_setting.bind(other), 2]); placed.append(other)
+	return lines
+
+## Running or finished, the full-film row itself says how far it is.
+func _subtitle_task_settled() -> bool:
+	return _subtitle_task_running() or _subtitle_task_done()
+
+func _subtitle_task_running() -> bool:
 	var job: Dictionary = _state.get("subtitle_task", {})
-	var running: bool = not job.is_empty() and str(job.get("state", "")) not in ["complete", "cancelled", "error"]
-	var complete: bool = _state.get("listening_cache_complete", false) or job.get("original_complete", false)
-	var translated: bool = _state.get("subtitle_task_mode", "original") == "translated" and not str(_state.get("listening_target", "")).is_empty() and Listening.Protocol.listening_language(str(_state.get("listening_source", "ja"))) != str(_state.get("listening_target", ""))
-	if not status:
-		var done: bool = complete and (not translated or _state.get("listening_translation_complete", false) or job.get("state") == "complete")
-		var caption := ("Generate full-film translation" if complete else "Pre-generate full-film translation") if translated else "Pre-generate full-film original subtitles"
-		# The button spans the column up to the list glyph, giving way to cancel while running.
-		var right := 0.145 if running else 0.225
-		_button(SUBTITLE_GENERATE, _fit_title(I18n.t(caption), "", right + 0.29 - 0.03, TEXT_BODY), Vector2((right - 0.29) / 2, y), Vector2(right + 0.29, SUBTITLE_SETTING_HEIGHT), not running and not done)
-		_tips[SUBTITLE_GENERATE] = I18n.t("Transcribe the entire audio track without playing it. Reuses cached subtitles; cancel keeps completed work.")
-		if translated: _tips[SUBTITLE_GENERATE] += "\n" + I18n.t("Recognized text is sent to Microsoft")
-		if running: _glyph(SUBTITLE_TASK_CANCEL, "close", Vector2(0.185, y), 0.052, true, I18n.t("Cancel"))
-		_glyph(SUBTITLE_TASKS, "list", Vector2(0.265, y), 0.052, true, I18n.t("Subtitle pre-generation tasks"))
+	return not job.is_empty() and str(job.get("state", "")) not in ["complete", "cancelled", "error"]
+
+func _draw_listening_detail(y: float) -> void:
+	_listening_detail_label = _label("", Vector3(cards.left + cards.PAD, y, 0.004), TEXT_AUX)
+	_listening_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_listening_detail_label.modulate = MUTED
+
+func _draw_subtitle_setting(y: float, row: Dictionary) -> void:
+	var field: Dictionary = row.field.duplicate()
+	if field.key in ["subtitle_delay", "secondary_subtitle_delay"]: field["nudge_sides"] = true
+	if field.key in ["narration_voice", "narration_custom_voice"]:
+		field["title"] = I18n.t(row.title)
+		var node: MeshInstance3D = cards.plate(y)
+		var start: float = choices.setting(node, field, node.mesh.size.x * 0.5 - cards.PAD - 0.070)
+		cards.title(I18n.t(row.title), y, node.mesh.size.x * 0.5 + start - cards.PAD - 0.02)
+		_draw_narration_preview(y)
 		return
-	var caption := preload("res://scripts/subtitle_tasks.gd").caption(job) if not job.is_empty() else str(_state.get("subtitle_task_notice", ""))
-	if complete:
-		caption = I18n.t("Full-film original subtitles cached") if _state.get("listening_cache_persistent", job.get("persistent", false)) else I18n.t("Full-film original subtitles ready for this session")
-		if translated and (_state.get("listening_translation_complete", false) or job.get("state") == "complete"):
-			caption = I18n.t("Full-film translated subtitles cached" if _state.get("listening_cache_persistent", job.get("persistent", false)) else "Full-film translated subtitles ready for this session")
-		if translated and job.get("state") == "translating": caption += " · %d/%d" % [int(job.get("translated", 0)), int(job.get("total", 0))]
-	# A finished film from an earlier recognizer stays in use; offer to delete it.
-	var outdated: bool = complete and not running and _state.get("listening_cache_outdated", false)
-	if outdated:
-		caption = I18n.t("Full-film subtitles from an earlier recognizer")
-		_glyph(SUBTITLE_CACHE_DELETE, "trash", Vector2(0.265, y + 0.014), 0.052, true, I18n.t("Delete these subtitles to regenerate with the current recognizer"))
-	var label := _label(_fit_title(caption, "", 0.48 if outdated else 0.58, TEXT_AUX), Vector3(-0.05 if outdated else 0.0, y + 0.014, 0.004), TEXT_AUX)
-	label.modulate = MUTED
+	cards.setting(I18n.t(row.title), field, y)
+	if field.key not in HEADING_SWITCHES: return
+	# Configuration remains accessible; only activation uses the existing capability gate.
+	var can_start: bool = _state.get("listening_available", false) if field.key == "listening_enabled" else (_state.get("narration_available", false) and not _state.get("listening_enabled", false))
+	if can_start or bool(field.value): return
+	var toggle_button: Dictionary = _buttons.back()
+	_set_button_enabled(toggle_button, false); toggle_button.hover_disabled = true
+	choices.targets[toggle_button.target].kind = "unavailable"
+	var reason := str(_state.get("listening_unavailable_hint", "")) if field.key == "listening_enabled" else ("Turn off live captions to narrate" if _state.get("listening_enabled", false) else "Select text subtitles to narrate")
+	_tips[toggle_button.target] = I18n.t(reason)
+
+func _subtitle_task_complete() -> bool:
+	return _state.get("listening_cache_complete", false) or _state.get("subtitle_task", {}).get("original_complete", false)
+
+func _subtitle_task_translated() -> bool:
+	return _state.get("subtitle_task_mode", "original") == "translated" and not str(_state.get("listening_target", "")).is_empty() and Listening.Protocol.listening_language(str(_state.get("listening_source", "ja"))) != str(_state.get("listening_target", ""))
+
+func _subtitle_task_done() -> bool:
+	return _subtitle_task_complete() and (not _subtitle_task_translated() or _state.get("listening_translation_complete", false) or _state.get("subtitle_task", {}).get("state") == "complete")
+
+func _subtitle_task_caption() -> String:
+	var job: Dictionary = _state.get("subtitle_task", {})
+	if not _subtitle_task_complete(): return preload("res://scripts/subtitle_tasks.gd").caption(job) if not job.is_empty() else str(_state.get("subtitle_task_notice", ""))
+	# A finished film from an earlier recognizer stays in use; it can be deleted.
+	if _subtitle_task_outdated(): return I18n.t("Full-film subtitles from an earlier recognizer")
+	var translated := _subtitle_task_translated()
+	var persistent: bool = _state.get("listening_cache_persistent", job.get("persistent", false))
+	var caption := I18n.t("Full-film original subtitles cached" if persistent else "Full-film original subtitles ready for this session")
+	if translated and (_state.get("listening_translation_complete", false) or job.get("state") == "complete"):
+		caption = I18n.t("Full-film translated subtitles cached" if persistent else "Full-film translated subtitles ready for this session")
+	if translated and job.get("state") == "translating": caption += " · %d/%d" % [int(job.get("translated", 0)), int(job.get("total", 0))]
+	return caption
+
+func _subtitle_task_outdated() -> bool:
+	return _subtitle_task_complete() and not _subtitle_task_running() and _state.get("listening_cache_outdated", false)
+
+func _draw_subtitle_task(y: float, status: bool) -> void:
+	var running := _subtitle_task_running()
+	var outdated := _subtitle_task_outdated() and status != _subtitle_task_settled()
+	if outdated: _glyph(SUBTITLE_CACHE_DELETE, "trash", Vector2(cards.right - (0.042 if status else 0.105), y), 0.052, true, I18n.t("Delete these subtitles to regenerate with the current recognizer"))
+	if status:
+		_label(_fit_title(_subtitle_task_caption(), "", 0.58 if outdated else 0.72, TEXT_AUX), Vector3(-0.05 if outdated else 0.0, y, 0.004), TEXT_AUX).modulate = MUTED
+		return
+	if outdated: cards.lift(_buttons.back())
+	var translated := _subtitle_task_translated()
+	var caption := I18n.t(("Generate full-film translation" if _subtitle_task_complete() else "Pre-generate full-film translation") if translated else "Pre-generate full-film original subtitles")
+	if _subtitle_task_settled(): caption = _subtitle_task_caption()
+	# The row is the button up to the list glyph, giving way to cancel while running.
+	cards.plate(y)
+	var right: float = cards.right - (0.145 if running or outdated else 0.080)
+	var width: float = right - cards.left - 0.012
+	_button(SUBTITLE_GENERATE, _fit_title(caption, "", width - 0.03, TEXT_BODY), Vector2(right - width / 2, y), Vector2(width, cards.pitch - 0.016), not running and not _subtitle_task_done())
+	var button: Dictionary = _buttons.back()
+	cards.lift(button)
+	_tips[SUBTITLE_GENERATE] = I18n.t("Transcribe the entire audio track without playing it. Reuses cached subtitles; cancel keeps completed work.")
+	if translated: _tips[SUBTITLE_GENERATE] += "\n" + I18n.t("Recognized text is sent to Microsoft")
 	if running:
+		var job: Dictionary = _state.get("subtitle_task", {})
 		var ratio := float(job.get("progress", 0)) / 100.0
 		if job.get("state") == "translating": ratio = float(job.get("translated", 0)) / maxf(1, float(job.get("total", 0)))
-		var track := _quad(Vector2(0.58, 0.008), Vector3(0, y - 0.018, 0.004), TILE, 12)
-		add_child(track); _decorations.append(track)
-		if ratio > 0:
-			var fill := _quad(Vector2(0.58 * ratio, 0.008), Vector3(-0.29 + 0.29 * ratio, y - 0.018, 0.005), ACCENT, 13)
-			add_child(fill); _decorations.append(fill)
+		var length := width - 0.030
+		var line := (0.016 - cards.pitch) * 0.5 + 0.007
+		button.node.get_child(0).position.y = 0.004
+		button.node.add_child(_quad(Vector2(length, 0.005), Vector3(0, line, 0.004), UiTheme.color("track"), 14))
+		if ratio > 0: button.node.add_child(_quad(Vector2(length * ratio, 0.005), Vector3(length * (ratio - 1.0) * 0.5, line, 0.005), ACCENT, 15))
+		_glyph(SUBTITLE_TASK_CANCEL, "close", Vector2(cards.right - 0.105, y), 0.052, true, I18n.t("Cancel")); cards.lift(_buttons.back())
+	_glyph(SUBTITLE_TASKS, "list", Vector2(cards.right - 0.042, y), 0.052, true, I18n.t("Subtitle pre-generation tasks")); cards.lift(_buttons.back())
 
 func _draw_narration_preview(y: float) -> void:
 	var busy := bool(_state.get("narration_preview_busy", false))
@@ -2135,7 +2303,8 @@ func _draw_narration_preview(y: float) -> void:
 	_draw_voice_preview(NARRATION_PREVIEW, y, busy, _state.get("narration_available", false) and voice_available and not str(_state.get("narration_resolved_language", "")).is_empty())
 
 func _draw_voice_preview(target: int, y: float, busy: bool, available: bool) -> void:
-	_button(target, "", Vector2(0.26, y), Vector2.ONE * SUBTITLE_SETTING_HEIGHT, busy or available, "stop" if busy else "play")
+	_button(target, "", Vector2(cards.right - cards.PAD - 0.026, y), Vector2.ONE * 0.052, busy or available, "stop" if busy else "play")
+	cards.lift(_buttons.back())
 	_tips[target] = I18n.t("Stop preview" if busy else "Preview voice")
 
 func _other_subtitle_files() -> Array:
@@ -2145,20 +2314,8 @@ func _other_subtitle_files() -> Array:
 func _has_other_subtitles() -> bool:
 	return _state.get("subtitle_files_available", false) and _state.get("subtitle_files_state", "idle") == "ready" and not _other_subtitle_files().is_empty()
 
-func _subtitle_files_height() -> float:
-	if not _subtitle_files_open: return 0.10
-	var count := _other_subtitle_files().size()
-	return 0.10 + mini(count, SUBTITLE_ROWS) * 0.075 + (0.06 if count > SUBTITLE_ROWS else 0.0) \
-		+ (0.06 if not str(_state.get("subtitle_file_error", "")).is_empty() or not str(_state.get("subtitle_file_loading", "")).is_empty() else 0.0)
-
-func _draw_subtitle_files(y: float) -> float:
-	_button(SUBTITLE_FILES, _fit_title(I18n.t("Choose other subtitles"), "", 0.30, TEXT_BODY), Vector2(0, y), Vector2(0.36, 0.075))
-	var entry: Dictionary = _buttons.back()
-	var heading: Label3D = entry.node.get_child(0)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; heading.position.x = -0.16
-	_icon("chevron_down" if _subtitle_files_open else "next", Vector3(0.157, 0, 0.005), 0.020, MUTED, entry.node)
-	y -= 0.10
-	if not _subtitle_files_open: return y
+## The files in place of the tracks, while that list is open.
+func _draw_subtitle_files(y: float) -> void:
 	var files := _other_subtitle_files()
 	_subtitle_files_offset = clampi(_subtitle_files_offset, 0, maxi(0, files.size() - SUBTITLE_ROWS))
 	var loading := not str(_state.get("subtitle_file_loading", "")).is_empty()
@@ -2166,33 +2323,18 @@ func _draw_subtitle_files(y: float) -> float:
 		var target := SUBTITLE_FILE_ROW + index - _subtitle_files_offset
 		var filename: String = files[index]
 		_subtitle_file_ids[target] = filename
-		_button(target, _fit_title(filename, "", 0.32, 18), Vector2(0, y), Vector2(0.36, 0.065), not loading)
-		var label: Label3D = _buttons.back().node.get_child(0)
-		set_label_size(label, 18)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.position.x = -0.16
+		cards.button(target, _fit_title(filename, "", 0.32, TEXT_BODY), y, not loading)
 		_tips[target] = filename
-		y -= 0.075
-	if files.size() > SUBTITLE_ROWS:
-		_button(SUBTITLE_FILES_UP, "↑", Vector2(-0.07, y + 0.015), Vector2(0.10, 0.05), _subtitle_files_offset > 0)
-		_button(SUBTITLE_FILES_DOWN, "↓", Vector2(0.07, y + 0.015), Vector2(0.10, 0.05), _subtitle_files_offset + SUBTITLE_ROWS < files.size())
-		y -= 0.06
+		y -= SUBTITLE_MAIN_PITCH
 	var error := str(_state.get("subtitle_file_error", ""))
-	if loading or not error.is_empty():
-		_label(_fit_title(I18n.t("Loading subtitle…" if loading else error), "", 0.34, 16), Vector3(0, y, 0.004), 16)
-		y -= 0.06
-	return y
+	if loading or not error.is_empty(): _label(_fit_title(I18n.t("Loading subtitle…" if loading else error), "", 0.34, 16), Vector3(0, y, 0.004), 16)
 
 func _immersive_subtitles() -> bool:
 	return _state.get("has_video", false) and int(_state.get("geometry", 0)) != 0
 
 func _subtitle_row(target: int, id: Variant, text: String, y: float) -> void:
 	_subtitle_ids[target] = id
-	_button(target, text, Vector2(0, y), Vector2(0.36, 0.055))
-	var button: Dictionary = _buttons.back()
-	var label: Label3D = button.node.get_child(0)
-	set_label_size(label, TEXT_BODY)
-	label.position.x = -0.16
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var button: Dictionary = cards.button(target, text, y)
 	if id is int and id == int(_state.get("secondary_subtitle_track", 0) if _state.get("subtitle_edit_secondary", false) else _state.get("subtitle_track", 0)) and not _state.get("listening_enabled", false):
 		button.base_color = SELECTED
 		_icon("check", Vector3(0.154, 0, 0.004), 0.029, ACCENT, button.node)
@@ -2243,6 +2385,7 @@ func _toggle_depth_slider() -> void:
 		_close_depth_slider()
 	else:
 		_depth_open = true
+		_audio_open = false
 		_subtitle_open = false
 		_mode_open = false
 		_volume_open = false
@@ -2414,8 +2557,10 @@ func _refresh_depth() -> void:
 		_depth_boost_fill.material_override.set_shader_parameter("surface_size", _depth_boost_fill.mesh.size)
 	for button in _buttons:
 		if button.target == DEPTH_BOOST:
-			button.base_color = SELECTED if _depth_boost else TILE
-			button.node.get_child(0).modulate = (WARNING if _depth_boost else UiTheme.color("label")) if button.enabled else MUTED
+			# Off, the boosted range is only offered: nothing is boosted yet.
+			var lit: bool = _depth_boost and (not cards.on() or bool(_state.get("depth_requested", false)))
+			button.base_color = SELECTED if lit else TILE
+			button.node.get_child(0).modulate = (WARNING if _depth_boost and not cards.on() else UiTheme.color("label")) if button.enabled else MUTED
 		if button.target == DEPTH_OFF:
 			button.enabled = _can_depth() and _state.get("depth_requested", false)
 			button.node.get_child(1).material_override.albedo_color = button.foreground if button.enabled else MUTED
@@ -2582,6 +2727,10 @@ func _plane_point(origin: Vector3, direction: Vector3, target: int = NONE) -> Va
 				break
 	return project_pointer(origin, direction, plane)
 
+func refresh_session_controls(force: bool = false) -> void:
+	super(force)
+	if quest_hybrid and device_status: quest_hybrid.sync_footer(self)
+
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	var pressed_target := int(ray_hit(origin, direction).get("target", -1)) if tracked else NONE
 	if tracked and screen_lock_ui.blocked(pressed_target, hand): return true
@@ -2599,7 +2748,8 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	if not held_by.is_empty() and held_by != hand and _clearing_slider(choices.capture.get("item", {})):
 		# The other hand's trigger brings the menu back for the rest of this hold.
 		_adjust_keep_menu = true; _sync_adjust_clear()
-	# A visible group header is navigation. Let it switch groups and dismiss the list in one press.
+	# A visible tab or group header is navigation: one press puts the open list away and goes there.
+	if choices.capture.is_empty() and not choices.opened.is_empty() and pressed_target in _tab_targets: choices.reset(); refresh()
 	var switch_group := choices.capture.is_empty() and not choices.opened.is_empty() and pressed_target in _group_headers
 	if not switch_group and choices.press(hand, origin, direction, tracked):
 		var item: Dictionary = choices.capture.get("item", {}) if choices.capture.get("hand", "") == hand and held_by.is_empty() else {}
@@ -2871,9 +3021,12 @@ func _draw_modes() -> void:
 	var names := ["Flat", "180°", "Fisheye", "360°"]
 	var icons := ["screen", "dome", "fisheye", "panorama"]
 	var projection_order := [0, 1, 3, 2]
+	# Both rows of the video panel start in one column.
+	var aligned: bool = cards.on() and native_control and half_choices
+	var first_x := -0.5 if paired_choice else -0.48
 	for column in projection_order.size():
 		var g: int = projection_order[column]
-		_mode_tile(MODE_PROJECTION + g, I18n.t(names[g]), icons[g], Vector2((-0.48 if native_control else -0.3) + column * 0.2, top + 0.075), projection == g, not fixed)
+		_mode_tile(MODE_PROJECTION + g, I18n.t(names[g]), icons[g], Vector2((first_x if aligned else -0.48 if native_control else -0.3) + column * 0.2, top + 0.075), projection == g, not fixed)
 	if chroma_control:
 		_decoration(Vector2(0.002, 0.08), Vector2(0.265, top + 0.075), Color(MUTED, 0.35))
 		_draw_passthrough_modes(top, chip_width, projection in [1, 2])
@@ -2882,7 +3035,7 @@ func _draw_modes() -> void:
 	var tb: bool = stereo and _state.get("top_bottom", false)
 	var half_layout: bool = stereo and _state.get("stereo_half", false)
 	var layouts_y := top - (0.04 if half_choices else 0.09)
-	var row_x := -0.5 if paired_choice else -0.4
+	var row_x := first_x if aligned else -0.5 if paired_choice else -0.4
 	_mode_tile(MODE_STEREO, "2D", "screen", Vector2(row_x, layouts_y), not stereo and not depth, not fixed)
 	_mode_tile(MODE_STEREO + 1, I18n.t("Native 3D" if fixed else "3D SBS"), "stereo", Vector2(row_x + 0.2, layouts_y), fixed or (stereo and not tb and not half_layout and not paired), not fixed)
 	_mode_tile(MODE_STEREO + 4, I18n.t("3D TB"), "stacked", Vector2(row_x + 0.6 if half_choices else 0.0, layouts_y), not fixed and tb and not half_layout, not fixed)
@@ -2905,7 +3058,7 @@ func _draw_modes() -> void:
 		var lens_y := layouts_y - 0.11 if half_choices else controls_y - 0.145
 		var lens_height := 0.06 if half_choices else 0.08
 		for i in LENS_FOVS.size():
-			_button(MODE_LENS + i, "%d°" % LENS_FOVS[i], Vector2(-0.4 + i * 0.2, lens_y), Vector2(0.18, lens_height))
+			_button(MODE_LENS + i, "%d°" % LENS_FOVS[i], Vector2((first_x if aligned else -0.4) + i * 0.2, lens_y), Vector2(0.18, lens_height))
 			if int(_state.get("fisheye_fov", 180)) == LENS_FOVS[i]:
 				_buttons.back().base_color = SELECTED
 	if chroma_on: _draw_chroma_panel(Vector2(extra / 2.0 + width / 2.0, centre_y + height / 2.0))
@@ -2986,6 +3139,10 @@ func _draw_reuse_mode(y: float) -> void:
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	caption.position.x = 0.39 # Fixed gap before the switch; longer translations extend left.
 	set_label_size(caption, TEXT_BODY)
+	if cards.on():
+		choices._switch_pill(button.node, 0.465, on)
+		_tips[MODE_REUSE] = I18n.t(_reuse_mode_hint())
+		return
 	var rail := _quad(Vector2(0.09, 0.038), Vector3(0.465, 0, 0.004), SELECTED if on else TILE, 13)
 	rail.material_override.set_shader_parameter("corner_radius", 0.019)
 	button.node.add_child(rail)
@@ -3001,165 +3158,139 @@ func _mode_tile(target: int, text: String, icon: String, centre: Vector2, curren
 		_buttons.back().base_color = SELECTED
 		if enabled:
 			_lit_modes[target] = true
+			if cards.on(): _style_face(_buttons.back().node, Finish.CURRENT_CHOICE)
 		else:
 			_buttons.back()["fixed_current"] = true
 			_buttons.back().node.get_child(0).modulate = _buttons.back().foreground
 			_buttons.back().node.get_child(1).material_override.albedo_color = ACCENT
 
-func _draw_playback_modes(top: float) -> void:
-	var title := _label(I18n.t("Playback mode"), Vector3(-0.51, top - 0.119, 0.004), TEXT_AUX)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+## One line of the five modes, icon before name.
+func _draw_playback_modes(y: float) -> void:
 	var current: String = _state.get("playback_mode", "single")
-	for index in PLAYBACK_MODES.size():
-		var mode: String = PLAYBACK_MODES[index]
-		if not _cast_allowed(mode): continue
-		var target := PLAYBACK_MODE_BUTTON + index
-		var centre := Vector2((index - 2) * 0.208, top - 0.196)
-		_button(target, I18n.t(PLAYBACK_NAMES[mode]), centre, Vector2(0.196, 0.096),
-			_enabled("loop"), PLAYBACK_MODE_ICONS[mode])
+	var shown := PLAYBACK_MODES.filter(func(mode: String) -> bool: return _cast_allowed(mode))
+	cards.plate(y)
+	var width: float = (cards.right - cards.left - cards.PAD) / shown.size()
+	for index in shown.size():
+		var mode: String = shown[index]
+		var target := PLAYBACK_MODE_BUTTON + PLAYBACK_MODES.find(mode)
+		_button(target, I18n.t(PLAYBACK_NAMES[mode]), Vector2(cards.left + cards.PAD * 0.5 + width * (index + 0.5), y), Vector2(width, 0.06), _enabled("loop"), PLAYBACK_MODE_ICONS[mode])
 		var button: Dictionary = _buttons.back()
-		_fit_caption(button, TEXT_BODY)
 		_tips[target] = I18n.t(PLAYBACK_MODE_TIPS[mode])
-		if mode == current:
-			button.base_color = SELECTED
-			_style_face(button.node, Finish.CURRENT_CHOICE)
-			_icon("check", Vector3(0.074, 0.025, 0.005), 0.026, ACCENT, button.node)
+		if mode == current: button.base_color = SELECTED
+		cards.lead_icon(button)
+	cards.segments(shown.size())
 
-## "More": picture, sound and info settings; the arrow returns to the bar.
 func _draw_panel() -> void:
 	_settings_drawn = _settings_key()
-	if section == 2 and not str(_state.get("error", "")).is_empty():
-		_draw_failure_panel()
-		return
 	if section == 2:
-		_draw_info_panel()
+		if str(_state.get("error", "")).is_empty(): _draw_info_panel()
+		else: _draw_failure_panel()
 		return
-	var operations: Array = OPERATIONS[section]
-	var tiles: Array = []
-	for index in operations.size():
-		var operation: String = operations[index]
-		if operation not in SWITCH_SETTINGS and not _cast_allowed(operation): continue
-		if section == 2 and not str(_state.get("error", "")).is_empty(): continue
-		if operation == "stereo_view" and not _state.get("stereo", false): continue
-		if section == 1 and operation in DEPTH_GROUP_SETTINGS: continue # under the 2D to 3D header
-		tiles.append(index)
-	var tile_rows := ceili(tiles.size() / 2.0)
-	var alpha_fps: bool = section == 1 and _enabled("alpha")
-	var depth_position_setting: bool = section == 1 and _cast_allowed(DepthPosition.KEY)
-	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.525 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
-	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
-	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format")))) if section == 1 else []
-	var depth_foreground_setting: bool = section == 1 and _cast_allowed(DepthForeground.KEY)
-	var depth_group: bool = depth_position_setting or depth_foreground_setting or not depth_rows.is_empty()
-	if depth_group: height += 0.085 + ((depth_rows.size() + (1 if depth_position_setting else 0) + (1 if depth_foreground_setting else 0)) * 0.085 if _depth_expanded else 0.0)
-	if alpha_fps and _alpha_expanded and _state.get("portrait_requested", false): height += 0.17
-	if alpha_fps and _state.get("flat_passthrough_requested", false): height += 0.17
-	var mode_height := PLAYBACK_MODE_ROW_HEIGHT if _cast_allowed("loop") else 0.0
-	var top := _settings_frame(height + mode_height)
-	_draw_settings_tabs(top - 0.055)
-	if mode_height > 0.0: _draw_playback_modes(top)
-	var y := top - 0.165 - mode_height
-	for shown in tiles.size():
-		var index: int = tiles[shown]
-		if index < 0: continue
-		var operation: String = operations[index]
-		_button(SETTINGS_TILE + index, _caption(operation), Vector2(-0.26 if shown % 2 == 0 else 0.26,
-			y - (shown / 2) * 0.105), Vector2(0.50, 0.09), _enabled(operation))
-		if section != 1:
-			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-			continue
-		var node: MeshInstance3D = _buttons.back().node
-		var value: Label3D = node.get_child(0)
-		set_label_size(value, TEXT_BODY)
-		value.position = Vector3(-0.155, -0.017, 0.004)
-		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var heading := _label(I18n.t(HEADINGS[index]), Vector3(-0.155, 0.02, 0.004), TEXT_AUX, node)
-		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		heading.modulate = MUTED
-		_icon(SETTING_ICONS[index], Vector3(-0.205, 0, 0.004), 0.034, MUTED, node)
-		var choice: Dictionary = _setting_choices(operation)
-		if not choice.is_empty():
-			_buttons.back().enabled = false
-			_style_face(node, Finish.FIELD)
-			value.text = ""
-			choices.field(node, choice, Vector2(0.055, -0.017), 0.36, 0.04)
-	y -= tile_rows * 0.105 + 0.02
-	if section == 1:
-		if _cast_allowed("playback_speed"):
-			_adjustment_row(453, "playback_speed", "Playback speed", Vector3(0.25, 3.0, 0.05), y)
-			_slider_tick(453, 1.0, "1×", y)
-		if depth_group:
-			y -= 0.085
-			_group_header(DEPTH_GROUP, "2D to 3D", _depth_expanded, y)
-		if depth_group and _depth_expanded:
-			for operation in depth_rows:
-				y -= 0.085
-				var title := _label(I18n.t(HEADINGS[OPERATIONS[1].find(operation)]), Vector3(-0.50, y, 0.004), TEXT_BODY)
-				title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-				var choice: Dictionary = _setting_choices(operation)
-				if choice.is_empty(): title.modulate = MUTED
-				else: choices.field(null, choice, Vector2(0.21, y), 0.46, 0.05)
-			if depth_position_setting:
-				y -= 0.085
-				_adjustment_row(DEPTH_POSITION, DepthPosition.KEY, DepthPosition.TITLE, DepthPosition.LIMITS, y)
-				_tips[DEPTH_POSITION] = I18n.t(DepthPosition.HINT)
-				_slider_tick(DEPTH_POSITION, 0, "0", y)
-			if depth_foreground_setting:
-				y -= 0.085
-				_adjustment_row(DEPTH_FOREGROUND, DepthForeground.KEY, DepthForeground.TITLE, DepthForeground.LIMITS, y)
-				_tips[DEPTH_FOREGROUND] = I18n.t(DepthForeground.HINT)
-				_slider_tick(DEPTH_FOREGROUND, 0, "0", y)
-		if alpha_fps:
-			y -= 0.085
-			_alpha_group_header(y)
-		if alpha_fps and _state.get("flat_passthrough_requested", false):
-			y -= 0.085
-			_adjustment_row(457, "portrait_distance", "Passthrough distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y)
-			y -= 0.085
-			_adjustment_row(PORTRAIT_SIZE, "portrait_scale", "Passthrough size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
-		if alpha_fps and _alpha_expanded:
-			y -= 0.085
-			_adjustment_row(454, "alpha_fps", "Alpha passthrough FPS limit", Vector3(10, 60, 1), y)
-			_slider_tick(454, 30, "30", y)
-			var hint := _label(I18n.t("Headset performance limits keep the cut-out a little behind the picture"), Vector3(-0.50, y - 0.038, 0.004), 12)
-			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			hint.modulate = MUTED
-			y -= 0.015
-			y -= 0.085
-			_adjustment_row(455, "alpha_feather", "Alpha feather", Vector3(0, 100, 1), y)
-			y -= 0.085
-			_adjustment_row(456, "alpha_shrink", "Alpha edge shrink", Vector3(0, 100, 1), y)
-			y -= 0.085
-			var interpolation := _label(I18n.t("Cut-out interpolation"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-			interpolation.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choices.field(null, {"key": "alpha_mask_blend", "value": _state.get("alpha_mask_blend", true),
-				"choices": [{"value": false, "label": "Off", "hint": preload("res://scripts/alpha_edge.gd").MASK_BLEND_OFF_HINT},
-					{"value": true, "label": "On", "hint": preload("res://scripts/alpha_edge.gd").MASK_BLEND_ON_HINT}]}, Vector2(0.21, y), 0.46, 0.05)
-			y -= 0.085
-			var matte := _label(I18n.t(MatteBackend.TITLE), Vector3(-0.50, y, 0.004), TEXT_BODY)
-			matte.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choices.field(null, MatteBackend.choice(str(_state.get(MatteBackend.KEY, MatteBackend.GPU))), Vector2(0.21, y), 0.46, 0.05)
-			y -= 0.085
-			var matte_model := _label(I18n.t(MatteModel.TITLE), Vector3(-0.50, y, 0.004), TEXT_BODY)
-			matte_model.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choices.field(null, MatteModel.choice(str(_state.get(MatteModel.KEY, MatteModel.LITE))), Vector2(0.21, y), 0.46, 0.05)
-			if _state.get("portrait_requested", false):
-				y -= 0.085
-				var anchor := _label(I18n.t("Automatic distance"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-				anchor.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-				choices.field(null, {"key": "portrait_auto", "value": _state.get("portrait_auto", false),
-					"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]}, Vector2(0.21, y), 0.46, 0.05)
-				y -= 0.085
-				var detail := _label(I18n.t("Detailed depth"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-				detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-				choices.field(null, {"key": "portrait_enhanced", "value": _state.get("portrait_enhanced", false),
-					"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]}, Vector2(0.21, y), 0.46, 0.05)
-		_refresh_adjustments()
-	_panel_status = _label(_status_text(), Vector3(0, POPUP_BOTTOM + 0.03, 0.004), TEXT_AUX)
+	match _settings_tab():
+		DEPTH_GROUP: _draw_depth_page()
+		ALPHA_GROUP: _draw_alpha_page()
+		_: _draw_playback_page()
+	_panel_status = _label(_status_text(), Vector3(0, POPUP_BOTTOM + 0.024, 0.004), TEXT_AUX)
 	_panel_status.modulate = MUTED
-	# Choice lists share this settings surface; keep them above the transport and below the tabs.
-	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
-	choices.finish()
+
+func _depth_operations() -> Array:
+	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
+	return DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format"))))
+
+func _has_depth_settings() -> bool:
+	return _cast_allowed(DepthPosition.KEY) or _cast_allowed(DepthForeground.KEY) or not _depth_operations().is_empty()
+
+## A setting of the playback settings as a row: what is short shares its line.
+func _operation_row(operation: String) -> Array:
+	var index: int = OPERATIONS[1].find(operation)
+	var choice := _setting_choices(operation)
+	var draw := func(y: float) -> void:
+		if choice.is_empty(): _field_row(HEADINGS[index], choice, y)
+		else: cards.setting(I18n.t(HEADINGS[index]), choice, y)
+	return [draw, 2]
+
+func _slider_row(target: int, key: String, title: String, span: Vector3, tick: float, caption: String, tip: String = "") -> Array:
+	return [func(y: float) -> void:
+		_adjustment_row(target, key, title, span, y)
+		_slider_tick(target, tick, caption, y)
+		if not tip.is_empty(): _tips[target] = I18n.t(tip), 1]
+
+## What is used while watching. The two effects with many rows each have a tab of their own.
+func _draw_playback_page() -> void:
+	var rows := []; var links := []
+	for operation: String in OPERATIONS[1]:
+		if operation in DEPTH_GROUP_SETTINGS or (operation not in SWITCH_SETTINGS and not _cast_allowed(operation)): continue
+		if operation == "stereo_view" and not _state.get("stereo", false): continue
+		if operation not in ["color_grade", "stereo_view"]:
+			rows.append(_operation_row(operation))
+			if operation == "seek_mode": rows.back()[1] = 1 # both of its choices stay on show
+			continue
+		var index: int = OPERATIONS[1].find(operation)
+		links.append([func(y: float) -> void: cards.link(SETTINGS_TILE + index, I18n.t(HEADINGS[index]), y, _caption(operation), "next", _enabled(operation)), 2])
+	rows = links + rows
+	if _cast_allowed("playback_speed"): rows.append(_slider_row(453, "playback_speed", "Playback speed", Vector3(0.25, 3.0, 0.05), 1.0, "1×"))
+	var y := _settings_page()
+	if _cast_allowed("loop"):
+		_draw_playback_modes(y)
+		cards.close()
+		y -= SETTINGS_ROW + cards.GAP
+	var first := y + SETTINGS_ROW * 0.5
+	cards.pitch = cards.fit_pitch(rows, first - POPUP_BOTTOM - 0.045, SETTINGS_ROW)
+	cards.flow(rows, first - cards.pitch * 0.5)
+	_finish_settings_page()
+
+func _draw_depth_page() -> void:
+	var rows := []; var lists := []; var wide := []
+	for operation: String in _depth_operations():
+		var choice := _setting_choices(operation)
+		if operation == "depth_render": wide.append([_operation_row(operation)[0], 1])
+		elif choice.is_empty() or not ChoiceFields.toggle_options(choice).is_empty(): rows.append(_operation_row(operation))
+		else: lists.append([func(y: float) -> void: cards.setting(I18n.t(HEADINGS[OPERATIONS[1].find(operation)]), choice.merged({"dropdown": true}, true), y), 2])
+	if rows.size() % 2 == 1 and not lists.is_empty(): rows[-1][1] = 1 # switches and lists keep to their own lines
+	rows = wide + rows + lists
+	if _cast_allowed(DepthPosition.KEY): rows.append(_slider_row(DEPTH_POSITION, DepthPosition.KEY, DepthPosition.TITLE, DepthPosition.LIMITS, 0, "0", DepthPosition.HINT))
+	if _cast_allowed(DepthForeground.KEY): rows.append(_slider_row(DEPTH_FOREGROUND, DepthForeground.KEY, DepthForeground.TITLE, DepthForeground.LIMITS, 0, "0", DepthForeground.HINT))
+	cards.flow(rows, _settings_page())
+	_finish_settings_page()
+
+## The cut-out's edge, then where it stands while it stands on its own: those rows come and go below the rest.
+func _draw_alpha_page() -> void:
+	if _alpha_tuning:
+		_draw_alpha_tuning()
+		return
+	var rows := []
+	rows.append([func(y: float) -> void: _adjustment_row(455, "alpha_feather", "Alpha feather", Vector3(0, 100, 1), y), 1])
+	rows.append([func(y: float) -> void: _adjustment_row(456, "alpha_shrink", "Alpha edge shrink", Vector3(0, 100, 1), y), 1])
+	const Edge := preload("res://scripts/alpha_edge.gd")
+	rows.append([func(y: float) -> void: _field_row("Cut-out interpolation", {"key": "alpha_mask_blend", "value": _state.get("alpha_mask_blend", true),
+		"choices": [{"value": false, "label": "Off", "hint": Edge.MASK_BLEND_OFF_HINT}, {"value": true, "label": "On", "hint": Edge.MASK_BLEND_ON_HINT}]}, y), 2])
+	rows.append([func(y: float) -> void: cards.link(ALPHA_TUNING, I18n.t("Rendering and performance"), y), 2])
+	if _state.get("flat_passthrough_requested", false):
+		rows.append([func(y: float) -> void: _adjustment_row(457, "portrait_distance", "Passthrough distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y), 1])
+		rows.append([func(y: float) -> void: _adjustment_row(PORTRAIT_SIZE, "portrait_scale", "Passthrough size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y), 1])
+	if _state.get("portrait_requested", false):
+		for setting in [["Automatic distance", "portrait_auto"], ["Detailed depth", "portrait_enhanced"]]:
+			rows.append([func(y: float) -> void: _field_row(setting[0], {"key": setting[1], "value": _state.get(setting[1], false),
+				"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]}, y), 2])
+	cards.flow(rows, _settings_page())
+	_finish_settings_page()
+
+func _draw_alpha_tuning() -> void:
+	var top := _settings_frame()
+	_settings_heading("Rendering and performance", top, ALPHA_TUNING)
+	cards.open(-0.51, 0.51, SETTINGS_ROW)
+	cards.flow([_slider_row(454, "alpha_fps", "Alpha passthrough FPS limit", Vector3(10, 60, 1), 30, "30", "Headset performance limits keep the cut-out a little behind the picture"),
+		[func(y: float) -> void: _field_row(MatteBackend.TITLE, MatteBackend.choice(str(_state.get(MatteBackend.KEY, MatteBackend.GPU))), y), 1],
+		[func(y: float) -> void: _field_row(MatteModel.TITLE, MatteModel.choice(str(_state.get(MatteModel.KEY, MatteModel.LITE))), y), 1]], top - SETTINGS_HEAD - SETTINGS_ROW * 0.5)
+	_finish_settings_page()
+
+## A setting with its choices, controlled like a row of the settings pages.
+func _field_row(title: String, choice: Dictionary, y: float) -> void:
+	if not choice.is_empty():
+		cards.setting(I18n.t(title), choice, y)
+		return
+	cards.plate(y)
+	cards.title(I18n.t(title), y).modulate = MUTED
 
 ## What the info page shows; the picture viewer's menu shows a picture's.
 func _info_page() -> Dictionary:
@@ -3170,7 +3301,7 @@ func _draw_info_panel() -> void:
 	_settings_drawn = _settings_key()
 	var page := _info_page()
 	var body := MediaInfoPage.body_height(page)
-	var top := _settings_frame(0.205 + body + 0.03)
+	var top := _settings_frame(maxf(SETTINGS_HEIGHT, 0.205 + body + 0.03))
 	_draw_settings_tabs(top - 0.055)
 	var left := -POPUP_WIDTH / 2 + 0.035
 	var name := _label(_fit_title(str(page.get("title", "")), "", POPUP_WIDTH - 0.17, 20), Vector3(left, top - 0.13, 0.004), 20)
@@ -3241,25 +3372,26 @@ func _error_text_height(text: String, logical_size: int) -> float:
 	return ui_font().get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, 0.98 / TEXT_PIXEL_SIZE,
 		logical_size * TEXT_RASTER_SCALE, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE).y * TEXT_PIXEL_SIZE
 
-## Picture quality mode leads the settings: its switch, then what it brings: sharpening (0 leaves the
-## rest on its own), super resolution for low-resolution sources and denoising.
+func _picture_switch(title: String, key: String, value: bool, hint: String, y: float, enabled: bool = true) -> Label3D:
+	cards.setting(I18n.t(title), {"key": key, "value": value, "switch": true, "choices": [], "hint": hint, "enabled": enabled}, y)
+	return cards.named
+
 func _picture_quality_switch(y: float) -> void:
-	var x := PICTURE_PANEL_X
 	var available: bool = _state.get("picture_quality_available", false)
 	var on: bool = available and _state.get("picture_quality", false)
-	var heading := _label(I18n.t("Picture quality mode"), Vector3(x - 0.33, y, 0.004), TEXT_BODY)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, {"key": "picture_quality", "value": on, "switch": true, "choices": [], "hint": PICTURE_QUALITY_HINT}, Vector2(x + 0.29, y), 0.09, 0.05)
+	_picture_switch("Picture quality mode", "picture_quality", on, PICTURE_QUALITY_HINT, y, available)
 	if not available:
 		var toggle: Dictionary = _buttons.back()
 		toggle.enabled = false
 		toggle["hover_disabled"] = true
 		_tips[toggle.target] = I18n.t(PICTURE_QUALITY_BLOCKERS.get(str(_state.get("picture_quality_blocker", "")), PICTURE_QUALITY_BLOCKERS.source))
 
-func _picture_quality_rows(y: float) -> void:
+## The rows of each tab, for cards.flow.
+func _picture_quality_rows() -> Array:
 	var on: bool = _state.get("picture_quality_available", false) and _state.get("picture_quality", false)
-	_adjustment_row(PICTURE_SHARPNESS, "picture_sharpness", "Sharpness", Vector3(0, 200, 5), y)
-	if not on: _lock_row(PICTURE_SHARPNESS, y)
+	var rows := [[func(y: float) -> void:
+		_adjustment_row(PICTURE_SHARPNESS, "picture_sharpness", "Sharpness", Vector3(0, 200, 5), y)
+		if not on: _lock_row(PICTURE_SHARPNESS), 1]]
 	var fits: bool = _state.get("picture_upscale_available", true)
 	var sizes: Dictionary = _state.get("picture_upscale_sizes", {})
 	var source: Vector2i = sizes.get("source", Vector2i.ZERO)
@@ -3273,19 +3405,22 @@ func _picture_quality_rows(y: float) -> void:
 	var full := I18n.t(PICTURE_UPSCALE_FULL[bool(sizes.get("vr", false))]) % [source.x, source.y] if on and not fits else ""
 	# Anime4K enlarges and cleans the picture in their place.
 	var replaced := I18n.t(PICTURE_ANIME4K_REPLACES) if on and _anime4k_on() else ""
-	_picture_choice_row("Super resolution", "picture_upscale", 0 if stopped else int(_state.get("picture_upscale", 0)), levels, y - 0.064, on,
-		replaced if not replaced.is_empty() else full)
-	_picture_choice_row("Denoise", "picture_denoise", int(_state.get("picture_denoise", 0)),
+	rows.append(_picture_choice("Super resolution", "picture_upscale", 0 if stopped else int(_state.get("picture_upscale", 0)), levels, on,
+		replaced if not replaced.is_empty() else full))
+	rows.append(_picture_choice("Denoise", "picture_denoise", int(_state.get("picture_denoise", 0)),
 		[{"value": 0, "label": "Off"}, {"value": 1, "label": "Low"}, {"value": 2, "label": "Medium"}, {"value": 3, "label": "High"}].map(
-			func(option): option["hint"] = PICTURE_DENOISE_HINT; return option), y - 0.128, on, replaced)
+			func(option): option["hint"] = PICTURE_DENOISE_HINT; return option), on, replaced))
 	var blocker := str(_state.get("picture_interpolation_blocker", ""))
 	# Stopped for the load, it shows off and stays open: turned on again (after easing the load), it retries.
 	var hint := PICTURE_INTERPOLATION_STOPPED if blocker == "load" else PICTURE_INTERPOLATION_HINT
-	_picture_choice_row("Frame interpolation (Beta)", "picture_interpolation", 1 if _state.get("picture_interpolation", false) and blocker.is_empty() else 0,
+	rows.append(_picture_choice("Frame interpolation (Beta)", "picture_interpolation", 1 if _state.get("picture_interpolation", false) and blocker.is_empty() else 0,
 		[{"value": 0, "label": "Off", "hint": hint}, {"value": 1, "label": "On", "hint": hint}],
-		y - 0.192, on, I18n.t(PICTURE_INTERPOLATION_BLOCKERS[blocker]) if on and blocker != "load" and PICTURE_INTERPOLATION_BLOCKERS.has(blocker) else "")
+		on, I18n.t(PICTURE_INTERPOLATION_BLOCKERS[blocker]) if on and blocker != "load" and PICTURE_INTERPOLATION_BLOCKERS.has(blocker) else ""))
 	if _show_interpolation_caption():
-		_interpolation_label = _label(_interpolation_caption(), Vector3(PICTURE_PANEL_X, y - 0.243, 0.004), TEXT_BODY)
+		rows.append([func(y: float) -> void:
+			_interpolation_label = _label(_interpolation_caption(), Vector3(cards.left + cards.PAD, y - 0.002, 0.004), TEXT_AUX)
+			_interpolation_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT, 1, 0.040])
+	return rows
 
 func _show_interpolation_caption() -> bool:
 	return _state.get("picture_quality_available", false) and _state.get("picture_quality", false) \
@@ -3302,117 +3437,101 @@ func _anime4k_on() -> bool:
 func _mono_on() -> bool:
 	return _state.get("picture_mono", false) and _state.get("picture_quality_available", false) and _state.get("picture_quality", false)
 
-## The plugins tab: Anime4K, then monochrome film beneath it.
-func _picture_plugin_rows(y: float) -> void:
-	_picture_anime4k_rows(y)
-	_picture_mono_rows(y - (0.192 if _state.get("picture_anime4k", false) else 0.064))
+## The plugins tab: Anime4K, then monochrome film beneath it, each with its two choices while it is on.
+func _picture_plugin_rows() -> Array:
+	return _picture_anime4k_rows() + _picture_mono_rows()
 
-## Monochrome film's switch; while it is on, its style and grain beneath it. It runs wherever the mode does.
-func _picture_mono_rows(y: float) -> void:
-	var x := PICTURE_PANEL_X
+## Monochrome film's switch, its style and grain. It runs wherever the mode does.
+func _picture_mono_rows() -> Array:
 	var on: bool = _state.get("picture_quality_available", false) and _state.get("picture_quality", false)
 	var enabled: bool = _state.get("picture_mono", false)
-	var heading := _label(I18n.t("Monochrome film"), Vector3(x - 0.33, y, 0.004), TEXT_BODY)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, {"key": "picture_mono", "value": enabled, "switch": true, "choices": [], "hint": PICTURE_MONO_HINT}, Vector2(x + 0.29, y), 0.09, 0.05)
-	if not on:
-		var toggle: Dictionary = _buttons.back()
-		toggle.enabled = false
-		toggle["hover_disabled"] = true
-		_tips[toggle.target] = I18n.t(PICTURE_LOCKED_HINT)
-		heading.modulate = MUTED
-	if not enabled: return
-	_picture_choice_row("Style", "picture_mono_style", int(_state.get("picture_mono_style", 0)), range(PICTURE_MONO_STYLES.size()).map(
-		func(index): return {"value": index, "label": PICTURE_MONO_STYLES[index], "hint": PICTURE_MONO_STYLE_HINTS[index]}), y - 0.064, on, "")
-	_picture_choice_row("Grain", "picture_mono_grain", int(_state.get("picture_mono_grain", 1)), range(PICTURE_MONO_GRAINS.size()).map(
-		func(index): return {"value": index, "label": PICTURE_MONO_GRAINS[index], "hint": PICTURE_MONO_GRAIN_HINT}), y - 0.128, on, "")
+	var rows := [[func(y: float) -> void:
+		var heading := _picture_switch("Monochrome film", "picture_mono", enabled, PICTURE_MONO_HINT, y, on)
+		if on: return
+		_grey_choice(_buttons.back(), I18n.t(PICTURE_LOCKED_HINT))
+		heading.modulate = MUTED, 1]]
+	if not enabled: return rows
+	rows.append(_picture_choice("Style", "picture_mono_style", int(_state.get("picture_mono_style", 0)), range(PICTURE_MONO_STYLES.size()).map(
+		func(index): return {"value": index, "label": PICTURE_MONO_STYLES[index], "hint": PICTURE_MONO_STYLE_HINTS[index]}), on, "", 2))
+	rows.append(_picture_choice("Grain", "picture_mono_grain", int(_state.get("picture_mono_grain", 1)), range(PICTURE_MONO_GRAINS.size()).map(
+		func(index): return {"value": index, "label": PICTURE_MONO_GRAINS[index], "hint": PICTURE_MONO_GRAIN_HINT}), on, "", 2))
+	return rows
 
-## Anime4K's switch; while it is on, its mode and level beneath it. A level too heavy for this video's
-## resolution is greyed with that reason; the rows are when it cannot run on this video.
-func _picture_anime4k_rows(y: float) -> void:
-	var x := PICTURE_PANEL_X
+## Anime4K's switch, its mode and level. A level too heavy for this video's resolution is greyed with
+## that reason; the rows are when it cannot run on this video.
+func _picture_anime4k_rows() -> Array:
 	var on: bool = _state.get("picture_quality_available", false) and _state.get("picture_quality", false)
 	var enabled: bool = _state.get("picture_anime4k", false)
 	var blocker := str(_state.get("picture_anime4k_blocker", ""))
 	var unavailable := I18n.t(PICTURE_ANIME4K_BLOCKERS[blocker]) if on and PICTURE_ANIME4K_BLOCKERS.has(blocker) else ""
-	var heading := _label(I18n.t("Anime4K"), Vector3(x - 0.33, y, 0.004), TEXT_BODY)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, {"key": "picture_anime4k", "value": enabled, "switch": true, "choices": [], "hint": PICTURE_ANIME4K_HINT}, Vector2(x + 0.29, y), 0.09, 0.05)
-	var toggle: Dictionary = _buttons.back()
-	if not on:
-		toggle.enabled = false
-		toggle["hover_disabled"] = true
-		_tips[toggle.target] = I18n.t(PICTURE_LOCKED_HINT)
-		heading.modulate = MUTED
-	elif not unavailable.is_empty() and not enabled:
-		_grey_choice(toggle, unavailable)
-		heading.modulate = MUTED
-	if not enabled: return
-	var first := _buttons.size()
-	_picture_choice_row("Mode", "picture_anime4k_mode", int(_state.get("picture_anime4k_mode", 1)), range(PICTURE_ANIME4K_MODES.size()).map(
-		func(index): return {"value": index + 1, "label": PICTURE_ANIME4K_MODES[index], "hint": PICTURE_ANIME4K_HINTS[index]}), y - 0.064, on, unavailable)
-	if on and unavailable.is_empty() and blocker == "c_size": _grey_choice(_buttons[first + 2], I18n.t(PICTURE_ANIME4K_C_SIZE))
-	first = _buttons.size()
-	_picture_choice_row("Level", "picture_anime4k_tier", int(_state.get("picture_anime4k_tier", 1)), range(PICTURE_ANIME4K_TIERS.size()).map(
-		func(tier): return {"value": tier, "label": PICTURE_ANIME4K_TIERS[tier], "hint": PICTURE_ANIME4K_TIER_HINT}), y - 0.128, on, unavailable)
-	if not on or not unavailable.is_empty(): return
+	var rows := [[func(y: float) -> void:
+		var heading := _picture_switch("Anime4K", "picture_anime4k", enabled, PICTURE_ANIME4K_HINT, y, on and (enabled or unavailable.is_empty()))
+		if on and (enabled or unavailable.is_empty()): return
+		_grey_choice(_buttons.back(), I18n.t(PICTURE_LOCKED_HINT) if not on else unavailable)
+		heading.modulate = MUTED, 1]]
+	if not enabled: return rows
+	var usable := on and unavailable.is_empty()
 	var tiers: Array = _state.get("picture_anime4k_tiers", [])
-	for tier in mini(tiers.size(), PICTURE_ANIME4K_TIERS.size()):
-		if not tiers[tier]: _grey_choice(_buttons[first + tier], I18n.t(PICTURE_ANIME4K_TOO_HEAVY))
+	rows.append(_picture_choice("Mode", "picture_anime4k_mode", int(_state.get("picture_anime4k_mode", 1)), range(PICTURE_ANIME4K_MODES.size()).map(
+		func(index): return {"value": index + 1, "label": PICTURE_ANIME4K_MODES[index], "hint": PICTURE_ANIME4K_HINTS[index]}), on, unavailable, 2,
+		{2: I18n.t(PICTURE_ANIME4K_C_SIZE)} if usable and blocker == "c_size" else {}))
+	var heavy := {}
+	if usable:
+		for tier in mini(tiers.size(), PICTURE_ANIME4K_TIERS.size()):
+			if not tiers[tier]: heavy[tier] = I18n.t(PICTURE_ANIME4K_TOO_HEAVY)
+	rows.append(_picture_choice("Level", "picture_anime4k_tier", int(_state.get("picture_anime4k_tier", 1)), range(PICTURE_ANIME4K_TIERS.size()).map(
+		func(tier): return {"value": tier, "label": PICTURE_ANIME4K_TIERS[tier], "hint": PICTURE_ANIME4K_TIER_HINT}), on, unavailable, 2, heavy))
+	return rows
 
 ## One option of a choice row greyed, with its reason as the tooltip.
 func _grey_choice(button: Dictionary, reason: String) -> void:
 	button.enabled = false
 	button["hover_disabled"] = true
+	quiet(button)
 	_tips[button.target] = reason
 
-## One of the mode's choices in a row: locked with the mode off, and greyed with a reason (unavailable)
-## when this video has no use for it.
-func _picture_choice_row(title: String, key: String, value: int, options: Array, y: float, on: bool, unavailable: String) -> void:
-	var x := PICTURE_PANEL_X
-	var heading := _label(_fit_title(I18n.t(title), "", 0.23, TEXT_AUX), Vector3(x - 0.33, y, 0.004), TEXT_AUX)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var first := _buttons.size()
-	choices.field(null, {"key": key, "value": value, "compact": true, "choices": options}, Vector2(x + 0.14, y), 0.42, 0.05)
-	if on and unavailable.is_empty(): return
-	for index in range(first, _buttons.size()):
-		var button: Dictionary = _buttons[index]
-		button.enabled = false
-		button["hover_disabled"] = true
-		_tips[button.target] = I18n.t(PICTURE_LOCKED_HINT) if not on else unavailable
-	if not on:
-		heading.modulate = MUTED
-		_icon("lock", Vector3(_slider_geometry().reset_x, y, 0.006), 0.028, MUTED)
+## The words and icons of a control that waits for something else.
+func quiet(button: Dictionary) -> void:
+	for child in button.node.get_children():
+		if child is Label3D: child.modulate = MUTED
+		elif child is MeshInstance3D and child.material_override is StandardMaterial3D: child.material_override.albedo_color = Color(MUTED, 0.6)
+
+## One of the mode's choices as a row for cards.flow: locked with the mode off, and greyed with a
+## reason (unavailable) when this video has no use for it. [refused] greys single choices, by index.
+func _picture_choice(title: String, key: String, value: int, options: Array, on: bool, unavailable: String, columns: int = 1, refused: Dictionary = {}) -> Array:
+	for index in refused: options[index].merge({"disabled": true, "hint": refused[index]}, true)
+	return [func(y: float) -> void:
+		var first := _buttons.size()
+		var usable := on and unavailable.is_empty()
+		cards.setting(I18n.t(title), {"key": key, "value": value, "choices": options, "enabled": usable}, y)
+		if usable: return
+		for button in _buttons.slice(first): _grey_choice(button, I18n.t(PICTURE_LOCKED_HINT) if not on else unavailable)
+		if on: cards.named.modulate = MUTED
+		else: cards.lock(cards.named), columns]
 
 ## A slider that waits for picture quality mode: its value stays on show, without a knob to take.
-func _lock_row(target: int, y: float, reason: String = PICTURE_LOCKED_HINT) -> void:
+func _lock_row(target: int, reason: String = PICTURE_LOCKED_HINT) -> void:
 	var row: Dictionary = _adjust_rows[target]
 	row.button.enabled = false
 	row.button["hover_disabled"] = true
 	row.knob.visible = false
 	row.label.modulate = MUTED
+	row.fill.material_override.set_shader_parameter("surface_color", MUTED)
+	cards.lock(row.heading, row)
 	_tips[target] = I18n.t(reason)
-	# The lock takes the reset's place: a locked slider has nothing to reset.
 	if row.has("reset"):
 		row.reset.enabled = false
 		row.reset.node.visible = false
-	_icon("lock", Vector3(_slider_geometry().reset_x, y, 0.006), 0.028, MUTED)
 
 func _grade_locked(key: String) -> bool:
 	return key in EYE_BUFFER_GRADES and _state.get("grade_curves_locked", false)
 
-## The photo menu's own row for it; the player shows it as a settings tile.
-func _keep_background_row(y: float) -> void:
-	var heading := _label(I18n.t("Keep background during passthrough"), Vector3(-0.475, y, 0.004), TEXT_BODY)
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, _setting_choices("alpha_keep_background"), Vector2(0.215, y), 0.52, 0.065)
-
-func _alpha_group_header(y: float) -> void:
-	_group_header(ALPHA_GROUP, "AI portrait passthrough (Alpha)", _alpha_expanded, y)
-
 ## A row that folds the settings beneath it.
 func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = [], width: float = 1.02, brief: String = "") -> void:
 	_group_headers.append(target)
+	if cards.on():
+		cards.link(target, I18n.t(title), y, " · ".join(preview_keys.map(func(key: String) -> String: return I18n.t(key))), "next", true, icon)
+		return
 	var edge := width / 2
 	_button(target, "", Vector2(0, y), Vector2(width, 0.06))
 	var node: MeshInstance3D = _buttons.back().node
@@ -3442,17 +3561,17 @@ func _choice_tile(target: int) -> bool:
 
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
-		_state.get("portrait_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
+		_state.get("portrait_requested", false), _state.get("alpha_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
 		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("grip_stereo_axis", "stereo_size"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
-		_state.get("recenter_with_head", false),
+		_state.get("recenter_with_head", false), _state.get("insta360_steady_available", false), _state.get("insta360_steady", true),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("grip_rotation", false),
 		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false), trim_panel.key(),
-		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
+		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _alpha_tuning, _depth_expanded,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
 		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
 		_state.get("picture_interpolation", false), _state.get("picture_interpolation_blocker", ""),
@@ -3721,15 +3840,10 @@ func _activate(target: int) -> void:
 		elif PipControls.active_slots(_state).has(target - PIP_COUNT): action_requested.emit("pip_slot_%d" % (target - PIP_COUNT))
 		refresh(); return
 	_pip_open = false
-	# One group open at a time: both open grew the panel past 3 m, too tall for its menu layer's
-	# fixed pixels, and blurred the text.
-	if target == ALPHA_GROUP:
-		_alpha_expanded = not _alpha_expanded
-		if _alpha_expanded: _depth_expanded = false
-		refresh(); return
-	if target == DEPTH_GROUP:
-		_depth_expanded = not _depth_expanded
-		if _depth_expanded: _alpha_expanded = false
+	if target in [ALPHA_GROUP, DEPTH_GROUP]:
+		_open_settings_tab(target); return
+	if target == ALPHA_TUNING:
+		choices.reset(); _alpha_tuning = not _alpha_tuning
 		refresh(); return
 	if target == SPACE_LOCK:
 		action_requested.emit("space_lock"); return
@@ -3765,7 +3879,7 @@ func _activate(target: int) -> void:
 		refresh()
 		return
 	if target == FAVORITE:
-		favorite_requested.emit(); refresh_values(); return
+		favorite_requested.emit(); _refresh_action(); return
 	if target == ERROR_OPEN and not str(_state.get("error", "")).is_empty():
 		show_playback_error()
 		return
@@ -3808,18 +3922,8 @@ func _activate(target: int) -> void:
 		if target in [11, SETTINGS_CLOSE]:
 			return
 	if target in [11, 12, PLAYBACK_SETTINGS, SCREEN_SETTINGS]:
-		trim_panel.cancel()
-		_failure_open = false
-		_error_details_open = false
-		_finish_adjustment()
-		choices.reset()
-		_subtitle_open = false; _mode_open = false; _volume_open = false
-		_close_depth_slider()
-		# The bar's settings button opens Playback.
-		section = 2 if target == 12 else 1
-		if target == SCREEN_SETTINGS and _adjustment != "screen": _expanded_screen_group = SCREEN_PLACEMENT_GROUP
-		_adjustment = "screen" if target == SCREEN_SETTINGS else ""
-		refresh()
+		# The bar's button returns to the tab it was left on.
+		_open_settings_tab(target if target != 11 else _settings_left if _settings_tabs().any(func(tab: Array) -> bool: return tab[0] == _settings_left) else PLAYBACK_SETTINGS)
 		return
 	if section == 0 and target == DiscPanel.BUTTON:
 		_audio_open = false; _subtitle_open = false; _mode_open = false; _volume_open = false; _volume_hand = ""
@@ -3897,18 +4001,17 @@ func _activate(target: int) -> void:
 			return
 		if _subtitle_appearance_open and target in _group_headers:
 			choices.reset()
-			_subtitle_section = 0 if _subtitle_section == target else target
+			_subtitle_section = SUBTITLE_COMMON if _subtitle_section == target else target
 			refresh(); return
 		if _subtitle_detail == "search" and search_panel.activate(target): return
-		if target in [SUBTITLE_LISTENING, SUBTITLE_NARRATION, SUBTITLE_APPEARANCE, SUBTITLE_DETAIL_CLOSE, SubtitleSearchPanel.ENTRY]:
-			var group: String = {SUBTITLE_LISTENING: "listening", SUBTITLE_NARRATION: "narration", SUBTITLE_APPEARANCE: "appearance", SUBTITLE_DETAIL_CLOSE: "", SubtitleSearchPanel.ENTRY: "search"}[target]
-			if not group.is_empty() and not _subtitle_groups().any(func(item): return item.group == group and item.enabled): return
-			_set_subtitle_detail("" if _subtitle_detail_group() == group else group)
+		if target in [SUBTITLE_LISTENING, SUBTITLE_NARRATION, SUBTITLE_APPEARANCE, SubtitleSearchPanel.ENTRY]:
+			var group: String = {SUBTITLE_LISTENING: "listening", SUBTITLE_NARRATION: "narration", SUBTITLE_APPEARANCE: "appearance", SubtitleSearchPanel.ENTRY: "search"}[target]
+			if group == _subtitle_detail_group() or not _subtitle_groups().any(func(item): return item.group == group and item.enabled): return
+			_set_subtitle_detail(group)
 			refresh(); return
 		if target == SUBTITLE_FILES:
 			if not _has_other_subtitles(): return
 			_subtitle_files_open = not _subtitle_files_open
-			_set_subtitle_detail("")
 			refresh(); return
 		if target == SUBTITLE_FILES_RETRY:
 			subtitle_files_requested.emit(); refresh(); return
@@ -4007,7 +4110,7 @@ func _activate(target: int) -> void:
 			if section == 0 and operation == "stop":
 				refresh()
 			else:
-				refresh_values()
+				_refresh_action()
 
 ## Only the compact floating row gets extra ray tolerance; meshes stay unchanged.
 ## Expanded music controls and panel controls keep their own tighter spacing.
@@ -4086,12 +4189,17 @@ func _update_highlights() -> void:
 	for button in _buttons:
 		if button.target == 110:
 			var active: bool = button.enabled and (int(_state.get("subtitle_track", 0)) != 0 or _state.get("listening_enabled", false))
-			button.node.get_child(1).material_override.albedo_color = (WARNING if str(_state.get("narration_status", "")) in ["model_missing", "model_error", "timeline_error", "speech_error", "line_missing"] else ACCENT) if _narration_on() or active else (button.foreground if button.enabled else MUTED)
+			_state_ink(button, (WARNING if str(_state.get("narration_status", "")) in ["model_missing", "model_error", "timeline_error", "speech_error", "line_missing"] else ACCENT) if _narration_on() or active else (button.foreground if button.enabled else MUTED))
 		if button.target == _depth_icon_target() and button.enabled:
 			var active: bool = _state.get("depth_requested", false) or _state.get("native_stereo", false)
-			button.node.get_child(1).material_override.albedo_color = ACCENT if active else button.foreground
+			_state_ink(button, ACCENT if active else button.foreground)
 		if button.target == 111:
-			button.node.get_child(1).material_override.albedo_color = ACCENT if _audio_open else (button.foreground if button.enabled else MUTED)
+			_state_ink(button, ACCENT if _audio_open else (button.foreground if button.enabled else MUTED))
+
+func _state_ink(button: Dictionary, ink: Color) -> void:
+	var icon: MeshInstance3D = button.node.get_child(1)
+	icon.set_meta("own_ink", true)
+	icon.material_override.albedo_color = _ink_over(button, ink)
 
 ## A caption set to [size], scaled down just enough to keep the usual padding when a translation
 ## runs longer than its button (Japanese "Reset page").
@@ -4103,6 +4211,7 @@ func _fit_caption(button: Dictionary, size: int) -> void:
 	if width > room: caption.pixel_size *= room / width
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
+	if button.has("card_row") and not button.enabled: return button.base_color
 	var hovered: bool = _hover.values().has(button.target)
 	# A current choice that cannot be pressed keeps its selected colour: neither dimmed nor hovered.
 	if button.get("fixed_current", false): return button.base_color
@@ -4226,8 +4335,7 @@ func _status_text() -> String:
 	if section == 1:
 		if _state.get("depth_text_protection", true) and not str(_state.get("text_protection_error", "")).is_empty(): return I18n.t("3D text protection unavailable")
 		if not str(_state.get("portrait_depth_status", "")).is_empty(): return str(_state.portrait_depth_status)
-		return "%d%% · %s · %s %s" % [int(_state.get("volume", 100)), I18n.t("Muted" if _state.get("muted", false) else "Sound on"),
-			I18n.t("Subtitles"), _subtitle_name()]
+		return _playback_summary()
 	# A model's first use on this install compiles it first, a much longer wait than later starts.
 	var first_use: bool = _state.get("model_cold", false)
 	if _state.get("alpha_requested", false): return I18n.t("Alpha on" if _state.get("alpha_enabled", false) else ("First use: preparing the model" if first_use else "Preparing Alpha"))
@@ -4235,6 +4343,10 @@ func _status_text() -> String:
 		if not str(_state.get("depth_error", "")).is_empty(): return I18n.t("3D unavailable")
 		return I18n.t("3D on" if _state.get("depth_enabled", false) else ("First use: preparing the model" if first_use else "Preparing 3D"))
 	return I18n.t(str(_state.get("playback_state", "Ready")).capitalize())
+
+func _playback_summary() -> String:
+	return "%d%% · %s · %s %s" % [int(_state.get("volume", 100)), I18n.t("Muted" if _state.get("muted", false) else "Sound on"),
+		I18n.t("Subtitles"), _subtitle_name()]
 
 func _subtitle_name() -> String:
 	if _state.get("listening_enabled", false): return I18n.t("Live captions")
@@ -4337,7 +4449,7 @@ func _menu_hold() -> Dictionary:
 	for button in _buttons:
 		var target := int(button.target)
 		var item: Dictionary = choices.targets.get(target, {})
-		if (_choice_hold.key == "grade_preset" and _grade_preset_target(target)) or (item.get("kind", "") == "choose" and item.get("key", "") == _choice_hold.key):
+		if (_choice_hold.key == "grade_preset" and _grade_preset_target(target)) or (item.get("kind", "") in ["choose", "open"] and item.get("key", "") == _choice_hold.key): # its options, or the field its list closed into
 			keep.append(button.node)
 	return {"hand": _choice_hold.hand, "keep": keep} if not keep.is_empty() else {}
 
@@ -4395,15 +4507,30 @@ func _restore_after_adjustment() -> void:
 
 ## The settings gear opens the Playback tab.
 func _draw_settings_tabs(y: float) -> void:
-	var tabs := [{"id": PLAYBACK_SETTINGS, "text": "Playback"}, {"id": SCREEN_SETTINGS, "text": "Screen"}, {"id": 12, "text": "Info"}]
-	for index in tabs.size():
-		var tab: Dictionary = tabs[index]
-		_button(tab.id, I18n.t(tab.text), Vector2(-0.31 + index * 0.27, y), Vector2(0.25, 0.058))
-		set_label_size(_buttons.back().node.get_child(0), 18)
-		if (tab.id == SCREEN_SETTINGS and _adjustment == "screen") or (tab.id == PLAYBACK_SETTINGS and section == 1 and _adjustment.is_empty()) or (tab.id == 12 and section == 2):
-			_buttons.back().base_color = SELECTED
-		_tab_face(_buttons.back().base_color == SELECTED)
+	_tab_strip(_settings_tabs().map(func(tab: Array) -> Array: return [tab[0], tab[1], tab[0] == _settings_tab(), true]), -0.51, 0.425, y)
+	for button in _buttons:
+		if button.target not in [DEPTH_GROUP, ALPHA_GROUP]: continue
+		var running: bool = _state.get("depth_requested", false) if button.target == DEPTH_GROUP else _alpha_running()
+		_tab_dot(button, running)
+		_tips[button.target] = I18n.t("2D to 3D" if button.target == DEPTH_GROUP else "AI passthrough") + " · " + I18n.t("On" if running else "Off")
 	_glyph(SETTINGS_CLOSE, "close", Vector2(0.47, y), 0.055, true, I18n.t("Close"))
+
+func _alpha_running() -> bool:
+	return _state.get("alpha_requested", false) or _state.get("portrait_requested", false)
+
+## Opens a page of rows under the tabs; returns the height of its first line.
+func _settings_page() -> float:
+	var top := _settings_frame()
+	_draw_settings_tabs(top - 0.055)
+	cards.open(-0.51, 0.51, SETTINGS_ROW)
+	return top - SETTINGS_HEAD - SETTINGS_ROW * 0.5
+
+func _finish_settings_page() -> void:
+	cards.close()
+	_refresh_adjustments()
+	# Choice lists share this settings surface; keep them on it.
+	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, POPUP_BOTTOM + SETTINGS_HEIGHT - 0.01)
+	choices.finish()
 
 func _slider_tick(target: int, value: float, label: String, y: float) -> void:
 	var row: Dictionary = _adjust_rows[target]
@@ -4411,6 +4538,10 @@ func _slider_tick(target: int, value: float, label: String, y: float) -> void:
 	var x: float = row.left + fraction * row.width
 	var tick := _decoration(Vector2(0.003, 0.02), Vector2(x, y), UiTheme.color("knob"))
 	_style_slider_marker(tick)
+	if cards.on():
+		# The value is on the row; only words name what an end of the track means.
+		if not label.lstrip("+-−").left(1).is_valid_int(): _label(label, Vector3(x, y + 0.023, 0.004), 14).modulate = MUTED
+		return
 	_label(label, Vector3(x, y + 0.03, 0.004), 11)
 
 func _draw_screen_settings() -> void:
@@ -4419,37 +4550,49 @@ func _draw_screen_settings() -> void:
 		trim_panel.draw()
 		return
 	if not _state.get("has_video", false):
-		var top := _settings_frame(0.24)
-		_draw_settings_tabs(top - 0.055)
-		_draw_screen_rotation(top - 0.16, false)
-		_refresh_adjustments()
-		choices.finish()
+		_draw_screen_rotation(_settings_page(), false)
+		_finish_settings_page()
 		return
 	var immersive := int(_state.get("geometry", 0)) != 0
-	var groups := _immersive_screen_groups() if immersive else _flat_screen_groups()
-	# A source/scene change can remove the active group. Respect an explicit collapse.
-	if _expanded_screen_group != 0 and not groups.has(_expanded_screen_group):
-		_expanded_screen_group = groups.keys().front()
-	var height := 0.24 + groups.size() * 0.08
-	if groups.has(_expanded_screen_group): height += groups[_expanded_screen_group].height
-	var top := _settings_frame(height)
-	_draw_settings_tabs(top - 0.055)
-	var y := top - 0.15
-	if not immersive:
-		screen_lock_ui.row(y)
-		y -= 0.08
-	for target in groups:
+	_draw_screen_page(_immersive_screen_groups() if immersive else _flat_screen_groups(), immersive)
+
+## Placement is on the first page, every other group opens a page of its own.
+func _draw_screen_page(groups: Dictionary, immersive: bool) -> void:
+	var main: int = VR_VIEW_GROUP if immersive else SCREEN_PLACEMENT_GROUP
+	if _expanded_screen_group != main and groups.has(_expanded_screen_group):
+		var group: Dictionary = groups[_expanded_screen_group]
+		var page_top := _settings_frame() # as high as the tabs it came from: the way back stays put
+		_settings_heading(group.title, page_top, _expanded_screen_group)
+		if not immersive: screen_lock_ui.header(Vector2(cards.right - 0.114, page_top - 0.055))
+		cards.open(-0.51, 0.51, SCREEN_ROW)
+		group.draw.call(page_top - SETTINGS_HEAD - SCREEN_ROW * 0.5)
+		_finish_settings_page()
+		return
+	var rows := []
+	if not immersive: rows.append([screen_lock_ui.row, 2])
+	if groups.has(main): rows.append_array(groups[main].rows)
+	# The pages behind this one stay at the panel's foot, however many rows the screen has.
+	var foot := POPUP_BOTTOM + 0.024 + SETTINGS_ROW * 0.5
+	var first := _settings_page() + SETTINGS_ROW * 0.5
+	cards.pitch = cards.fit_pitch(rows, first - foot - SETTINGS_ROW * 0.5 - cards.GAP, SETTINGS_ROW)
+	cards.flow(rows, first - cards.pitch * 0.5)
+	cards.pitch = SETTINGS_ROW
+	cards.close()
+	var links := []
+	for target: int in groups:
+		if target == main: continue
 		var group: Dictionary = groups[target]
-		var expanded: bool = target == _expanded_screen_group
-		_group_header(target, group.title, expanded, y, group.icon, group.preview)
-		if expanded:
-			group.draw.call(y - SCREEN_ROW)
-			y -= group.height
-		y -= 0.08
-	if immersive: _draw_immersive_reset(y)
-	_refresh_adjustments()
-	choices.bounds = Vector2(POPUP_BOTTOM + 0.005, top - 0.10)
-	choices.finish()
+		links.append([func(at: float) -> void: _group_header(target, group.title, false, at, group.icon, _screen_group_value(target)), 3])
+	if immersive: links.append([_draw_immersive_reset, 3])
+	cards.flow(links, foot)
+	_finish_settings_page()
+
+## What a closed group says about itself: the state of the one setting it is about, or nothing.
+func _screen_group_value(target: int) -> Array:
+	match target:
+		VR_RECENTER_GROUP: return ["Recenter to head pose" if _state.get("recenter_with_head", false) else "Level recenter"]
+		SCREEN_RECENTER_GROUP: return ["Saved settings" if _state.get("screen_default_locked", false) else "Latest settings"]
+	return []
 
 func _flat_screen_groups() -> Dictionary:
 	var groups := {}
@@ -4459,97 +4602,85 @@ func _flat_screen_groups() -> Dictionary:
 	var free_screen := limits.is_empty() and not fixed
 	var upright := free_screen and bool(_state.get("screen_cinema", false))
 	if free_screen:
-		var spatial_fov: bool = _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
-		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand",
-			"preview": ["Screen distance", "Upright screen"],
-			"height": 3 * SCREEN_ROW + 0.035 + (0.20 if upright else 0.0) + (SCREEN_ROW if spatial_fov else 0.0),
-			"draw": _draw_screen_placement.bind(upright, spatial_fov)}
+		groups[SCREEN_PLACEMENT_GROUP] = {"rows": _placement_rows(upright)}
 	elif fixed and _state.get("screen_scene_free", false):
 		var distances: Vector2 = _state.free_screen_range
 		var sizes: Vector2 = _state.free_screen_size
-		groups[SCREEN_PLACEMENT_GROUP] = {"title":"Position & size", "icon":"expand", "preview":["Screen distance","Screen size"],
-			"height":2 * SCREEN_ROW, "draw":_draw_bounded_placement.bind({"near":distances.x,"far":distances.y,"minimum":sizes.x,"maximum":sizes.y})}
+		groups[SCREEN_PLACEMENT_GROUP] = {"rows": _bounded_rows({"near":distances.x,"far":distances.y,"minimum":sizes.x,"maximum":sizes.y})}
 	elif fixed:
 		# In a cinema only the picture inside the wall scales. The beach resizes the wall itself.
-		var picture: bool = _state.get("screen_scene_picture", true)
-		var preview := ["Picture size"] if picture else []
-		if cabin != Vector3.ZERO: preview.append("Screen distance")
-		if not preview.is_empty():
-			groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size" if preview.size() > 1 else preview[0], "icon": "expand",
-				"preview": preview if preview.size() > 1 else [], "height": preview.size() * SCREEN_ROW, "draw": _draw_scene_placement.bind(picture, cabin)}
+		var rows := []
+		if _state.get("screen_scene_picture", true):
+			rows.append([func(y: float) -> void: _adjustment_row(CINEMA_PICTURE_SIZE, "cinema_picture_size", "Picture size", Vector3(40, 100, 5), y), 1])
+		if cabin != Vector3.ZERO:
+			rows.append([func(y: float) -> void: _adjustment_row(450, "cabin_screen_distance", "Screen distance", cabin, y), 1])
+		if not rows.is_empty(): groups[SCREEN_PLACEMENT_GROUP] = {"rows": rows}
 	else:
-		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand", "preview": ["Screen distance", "Screen size"],
-			"height": 2 * SCREEN_ROW, "draw": _draw_bounded_placement.bind(limits)}
+		groups[SCREEN_PLACEMENT_GROUP] = {"rows": _bounded_rows(limits)}
 
 	var curve := free_screen or bool(_state.get("screen_scene_curve", true))
 	var modes := free_screen and not upright and bool(_state.get("screen_curve_modes_available", false))
 	var ratio := "Per-eye ratio" if _state.get("stereo", false) or _state.get("depth_requested", false) else "Video ratio"
-	var shape_preview := [ratio, "Curve mode" if modes else "Screen curve"] if curve else ["Ratio adjustment"]
-	if not trim_panel.state().is_empty(): shape_preview.insert(0, "Remove black bars")
 	groups[SCREEN_SHAPE_GROUP] = {"title": "Ratio & curve" if curve else ratio, "icon": "aspect",
-		"preview": shape_preview,
-		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
+		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW, "draw": _draw_screen_shape.bind(curve, modes)}
 
 	var rotate := (not fixed or cabin != Vector3.ZERO) and _cast_allowed("screen_rotation")
 	var wrist: bool = rotate and not fixed and not upright and (not free_screen or not _state.get("portrait_requested", false))
 	var mirror := not bool(_state.get("disc_menu_session", false))
 	if rotate or mirror:
-		var preview := ["Straighten", GRIP_ROTATION_TITLE] if wrist else ["Straighten"]
-		if not rotate: preview = ["Flip horizontally", "Flip vertically"]
 		groups[SCREEN_ROTATION_GROUP] = {"title": "Rotation & flip" if rotate and mirror else "Rotation" if rotate else "Flip picture",
-			"icon": "photo_rotate" if rotate else "mirror_horizontal", "preview": preview,
+			"icon": "photo_rotate" if rotate else "mirror_horizontal",
 			"height": (2 * int(rotate) + int(wrist) + int(mirror)) * SCREEN_ROW, "draw": _draw_screen_orientation.bind(rotate, wrist, mirror)}
 	if free_screen:
-		groups[SCREEN_RECENTER_GROUP] = {"title": "Recenter settings", "icon": "recenter", "preview": ["Latest settings", "Saved settings"],
+		groups[SCREEN_RECENTER_GROUP] = {"title": "Recenter settings", "icon": "recenter",
 			"height": 2 * SCREEN_ROW, "draw": _draw_screen_recenter}
 	return groups
 
-func _draw_bounded_placement(y: float, limits: Dictionary) -> void:
-	_adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, 0.1), y)
-	_adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum + 0.01, limits.maximum), 5), y - SCREEN_ROW)
+func _bounded_rows(limits: Dictionary) -> Array:
+	return [[func(y: float) -> void: _adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, 0.1), y), 1],
+		[func(y: float) -> void: _adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum + 0.01, limits.maximum), 5), y), 1]]
 
-func _draw_scene_placement(y: float, picture: bool, cabin: Vector3) -> void:
-	if picture:
-		_adjustment_row(CINEMA_PICTURE_SIZE, "cinema_picture_size", "Picture size", Vector3(40, 100, 5), y)
-		y -= SCREEN_ROW
-	if cabin != Vector3.ZERO: _adjustment_row(450, "cabin_screen_distance", "Screen distance", cabin, y)
+func _placement_rows(upright: bool) -> Array:
+	const UPRIGHT_TIP := "Keeps the screen perpendicular to the floor. Its bottom edge stays in place when you resize it. Push or pull to adjust its distance."
+	var rows := [[func(y: float) -> void: _on_off_row(SCREEN_CINEMA, SCREEN_CINEMA_OFF, "Upright screen", upright, y, UPRIGHT_TIP), 2]]
+	if upright: rows.append_array([[_draw_screen_presets, 1, 0.092], [_draw_eye_level, 2]])
+	if _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees"):
+		rows.append([func(y: float) -> void: cards.link(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), y, "", "", bool(_state.get("spatial_fov_available", false))), 2])
+	rows.append([func(y: float) -> void: _adjustment_row(450, "screen_distance", "Screen distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y), 1])
+	rows.append([func(y: float) -> void:
+		_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
+		# The measured size reads as the second line of the row's name.
+		_screen_measurement = _label("", Vector3(cards.left + cards.PAD, y - 0.018, 0.004), TEXT_AUX)
+		_screen_measurement.modulate = MUTED
+		_screen_measurement.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT, 1])
+	return rows
 
-func _draw_screen_placement(y: float, cinema: bool, spatial_fov: bool) -> void:
-	var cinema_title := _label(I18n.t("Upright screen"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	cinema_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	for option in [{"target": SCREEN_CINEMA_OFF, "label": "Off", "value": false}, {"target": SCREEN_CINEMA, "label": "On", "value": true}]:
-		_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.value else -0.1685), y), Vector2(0.323, 0.055))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		_buttons.back().base_color = SELECTED if cinema == option.value else TILE
-		_tips[option.target] = I18n.t("Keeps the screen perpendicular to the floor. Its bottom edge stays in place when you resize it. Push or pull to adjust its distance.")
-	y -= SCREEN_ROW
-	if cinema:
-		for index in ScreenPresets.ITEMS.size():
-			var preset: Dictionary = ScreenPresets.ITEMS[index]
-			_button(SCREEN_PRESET + index, I18n.t(preset.title) + "\n" + preset.detail, Vector2(-0.375 + index * 0.25, y), Vector2(0.235, 0.085))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-			_tips[SCREEN_PRESET + index] = I18n.t("Apply size, distance and upright placement while preserving video proportions. Choose Save current settings to restore this setup when recentering.")
-		y -= 0.11
-		var height_title := _label(I18n.t("Eye level"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-		height_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		for index in EYE_LEVELS.size():
-			_button(SCREEN_EYE_LEVEL + index, I18n.t(["Cinema view", "Centered"][index]), Vector2(0.16 + (-0.1685 if index == 0 else 0.1685), y), Vector2(0.323, 0.05))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-			_tips[SCREEN_EYE_LEVEL + index] = I18n.t("Cinema view places your eyes about one-third up the screen; Centered aligns them with its center. You can also hold Grip and drag to adjust the height.")
-		y -= SCREEN_ROW
-	_adjustment_row(450, "screen_distance", "Screen distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y)
-	y -= SCREEN_ROW
-	_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
-	_screen_measurement = _label("", Vector3(0.16, y - 0.038, 0.004), TEXT_AUX)
-	_screen_measurement.modulate = MUTED
-	if spatial_fov:
-		y -= SCREEN_ROW + 0.035
-		_button(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), Vector2(0, y), Vector2(0.86, 0.055), bool(_state.get("spatial_fov_available", false)))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+func _draw_screen_presets(y: float) -> void:
+	cards.plate(y)
+	for index in ScreenPresets.ITEMS.size():
+		var preset: Dictionary = ScreenPresets.ITEMS[index]
+		_button(SCREEN_PRESET + index, I18n.t(preset.title) + "\n" + preset.detail, Vector2(-0.3675 + index * 0.245, y), Vector2(0.233, 0.060))
+		set_label_size(_buttons.back().node.get_child(0), 14)
+		_buttons.back()["fill"] = cards.fill(); _buttons.back().base_color = cards.fill()
+		cards.lift(_buttons.back())
+		_tips[SCREEN_PRESET + index] = I18n.t("Apply size, distance and upright placement while preserving video proportions. Choose Save current settings to restore this setup when recentering.")
+
+func _draw_eye_level(y: float) -> void:
+	_row_name("Eye level", y)
+	for index in EYE_LEVELS.size():
+		_button(SCREEN_EYE_LEVEL + index, I18n.t(["Cinema view", "Centered"][index]), Vector2(index * 0.17, y), Vector2(0.16, 0.05))
+		_tips[SCREEN_EYE_LEVEL + index] = I18n.t("Cinema view places your eyes about one-third up the screen; Centered aligns them with its center. You can also hold Grip and drag to adjust the height.")
+	_end_segments(EYE_LEVELS.size())
+
+## Joins the choices drawn last at the end of their row.
+func _end_segments(count: int, most: float = 0.44) -> void:
+	var width := minf(most, (cards.right - cards.left) * 0.64)
+	cards.segments(count, width, cards.right - cards.PAD - width * 0.5)
+	for button in _buttons.slice(-count): _fit_caption(button, TEXT_BODY)
 
 func _draw_screen_shape(y: float, curve: bool, modes: bool) -> void:
 	_draw_video_aspect(y)
-	y -= 0.10 + SCREEN_ROW
+	y -= 2 * SCREEN_ROW
 	if not trim_panel.state().is_empty():
 		trim_panel.row(y)
 		y -= SCREEN_ROW
@@ -4568,30 +4699,41 @@ func _draw_screen_orientation(y: float, rotate: bool, wrist: bool, mirror: bool)
 	if mirror: _draw_mirror(y)
 
 func _draw_screen_recenter(y: float) -> void:
-	var recenter_title := _label(I18n.t("When recentering"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	recenter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_row_name("When recentering", y)
 	for option in [{"target": SCREEN_AUTO_DEFAULT, "label": "Latest settings", "locked": false}, {"target": SCREEN_SET_DEFAULT, "label": "Saved settings", "locked": true}]:
 		_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.locked else -0.1685), y), Vector2(0.323, 0.055))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		_buttons.back().base_color = SELECTED if bool(_state.get("screen_default_locked", false)) == option.locked else TILE
+	_end_segments(2)
 	_tips[SCREEN_AUTO_DEFAULT] = I18n.t("Recenter keeps the latest screen size, distance and height.")
 	_tips[SCREEN_SET_DEFAULT] = I18n.t("Recenter restores the saved screen size, distance and height.")
 	y -= SCREEN_ROW
-	_button(ScreenLockMenu.SAVE, I18n.t("Save current settings"), Vector2(0.16, y), Vector2(0.646, 0.055))
-	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+	cards.link(ScreenLockMenu.SAVE, I18n.t("Save current settings"), y, "", "save")
 	_tips[ScreenLockMenu.SAVE] = I18n.t("Recenter restores the saved screen size, distance and height.")
 
+## The name of a row whose control is drawn beside it, on the row's own surface.
+func _row_name(title: String, y: float) -> void:
+	cards.plate(y)
+	cards.title(I18n.t(title), y)
+
+## An on/off setting: the row is its switch.
+func _on_off_row(on_target: int, off_target: int, title: String, value: bool, y: float, tip: String) -> void:
+	var row: Dictionary = cards.toggle(on_target, off_target, I18n.t(title), value, y)
+	_tips[row.target] = I18n.t(tip)
+
 func _draw_mirror(y: float, title_x: float = -0.50) -> void:
-	var title := _label(I18n.t("Flip picture"), Vector3(title_x, y, 0.004), TEXT_BODY)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_mirror_state = _label("", Vector3(-.12, y, .004), TEXT_BODY)
+	if cards.on(): _row_name("Flip picture", y)
+	else: _label(I18n.t("Flip picture"), Vector3(title_x, y, 0.004), TEXT_BODY).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mirror_state = _label("", Vector3(cards.right - 0.34 if cards.on() else -.12, y, .004), TEXT_BODY)
+	if cards.on(): _mirror_state.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for axis in 2:
 		var target := MIRROR_HORIZONTAL if axis == 0 else MIRROR_VERTICAL
 		var icon := "mirror_horizontal" if axis == 0 else "mirror_vertical"
-		_button(target, "", Vector2(.10 + axis * .115, y), Vector2(.105, .055), true, icon)
+		_button(target, "", Vector2(cards.right - 0.255 + axis * 0.115 if cards.on() else .10 + axis * .115, y), Vector2(.105, .049), true, icon)
+		_buttons.back()["fill"] = cards.fill()
+		cards.lift(_buttons.back())
 		_tips[target] = I18n.t("Flip horizontally" if axis == 0 else "Flip vertically")
 	var g := _slider_geometry()
-	_glyph(MIRROR_RESET, "refresh", Vector2(g.reset_x, y), g.reset_size, false, I18n.t("Reset flip"))
+	_glyph(MIRROR_RESET, "reset" if cards.on() else "refresh", Vector2(g.reset_x, y), g.reset_size, false, I18n.t("Reset flip"))
 
 func _refresh_mirror() -> void:
 	if not is_instance_valid(_mirror_state): return
@@ -4599,9 +4741,10 @@ func _refresh_mirror() -> void:
 	_mirror_state.text = I18n.t(MIRROR_STATES[axes.x + 2 * axes.y])
 	for button in _buttons:
 		if button.target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL]:
-			button.base_color = SELECTED if axes[button.target - MIRROR_HORIZONTAL] else TILE
+			button.base_color = SELECTED if axes[button.target - MIRROR_HORIZONTAL] else button.get("fill", TILE)
 		if button.target == MIRROR_RESET:
 			button.enabled = axes != Vector2i.ZERO
+			if cards.on(): button.node.visible = button.enabled
 			button.node.get_child(1).material_override.albedo_color = ACCENT if button.enabled else MUTED
 
 func _activate_mirror(target: int) -> void:
@@ -4617,12 +4760,17 @@ func _draw_screen_rotation(y: float, flat: bool) -> void:
 	_slider_tick(452, 0, "0°", y)
 	_inline_reset(ROTATION_RESET, "Straighten", "screen_rotation", 0.0, y)
 	if flat:
+		if cards.on(): cards.plate(y - SCREEN_ROW)
 		for index in ROTATION_ANGLES.size():
 			var angle: float = ROTATION_ANGLES[index]
 			_button(ROTATION_PRESET + index, "%+.0f°" % angle if angle in [-90.0, 90.0] else "%.0f°" % angle, Vector2(-0.375 + index * 0.25, y - SCREEN_ROW), Vector2(0.235, 0.05))
 			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+		cards.segments(ROTATION_ANGLES.size(), 1.02 - cards.PAD * 2.0, 0.0)
 
 func _draw_grip_rotation(y: float, photo: bool = false) -> void:
+	if cards.on():
+		_on_off_row(GRIP_ROTATION_ON, GRIP_ROTATION_OFF, GRIP_ROTATION_TITLE, bool(_state.get("grip_rotation", false)), y, GRIP_ROTATION_TIP)
+		return
 	var title := _label(I18n.t(GRIP_ROTATION_TITLE), Vector3(-0.475 if photo else -0.50, y, 0.004), TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for enabled in [false, true]:
@@ -4639,11 +4787,10 @@ func _rotation_caption(value: float) -> String:
 	return ("%+.0f°" if is_equal_approx(angle, roundf(angle)) else "%+.1f°") % angle
 
 func _draw_curve_mode(y: float) -> void:
-	var title := _label(I18n.t("Curve mode"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, {"key": "screen_curve_mode", "value": _state.get("screen_curve_mode", "horizontal"), "compact": true, "choices": [
+	var choice := {"key": "screen_curve_mode", "value": _state.get("screen_curve_mode", "horizontal"), "compact": true, "choices": [
 		{"value": "horizontal", "label": "Left/right"}, {"value": "vertical", "label": "Up/down"},
-		{"value": "spherical", "label": "Spherical"}]}, Vector2(0.16, y), 0.646, 0.055)
+		{"value": "spherical", "label": "Spherical"}]}
+	cards.setting(I18n.t("Curve mode"), choice, y)
 
 func _curve_tick_values() -> Array:
 	var values: Array = _state.get("screen_curve_ticks", Surface.CURVES).duplicate()
@@ -4665,19 +4812,20 @@ func _draw_curve_slider(y: float, title: String = "Screen curve") -> void:
 		var marker := _decoration(Vector2(0.003, 0.02), Vector2(x, y), UiTheme.color("knob"))
 		_style_slider_marker(marker)
 		var caption := _label(_curve_caption(value), Vector3(x, y + 0.03, 0.004), 11)
+		caption.visible = not cards.on()
 		row.ticks.append({"marker": marker, "label": caption})
 
 func _draw_video_aspect(y: float) -> void:
 	var stereo: bool = _state.get("stereo", false) or _state.get("depth_requested", false)
-	var title := _label(I18n.t("Per-eye ratio" if stereo else "Video ratio"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_row_name("Per-eye ratio" if stereo else "Video ratio", y)
 	var locked: bool = _state.get("video_aspect_locked", false)
-	_button(VIDEO_ASPECT_LOCK, "", Vector2(-0.205, y), Vector2(0.06, 0.055), true, "lock" if locked else "unlock", locked)
+	_button(VIDEO_ASPECT_LOCK, "", Vector2(cards.right - cards.PAD - 0.40, y), Vector2(0.06, 0.050), true, "lock" if locked else "unlock", locked)
+	if not locked: _buttons.back().base_color = cards.fill()
 	_tips[VIDEO_ASPECT_LOCK] = I18n.t("Ratio kept for the next videos" if locked else "Keep this ratio for the next videos")
 	choices.field(null, {"key": "video_aspect_preset", "value": _state.get("video_aspect_preset", "original"),
-		"choices": VideoAspect.choices(), "width": 0.64}, Vector2(0.16, y), 0.646, 0.055)
-	_adjustment_row(VIDEO_ASPECT_FACTOR, "video_aspect_factor", "Ratio adjustment", VideoAspect.LIMITS, y - 0.10)
-	for factor in [0.5, 1.0, 2.0]: _slider_tick(VIDEO_ASPECT_FACTOR, factor, "%.2f×" % factor, y - 0.10)
+		"choices": VideoAspect.choices(), "width": 0.36}, Vector2(cards.right - cards.PAD - 0.18, y), 0.36, 0.052) # the list hangs under its field, clear of the lock
+	_adjustment_row(VIDEO_ASPECT_FACTOR, "video_aspect_factor", "Ratio adjustment", VideoAspect.LIMITS, y - SCREEN_ROW)
+	for factor in [0.5, 1.0, 2.0]: _slider_tick(VIDEO_ASPECT_FACTOR, factor, "%.2f×" % factor, y - SCREEN_ROW)
 
 func _draw_adjustments() -> void:
 	if _adjustment == "bar_transparency":
@@ -4696,72 +4844,64 @@ func _draw_adjustments() -> void:
 
 func _immersive_screen_groups() -> Dictionary:
 	var stereo: bool = _state.get("stereo", false)
+	var mirror := not bool(_state.get("disc_menu_session", false))
 	return {
-		VR_VIEW_GROUP: {"title": "Position & zoom", "icon": "move", "preview": ["Depth / zoom", "Show adjustment guides"],
-			"height": 4 * SCREEN_ROW, "draw": _draw_immersive_view},
-		VR_ORIENTATION_GROUP: {"title": "Rotation & alignment" if stereo else "Screen rotation", "icon": "photo_rotate",
-			"preview": ["Stereo horizontal alignment", "Screen rotation"] if stereo else ["Straighten"],
-			"height": (2 if stereo else 1) * SCREEN_ROW, "draw": _draw_immersive_orientation.bind(stereo)},
-		VR_RECENTER_GROUP: {"title": "Recenter mode", "icon": "recenter",
-			"preview": ["Recenter to head pose" if _state.get("recenter_with_head", false) else "Level recenter"],
-			"height": 1.65 * SCREEN_ROW, "draw": _draw_immersive_recenter},
-		VR_LOCK_GROUP: {"title": "Space lock", "icon": "lock", "preview": ["On" if _state.get("space_lock", false) else "Off", "Lock distance"],
-			"height": 2 * SCREEN_ROW, "draw": _draw_immersive_lock},
+		VR_VIEW_GROUP: {"rows": _immersive_view_rows()},
+		VR_ORIENTATION_GROUP: {"title": "Rotation & alignment" if stereo else ("Rotation & flip" if mirror else "Screen rotation"), "icon": "photo_rotate",
+			"height": (1 + int(stereo) + int(mirror)) * SCREEN_ROW, "draw": _draw_immersive_orientation.bind(stereo, mirror)},
+		VR_RECENTER_GROUP: {"title": "Recenter mode", "icon": "recenter", "height": 1.65 * SCREEN_ROW, "draw": _draw_immersive_recenter},
 	}
 
+## Only for an Insta360 recording that kept its camera's motion.
+func _draw_steady(y: float) -> void:
+	_field_row("Stabilization", {"key": "insta360_steady", "value": _state.get("insta360_steady", true),
+		"choices": [{"value": true, "label": "On", "hint": "Keep the horizon level and the view still while the camera turns, using the motion it recorded."},
+			{"value": false, "label": "Off", "hint": "Show the picture as the camera was held: it turns when the camera turns."}]}, y)
+
 func _draw_immersive_recenter(y: float) -> void:
+	cards.plate(y)
 	choices.field(null, {"key": "recenter_with_head", "value": _state.get("recenter_with_head", false),
 		"choices": [{"value": false, "label": "Level recenter", "hint": "Center the video without tilting it sideways."},
 			{"value": true, "label": "Recenter to head pose", "hint": "Match your head tilt once, then keep the video steady."}]},
-		Vector2(0, y), 1.0)
+		Vector2(0, y), 1.02 - cards.PAD * 2.0, 0.052)
 	var note := _label(I18n.t("Restarting the player restores level recentering."), Vector3(0, y - 0.065, 0.004), TEXT_AUX)
 	note.modulate = MUTED
 
-func _draw_immersive_lock(y: float) -> void:
-	var locked: bool = _state.get("space_lock", false)
-	var lock_title := _label(I18n.t("Space lock"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	lock_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	for option in [{"target": VR_SPACE_LOCK_ON, "value": true}, {"target": VR_SPACE_LOCK_OFF, "value": false}]:
-		_button(option.target, I18n.t("On" if option.value else "Off"), Vector2(0.16 + (-0.1685 if option.value else 0.1685), y), Vector2(0.323, 0.055))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		_buttons.back().base_color = SELECTED if locked == option.value else TILE
-		_tips[option.target] = I18n.t("The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
-	y -= SCREEN_ROW
+func _draw_space_lock(y: float) -> void:
+	_on_off_row(VR_SPACE_LOCK_ON, VR_SPACE_LOCK_OFF, "Space lock", bool(_state.get("space_lock", false)), y, "The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
+
+func _draw_lock_distance(y: float) -> void:
 	_adjustment_row(VR_SPACE_LOCK_DISTANCE, "space_lock_distance", "Lock distance", Vector3(Surface.SpaceLock.MIN_RADIUS, Surface.SpaceLock.MAX_RADIUS, 0.05), y)
 	_tips[VR_SPACE_LOCK_DISTANCE] = I18n.t("Sets how sensitive space lock is: how far away the locked picture behaves. Nearer is more sensitive, so the picture changes more as your head moves; very near, it bends.")
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MIN_RADIUS, I18n.t("Sensitive"), y)
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, 1.0, "1 m", y)
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MAX_RADIUS, I18n.t("Gentle"), y)
 
-func _draw_immersive_view(y: float) -> void:
-	var locked: bool = _state.get("space_lock", false)
-	var title := _label(I18n.t("Show adjustment guides"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	for option in [{"target": VR_GAUGES_ON, "value": true}, {"target": VR_GAUGES_OFF, "value": false}]:
-		_button(option.target, I18n.t("On" if option.value else "Off"), Vector2(0.16 + (-0.1685 if option.value else 0.1685), y), Vector2(0.323, 0.055))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		_buttons.back().base_color = SELECTED if bool(_state.get("immersive_adjustment_gauges", true)) == option.value else TILE
-		_tips[option.target] = I18n.t("Show value gauges and centre markers while adjusting VR video. Applies to all videos.")
-	y -= SCREEN_ROW
-	var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
-	for row in [[VR_HORIZONTAL, "view_horizontal", "Horizontal position"], [VR_VERTICAL, "view_vertical", "Vertical position"], [VR_ZOOM, "view_zoom", "Depth / zoom"]]:
-		var span := Surface.ImmersiveAdjustments.limits(row[1]) * 100.0
-		_adjustment_row(row[0], row[1], row[2], Vector3(span.x, span.y, 0.1), y)
-		# The tips follow Settings → Controls, where the two grip + stick jobs can trade hands.
-		_tips[row[0]] = I18n.t(({
-			"view_horizontal": "Hold left Grip and move the left stick left / right to adjust horizontal position. Center the stick before changing axes.",
-			"view_vertical": "Hold left Grip and move the left stick up / down to adjust vertical position. Center the stick before changing axes.",
-			"view_zoom": "Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."
-		} if not swapped_hands else {
-			"view_horizontal": "Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes.",
-			"view_vertical": "Hold right Grip and move the right stick up / down to adjust vertical position. Center the stick before changing axes.",
-			"view_zoom": "Hold left Grip and move the left stick up / down to adjust depth / zoom. Center the stick before changing axes."
-		})[row[1]])
-		_slider_tick(row[0], 0.0, "0", y)
-		if locked: _tips[row[0]] = I18n.t("Space lock is on: your head's position sets this.")
-		y -= SCREEN_ROW
+func _immersive_view_rows() -> Array:
+	const GAUGES_TIP := "Show value gauges and centre markers while adjusting VR video. Applies to all videos."
+	var rows := [[_draw_steady, 1]] if _state.get("insta360_steady_available", false) else []
+	return rows + [[_draw_space_lock, 2],
+		[func(y: float) -> void: _on_off_row(VR_GAUGES_ON, VR_GAUGES_OFF, "Show adjustment guides", bool(_state.get("immersive_adjustment_gauges", true)), y, GAUGES_TIP), 2],
+		[_draw_lock_distance, 1], [_draw_immersive_slider.bind(0), 1], [_draw_immersive_slider.bind(1), 1], [_draw_immersive_slider.bind(2), 1]]
 
-func _draw_immersive_orientation(y: float, stereo: bool) -> void:
+func _draw_immersive_slider(y: float, index: int) -> void:
+	var row: Array = [[VR_HORIZONTAL, "view_horizontal", "Horizontal position"], [VR_VERTICAL, "view_vertical", "Vertical position"], [VR_ZOOM, "view_zoom", "Depth / zoom"]][index]
+	var span := Surface.ImmersiveAdjustments.limits(row[1]) * 100.0
+	_adjustment_row(row[0], row[1], row[2], Vector3(span.x, span.y, 0.1), y)
+	_slider_tick(row[0], 0.0, "0", y)
+	# The tips follow Settings → Controls, where the two grip + stick jobs can trade hands.
+	_tips[row[0]] = I18n.t(({
+		"view_horizontal": "Hold left Grip and move the left stick left / right to adjust horizontal position. Center the stick before changing axes.",
+		"view_vertical": "Hold left Grip and move the left stick up / down to adjust vertical position. Center the stick before changing axes.",
+		"view_zoom": "Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."
+	} if _state.get("immersive_alignment_hand", "right_hand") != "left_hand" else {
+		"view_horizontal": "Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes.",
+		"view_vertical": "Hold right Grip and move the right stick up / down to adjust vertical position. Center the stick before changing axes.",
+		"view_zoom": "Hold left Grip and move the left stick up / down to adjust depth / zoom. Center the stick before changing axes."
+	})[row[1]])
+	if _state.get("space_lock", false): _tips[row[0]] = I18n.t("Space lock is on: your head's position sets this.")
+
+func _draw_immersive_orientation(y: float, stereo: bool, mirror: bool) -> void:
 	if stereo:
 		var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
 		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Stereo horizontal alignment", StereoView.HORIZONTAL, y)
@@ -4774,6 +4914,7 @@ func _draw_immersive_orientation(y: float, stereo: bool) -> void:
 	_tips[452] = I18n.t("Screen rotation has no controller shortcut. Point at this slider and hold the trigger to drag; Straighten restores 0 degrees.")
 	_slider_tick(452, 0.0, "0°", y)
 	_inline_reset(ROTATION_RESET, "Straighten", "screen_rotation", 0.0, y)
+	if mirror: _draw_mirror(y - SCREEN_ROW)
 
 func _alignment_tip(swapped_hands: bool) -> String:
 	if _state.get("grip_stereo_axis", "stereo_size") != "stereo_horizontal":
@@ -4789,78 +4930,76 @@ func _size_tip() -> String:
 		else "Hold right Grip and move the right stick left to reduce stereo size or right to increase it for this video.")
 
 func _draw_immersive_reset(y: float) -> void:
-	_button(VR_RESET, I18n.t("Reset VR adjustments"), Vector2(0, y), Vector2(0.48, 0.055))
+	# Locked, position and size stay as they are: only the alignment is left to reset, where the stick has it.
+	var paused: bool = _state.get("space_lock", false) and _state.get("grip_stereo_axis", "stereo_size") != "stereo_horizontal"
+	cards.link(VR_RESET, I18n.t("Reset VR adjustments"), y, "", "reset", not paused)
+	if paused:
+		_buttons.back()["hover_disabled"] = true
+		_tips[VR_RESET] = I18n.t("Space lock is on: your head's position sets this.")
+		return
 	_tips[VR_RESET] = I18n.t("Hold either Grip and press the same controller's stick to reset horizontal position, vertical position, depth / zoom and stereo horizontal alignment."
 		if _state.get("grip_stereo_axis", "stereo_size") == "stereo_horizontal" else "Hold either Grip and press the same stick to reset position, depth / zoom and stereo size.")
-	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 
 func _horizontal_alignment_ticks(y: float) -> void:
 	for value in [StereoView.HORIZONTAL.x, 0.0, StereoView.HORIZONTAL.y]:
 		_slider_tick(ALIGNMENT_HORIZONTAL, value, "%+.0f%%" % value if value != 0.0 else "0", y)
 
+## Which eye beside the title, then size and focus, then the alignment.
 func _draw_stereo_view() -> void:
+	const LOCKED_TIP := "Space lock keeps the focus it locked with. Recenter to lock again with the current focus."
 	_settings_drawn = _settings_key()
 	var mode := int(_state.get("viewing_eye", 0))
-	var spatial: bool = _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_disparity")
-	# Immersive spheres only: the focus choice, and the distance slider while it is manual.
-	var focus_mode := int(_state.get("stereo_focus_mode", 0))
-	var focus := 0.0 if int(_state.get("geometry", 0)) == 0 else (0.25 if focus_mode == 2 else 0.16)
-	var show_size := _enabled("stereo_view") and StereoView.supports_size(int(_state.get("geometry", 0)))
-	var top := _settings_frame((0.70 if spatial else 0.62) + focus + (0.09 if show_size else 0.0) if mode == 0 else 0.40)
-	_settings_heading("Stereo viewing", top)
-	for i in StereoView.MODES.size():
-		_button(VIEWING_EYE + i, I18n.t(StereoView.MODES[i]), Vector2(-0.335 + i * 0.335, top - 0.13), Vector2(0.32, 0.065), _enabled("stereo_view"))
-		set_label_size(_buttons.back().node.get_child(0), 18)
-		if mode == i: _buttons.back().base_color = SELECTED
-	_button(EYE_SWAP, I18n.t("Swap eyes") + "  " + _caption("eyes"), Vector2(0, top - 0.215), Vector2(0.52, 0.06), _enabled("eyes"), "eyes")
-	if mode == 0:
-		if show_size:
-			var y := top - 0.305
-			_adjustment_row(STEREO_SIZE, "stereo_size", "Stereo size", StereoView.SIZE, y)
-			_slider_tick(STEREO_SIZE, 0.0, "0", y)
-			_tips[STEREO_SIZE] = _size_tip()
-			top -= 0.09
-		var title := _label(I18n.t("Stereo alignment"), Vector3(-0.50, top - 0.29, 0.004), TEXT_BODY)
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		title.modulate = MUTED
-		var horizontal := StereoView.HORIZONTAL
-		if show_size: horizontal.z = StereoView.FINE_STEP
-		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Horizontal alignment", horizontal, top - 0.36)
-		_horizontal_alignment_ticks(top - 0.36)
-		_tips[ALIGNMENT_HORIZONTAL] = _alignment_tip(_state.get("immersive_alignment_hand", "right_hand") == "left_hand")
-		_adjustment_row(ALIGNMENT_VERTICAL, "stereo_vertical", "Vertical alignment", StereoView.VERTICAL, top - 0.45)
-		_slider_tick(ALIGNMENT_VERTICAL, 0.0, "0", top - 0.45)
-		if focus > 0.0:
-			var heading := _label(I18n.t("Stereo focus"), Vector3(-0.50, top - 0.53, 0.004), TEXT_BODY)
-			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			heading.modulate = MUTED
+	var able := _enabled("stereo_view")
+	var both := mode == 0
+	var rows := [[func(y: float) -> void: cards.link(EYE_SWAP, I18n.t("Swap eyes"), y, _caption("eyes"), "eyes", _enabled("eyes")), 3]]
+	if both:
+		if _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_disparity"):
+			rows.append([func(y: float) -> void: cards.toggle(SPATIAL_DISPARITY, SPATIAL_DISPARITY, I18n.t("Source disparity"), bool(_state.get("spatial_auto_disparity", true)), y), 3])
+		rows.append([func(y: float) -> void: cards.link(ALIGNMENT_RESET, I18n.t("Reset alignment"), y, "", "reset", able), 3])
+		var show_size := able and StereoView.supports_size(int(_state.get("geometry", 0)))
+		if show_size: rows.append(_slider_row(STEREO_SIZE, "stereo_size", "Stereo size", StereoView.SIZE, 0.0, "0", _size_tip()))
+		# Immersive spheres only: the focus choice, and the distance slider while it is manual.
+		if int(_state.get("geometry", 0)) != 0:
 			# Space lock freezes the focus it locked with; recentering takes the current one.
 			var space_locked: bool = _state.get("space_lock", false)
-			for i in FOCUS_MODES.size():
-				_button(STEREO_FOCUS_MODE + i, I18n.t(FOCUS_MODES[i]), Vector2(-0.335 + i * 0.335, top - 0.61), Vector2(0.32, 0.06), _enabled("stereo_view") and not space_locked)
-				set_label_size(_buttons.back().node.get_child(0), 18)
-				if focus_mode == i: _buttons.back().base_color = SELECTED
-				if space_locked:
-					_buttons.back()["hover_disabled"] = true
-					_tips[STEREO_FOCUS_MODE + i] = I18n.t("Space lock keeps the focus it locked with. Recenter to lock again with the current focus.")
-			if not space_locked: _tips[STEREO_FOCUS_MODE + 1] = I18n.t("Whatever you look at stays steady as your head moves.")
+			var focus_mode := int(_state.get("stereo_focus_mode", 0))
+			rows.append([func(y: float) -> void:
+				_row_name("Stereo focus", y)
+				if space_locked: cards.lock(cards.named)
+				for i in FOCUS_MODES.size():
+					_button(STEREO_FOCUS_MODE + i, I18n.t(FOCUS_MODES[i]), Vector2(0.10 + i * 0.16, y), Vector2(0.15, 0.055), able and not space_locked)
+					if focus_mode == i: _buttons.back().base_color = SELECTED
+					if space_locked:
+						_buttons.back()["hover_disabled"] = true
+						_tips[STEREO_FOCUS_MODE + i] = I18n.t(LOCKED_TIP)
+				_end_segments(FOCUS_MODES.size(), 0.50)
+				if not space_locked: _tips[STEREO_FOCUS_MODE + 1] = I18n.t("Whatever you look at stays steady as your head moves."), 1])
 			if focus_mode == 2:
-				_adjustment_row(STEREO_FOCUS, "stereo_focus", "Focus distance", FOCUS_SPAN, top - 0.70)
-				_tips[STEREO_FOCUS] = I18n.t("Things at this distance stay steady as your head moves.")
-				if space_locked:
-					_adjust_rows[STEREO_FOCUS].button.enabled = false
-					_adjust_rows[STEREO_FOCUS].button["hover_disabled"] = true
-					_tips[STEREO_FOCUS] = I18n.t("Space lock keeps the focus it locked with. Recenter to lock again with the current focus.")
-		_button(ALIGNMENT_RESET, I18n.t("Reset alignment"), Vector2(0, top - 0.545 - focus), Vector2(0.36, 0.055), _enabled("stereo_view"))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		if spatial:
-			var enabled: bool = _state.get("spatial_auto_disparity", true)
-			_button(SPATIAL_DISPARITY, I18n.t("Source disparity") + "  " + I18n.t("On" if enabled else "Off"), Vector2(0, top - 0.625 - focus), Vector2(0.56, 0.055))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-			if enabled: _buttons.back().base_color = SELECTED
-	else:
-		var hint := _label(I18n.t("Same view in both eyes"), Vector3(0, top - 0.31, 0.004), TEXT_AUX)
-		hint.modulate = MUTED
+				rows.append([func(y: float) -> void:
+					_adjustment_row(STEREO_FOCUS, "stereo_focus", "Focus distance", FOCUS_SPAN, y)
+					_tips[STEREO_FOCUS] = I18n.t("Things at this distance stay steady as your head moves.")
+					if space_locked:
+						_adjust_rows[STEREO_FOCUS].button.enabled = false
+						_adjust_rows[STEREO_FOCUS].button["hover_disabled"] = true
+						_tips[STEREO_FOCUS] = I18n.t(LOCKED_TIP), 1])
+		var horizontal := StereoView.HORIZONTAL
+		if show_size: horizontal.z = StereoView.FINE_STEP
+		rows.append([func(y: float) -> void:
+			_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Horizontal alignment", horizontal, y)
+			_horizontal_alignment_ticks(y)
+			_tips[ALIGNMENT_HORIZONTAL] = _alignment_tip(_state.get("immersive_alignment_hand", "right_hand") == "left_hand"), 1])
+		rows.append(_slider_row(ALIGNMENT_VERTICAL, "stereo_vertical", "Vertical alignment", StereoView.VERTICAL, 0.0, "0"))
+	var top := _settings_frame()
+	_settings_heading("Stereo viewing", top)
+	for i in StereoView.MODES.size():
+		_button(VIEWING_EYE + i, I18n.t(StereoView.MODES[i]), Vector2(-0.05 + i * 0.19, top - 0.055), Vector2(0.18, 0.052), able)
+		if mode == i: _buttons.back().base_color = SELECTED
+	cards.segments(StereoView.MODES.size(), 0.57, 0.135)
+	for button in _buttons.slice(-StereoView.MODES.size()): _fit_caption(button, TEXT_BODY)
+	cards.open(-0.51, 0.51, SETTINGS_ROW)
+	var y: float = cards.flow(rows, top - SETTINGS_HEAD - SETTINGS_ROW * 0.5)
+	cards.close()
+	if not both: _label(I18n.t("Same view in both eyes"), Vector3(0, y + 0.01, 0.004), TEXT_AUX).modulate = MUTED
 	_refresh_adjustments()
 
 ## Slider track in the settings popup: from SLIDER_LEFT, SLIDER_WIDTH wide.
@@ -4873,15 +5012,21 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 	var nudge := (key == "stereo_size" or (_adjustment == "screen" and key in NUDGE_KEYS)) and geometry.is_empty() and not editing_picture()
 	if nudge:
 		g = g.duplicate()
-		g.left += 0.065; g.width -= 0.13; g.hit = 0.02
-	var heading_text := _fit_title(I18n.t(title), "", 0.18, g.title_size) if editing_picture() else I18n.t(title)
+		g.left += 0.080; g.width -= 0.16; g.hit = 0.024 # the knob can be taken at either end, short of the buttons
+	var card: bool = g.get("card", false)
+	if card: cards.plate(y)
+	var heading_text := _fit_title(I18n.t(title), "", 0.18, g.title_size) if editing_picture() and not card else I18n.t(title)
+	var noted := _leaves_layer(key)
+	var room: float = g.left - g.title_x - (0.105 if nudge else 0.03) - (0.044 if noted else 0.0)
 	var heading := _label(heading_text, Vector3(g.title_x, y, 0.004), g.title_size)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	if key in ["portrait_distance", "portrait_scale"] or title == "Stereo horizontal alignment":
-		heading.width = 0.34 / heading.pixel_size
+	if card and (key != "stereo_horizontal" or text_width(heading_text, g.title_size) <= room): cards.put(heading, heading_text, room)
+	elif key in ["portrait_distance", "portrait_scale"] or title == "Stereo horizontal alignment":
+		heading.width = minf(0.34, room if card else 1.0) / heading.pixel_size
 		heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	if _leaves_layer(key):
-		_eye_buffer_note(target, Vector2(g.title_x + text_width(heading.text, g.title_size) + 0.026, y), null, 0.034)
+	if noted:
+		var name_width := heading.font.get_string_size(heading.text, HORIZONTAL_ALIGNMENT_LEFT, -1, heading.font_size).x * heading.pixel_size
+		_eye_buffer_note(target, Vector2(g.title_x + name_width + 0.026, y), null, 0.034)
 	var value := _label("", Vector3(g.value_x, y, 0.004), g.value_size)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var left: float = g.left
@@ -4890,18 +5035,18 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 	_button(target, "", Vector2(centre, y), Vector2(width + g.hit, g.height))
 	_buttons.back().enabled = key == "bar_transparency" or _state.get("has_video", false)
 	_buttons.back().base_color = Color(TILE, 0)
-	var track := _decoration(Vector2(width, g.thickness), Vector2(centre, y), MUTED)
+	var track := _decoration(Vector2(width, g.thickness), Vector2(centre, y), UiTheme.color("track") if card else MUTED)
 	var fill := _decoration(Vector2(width, g.thickness), Vector2(centre, y), ACCENT)
 	fill.material_override.render_priority = 13
 	var knob := _decoration(Vector2.ONE * g.knob, Vector2(left, y), UiTheme.color("knob"))
 	_style_slider_marker(knob)
 	knob.material_override.render_priority = 14
 	_adjust_rows[target] = {"key": key, "span": span, "label": value, "fill": fill, "knob": knob, "button": _buttons.back(),
-		"left": left, "width": width, "heading": heading, "track": track}
+		"left": left, "width": width, "heading": heading, "track": track, "card": card}
 	var default_value: Variant = _adjustment_default(key)
 	# Rotation retains its named reset; settings sliders share the right-hand reset column.
 	if default_value != null and key != "screen_rotation":
-		_glyph(SPEED_RESET if key == "playback_speed" else SLIDER_RESET_BASE + target, "refresh", Vector2(g.reset_x, y), g.reset_size, false, I18n.t("Restore 1×" if key == "playback_speed" else "Reset"))
+		_glyph(SPEED_RESET if key == "playback_speed" else SLIDER_RESET_BASE + target, "reset" if card else "refresh", Vector2(g.reset_x, y), g.reset_size, false, I18n.t("Restore 1×" if key == "playback_speed" else "Reset"))
 		var reset: Dictionary = _buttons.back()
 		reset["reset_slider"] = target
 		reset["reset_value"] = float(default_value)
@@ -4909,8 +5054,9 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 	if nudge:
 		var ends: Array[Dictionary] = []
 		for up in [false, true]:
-			_glyph((NUDGE_UP if up else NUDGE_DOWN) + target, "plus" if up else "minus", Vector2(left + width + 0.04 if up else left - 0.04, y), 0.045, _adjust_rows[target].button.enabled)
-			_buttons.back().base_color = TILE
+			_glyph((NUDGE_UP if up else NUDGE_DOWN) + target, "plus" if up else "minus", Vector2(left + width + 0.050 if up else left - 0.050, y), 0.050, _adjust_rows[target].button.enabled)
+			_buttons.back()["fill"] = cards.fill(); _buttons.back().base_color = cards.fill()
+			cards.lift(_buttons.back())
 			ends.append(_buttons.back())
 		_adjust_rows[target]["nudges"] = ends
 
@@ -5011,13 +5157,15 @@ func _refresh_slider_resets() -> void:
 		var button: Dictionary = row.reset
 		button.enabled = row.button.enabled and not is_equal_approx(float(row.get("value", button.reset_value)), button.reset_value)
 		button.node.get_child(1).material_override.albedo_color = ACCENT if button.enabled else MUTED
+		if row.get("card", false): button.node.visible = button.enabled
 
 func _inline_reset(target: int, title: String, key: String, default_value: float, y: float) -> void:
-	_button(target, "", Vector2(-0.215, y), Vector2(0.17, 0.05))
+	if cards.on(): _glyph(target, "reset", Vector2(_slider_geometry().reset_x, y), 0.05)
+	else: _button(target, "", Vector2(-0.215, y), Vector2(0.17, 0.05))
 	var button: Dictionary = _buttons.back()
 	button["reset_key"] = key
 	button["reset_value"] = default_value
-	button["reset_caption"] = _fit_title(I18n.t(title), "", 0.15, TEXT_BODY)
+	button["reset_caption"] = "" if cards.on() else _fit_title(I18n.t(title), "", 0.15, TEXT_BODY)
 	set_label_size(button.node.get_child(0), TEXT_BODY)
 	_tips[target] = I18n.t(title)
 
@@ -5027,20 +5175,42 @@ func _refresh_spatial_fov() -> void:
 			button.enabled = bool(_state.get("spatial_fov_available", false))
 			button.node.get_child(0).modulate = button.foreground if button.enabled else MUTED
 
+func _mark_choice(button: Dictionary, current: bool) -> void:
+	if button.has("segment"): cards.face(button, current)
+	else: button.base_color = SELECTED if current else TILE
+
+## Where [value] stands on a row's track.
+func _row_fraction(row: Dictionary, value: float) -> float:
+	var fraction := clampf((value - row.span.x) / (row.span.y - row.span.x), 0, 1)
+	if row.key == "subtitle_distance": fraction = SubtitleDepth.slider_fraction(value)
+	if row.key == "video_aspect_factor": fraction = VideoAspect.slider_fraction(value)
+	if row.key in Grade.INVERTED: fraction = Grade.slider_fraction(row.key, value)
+	if _adjustment == "screen" and row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
+	if row.key in ["portrait_distance", "portrait_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
+	return fraction
+
+## Where a setting that reaches both ways rests; the others start at the left end.
+func _rest_fraction(row: Dictionary) -> float:
+	if row.span.x < 0.0 and row.span.y > 0.0: return _row_fraction(row, 0.0)
+	if row.key in ["video_aspect_factor", "playback_speed"]: return _row_fraction(row, 1.0)
+	return _row_fraction(row, float(Grade.DEFAULTS[row.key])) if Grade.DEFAULTS.has(row.key) and _adjustment in ["picture", "color_grade"] else 0.0
+
 func _refresh_adjustments() -> void:
 	_refresh_spatial_fov()
 	_refresh_mirror()
 	if is_instance_valid(_screen_measurement):
 		var size: Vector2 = _state.get("screen_dimensions", Vector2.ZERO)
 		_screen_measurement.text = "%.2f × %.2f m" % [size.x, size.y] if size.x > 0 and size.y > 0 else ""
+		if cards.on() and _adjust_rows.has(451):
+			_adjust_rows[451].heading.position.y = _screen_measurement.position.y + (0.018 if _screen_measurement.text.is_empty() else 0.033)
 	for button in _buttons:
 		if button.target >= ROTATION_PRESET and button.target < ROTATION_PRESET + ROTATION_ANGLES.size():
 			var rotation := float(_state.get("screen_rotation", 0.0))
-			button.base_color = SELECTED if is_zero_approx(wrapf(rotation - ROTATION_ANGLES[button.target - ROTATION_PRESET], -180.0, 180.0)) else TILE
+			_mark_choice(button, is_zero_approx(wrapf(rotation - ROTATION_ANGLES[button.target - ROTATION_PRESET], -180.0, 180.0)))
 		if button.target >= SCREEN_PRESET and button.target < SCREEN_PRESET + ScreenPresets.ITEMS.size():
-			button.base_color = SELECTED if _state.get("screen_preset", "") == ScreenPresets.ITEMS[button.target - SCREEN_PRESET].id else TILE
+			button.base_color = SELECTED if _state.get("screen_preset", "") == ScreenPresets.ITEMS[button.target - SCREEN_PRESET].id else button.get("fill", TILE)
 		if button.target >= SCREEN_EYE_LEVEL and button.target < SCREEN_EYE_LEVEL + EYE_LEVELS.size():
-			button.base_color = SELECTED if is_equal_approx(float(_state.get("screen_eye_level", 0.5)), EYE_LEVELS[button.target - SCREEN_EYE_LEVEL]) else TILE
+			_mark_choice(button, is_equal_approx(float(_state.get("screen_eye_level", 0.5)), EYE_LEVELS[button.target - SCREEN_EYE_LEVEL]))
 	var values: Dictionary = _state.get("grade_values", Grade.DEFAULTS)
 	for row in _adjust_rows.values():
 		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "cabin_screen_distance", "portrait_distance"]
@@ -5067,12 +5237,7 @@ func _refresh_adjustments() -> void:
 				row.ticks[index].marker.position.x = x
 				row.ticks[index].label.position.x = x
 				row.ticks[index].label.text = _curve_caption(ticks[index])
-		var fraction := clampf((value - row.span.x) / (row.span.y - row.span.x), 0, 1)
-		if row.key == "subtitle_distance": fraction = SubtitleDepth.slider_fraction(value)
-		if row.key == "video_aspect_factor": fraction = VideoAspect.slider_fraction(value)
-		if row.key in Grade.INVERTED: fraction = Grade.slider_fraction(row.key, value)
-		if _adjustment == "screen" and row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
-		if row.key in ["portrait_distance", "portrait_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
+		var fraction := _row_fraction(row, value)
 		row.label.text = "%.1f m" % value if distance else ("%+.0f°" % value if position else ("%d K" % value if row.key == "temperature" else ("%+.2f EV" % value if row.key == "exposure" else "%.3f" % Grade.shown(row.key, value))))
 		if row.key in ["screen_distance", "cabin_screen_distance"] and value < 10: row.label.text = "%.2f m" % value
 		if row.key == "portrait_distance" and value < 10: row.label.text = "%.2f m" % value
@@ -5088,15 +5253,17 @@ func _refresh_adjustments() -> void:
 		elif row.key == "stereo_focus": row.label.text = "%.2f m" % value
 		elif row.key == "space_lock_distance": row.label.text = "%.2f m" % value
 		elif row.key in Surface.ImmersiveAdjustments.KEYS: row.label.text = "%+.1f%%" % value if value != 0 else "0.0%"
-		row.fill.visible = fraction > 0
-		row.fill.mesh.size.x = maxf(0.001, fraction * row.width)
-		row.fill.position.x = row.left + fraction * row.width / 2
+		# Modern rows fill from where the setting rests, so an unchanged one shows no fill.
+		var origin := _rest_fraction(row) if row.get("card", false) else 0.0
+		row.fill.visible = not is_equal_approx(fraction, origin)
+		row.fill.mesh.size.x = maxf(0.001, absf(fraction - origin) * row.width)
+		row.fill.position.x = row.left + (fraction + origin) * row.width / 2
 		row.fill.material_override.set_shader_parameter("surface_size", row.fill.mesh.size)
 		row.knob.position.x = row.left + fraction * row.width
 	_refresh_slider_resets()
 	var selected := str(_state.get("color_grade", {}).get("preset", "Original"))
 	for name in _preset_buttons:
-		_preset_buttons[name].base_color = SELECTED if name == selected else TILE
+		_mark_choice(_preset_buttons[name], name == selected)
 	for button in _buttons:
 		if button.target == GRADE_PAGE_RESET:
 			button.enabled = _grade_page_needs_reset()
@@ -5131,7 +5298,7 @@ func _activate_adjustment(target: int) -> void:
 	if target == CLOSE:
 		dismiss()
 		return
-	if _adjustment == "screen" and target in _group_headers:
+	if _adjustment == "screen" and target >= SCREEN_PLACEMENT_GROUP and target <= VR_RECENTER_GROUP:
 		choices.reset()
 		_expanded_screen_group = 0 if _expanded_screen_group == target else target
 	elif target == 400:
@@ -5180,7 +5347,7 @@ func _activate_adjustment(target: int) -> void:
 		adjustment_committed.emit()
 	elif editing_picture():
 		if target == PICTURE_CLOSE:
-			_adjustment = ""
+			_reset_navigation()
 		elif target in [PICTURE_QUALITY_TAB, PICTURE_QUALITY_TAB + 1, PICTURE_PLUGIN_TAB]:
 			_picture_tab = 2 if target == PICTURE_PLUGIN_TAB else target - PICTURE_QUALITY_TAB
 			_picture_advanced = false

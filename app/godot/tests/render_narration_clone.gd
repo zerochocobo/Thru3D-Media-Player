@@ -89,11 +89,10 @@ func _run() -> void:
 	for language in ["zh", "zh_Hant", "ja", "en"]:
 		I18n.use(language); manager._cache_usage = Vector2i.ZERO; manager.voice_manager.opened = false
 		manager._activate(Library.TAB_BASE + Library.VIDEO_TAB)
-		manager._choose(manager.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
-		manager._choose(manager.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "narration")[0])
+		manager.scroll = manager._max_scroll(); manager.refresh()
 		await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		if viewport.get_texture().get_image().save_png(output.path_join(language + "-global-settings.png")) != OK: failures.append("global entry render")
-		if not manager._list.get_children().any(func(node): return node is Label3D and node.text == I18n.t("Subtitle narration")) or not manager.text_snapshot().contains(I18n.t("My cloned voices")): failures.append("global entry labels " + language)
+		if not manager._list.find_children("*", "Label3D", true, false).any(func(node): return node.text == I18n.t("Subtitle narration")) or not manager.text_snapshot().contains(I18n.t("My cloned voices")): failures.append("global entry labels " + language)
 		layouts += 1
 		manager.voice_manager.opened = true; manager.refresh()
 		await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw

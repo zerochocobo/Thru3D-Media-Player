@@ -665,7 +665,7 @@ func tick(delta: float) -> void:
 	if state == "keyboard":
 		if ChineseInput.active():
 			get_parent()._update_eye_move_handle()
-			_point_menu(now,_keyboard_shortcut_ray("right_hand"),_keyboard_shortcut_ray("left_hand"))
+			if ChineseInput.popup.key_layout: _point(delta,now)
 		elif not entry.active("pc"): _live()
 		elif _ime_resume_delay > 0:
 			_ime_resume_delay -= delta
@@ -927,13 +927,15 @@ func _point_corner() -> bool:
 		return true
 	return false
 
-func _keyboard_shortcut_ray(hand: String) -> Variant:
+# Only the PC key layout shares the desktop with controllers. The entire
+# keyboard panel (including gaps) and its active drag take priority.
+func _ray_past_keyboard(hand: String) -> Variant:
 	var app := get_parent()
 	if _input_mode != "controller" or app._gripless(hand) or (hand_lock and hand_lock.blocked(hand)): return null
 	var popup := ChineseInput.popup
 	if not popup.key_layout or popup.has_pointer_capture(): return null
 	var ray: Variant = app._ray(hand)
-	if ray == null or not popup.grab_hit(ray[0],ray[1]).is_empty() or screen.hit(ray).is_finite(): return null
+	if ray == null or not popup.grab_hit(ray[0],ray[1]).is_empty(): return null
 	return ray
 
 func _press_shortcut(hand: String, ray: Variant) -> bool:
@@ -967,7 +969,7 @@ func _point_menu(now: int, right: Variant, left: Variant) -> void:
 func _screen_hover(now: int, pointing: bool) -> Vector2:
 	var root := get_parent()
 	var held := not _buttons_down.is_empty() or _first.is_finite() or _pinch != ""
-	var outside: bool = state == "live" and screen.visible and not held and not _physical_buttons
+	var outside: bool = state in ["live","keyboard"] and screen.visible and not held and not _physical_buttons
 	var shortcut := outside and _input_mode == "controller"
 	var corner := false
 	var right: Variant
@@ -975,7 +977,7 @@ func _screen_hover(now: int, pointing: bool) -> Vector2:
 	var uv := Vector2.INF
 	for hand in [_pointer_hand,"left_hand" if _pointer_hand=="right_hand" else "right_hand"]:
 		if held and hand != _pointer_hand: break
-		var ray: Variant = root._ray(hand)
+		var ray: Variant = _ray_past_keyboard(hand) if state == "keyboard" and not held else root._ray(hand)
 		if ray == null: continue
 		var hit: Vector2 = screen.hit(ray,held)
 		if hit.is_finite():
@@ -986,7 +988,7 @@ func _screen_hover(now: int, pointing: bool) -> Vector2:
 				_last = Vector2.INF
 			continue
 		if not outside: continue
-		var resize := _corner_hit(ray)
+		var resize := _corner_hit(ray) if state == "live" else {}
 		if not resize.is_empty():
 			if not corner: _show_corner(resize.corner,ray)
 			corner = true
@@ -1021,7 +1023,7 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		_reset_stick()
 		return
 	# SBS still has a screen to aim at for keys, but no unique desktop mouse position.
-	var pointing := state != "live" or not (_controller_blocked() or _mouse_owner != -1)
+	var pointing := state == "select" or not (_controller_blocked() or _mouse_owner != -1)
 	var uv := _screen_hover(now,pointing)
 	if not pointing:
 		_reset_stick()
@@ -1124,16 +1126,21 @@ func press_action(hand: String, action: String) -> void:
 	if not get_parent()._input_focused(): return
 	if hand_lock and hand_lock.blocked(hand): return
 	if action not in ["trigger_click","grip_click","ax_button","by_button","menu_button","primary_click"]: return
-	if action == "primary_click" and state != "live": return
+	if action == "primary_click" and state not in ["live","keyboard"]: return
 	if passthrough_window and passthrough_window.drawing():
 		get_parent()._pointer_window_draw("menu_button" if action == "by_button" else action,hand)
 		return
 	if _grip.capture.get("dot",false): return
 	if action in ["by_button","menu_button"]: _back(action); return
 	if state == "keyboard":
-		if ChineseInput.active():
-			if action == "trigger_click" and _press_shortcut(hand,_keyboard_shortcut_ray(hand)): return
+		if not ChineseInput.active() or not _buttons_down.is_empty() or not _grip.capture.is_empty(): return
+		var ray: Variant = _ray_past_keyboard(hand)
+		if ray == null:
 			get_parent()._press_keyboard(hand,action)
+			return
+		var hit: Vector2 = screen.hit(ray)
+		if hit.is_finite(): _press_screen(hand,action,hit)
+		elif action == "trigger_click": _press_shortcut(hand,ray)
 		return
 	if action == "trigger_click" and _take_move_handle(hand): return
 	if state == "select":
@@ -1185,6 +1192,10 @@ func press_action(hand: String, action: String) -> void:
 			var source: String = app.pc_input_mode(hand)
 			_controls("outside","head" if source == "controller" else source)
 		return
+	_press_screen(hand,action,uv)
+
+func _press_screen(hand: String, action: String, uv: Vector2) -> void:
+	var app := get_parent()
 	if action == "grip_click":
 		_begin_grip(hand,uv)
 	elif action == "primary_click":
@@ -1223,7 +1234,7 @@ func press_action(hand: String, action: String) -> void:
 
 func release_action(hand: String, action: String) -> void:
 	if hand_lock and (hand_lock.blocked(hand) or (action == "trigger_click" and hand_lock.release(hand))): return
-	if state == "keyboard":
+	if state == "keyboard" and _buttons_down.is_empty() and _grip.capture.is_empty():
 		if ChineseInput.active(): ChineseInput.popup.release_action(hand,action)
 		return
 	if passthrough_window and passthrough_window.drawing():
@@ -1698,7 +1709,7 @@ func _settings() -> void:
 					var row: Array = rows[i]
 					var y := .044-.071*i
 					var title := _caption(I18n.t(row[0]),Vector2(x,y),16,true)
-					title.modulate = MUTED.lerp(Color.WHITE,.27)
+					title.modulate = MUTED.lerp(UiTheme.color("label"),.27)
 					var label := _caption("—",Vector2(x+.528,y),17)
 					label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 					if row[1] == "link":

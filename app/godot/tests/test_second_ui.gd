@@ -14,6 +14,8 @@ const I18n := preload("res://scripts/i18n.gd")
 const CastPanel := preload("res://scripts/cast_panel.gd")
 const Policy := preload("res://scripts/media_privacy.gd")
 const Sweep := preload("res://tests/test_player_menu_activation_sweep.gd")
+const MediaServers := preload("res://tests/test_media_servers.gd")
+const Servers := preload("res://scripts/media_server_browser.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -150,7 +152,7 @@ func photos() -> void:
 	click(menu, menu.PHOTO_LAYOUT_BASE + 4)
 	click(menu, menu.PHOTO_MAGAZINE_ORDER + 1)
 	check(events == ["photo_puzzle", "photo_next", "photo_layout_4", "photo_magazine_rtl"], "photo actions once %s" % [events])
-	for action in [menu.PHOTO_LAYOUT, menu.PHOTO_GALLERY, menu.MODE, menu.PHOTO_DEPTH, 11]:
+	for action in [menu.PHOTO_LAYOUT, menu.PHOTO_GALLERY, menu.MODE, menu.PHOTO_DEPTH]:
 		var baseline := {}
 		for layout in ["classic", "modern"]:
 			menu.ui_prefs.layout = layout
@@ -159,6 +161,18 @@ func photos() -> void:
 			click(menu, action)
 			menu.refresh_values()
 			if layout == "classic": baseline = visible_actions(menu)
+			elif action in [menu.PHOTO_GALLERY, menu.MODE]:
+				# A panel as wide as the bar takes the row of shortcuts' place, and nothing else's.
+				var row := [menu.PHOTO_AUDIO, 100, 107, 108, menu.FAVORITE, menu.PHOTO_LAYOUT, menu.PHOTO_RETURN, menu.PHOTO_SHUFFLE, menu.PHOTO_PUZZLE, menu.PHOTO_ONLINE, menu.PHOTO_SAVE]
+				var kept := baseline.duplicate()
+				for id in row: kept.erase(id)
+				check(visible_actions(menu) == kept and kept.size() < baseline.size(), "photo popup %d replaces only the shortcut row" % action)
+				var low := INF
+				for button in menu._buttons:
+					if button.node.is_visible_in_tree() and not button.target in row and button.node.position.y > 0.15: low = minf(low, button.node.position.y - button.node.mesh.size.y * 0.5)
+				check(low > 0.17 and low < 0.26, "photo popup %d stands on the bar: %.3f" % [action, low])
+				click(menu, action)
+				check(not target(menu, 107).is_empty() and not target(menu, menu.PHOTO_PUZZLE).is_empty(), "closing photo popup %d brings the row back" % action)
 			else: check(visible_actions(menu) == baseline, "photo popup %d" % action)
 	menu.free()
 	var puzzle := Puzzle.new()
@@ -189,7 +203,7 @@ func video_popups() -> void:
 	menu.visible = true
 	menu.set_process(false)
 	menu._layout_eye = Vector3(0, 0, 1.6)
-	for action in [110, 111, menu.PICTURE_OPEN, menu.MODE]:
+	for action in [111, menu.MODE]:
 		var expected := {}
 		for path in ["classic", "pinned", "overflow"]:
 			menu.ui_prefs.layout = "classic" if path == "classic" else "modern"
@@ -210,7 +224,189 @@ func video_popups() -> void:
 			check(not added.is_empty() and not menu.tools_open(), "%s opens %s" % [path, action])
 			if path == "classic": expected = added
 			else: check(expected == added, "%s popup parity %d" % [path, action])
+			if action != menu.MODE or path == "classic": continue
+			for id in [100, 107, Player.MORE]: check(target(menu, id).is_empty(), "the mode panel takes the shortcut row's place")
+			for id in [102, 109, 110, 112, menu.MODE, 11]: check(not target(menu, id).is_empty(), "the bar itself stays under the mode panel")
+			click(menu, action)
+			check(not target(menu, 107).is_empty() and not target(menu, Player.MORE).is_empty(), "closing the mode panel brings the row back")
+	state.capture = {"available": true, "recording": true, "duration_ms": 1000}
+	menu._reset_navigation(); menu.refresh(); click(menu, menu.MODE)
+	check(not target(menu, menu.CAPTURE_RECORD).is_empty(), "a recording can be stopped beside the mode panel")
 	menu.free()
+
+## What a panel offers, whatever it looks like: its actions, and the settings its fields hold. An
+## on/off pair counts once, because the modern row only shows the way out of its present state.
+func offered(menu: Node3D, result: Dictionary) -> void:
+	var pairs := {menu.SCREEN_CINEMA_OFF: menu.SCREEN_CINEMA, menu.GRIP_ROTATION_OFF: menu.GRIP_ROTATION_ON,
+		menu.VR_SPACE_LOCK_OFF: menu.VR_SPACE_LOCK_ON, menu.VR_GAUGES_OFF: menu.VR_GAUGES_ON}
+	if menu is PhotoHost: pairs.merge({menu.PHOTO_GROUND_VERTICAL_OFF: menu.PHOTO_GROUND_VERTICAL_ON, menu.PHOTO_STEADY_OFF: menu.PHOTO_STEADY_ON})
+	for button in menu._buttons:
+		if not button.node.is_visible_in_tree() or menu._choice_tile(button.target): continue
+		var field: Dictionary = menu.choices.targets.get(button.target, {})
+		if field.has("key"): result["field " + str(field.key)] = true
+		elif button.target < menu.SLIDER_RESET_BASE or button.target >= menu.SLIDER_RESET_BASE + 1000: result[pairs.get(button.target, button.target)] = true
+	for id in menu._adjust_rows: result["slider " + str(menu._adjust_rows[id].key)] = true
+
+func same_offer(menu: Node3D, name: String, visit: Callable, ignored: Array) -> void:
+	var seen := {}
+	var shortcuts := {} # the modern strip gives its place to a panel opened from the bar, and returns with it closed
+	for layout in ["classic", "modern"]:
+		menu.ui_prefs.layout = layout
+		menu._reset_navigation(); menu.refresh()
+		if layout == "modern":
+			for button in menu._buttons:
+				if button.node.is_visible_in_tree() and absf(button.node.position.y - 0.215) < 0.03: shortcuts[button.target] = true
+		seen[layout] = {}
+		visit.call(seen[layout])
+	for id in ignored: seen.classic.erase(id); seen.modern.erase(id)
+	var lost: Array = seen.classic.keys().filter(func(id): return not seen.modern.has(id) and not shortcuts.has(id))
+	var extra: Array = seen.modern.keys().filter(func(id): return not seen.classic.has(id))
+	check(seen.classic.size() > 3 and lost.is_empty() and extra.is_empty(), "%s offers the same in both layouts: lost %s, extra %s" % [name, lost, extra])
+
+func panel_parity() -> void:
+	var state := Demo.video_state().merged(Demo.extra_actions(), true)
+	state.merge({"picture_quality_supported": true, "picture_anime4k": true, "picture_mono": true, "picture_anime4k_tiers": [true, true, true, true],
+		"picture_clear_available": true, "picture_inherit_available": true, "picture_interpolation": true, "picture_source": "file",
+		"screen_curve_modes_available": true, "screen_curve_available": true, "can_mirror": true, "spatial_fov_available": true, "depth_requested": true,
+		"alpha_available": true, "portrait_requested": false, "playback_speed": 1.5, "screen_dimensions": Vector2(3.2, 1.8),
+		"audio_options": [{"value": 1, "label": "Audio 1"}, {"value": 2, "label": "Audio 2"}, {"value": 3, "label": "3"}, {"value": 4, "label": "4"}, {"value": 5, "label": "5"}],
+		"subtitle_options": [{"id": 2, "title": "Subtitle 2", "codec": "subrip"}], "subtitle_track": 2, "subtitle_below_available": true}, true)
+	var menu := Player.new()
+	menu.state_provider = func(): return state
+	root.add_child(menu)
+	menu.visible = true; menu.set_process(false)
+	menu._layout_eye = Vector3(0, 0, 1.6)
+	var headers := [400, menu.SETTINGS_CLOSE, 11, 12, menu.PLAYBACK_SETTINGS, menu.SCREEN_SETTINGS, menu.MORE, menu.EDIT, menu.FOLD,
+		menu.CAPTURE, menu.CAPTURE_PICTURE, menu.CAPTURE_RECORD, menu.SCREEN_PLACEMENT_GROUP, menu.VR_VIEW_GROUP,
+		menu.DANMAKU_OPEN] # In More; the shared-action test covers it.
+	var open := func(result: Dictionary) -> void: menu.refresh(); offered(menu, result)
+	same_offer(menu, "playback settings", func(result):
+		menu._activate(11); offered(menu, result)
+		menu._depth_expanded = true; open.call(result)
+		menu._depth_expanded = false; menu._alpha_expanded = true; open.call(result), headers)
+	for kind in ["flat", "upright", "vr"]:
+		state.geometry = int(kind == "vr"); state.stereo = kind == "vr"; state.screen_cinema = kind == "upright"
+		same_offer(menu, kind + " screen settings", func(result):
+			menu._activate(menu.SCREEN_SETTINGS)
+			for group in [menu.SCREEN_PLACEMENT_GROUP, menu.SCREEN_SHAPE_GROUP, menu.SCREEN_ROTATION_GROUP, menu.SCREEN_RECENTER_GROUP,
+				menu.VR_VIEW_GROUP, menu.VR_ORIENTATION_GROUP, menu.VR_RECENTER_GROUP]:
+				menu._expanded_screen_group = group; open.call(result), headers)
+	for focus in 3:
+		state.stereo_focus_mode = focus
+		same_offer(menu, "stereo viewing %d" % focus, func(result):
+			menu.section = 1; menu._adjustment = "stereo_view"; open.call(result), headers)
+	state.geometry = 0; state.stereo = false; state.screen_cinema = false
+	same_offer(menu, "picture", func(result):
+		menu._activate(menu.PICTURE_OPEN)
+		for tab in 3:
+			menu._picture_tab = tab
+			for advanced in [false, true]:
+				menu._picture_advanced = advanced
+				for page in 3: menu._grade_page = page; open.call(result), headers)
+	for outside in 3:
+		state.danmaku = {"available": true, "enabled": true, "density": 1, "mode": int(outside == 2), "cover_screen": outside == 0, "outside_available": true, "status": ""}
+		same_offer(menu, "danmaku %d" % outside, func(result): menu._activate(menu.DANMAKU_OPEN); offered(menu, result), headers)
+	same_offer(menu, "audio", func(result): menu._activate(111); offered(menu, result), headers)
+	for geometry in 2:
+		state.geometry = geometry
+		same_offer(menu, "subtitles %d" % geometry, func(result):
+			menu._activate(110)
+			menu._set_subtitle_detail("appearance")
+			for section in [menu.SUBTITLE_COMMON, menu.SUBTITLE_PLACEMENT, menu.SUBTITLE_COLORS]:
+				menu._subtitle_section = section; open.call(result), headers + [menu.SUBTITLE_COMMON])
+	menu.free()
+	var photo := PhotoHost.new()
+	var picture := Demo.photo_state()
+	picture.merge({"layout": 0, "can_mirror": true, "fill_mode": "stretch", "native_stereo": false, "depth_mode_choice": true}, true)
+	photo.state_provider = func(): return picture
+	root.add_child(photo)
+	photo.visible = true; photo.set_process(false)
+	photo._layout_eye = Vector3(0, 0, 1.6)
+	same_offer(photo, "photo settings", func(result):
+		photo._activate(11)
+		for group in photo.PHOTO_GROUPS: photo._expanded_photo_group = group[0]; photo.refresh(); offered(photo, result), headers + [photo.PHOTO_PICTURE_GROUP, photo.CLOSE])
+	for layout in [0, 2, 3, 4]:
+		picture.layout = layout; picture.gallery_focus = -1
+		for page in ["photo_view", "photo_curve", "color_grade"]:
+			same_offer(photo, "photo %s %d" % [page, layout], func(result):
+				photo._adjustment = page
+				for grade in 3: photo._grade_page = grade; photo.refresh(); offered(photo, result), headers)
+	photo.free()
+
+## Rules every playback panel keeps in both layouts: how tall it may be, and how a list opens on it.
+func panel_rules() -> void:
+	for layout in ["classic", "modern"]:
+		var state := Demo.video_state().merged(Demo.extra_actions(), true)
+		state.merge({"picture_quality_supported": true, "picture_quality": true, "picture_quality_available": true, "picture_anime4k": true, "picture_mono": true,
+			"picture_anime4k_tiers": [true, true, true, true], "screen_curve_modes_available": true, "screen_curve_available": true, "alpha_available": true, "depth_available": true,
+			"depth_requested": false, "listening_available": true, "listening_enabled": true, "listening_target": "zh-Hans", "narration_available": true}, true)
+		var menu := Player.new()
+		menu.state_provider = func(): return state
+		root.add_child(menu)
+		menu.visible = true; menu.set_process(false)
+		menu._layout_eye = Vector3(0, 0, 1.6)
+		menu.ui_prefs.layout = layout; menu.refresh()
+		var lists := {}
+		var visit := func(name: String) -> void:
+			menu.refresh()
+			check(menu._backdrop.mesh.size.y <= Player.SETTINGS_HEIGHT + 0.001, "%s %s stays low: %.3f" % [layout, name, menu._backdrop.mesh.size.y])
+			for item: Dictionary in menu.choices.targets.values().filter(func(entry: Dictionary) -> bool: return entry.kind == "open"):
+				menu.choices.opened = str(item.key); menu.choices.offset = 0; menu.refresh()
+				open_list(menu, "%s %s %s" % [layout, name, item.key], lists)
+				menu.choices.opened = ""; menu.refresh()
+		menu._activate(11)
+		for tab: Array in menu._settings_tabs():
+			if tab[0] == 12: continue # information grows with the file
+			menu._open_settings_tab(tab[0]); visit.call("settings %s" % tab[1])
+		for group in [menu.SCREEN_SHAPE_GROUP, menu.SCREEN_ROTATION_GROUP, menu.SCREEN_RECENTER_GROUP]:
+			menu._activate(menu.SCREEN_SETTINGS); menu._expanded_screen_group = group; visit.call("screen page %d" % group)
+		menu._reset_navigation(); menu._activate(menu.PICTURE_OPEN)
+		for tab in 3: menu._picture_tab = tab; visit.call("picture %d" % tab)
+		menu._reset_navigation(); menu._activate(110)
+		for detail in ["listening", "narration", "appearance"]: menu._set_subtitle_detail(detail); visit.call("subtitles %s" % detail)
+		check(lists.size() >= 8, "%s lists were really opened: %d" % [layout, lists.size()])
+		menu._reset_navigation(); menu._activate(11); menu._open_settings_tab(menu.DEPTH_GROUP)
+		leave_list(menu, menu.ALPHA_GROUP, layout + " settings")
+		check(menu._settings_tab() == menu.ALPHA_GROUP, layout + " settings went to the tab pressed")
+		menu._reset_navigation(); menu._activate(110); menu._set_subtitle_detail("listening"); menu.refresh()
+		leave_list(menu, menu.SUBTITLE_APPEARANCE, layout + " subtitles")
+		check(menu._subtitle_detail_group() == "appearance", layout + " subtitles went to the tab pressed")
+		# A running tool shows on its tab before the tab is opened.
+		menu._reset_navigation(); menu._activate(11)
+		check(running_tabs(menu).is_empty(), layout + " idle tools leave their tabs plain")
+		state.depth_requested = true; state.depth_enabled = true; menu.refresh()
+		check(running_tabs(menu) == [menu.DEPTH_GROUP], layout + " 2D to 3D running is marked on its tab")
+		menu.free()
+
+## One press on another tab puts the open list away and goes there.
+func leave_list(menu: Node3D, tab: int, name: String) -> void:
+	var fields: Array = menu.choices.targets.values().filter(func(item: Dictionary) -> bool: return item.kind == "open")
+	check(not fields.is_empty(), name + " has a list to leave open")
+	if fields.is_empty(): return
+	menu.choices.opened = str(fields[0].key); menu.refresh()
+	var aim := ray(target(menu, tab))
+	menu.press_pointer("right", aim[0], aim[1], true); menu.release_pointer("right", aim[0], aim[1], true)
+	check(menu.choices.opened.is_empty(), name + " list is put away by the tab")
+
+func running_tabs(menu: Node3D) -> Array:
+	return menu._settings_tabs().map(func(tab: Array) -> int: return tab[0]).filter(func(id: int) -> bool:
+		return target(menu, id).node.get_children().any(func(child: Node) -> bool:
+			return child is MeshInstance3D and child.visible and child.mesh.size.is_equal_approx(Vector2.ONE * 0.010)))
+
+func open_list(menu: Node3D, name: String, lists: Dictionary) -> void:
+	var options: Array = menu.choices.popup.get("choices", [])
+	lists[name] = options.size()
+	check(options.size() > 5 or menu.choices._shown == options.size(), "%s: a short list shows all %d" % [name, options.size()])
+	check(menu.choices._shown >= mini(4, options.size()), "%s: %d of %d shown" % [name, menu.choices._shown, options.size()])
+	var field: Dictionary = menu._buttons.filter(func(button: Dictionary) -> bool:
+		var item: Dictionary = menu.choices.targets.get(button.target, {})
+		return item.get("kind", "") == "open" and str(item.get("key", "")) == menu.choices.opened)[0]
+	for button: Dictionary in menu._buttons:
+		var item: Dictionary = menu.choices.targets.get(button.target, {})
+		if item.get("kind", "") != "choose" or str(item.get("key", "")) != menu.choices.opened: continue
+		check(not button.rect.grow(-0.001).intersects(field.rect), name + ": an option lies on its own field")
+		var aim := ray(button)
+		check(menu.ray_hit(aim[0], aim[1]).get("target") == button.target, name + ": the option takes its own ray")
 
 func danmaku_placement() -> void:
 	var key := "danmaku_ring_position"
@@ -566,7 +762,8 @@ func video() -> void:
 	if not menu._popup_surfaces.is_empty():
 		var surface: Node3D = menu._popup_surfaces[0]
 		var mid: Vector2 = surface.get_meta("menu_surface_bounds").get_center()
-		check(surface.to_global(Vector3(mid.x, mid.y, 0)).x > 0.58, "settings right of dock")
+		var bar_top: float = menu.to_global(Vector3(0, 0.145, 0)).y
+		check(absf(surface.to_global(Vector3(mid.x, mid.y, 0)).x) < 0.01, "settings straight ahead")
 		var initial_bounds: Rect2 = surface.get_meta("menu_surface_bounds")
 		var original_top := surface.to_global(Vector3(mid.x, initial_bounds.end.y, 0))
 		for id in [menu.SCREEN_SETTINGS, menu.PLAYBACK_SETTINGS, 12]:
@@ -574,7 +771,8 @@ func video() -> void:
 			var panel: Node3D = menu._popup_surfaces[0]
 			var bounds: Rect2 = panel.get_meta("menu_surface_bounds")
 			var top := panel.to_global(Vector3(bounds.get_center().x, bounds.end.y, 0))
-			check(top.x > 0.58 and top.distance_to(original_top) < 0.003, "settings keep right edge and top %d %s/%s" % [id, top, original_top])
+			check(top.distance_to(original_top) < 0.003, "settings tabs stay in place %d %s/%s" % [id, top, original_top])
+			check(panel.to_global(Vector3(bounds.get_center().x, bounds.position.y, 0)).y >= bar_top, "settings stand above the bar %d" % id)
 	menu._reset_navigation()
 	menu.clone_panel.opened = true
 	menu._activate(Player.MORE)
@@ -788,11 +986,11 @@ func guide() -> void:
 		check(scenes.size() == 1, "same scene chooser")
 		click(menu, Start.MODEL)
 		check(models.size() == 1 and models[0].uri.ends_with("star-lantern-owl.glb") and models[0].bytes > 0, "open real model")
-		for sample in [[Start.PLAY, "pottery-studio.mp4", "2d_to_3d"], [Start.PHOTO, "greenhouse-after-rain.jpg", "photo_2d_to_3d"]]:
+		for sample in [[Start.PLAY, "pottery-studio.mp4", ["depth"]], [Start.PHOTO, "greenhouse-after-rain.jpg", ["depth"]]]:
 			var before := chosen.size()
 			click(menu, sample[0])
 			check(chosen.size() == before + 1 and chosen.back().ends_with(sample[1]), "single selection " + sample[1])
-			check(menu.take_experience_hint(chosen.back()) == sample[2], "sample cue")
+			check(menu.sample_guides(chosen.back()).get(chosen.back()) == sample[2], "sample cue")
 			menu.set_compact(false, true)
 			menu.visible = true
 			check(menu._start_page() and menu._local_path() == "/Movies", "guide return keeps local directory")
@@ -898,8 +1096,8 @@ func files() -> void:
 					check(tab.is_empty() or not tab.rect.intersects(strip), "import notice clear of navigation %d" % item)
 				var board_top: float = menu._backdrop.position.y + menu._backdrop.mesh.size.y * 0.5
 				var nav_y: float = target(menu, Library.NAV_BASE + Library.Section.LOCAL).rect.get_center().y
-				check(nav_y - Library.Chrome.RAIL_HEIGHT * 0.5 > board_top, "navigation above the file panel")
-				check(strip.position.y >= nav_y + Library.Chrome.RAIL_HEIGHT * 0.5, "import notice above the rail")
+				check(nav_y - Library.SourceRail.REST * 0.5 > board_top, "navigation above the file panel")
+				check(strip.position.y >= nav_y + Library.SourceRail.REST * 0.5, "import notice above the rail")
 				if not menu._crumbs().is_empty():
 					var back := target(menu, menu.BACK)
 					check(not back.is_empty() and back.rect.end.y < board_top, "return button inside the file panel")
@@ -909,11 +1107,172 @@ func files() -> void:
 			check(menu._side.visible and before == visible_actions(menu), "roundtrip %s" % view)
 	menu.free()
 
+class PickerPlatform extends Navigation.Platform:
+	func media_subtitle_local_browse(path: String) -> int:
+		return reply({"state": "ready", "path": path, "entries": entries(path)})
+	func media_smb_servers() -> int: return reply({"state": "ready", "servers": []})
+
+class ServerPlatform extends MediaServers.Platform:
+	func media_local_browse(_path: String) -> int: return 9001 # Never answered: only leaving the page matters.
+
+## File pickers, archives, forms and media pages: the sources above the board in the modern layout,
+## the column beside it in the classic one, the same actions in both, each under its own ray.
+func library_pages() -> void:
+	var visits := {
+		"image": func(menu): menu.begin_image_picker(),
+		"panorama": func(menu): menu.begin_background_picker(),
+		"voice": func(menu): menu.begin_voice_picker(),
+		"scene": func(menu): menu.begin_scene_picker(),
+		"film": func(menu): menu.begin_film_picker(),
+		"audio": func(menu): menu.begin_audio_import(),
+		"subtitle": func(menu): menu.begin_subtitle_picker({"source": "local", "local": [{"id": "/disk", "title": "Disk"}]}),
+		"smb": func(menu): menu.section = Library.Section.SMB; menu.refresh(); menu._activate(Library.ADD),
+		"smb edit": func(menu):
+			menu.section = Library.Section.SMB; menu.refresh(); menu._activate(Library.ADD)
+			menu._editor.id = "nas"; menu._editor.host = "192.168.1.2",
+		"dlna": func(menu): menu.section = Library.Section.DLNA; menu.refresh(); menu._activate(Library.ADD),
+		"cloud accounts": func(menu): menu.section = Library.Section.CLOUD; menu.account_panel.open("cloud"),
+		"server types": func(menu): menu.section = Library.Section.MEDIA_SERVER; menu.account_panel.open("server"),
+		"server form": func(menu):
+			menu.section = Library.Section.MEDIA_SERVER; menu.account_panel.kind = "server"; menu.account_panel.start("server", "emby"),
+		"server form over keys": func(menu):
+			menu.section = Library.Section.MEDIA_SERVER; menu.account_panel.kind = "server"; menu.account_panel.start("server", "emby")
+			menu.account_panel.system_keyboard = true,
+		"cloud form": func(menu):
+			menu.section = Library.Section.CLOUD; menu.account_panel.kind = "cloud"; menu.account_panel.start("cloud", "115"),
+		"cloud form code": func(menu):
+			menu.section = Library.Section.CLOUD; menu.account_panel.kind = "cloud"; menu.account_panel.start("cloud", "115")
+			menu.account_panel.view = "sms"; menu.account_panel.fields.assign(["sms"]); menu.account_panel.field = "sms"
+			menu.account_panel.data.sms_sent = true,
+		"server home": func(menu): media_page(menu, "home"),
+		"server films": func(menu): media_page(menu, "scenes"),
+		"server search": func(menu): media_page(menu, "scenes"); menu.server_browser.keyboard = "search",
+		"server settings": func(menu): media_page(menu, "home"); menu.server_browser.settings_open = true,
+		"server sorting": func(menu): media_page(menu, "scenes"); menu.server_browser.action(Servers.ACTION + 4),
+	}
+	for language in ["zh", "en"]:
+		I18n.use(language)
+		for name: String in visits:
+			var actions := {}
+			for layout in ["classic", "modern"]:
+				var menu := Library.new()
+				menu.experience._catalog.clear()
+				var platform = MediaServers.Platform.new() if name.begins_with("server") or name.begins_with("cloud") else PickerPlatform.new()
+				root.add_child(menu)
+				menu.ui_prefs.layout = layout
+				menu.attach_platform(platform)
+				menu.visible = true
+				menu.set_process(false)
+				visits[name].call(menu)
+				await process_frame
+				menu.refresh()
+				var what := "%s %s %s" % [name, layout, language]
+				if layout == "classic":
+					check(menu._side.visible == (not menu._media_page()), what + ": sources beside the board")
+					actions = visible_actions(menu)
+					# A media page keeps the sources behind a key here; the other layout always shows them.
+					if menu._media_page(): check(actions.erase(Servers.ACTION + 19), what + ": key to the sources")
+				else:
+					var offered := visible_actions(menu)
+					if menu._media_page():
+						for source in Library.NAV.size(): offered.erase(Library.NAV_BASE + source)
+					check(actions == offered, what + ": same actions, %s against %s" % [offered.keys().filter(func(id): return not actions.has(id)), actions.keys().filter(func(id): return not offered.has(id))])
+					page_places(menu, what)
+				menu.free()
+				if platform is Node: platform.free()
+	I18n.use("en")
+
+## The same way through a picker and a media page in the modern layout, by ray.
+func library_page_steps() -> void:
+	for hand in ["left_hand", "right_hand"]:
+		var menu := Library.new()
+		menu.experience._catalog.clear()
+		var platform := PickerPlatform.new()
+		root.add_child(menu)
+		menu.ui_prefs.layout = "modern"
+		menu.attach_platform(platform)
+		menu.visible = true
+		menu.set_process(false)
+		menu.section = Library.Section.RECENT
+		menu.begin_film_picker()
+		await process_frame
+		menu.refresh()
+		click(menu, Library.NAV_BASE + Library.Section.SMB, hand)
+		check(menu.section == Library.Section.SMB and menu.film_picker_mode, hand + " picker changes source and stays open")
+		click(menu, Library.NAV_BASE + Library.Section.LOCAL, hand)
+		check(menu.section == Library.Section.LOCAL and menu.film_picker_mode, hand + " picker returns to local files")
+		click(menu, Library.CLOSE, hand)
+		check(not menu.film_picker_mode and menu.section == Library.Section.RECENT, hand + " cancel returns to where the picker opened")
+		menu.free()
+		menu = Library.new()
+		menu.experience._catalog.clear()
+		var servers := ServerPlatform.new()
+		root.add_child(menu)
+		menu.ui_prefs.layout = "modern"
+		menu.attach_platform(servers)
+		menu.visible = true
+		menu.set_process(false)
+		media_page(menu, "home")
+		menu.server_browser.sources_open = true # As the other layout may have left it.
+		menu.refresh()
+		check(not menu.server_browser.sources_open, hand + " no hidden column to close first")
+		click(menu, Servers.ACTION + 180, hand)
+		check(menu.server_browser.settings_open, hand + " media settings open")
+		check(menu._buttons.all(func(button): return not button.enabled or button.target >= Servers.ACTION + 181), hand + " media settings hold the page and the sources")
+		menu.server_browser.back(); menu.refresh()
+		check(not menu.server_browser.modal_open() and menu._media_page(), hand + " back closes only the settings")
+		click(menu, Library.NAV_BASE + Library.Section.LOCAL, hand)
+		check(menu.section == Library.Section.LOCAL and not menu._media_page(), hand + " sources leave the media page")
+		menu.free(); servers.free()
+
+func media_page(menu: Node3D, view: String) -> void:
+	menu.section = Library.Section.MEDIA_SERVER
+	var browser: RefCounted = menu.server_browser
+	browser.server = {"id": "nas", "name": "NAS", "provider": "emby"}
+	browser.capabilities = {"artwork": true, "navigation": ["genres", "tags", "folders"], "facets": ["genres", "tags"], "sorts": ["created_at", "title"], "favorite_scope": "server"}
+	browser.view = view
+	var films: Array = range(6).map(func(i): return {"id": str(i), "title": "Film %d" % i, "uri": "medialib://nas/scene/%d" % i, "duration_ms": 60000})
+	browser.home_data = {"libraries": [{"id": "films", "title": "Films"}], "recent": films, "resume": [], "latest": []}
+	browser.entries = films; browser.total = 90
+
+func page_places(menu: Node3D, what: String) -> void:
+	check(not menu._side.visible and menu.get_meta("ui_rendered", "") == "modern", what + ": no side column")
+	var picking: bool = not menu._file_browsing_plain()
+	for source in Library.NAV_ORDER:
+		if source == Library.Section.WEB and not menu.Distribution.web_browser_enabled(): continue
+		var offered: bool = not picking or source in menu._picker_sections()
+		check(target(menu, Library.NAV_BASE + source).is_empty() != offered, what + ": source %d" % source)
+	var board := Rect2(Vector2(menu._backdrop.position.x, menu._backdrop.position.y) - menu._backdrop.mesh.size * 0.5, menu._backdrop.mesh.size)
+	var placed: Array = []
+	var music := target(menu, Library.MUSIC_OPEN)
+	if not music.is_empty() and not menu._media_page():
+		check(absf(board.position.y - music.rect.get_center().y - 0.085) < 0.03, what + ": music right under the board, %s" % (board.position.y - music.rect.get_center().y))
+	for button in menu._buttons:
+		if not button.node.is_visible_in_tree() or button.node.get_parent() != menu: continue
+		var centre: Vector2 = button.rect.get_center()
+		check(Vector2(button.node.position.x, button.node.position.y).is_equal_approx(centre), what + ": %d is drawn where it is pressed" % button.target)
+		if centre.y < board.position.y: continue # The keys under the board.
+		if button.target < Library.NAV_BASE or button.target >= Library.NAV_BASE + Library.NAV.size():
+			check(board.grow(0.001).encloses(button.rect), what + ": %d stays on the board" % button.target)
+		if not button.enabled or menu.server_browser.modal_open(): continue
+		for other in placed:
+			check(not other.rect.grow(-0.001).intersects(button.rect), what + ": %d and %d apart" % [other.target, button.target])
+		placed.append(button)
+		var aim := ray(button)
+		check(menu.ray_hit(aim[0], aim[1]).get("target") == button.target, what + ": %d under its own ray" % button.target)
+
 func choice(menu: Node3D, key: String, value: Variant) -> int:
 	for id in menu.choices.targets:
 		var field: Dictionary = menu.choices.targets[id]
 		if field.get("key") == key and field.get("value") == value: return id
 	return -1
+
+## Chooses the way a user does: directly where the options stand side by side, else from the list.
+func pick(menu: Node3D, key: String, value: Variant, hand := "right_hand") -> void:
+	if choice(menu, key, value) < 0:
+		click(menu, choice(menu, key, null), hand)
+		check(menu.choices.opened == key, key + " opens its list")
+	click(menu, choice(menu, key, value), hand)
 
 func first_launch() -> void:
 	var viewport := SubViewport.new()
@@ -965,9 +1324,7 @@ func integration() -> void:
 		main.interface_move.placements[key] = depth_poses[key]
 	menu.visible = true
 	menu.section = Library.Section.SETTINGS
-	menu.tab = Library.DISPLAY_TAB
-	menu.scroll = 0
-	menu.refresh()
+	menu._activate(Library.TAB_BASE + Library.DISPLAY_TAB)
 	for layout in ["modern", "classic", "modern"]:
 		click(menu, choice(menu, Prefs.LayoutKey, layout))
 		await process_frame
@@ -990,15 +1347,9 @@ func integration() -> void:
 		var bottom: float = menu.scroll
 		menu.refresh()
 		check(is_equal_approx(menu.scroll, bottom), "bottom row stays reachable after refresh")
-		menu.tab = Library.VIDEO_TAB
-		menu._video_settings_expanded["subtitles"] = true
-		menu._subtitle_settings_expanded = "listening"
-		menu.refresh()
-		menu._set_scroll(menu.rows.find_custom(func(row): return row.get("subtitle_settings_group") == "listening"))
+		menu.open_settings_page("listening")
 		for mode in ["missing", "always", "off"]:
-			click(menu, choice(menu, "listening_auto_start", null), "left_hand")
-			check(menu.choices.opened == "listening_auto_start", layout + " opens automatic captions")
-			click(menu, choice(menu, "listening_auto_start", mode), "left_hand")
+			pick(menu, "listening_auto_start", mode, "left_hand")
 			var saved := ConfigFile.new()
 			check(menu.choices.opened.is_empty() and main.video.listening.auto_start == mode and not main.video.listening.enabled, layout + " chooses " + mode + " for new videos")
 			check(saved.load(path) == OK and saved.get_value("live_interpretation", "auto_start", "") == mode and not saved.has_section_key("live_interpretation", "enabled"), layout + " saves only the preference")
@@ -1012,8 +1363,7 @@ func integration() -> void:
 		player._set_subtitle_detail("listening")
 		player.refresh()
 		check(player._state.listening_translation_only and player._state.listening_auto_start == "off", layout + " player shares global preferences")
-		click(player, choice(player, "listening_auto_start", null))
-		click(player, choice(player, "listening_auto_start", "always"))
+		pick(player, "listening_auto_start", "always")
 		click(player, choice(player, "listening_translation_only", false))
 		var prefs := ConfigFile.new()
 		check(prefs.load(path) == OK and prefs.get_value("live_interpretation", "auto_start", "") == "always" and prefs.get_value("live_interpretation", "translation_only", true) == false, layout + " player saves both preferences")
@@ -1022,9 +1372,7 @@ func integration() -> void:
 		player.visible = false
 		menu.refresh()
 		check(menu.rows.any(func(row): return row.get("key") == "listening_auto_start" and row.value == "always") and menu.rows.any(func(row): return row.get("key") == "listening_translation_only" and row.value == false), layout + " settings reflect player choices")
-		menu.tab = Library.DISPLAY_TAB
-		menu.refresh()
-		menu._set_scroll(0)
+		menu._activate(Library.TAB_BASE + Library.DISPLAY_TAB)
 	click(menu, choice(menu, Prefs.EditKey, true))
 	check(menu.toolbar_editor.opened(), "Display opens toolbar editor")
 	click(menu, Editor.SLOT)
@@ -1071,9 +1419,7 @@ func integration() -> void:
 		menu.set_compact(false)
 		menu.visible = true
 		menu.section = Library.Section.SETTINGS
-		menu.tab = Library.DISPLAY_TAB
-		menu.scroll = 0
-		menu.refresh()
+		menu._activate(Library.TAB_BASE + Library.DISPLAY_TAB)
 		for explicit in [false, true]:
 			if explicit: Colors.save_choice(main.settings, "ocean")
 			elif main.settings.has_section_key("ui", Colors.KEY): main.settings.erase_section_key("ui", Colors.KEY)
@@ -1137,10 +1483,10 @@ func automatic_listening(main: Node3D, folder: String) -> void:
 		check(live.text_at(0.5) == "你好" and live.memory.lookup(uri).is_empty(), layout + " automatic translation shown before a manual choice")
 		check(live.translator.enabled and live.text_at(1.5) == "また明日", layout + " untranslated speech still shown")
 		var toggle := choice(menu, "listening_enabled", false)
-		check(toggle >= 0 and menu._subtitle_group_states.listening.text == I18n.t("On"), layout + " header switch and left state turn on with automatic speech")
+		check(toggle >= 0 and menu._subtitle_group_states.listening.visible, layout + " header switch and left state turn on with automatic speech")
 		if toggle >= 0:
-			var knob: MeshInstance3D = target(menu, toggle).node.get_child(1)
-			check(knob.position.x > 0, layout + " switch is drawn on")
+			var pill: Node = target(menu, toggle).node.find_child("Switch", false, false)
+			check(pill != null and pill.get_meta("switch_on"), layout + " switch is drawn on")
 			click(menu, toggle)
 		check(not live.translator.enabled and live.translator.current.is_empty() and live.translator.jobs.is_empty(), layout + " translation stops on the click")
 		live.tick()
@@ -1173,18 +1519,26 @@ func automatic_listening(main: Node3D, folder: String) -> void:
 
 func run() -> void:
 	I18n.use("en")
-	preferences()
-	photos()
-	video()
-	video_details()
-	stereo_size()
-	video_popups()
-	danmaku_placement()
-	conditional_shortcuts()
-	await guide()
-	await files()
-	await first_launch()
-	await integration()
+	# "-- panels" or "-- shell" runs one half, so the two can run side by side.
+	var only := OS.get_cmdline_user_args()
+	if not "shell" in only and not "pages" in only:
+		preferences()
+		photos()
+		video()
+		video_details()
+		stereo_size()
+		video_popups()
+		panel_parity()
+		panel_rules()
+		danmaku_placement()
+		conditional_shortcuts()
+	if only == PackedStringArray(["pages"]): await library_pages(); await library_page_steps()
+	elif not "panels" in only:
+		await guide()
+		await files()
+		await library_pages(); await library_page_steps()
+		await first_launch()
+		await integration()
 	for failure in failures: push_error(failure)
 	print("Second UI: %d checks, %d failures" % [checks, failures.size()])
 	quit(int(not failures.is_empty()))

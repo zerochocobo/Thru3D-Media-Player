@@ -302,6 +302,7 @@ var video_menu: Node3D
 var photo_menu: Node3D
 var video: Node3D
 var video_queue: Array[Dictionary] = []
+var _camera_clips := [] # what the spatial camera handed over for review
 const VideoQueuePages := preload("res://scripts/video_queue_pages.gd")
 const PLAYBACK_MODES := PlayerMenu.PLAYBACK_MODES
 const PLAYBACK_NAMES := PlayerMenu.PLAYBACK_NAMES
@@ -437,8 +438,6 @@ func _create_video_display() -> Node3D:
 	return Video.new()
 
 func _is_desktop_preview() -> bool:
-	if OS.is_debug_build() and Engine.has_singleton("QuestHybrid"):
-		return Engine.get_singleton("QuestHybrid").is_panel()
 	return OS.get_name() != "Android" or OS.get_cmdline_user_args().has("--mpv-diagnostic-2d")
 
 func _create_library_menu() -> Node3D:
@@ -627,9 +626,8 @@ func _ready() -> void:
 	if str(settings.get_value("alpha", "model", "fast")) != "fast":
 		settings.set_value("alpha", "model", "fast")
 		settings.save(settings_path)
-	# The video node warms the RVM model when it enters the tree: select the model first.
-	if Engine.has_singleton("QuestPlayer"):
-		Engine.get_singleton("QuestPlayer").set_rvm_model(MatteModel.load_value(settings))
+	# select_profile below warms the RVM model: say which one, how precise and where it runs first.
+	if Engine.has_singleton("QuestPlayer"): _apply_model_settings(Engine.get_singleton("QuestPlayer"))
 	video = _create_video_display()
 	video.name = "VideoDisplay"
 	if video.DepthStrength.migrate_video_scale(settings): settings.save(settings_path)
@@ -638,6 +636,7 @@ func _ready() -> void:
 	video.set_depth_position(video.DepthPosition.load_value(settings))
 	video.set_depth_foreground(video.DepthForeground.load_value(settings))
 	video.default_auto_depth = video.Auto3D.load_enabled(settings)
+	video.depth_sweep = DepthSweep.load_enabled(settings)
 	video.changed.connect(_on_video_changed)
 	video.playback_completed.connect(_on_video_completed)
 	playback_mode = str(settings.get_value("video", "playback_mode", "single"))
@@ -680,7 +679,7 @@ func _ready() -> void:
 	_restore_subtitle_settings()
 	video.alpha_copy_packed = memory_saver
 	video.load_picture_preferences(settings)
-	video.last_picture_changed.connect(_on_last_picture_changed)
+	video.picture_reuse_changed.connect(_on_picture_reuse_changed)
 	_restore_flat_video_settings()
 	video.restore_screen_curve(settings, "screen")
 	add_child(video)
@@ -700,6 +699,10 @@ func _ready() -> void:
 	add_child(toolbox)
 	toolbox.completed.connect(_toolbox_completed)
 	toolbox.confirmed.connect(_on_whisper_haptic)
+	toolbox.restore_camera(settings.get_value("toolbox","camera",{}))
+	toolbox.camera_settings_changed.connect(func(values: Dictionary):
+		settings.set_value("toolbox","camera",values)
+		settings.save(settings_path))
 	pc_desktop = preload("res://scripts/toolbox/pc_desktop.gd").new()
 	pc_desktop.name = "PcDesktop"
 	pc_desktop.move_handle = eye_move_handle
@@ -724,6 +727,7 @@ func _ready() -> void:
 	photo.panorama_strength = photo.DepthStrength.load_panorama(settings)
 	photo.depth_position = photo.DepthPosition.load_value(settings, true)
 	photo.auto_depth = bool(settings.get_value("effects", "auto_3d", false))
+	photo.depth_sweep = DepthSweep.load_enabled(settings)
 	photo.load_mode_lock(settings.get_value("photo", "mode_lock", {}))
 	photo.load_last_mode_preferences(settings)
 	photo.last_mode_changed.connect(_on_last_photo_mode_changed)
@@ -770,6 +774,7 @@ func _ready() -> void:
 		recent_menu.quest_hybrid = preload("res://scripts/quest_hybrid.gd").new(self, Engine.get_singleton("QuestHybrid"))
 		add_child(recent_menu.quest_hybrid)
 	recent_menu.ui_prefs = ui_prefs
+	RayMenuScript.layout_prefs = ui_prefs
 	recent_menu.bind_experience_guide(settings, settings_path, load_result == ERR_FILE_NOT_FOUND)
 	recent_menu.unread_from = str(settings.get_value(VersionHistory.SECTION, "unread_from", ""))
 	recent_menu.version_history_opened.connect(func():
@@ -860,8 +865,6 @@ func _ready() -> void:
 			plugin.set_mpv_alpha_fps(_alpha_fps())
 		if PlatformMethods.supports(plugin, "set_mpv_alpha_mask_blend"):
 			plugin.set_mpv_alpha_mask_blend(_alpha_mask_blend())
-		if PlatformMethods.supports(plugin, "set_rvm_fp32"):
-			plugin.set_rvm_fp32(Quality.alpha_fp32(Quality.load_alpha_precision(settings)))
 		if PlatformMethods.supports(plugin, "set_depth_render_mode"):
 			plugin.set_depth_render_mode(_depth_render_mode())
 		if PlatformMethods.supports(plugin, "set_depth_layer_platform"):
@@ -874,10 +877,6 @@ func _ready() -> void:
 			plugin.set_depth_motion(DepthMotion.mode(DepthMotion.load_value(settings)))
 		if PlatformMethods.supports(plugin, "set_depth_full_size"):
 			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings, modern_gpu))
-		if PlatformMethods.supports(plugin, "set_depth_backend"):
-			plugin.set_depth_backend(_depth_backend() == DepthBackend.CPU)
-		if PlatformMethods.supports(plugin, "set_matte_backend"):
-			plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
 		if PlatformMethods.supports(plugin, "set_depth_text_protection"):
 			plugin.set_depth_text_protection(false)
 		video.set_alpha_edge(_alpha_edge_value("alpha_feather"), _alpha_edge_value("alpha_shrink"))
@@ -920,6 +919,7 @@ func _ready() -> void:
 	add_child(player_menu)
 	video.captures.saved.connect(_on_capture_saved)
 	video_menu = player_menu
+	video_menu.quest_hybrid = recent_menu.quest_hybrid
 	photo_menu = PhotoHost.new()
 	photo_menu.ui_prefs = ui_prefs
 	photo.animation.app_focused = func(): return _input_focused() and not _background_app_paused
@@ -929,6 +929,8 @@ func _ready() -> void:
 	photo_menu.favorite_requested.connect(_toggle_favorite)
 	photo_menu.queue_provider = func(): return photo.queue
 	photo_menu.action_requested.connect(_on_photo_action)
+	for menu in [video_menu, photo_menu]:
+		if menu is PlayerMenu and recent_menu is LibraryMenu: menu.sample_guide_used.connect(recent_menu.sample_tried)
 	photo_menu.online.platform = platform_plugin
 	photo_menu.online_image_requested.connect(_open_online_panorama)
 	photo_menu.adjustment_requested.connect(_on_photo_adjustment)
@@ -1038,6 +1040,7 @@ func _ready() -> void:
 	shader_warmup.name = "ShaderWarmup"
 	add_child(shader_warmup)
 	shader_warmup.setup(xr_camera, settings, settings_path)
+	if video.has_method("shader_samples"): shader_warmup.playback_samples = video.shader_samples
 	if CinemaFeature.enabled():
 		cinema_environment = CinemaEnvironment.new()
 		grand_cinema_environment = cinema_environment
@@ -1118,6 +1121,7 @@ func _ready() -> void:
 	if Engine.has_singleton("QuestPlayer"):
 		platform_plugin = Engine.get_singleton("QuestPlayer")
 		if PlatformMethods.supports(platform_plugin, "crash_trail"): DiagnosticLog.trail_sink = platform_plugin
+		DiagnosticLog.trail("ui.layout", ui_prefs.layout)
 		preload("res://scripts/translation_service.gd").load_settings(settings, platform_plugin, _on_translation_key_rejected)
 		hand_trial.start(platform_plugin, OS.has_feature("pico"))
 		gaze_pinch.lands = _gaze_lands
@@ -1489,7 +1493,7 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if toolbox and toolbox.visible and action == "trigger_click":
 		controller_bindings.release(hand, action)
 		_controller_consumed.erase(hand + "/" + action)
-		toolbox.release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+		_release_tool_pointer(hand)
 		return "handled.toolbox_release"
 	if hand_lock.blocked(hand):
 		controller_bindings.cancel_hand(hand); return "blocked.hand_lock"
@@ -2065,7 +2069,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		quick_media_move.shortcut(id)
 		return "routed.shortcut:" + id
 	if not first_press and id in ["recenter_head", "turn_180_video", "turn_180_photo", "previous_video", "next_video", "photo_previous", "photo_next",
-			"mirror_video", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward", "add_bookmark"]: return "ignored.duplicate_press"
+			"mirror_video", "mirror_immersive", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward", "add_bookmark"]: return "ignored.duplicate_press"
 	if photo_active and photo.inspect and (action == "trigger_click" or not _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
 	var menu := _active_menu()
@@ -2242,7 +2246,7 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
 	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
 	if id in ["photo_rotate_left", "photo_rotate_right"]: return "" if photo_active and photo.can_rotate_image() else "screen_rotation_unavailable"
-	if id in ["mirror_video", "mirror_photo"]: return "" if _mirror_shortcut_allowed(id) else "requires_flat_media"
+	if id in ["mirror_video", "mirror_immersive", "mirror_photo"]: return "" if _mirror_shortcut_allowed(id) else "mirror_unavailable"
 	if id in ["stereo_size_up", "stereo_size_down"]:
 		return "" if _stereo_size_available() else "stereo_size_unavailable"
 	if id == "space_lock_toggle": return "" if _space_lock_toggle_allowed() else "requires_immersive_video"
@@ -2321,7 +2325,7 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 				video.set_screen_rotation(roundf(video.screen_rotation / 90.0) * 90.0 + (90.0 if id == "rotate_right" else -90.0))
 				video.stage_file_rotation()
 				_save_playback_adjustments()
-		"mirror_video", "mirror_photo":
+		"mirror_video", "mirror_immersive", "mirror_photo":
 			if _mirror_shortcut_allowed(id):
 				var viewer := _viewer()
 				var axes: Vector2i = viewer.active_mirror()
@@ -2343,7 +2347,8 @@ func _screenshot_shortcut_allowed() -> bool:
 
 func _mirror_shortcut_allowed(id: String) -> bool:
 	if id == "mirror_photo": return photo_active and photo != null and photo.can_mirror()
-	return not photo_active and video != null and not video.local_uri.is_empty() and video.geometry == Geometry.Geometry.FLAT and not video.disc.menu_session
+	if photo_active or video == null or video.local_uri.is_empty() or video.disc.menu_session: return false
+	return (id == "mirror_immersive") == (video.geometry != Geometry.Geometry.FLAT)
 
 ## A key has nothing else to show the switch, so the status line names the new state briefly.
 func _stereo_size_available() -> bool:
@@ -3711,6 +3716,10 @@ func _update_controls_visibility(menu: Node3D) -> void:
 	if menu != player_menu or menu == null or not menu.visible: return
 	if player_menu.has_expanded_library(): return
 	var now := Time.get_ticks_msec()
+	# A sample waits with its controls until the effect it invites to was tried.
+	if menu.inviting():
+		_menu_touched_ms = now
+		return
 	if menu is PlayerHost and menu.tools_open():
 		_menu_touched_ms = now
 		return
@@ -4109,7 +4118,7 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		# A pinch can end in the same frame that the other hand presses.
 		for hand in inputs:
 			if inputs[hand].get("cancelled",false) or inputs[hand].get("released",false):
-				toolbox.release_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+				_release_tool_pointer(hand,inputs[hand].get("cancelled",false))
 		for hand in inputs:
 			if inputs[hand].get("pressed",false) and not inputs[hand].get("cancelled",false) and not inputs[hand].get("released",false):
 				_on_pointer_button("trigger_click",hand)
@@ -5727,10 +5736,12 @@ func _poll_external_video() -> void:
 
 func _on_library_chosen(uri: String, title: String, retained_photo: Dictionary = {}) -> void:
 	_external_video_uri = ""
+	_camera_clips = []
 	if recent_menu is LibraryMenu:
-		var hint: String = recent_menu.take_experience_hint(uri)
-		if video_menu is PlayerMenu: video_menu.guide_sample(uri, hint)
-		if photo_menu is PhotoMenu: photo_menu.guide_sample(uri, hint)
+		var guides: Dictionary = recent_menu.sample_guides(uri)
+		if video_menu is PlayerMenu: video_menu.sample_guides = guides
+		if photo_menu is PhotoMenu: photo_menu.sample_guides = guides
+		if photo: photo.sample_guides = guides
 	var keep_browser: bool = recent_menu != null and recent_menu.web_browser.active() and recent_menu.collections.selected_entry.get("uri", "") == uri and recent_menu.collections.selected_entry.get("web_handoff", false) and recent_menu.collections.selected_entry.get("keep_browser", false)
 	if recent_menu:
 		var selected: Dictionary = recent_menu.collections.selected_entry
@@ -6117,7 +6128,7 @@ func _on_photo_changed() -> void:
 		_gallery_saved_state = gallery_state; _gallery_save_after = Time.get_ticks_msec() + 450
 	if _photo_open_hide_controls and not photo.loading and photo.panel.visible:
 		_photo_open_hide_controls = false
-		if photo.geometry == Geometry.Geometry.FLAT: photo_menu.dismiss()
+		if photo.geometry == Geometry.Geometry.FLAT and not photo_menu.sample_guides.has(photo.local_uri): photo_menu.dismiss()
 	_update_thumbnail_protection()
 	_update_background()
 	if player_menu and player_menu.visible: player_menu.refresh_values()
@@ -6310,6 +6321,7 @@ func _on_photo_action(operation: String) -> void:
 	if operation == "comic_stop": photo.comic.stop(); return
 	if operation == "comic_voices":
 		photo.comic.stop(); _show_full_library()
+		recent_menu._leave_settings_page()
 		recent_menu.section = LibraryMenu.Section.SETTINGS
 		recent_menu._state = video.narration.voice_manager_snapshot()
 		recent_menu.voice_manager.open(true)
@@ -6396,7 +6408,7 @@ func _on_photo_action(operation: String) -> void:
 		"stop": _close_current_media()
 		"recenter": _recenter()
 		"depth":
-			if photo.set_depth(not photo.depth_requested): _remember_photo_auto_depth(photo.auto_depth)
+			if photo.set_depth_by_hand(not photo.depth_requested): _remember_photo_auto_depth(photo.auto_depth)
 		"depth_strength":
 			var current: float = photo.shown_depth_strength()
 			_on_depth_strength(0.5 if current >= photo.DepthStrength.PHOTO_MAX else minf(current + 0.5, photo.DepthStrength.PHOTO_MAX), true)
@@ -7049,7 +7061,9 @@ func _close_current_media(restore_browser: bool = true) -> void:
 	# Restoring the browser rebuilds its rows immediately. Checkpoint first so
 	# returning within the history-save interval cannot draw the old resume point.
 	if not photo_active: video.checkpoint_playback()
-	var resume_camera: bool = restore_browser and photo_active and photo.camera_review
+	var resume_clip: bool = restore_browser and _reviewing_clip()
+	var resume_camera: bool = resume_clip or (restore_browser and photo_active and photo.camera_review)
+	_camera_clips = []
 	if restore_browser and not resume_camera and recent_menu is LibraryMenu and _has_open_media():
 		recent_menu.show_playback_files(true, _playback_browser_cursor())
 		recent_menu.collections.reveal_uri = photo.archive_origin if photo_active and photo.archive_mode and not photo.archive_browser_session else _viewer().local_uri
@@ -7065,6 +7079,9 @@ func _close_current_media(restore_browser: bool = true) -> void:
 		_update_background()
 	else:
 		video.close_video()
+		if resume_clip:
+			_open_toolbox("stereo",true,true)
+			return
 	_show_full_library()
 	if recent_menu is LibraryMenu: recent_menu._playback_context.clear()
 
@@ -7082,6 +7099,7 @@ func _restore_subtitle_settings() -> void:
 	video.set_stereo_focus(float(settings.get_value("video", "stereo_focus_distance", video.stereo_focus)))
 	video.set_stereo_focus_mode(int(settings.get_value("video", "stereo_focus_mode", 0)))
 	video.set_space_lock(bool(settings.get_value("video", "space_lock", false)))
+	video.insta360_steady = bool(settings.get_value("video", "insta360_steady", true))
 	video.set_space_lock_distance(float(settings.get_value("video", "space_lock_distance", video.SpaceLock.DEFAULT_RADIUS)))
 	video.subtitle_position = video.SubtitleDepth.restore_position(settings)
 	video.subtitle_horizontal_center = video.SubtitleDepth.restore_center(settings, false)
@@ -7117,7 +7135,22 @@ const MatteModel := preload("res://scripts/matte_model.gd")
 ## Where the matting model of AI portrait passthrough runs: the user's choice, by default the chip (matte_backend.gd).
 func _matte_backend() -> String:
 	return MatteBackend.load_value(settings, low_end_gpu)
+
+## Everything a model's first preparation depends on, before the launch warm-up asks for one. Set after it, the
+## headsets that matte on the CPU spent their first launch compiling a GPU model they never run (user logs:
+## 44 s to minutes on XR2 Gen 1), and pictures, pages and Space Pro videos waited behind it for their 3D.
+## A depth model on the GPU compiles first (RvmWarmup waits for it): 2D to 3D is the effect most viewers try.
+func _apply_model_settings(plugin: Object) -> void:
+	if PlatformMethods.supports(plugin, "set_rvm_model"): plugin.set_rvm_model(MatteModel.load_value(settings))
+	if PlatformMethods.supports(plugin, "set_rvm_fp32"):
+		plugin.set_rvm_fp32(Quality.alpha_fp32(Quality.load_alpha_precision(settings)))
+	var depth_cpu := _depth_backend() == DepthBackend.CPU
+	if PlatformMethods.supports(plugin, "set_depth_backend"): plugin.set_depth_backend(depth_cpu)
+	if PlatformMethods.supports(plugin, "set_matte_backend"):
+		plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
+	if not depth_cpu and PlatformMethods.supports(plugin, "warm_depth"): plugin.warm_depth()
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
+const DepthSweep := preload("res://scripts/depth_sweep.gd")
 const DEPTH_RENDER_DEFAULT := "stretch"
 func _depth_render_mode() -> String:
 	var mode := str(settings.get_value("video", "depth_render", DEPTH_RENDER_DEFAULT))
@@ -7238,6 +7271,9 @@ func _apply_memory_mode(plugin: Object) -> void:
 	var output_cap := Quality.output_width(Quality.load_output_choice(settings), low_end_gpu or memory_saver, QiyuController.runtime)
 	if video: video.output_cap = output_cap
 	plugin.set_mpv_output_width(output_cap)
+	# Insta360 panoramas: Auto does not lower them on the slower headsets or with the memory saver; a chosen size holds.
+	if PlatformMethods.supports(plugin, "set_mpv_insv_output_width"):
+		plugin.set_mpv_insv_output_width(Quality.output_width(Quality.load_output_choice(settings), false, QiyuController.runtime))
 
 ## New videos start in these languages; the video already open keeps its tracks.
 func _apply_track_languages() -> void:
@@ -7312,6 +7348,7 @@ func _library_settings() -> Dictionary:
 		"depth_position_default": video.depth_position,
 		"depth_foreground_default": video.depth_foreground,
 		"video_auto_3d": video.default_auto_depth,
+		DepthSweep.KEY: DepthSweep.load_enabled(settings),
 		"depth_text_protection": false,
 		"subtitle_eye": video.subtitle_eye, "subtitle_pop_out": video.subtitle_pop_out,
 		"subtitle_backdrop": video.subtitle_backdrop,
@@ -7413,11 +7450,12 @@ func _refresh_ui_layout(changed: bool) -> void:
 		_log_ui_layout()
 
 func _log_ui_layout() -> void:
+	DiagnosticLog.trail("ui.layout", ui_prefs.layout)
 	DiagnosticLog.record("ui_layout", ui_prefs.diagnostics(_active_menu()))
 
 func _on_setting_changed(key: String, value: Variant) -> void:
 	if key == LayoutPrefs.LayoutKey:
-		if LayoutPrefs.can_switch() and value in [LayoutPrefs.CLASSIC, LayoutPrefs.MODERN]:
+		if value in [LayoutPrefs.CLASSIC, LayoutPrefs.MODERN]:
 			settings.set_value("ui", "layout", value)
 			settings.save(settings_path)
 			_refresh_ui_layout.call_deferred(true)
@@ -7624,6 +7662,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			# Only the next normal open uses this default; leave the current file and photos alone.
 			video.default_auto_depth = bool(value)
 			settings.set_value("video", "auto_3d", video.default_auto_depth); settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
+		DepthSweep.KEY:
+			settings.set_value("video", DepthSweep.KEY, bool(value)); settings.save(settings_path)
+			video.depth_sweep = bool(value)
+			if photo: photo.depth_sweep = bool(value)
 			if recent_menu: recent_menu.refresh()
 		"depth_position_default":
 			video.set_depth_position(value)
@@ -8199,8 +8242,6 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if key == "reuse_last_picture":
 		if photo_active or not video or not _picture_controls_current(): return
 		video.set_reuse_last_picture(bool(value))
-		settings.set_value("video", "reuse_last_picture", video.reuse_last_picture)
-		settings.save(settings_path)
 		return
 	if key == "clear_current_picture":
 		if not photo_active and video and _picture_controls_current(): video.clear_current_picture()
@@ -8229,6 +8270,11 @@ func _on_player_setting(key: String, value: Variant) -> void:
 			video.recenter_with_head = value
 			_recenter_immersive(value)
 		return
+	if key == "insta360_steady":
+		if not value is bool or photo_active: return
+		video.set_insta360_steady(value)
+		settings.set_value("video", "insta360_steady", value); settings.save(settings_path)
+		return
 	if key == "space_lock":
 		if not value is bool or photo_active: return
 		video.set_space_lock(value)
@@ -8256,6 +8302,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if key == "playback_mode" and not photo_active and video and not video.cast_allows(str(value)): return
 	if key == "narration_add_voice":
 		_show_full_library()
+		recent_menu._leave_settings_page()
 		recent_menu.section = LibraryMenu.Section.SETTINGS
 		recent_menu._state = video.narration.voice_manager_snapshot()
 		recent_menu.voice_manager.open(true)
@@ -8451,11 +8498,8 @@ func _on_last_video_mode_changed(mode: Dictionary) -> void:
 	settings.set_value("video", "last_mode", mode)
 	settings.save(settings_path)
 
-func _on_last_picture_changed(picture: Dictionary, network: bool) -> void:
-	if picture.is_empty():
-		if settings.has_section_key("video", "last_picture"): settings.erase_section_key("video", "last_picture")
-	else:
-		settings.set_value("video", "last_picture", {"picture": picture, "network": network})
+func _on_picture_reuse_changed(preference: Video.PictureReuse) -> void:
+	preference.store(settings)
 	settings.save(settings_path)
 
 func _on_last_photo_mode_changed(mode: Dictionary) -> void:
@@ -8516,6 +8560,7 @@ func _menu_state() -> Dictionary:
 		"immersive_alignment_hand": controller_bindings.alignment_hand(), "grip_stereo_axis": controller_bindings.grip_stereo_axis,
 		"space_lock": video.space_lock.enabled,
 		"recenter_with_head": video.recenter_with_head,
+		"insta360_steady_available": bool(video.media.format.get("insv_steady", false)), "insta360_steady": video.insta360_steady,
 		"space_lock_distance": video.space_lock.radius,
 		"top_bottom": video.stereo_sbs and video.top_bottom, "stereo_half": video.stereo_sbs and video.stereo_half, "fisheye_fov": video.fisheye_fov,
 		"frame_sequential": video.frame_sequential, "frame_sequential_offered": video.frame_sequential_offered(),
@@ -10898,7 +10943,7 @@ func _clear_vr_passthrough_input() -> void:
 	_cancel_video_queue_wait()
 	video.pip.cancel_interaction()
 
-func _open_toolbox(kind: String, resume_camera := false) -> void:
+func _open_toolbox(kind: String, resume_camera := false, resume_video := false) -> void:
 	if doodle and doodle.active: return
 	if kind == "pc" and not toolbox.visible:
 		if pc_desktop.active or recent_menu.pc_setup: return
@@ -10925,7 +10970,8 @@ func _open_toolbox(kind: String, resume_camera := false) -> void:
 		if menu: menu.dismiss()
 	if mono_menu_capture: mono_menu_capture.stop()
 	toolbox.camera_controller_hint = kind=="stereo" and _camera_has_controller()
-	toolbox.begin(kind,platform_plugin,_head_pose(),unavailable,resume_camera)
+	toolbox.modern = ui_prefs.modern()
+	toolbox.begin(kind,platform_plugin,_head_pose(),unavailable,resume_camera,resume_video)
 
 func _camera_has_controller() -> bool:
 	if mouse_pointer.owning or _head_pointer_active() or pc_input_mode()!="controller": return false
@@ -10985,6 +11031,11 @@ func _tick_doodle(delta: float) -> void:
 	display.set_video_layer(video.video_layer_shown)
 	_sync_display_policy()
 
+func _release_tool_pointer(hand: String, cancelled := false) -> void:
+	var ray: Variant = null if cancelled else _ray(hand)
+	toolbox.release_pointer(hand,ray[0] if ray!=null else Vector3.ZERO,
+		ray[1] if ray!=null else Vector3.ZERO,ray!=null)
+
 func _tick_toolbox(delta: float) -> void:
 	adjustment_grid.hide()
 	_update_hand_input(delta)
@@ -11027,7 +11078,35 @@ func _toolbox_completed(result: Dictionary) -> void:
 			{"projection":"sphere" if result.panorama else "flat","layout":int(result.photo.get("layout",0 if result.panorama else 1))})
 		photo.camera_review = result.get("camera_review",false)
 		_show_player_menu()
+	elif result.has("video"): _open_camera_clip(result)
 	else: _show_full_library()
+
+## Clips from the spatial camera play like any other video. Closing one returns to the camera.
+func _open_camera_clip(result: Dictionary) -> void:
+	var uri := str(result.video.path)
+	var title := str(result.video.name)
+	_external_video_uri = ""
+	cast_session.local_selection()
+	_cancel_video_queue_wait()
+	video_queue_pages.cancel(); video_queue_pages.context = {}
+	video_queue.clear()
+	for item in result.get("entries",[]): video_queue.append({"uri":str(item.uri),"title":str(item.title),"kind":"video"})
+	if not video_queue.any(func(row): return row.uri == uri): video_queue.push_front({"uri":uri,"title":title,"kind":"video"})
+	_reset_video_shuffle()
+	photo_active = false; player_menu = video_menu
+	video.source_location = MediaLocation.infer(uri)
+	video.loop_enabled = playback_mode == "repeat_one"
+	video.requested_play = true
+	video.cast_token = 0; video.cast_navigation = {}
+	# A review starts at the beginning, wherever an earlier look ended.
+	if not video.open_local(uri,title,0,true,false,"",{"location":video.source_location}):
+		_open_toolbox("stereo",true,true)
+		return
+	_camera_clips = video_queue.map(func(row): return row.uri)
+	_show_player_menu()
+
+func _reviewing_clip() -> bool:
+	return not photo_active and not video.local_uri.is_empty() and video.local_uri in _camera_clips
 
 func _enter_vr_passthrough() -> void:
 	var head: Variant = _head_pose()
@@ -11865,6 +11944,7 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		probe.start(self, command)
 	elif operation == "display_menu":
 		_show_recent_menu()
+		recent_menu._leave_settings_page()
 		recent_menu.section = recent_menu.Section.SETTINGS
 		recent_menu.tab = recent_menu.DISPLAY_TAB
 		recent_menu.refresh()

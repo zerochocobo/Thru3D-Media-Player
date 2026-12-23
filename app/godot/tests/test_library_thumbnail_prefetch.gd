@@ -514,17 +514,18 @@ func _check_dlna_fallback(menu: Menu, fixture: Fixture) -> void:
 	server.stop()
 
 func _check_settings_rows(menu: Menu) -> void:
-	_check(menu._thumbnail_prefetch_rows().size() == 1, "Collapsed preview settings hide the frame protection switch")
-	menu._set_general_settings_group("previews", true)
+	menu.open_settings_page("previews")
 	var rows := menu._thumbnail_prefetch_rows()
 	var protection: Dictionary = rows.filter(func(row): return row.get("key") == "library_thumbnail_frame_protection").front()
 	_check(protection.value == true and not str(protection.info).is_empty(), "Preview frame protection defaults on and has a tooltip")
 	menu.thumbnail_prefetch.configure(true, 20, true, true, false)
 	_check(not menu.thumbnail_prefetch.budget.protect_preview_frames, "Preview configuration can disable the frame gate")
 	menu.section = Menu.Section.SETTINGS
+	menu.close_settings_page()
 	menu.tab = Menu.DISPLAY_TAB
 	menu.refresh()
-	_check(menu.rows[0].get("key") == UiTheme.KEY and menu.rows[1].get("key") == "watch_color", "Display color and watch palettes are immediately visible")
+	var shown: Array = menu.rows.slice(0, Menu.VISIBLE_ROWS).map(func(row): return row.get("key", ""))
+	_check(UiTheme.KEY in shown and "watch_color" in shown, "Display color and watch palettes are immediately visible")
 
 func _check_preview_admission() -> void:
 	var budget := Budget.new()

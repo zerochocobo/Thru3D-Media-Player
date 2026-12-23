@@ -274,16 +274,16 @@ func _run() -> void:
 	menu.adjustment_requested.connect(main._on_playback_adjustment)
 	menu.adjustment_committed.connect(main._save_playback_adjustments)
 	main.player_menu = menu; menu.visible = true; menu.section = 1; menu._adjustment = "screen"; menu.refresh()
-	var gauge_switch: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_GAUGES_ON)[0]
-	check(gauge_switch.base_color == menu.SELECTED and gauge_switch.rect.position.y > menu._adjust_rows[Menu.VR_HORIZONTAL].button.rect.position.y, "Enabled gauge switch sits above the VR sliders")
-	for target in [Menu.VR_GAUGES_ON, Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, Menu.VR_RESET, Menu.ALIGNMENT_HORIZONTAL, 452]:
+	# One switch: while the guides are on, it offers off.
+	check(menu._buttons.any(func(item): return item.target == Menu.VR_GAUGES_OFF) and not menu._buttons.any(func(item): return item.target == Menu.VR_GAUGES_ON), "The gauge switch is on the page of the VR sliders")
+	for target in [Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, Menu.VR_RESET, Menu.ALIGNMENT_HORIZONTAL, 452]:
 		if target == Menu.ALIGNMENT_HORIZONTAL: tap(menu, Menu.VR_ORIENTATION_GROUP)
 		menu._hover = {"right": target}; menu._update_tooltip()
 		check(menu._tooltip != null and menu._tooltip.visible and not menu._tooltip.get_child(0).text.is_empty(), "Ray hover explains VR control " + str(target))
 	menu._hover.clear(); menu._update_tooltip()
 	main.controller_bindings.set_swapped("video_immersive/grip", true); menu.refresh()
 	check(menu._tips[Menu.ALIGNMENT_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes."), "Alignment tip follows the traded hands")
-	tap(menu, Menu.VR_VIEW_GROUP)
+	tap(menu, Menu.VR_ORIENTATION_GROUP) # back to the first page
 	check(menu._tips[Menu.VR_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes."), "Position tip follows the traded hands")
 	main.controller_bindings.set_swapped("video_immersive/grip", false); menu.refresh()
 	check(menu._tips[Menu.VR_ZOOM] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."), "Menu tips return with the default split")
@@ -291,7 +291,7 @@ func _run() -> void:
 	library.settings_provider = main._library_settings
 	library.setting_changed.connect(main._on_setting_changed)
 	main.recent_menu = library; library.visible = true; library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.refresh()
-	library._choose(library.rows.filter(func(row): return row.get("display_settings_group", "") == "overlays")[0])
+	library.open_settings_page("interface")
 	var guide_row := func() -> Dictionary: return library.rows.filter(func(row): return row.get("key") == "immersive_adjustment_gauges")[0]
 	check(guide_row.call().value and guide_row.call().choices.map(func(option): return option.value) == [false, true], "Global Playback overlays has the enabled guide preference")
 	tap(menu, Menu.VR_GAUGES_OFF)
@@ -301,7 +301,7 @@ func _run() -> void:
 		var option: Dictionary = library.choices.targets[target]
 		if option.get("key") == "immersive_adjustment_gauges" and option.get("value") == true: on_target = target
 	check(on_target >= 0 and library.choices.action(on_target), "Global row can turn adjustment guides back on")
-	check(guide_row.call().value and menu._buttons.filter(func(item): return item.target == Menu.VR_GAUGES_ON)[0].base_color == menu.SELECTED,
+	check(guide_row.call().value and menu._buttons.any(func(item): return item.target == Menu.VR_GAUGES_OFF),
 		"Global choice also refreshes the open VR playback setting")
 	main.recent_menu = null; library.free()
 	var saved_settings := ConfigFile.new(); saved_settings.load(main.settings_path)
@@ -325,7 +325,7 @@ func _run() -> void:
 	for prefix in ["file:///", "smb://server/share/", "cloud://account/", "medialib://server/"]:
 		var uri: String = prefix + "per_movie_180_LR.mp4"
 		video.open_local(uri, "per_movie_180_LR.mp4"); menu.refresh()
-		tap(menu, Menu.VR_VIEW_GROUP)
+		tap(menu, Menu.VR_ORIENTATION_GROUP) # back to the first page
 		for key in Controls.KEYS: slide(menu, key, .65, main)
 		tap(menu, Menu.VR_ORIENTATION_GROUP)
 		slide(menu, "stereo_horizontal", .65, main)

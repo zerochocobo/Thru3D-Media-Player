@@ -115,7 +115,7 @@ func run() -> void:
 			menu.adjustment_requested.connect(func(key, value): changes.append([key, value]))
 			check(menu.press_pointer("right_hand", pointer[0], pointer[1], true), "Angled speed slider captures")
 			var surface := menu._input_surface(453)
-			var target := surface.to_global(Vector3(menu.SLIDER_LEFT + menu.SLIDER_WIDTH, slider.node.position.y, 0))
+			var target := surface.to_global(Vector3(menu._adjust_rows[453].left + menu._adjust_rows[453].width, slider.node.position.y, 0))
 			menu.update_pointer("right_hand", target + surface.global_basis.z * 0.4, -surface.global_basis.z, true)
 			check(changes.any(func(item): return item[0] == "playback_speed" and is_equal_approx(item[1], 3.0)), "Drag uses the angled surface and reaches the endpoint")
 			menu.release_pointer("right_hand", pointer[0], pointer[1], true)

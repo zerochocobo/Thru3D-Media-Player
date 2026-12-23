@@ -226,9 +226,10 @@ func _draw() -> void:
 			item = [CHROME,"settings",item[2],host.depth_settings,"Settings"]
 		if item[0] == CHROME and host.on_screen(): enabled = not host.cinema_toolbar_required()
 		_button(item[0],"",Vector2(item[2],0),Vector2.ONE*0.12,enabled,item[1],item[3])
+		_mark_on()
 		_tips[item[0]] = I18n.t(item[4])
 		if item[0] == MATTE and not _matte_caption().is_empty():
-			matte_ring = preload("res://scripts/ui_busy_ring.gd").create(_buttons.back().node, 0.096, UiTheme.color("primary_ink"))
+			matte_ring = preload("res://scripts/ui_busy_ring.gd").create(_buttons.back().node, 0.096, _buttons.back().foreground)
 			matte_ring.set_meta("menu_eye_buffer", true)
 			matte_ring.visible = true
 			_tips[MATTE] = ""
@@ -240,6 +241,7 @@ func _draw() -> void:
 	if hand_lock_shown():
 		var hands_locked: bool = host.browser.hand_locked
 		_button(HAND_LOCK,"",Vector2(-0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
+		_mark_on()
 		_tips[HAND_LOCK] = I18n.t("Unlock hand gestures" if hands_locked else "Lock hand gestures")
 		hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,0.128)
 		hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
@@ -263,8 +265,10 @@ func _draw() -> void:
 		_label(I18n.t("No video found"), Vector3(0,0.095,0.006), 14).modulate = UiTheme.color("browser_error")
 	var keyboard_shown: bool = host.browser.keyboard_visible(host.window_id)
 	_button(KEYBOARD,"",Vector2(0.375,0),Vector2.ONE*0.12,true,"keyboard_hide" if keyboard_shown else "keyboard",keyboard_shown)
+	_mark_on()
 	_tips[KEYBOARD] = I18n.t("Close keyboard" if keyboard_shown else "Show keyboard")
 	_button(PICTURE,"",Vector2(0.525,0),Vector2.ONE*0.12,true,"quality",host.picture_settings or host.browser.picture_quality)
+	_mark_on()
 	_tips[PICTURE] = I18n.t("Picture quality mode")
 	if global_footer: place_session_controls(GLOBAL_CENTRE)
 	if not host.depth.enabled or not strength_open: return

@@ -11,6 +11,7 @@ var _preview_failed := false
 var _depth_frame := -1
 var _resize_due := 0
 var _requested := Vector2i.ZERO
+var _picture := preload("res://pcvr/page_picture.gd").new()
 
 func _ready() -> void:
 	hole = MeshInstance3D.new()
@@ -184,6 +185,7 @@ func _process(_delta: float) -> void:
 	var web: RefCounted = platform.pc_web
 	if not shown or not menu.visible or not menu.browser.active() or not web.focused or web.hidden or web.paused:
 		_clear_effects()
+		_picture.clear()
 		page.set_shader_parameter("page",null)
 		attached = false
 		return
@@ -236,6 +238,9 @@ func _process(_delta: float) -> void:
 			depth.error = ""
 			menu.refresh()
 			menu.browser.effects_changed.emit()
+	var warped: bool = page.get_shader_parameter("pc_desktop")==true
+	page.set_shader_parameter("page",_picture.apply(self,_web_pair.output if warped else frame,menu.picture_values(false),
+		2 if warped else 1,warped and matte,(web.frame_number+_web_pair.serial)*2+int(warped)))
 	hole.visible = true
 	attached = true
 	status = "ready"

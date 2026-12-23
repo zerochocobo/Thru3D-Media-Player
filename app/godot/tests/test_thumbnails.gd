@@ -123,9 +123,9 @@ func _run() -> void:
 	menu.section = Menu.Section.SETTINGS
 	menu.tab = menu.GENERAL_TAB
 	menu.refresh()
-	check(str(menu.rows[menu.rows.find_custom(func(r): return r.has("storage_cache"))].detail) == "", "Switching to General does not wait for the disk scan")
+	check(menu.rows.any(func(r): return r.get("settings_page") == "storage"), "Switching to General does not wait for the disk scan")
+	menu.open_settings_page("storage")
 	await _cache_scanned(menu)
-	menu._choose(menu.rows[menu.rows.find_custom(func(r): return r.has("storage_cache"))])
 	var index := menu.rows.find_custom(func(r): return r.get("clear_cache") == "thumbnails")
 	check(index >= 0 and str(menu.rows[index].detail) != "", "Clear cache row shows the size")
 	menu._choose(menu.rows[index])

@@ -80,17 +80,17 @@ func _run() -> void:
 		var knob: Object = row.knob
 		var before := main.settings.encode_to_text()
 		var saves := commits.size()
-		check(menu.press_pointer("right_hand", point(menu, 0.03, y), -menu.global_basis.z, true),
+		check(menu.press_pointer("right_hand", point(menu, row.left, y), -menu.global_basis.z, true),
 			"Owner trigger captures " + row.key)
 		check(menu.has_pointer_capture() and is_equal_approx(float(photo.snapshot()[row.key]), row.span.x) and main.settings.encode_to_text() == before,
 			"Lower endpoint previews live without saving: " + row.key)
-		check(not menu.press_pointer("left_hand", point(menu, 0.63, y), -menu.global_basis.z, true),
+		check(not menu.press_pointer("left_hand", point(menu, row.left + row.width, y), -menu.global_basis.z, true),
 			"Other hand cannot steal slider: " + row.key)
-		menu.update_pointer("left_hand", point(menu, 0.63, y), -menu.global_basis.z, true)
+		menu.update_pointer("left_hand", point(menu, row.left + row.width, y), -menu.global_basis.z, true)
 		check(is_equal_approx(float(photo.snapshot()[row.key]), row.span.x), "Other hand cannot move slider: " + row.key)
 		menu.refresh_values()
 		check(menu._adjust_rows[target].knob == knob, "Live refresh preserves slider node and capture: " + row.key)
-		menu.update_pointer("right_hand", point(menu, 0.73, y), -menu.global_basis.z, true)
+		menu.update_pointer("right_hand", point(menu, row.left + row.width + 0.10, y), -menu.global_basis.z, true)
 		check(is_equal_approx(float(photo.snapshot()[row.key]), row.span.y), "Drag past rail clamps to upper endpoint: " + row.key)
 		menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
 		check(menu.has_pointer_capture() and commits.size() == saves, "Other hand cannot commit slider: " + row.key)
@@ -177,8 +177,8 @@ func _run() -> void:
 	check(menu._buttons.filter(func(b): return b.target in [450, 451]).all(func(b): return not b.enabled)
 		and menu._buttons.filter(func(b): return b.target == 452)[0].enabled, "Panorama disables flat distance/size but retains magnification")
 	var sphere_pose: Transform3D = photo.panel.global_transform
-	var zoom_y: float = menu._adjust_rows[452].knob.position.y
-	menu.press_pointer("right_hand", point(menu, 0.33, zoom_y), -menu.global_basis.z, true)
+	var zoom: Dictionary = menu._adjust_rows[452]
+	menu.press_pointer("right_hand", point(menu, zoom.left + zoom.width * 0.5, zoom.knob.position.y), -menu.global_basis.z, true)
 	check(not photo._detail.visible and not photo.inspect and is_equal_approx(photo.inspect_magnification, 5.0) and photo.panel.global_transform.is_equal_approx(sphere_pose),
 		"Panorama default slider also changes only a parameter")
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
@@ -242,7 +242,7 @@ func gallery_sliders(main: Node3D, image: Image) -> void:
 					var node: Object = row.knob
 					var key: String = row.key
 					var context := "layout=%d expanded=%s hand=%s key=%s" % [layout,expanded,hand,key]
-					main.test_ray = [point(menu,.03,y),-menu.global_basis.z]
+					main.test_ray = [point(menu,row.left,y),-menu.global_basis.z]
 					var hit: Dictionary = menu.ray_hit(main.test_ray[0],main.test_ray[1])
 					check(hit.get("target",-1) == target, "Actual ray reaches the photo adjustment rail: " + context)
 					if hit.get("target",-1) != target: continue
@@ -250,7 +250,7 @@ func gallery_sliders(main: Node3D, image: Image) -> void:
 					if optical: main._dispatch_hand_input({hand:{"source":"hand","tracked":true,"down":true,"pressed":true,"position":main.test_ray[0]}})
 					else: main._on_controller_button("trigger_click",hand)
 					check(menu.has_pointer_capture() and menu._adjust_hand == hand and is_equal_approx(float(photo.snapshot()[key]),row.span.x), "Trigger/pinch captures and previews the lower endpoint: " + context)
-					main.test_ray = [point(menu,.63,y),-menu.global_basis.z]
+					main.test_ray = [point(menu,row.left+row.width,y),-menu.global_basis.z]
 					main._update_menu_pointer(hand)
 					photo.gallery._process(.02); menu.refresh_values()
 					check(menu.has_pointer_capture() and menu._adjust_rows[target].knob == node and is_equal_approx(float(photo.snapshot()[key]),row.span.y), "Drag and gallery reflow retain capture while reaching the upper endpoint: " + context)

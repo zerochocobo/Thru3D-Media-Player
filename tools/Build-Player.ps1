@@ -476,6 +476,12 @@ if ($manifestText -notmatch 'android:extractNativeLibs[^\r\n]*=true') {
 foreach ($storagePermission in @('android.permission.READ_EXTERNAL_STORAGE','android.permission.MANAGE_EXTERNAL_STORAGE')) {
     if (-not $manifestText.Contains($storagePermission)) { throw "APK is missing local storage permission: $storagePermission" }
 }
+# Spatial video sound and streamed voices. An implied microphone feature would hide the app from
+# headsets a store lists without one.
+if (-not $manifestText.Contains('android.permission.RECORD_AUDIO')) { throw 'APK is missing the microphone permission.' }
+if ((Get-Content (Join-Path $logDirectory 'apk-badging.txt') -Raw) -notmatch "(?m)^\s*uses-feature-not-required: name='android\.hardware\.microphone'") {
+    throw 'APK must declare the microphone as optional hardware.'
+}
 if ($manifestText -notmatch ('android:versionCode[^\r\n]*=' + $expectedVersionCode + '\b')) { throw 'APK Android versionCode differs from the requested build number.' }
 & "$PSScriptRoot/Assert-DistributionPackaged.ps1" -ArchivePath $apkPath -ExpectedChannel $distributionChannel
 if ($DouyinPlaybackLog) {

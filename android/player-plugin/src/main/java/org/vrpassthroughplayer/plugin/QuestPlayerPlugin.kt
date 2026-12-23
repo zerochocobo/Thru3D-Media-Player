@@ -81,6 +81,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun toolbox_camera_start(stereo: Boolean) = toolboxCamera.start(stereo)
     @UsedByGodot fun toolbox_camera_start_photo() = toolboxCamera.start(true, ToolboxCamera.Mode.PHOTO)
     @UsedByGodot fun toolbox_camera_start_panorama(stereo: Boolean) = toolboxCamera.start(stereo, ToolboxCamera.Mode.PANORAMA)
+    @UsedByGodot fun toolbox_camera_start_video(json: String) = toolboxCamera.startVideo(json)
+    @UsedByGodot fun toolbox_video_record(json: String): Boolean = toolboxCamera.record(json)
+    @UsedByGodot fun toolbox_video_finish(): Boolean = toolboxCamera.finishRecording()
+    @UsedByGodot fun toolbox_video_files(): String = toolboxCamera.videoFiles()
     @UsedByGodot fun toolbox_photo_shoot(json: String): Boolean = toolboxCamera.shoot(json)
     @UsedByGodot fun toolbox_photo_edit(index: Int, json: String): Boolean = toolboxCamera.edit(index,json)
     @UsedByGodot fun toolbox_photo_preview(): ByteArray = toolboxCamera.preview()
@@ -92,7 +96,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun system_media_volume(): String = systemVolume.status()
     @UsedByGodot fun set_system_media_volume(percent: Double, showUi: Boolean): Long = systemVolume.set(percent, showUi)
     @UsedByGodot fun restore_legacy_media_volume(percent: Double): Long = systemVolume.set(percent, false, onlyIfMax = true)
-    // Co-watch voices (CoWatchVoice.kt); the microphone permission is declared only in Debug builds.
+    // Co-watch voices (CoWatchVoice.kt). Every package declares the microphone; co-watch itself is Debug only.
     private val coWatchVoice = CoWatchVoice { activity?.applicationContext }
     @UsedByGodot fun co_watch_voice_start(): String = if (closed.get()) "error" else coWatchVoice.start()
     @UsedByGodot fun co_watch_voice_stop() = coWatchVoice.stop()
@@ -193,6 +197,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (!PlaybackPrivacy.networkHistory) komgaProgress.clear()
         if (!PlaybackPrivacy.diagnostics) activity?.let(CloudRequestTrail::clear)
         if (!PlaybackPrivacy.diagnostics) activity?.let { PcTrail.shared.clear(it.noBackupFilesDir) }
+        if (!PlaybackPrivacy.diagnostics) SmbTrail.shared.clear()
         OpenListBackend.updateDiagnostics()
         sources.serverPlaybackPrivacyChanged()
         webBrowser.setHistoryEnabled(PlaybackPrivacy.networkHistory)
@@ -212,6 +217,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         webBrowser.clearHistory()
         WebBrowserTrail.clear()
         activity?.let(CloudRequestTrail::clear)
+        SmbTrail.shared.clear()
         OpenListBackend.updateDiagnostics(clear = true)
         sources.clearPlaybackReferences()
         activity?.applicationContext?.let { app ->
@@ -458,7 +464,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
         webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget, sources::recoveredDisc,
-        sources::streamRefusal, sources::streamJumped)
+        sources::streamRefusal, sources::streamJumped, sources::discImage, sources::insvFolder, sources::sharePairedReads)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -740,6 +746,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun refine_photo_3d(id: Int, strength: Double, convergence: Double, rotation: Int): Boolean = !closed.get() &&
         (photos.depth(id,strength.toFloat(),true,false,rotation=rotation,convergence=convergence.toFloat(),refine=true)
             || photoPreloads.depth(id,strength.toFloat(),true,false,rotation=rotation,convergence=convergence.toFloat(),refine=true))
+    /** The quality map can be made without compiling its model first (9 s on Quest 3, during which every other model
+     * waits). false until known. */
+    @UsedByGodot fun photo_refine_ready(): Boolean =
+        activity?.applicationContext?.let { PhotoDepthRuntime.coldKnown(it, PhotoDepthModel.QUALITY) } == false
+    /** A picture that invites to its passthrough was opened: compile the cutout's model before the tap. */
+    @UsedByGodot fun warm_photo_portrait() {
+        val app = activity?.applicationContext ?: return
+        RvmWorkers.prepare.post { runCatching { RvmWarmup.compile(app, PhotoPortrait.PROFILE, { closed.get() }) } }
+    }
     @UsedByGodot fun update_photo_3d_strength(strength: Double) { photos.updateDepthStrength(strength.toFloat()); photoPreloads.updateDepthStrength(strength.toFloat()) }
     /** Godot's photo decode thread: a photo with EXIF quarter turns (orientation 5-8) decoded upright into a
      * T3DI file at [output], instead of Godot decoding it and turning 22 MP in place (1.47 s on Quest 3). */
@@ -1202,6 +1217,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Per-file memory: this file's video is multi-layer HEVC on the two-view hardware decoder, so a
      * layer session starts with the layer copy that draws both views. */
     @UsedByGodot fun set_mpv_multiview(uri: String) { if (!closed.get()) mpv.rememberMultiview(uri) }
+    /** Insta360 recordings: the picture held still by the camera's recorded attitude. */
+    @UsedByGodot fun set_mpv_insv_output_width(width: Int) { if (width in 0..8192) mpv.insvWidthCap = width }
+    @UsedByGodot fun set_mpv_insv_steady(enabled: Boolean) { mpv.insvSteady = enabled }
     @UsedByGodot fun set_mpv_frame_sequential(enabled: Boolean) { videoFrameSequential = enabled }
     @Volatile private var discTitle = -1
     /** One next open only: the Blu-ray playlist to play; -1 plays the longest title, -2 the disc's HDMV menu. */
@@ -1622,7 +1640,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     override fun onMainRequestPermissionsResult(requestCode: Int, permissions: Array<String?>?, grantResults: IntArray?) {
         if (requestCode == ToolboxCamera.REQUEST) {
-            toolboxCamera.permissionResult(grantResults?.singleOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            toolboxCamera.permissionResult()
             return
         }
         if (!closed.get()) sources.onPermissionResult(requestCode,

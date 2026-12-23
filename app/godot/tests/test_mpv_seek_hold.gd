@@ -111,6 +111,14 @@ func _initialize() -> void:
 	video.seek_absolute(20000)
 	check(video.media.session_id == 9 and video.holding_seek_picture() and not video._binding.ticket.is_empty(),
 		"A second layer seek before the first landed keeps the original surface and its light")
+	# The session a seek starts reports no surface size until the backend first answers: a panorama's surface is not the nominal square.
+	video.media.playback = {"layer_surface_width": 3840, "layer_surface_height": 1920}
+	check(video.layer_surface_size() == Vector2(3840, 1920), "The layer's rectangle is the reported surface")
+	video.seek_absolute(50000)
+	check(video.media.session_id == 10 and video.media.playback.is_empty() and video.layer_surface_size() == Vector2(3840, 1920),
+		"A seek keeps the surface's size while its session has not reported one")
+	video.media.playback = {"layer_surface_width": 1920, "layer_surface_height": 960}
+	check(video.layer_surface_size() == Vector2(1920, 960), "The next report replaces it")
 	video._unbind()
 	video.platform = null
 	video.panel.free()

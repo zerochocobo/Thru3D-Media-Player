@@ -34,7 +34,6 @@ var opened := false
 var warning := false
 var input := ""
 var fresh_input := true
-var settings_expanded := false
 var mode := "paged" # paged / loading / partial / all
 var task := "" # jump / all
 var pending := -1
@@ -81,9 +80,7 @@ static func choice_label(provider: String, value: int) -> String:
 	return "Auto (%d)" % int(DEFAULTS.get(provider, 200)) if value == 0 else str(value)
 
 func settings_rows(settings: Dictionary) -> Array[Dictionary]:
-	var rows: Array[Dictionary] = [{"title": menu.I18n.t("Cloud page sizes"), "group_header": true, "subgroup": true,
-		"cloud_paging_group": true, "icon": "chevron_down" if settings_expanded else "next"}]
-	if not settings_expanded: return rows
+	var rows: Array[Dictionary] = [menu._section_row("Cloud page sizes")]
 	# Keep defaults for saved accounts even when a provider is unavailable for new sign-ins.
 	for name in menu.AccountPanel.CLOUD_PROVIDERS:
 		var key := "cloud_page_size/" + str(name)

@@ -146,6 +146,44 @@ func _run() -> void:
 	await _frames(30)
 	_check(not warmup.is_processing() or warmup._sessions.is_empty(), "A freed scene's warm-up ends")
 
+	# The player's own first-use shaders compile behind the first scene's veil, once per build.
+	var made: Array[Node3D] = []
+	warmup.playback_samples = func() -> Node3D:
+		var samples := Node3D.new()
+		for i in 2: samples.add_child(_box(StandardMaterial3D.new()))
+		made.append(samples)
+		return samples
+	await _frames(40)
+	_check(made.is_empty() and not warmup.busy(), "Without a scene to prepare, the player's shaders do not raise the veil")
+	var home := Node3D.new()
+	home.add_child(_box(StandardMaterial3D.new()))
+	world.add_child(home)
+	Warmup.cover(home, "home_scene")
+	var veil_dropped := false
+	var home_done := false
+	for frame in 300:
+		await process_frame
+		if not home_done and not Warmup.covering(home): home_done = true
+		if home_done and warmup._alpha < 1.0 and not warmup.warmed("playback"): veil_dropped = true
+		if warmup.warmed("playback"): break
+	_check(made.size() == 1 and warmup.warmed("home_scene") and warmup.warmed("playback"), "The player's shaders follow the scene's")
+	_check(not veil_dropped, "The veil stays up from the scene to the player's shaders")
+	await _frames(40)
+	_check(not is_instance_valid(made[0]) and not warmup.busy(), "The samples are removed and the veil lifts")
+	var next := Node3D.new()
+	next.add_child(_box(StandardMaterial3D.new()))
+	world.add_child(next)
+	Warmup.cover(next, "next_scene")
+	await _frames(60)
+	_check(made.size() == 1 and warmup.warmed("next_scene"), "A later scene does not prepare them again")
+
+	var display: Node3D = load("res://scripts/mpv_video_display.gd").new()
+	var samples: Node3D = display.shader_samples()
+	var shaders: Array = samples.get_children().map(func(item: MeshInstance3D) -> Shader: return item.material_override.shader)
+	var pair: Shader = load("res://shaders/video_rvm_pair.gdshader")
+	_check(shaders.size() == 2 and shaders[0] != pair and shaders[1] == pair, "The samples are the plain and the full pair shader")
+	samples.free(); display.free()
+
 	print("shader warmup: %d checks, %d failed" % [checks, failures.size()])
 	world.queue_free()
 	await _frames(2)

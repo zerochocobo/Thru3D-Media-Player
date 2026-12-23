@@ -3,6 +3,7 @@ extends RefCounted
 ## overlap live playback commands, including double-tap volume and seek.
 const Prefs := preload("res://scripts/modern_ui/preferences.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Chrome := preload("res://scripts/modern_ui/library_chrome.gd")
 const SLOT := 989600
 const ACTION := 989620
 const EMPTY := 989660
@@ -83,7 +84,11 @@ func draw(menu: Node3D, centre: float) -> void:
 		var key: String = draft[i]
 		menu._button(SLOT + i, "", Vector2(centre + SLOT_X[i], 0.242), Vector2(ICON_WIDTH, 0.09), true, icon(key), selected == i)
 		menu._tips[SLOT + i] = title(key)
-		if selected == i: menu._style_face(menu._buttons.back().node, menu.Finish.CURRENT_CHOICE)
+		var slot: Dictionary = menu._buttons.back()
+		slot.node.material_override.set_shader_parameter("corner_radius", slot.rect.size.x * 0.5)
+		if selected == i:
+			load("res://scripts/modern_ui/transport.gd").quiet(menu, slot)
+			menu._style_face(slot.node, menu.Finish.CURRENT_CHOICE)
 	menu._decoration(Vector2(1.20, 0.002), Vector2(centre, 0.167), menu.UiTheme.color("divider"))
 	for i in Prefs.ACTIONS.size():
 		var key: String = Prefs.ACTIONS.keys()[i]
@@ -103,4 +108,6 @@ func draw(menu: Node3D, centre: float) -> void:
 	menu._buttons.back().base_color = Color(menu.TILE, 0.32)
 	menu._button(CANCEL, I18n.t("Cancel"), Vector2(centre - 0.18, -0.327), Vector2(0.32, 0.09))
 	menu._button(APPLY, I18n.t("Done"), Vector2(centre + 0.18, -0.327), Vector2(0.32, 0.09), true, "", true)
+	for button in menu._buttons:
+		if button.target in [EMPTY, RESET, CANCEL, APPLY]: Chrome.action(menu, button, [])
 	menu._update_highlights()

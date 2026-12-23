@@ -46,9 +46,12 @@ AVDictionary *VideoDecoder::web_options(AVFormatContext *context) {
 bool VideoDecoder::open_side() {
     side_remote.reset(new PcvrReader(web_audio, String(), String()));
     const int size = 65536;
-    side_io = avio_alloc_context((unsigned char *)av_malloc(size), size, 0, side_remote.get(),
-        [](void *p, uint8_t *data, int count) { return static_cast<PcvrReader *>(p)->read(data, count); }, nullptr,
-        [](void *p, int64_t offset, int whence) { return static_cast<PcvrReader *>(p)->seek(offset, whence); });
+    side_io = avio_alloc_context((unsigned char *)av_malloc(size), size, 0, this,
+        [](void *p, uint8_t *data, int count) {
+            auto *decoder = static_cast<VideoDecoder *>(p);
+            return decoder->patient(decoder->side_remote.get(), data, count);
+        }, nullptr,
+        [](void *p, int64_t offset, int whence) { return static_cast<VideoDecoder *>(p)->side_remote->seek(offset, whence); });
     side = avformat_alloc_context();
     side->pb = side_io;
     side->flags |= AVFMT_FLAG_GENPTS;

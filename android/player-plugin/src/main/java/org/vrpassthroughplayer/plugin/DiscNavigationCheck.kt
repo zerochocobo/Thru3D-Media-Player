@@ -32,6 +32,41 @@ internal object DiscNavigationCheck {
         /** Partition start in bytes by partition reference; null is the metadata partition. */
         private val partitions = ArrayList<Long?>()
         private var metadata: List<Extent> = emptyList()
+        var backupAnchor = false
+            private set
+
+        /** Only use a reserve volume when its descriptor tag, recorded position,
+         * checksum and ECMA-167 CRC all agree. Invalid bytes at the front by
+         * themselves aren't evidence of a damaged Blu-ray. */
+        private fun recorded(d: ByteArray, location: Long, minimum: Int): Boolean {
+            val length = u16(d, 10)
+            if (length !in minimum..SECTOR - 16 || u32(d, 12) != location || u16(d, 2) !in 2..3) return false
+            var sum = 0
+            for (i in 0 until 16) if (i != 4) sum += d[i].toInt()
+            if (sum.toByte() != d[4]) return false
+            var crc = 0
+            for (i in 16 until 16 + length) {
+                crc = crc xor ((d[i].toInt() and 255) shl 8)
+                repeat(8) { crc = ((crc shl 1) xor (if (crc and 0x8000 != 0) 0x1021 else 0)) and 0xffff }
+            }
+            return crc == u16(d, 8)
+        }
+
+        private fun reserveAnchor(): ByteArray {
+            if (total < 512L * SECTOR || total % SECTOR != 0L) throw Unreadable("anchor")
+            val last = total / SECTOR - 1
+            for (block in longArrayOf(last, last - 256)) {
+                val d = bytes(block * SECTOR, SECTOR)
+                if (u16(d, 0) != 2 || !recorded(d, block, 16)) continue
+                val length = u32(d, 24)
+                val start = u32(d, 28)
+                if (length !in SECTOR.toLong()..64L * SECTOR || length % SECTOR != 0L ||
+                    start < 256 || start * SECTOR + length > total) continue
+                backupAnchor = true
+                return d
+            }
+            throw Unreadable("anchor")
+        }
 
         private fun block(index: Long): ByteArray = blocks[index] ?: run {
             if (expired()) throw Unreadable("timeout")
@@ -104,44 +139,79 @@ internal object DiscNavigationCheck {
             return Entry(size, null, extents)
         }
 
+        private fun metadataBlock(physical: Long, volume: ByteArray, at: Int): Long {
+            var index = u32(volume, at + 40)
+            if (!backupAnchor) return index
+            fun descriptor(): ByteArray {
+                if (index == 0xffffffffL || physical + (index + 1) * SECTOR > total) throw Unreadable("metadata")
+                return bytes(physical + index * SECTOR, SECTOR)
+            }
+            var data = descriptor()
+            val mirror = data.all { it == 0.toByte() }
+            if (mirror) {
+                index = u32(volume, at + 44)
+                data = descriptor()
+            }
+            val base = when (u16(data, 0)) { 261 -> 176; 266 -> 216; else -> throw Unreadable("metadata") }
+            val end = base + u32(data, base - 8) + u32(data, base - 4)
+            val expected = if (mirror) 251 else 250
+            if ((data[27].toInt() and 255) != expected || end > SECTOR || !recorded(data, index, end.toInt() - 16))
+                throw Unreadable("metadata")
+            return index
+        }
+
         /** The root directory. */
         fun mount(): Entry {
-            val anchor = bytes(256L * SECTOR, SECTOR)
+            val primary = bytes(256L * SECTOR, SECTOR)
+            val anchor = if (primary.all { it == 0.toByte() }) reserveAnchor() else primary
             if (u16(anchor, 0) != 2) throw Unreadable("anchor")
-            val length = minOf(u32(anchor, 16), 64L * SECTOR)
-            val sequence = u32(anchor, 20) * SECTOR
+            val descriptor = if (backupAnchor) 24 else 16
+            val length = minOf(u32(anchor, descriptor), 64L * SECTOR)
+            val sequence = u32(anchor, descriptor + 4) * SECTOR
             val starts = HashMap<Int, Long>()
             var logical: ByteArray? = null
             for (i in 0 until length / SECTOR) {
                 val d = bytes(sequence + i * SECTOR, SECTOR)
                 when (u16(d, 0)) {
-                    5 -> starts[u16(d, 22)] = u32(d, 188) * SECTOR
-                    6 -> logical = d
+                    5 -> {
+                        if (backupAnchor && !recorded(d, sequence / SECTOR + i, 180)) throw Unreadable("partition")
+                        starts[u16(d, 22)] = u32(d, 188) * SECTOR
+                    }
+                    6 -> {
+                        if (backupAnchor && !recorded(d, sequence / SECTOR + i, 424)) throw Unreadable("volume")
+                        logical = d
+                    }
                     8 -> break
                 }
             }
             val volume = logical ?: throw Unreadable("volume")
             if (u32(volume, 212) != SECTOR.toLong()) throw Unreadable("block_size")
+            val mapsEnd = 440 + u32(volume, 264)
+            if (backupAnchor && (mapsEnd > 16 + u16(volume, 10) || u32(volume, 268) !in 1L..4L))
+                throw Unreadable("map")
             var at = 440
             repeat(minOf(u32(volume, 268), 4L).toInt()) {
+                if (at + 2 > SECTOR) throw Unreadable("map")
                 val size = volume[at + 1].toInt() and 255
-                if (size < 6 || at + size > SECTOR) throw Unreadable("map")
+                if (size < 6 || at + size > SECTOR || backupAnchor && at + size > mapsEnd) throw Unreadable("map")
                 if (volume[at].toInt() == 1) partitions.add(starts[u16(volume, at + 4)] ?: throw Unreadable("map"))
                 else {
                     if (size < 64 || String(volume, at + 5, 23, Charsets.ISO_8859_1) != "*UDF Metadata Partition") throw Unreadable("map")
                     val physical = starts[u16(volume, at + 38)] ?: throw Unreadable("map")
-                    metadata = entryAt(physical + u32(volume, at + 40) * SECTOR) { block, _ -> physical + block * SECTOR }.extents
+                    val index = metadataBlock(physical, volume, at)
+                    metadata = entryAt(physical + index * SECTOR) { block, _ -> physical + block * SECTOR }.extents
                     partitions.add(null)
                 }
                 at += size
             }
             val set = bytes(locate(u32(volume, 252), u16(volume, 256)), SECTOR)
-            if (u16(set, 0) != 256) throw Unreadable("file_set")
+            if (u16(set, 0) != 256 || backupAnchor && !recorded(set, u32(volume, 252), 394))
+                throw Unreadable("file_set")
             return entry(u32(set, 404), u16(set, 408))
         }
 
         fun children(directory: Entry): Map<String, Child> {
-            if (directory.size > DIRECTORY) throw Unreadable("directory")
+            if (directory.size !in 0L..DIRECTORY.toLong()) throw Unreadable("directory")
             val d = directory.inline ?: ByteArray(directory.size.toInt()).also { out ->
                 var done = 0
                 for (extent in directory.extents) {
@@ -198,6 +268,8 @@ internal object DiscNavigationCheck {
                 return null
             }
             val bluray = folder(root, "BDMV")
+            if (volume.backupAnchor && bluray?.get("STREAM")?.directory == true)
+                return Result("Disc navigation check: primary_anchor=blank backup=valid", true)
             val dvd = folder(root, "VIDEO_TS")
             fun files(of: Map<String, Child>?, suffix: String) =
                 of.orEmpty().filter { !it.value.directory && it.key.endsWith(suffix) }.values.take(PER_FOLDER)

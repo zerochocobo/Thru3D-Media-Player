@@ -348,6 +348,7 @@ func draw() -> void:
 	for i in tabs.size():
 		menu._button(MODE + tabs[i], I18n.t("Gestures / Eyes" if tabs[i] == 1 and gesture_drop() > 0.0 else MODES[tabs[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == tabs[i])
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	menu._style_tabs(menu._buttons.slice(-tabs.size()), true)
 	if mode != 1: menu._glyph(RESET_ALL, "refresh", Vector2(0.77, 0.35), 0.065, true, I18n.t("Restore defaults"))
 	if mode == 0:
 		draw_controllers()
@@ -364,6 +365,7 @@ func draw() -> void:
 				Vector2(0.10 + i * 0.25, 0.265 - gesture_drop()), Vector2(0.235, 0.06), true, "", bindings.pinch_hand == PINCH_HANDS[i])
 			menu._tips[PINCH_HAND + i] = I18n.t("Pinch to move the picture or show controls")
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+		menu._style_tabs(menu._buttons.slice(-PINCH_HANDS.size()), true)
 	else:
 		# Connected keyboards, gamepads and mice light up; the list itself always shows the mapping.
 		for index in 3:
@@ -413,6 +415,7 @@ func draw_controllers() -> void:
 	for i in SCENES.size():
 		menu._button(SCENE + i, I18n.t(SCENES[i].title), Vector2(-0.52 + (i + 0.5) * pitch, 0.262), Vector2(pitch - 0.01, 0.06), free)
 		chip(i == scene)
+	menu._style_tabs(menu._buttons.slice(-SCENES.size()))
 	if not notice.is_empty() and free:
 		label(notice, Vector2(-0.48, -0.505), menu.TEXT_AUX, menu.ACCENT, menu, 0.64)
 	else:
@@ -424,6 +427,7 @@ func draw_controllers() -> void:
 			menu._button(LAYER + i, names[i], Vector2(left + widths[i] / 2, -0.505), Vector2(widths[i], 0.056), free)
 			chip(layers()[i] == layer)
 			left += widths[i] + 0.012
+		menu._style_tabs(menu._buttons.slice(-names.size()), true)
 	for column in 2:
 		var hand: String = Bindings.HANDS[column]
 		var side := -1.0 if column == 0 else 1.0

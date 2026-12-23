@@ -118,7 +118,11 @@ internal object SubtitleExport {
         return when (outcome) {
             "copied" -> ""
             "exists" -> "export_exists"
-            "changed" -> "export_changed"
+            // The copier's input is the staged subtitle. Video checks throw Failure directly.
+            "changed" -> {
+                CloudRequestTrail.record("subtitle_export stage=staging_changed")
+                "export_failed"
+            }
             "folder" -> "export_folder"
             "check" -> "export_check"
             else -> "export_failed"
@@ -212,7 +216,11 @@ internal object SubtitleExport {
             val dir = path.substringBeforeLast('/').ifEmpty { "/" }
             val leaf = path.substringAfterLast('/')
             val drive = client(folderId)
-            val found = drive.freshMatches(dir, listOf(leaf))?.filter { it.name == leaf } ?: run {
+            val found = drive.freshMatches(dir, listOf(leaf))?.filter { it.name == leaf }?.ifEmpty {
+                // 115 can play by ID before the name is searchable. Never retry an ambiguous hit.
+                CloudRequestTrail.record("subtitle_export stage=search_miss parent=${path == parent}")
+                listed115Matches(drive, dir, leaf)
+            } ?: run {
                 val matches = ArrayList<CloudFile>()
                 var offset = 0
                 var pages = 0
@@ -237,5 +245,34 @@ internal object SubtitleExport {
         val current = unique(video, folder)
         if (current.folder || current.size <= 0) throw Failure("export_changed")
         return folder to current
+    }
+
+    // Same 1,000-row bound as Player115.PlayerLookupChild. Read the entire directory
+    // before trusting one name, including when the missing hit was the parent folder.
+    private fun listed115Matches(drive: CloudClient, dir: String, leaf: String): List<CloudFile> {
+        val seen = HashSet<String>()
+        val matches = ArrayList<CloudFile>()
+        var total = -1
+        var offset = 0
+        repeat(5) {
+            val page = drive.sizedPage(dir, offset, offset == 0, "name_asc", 200)
+            if (page.total > 1000) throw Failure("export_large")
+            if (page.total < 0 || total >= 0 && page.total != total || page.rawCount != page.files.size ||
+                page.freshness == ListingFreshness.CACHED) throw Failure("export_changed")
+            total = page.total
+            for (file in page.files) {
+                if (file.objectId.isBlank() || !seen.add(file.objectId)) throw Failure("export_changed")
+                if (file.name == leaf) matches.add(file)
+            }
+            if (matches.size > 1) throw Failure("export_changed")
+            if (page.nextOffset < 0) {
+                if (seen.size != total) throw Failure("export_changed")
+                CloudRequestTrail.record("subtitle_export stage=directory_checked found=${matches.isNotEmpty()}")
+                return matches
+            }
+            if (page.nextOffset <= offset || page.nextOffset != seen.size) throw Failure("export_changed")
+            offset = page.nextOffset
+        }
+        throw Failure("export_large")
     }
 }

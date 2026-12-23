@@ -97,6 +97,9 @@ internal object DiscStreamRecovery {
 
     /** How many of [count] leading steps are good, given that good ones come first. */
     private fun leading(count: Long, good: (Long) -> Boolean): Long {
+        // A missing navigation area can leave the entire movie intact.
+        // Avoid a dozen long-distance round trips for that common case.
+        if (count > 2 && good(count / 2) && good(count - 1)) return count
         var low = 0L; var high = count
         while (low < high) { val middle = (low + high) / 2; if (good(middle)) low = middle + 1 else high = middle }
         return low

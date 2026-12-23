@@ -149,9 +149,9 @@ func choose_setting(menu: Node, key: String, value: Variant) -> void:
 func check_thumbnail_prefetch_settings(menu: Node) -> void:
 	var keys := ["library_thumbnail_prefetch", "library_thumbnail_smb", "library_thumbnail_dlna", "library_thumbnail_frame_protection", "library_thumbnail_limit"]
 	var expected_titles := ["Local files", "SMB", "DLNA", "Low frame rate protection during prefetch", "Prefetch limit"]
-	var group_index: int = menu.rows.find_custom(func(row): return row.get("general_settings_group") == "previews")
+	var group_index: int = menu.rows.find_custom(func(row): return row.get("settings_page") == "previews")
 	check(group_index >= 0 and menu.rows[group_index].icon == "next"
-		and menu.rows[group_index].title == "Prefetch file previews", "Preview prefetch starts as a collapsed General group")
+		and menu.rows[group_index].title == "Prefetch file previews", "Preview prefetch is a page of General")
 	check(not menu.rows.any(func(row): return row.get("key", "") in keys), "Collapsed group hides its five settings")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "scene_body_height"), "General leaves scene height under Display")
 	if group_index < 0: return
@@ -161,37 +161,39 @@ func check_thumbnail_prefetch_settings(menu: Node) -> void:
 	var origin: Vector3 = group_button.node.to_global(Vector3(0, 0, 1))
 	menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
 	menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
-	check(menu.rows[group_index].icon == "chevron_down", "Ray trigger expands the preview prefetch group")
-	var items: Array = menu.rows.slice(group_index + 1, group_index + 1 + keys.size())
+	check(menu.settings_page == "previews", "Ray trigger opens the preview prefetch page")
+	var items: Array = menu.rows.slice(0, keys.size())
+	check(menu.rows.size() == keys.size() + 1 and menu.rows.back().title == "Preview shape", "The shape of the pictures is set where they are read")
 	if items.map(func(row): return row.get("key", "")) != keys:
-		check(false, "Expanded prefetch group contains its five settings in order")
+		check(false, "The prefetch page contains its five settings in order")
 		return
 	check(items.map(func(row): return row.title) == expected_titles, "Prefetch controls use short labels")
 	check(items[3].value == true, "Frame rate protection defaults on")
 	check(items[4].choices.map(func(option): return option.value) == [10, 20, 50, 100, 200], "Prefetch quantity uses the existing five choices")
 	for offset in keys.size():
-		var index := group_index + 1 + offset
-		menu._set_scroll(float(index))
-		var target: int = Menu.ROW_BASE + index - menu._first_line()
-		var button: Dictionary = menu._buttons.filter(func(candidate): return candidate.target == target)[0]
+		menu._set_scroll(float(offset))
+		var button: Dictionary = menu._buttons.filter(func(candidate): return candidate.get("settings_row", -1) == offset)[0]
 		origin = button.node.to_global(Vector3(-0.44, 0, 1))
 		menu.update_pointer("right_hand", origin, -menu.global_basis.z, true)
-		check(menu._tooltip != null and menu._tooltip.visible and menu._tooltip.get_child(0).text == items[offset].info,
+		check(menu._tooltip != null and menu._tooltip.visible and menu._tooltip.get_child(0).text.contains(items[offset].info),
 			"Pointing at %s displays its prefetch tooltip" % expected_titles[offset])
 	menu._hide_tooltip()
 	for offset in keys.size():
 		var wanted: Variant = 200 if offset == 4 else false
 		choose_setting(menu, keys[offset], wanted)
 		check(settings_events.back() == [keys[offset], wanted], "%s uses its existing setting key" % expected_titles[offset])
-	menu._choose(menu.rows[group_index])
-	check(menu.rows[group_index].icon == "next" and not menu.rows.any(func(row): return row.get("key", "") in keys),
-		"Clicking the header again hides the five controls")
+	menu._activate(Menu.BACK)
+	check(menu.settings_page.is_empty() and menu.rows[group_index].get("settings_page") == "previews" and not menu.rows.any(func(row): return row.get("key", "") in keys),
+		"Back returns to the page's own row")
 	menu._activate(Menu.TAB_BASE + Menu.DISPLAY_TAB)
-	var height: Dictionary = menu.rows[3]
+	var height: Dictionary = menu.rows[menu.rows.find_custom(func(row): return row.get("key") == "scene_body_height")]
 	check(height.get("key") == "scene_body_height" and height.get("title") == "Height in scene"
 		and height.get("value") == 171 and height.get("span") == Vector3(140, 200, 1)
-		and menu.rows.slice(0, 4).all(func(row): return not row.get("group_header", false)),
-		"Display keeps the colors, control bar transparency and scene height outside the foldouts")
+		and menu.settings_page.is_empty() and menu.rows.any(func(row): return row.get("key") == "color_theme"),
+		"Display keeps the colors and scene height on its first page")
+	menu.open_settings_page("interface")
+	check(menu.rows.any(func(row): return row.get("setting", [""])[0] == "bar_transparency"), "The control bar page adjusts its transparency")
+	menu.close_settings_page()
 	choose_setting(menu, "scene_body_height", 182)
 	check(settings_events.back() == ["scene_body_height", 182.0], "The Display slider emits the original scene height setting")
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
@@ -360,7 +362,7 @@ func _run() -> void:
 	check(not Menu.SETTING_TABS.has("Alpha") and not menu.text_snapshot().contains("320x320")
 		and not menu.text_snapshot().contains("RVM quality"), "Settings omit model and input-resolution decisions")
 	menu._activate(Menu.TAB_BASE + Menu.VIDEO_TAB)
-	menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group") == "output")[0])
+	menu.open_settings_page("output")
 	choose_setting(menu, "output_width", 4096)
 	check(settings_events.back() == ["output_width", 4096], "Output cap setting")
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
@@ -374,7 +376,7 @@ func _run() -> void:
 	check(settings_events.back() == ["file_settings_memory", "none"], "Per-file memory has its own selection event")
 	menu._activate(Menu.TAB_BASE + Menu.DISPLAY_TAB)
 	check(not menu.rows.any(func(row): return row.get("key", "") == "library_backdrop"), "Media background is configured in the server browser, not global Display")
-	menu._choose(menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
+	menu.open_settings_page("interface")
 	check(menu.rows.any(func(row): return row.get("key", "") == "show_fps" and row.value == false), "Display settings offer the FPS display, off by default")
 	choose_setting(menu, "show_fps", true)
 	check(settings_events.back() == ["show_fps", true], "FPS display can be switched on from Display settings")
@@ -383,23 +385,21 @@ func _run() -> void:
 	var video_row := func(key: String) -> Dictionary:
 		var found: Array = menu.rows.filter(func(row): return row.get("key", "") == key)
 		return found[0] if found.size() == 1 else {}
-	check(menu.tab == Menu.VIDEO_TAB and menu.rows.filter(func(row): return row.has("video_settings_group"))
-		.map(func(row): return row.video_settings_group) == ["output", "depth", "alpha", "subtitles"],
-		"Legacy subtitle tab opens the grouped video settings")
-	menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group") == "depth")[0])
+	check(menu.tab == Menu.VIDEO_TAB and menu.rows.filter(func(row): return row.has("settings_page"))
+		.map(func(row): return row.settings_page) == ["output", "depth", "alpha", "subtitles", "placement", "listening"],
+		"Legacy subtitle tab opens the video settings")
+	menu.open_settings_page("depth")
 	check(video_row.call("depth_render").get("value") == "stretch"
 		and video_row.call("depth_render").get("choices", []).map(func(option): return option.value) == ["fill", "stretch"], "Video settings offer both 2D-to-3D views, edge stretching by default")
 	choose_setting(menu, "depth_render", "fill")
 	check(settings_events.back() == ["depth_render", "fill"], "2D-to-3D view choice is reported")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "depth_text_protection"), "Release hides 3D text protection in library settings")
-	menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
-	var open_subtitles := func(group: String) -> void:
-		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == group)[0])
+	var open_subtitles := func(group: String) -> void: menu.open_settings_page("subtitles" if group == "appearance" else "placement")
 	var subtitle_rows: Array = []
-	for group in ["appearance", "vr", "stereo"]:
+	for group in ["appearance", "vr"]:
 		open_subtitles.call(group)
 		var fields := menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("subtitle_") and row.get("key") not in ["subtitle_auto_load", "subtitle_language", "subtitle_language_second"])
-		check(fields.size() == {"appearance": 6, "vr": 5, "stereo": 2}[group], "Each subtitle section only exposes its own fields: " + group)
+		check(fields.size() == {"appearance": 6, "vr": 7}[group], "Style and placement each keep their own fields: " + group)
 		subtitle_rows.append_array(fields)
 	var subtitle_keys: Array = subtitle_rows.map(func(row): return row.key)
 	var subtitle_row := func(key: String) -> Dictionary: return subtitle_rows[subtitle_keys.find(key)] if key in subtitle_keys else {}
@@ -438,15 +438,15 @@ func _run() -> void:
 	check(about_text.contains("Thru3D Media Player") and about_text.contains("FFSky Studio")
 		and about_text.contains("ffskyteam@gmail.com") and about_text.contains("https://thru3d.com")
 		and about_text.contains("https://github.com/zerochocobo/Thru3D-Media-Player"), "About brand and support")
-	menu._activate(Menu.ROW_BASE + menu.rows.find_custom(func(row): return row.get("about_page") == 2))
+	menu._activate(Menu.ROW_BASE + menu.rows.find_custom(func(row): return row.get("settings_page") == "credits"))
 	var panorama := menu.rows.find_custom(func(row): return row.title == "Belfast Sunset (Pure Sky)")
 	check(panorama >= 0 and menu.rows[panorama].detail.contains("Poly Haven · CC0 1.0")
 		and menu.rows[panorama].detail.contains("Dimitrios Savva / Greg Zaal / Jarod Guest") and menu.rows.any(func(row): return str(row.title).begins_with("Godot ")),
 		"One panorama entry contains its source, license and all authors")
 	check(menu.rows.any(func(row): return str(row.title).begins_with("DA360") and str(row.detail).contains("Insta360") and str(row.detail).contains("Apache-2.0")),
 		"The 360 panorama depth model is credited with its author and both licenses")
-	var credit_detail: Label3D = menu._buttons.filter(func(button): return button.target == Menu.ROW_BASE + panorama)[0].node.get_child(2)
-	check(credit_detail.text == menu.rows[panorama].detail, "Combined panorama attribution remains visible without truncation")
+	var credit: Node3D = menu._buttons.filter(func(button): return button.target == Menu.ROW_BASE + panorama)[0].node
+	check(credit.get_children().any(func(child): return child is Label3D and child.text == menu.rows[panorama].detail), "Combined panorama attribution remains visible without truncation")
 	var credit_origin := menu.to_global(Vector3(0.1, Menu.LIST_TOP, 1))
 	check(menu.ray_hit(credit_origin, -menu.global_basis.z).is_empty(), "Copyright information is not a fake clickable control")
 	menu.press_pointer("right_hand", credit_origin, -menu.global_basis.z, true)
@@ -456,7 +456,7 @@ func _run() -> void:
 	menu.scroll = menu._max_scroll()
 	menu._draw()
 	check(menu.text_snapshot().contains(menu.rows.back().title) and menu._max_scroll() > 0, "Copyright list scrolls to its final component")
-	menu._activate(Menu.ABOUT_HOME)
+	menu._activate(Menu.BACK)
 	check(menu.rows[0].title == "Thru3D Media Player" and menu.scroll == 0, "Return from credits resets scrolling")
 	# Long lists scroll with the stick (whole rows) and the scrollbar track; no pages.
 	menu._activate(Menu.NAV_BASE + Menu.Section.LOCAL)
@@ -584,13 +584,13 @@ func _run() -> void:
 	check(menu.text_snapshot().contains("本地文件") and menu.text_snapshot().contains("需要媒体访问权限") 		and not menu.text_snapshot().contains("Local files"), "Chinese menu and status")
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
-	check(menu.rows.any(func(row):return row.get("group_header", false)) and menu.rows[0].title == "语言" and menu.rows[0].value == "zh"
+	check(menu.rows.any(func(row): return row.has("settings_page")) and menu.rows[0].title == "语言" and menu.rows[0].value == "zh"
 		and menu.rows[0].choices.map(func(option): return option.label) == ["System", "简体中文", "繁體中文", "日本語", "English"],
 		"General groups all languages in one dropdown, each named in itself")
-	check(menu.rows.any(func(row): return row.get("general_settings_group") == "previews" and row.title == "预读取文件预览图"),
+	check(menu.rows.any(func(row): return row.get("settings_page") == "previews" and row.title == "预读取文件预览图"),
 		"Simplified Chinese names the feature as file preview prefetch")
 	menu._activate(Menu.TAB_BASE + Menu.DISPLAY_TAB)
-	check(menu.rows[3].get("key") == "scene_body_height" and menu.rows[3].title == "场景身高",
+	check(menu.rows.any(func(row): return row.get("key") == "scene_body_height" and row.title == "场景身高"),
 		"Simplified Chinese makes the height apply to scenes")
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
 	var chosen := []

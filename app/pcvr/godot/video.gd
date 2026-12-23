@@ -6,18 +6,30 @@ var _presenting := 0
 var _deadline := 0
 var _captions := preload("res://pcvr/captions.gd").new()
 var read_aloud := preload("res://pcvr/read_aloud.gd").new()
+var voice_lab: Node
 var pc_device := preload("res://pcvr/device.gd").new()
 var _audio_tracks: Array[Dictionary] = []
 var _drawn_pts := -1
 var _submitted_pts := -1
 var _draw_epoch := 0
 var _waiting_audio := false
+var buffering := preload("res://pcvr/buffering.gd").new()
 const DVDInput := preload("res://pcvr/disc.gd")
+var two_views := preload("res://pcvr/two_views.gd").new()
+var _views := 0
 var _dvd: DVDInput
 var _next_dvd: DVDInput
 
+const OpenFailure := preload("res://pcvr/open_failure.gd")
+
 func _desktop_error(message: String) -> bool:
 	return super._desktop_error(preload("res://scripts/i18n.gd").t(message))
+
+func _open_failed(facts: Dictionary, uri: String) -> bool:
+	var source := OpenFailure.source_of(uri)
+	var told := OpenFailure.report(facts,source)
+	OpenFailure.record(told,facts,source)
+	return _desktop_error(OpenFailure.message(told))
 
 func _load_dvd(request: Dictionary, playlist := -1) -> bool:
 	_cancel_candidate()
@@ -39,6 +51,7 @@ func _open_disc_title(playlist: int,position_ms: int,_tracks: Dictionary = {}) -
 		"metadata":context,"disc_change":true,"finished":false},playlist)
 
 func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
+	if two_views.disc(self,reader,request): return true
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 	stream.set_meta("pcvr_dvd_map",PackedInt64Array(reader.report.addresses))
 	stream.set_meta("pcvr_dvd_interval",int(reader.report.interval))
@@ -46,6 +59,7 @@ func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
 		if int(title.playlist)==int(reader.report.playlist): stream.set_meta("pcvr_dvd_ms",int(title.duration_ms))
 	_opening = sources._dispatch("stream",{"loopback":reader.address()},{"uri":request.uri,
 		"stream":stream,"audio":request.get("audio",-1),"gpu":stream.supports_gpu()},_network_ready.bind(request))
+	_began("reading_disc")
 	if _opening>0: return true
 	_cancel_candidate()
 	return false
@@ -67,8 +81,14 @@ func _poll_dvd() -> void:
 		_dvd_stream(_next_dvd,request)
 var _caption_epoch := 0
 var _caption_jobs := []
+var pc_subtitles := preload("res://pcvr/subtitle_store.gd").new(self)
+var _dual_restoring := false
 var sources: Node
 var _opening := 0
+var _open_began := 0
+var _open_phase := ""
+var _files := preload("res://pcvr/film_opener.gd").new()
+var _opening_file := false
 
 var vision := preload("res://pcvr/vision.gd").new()
 const PcSpeech := preload("res://pcvr/speech.gd")
@@ -103,18 +123,20 @@ var pc_picture := preload("res://pcvr/picture.gd").new()
 var _pc_caption := ""
 var _pc_caption_until := 0
 
-func _pc_check_stereo(name_hint: String, layout: Dictionary) -> void:
+func _pc_check_stereo(layout: Dictionary) -> void:
 	_pc_caption_until = 0
-	if layout.get("server_stereo",false): return
-	# The shared file naming logic assumes FS3D was already paired by mpv.
-	# The Windows decoder supplies individual frames. Do not split one frame
-	# down the middle or override a user's saved layout.
-	if layout.get("frame_sequential",false) or media.format.get("stereo_mode","") in ["al","ar"]:
-		layout.merge({"stereo":false,"top_bottom":false,"stereo_half":false,"swap":false},true)
-		layout.erase("frame_sequential")
-	elif not Naming._has(name_hint.get_file(),"mvc|mv[-_ ]?hevc"): return
-	_pc_caption = I18n.t("This 3D format cannot be paired on Windows")
-	_pc_caption_until = Time.get_ticks_msec()+5000
+	var unpaired: String = two_views.describe(self,layout)
+	if not unpaired.is_empty(): pc_notice(unpaired,5000)
+
+func pc_notice(text: String, ms: int) -> void:
+	_pc_caption = I18n.t(text)
+	_pc_caption_until = Time.get_ticks_msec()+ms
+
+func is_spatial_video() -> bool: return _spatial_video and _has_desktop_video()
+
+func _frame_sequential_possible() -> bool: return two_views.possible(self)
+
+func set_frame_sequential(enabled: bool, automatic: bool = false) -> void: two_views.pair(self,enabled,automatic)
 
 func pc_model_message(text: String) -> void:
 	_pc_caption = I18n.t(text)
@@ -123,6 +145,10 @@ func pc_model_message(text: String) -> void:
 
 func loading_caption() -> String:
 	if Time.get_ticks_msec()<_pc_caption_until and _has_desktop_video(): return _pc_caption
+	# Opening and jumping on a server take their time. Say what is being waited for.
+	var since := _open_began if _opening else (_deadline-maxi(open_timeout_ms,30000) if control.in_flight and buffering.distant else 0)
+	if since>0 and Time.get_ticks_msec()-since>600:
+		return Loading.caption({"remote":true,"phase":_open_phase if _opening else "buffering","elapsed_ms":Time.get_ticks_msec()-since})
 	return super.loading_caption()
 
 func picture_quality_supported() -> bool: return true
@@ -130,7 +156,7 @@ func picture_quality_supported() -> bool: return true
 func picture_quality_available(_uri: String = "") -> bool:
 	return _has_desktop_video() and _desktop_texture!=null and not packed_file and not chroma.wanted() \
 		and not pip.active() \
-		and _desktop_texture.get_width()*_desktop_texture.get_height()<=16777216
+		and _desktop_texture.get_width()*_desktop_texture.get_height()<=PC_BETWEEN_PIXELS
 
 func _sync_picture_lock() -> void:
 	# Desktop grades are applied by the eye material, including without upscaling.
@@ -140,8 +166,80 @@ func _sync_picture_lock() -> void:
 	color_grade.mono = mono
 	color_grade.apply(material)
 
-func picture_interpolation_blocker() -> String: return "windows"
-func picture_anime4k_blocker() -> String: return "windows"
+# A desktop GPU takes an 8K film's frames too. The refreshes it misses stop it, as on the headset.
+const PC_BETWEEN_PIXELS := 8192*4096
+const PC_ANIME4K_PIXELS := 3840*2160
+var _anime4k_slow := 0
+var _anime4k_checked := 0
+
+func picture_interpolation_blocker() -> String:
+	if not pc_picture.supported(): return "windows"
+	if _anime4k_running(): return "anime4k"
+	# The shader's own parallax pairs a frame with its depth map. A picture between two has none.
+	if alpha_requested or packed_file or chroma.wanted() or (depth_enabled and not _binding.warped): return "mode"
+	if pc_picture.overloaded=="between": return "load"
+	var fps := str(media.playback.get("details",{}).get("container_fps",""))
+	if fps.is_valid_float() and float(fps)>INTERPOLATION_MAX_FPS: return "fps"
+	var size: Vector2 = pc_picture_source().get_size() if _desktop_texture else Vector2.ZERO
+	return "size" if size.x*size.y>PC_BETWEEN_PIXELS else ""
+
+func pc_picture_source() -> Texture2D:
+	return vision.pair.output if _binding.warped else _desktop_texture
+
+func picture_interpolating() -> bool:
+	return picture_quality and picture_interpolation and picture_quality_available() \
+		and picture_interpolation_blocker().is_empty() and interpolation_speed_fits()
+
+func retry_interpolation() -> void:
+	if pc_picture.overloaded=="between": pc_picture.overloaded = ""
+
+func interpolation_sample(now: int) -> Dictionary:
+	var sample := super(now)
+	if sample.get("state","")=="playing" and pc_picture.between:
+		sample.merge({"total":pc_picture.between.total,"between":pc_picture.between.made,"time":now})
+	return sample
+
+func picture_anime4k_blocker() -> String:
+	if not pc_picture.supported(): return "windows"
+	if depth_requested or alpha_requested or geometry==Geometry.Geometry.FISHEYE or stereo_sbs or packed_file or chroma.wanted(): return "mode"
+	if pc_picture.refused: return "unsupported"
+	if not str(media.playback.get("details",{}).get("video_hdr","")).is_empty(): return "hdr"
+	if pc_picture.overloaded=="anime4k": return "load"
+	if not _desktop_texture: return ""
+	var size := Vector2i(_desktop_texture.get_size())
+	if picture_anime4k_mode==Anime4k.C and anime4k_doublings(size)==0: return "c_size"
+	return "tier" if size.x*size.y>PC_ANIME4K_PIXELS else ""
+
+func anime4k_tiers() -> Array:
+	var fits: bool = not _desktop_texture or _desktop_texture.get_width()*_desktop_texture.get_height()<=PC_ANIME4K_PIXELS
+	return [fits,fits,fits,fits]
+
+func pc_anime4k_mode() -> Vector3i:
+	if not _anime4k_running(): return Vector3i.ZERO
+	return Vector3i(picture_anime4k_mode,picture_anime4k_tier,anime4k_doublings(Vector2i(_desktop_texture.get_size())))
+
+func preview_picture(key: String, value: Variant) -> void:
+	if key.begins_with("picture_anime4k") and pc_picture.overloaded=="anime4k": pc_picture.overloaded = ""
+	super(key,value)
+
+## Four seconds under three quarters of the display's refreshes, the measure super resolution stops by.
+func _pc_check_anime4k(now: int, rate: float, fps: float) -> void:
+	if now-_anime4k_checked<1000: return
+	_anime4k_checked = now
+	if rate<=0.0 or pc_picture.enhanced_state!="ready" or not requested_play or media.state!="playing" or fps>=rate*UPSCALE_SLOW_RATIO:
+		_anime4k_slow = 0
+		return
+	_anime4k_slow += 1
+	if _anime4k_slow<UPSCALE_SLOW_SECONDS: return
+	_anime4k_slow = 0
+	pc_picture._stop_enhanced("slow")
+	changed.emit()
+
+## The picture in between is shown a frame later than it came. The sound waits as long.
+func pc_sync_delay() -> void:
+	if not _desktop_texture: return
+	var delay: float = audio_delay*1000.0+pc_picture.delay_ms()
+	if not is_equal_approx(float(_desktop_texture.get_meta("pcvr_delay_ms",0.0)),delay): _desktop_texture.set_meta("pcvr_delay_ms",delay)
 
 func shown_picture() -> Dictionary:
 	if not _desktop_texture: return super.shown_picture()
@@ -151,6 +249,11 @@ func shown_picture() -> Dictionary:
 
 func _init() -> void:
 	super()
+	var lab := preload("res://pcvr/voice_lab.gd")
+	if lab.supported():
+		voice_lab = lab.new()
+		voice_lab.video = self
+		add_child(voice_lab)
 	_binding = preload("res://pcvr/texture_binding.gd").new()
 	decoder_extension_path = "res://pcvr/decoder/player.gdextension"
 	listening = PcSpeech.new(self)
@@ -176,11 +279,32 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore: bool = t
 	var leaf := _local_path(uri).get_file()
 	if DiscTitles.folder_index(leaf) or leaf.to_upper()=="BDMV" or leaf.get_extension().to_lower()=="iso":
 		return _load_dvd({"uri":uri,"title":title,"start_ms":maxi(0,start_ms),"metadata":metadata.duplicate(true),"finished":false})
-	var accepted := super.open_local(uri,title,start_ms,restore,false,basename,metadata)
-	if accepted:
-		_candidate_request.restore = restore
-		if alpha: _candidate_request.pcvr_alpha = true
-	return accepted
+	_cancel_candidate()
+	var request := {"uri":uri,"title":title,"start_ms":maxi(0,start_ms),"metadata":metadata.duplicate(true),"finished":false,"restore":restore,
+		"views":two_views.wanted(self,uri,title if basename.is_empty() else basename,metadata,restore)}
+	if alpha: request.pcvr_alpha = true
+	return _open_file(request)
+
+## Reading the headers of an 8K film and starting its decoder take up to a second.
+func _open_file(request: Dictionary) -> bool:
+	var path := _local_path(request.uri)
+	if path.is_empty() or not FileAccess.file_exists(path):
+		_cancel_candidate()
+		return _open_failed({"kind":"file","error":ERR_FILE_NOT_FOUND},request.uri)
+	if not _load_decoder(): return false
+	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	two_views.ask(stream,int(request.views))
+	_opening = _files.open(path,stream,request.get("audio",-1),_network_ready.bind(request))
+	if _opening<=0: return _desktop_error("Desktop video decoder unavailable")
+	_opening_file = true
+	picker_error = ""
+	_began("reading")
+	changed.emit()
+	return true
+
+func _began(phase: String) -> void:
+	_open_phase = phase
+	_open_began = Time.get_ticks_msec()
 
 func open_library(uri: String, title: String, metadata: Dictionary = {}, from_start: bool = false) -> bool:
 	var position := int(metadata.get("start_ms", -1))
@@ -227,25 +351,31 @@ func open_room_stream(uri: String,info: Dictionary,start: int,playing := true,ow
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 	_opening = sources._dispatch("stream",{"loopback":uri},{"uri":request.uri,"stream":stream,"audio":-1,"gpu":stream.supports_gpu()},_network_ready.bind(request))
 	if _opening>0:
+		_began("connecting")
 		_room_owner = owner
 		room_pending = request.uri
 	return _opening>0
 
 func _open_network(request: Dictionary) -> bool:
 	if not is_instance_valid(sources) or not _load_decoder(): return _desktop_error("Server unavailable")
-	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"))
+	sources.open_facts = {}
+	if not request.has("views"): request.views = two_views.wanted(self,request.uri,request.title,request.metadata,true)
+	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"),request.views)
 	if _opening <= 0:
 		_cancel_candidate()
 		return _desktop_error("Server unavailable")
 	picker_error = ""
+	_began("connecting")
 	changed.emit()
 	return true
 
 func _network_ready(stream: VideoStream, request: Dictionary) -> void:
+	var facts: Dictionary = _files.facts if _opening_file else sources.open_facts if is_instance_valid(sources) else {}
 	_opening = 0
+	_opening_file = false
 	if not stream:
 		_cancel_candidate()
-		_desktop_error("Server unavailable")
+		_open_failed(facts,request.uri)
 		return
 	_candidate = _new_player()
 	_candidate.volume_db = -80.0
@@ -262,8 +392,10 @@ func _cancel_candidate() -> void:
 		_next_dvd.stop()
 		_next_dvd = null
 	room_pending = ""
-	if _opening and is_instance_valid(sources): sources.cancel_prepare(_opening)
+	if _opening_file: _files.cancel(_opening)
+	elif _opening and is_instance_valid(sources): sources.cancel_prepare(_opening)
 	_opening = 0
+	_opening_file = false
 	super._cancel_candidate()
 	if _waiting_audio:
 		_waiting_audio = false
@@ -276,8 +408,28 @@ static func bind_output(texture: Texture2D) -> void:
 	texture.set_meta("pcvr_gl", RenderingServer.texture_get_native_handle(texture.get_rid()) if gl else 0)
 
 func _poll_candidate() -> void:
-	bind_output(_candidate.get_video_texture())
-	super._poll_candidate()
+	var texture := _candidate.get_video_texture()
+	bind_output(texture)
+	var now := Time.get_ticks_msec()
+	var age := now-int(_candidate_request.started)
+	if texture and texture.get_width()>0 and texture.get_height()>0 and age>=40 and _decoded_image_ready(texture):
+		_commit_candidate(texture)
+		return
+	var facts: Dictionary = _candidate.stream.get_open_failure() if _candidate.stream.has_method("get_open_failure") else {}
+	var waiting := age<open_timeout_ms
+	if texture and texture.get_meta("pcvr_distant",false):
+		# A jump into a film on a slow server may take a while. Wait as long as its data comes in.
+		var received := int(texture.get_meta("pcvr_received",0))
+		if received>int(_candidate_request.get("received",-1)):
+			_candidate_request.received = received
+			_candidate_request.heard = now
+		waiting = age<60000 and now-int(_candidate_request.heard)<15000
+		if not waiting: facts = {"kind":"timeout","status":int(texture.get_meta("pcvr_read_status",0))}
+	if waiting and facts.is_empty() and not (_candidate_request.get("finished",false) and age>=100): return
+	var uri: String = _candidate_request.uri
+	_cancel_candidate()
+	if facts.is_empty(): _desktop_error("Video could not be decoded or contains no video track")
+	else: _open_failed(facts,uri)
 
 func _decoded_image_ready(texture: Texture2D) -> bool:
 	if not texture.has_meta("pcvr_pts_ms") or int(texture.get_meta("pcvr_seek_id", -1)) < 0:
@@ -351,6 +503,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		top_bottom = layout[2]
 		stereo_half = layout[3]
 		swap_eyes = layout[4]
+		two_views.settle(self,request,true)
 		audio_track_id = request.audio
 		audio_volume = request.volume
 		audio_muted = request.muted
@@ -375,10 +528,11 @@ func _commit_candidate(texture: Texture2D) -> void:
 		for key in ImmersiveAdjustments.KEYS: set(key,0.0)
 		_layout_basename = display_name if not display_name.is_empty() else MediaUri.filename(local_uri)
 		_layout_pending = Naming.from_metadata(_layout_basename, request.metadata)
-		_pc_check_stereo(_layout_basename,_layout_pending)
+		_pc_check_stereo(_layout_pending)
 		keep_packed = bool(_layout_pending.get("packed",false))
 		swap_eyes = false
 		_resolve_layout(texture.get_width(), texture.get_height())
+		preload("res://pcvr/page_view.gd").take(self)
 		_remember_file = bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
 			and not request.metadata.get("external_temporary",false) and not request.metadata.get("web_fullscreen",false) \
 			and not local_uri.begins_with("pcvr-room://") and not local_uri.begins_with("cloud://hidden115-") \
@@ -389,6 +543,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		if not remembered.is_empty():
 			_restore_saved_mode(remembered)
 			keep_packed = bool(remembered.get("packed_mask",keep_packed))
+		two_views.settle(self,request,false,remembered)
 		_open_picture(local_uri,_remember_file)
 		_picture_pending = false
 		_remember_last_picture()
@@ -413,6 +568,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 			if _web_handoff and not str(request.metadata.get("bilibili_cid","")).is_empty(): danmaku.open(sources,str(request.metadata.bilibili_cid))
 			elif not path.is_empty(): sources.read_comments(path,media.session_id)
 	_apply_geometry()
+	buffering.begin(self,texture)
 	_frame_ready = true
 	if request.metadata.has("_pc_restore"):
 		requested_play = bool(request.metadata._pc_restore.playing)
@@ -450,7 +606,8 @@ func _commit_candidate(texture: Texture2D) -> void:
 		var prefs := track_memory.lookup(local_uri)
 		_queue_track_restore(prefs)
 		var selected := TrackMemory.resolve(prefs.subtitle,_captions.tracks) if prefs.has("subtitle") else subtitles.requested_track
-		if selected!=TrackMemory.UNRESOLVED: set_subtitle_track(selected,false)
+		# Nothing chosen yet: leave the sidecar search below its first find.
+		if selected!=TrackMemory.UNRESOLVED and (selected>0 or prefs.has("subtitle")): set_subtitle_track(selected,false)
 		if not request.get("pcvr_alpha",false):
 			chroma.apply_saved(chroma_memory.lookup(local_uri))
 			if chroma.wanted():
@@ -479,7 +636,7 @@ func _update_desktop_state(notify: bool) -> void:
 	media.decoder = "FFmpeg D3D11VA" if hardware else "FFmpeg software"
 	media.playback.backend = "pcvr_ffmpeg"
 	var direct := bool(_desktop_texture.get_meta("pcvr_gpu", false))
-	media.playback.details.hwdec_current = "d3d11va" if direct else ("d3d11va-copy" if hardware else "no")
+	media.playback.details.hwdec_current = "no" if direct and not hardware else "d3d11va" if direct else ("d3d11va-copy" if hardware else "no")
 	var hdr := int(_desktop_texture.get_meta("pcvr_hdr",0))
 	media.playback.details.hdr_source = hdr!=0
 	media.playback.details.video_hdr = "HDR10" if hdr==1 else ("HLG" if hdr==2 else "")
@@ -491,8 +648,10 @@ func _update_desktop_state(notify: bool) -> void:
 		var matrix := bool(_desktop_texture.get_meta("pcvr_709",false))
 		if material.get_shader_parameter("pc_matrix709")!=matrix: material.set_shader_parameter("pc_matrix709",matrix)
 		if key and key.get_shader_parameter("pc_matrix709")!=matrix: key.set_shader_parameter("pc_matrix709",matrix)
+	media.playback.details.pcvr_views = two_views.found(self).get("kind","")
 	media.playback.details.pcvr_transfer = "d3d11-gl" if direct else "cpu-rgba"
 	media.playback.details.playback_speed = _desktop_player.speed_scale
+	media.playback.details.merge(buffering.details(_desktop_texture,Time.get_ticks_msec(),int(_bookmark_metadata.get("size",0))),true)
 	if local_uri.begins_with("airplayvideo://") and (media.format.width!=_desktop_texture.get_width() or media.format.height!=_desktop_texture.get_height()):
 		media.format.width = _desktop_texture.get_width()
 		media.format.height = _desktop_texture.get_height()
@@ -533,6 +692,9 @@ func snapshot() -> Dictionary:
 	return result
 
 func mode_action_allowed(operation: String) -> bool:
+	# What a spatial video is stays with the file, as on the headset.
+	if is_spatial_video() and (operation in ["stereo","projection","depth","depth_strength","depth_position","depth_foreground"] \
+			or operation.begins_with("stereo_") or operation.begins_with("projection_") or operation.begins_with("fov_")): return false
 	return preload("res://pcvr/capabilities.gd").allows(operation)
 
 func _packed_mask_shown() -> bool:
@@ -678,7 +840,10 @@ func cycle_projection() -> void:
 	set_projection((geometry + 1) % 4)
 
 func set_stereo_layout(layout: int) -> void:
-	if layout < 0 or layout > 4: return
+	if layout < 0 or layout > 4 or is_spatial_video(): return
+	if frame_sequential:
+		two_views.leave(self,layout)
+		return
 	if depth_requested and layout!=0: set_depth(false)
 	if alpha_requested: vision.clear(self)
 	stereo_sbs = layout != 0
@@ -708,7 +873,9 @@ func suspend_for_xr(value: bool) -> void:
 	if _candidate: _candidate.paused = value
 	if not value:
 		if _candidate: _candidate_request.started = Time.get_ticks_msec()
-		if control.in_flight: _deadline = Time.get_ticks_msec() + open_timeout_ms
+		if control.in_flight:
+			_deadline = Time.get_ticks_msec() + _seek_wait()
+			_desktop_seek_after = _deadline
 	_sync_transport()
 	_update_desktop_state(true)
 
@@ -744,7 +911,7 @@ func _can_save_timing(uri: String) -> bool:
 func set_audio_delay(seconds: float) -> bool:
 	if not _has_desktop_video() or not is_finite(seconds): return false
 	audio_delay = AudioTiming.delay(seconds)
-	_desktop_texture.set_meta("pcvr_delay_ms",audio_delay*1000.0)
+	pc_sync_delay()
 	_audio_delay_pending = false
 	changed.emit()
 	return true
@@ -758,14 +925,18 @@ func pause_playback() -> void:
 func toggle_play() -> void:
 	super.toggle_play()
 	if not requested_play: read_aloud.reset()
+	elif buffering.retry(self): seek_absolute(control.display_position_ms())
 	_sync_transport()
 	_report_frame(true)
+
+func _seek_wait() -> int: return maxi(open_timeout_ms,30000 if buffering.distant else 15000)
 
 func seek_absolute(position_ms: int, _mode: String = "", _loop_return: bool = false, _forward_keyframe: bool = false) -> bool:
 	if not _has_desktop_video() or control.duration_ms <= 0: return false
 	if _waiting_audio: _cancel_candidate()
 	captures.stop()
 	if not _loop_return: bookmark_loop.manual_seek(position_ms)
+	buffering.retry(self)
 	read_aloud.reset()
 	_draw_epoch += 1
 	_submitted_pts = -1
@@ -778,7 +949,7 @@ func seek_absolute(position_ms: int, _mode: String = "", _loop_return: bool = fa
 	control.seek_absolute(position_ms)
 	var request := control.take_pending()
 	_presenting = 0
-	_deadline = Time.get_ticks_msec() + maxi(open_timeout_ms,30000 if _local_path(local_uri).is_empty() else 15000)
+	_deadline = Time.get_ticks_msec() + _seek_wait()
 	_desktop_seek_after = _deadline
 	media.state = "seeking"
 	_sync_transport()
@@ -799,13 +970,20 @@ func _process(_delta: float) -> void:
 			_desktop_seek_after = 0
 			_presenting = 0
 			_sync_transport()
-			_desktop_error("Seek failed")
+			if buffering.distant and float(_desktop_texture.get_meta("pcvr_ahead_ms",0.0))<=0.0: buffering.fail(self,"MPV_READ_STALL",0)
+			else: _desktop_error("Seek failed")
 		elif not _presenting and _desktop_texture.has_meta("pcvr_request_id") and _decoded_image_ready(_desktop_texture):
 			_presenting = control.in_flight
 			_sync_transport()
 			RenderingServer.frame_post_draw.connect(_presented.bind(_desktop_session, _presenting,
 				roundi(float(_desktop_texture.get_meta("pcvr_pts_ms")))), CONNECT_ONE_SHOT)
+	if _desktop_player.paused and _desktop_player.stream.has_method("publish"): _desktop_player.stream.publish()
 	_update_desktop_state(now >= _desktop_notify_after)
+	subtitle_search.observe()
+	pc_subtitles.deliver()
+	_restore_captions()
+	buffering.tick(self,now)
+	two_views.tick(self)
 	if is_instance_valid(sources) and sources.comments_ready(media.session_id):
 		danmaku.open_sidecar(sources)
 		changed.emit()
@@ -825,6 +1003,7 @@ func _process(_delta: float) -> void:
 		vision.tick(self,pts)
 		pc_picture.tick(self,pts)
 		check_upscale_load()
+		_pc_check_anime4k(now,pc_picture.Between.refresh_rate(),Engine.get_frames_per_second())
 		if _caption_jobs.is_empty(): listening.try_auto_start()
 		listening.tick_audio()
 		if media.state!="ended" and not _waiting_audio and (narration.enabled or read_aloud.session>0 or read_aloud.preview):
@@ -868,6 +1047,8 @@ func _reset_media() -> void:
 		_dvd.stop()
 		_dvd = null
 	disc.reset()
+	network.finish()
+	buffering.reset()
 	read_aloud.reset(true)
 	narration.reset_source()
 	pip.clear()
@@ -909,6 +1090,10 @@ func _reset_media() -> void:
 	subtitles.select(0)
 	subtitle_delay = 0.0
 	subtitles.set_delay(0.0)
+	_track_restore.clear()
+	_track_choices.clear()
+	_dual_restoring = false
+	pc_subtitles.close()
 
 # Reuse the same left-eye crop, GPU downsample and played-picture cache as
 # the standalone player. Take one sample per session, never a full 8K readback.
@@ -964,37 +1149,23 @@ func _on_desktop_finished(player: VideoStreamPlayer) -> void:
 func select_audio_track(track_id: int) -> bool:
 	return set_audio_options(track_id, audio_volume, audio_muted)
 
+## The same file at the same place through another stream: a different sound track, or its eyes paired or not.
+func _pc_reopen(track_id: int, volume: float, muted: bool, how: Dictionary) -> bool:
+	read_aloud.reset()
+	_waiting_audio = true
+	_sync_transport()
+	var request := {"uri":local_uri,"title":display_name,"start_ms":control.observed_position_ms,
+		"metadata":{"location":source_location.duplicate(true)},"finished":false,"audio":track_id,"volume":volume,"muted":muted}.merged(how)
+	if _dvd: return _dvd_stream(_dvd,request)
+	if _local_path(local_uri).is_empty(): return _open_network(request)
+	return _open_file(request)
+
 func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	if not _has_desktop_video() or track_id < -1 or not is_finite(volume) or volume < 0 or volume > 100: return false
 	if track_id > 0 and not _audio_tracks.any(func(t): return t.id == track_id): return false
 	if not local_uri.begins_with("airplayvideo://") and track_id != audio_track_id and track_id != 0 and (track_id == -1 or track_id != int(_desktop_texture.get_meta("pcvr_audio", 0))):
 		if control.in_flight or _candidate or _opening or _next_dvd or media.state == "ended": return false
-		read_aloud.reset()
-		if _dvd:
-			_waiting_audio = true
-			_sync_transport()
-			return _dvd_stream(_dvd,{"uri":local_uri,"title":display_name,"start_ms":control.observed_position_ms,
-				"metadata":{"location":source_location.duplicate(true)},"finished":false,"audio":track_id,"volume":volume,"muted":muted})
-		if _local_path(local_uri).is_empty():
-			_waiting_audio = true
-			_sync_transport()
-			return _open_network({"uri":local_uri,"title":display_name,"start_ms":control.observed_position_ms,
-				"metadata":{"location":source_location.duplicate(true)},"finished":false,"audio":track_id,"volume":volume,"muted":muted})
-		var stream := ClassDB.instantiate("VideoStreamFFmpeg") as VideoStream
-		stream.file = _local_path(local_uri)
-		stream.set_meta("pcvr_audio", track_id)
-		_waiting_audio = true
-		_sync_transport()
-		var position := control.observed_position_ms
-		_candidate = _new_player()
-		_candidate.volume_db = -80.0
-		_candidate_request = {"uri": local_uri, "title": display_name, "start_ms": position,
-			"started": Time.get_ticks_msec(), "metadata": {"location": source_location.duplicate(true)},
-			"finished": false, "audio": track_id, "volume": volume, "muted": muted}
-		_candidate.stream = stream
-		_candidate.play()
-		if position > 0: _candidate.stream_position = position / 1000.0
-		return true
+		return _pc_reopen(track_id,volume,muted,{"views":_views})
 	if _waiting_audio: _cancel_candidate()
 	audio_track_id = track_id
 	audio_volume = volume
@@ -1053,23 +1224,28 @@ func select_subtitle_uri(uri: String, _restoring: bool = false, secondary: bool 
 		subtitle_file_error = ""
 		changed.emit()
 		return true
+	if uri.begins_with("substore://"):
+		for row in subtitle_search.state.get("files",[]):
+			if row.uri==uri: return _start_captions(uri,false,secondary,row)
+		return false
 	var path := _local_path(uri)
 	var ext := path.get_extension().to_lower()
 	if not path.is_absolute_path() or path.contains("://"): return false
 	if not _captions.CODECS.has(ext) and (secondary or not _captions.BITMAP.has(ext)): return false
 	return _start_captions(path,false,secondary)
 
-func _accept_caption(result: Dictionary, secondary: bool) -> bool:
+func _accept_caption(result: Dictionary, secondary: bool, remember := true) -> bool:
 	if secondary and not dual_subtitles.enabled: return false
 	var keep := dual_subtitles.primary_id() if secondary else dual_subtitles.state.requested_track
 	var id := _captions.accept(result,keep) if result.has("path") else 0
 	if id<=0: return false
 	for item in _captions.tracks:
 		if item.id==id: _encoding_attempts.erase(SubtitleTiming.track_key(item))
+	# A file read just now is not in the published track list, which names the remembered choice.
+	_update_desktop_state(false)
 	if secondary:
-		_update_desktop_state(false)
 		if not dual_subtitles.select(id): return false
-	elif not set_subtitle_track(id): return false
+	elif not set_subtitle_track(id,remember): return false
 	_restore_subtitle_encodings()
 	return true
 
@@ -1123,11 +1299,13 @@ func _remote_caption(result: Dictionary, epoch: int, scope: int, secondary: bool
 func _read_captions(path: String, discover: bool) -> bool:
 	return _start_captions(path,discover,false)
 
-func _start_captions(path: String, discover: bool, secondary: bool) -> bool:
+func _start_captions(path: String, discover: bool, secondary: bool, stored := {}) -> bool:
 	if _caption_jobs.size() >= 4: return false
 	var task := Thread.new()
 	var reader := preload("res://pcvr/captions.gd").new()
-	if task.start(reader.read_files.bind(path, discover, not discover or subtitle_auto_load)) != OK: return false
+	var work: Callable = reader.read_files.bind(path, discover, not discover or subtitle_auto_load)
+	if not stored.is_empty(): work = pc_subtitles.read.bind(reader,stored.duplicate())
+	if task.start(work) != OK: return false
 	_caption_epoch += 1
 	_caption_jobs.append({"thread":task, "reader":reader, "epoch":_caption_epoch, "secondary":secondary, "discover":discover, "scope":_bookmark_scope_sequence})
 	if not discover:
@@ -1149,13 +1327,46 @@ func _finish_captions() -> void:
 		if job.discover:
 			for path in result.files: _captions.register(path)
 			_update_desktop_state(true)
+			# The remembered file goes back on instead of the first one found.
+			if _track_restore.has("subtitle"): continue
 		if job.epoch != _caption_epoch: continue
 		subtitle_file_loading = ""
-		if not _accept_caption(result,job.secondary) and not job.discover:
+		if not _accept_caption(result,job.secondary,not job.discover) and not job.discover:
 			subtitle_file_error = "Unable to load subtitles"
 			changed.emit()
 
+func pc_subtitle_service() -> RefCounted:
+	return pc_subtitles if pc_subtitles.usable() else null
+
+# A remembered file from elsewhere is not a track until it has been read again.
+func _restore_captions() -> void:
+	if not _caption_jobs.is_empty() or not subtitle_file_loading.is_empty(): return
+	if _dual_restoring:
+		_dual_restoring = false
+		if dual_subtitles.state.requested_track<=0: dual_subtitles.reset()
+	for channel in ["subtitle",dual_subtitles.CHANNEL]:
+		if not _track_restore.has(channel): continue
+		var second: bool = channel!="subtitle"
+		if second and not dual_subtitles.available(): return
+		var choice: Dictionary = _track_restore[channel]
+		var uri := str(choice.get("uri",""))
+		if uri.begins_with("substore://") and subtitle_search.state.get("busy","")=="list": return
+		_track_restore.erase(channel)
+		var id := TrackMemory.resolve(choice,_captions.tracks)
+		if id==TrackMemory.UNRESOLVED and uri.is_empty(): continue
+		if second:
+			if id<=0 and id!=TrackMemory.UNRESOLVED: continue
+			dual_subtitles.enabled = true
+			_dual_restoring = true
+			if id>0: dual_subtitles.select(id,false)
+			else: select_subtitle_uri(uri,true,true)
+		elif id==TrackMemory.UNRESOLVED: select_subtitle_uri(uri,true)
+		elif maxi(id,0)!=subtitles.requested_track: set_subtitle_track(id,false)
+		return
+
 func _exit_tree() -> void:
+	_files.close()
+	pc_subtitles.stop()
 	if _dvd: _dvd.stop()
 	if _next_dvd: _next_dvd.stop()
 	read_aloud.reset(true)

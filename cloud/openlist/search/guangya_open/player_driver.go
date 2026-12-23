@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
@@ -266,6 +267,7 @@ func (d *PlayerGuangya) PlayerPageSized(ctx context.Context, dir model.Obj, curs
 			return nil, "", 0, errors.New("invalid guangya file identity")
 		}
 		seen[file.FileID] = true
+		file.FileName = playername.Safe(file.FileName)
 		// Names the player cannot address as a path segment are left out.
 		if playerName(file.FileName) && (file.ResType == 1 || file.ResType == 2) {
 			rows = append(rows, file.object())
@@ -372,6 +374,7 @@ func (d *PlayerGuangya) PlayerArchiveTarget(ctx context.Context, remote, id stri
 		return nil, nil, err
 	}
 	file := result.FileInfo
+	file.FileName = playername.Safe(file.FileName)
 	depth := strings.Count(remote, "/")
 	if file.FileID != id || file.FileName != path.Base(remote) || file.ResType != 1 || (file.Depth > 0 && d.RootFolderID == "" && file.Depth != depth) {
 		return nil, nil, errors.New("guangya playback file moved")

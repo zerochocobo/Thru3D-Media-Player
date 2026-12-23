@@ -283,7 +283,7 @@ func restrictions(video: Node, menu: Node, main: Node) -> void:
 	video.set_trim_blocked(true)
 	main.settings.set_value("screen","edit_locked",true)
 	menu.refresh()
-	check(menu.trim_panel.blocked() and "Remove black bars" in menu._flat_screen_groups()[Menu.SCREEN_SHAPE_GROUP].preview, "Scene screen retains the entry and collapsed preview")
+	check(menu.trim_panel.blocked() and menu.text_snapshot().contains(Menu.I18n.t("Remove black bars")), "Scene screen retains the entry")
 	var count := 0
 	for b in menu._buttons:
 		if b.target < TrimPanel.BASE or b.target >= TrimPanel.BASE+3: continue

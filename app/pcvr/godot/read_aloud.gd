@@ -27,6 +27,8 @@ var generation := 0
 var problem := ""
 var report := {}
 var audition_source := []
+# Trying out a cloned voice borrows the engine, so the model is never loaded twice. Subtitles wait.
+var lent := false
 
 static func supported() -> bool:
 	return FileAccess.file_exists(Worker.program().get_base_dir().path_join("Thru3D-Speech.exe")) and FileAccess.file_exists(Plan.program())
@@ -40,18 +42,26 @@ func set_mpv_narration(id: int,payload: String) -> bool:
 		config = options
 	return true
 
+func lend(value: bool) -> Worker:
+	if value!=lent:
+		if value: reset()
+		lent = value
+		engine.invalidate()
+		signature = []
+	return engine
+
 func reset(release := false) -> void:
 	if is_instance_valid(audio):
 		audio.stop()
 		audio.stream = null
 	if release:
 		plan.close()
-		engine.stop()
+		if not lent: engine.stop()
 		session = 0
 		config = {}
 	else:
 		if plan.thread: plan.close()
-		engine.invalidate()
+		if not lent: engine.invalidate()
 	pending.clear()
 	prepared.clear()
 	active.clear()
@@ -67,7 +77,14 @@ func reset(release := false) -> void:
 
 func _plan(events: Array,voice: String,language: String,line: int) -> bool:
 	if events.is_empty() or plan.thread: return false
-	return plan.begin({"op":"speech","voice":voice,"language":language,"events":events,"line":line})
+	return plan.begin({"op":"speech","voice":voice,"language":language,"events":events,"line":line,"folder":preload("res://pcvr/voice_helper.gd").folder()})
+
+## A voice of the user's own is spoken from its codes, sent once beside the lines.
+static func voiced(reply: Dictionary) -> Array:
+	var cues: Array = reply.get("cues",[])
+	if reply.has("codes"):
+		for cue: Dictionary in cues: cue.codes = reply.codes
+	return cues
 
 func speak(words: String,voice: String,language: String,audition := false) -> bool:
 	reset()
@@ -102,7 +119,7 @@ func _advance(time: int) -> void:
 			elif response.get("line_missing",false): state = "line_missing"
 			else:
 				if state=="line_missing": state = "ready"
-				pending.append_array(response.cues)
+				pending.append_array(voiced(response))
 	if engine.busy():
 		var result := engine.poll()
 		if not result.is_empty() and not active.is_empty():
@@ -211,6 +228,7 @@ func _schedule(video: Node,time: int,track: int,language: String) -> void:
 		state = "error"
 
 func tick(video: Node) -> void:
+	if lent: return
 	var n = video.narration
 	var vol := float(video.audio_volume)*0.01 if not video.audio_muted else 0.0
 	if video.system_volume.supported(): vol = 1.0

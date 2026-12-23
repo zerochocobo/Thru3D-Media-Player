@@ -18,7 +18,7 @@ const CONFIRM := 22410
 const ROW := 22420
 const EXPORT := 22430
 const PAGE := 4
-const ROW_PITCH := 0.071
+const ROW_PITCH := 0.070
 const ERRORS := {"empty": "No subtitles found", "limited": "Try again later", "expired": "Search again to download",
 	"network_hour": "Network limit · retry at %s", "service_day": "Daily limit · retry at %s",
 	"invalid": "Check the title or subtitle file", "offline": "Check your network connection",
@@ -276,11 +276,11 @@ func activate(target: int) -> bool:
 	return true
 
 func _button(id: int, text: String, x: float, y: float, width: float, enabled := true) -> void:
-	menu._button(id, menu._fit_title(text, "", width - 0.028, menu.TEXT_BODY), Vector2(x, y), Vector2(width, 0.059), enabled)
+	menu._button(id, menu._fit_title(text, "", width - 0.028, menu.TEXT_BODY), Vector2(x, y), Vector2(width, 0.056), enabled)
 	menu._tips[id] = text
 
 func _caption(text: String, y: float) -> Label3D:
-	return menu._label(menu._fit_title(text, "", 0.56, menu.TEXT_AUX), Vector3(0, y, 0.004), menu.TEXT_AUX)
+	return menu._label(menu._fit_title(text, "", 0.68, menu.TEXT_AUX), Vector3(0, y, 0.004), menu.TEXT_AUX)
 
 func error_text() -> String:
 	var message := I18n.t(error)
@@ -300,27 +300,28 @@ func _page_button(target: int, x: float, y: float, enabled: bool) -> void:
 		caption.position.x = -0.020 if next else 0.020
 		menu._icon(icon, Vector3(0.079 if next else -0.079, 0, 0.005), 0.046, menu.ACCENT if enabled else menu.MUTED, button.node)
 	else:
-		menu._button(target, "", Vector2(x, y), Vector2(0.078, 0.059), enabled, icon)
+		menu._button(target, "", Vector2(x, y), Vector2(0.078, 0.056), enabled, icon)
 		menu._tips[target] = tip
 
 func draw(y: float, footer: float) -> void:
 	var data := state()
 	var free: bool = data.busy.is_empty()
 	var current := draft if editing == EDIT else query
-	_button(EDIT, current if not current.is_empty() else I18n.t("Enter a title or ID"), -0.038, y, 0.50, free)
-	menu._glyph(FIND, "search", Vector2(0.26, y), 0.062, free, I18n.t("Search"))
-	y -= 0.078
-	_button(LANG, language_label(language) if not language.is_empty() else I18n.t("Language"), -0.145, y, 0.29, free)
-	_button(LIBRARY, I18n.t("Saved subtitles") + "  %d" % data.files.size(), 0.155, y, 0.27, free)
-	y -= 0.077
+	# What to find, in which language, and what is saved already share one line.
+	var left: float = menu.cards.left; var right: float = menu.cards.right
+	_button(EDIT, current if not current.is_empty() else I18n.t("Enter a title or ID"), left + 0.166, y, 0.332, free)
+	menu._glyph(FIND, "search", Vector2(left + 0.368, y), 0.058, free, I18n.t("Search"))
+	_button(LANG, language_label(language) if not language.is_empty() else I18n.t("Language"), left + 0.483, y, 0.156, free)
+	_button(LIBRARY, I18n.t("Saved subtitles") + "  %d" % data.files.size(), right - 0.112, y, 0.224, free)
+	y -= 0.076
 	if not free:
 		_caption(I18n.t("Saving…" if data.busy == "export" else "Loading…"), y)
 	elif page == "episode":
 		_caption(str(choice.title), y)
-		y -= 0.077
-		_button(SEASON, I18n.t("Season") + "  " + (draft if editing == SEASON else str(season)), -0.15, y, 0.27)
-		_button(EPISODE, I18n.t("Episode") + "  " + (draft if editing == EPISODE else str(episode)), 0.15, y, 0.27)
-		_button(CONFIRM, I18n.t("Search subtitles"), 0, y - 0.08, 0.35)
+		y -= 0.072
+		_button(SEASON, I18n.t("Season") + "  " + (draft if editing == SEASON else str(season)), left + 0.12, y, 0.24)
+		_button(EPISODE, I18n.t("Episode") + "  " + (draft if editing == EPISODE else str(episode)), left + 0.37, y, 0.24)
+		_button(CONFIRM, I18n.t("Search subtitles"), right - 0.143, y, 0.286)
 	elif page == "start" and not choice.is_empty():
 		_caption(str(choice.title) + " · " + I18n.t("TV series" if choice.type == "tv" else "Movie"), y)
 	rows = []
@@ -333,8 +334,8 @@ func draw(y: float, footer: float) -> void:
 				if data.language.contains(","): rows.append({"value": data.language})
 				for entry in TrackLanguage.choices(TrackLanguage.SUBTITLE):
 					if entry.value != "auto": rows.append(entry)
+	menu.cards.pitch = ROW_PITCH
 	if free: offset = clampi(offset, 0, maxi(0, rows.size() - 1) / PAGE * PAGE)
-	var pager_y := y - PAGE * ROW_PITCH if page == "language" else footer
 	for i in range(offset, mini(rows.size(), offset + PAGE)):
 		var row: Dictionary = rows[i]
 		var id := ROW + i - offset
@@ -348,52 +349,53 @@ func draw(y: float, footer: float) -> void:
 			"language": title = language_label(row.value)
 			"files":
 				title = str(row.format).to_upper() + " · " + label(row)
-				_caption(title, y + 0.008)
+				menu.cards.plate(y)
+				var name := _caption(title, y)
+				name.text = menu._fit_title(title, "", 0.270, menu.TEXT_AUX)
+				name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; name.position.x = left + menu.cards.PAD
 				for track in menu._subtitle_tracks():
 					if track.get("source_uri") == row.uri and int(track.id) in [menu._state.get("subtitle_track", 0), menu._state.get("secondary_subtitle_track", 0)]:
 						enabled = false
 				if not enabled and confirm == row.uri: confirm = ""
 				var action := "Delete subtitle?" if confirm == row.uri else "Delete"
 				if not enabled: action = "Switch subtitles to delete"
-				_button(id, I18n.t(action), -0.131, y - 0.044, 0.318, enabled)
+				_button(id, I18n.t(action), right - 0.373, y, 0.212, enabled)
+				menu.cards.lift(menu._buttons.back())
 				menu._tips[id] += " · " + title
 				var saving := confirm == "export:" + str(row.uri)
 				var save_id := EXPORT + i - offset
-				_button(save_id, I18n.t("Confirm" if saving else "Save beside video"), 0.166, y - 0.044, 0.248)
+				_button(save_id, I18n.t("Confirm" if saving else "Save beside video"), right - 0.136, y, 0.250)
+				menu.cards.lift(menu._buttons.back())
 				menu._tips[save_id] += " · " + title
 				if saving: menu._buttons.back().base_color = menu.SELECTED
-				y -= 0.104
+				y -= ROW_PITCH
 				continue
 			"results":
 				title = str(row.format).to_upper() + " · " + label(row)
 				icon = "check" if not _installed(row).is_empty() else ("next" if row.local else "download")
-		_button(id, title, 0.0, y, 0.58, enabled)
+		menu.cards.button(id, menu._fit_title(title, "", right - left - (0.10 if not icon.is_empty() else 0.056), menu.TEXT_BODY), y, enabled)
+		menu._tips[id] = title
 		if not icon.is_empty():
-			var node: Node3D = menu._buttons.back().node
-			var text: Label3D = node.get_child(0)
-			text.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			text.position.x = -0.27
-			text.text = menu._fit_title(title, "", 0.49, menu.TEXT_BODY)
-			menu._icon(icon, Vector3(0.255, 0, 0.005), 0.028, menu.ACCENT if enabled else menu.MUTED, node)
+			menu._icon(icon, Vector3((right - left) * 0.5 - 0.034, 0, 0.005), 0.028, menu.ACCENT if enabled else menu.MUTED, menu._buttons.back().node)
 		y -= ROW_PITCH
-	if not error.is_empty(): _caption(error_text(), footer + 0.056).modulate = menu.WARNING
-	elif page == "files" and confirm.begins_with("export:"): _caption(I18n.t("Confirm this is your private folder"), footer + 0.056).modulate = menu.WARNING
+	if not error.is_empty(): _caption(error_text(), footer + 0.050).modulate = menu.WARNING
+	elif page == "files" and confirm.begins_with("export:"): _caption(I18n.t("Confirm this is your private folder"), footer + 0.050).modulate = menu.WARNING
 	elif page == "files" and not confirm.is_empty() and confirm in data.get("exports", {}).values():
-		_caption(I18n.t("The copy beside the video will stay"), footer + 0.056)
-	elif page == "files" and not exported.is_empty(): _caption(I18n.t("Saved") + " · " + exported, footer + 0.056)
+		_caption(I18n.t("The copy beside the video will stay"), footer + 0.050)
+	elif page == "files" and not exported.is_empty(): _caption(I18n.t("Saved") + " · " + exported, footer + 0.050)
 	elif page == "results" and not choice.is_empty():
 		var caption := str(choice.title)
 		if choice.type == "tv": caption += " · S%02dE%02d" % [season, episode]
 		elif int(choice.get("year", 0)) > 0: caption += " · %d" % int(choice.year)
-		_caption(caption, footer + 0.056)
+		_caption(caption, footer + 0.050)
 	if page != "start" or not choice.is_empty() or data.busy in ["search", "titles"]:
-		menu._glyph(BACK, "back", Vector2(-0.26, footer), 0.054, true, I18n.t("Back"))
+		menu._glyph(BACK, menu._back_icon(), Vector2(left + 0.032, footer), 0.054, true, I18n.t("Back"))
 	if free and page == "results":
-		_button(MORE, I18n.t("More sources"), -0.085, footer, 0.25)
+		_button(MORE, I18n.t("More sources"), left + 0.20, footer, 0.26)
 	if rows.size() > PAGE:
-		var centre := 0.0 if page == "language" else 0.178
+		var centre := 0.035 if page == "language" else right - 0.125
 		var spacing := 0.183 if page == "language" else 0.086
-		_page_button(PREVIOUS, centre - spacing, pager_y, offset > 0)
-		_page_button(NEXT, centre + spacing, pager_y, offset + PAGE < rows.size())
+		_page_button(PREVIOUS, centre - spacing, footer, offset > 0)
+		_page_button(NEXT, centre + spacing, footer, offset + PAGE < rows.size())
 		var counter := "%d/%d" % [1 + offset / PAGE, 1 + (rows.size() - 1) / PAGE]
-		menu._label(counter, Vector3(centre, pager_y, 0.004), menu.TEXT_AUX)
+		menu._label(counter, Vector3(centre, footer, 0.004), menu.TEXT_AUX)

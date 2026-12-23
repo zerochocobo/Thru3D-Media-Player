@@ -43,7 +43,7 @@ def assets(out, verify):
             shutil.copyfile(source, target)
     with zipfile.ZipFile(out / LICENSE, "x", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(NOTICE.iterdir()):
-            if f.name.startswith(("LICENSE.MOSS", "LICENSE.nlohmann", "LICENSE.sentencepiece", "MODEL-NOTICE", "NOTICE.", "model.json")):
+            if f.name.startswith(("LICENSE.MOSS", "LICENSE.nlohmann", "LICENSE.sentencepiece", "MODEL-NOTICE", "NOTICE.", "model.json", "clone_model.json")):
                 z.write(f, f.name)
         z.writestr("Windows.txt", "MOSS Nano. ONNX external weight locations renamed for a flat distribution. Model coefficients unchanged.\n")
 

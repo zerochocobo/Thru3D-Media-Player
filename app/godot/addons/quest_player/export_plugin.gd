@@ -59,7 +59,8 @@ class QuestPlayerExport extends EditorExportPlugin:
 
 	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		if _hybrid_export(_debug):
-			# Separate tasks/processes: destroying a GodotActivity can terminate its process.
+			# The window is a plain Android screen. Its own process survives the engine, whose
+			# activity ends the process it runs in.
 			return """
         <meta-data android:name="org.godotengine.plugin.v2.QuestHybrid" android:value="org.vrpassthroughplayer.plugin.QuestHybrid" />
         <activity android:name="org.vrpassthroughplayer.plugin.QuestPanelActivity"

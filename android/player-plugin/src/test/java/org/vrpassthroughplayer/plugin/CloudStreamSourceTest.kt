@@ -687,6 +687,62 @@ class CloudStreamSourceTest {
         }
     }
 
+    /** FASBJZCM: 115 let go of the films just left after ten-odd seconds; six waits gave up at five. */
+    @Test fun aFilmsFirstReadOutwaitsABusyDriveButALaterOneDoesNot() {
+        val requests=AtomicInteger();val busy=AtomicInteger(9)
+        val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        upstream.createContext("/file") { exchange ->
+            requests.incrementAndGet()
+            if(busy.getAndDecrement()>0) {
+                exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","cdn_connections_limited");exchange.sendResponseHeaders(403,-1)
+            } else {
+                val start=exchange.requestHeaders.getFirst("Range")!!.removePrefix("bytes=").substringBefore('-').toInt()
+                exchange.responseHeaders.add("Content-Range","bytes $start-9/10");exchange.sendResponseHeaders(206,10L-start)
+                exchange.responseBody.write(ByteArray(10-start){42})
+            }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection).use { source ->
+                source.busyWaits=2L to 10_000L
+                source.open().use { assertEquals(10,it.read(0,ByteArray(10),10)) }
+                assertEquals(10,requests.get());assertEquals(9L,source.readSnapshot()["origin_busy_waits"])
+                busy.set(9)
+                source.open().use { reader -> assertThrows(PlaybackFailureException::class.java){reader.read(5,ByteArray(5),5)} }
+                assertEquals("Once the film has started a read gives up after six waits",17,requests.get())
+            }
+        } finally {upstream.stop(0)}
+    }
+    @Test fun aBusyDriveIsAskedAtASteadyPaceWithinTheOpeningLimit() {
+        val waits=CloudStreamSource.BUSY_STEP_MS to CloudStreamSource.OPENING_BUSY_MS
+        assertEquals(listOf(250L,500L,750L,1000L,1250L,1500L),(0..5).map {CloudStreamSource.busyPauseMs(it,0,false,waits)})
+        assertEquals(0L,CloudStreamSource.busyPauseMs(6,5250,false,waits))
+        assertEquals(2000L,CloudStreamSource.busyPauseMs(6,5250,true,waits))
+        assertEquals(2000L,CloudStreamSource.busyPauseMs(13,18_000,true,waits))
+        assertEquals(0L,CloudStreamSource.busyPauseMs(13,18_001,true,waits))
+    }
+    @Test fun leavingAFilmEndsItsWaitForABusyDrive() {
+        val asked=java.util.concurrent.CountDownLatch(1)
+        val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        upstream.createContext("/file") { exchange ->
+            exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","cdn_connections_limited");exchange.sendResponseHeaders(403,-1)
+            exchange.close();asked.countDown()
+        }
+        upstream.start()
+        try {
+            val source=CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection)
+            source.busyWaits=60_000L to 600_000L
+            val outcome=java.util.concurrent.CompletableFuture<String>()
+            Thread {
+                outcome.complete(try {source.open().read(0,ByteArray(10),10);"read"} catch(error: PlaybackFailureException){error.failure.reason})
+            }.start()
+            assertTrue(asked.await(20,java.util.concurrent.TimeUnit.SECONDS))
+            source.close()
+            assertEquals("cancelled",outcome.get(20,java.util.concurrent.TimeUnit.SECONDS))
+        } finally {upstream.stop(0)}
+    }
+
     @Test fun aPersistentlyBusyCdnStopsAfterSixWaitsWithoutAnAuthenticationRefresh() {
         val requests=AtomicInteger();val resolutions=AtomicInteger()
         val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
@@ -700,6 +756,7 @@ class CloudStreamSourceTest {
             CloudStreamSource(10,{
                 resolutions.incrementAndGet();CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}
             },::localConnection).use { source ->
+                source.busyWaits=5L to 0L
                 source.open().use { reader ->
                     try {reader.read(0,ByteArray(10),10);fail("Persistent busy response accepted")}
                     catch(error: PlaybackFailureException){

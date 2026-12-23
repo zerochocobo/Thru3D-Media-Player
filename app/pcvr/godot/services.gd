@@ -127,7 +127,7 @@ func transact(packet: Dictionary, storage: Callable) -> Dictionary:
 	return {}
 
 func _exchange(pipe: FileAccess,packet: Dictionary) -> Dictionary:
-	if not active_policy.is_empty() and (packet.get("op","") in ["media","proxy","proxy_for","fetch","move"] or str(packet.get("op","")).begins_with("web_")):
+	if not active_policy.is_empty() and (packet.get("op","") in ["media","proxy","proxy_for","fetch","move","subtitle_run"] or str(packet.get("op","")).begins_with("web_")):
 		if active_policy!="invalid" or packet.op!="proxy":
 			packet = packet.merged({"proxy":active_policy},true)
 	var data := JSON.stringify(packet).to_utf8_buffer()
@@ -140,7 +140,11 @@ func _exchange(pipe: FileAccess,packet: Dictionary) -> Dictionary:
 	if header.size()!=4: return {}
 	var n := header.decode_u32(0)
 	if n==0 or n>LIMIT: return {}
+	# One read returns one write of the other side, 64 KB of a longer reply.
 	var reply := pipe.get_buffer(n)
-	if reply.size()!=n: return {}
+	while reply.size()<n:
+		var more := pipe.get_buffer(n-reply.size())
+		if more.is_empty(): return {}
+		reply.append_array(more)
 	var value: Variant = JSON.parse_string(reply.get_string_from_utf8())
 	return value if value is Dictionary else {}

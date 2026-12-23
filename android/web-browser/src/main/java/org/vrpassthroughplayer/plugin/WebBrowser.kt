@@ -49,7 +49,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         private const val PICK_CLICK_GUARD_MS = 1500L
         private const val SELECTION_WAIT_MS = 700L
         private const val NATIVE_APP = "thru3d_video"
-        // Gecko owns a profile separate from Android WebView; account login pages share it.
+        // Gecko owns a profile separate from Android WebView; account login pages share it, except
+        // the ones that sign in privately (GeckoLoginSession.privateMode).
         // A process has one runtime; recreating an Activity closes its sessions, not Gecko itself.
         private var runtime: GeckoRuntime? = null
         internal lateinit var proxyStartup: GeckoProxyStartup
@@ -80,7 +81,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             override fun onLoginUsed(login: Autocomplete.LoginEntry, usedFields: Int) = store.used(login.guid, System.currentTimeMillis())
         }
-        /** One process runtime; login sessions share the profile but have no ordinary tab delegates. */
+        /** One process runtime; login sessions have no ordinary tab delegates. */
         internal fun engine(owner: Activity): GeckoRuntime {
             check(Looper.myLooper() == Looper.getMainLooper())
             NetworkProxy.initialize(owner.applicationContext)
@@ -102,6 +103,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     // debuggable build can force it via a file.
                     if (!hardwareAv1() || forcedNoAv1(owner)) for (pref in listOf("media.av1.enabled", "media.webrtc.codec.video.av1.enabled"))
                         GeckoPreferenceController.setGeckoPref(pref, false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
+                    // Private pages otherwise see only the fonts Gecko lists for the system language, and on
+                    // PICO 4 Ultra Chinese turned into boxes (2026-11-02). Only private sign-in windows are
+                    // private here; without this they get the same fonts and protections as ordinary tabs.
+                    GeckoPreferenceController.setGeckoPref("privacy.fingerprintingProtection.pbmode", false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
                     // Right clicks only come from pick mode: a page that cancels contextmenu must not
                     // hide what the user asked to save.
                     GeckoPreferenceController.setGeckoPref("dom.event.contextmenu.enabled", false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)

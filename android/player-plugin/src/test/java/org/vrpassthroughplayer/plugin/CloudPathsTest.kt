@@ -5,7 +5,8 @@ import org.junit.Test
 
 class CloudPathsTest {
     @Test fun cloudNamesRoundTripWithoutDoubleDecoding() {
-        for (name in listOf("中文 3D.mp4", "a#b?c%.mkv", "%2F literal.mp4", "a+b.mp4", "é.mp4", "e\u0301.mp4", "🧪 + & [片].jpg")) {
+        for (name in listOf("中文 3D.mp4", "a#b?c%.mkv", "%2F literal.mp4", "a+b.mp4", "é.mp4", "e\u0301.mp4", "🧪 + & [片].jpg",
+            "001.契约／圣约(港／台).iso", "反＼斜.mkv")) {
             val path = CloudPaths.child("/mount-id/folder", name)
             assertEquals(path, CloudPaths.path(CloudPaths.uri(path)))
         }

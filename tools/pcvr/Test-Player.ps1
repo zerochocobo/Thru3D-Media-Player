@@ -22,6 +22,8 @@ $rangeSample = Join-Path (Split-Path -Parent $sample) 'pcvr-range.mp4'
 if ($LASTEXITCODE) { throw 'PCVR inference build failed' }
 & python -B (Join-Path $PSScriptRoot 'test_inference.py') (Join-Path $Stage 'inference')
 if ($LASTEXITCODE) { throw 'PCVR inference protocol failed' }
+& python -B (Join-Path $PSScriptRoot 'test_voices.py') (Join-Path $Stage 'inference')
+if ($LASTEXITCODE) { throw 'PCVR voice sample protocol failed' }
 $aiInput = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.wav'
 $aiClip = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
 $aiExtra = @()
@@ -74,6 +76,16 @@ if ($LASTEXITCODE) { throw 'Windows codec capability check failed' }
 if ($LASTEXITCODE) { throw 'Windows AirPlay loopback or samples failed' }
 & python -B (Join-Path $PSScriptRoot 'test_services.py') (Join-Path $Stage 'inference/Thru3D-Services.exe')
 if ($LASTEXITCODE) { throw 'Shared Kotlin rules failed' }
+& python -B (Join-Path $PSScriptRoot 'test_web_video.py') (Join-Path $Stage 'inference/web-video')
+if ($LASTEXITCODE) { throw 'Page extractor rules failed' }
+& python -B (Join-Path $PSScriptRoot 'test_photo_codec.py') --stage $Stage
+if ($LASTEXITCODE) { throw 'Picture decoder (test_photo_codec) failed' }
+& python -B (Join-Path $PSScriptRoot 'test_subtitles.py') (Join-Path $Stage 'inference/Thru3D-Services.exe')
+if ($LASTEXITCODE) { throw 'Online subtitle rules failed' }
+& python -B (Join-Path $PSScriptRoot 'test_pdf.py') (Join-Path $Stage 'inference/Thru3D-Pdf.exe')
+if ($LASTEXITCODE) { throw 'PDF page rules failed' }
+& python -B (Join-Path $PSScriptRoot 'test_comic.py') (Join-Path $Stage 'inference/Thru3D-Comic.exe')
+if ($LASTEXITCODE) { throw 'Comic page rules failed' }
 $oldProfile = $env:APPDATA
 $sceneLog = Join-Path $OutputDirectory 'test_scene.log'
 try {
@@ -125,6 +137,10 @@ $networkLog = Join-Path $OutputDirectory 'test_network.log'
 & python -B (Join-Path $PSScriptRoot 'test_network.py') $Engine $project $rangeSample *> $networkLog
 if ($LASTEXITCODE) { throw "PCVR network regression failed. See $networkLog" }
 Select-String -LiteralPath $networkLog -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+$bufferingLog = Join-Path $OutputDirectory 'test_buffering.log'
+& python -B (Join-Path $PSScriptRoot 'test_buffering.py') $Engine $project *> $bufferingLog
+if ($LASTEXITCODE) { throw "PCVR buffering test failed. See $bufferingLog" }
+Select-String -LiteralPath $bufferingLog -Pattern '^PCVR_BUFFERING' | ForEach-Object { Write-Output $_.Line }
 $cloudLog = Join-Path $OutputDirectory 'test_cloud.log'
 & python -B (Join-Path $PSScriptRoot 'test_cloud.py') $Engine $project $rangeSample *> $cloudLog
 if ($LASTEXITCODE -or -not (Select-String -LiteralPath $cloudLog -SimpleMatch 'PCVR_CLOUD_OK')) {
@@ -132,15 +148,24 @@ if ($LASTEXITCODE -or -not (Select-String -LiteralPath $cloudLog -SimpleMatch 'P
 }
 Write-Output 'PCVR_CLOUD_OK'
 $oldDecoder = $env:THRU3D_PCVR_DECODER
+$failed = @()
 try {
     foreach ($decoder in @('auto','software')) {
         $env:THRU3D_PCVR_DECODER = $decoder
         # The player remembers layout, tracks and delay per film. The second round
         # opens the same clips, so it starts without the first round's choices.
         if ($decoder -eq 'software') { $env:APPDATA = Join-Path $Stage ('software-profile-' + [Guid]::NewGuid().ToString('N')) }
-        $cases = @('test_decoder','test_web_stream','test_player','test_media','test_narration','test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
-        if ($decoder -eq 'auto') { $cases += @('test_audit','test_log_upload','test_pages','test_depth_pair','test_library','test_recycle','test_seek_depth','test_web_capture','test_web_faults') }
+        $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
+        if ($decoder -eq 'auto') { $cases += @('test_audit','test_log_upload','test_pages','test_depth_pair','test_photo','test_picture','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_web_capture','test_web_faults','test_return') }
+        if ($decoder -eq 'auto') { $cases += 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic' }
+        if ($decoder -eq 'auto') { $cases += 'test_voices' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
+        if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_VIEWS) { $cases += 'test_two_views' }
+        if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DISC3D) { $cases += 'test_disc_views' }
+        if ($env:THRU3D_PCVR_TEST_ONLY) {
+            $cases = @($cases | Where-Object { $_ -in $env:THRU3D_PCVR_TEST_ONLY.Split(',') })
+            Write-Output "PCVR ONLY $($cases -join ', ') ($decoder)"
+        }
         foreach ($test in $cases) {
             if ($decoder -eq 'software' -and $test -in @('test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote')) { continue }
             if ($test -eq 'test_rooms' -and -not (Test-Path -LiteralPath "$project/pcvr/decoder/rooms.gdextension")) { throw "Missing Debug room support" }
@@ -148,11 +173,25 @@ try {
             $options = @('--path',$project,'--xr-mode','off','--audio-driver','Dummy','--position','-2400,-1200',
                          '--max-fps','60','--quit-after','2400','--script',"res://pcvr_tests/$test.gd",'--',$sample)
             # The web cases wait for real browser processes to hang, die and return.
-            if ($test -like 'test_web*') { $options[11] = '12000' }
-            if ($test -in @('test_library','test_recycle')) { $options[11] = '6000' }
+            if ($test -like 'test_web*' -or $test -in @('test_picture','test_shelf')) { $options[11] = '12000' }
+            if ($test -in @('test_library','test_recycle','test_subtitles','test_pdf','test_volume','test_return')) { $options[11] = '6000' }
+            # A voice is made, used, renamed and deleted, then every way out is tried.
+            if ($test -eq 'test_voices') { $options[11] = '40000' }
+            # Every page and bubble goes through the real models.
+            if ($test -eq 'test_comic') { $options[11] = '30000' }
+            if ($test -eq 'test_photo') { $options[11] = '9000' }
+            if ($test -in 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic') { $options[11] = '9000' }
             if ($test -eq 'test_seek_depth') {
-                $options[11] = '6000'
+                $options[11] = '9000'
                 $options[-1] = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
+            }
+            if ($test -eq 'test_two_views') {
+                $options[11] = '20000'
+                $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_VIEWS -ErrorAction Stop).Path
+            }
+            if ($test -eq 'test_disc_views') {
+                $options[11] = '20000'
+                $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DISC3D -ErrorAction Stop).Path
             }
             if ($test -eq 'test_dvd') {
                 $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path
@@ -166,21 +205,28 @@ try {
             $result = Get-Content -LiteralPath $log -Raw -Encoding utf8
             $required = switch ($test) {
                 'test_decoder' {'PCVR_DECODER_OK'}
+                'test_opening' {'PCVR_OPENING checks=\d+ failures=0'}
                 'test_web_stream' {'PCVR_WEB_STREAM_OK'}
                 'test_audit' {'PCVR_AUDIT checks=\d+ failed=0'}
                 'test_pages' {'PCVR_PAGES checks=\d+ failures=0'}
                 'test_library' {'PCVR_LIBRARY checks=\d+ failures=0'}
+                'test_shelf' {'PCVR_SHELF checks=\d+ failures=0'}
                 'test_recycle' {'PCVR_RECYCLE checks=\d+ failures=0'}
                 'test_seek_depth' {'PCVR_SEEK checks=\d+ failures=0'}
                 'test_web_capture' {'PCVR_CAPTURE checks=\d+ failures=0'}
                 'test_web_faults' {'PCVR_FAULTS checks=\d+ failures=0'}
+                'test_return' {'PCVR_RETURN checks=\d+ failures=0'}
                 'test_depth_pair' {'PCVR_PAIR passed'}
+                'test_picture' {'PCVR_PICTURE_OK'}
                 'test_stress' {'PCVR_STRESS switches=30 confirmed=100 errors=0'}
                 default {'PCVR_TEST checks=\d+ failed=false'}
             }
             if ($code -ne 0 -or $result -notmatch $required -or
                 $result -match '(?m)^(?:\S+\.exe : )?(?:SCRIPT ERROR|SHADER ERROR|ERROR):|ObjectDB instances leaked') {
-                throw "PCVR $test ($decoder) failed ($code). See $log"
+                # The rest still runs: one long suite then names every fault.
+                $failed += "$test ($decoder) $code"
+                Write-Output "PCVR FAILED $test ($decoder) $code. See $log"
+                continue
             }
             Select-String -LiteralPath $log -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
         }
@@ -189,3 +235,4 @@ try {
     [Environment]::SetEnvironmentVariable('THRU3D_PCVR_DECODER',$oldDecoder,'Process')
     $env:APPDATA = $oldProfile
 }
+if ($failed) { throw ('PCVR cases failed: ' + ($failed -join ', ')) }

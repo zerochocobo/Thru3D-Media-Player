@@ -235,8 +235,7 @@ func run() -> void:
 			bar._activate(111)
 			for action in ["alpha", "depth"]:
 				check(bar._enabled(action) and video.mode_action_allowed(action), layout + " inference " + action)
-			for action in ["stereo_fs3d"]:
-				check(not bar._enabled(action) and not video.mode_action_allowed(action), layout + " disabled " + action)
+			check(bar._enabled("stereo_fs3d") and video.mode_action_allowed("stereo_fs3d"), layout + " frame sequential")
 			check(bar._buttons.any(func(item): return item.target == bar.PIP and item.enabled), layout + " shortcut")
 			bar._activate(bar.PIP)
 			check(bar._pip_open,layout+" pip controls")
@@ -340,7 +339,7 @@ func run() -> void:
 			check(not video.requested_play and (video._drawn_pts>initial if direction==1 else absi(video._drawn_pts-initial)<2),"Displayed step direction")
 		check(video.set_audio_delay(0.151) and is_equal_approx(float(video._desktop_texture.get_meta("pcvr_delay_ms")),150.0),"Track audio delay")
 		check(video.media.frame_counter>0,"Verified rendered frame count")
-		check(video.set_audio_delay(-1.0) and video.audio_delay==0.0,"Unsafe advance is disabled")
+		check(video.set_audio_delay(-1.0) and is_equal_approx(float(video._desktop_texture.get_meta("pcvr_delay_ms")),-1000.0),"Sound ahead of the picture")
 		check(video.commit_audio_delay(0.15,video.local_uri,video.audio_timing_key()),"Store timing")
 		video._audio_timing_key = ""
 		video._sync_audio_timing()
@@ -496,7 +495,7 @@ func check_stereo_size(video: Node, samples: String) -> void:
 func open_file(video: Node, uri: String) -> bool:
 	if not video.open_local(uri, "Movie_180_SBS." + uri.get_extension()): return false
 	var limit := Time.get_ticks_msec() + 6000
-	while (video._candidate or video.local_uri != uri) and Time.get_ticks_msec() < limit: await process_frame
+	while (video._opening or video._candidate or video.local_uri != uri) and Time.get_ticks_msec() < limit: await process_frame
 	for i in 3: await process_frame
 	return video.local_uri == uri and video.stereo_sbs and video.geometry == 1
 

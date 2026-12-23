@@ -10,14 +10,15 @@ var flash_until := 0
 func _init(owner: Node3D) -> void: menu = owner
 
 func row(y: float) -> void:
-	var label: Label3D = menu._label(menu.I18n.t("Lock screen"), Vector3(-0.50, y, 0.004), menu.TEXT_BODY)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var locked: bool = menu._state.get("screen_edit_locked", false)
-	menu._button(TOGGLE, menu.I18n.t("Locked" if locked else "Unlocked"), Vector2(0.16, y), Vector2(0.646, 0.055))
-	menu._icon("lock" if locked else "unlock", Vector3(-0.27, 0, 0.004), 0.026, menu.UiTheme.color("label"), menu._buttons.back().node)
-	menu.set_label_size(menu._buttons.back().node.get_child(0), menu.TEXT_BODY)
-	menu._buttons.back().base_color = menu.SELECTED if locked else menu.TILE
-	menu._tips[TOGGLE] = menu.I18n.t("Unlock screen" if locked else "Lock screen")
+	var on: bool = menu._state.get("screen_edit_locked", false)
+	menu.cards.toggle(TOGGLE, TOGGLE, menu.I18n.t("Lock screen"), on, y)
+	menu._tips[TOGGLE] = menu.I18n.t("Unlock screen" if on else "Lock screen")
+
+## The switch is on the first page: a page behind it, all of it locked, carries the way out in its heading.
+func header(centre: Vector2) -> void:
+	if not menu._state.get("screen_edit_locked", false): return
+	menu._glyph(TOGGLE, "lock", centre, 0.055, true, menu.I18n.t("Unlock screen"))
+	menu._buttons.back().base_color = menu.TILE
 
 func protected_target(target: int) -> bool:
 	if target >= menu.trim_panel.BASE and target < menu.trim_panel.BASE + 3: return not menu.trim_panel.blocked()
@@ -39,15 +40,14 @@ func blocked(target: int, hand: String = "", feedback: bool = true) -> bool:
 func apply() -> void:
 	if not menu._state.get("screen_edit_locked", false): return
 	for button in menu._buttons:
-		if int(button.target) == TOGGLE: button.base_color = menu.ACCENT if Time.get_ticks_msec() < flash_until else menu.SELECTED
+		if int(button.target) == TOGGLE: button.base_color = (menu.SELECTED if button.has("card_row") else menu.ACCENT) if Time.get_ticks_msec() < flash_until else menu.cards.rest(button) if button.has("card_row") else menu.SELECTED
 		if not protected_target(int(button.target)): continue
 		button.enabled = false; button["hover_disabled"] = true
 		menu._tips[button.target] = menu.I18n.t(TIP)
-		for child in button.node.get_children():
-			if child is Label3D: child.modulate = menu.UiTheme.color("disabled_ink")
-			elif child is MeshInstance3D and child.material_override is StandardMaterial3D: child.material_override.albedo_color = menu.MUTED
+		menu.quiet(button)
 	for row in menu._adjust_rows.values():
 		if row.key not in Guard.KEYS: continue
+		menu.cards.lock(row.heading, row)
 		row.label.modulate = menu.UiTheme.color("disabled_ink")
 		row.fill.material_override.set_shader_parameter("surface_color", menu.UiTheme.color("disabled"))
 		row.knob.material_override.set_shader_parameter("surface_color", menu.MUTED)

@@ -41,6 +41,7 @@ class Surface extends "res://tests/test_video_pip.gd".Surface:
 	var video_layer: RefCounted
 	var alpha_requested := false
 	func portrait_requested() -> bool: return false
+	func layer_surface_size() -> Vector2: return Vector2(media.playback.layer_surface_width, media.playback.layer_surface_height)
 	var depth_requested := false
 	var packed_file := false
 	var viewing_eye := 0

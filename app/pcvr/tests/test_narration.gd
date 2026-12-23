@@ -43,7 +43,7 @@ func run() -> void:
 			if not bar._subtitle_open: bar._activate(110)
 			bar._activate(bar.SUBTITLE_NARRATION)
 			check(bar._subtitle_controls().any(func(row): return row.get("field",{}).get("key")=="narration_enabled"),layout+" voice entry")
-			bar._activate(bar.SUBTITLE_DETAIL_CLOSE)
+			bar._activate(bar.SUBTITLE_CLOSE)
 		for item in [["language","en"],["voice","Ava"],["enabled",true],["hide_subtitles",true]]:
 			app._on_player_setting("narration_"+item[0],item[1])
 		var ready := await wait_for(func(): return not speech.prepared.is_empty())

@@ -33,6 +33,7 @@ import (
 	_ "github.com/OpenListTeam/OpenList/v4/drivers/baidu_netdisk"
 	_ "github.com/OpenListTeam/OpenList/v4/drivers/bitqiu_web"
 	_ "github.com/OpenListTeam/OpenList/v4/drivers/onedrive"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	_ "github.com/OpenListTeam/OpenList/v4/drivers/quark_open"
 	_ "github.com/OpenListTeam/OpenList/v4/drivers/webdav"
 	"github.com/OpenListTeam/OpenList/v4/internal/bootstrap"
@@ -132,6 +133,9 @@ func start(dataDir, keyHex string) (err error) {
 		return errors.New("cloud user unavailable")
 	}
 	data.InitData()
+	// Upstream lists "a/b" as "a|b" by default. Its path lookups (stream, search, history) must
+	// find the name under the spelling the drivers' player pages give out.
+	conf.FilenameCharMap = map[string]string{"/": playername.Safe("/"), "\\": playername.Safe("\\")}
 	bootstrap.InitStreamLimit()
 	bootstrap.InitIndex()
 	bootstrap.InitUpgradePatch()

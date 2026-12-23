@@ -66,7 +66,8 @@ internal object LocalLibraryRecognizer {
 
         // A series folder: tvshow.nfo, or several numbered episodes with no other series around them.
         val (show, showStamp) = nfo("tvshow.nfo")
-        val videos = directory.files.filter { isVideo(it.name) }
+        val previews = InsvPreflight.hidden(directory.files.map { it.name })
+        val videos = directory.files.filter { isVideo(it.name) && it.name !in previews }
         val numbered = videos.mapNotNull { file -> LocalLibraryNames.episode(file.name)?.takeIf { it.prefix.isBlank() } }
         if (!context.extra && (showStamp != null || (seriesId.isEmpty() && ownSeason == null && numbered.size >= 2))) {
             seriesId = LocalLibraryIds.of("s", directory.path)

@@ -29,6 +29,7 @@ public:
     godot::PackedByteArray limit_depth(godot::PackedByteArray raw, godot::Dictionary params);
     bool layered_pair(int64_t src, int64_t dest, godot::PackedByteArray raw, godot::Dictionary params);
     void release_pair();
+    static void end_within(int ms);
     bool voice_open();
     godot::PackedByteArray voice_read();
     godot::PackedByteArray voice_opus(godot::PackedByteArray input,bool encode);
@@ -45,7 +46,7 @@ public:
     bool delete_share_file(godot::String path, godot::String expected);
     godot::Dictionary network_link();
     godot::Dictionary detect_encoding(godot::PackedByteArray sample);
-    godot::Dictionary request(godot::String url, godot::String headers, godot::String method, godot::String body, godot::String proxy);
+    godot::Dictionary request(godot::String url, godot::String headers, godot::String method, godot::String body, godot::String proxy, int64_t limit);
 };
 
 class PcvrReader {
@@ -57,4 +58,10 @@ public:
     ~PcvrReader();
     int read(uint8_t *buffer, int count);
     int64_t seek(int64_t offset, int whence);
+    // From another thread: end the request in flight, or every later one too.
+    void interrupt(bool for_good);
+    void resume();
+    int status() const; // of the last answer
+    int fault() const; // WinHTTP's own error, or -1 for a web page in place of a film
+    godot::String refusal() const;
 };

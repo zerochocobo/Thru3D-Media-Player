@@ -479,7 +479,8 @@ internal class LocalVideoLibrary(
         val editableVolume = !removable(directory)
         if (hidden != null && !subtitlesOnly) LocalListingTrail.countHidden(children.filter { !it.isDirectory }.map { it.name }, hidden)
         val result = JSONArray()
-        children.filter { !it.name.startsWith(".") && (it.isDirectory || if (subtitlesOnly) SidecarSubtitles.supportedFile(it.name) else MediaKinds.listedFileName(it.name)) }
+        val previews = InsvPreflight.hidden(children.map { it.name })
+        children.filter { !it.name.startsWith(".") && it.name !in previews && (it.isDirectory || if (subtitlesOnly) SidecarSubtitles.supportedFile(it.name) else MediaKinds.listedFileName(it.name)) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             .forEach {
                 val editablePath = editableVolume && !(it.absolutePath.replace('\\', '/') + "/").contains("/Android/")

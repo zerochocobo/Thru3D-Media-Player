@@ -1,7 +1,9 @@
 uniform vec4 slideshow_mapping = vec4(1.0, 0.0, 0.0, 1.0);
 uniform float slideshow_mix = 1.0;
-// 0 uniform crossfade, 1 soft wipe across the frame, 2 depth order (near first).
+// 0 uniform crossfade, 1 soft wipe across the frame, 2 depth order (near first), 3 2D making way for its 3D.
 uniform int slideshow_style = 0;
+#include "res://shaders/picture_sweep.gdshaderinc"
+uniform vec2 slideshow_along = vec2(1.0, 0.0);
 // Depth order source: 0 none (crossfade), 1 incoming depth, 2 outgoing depth.
 uniform int slideshow_depth_source = 0;
 uniform sampler2D slideshow_old_texture : source_color, filter_linear_mipmap, repeat_disable;

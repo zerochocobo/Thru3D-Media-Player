@@ -38,7 +38,7 @@ try{
     $entry=$zip.GetEntry('templates/android_source.zip')
     if(!$entry){throw 'Pinned archive has no Android source template.'}
     $stream=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create()
-    try{$expected=[Convert]::ToHexString($sha.ComputeHash($stream))}finally{$stream.Dispose();$sha.Dispose()}
+    try{$expected=-join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('X2') })}finally{$stream.Dispose();$sha.Dispose()}
 }finally{$zip.Dispose()}
 if(!(Test-Path -LiteralPath $source) -or (Get-FileHash -LiteralPath $source).Hash -ne $expected){throw 'Installed Android source template differs from the verified archive.'}
 New-Item -ItemType Directory -Force -Path $android | Out-Null

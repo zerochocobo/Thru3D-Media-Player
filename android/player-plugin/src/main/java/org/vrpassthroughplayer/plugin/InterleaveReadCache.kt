@@ -352,11 +352,13 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     private class Parked(val reader: StreamSource.Reader, val next: Long, val at: Long)
     private val parked = ArrayList<Parked>(PARKED_READERS)
     private var continuedReads = 0L
-    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList()): Boolean {
+    /** [windowBytes]: how far apart two readers may be and still share what is fetched. [readAhead]: do not let the
+     * cache's small reads wait out a round trip each, where the source answers one request at a time. */
+    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList(), windowBytes: Int = WINDOW_BYTES, readAhead: Boolean = false): Boolean {
         if (closed) return false
         if (cache == null) {
             releaseParked()
-            cache = InterleaveReadCache(source, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks)
+            cache = InterleaveReadCache(if (readAhead && source.requestPerRead) ReadAheadSource(source) else source, windowBytes, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks)
         }
         return true
     }
@@ -441,6 +443,7 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
         }
     }
     private companion object {
+        const val WINDOW_BYTES = 8 * 1024 * 1024
         const val PARKED_READERS = 2 // video plus one alternating reader (narration, subtitles)
         const val PARKED_IDLE_NS = 15_000_000_000L
         val expiry = ScheduledThreadPoolExecutor(1) { task ->

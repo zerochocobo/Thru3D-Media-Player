@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	sdk "github.com/OpenListTeam/115-sdk-go"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"path"
 	"strconv"
@@ -29,7 +30,7 @@ func (d *Open115) PlayerSearch(ctx context.Context, dir model.Obj, query, kind, 
 			return nil, "", 0, false, errors.New("invalid search cursor")
 		}
 	}
-	req := &sdk.SearchFilesReq{SearchValue: query, CID: dir.GetID(), Limit: min(48, playerSearchLimit-offset), Offset: offset}
+	req := &sdk.SearchFilesReq{SearchValue: playername.SearchText(query), CID: dir.GetID(), Limit: min(48, playerSearchLimit-offset), Offset: offset}
 	switch kind {
 	case "video":
 		req.Type, req.FC = "4", "2"
@@ -59,7 +60,7 @@ func (d *Open115) PlayerSearch(ctx context.Context, dir model.Obj, query, kind, 
 			return nil, "", 0, false, errors.New("invalid file size")
 		}
 		modified, _ := strconv.ParseInt(item.UserUtime, 10, 64)
-		objects = append(objects, &playerSearchObject{Object: model.Object{ID: item.FileID, Name: item.FileName, Size: size, IsFolder: item.FileCategory == "0", Modified: time.Unix(modified, 0)}, parentID: item.ParentID})
+		objects = append(objects, &playerSearchObject{Object: model.Object{ID: item.FileID, Name: playername.Safe(item.FileName), Size: size, IsFolder: item.FileCategory == "0", Modified: time.Unix(modified, 0)}, parentID: item.ParentID})
 	}
 	next := offset + int64(len(resp.Data))
 	capped := next >= playerSearchLimit && next < resp.Count
@@ -84,6 +85,7 @@ func (d *Open115) PlayerSearchParent(ctx context.Context, parentID string) (stri
 	if err != nil {
 		return "", err
 	}
+	playerInfoNames(info)
 	if info.FileID != parentID {
 		return "", errors.New("search result outside mount")
 	}
@@ -137,6 +139,7 @@ func (d *Open115) PlayerVerifyTarget(ctx context.Context, remote, id string) (mo
 	if err != nil {
 		return nil, err
 	}
+	playerInfoNames(info)
 	actual, err := d.playerInfoPath(info)
 	if err != nil || actual != remote || info.FileID != id || info.FileName != path.Base(remote) {
 		return nil, errors.New("cloud file changed")

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
@@ -184,6 +185,7 @@ func (d *PlayerThunder) PlayerPageSized(ctx context.Context, dir model.Obj, curs
 		}
 		seen[file.ID] = true
 		if !file.Trashed {
+			file.Name = playername.Safe(file.Name)
 			rows = append(rows, file)
 			json.NewEncoder(fingerprint).Encode([]string{file.ID, file.Name, file.Kind})
 		}
@@ -323,6 +325,7 @@ func (d *PlayerThunder) PlayerArchiveTarget(ctx context.Context, remote, id stri
 		if err := d.request(ctx, FILE_API_URL+"/"+url.PathEscape(current), func(r *resty.Request) { r.SetQueryParam("space", d.Space) }, &object); err != nil {
 			return nil, nil, err
 		}
+		object.Name = playername.Safe(object.Name)
 		if object.ID != current || object.Name != names[i] || object.Trashed || object.IsDir() != (i < len(names)-1) {
 			return nil, nil, errors.New("thunder playback file moved")
 		}

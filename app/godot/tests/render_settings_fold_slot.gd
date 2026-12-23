@@ -1,5 +1,5 @@
 extends SceneTree
-## A full-width playback settings panel grown tall by its open groups stays in the panel slot:
+## Every tab of the full-width playback settings panel stays in the panel slot:
 ## the 0.5 m side-column slot halved its capture density and blurred the text (2026-12-10).
 const Player := preload("res://scripts/player_menu.gd")
 const Capture := preload("res://scripts/menu_composition.gd")
@@ -24,19 +24,19 @@ func run() -> void:
 	var capture := Capture.new(); viewport.add_child(capture)
 	capture.configure(origin, camera, display, [player], false, true); capture.set_process(false)
 	player.visible = true; player._reset_navigation(); player.section = 1
-	# The fold buttons keep one group open at a time, so the panel stays dense enough to read.
+	# One tab is open at a time, so the panel stays dense enough to read.
 	for target in [Player.DEPTH_GROUP, Player.ALPHA_GROUP, Player.DEPTH_GROUP]:
 		player._activate(target)
 		await frames(2); capture.update(); await frames(1); capture.update()
 		checks += 1
-		if player._depth_expanded == player._alpha_expanded: failures.append("Fold %d left both groups %s" % [target, player._depth_expanded])
+		if player._depth_expanded == player._alpha_expanded: failures.append("Tab %d left both open %s" % [target, player._depth_expanded])
 		for slot in capture.slots.filter(func(s): return s.used):
 			var density := minf(slot.raw.size.x / slot.rect.size.x, slot.raw.size.y / slot.rect.size.y)
 			checks += 1
-			if density < 700.0: failures.append("One open group captures at %.0f px/m" % density)
+			if density < 700.0: failures.append("The open tab captures at %.0f px/m" % density)
 	player._activate(Player.DEPTH_GROUP)
 	checks += 1
-	if player._depth_expanded or player._alpha_expanded: failures.append("Folding the open group leaves a group open")
+	if not player._depth_expanded or player._alpha_expanded: failures.append("Pressing the open tab again keeps it open")
 	for combo in [[false,false],[true,false],[false,true],[true,true]]:
 		player._depth_expanded = combo[0]; player._alpha_expanded = combo[1]; player.refresh()
 		await frames(2); capture.update(); await frames(1); capture.update()

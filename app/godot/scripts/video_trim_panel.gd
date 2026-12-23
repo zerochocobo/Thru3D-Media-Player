@@ -61,7 +61,9 @@ func row(y: float) -> void:
 	var info := state()
 	var mode: String = info.get("mode","")
 	var reason: Array = BLOCKED.get(info.get("reason",""), [])
-	var label: Label3D = menu._label(menu.I18n.t("Remove black bars"), Vector3(-0.50, y + 0.012, 0.004), menu.TEXT_BODY)
+	menu.cards.plate(y)
+	var left: float = menu.cards.left + menu.cards.PAD
+	var label: Label3D = menu._label(menu.I18n.t("Remove black bars"), Vector3(left, y + 0.012, 0.004), menu.TEXT_BODY)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var note := "This video" if mode == "manual" else "Global"
 	if not reason.is_empty():
@@ -69,7 +71,7 @@ func row(y: float) -> void:
 		note = reason[0]
 	elif menu._state.get("screen_edit_locked", false):
 		note = "Screen locked"
-	var scope: Label3D = menu._label(menu.I18n.t(note), Vector3(-0.50, y - 0.016, 0.004), menu.TEXT_AUX)
+	var scope: Label3D = menu._label(menu.I18n.t(note), Vector3(left, y - 0.021, 0.004), menu.TEXT_AUX)
 	scope.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	scope.modulate = menu.MUTED
 	for i in 3:
@@ -78,6 +80,7 @@ func row(y: float) -> void:
 			menu._tips[BASE+i] = menu.I18n.t("This video" if i == 2 else "Global")
 		else:
 			menu._grey_choice(button, menu.I18n.t(reason[1]))
+	menu.cards.segments(3, 0.44, 0.262)
 
 func draw() -> void:
 	var info := state()

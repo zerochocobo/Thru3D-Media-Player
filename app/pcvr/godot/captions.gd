@@ -10,6 +10,7 @@ const MAX_CUES := 40000
 var tracks: Array[Dictionary] = []
 var _events := {}
 var originals := {}
+var language := ""
 var _markup := RegEx.create_from_string("\\{\\\\[^}]*\\}|</?[a-zA-Z][^>]*>")
 var _time := RegEx.create_from_string("^(?:(\\d{1,3}):)?([0-5]?\\d):([0-5]\\d)[.,](\\d{1,3})$")
 
@@ -22,7 +23,7 @@ func reset() -> void:
 
 func register(path: String) -> int:
 	var ext := path.get_extension().to_lower()
-	if (not CODECS.has(ext) and not BITMAP.has(ext)) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud"]):
+	if (not CODECS.has(ext) and not BITMAP.has(ext)) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud","substore"]):
 		return 0
 	for item in tracks:
 		if item.get("path", "") == path: return item.id
@@ -78,7 +79,7 @@ func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 				break
 			if file.get_length()>MAX_BYTES: continue
 			var bytes := file.get_buffer(file.get_length())
-			var rows := parse(decode(bytes), name.get_extension().to_lower() in ["ass", "ssa"])
+			var rows := parse(decode(bytes,"auto",language), name.get_extension().to_lower() in ["ass", "ssa"])
 			if rows.is_empty(): continue
 			result.bytes = bytes
 			result.rows = rows
@@ -97,6 +98,8 @@ func accept(result: Dictionary, retain := 0) -> int:
 				originals.erase(old)
 				for item in tracks:
 					if item.id==old: item.erase("encoding")
+		for item in tracks:
+			if item.id==id and result.has("title"): item.merge({"title":result.title,"language":result.language},true)
 		if result.has("bytes"):
 			originals[id] = result.bytes
 			for item in tracks:

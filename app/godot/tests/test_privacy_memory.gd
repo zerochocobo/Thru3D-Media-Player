@@ -105,19 +105,14 @@ func run() -> void:
 	var menu := Library.new(); main.recent_menu = menu; root.add_child(menu); menu.set_process(false)
 	menu.browse_memory.load_file(directory.path_join("browse.cfg"))
 	menu.settings_provider = main._library_settings; menu.setting_changed.connect(main._on_setting_changed)
-	menu.section = Library.Section.SETTINGS; menu.tab = Library.GENERAL_TAB; menu.collections.privacy_expanded = true
+	menu.section = Library.Section.SETTINGS; menu.tab = Library.GENERAL_TAB; menu.settings_page = "privacy"
 	menu.collections.store = main.favorites; menu.catalog = video.recent_files; menu.refresh()
 	check(menu.rows.any(func(row): return row.get("key") == "privacy_mode") and menu.rows.any(func(row): return row.get("key") == "file_settings_memory"),
 		"Privacy UI offers independent history and per-file memory controls")
-	check(not menu.rows.any(func(row): return row.get("setting", []) == ["privacy_clear", "all"]),
-		"Opening Privacy leaves destructive record actions collapsed")
-	var cleanup_group: Dictionary = menu.rows.filter(func(row): return row.get("general_settings_group") == "records")[0]
-	menu._choose(cleanup_group)
 	menu._choose(menu.rows.filter(func(row): return row.get("setting", []) == ["privacy_clear", "all"])[0])
 	check(menu._confirm == str(["privacy_clear", "all"]), "Clear records retains its confirmation step")
-	check(menu.navigate_back() and menu.collections.privacy_expanded and menu._confirm.is_empty(),
-		"Back closes Clear records and cancels confirmation before leaving Privacy")
-	menu._choose(cleanup_group)
+	check(menu.navigate_back() and menu._confirm.is_empty(), "Back cancels the confirmation")
+	menu.open_settings_page("privacy")
 	main._on_setting_changed("privacy_mode", Privacy.NONE)
 	check(not video.history_enabled and not photo.history_enabled and Privacy.file_settings == Privacy.ALL, "Stopping history leaves memory enabled")
 	seed_settings(main); check_settings(main)

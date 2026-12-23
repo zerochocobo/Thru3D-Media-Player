@@ -23,7 +23,7 @@ func run() -> void:
 		quit(1)
 		return
 	var start := Time.get_ticks_msec()
-	while player._candidate and Time.get_ticks_msec()-start<15000: await process_frame
+	while (player._opening or player._candidate) and Time.get_ticks_msec()-start<15000: await process_frame
 	var surface: Texture2D = player._desktop_texture
 	if surface==null:
 		quit(2)

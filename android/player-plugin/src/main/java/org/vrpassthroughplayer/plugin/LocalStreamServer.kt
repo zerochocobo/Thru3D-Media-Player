@@ -28,6 +28,8 @@ internal interface StreamSource : Closeable {
     fun fork(): StreamSource? = null
     /** Reopenable byte sources that can carry the read cache and a playback view. */
     val forkable: Boolean get() = false
+    /** Each read is a request of its own, answered before the next one goes out (ReadAheadSource). */
+    val requestPerRead: Boolean get() = false
     override fun close() {}
     interface Reader : Closeable {
         fun read(offset: Long, buffer: ByteArray, length: Int): Int
@@ -138,6 +140,10 @@ internal class LocalStreamServer : Closeable {
         source.retainAudio(spans)
     }
     fun enableInterleaveCache(url: String): Boolean = enableInterleaveCache(url, emptyList())
+    /** Two readers a second or so apart in one film: MPV's and the one of an Insta360 recording's second lens. */
+    fun sharePairedReads(url: String): Boolean = token(url)?.let {
+        (sources[it] as? AdaptiveInterleaveSource)?.enable(windowBytes = PAIRED_WINDOW_BYTES, readAhead = true)
+    } ?: false
     fun enableInterleaveCache(url: String, audioChunks: List<AudioReadSpan>): Boolean = token(url)?.let {
         (sources[it] as? AdaptiveInterleaveSource)?.enable(audioChunks)
     } ?: false
@@ -212,6 +218,19 @@ internal class LocalStreamServer : Closeable {
             override fun close() {}
         }
         override fun close() = input.close()
+    }
+    /** A disc image that can be read through the handle the system gave but not opened again: disc readers open
+     * their own, so they read this address instead. [release] runs once the last reader is done with it. */
+    fun publishDisc(input: java.nio.channels.FileChannel, release: () -> Unit): String? =
+        if (closed) null else publish(ChannelSource(input, release), "video.iso")
+    /** Positional reads only: the channel's own position is shared with whoever else holds the handle. */
+    private class ChannelSource(private val input: java.nio.channels.FileChannel, private val release: () -> Unit) : StreamSource {
+        override val size = input.size()
+        override fun open() = object : StreamSource.Reader {
+            override fun read(offset: Long, buffer: ByteArray, length: Int) = input.read(java.nio.ByteBuffer.wrap(buffer, 0, length), offset)
+            override fun close() {}
+        }
+        override fun close() = release()
     }
     fun isoCacheStats(url: String): Map<String, Long>? = token(url)?.let { (sources[it] as? IsoReadCache)?.stats() }
     /** Retain the same read cache while the foreground player changes files. */
@@ -418,6 +437,8 @@ internal class LocalStreamServer : Closeable {
     }
 
     companion object {
+        /** 0.6 s of the fastest recordings (200 Mbit/s), which two readers with one read-ahead stay within. */
+        private const val PAIRED_WINDOW_BYTES = 16 * 1024 * 1024
         /** Inclusive [start, end] for a single "bytes=" range, whole file when absent; null if unsatisfiable. */
         fun parseRange(header: String?, size: Long): Pair<Long, Long>? {
             if (size <= 0) return null

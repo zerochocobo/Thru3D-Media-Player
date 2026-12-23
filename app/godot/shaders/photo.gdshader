@@ -75,6 +75,7 @@ vec4 photo_color(vec2 p) {
 
 float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {
 	if (slideshow_style == 1) { return slideshow_band(slideshow_mix, frame_uv.x, 0.2); }
+	if (slideshow_style == 3) { return 1.0 - picture_sweep(frame_uv, slideshow_along, slideshow_mix).x; }
 	if (slideshow_style == 2 && slideshow_depth_source > 0) {
 		float near_value = slideshow_depth_source == 1
 			? texture(depth_texture, clamp(depth_rect.xy + clamp(mix(photo_uv, vec2(1.0) - photo_uv, mirror_axes), vec2(0.0), vec2(1.0)) * depth_rect.zw, depth_rect.xy, depth_rect.xy + depth_rect.zw)).r
@@ -163,5 +164,6 @@ void fragment() {
 	if (slideshow_mix < 1.0) {
 		vec4 blended = slideshow_blend(slideshow_previous(UV), vec4(ALBEDO, ALPHA), slideshow_amount(UV, photo_uv));
 		ALBEDO = blended.rgb; ALPHA = blended.a;
+		if (slideshow_style == 3) { ALBEDO = mix(ALBEDO, vec3(1.0), picture_sweep(UV, slideshow_along, slideshow_mix).y); }
 	}
 }

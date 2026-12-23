@@ -155,9 +155,9 @@ func layout_checks(menu: Node3D, store: RefCounted, recent: RefCounted) -> void:
 	check(menu.collections.selection.is_empty(), "Changing filters clears the previous selection")
 	menu._activate(menu.NAV_BASE + menu.Section.SETTINGS)
 	check(not menu.SETTING_TABS.has("Privacy") and menu.SETTING_ORDER.size() == 6, "Privacy does not occupy a top tab")
-	check(menu.rows.any(func(row):return row.get("group_header", false)) and not menu.rows.any(func(row):return row.get("key") == "privacy_mode"), "General starts with a collapsed Privacy group")
+	check(menu.rows.any(func(row):return row.get("settings_page") == "privacy") and not menu.rows.any(func(row):return row.get("key") == "privacy_mode"), "General offers Privacy as a page")
 	for compact in [false, true]:
-		menu.set_compact(compact); menu.collections.privacy_expanded = false; menu.scroll = 0; menu.refresh()
+		menu.set_compact(compact); menu._leave_settings_page(); menu.scroll = 0; menu.refresh()
 		var privacy_index: int = menu.rows.find(menu.rows.filter(func(row):return row.get("title") == "Privacy settings")[0])
 		menu._set_scroll(float(privacy_index))
 		tap(menu, menu.ROW_BASE + menu._row_slot(privacy_index))

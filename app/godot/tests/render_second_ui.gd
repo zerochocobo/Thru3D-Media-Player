@@ -174,16 +174,15 @@ func start() -> void:
 				await grab(palette + "-" + layout + "-long-path")
 				library._local_stack = stack
 				library._local_entries = entries
+				await pages(palette + "-" + layout)
 			library.section = Library.Section.SETTINGS
 			library.tab = Library.VIDEO_TAB
-			library._video_settings_expanded["subtitles"] = true
-			library._subtitle_settings_expanded = "listening"
+			library.settings_page = "listening"
 			var previous := library.settings_provider
 			library.settings_provider = func(): return {"subtitle_defaults": listening_state()}
 			for language in (["zh", "zh_Hant", "en", "ja"] if palette == "defaults" else ["zh"]):
 				I18n.use(language)
 				library.refresh()
-				library._set_scroll(library.rows.find_custom(func(row): return row.get("subtitle_settings_group") == "listening"))
 				await grab(palette + "-" + layout + "-listening-" + language)
 				if language == "zh":
 					library.choices.opened = "listening_auto_start"
@@ -207,6 +206,26 @@ func start() -> void:
 	platform.free()
 	await process_frame
 	quit()
+
+## A file picker, a form with its own keys and the same form over the system keyboard.
+func pages(prefix: String) -> void:
+	library.begin_film_picker()
+	await settle()
+	library.refresh()
+	await grab(prefix + "-picker")
+	library.finish_film_picker()
+	library.section = Library.Section.MEDIA_SERVER
+	for language in ["zh", "ja"]:
+		I18n.use(language)
+		for system_keys in [false, true]:
+			library.account_panel.kind = "server"
+			library.account_panel.start("server", "emby")
+			library.account_panel.system_keyboard = system_keys
+			library.refresh()
+			await grab(prefix + "-form-" + ("system-" if system_keys else "") + language)
+			library.account_panel.close()
+	I18n.use("zh")
+	library._activate(Library.NAV_BASE + Library.Section.LOCAL)
 
 func player(palette: String) -> void:
 	var p := Player.new()
@@ -249,6 +268,14 @@ func player(palette: String) -> void:
 			await grab(palette + "-" + layout + "-video-chapter")
 			camera.fov = 64
 			p.position.y = -0.44
+			var web := video_state().merged({"source_uri":"webvideo://capture/fixture", "picture_quality_supported":true,
+				"picture_source":"last", "picture_inherit_available":true, "reuse_last_picture":true,
+				"picture_interpolation":true, "picture_sharpness":50.0}, true)
+			p.state_provider = func(): return web
+			p.refresh()
+			p._open_picture_controls()
+			await grab(palette + "-" + layout + "-web-picture")
+			p._reset_navigation()
 			var immersive := video_state().merged({"geometry":1, "stereo":true, "recenter_with_head":true}, true)
 			p.state_provider = func(): return immersive
 			p._activate(p.SCREEN_SETTINGS)

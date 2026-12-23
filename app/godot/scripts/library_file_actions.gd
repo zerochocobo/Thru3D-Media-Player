@@ -164,7 +164,7 @@ func open_settings() -> void:
 func return_from_settings(redraw: bool = true) -> bool:
 	if settings_return.is_empty() or menu.section != menu.Section.SETTINGS: return false
 	var context := settings_return.duplicate(true)
-	settings_return.clear(); menu.choices.reset()
+	settings_return.clear(); menu.choices.reset(); menu._leave_settings_page()
 	menu.section = context.section; menu.tab = context.tab; menu.compact = context.compact
 	menu.view_mode = context.view_mode; menu.status = context.status
 	menu._position_to_restore = context.anchor
@@ -548,7 +548,7 @@ func draw_entry(position: Vector2) -> void:
 		var lock: MeshInstance3D = menu._icon("lock", Vector3(0, 0, 0.002), 0.023, menu.MUTED, badge)
 		lock.material_override.render_priority = 16
 		if available:
-			menu._tips[EDIT_MODE] = menu.I18n.t("File management is off") + "\n" + menu.I18n.t("Settings") + " → " + menu.I18n.t("General") + " → " + menu.I18n.t("Allow file management")
+			menu._tips[EDIT_MODE] = menu.I18n.t("File management is off") + "\n" + menu.I18n.t("Settings") + " → " + menu.I18n.t("General") + " → " + menu.I18n.t(menu.SETTING_PAGES.files[1]) + " → " + menu.I18n.t("Allow file management")
 		else:
 			menu._tips[EDIT_MODE] = menu.I18n.t("Read-only" if state == "read_only" else "File management unavailable for this folder")
 	else:

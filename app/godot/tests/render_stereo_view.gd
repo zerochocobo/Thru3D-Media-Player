@@ -53,6 +53,7 @@ func _run() -> void:
 		material.set_shader_parameter("alpha_enabled", false)
 		material.set_shader_parameter("separate_subtitles", true)
 		await _mirror_pixels(variant)
+		await _immersive_mirror_pixels(variant)
 		for tb in [false, true]:
 			for rotation in [0, 90, 180, 270]:
 				_textures(tb, rotation)
@@ -270,7 +271,7 @@ func _menus() -> void:
 	var camera := Camera3D.new(); camera.fov = 60
 	view.add_child(camera)
 	var state := {"has_video": true, "stereo": true, "viewing_eye": 0, "stereo_horizontal": 3.0, "stereo_vertical": 2.0}
-	var menu := Menu.new()
+	var menu := preload("res://scripts/modern_ui/player.gd").new()
 	menu.state_provider = func(): return state
 	camera.add_child(menu)
 	menu.position = Vector3(0, -0.25, -1.8)
@@ -308,8 +309,51 @@ func _menus() -> void:
 				var label: Label3D = buttons[0].node.get_child(0)
 				var width := menu.ui_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
 				check(width < buttons[0].rect.size.x - 0.025, "Spatial source button fits " + language)
+	state.geometry = 1
+	state.spatial_video = false
+	state.spatial_fov_available = false
+	state.mirror_axes = Vector2i.RIGHT
+	menu._expanded_screen_group = Menu.VR_ORIENTATION_GROUP
+	for layout in ["classic", "modern"]:
+		menu.ui_prefs.layout = layout
+		for language in ["en", "zh", "zh_Hant", "ja"]:
+			I18n.use(language)
+			menu.refresh()
+			await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+			check(is_instance_valid(menu._mirror_state) and menu._mirror_state.text == I18n.t("Left/right"), "VR flip state " + layout + language)
+			check(view.get_texture().get_image().save_png(output.path_join("vr_flip_%s_%s.png" % [layout, language])) == OK, "Save VR flip controls")
 	view.queue_free()
 	await process_frame
+
+func _immersive_mirror_pixels(variant: String) -> void:
+	var direction := Vector3(.43, -.25, -1)
+	material.set_shader_parameter("stereo_offset", Vector2(.03125, .015625))
+	for geometry in [1, 2, 3]:
+		material.set_shader_parameter("video_geometry", geometry)
+		for tb in [false, true]:
+			_textures(tb, 0)
+			material.set_shader_parameter("swap_eyes", tb)
+			material.set_shader_parameter("alpha_enabled", tb)
+			material.set_shader_parameter("plain_fast_path", not tb)
+			for axes in [Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+				var source := direction * Vector3(1 - 2 * axes.x, 1 - 2 * axes.y, 1)
+				for eye in 2:
+					material.set_shader_parameter("mirror_axes", Vector2.ZERO)
+					material.set_shader_parameter("test_direction", source)
+					var expected := await _pixel(1 - eye if axes.x else eye)
+					material.set_shader_parameter("mirror_axes", axes)
+					material.set_shader_parameter("test_direction", direction)
+					var actual := await _pixel(eye)
+					check(actual.a > .1 and actual.is_equal_approx(expected), variant + " VR reflected ray, eye and mask " + str([geometry, tb, axes, eye]))
+	material.set_shader_parameter("swap_eyes", false)
+	material.set_shader_parameter("alpha_enabled", false)
+	material.set_shader_parameter("test_direction", Vector3(-.001, 0, 1))
+	var seam := await _pixel(0)
+	check(seam.b > .7 and seam.r < .02, variant + " mirrored 360 seam wraps within the right source eye")
+	material.set_shader_parameter("test_direction", Vector3.FORWARD)
+	material.set_shader_parameter("video_geometry", 0)
+	material.set_shader_parameter("mirror_axes", Vector2.ZERO)
+	material.set_shader_parameter("stereo_offset", Vector2.ZERO)
 
 func _mirror_pixels(variant: String) -> void:
 	var p := Vector2(.23, .68)

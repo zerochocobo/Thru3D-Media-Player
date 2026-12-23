@@ -159,8 +159,17 @@ func start(dir string) error {
 	return core.Start(dir, hex.EncodeToString(secret))
 }
 func call(ctx context.Context, route string, body obj) obj {
+	m, _ := ask(ctx, route, body)
+	return m
+}
+
+// Why a drive did not hand out a film, in the words of the headset's error texts.
+var refusals = map[string]string{"cloud_login_required": "login_required", "cloud_file_missing": "source_missing",
+	"cloud_file_changed": "file_changed", "cloud_location_expired": "location_expired", "cloud_page_expired": "location_expired"}
+
+func ask(ctx context.Context, route string, body obj) (obj, string) {
 	if ctx.Err() != nil {
-		return nil
+		return nil, "cloud_timeout"
 	}
 	var value string
 	var err error
@@ -176,7 +185,7 @@ func call(ctx context.Context, route string, body obj) obj {
 		}
 		k, e := core.NewTrackedRequest(kind, 0)
 		if e != nil {
-			return nil
+			return nil, ""
 		}
 		defer core.CancelRequest(k)
 		stop := context.AfterFunc(ctx, func() { core.CancelRequest(k) })
@@ -186,19 +195,22 @@ func call(ctx context.Context, route string, body obj) obj {
 		value, err = core.Request(method, route, marshal(body))
 	}
 	if err != nil {
-		return nil
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
+			return nil, "cloud_timeout"
+		}
+		return nil, ""
 	}
 	m := decode(value)
 	if route == "/remove115" {
-		return m
+		return m, ""
 	}
 	if number(m, "code") != 200 {
 		if route == "/archive-stream" && str(m, "error_reason") == "cloud_location_expired" {
-			return obj{"expired": true}
+			return obj{"expired": true}, "location_expired"
 		}
-		return nil
+		return nil, refusals[str(m, "error_reason")]
 	}
-	return m
+	return m, ""
 }
 func forget(mount, driver string, id int64) bool {
 	if !mountPattern.MatchString(mount) || driver == "" {
@@ -374,7 +386,10 @@ func stream(ctx context.Context, p, mount, remote string, q obj) obj {
 	var location string
 	switch {
 	case direct(p):
-		r := call(ctx, "/stat115", body)
+		r, why := ask(ctx, "/stat115", body)
+		if r == nil {
+			return obj{"reason": why}
+		}
 		item := child(r, "data")
 		if str(item, "name") != path.Base(remote) || item["is_dir"] == true || body["id"] != "" && body["id"] != item["id"] {
 			return nil
@@ -384,14 +399,17 @@ func stream(ctx context.Context, p, mount, remote string, q obj) obj {
 		body["size"] = number(q, "size")
 		body["modified"] = number(q, "modified")
 		body["resolve_path"] = body["id"] == ""
-		r := call(ctx, "/archive-stream", body)
+		r, why := ask(ctx, "/archive-stream", body)
+		if r == nil {
+			return obj{"reason": why}
+		}
 		if r["expired"] == true {
 			retry, cancel := context.WithTimeout(ctx, 18*time.Second)
 			defer cancel()
 			if !recoverTarget(retry, body, func(off int64) obj {
 				return list(retry, p, mount, path.Dir(remote), obj{"offset": off, "folder_id": body["folder_id"], "page_size": 48, "order": "source", "refresh": off == 0})
 			}) {
-				return nil
+				return obj{"reason": "location_expired"}
 			}
 			r = call(retry, "/archive-stream", body)
 		}

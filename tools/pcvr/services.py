@@ -9,7 +9,10 @@ import uuid
 import zipfile
 
 import vault
+import library_kotlin
 import remote_kotlin
+import speech_kotlin
+import subtitle_kotlin
 import web_kotlin
 from isolation import ROOT, safe
 
@@ -18,15 +21,18 @@ DIRECT = """PcTrail AirplayPackets MirrorAudioFormat CastMirrorLease ArchiveUnlo
 SubtitleEncoding MediaServerClient MediaLibraryPresentation MediaServerConnectTrace
 MediaServerPlayback PlaybackPrivacy EmbyClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars
 RemoteMediaHttp MediaServerDiscovery BilibiliDanmaku PhoneForm SidecarDanmaku DlnaRenderer CastTrail NetworkProxyTestConnection
-BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName""".split()
+BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName
+DvdFolderSource BlurayFolderImage BlurayFolderSource IsoMetadataMemory""".split()
 PARTS = """AirplayNative ArchiveBridge CoWatchVoice NarrationPolicy ListeningModels SidecarAudio CloudSortedPages
 SubtitleExport MediaServerPreview MediaKinds DlnaReceiver MediaDeletePolicy""".split()
 PARTS.extend(remote_kotlin.NAMES)
+PARTS.extend(library_kotlin.NAMES)
+DIRECT.extend(subtitle_kotlin.DIRECT + speech_kotlin.DIRECT)
 PROXY = vault.PLUGIN.replace("player-plugin", "web-browser")+"ProxyPolicy.kt"
 NETWORK = PROXY.replace("ProxyPolicy.kt", "NetworkProxy.kt")
 BROWSER = [PROXY.replace("ProxyPolicy.kt", name+".kt") for name in ("WebBrowserLibrary","WebBrowserAddress")]
 SHARED = [vault.PLUGIN + n + ".kt" for n in DIRECT + PARTS + ["MediaServerLibrary","KomgaReading"]] + [PROXY, NETWORK] + BROWSER
-SHARED += [name for name in web_kotlin.SHARED if name not in SHARED]
+SHARED += [name for name in web_kotlin.SHARED+subtitle_kotlin.SHARED+speech_kotlin.SHARED if name not in SHARED]
 SOURCE = ROOT / "app/pcvr/services"
 PROGRAM = "Thru3D-Services.exe"
 OUT = ROOT / "build/pcvr/services"
@@ -78,8 +84,7 @@ def assemble(work):
             part("SidecarAudio", "    fun select(video:", "    fun forCloud(") + "}\n",
         "CloudSortedPages": PREFIX + "internal object CloudSortedPages {\n" +
             part("CloudSortedPages", "        internal fun natural(", "\n        }") + "\n        }\n}\n",
-        "SubtitleExport": PREFIX + "internal object SubtitleExport {\n" +
-            part("SubtitleExport", "    fun srt(cues:", "    /** Empty on success.") + "}\n",
+        "SubtitleExport": "",
         "MediaServerPreview": part("MediaServerPreview", PREFIX, '        @Suppress("DEPRECATION")') +
             """        // Carry the tile coordinates to Godot's JPEG decoder (no Android Bitmap).
         cell = intArrayOf(x, y, width, height)
@@ -90,8 +95,7 @@ def assemble(work):
 """,
     }
     policy = part("NarrationPolicy", PREFIX, None)
-    for original, windows in [("BuildConfig.NARRATION_ENABLED", "true"),
-                              (" || PersonalVoiceStore.isVoice(c.voiceOverride)", "")]:
+    for original, windows in [("BuildConfig.NARRATION_ENABLED", "true")]:
         if policy.count(original) != 1:
             raise ValueError("Review PC narration configuration")
         policy = policy.replace(original, windows)
@@ -104,8 +108,11 @@ def assemble(work):
         raise ValueError("Review Android microphone format")
     parts["CoWatchVoice"] = PREFIX + "import kotlin.math.*\nprivate object CoWatchVoice {\n" + "\n".join(constants)+"\n}\n"+voice
     parts.update(remote_kotlin.assemble(part, PREFIX))
+    parts.update(library_kotlin.assemble(part, PREFIX))
     assert parts.keys() == set(PARTS)
     parts.update(web_kotlin.assemble(PREFIX))
+    parts.update(subtitle_kotlin.assemble(part, PREFIX))
+    parts.update(speech_kotlin.assemble(part, PREFIX))
     net = safe(ROOT/NETWORK).read_text(encoding="utf8")
     if net.count("internal class ProxySettings") != 1 or net.count("/** Activities may be recreated") != 1:
         raise ValueError("Review shared proxy settings")
@@ -163,7 +170,7 @@ def compile_jar(work, sdk, jars, env):
     if safe(work/"services.jar").exists():
         raise ValueError("Refusing existing services.jar")
     sources = assemble(work)
-    runtime = os.pathsep.join([str(jars[1]), str(jars[-1])])
+    runtime = os.pathsep.join(map(str, [jars[1], jars[-1], *speech_kotlin.jars()]))
     jar = work / "services.jar"
     subprocess.run([str(sdk/"bin/java.exe"),"-Djava.io.tmpdir="+str(work),"-XX:ActiveProcessorCount=4",
                     "-Xmx2g","-cp",os.pathsep.join(map(str,jars[:-1])),
@@ -179,7 +186,7 @@ def build(dest):
     if vault.sha(bundle) != vault.PIN:
         raise ValueError("Wrong Kotlin toolchain")
     key = hashlib.sha256()
-    for file in [JNI, Path(remote_kotlin.__file__), Path(web_kotlin.__file__), Path(__file__), Path(vault.__file__), vault.DESKTOP/"toolchain.json",
+    for file in [JNI, Path(remote_kotlin.__file__), Path(library_kotlin.__file__), Path(web_kotlin.__file__), Path(subtitle_kotlin.__file__), Path(speech_kotlin.__file__), Path(__file__), Path(vault.__file__), vault.DESKTOP/"toolchain.json",
                  *sorted(SOURCE.glob("*.kt")), *(ROOT/n for n in SHARED)]:
         key.update(file.name.encode()+bytes.fromhex(vault.sha(safe(file))))
     cache = safe(OUT/key.hexdigest()[:24])
@@ -197,7 +204,7 @@ def build(dest):
         cp = compile_jar(work, sdk, jars, env)
         subprocess.run([str(sdk/"bin/native-image.cmd"),"-J-Xmx5g","--parallelism=4","-Ob","-march=compatibility",
                         "--enable-url-protocols=http,https","--enable-native-access=ALL-UNNAMED",
-                        "-H:+UnlockExperimentalVMOptions","-H:JNIConfigurationFiles="+str(JNI),"-H:-UnlockExperimentalVMOptions","-H:+AddAllCharsets","-cp",cp,MAIN,Path(PROGRAM).stem],
+                        "-H:+UnlockExperimentalVMOptions","-H:JNIConfigurationFiles="+str(JNI),*speech_kotlin.IMAGE,"-H:-UnlockExperimentalVMOptions","-H:+AddAllCharsets","-cp",cp,MAIN,Path(PROGRAM).stem],
                        env=env,cwd=work,check=True)
         (work/"ready.sha256").write_text(vault.sha(work/PROGRAM), encoding="ascii")
     if safe(dest/PROGRAM).exists():

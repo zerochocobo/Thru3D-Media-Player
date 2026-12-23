@@ -72,6 +72,12 @@ class Host extends Node3D:
 	func _gripless(_hand: String) -> bool: return mode != "controller"
 	var stick := Vector2.ZERO
 	func _input_focused() -> bool: return true
+	func _update_eye_move_handle() -> void: pass
+	func _press_keyboard(hand: String, action: String) -> void:
+		var ray: Variant = _ray(hand)
+		if ray == null: return
+		if action == "trigger_click": PC.ChineseInput.popup.press_pointer(hand,ray[0],ray[1],true)
+		elif action == "grip_click": PC.ChineseInput.popup.begin_grip(hand,ray[0],ray[1])
 	func _update_menu_pointer(_hand: String) -> void: pass
 	func _stick(_controller) -> Vector2: return stick
 	func _move_pose(_hand: String) -> Transform3D: return Transform3D.IDENTITY
@@ -209,6 +215,7 @@ func _run() -> void:
 	_check_trigger_menu(host,pc,view)
 	_check_mouse_pause(host,pc,view)
 	_check_double_click(host,pc,view)
+	_check_keyboard_desktop(host,pc,view)
 	_check_menu_shortcut(host,pc,view)
 	pc._setting("mouse_left","ax_button")
 	_check_external_mouse(host,pc,view)
@@ -691,6 +698,67 @@ func _check_double_click(host,pc,view) -> void:
 			assert(host.inputs.back()[1]==0 and pc._repeat_until==0)
 			pc._controls()
 
+func _check_keyboard_desktop(host,pc,view) -> void:
+	pc._poll_due = Time.get_ticks_msec() + 60000
+	view.desktop = TestLayer.new()
+	pc._setting("stick_y","wheel")
+	for hand in ["right_hand","left_hand"]:
+		host.rays.clear()
+		var left := "trigger_click" if hand == "right_hand" else "ax_button"
+		pc._setting("mouse_left",left)
+		pc._live()
+		pc._open_keyboard()
+		var keyboard := PC.ChineseInput.popup
+		keyboard.global_position = Vector3(0,2,-1)
+		host.inputs.clear()
+		host.aim(view,Vector2(.5,.5),hand)
+		pc.tick(.01)
+		assert(host.inputs.size()==1 and host.inputs[0][1]==0)
+		host.stick = Vector2(0,-1)
+		pc.tick(.1)
+		host.stick = Vector2.ZERO
+		assert(host.inputs.back()==[host.epoch,2,-1,0])
+		pc.press_action(hand,"primary_click")
+		pc.release_action(hand,"primary_click")
+		assert(host.inputs.slice(-2)==[[host.epoch,3,32,1],[host.epoch,3,32,0]])
+		var right := "ax_button" if left == "trigger_click" else "trigger_click"
+		pc.press_action(hand,right)
+		pc.release_action(hand,right)
+		assert(host.inputs.slice(-2)==[[host.epoch,1,3,1],[host.epoch,1,3,0]])
+		pc.press_action(hand,left)
+		assert(host.inputs.back()==[host.epoch,1,1,1])
+		# Finish a desktop drag over the keyboard without typing or losing mouse-up.
+		keyboard.global_position = Vector3(0,0,-1)
+		var key: Node3D = keyboard._buttons.filter(func(b): return b.target==keyboard.KEY+22).front().node
+		host.rays[hand] = [Vector3.ZERO,key.global_position.normalized()]
+		assert(view.hit(host._ray(hand)).is_finite())
+		pc._pressed_ms -= 500
+		pc.tick(.01)
+		pc._outside_ms -= 500
+		pc.tick(.01)
+		assert(host.inputs.back()[1]==0)
+		pc.release_action(hand,left)
+		assert(host.inputs.back()==[host.epoch,1,1,0] and pc._buttons_down.is_empty())
+		host.inputs.clear()
+		pc.tick(.01)
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(host.inputs==[[host.epoch,3,68,1],[host.epoch,3,68,0]])
+		assert(pc.state=="keyboard" and not pc._devices_remote)
+		keyboard.global_position.y = 2
+		host.inputs.clear()
+		pc._mouse_paused = true
+		pc.tick(.01)
+		pc.press_action(hand,left)
+		pc.release_action(hand,left)
+		assert(host.inputs.is_empty())
+		pc._mouse_paused = false
+		pc._back()
+		assert(pc.state=="live" and pc._devices_remote)
+	view.desktop = null
+	pc._poll_due = 0
+	host.rays.clear()
+
 func _check_menu_shortcut(host,pc,view) -> void:
 	var button: Node3D = view.menu_shortcut
 	for hand in ["right_hand","left_hand"]:
@@ -759,9 +827,7 @@ func _check_menu_shortcut(host,pc,view) -> void:
 		assert(host.inputs.all(func(e): return e[1] in [7,9]))
 		# Move the floating keyboard away to expose the same shortcut for closing it.
 		PC.ChineseInput.popup.global_position += Vector3.UP*2
-		var ray: Variant = pc._keyboard_shortcut_ray(hand)
-		assert(ray != null)
-		pc._point_menu(1000,ray if not swapped else null,ray if swapped else null)
+		pc._point(.01,1000)
 		assert(button._keyboard_open and button._hover[hand]==button.KEYBOARD)
 		pc.press_action(hand,"trigger_click")
 		pc.release_action(hand,"trigger_click")

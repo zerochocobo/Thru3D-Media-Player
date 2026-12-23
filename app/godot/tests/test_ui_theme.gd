@@ -4,6 +4,7 @@ const States := preload("res://tests/render_ui_theme_states.gd")
 const Library := preload("res://scripts/library_menu.gd")
 const Player := preload("res://scripts/player_menu.gd")
 const Disc := preload("res://scripts/disc_menu_bar.gd")
+const Pip := preload("res://scripts/video_pip_window.gd")
 const Capture := preload("res://scripts/capture_overlay.gd")
 const Main := preload("res://scripts/main.gd")
 const Logo := preload("res://scripts/main_logo.gd")
@@ -214,6 +215,10 @@ func _run() -> void:
 	check(disc._buttons[0].node.get_child(1).material_override.albedo_color == Palette.color("text"), "Disc bar redraws despite custom sync lifecycle")
 	check(capture._buttons[0].node.get_child(1).material_override.albedo_color == Palette.color("record"), "Recording overlay retains recording state while recoloring")
 	disc.free(); capture.free()
+	var pip := Pip.new(); root.add_child(pip); pip.controls = true; pip.visible = true; pip.refresh()
+	Palette.use("pearl"); await frames(5)
+	check(not pip._theme_pending and pip._buttons.all(func(button): return button.foreground != Palette.palette("ocean").text), "Picture-in-picture follows a palette chosen while it is open")
+	pip.free(); Palette.use("ocean")
 
 	var platform := BrowserFixture.Platform.new()
 	platform.browser.merge({"tab_id": 1, "loading": false, "start_page": false}, true)
@@ -255,7 +260,7 @@ func _run() -> void:
 	library.setting_changed.connect(app._on_setting_changed)
 	root.add_child(library); library.toggle(); library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.refresh()
 	library._set_scroll(0); library.refresh()
-	check(library.rows[0].key == Palette.KEY and library.rows[1].key == "watch_color" and library.rows[2].setting[0] == "bar_transparency", "Theme and watch swatches lead Display before control bar transparency")
+	check(library.rows[0].key == Palette.KEY and library.rows[1].key == "watch_color", "Theme and watch swatches lead Display")
 	var theme_targets := 0; var watch_targets := 0
 	var target := -1
 	for key in library.choices.targets:

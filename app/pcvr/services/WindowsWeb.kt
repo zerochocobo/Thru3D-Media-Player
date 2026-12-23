@@ -43,7 +43,9 @@ internal class LocalStreamServer : Closeable {
         sources[key] = source
         return "http://127.0.0.1:${socket.localPort}/$key/" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
     }
-    fun revoke(url: String) { sources.remove(url.substringAfter("127.0.0.1:").substringAfter('/').substringBefore('/'))?.close() }
+    private fun key(url: String) = url.substringAfter("127.0.0.1:").substringAfter('/').substringBefore('/')
+    fun source(url: String): StreamSource? = sources[key(url)]
+    fun revoke(url: String) { sources.remove(key(url))?.close() }
     private fun line(input: BufferedInputStream): String? {
         val text = StringBuilder()
         while (text.length < 16384) {
@@ -130,7 +132,9 @@ internal class WindowsWeb : AutoCloseable {
     private val outbox = ArrayList<JSONObject>()
     private var server: LocalStreamServer? = null
     private val streams = WebVideoStreams { synchronized(this) { server ?: LocalStreamServer().also { server = it } } }
-    private val resolver = WebVideoResolver(streams::remember, { JSONArray() }, { sites.media(it, "") },
+    /** The page's own sign-in, taken from the browser when the button was pressed. Memory only. */
+    private var session = JSONArray()
+    private val resolver = WebVideoResolver(streams::remember, { synchronized(this) { session } }, { sites.media(it, "") },
         { url, selection -> sites.media(url, selection) }, { sites.page() })
     private val opener = Executors.newSingleThreadExecutor { Thread(it, "WebOpen").apply { isDaemon = true } }
     private var opening = 0
@@ -169,10 +173,21 @@ internal class WindowsWeb : AutoCloseable {
     }
     fun dispatch(q: JSONObject): JSONObject = when (q.getString("op")) {
         "web_events" -> try { events(q) } catch (_: Exception) { JSONObject() } // one bad report must not end a stream
-        "web_resolve" -> JSONObject().put("id", resolver.begin(q.getString("url"), true, q.optString("selection"), q.optBoolean("direct")))
-        "web_status" -> JSONObject().put("result", JSONObject(resolver.snapshot()))
+        "web_resolve" -> {
+            // "page" asks for the address itself; otherwise only for what the page is playing.
+            val page = q.optBoolean("page")
+            if (page) { WindowsExtractor.folder = q.getString("runtime"); WindowsExtractor.work = q.getString("work") }
+            resolver.cancel()
+            synchronized(this) { session = q.optJSONArray("cookies") ?: JSONArray() }
+            WindowsDecoders.sizes = null
+            JSONObject().put("id", resolver.begin(q.getString("url"), !page, q.optString("selection"), q.optBoolean("direct")))
+        }
+        "web_status" -> JSONObject().put("result", JSONObject(resolver.snapshot()).also {
+            if (it.optString("state") != "resolving") synchronized(this) { session = JSONArray() }
+        })
         "web_cancel" -> synchronized(this) {
             resolver.cancel()
+            session = JSONArray()
             opening++
             opened.optString("video").takeIf { it.isNotEmpty() }?.let(streams::release)
             opened = JSONObject()
@@ -186,11 +201,16 @@ internal class WindowsWeb : AutoCloseable {
             opener.execute {
                 val reply = JSONObject().put("id", id)
                 try {
-                    val chosen = streams.descriptor(page) ?: error("Expired selection")
-                    val video = streams.prepare(chosen)
-                    reply.put("state", "ready").put("video", video).put("audio", streams.audio(page) ?: "")
-                        .put("playlist", chosen.video.transport != "file")
-                        .put("audio_playlist", chosen.audio?.let { it.transport != "file" } ?: false).put("live", chosen.video.transport == "live_hls")
+                    var chosen = streams.descriptor(page) ?: error("Expired selection")
+                    val video = try { streams.prepare(chosen) } catch (error: Exception) {
+                        // The larger YouTube picture was refused: play the one that was checked first.
+                        chosen = synchronized(this) { if (id == opening) streams.fallback(page) else null } ?: throw error
+                        streams.prepare(chosen)
+                    }
+                    val audio = streams.audio(page) ?: ""
+                    reply.put("state", "ready").put("video", video).put("audio", audio)
+                        .put("playlist", chosen.video.transport != "file" && !video.endsWith(".mp4"))
+                        .put("audio_playlist", chosen.audio?.let { it.transport != "file" } ?: false && !audio.endsWith(".mp4")).put("live", chosen.video.transport == "live_hls")
                         .put("projection", chosen.projection)
                 } catch (error: Exception) { reply.put("state", "error").put("error_code", WebVideoResolver.failureCode(error, "open")) }
                 synchronized(this) {

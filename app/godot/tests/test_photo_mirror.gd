@@ -82,10 +82,16 @@ func _run() -> void:
 	check(main.video.active_mirror() == Vector2i.RIGHT, "Flat video shortcut toggles the video")
 	main.video.geometry = 3
 	main._execute_shortcut("mirror_video")
+	check(main.video.active_mirror() == Vector2i.RIGHT, "The flat binding stays independent of VR controls")
+	main._execute_shortcut("mirror_immersive")
+	check(main.video.active_mirror() == Vector2i.ZERO, "VR shortcut toggles only the horizontal axis")
+	main.video.disc.menu_session = true
+	main._execute_shortcut("mirror_immersive")
+	main.video.disc.menu_session = false
 	main.video.geometry = 0
-	check(main.video.active_mirror() == Vector2i.RIGHT, "Immersive video shortcut leaves saved axes alone")
+	check(main.video.active_mirror() == Vector2i.ZERO, "Disc navigation refuses mirror shortcuts")
 	var keys: RefCounted = main.controller_bindings
-	for pair in [["mirror_video", "video_flat"], ["mirror_photo", "photo"]]:
+	for pair in [["mirror_video", "video_flat"], ["mirror_immersive", "video_immersive"], ["mirror_photo", "photo"]]:
 		check(keys.definition(pair[0]).scope == pair[1] and keys.bindings(pair[0]).is_empty(), "Binding defaults and scope")
 		var binding: Dictionary = keys.bind("left_hand", "primary_click")
 		check(keys.place(pair[0], binding, pair[1]).get("ok", false) and keys.resolve("left_hand", "primary_click", pair[1]) == pair[0], "Configured button resolves in its own context")

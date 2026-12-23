@@ -365,6 +365,26 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             }
         } catch (error: Exception) { source.close(); throw error }
     }
+    /** The recording open now. A server that knows .insv or a renamed one keeps the other lens as an item of its own. */
+    fun insvFolder(uri: String): InsvFolder? {
+        val selected = playback[uri] ?: return null
+        fun current() = mediaRequire(!closed && playback[uri] === selected && getAccount(selected.account.id) == selected.account, "Server changed")
+        return InsvFolder(selected.stream.basename, { emptyList() }) { name ->
+            synchronized(MediaServerStore) { current() }
+            val source = HttpRangeStreamSource(selected.account, serverVideo = true) { http ->
+                mediaClient(selected.account, http).beside(selected.scene, name) ?: throw MediaServerFailure("Video unavailable")
+            }
+            try {
+                synchronized(MediaServerStore) {
+                    current()
+                    val local = streams()
+                    val url = local.publish(source, "video")
+                    leases[url] = selected.account.id to local
+                    SidecarAudio.Track(url, name)
+                }
+            } catch (error: Exception) { source.close(); throw error }
+        }
+    }
     fun sidecarAudio(uri: String): List<SidecarAudio.Track> {
         val selected = playback[uri] ?: return emptyList()
         return readerAudio(selected) { playback[uri] === selected }

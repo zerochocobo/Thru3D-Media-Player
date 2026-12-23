@@ -117,6 +117,15 @@ class Handler(BaseHTTPRequestHandler):
             if "SearchTerm" in args and ("ParentId" in args or args["SearchTerm"] != ["A+B"]):
                 return self.send(400)
             return self.send(200,{"Items":[movie],"TotalRecordCount":1})
+        if path == "/Shows/series/Episodes":
+            if args.get("SeasonId") != ["season"] or args.get("Limit") != ["200"]:
+                return self.send(400)
+            # Listed by date, two rows an answer, and one of them has no file.
+            rows = [{"Id":"e10","IndexNumber":10},{"Id":"e2","IndexNumber":2},
+                {"Id":"e3","IndexNumber":3,"LocationType":"Virtual"},{"Id":"e1","IndexNumber":1}]
+            start = int(args["StartIndex"][0])
+            return self.send(200,{"Items":[dict(r,Type="Episode",Name="Part",SeriesId="series",SeasonId="season") for r in rows[start:start+2]],
+                "TotalRecordCount":len(rows)})
         if path == "/Users/user/Items/movie":
             return self.send(200,movie)
         if path == "/Items/movie/PlaybackInfo":
@@ -144,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(engine, project, sample):
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        server.handle_error = lambda *_: None
         server.clip = Path(sample).read_bytes()
         server.poster = Path(sample).with_name("pcvr-photo.png").read_bytes()
         server.reads = []
@@ -168,11 +178,9 @@ def main(engine, project, sample):
             if any(secret in output for secret in [b"demo-only",b"fixture-token",b"Zml4dHVyZTpkZW1vLW9ubHk="]):
                 raise RuntimeError("Fixture secret appeared in engine logs")
             sys.stdout.buffer.write(output)
-            # The deliberately unavailable STRM endpoint returns 503. FFmpeg
-            # emits exactly one I/O error before the server fallback opens.
-            errors = [line for line in output.splitlines() if b"ERROR:" in line]
-            if errors != [b"ERROR: Error opening file or stream: I/O error"] or b"VideoDecoder::prepare_decoding" not in output:
-                raise RuntimeError("Expected one failed direct open and no other errors")
+            # The deliberately unavailable STRM endpoint returns 503, once, before the server fallback opens.
+            if b"ERROR:" in output or output.count(b"Not opened: ") != 1:
+                raise RuntimeError("Expected one failed direct open and no errors")
             if result.returncode or b"PCVR_NETWORK_OK" not in output or b"instances leaked" in output:
                 raise RuntimeError("Network playback test failed")
             for scheme in ("Basic", "MediaBrowser", "Emby", "fnOS"):

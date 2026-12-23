@@ -31,13 +31,14 @@ inline bool fel_supported() {
     __system_property_get("ro.product.model", model);
     __system_property_get("ro.product.device", device);
     __system_property_get("ro.product.brand", brand);
-    char manufacturer[PROP_VALUE_MAX]{};
+    char manufacturer[PROP_VALUE_MAX]{}, board[PROP_VALUE_MAX]{};
     __system_property_get("ro.product.manufacturer", manufacturer);
+    __system_property_get("ro.board.platform", board);
 #ifndef NDEBUG
     char value[PROP_VALUE_MAX]{};
     if (__system_property_get("debug.vrpp.fel", value) && value[0]=='0') return false;
 #endif
-    return fel_device(model,device,brand,android_get_device_api_level(),manufacturer);
+    return fel_device(model,device,brand,android_get_device_api_level(),manufacturer,board);
 }
 
 // Packet producer runs on the FFmpeg decoder thread. Only the texture producer
@@ -117,7 +118,14 @@ class FelStream {
         if (AImageReader_newWithUsage(w,h,AIMAGE_FORMAT_PRIVATE,AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
                                       4,&reader) != AMEDIA_OK ||
             AImageReader_getWindow(reader,&surface) != AMEDIA_OK) return false;
-        decoder = AMediaCodec_createCodecByName("c2.qti.hevc.decoder");
+        // PICO 4 on Android 10 exposes only the Qualcomm OMX component.
+        // Keep the EL on hardware even when a software HEVC codec is listed.
+        const char* codec = "c2.qti.hevc.decoder";
+        decoder = AMediaCodec_createCodecByName(codec);
+        if (!decoder) {
+            codec = "OMX.qcom.video.decoder.hevc";
+            decoder = AMediaCodec_createCodecByName(codec);
+        }
         if (!decoder) return false;
         AMediaFormat* fmt = AMediaFormat_new();
         if (!fmt) return false;
@@ -130,6 +138,8 @@ class FelStream {
         auto status = AMediaCodec_configure(decoder,fmt,surface,nullptr,0);
         AMediaFormat_delete(fmt);
         started = status == AMEDIA_OK && AMediaCodec_start(decoder)==AMEDIA_OK;
+        if (started) __android_log_print(ANDROID_LOG_INFO,"QuestMpvSource",
+            "P7 FEL EL decoder %s %dx%d",codec,w,h);
         return started;
     }
     bool fail(const char* cause) {

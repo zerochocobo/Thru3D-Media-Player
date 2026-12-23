@@ -41,11 +41,11 @@ uniform bool packed_alpha = false;
 #include "res://shaders/video_coordinates.gdshaderinc"
 #include "res://shaders/video_pip_coordinates.gdshaderinc"
 #include "res://shaders/screen_edge.gdshaderinc"
+#include "res://shaders/held_sweep.gdshaderinc"
 #include "res://shaders/sharpness.gdshaderinc"
 #include "res://shaders/projected_subtitles.gdshaderinc"
 #include "res://shaders/bitmap_subtitles.gdshaderinc"
 uniform bool separate_subtitles = false;
-uniform bool projection_mesh = false;
 uniform bool projection_uv_packed = false;
 
 vec3 clarity_sample(vec2 p, vec2 lo, vec2 hi, vec3 center) {
@@ -146,6 +146,7 @@ float packed_mask(vec2 full_uv, int eye) {
 
 void vertex() {
 	eye_index = int(VIEW_INDEX);
+	if (projection_mesh) { VERTEX.xy *= vec2(1.0) - 2.0 * mirror_axes; }
 	media_direction = VERTEX;
 	VERTEX = VERTEX * focus_scale + focus_centre + (eye_index == 0 ? -focus_offset : focus_offset);
 	subtitle_patch_position = vec3(0.0);
@@ -224,6 +225,11 @@ void fragment() {
 			ALBEDO = plain_caption.rgb;
 			ALPHA = plain_caption.a;
 		}
+		if (held_sweep.z > 0.0) {
+			vec4 plain_swept = swept_away(vec4(ALBEDO, ALPHA), UV);
+			ALBEDO = plain_swept.rgb;
+			ALPHA = plain_swept.a;
+		}
 	} else { // Full path. pip_shader.cmake builds the compositor PiP shader from here on.
 	if (projection_mesh && abs(COLOR.r - float(source_eye())) > 0.25) { discard; }
 	vec3 sample_direction = pip_direction(UV, media_direction);
@@ -298,6 +304,11 @@ void fragment() {
 	if (pip_enabled) {
 		vec2 fade = smoothstep(vec2(0.0), max(pip_edge_feather, vec2(0.00001)), min(UV, vec2(1.0) - UV));
 		ALPHA *= fade.x * fade.y;
+	}
+	if (held_sweep.z > 0.0) {
+		vec4 swept = swept_away(vec4(ALBEDO, ALPHA), UV);
+		ALBEDO = swept.rgb;
+		ALPHA = swept.a;
 	}
 	}
 }

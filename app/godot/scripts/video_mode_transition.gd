@@ -7,6 +7,15 @@ const Geometry := preload("res://scripts/video_geometry.gd")
 const CAPTURE_TIMEOUT_MS := 3000
 const PREPARE_TIMEOUT_MS := 60000
 const MAX_EDGE := 2048
+## 2D to 3D by the viewer's own switch: the held 2D picture leaves in a sweep while its 3D plays under it.
+const SWEEP_SECONDS := 1.0
+## The first 3D frames can be slow ones; none of them may skip a piece of the sweep.
+const SWEEP_STEP := 0.05
+## It starts when the 3D picture has stood still on its layer this many draws, or after this long without one.
+const STEADY_DRAWS := 4
+const STEADY_WAIT := 1.5
+## Every other 2D/3D switch only covers that same moment, and never long.
+const COVER_WAIT := 0.5
 
 var video: Node3D
 var stage := ""
@@ -29,6 +38,9 @@ var hold_material: ShaderMaterial
 var hold_binding := Binding.new()
 var image: ImageTexture
 var events: Array[Dictionary] = []
+## The picture on its way out: overlay, material, binding, image, session, seconds; moving once its 3D is steady.
+## Without "sweeps" it only covers the new picture until that is steady.
+var sweep := {}
 
 func _init(owner: Node3D) -> void:
 	video = owner
@@ -77,6 +89,7 @@ func guard_reopen(at: int, layer: bool) -> bool:
 	return true
 
 func _begin() -> bool:
+	end_sweep()
 	var pair: Dictionary = video._binding.ticket
 	# Nothing has been displayed yet, or this is a different/XR-lost source.
 	if pair.is_empty() or video.media.frame_counter <= 0 or not video.panel or not video.panel.visible \
@@ -117,10 +130,12 @@ func _begin() -> bool:
 		var coded := Vector2i(height, width) if rotation % 180 != 0 else Vector2i(width, height)
 		copy_size = snapshot_size(coded)
 		copy_request = video.platform.request_mpv_layer_snapshot(source_session, copy_size.x, copy_size.y)
-		Binding._use_shader(hold_material, Binding.PAIR_SHADER)
 		hold_material.set_shader_parameter("rotation_degrees", rotation)
 		hold_material.set_shader_parameter("alpha_enabled", false)
 		hold_material.set_shader_parameter("depth_enabled", false)
+		# The held picture is plain: the short shader draws the same, and the 3D pair needs it next anyway. The full one
+		# stopped the app for 1.4 s on a fresh install's first 2D to 3D (Quest 3, 2026-12-23).
+		Binding._use_shader(hold_material, Binding._draw_shader(hold_material, Binding.PAIR_SHADER))
 		if copy_request <= 0: _capture_failed("Video frame copy was rejected")
 	else:
 		if int(pair.get("frozen_frame_id", 0)) > 0 and Methods.supports(video.platform, "retain_mpv_frozen_frame"):
@@ -164,7 +179,8 @@ func _arm() -> void:
 	stage = "armed"
 	_event("hold_bound")
 
-func poll() -> void:
+func poll(delta := 1.0 / 60.0) -> void:
+	_tick_sweep(delta)
 	if not active(): return
 	if source_uri != video.local_uri:
 		cancel()
@@ -217,8 +233,57 @@ func finish_frame() -> void:
 	if video._binding.layer and not video.video_layer_shown: return
 	var id: int = video.media.session_id
 	_event("committed")
+	var leaving := {}
+	var sweeps: bool = video.depth_sweep and video.depth_requested and video._depth_manual and not source_mode.get("depth", false)
+	# Passthrough needs the old picture gone: it would cover the room.
+	if not rolling_back and not source_mode.get("alpha", false) and (sweeps or not video.alpha_requested):
+		leaving = {"overlay": overlay, "material": hold_material, "binding": hold_binding, "image": image, "session": id, "seconds": 0.0,
+			"moving": false, "waited": 0.0, "steady": 0, "shown": [], "sweeps": sweeps, "depth": video.depth_requested}
+		overlay = null
+		hold_binding = Binding.new()
 	cancel()
+	if not leaving.is_empty(): _start_sweep(leaving)
 	video._set_backend_playing(id, video.requested_play)
+
+func _start_sweep(leaving: Dictionary) -> void:
+	sweep = leaving
+	# Above the new picture and its layer's hole, still under the captions.
+	sweep.overlay.sorting_offset = 0.02
+	_tick_sweep(0.0)
+
+## A new session may show a flat frame before its first 3D one, and that one moves the picture onto its own layer, which
+## stays black for one to three draws; so does the way back to 2D (Quest 3, 2026-12-23). The old picture covers both.
+func _picture_steady(delta: float) -> bool:
+	sweep.waited += delta
+	var shown := [video.depth_enabled, video.video_layer_shown]
+	sweep.steady = int(sweep.steady) + 1 if (video.depth_enabled or not sweep.depth) and shown == sweep.shown else 0
+	sweep.shown = shown
+	return sweep.steady >= STEADY_DRAWS or sweep.waited >= (STEADY_WAIT if sweep.sweeps else COVER_WAIT)
+
+func _tick_sweep(delta: float) -> void:
+	if sweep.is_empty(): return
+	if sweep.moving: sweep.seconds += clampf(delta, 0.0, SWEEP_STEP)
+	if sweep.seconds >= SWEEP_SECONDS or active() or sweep.session != video.media.session_id or video.depth_requested != sweep.depth \
+			or not video.panel or not video.panel.visible or video.geometry != Geometry.Geometry.FLAT:
+		end_sweep()
+		return
+	sweep.overlay.transform = video.panel.transform
+	if not sweep.moving:
+		if not _picture_steady(delta): return
+		if not sweep.sweeps:
+			end_sweep()
+			return
+		sweep.moving = true
+		_event("sweep")
+	var turned := deg_to_rad(video.screen_rotation)
+	sweep.material.set_shader_parameter("held_sweep", Vector3(cos(turned), -sin(turned),
+		maxf(0.0001, smoothstep(0.0, 1.0, sweep.seconds / SWEEP_SECONDS))))
+
+func end_sweep() -> void:
+	if sweep.is_empty(): return
+	var done := sweep
+	sweep = {}
+	_release_hold(done.overlay, done.binding, [done.material, done.image])
 
 func recover() -> bool:
 	if stage == "held" and rolling_back: return true
@@ -263,6 +328,7 @@ func _release_pair(pair: Dictionary) -> void:
 		video.platform.release_mpv_frozen_frame(int(pair.frozen_frame_id))
 
 func cancel() -> void:
+	end_sweep()
 	if copy_request > 0 and Methods.supports(video.platform, "cancel_mpv_layer_snapshot"):
 		video.platform.cancel_mpv_layer_snapshot(copy_request)
 	copy_request = 0
@@ -274,16 +340,18 @@ func cancel() -> void:
 	var old_binding := hold_binding
 	var old_overlay := overlay
 	var held_resources := [hold_material, image]
-	var host: Object = video.platform
 	hold_binding = Binding.new()
 	overlay = null
 	hold_material = null
 	image = null
-	if not old_overlay: return
+	if old_overlay: _release_hold(old_overlay, old_binding, held_resources)
+
+func _release_hold(old_overlay: MeshInstance3D, old_binding: RefCounted, held_resources: Array) -> void:
+	var host: Object = video.platform
 	old_overlay.visible = false
 	old_overlay.queue_free()
 	var release := func() -> void:
-		var pair := old_binding.unbind()
+		var pair: Dictionary = old_binding.unbind()
 		if is_instance_valid(host) and int(pair.get("frozen_frame_id", 0)) > 0:
 			host.release_mpv_frozen_frame(int(pair.frozen_frame_id))
 		# Resource references survive owner/mesh teardown until the last submitted draw finishes.

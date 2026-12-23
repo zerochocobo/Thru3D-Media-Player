@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
+
+var errNoCloudChild = errors.New("cloud file or folder not found")
 
 // Browsing already has a provider-issued folder ID from its parent page or the
 // saved navigation stack. Only legacy locations without an ID need name lookup.
@@ -94,6 +97,7 @@ func (d *Open115) PlayerListPageSized(ctx context.Context, dir model.Obj, offset
 	seen := make(map[string]bool)
 	for _, raw := range resp.Data {
 		obj := Obj(raw)
+		obj.Fn = playername.Safe(obj.Fn)
 		if obj.GetID() == "" || seen[obj.GetID()] {
 			return nil, 0, errors.New("directory page contains invalid or repeated object IDs")
 		}
@@ -138,8 +142,42 @@ func (d *Open115) PlayerLookupChild(ctx context.Context, dir model.Obj, name str
 		}
 		found = obj
 	}
+	if found == nil && playername.Replaced(name) {
+		return d.listedChild(ctx, dir, name)
+	}
 	if found == nil {
-		return nil, errors.New("cloud file or folder not found")
+		return nil, errNoCloudChild
+	}
+	return found, nil
+}
+
+// How 115 indexes a name with a slash in it is its own affair. When search misses one, read the
+// folder itself, up to five requests, rather than call a file the user can see missing.
+func (d *Open115) listedChild(ctx context.Context, dir model.Obj, name string) (model.Obj, error) {
+	var found model.Obj
+	for offset := int64(0); ; {
+		rows, total, err := d.PlayerListPageSized(ctx, dir, offset, "name_asc", 200)
+		if err != nil {
+			return nil, err
+		}
+		if total > 1000 {
+			return nil, errNoCloudChild
+		}
+		for _, obj := range rows {
+			if obj.GetName() != name {
+				continue
+			}
+			if found != nil {
+				return nil, errors.New("ambiguous cloud path; rename duplicate names in cloud storage")
+			}
+			found = obj
+		}
+		if offset += int64(len(rows)); offset >= total {
+			break
+		}
+	}
+	if found == nil {
+		return nil, errNoCloudChild
 	}
 	return found, nil
 }
@@ -164,7 +202,7 @@ func (d *Open115) playerMatches(ctx context.Context, dir model.Obj, query string
 	if dir == nil || !dir.IsDir() || !playerSafeName(query) {
 		return nil, false, errors.New("invalid cloud match request")
 	}
-	search := []rune(query)
+	search := []rune(playername.SearchText(query))
 	if len(search) > 128 {
 		search = search[:128]
 	}
@@ -191,6 +229,7 @@ func (d *Open115) playerMatches(ctx context.Context, dir model.Obj, query string
 			if item.AreaID != "" && item.AreaID != "1" {
 				continue
 			}
+			item.FileName = playername.Safe(item.FileName)
 			if item.ParentID != dir.GetID() || !strings.Contains(strings.ToLower(item.FileName), strings.ToLower(query)) {
 				continue
 			}

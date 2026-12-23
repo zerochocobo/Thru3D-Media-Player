@@ -242,6 +242,7 @@ func _draw() -> void:
 		panel_offset.y = 0.305
 	_set_backdrop(panel_size, panel_offset)
 	_block_rays(_backdrop, _backdrop.mesh.size)
+	_modern_panel(_backdrop)
 	if not modal.is_empty():
 		_glyph(BACK, "up", Vector2(-panel_size.x / 2 + 0.09, panel_size.y / 2 - 0.075) + panel_offset, 0.075, true, I18n.t("Back"))
 		_glyph(CLOSE, "close", Vector2(panel_size.x / 2 - 0.09, panel_size.y / 2 - 0.075) + panel_offset, 0.075, true, I18n.t("Close"))
@@ -265,11 +266,17 @@ func _draw() -> void:
 	else:
 		for i in 3:
 			var active: bool = view in [["lists", "tracks"], ["all"], ["queue"]][i]
-			_text_button(TAB + i, I18n.t(["Playlists", "Audio library", "Queue"][i]), Vector2(-0.43 + i * 0.43, 0.40), Vector2(0.41, 0.075))
+			var caption := I18n.t(["Playlists", "Audio library", "Queue"][i])
+			var centre := Vector2(-0.43 + i * 0.43, 0.40)
+			if _modern_finish():
+				_button(TAB + i, caption, centre, Vector2(0.41, 0.075), true, "", active)
+				continue
+			_text_button(TAB + i, caption, centre, Vector2(0.41, 0.075))
 			if active:
 				_buttons.back().node.get_child(0).modulate = ACCENT; _buttons.back().foreground = ACCENT
 				var underline := _quad(Vector2(0.33, 0.004), Vector3(-0.43 + i * 0.43, 0.355, 0.004), ACCENT, 12)
 				add_child(underline); _decorations.append(underline)
+		cards.segments(3)
 	_collect_rows()
 	_draw_toolbar()
 	offset = clampi(offset, 0, maxi(0, _rows.size() - _capacity()))

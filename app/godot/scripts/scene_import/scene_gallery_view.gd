@@ -166,7 +166,8 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, chos
 		shade.position = Vector3(0, layout.image_y, 0.008)
 		shade.material_override = menu._material(Color(0, 0, 0, 0.45), 13)
 		node.add_child(shade)
-		menu._label(I18n.t("Queued") if kind == Gallery.QUEUED else "…", Vector3(0, layout.image_y, 0.012), menu.TEXT_AUX, node).render_priority = 15
+		var words: Label3D = menu._label(I18n.t("Queued") if kind == Gallery.QUEUED else "…", Vector3(0, layout.image_y, 0.012), menu.TEXT_AUX, node)
+		words.render_priority = 15; words.modulate = Color.WHITE # On the dark shade in every palette.
 		if kind == Gallery.QUEUED: menu._tips[menu.CARD + index] = I18n.t("Cancel download")
 	elif gone:
 		_chip(menu, node, size, layout, "info", "")

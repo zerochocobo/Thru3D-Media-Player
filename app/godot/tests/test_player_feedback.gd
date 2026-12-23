@@ -99,6 +99,7 @@ func run() -> void:
 	main._show_full_library()
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.DISPLAY_TAB
+	main.recent_menu.settings_page = "interface"
 	main.recent_menu.refresh()
 	var transparency_button: Dictionary = {}
 	for button in main.recent_menu._buttons:
@@ -106,10 +107,9 @@ func run() -> void:
 		if action.get("key") == "bar_transparency":
 			transparency_button = button
 			break
-	check(transparency_button.get("enabled", false), "Display exposes an Adjust button for transparency")
+	check(transparency_button.get("enabled", false), "Display opens the transparency adjustment from its own row")
 	if not transparency_button.is_empty():
 		var button_node: Node3D = transparency_button.node
-		check(button_node.get_child(0).text == main.recent_menu.I18n.t("Adjust"), "The transparency button has an action label")
 		var origin := button_node.to_global(Vector3(0, 0, 0.5))
 		var direction := -button_node.global_basis.z.normalized()
 		main.recent_menu.press_pointer("right_hand", origin, direction, true)

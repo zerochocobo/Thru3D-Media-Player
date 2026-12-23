@@ -91,6 +91,9 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
         requested.set(false)
     }
 
+    /** The thread ends once both cameras are closed. */
+    val released get() = !thread.isAlive
+
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         frame.set(null)
@@ -128,34 +131,17 @@ internal class QuestToolCamera(private val context: Context, private val stereo:
     @SuppressLint("MissingPermission") // gated by horizonos.permission.HEADSET_CAMERA
     private fun open() {
         val manager = context.getSystemService(CameraManager::class.java)
-        // Filter on both Meta vendor tags. Do not accidentally return the avatar camera.
-        val source = CameraCharacteristics.Key("com.meta.extra_metadata.camera_source", Int::class.java)
-        val position = CameraCharacteristics.Key("com.meta.extra_metadata.position", Int::class.java)
-        val cameras = mutableMapOf<Int, Pair<String, CameraCharacteristics>>()
-        for (id in manager.cameraIdList) {
-            val info = manager.getCameraCharacteristics(id)
-            if (runCatching { info.get(source) }.getOrNull() != 0) continue
-            val side = runCatching { info.get(position) }.getOrNull() ?: continue
-            cameras[side] = id to info
-        }
+        val found = QuestEyes.find(context, eyes.size)
+        if (found.problem.isNotEmpty()) return fail("unsupported",found.problem)
         var sizes: Set<Size>? = null
         for ((index, eye) in eyes.withIndex()) {
-            val (id, info) = cameras[index] ?: return fail("unsupported", "passthrough")
-            val options = info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            val camera = found.eyes[index]
+            val options = camera.info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
                 ?.getOutputSizes(ImageFormat.YUV_420_888)?.toSet() ?: return fail("unsupported","format")
             sizes = sizes?.intersect(options) ?: options
-            val sensor = info[CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE]
-                ?: info[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] ?: return fail("unsupported","lens")
-            eye.id = id
-            eye.lens = ToolLens(
-                info[CameraCharacteristics.LENS_INTRINSIC_CALIBRATION] ?: return fail("unsupported","lens"),
-                info[CameraCharacteristics.LENS_POSE_ROTATION] ?: return fail("unsupported","pose"),
-                info[CameraCharacteristics.LENS_POSE_TRANSLATION] ?: return fail("unsupported","pose"),
-                sensor.width(), sensor.height()
-            )
-            val corrections = info[CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES]
-            eye.correction = listOf(CaptureRequest.DISTORTION_CORRECTION_MODE_FAST,
-                CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY).firstOrNull { corrections?.contains(it) == true }
+            eye.id = camera.id
+            eye.lens = camera.lens
+            eye.correction = camera.correction
         }
         val common = sizes.orEmpty().filter { it.width in 320..2048 && it.height in 240..2048 }
         val size = if (high) common.maxByOrNull { it.width*it.height }

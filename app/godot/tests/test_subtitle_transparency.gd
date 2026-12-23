@@ -59,7 +59,7 @@ func run() -> void:
 			check(video.subtitle_backdrop and app._menu_state().subtitle_backdrop, "Restored backdrop reaches the player")
 		player.dismiss()
 	library.visible = true; library.section = Library.Section.SETTINGS; library.tab = Library.VIDEO_TAB
-	library._video_settings_expanded = {"subtitles":true}; library._subtitle_settings_expanded = "appearance"; library.refresh()
+	library.settings_page = "subtitles"; library.refresh()
 	var row_index := library.rows.find(library.rows.filter(func(row):return row.get("key") == "subtitle_transparency")[0])
 	library._set_scroll(maxi(0,row_index-2))
 	var resets: Array = library.choices.targets.keys().filter(func(id): return library.choices.targets[id].get("key") == "subtitle_transparency" and library.choices.targets[id].get("kind") == "reset")

@@ -26,7 +26,7 @@ const tick = () => new Promise(r => setImmediate(r));
   cdp('Network.requestWillBeSentExtraInfo', {requestId:'a', headers:{Cookie:'x=1'}});
   let body = '';
   browser.webRequest.onHeadersReceived.addListener(d => {
-    if (d.requestId !== '1/a') return;
+    if (d.requestId !== '1:a') return;
     const s = browser.webRequest.filterResponseData(d.requestId);
     s.ondata = e => { body += new TextDecoder().decode(e.data); s.write(e.data); };
     s.onstop = () => { body += '|'; s.close(); };
@@ -49,6 +49,32 @@ const tick = () => new Promise(r => setImmediate(r));
   assert.equal(names().at(-1), 'onCompleted');
   assert.equal(seen.at(-1)[1].statusCode, 206);
 
+  // The page may ask for what a list names before the adapter has read that list. It is heard afterwards, in order.
+  const order = [];
+  browser.webRequest.onBeforeRequest.addListener(d => order.push(d.url.split('/').at(-1)), all);
+  browser.webRequest.onHeadersReceived.addListener(d => {
+    if (!d.url.endsWith('/leaf')) return;
+    browser.webRequest.filterResponseData(d.requestId).onstop = () => order.push('read');
+  }, all);
+  const fetched = id => { start(id, 'https://api.example.com/leaf');
+    cdp('Network.responseReceived', {requestId:id, type:'XHR', hasExtraInfo:false, response:{status:200, headers:{}}});
+    cdp('Network.loadingFinished', {requestId:id}); };
+  const hand = () => receive({id:out.findLast(m => m.method === 'Network.getResponseBody').call, result:{body:'x'}});
+  fetched('l1');
+  start('k1', 'https://api.example.com/key');
+  fetched('l2');
+  start('k2', 'https://api.example.com/last');
+  assert.deepEqual(order, ['leaf']);
+  hand(); await tick(); await tick();
+  assert.deepEqual(order, ['leaf','read','key','leaf']);
+  hand(); await tick(); await tick();
+  assert.deepEqual(order, ['leaf','read','key','leaf','read','last']);
+  // A reply that never comes does not stop the page's reports for good.
+  fetched('l3');
+  start('k3', 'https://api.example.com/late');
+  await new Promise(r => setTimeout(r, 1600));
+  assert.equal(order.at(-1), 'late');
+
   // A redirect keeps one request id, and each hop its own headers.
   seen.length = 0;
   start('b', 'https://www.example.com/go');
@@ -59,6 +85,7 @@ const tick = () => new Promise(r => setImmediate(r));
   assert.deepEqual(names(), ['onBeforeRequest','onSendHeaders','onBeforeRequest','onHeadersReceived','onBeforeRedirect','onSendHeaders']);
   assert.equal(seen[4][1].redirectUrl, 'https://cdn.example.com/v.mp4');
   assert.equal(new Set(seen.map(s => s[1].requestId)).size, 1);
+  assert.match(seen[0][1].requestId, /^[A-Za-z0-9_.:-]{1,200}$/); // what WebBrowserNetworkMedia.kt accepts
   cdp('Network.loadingFailed', {requestId:'b'});
   assert.equal(names().at(-1), 'onErrorOccurred');
 
@@ -68,6 +95,17 @@ const tick = () => new Promise(r => setImmediate(r));
   cdp('Network.responseReceived', {requestId:'e', type:'XHR', hasExtraInfo:false, response:{status:200, headers:{}}});
   assert.deepEqual(names(), ['onBeforeRequest','onSendHeaders','onHeadersReceived']);
   assert.equal(seen[1][1].requestHeaders[0].value, 'r');
+  // With what this page really sent for it before, but not that request's range.
+  const again = id => { seen.length = 0;
+    start(id, 'https://cdn.example.com/c.mp4', {request:{url:'https://cdn.example.com/c.mp4', method:'GET', headers:{Referer:'r'}}}); };
+  const sent = () => Object.fromEntries(seen.find(s => s[0] === 'onSendHeaders')[1].requestHeaders.map(h => [h.name, h.value]));
+  again('p');
+  cdp('Network.requestWillBeSentExtraInfo', {requestId:'p', headers:{referer:'r', cookie:'k=1', range:'bytes=0-'}});
+  assert.equal(sent().range, 'bytes=0-');
+  again('q');
+  cdp('Network.responseReceived', {requestId:'q', type:'Media', hasExtraInfo:false, response:{status:200, headers:{}}});
+  assert.equal(sent().cookie, 'k=1');
+  assert.equal(sent().range, undefined);
   seen.length = 0;
   start('f', 'https://www.example.com/b.m3u8');
   cdp('Network.requestWillBeSentExtraInfo', {requestId:'f', headers:{A:'1'}});
@@ -110,6 +148,27 @@ const tick = () => new Promise(r => setImmediate(r));
   bind(7, {port:3, data:{type:'a'}, document:.5, n:1});
   bind(7, {port:3, data:{type:'b'}, document:.5, n:2});
   assert.equal(says(), 2);
+  // Its opening was lost on a busy computer: what came before it is said again and heard then.
+  bind(9, {port:1, data:{type:'c'}, document:.6, n:3});
+  assert.equal(says(), 2);
+  const opening = {open:'native', native:true, port:1, url:'https://www.example.com/', document:.6, n:1};
+  const opens = () => out.filter(m => m.native === 'open').length;
+  let known = opens();
+  bind(9, opening);
+  bind(9, opening);
+  bind(9, {port:1, data:{type:'c'}, document:.6, n:3});
+  await place('F');
+  bind(9, opening);
+  bind(9, {port:1, data:{type:'c'}, document:.6, n:3});
+  assert.equal(opens(), known + 1);
+  assert.equal(says(), 3);
+  // Closed for good, but another page may have the same number.
+  bind(9, {port:1, close:true, document:.6, n:4});
+  bind(9, opening);
+  bind(9, {...opening, document:.7});
+  await place('F');
+  assert.equal(opens(), known + 2);
+  bind(9, {port:1, close:true, document:.7, n:2});
   // An advert claiming to be another page gets nothing.
   const before = port;
   bind(8, {open:'site', port:1, url:'https://bank.example/'});
@@ -168,24 +227,38 @@ const tick = () => new Promise(r => setImmediate(r));
 PAGE = r"""
 const vm = require('vm'), assert = require('assert'), fs = require('fs');
 const source = fs.readFileSync(process.argv[2], 'utf8').replaceAll('THRU3D_TOKEN', '"tok"').replaceAll('THRU3D_SITES', '["a.com"]');
+const soon = [], settle = () => { while (soon.length) soon.shift()(); };
 const page = (protocol, origin) => {
-  const w = {URL, location:{protocol, origin, ancestorOrigins:[], href:origin + '/'}};
+  const w = {URL, queueMicrotask:f => soon.push(f), location:{protocol, origin, ancestorOrigins:[], href:origin + '/'}};
   w.window = w;
   vm.createContext(w);
   vm.runInContext(source + ';globalThis.link = Thru3DLink', w);
   return w;
 };
-// Reports wait for the binding, which the page never sees; a renewed one has the last few said again.
+// Reports wait for the binding, which the page never sees. A renewed one has the open ports and the last few said again.
 let w = page('https:', 'https://www.a.com');
 const got = [], port = w.link.runtime.connectNative('x');
 port.postMessage(1);
 w.tok = t => got.push(JSON.parse(t));
-assert.deepEqual(got.map(m => m.n), [1,2]);
+assert.deepEqual(got, []); // said during the handover, it would be lost
+port.postMessage(2);
+settle();
+assert.deepEqual(got.map(m => m.n), [1,1,2,3]);
 assert.equal(w.tok, undefined);
-for (let i = 0; i < 10; i++) port.postMessage(i);
+const other = w.link.runtime.connectNative('y'), third = w.link.runtime.connectNative('z');
+other.disconnect();
+for (let i = 0; i < 30; i++) port.postMessage(i);
 got.length = 0;
 w.tok = () => assert.fail();
-assert.deepEqual(got.map(m => m.n), [5,6,7,8,9,10,11,12]);
+settle();
+assert.deepEqual(got.map(m => m.n), [1,5, ...Array.from({length:24}, (_, i) => i + 13)]);
+third.disconnect(); port.disconnect();
+w.link.runtime.connectNative('w');
+got.length = 0;
+w.tok = () => assert.fail();
+settle();
+assert.equal(got[0].open, 'w');
+assert.equal(got.length, 25);
 // A document without adapters still hides it.
 for (const [protocol, origin] of [['about:', 'null'], ['https:', 'https://b.com']]) {
   w = page(protocol, origin);
@@ -197,7 +270,32 @@ for (const [protocol, origin] of [['about:', 'null'], ['https:', 'https://b.com'
 """
 
 
+NICONICO = r"""
+const assert = require('assert');
+globalThis.innerWidth = 1920; globalThis.innerHeight = 1080;
+const page = 'https://www.nicovideo.jp/watch/sm9', at = 'https://delivery.example.com/';
+const pick = names => {
+  const variants = names.map(([video, audio]) => ({video:at + video, audio:at + audio, width:320, height:240, duration:320,
+    audio_duration:320, vcodec:'avc1.4d401e', acodec:'mp4a.40.2', resources:[at + video + '.key', at + audio + '.key']}));
+  const requests = [{kind:'hls', url:at + 'root'}, ...variants.flatMap(v => [{kind:'hls', url:v.video}, {kind:'hls', url:v.audio},
+    ...v.resources.map(url => ({kind:'segment', url}))])];
+  const video = {isConnected:true, readyState:4, currentSrc:'blob:https://www.nicovideo.jp/1', duration:320, videoWidth:320, videoHeight:240};
+  return Thru3DNiconico.binding(video, [{id:'sm9', root:at + 'root', revision:'1', variants}], requests, page, [video])?.audio;
+};
+assert.equal(pick([['v','loud']]), at + 'loud');
+assert.equal(pick([['v','loud'],['v','small']]), at + 'loud'); // the page tried both sounds of one picture
+assert.equal(pick([['v','loud'],['w','loud']]), undefined);     // two pictures: which one shows is not known
+"""
+
+
 class WebAdapterTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node is not installed")
+    def test_niconico_with_two_sounds(self):
+        import web_adapters
+        code = web_adapters.adapt("niconico.js", (web_adapters.SHARED / "niconico.js").read_text(encoding="utf8"))
+        done = subprocess.run(["node", "-"], input=code + NICONICO, capture_output=True, text=True, encoding="utf8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node is not installed")
     def test_background_host(self):
         done = subprocess.run(["node", "-", str(ROOT / "app/pcvr/web/background.js")], input=SCRIPT.replace("process.argv[1]", "process.argv[2]"),

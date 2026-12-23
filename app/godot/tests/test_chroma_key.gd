@@ -216,6 +216,14 @@ func _run() -> void:
 		"Paused similarity drag redraws PICTURE_SLOT immediately with 0.70")
 	check(video.chroma_memory.lookup(packed_uri).get("preset", "") == "blue" and is_equal_approx(float(video.chroma_memory.lookup(packed_uri).get("similarity", 0.0)), 0.70),
 		"Committed preset and similarity saved to chroma_memory")
+	# A paused VR flip leaves the baked layer and must reach the private keying shader.
+	video.set_picture_mirror(Vector2i.RIGHT)
+	video._update_layer()
+	check(not video.video_layer_shown and video.chroma_active() and video.panel.material_override == video.chroma.material_or_null()
+		and video.panel.material_override.get_shader_parameter("mirror_axes") == Vector2.RIGHT, "Mirrored fisheye keeps ChromaKey on the same frame")
+	video.set_picture_mirror(Vector2i.ZERO)
+	video._update_layer()
+	check(video.video_layer_shown and video._chroma_picture, "Resetting VR flip restores the keyed layer")
 	# Turning ChromaKey OFF deletes chroma_memory entry and immediately restores packed Alpha!
 	check(video.set_chroma_key(false), "Disable ChromaKey")
 	check(not video.chroma_wanted() and not video.chroma_active(), "ChromaKey fully cleared on off")
@@ -508,7 +516,8 @@ func _run() -> void:
 	main.photo = photo
 	main.atmosphere = preload("res://scripts/atmosphere/atmosphere_controller.gd").new()
 	main.atmosphere.memory.directory = base.path_join("atmosphere")
-	main.add_child(main.atmosphere)
+	# Main stays outside the tree. Let the controller own its field and sound via _ready.
+	root.add_child(main.atmosphere)
 	main.book = preload("res://scripts/book_reader.gd").new()
 	main.book.mark_memory.directory = base.path_join("book_marks")
 	for m in [video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.audio_timing, video.whisper_memory, video.narration.memory, video.listening.memory]:
@@ -632,6 +641,7 @@ func _run() -> void:
 	video.close_video()
 	video.free()
 	main.book.free()
+	main.atmosphere.free()
 	main.free()
 	origin.free()
 	I18n.use("en")

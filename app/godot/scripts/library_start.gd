@@ -34,7 +34,7 @@ static func _draw_sources(menu: Node3D) -> void:
 	var items := sources(menu)
 	for index in items.size():
 		var item: Dictionary = items[index]
-		item.icon = menu.NAV_ICONS[item.section]
+		item.icon = menu.source_icon(item.section)
 		var column := index % 3
 		var count := mini(3, items.size() - index + column)
 		var x := 0.135 + (column - (count - 1) * 0.5) * 0.438

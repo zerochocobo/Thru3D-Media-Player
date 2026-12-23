@@ -33,11 +33,19 @@ private class Session {
     val receiver = WindowsAirplay()
     var remote: WindowsRemote? = null
     var web: WindowsWeb? = null
+    var subtitles: WindowsSubtitles? = null
+    var library: WindowsLibrary? = null
+    var disc: WindowsDisc? = null
+    val voices = WindowsVoices()
     fun dispatch(q: JSONObject): JSONObject = when (val op = q.getString("op")) {
         "remote" -> (remote ?: WindowsRemote().also { remote=it }).dispatch(q)
         "web_events","web_resolve","web_status","web_cancel","web_open","web_opened","web_release" ->
             (web ?: WindowsWeb().also { web=it }).dispatch(q)
         "air_start","air_poll","air_stop" -> receiver.dispatch(q)
+        "subtitle_run","subtitle_poll","subtitle_cancel","subtitle_storage" ->
+            (subtitles ?: WindowsSubtitles().also { subtitles=it }).dispatch(q)
+        "library" -> (library ?: WindowsLibrary().also { library=it }).dispatch(q)
+        "disc_image" -> (disc ?: WindowsDisc().also { disc=it }).dispatch(q)
         "film" -> FilmSession().also { film = it }.init(q)
         "commit" -> film.commit(q)
         "srt" -> film.srt(q)
@@ -66,6 +74,8 @@ private class Session {
             if (q.has("source")) out.put("base",ClipExportName.base(q.getString("source"),q.getLong("start"),q.getLong("end")))
             out
         }
+        "voice_list","voice_rename","voice_delete","voice_save","voice_failed","voice_track","voice_scan","voice_frames","voice_manual",
+        "voice_trim","voice_captions","voice_sample","voice_lines" -> voices.dispatch(q)
         "capture_read" -> JSONObject().put("mode",CaptureFormat.read(Base64.getDecoder().decode(q.getString("prefix")).inputStream()))
         "archive_keys" -> archive.dispatch(q)
         "media" -> MediaSession.run(q)
@@ -112,7 +122,8 @@ fun main() {
             } catch (e: Detection) {
                 JSONObject().put("success",true).put("sample",Base64.getEncoder().encodeToString(e.sample)).toString()
             } catch (e: MediaServerFailure) {
-                JSONObject().put("error", e.code).put("status", e.httpStatus).toString()
+                JSONObject().put("error", e.code).put("status", e.httpStatus)
+                    .put("transport", MediaServerConnectTrace.transportCategory(e.transportError)).toString()
             } catch (_: Exception) { "{}" }
             reply(result.toByteArray(Charsets.UTF_8))
         }
@@ -120,6 +131,9 @@ fun main() {
         // The player closed the pipe.
     } finally {
         session.web?.close()
+        session.subtitles?.close()
+        session.library?.close()
+        session.disc?.close()
         session.remote?.close()
         session.receiver.close()
         session.player.close()

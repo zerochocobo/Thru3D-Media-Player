@@ -48,12 +48,17 @@ func run() -> void:
 	if not menu._adjust_rows.values().any(func(row): return row.key == "screen_distance"): menu._activate(Menu.SCREEN_PLACEMENT_GROUP)
 	var distance := row_for(menu, "screen_distance"); var size := row_for(menu, "screen_scale")
 	check(distance.has("nudges") and size.has("nudges"), "Distance and size carry − and +")
-	check(not row_for(menu, "screen_curve").has("nudges"), "Other sliders keep the full track")
+	menu._activate(Menu.SCREEN_SHAPE_GROUP)
+	var curve := row_for(menu, "screen_curve")
+	check(not curve.has("nudges"), "Other sliders keep the full track")
+	menu._activate(Menu.SCREEN_SHAPE_GROUP) # back
+	distance = row_for(menu, "screen_distance"); size = row_for(menu, "screen_scale")
 	for row in [distance, size]:
 		var track: Rect2 = row.button.rect
 		check(row.nudges[0].rect.end.x <= track.position.x and row.nudges[1].rect.position.x >= track.end.x, "Buttons sit clear of the track's hit area")
 		check(row.nudges[1].rect.end.x <= row.reset.rect.position.x, "+ sits clear of the reset")
-		check(near(row.nudges[0].rect.position.x, Menu.SLIDER_LEFT + 0.0025) and near(row.nudges[1].rect.end.x, Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH - 0.0025), "The row keeps the width of the other sliders")
+		var ends := Vector2(row.nudges[0].rect.position.x - curve.left, curve.left + curve.width - row.nudges[1].rect.end.x)
+		check(near(ends.x, ends.y) and ends.x >= 0.0 and ends.x < 0.008, "The row keeps the width of the other sliders")
 
 	press(menu, distance.nudges[1]); release(menu, distance.nudges[1])
 	check(near(state.screen_distance, 3.05) and commits == 1, "One press of + moves 5 cm and commits once")

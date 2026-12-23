@@ -159,6 +159,16 @@ static int mvc_copy(AVCodecContext *avctx, AVFrame *frame, const Edge264MvcFrame
     return 0;
 }
 
+/* A damaged access unit is consumed even when we report the error. The
+   pinned decoder only asks for a retry on AGAIN. Replaying a rejected NAL
+   indefinitely also prevents a player from reaching the next clean frame. */
+static int mvc_invalid_packet(MvcDecoder *s)
+{
+    av_packet_unref(s->packet);
+    s->next = 0;
+    return AVERROR_INVALIDDATA;
+}
+
 static int mvc_receive(AVCodecContext *avctx, AVFrame *frame)
 {
     MvcDecoder *s = avctx->priv_data;
@@ -208,7 +218,7 @@ static int mvc_receive(AVCodecContext *avctx, AVFrame *frame)
             const uint8_t *data = av_packet_get_side_data(s->packet, AV_PKT_DATA_STRINGS_METADATA, &bytes);
             AVDictionary *tag = NULL;
             if (data && av_packet_unpack_dictionary(data, bytes, &tag) < 0) {
-                av_dict_free(&tag); return AVERROR_INVALIDDATA;
+                av_dict_free(&tag); return mvc_invalid_packet(s);
             }
             const AVDictionaryEntry *entry = av_dict_get(tag, "thru3d_mvc_clip", NULL, 0);
             int clip = s->clip < 0 ? 0 : s->clip;
@@ -216,15 +226,15 @@ static int mvc_receive(AVCodecContext *avctx, AVFrame *frame)
             if (entry) {
                 char *end;
                 long value = strtol(entry->value, &end, 10);
-                if (end == entry->value || *end || value < 0 || value >= 4096) { av_dict_free(&tag); return AVERROR_INVALIDDATA; }
+                if (end == entry->value || *end || value < 0 || value >= 4096) { av_dict_free(&tag); return mvc_invalid_packet(s); }
                 clip = value;
                 const AVDictionaryEntry *begin = av_dict_get(tag, "thru3d_mvc_start", NULL, 0);
                 const AVDictionaryEntry *finish = av_dict_get(tag, "thru3d_mvc_end", NULL, 0);
-                if (!begin || !finish) { av_dict_free(&tag); return AVERROR_INVALIDDATA; }
+                if (!begin || !finish) { av_dict_free(&tag); return mvc_invalid_packet(s); }
                 start = strtoll(begin->value, &end, 10);
-                if (end == begin->value || *end) { av_dict_free(&tag); return AVERROR_INVALIDDATA; }
+                if (end == begin->value || *end) { av_dict_free(&tag); return mvc_invalid_packet(s); }
                 end_time = strtoll(finish->value, &end, 10);
-                if (end == finish->value || *end || end_time <= start) { av_dict_free(&tag); return AVERROR_INVALIDDATA; }
+                if (end == finish->value || *end || end_time <= start) { av_dict_free(&tag); return mvc_invalid_packet(s); }
             }
             av_dict_free(&tag);
             if (s->clip >= 0 && clip != s->clip) {
@@ -241,12 +251,12 @@ static int mvc_receive(AVCodecContext *avctx, AVFrame *frame)
             return AVERROR(EAGAIN);
         size_t begin, end, next;
         if (s->length_size) {
-            if (s->next + s->length_size > s->packet->size) return AVERROR_INVALIDDATA;
+            if (s->next + s->length_size > s->packet->size) return mvc_invalid_packet(s);
             size_t length = 0;
             for (int i = 0; i < s->length_size; ++i)
                 length = (length << 8) | s->packet->data[s->next + i];
             begin = s->next + s->length_size;
-            if (!length || length > s->packet->size - begin) return AVERROR_INVALIDDATA;
+            if (!length || length > s->packet->size - begin) return mvc_invalid_packet(s);
             end = next = begin + length;
         } else {
         size_t offset = edge264mvc_find_start_code(s->packet->data + s->next, s->packet->size - s->next);
@@ -281,15 +291,22 @@ static int mvc_receive(AVCodecContext *avctx, AVFrame *frame)
         if (result == EDGE264MVC_AGAIN)
             continue;
         if (result == EDGE264MVC_CORRUPT ||
-            (result == EDGE264MVC_UNSUPPORTED && (s->packet->data[begin] & 31) < 24))
-            return AVERROR_INVALIDDATA;
+            (result == EDGE264MVC_UNSUPPORTED && nal_type < 24)) {
+            av_log(avctx, AV_LOG_VERBOSE, "MVC NAL rejected: type=%d size=%zu pts=%"PRId64
+                   " offset=%zu status=%d ready=%d\n", nal_type, end - begin,
+                   s->packet->pts, begin, result, s->recovery.ready);
+            return mvc_invalid_packet(s);
+        }
         if (result != EDGE264MVC_OK && result != EDGE264MVC_UNSUPPORTED)
             return AVERROR_EXTERNAL;
         if (result == EDGE264MVC_OK && !s->recovery.ready) {
             if (nal_type == 6 && !s->base_picture_seen) {
                 int count;
-                if (!mvc_recovery_sei(s->packet->data + begin + 1, end - begin - 1, &count))
-                    return AVERROR_INVALIDDATA;
+                if (!mvc_recovery_sei(s->packet->data + begin + 1, end - begin - 1, &count)) {
+                    av_log(avctx, AV_LOG_VERBOSE, "MVC invalid recovery SEI size=%zu pts=%"PRId64"\n",
+                           end - begin, s->packet->pts);
+                    return mvc_invalid_packet(s);
+                }
                 if (count >= 0) s->recovery.pending = count;
             } else if (nal_type == 1 || nal_type == 5) {
                 int number, mask, reference;

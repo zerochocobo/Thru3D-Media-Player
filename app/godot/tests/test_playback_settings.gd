@@ -59,6 +59,11 @@ func reset_shown(menu: Node3D, target: int) -> bool:
 	var reset := button(menu, target)
 	return reset.enabled and reset.node.visible
 
+## Opens a page of the screen tab, first leaving the one that is open.
+func page(menu: Node3D, target: int) -> bool:
+	if menu._expanded_screen_group in menu._group_headers and menu._expanded_screen_group != target and not click(menu, menu._expanded_screen_group): return false
+	return target == menu.SCREEN_PLACEMENT_GROUP or click(menu, target)
+
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var main := Main.new()
@@ -99,28 +104,29 @@ func _run() -> void:
 	check(menu._adjust_rows.size() == 2 and menu._adjust_rows[450].key == "screen_distance" and menu._adjust_rows[451].key == "screen_scale" and menu.text_snapshot().contains("Screen size"), "Screen opens on distance and size")
 	check(not menu.text_snapshot().contains("Audio track") and not menu.text_snapshot().contains("Subtitles") and not menu.text_snapshot().contains("3D depth"), "Screen panel contains no duplicate controls")
 	check(click(menu, Menu.SCREEN_SHAPE_GROUP) and menu._adjust_rows.size() == 2 and menu._adjust_rows[Menu.VIDEO_ASPECT_FACTOR].key == "video_aspect_factor" and menu._adjust_rows[Menu.SCREEN_CURVE_SLIDER].key == "screen_curve", "Shape replaces placement with ratio and curve")
-	check(click(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.size() == 1 and menu._adjust_rows.has(452), "Rotation replaces shape")
+	check(page(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.size() == 1 and menu._adjust_rows.has(452), "Rotation replaces shape")
 	check(not reset_shown(menu, Menu.ROTATION_RESET) and not click(menu, Menu.ROTATION_RESET), "Zero rotation hides and disables reset")
-	check(button(menu, Menu.GRIP_ROTATION_OFF).base_color == Menu.SELECTED, "Wrist rotation defaults off")
+	# One switch row: it carries the way out of its present state.
 	var grip_row: Rect2 = button(menu, Menu.GRIP_ROTATION_ON).rect
+	check(not menu._buttons.any(func(row): return row.target == Menu.GRIP_ROTATION_OFF), "Wrist rotation defaults off")
 	check(grip_row.end.y < button(menu, Menu.ROTATION_PRESET).rect.position.y and grip_row.position.y > button(menu, Menu.MIRROR_RESET).rect.end.y, "Wrist rotation sits between the presets and flip controls")
 	for language in ["zh", "zh_Hant", "ja", "en"]:
 		Menu.I18n.use(language); menu.refresh()
 		var title := Menu.I18n.t(Menu.GRIP_ROTATION_TITLE)
-		check(menu.text_snapshot().contains(title) and menu.text_width(title, Menu.TEXT_BODY) < button(menu, Menu.GRIP_ROTATION_OFF).rect.position.x + 0.49, "Wrist title clears the buttons in " + language)
-		check(menu.text_width(Menu.I18n.t("Screen rotation"), Menu.TEXT_BODY) < button(menu, Menu.ROTATION_RESET).rect.position.x + 0.49, "Screen rotation title clears Straighten in " + language)
-		check(menu._adjust_rows[452].label.position.x - menu.text_width("+179.9°", Menu.TEXT_BODY) > button(menu, Menu.ROTATION_RESET).rect.end.x, "Fine rotation clears Straighten in " + language)
-	check(click(menu, Menu.GRIP_ROTATION_ON) and button(menu, Menu.GRIP_ROTATION_ON).base_color == Menu.SELECTED, "Enabling wrist rotation immediately highlights On")
+		check(menu.text_snapshot().contains(title) and menu.text_width(title, Menu.TEXT_BODY) < button(menu, Menu.GRIP_ROTATION_ON).rect.size.x - 0.14, "Wrist title clears the switch in " + language)
+		check(menu.text_width(Menu.I18n.t("Screen rotation"), Menu.TEXT_BODY) < menu._adjust_rows[452].left + 0.51, "Screen rotation title clears its track in " + language)
+		check(menu._adjust_rows[452].label.position.x < button(menu, Menu.ROTATION_RESET).rect.position.x, "Fine rotation clears Straighten in " + language)
+	check(click(menu, Menu.GRIP_ROTATION_ON) and main._menu_state().grip_rotation and not button(menu, Menu.GRIP_ROTATION_OFF).is_empty(), "Enabling wrist rotation turns its switch at once")
 	var grip_saved := ConfigFile.new()
 	check(grip_saved.load(main.settings_path) == OK and grip_saved.get_value("ui", "grip_rotation", false), "Wrist rotation is saved as a shared preference")
 	video.set_wrist_tilt(-0.26)
 	menu.refresh_values()
 	check(menu._adjust_rows[452].label.text == "-0.3°" and is_equal_approx(video.screen_rotation, -0.26), "Only the rotation caption rounds to tenths")
-	check(click(menu, Menu.GRIP_ROTATION_OFF) and button(menu, Menu.GRIP_ROTATION_OFF).base_color == Menu.SELECTED, "Wrist rotation can be disabled from the same row")
+	check(click(menu, Menu.GRIP_ROTATION_OFF) and not main._menu_state().grip_rotation, "Wrist rotation can be disabled from the same row")
 	video.set_screen_rotation(0)
 	menu.refresh_values()
 	# Screen size spans 5-3000% on the presets' slider scale.
-	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to placement to adjust screen size")
+	check(page(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to placement to adjust screen size")
 	var lowest: float = Video.SCALE_LIMITS.x * 100
 	var highest: float = Video.SCALE_LIMITS.y * 100
 	for scale in [Video.SCALE_LIMITS.x, 1.5, 3.0, Video.SCALE_LIMITS.y]:
@@ -139,7 +145,7 @@ func _run() -> void:
 	check(is_equal_approx(video.screen_scale, Video.SCALE_LIMITS.y) and is_equal_approx(video._flat.size.x / video._flat.size.y, 16.0 / 9), "Maximum screen size preserves aspect")
 	size_row = menu._adjust_rows[451]
 	check(size_row.label.text == "%d%%" % roundi(highest) and is_equal_approx(size_row.knob.position.x, size_row.left + size_row.width), "Maximum drag displays the highest size at the end")
-	check(click(menu, Menu.SCREEN_ROTATION_GROUP), "Return to rotation to adjust the picture")
+	check(page(menu, Menu.SCREEN_ROTATION_GROUP), "Return to rotation to adjust the picture")
 	drag(menu, 452, 0.75)
 	check(video.screen_rotation == 90 and absf(video.panel.global_basis.x.y) > 0.99, "Rotation slider reaches clockwise 90 degrees")
 	check(menu._adjust_rows[452].label.text == "+90°", "Whole-degree labels retain their compact format")
@@ -211,9 +217,10 @@ func _run() -> void:
 	video.geometry = 1
 	video._apply_geometry()
 	menu.refresh()
-	check(not menu._adjust_rows.has(454) and menu._buttons.any(func(button): return button.target == menu.ALPHA_GROUP), "Alpha settings start folded under their header")
+	check(not menu._adjust_rows.has(454) and menu._buttons.any(func(button): return button.target == menu.ALPHA_GROUP), "Alpha settings have a tab of their own")
 	menu._activate(menu.ALPHA_GROUP)
-	check(menu._adjust_rows.has(454) and menu._adjust_rows.has(455) and menu._adjust_rows.has(456) and menu._adjust_rows[454].label.text == "40 FPS", "The Alpha header unfolds frame rate, feather and edge shrink")
+	check(menu._adjust_rows.has(455) and menu._adjust_rows.has(456), "The Alpha tab opens on feather and edge shrink")
+	check(click(menu, menu.ALPHA_TUNING) and menu._adjust_rows.has(454) and menu._adjust_rows[454].label.text == "40 FPS", "Its frame rate is one page further")
 	drag(menu, 454, 1.0)
 	check(host.alpha_fps.back() == 60 and main._menu_state().alpha_fps == 60 and menu._adjust_rows[454].label.text == "60 FPS", "Alpha frame rate reaches the bridge while dragging")
 	drag(menu, 454, 0.0)
@@ -225,6 +232,7 @@ func _run() -> void:
 	video._apply_geometry()
 	video.stereo_sbs = true
 	menu.refresh()
+	check(click(menu, Menu.ALPHA_TUNING) and click(menu, Menu.PLAYBACK_SETTINGS), "The frame-rate page leads back to the tabs")
 	check(click(menu, Menu.SETTINGS_TILE + Menu.OPERATIONS[1].find("stereo_view")) and menu._adjustment == "stereo_view"
 		and menu._buttons.any(func(b): return b.target == Menu.EYE_SWAP and b.enabled), "Flat native stereo retains accessible eye-order control")
 	check(click(menu, 400) and menu._adjustment.is_empty(), "Eye-order panel returns to video settings")
@@ -234,7 +242,7 @@ func _run() -> void:
 	check(click(menu, 110) and menu._subtitle_open and menu._subtitle_appearance_open, "Selected subtitles open on their appearance")
 	check(menu.choices.sliders.size() == 2 and menu.text_snapshot().contains("Auto-load subtitles"), "Flat CC opens on sync and size with automatic loading")
 	check(click(menu, Menu.SUBTITLE_PLACEMENT) and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_flat_position"), "Flat position is reachable by ray")
-	check(click(menu, Menu.SUBTITLE_COLORS) and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_transparency"), "Color section provides transparency")
+	check(click(menu, Menu.SUBTITLE_PLACEMENT) and click(menu, Menu.SUBTITLE_COLORS) and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_transparency"), "Color section provides transparency")
 	video.subtitles.select(2)
 	menu.refresh()
 	check(menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_pgs_tint") and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS replaces text samples with tint controls")
@@ -242,8 +250,8 @@ func _run() -> void:
 	menu.refresh()
 	check(menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "Text controls return despite PGS also being listed")
 	var saved_size: float = video.subtitle_size
-	check(click(menu, Menu.SUBTITLE_APPEARANCE) and menu.choices.sliders.is_empty() and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style") and video.subtitle_size == saved_size, "Collapsing hides all appearance controls without resetting settings")
-	check(click(menu, Menu.SUBTITLE_APPEARANCE) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_COLORS and menu.choices.sliders.size() == 1, "Ray reopens appearance without closing subtitle selection")
+	check(click(menu, Menu.SUBTITLE_COLORS) and menu._subtitle_section == Menu.SUBTITLE_COMMON and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style") and video.subtitle_size == saved_size, "Leaving the page resets nothing")
+	check(click(menu, Menu.SUBTITLE_COLORS) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_COLORS and menu.choices.sliders.size() == 1, "Colors open again on their own page")
 	check(click(menu, 110) and click(menu, 110) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_COLORS and menu.choices.sliders.size() == 1, "Reopening subtitles restores the last detail group")
 	check(click(menu, Menu.SUBTITLE_AUTO) and not video.subtitle_auto_load and menu._subtitle_open, "Automatic-loading switch is wired to the player")
 	stored.load(main.settings_path)
@@ -267,8 +275,7 @@ func _run() -> void:
 	library.setting_previewed.connect(main._on_playback_adjustment)
 	root.add_child(library)
 	library.toggle(); library.section = Library.Section.SETTINGS; library.tab = Library.VIDEO_TAB; library.refresh()
-	library._choose(library.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
-	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "appearance")[0])
+	library.open_settings_page("subtitles")
 	check(library.rows.filter(func(row): return row.get("key", "") == "subtitle_size")[0].value == video.subtitle_size * 100, "Expanded global size reflects playback's current value")
 	main._on_setting_changed("subtitle_size", 125)
 	main._on_setting_changed("subtitle_eye", 1)
@@ -281,6 +288,7 @@ func _run() -> void:
 	main._on_setting_changed("subtitle_pop_out", 60.0)
 	main._on_player_setting("subtitle_eye", 2)
 	check(video.subtitle_size == 1.25 and main._menu_state().subtitle_size == 125 and main._library_settings().subtitle_size == 125, "Global and playback size agree")
+	library._set_scroll(library.rows.find_custom(func(row): return row.get("key") == "subtitle_style"))
 	for preset in Style.PRESETS:
 		library.refresh()
 		var target := -1
@@ -309,8 +317,10 @@ func _run() -> void:
 	check(video.narration.line == 1, "Display line selection leaves narration independent")
 	menu.refresh()
 	if not menu._subtitle_appearance_open: click(menu, Menu.SUBTITLE_APPEARANCE)
-	check(click(menu, Menu.SUBTITLE_COMMON), "Return to common subtitle adjustments")
+	check((menu._subtitle_section == Menu.SUBTITLE_COMMON or click(menu, menu._subtitle_section)), "Return to common subtitle adjustments")
 	line_target = -1
+	for id in menu.choices.targets.keys():
+		if menu.choices.targets[id].get("key") == "subtitle_line" and menu.choices.targets[id].kind == "open": click(menu, id); break
 	for id in menu.choices.targets:
 		if menu.choices.targets[id].get("key") == "subtitle_line" and menu.choices.targets[id].get("value") == 1: line_target = id
 	check(click(menu, line_target) and video.subtitle_line == 1 and main._library_settings().subtitle_line == 1, "Playback ray chooses first display line and updates global state")

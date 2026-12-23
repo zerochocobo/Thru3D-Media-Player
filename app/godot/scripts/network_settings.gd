@@ -57,7 +57,7 @@ func rows() -> Array[Dictionary]:
 	var result: Array[Dictionary] = [{"title": "Wi-Fi" if wifi else I18n.t("Network status"), "detail": connection,
 		"icon": "refresh", "tip": "Refresh", "network_link": true}]
 	if menu.web_browser.supported():
-		result.append({"title": I18n.t("Test internet speed"), "icon": "globe", "speed_test": true, "tip": menu.SPEED_TEST_TIP})
+		result.append({"title": I18n.t("Test internet speed"), "icon": "external_link", "speed_test": true, "tip": menu.SPEED_TEST_TIP})
 	if not Methods.supports(menu.platform, "network_proxy_settings"):
 		result.append({"title": I18n.t("Headset only"), "icon": "info", "enabled": false})
 		return result
@@ -70,13 +70,12 @@ func rows() -> Array[Dictionary]:
 	if restart_required: result.append({"title": I18n.t(RESTART_NOTICE), "icon": "refresh", "restart_notice": true, "enabled": false})
 	_add_proxy(result, "browser")
 	_add_proxy(result, "playback")
-	result.append(menu._general_settings_group("proxy", "Advanced settings"))
-	if menu._general_settings_expanded.has("proxy"):
-		var lan: Dictionary = menu._choice_row("Bypass LAN", "proxy_bypass_lan", _draft.bypass_lan,
-			[{"value": true, "label": "On"}, {"value": false, "label": "Off"}], false, _errors.get("bypass_lan", ""))
-		lan.info = LAN_INFO
-		result.append(lan)
-		result.append(_field("bypass_hosts", "Bypass list", BYPASS_INFO))
+	result.append(menu._section_row("Advanced settings"))
+	var lan: Dictionary = menu._choice_row("Bypass LAN", "proxy_bypass_lan", _draft.bypass_lan,
+		[{"value": true, "label": "On"}, {"value": false, "label": "Off"}], false, _errors.get("bypass_lan", ""))
+	lan.info = LAN_INFO
+	result.append(lan)
+	result.append(_field("bypass_hosts", "Bypass list", BYPASS_INFO))
 	return result
 
 func _add_proxy(result: Array[Dictionary], scope: String) -> void:

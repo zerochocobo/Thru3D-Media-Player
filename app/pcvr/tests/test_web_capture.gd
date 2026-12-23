@@ -21,6 +21,7 @@ func check(ok: bool,label: String) -> void:
 class FakeDriver extends RefCounted:
 	var hold := 0
 	var empty := 0
+	var refuse := 0
 	var calls := 0
 	func browser_pixels(window: int,_pid: int,w: int,h: int,_tag: int) -> PackedByteArray:
 		if window==0: return PackedByteArray()
@@ -29,6 +30,7 @@ class FakeDriver extends RefCounted:
 			OS.delay_msec(hold)
 			hold = 0
 		if calls<=empty: return PackedByteArray()
+		if refuse>0: return PackedByteArray([refuse])
 		var pixels := PackedByteArray()
 		pixels.resize(w*h*4)
 		pixels.fill(calls%251)
@@ -113,6 +115,20 @@ func fallback_rules() -> void:
 		capture.accept(reply.call(false))
 		OS.delay_msec(4)
 	check(capture.covers()==3,"Window frames replace previews again")
+	for code in [4,3]:
+		fake.refuse = code
+		start = Time.get_ticks_msec()
+		while capture.disabled!=3 and Time.get_ticks_msec()-start<2000:
+			capture.accept(reply.call(false))
+			OS.delay_msec(4)
+		check(capture.disabled==3 and capture.covers()==-1,"A refused window falls back to previews")
+		fake.refuse = 0
+		start = Time.get_ticks_msec()
+		while capture.covers()!=3 and Time.get_ticks_msec()-start<(4000 if code==4 else 6000):
+			jpeg.fill(Color8(fake.calls%251,fake.calls%251,fake.calls%251,fake.calls%251))
+			capture.accept(reply.call(true))
+			OS.delay_msec(4)
+		check(capture.covers()==(3 if code==4 else -1),"Refused for a moment: tried again" if code==4 else "Not supported here: not tried again")
 	capture.stop()
 
 func _initialize() -> void:
@@ -209,7 +225,7 @@ func run() -> void:
 	web.action("navigate",url)
 	var first := await until(func(): return web.state.get("title")=="Moving" and web.frame!=null,20000)
 	check(first>=0,"First page pixels")
-	var cold := await window_after(0,8000)
+	var cold := await window_after(0,15000) # previews carry the page meanwhile
 	check(cold>=0,"Verified window capture starts")
 	var active := await rate(2.0)
 	uploads.sort()

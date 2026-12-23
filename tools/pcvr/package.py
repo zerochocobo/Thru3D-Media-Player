@@ -40,10 +40,10 @@ def check(names, mode):
         required.update({"data/release_notes.json", "pcvr/main.tscn.remap", "pcvr/start.gdc", "pcvr/portable.gdc", "pcvr/main.gdc", "pcvr/video.gdc", "pcvr/airplay.gdc", "pcvr/remote.gdc",
                          "pcvr/display.gdc", "pcvr/library.gdc", "pcvr/captions.gdc", "pcvr/files.gdc",
                          "pcvr/network.gdc", "pcvr/sources.gdc", "pcvr/account_panel.gdc", "pcvr/cloud.gdc",
-                         "pcvr/file_operations.gdc", "pcvr/inference.gdc", "pcvr/film_tasks.gdc", "pcvr/vault.gdc", "pcvr/services.gdc", "pcvr/platform_services.gdc", "pcvr/move_store.gdc", "pcvr/music_preview.gdc", "pcvr/reader.gdc", "pcvr/local_thumbnail.gdc", "pcvr/capture.gdc", "pcvr/picture.gdc", "pcvr/picture_glsl.gdc", "pcvr/scene_cache.gdc", "pcvr/texture_binding.gdc", "pcvr/vision.gdc", "pcvr/speech.gdc", "pcvr/language_packs.gdc", "pcvr/dual_captions.gdc", "pcvr/photo.gdc",
+                         "pcvr/file_operations.gdc", "pcvr/inference.gdc", "pcvr/film_tasks.gdc", "pcvr/vault.gdc", "pcvr/services.gdc", "pcvr/subtitle_store.gdc", "pcvr/platform_services.gdc", "pcvr/move_store.gdc", "pcvr/music_preview.gdc", "pcvr/reader.gdc", "pcvr/pdf.gdc", "pcvr/comic.gdc", "pcvr/comic_voice.gdc", "pcvr/local_thumbnail.gdc", "pcvr/capture.gdc", "pcvr/picture.gdc", "pcvr/picture_glsl.gdc", "pcvr/scene_cache.gdc", "pcvr/texture_binding.gdc", "pcvr/vision.gdc", "pcvr/speech.gdc", "pcvr/language_packs.gdc", "pcvr/dual_captions.gdc", "pcvr/photo.gdc",
                          "pcvr/player_menu.gdc", "pcvr/capabilities.gdc", "pcvr/rooms.gdc", "pcvr/volume.gdc", "pcvr/music_decode.gdc",
-                         "pcvr/read_aloud.gdc", "pcvr/web.gdc", "pcvr/web_surface.gdc", "pcvr/disc.gdc",
-                         "pcvr/protected_file.gdc", "pcvr/device.gdc", "pcvr/panorama.gdc", "scripts/main.gdc"})
+                         "pcvr/read_aloud.gdc", "pcvr/voice_lab.gdc", "pcvr/voice_helper.gdc", "pcvr/web.gdc", "pcvr/web_surface.gdc", "pcvr/disc.gdc",
+                         "pcvr/protected_file.gdc", "pcvr/device.gdc", "pcvr/panorama.gdc", "pcvr/photo_codec.gdc", "pcvr/motion.gdc", "pcvr/panorama_depth.gdc", "pcvr/photo_splat.gdc", "scripts/main.gdc"})
     if mode == "Probe":
         required.update({"pcvr_tests/xr_probe.tscn.remap", "pcvr_tests/xr_probe.gdc"})
     if required - names:

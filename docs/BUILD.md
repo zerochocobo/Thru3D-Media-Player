@@ -224,7 +224,7 @@ For the shared OpenXR build, `tools/environment/prepare_yvr_openxr.py` obtains t
 
 ## Testing the playback layout
 
-Release uses the classic layout. Debug builds expose the modern layout in Settings → Display and allow editing the playback toolbar. Release hides both controls and preserves the saved preferences. The shared scripts under `app/godot/scripts/modern_ui/` are required when loading the project.
+Debug and Release both default to Classic. Select **Modern (Beta)** in Settings → Display → UI layout to customize the playback toolbar. Switching back to Classic keeps the saved toolbar configuration. Both layouts require the scripts in `app/godot/scripts/modern_ui/`.
 
 With the Godot desktop engine, Windows release template and external project resources in place, run `tools/Test-GodotBuildGate.ps1 -Gate second_ui` to check both build types.
 

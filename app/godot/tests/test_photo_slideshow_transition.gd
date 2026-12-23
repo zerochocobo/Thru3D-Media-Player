@@ -36,6 +36,55 @@ func advance(photo: Node3D, effect: String) -> void:
 	check(photo.navigate(1), "Production next-image accepts " + effect)
 	photo.autoplay.advancing = false
 
+func converted(photo: Node3D) -> Dictionary:
+	var near := Image.create(8, 8, false, Image.FORMAT_RF); near.fill(Color(0.5, 0, 0))
+	var pair := Image.create(640, 200, false, Image.FORMAT_RGBA8); pair.fill(Color.BLUE)
+	return {"image": near, "rect": Vector4(0, 0, 1, 1), "stereo_image": pair, "strength": photo.depth_strength, "rotation": 0,
+		"convergence": photo.DepthPosition.convergence(photo.depth_position)}
+
+## The viewer's own 2D to 3D switch sweeps the 3D picture in; automatic 3D and switching off do not.
+func conversions() -> void:
+	var photo := make_photo()
+	var size: Vector2 = photo._flat.size
+	var pose: Transform3D = photo.panel.transform
+	check(photo.set_depth_by_hand(true) and photo.depth_requested and not photo.slideshow.busy(), "The flat picture stays while its 3D is prepared")
+	photo._finish_depth(10, converted(photo), false)
+	check(photo.depth_enabled and photo.slideshow.fading and photo.slideshow.effect == "sweep", "The finished 3D picture sweeps in")
+	check(photo.material.get_shader_parameter("slideshow_style") == 3 and photo.material.get_shader_parameter("photo_stereo") \
+		and photo.material.get_shader_parameter("slideshow_old_layout") == 0 and photo.material.get_shader_parameter("slideshow_old_texture") == photo._texture, "It replaces the flat picture itself")
+	photo.slideshow.tick(4.0)
+	check(photo.slideshow.fading and photo.material.get_shader_parameter("slideshow_mix") < 0.05, "A stalled frame cannot skip the sweep")
+	var steps := 1
+	while photo.slideshow.fading and steps < 200: photo.slideshow.tick(1.0 / 60.0); steps += 1
+	check(steps in range(50, 62), "The sweep takes about a second: %d" % steps)
+	photo._process(0.0)
+	check(not photo.slideshow.locked() and photo._flat.size.is_equal_approx(size) and photo.panel.transform.is_equal_approx(pose), "Nothing moved or resized")
+	check(photo.set_depth_by_hand(false) and not photo.depth_enabled and not photo.slideshow.busy(), "Switching 3D off is immediate")
+	check(photo.set_depth_by_hand(true) and photo.depth_enabled and photo.slideshow.fading, "A kept conversion sweeps in at once")
+	photo.slideshow.finish(); photo.slideshow.clear(true)
+	photo.free()
+
+	photo = make_photo()
+	photo.set_depth(true)
+	photo._finish_depth(10, converted(photo), false)
+	check(photo.depth_enabled and not photo.slideshow.busy(), "Automatic 3D does not sweep")
+	photo.free()
+
+	photo = make_photo()
+	photo.depth_sweep = false
+	photo.set_depth_by_hand(true)
+	photo._finish_depth(10, converted(photo), false)
+	check(photo.depth_enabled and not photo.slideshow.busy(), "With the sweep-in turned off the 3D picture takes over at once")
+	photo.set_depth_by_hand(false)
+	check(photo.set_depth_by_hand(true) and photo.depth_enabled and not photo.slideshow.busy(), "Also when its conversion is at hand")
+	photo.free()
+
+	photo = make_photo()
+	photo.set_depth_by_hand(true)
+	photo._finish_depth(10, {}, false)
+	check(not photo.depth_enabled and not photo.slideshow.busy() and not photo.slideshow.locked(), "A failed conversion leaves the flat picture alone")
+	photo.free()
+
 func accept(photo: Node3D, dimensions := Vector2i(200, 320), instant := false, pixels: Image = null) -> void:
 	if pixels == null:
 		pixels = Image.create(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8); pixels.fill(Color.BLUE)
@@ -97,6 +146,7 @@ func behavior_checks() -> void:
 	sliding.navigate(1)
 	check(not sliding.slideshow.locked() and sliding._transition_active and sliding.placeholder_visible(), "Manual slide keeps its original movement")
 	sliding.free()
+	conversions()
 	for effect in ["wipe", "depth"]:
 		var swept := make_photo()
 		advance(swept, effect); accept(swept, Vector2i(320,200))

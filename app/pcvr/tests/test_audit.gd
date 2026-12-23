@@ -41,12 +41,17 @@ func run() -> void:
 	ui.use(previous)
 	var files: Node = app.video.sources
 	var sample_layout := preload("res://scripts/media_naming.gd").from_metadata("demo_FS3D.mp4",{})
-	app.video._pc_check_stereo("demo_FS3D.mp4",sample_layout)
-	check(sample_layout.has("stereo") and not sample_layout.stereo and app.video._pc_caption_until>0,"FS3D is not side-by-side")
-	app.video._pc_check_stereo("demo_MV-HEVC.mp4",{})
-	check(app.video._pc_caption_until>0,"Named MV-HEVC warning")
-	app.video._pc_check_stereo("movie.mp4",{})
+	app.video._pc_check_stereo(sample_layout)
+	check(sample_layout.has("stereo") and not sample_layout.stereo and app.video._pc_caption_until==0,"One eye at a time is not side-by-side")
+	var views_shown: Texture2D = app.video._desktop_texture
+	app.video._desktop_texture = ImageTexture.new()
+	app.video._desktop_texture.set_meta("pcvr_stereo",{"refused":"interlaced"})
+	app.video._pc_check_stereo({})
+	check(app.video._pc_caption_until>0,"Says that two coded views stay unpaired")
+	app.video._desktop_texture.set_meta("pcvr_stereo",{})
+	app.video._pc_check_stereo({})
 	check(app.video._pc_caption_until==0,"Next clip resets format warning")
+	app.video._desktop_texture = views_shown
 	var listed := {"stamp":"test"}
 	var ticket := "smb://demo/share/movie.mp4"
 	files._shares[ticket] = listed
@@ -94,7 +99,6 @@ func run() -> void:
 	check(browser.textures.has(prefix+"0") and not browser.textures.has(prefix+"2"),"One poster upload per frame")
 	await process_frame
 	check(browser.textures.has(prefix+"2") and not browser.textures.has(prefix+"1") and menu._poster_uploads.is_empty(),"Stale poster skipped")
-	menu._diagnostic_expanded = true
 	var rows: Array = menu._diagnostic_rows({})
 	check(rows.any(func(row):return row.get("setting")==["diagnostic_log","save"]),"Report save action")
 	check(menu.ToolCards.ITEMS.any(func(card):return card.kind=="pc"),"Remote card")

@@ -99,6 +99,7 @@ func _init() -> void:
 		entry("web_rotate_left", "Rotate counterclockwise", "web", []),
 		entry("web_rotate_right", "Rotate clockwise", "web", []),
 		entry("mirror_video", "Flip horizontally", "video_flat", []),
+		entry("mirror_immersive", "Flip horizontally", "video_immersive", []),
 		entry("mirror_photo", "Flip horizontally", "photo", []),
 		entry("space_lock_toggle", "Toggle space lock", "video_immersive", [])]
 

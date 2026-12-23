@@ -274,6 +274,14 @@ static func _site_icon_readable(ink: Color) -> bool:
 		if _contrast(ink, color(role)) < 3.0: return false
 	return true
 
+## [ink] itself while it reads on [fill], else moved towards the clearer of the two text colours just far enough.
+static func ink_on(ink: Color, fill: Color, ratio: float) -> Color:
+	ratio /= maxf(ink.a * ink.a, 0.3) # A translucent ink has to stand out more.
+	if _contrast(ink, fill) >= ratio: return ink
+	var end := color("text") if _contrast(color("text"), fill) >= _contrast(color("primary_ink"), fill) else color("primary_ink")
+	if _contrast(end, fill) <= _contrast(ink, fill): return ink
+	return Color(Custom.fit(Color(ink, 1.0), [fill], Color(end, 1.0), ratio), ink.a)
+
 static func _contrast(first: Color, second: Color) -> float:
 	var a := first.srgb_to_linear(); var b := second.srgb_to_linear()
 	var left := a.r * 0.2126 + a.g * 0.7152 + a.b * 0.0722

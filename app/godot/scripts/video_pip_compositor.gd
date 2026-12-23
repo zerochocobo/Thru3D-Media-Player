@@ -110,8 +110,7 @@ func _surface_extras(origin: Node3D, occupied: int) -> Array:
 	if not direct_compatible(): fallback = "surface_sampling"; return []
 	if size != Vector2i.ZERO or main_size != Vector2i.ZERO: release()
 	if not _prepare_surface_mask(): return _fail_surface()
-	var image := Vector2(float(video.media.playback.get("layer_surface_width", Layer.SURFACE_SIZE)),
-		float(video.media.playback.get("layer_surface_height", Layer.SURFACE_SIZE)))
+	var image: Vector2 = video.layer_surface_size()
 	var source: PackedFloat32Array = layer.layer_values(video, origin, Layer.SURFACE, image)
 	var required := 0
 	for window in manager.video_windows(): required += window_eyes(window) * 2

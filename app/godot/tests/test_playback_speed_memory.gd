@@ -32,7 +32,7 @@ func click(menu: Node3D, target: int) -> bool:
 func drag(menu: Node3D, target: int, fraction: float) -> void:
 	var button: Dictionary = menu._buttons.filter(func(row): return row.target == target)[0]
 	var surface: Node3D = menu._input_surface(target)
-	var point := Vector3(menu.SLIDER_LEFT + menu.SLIDER_WIDTH * fraction, button.rect.get_center().y, 1)
+	var point := Vector3(menu._adjust_rows[target].left + menu._adjust_rows[target].width * fraction, button.rect.get_center().y, 1)
 	menu.press_pointer("right", surface.to_global(point), -surface.global_basis.z, true)
 	menu.release_pointer("right", surface.to_global(point), -surface.global_basis.z, true)
 

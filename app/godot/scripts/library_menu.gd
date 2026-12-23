@@ -8,14 +8,14 @@ const Distribution := preload("res://scripts/distribution_channel.gd")
 
 signal chosen(uri: String, title: String)
 signal experience_opened(version: int)
+signal experience_used(samples: Array)
 const Experience := preload("res://scripts/builtin_experience.gd")
 const StartPage := preload("res://scripts/library_start.gd")
 var _start_waiting := {}
 var experience := Experience.new()
 var experience_seen_version := 0
-var _guide_experience_visit := false
+var experience_tried: Array = []
 var _return_to_experience := false
-var _sample_hint := {}
 signal browser_opened
 signal cast_requested(action: String)
 var cast_state := {}
@@ -164,6 +164,7 @@ const DepthBackend := preload("res://scripts/depth_backend.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
+const DepthSweep := preload("res://scripts/depth_sweep.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
 var choices := ChoiceFields.new(self)
@@ -190,20 +191,31 @@ const VIDEO_TAB := 0
 const SUBTITLES_TAB := 1
 const BACKGROUND_TAB := 2
 const ABOUT_TAB := 3
-const ABOUT_HOME := 36
 const WHATS_NEW := 37
 const VersionHistory := preload("res://scripts/version_history.gd")
 var unread_from := ""
 var release_notes := preload("res://scripts/release_notes_dialog.gd").new()
-enum AboutPage { HOME, DEV_BUILDS, CREDITS, LICENSES }
+## Settings are two levels deep: a tab, and the pages it links to. A page takes the place of the tabs
+## with a back key and its title, so nothing unfolds between rows and Back always means one step up.
+## Tools with a screen of their own (password book, voices, task list) open from a page as before.
 ## Optional development build links supplied by the distributor.
 var development_shares: Dictionary = {}
-const ABOUT_TITLES := ["", "Latest development builds", "Credits", "Open source licenses"]
-var _about_page: int = AboutPage.HOME
-var _video_settings_expanded := {}
-var _display_settings_expanded := {}
-var _subtitle_settings_expanded := ""
-var _general_settings_expanded := {}
+const SETTING_PAGES := {
+	"input": [GENERAL_TAB, "Keyboard and input methods"],
+	"files": [GENERAL_TAB, "File browsing and management"], "previews": [GENERAL_TAB, "Prefetch file previews"],
+	"privacy": [GENERAL_TAB, "Privacy settings"], "storage": [GENERAL_TAB, "Storage and cache"],
+	"report": [GENERAL_TAB, "Report a problem"],
+	"interface": [DISPLAY_TAB, "Interface and control bar"], "rendering": [DISPLAY_TAB, "Rendering and performance"],
+	"output": [VIDEO_TAB, "Picture quality and performance"], "depth": [VIDEO_TAB, "2D to 3D"],
+	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
+	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
+	"builds": [ABOUT_TAB, "Latest development builds"], "credits": [ABOUT_TAB, "Credits"],
+	"licenses": [ABOUT_TAB, "Open source licenses"]}
+var settings_page := ""
+## Where Back from [settings_page] leads: the tab, page and scroll it was opened from.
+var _settings_from := {}
+var _queue_from := 0.0             # where the page was when the subtitle task list opened over it
+var _settings_place := {}          # where Settings was last left, for this run
 ## VR subtitle distances (metres); the text keeps its angular size at any distance.
 const SubtitleDepth := preload("res://scripts/subtitle_depth.gd")
 const SubtitleStyle := preload("res://scripts/subtitle_style.gd")
@@ -279,9 +291,7 @@ const EDITOR_SYSTEM_KEYBOARD := 94
 const SIBLING_PREVIOUS := 95
 const SIBLING_NEXT := 96
 const EDITOR_REVEAL := 97
-const SWITCH_QUEST_MODE := 98
 const MUSIC_ENTRY_X := -0.48
-var quest_hybrid: Node
 var _usb_takeover_pending := false
 const USB_RECONNECT := "USB drive changed; open it again from Local files"
 const USB_BUSY_EJECT := "USB device is in use; eject it in system settings, then retry"
@@ -318,11 +328,11 @@ var section := Section.RECENT:
 		if section == Section.SMB and value != section: _cancel_smb_connect()
 		if value != section:
 			collections.choosing_source = false
-			_guide_experience_visit = false
 			_return_to_experience = false
 		section = value
 var tab := 0
 var scroll := 0.0                  # first visible line; fractional while moving, settles on a whole line
+var _choice_press := {}            # hand, y, scroll of a press that a settings control holds
 var _drag := {}                    # hand, target, start_y, start_scroll, moved, last, at_us, velocity
 var _fling := 0.0                  # lines per second left by a released drag
 var _stick_ms := -1000             # last thumbstick scroll; the list settles once the stick is released
@@ -450,6 +460,7 @@ func set_compact(value: bool, restore_playback: bool = false) -> void:
 	if value:
 		server_browser.sort_query.clear()
 		server_browser.detail_actions = ""
+	if section == Section.SETTINGS: _keep_settings_place()
 	var keep_current_visible := _current_file_visible()
 	var anchor := _position_to_restore.duplicate(true) if not _position_to_restore.is_empty() else capture_position()
 	# Closing the player returns to the list the film came from. Without a remembered one (cast,
@@ -633,7 +644,6 @@ func toggle() -> void:
 func dismiss() -> void:
 	_editor_revealed = false
 	collections.revealed = false
-	_guide_experience_visit = false
 	directory_music.cancel_selection()
 	if path_menu.open: path_menu.close()
 	thumbnail_prefetch.cancel()
@@ -649,11 +659,8 @@ func dismiss() -> void:
 	web_browser.close()
 	if voice_picker_mode: finish_voice_picker(); return
 	archives.hide()
-	cloud_pagination.settings_expanded = false
-	_video_settings_expanded.clear()
-	_display_settings_expanded.clear()
-	_subtitle_settings_expanded = ""
-	_general_settings_expanded.clear()
+	# The page stays for the next opening: a setting is often changed, looked at and changed again.
+	if section == Section.SETTINGS: _confirm = ""
 	file_actions.return_from_settings(false)
 	if voice_manager.opened: voice_manager.close()
 	_voice_drag.clear()
@@ -1023,8 +1030,16 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 			_activate_hit(voice_hit)
 		return true
 	if audio_preview_seek.press(hand, origin, direction, tracked): return true
-	if (section == Section.SETTINGS or (pc_setup and pc_setup.state == "apps")) and choices.press(hand, origin, direction, tracked):
-		_fling = 0.0; return true
+	# The page's own back button only closes an open list, as the B button does.
+	if tracked and _settings_list() and not choices.opened.is_empty() and int(ray_hit(origin, direction).get("target", NONE)) == BACK:
+		choices.reset(); refresh(); return true
+	if (section == Section.SETTINGS or _settings_list() or (pc_setup and pc_setup.state == "apps")) and choices.press(hand, origin, direction, tracked):
+		var start: Variant = _plane_point(origin, direction) if tracked else null
+		_choice_press = {"hand": hand, "y": float(start.y), "scroll": scroll} if start != null and _settings_list() and choices.opened.is_empty() else {}
+		# Catching a list in motion stops it; what happens to be under the ray stays as it is.
+		if absf(_fling) > 0.4 and not _choice_press.is_empty(): _scroll_from_choice(hand)
+		_fling = 0.0
+		return true
 	if account_panel.view == "web":
 		if not account_panel.web_hand.is_empty(): return true
 		var web_hit := ray_hit(origin, direction) if tracked else {}
@@ -1105,6 +1120,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	audio_preview_seek.move(hand, origin, direction, tracked)
 	collections.update_hover()
 	choices.update(hand, origin, direction, tracked)
+	_drag_from_choice(hand, origin, direction, tracked)
 	server_browser.gallery.move(hand, origin, direction, tracked)
 	if account_panel.web_hand == hand:
 		var point: Variant = account_panel.web_project(origin, direction) if tracked else null
@@ -1134,6 +1150,21 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		_drag.velocity = lerpf(float(_drag.velocity), (scroll - float(_drag.last)) / seconds, 0.5)
 		_drag.last = scroll
 		_drag.at_us = now
+
+## Switches and lists fill much of a settings page, so a press on one that moves along the page turns
+## into scrolling it. Sliders keep their ray.
+func _drag_from_choice(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	if _choice_press.get("hand", "") != hand: return
+	if choices.capture.get("hand", "") != hand or choices.capture.item.kind not in ["choose", "open"]: _choice_press = {}; return
+	var point: Variant = _plane_point(origin, direction) if tracked else null
+	if point == null or absf(float(point.y) - float(_choice_press.y)) < DRAG_START or _max_scroll() <= 0.0: return
+	_scroll_from_choice(hand)
+
+func _scroll_from_choice(hand: String) -> void:
+	choices.cancel(hand)
+	_drag = {"hand": hand, "target": NONE, "start_y": float(_choice_press.y), "start_scroll": float(_choice_press.scroll), "moved": true,
+		"last": scroll, "at_us": Time.get_ticks_usec(), "velocity": 0.0}
+	_choice_press = {}
 
 func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if release_notes.opened:
@@ -1456,7 +1487,7 @@ func _place_list() -> void:
 	var slots := _drawn_slots()
 	var recycled := _recycled()
 	var first := _first_line() * cols
-	_list.position.y = fraction * pitch
+	_list.position.y = fraction * pitch + _list_lead() * maxf(0.0, 1.0 - scroll)
 	# Only the list's planes (rows, their raised buttons and the scrollbar) move; the side column keeps its capture.
 	var moved: Array = [_list]
 	if is_instance_valid(_bar_thumb): moved.append(_bar_thumb)
@@ -1468,7 +1499,7 @@ func _place_list() -> void:
 			var slot := row_target - ROW_BASE
 			var index := first + (posmod(slot - first, slots) if recycled else slot)
 			var line := float(index / cols) - scroll
-			button.node.visible = line > -0.35 and line < last_line
+			button.node.visible = line > -0.35 and line < last_line and not button.node.get_meta("idle", false)
 			if is_instance_valid(_settings_scroll_hint) and button.node.visible:
 				last_row_bottom = minf(last_row_bottom, to_local(button.node.global_position).y - button.rect.size.y / 2)
 	if full:
@@ -1476,7 +1507,10 @@ func _place_list() -> void:
 		for child in _list.get_children():
 			if child.has_meta("list_plane_probe"): continue
 			var line := roundf((LIST_TOP - child.position.y) / pitch) - fraction
-			child.visible = line > -0.35 and line < last_line
+			child.visible = line > -0.35 and line < last_line and not child.get_meta("idle", false)
+			# A caption with nothing of its group in view yet only crowds the hint below the list.
+			if child.has_meta("settings_section") and child.visible and line >= last_line - 1.0:
+				child.visible = false; last_row_bottom -= pitch
 	collections.update_hover()
 	if is_instance_valid(_bar_thumb):
 		var span := _bar_span()
@@ -1571,16 +1605,82 @@ func _folder_header_inset() -> float:
 	if not archives.browsing and (subtitle_picker_mode or voice_picker_mode): return 0.0
 	return 0.11
 
+func source_icon(source: int) -> String: return NAV_ICONS[source]
+
+## Where the floating row under the board goes; [y] is this page's own place for it.
+func _footer_row_y(y: float) -> float:
+	return y
+
+## Left edge of a page title, the right edge of the folder tools, and the rule under both.
+## A media server's own pages use a larger board than the rest of the library.
+func _media_page() -> bool: return section == Section.MEDIA_SERVER and not archives.browsing and server_browser.focused()
+## Whether this page shows the sources; a media page keeps the column behind its menu key.
+func _sources_shown() -> bool: return server_browser.sources_open if _media_page() else true
+func _sources_key() -> bool: return true
+func _media_back_x() -> float: return -0.40
+## Left end and width of a media page's covers.
+func _media_span() -> Vector2: return Vector2(-0.53, 1.38)
+func _title_x() -> float: return -0.42
+func _back_x() -> float: return -0.52
+func _tools_right() -> float: return 0.845
+func _tools_y() -> float: return 0.445
+func _filter_right() -> float: return 0.789
+## Middle of a list row, and the left end of the row under the list.
+func _row_x() -> float: return 0.17
+func _footer_left() -> float: return -0.45
+## Previous, count and next of the pager.
+func _pager_slots() -> Vector3: return Vector3(-0.45, -0.27, -0.09)
+func _pager_needed(_pages: int) -> bool: return true
+## Restart (0) and exit (1) at the foot of the settings.
+func _session_action(slot: int) -> Rect2:
+	return Rect2(Vector2(0.10 if slot == 0 else 0.59, -0.515) - Vector2(0.21, 0.035), Vector2(0.42, 0.07))
+## Title of a page opened from another one, beside its back button.
+func _sub_title(text: String) -> void:
+	_label(text, Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
+## Title of a page that has no path; false leaves the page to draw its own.
+func _draw_page_title(_text: String) -> bool: return false
+## The name of an account or server form.
+func _form_title(text: String, y: float) -> void: _label(text, Vector3(0.13, y, 0.004), 24)
+## Layouts may restyle a drawn button or row; the classic one keeps what _button made.
+## [_captions]: what the button may say later, untranslated.
+func _style_action(_button: Dictionary, _captions: Array = []) -> void: pass
+func _style_tabs(_tabs: Array, _framed: bool = false) -> void: pass
+## Tools at the end of a media page's title.
+func _style_tools(_tools: Array[Dictionary]) -> void: pass
+## Buttons that end a line of a media page.
+func _align_end(_buttons_drawn: Array[Dictionary]) -> void: pass
+func _draw_account_form() -> void: account_panel.draw()
+func _loading_place() -> Vector2: return Vector2(-0.43 if cloud_accounts.has_hidden_switch() else 0.13, 0.444)
+## Middle of the toolbox, its column step and card width.
+func _tool_card_place() -> Vector3: return Vector3(0.13, 0.46, 0.434)
+func _group_filters(_filters: Array) -> void: pass
+func _scrollbar_x() -> float: return 0.835
+func _style_scrollbar(_button: Dictionary) -> void: pass
+## Line of the filters, the pager and the last actions on the board.
+func _foot_y() -> float: return -0.515
+func _draw_empty() -> Label3D:
+	var mark := _label("—", Vector3(0.19, 0.0, 0.004), 30, _list)
+	mark.set_meta("empty_list", true)
+	return mark
+func _draw_header_rule() -> void: _decoration(Vector2(1.28, 0.002), Vector2(0.19, 0.405), UiTheme.color("divider"))
+## Actions on the title's own row, at the pages that have no path.
+func _title_action(x: float) -> Vector2: return Vector2(x, 0.46)
+
+## Centre and size of settings tab [position] of [count].
+func _settings_tab(position: int, count: int) -> Rect2:
+	var size := Vector2(0.19, 0.07)
+	return Rect2(Vector2(.13 + (position - (count - 1) * .5) * .20, .46) - size * 0.5, size)
+
 ## Centre of the notice strip that floats above the board.
 func _notice_y(_height: float) -> float:
 	return 0.63
 
 func _action_position(x: float) -> Vector2:
-	if archives.browsing: return Vector2(x, 0.445)
+	if archives.browsing: return Vector2(x, _tools_y())
 	if browser_content():
 		# Eject, undo and lock sit between the third home tab and Clear history.
 		if section == Section.RECENT and x < 0.69: return Vector2(x - 0.11, _header_y())
-		return Vector2(x - 0.22, _header_y() if section == Section.RECENT else 0.445)
+		return Vector2(x - 0.22, _header_y() if section == Section.RECENT else _tools_y())
 	return Vector2(x, 0.46)
 
 func _cols() -> int:
@@ -1813,18 +1913,29 @@ func _page_chrome() -> Array:
 var _pager_nodes: Array = []
 func _draw_pager() -> void:
 	var buttons := _buttons.size(); var labels := _labels.size()
+	var slot := _pager_slots()
 	if not archives.browsing and section == Section.RECENT:
-		_button(RECENT_PREVIOUS, "‹", Vector2(-0.45, -0.515), Vector2(0.09, 0.07), _recent_page > 0)
-		_label("%d / %d" % [_recent_page + 1, _recent_page_count()], Vector3(-0.27, -0.515, 0.004), 18)
-		_button(RECENT_NEXT, "›", Vector2(-0.09, -0.515), Vector2(0.09, 0.07), _recent_page + 1 < _recent_page_count())
-	var cloud_page_y := -0.59 if file_actions.has_selection() or directory_music.selecting else -0.515
+		_button(RECENT_PREVIOUS, "‹", Vector2(slot.x, _foot_y()), Vector2(0.09, 0.07), _recent_page > 0)
+		_style_action(_buttons.back())
+		_label("%d / %d" % [_recent_page + 1, _recent_page_count()], Vector3(slot.y, _foot_y(), 0.004), 18)
+		_button(RECENT_NEXT, "›", Vector2(slot.z, _foot_y()), Vector2(0.09, 0.07), _recent_page + 1 < _recent_page_count())
+		_style_action(_buttons.back())
+	var cloud_page_y := -0.59 if file_actions.has_selection() or directory_music.selecting else _foot_y()
 	if not archives.browsing and section == Section.CLOUD and not _cloud_stack.is_empty() and not cloud_error.shows_notice():
 		if not subtitle_filter.draw_paging(cloud_page_y) and not cloud_pagination.draw_footer(cloud_page_y, false):
-			_button(CLOUD_PREVIOUS, "‹", Vector2(-0.45, cloud_page_y), Vector2(0.09, 0.07), not _cloud_busy and _cloud_page > 0)
+			_button(CLOUD_PREVIOUS, "‹", Vector2(slot.x, cloud_page_y), Vector2(0.09, 0.07), not _cloud_busy and _cloud_page > 0)
+			_style_action(_buttons.back())
 			var pages := str(maxi(_cloud_page + 1, maxi(1, ceili(float(_cloud_total) / _cloud_page_size)))) if _cloud_total >= 0 else ("…" if _cloud_next >= 0 else str(_cloud_page + 1))
-			_label("%d / %s" % [_cloud_page + 1, pages], Vector3(-0.27, cloud_page_y, 0.004), 18)
-			_button(CLOUD_NEXT, "›", Vector2(-0.09, cloud_page_y), Vector2(0.09, 0.07), not _cloud_busy and _cloud_next >= 0)
+			_label("%d / %s" % [_cloud_page + 1, pages], Vector3(slot.y, cloud_page_y, 0.004), 18)
+			_button(CLOUD_NEXT, "›", Vector2(slot.z, cloud_page_y), Vector2(0.09, 0.07), not _cloud_busy and _cloud_next >= 0)
+			_style_action(_buttons.back())
 	_pager_nodes = _buttons.slice(buttons).map(func(button): return button.node) + _labels.slice(labels)
+	if section == Section.RECENT: _show_recent_pager()
+
+## Hidden rather than absent while there is one page, so a switch of file type changes no layout.
+func _show_recent_pager() -> void:
+	var needed := _pager_needed(_recent_page_count())
+	for node in _pager_nodes: node.visible = needed
 
 func _redraw_pager() -> void:
 	var freed := {}
@@ -2006,7 +2117,7 @@ func _reflow_rows() -> bool:
 	# The list holds only its rows (the empty-list dash aside); anything else is not this layout's.
 	for node in _list.get_children():
 		if node.has_meta("list_plane_probe"): owned[node] = true
-	if _list.get_children().any(func(node): return not owned.has(node) and not (node is Label3D and node.text == "—")): return false
+	if _list.get_children().any(func(node): return not owned.has(node) and not node.has_meta("empty_list")): return false
 	# An empty list still holds its dash, which leads the new rows to the list's planes.
 	var sibling: Node3D = _row_records.values()[0].nodes[0] if not _row_records.is_empty() else null
 	if not sibling and _list.get_child_count() > 0: sibling = _list.get_child(0)
@@ -2075,7 +2186,7 @@ func _reflow_rows() -> bool:
 		_draw_recorded_row(index)
 		added.append_array(_row_records[index].nodes)
 	if rows.is_empty() and status.is_empty():
-		var empty := _label("—", Vector3(0.19, 0.0, 0.004), 30, _list)
+		var empty := _draw_empty()
 		empty.modulate = MUTED
 		added.append(empty)
 	set_meta("composition_adopting", false)
@@ -2113,14 +2224,17 @@ func _reflow_rows() -> bool:
 	_place_list()
 	return true
 
+func _bar_width() -> float: return 0.012
+func _bar_color() -> Color: return MUTED
 ## Scrollbar: the thumb shows position and length; pointing at the track jumps there.
 func _draw_scrollbar() -> void:
 	var top := _bar_span().x
 	var height := _bar_span().y
-	var bar_x := 0.925 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else 0.835
+	var bar_x := 0.925 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else _scrollbar_x()
 	_button(SCROLLBAR, "", Vector2(bar_x, top - height * 0.5), Vector2(0.04, height))
+	_style_scrollbar(_buttons.back())
 	var thumb := height * float(_lines()) / _line_count()
-	_bar_thumb = _decoration(Vector2(0.012, thumb), Vector2(bar_x, top - thumb * 0.5), MUTED)
+	_bar_thumb = _decoration(Vector2(_bar_width(), thumb), Vector2(bar_x, top - thumb * 0.5), _bar_color())
 	_bar_thumb.material_override.render_priority = 13
 
 ## Where row [index] sits in a recycled list, from the list's origin.
@@ -2137,6 +2251,7 @@ func _update_recent_pager() -> bool:
 	count[0].text = "%d / %d" % [_recent_page + 1, _recent_page_count()]
 	for button in arrows:
 		_set_button_enabled(button, _recent_page > 0 if button.target == RECENT_PREVIOUS else _recent_page + 1 < _recent_page_count())
+	_show_recent_pager()
 	_repainted(count + arrows.map(func(button): return button.node))
 	return true
 
@@ -2157,7 +2272,7 @@ func _update_highlights() -> void:
 	# Keep captions and selected/favorite ink stable; image cards leave their plate quiet.
 	var media := section == Section.MEDIA_SERVER
 	for button in _buttons:
-		if app_actions.is_action(int(button.target)): continue
+		if app_actions.is_action(int(button.target)) or button.get("current_source", false): continue
 		if media and button.has("hover_picture"): button["hover_color"] = button.base_color
 		elif media and button.base_color != ACCENT: button["hover_color"] = UiTheme.color("media_hover")
 		else: button.erase("hover_color")
@@ -2721,7 +2836,6 @@ func _load_section() -> void:
 		status = ""
 		_restore_folder_position()
 		return
-	_guide_experience_visit = false
 	_return_to_experience = false
 	if section == Section.MEDIA_SERVER:
 		server_browser.open_section()
@@ -2820,8 +2934,12 @@ func _rebuild_rows() -> void:
 				rows.assign(_folder_rows(_dlna_entries, _entry_rows))
 		Section.SETTINGS:
 			var settings: Dictionary = settings_provider.call() if settings_provider.is_valid() else {}
+			var page: Array = _settings_page_rows(settings_page, settings) if not settings_page.is_empty() and tab != CONTROLS_TAB else []
+			if page.is_empty() and not settings_page.is_empty(): _leave_settings_page() # Nothing on it applies any more.
 			if tab == CONTROLS_TAB:
 				rows.assign(controls_page.items())
+			elif not settings_page.is_empty():
+				rows.append_array(page)
 			elif tab == VIDEO_TAB or tab == SUBTITLES_TAB:
 				var seek: String = SeekPolicy.normalize(settings.get("seek_mode", SeekPolicy.SPEED))
 				rows.append(_choice_row("Video time positioning", "seek_mode", seek,
@@ -2831,53 +2949,24 @@ func _rebuild_rows() -> void:
 				rows.append({"title": I18n.t("Seek step"), "key": SeekStep.KEY,
 					"value": SeekStep.normalize(settings.get(SeekStep.KEY, SeekStep.DEFAULT)),
 					"slider": true, "span": Vector3(SeekStep.MIN, SeekStep.MAX, 1), "unit": " s", "decimals": 0, "reset_value": float(SeekStep.DEFAULT)})
-				rows.append(_video_settings_group("output", "Output and performance"))
-				if _video_settings_expanded.get("output", false):
-					rows.append_array(_video_output_rows(settings))
-				rows.append(_video_settings_group("depth", "2D to 3D"))
-				if _video_settings_expanded.get("depth", false):
-					rows.append_array(_video_depth_rows(settings))
-				rows.append(_video_settings_group("alpha", "Video passthrough (Alpha)"))
-				if _video_settings_expanded.get("alpha", false):
-					rows.append_array(_video_alpha_rows(settings))
-				rows.append(_video_settings_group("subtitles", "Audio and subtitles"))
-				if _video_settings_expanded.get("subtitles", false):
-					rows.append_array(_track_language_rows(settings))
-					rows.append_array(_subtitle_rows(settings))
+				rows.append(_page_link("output"))
+				rows.append(_page_link("depth"))
+				rows.append(_page_link("alpha"))
+				rows.append(_page_link("subtitles"))
+				rows.append(_page_link("placement"))
+				rows.append(_page_link("listening"))
+				if settings.get("voice_manager", {}).get("narration_clone_supported", false):
+					rows.append({"title": I18n.t("Subtitle narration"), "detail": I18n.t("My cloned voices"), "icon": "next", "voice_manager": true})
 			elif tab == GENERAL_TAB:
 				var languages: Array = []
 				for value in I18n.CHOICES: languages.append({"value": value, "label": LANGUAGE_NAMES[value]})
 				rows.append(_choice_row("Language", "language", I18n.choice, languages))
-				rows.append_array(_keyboard_settings_rows())
-				rows.append_array(_file_browsing_settings_rows(settings))
-				rows.append_array(_thumbnail_prefetch_rows())
-				rows.append_array(_storage_cache_rows())
-				rows.append({"title": I18n.t("Privacy settings"), "group_header": true, "privacy_group": true,
-					"icon": "chevron_down" if collections.privacy_expanded else "next"})
-				if collections.privacy_expanded:
-					rows.append({"title": I18n.t("Archive password book"), "icon": "lock", "archive_password_book": true})
-					var airplay_password_hint := "Require the four-digit code shown in the headset for each AirPlay connection. Changing this setting disconnects the current AirPlay session."
-					rows.append(_choice_row("Require AirPlay password", "airplay_require_password", bool(settings.get("airplay_require_password", false)),
-						[{"value": true, "label": "On", "hint": airplay_password_hint}, {"value": false, "label": "Off", "hint": airplay_password_hint}]))
-					rows.back().info = airplay_password_hint
-					rows.append(_choice_row("Show passwords while typing by default", "show_typed_passwords", bool(settings.get("show_typed_passwords", false)),
-						[{"value": true, "label": "On"}, {"value": false, "label": "Off"}]))
-					rows.append(_choice_row("Playback and browsing history", "privacy_mode", settings.get("privacy_mode", "all"),
-						[{"value": "all", "label": "Record all"}, {"value": "local", "label": "Local only"}, {"value": "none", "label": "Do not record"}]))
-					rows.append(_choice_row("Per-file settings", "file_settings_memory", settings.get("file_settings_memory", "all"),
-						[{"value": "all", "label": "Remember all"}, {"value": "local", "label": "Local only"}, {"value": "none", "label": "Do not remember"}]))
-					var favorite_store: RefCounted = collections.store
-					if favorite_store:
-						rows.append({"title": I18n.t("Unlock favorites" if favorite_store.locked else ("Change favorites password" if favorite_store.protected else "Set favorites password")), "icon": "lock", "privacy_action": "unlock" if favorite_store.locked else ("change_verify" if favorite_store.protected else "enable")})
-						if favorite_store.protected:
-							if favorite_store.locked: rows.append({"title": I18n.t("Reset locked favorites"), "icon": "trash", "privacy_action": "reset"})
-							rows.append(_choice_row("Auto-lock favorites", "favorites_lock_level", settings.get("favorites_lock_level", "relaxed"),
-								[{"value": "relaxed", "label": "Relaxed · 15 min"}, {"value": "balanced", "label": "Standard · 2 min"}, {"value": "strict", "label": "Strict · immediately"}, {"value": "manual", "label": "Manual · until exit"}]))
-							if not favorite_store.locked:
-								rows.append({"title": I18n.t("Lock favorites"), "icon": "lock", "privacy_action": "lock"})
-								rows.append({"title": I18n.t("Remove favorites password"), "icon": "unlock", "privacy_action": "disable"})
-					rows.append_array(_record_cleanup_rows())
-				rows.append_array(_diagnostic_rows(settings.get("diagnostic_log", {})))
+				if not _keyboard_settings_rows().is_empty(): rows.append(_page_link("input"))
+				rows.append(_page_link("files"))
+				rows.append(_page_link("previews"))
+				rows.append(_page_link("privacy"))
+				rows.append(_page_link("storage", _storage_summary()))
+				rows.append(_page_link("report"))
 			elif tab == NETWORK_TAB:
 				rows.append_array(network_settings.rows())
 			elif tab == DISPLAY_TAB:
@@ -2886,61 +2975,33 @@ func _rebuild_rows() -> void:
 				theme_row.title = I18n.t(theme_row.title); rows.append(theme_row)
 				var watch_row := WatchPalette.row(settings.get("watch_color", WatchPalette.DEFAULT))
 				watch_row.title = I18n.t(watch_row.title); rows.append(watch_row)
-				rows.append({"title": I18n.t("Control bar transparency"), "button_label": "Adjust", "setting": ["bar_transparency", true]})
 				var body_height := float(settings.get("scene_body_height", 0.0))
 				if body_height > 0.0:
 					rows.append({"title": I18n.t("Height in scene"), "key": "scene_body_height", "value": int(body_height),
 						"slider": true, "span": Vector3(140, 200, 1), "unit": " cm", "decimals": 0, "reset_value": 170.0,
 						"info": "In your own 3D scenes, this sets your eye height for each posture."})
 				rows.append(_alpha_keep_background_row(settings))
-				rows.append(_display_settings_group("interface", "Interface and control bar"))
-				if _display_settings_expanded.get("interface", false):
-					rows.append_array(_display_interface_rows(settings))
-				var rendering := _display_settings_group("rendering", "Rendering and performance")
-				if rendering.icon == "next" and settings.get("display_quality_pending", false):
-					rendering.detail = I18n.t("Restart to apply")
-				rows.append(rendering)
-				if _display_settings_expanded.get("rendering", false):
-					rows.append_array(_display_rendering_rows(settings))
-				rows.append(_display_settings_group("overlays", "Playback overlays"))
-				if _display_settings_expanded.get("overlays", false):
-					rows.append_array(_display_overlay_rows(settings))
+				rows.append(_page_link("interface"))
+				rows.append(_page_link("rendering", I18n.t("Restart to apply") if settings.get("display_quality_pending", false) else ""))
 			elif tab == BACKGROUND_TAB:
 				rows.append({"title":I18n.t("Scene"),"icon":"panorama","setting":["scene_open",true]})
 			elif tab == ABOUT_TAB:
-				if _about_page == AboutPage.DEV_BUILDS:
-					if Distribution.current() != "pico_cn_store":
-						rows.append({"title": "Google Drive", "icon": "cloud",
-							"update_url": development_shares.get("google", "")})
-					rows.append({"title": I18n.t("China Mobile Cloud Drive"), "icon": "cloud",
-						"update_url": development_shares.get("mobile", "")})
-					rows.append({"title": I18n.t("Baidu Netdisk"), "icon": "provider_baidu", "detail": I18n.t("Access code %s") % development_shares.access_code if development_shares.get("access_code", "") != "" else "",
-						"update_url": development_shares.get("baidu", "")})
-					rows.append({"title": I18n.t("Quark Netdisk"), "icon": "provider_quark",
-						"update_url": development_shares.get("quark", "")})
-				elif _about_page in [AboutPage.CREDITS, AboutPage.LICENSES]:
-					var licenses: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/licenses.json"))
-					if licenses is Array:
-						for license in licenses:
-							if _about_page == AboutPage.LICENSES:
-								rows.append({"title": str(license.name), "detail": str(license.license), "icon": "info", "license_id": str(license.id)})
-							else:
-								rows.append(_about_info(I18n.t(str(license.name)), str(license.get("credit", license.license))))
-				else:
-					rows.append(_about_info("Thru3D Media Player", str(settings.get("version", ""))))
-					if PlatformMethods.yvr_openxr():
-						rows.append(_about_info("YVR SDK", I18n.t("Third parties, including YVR and its affiliates, may collect or receive app data.")))
-					rows.append({"title": I18n.t("On-device version history"), "icon": "history", "version_history": true})
-					rows.append({"title": I18n.t("Latest updates on website"), "icon": "globe", "online_history": true})
-					if development_shares.has_all(["google", "mobile", "baidu", "quark"]):
-						rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.DEV_BUILDS]), "icon": "cloud", "about_page": AboutPage.DEV_BUILDS})
-					rows.append(_about_info("FFSky Studio", "© 2026 FFSky Studio"))
-					rows.append(_about_info(I18n.t("Support"), DiagnosticLog.SUPPORT_EMAIL))
-					rows.append({"title": I18n.t("Report a problem"), "icon": "cloud", "report_problem": true})
-					rows.append(_about_info(I18n.t("Official website"), "https://thru3d.com"))
-					rows.append(_about_info(I18n.t("Source code"), "https://github.com/zerochocobo/Thru3D-Media-Player"))
-					rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.CREDITS]), "icon": "info", "about_page": AboutPage.CREDITS})
-					rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.LICENSES]), "icon": "info", "open_licenses": true})
+				rows.append(_about_info("Thru3D Media Player", str(settings.get("version", ""))))
+				rows.append({"title": I18n.t("On-device version history"), "icon": "next", "version_history": true})
+				rows.append({"title": I18n.t("Latest updates on website"), "icon": "external_link", "online_history": true})
+				if development_shares.has_all(["google", "mobile", "baidu", "quark"]):
+					rows.append(_page_link("builds"))
+				rows.append(_section_row("Help"))
+				rows.append(_page_link("report"))
+				rows.append(_about_info(I18n.t("Support"), DiagnosticLog.SUPPORT_EMAIL))
+				rows.append(_about_info(I18n.t("Official website"), "https://thru3d.com"))
+				rows.append(_about_info(I18n.t("Source code"), "https://github.com/zerochocobo/Thru3D-Media-Player"))
+				rows.append(_section_row("Copyright and licenses"))
+				rows.append(_about_info("FFSky Studio", "© 2026 FFSky Studio"))
+				rows.append(_page_link("credits"))
+				rows.append(_page_link("licenses"))
+				if PlatformMethods.yvr_openxr():
+					rows.append(_about_info("YVR SDK", I18n.t("Third parties, including YVR and its affiliates, may collect or receive app data.")))
 		Section.CLOUD:
 			if cloud_search.active: rows = cloud_search.rows()
 			elif not cloud_accounts.mode.is_empty(): rows = cloud_accounts.rows()
@@ -3004,18 +3065,27 @@ func bind_experience_guide(settings: ConfigFile, path: String, first_launch := f
 	experience_opened.connect(func(version: int):
 		settings.set_value("library", "experience_seen_version", version)
 		if settings.save(path) != OK: push_warning("Could not save experience guide progress"))
+	var tried: Variant = settings.get_value("library", "experience_tried", [])
+	experience_tried = tried.duplicate() if tried is Array else []
+	experience_used.connect(func(samples: Array):
+		settings.set_value("library", "experience_tried", samples)
+		if settings.save(path) != OK: push_warning("Could not save experience guide progress"))
 
 func _enter_experience() -> void:
 	if not experience_open(): return
-	_guide_experience_visit = experience_seen_version < Experience.GUIDE_VERSION
-	if _guide_experience_visit:
+	if experience_seen_version < Experience.GUIDE_VERSION:
 		experience_seen_version = Experience.GUIDE_VERSION
 		experience_opened.emit(experience_seen_version)
 
-func take_experience_hint(uri: String) -> String:
-	var action := str(_sample_hint.get("action", "")) if _sample_hint.get("uri") == uri else ""
-	_sample_hint.clear()
-	return action
+## A sample keeps inviting to its effect, however it is opened, until the effect was used once.
+func sample_guides(uri: String) -> Dictionary:
+	return experience.guides(uri, experience_tried)
+
+func sample_tried(uri: String) -> void:
+	var id: String = experience.sample_id(uri)
+	if id.is_empty() or experience_tried.has(id): return
+	experience_tried.append(id)
+	experience_used.emit(experience_tried)
 
 func _cloud_path() -> String:
 	return "" if _cloud_stack.is_empty() else str(_cloud_stack.back().id)
@@ -3212,7 +3282,6 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 	var row := {"title": str(entry.title), "detail": _size(entry), "kind": "image" if photo else "video", "icon": "image" if photo else "video", "uri": str(entry.get("uri", ""))}
 	if entry.has("experience_thumbnail"):
 		row.experience_thumbnail = entry.experience_thumbnail
-		row.experience_action = entry.experience_action
 		row.enabled = entry.enabled
 	if archives.named(str(entry.get("uri", "")), str(entry.title)):
 		row.kind = "pdf" if preload("res://scripts/pdf_pages.gd").named(str(entry.get("uri", "")), str(entry.title)) else "archive"; row.icon = "folder"
@@ -3309,7 +3378,6 @@ var _cache_usage: Variant = null   # thumbnail and photo files/bytes, read on op
 var _cache_task := -1
 var _cache_result: Dictionary = {}
 var _cache_rescan := false
-var _cache_expanded := false
 
 const CACHE_CATEGORIES := {
 	"thumbnails": "Library thumbnails",
@@ -3318,16 +3386,16 @@ const CACHE_CATEGORIES := {
 	"reading": "Temporary reading files",
 }
 
-func _storage_cache_rows() -> Array:
+## Space used by the caches and left on the headset; empty until the first scan has finished.
+func _storage_summary() -> String:
 	if _cache_usage == null: _scan_cache_usage()
-	var details := ""
-	if _cache_usage is Vector2i:
-		details = _bytes(_cache_usage.y)
-		if int(_cache_result.free) >= 0:
-			details += " · " + (I18n.t("%s free") % _bytes(int(_cache_result.free)))
-	var entries := [{"title": I18n.t("Storage and cache"), "detail": details,
-		"icon": "chevron_down" if _cache_expanded else "next", "storage_cache": true, "group_header": true}]
-	if not _cache_expanded: return entries
+	if not _cache_usage is Vector2i: return ""
+	var summary := _bytes(_cache_usage.y)
+	return summary + " · " + (I18n.t("%s free") % _bytes(int(_cache_result.free))) if int(_cache_result.free) >= 0 else summary
+
+func _storage_cache_rows() -> Array:
+	var summary := _storage_summary()
+	var entries: Array = [{"title": summary if not summary.is_empty() else I18n.t("Loading…"), "section": true, "enabled": false}]
 	for category in CACHE_CATEGORIES:
 		entries.append(_cache_clear_row(category, str(CACHE_CATEGORIES[category])))
 	entries.append(_cache_clear_row("all", "Clear all caches"))
@@ -3422,9 +3490,6 @@ func _clear_storage_cache(category: String) -> void:
 ## Video state changes arrive several times a second: redraw only when the Alpha profiles
 ## (current, compiling, cold) shown on the Alpha tab change.
 func _activate(target: int) -> void:
-	if target == SWITCH_QUEST_MODE:
-		if quest_hybrid: quest_hybrid.switch_mode(self)
-		return
 	if target >= PcSetup.BASE and target < PcSetup.BASE + 1000:
 		if pc_setup: pc_setup._activate(target - PcSetup.BASE)
 		return
@@ -3516,17 +3581,15 @@ func _activate(target: int) -> void:
 		network_settings.leave()
 		translation_settings.leave()
 		_end_editor_input()
+		var place := _settings_place if target == NAV_BASE + Section.SETTINGS and section != Section.SETTINGS else {}
+		if section == Section.SETTINGS: _keep_settings_place()
 		# Capture before shared navigation cleanup cancels requests and resets scroll.
 		if target != NAV_BASE + section: server_browser.leave_section()
 		web_video.close()
 		web_browser.close()
 		subtitle_queue_open = false
 		_browse_return_restore = false
-		cloud_pagination.settings_expanded = false
-		_video_settings_expanded.clear()
-		_display_settings_expanded.clear()
-		_subtitle_settings_expanded = ""
-		_general_settings_expanded.clear()
+		_leave_settings_page()
 		file_actions.settings_return.clear()
 		_save_folder_position()
 		archives.suspended = true
@@ -3541,6 +3604,7 @@ func _activate(target: int) -> void:
 		section = target - NAV_BASE
 		tab = GENERAL_TAB if section == Section.SETTINGS else 0
 		scroll = 0.0
+		if not place.is_empty(): _return_to_settings_place(place)
 		status = ""
 		cloud_error.clear()
 		_editor = {}
@@ -3552,11 +3616,7 @@ func _activate(target: int) -> void:
 	elif target >= TAB_BASE and target < TAB_BASE + SETTING_TABS.size():
 		network_settings.leave()
 		subtitle_queue_open = false
-		cloud_pagination.settings_expanded = false
-		_video_settings_expanded.clear()
-		_display_settings_expanded.clear()
-		_subtitle_settings_expanded = ""
-		_general_settings_expanded.clear()
+		_leave_settings_page()
 		controls_page.reset()
 		tab = VIDEO_TAB if target == TAB_BASE + SUBTITLES_TAB else target - TAB_BASE
 		scroll = 0.0
@@ -3564,10 +3624,6 @@ func _activate(target: int) -> void:
 		refresh()
 	elif target == BACK:
 		_go_back()
-	elif target == ABOUT_HOME:
-		_about_page = AboutPage.HOME
-		scroll = 0.0
-		refresh()
 	elif target == REFRESH:
 		_refresh_source()
 	elif target == CLOUD_PREVIOUS:
@@ -3668,45 +3724,10 @@ func _choose(row: Dictionary) -> void:
 		_remember_image_picker_location()
 		_restore_audio_import_context(); dismiss(); image_selected.emit(uri, title)
 		return
-	if row.get("cloud_paging_group", false):
-		cloud_pagination.settings_expanded = not cloud_pagination.settings_expanded
-		_refresh_settings_group(row, cloud_pagination.settings_expanded); return
-	if row.get("privacy_group", false):
-		collections.privacy_expanded = not collections.privacy_expanded
-		if not collections.privacy_expanded: _set_general_settings_group("records", false)
-		_refresh_settings_group(row, collections.privacy_expanded); return
 	if row.get("diagnostic_note", false):
 		_edit_diagnostic_note(str(row.get("note", ""))); return
-	if row.get("diagnostic_group", false):
-		system_text_input.cancel("diagnostic_note")
-		_diagnostic_expanded = not _diagnostic_expanded
-		if _diagnostic_expanded:
-			scroll = float(maxi(0, rows.find(row)))
-			setting_changed.emit("diagnostic_log", "recent")
-		choices.reset(); refresh(); return
-	if row.has("subtitle_settings_group"):
-		var group := str(row.subtitle_settings_group)
-		choices.reset()
-		_subtitle_settings_expanded = "" if _subtitle_settings_expanded == group else group
-		_rebuild_rows()
-		for index in rows.size():
-			if rows[index].get("subtitle_settings_group", "") == group:
-				scroll = minf(float(index), _max_scroll())
-				break
-		_drag.clear(); _fling = 0.0
-		refresh(); return
-	if row.has("video_settings_group") or row.has("display_settings_group"):
-		var is_display := row.has("display_settings_group")
-		var group := str(row.display_settings_group if is_display else row.video_settings_group)
-		var expanded_groups := _display_settings_expanded if is_display else _video_settings_expanded
-		var expanded := not bool(expanded_groups.get(group, false))
-		expanded_groups[group] = expanded
-		_refresh_settings_group(row, expanded); return
-	if row.has("general_settings_group"):
-		var group := str(row.general_settings_group)
-		var expanded := not _general_settings_expanded.has(group)
-		_set_general_settings_group(group, expanded)
-		_refresh_settings_group(row, expanded); return
+	if row.has("settings_page"):
+		open_settings_page(str(row.settings_page)); return
 	if not bool(row.get("enabled", true)): return
 	if subtitle_picker_mode and row.has("uri") and not str(row.uri).is_empty() and not row.get("folder", false):
 		var uri := str(row.uri)
@@ -3721,11 +3742,6 @@ func _choose(row: Dictionary) -> void:
 		var uri := str(row.uri)
 		if audio_selection.has(uri): audio_selection.erase(uri)
 		else: audio_selection[uri] = file
-		refresh()
-		return
-	if row.get("storage_cache", false):
-		_cache_expanded = not _cache_expanded
-		_confirm = ""
 		refresh()
 		return
 	if row.get("kind") == "scene" and _file_browsing_plain() and row.has("uri") and not str(row.uri).is_empty():
@@ -3747,7 +3763,6 @@ func _choose(row: Dictionary) -> void:
 	if row.has("online_history") or row.has("update_url"):
 		if web_browser.supported():
 			var url := str(row.update_url) if row.has("update_url") else VersionHistory.url(I18n.language)
-			_about_page = AboutPage.HOME
 			_activate(NAV_BASE + Section.WEB)
 			web_browser.open(url)
 		else:
@@ -3756,11 +3771,6 @@ func _choose(row: Dictionary) -> void:
 		return
 	if row.has("version_history"):
 		_open_version_history(); return
-	if row.has("report_problem"):
-		_open_report_problem(); return
-	if row.has("open_licenses"):
-		_open_licenses()
-		return
 	if row.has("license_id"):
 		var id := str(row.license_id)
 		var text := ""
@@ -3770,11 +3780,6 @@ func _choose(row: Dictionary) -> void:
 		account_panel.show_license(str(row.title), text if not text.is_empty() else I18n.t("License unavailable"))
 		return
 	if section == Section.CLOUD and cloud_accounts.choose(row): return
-	if row.has("about_page"):
-		_about_page = int(row.about_page)
-		scroll = 0.0
-		refresh()
-		return
 	if section == Section.MEDIA_SERVER:
 		if compact and row.has("scene") and not server_browser.shelf.active():
 			server_browser._play(row.scene, int(row.scene.get("position_ms", -1)))
@@ -3793,8 +3798,6 @@ func _choose(row: Dictionary) -> void:
 		collections.selected_entry = row.duplicate(true)
 		# dismiss() clears the filter before the player receives chosen.
 		if book_pdf: collections.selected_entry.kind = "book"
-		if (_guide_experience_visit and experience_open()) or (_start_page() and row.has("experience_thumbnail")):
-			_sample_hint = {"uri": row.uri, "action": row.get("experience_action", "")}
 		remember_playback_context(str(row.uri))
 		_return_to_experience = experience_open()
 		dismiss()
@@ -3864,6 +3867,7 @@ func _choose(row: Dictionary) -> void:
 		_cache_usage = null
 		refresh()
 	elif row.get("subtitle_queue", false):
+		_queue_from = scroll
 		subtitle_queue_open = true; scroll = 0; choices.reset(); refresh()
 	elif row.get("voice_manager", false):
 		_state = settings_provider.call().get("voice_manager", {})
@@ -3891,7 +3895,9 @@ func navigate_back() -> bool:
 		return translation_settings.back()
 	if subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
-		subtitle_queue_open = false; scroll = 0; refresh(); return true
+		subtitle_queue_open = false
+		_rebuild_rows()
+		scroll = clampf(_queue_from, 0.0, _max_scroll()); refresh(); return true
 	if archives.browsing: archives.back(); return true
 	if archives.opened: archives.close(); refresh(); return true
 	if cloud_pagination.opened: cloud_pagination.action(CloudPagination.CLOSE); return true
@@ -3914,20 +3920,9 @@ func navigate_back() -> bool:
 		return true
 	if web_browser.library.back(): return true
 	if collections.active(): collections.close(); return true
-	if section == Section.SETTINGS and tab == NETWORK_TAB and _general_settings_expanded.has("proxy"):
-		_set_general_settings_group("proxy", false); refresh(); return true
-	if section == Section.SETTINGS and tab == GENERAL_TAB:
+	if section == Section.SETTINGS and not settings_page.is_empty() and not account_panel.active() and file_actions.modal.is_empty():
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
-		if file_actions.return_from_settings(): return true
-		if cloud_pagination.settings_expanded:
-			cloud_pagination.settings_expanded = false; refresh(); return true
-		for group in ["records", "previews", "files", "input"]:
-			if not _general_settings_expanded.has(group): continue
-			_set_general_settings_group(group, false); refresh(); return true
-		if collections.privacy_expanded:
-			collections.privacy_expanded = false; refresh(); return true
-		if _diagnostic_expanded:
-			_diagnostic_expanded = false; refresh(); return true
+		if file_actions.return_from_settings() or close_settings_page(): return true
 	if collections.has_selection(): collections.selection.clear(); refresh(); return true
 	if has_pointer_capture() or not server_browser.gallery.capture.is_empty():
 		for hand in ["left_hand", "right_hand"]: cancel_pointer(hand)
@@ -3966,10 +3961,7 @@ func navigate_back() -> bool:
 	elif section == Section.TOOLBOX:
 		if not translation_settings.back(): _activate(NAV_BASE + Section.RECENT)
 	elif section == Section.SETTINGS:
-		if file_actions.return_from_settings(): pass
-		elif _about_page != AboutPage.HOME:
-			_about_page = AboutPage.HOME; scroll = 0.0; refresh()
-		else: _activate(NAV_BASE + Section.RECENT)
+		if not file_actions.return_from_settings(): _activate(NAV_BASE + Section.RECENT)
 	else:
 		return false
 	return true
@@ -3985,7 +3977,7 @@ func _go_back() -> void:
 	if section == Section.TOOLBOX and translation_settings.back(): return
 	if cloud_pagination.opened:
 		cloud_pagination.action(CloudPagination.CLOSE); return
-	if file_actions.return_from_settings(): return
+	if section == Section.SETTINGS: navigate_back(); return
 	if cloud_search.active: cloud_search.close(true); return
 	if section == Section.LOCAL and local_library.back(): return
 	_save_folder_position()
@@ -4515,6 +4507,24 @@ func _draw_compact_rows() -> void:
 func _append_layout_settings() -> void:
 	pass
 
+## Leaving a file picker, and handing over what was ticked in it.
+func _draw_picker_actions() -> void:
+	if background_picker_mode:
+		_button(BACKGROUND_PICKER_DONE, I18n.t("Add panorama") + " (%d)" % audio_selection.size(), Vector2(.55,-.65),Vector2(.48,.075),not audio_selection.is_empty(),"plus")
+	if film_picker_mode:
+		_button(FILM_PICKER_DONE, I18n.t("Generate subtitles") + " (%d)" % audio_selection.size(), Vector2(.55,-.65), Vector2(.48,.075), not audio_selection.is_empty(), "", true)
+	_button(CLOSE, I18n.t("Cancel" if voice_picker_mode else "Close"), Vector2(-.30 if background_picker_mode or film_picker_mode else .13, -.65), Vector2(.30,.075))
+	_place_device_status(Vector2(0.13, -0.79))
+
+func _draw_audio_import_actions() -> void:
+	_button(AUDIO_IMPORT_CANCEL, I18n.t("Cancel"), Vector2(0.18, -0.515), Vector2(0.26, 0.065))
+	_button(AUDIO_IMPORT_DONE, I18n.t("Add audio") + " (%d)" % audio_selection.size(), Vector2(0.61, -0.515), Vector2(0.50, 0.065), not audio_selection.is_empty(), "plus")
+	set_label_size(_buttons.back().node.get_child(0), 18)
+	var storage_panel := _quad(Vector2(1.46, 0.14), Vector3(0.13, -0.635, 0), PANEL, 10)
+	add_child(storage_panel); _decorations.append(storage_panel); _block_rays(storage_panel, Vector2(1.46, 0.14))
+	_audio_storage_labels = AudioStorageView.draw(self, background_audio_provider.call() if background_audio_provider.is_valid() else {}, Vector2(0.13, -0.61), 1.26, true)
+	_place_device_status(Vector2(0.13, -0.79))
+
 func _draw_top_navigation() -> bool:
 	return false
 
@@ -4587,8 +4597,8 @@ func _draw() -> void:
 	# Like common VR players: a navigation column angled towards the viewer, the browser beside
 	# it, and round actions floating under the browser.
 	_set_backdrop(Vector2(1.46, 1.27) if image_picker_mode else Vector2(1.46, 1.12), Vector2(0.13, -0.075 if image_picker_mode else 0))
-	if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.focused():
-		_side.visible = server_browser.sources_open
+	if _media_page():
+		_side.visible = _sources_shown()
 		_set_backdrop(Vector2(1.68, 1.44), Vector2(0.13, 0.015))
 	if _side.visible and not _draw_top_navigation():
 		var column := _quad(Vector2(0.42, 1.12), Vector3.ZERO, PANEL, 10)
@@ -4623,8 +4633,9 @@ func _draw() -> void:
 			_nav_button(CastPanel.TOGGLE, title, "cast", Vector2(0, nav_bottom), false, "", nav_height)
 			CastPanel.draw_sidebar_toggle(self, cast_state, _buttons.back())
 	if not controls_page.active():
-		var footer_y := -0.80 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.focused() else -0.65
+		var footer_y := -0.80 if _media_page() else -0.65
 		if web_video.home.active(): footer_y = web_video.home.footer_y()
+		footer_y = _footer_row_y(footer_y)
 		if not audio_import_mode and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
 			if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): music_toggle_requested.emit())
 			music_quick.draw(MUSIC_OPEN, Vector2(MUSIC_ENTRY_X, footer_y), music_state)
@@ -4632,16 +4643,11 @@ func _draw() -> void:
 		if playback_expanded: _round(EXPAND_LIBRARY, "collapse", Vector2(0.13, footer_y), 0.08, true, false, I18n.t("Collapse library"))
 		# With no floating row left, the footer takes its place right under the browser.
 		if image_picker_mode or voice_picker_mode:
-			if background_picker_mode:
-				_button(BACKGROUND_PICKER_DONE, I18n.t("Add panorama") + " (%d)" % audio_selection.size(), Vector2(.55,-.65),Vector2(.48,.075),not audio_selection.is_empty(),"plus")
-			if film_picker_mode:
-				_button(FILM_PICKER_DONE, I18n.t("Generate subtitles") + " (%d)" % audio_selection.size(), Vector2(.55,-.65), Vector2(.48,.075), not audio_selection.is_empty(), "", true)
-			_button(CLOSE, I18n.t("Cancel" if voice_picker_mode else "Close"), Vector2(-.30 if background_picker_mode or film_picker_mode else .13, -.65), Vector2(.30,.075))
-			_place_device_status(Vector2(0.13, -0.79))
+			_draw_picker_actions()
 		else:
 			_place_device_status(Vector2(0.13, footer_y + 0.025))
 	if not archives.browsing and account_panel.active():
-		account_panel.draw()
+		_draw_account_form()
 		return
 	if web_browser.active():
 		web_browser.draw(); return
@@ -4655,7 +4661,7 @@ func _draw() -> void:
 	if section == Section.TOOLBOX and not archives.browsing and not translation_settings.opened:
 		if pc_setup: PcSetup.new().draw(self, pc_setup)
 		else: ToolCards.draw(self)
-		_draw_storage_stop(Vector2(0.80, 0.46))
+		_draw_storage_stop(_title_action(0.80))
 		_update_highlights()
 		return
 	if (section == Section.MEDIA_SERVER and not archives.browsing):
@@ -4663,26 +4669,31 @@ func _draw() -> void:
 		_update_highlights()
 		return
 	# Keep the global stop alongside the upper actions, clear of Home's undo and Settings tabs.
-	if not archives.browsing and not subtitle_picker_mode: _draw_storage_stop(_action_position(0.36) if not archives.browsing and section == Section.RECENT else Vector2(0.80, 0.46) if section == Section.SETTINGS else _action_position(0.47))
+	if not archives.browsing and not subtitle_picker_mode: _draw_storage_stop(_action_position(0.36) if not archives.browsing and section == Section.RECENT else _title_action(0.80) if section == Section.SETTINGS else _action_position(0.47))
 	# Right header: sub-tabs at the top level, otherwise a clickable path with back.
 	var crumbs := _crumbs()
 	var cloud_managing: bool = not archives.browsing and section == Section.CLOUD and not cloud_accounts.mode.is_empty()
 	if cloud_managing:
 		pass # Account actions draw their own title and back target below.
 	elif translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
-		_button(BACK, "", Vector2(-0.52, 0.46), Vector2(0.09, 0.07), true, "back")
-		_label(translation_settings.title(), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
+		_button(BACK, "", Vector2(_back_x(), 0.46), Vector2(0.09, 0.07), true, "previous")
+		_style_action(_buttons.back())
+		_sub_title(translation_settings.title())
 	elif subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
-		_button(BACK, "", Vector2(-0.52, 0.46), Vector2(0.09, 0.07), true, "back")
-		_label(I18n.t("Subtitle pre-generation tasks"), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
+		_button(BACK, "", Vector2(_back_x(), 0.46), Vector2(0.09, 0.07), true, "previous")
+		_style_action(_buttons.back())
+		_sub_title(I18n.t("Subtitle pre-generation tasks"))
+	elif section == Section.SETTINGS and not settings_page.is_empty() and not archives.browsing:
+		_button(BACK, "", Vector2(_back_x(), 0.46), Vector2(0.09, 0.07), true, "previous")
+		_style_action(_buttons.back())
+		_tips[BACK] = I18n.t("Back")
+		_sub_title(I18n.t(SETTING_PAGES[settings_page][1]))
 	elif crumbs.is_empty():
 		var tabs: Array = SETTING_TABS if section == Section.SETTINGS else []
-		if section == Section.SETTINGS and tab == ABOUT_TAB and _about_page != AboutPage.HOME:
-			tabs = []
-			_label(I18n.t(ABOUT_TITLES[_about_page]), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
 		for position in (SETTING_ORDER.size() if not tabs.is_empty() else 0):
 			var i: int = SETTING_ORDER[position]
-			_button(TAB_BASE + i, I18n.t(tabs[i]), Vector2(.13 + (position - (SETTING_ORDER.size()-1)*.5)*.20, .46), Vector2(0.19, 0.07))
+			var place := _settings_tab(position, SETTING_ORDER.size())
+			_button(TAB_BASE + i, I18n.t(tabs[i]), place.get_center(), place.size)
 			set_label_size(_buttons.back().node.get_child(0), 18)
 			_lit(i == tab)
 			_tab_face(i == tab)
@@ -4690,12 +4701,13 @@ func _draw() -> void:
 			controls_page.draw()
 			return
 		if section in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD, Section.WEB]:
-			var title := _label(web_browser.library.title() if web_browser.library.active() else I18n.t(NAV[section]), Vector3(-0.42, _header_y(), 0.004), 24)
+			var title := _label(web_browser.library.title() if web_browser.library.active() else I18n.t(NAV[section]), Vector3(_title_x(), _header_y(), 0.004), 24)
 			title.font = ui_bold_font()
 			title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	else:
 		var inset := _folder_header_inset()
 		_button(BACK, "", Vector2(-0.52 + inset, _header_y()), Vector2(0.09, 0.07), true, "up")
+		_style_action(_buttons.back())
 		var path_x := -0.455 + inset
 		# The provider marks the whole path, so it leads it, before the folder tree.
 		var provider_icon := _header_provider_icon()
@@ -4715,7 +4727,7 @@ func _draw() -> void:
 			_button(CloudSearch.OPEN, "", _action_position(0.69), Vector2(0.09, 0.065), not _cloud_busy, "search")
 			_tips[CloudSearch.OPEN] = I18n.t("Search")
 		if not cloud_managing and _cloud_stack.is_empty():
-			_button(CLOUD_ACCOUNTS, "", Vector2(0.69, 0.46), Vector2(0.09, 0.07), platform != null, "plus")
+			_button(CLOUD_ACCOUNTS, "", _title_action(0.69), Vector2(0.09, 0.07), platform != null, "plus")
 			_tips[CLOUD_ACCOUNTS] = I18n.t("Cloud accounts")
 	if not archives.browsing and section == Section.LOCAL and _local_access_mode() != "none" and platform:
 		_button(ALL_FILES, "", _action_position(0.69), Vector2(0.09, 0.065), not _local_grant_pending, "unlock")
@@ -4742,12 +4754,12 @@ func _draw() -> void:
 		if not subtitle_picker_mode and not image_picker_mode and not audio_import_mode and not voice_picker_mode and PlatformMethods.supports(platform, "dlna_receiver_enable"):
 			CastPanel.draw(self, cast_state, -0.79)
 		if _dlna_server.is_empty():
-			_button(ADD, "", Vector2(0.69, 0.46), Vector2(0.09, 0.07), PlatformMethods.supports(platform, "media_dlna_save"), "plus")
+			_button(ADD, "", _title_action(0.69), Vector2(0.09, 0.07), PlatformMethods.supports(platform, "media_dlna_save"), "plus")
 			_tips[ADD] = I18n.t("Add server")
 		elif _dlna_stack.is_empty() and _dlna_servers.any(func(server): return str(server.id) == _dlna_server and bool(server.get("manual", false))):
 			_button(EDIT, "", _action_position(0.69), Vector2(0.09, 0.065), true, "edit")
 	if not archives.browsing and section == Section.SMB and _smb_server.is_empty():
-		_button(ADD, "", Vector2(0.69, 0.46), Vector2(0.09, 0.07), platform != null, "plus")
+		_button(ADD, "", _title_action(0.69), Vector2(0.09, 0.07), platform != null, "plus")
 	if not archives.browsing and section == Section.SMB and not _smb_server.is_empty() and _smb_path.is_empty():
 		_button(EDIT, "", _action_position(0.69), Vector2(0.09, 0.065), true, "edit")
 	file_actions.draw_header()
@@ -4760,16 +4772,14 @@ func _draw() -> void:
 	_align_folder_tools()
 	if not archives.browsing and preload("res://scripts/online_panorama_panel.gd").AVAILABLE and media_filter==2 and section!=Section.SETTINGS and not audio_import_mode and not image_picker_mode:
 		_round(ONLINE_PANORAMAS,"globe",Vector2(0.80,0.58),0.08,true,false,I18n.t("Online panoramas"))
-	_decoration(Vector2(1.28, 0.002), Vector2(0.19, 0.405), UiTheme.color("divider"))
+	_draw_header_rule()
 	_cloud_loading_label = null
 	if section == Section.CLOUD and not archives.browsing and not cloud_search.active and cloud_accounts.mode.is_empty():
-		_cloud_loading_label = _label(I18n.t("Loading…"), Vector3(-0.43 if cloud_accounts.has_hidden_switch() else 0.13, 0.444, 0.004), 17)
+		_cloud_loading_label = _label(I18n.t("Loading…"), Vector3(_loading_place().x, _loading_place().y, 0.004), 17)
 		_cloud_loading_label.modulate = ACCENT; _cloud_loading_label.visible = _cloud_loading_in_header()
 	subtitle_filter.draw()
 	_draw_rows()
 	web_browser.library.draw_footer()
-	if section == Section.SETTINGS and tab == ABOUT_TAB:
-		_draw_about()
 	var background_settings: Dictionary = settings_provider.call() if settings_provider.is_valid() else {}
 	if section == Section.SETTINGS and tab == BACKGROUND_TAB and CinemaFeature.normalize_background(str(background_settings.get("background", "belfast"))) != "cinema":
 		var hint_text := ""
@@ -4780,15 +4790,16 @@ func _draw() -> void:
 		hint.width = 1.16 / hint.pixel_size
 		hint.modulate = MUTED
 	if section == Section.SETTINGS:
-		if not file_actions.settings_return.is_empty():
-			_button(BACK, "", Vector2(-0.48, -0.515), Vector2(0.09, 0.07), true, "previous")
-			_tips[BACK] = I18n.t("Back")
-		_button(RESTART_APP, I18n.t("Restart app"), Vector2(0.10, -0.515), Vector2(0.42, 0.07), true, "refresh")
+		var place := _session_action(0)
+		_button(RESTART_APP, I18n.t("Restart app"), place.get_center(), place.size, true, "refresh")
+		_style_action(_buttons.back(), app_actions.titles("restart_app"))
 		if network_settings.pending():
 			_buttons.back()["idle_title"] = I18n.t("Restart to apply")
 			_buttons.back()["attention"] = true
 		app_actions.bind_button(RESTART_APP, "restart_app")
-		_button(QUIT_APP, I18n.t("Close app"), Vector2(0.59, -0.515), Vector2(0.42, 0.07), true, "close")
+		place = _session_action(1)
+		_button(QUIT_APP, I18n.t("Close app"), place.get_center(), place.size, true, "close")
+		_style_action(_buttons.back(), app_actions.titles("quit_app"))
 		app_actions.bind_button(QUIT_APP, "quit_app")
 		_text_button(app_actions.LEGACY_CANCEL, I18n.t("Cancel"), Vector2(-0.29, -0.515), Vector2(0.20, 0.07))
 		app_actions.refresh_visuals()
@@ -4809,13 +4820,7 @@ func _draw() -> void:
 	elif file_actions.has_selection():
 		file_actions.draw_footer()
 	elif audio_import_mode:
-		_button(AUDIO_IMPORT_CANCEL, I18n.t("Cancel"), Vector2(0.18, -0.515), Vector2(0.26, 0.065))
-		_button(AUDIO_IMPORT_DONE, I18n.t("Add audio") + " (%d)" % audio_selection.size(), Vector2(0.61, -0.515), Vector2(0.50, 0.065), not audio_selection.is_empty(), "plus")
-		set_label_size(_buttons.back().node.get_child(0), 18)
-		var storage_panel := _quad(Vector2(1.46, 0.14), Vector3(0.13, -0.635, 0), PANEL, 10)
-		add_child(storage_panel); _decorations.append(storage_panel); _block_rays(storage_panel, Vector2(1.46, 0.14))
-		_audio_storage_labels = AudioStorageView.draw(self, background_audio_provider.call() if background_audio_provider.is_valid() else {}, Vector2(0.13, -0.61), 1.26, true)
-		_place_device_status(Vector2(0.13, -0.79))
+		_draw_audio_import_actions()
 	elif section == Section.LOCAL and local_library.page():
 		local_library.draw_footer()
 	elif section not in [Section.SETTINGS, Section.WEB] and not (section == Section.TOOLBOX and translation_settings.opened) and not cloud_managing and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
@@ -4827,17 +4832,18 @@ func _draw() -> void:
 		# File types are icons with tooltips (a row of captions ran long in every language); All keeps its word.
 		for position in filters.size():
 			var i: int = filters[position]
-			var x := 0.75 - (filters.size() - 1 - position) * FILTER_PITCH
+			var x := _filter_right() - 0.039 - (filters.size() - 1 - position) * FILTER_PITCH
 			if i == 0:
-				_button(FILTER_BASE, I18n.t("All"), Vector2(x + (FILTER_PITCH - FILTER_ALL_WIDTH) * 0.5, -0.515), Vector2(FILTER_ALL_WIDTH - 0.012, 0.065))
+				_button(FILTER_BASE, I18n.t("All"), Vector2(x + (FILTER_PITCH - FILTER_ALL_WIDTH) * 0.5, _foot_y()), Vector2(FILTER_ALL_WIDTH - 0.012, 0.065))
 				set_label_size(_buttons.back().node.get_child(0), 17)
 			else:
-				_button(FILTER_BASE + i, "", Vector2(x, -0.515), Vector2(FILTER_PITCH - 0.012, 0.065), true, str(FILTER_SPECS[i][0]))
+				_button(FILTER_BASE + i, "", Vector2(x, _foot_y()), Vector2(FILTER_PITCH - 0.012, 0.065), true, str(FILTER_SPECS[i][0]))
 				_tips[FILTER_BASE + i] = I18n.t(str(FILTER_SPECS[i][1]))
 			_paint_filter(_buttons.back(), media_filter == i)
+		_group_filters(_buttons.slice(-filters.size()))
 	var cloud_paging := not archives.browsing and section == Section.CLOUD and not _cloud_stack.is_empty()
 	_draw_pager()
-	var line := _label(_fit_title(_footer_status(), "", 0.46 if audio_import_mode else 0.67, 17), Vector3(-0.45, -0.66 if cloud_paging and file_actions.has_selection() else -0.58 if cloud_paging or file_actions.folder() else -0.52, 0.004), 17)
+	var line := _label(_fit_title(_footer_status(), "", 0.46 if audio_import_mode else 0.67, 17), Vector3(_footer_left(), -0.66 if cloud_paging and file_actions.has_selection() else -0.58 if cloud_paging or file_actions.folder() else -0.52, 0.004), 17)
 	var has_cloud_error := not archives.browsing and section == Section.CLOUD and not cloud_error.detail.is_empty()
 	if has_cloud_error and not cloud_error.shows_notice():
 		_button(CloudBrowseError.OPEN, "", Vector2(0.30, line.position.y), Vector2(0.07, 0.065), true, "info")
@@ -4856,16 +4862,22 @@ func _draw() -> void:
 func _align_folder_tools() -> void:
 	if not browser_content() or (section == Section.RECENT and not archives.browsing): return
 	var tools: Array[Dictionary] = []
-	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.Move.DELETED, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, CloudAccountActions.HIDDEN_MODE, VIEW_LIST, VIEW_GRID]:
+	for target in _folder_tool_order():
 		for button in _buttons:
-			if button.target == target and is_equal_approx(button.rect.get_center().y, 0.445): tools.append(button)
-	var right := 0.845
+			if button.target == target and is_equal_approx(button.rect.get_center().y, _tools_y()): tools.append(button)
+	_pack_tools(tools, 0.02)
+
+func _folder_tool_order() -> Array:
+	return [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.Move.DELETED, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, CloudAccountActions.HIDDEN_MODE, VIEW_LIST, VIEW_GRID]
+
+func _pack_tools(tools: Array[Dictionary], gap: float) -> void:
+	var right := _tools_right()
 	for i in range(tools.size() - 1, -1, -1):
 		var width: float = tools[i].rect.size.x
 		var x := right - width * 0.5
 		tools[i].node.position.x = x
 		tools[i].rect.position.x = x - width * 0.5
-		right -= width + 0.02
+		right -= width + gap
 
 func _header_provider_icon() -> String:
 	if archives.browsing: return ""
@@ -4893,6 +4905,7 @@ func _draw_crumbs(crumbs: Array, x: float) -> void:
 		var label: Label3D = _buttons.back().node.get_child(0)
 		set_label_size(label, 19)
 		label.modulate = ACCENT if current else MUTED
+		_style_action(_buttons.back())
 		if current:
 			_buttons.back().base_color = Color(TILE, 0.0)
 			var sibling := _sibling_index() if spare > 0.0 else -1
@@ -4968,7 +4981,7 @@ func _draw_rows() -> void:
 		if section == Section.SETTINGS or (section == Section.TOOLBOX and translation_settings.opened):
 			# Follow the last visible row, reserving clearance for the entire bob cycle.
 			# Decorative only: no registered button or ray blocker can steal its input.
-			_settings_scroll_hint = _icon("scroll_more", Vector3(0.17, -0.451, 0.006), 0.038, ACCENT)
+			_settings_scroll_hint = _icon("scroll_more", Vector3(_row_x(), -0.451, 0.006), 0.038, ACCENT)
 			# Same path as gesture_demo: animation must not repaint the menu's XR layers.
 			_settings_scroll_hint.set_meta("menu_eye_buffer", true)
 			_settings_scroll_hint.mesh.size = Vector2(0.088, 0.038)
@@ -4977,7 +4990,7 @@ func _draw_rows() -> void:
 				_settings_scroll_hint.add_child(rail)
 	elif rows.is_empty() and status.is_empty():
 		# In the list, so a file-type switch that empties it redraws only the list.
-		var empty := _label("—", Vector3(0.19, 0.0, 0.004), 30, _list)
+		var empty := _draw_empty()
 		empty.modulate = MUTED
 	_place_list()
 	choices.finish()
@@ -4997,7 +5010,7 @@ func _draw_row(i: int) -> void:
 			var cols := _cols()
 			var size: Vector2 = server_browser.tile_size() if server_browser.media_content() else TILE_SIZE
 			var step: float = size.x + 0.025 if server_browser.media_content() else GRID_PITCH.x
-			var left: float = -0.53 + size.x / 2 if server_browser.media_content() else -0.36
+			var left: float = _media_span().x + size.x / 2 if server_browser.media_content() else -0.36
 			server_browser.tile(ROW_BASE + k, row, Vector2(left + (place % cols) * step, server_browser.list_top() - size.y / 2 - (place / cols) * _pitch()))
 		else:
 			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else _file_grid_top()) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
@@ -5009,25 +5022,22 @@ func _draw_row(i: int) -> void:
 			if not archives.browsing: collections.decorate_row(k, row, center, true, _list)
 	else:
 		if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content():
-			server_browser.media_row(ROW_BASE + k, row, Vector2(0.17, row_top - place * _pitch())); return
+			server_browser.media_row(ROW_BASE + k, row, Vector2(_media_span().x + _media_span().y * 0.5 if _modern_finish() else 0.17, row_top - place * _pitch())); return
 		if browser_content():
-			var center := Vector2(0.17, row_top - place * _pitch())
+			var center := Vector2(_row_x(), row_top - place * _pitch())
 			_media_row_button(ROW_BASE + k, row, center)
 			_decorate_audio_selection(row)
 			if not archives.browsing: collections.decorate_row(k, row, center, false, _list)
 			return
-		if row.get("voice_manager", false):
-			_voice_manager_entry(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
-			return
 		if row.has("task_actions"):
-			_subtitle_task_entry(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
+			_subtitle_task_entry(row, Vector2(_row_x(), row_top - k * _pitch()), ROW_BASE + k)
 			return
-		if row.has("choices") or row.get("slider", false) or row.has("button_label"):
-			_setting_field(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
+		if _settings_list():
+			_settings_row(i, Vector2(_row_x(), row_top - k * _pitch()), ROW_BASE + k)
 			return
 		var editing: bool = (row.get("web_video", "") == "edit" and system_text_input.active("web_video")) or row.get("proxy_editing", false)
 		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) or row.has("login_provider") else str(row.get("detail", "")), str(row.get("icon", "video")),
-			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field") or row.has("cover_status"), editing)
+			Vector2(_row_x(), row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field") or row.has("cover_status"), editing)
 		if row.has("login_provider"): cloud_accounts.draw_login(row, _buttons.back(), false)
 		if row.has("hidden_action") and row.get("icon") == "folder":
 			var folder_icon: MeshInstance3D = _buttons.back().node.get_child(1)
@@ -5041,24 +5051,7 @@ func _draw_row(i: int) -> void:
 			_buttons.back().enabled = false
 			_buttons.back().foreground = MUTED
 			_buttons.back().node.get_child(0).modulate = MUTED
-		if row.get("restart_notice", false):
-			var notice: Dictionary = _buttons.back()
-			notice.foreground = UiTheme.color("warning")
-			for child in notice.node.get_children():
-				if child is Label3D: child.modulate = notice.foreground; child.font = ui_bold_font()
-				elif child is MeshInstance3D: child.material_override.albedo_color = notice.foreground
 		_decorate_audio_selection(row)
-		if row.get("group_header", false):
-			var heading: Dictionary = _buttons.back()
-			heading.enabled = true
-			set_label_size(heading.node.get_child(0), TEXT_TITLE)
-			heading.node.get_child(0).font = ui_bold_font()
-			if row.get("subgroup", false):
-				# Nested sections step in and drop to body weight beneath their parent heading.
-				set_label_size(heading.node.get_child(0), TEXT_BODY)
-				heading.node.get_child(0).font = ui_font()
-				for child in heading.node.get_children():
-					if child is Node3D: child.position.x += 0.05
 		if bool(row.get("about_info", false)):
 			_buttons.back().enabled = false
 			var node: MeshInstance3D = _buttons.back().node
@@ -5091,7 +5084,9 @@ func _decorate_audio_selection(row: Dictionary) -> void:
 		button.node.material_override.set_shader_parameter("surface_color", SELECTED)
 	var marker:=Vector3(.53,0,.006)
 	if background_picker_mode and _grid(): marker=Vector3(button.node.mesh.size.x/2-.03,button.node.mesh.size.y/2-.03,.015)
-	_icon("check" if selected else "circle", marker, 0.035, ACCENT if selected else MUTED, button.node)
+	var tick := _icon("check" if selected else "circle", marker, 0.035, ACCENT if selected else MUTED, button.node)
+	# Over the cover from every side: the two are too close for their distances to decide it.
+	tick.material_override.render_priority = 14
 	if ticking: return
 	var target := AUDIO_PREVIEW_BASE + int(button.target) - ROW_BASE
 	_audio_preview_rows[target] = file
@@ -5115,44 +5110,139 @@ func _stop_audio_preview() -> void:
 	_audio_preview_scope = ""; audio_preview_stopped.emit()
 	audio_preview_seek.cancel(str(audio_preview_seek.capture.get("hand", "")))
 
-func _voice_manager_entry(row: Dictionary, centre: Vector2, target: int) -> void:
-	var title := _label(_fit_title(str(row.title), "", 0.43, TEXT_BODY), Vector3(centre.x - 0.55, centre.y, 0.004), TEXT_BODY, _list)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_button(target, _fit_title(I18n.t("My cloned voices"), "", 0.68, TEXT_BODY), centre + Vector2(0.225, 0), Vector2(0.72, 0.065), true, "", false, _list)
-	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+## A page whose first row is a caption starts where the others do: the space above a caption separates
+## it from the group before, and here there is none.
+func _list_lead() -> float: return 0.034 if _settings_list() and not rows.is_empty() and rows[0].get("section", false) else 0.0
 
-func _setting_field(row: Dictionary, centre: Vector2, target: int) -> void:
-	_row_button(target, str(row.title), "", "", centre, false)
-	_style_face(_buttons.back().node, Finish.FIELD)
+## Rows that set or open something, rather than list files: every one is drawn by _settings_row.
+func _settings_list() -> bool:
+	if archives.browsing or account_panel.active() or compact: return false
+	return section == Section.SETTINGS or (section == Section.TOOLBOX and translation_settings.opened)
+
+func _row_width() -> float: return 1.24
+## Cards lift off the panel: whiter in light schemes, a shade lighter in dark ones.
+func _card_color() -> Color: return Color(PANEL.lerp(Color.WHITE, 0.72), 1.0) if UiTheme.light() else UiTheme.color("disabled")
+## Height of a settings row; the rest of the pitch is the line between it and the next.
+func _settings_row_height() -> float: return 0.098
+const ROW_PAD := 0.035
+const HINT_SIZE := TEXT_AUX
+
+## One settings row. The title is always on the left; what the row does always shows at its right end:
+## a control, a value to read, an arrow to a page, or the icon of the one thing it does.
+func _settings_row(i: int, centre: Vector2, target: int) -> void:
+	var row: Dictionary = rows[i]
+	var width := _row_width()
+	var left := -width * 0.5 + ROW_PAD
+	var right := width * 0.5 - ROW_PAD
+	if row.get("section", false):
+		var caption := _label(_fit_title(str(row.title), "", width - ROW_PAD * 2.0, TEXT_BODY), Vector3(centre.x + left, centre.y - 0.020, 0.004), TEXT_BODY, _list)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		caption.font = ui_bold_font(); caption.modulate = MUTED
+		caption.set_meta("settings_section", true)
+		return
+	_button(target, str(row.title), centre, Vector2(width, _settings_row_height()), true, "", false, _list)
 	var button: Dictionary = _buttons.back()
-	button.enabled = false
 	var node: MeshInstance3D = button.node
-	if node.get_child_count() > 1: node.get_child(1).visible = false
 	var title: Label3D = node.get_child(0)
-	var inline_hint: bool = not str(row.get("hint", "")).is_empty() and not row.get("switch", false)
-	title.position = Vector3(-0.55, 0.014 if inline_hint else 0, 0.004)
-	set_label_size(title, 18); title.text = _fit_title(str(row.title), "", 0.43, 18)
-	if row.get("key", "") == "file_editing" and not file_actions.settings_return.is_empty():
-		title.modulate = ACCENT
-		node.add_child(_quad(Vector2(0.004, 0.065), Vector3(-0.60, 0, 0.004), ACCENT, 14))
-	if inline_hint:
-		var hint := _label(_fit_title(I18n.t(row.hint), "", 0.43, TEXT_AUX), Vector3(-0.55, -0.022, 0.004), TEXT_AUX, node)
-		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; hint.modulate = MUTED
-	if not str(row.get("info", "")).is_empty():
-		# Pointing at the title explains the setting; the row itself stays inert.
-		button.hover_disabled = true; _tips[target] = I18n.t(row.info)
-		_icon("info", Vector3(-0.55 + minf(text_width(title.text, 18), 0.43) + 0.022, title.position.y, 0.004), 0.026, MUTED, node)
-	elif not str(row.get("tooltip", "")).is_empty():
-		button.hover_disabled = true; _tips[target] = I18n.t(row.tooltip)
+	_style_face(node, Finish.FIELD)
+	# One quiet surface for every row of a card; what can be pressed answers the ray, and its right end
+	# says what pressing does.
+	button.base_color = _card_color()
+	node.material_override.set_shader_parameter("surface_color", button.base_color)
+	_shape_settings_row(button, i)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	title.position = Vector3(left, 0, 0.004)
+	button["settings_row"] = i
+	var enabled := bool(row.get("enabled", true))
+	var control: bool = row.has("choices") or row.get("slider", false)
+	var edge := right
+	var second := ""
+	var explained := ""
+	if control:
+		var first := _buttons.size()
+		edge = choices.setting(node, row, right)
+		if not ChoiceFields.toggle_options(row).is_empty():
+			choices.toggle_row(button, row, right)
+			button["list_row"] = target
+			explained = choices.toggle_tip(row)
+			if not explained.is_empty(): _tips[button.target] = explained
+		else:
+			button.enabled = false
+			if not str(row.get("hint", "")).is_empty() and not row.get("switch", false): second = I18n.t(row.hint)
+			# Pointing at the title explains the setting; the row itself stays inert.
+			explained = I18n.t(str(row.get("info", row.get("tooltip", ""))))
+			if not explained.is_empty(): button.hover_disabled = true; _tips[target] = explained
+		for index in range(first, _buttons.size()):
+			_buttons[index]["list_row"] = target
+			if not enabled:
+				_buttons[index].enabled = false
+				_buttons[index].foreground = MUTED
+				_buttons[index].node.get_child(0).modulate = MUTED
+	elif row.has("button_label"):
+		choices.link_row(button, row); button["list_row"] = target
+		edge = _row_ending(button, {"title": row.title, "icon": "next"}, right, false)
+	else:
+		# The value stands on the title's line; one too long for it goes under the title, whole.
+		var detail := str(row.get("detail", ""))
+		var icon_room := 0.0 if _reading_row(row) or str(row.get("icon", "")).is_empty() else 0.052
+		if row.has("proxy_field") or (text_width(str(row.title), TEXT_BODY) + text_width(detail, TEXT_AUX)) * CAPTION_GROW > right - left - icon_room - 0.04:
+			second = detail
+		edge = _row_ending(button, row, right, second.is_empty())
+		if row.has("tip"): _tips[target] = I18n.t(str(row.tip))
+		if not enabled: button.enabled = false
+	var room := edge - 0.03 - left
+	var mark := control and not explained.is_empty() and (row.has("info") or not ChoiceFields.toggle_options(row).is_empty())
+	title.text = _fit_title(str(row.title), "", room - (0.045 if mark else 0.0), TEXT_BODY)
+	if not second.is_empty() or row.get("proxy_editing", false):
+		title.position.y = 0.019
+		var words := _label(_fit_title(second, "", room, HINT_SIZE), Vector3(left, -0.022, 0.004), HINT_SIZE, node)
+		words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; words.modulate = MUTED
+		if words.text != second and not control: _tips[target] = second; button.hover_disabled = true
+		if row.get("proxy_editing", false): system_text_input.mirror.draw(self, button, words, str(row.get("detail", "")), room, HINT_SIZE, system_text_input.editor)
+	if mark: _icon("info", Vector3(left + text_width(title.text, TEXT_BODY) * CAPTION_GROW + 0.022, title.position.y, 0.004), 0.026, MUTED, node)
+	if not enabled and not control: title.modulate = MUTED; button.foreground = MUTED
+	if row.get("restart_notice", false) or row.get("key", "") == _marked_setting():
+		title.modulate = UiTheme.color("warning") if row.has("restart_notice") else ACCENT
+		title.font = ui_bold_font(); button.foreground = title.modulate
 	if row.has("task_progress"): _progress_on(node, float(row.task_progress), Vector2(0, -0.038), 1.1)
-	var first_field := _buttons.size()
-	choices.field(node, row, Vector2(0.54, 0) if row.get("switch", false) else Vector2(0.225, 0), 0.09 if row.get("switch", false) else 0.72)
-	for index in range(first_field, _buttons.size()):
-		_buttons[index]["list_row"] = target
-		if not bool(row.get("enabled", true)):
-			_buttons[index].enabled = false
-			_buttons[index].foreground = MUTED
-			_buttons[index].node.get_child(0).modulate = MUTED
+
+## A settings row whose control does the work is not a disabled button: it keeps the card's surface.
+func _surface_color(button: Dictionary, color: Color) -> Color:
+	return button.base_color if button.has("settings_row") and not button.enabled else color
+
+## The setting a page was opened for, from where it is needed.
+func _marked_setting() -> String:
+	return "file_editing" if not file_actions.settings_return.is_empty() else "-"
+
+## The end of a row without a control: its value, then the arrow or icon that says what pressing it
+## does. Returns the left edge of what was drawn.
+func _row_ending(button: Dictionary, row: Dictionary, right: float, valued: bool) -> float:
+	var node: MeshInstance3D = button.node
+	var reading := _reading_row(row)
+	var armed := bool(row.get("selected", false))
+	var icon := "" if reading else str(row.get("icon", ""))
+	var ink: Color = UiTheme.color("danger") if icon == "trash" or (armed and _confirm != "") else ACCENT if armed else MUTED
+	var edge := right
+	if not icon.is_empty():
+		_icon(icon, Vector3(right - (0.010 if icon == "next" else 0.016), 0, 0.004), 0.034, ink, node)
+		button["fixed_ink"] = true
+		edge = right - 0.052
+	if armed:
+		button.base_color = SELECTED; button.foreground = ink
+		node.material_override.set_shader_parameter("surface_color", SELECTED)
+		node.get_child(0).modulate = ink
+	if reading: button.enabled = false
+	var detail := str(row.get("detail", ""))
+	if detail.is_empty() or not valued: return edge
+	var value := _label(detail, Vector3(edge, 0, 0.004), TEXT_AUX, node)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; value.modulate = MUTED
+	return edge - text_width(detail, TEXT_AUX) * CAPTION_GROW
+
+## Rows that only say something: nothing happens on them.
+func _reading_row(row: Dictionary) -> bool: return row.get("about_info", false) or row.get("diagnostic_line", false)
+
+## Layouts may shape the surface of a settings row by its place in its group.
+func _shape_settings_row(_button: Dictionary, _index: int) -> void: pass
 
 ## A queued subtitle task: name, state and progress, with its actions as icon buttons on the right.
 func _subtitle_task_entry(row: Dictionary, centre: Vector2, target: int) -> void:
@@ -5205,7 +5295,7 @@ static func _alpha_size_row(settings: Dictionary) -> Dictionary:
 var _alpha_sizes_shown := ""
 func refresh_alpha_sizes() -> void:
 	if not visible or section != Section.SETTINGS or tab != VIDEO_TAB or not settings_provider.is_valid() \
-		or not _video_settings_expanded.get("alpha", false) \
+		or settings_page != "alpha" \
 		or not choices.opened.is_empty() or not choices.capture.is_empty():
 		return
 	var settings: Dictionary = settings_provider.call()
@@ -5217,40 +5307,130 @@ func refresh_alpha_sizes() -> void:
 func _choice_row(title: String, key: String, value: Variant, options: Array, compact: bool = false, hint: String = "") -> Dictionary:
 	return {"title": I18n.t(title), "key": key, "value": value, "choices": options, "compact": compact, "hint": hint}
 
-func _general_settings_group(group: String, title: String, subgroup: bool = false) -> Dictionary:
-	return {"title": I18n.t(title), "group_header": true, "subgroup": subgroup, "general_settings_group": group,
-		"icon": "chevron_down" if _general_settings_expanded.has(group) else "next"}
+func _page_link(page: String, detail: String = "") -> Dictionary:
+	return {"title": I18n.t(SETTING_PAGES[page][1]), "detail": detail, "icon": "next", "settings_page": page}
 
-func _set_general_settings_group(group: String, expanded: bool) -> void:
-	if expanded:
-		_general_settings_expanded[group] = true
-	else:
-		_general_settings_expanded.erase(group)
-		if group == "files": cloud_pagination.settings_expanded = false
-		if group == "records": _confirm = ""
+## Names the rows below it. It is not a control: no surface, no hover, nothing to press.
+static func _section_row(title: String) -> Dictionary:
+	return {"title": I18n.t(title), "section": true, "enabled": false}
 
-func _refresh_settings_group(row: Dictionary, expanded: bool) -> void:
-	choices.reset()
-	var index := maxi(0, rows.find(row))
-	scroll = float(index) if expanded else minf(scroll, float(index))
-	_drag.clear(); _fling = 0.0
+## Opens a page of the settings, on [key]'s row when given. Back returns to where this was called.
+func open_settings_page(page: String, key: String = "") -> void:
+	choices.reset(); _drag.clear(); _fling = 0.0; _confirm = ""; status = ""
+	_settings_from = {"tab": tab, "page": settings_page, "scroll": scroll}
+	tab = SETTING_PAGES[page][0]; settings_page = page; scroll = 0.0
+	if page == "report": setting_changed.emit("diagnostic_log", "recent")
 	refresh()
+	if key.is_empty(): return
+	var index := rows.find_custom(func(row): return row.get("key") == key)
+	if index >= 0: _set_scroll(maxi(0, index - 1))
+
+func close_settings_page() -> bool:
+	if settings_page.is_empty(): return false
+	var from := _settings_from
+	_leave_settings_page()
+	choices.reset(); _drag.clear(); _fling = 0.0
+	tab = int(from.get("tab", tab)); settings_page = str(from.get("page", ""))
+	_rebuild_rows() # The scroll fits the page it belongs to.
+	scroll = clampf(float(from.get("scroll", 0.0)), 0.0, _max_scroll())
+	refresh()
+	return true
+
+## Changing one thing, looking at the film and changing it again is what settings are for: the button
+## goes back to where they were left, and pressed inside Settings it goes to the start.
+func _keep_settings_place() -> void:
+	if not file_actions.settings_return.is_empty() or subtitle_queue_open or voice_manager.opened: return
+	_settings_place = {"tab": tab, "page": settings_page, "from": _settings_from.duplicate(), "scroll": scroll}
+
+func _return_to_settings_place(place: Dictionary) -> void:
+	tab = int(place.tab); settings_page = str(place.page); _settings_from = place.from.duplicate()
+	_rebuild_rows()
+	scroll = clampf(float(place.scroll), 0.0, _max_scroll())
+
+func _leave_settings_page() -> void:
+	if settings_page == "report": system_text_input.cancel("diagnostic_note")
+	settings_page = ""; _settings_from = {}; _confirm = ""
+
+func _settings_page_rows(page: String, settings: Dictionary) -> Array:
+	match page:
+		"input": return _keyboard_settings_rows()
+		"files": return _file_browsing_settings_rows(settings)
+		"previews": return _thumbnail_prefetch_rows()
+		"privacy": return _privacy_rows(settings)
+		"storage": return _storage_cache_rows()
+		"report": return _diagnostic_rows(settings.get("diagnostic_log", {}))
+		"interface": return _display_interface_rows(settings)
+		"rendering": return _display_rendering_rows(settings)
+		"output": return _video_output_rows(settings)
+		"depth": return _video_depth_rows(settings)
+		"alpha": return _video_alpha_rows(settings)
+		"subtitles": return _track_language_rows(settings) + [_section_row("Subtitle style")] + _subtitle_group_rows(settings, "appearance")
+		"placement": return [_section_row("VR subtitle position")] + _subtitle_group_rows(settings, "vr") \
+			+ [_section_row("3D subtitles")] + _subtitle_group_rows(settings, "stereo")
+		"listening": return _subtitle_group_rows(settings, "listening")
+		"builds": return _build_rows()
+		"credits", "licenses": return _license_rows(page)
+	return []
+
+func _privacy_rows(settings: Dictionary) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = [_section_row("Playback records")]
+	entries.append(_choice_row("Playback and browsing history", "privacy_mode", settings.get("privacy_mode", "all"),
+		[{"value": "all", "label": "Record all"}, {"value": "local", "label": "Local only"}, {"value": "none", "label": "Do not record"}]))
+	entries.append(_choice_row("Per-file settings", "file_settings_memory", settings.get("file_settings_memory", "all"),
+		[{"value": "all", "label": "Remember all"}, {"value": "local", "label": "Local only"}, {"value": "none", "label": "Do not remember"}]))
+	entries.append_array(_record_cleanup_rows())
+	var favorite_store: RefCounted = collections.store
+	if favorite_store:
+		entries.append(_section_row("Favorites"))
+		entries.append({"title": I18n.t("Unlock favorites" if favorite_store.locked else ("Change favorites password" if favorite_store.protected else "Set favorites password")), "icon": "next", "privacy_action": "unlock" if favorite_store.locked else ("change_verify" if favorite_store.protected else "enable")})
+		if favorite_store.protected:
+			entries.append(_choice_row("Auto-lock favorites", "favorites_lock_level", settings.get("favorites_lock_level", "relaxed"),
+				[{"value": "relaxed", "label": "Relaxed · 15 min"}, {"value": "balanced", "label": "Standard · 2 min"}, {"value": "strict", "label": "Strict · immediately"}, {"value": "manual", "label": "Manual · until exit"}]))
+			if favorite_store.locked: entries.append({"title": I18n.t("Reset locked favorites"), "icon": "trash", "privacy_action": "reset"})
+			else:
+				entries.append({"title": I18n.t("Lock favorites"), "icon": "lock", "privacy_action": "lock"})
+				entries.append({"title": I18n.t("Remove favorites password"), "icon": "next", "privacy_action": "disable"})
+	entries.append(_section_row("Password"))
+	entries.append(_choice_row("Show passwords while typing by default", "show_typed_passwords", bool(settings.get("show_typed_passwords", false)),
+		[{"value": true, "label": "On"}, {"value": false, "label": "Off"}]))
+	var airplay_password_hint := "Require the four-digit code shown in the headset for each AirPlay connection. Changing this setting disconnects the current AirPlay session."
+	entries.append(_choice_row("Require AirPlay password", "airplay_require_password", bool(settings.get("airplay_require_password", false)),
+		[{"value": true, "label": "On", "hint": airplay_password_hint}, {"value": false, "label": "Off", "hint": airplay_password_hint}]))
+	entries.back().info = airplay_password_hint
+	entries.append({"title": I18n.t("Archive password book"), "icon": "next", "archive_password_book": true})
+	return entries
+
+func _build_rows() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if Distribution.current() != "pico_cn_store":
+		entries.append({"title": "Google Drive", "icon": "external_link",
+			"update_url": development_shares.get("google", "")})
+	entries.append({"title": I18n.t("China Mobile Cloud Drive"), "icon": "external_link",
+		"update_url": development_shares.get("mobile", "")})
+	entries.append({"title": I18n.t("Baidu Netdisk"), "icon": "external_link", "detail": I18n.t("Access code %s") % development_shares.access_code if development_shares.get("access_code", "") != "" else "",
+		"update_url": development_shares.get("baidu", "")})
+	entries.append({"title": I18n.t("Quark Netdisk"), "icon": "external_link",
+		"update_url": development_shares.get("quark", "")})
+	return entries
+
+func _license_rows(page: String) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var licenses: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/licenses.json"))
+	if not licenses is Array: return entries
+	for license in licenses:
+		if page == "licenses":
+			entries.append({"title": str(license.name), "detail": str(license.license), "icon": "next", "license_id": str(license.id)})
+		else:
+			entries.append(_about_info(I18n.t(str(license.name)), str(license.get("credit", license.license))))
+	return entries
 
 func reveal_file_management_setting() -> void:
-	_set_general_settings_group("files", true)
-	refresh()
-	var index := rows.find_custom(func(row): return row.get("key") == "file_editing")
-	if index >= 0: _set_scroll(maxi(0, index - 1))
+	open_settings_page("files", "file_editing")
 
 func _keyboard_settings_rows() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var web_keyboard := ChineseInput.browser_choice_available()
 	var chinese_input := ChineseInput.available()
-	if not (web_keyboard or chinese_input):
-		_general_settings_expanded.erase("input")
-		return entries
-	entries.append(_general_settings_group("input", "Keyboard and input methods"))
-	if not _general_settings_expanded.has("input"): return entries
 	if web_keyboard:
 		entries.append(_choice_row("Web keyboard", "web_keyboard", ChineseInput.browser_keyboard,
 			[{"value": "builtin", "label": "Built-in keyboard"}, {"value": "system", "label": "System keyboard"}]))
@@ -5261,8 +5441,7 @@ func _keyboard_settings_rows() -> Array[Dictionary]:
 	return entries
 
 func _file_browsing_settings_rows(settings: Dictionary) -> Array[Dictionary]:
-	var entries: Array[Dictionary] = [_general_settings_group("files", "File browsing and management")]
-	if not _general_settings_expanded.has("files"): return entries
+	var entries: Array[Dictionary] = []
 	var management_hint := "Delete or rename files in supported library sections. Managing files is easier in list view. Available actions depend on the source and permissions."
 	entries.append(_choice_row("Allow file management", "file_editing", file_actions.enabled,
 		[{"value": false, "label": "Off", "hint": management_hint}, {"value": true, "label": "On", "hint": management_hint}]))
@@ -5273,8 +5452,7 @@ func _file_browsing_settings_rows(settings: Dictionary) -> Array[Dictionary]:
 	return entries
 
 func _record_cleanup_rows() -> Array[Dictionary]:
-	var entries: Array[Dictionary] = [_general_settings_group("records", "Clear records", true)]
-	if not _general_settings_expanded.has("records"): return entries
+	var entries: Array[Dictionary] = []
 	for action in [
 		[["privacy_clear", "all"], "Clear existing history", "Confirm clearing history"],
 		[["privacy_clear", "network"], "Clear network history", "Confirm clearing network history"],
@@ -5287,8 +5465,7 @@ func _record_cleanup_rows() -> Array[Dictionary]:
 	return entries
 
 func _thumbnail_prefetch_rows() -> Array[Dictionary]:
-	var entries: Array[Dictionary] = [_general_settings_group("previews", "Prefetch file previews")]
-	if not _general_settings_expanded.has("previews"): return entries
+	var entries: Array[Dictionary] = []
 	var toggles := [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]
 	var local_row := _choice_row("Local files", "library_thumbnail_prefetch", thumbnail_prefetch.enabled, toggles)
 	local_row.info = "Prefetch photo and video previews from internal storage. For videos without a preview, try capturing a frame."
@@ -5310,7 +5487,6 @@ func _thumbnail_prefetch_rows() -> Array[Dictionary]:
 ## Report a problem, last in General (About links to it): upload the diagnostic log to the developer
 ## for a code to quote, save it to Download/Thru3D/logs, or serve it on the headset's Wi-Fi address
 ## (a headset has no share target to a phone), and read recent warnings in place.
-var _diagnostic_expanded := false
 const DIAGNOSTIC_SAVE_TIP := DiagnosticLog.SAVE_TIP
 const DIAGNOSTIC_UPLOAD_TIP := DiagnosticLog.UPLOAD_TIP
 ## The failure the browser shows after a Beta failure sends its log through the owner's one-tap upload
@@ -5327,11 +5503,8 @@ const SPEED_TEST_TIP := "Tests the browser’s current connection. For the actua
 const DIAGNOSTIC_CRASH_HINT := "After a crash, the next launch saves a report to Download/Thru3D/logs. Saved and uploaded logs include it either way."
 const DIAGNOSTIC_COMPACT_HINT :="Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
 func _diagnostic_rows(state: Dictionary) -> Array:
-	var header := {"title": I18n.t("Report a problem"), "group_header": true, "diagnostic_group": true,
-		"icon": "chevron_down" if _diagnostic_expanded else "next"}
-	if not _diagnostic_expanded: return [header]
 	var busy := str(state.get("busy", ""))
-	var rows: Array = [header]
+	var rows: Array = []
 	# Uploading leads; the detail level, saving and Wi-Fi sharing serve the same log by hand.
 	rows.append(_choice_row("Log detail", "diagnostic_detail", bool(state.get("full", false)),
 		[{"value": false, "label": "Compact", "hint": DIAGNOSTIC_COMPACT_HINT}, {"value": true, "label": "Full log", "hint": "Every line"}]))
@@ -5362,19 +5535,6 @@ func _diagnostic_rows(state: Dictionary) -> Array:
 		rows.append({"title": str(line).left(96), "icon": "info", "enabled": false, "diagnostic_line": true})
 	return rows
 
-## About's link: General with Report a problem open at the top of the list.
-func _open_report_problem() -> void:
-	choices.reset()
-	_about_page = AboutPage.HOME
-	tab = GENERAL_TAB
-	_diagnostic_expanded = true
-	setting_changed.emit("diagnostic_log", "recent")
-	_load_section()
-	_rebuild_rows()
-	scroll = float(maxi(0, rows.find_custom(func(item): return item.get("diagnostic_group", false))))
-	scroll = clampf(scroll, 0, _max_scroll())
-	refresh()
-
 ## A one-tap log for the failure the browser shows: the owner sends it and keeps [diagnostic_quick].
 func request_quick_diagnostic(identity: String, action: String, report: Dictionary) -> void:
 	setting_changed.emit("diagnostic_quick", {"identity": identity, "action": action, "report": report})
@@ -5394,20 +5554,20 @@ func _refresh_after_note() -> void:
 	_note_refresh_queued = false
 	refresh()
 
-func _display_settings_group(group: String, title: String) -> Dictionary:
-	return {"title": I18n.t(title), "group_header": true, "display_settings_group": group,
-		"icon": "chevron_down" if _display_settings_expanded.get(group, false) else "next"}
-
+## Back from the control bar's own preview: the page that opened it.
 func reveal_display_interface() -> void:
-	scroll = 0.0
-	refresh()
+	settings_page = ""
+	open_settings_page("interface")
 
 func _display_interface_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
+	entries.append({"title": I18n.t("Control bar transparency"), "button_label": "Adjust", "setting": ["bar_transparency", true]})
 	entries.append(_choice_row("Hand model", "hand_model", str(settings.get("hand_model", "auto")),
 		[{"value": "auto", "label": "Auto", "hint": "Hidden in passthrough"}, {"value": "show", "label": "On"}, {"value": "hide", "label": "Off"}]))
 	entries.append(_choice_row(PlaybackMenuDepth.TITLE, PlaybackMenuDepth.KEY,
 		str(settings.get(PlaybackMenuDepth.KEY, PlaybackMenuDepth.DEFAULT)), PlaybackMenuDepth.choices(), true))
+	entries.append(_section_row("Playback overlays"))
+	entries.append_array(_display_overlay_rows(settings))
 	return entries
 
 func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
@@ -5435,35 +5595,11 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 			"Restart to apply" if sharp != settings.get("qiyu_sharp_running", false) else "")
 		sharp_row.info = "Shows everything at the panel's own resolution."
 		entries.append(sharp_row)
-	if settings.get("yvr_vr_layer_supported", false):
-		var sphere_row := _choice_row("Sharp VR video (test)", "yvr_vr_layer", int(settings.get("yvr_vr_layer", 0)),
-			[{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Flip vertically", "hint": "When the picture is upside down"}], false,
-			"Not supported by this headset" if settings.get("yvr_vr_layer_refused", false) else "")
-		sphere_row.info = "Shows 180° and 360° video at the headset's own resolution."
-		entries.append(sphere_row)
 	if qiyu:
 		var lift := QiyuController.shadow_lift_choice()
 		var lift_row := _choice_row(QiyuController.SHADOW_LIFT_TITLE, lift.key, bool(settings.get(lift.key, false)), lift.choices)
 		lift_row.info = "Brightens dark scenes on this headset at the cost of contrast."
 		entries.append(lift_row)
-	var refresh_choices: Array = []
-	var panel_rates: Array = settings.get("refresh_rates", [])
-	var refresh_caps := Quality.refresh_choices(low_end, panel_rates, bool(settings.get("pico", false)))
-	for cap in refresh_caps:
-		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.refresh_hint(cap, panel_rates)})
-	var refresh_row := _choice_row("Playback refresh rate", "refresh_cap",
-		Quality.shown_refresh_cap(int(settings.get("refresh_cap", Quality.DEFAULT_REFRESH_CAP)), refresh_caps), refresh_choices, true)
-	refresh_row.info = Quality.REFRESH_INFO; entries.append(refresh_row)
-	var supersampling_choices: Array = []
-	for i in Quality.SUPERSAMPLING_NAMES.size():
-		supersampling_choices.append({"value": i, "label": Quality.SUPERSAMPLING_NAMES[i], "hint": Quality.SUPERSAMPLING_HINTS[i]})
-	var supersampling_row := _choice_row("Supersampling", "supersampling", int(settings.get("supersampling", Quality.DEFAULT_SUPERSAMPLING)), supersampling_choices, true)
-	supersampling_row.info = Quality.SUPERSAMPLING_INFO; entries.append(supersampling_row)
-	var sharpness_choices: Array = []
-	for i in Quality.SHARPNESS.size():
-		sharpness_choices.append({"value": Quality.SHARPNESS[i], "label": Quality.SHARPNESS_NAMES[i], "hint": Quality.SHARPNESS_HINTS[i]})
-	var sharpness_row := _choice_row("Sharpness", "sharpness", float(settings.get("sharpness", Quality.DEFAULT_VIDEO_SHARPNESS)), sharpness_choices, true)
-	sharpness_row.info = Quality.SHARPNESS_INFO; entries.append(sharpness_row)
 	return entries
 
 func _display_overlay_rows(settings: Dictionary) -> Array[Dictionary]:
@@ -5517,10 +5653,6 @@ func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
 			second, "" if fallback == current else fallback, TrackLanguage.choices(second, current)))
 	return entries
 
-func _video_settings_group(group: String, title: String) -> Dictionary:
-	return {"title": I18n.t(title), "group_header": true, "video_settings_group": group,
-		"icon": "chevron_down" if _video_settings_expanded.get(group, false) else "next"}
-
 func _video_output_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var hdr := HdrToSdr.choice(str(settings.get("hdr_to_sdr", HdrToSdr.ON)))
@@ -5532,6 +5664,30 @@ func _video_output_rows(settings: Dictionary) -> Array[Dictionary]:
 		outputs.append({"value": option[0], "label": option[1], "hint": hint})
 	var output_row := _choice_row("Output resolution", "output_width", int(settings.get("output_width", Quality.AUTO_OUTPUT)), outputs, true)
 	output_row.info = Quality.OUTPUT_INFO; entries.append(output_row)
+	var refresh_choices: Array = []
+	var panel_rates: Array = settings.get("refresh_rates", [])
+	var refresh_caps := Quality.refresh_choices(bool(settings.get("low_end_gpu", false)), panel_rates, bool(settings.get("pico", false)))
+	for cap in refresh_caps:
+		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.refresh_hint(cap, panel_rates)})
+	var refresh_row := _choice_row("Playback refresh rate", "refresh_cap",
+		Quality.shown_refresh_cap(int(settings.get("refresh_cap", Quality.DEFAULT_REFRESH_CAP)), refresh_caps), refresh_choices, true)
+	refresh_row.info = Quality.REFRESH_INFO; entries.append(refresh_row)
+	var supersampling_choices: Array = []
+	for i in Quality.SUPERSAMPLING_NAMES.size():
+		supersampling_choices.append({"value": i, "label": Quality.SUPERSAMPLING_NAMES[i], "hint": Quality.SUPERSAMPLING_HINTS[i]})
+	var supersampling_row := _choice_row("Supersampling", "supersampling", int(settings.get("supersampling", Quality.DEFAULT_SUPERSAMPLING)), supersampling_choices, true)
+	supersampling_row.info = Quality.SUPERSAMPLING_INFO; entries.append(supersampling_row)
+	var sharpness_choices: Array = []
+	for i in Quality.SHARPNESS.size():
+		sharpness_choices.append({"value": Quality.SHARPNESS[i], "label": Quality.SHARPNESS_NAMES[i], "hint": Quality.SHARPNESS_HINTS[i]})
+	var sharpness_row := _choice_row("Sharpness", "sharpness", float(settings.get("sharpness", Quality.DEFAULT_VIDEO_SHARPNESS)), sharpness_choices, true)
+	sharpness_row.info = Quality.SHARPNESS_INFO; entries.append(sharpness_row)
+	if settings.get("yvr_vr_layer_supported", false):
+		var sphere_row := _choice_row("Sharp VR video (test)", "yvr_vr_layer", int(settings.get("yvr_vr_layer", 0)),
+			[{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Flip vertically", "hint": "When the picture is upside down"}], false,
+			"Not supported by this headset" if settings.get("yvr_vr_layer_refused", false) else "")
+		sphere_row.info = "Shows 180° and 360° video at the headset's own resolution."
+		entries.append(sphere_row)
 	var memories: Array = []
 	for option in [[Quality.MEMORY_AUTO, "Auto"], [Quality.MEMORY_STANDARD, "Standard"], [Quality.MEMORY_SAVER, "Saver"]]:
 		memories.append({"value": option[0], "label": option[1], "hint": Quality.MEMORY_HINTS[option[0]]})
@@ -5544,9 +5700,21 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var auto_3d := VideoAuto3D.choice(bool(settings.get("video_auto_3d", false)))
 	auto_3d.title = I18n.t(VideoAuto3D.TITLE); auto_3d.info = VideoAuto3D.HINT
 	entries.append(auto_3d)
+	var sweep := DepthSweep.choice(bool(settings.get(DepthSweep.KEY, DepthSweep.DEFAULT)))
+	sweep.title = I18n.t(DepthSweep.TITLE); sweep.info = DepthSweep.HINT
+	entries.append(sweep)
 	entries.append(_choice_row("2D to 3D effect", "depth_render", str(settings.get("depth_render", "stretch")),
 		[{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
 		{"value": "stretch", "label": "Stretch edges", "hint": "Stretches edges, like spatial photos"}], true))
+	var position_script := preload("res://scripts/depth_position.gd")
+	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
+	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")
+	entries.append(position)
+	var foreground_script := preload("res://scripts/depth_foreground.gd")
+	var foreground := foreground_script.row(settings.get("depth_foreground_default", 0), "depth_foreground_default")
+	foreground.title = I18n.t(foreground_script.TITLE); foreground.info = foreground.hint; foreground.erase("hint")
+	entries.append(foreground)
+	entries.append(_section_row("Advanced settings"))
 	var steady := DepthEdgeSteady.choice(bool(settings.get(DepthEdgeSteady.KEY, DepthEdgeSteady.DEFAULT)))
 	steady.title = I18n.t(DepthEdgeSteady.TITLE); steady.info = DepthEdgeSteady.HINT
 	# With Fill gaps the snapped steps follow picture texture and shred (photo_fill_sheet.py): stretch only.
@@ -5563,14 +5731,6 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var backend := DepthBackend.choice(str(settings.get(DepthBackend.KEY, DepthBackend.GPU)))
 	backend.title = I18n.t(DepthBackend.TITLE); backend.info = DepthBackend.INFO
 	entries.append(backend)
-	var position_script := preload("res://scripts/depth_position.gd")
-	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
-	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")
-	entries.append(position)
-	var foreground_script := preload("res://scripts/depth_foreground.gd")
-	var foreground := foreground_script.row(settings.get("depth_foreground_default", 0), "depth_foreground_default")
-	foreground.title = I18n.t(foreground_script.TITLE); foreground.info = foreground.hint; foreground.erase("hint")
-	entries.append(foreground)
 	return entries
 
 func _alpha_keep_background_row(settings: Dictionary) -> Dictionary:
@@ -5584,12 +5744,6 @@ func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 	auto_passthrough_row.info = AUTO_PASSTHROUGH_HINT; entries.append(auto_passthrough_row)
 	entries.append(_alpha_keep_background_row(settings))
 	entries.append(_alpha_size_row(settings))
-	var matte := MatteBackend.choice(str(settings.get(MatteBackend.KEY, MatteBackend.GPU)))
-	matte.title = I18n.t(MatteBackend.TITLE); matte.info = MatteBackend.INFO
-	entries.append(matte)
-	var matte_model := MatteModel.choice(str(settings.get(MatteModel.KEY, MatteModel.LITE)))
-	matte_model.title = I18n.t(MatteModel.TITLE); matte_model.info = MatteModel.INFO
-	entries.append(matte_model)
 	entries.append({"title": I18n.t("Alpha passthrough FPS limit"), "key": "alpha_fps", "value": int(settings.get("alpha_fps", 30)),
 		"slider": true, "span": Vector3(10, 60, 1), "unit": " FPS", "reset_value": float(settings.get("alpha_fps_default", 30)), "hint": "Headset performance limits keep the cut-out a little behind the picture"})
 	# The same Alpha edge as the player settings (AlphaEdge defaults).
@@ -5597,6 +5751,13 @@ func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 		"slider": true, "span": Vector3(0, 100, 1), "unit": "%", "reset_value": 100.0})
 	entries.append({"title": I18n.t("Alpha edge shrink"), "key": "alpha_shrink", "value": int(settings.get("alpha_shrink", 40)),
 		"slider": true, "span": Vector3(0, 100, 1), "unit": "%", "reset_value": 40.0})
+	entries.append(_section_row("Advanced settings"))
+	var matte := MatteBackend.choice(str(settings.get(MatteBackend.KEY, MatteBackend.GPU)))
+	matte.title = I18n.t(MatteBackend.TITLE); matte.info = MatteBackend.INFO
+	entries.append(matte)
+	var matte_model := MatteModel.choice(str(settings.get(MatteModel.KEY, MatteModel.LITE)))
+	matte_model.title = I18n.t(MatteModel.TITLE); matte_model.info = MatteModel.INFO
+	entries.append(matte_model)
 	entries.append(_choice_row("Cut-out interpolation", "alpha_mask_blend", bool(settings.get("alpha_mask_blend", true)),
 		[{"value": false, "label": "Off", "hint": AlphaEdgeSettings.MASK_BLEND_OFF_HINT}, {"value": true, "label": "On", "hint": AlphaEdgeSettings.MASK_BLEND_ON_HINT}]))
 	if Quality.ALPHA_PRECISION_SHOWN:
@@ -5606,23 +5767,6 @@ func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 		var precision_row := _choice_row("AI precision", "alpha_precision", int(settings.get("alpha_precision", Quality.ALPHA_PRECISION_AUTO)), precisions, true)
 		precision_row.info = Quality.ALPHA_PRECISION_INFO; entries.append(precision_row)
 	return entries
-
-func _subtitle_rows(settings: Dictionary) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	var groups := [{"id": "listening", "title": "Live captions"}]
-	if settings.get("voice_manager", {}).get("narration_clone_supported", false):
-		groups.append({"id": "narration", "title": "Subtitle narration"})
-	groups.append({"id": "appearance", "title": "Subtitle style"})
-	groups.append({"id": "stereo", "title": "3D subtitles"})
-	groups.append({"id": "vr", "title": "VR subtitle position"})
-	for group in groups:
-		var expanded: bool = _subtitle_settings_expanded == group.id
-		result.append({"title": I18n.t(group.title), "group_header": true, "subgroup": true, "subtitle_settings_group": group.id,
-			"icon": "chevron_down" if expanded else "next"})
-		if not expanded: continue
-		if group.id == "narration": result.append({"title": I18n.t("Subtitle narration"), "voice_manager": true})
-		else: result.append_array(_subtitle_group_rows(settings, str(group.id)))
-	return result
 
 func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -5649,8 +5793,7 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 				if backend == Live.BUILTIN and source.value == code: continue
 				if code in defaults.get("listening_packs_in_use", []): continue
 				result.append({"title": I18n.t("Remove") + " · Moonshine · " + Live.language_name(code), "icon":"trash", "setting":["listening_pack_remove", code]})
-		# The task manager closes the section, matching the player column.
-		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "subtitle", "subtitle_queue": true})
+		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "next", "subtitle_queue": true})
 		return result
 
 	if group == "stereo":
@@ -6076,10 +6219,6 @@ func _nav_button(target: int, text: String, icon: String, centre: Vector2, selec
 		status.position.x = label.position.x + title_width + 0.012
 	_icon(icon, Vector3(-0.13, 0, 0.004), 0.05, ACCENT if selected else button.foreground, node)
 
-func _draw_about() -> void:
-	if _about_page != AboutPage.HOME:
-		_button(ABOUT_HOME, "", Vector2(0.80, 0.46), Vector2(0.09, 0.07), true, "up")
-
 func _about_info(title: String, detail: String) -> Dictionary:
 	return {"title": title, "detail": detail, "icon": "info", "about_info": true}
 
@@ -6096,11 +6235,6 @@ func _open_version_history() -> void:
 	_drag.clear()
 	_fling = 0.0
 	release_notes.open(self, unread_from)
-
-func _open_licenses() -> void:
-	_about_page = AboutPage.LICENSES
-	scroll = 0.0
-	refresh()
 
 func _desktop_license_text(id: String) -> String:
 	if id == "cjk-brackets": return FileAccess.get_file_as_string("res://assets/fonts/LICENSE.txt")
@@ -6131,7 +6265,7 @@ func _draw_editor() -> void:
 	var compact_input := not _editor_text_context().is_empty()
 	if compact_input: _set_backdrop(Vector2(1.46, 0.52), Vector2(0.13, 0.30))
 	var fields := _editor_fields()
-	var title := _label("DLNA" if dlna_editor else "SMB", Vector3(-0.42, 0.46, 0.004), 24)
+	var title := _label("DLNA" if dlna_editor else "SMB", Vector3(_title_x(), 0.46, 0.004), 24)
 	title.font = ui_bold_font()
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for i in fields.size():
@@ -6150,7 +6284,7 @@ func _draw_editor() -> void:
 		_button(FIELD_BASE + i, "", centre, Vector2(field_width, 0.1), not _editor_busy(), "", i == _field)
 		var node: MeshInstance3D = _buttons.back().node
 		var label: Label3D = node.get_child(0)
-		label.position = Vector3(-field_width * 0.5 + (0.04 if dlna_editor else 0.14), -0.012, 0.004)
+		label.position = Vector3(-field_width * 0.5 + (0.04 if dlna_editor else 0.14), -0.012 if dlna_editor or not _modern_finish() else 0.0, 0.004)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if editing:
 			system_text_input.mirror.draw(self, _buttons.back(), label, value, width, 21, system_text_input.editor if compact_input and system_text_input.active(_editor_text_context()) else null)
@@ -6175,7 +6309,7 @@ func _draw_editor() -> void:
 	var actions := 0.10 if compact_input else -0.44
 	# QIYU shows no system IME in VR (system_text_input.gd).
 	if not SystemTextInput.system_keyboard_hidden():
-		_button(EDITOR_SYSTEM_KEYBOARD, I18n.t("System input method"), Vector2(-0.25, actions), Vector2(0.57, 0.08), not _editor_busy(), "", true)
+		_button(EDITOR_SYSTEM_KEYBOARD, I18n.t("System input method"), Vector2(-0.25, actions), Vector2(0.57, 0.08), not _editor_busy(), "", not _modern_finish())
 	_button(SAVE, "", Vector2(0.73, actions), Vector2(0.18, 0.08), not _editor_busy() and not str(_editor.get("host", "")).strip_edges().is_empty() and (not dlna_editor or not str(_editor.port).strip_edges().is_empty()), "check", true)
 	_button(CANCEL, "", Vector2(0.52, actions), Vector2(0.18, 0.08), true, "close")
 	if not str(_editor.id).is_empty():

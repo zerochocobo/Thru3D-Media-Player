@@ -94,9 +94,9 @@ func _run() -> void:
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.DISPLAY_TAB
 	main.recent_menu.refresh()
-	var groups: Array = main.recent_menu.rows.filter(func(row): return row.has("display_settings_group"))
-	check(groups.map(func(row): return row.display_settings_group) == ["interface", "rendering", "overlays"]
-		and groups.all(func(row): return row.icon == "next"), "Display groups start collapsed below the top-level controls")
+	var pages: Array = main.recent_menu.rows.filter(func(row): return row.has("settings_page"))
+	check(pages.map(func(row): return row.settings_page) == ["interface", "rendering"]
+		and pages.all(func(row): return row.icon == "next"), "Display opens its pages below the top-level controls")
 	# The transparency editor is an action row; these assertions describe choice fields.
 	var watch_rows: Array = main.recent_menu.rows.filter(func(row): return row.get("key") == "watch_color")
 	check(watch_rows.size() == 1 and watch_rows[0].get("swatches", false) and watch_rows[0].choices.size() == 5,
@@ -119,19 +119,24 @@ func _run() -> void:
 			check(material.get_shader_parameter("accent") == option.swatch and material.get_shader_parameter("secondary") == option.swatch,
 				"All dial, control and projection materials share " + option.value)
 	main.recent_menu._set_scroll(0)
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "interface")[0])
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
-	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["ui_layout", "color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "dynamic_resolution", "scene_foveation", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
-		"Expanded groups show each setting in order")
+	var rows: Array = []
+	var orders := {}
+	for page in ["interface", "output", "rendering"]:
+		main.recent_menu.open_settings_page(page)
+		var found: Array = main.recent_menu.rows.filter(func(row): return row.has("key"))
+		orders[page] = found.map(func(row): return row.key)
+		rows.append_array(found)
+	check(orders.interface == ["hand_model", "playback_menu_depth", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"]
+		and orders.rendering == ["display_quality", "dynamic_resolution", "scene_foveation"],
+		"Interface and rendering show their settings in order")
+	check(["output_width", "refresh_cap", "supersampling", "sharpness"].all(func(key): return orders.output.has(key)), "What the picture costs is on one page under Video")
 	var fields := {}
 	for row in rows: fields[row.key] = row
 	check(fields.dynamic_resolution.get("switch", false) and fields.dynamic_resolution.value and main.display.dynamic_resolution,
 		"Existing settings without the new key show an enabled dynamic resolution switch")
 	check(fields.scene_foveation.get("switch", false) and fields.scene_foveation.value and main.display.scene_foveation,
 		"Existing settings without a scene foveation choice default to On")
-	main.recent_menu._set_scroll(main.recent_menu.rows.find(fields.display_quality))
+	main.recent_menu._set_scroll(0)
 	check(fields.display_quality.choices.size() == Quality.SCALES.size() + 1 and fields.display_quality.choices[0].value == Quality.AUTO
 		and fields.refresh_cap.value == Quality.DEFAULT_REFRESH_CAP
 		and fields.supersampling.choices.size() == 3 and fields.supersampling.value == 1
@@ -144,20 +149,27 @@ func _run() -> void:
 		"Thumbstick progress visibility precedes the grid rows and defaults on")
 	check(fields.grid_media.value == "video" and fields.grid_media.choices.size() == 3,
 		"Screen-adjustment grid defaults to videos with off/video/video-photo choices")
-	check(rows.back().key == "grid_in_3d_scenes" and not fields.grid_in_3d_scenes.value and fields.grid_in_3d_scenes.choices.size() == 2,
+	check(orders.interface.back() == "grid_in_3d_scenes" and not fields.grid_in_3d_scenes.value and fields.grid_in_3d_scenes.choices.size() == 2,
 		"Grid scene scope is the final Display row and defaults to non-3D scenes")
 	var refresh_values: Array = fields.refresh_cap.choices.map(func(option): return option.value)
 	var expected_caps: Array = Quality.refresh_choices(main.low_end_gpu)
 	check(refresh_values == expected_caps and fields.refresh_cap.choices.all(func(option): return str(option.label).contains("Hz") and not str(option.get("hint", "")).is_empty()),
 		"Refresh choices name their rate in Hz and explain the trade-off")
-	var explained := 0
-	for button in main.recent_menu._buttons:
-		var tip := str(main.recent_menu._tips.get(button.target, ""))
-		if tip in [I18n.t(Quality.SCALE_INFO), I18n.t(Quality.DYNAMIC_RESOLUTION_INFO), I18n.t(Quality.SCENE_FOVEATION_INFO),
-				I18n.t(Quality.REFRESH_INFO), I18n.t(Quality.SUPERSAMPLING_INFO), I18n.t(Quality.SHARPNESS_INFO)] and not button.enabled and button.get("hover_disabled", false): explained += 1
-	check(explained == 6, "Pointing at rendering titles explains them without making the rows clickable")
+	# A switch is its whole row; the title of any other setting explains it and does nothing.
+	var explained := {}
+	var hints: Array = []
+	for page in ["output", "rendering"]:
+		main.recent_menu.open_settings_page(page)
+		hints.append_array(main.recent_menu._tips.values())
+		for button in main.recent_menu._buttons:
+			if not button.has("settings_row"): continue
+			var tip := str(main.recent_menu._tips.get(button.target, ""))
+			var row: Dictionary = main.recent_menu.rows[button.settings_row]
+			for text in [Quality.SCALE_INFO, Quality.DYNAMIC_RESOLUTION_INFO, Quality.SCENE_FOVEATION_INFO, Quality.REFRESH_INFO, Quality.SUPERSAMPLING_INFO, Quality.SHARPNESS_INFO]:
+				if tip.contains(I18n.t(text)) and button.enabled == row.get("switch", false): explained[text] = true
+	check(explained.size() == 6, "Pointing at a title explains the setting without making its row clickable")
 	check(fields.sharpness.choices.all(func(option): return not str(option.get("hint", "")).is_empty())
-		and main.recent_menu._tips.values().has(I18n.t(Quality.SHARPNESS_HINTS[2])), "Each sharpness choice has a technical hint")
+		and hints.has(I18n.t(Quality.SHARPNESS_HINTS[2])), "Each sharpness choice has a technical hint")
 	var switches: Array = main.recent_menu.choices.targets.keys().filter(func(id):
 		return main.recent_menu.choices.targets[id].get("key") == "dynamic_resolution")
 	check(switches.size() == 1 and main.recent_menu.choices.action(switches[0]), "The dynamic resolution switch is clickable")
@@ -192,9 +204,10 @@ func _run() -> void:
 	check(main.display.capabilities().meta_dynamic_resolution_enabled == false and main.display.capabilities().render_target_size_scope == "allocated_eye_buffer", "Diagnostics distinguish allocated buffers from dynamic render regions")
 	check(main.display.render_scale == 1.1, "Quality keeps current XR targets until restart")
 	check(main._library_settings().display_quality_pending, "Pending quality is visible")
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
-	var rendering_header: Dictionary = main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0]
-	check(rendering_header.get("detail") == I18n.t("Restart to apply"), "The collapsed rendering group still shows the restart reminder")
+	while main.recent_menu.close_settings_page(): pass
+	main.recent_menu._activate(main.recent_menu.TAB_BASE + main.recent_menu.DISPLAY_TAB)
+	var rendering_link: Dictionary = main.recent_menu.rows.filter(func(row): return row.get("settings_page") == "rendering")[0]
+	check(rendering_link.get("detail") == I18n.t("Restart to apply"), "The link to the rendering page still shows the restart reminder")
 	check(main.video.sharpness == 0.6 and main.photo.sharpness == 0.6, "Sharpness applies to both media types")
 	check(main.photo._detail_material.get_shader_parameter("sharpness") == 0.6, "Photo magnifier matches")
 	settings.load(path)
@@ -264,11 +277,11 @@ func _run() -> void:
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.VIDEO_TAB
 	main.recent_menu.refresh()
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("video_settings_group") == "output")[0])
+	main.recent_menu.open_settings_page("output")
 	var resolution: Array = main.recent_menu.rows.filter(func(row): return row.get("key", "") == "output_width")
 	check(resolution.size() == 1 and resolution[0].value == Quality.AUTO_OUTPUT and resolution[0].choices[0].value == Quality.AUTO_OUTPUT, "Resolution offers auto first")
 	var memory_rows: Array = main.recent_menu.rows.filter(func(row): return row.get("key", "") == "memory_mode")
-	check(memory_rows.size() == 1 and main.recent_menu.rows.find(memory_rows[0]) == main.recent_menu.rows.find(resolution[0]) + 1
+	check(memory_rows.size() == 1 and main.recent_menu.rows.find(memory_rows[0]) > main.recent_menu.rows.find(resolution[0])
 		and memory_rows[0].value == Quality.MEMORY_AUTO and memory_rows[0].choices.size() == 3
 		and memory_rows[0].choices.all(func(option): return not str(option.get("hint", "")).is_empty()),
 		"Memory follows output resolution with auto, standard and saver")
@@ -307,7 +320,7 @@ func _run() -> void:
 	main._on_setting_changed("qiyu_sharp", true)
 	QiyuController.sharp_supported = false
 	QiyuController.sharp = false
-	var sphere_rows := func(shown: Dictionary) -> Array: return main.recent_menu._display_rendering_rows(shown).filter(func(row): return row.get("key", "") == "yvr_vr_layer")
+	var sphere_rows := func(shown: Dictionary) -> Array: return main.recent_menu._video_output_rows(shown).filter(func(row): return row.get("key", "") == "yvr_vr_layer")
 	check(sphere_rows.call(main._library_settings()).is_empty(), "Sharp VR video is only offered on YVR")
 	var yvr: Dictionary = main._library_settings()
 	yvr.yvr_vr_layer_supported = true
@@ -369,9 +382,9 @@ func check_neo3_refresh(main: Main) -> void:
 	main.display = panel
 	main._pico_build = true
 	var menu := main.recent_menu
-	menu.tab = menu.DISPLAY_TAB
+	menu.tab = menu.VIDEO_TAB
 	menu.refresh()
-	menu._choose(menu.rows.filter(func(item): return item.get("display_settings_group") == "rendering")[0])
+	menu.open_settings_page("output")
 	var row := func() -> Dictionary:
 		return menu.rows.filter(func(item): return item.get("key") == "refresh_cap")[0]
 	var initial: Dictionary = row.call()
@@ -379,9 +392,11 @@ func check_neo3_refresh(main: Main) -> void:
 		"Neo 3 lists 120 Hz on Adreno 650 and defaults to power saving")
 	menu._set_scroll(menu.rows.find(initial))
 	var target := -1
+	for id in menu.choices.targets.keys(): # Three long names are a list: open it first.
+		if menu.choices.targets.get(id, {}).get("kind") == "open" and menu.choices.targets[id].get("key") == "refresh_cap": menu.choices.action(id); break
 	for id in menu.choices.targets:
 		var item: Dictionary = menu.choices.targets[id]
-		if item.get("key") == "refresh_cap" and item.get("value") == 120: target = id
+		if item.get("key") == "refresh_cap" and item.get("kind") == "choose" and item.get("value") == 120: target = id
 	check(target >= 0 and menu.choices.action(target), "The 120 Hz choice is clickable")
 	var saved := ConfigFile.new()
 	check(saved.load(main.settings_path) == OK and saved.get_value("video", "refresh_cap", 0) == 120 and row.call().value == 120,

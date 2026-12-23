@@ -534,6 +534,8 @@ internal interface MediaLibraryClient {
         mediaRequire(sourceId.isEmpty(), "Video unavailable")
         return stream(id)
     }
+    /** The original called [name] in the same folder as item [id]; null when the server has none. */
+    fun beside(id: String, name: String): MediaStreamLink? = null
     fun subtitles(id: String, stream: MediaStreamLink): List<MediaSubtitleLink> = stream.subtitles
     fun audio(id: String, stream: MediaStreamLink): List<MediaAudioLink> = stream.audio
 }

@@ -156,6 +156,7 @@ func TestBrowseAndRangeStream(t *testing.T) {
 	}
 	assertBaiduCore(t,call)
 	assertAliyunCore(t,call)
+	assertSlashNamesCore(t, call)
 	assert123Core(t,call)
 }
 

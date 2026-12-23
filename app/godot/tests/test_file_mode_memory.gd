@@ -16,11 +16,12 @@ class Interrupted extends "res://scripts/file_mode_memory.gd":
 class Host extends RefCounted:
 	var calls: Array = []
 	var depths: Array[bool] = []
+	var exact := false
 	var next_id := 7
 	func mpv_supported() -> bool:
 		return true
 	func open_mpv_video(uri: String, start: int, stereo: bool, profile: String, alpha: bool, vulkan: bool, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false) -> int:
-		calls.append([uri, start, stereo, profile, alpha, vulkan])
+		calls.append([uri, start, stereo, profile, alpha, vulkan]); exact = _exact
 		depths.append(_depth)
 		return next_id
 	func set_mpv_playing(_id: int, _playing: bool) -> void:
@@ -44,6 +45,15 @@ func read_again() -> RefCounted:
 	var fresh := Memory.new(test_path)
 	fresh.load_saved()
 	return fresh
+
+class HeldLayer extends "res://scripts/video_layer.gd":
+	var hidden := 0
+	var shown := 0
+	func hide(_owner: Object = null) -> void: hidden += 1
+	func show(_surface: Node3D, _origin: XROrigin3D, _source: int = SURFACE, _size := Vector2.ONE, _stereo: int = -1,
+		_inset := Vector2.ZERO, _pano := Vector4(0, 0, 1, 1), _blend := OPAQUE, _extras: Array = [], _processed := false) -> bool:
+		shown += 1
+		return true
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -320,6 +330,28 @@ func _run() -> void:
 	check(video.alpha_requested and host.calls.back()[4], "Context recovery preserves live passthrough")
 	video._reopen_at(1234, false)
 	check(video.alpha_requested and host.calls.back()[4], "Changing the render path preserves live passthrough")
+	video.requested_play = false
+	var before_park := host.calls.size()
+	video.park(); video.park()
+	check(video.parked and video.local_uri == "file:///legacy.mp4" and host.calls.size() == before_park, "Parked: the file stays, nothing is opened")
+	video.unpark(4321, false); video.unpark(9, true)
+	check(not video.parked and host.calls.size() == before_park + 1 and host.calls.back()[1] == 4321 and host.calls.back()[4] and not video.requested_play,
+		"Unparked once at the given place, paused, with its live choices")
+	var layer := HeldLayer.new(null)
+	video.video_layer = layer; video._layer_session = true; video.video_layer_shown = true; video.media.frame_counter = 9
+	before_park = host.calls.size()
+	video.park()
+	check(layer.hidden == 1 and not video.video_layer_shown, "Parked: the picture layer goes before its decoder does")
+	video._update_layer()
+	check(layer.hidden == 2 and layer.shown == 0 and host.calls.size() == before_park, "Parked: no frame brings the layer back or reopens the file")
+	video.video_layer = null; video._layer_session = false; video.parked = false
+	video.park(); video.unpark(5000, true)
+	check(video.requested_play and host.calls.back()[1] == 5000 and host.exact, "Unparked playing, at the exact place")
+	video.park(); video.close_video()
+	check(not video.parked, "Closing ends the parking")
+	check(video.open_local("file:///legacy.mp4", "legacy.mp4"), "Opens again after a parked close")
+	check(not host.exact, "Ordinary opens keep the keyframe start")
+	video.set_alpha(true)
 	check(video.open_local("file:///legacy.mp4", "legacy.mp4") and not video.alpha_requested and not host.calls.back()[4], "Reopening the same unmarked video always starts passthrough Off")
 	video.set_alpha(true)
 	check(video.open_local("file:///other.mp4", "other.mp4") and not video.alpha_requested and not host.calls.back()[4], "A different video never inherits manual passthrough")

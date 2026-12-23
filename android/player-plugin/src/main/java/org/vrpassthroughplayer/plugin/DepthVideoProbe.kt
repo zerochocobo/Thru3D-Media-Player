@@ -8,6 +8,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Realtime 2D->3D: every presented mono frame carries a near map in the pair's R8 mask (both
  * halves), sharing the color's immutable slot, fences and display gates with Alpha. The shader
@@ -556,11 +558,18 @@ internal object DepthWarmup {
     @Volatile private var cache: File? = null
     private fun gpuCache(context: Context) = cache ?: File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath)).also { cache = it }
 
+    /** The latest scheduled warm-up; open until it is over. */
+    @Volatile private var pending: CountDownLatch? = null
+    /** The matting warm-up lets a depth one that was asked for before it go first: 2D to 3D is what most viewers
+     * try, and its compile is the shorter. Never call it on [DepthWorker] or inside [ModelPreparationGate]. */
+    fun awaitPending() { pending?.await(60, TimeUnit.SECONDS) }
+
     /** Runs on [DepthWorker], so a session that starts meanwhile waits for this compile and then
      * opens from the cache instead of compiling a second time. */
     fun schedule(context: Context, report: (JSONObject) -> Unit) {
         if (DepthNative.unavailable != null || DepthNative.videoModelOverride != null) return // debug A/B compiles at session start
         val app = context.applicationContext
+        val done = CountDownLatch(1).also { pending = it }
         DepthWorker.handler.post {
             val base = JSONObject().put("profile_key", "depth").put("model", "depth")
             try {
@@ -578,6 +587,8 @@ internal object DepthWarmup {
             } catch (error: Throwable) {
                 android.util.Log.w("QuestDepth", "Depth warmup failed: ${error.message}")
                 report(base.put("state", "failed").put("message", error.message))
+            } finally {
+                done.countDown()
             }
         }
     }

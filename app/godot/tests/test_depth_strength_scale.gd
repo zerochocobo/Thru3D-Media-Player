@@ -58,7 +58,7 @@ func _initialize() -> void:
 	check("depth_backend" in menu.DEPTH_GROUP_SETTINGS and "depth_backend" in menu.OPERATIONS[1] and menu._enabled("depth_backend")
 		and backend.get("value", "") == "cpu" and backend.choices.map(func(o): return o.value) == ["gpu", "cpu"]
 		and menu._caption_text("depth_backend") == DepthBackend.CPU_LABEL, "Player settings offer where the depth model runs")
-	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size() and menu.HEADINGS.size() == menu.SETTING_ICONS.size(), "Every setting has its heading and icon")
+	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size(), "Every setting has its heading")
 	var backend_file := ConfigFile.new()
 	check(DepthBackend.load_value(backend_file, false) == "cpu" and DepthBackend.load_value(backend_file, true) == "gpu",
 		"Without a saved choice the model runs on the CPU; only the headset that keeps the GPU by default starts there")

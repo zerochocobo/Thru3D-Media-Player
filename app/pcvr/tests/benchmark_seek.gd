@@ -20,7 +20,7 @@ func run() -> void:
 		if not player.open_local(path, "Benchmark"):
 			quit(1)
 			return
-		while player._candidate and Time.get_ticks_msec() - start < 15000: await process_frame
+		while (player._opening or player._candidate) and Time.get_ticks_msec() - start < 15000: await process_frame
 		if not player._desktop_texture:
 			quit(2)
 			return

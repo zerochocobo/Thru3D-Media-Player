@@ -64,7 +64,6 @@ func run() -> void:
 	current_scene = app
 	var state: Dictionary = app.diagnostic_state
 	var menu: Node = app.recent_menu
-	menu._diagnostic_expanded = true
 	var keys := func() -> Array: return menu._diagnostic_rows(state).filter(preload("res://pcvr/capabilities.gd").supports_row).map(func(row): return row.get("setting",[]))
 	var offered: Array = keys.call()
 	check(["diagnostic_report",true] in offered and ["diagnostic_log","save"] in offered,"Upload and save are offered")

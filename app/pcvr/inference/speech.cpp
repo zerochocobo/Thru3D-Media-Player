@@ -26,6 +26,19 @@ struct WindowsWide {
 };
 #include "engine.h"
 
+// A voice of the user's own arrives as codes with every request. One is kept, as on the headset,
+// so only a change of voice reads its prefix again.
+static void own_voice(moss::Engine& engine,const std::string& key,const moss::J& codes) {
+    const size_t size=codes.size();
+    if(key.rfind("custom:",0)!=0||key.size()>64||size<37*16||size>125*16||size%16)throw std::runtime_error("Invalid voice");
+    std::vector<int32_t> values;values.reserve(size);
+    for(const auto& code:codes){const int value=int(code.get<double>());if(value<0||value>=1024)throw std::runtime_error("Invalid voice");values.push_back(value);}
+    const auto known=engine.personal_voices.find(key);
+    if(known!=engine.personal_voices.end()&&known->second==values)return;
+    engine.personal_voices.clear();engine.personal_voices.emplace(key,std::move(values));
+    engine.prefix_kv.clear();engine.prefix_voice.clear();
+}
+
 int main(int argc,char** argv) {
     if(argc!=3 || std::string(argv[1])!="moss") return 2;
     wchar_t file[32768];
@@ -54,13 +67,15 @@ int main(int argc,char** argv) {
             std::vector<int16_t> pcm;
             try{
                 auto input=moss::J::parse(body);
-                auto result=engine.generate(input.at("text").get<std::string>(),input.at("voice").get<std::string>(),0,
+                const auto voice=input.at("voice").get<std::string>();
+                if(input.contains("codes"))own_voice(engine,voice,input["codes"]);
+                auto result=engine.generate(input.at("text").get<std::string>(),voice,0,
                     [&](const std::vector<float>& data){
                         if(pcm.size()+data.size()>96000*20)throw std::length_error("Duration");
                         for(float sample:data)pcm.push_back(int16_t(std::lround(std::clamp(sample,-1.f,1.f)*32767.f)));
                         return true;
                     },input.value("frames",250),input.value("skip",0),input.value("precision",false));
-                if(!result.value("eos",false))pcm.clear();
+                if(!result.value("eos",false) && !input.value("keep",false))pcm.clear();
             }catch(const std::exception&){pcm.clear();}
             uint32_t header[]={uint32_t(pcm.size()*2),1};
             if(!transfer(outputPipe,header,sizeof(header),true) ||

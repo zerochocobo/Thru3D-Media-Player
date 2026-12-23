@@ -100,8 +100,10 @@ func draw(menu: Node) -> void:
 		var text := I18n.t(["Video","Web page","PC"][i])
 		menu._button(TARGET+i, text, Vector2(.04+i*.22,top-.10), Vector2(.205,.065), true, "", scope==SCOPE[i])
 		if i == 1 and tab != 2: menu._tips[TARGET+i] = I18n.t("Applies when the browser toolbar is hidden.")
+	menu.cards.segments(SCOPE.size())
 	for i in TABS.size():
 		menu._button(TAB+i, I18n.t(TABS[i]), Vector2(-.51+i*.34,top-.218), Vector2(.32,.075), true, "", tab==i)
+	menu.cards.segments(TABS.size())
 	var message := notice(menu)
 	if not message.is_empty():
 		menu._icon("info", Vector3(menu.LEFT+.023, top-.32, .009), .042, menu.ACCENT)
@@ -158,6 +160,7 @@ func _draw_cards(menu: Node, profile: Dictionary, y: float) -> void:
 		var label := I18n.t(title)
 		var pitch := 1.355 / frames.size()
 		menu._button(CARD+i, label, Vector2((i-(frames.size()-1)*.5)*pitch,y), Vector2(pitch-.017,.218), true, "", selected)
+		menu._mark_on()
 		var button: Dictionary = menu._buttons.back()
 		button.caption_grown = true
 		var node: Node3D = button.node
@@ -172,6 +175,8 @@ func _draw_cards(menu: Node, profile: Dictionary, y: float) -> void:
 		picture.material_override = menu._material(Color.WHITE, 12)
 		picture.material_override.albedo_texture = _preview("light_"+kind if tab == 2 else kind)
 		node.add_child(picture)
+		if selected and menu._modern_finish():
+			menu._icon("check", Vector3((pitch-.017)*.5-.028, -.071, .006), .026, menu.ACCENT, node)
 		menu._tips[CARD+i] = label
 
 ## Authored together by tools/screen_styles/render_tv.gd. Keep the imports across redraws.

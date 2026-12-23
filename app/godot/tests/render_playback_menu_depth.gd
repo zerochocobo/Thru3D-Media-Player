@@ -33,9 +33,9 @@ func run() -> void:
 	library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.visible = true
 	for language in ["zh", "zh_Hant", "ja", "en"]:
 		display_settings.clear(); library.scroll = 0
-		library._display_settings_expanded.clear()
+		library.settings_page = ""
 		I18n.use(language); library.refresh()
-		library._choose(library.rows.filter(func(row): return row.get("display_settings_group") == "interface")[0])
+		library.open_settings_page("interface")
 		var depth_row: int = library.rows.find_custom(func(row): return row.get("key") == Depth.KEY)
 		check(depth_row > 0 and library.rows[depth_row - 1].get("key") == "hand_model",
 			language + " depth follows the hand model in the interface group")
@@ -51,14 +51,15 @@ func run() -> void:
 			check(is_instance_valid(library._tooltip) and library._tooltip.visible, language + " tooltip is visible")
 			await pixels(view, "display-tip-" + language + "-" + option.value)
 		library._hover.clear(); library._update_tooltip()
-		library._choose(library.rows.filter(func(row): return row.get("display_settings_group") == "interface")[0])
-		library._choose(library.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
+		library.open_settings_page("interface")
+		library.open_settings_page("interface")
 		var seek_index: int = library.rows.find_custom(func(row): return row.get("key") == "stick_seek_overlay")
-		check(seek_index > 0 and library.rows[seek_index - 1].get("key") == "show_fps",
-			language + " thumbstick progress bar follows FPS under playback overlays")
+		check(seek_index > 0 and library.rows[seek_index - 1].get("key") == "immersive_adjustment_gauges",
+			language + " thumbstick progress bar follows the guides under playback overlays")
+		library.scroll = clampi(seek_index - 2, 0, library._max_scroll()); library.refresh()
 		await pixels(view, "display-seek-on-" + language)
 		var switch_targets: Array = library.choices.targets.keys().filter(func(id): return library.choices.targets[id].key == "stick_seek_overlay")
-		check(switch_targets.size() == 2 and switch_targets.map(func(id): return library.choices.targets[id].value) == [false, true], language + " direct Off/On choices match FPS setting")
+		check(switch_targets.size() == 1 and library.choices.targets[switch_targets[0]].value == false, language + " the whole row is its switch, as for FPS")
 		if not switch_targets.is_empty():
 			library._hover = {"right_hand":switch_targets[0]}; library._update_tooltip()
 			await pixels(view, "display-seek-tooltip-" + language)

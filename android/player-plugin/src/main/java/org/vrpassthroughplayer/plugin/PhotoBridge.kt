@@ -656,8 +656,10 @@ internal class PhotoBridge(
             } }
         }
         val serialized = Runnable { synchronized(BackgroundResourceBudget.photoWorkLock) { work.run() } }
-        if (postDepth != null) postDepth.invoke(serialized,!background)
-        else if (background) DepthWorker.handler.post(serialized) else DepthWorker.handler.postAtFrontOfQueue(serialized)
+        if (postDepth != null) { postDepth.invoke(serialized,!background); return true }
+        val queue: () -> Unit = { if (background) DepthWorker.handler.post(serialized) else DepthWorker.handler.postAtFrontOfQueue(serialized) }
+        val app = context()
+        if (refine && app != null) PhotoDepthRuntime.afterQualityCompile(app, { job.cancelled || job.owner.closed }, queue) else queue()
         return true
     }
 
@@ -695,6 +697,12 @@ internal class PhotoBridge(
             if (closed || job.cancelled) throw InterruptedException()
             if (background && !(backgroundAllowed?.invoke(job.source.file) ?: BackgroundResourceBudget.snapshot(context()).work)) throw BackgroundPressure()
         }
+        fun progress(reason: String) {
+            if (background) return
+            checkJob()
+            emit("photo_portrait", id, JSONObject().put("token", token).put("state", "preparing")
+                .put("matte_warmup", reason).toString())
+        }
         // Preparing and inference stay on the production RVM worker, behind retired video work.
         val work = Runnable {
             val started = System.nanoTime()
@@ -705,12 +713,6 @@ internal class PhotoBridge(
                 snapshot=job.source.effectSnapshot(::checkJob)
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
                 val file = snapshot?:job.source.file
-                fun progress(reason: String) {
-                    if (background) return
-                    checkJob()
-                    emit("photo_portrait", id, JSONObject().put("token", token).put("state", "preparing")
-                        .put("matte_warmup", reason).toString())
-                }
                 val result = if (job.layout >= 0) PhotoPortrait.prepareNative(app, file, job.layout, token, ::checkJob, ::progress)
                     else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob, job.rotation, ::progress)
                 synchronized(PhotoCache.lock) {
@@ -732,7 +734,19 @@ internal class PhotoBridge(
         }
         val serialized = Runnable { synchronized(BackgroundResourceBudget.photoWorkLock) { work.run() } }
         if (postPortrait != null) postPortrait.invoke(serialized)
-        else RvmWorkers.prepare.post { RvmWorkers.video.post(serialized) }
+        else {
+            // Tapped while the model is still being prepared ahead (warm_photo_portrait): say why it waits.
+            val waiting = if (background) "" else RvmWarmup.queuedReason(PhotoPortrait.PROFILE)
+            if (waiting.isNotEmpty()) runCatching { progress(waiting) }
+            RvmWorkers.prepare.post {
+                // The first cutout on an install compiles the model for seconds. Not inside the job, which holds
+                // photoWorkLock: the next picture's 3D waited 9 s behind a cutout the viewer had already left.
+                val app = context()
+                if (app != null) runCatching { RvmWarmup.compile(app, PhotoPortrait.PROFILE, { closed || job.cancelled }, ::progress) }
+                ModelPreparationGate.run {} // another model's compile: wait for that here too
+                RvmWorkers.video.post(serialized)
+            }
+        }
         return true
     }
 

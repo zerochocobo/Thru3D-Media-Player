@@ -48,6 +48,29 @@ func handoff(main: Node3D, bridge: Bridge) -> void:
 	library.web_video.next_poll = 0; library.web_video.tick(); poll(browser)
 	check(main.video.local_uri == "webvideo://capture/fixture" and browser.playback_return.get("retained", false), "A real browser Beta handoff opens in Main and retains its live document")
 	main.video.media.state = "playing"; main.video.media.frame_counter = 1; main.video._waiting_first = false
+	main.video._picture_pending = false
+	main.video._remember_last_picture()
+
+func enable_web_reuse(main: Node3D) -> void:
+	var player: Node3D = main.player_menu
+	player.refresh()
+	player._open_picture_controls()
+	var toggles: Array = player._buttons.filter(func(button):
+		return player.choices.targets.get(button.target, {}).get("key") == "reuse_last_picture")
+	check(toggles.size() == 1 and not main.video.reuse_last_picture, "The captured video offers one initially off reuse switch")
+	if toggles.size() == 1:
+		var origin: Vector3 = toggles[0].node.global_position + player.global_basis.z * 0.2
+		player.press_pointer("right_hand", origin, -player.global_basis.z, true)
+		player.release_pointer("right_hand", origin, -player.global_basis.z, true)
+		main._on_player_setting("picture_quality", true)
+		main._on_player_setting("picture_interpolation", true)
+		var saved := ConfigFile.new()
+		check(saved.load(main.settings_path) == OK and saved.get_value("web", "reuse_last_picture", false)
+			and saved.get_value("web", "last_picture", {}).get("picture", {}).get("picture_interpolation", false)
+			and not saved.has_section_key("video", "reuse_last_picture"), "A ray click saves only the web preference and its interpolation switch")
+	player._adjustment = ""
+	player.refresh()
+
 func choose_file(main: Node3D, uri: String) -> void:
 	var library: Node3D = main.recent_menu
 	main._show_recent_menu()
@@ -70,11 +93,19 @@ func choose_file(main: Node3D, uri: String) -> void:
 	check(main._viewer().local_uri == uri, "Releasing the resource row replaces the media: %s -> %s" % [uri, main._viewer().local_uri])
 func run() -> void:
 	var main := Compact.Harness.new(); root.add_child(main)
+	main.settings_path = ProjectSettings.globalize_path("res://../../build/output/source-switch/picture.cfg")
+	DirAccess.make_dir_recursive_absolute(main.settings_path.get_base_dir())
 	var bridge := Bridge.new()
 	var video := Main.Video.new(); main.add_child(video); video.set_process(false); main.video = video; video.platform = bridge
+	video.picture_reuse_changed.connect(main._on_picture_reuse_changed)
 	video.history_enabled = false
 	var photo := Main.PhotoDisplay.new(); main.add_child(photo); photo.set_process(false); main.photo = photo
-	var player := Main.PlayerMenu.new(); main.add_child(player); player.set_process(false)
+	var player := Compact.Player.new()
+	if OS.get_cmdline_user_args().has("modern"):
+		player.ui_prefs.layout = "modern"
+		player.ui_prefs.apply_theme(ConfigFile.new())
+	main.add_child(player); player.set_process(false)
+	player.setting_requested.connect(main._on_player_setting)
 	main.video_menu = player; main.player_menu = player; player.state_provider = main._menu_state
 	var photo_menu := Compact.PhotoMenu.new(); main.add_child(photo_menu); photo_menu.set_process(false); main.photo_menu = photo_menu
 	photo_menu.state_provider = photo.snapshot
@@ -86,12 +117,15 @@ func run() -> void:
 	player.expanded_library = library; photo_menu.expanded_library = library
 	var browser: RefCounted = library.web_browser
 	handoff(main, bridge); await process_frame
+	enable_web_reuse(main)
 	await choose_file(main, "file:///disk/next.mp4")
+	check(not video.reuse_last_picture and not video.picture_interpolation, "Web reuse does not affect a local selection")
 	check(browser.playback_return.is_empty(), "The new file does not retain a stale webpage return")
 	check(bridge.browser_commands.any(func(command): return command.action == "release_retained_page"), "Replacement releases the original page's pause lease")
 	check(bridge.calls.filter(func(call): return call[0] == "open").size() == 2, "Exactly one decoder open per selected source")
 	for origin in ["dlna", "external"]:
 		handoff(main, bridge); await process_frame
+		check(video.reuse_last_picture and video.picture_quality and video.picture_interpolation, "Returning to the browser restores its quality settings")
 		var commands: int = bridge.browser_commands.size()
 		if origin == "dlna":
 			main.cast_session.enabled = true

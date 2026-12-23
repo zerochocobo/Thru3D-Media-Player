@@ -14,6 +14,8 @@ var busy := false
 var info := {}
 var cache := {}
 var _serial := 0
+var document := 0 # A PDF or a server's pages, already set in type.
+var _tinted := false
 
 class Sheet extends Node2D:
 	var font: Font = SystemFont.new()
@@ -23,6 +25,28 @@ class Sheet extends Node2D:
 	var illustration: Texture2D
 	var footer := ""
 	var title := ""
+	var printed: TextureRect
+
+	## A whole page. White becomes the reader's paper and black the ink; a server's picture keeps its colours.
+	func show_page(texture: Texture2D,tinted: bool) -> void:
+		if not printed:
+			printed = TextureRect.new()
+			printed.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			printed.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			var shader := Shader.new()
+			shader.code = "shader_type canvas_item; render_mode unshaded; uniform vec3 paper; uniform vec3 ink; void fragment(){COLOR=vec4(mix(ink,paper,texture(TEXTURE,UV).rgb),1.0);}"
+			var ink := ShaderMaterial.new()
+			ink.shader = shader
+			for field in ["paper","ink"]:
+				var c := Color(look[field])
+				ink.set_shader_parameter(field,Vector3(c.r,c.g,c.b))
+			if tinted: printed.material = ink
+			add_child(printed)
+		var margin := 1600*0.035 if tinted else 0.0
+		var dims := texture.get_size()
+		printed.texture = texture
+		printed.size = dims*minf((1200-margin*2)/dims.x,(1600-margin*2)/dims.y)
+		printed.position = (Vector2(1200,1600)-printed.size)*0.5
 
 	func _init() -> void:
 		(font as SystemFont).font_names = PackedStringArray(["Segoe UI","Microsoft YaHei UI","Yu Gothic UI","Malgun Gothic"])
@@ -72,12 +96,18 @@ class Sheet extends Node2D:
 
 func start(uri: String, style: String) -> int:
 	stop()
+	if preload("res://scripts/pdf_pages.gd").named(uri): return _start_document(uri,style)
 	if not uri.begins_with("file://"): return -1
 	var path := URI.decode_path(uri.trim_prefix("file://"))
 	if path.begins_with("/") and path.substr(2,2)==":/": path = path.substr(1)
 	if not path.is_absolute_path() or path.contains("://") or path.begins_with("//") or path.contains("\\"): return -1
 	var settings: Variant = JSON.parse_string(style)
 	if not settings is Dictionary or not service.begin({"op":"book","path":path}): return -1
+	_begin(settings)
+	_layout.call_deferred(id)
+	return id
+
+func _begin(settings: Dictionary) -> void:
 	_serial += 1
 	id = _serial
 	target = SubViewport.new()
@@ -88,11 +118,66 @@ func start(uri: String, style: String) -> int:
 	paper.look = settings
 	paper.prepare()
 	target.add_child(paper)
-	_layout.call_deferred(id)
+
+func _start_document(uri: String,style: String) -> int:
+	var settings: Variant = JSON.parse_string(style)
+	if not settings is Dictionary: return -1
+	var platform := get_parent()
+	if not platform.archive_ready.is_connected(_document_ready): platform.archive_ready.connect(_document_ready)
+	document = platform.pdf_open_at(uri,JSON.stringify({"reading_cover":settings.get("reading_cover",false)}))
+	if document<=0:
+		document = 0
+		return -1
+	settings.erase("picture") # A printed page covers the leaf in plain paper, as on the headset.
+	_begin(settings)
+	_tinted = not uri.begins_with("medialib://")
+	info = {"title":str(settings.get("komga_title",URI.filename(uri).get_basename()))}
 	return id
+
+func _document_ready(number: int,payload: String) -> void:
+	if number!=document or id<=0 or info.has("state"): return
+	var data: Variant = JSON.parse_string(payload)
+	if data is Dictionary and data.get("state")=="loading": return
+	var key := id
+	if not data is Dictionary or data.get("state")!="ready" or data.get("entries",[]).is_empty():
+		var error := str(data.get("error","")) if data is Dictionary else ""
+		error = {"PDF_NETWORK_UNAVAILABLE":"Server unavailable","PDF_PASSWORD_UNSUPPORTED":"BOOK_PROTECTED"}.get(error,error)
+		stop()
+		get_parent().book_ready.emit.call_deferred(key,JSON.stringify({"state":"error","error":error}))
+		return
+	var places := []
+	var chapter := []
+	pages = data.entries.map(func(row): return str(row.uri))
+	for page in pages.size():
+		places.append("0/%d/0"%page)
+		chapter.append(0)
+	info.merge({"state":"ready","pages":pages.size(),"contents":[],"at":places,"chapter":chapter,"chapters":[""],
+		"fixed":true,"aspect":0.75})
+	if data.has("cover_jpg"): info.cover_jpg = data.cover_jpg
+	get_parent().book_ready.emit.call_deferred(key,JSON.stringify(info))
+	info.erase("cover_jpg")
+
+func _printed_page(key: int,index: int,edge: int) -> Texture2D:
+	var got := {}
+	if not get_parent().document_page(pages[index],edge,func(reply): got.merge({"bytes":reply.get("bytes",PackedByteArray())})): return null
+	while key==id and not got.has("bytes") and is_inside_tree(): await get_tree().process_frame
+	if key!=id or got.get("bytes",PackedByteArray()).is_empty(): return null
+	var decoded := {}
+	var task := WorkerThreadPool.add_task(_decode_page.bind(got.bytes,decoded),true,"Book page")
+	while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	return ImageTexture.create_from_image(decoded.image) if key==id and decoded.has("image") else null
+
+static func _decode_page(bytes: PackedByteArray,result: Dictionary) -> void:
+	var decoded := preload("res://pcvr/sources.gd")._cover(bytes,2048)
+	if not decoded.has("image"): return
+	decoded.image.generate_mipmaps()
+	result.image = decoded.image
 
 func stop() -> void:
 	id = 0
+	if document>0 and is_instance_valid(get_parent()): get_parent().pdf_close(str(document))
+	document = 0
 	service.close()
 	if is_instance_valid(target): target.queue_free()
 	target = null
@@ -187,7 +272,7 @@ func _layout(key: int) -> void:
 
 func paragraphs(page: int) -> Array:
 	var blocks := []
-	if page<0 or page>=pages.size(): return blocks
+	if document>0 or page<0 or page>=pages.size(): return blocks
 	var previous := -1
 	for row in pages[page]:
 		if not row is Array or row.size()<6: continue
@@ -202,6 +287,9 @@ func paragraphs(page: int) -> Array:
 	return blocks
 
 func search(key: int,query: String,token: int) -> bool:
+	if document>0 and key==id and info.has("state"):
+		get_parent().book_found.emit.call_deferred(key,token,'{"hits":[],"more":false}')
+		return true
 	if key!=id or id<=0 or info.is_empty() or not service.begin({"op":"book_search","query":query}): return false
 	_find.call_deferred(key,token)
 	return true
@@ -211,7 +299,7 @@ func _find(key: int,token: int) -> void:
 	if key==id: get_parent().book_found.emit(key,token,JSON.stringify(result))
 
 func render(key: int, index: int, edge: int) -> bool:
-	if key!=id or index<0 or index>=pages.size() or info.is_empty(): return false
+	if key!=id or index<0 or index>=pages.size() or info.is_empty() or (document>0 and not info.has("state")): return false
 	if queue.size()>=20:
 		var dropped: Array = queue.pop_front()
 		get_parent().book_page.emit(key,int(dropped[0]),"")
@@ -229,7 +317,14 @@ func _draw_pages(key: int) -> void:
 		paper.scale = Vector2.ONE*job[1]/1600.0
 		paper.illustration = null
 		paper.lines = []
-		if pages[index] is Dictionary:
+		if document>0:
+			var printed: Texture2D = await _printed_page(key,index,job[1])
+			if key!=id: return
+			if not printed:
+				get_parent().book_page.emit(key,index,"")
+				continue
+			paper.show_page(printed,_tinted)
+		elif pages[index] is Dictionary:
 			# Lazy one-page decode, no arbitrary paths or remote resources.
 			while service.thread and key==id:
 				await get_tree().process_frame
@@ -245,8 +340,9 @@ func _draw_pages(key: int) -> void:
 				continue
 		else:
 			paper.lines = pages[index]
-		paper.title = str(info.chapters[info.chapter[index]])
-		paper.footer = "%d / %d"%[index+1,pages.size()]
+		if document<=0:
+			paper.title = str(info.chapters[info.chapter[index]])
+			paper.footer = "%d / %d"%[index+1,pages.size()]
 		paper.queue_redraw()
 		target.render_target_update_mode = SubViewport.UPDATE_ONCE
 		await RenderingServer.frame_post_draw

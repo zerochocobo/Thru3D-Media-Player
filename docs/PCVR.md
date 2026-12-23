@@ -17,12 +17,13 @@ The Windows build stages a copy under `build/pcvr/<RunId>/app/godot`, applies th
 
 ## Check a clean checkout
 
-From the repository root on Windows with Python and Git, run these local checks before preparing dependencies.
+On Windows, run these commands at the repository root with Python and Git. The download step caches and verifies web video dependencies under `tmp/pcvr-web-video/`. The isolation test reads the embedded Python archive. Repeat the download step if the cache is cleared.
 
 ```powershell
 python -B tools/pcvr/check_shared.py --list
 python -B tools/pcvr/parity.py --pinned
 python -B tools/pcvr/test_parity.py
+python -B tools/pcvr/web_video.py --download
 python -B tools/pcvr/test_isolation.py
 ```
 
@@ -39,10 +40,10 @@ This is a source snapshot. Supply the [external resources](EXTERNAL_RESOURCES.md
 ./tools/Build-PCVR.ps1 -Mode Player -Source Revision -Revision HEAD -BuildType Release
 ```
 
-Preview staging exercises project assembly. Player mode builds the decoder and needs the complete dependencies. Extract the full output from `build/output/pcvr/<RunId>/`, keep `runtime/` beside `Thru3D-PCVR.exe`, start OpenXR and launch the executable. The Visual C++ x64 runtime and WebView2 are needed for the desktop components. Release uses the classic layout. Debug can switch layouts.
+Preview staging exercises project assembly. Player mode builds the decoder and needs the complete dependencies. Extract the full output from `build/output/pcvr/<RunId>/`, keep `runtime/` beside `Thru3D-PCVR.exe`, start OpenXR and launch the executable. The Visual C++ x64 runtime and WebView2 are needed for the desktop components. In the 0.20.8 source, Debug and Release both start in Classic and offer Modern (Beta) in Settings → Display → UI layout.
 
 ## Scope and privacy
 
-The beta supports local libraries, stereo video, network sources and a WebView2 browser. Device-specific Android features, including the Quest Dolby Vision FEL path, are outside the Windows feature list. Hardware and site support vary. Test file operations with disposable media. Local deletions use the Recycle Bin. Remote deletions can be permanent.
+The 0.20.8 source snapshot shares the player layout with Android. The most recent packaged Windows beta is 0.20.7. The Windows adapters cover 3D Blu-ray and spatial video playback, poster browsing, PDF and comic reading, and WebView2. Some features need external codecs, models or a subtitle relay. Android features such as direct Insta360 recording playback, spatial camera recording and Profile 7 FEL reconstruction are outside the Windows feature set. Test file operations with disposable media. Local deletions go to the Recycle Bin. Remote deletions may be permanent.
 
 Settings, browser state and caches live under `user_data/`. Keep it private. The public source ships with empty scene lists and diagnostic upload destinations. The Windows upload client returns a disabled result until a maintainer sets an endpoint. The upload test uses a loopback server. Review any exported diagnostics before sharing them.

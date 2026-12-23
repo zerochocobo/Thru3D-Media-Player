@@ -48,6 +48,19 @@ func jumps(label: String) -> void:
 	check(samples.flat==0 and samples.opaque==0,label+" stays on through jumps "+str(samples))
 	print("PCVR_SEEK ",label," slowest_ms=",slowest," backend=",v.vision.worker.backend," ",samples)
 
+# The model starts before its picture is due, so what it made is not a tenth of a second late.
+func follows(label: String) -> void:
+	await create_timer(1.5).timeout
+	var ages: Array[int] = []
+	var until_ms := Time.get_ticks_msec()+2500
+	while Time.get_ticks_msec()<until_ms:
+		await process_frame
+		ages.append(v._drawn_pts-v.vision.shown)
+	ages.sort()
+	var middle := ages[ages.size()/2]
+	check(middle>=-8 and middle<=50 and ages[ages.size()*9/10]<=110,label+" follows the picture "+str(middle))
+	print("PCVR_SEEK ",label," age median=",middle," p90=",ages[ages.size()*9/10])
+
 func run() -> void:
 	var app := Harness.new()
 	app.settings_path = "user://pcvr-seek-depth.cfg"
@@ -60,6 +73,7 @@ func run() -> void:
 	check(v.open_local("file://"+OS.get_cmdline_user_args()[0].replace("\\","/").uri_encode(),"Sample"),"Open fixture")
 	check(await until(func(): return v._drawn_pts>=0)>=0,"Playback")
 	check(v.set_depth(true) and await until(func(): return v.depth_ready())>=0,"Depth")
+	await follows("depth")
 	await jumps("depth")
 	# Paused: the still picture gets its own depth, too.
 	v.toggle_play()
@@ -70,7 +84,28 @@ func run() -> void:
 	else: check(false,"Layered depth")
 	v.set_depth(false)
 	check(v.set_alpha(true) and await until(func(): return v.alpha_ready())>=0,"Cutout")
+	await follows("alpha")
 	await jumps("alpha")
+	# Another size of the model's picture, while playing and while paused.
+	var rows: Array = app.recent_menu._alpha_size_row({}).choices
+	check(rows.size()==4 and preload("res://pcvr/capabilities.gd").supports_row({"key":"alpha_profile"}),"Sizes offered")
+	for step in [["512x512",false],["256x256",true],["320x320",false]]:
+		if step[1]==v.requested_play: v.toggle_play()
+		await create_timer(0.3).timeout
+		app._on_setting_changed("alpha_profile",step[0])
+		var side := int(step[0].get_slice("x",0))
+		var took := await until(func(): return v.vision.preview and Vector2i(v.vision.preview.get_size())==Vector2i(side*2,side) and v.alpha_enabled,8000)
+		check(took>=0,"A mask of "+step[0])
+		print("PCVR_SEEK mask ",step[0]," paused=",step[1]," ms=",took)
+	# The last picture stays on the screen, with one answer.
+	v.seek_absolute(roundi(v._desktop_player.get_stream_length()*1000)-400)
+	check(await until(func(): return v.media.state=="ended",8000)>=0,"To the end")
+	await create_timer(0.6).timeout
+	var asked: int = v.vision.completed
+	await create_timer(1.5).timeout
+	check(v.vision.completed-asked<=1 and v.alpha_enabled,"No work on a picture that stays %d"%(v.vision.completed-asked))
+	v.seek_absolute(1000)
+	check(await until(func(): return v.media.state=="playing" and v.alpha_enabled,8000)>=0,"And back")
 	# Without an answer the old picture may not stay for long.
 	v.vision.worker.invalidate()
 	v.vision.hold(v)

@@ -196,6 +196,16 @@ func _run() -> void:
 		"DVD bitmap subtitles obey the same projection limit as PGS")
 	var ordered := DiscTitles.ordered(JSON.parse_string(report(100)).titles, 100)
 	check(ordered.map(func(row): return int(row.playlist)) == [100, 201, 202], "Main title first, then longer titles; a same-length copy is listed once")
+	var mixed: Array = JSON.parse_string(report(100)).titles
+	for playlist_id in [101, 102]:
+		var stereo_cut: Dictionary = mixed[1].duplicate()
+		stereo_cut.playlist = playlist_id
+		stereo_cut.stereo = true
+		mixed.append(stereo_cut)
+	check(DiscTitles.ordered(mixed, 100).map(func(row): return int(row.playlist)) == [100, 101, 201, 202],
+		"An equal-length 3D alternative remains selectable alongside a 2D main title")
+	check(DiscTitles.ordered(mixed, 102).map(func(row): return int(row.playlist)) == [102, 100, 201, 202],
+		"Keep the selected 3D copy and the matching 2D cut")
 	check(DiscTitles.duration_text(5808928) == "1:36:48" and DiscTitles.duration_text(290056) == "4:50", "Durations read as clock times")
 
 	var directory := ProjectSettings.globalize_path("res://../../build/output/disc-titles-host/" + str(Time.get_ticks_usec()))

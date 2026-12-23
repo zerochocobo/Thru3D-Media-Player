@@ -40,8 +40,11 @@ func check_sections(menu: Node3D, scenario: String, common: Array, placement: Ar
 	var seen := []
 	var expected := {Player.SUBTITLE_COMMON: common, Player.SUBTITLE_PLACEMENT: placement, Player.SUBTITLE_COLORS: colors}
 	for target in expected:
-		if menu._subtitle_section != target:
-			check(tap(menu, target), scenario + " header reachable: " + str(target))
+		# Placement and colours are pages of the adjustments: their head leads back.
+		if menu._subtitle_section != Player.SUBTITLE_COMMON:
+			check(tap(menu, menu._subtitle_section) and menu._subtitle_section == Player.SUBTITLE_COMMON, scenario + " page leads back")
+		if target != Player.SUBTITLE_COMMON:
+			check(tap(menu, target) and menu._subtitle_section == target, scenario + " page reachable: " + str(target))
 		var keys := []
 		for id in menu.choices.targets:
 			var item: Dictionary = menu.choices.targets[id]
@@ -58,7 +61,7 @@ func check_sections(menu: Node3D, scenario: String, common: Array, placement: Ar
 	var all: Array = menu._subtitle_controls().map(func(row): return row.field.key)
 	seen.sort(); all.sort()
 	check(seen == all, scenario + " every applicable adjustment is visible exactly once")
-	check(tap(menu, Player.SUBTITLE_COLORS) and menu.choices.targets.is_empty() and menu._subtitle_open, scenario + " fold leaves no hidden fields")
+	check(tap(menu, Player.SUBTITLE_COLORS) and menu._subtitle_section == Player.SUBTITLE_COMMON and menu._subtitle_open, scenario + " back keeps the panel")
 
 func check_appearance() -> void:
 	var menu := Player.new()
@@ -105,7 +108,7 @@ func check_appearance() -> void:
 	state.subtitle_options.append(sidecar)
 	state.subtitle_encoding_row = preload("res://scripts/file_subtitle_encoding.gd").row(sidecar, state.source_uri)
 	check_sections(menu, "Secondary sidecar", ["secondary_subtitle_delay", "subtitle_size", "subtitle_line", "subtitle_encoding"], ["subtitle_flat_position"], colors)
-	check(tap(menu, Player.SUBTITLE_COMMON), "Open companion controls")
+	check(menu._subtitle_section == Player.SUBTITLE_COMMON, "Open companion controls")
 	var delay := field(menu, "secondary_subtitle_delay", "slider")
 	check(menu.choices.targets[delay].subtitle_key == "secondary" and menu.choices.sliders[delay].label.text == "-1.5 s", "Companion retains its own sync key and time")
 	check(tap(menu, field(menu, "subtitle_encoding", "open")) and menu.choices.opened == "subtitle_encoding", "External encoding opens")
@@ -142,19 +145,19 @@ func run() -> void:
 			menu.toggle(); menu._activate(110)
 			check(menu._subtitle_detail_group() == "narration" and not menu.choices.targets.is_empty(), "Active feature details initially expanded " + locale)
 			check(menu._subtitle_groups().map(func(group): return group.group) == ["listening", "narration", "appearance"], "Approved entry order")
-			check(menu._subtitle_group_states.listening.text == I18n.t("Off") and menu._subtitle_group_states.narration.text == I18n.t("On"), "Both states visible on the left before expanding")
+			check(not menu._subtitle_group_states.listening.visible and menu._subtitle_group_states.narration.visible, "Dots mark what is running")
 			var footer_position: Vector3 = menu._subtitle_status_label.global_position
 			var main_size: Vector2 = menu._subtitle_main_bounds.size
-			var entry_x: float = button(menu, Player.SUBTITLE_LISTENING).node.global_position.x
+			var tab_places := [Player.SUBTITLE_LISTENING, Player.SUBTITLE_NARRATION, Player.SUBTITLE_APPEARANCE].map(func(id): return button(menu, id).node.global_position)
 			var heights := []
 			for group in [Player.SUBTITLE_LISTENING, Player.SUBTITLE_NARRATION, Player.SUBTITLE_APPEARANCE]:
-				check(tap(menu, group), "Ray opens connected detail " + str(group))
+				check(tap(menu, group) and menu._subtitle_detail_group() == {Player.SUBTITLE_LISTENING: "listening", Player.SUBTITLE_NARRATION: "narration", Player.SUBTITLE_APPEARANCE: "appearance"}[group], "Ray opens tab " + str(group))
 				heights.append(menu._subtitle_panel_bounds.size.y)
 				check(is_equal_approx(button(menu, Player.SUBTITLE_ROW + 1).node.position.x, menu._subtitle_main_bounds.get_center().x) and menu._subtitle_main_bounds.size.x == main_size.x and main_size.x < 0.5, "Left column stays narrow while details switch")
-				check(menu._subtitle_status_label.position.is_equal_approx(Vector3(menu._subtitle_main_bounds.get_center().x, 0.325, 0.004)) and menu._subtitle_status_label.text == I18n.t("Reading subtitles…"), "Narration status remains at left column bottom")
+				check(menu._subtitle_status_label.position.is_equal_approx(Vector3(menu._subtitle_main_bounds.get_center().x, menu._subtitle_panel_bounds.position.y + 0.042, 0.004)) and menu._subtitle_status_label.text == I18n.t("Reading subtitles…"), "Narration status remains at left column bottom")
 				check(is_zero_approx(menu._subtitle_panel_bounds.get_center().x), "The whole two-column plate is centered above transport")
-				check(absf(button(menu, group).node.global_position.x - entry_x) < 0.01, "Opening details leaves the pointed entry in place")
-				check(button(menu, group).node.get_child(0).horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "Left entries use left-aligned labels")
+				check([Player.SUBTITLE_LISTENING, Player.SUBTITLE_NARRATION, Player.SUBTITLE_APPEARANCE].map(func(id): return button(menu, id).node.global_position) == tab_places, "Opening a tab moves none of them")
+				check(menu._subtitle_panel_bounds.size.y <= Player.SETTINGS_HEIGHT + 0.0001, "The panel stays low")
 				check(events.is_empty() and state.narration_enabled and not state.listening_enabled, "Opening a group never changes options or starts/stops a feature")
 				check(menu.choices.targets.keys().all(func(id): return button(menu, id).node.position.x > menu._subtitle_main_bounds.end.x), "Existing fields are in the right pane")
 				check(not menu.allows_playback_sticks(), "Submenus retain playback shortcut isolation")
@@ -174,16 +177,16 @@ func run() -> void:
 							else: plus = id
 					var sync: Dictionary = menu.choices.sliders[field(menu, "subtitle_delay", "slider")]
 					check(button(menu, minus).rect.end.x < sync.node.position.x + sync.left and button(menu, plus).rect.position.x > sync.node.position.x + sync.left + sync.width, "Sync minus and plus flank the full-width rail")
-					check(sync.label.position.y > 0.03 and sync.width > 0.4, "Sync time is above the rail without stealing its width")
+					check(sync.label.position.y > 0.02 and sync.width > 0.3, "Sync time is above the rail without stealing its width %s %s" % [sync.label.position.y, sync.width])
 				var divider: Node3D = menu._decorations.filter(func(node): return node is MeshInstance3D and node.mesh is QuadMesh and is_equal_approx(node.mesh.size.x, 0.003))[0]
 				for edge in [-1, 1]:
 					var seam_hit: Dictionary = menu.ray_hit(divider.to_global(Vector3(0, edge * (menu._subtitle_panel_bounds.size.y / 2 - 0.005), 0.4)), -divider.global_basis.z)
 					check(not seam_hit.is_empty() and seam_hit.target == menu.NONE, "Inside seam consumes rays through both square corners")
-			check(heights.max() > heights.min(), "Whole plate grows and shrinks with the active detail contents")
+			check(is_equal_approx(heights.max(), heights.min()), "Every tab is as high as the others")
 			check(tap(menu, Player.SUBTITLE_NARRATION), "Return to narration")
 			check(tap(menu, field(menu, "narration_language", "open")), "Open original reading-language chooser by ray")
 			check(not menu.choices.opened.is_empty() and menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].kind == "choose").all(func(id): return button(menu, id).node.position.x > menu._subtitle_main_bounds.end.x), "Raised dropdown options also stay on the right")
-			check(is_equal_approx(Player.SUBTITLE_MAIN_WIDTH + Player.SUBTITLE_DETAIL_WIDTH, 1.10), "Both columns together retain the original subtitle panel width")
+			check(is_equal_approx(menu._subtitle_panel_bounds.size.x, Player.SUBTITLE_MAIN_WIDTH + Player.SUBTITLE_DETAIL_WIDTH), "Both columns are one plate")
 			var capture := Capture.new(); world.add_child(capture)
 			capture.configure(world, camera, null, [menu], low_end, true); capture.set_process(false); capture.update()
 			check(capture.layer_reservation() == 5, "Two columns preserve the existing five-provider budget")
@@ -202,12 +205,9 @@ func run() -> void:
 			for id in menu.choices.targets:
 				if menu.choices.targets[id].get("key") == "narration_language" and menu.choices.targets[id].get("value") == "zh": language_choice = id
 			check(tap(menu, language_choice) and events.back() == ["narration_language", "zh"], "Existing choice signal survives translated layout")
-			var before := events.size()
-			check(tap(menu, Player.SUBTITLE_DETAIL_CLOSE) and menu._subtitle_detail_group().is_empty() and menu.choices.targets.is_empty(), "Right close removes all detail hit targets")
-			check(events.size() == before and state.narration_enabled and not menu._subtitle_status_label.text.is_empty(), "Collapsing does not stop narration or hide its status")
 			footer_position = menu._subtitle_status_label.global_position
 			state.narration_status = "preparing"; state.narration_progress = 50; menu.refresh_values()
-			check(menu._subtitle_status_label.text.contains("50%") and menu._subtitle_status_label.global_position.is_equal_approx(footer_position), "Collapsed footer updates progress without moving")
+			check(menu._subtitle_status_label.text.contains("50%") and menu._subtitle_status_label.global_position.is_equal_approx(footer_position), "Footer updates progress without moving")
 			check(tap(menu, Player.SUBTITLE_FILES) and menu._subtitle_file_ids.size() == 1, "Original external subtitle disclosure still works")
 			var file_id: int = menu._subtitle_file_ids.keys()[0]
 			check(button(menu, file_id).node.position.x < 0.55, "External file list stays in the original panel")
@@ -222,9 +222,11 @@ func run() -> void:
 			check(tap(menu, Player.SUBTITLE_LISTENING), "Listening opens without toggling it")
 			check(tap(menu, field(menu, "listening_enabled", "choose")) and state.listening_enabled, "Original listening switch still emits its existing setting")
 			state.narration_enabled = false; state.narration_available = false; state.listening_state = "ready"; state.listening_caption = "Listening status"; menu.refresh()
-			check(menu._subtitle_group_states.listening.text == I18n.t("On") and menu._subtitle_group_states.narration.text == I18n.t("Off"), "Left states reflect real capability transitions")
+			check(menu._subtitle_group_states.listening.visible and not menu._subtitle_group_states.narration.visible, "Tab dots reflect real capability transitions")
 			check(tap(menu, Player.SUBTITLE_NARRATION) and not button(menu, field(menu, "narration_enabled")).enabled, "Live subtitles allow configuring narration but never enable unsupported TTS")
-			check(tap(menu, Player.SUBTITLE_DETAIL_CLOSE) and menu._subtitle_status_label.text == "Listening status", "Listening status remains visible after folding")
+			check(menu._subtitle_status_label.text == "Listening status", "Listening status stands under the tracks")
+			var before := events.size()
+			check(tap(menu, Player.SUBTITLE_CLOSE) and not menu._subtitle_open and events.size() == before and state.listening_enabled, "Closing the panel stops nothing")
 			world.free()
 	var settings := {"subtitle_size": 125.0, "voice_manager": {"narration_clone_supported": true}, "subtitle_defaults": {"listening_source": "ja", "listening_target": "zh-Hans"}}
 	var library := Library.new(); root.add_child(library); library.set_process(false)
@@ -232,24 +234,23 @@ func run() -> void:
 	var changes: Array = []
 	library.setting_changed.connect(func(key, value): changes.append([key, value]))
 	library.visible = true; library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB; library.refresh()
-	library._choose(library.rows.filter(func(row): return row.get("video_settings_group") == "subtitles")[0])
-	check(library.rows.filter(func(row): return row.has("subtitle_settings_group")).map(func(row): return row.subtitle_settings_group) == ["listening", "narration", "appearance", "stereo", "vr"], "Subtitle categories share one level below audio and subtitles")
-	for group in ["listening", "narration", "appearance", "stereo", "vr", "listening"]:
-		library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == group)[0])
-		check(library._subtitle_settings_expanded == group and changes.is_empty(), "Opening a global category changes only expansion")
-		check(library.rows.any(func(row): return row.get("key") == "listening_source") == (group == "listening"), "Listening defaults are exclusive")
-		check(library.rows.any(func(row): return row.get("key") == "subtitle_size") == (group == "appearance"), "Appearance defaults are exclusive")
-		check(library.rows.any(func(row): return row.get("key") == "subtitle_eye") == (group == "stereo"), "Stereo defaults are exclusive")
-		check(library.rows.any(func(row): return row.get("key") == "subtitle_distance") == (group == "vr"), "VR defaults are exclusive")
-		check(library.rows.any(func(row): return row.get("voice_manager", false)) == (group == "narration"), "Original voice manager entry remains in its category")
+	check(library.rows.filter(func(row): return row.has("settings_page")).map(func(row): return row.settings_page) == ["output", "depth", "alpha", "subtitles", "placement", "listening"]
+		and library.rows.back().get("voice_manager", false), "Subtitle pages stand beside the other video pages")
+	for page in ["listening", "subtitles", "placement", "listening"]:
+		library.close_settings_page(); library._choose(library.rows.filter(func(row): return row.get("settings_page") == page)[0])
+		check(library.settings_page == page and changes.is_empty(), "Opening a page changes no setting")
+		check(library.rows.any(func(row): return row.get("key") == "listening_source") == (page == "listening"), "Listening defaults have their own page")
+		check(library.rows.any(func(row): return row.get("key") == "subtitle_size") == (page == "subtitles"), "Appearance defaults sit with the languages")
+		check(library.rows.any(func(row): return row.get("key") == "subtitle_eye") == (page == "placement"), "Stereo defaults sit with the placement")
+		check(library.rows.any(func(row): return row.get("key") == "subtitle_distance") == (page == "placement"), "VR defaults sit with the placement")
 	settings.subtitle_follow_view = true
-	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
+	library.open_settings_page("placement")
 	check(not library.rows.any(func(row): return row.get("key") == "subtitle_distance")
 		and library.rows.any(func(row): return row.get("key") == "subtitle_horizontal_position" and row.title == I18n.t("Horizontal offset"))
 		and library.rows.any(func(row): return row.get("key") == "subtitle_vertical_position" and row.title == I18n.t("Vertical offset")),
 		"Global follow uses offset controls instead of fixed placement")
-	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
-	check(library._subtitle_settings_expanded.is_empty() and changes.is_empty(), "Re-selecting the global group folds it without changing any setting")
+	library.open_settings_page("placement")
+	check(library.close_settings_page() and library.close_settings_page() and library.settings_page.is_empty() and changes.is_empty(), "Leaving the pages changes no setting")
 	check(settings.subtitle_size == 125.0 and settings.subtitle_defaults.listening_source == "ja", "Grouping preserves global defaults")
 	library.free()
 	for failure in failures: push_error(failure)

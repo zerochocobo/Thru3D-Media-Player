@@ -99,9 +99,8 @@ func run() -> void:
 	main.video_menu.dismiss()
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS; main.recent_menu.tab = main.recent_menu.VIDEO_TAB
 	main.recent_menu.visible = true; main.recent_menu.refresh()
-	check(not main.recent_menu.rows.any(func(item): return item.get("key") == "alpha_keep_background"), "Background setting starts inside the collapsed video passthrough group")
-	var alpha: Dictionary = main.recent_menu.rows.filter(func(item): return item.get("video_settings_group") == "alpha")[0]
-	main.recent_menu._choose(alpha)
+	check(not main.recent_menu.rows.any(func(item): return item.get("key") == "alpha_keep_background"), "Background setting starts inside the video passthrough page")
+	main.recent_menu.open_settings_page("alpha")
 	var row := -1
 	for index in main.recent_menu.rows.size():
 		if main.recent_menu.rows[index].get("key") == "alpha_keep_background": row = index
@@ -109,7 +108,8 @@ func run() -> void:
 		and main.recent_menu.rows[row + 1].get("key") == "alpha_profile", "Library puts both passthrough options before the AI model controls")
 	if row >= 0:
 		main.recent_menu._set_scroll(float(row))
-		check(choose(main.recent_menu, true) and main._alpha_keep_background(), "Library ray press/release shares persisted setting")
+		var kept: bool = main._alpha_keep_background()
+		check(choose(main.recent_menu, not kept) and main._alpha_keep_background() != kept, "Library ray press/release shares persisted setting")
 	main.settings.erase_section_key("alpha", "keep_background")
 	main.recent_menu.dismiss()
 	main.android_report = {"model": "PICO 4"}
@@ -160,7 +160,7 @@ func run() -> void:
 	check(not main.display.applied_passthrough and main._active_background() == main.background and main.display.scenery == main.background.sky, "Photo cutout retains the shared panorama")
 	drag(main, main.photo, "Panorama photo portrait")
 	main.photo_menu.section = 1; main.photo_menu.visible = true; main.photo_menu.refresh()
-	main.photo_menu._activate(main.photo_menu.PHOTO_BACKGROUND_GROUP)
+	main.photo_menu._activate(main.photo_menu.PHOTO_PICTURE_GROUP)
 	check(choose(main.photo_menu, false) and not main._photo_menu_state().alpha_keep_background, "Photo ray toggle updates the global choice")
 	check(main.display.applied_passthrough, "Photo off returns to camera")
 	check(not main._library_settings().alpha_keep_background and not main._menu_state().alpha_keep_background, "Photo change is reflected by global and video settings")

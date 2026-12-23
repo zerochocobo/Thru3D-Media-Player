@@ -3,12 +3,17 @@ extends "res://scripts/ray_menu.gd"
 ## stay visible in the eye buffer when native quads are unavailable.
 signal completed(result: Dictionary)
 signal confirmed(hand: String)
+## The camera's own choices changed and should be kept for next time.
+signal camera_settings_changed(values: Dictionary)
 const Capture := preload("res://scripts/toolbox/tool_capture.gd")
 const Quality := Capture.Scan.Quality
 const Ruler := preload("res://scripts/toolbox/tool_ruler.gd")
 const Finder := preload("res://scripts/toolbox/tool_finder.gd")
 const Preview := preload("res://scripts/toolbox/tool_scan_preview.gd")
 const PanoramaMap := preload("res://scripts/toolbox/tool_panorama_map.gd")
+# The shared choice controls take the selected fill from their menu.
+static var SELECTED: Color:
+	get: return UiTheme.color("selected")
 const TITLES := {"scan":"3D object scanner","ruler":"Spatial ruler","stereo":"Spatial camera","panorama":"Panorama camera","doodle":"Spatial drawing"}
 const ICONS := {"scan":"tool_scan","ruler":"tool_rule","stereo":"tool_stereo","panorama":"tool_panorama","doodle":"tool_doodle"}
 const PRIMARY := 401
@@ -35,6 +40,8 @@ var _head: Variant
 var _anchor: Variant
 var _phase := ""
 var camera_controller_hint := false
+## Follows the player's layout. Only the camera has been drawn for it so far.
+var modern := false
 var _hint: Label3D
 var _unavailable := ""
 var _locations := {}
@@ -89,7 +96,13 @@ func _ready() -> void:
 # Tools own the view until dismissed. Keep the media library footer out of it.
 func _place_device_status(_centre: Vector2) -> void: pass
 
-func begin(mode: String, platform: Object, head: Variant, unavailable: String = "", resume_camera := false) -> void:
+func _modern_finish() -> bool:
+	return modern and kind == "stereo"
+
+func restore_camera(saved: Variant) -> void:
+	if saved is Dictionary: _camera.restore(saved)
+
+func begin(mode: String, platform: Object, head: Variant, unavailable: String = "", resume_camera := false, resume_video := false) -> void:
 	# The drawing tool uses its own session. Only show its recording lock here.
 	if not TITLES.has(mode) or (mode == "doodle" and unavailable.is_empty()): return
 	kind = mode
@@ -98,14 +111,16 @@ func begin(mode: String, platform: Object, head: Variant, unavailable: String = 
 	_unavailable = unavailable
 	_phase = ""
 	visible = true
-	_restart(false,resume_camera)
+	_restart(false,resume_camera,resume_video)
 	tick(head,{})
 
-func _restart(start_panorama: bool = false, resume_camera := false) -> void:
+func _restart(start_panorama: bool = false, resume_camera := false, resume_video := false) -> void:
 	_clear_tool()
 	if kind=="stereo" and resume_camera: _camera.mode = "finder"
+	_camera.video = kind=="stereo" and resume_video and _camera.records(_platform)
 	if kind in ["scan","stereo","panorama"] and _unavailable.is_empty() and (kind != "panorama" or start_panorama):
 		capture = Capture.new()
+		if _camera.video: capture.clip = _camera.clip_options()
 		capture.begin(_platform,kind)
 	_sync()
 
@@ -199,7 +214,7 @@ func _sync() -> void:
 			_crop_frame.reset()
 			_box_drag = {}
 		_phase = next
-		if next in ["camera","finder","album"]: _anchor = null
+		if next in ["finder","album"]: _anchor = null
 		if next=="crop":
 			var source: Dictionary = capture.original_mini if not capture.original_mini.is_empty() else capture.miniature
 			_extent = (source.bounds as AABB).grow(.0001)
@@ -473,6 +488,7 @@ func _drag_box(pos: Vector2) -> void:
 
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	super.update_pointer(hand,origin,direction,tracked)
+	if _camera.fields: _camera.fields.update(hand,origin,direction,tracked)
 	if _box_drag.get("hand","")!=hand or _box_drag.is_empty(): return
 	if not tracked:
 		_box_drag = {}
@@ -486,6 +502,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	_drag_box(Vector2(hit.x,hit.y))
 
 func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _tracked: bool) -> void:
+	if _camera.fields: _camera.fields.release(hand,_origin,_direction,_tracked)
 	# Keep the last held position. A release can arrive after the ray has
 	# already jumped to a different control or tracking source.
 	if _box_drag.get("hand","")==hand:
@@ -513,7 +530,7 @@ func _draw_ruler() -> void:
 func _draw() -> void:
 	if kind.is_empty(): return
 	_clear_layout()
-	if _phase in ["camera","finder","album"]:
+	if _phase in ["finder","album"]:
 		_camera.draw(self)
 		return
 	if _phase == "ruler":
@@ -610,9 +627,10 @@ func _draw() -> void:
 	set_scene_overlay(true)
 
 func _activate_hit(hit: Dictionary) -> void:
-	if _phase in ["camera","finder","album"]:
+	if _phase in ["finder","album"]:
 		if not hit.get("enabled",true): return
 		_last_hand = hit.get("hand","")
+		if _camera.fields.press_hit(_last_hand,hit): return
 		if hit.target == _camera.FOCUS:
 			var pos := control_point(hit)
 			_camera.focus(self,Vector2(pos.x,pos.y))
@@ -652,7 +670,7 @@ func _activate_hit(hit: Dictionary) -> void:
 	super._activate_hit(hit)
 
 func _activate(target: int) -> void:
-	if _phase in ["camera","finder","album"]:
+	if _phase in ["finder","album"]:
 		_camera.press(self,target)
 		return
 	if _phase=="review" and target==CROP_MODEL:
@@ -708,7 +726,10 @@ func _activate(target: int) -> void:
 		return
 	match _phase:
 		"choose","error":
-			if target == PRIMARY: _restart(kind == "panorama")
+			# Taking the headset off ends the camera. Carry on where it stopped, but do not
+			# insist on a video mode that never came up.
+			if target == PRIMARY: _restart(kind == "panorama",false,
+				_camera.video and capture != null and not capture.photo.is_empty())
 		"quality":
 			if target == PRIMARY: capture.build_scan(Quality.DRAFT)
 			elif target == SECONDARY: capture.build_scan(Quality.STANDARD)
@@ -763,7 +784,10 @@ func action(hand: String) -> void:
 		confirmed.emit(hand)
 		refresh()
 		_sync()
-	elif _phase in ["ready","camera","finder"]:
+	elif _phase == "finder":
+		_last_hand = hand
+		_camera.trigger(self)
+	elif _phase == "ready":
 		_last_hand = hand
 		_activate(PRIMARY)
 
@@ -803,7 +827,7 @@ func tick(head: Variant, tips: Dictionary) -> void:
 			global_transform = head*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3.FORWARD*unit)
 		elif _anchor == null or (_box_drag.is_empty() and (_anchor.basis.z.dot(head.basis.z) < .78 or _anchor.origin.distance_to(head.origin) > .45*unit)):
 			_anchor = head
-			if _phase in ["camera","album","review","crop","proof","quality","refining"] or (_phase == "finishing" and capture.quality != 0):
+			if _phase in ["album","review","crop","proof","quality","refining"] or (_phase == "finishing" and capture.quality != 0):
 				global_transform = head*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.08,-1.21)*unit)
 			else:
 				global_transform = optical*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.39,-1.21)*unit)
@@ -823,9 +847,10 @@ func tick(head: Variant, tips: Dictionary) -> void:
 			leave({"generated":capture.model,"title":I18n.t("3D object scanner")+".splat"})
 			return
 	_sync()
-	if _phase in ["camera","finder","album"]: _camera.tick(self)
+	if _phase in ["finder","album"]: _camera.tick(self)
 	if head != null and _phase == "finder":
-		_reticle.aim(optical,unit,"stereo",0,int(capture.photo.accepted),false,capture.frame_size,_camera.values.grid==1)
+		_reticle.aim(optical,unit,"stereo",0,0 if _camera.video else int(capture.photo.accepted),
+			false,capture.frame_size,_camera.values.grid==1,2000,capture.photo.get("recording",false))
 	elif head != null and (_phase == "aim" or (kind in ["scan","stereo"] and _phase in ["ready","capture","scanning"])):
 		_reticle.aim(optical,unit,kind,_aim_until,capture.views,capture.poor_match or capture.moving_fast)
 	else: _reticle.hide()

@@ -83,11 +83,13 @@ internal class StorageDocumentTree(private val provider: Provider) {
     fun directory(uri: String, mediaOnly: Boolean = true): JSONArray {
         if (!authorized(uri)) throw AccessDeniedException("document")
         val at = StorageDocumentPolicy.parse(uri)
-        val entries = provider.query(uri, true).filter { row ->
+        val rows = provider.query(uri, true)
+        val previews = InsvPreflight.hidden(rows.map { it.name })
+        val entries = rows.filter { row ->
             val child = runCatching { StorageDocumentPolicy.id(row.id) }.getOrNull()
             child != null && at.document.contains(child) && child != at.document &&
                 child.path.substringBeforeLast('/', "") == at.document.path && validName(row.name) &&
-                !row.name.startsWith('.') && (row.directory || !mediaOnly || MediaKinds.listedFileName(row.name))
+                !row.name.startsWith('.') && row.name !in previews && (row.directory || !mediaOnly || MediaKinds.listedFileName(row.name))
         }.sortedWith(compareBy({ !it.directory }, { it.name.lowercase() }))
         return JSONArray().apply { entries.forEach { put(row(at.tree, it)) } }
     }

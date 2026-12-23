@@ -71,7 +71,7 @@ internal object PhotoDepthRuntime {
             val onCpu = DepthNative.cpu
             // The setting moved since the resident session was built: this call runs on the worker, between maps.
             if (model == PhotoDepthModel.FAST && session.alive() && fastOnCpu != onCpu) session.close()
-            return session.use({ ModelPreparationGate.run {
+            return session.use({ ModelPreparationGate.run(compiles = !(model == PhotoDepthModel.FAST && onCpu)) {
                 checkCurrent()
                 val directory = PhotoDepthInput.cacheDirectory(context).path
                 (if (model == PhotoDepthModel.FAST) DepthNative.createPhotoFast(context.assets, directory, if (onCpu) FAST_CPU_THREADS else 0).also { fastOnCpu = onCpu }
@@ -79,6 +79,19 @@ internal object PhotoDepthRuntime {
                     .also { if (!(model == PhotoDepthModel.FAST && onCpu)) cold[model] = false } // its GPU programs are compiled and cached now
             } }, process)
         } finally { worker.postDelayed(idle, IDLE_MS) }
+    }
+
+    private val qualityCompile = FirstCompile("QuestPhotoCompile")
+    /** Queues a refinement ([work] posts it to the worker). The first one on an install compiles the quality model
+     * (9 s on Quest 3), and the worker is video's, the web's and animations' too: a viewer who opened a picture and
+     * went on to a video waited for its 3D behind a map nobody was looking at any more. */
+    fun afterQualityCompile(context: Context, cancelled: () -> Boolean, work: () -> Unit) {
+        val directory by lazy { PhotoDepthInput.cacheDirectory(context).path }
+        qualityCompile.before(cancelled, { !qualitySupported() || DepthNative.photoPrepared(context.assets, directory, false) }, {
+            ModelPreparationGate.run {
+                if (!cancelled()) { DepthNative.close(DepthNative.createPhoto(context.assets, directory)); cold[PhotoDepthModel.QUALITY] = false; true } else false
+            }
+        }, work)
     }
 
     fun <T> runPanorama(context: Context, checkCurrent: () -> Unit, process: (Long) -> T): T {
@@ -115,8 +128,8 @@ internal object PhotoDepthRuntime {
      * A fast model on CPU threads compiles nothing. null while the probe it starts runs. */
     private val cold = java.util.concurrent.ConcurrentHashMap<PhotoDepthModel, Boolean>()
     private val coldProbes = java.util.concurrent.ConcurrentHashMap.newKeySet<PhotoDepthModel>()
-    fun coldKnown(context: Context): Boolean? {
-        val model = if (quality == false) PhotoDepthModel.FAST else mode.firstModel
+    fun coldKnown(context: Context, wanted: PhotoDepthModel = mode.firstModel): Boolean? {
+        val model = if (quality == false) PhotoDepthModel.FAST else wanted
         if (model == PhotoDepthModel.FAST && DepthNative.cpu) return false
         cold[model]?.let { return it }
         if (coldProbes.add(model)) Thread({

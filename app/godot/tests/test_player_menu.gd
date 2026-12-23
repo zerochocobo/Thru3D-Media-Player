@@ -535,13 +535,13 @@ func _run() -> void:
 	check(click(menu, Menu.VIEWING_EYE + 2) and video.viewing_eye == 2, "Right-eye viewing uses the actual controller")
 	check(click(menu, Menu.VIEWING_EYE) and video.viewing_eye == 0 and menu._adjust_rows.has(Menu.ALIGNMENT_HORIZONTAL), "Binocular viewing restores alignment controls")
 	menu._adjust_target = Menu.ALIGNMENT_HORIZONTAL
-	menu._set_adjustment_at(Menu.SLIDER_LEFT + 0.6 * Menu.SLIDER_WIDTH)
+	menu._set_adjustment_at(menu._adjust_rows[menu._adjust_target].left + 0.6 * menu._adjust_rows[menu._adjust_target].width)
 	check(is_equal_approx(video.stereo_horizontal, 2.0) and not menu.allows_playback_sticks(), "Expanded alignment slider reaches production controller and blocks playback sticks")
 	check(click(menu, Menu.ALIGNMENT_RESET) and video.stereo_horizontal == 0.0 and video.stereo_vertical == 0.0, "Alignment reset reaches production controller")
 	check(video.stereo_focus_mode == 0 and not menu._adjust_rows.has(Menu.STEREO_FOCUS), "Focus starts off, without a distance slider")
 	check(click(menu, Menu.STEREO_FOCUS_MODE + 2) and video.stereo_focus_mode == 2 and menu._adjust_rows.has(Menu.STEREO_FOCUS), "Manual focus offers the distance slider")
 	menu._adjust_target = Menu.STEREO_FOCUS
-	menu._set_adjustment_at(Menu.SLIDER_LEFT + 0.5 * Menu.SLIDER_WIDTH)
+	menu._set_adjustment_at(menu._adjust_rows[menu._adjust_target].left + 0.5 * menu._adjust_rows[menu._adjust_target].width)
 	check(is_equal_approx(video.stereo_focus, 2.65) and is_equal_approx(video.stereo_focus_shape().x, 2.65), "Focus slider reaches the production controller")
 	check(click(menu, Menu.STEREO_FOCUS_MODE + 1) and video.stereo_focus_mode == 1 and not menu._adjust_rows.has(Menu.STEREO_FOCUS)
 		and video.stereo_focus_shape() == Vector2.ZERO, "Automatic focus hides the slider and keeps the shared sphere until measured")

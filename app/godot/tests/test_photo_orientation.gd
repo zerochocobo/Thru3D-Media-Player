@@ -179,20 +179,17 @@ func layout_checks() -> void:
 	restored.free()
 	for enabled in [false,true]:
 		photo.set_ground_vertical(enabled); I18n.use("zh"); menu.section=1; menu.refresh()
-		for option in [true, false]:
+		for option in [not enabled, enabled]:
+			# One switch: it offers the state it is not in.
 			var target: int=Menu.PHOTO_GROUND_VERTICAL_ON if option else Menu.PHOTO_GROUND_VERTICAL_OFF
-			var buttons: Array=menu._buttons.filter(func(button): return button.target==target)
-			check(buttons.size()==1 and buttons[0].rect.size==Vector2(.25,.075), "Ground setting reuses the adjacent-cache option button size")
-			check(menu._tips[target]==("上下移动图片时，画面像挂在墙上一样保持直立。" if option else "上下移动图片时，画面会倾斜，朝向你。"), "Each option explains how moving the picture affects its tilt")
-			var curve: Rect2 = menu._buttons.filter(func(b): return b.target == Menu.PHOTO_CURVE)[0].rect
-			var choice: Rect2 = buttons[0].rect
-			check(choice.end.y < curve.position.y and curve.position.y - choice.end.y < 0.04, "Upright photo sits immediately below screen curve")
-			check((choice.get_center().x > curve.get_center().x) == option, "Off is on the left and On is on the right, as in video settings")
+			var other: int=Menu.PHOTO_GROUND_VERTICAL_OFF if option else Menu.PHOTO_GROUND_VERTICAL_ON
+			check(menu._buttons.filter(func(button): return button.target==target).size()==1 and not menu._buttons.any(func(button): return button.target==other), "Upright photo is one switch")
+			check(menu._tips[target].contains("上下移动图片时，画面像挂在墙上一样保持直立。") and menu._tips[target].contains("上下移动图片时，画面会倾斜，朝向你。"), "The switch explains how moving the picture affects its tilt either way")
 			menu._activate(target)
-			check(photo.ground_vertical==option, "On/Off selection applies the requested policy immediately")
+			check(photo.ground_vertical==option, "The switch applies the requested policy immediately")
 			menu._activate(target)
-			check(photo.ground_vertical==option, "Clicking the selected option cannot toggle the policy accidentally")
-			check(menu._buttons.filter(func(button): return button.target==target)[0].base_color==menu.SELECTED, "Exactly the chosen ground policy is highlighted")
+			check(photo.ground_vertical==option, "Repeating a stale press cannot toggle the policy accidentally")
+			check(menu._buttons.any(func(button): return button.target==other), "The switch now offers the way back")
 	menu.dismiss(); I18n.use("en")
 
 func grip_menu_checks() -> void:
@@ -204,18 +201,18 @@ func grip_menu_checks() -> void:
 		var title := I18n.t(Menu.GRIP_ROTATION_TITLE)
 		check((language == "en" or title != Menu.GRIP_ROTATION_TITLE) and menu.text_snapshot().contains(title), "Wrist control is localized in " + language)
 		check(menu.text_width(title, Menu.TEXT_BODY) + menu.text_width("+179.9°", Menu.TEXT_AUX) < 0.40, "Wrist label leaves room for the angle in " + language)
-	var on: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.GRIP_ROTATION_ON)[0]
+	var on: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.GRIP_ROTATION_OFF)[0]
 	var reset: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0]
 	check(not reset.enabled, "Unrotated photo needs no reset")
 	photo.set_wrist_tilt(-0.26)
 	menu.refresh_values()
 	check(menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0].node == reset.node, "Turning the photo leaves the open menu's hit targets in place")
-	check(on.base_color == Menu.SELECTED and menu.text_snapshot().contains("-0.3°"), "Photos reflect the shared preference and a signed fine angle")
+	check(not menu._buttons.any(func(b): return b.target == Menu.GRIP_ROTATION_ON) and menu.text_snapshot().contains("-0.3°"), "Photos reflect the shared preference and a signed fine angle")
 	check(not on.rect.intersects(reset.rect) and reset.enabled, "Photo reset has a separate hit area")
 	tap_button(Menu.PHOTO_ROTATION_RESET)
 	check(is_zero_approx(photo.screen_rotation) and not menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0].enabled, "Straighten restores zero and disables itself")
 	tap_button(Menu.GRIP_ROTATION_OFF)
-	check(not main.settings.get_value("ui", "grip_rotation", true) and menu._buttons.filter(func(b): return b.target == Menu.GRIP_ROTATION_OFF)[0].base_color == Menu.SELECTED, "The photo menu updates the shared wrist setting")
+	check(not main.settings.get_value("ui", "grip_rotation", true) and menu._buttons.any(func(b): return b.target == Menu.GRIP_ROTATION_ON), "The photo menu updates the shared wrist setting")
 	menu.dismiss(); I18n.use("en")
 
 func check_group_capture(capture: Capture, title: String) -> void:
@@ -243,7 +240,7 @@ func group_checks() -> void:
 	menu.visible = true
 	menu.section = 0
 	menu._activate(11)
-	var controls := [Menu.PHOTO_CURVE, Menu.PHOTO_STRENGTH, Menu.PHOTO_CACHE_ONE, Menu.PHOTO_BACKGROUND, Menu.PHOTO_COMIC]
+	var controls := [Menu.PHOTO_CURVE, Menu.PHOTO_STRENGTH, Menu.PHOTO_CACHE_ONE, Menu.PHOTO_COMIC]
 	check(menu._expanded_photo_group == Menu.PHOTO_PICTURE_GROUP, "Entering settings opens Picture")
 	for index in Menu.PHOTO_GROUPS.size():
 		var target: int = Menu.PHOTO_GROUPS[index][0]
@@ -259,15 +256,14 @@ func group_checks() -> void:
 			menu.navigate_back()
 			check(menu.choices.opened.is_empty() and menu._expanded_photo_group == target, "Back closes just the transition list")
 			tap_button(dropdown.target)
-			tap_button(Menu.PHOTO_PICTURE_GROUP, -0.34)
+			tap_button(Menu.PHOTO_PICTURE_GROUP)
 			check(menu.choices.opened.is_empty() and menu._expanded_photo_group == Menu.PHOTO_PICTURE_GROUP, "One press switches groups with a list open")
 			check_group_capture(capture, "Picture after transition list")
 			tap_button(target)
-		var expanded_height: float = menu._backdrop.mesh.size.y
+		var height: float = menu._backdrop.mesh.size.y
 		tap_button(target)
-		check(menu._buttons.all(func(b): return b.target not in controls), "Closing the group removes its ray targets")
-		check(menu._backdrop.mesh.size.y < expanded_height, "The panel gets shorter when the group closes")
-		tap_button(target)
+		check(menu._expanded_photo_group == target and menu._buttons.any(func(b): return b.target == controls[index]), "Pressing the open tab keeps its controls")
+		check(is_equal_approx(menu._backdrop.mesh.size.y, height), "Every tab is as high as the last")
 	menu._activate(10)
 	menu._activate(11)
 	check(menu._buttons.any(func(b): return b.target == Menu.PHOTO_GROUND_VERTICAL_ON), "Reopening settings exposes Upright photo again")

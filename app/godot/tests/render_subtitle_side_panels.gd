@@ -63,15 +63,14 @@ func run() -> void:
 	library.visible = true; library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB
 	library.position = Vector3(0, 0, -1.75)
 	library.settings_provider = func(): return {"voice_manager": {"narration_clone_supported": true}, "subtitle_defaults": {"listening_source": "ja", "listening_target": "zh-Hans"}}
-	library._video_settings_expanded["subtitles"] = true
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
-		for group in ["", "listening", "narration", "appearance", "stereo", "vr"]:
-			library._subtitle_settings_expanded = group; library.scroll = 4; library.refresh()
+		for group in ["", "listening", "subtitles", "placement"]:
+			library.settings_page = group; library.scroll = 0; library.refresh()
 			await shot(viewport, output.path_join(language + "-global-" + ("collapsed" if group.is_empty() else group) + ".png"))
-			if group in ["appearance", "vr", "stereo"]:
+			if group in ["subtitles", "placement"]:
 				library._set_scroll(library._max_scroll())
-				await shot(viewport, output.path_join(language + "-global-appearance-bottom.png"))
+				await shot(viewport, output.path_join(language + "-global-" + group + "-bottom.png"))
 	library.free(); viewport.queue_free(); await process_frame
 	FileAccess.open(output.path_join("verification.json"), FileAccess.WRITE).store_string(JSON.stringify({"checks": checks, "failures": failures}))
 	for failure in failures: push_error(failure)

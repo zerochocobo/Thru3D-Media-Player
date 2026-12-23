@@ -107,6 +107,10 @@ func TestPlayerBitQiuColdAndStale(t *testing.T) {
 	if err != nil || folder.GetID() != "A" || !folder.IsDir() {
 		t.Fatal("cold folder", err)
 	}
+	response = `{"code":10200,"data":{"data":[{"resourceId":"C","name":"港/台\\版.mkv"},{"resourceId":"D","name":"plain.mkv"}]}}`
+	if film, err := d.Get(ctx, "/港／台＼版.mkv"); err != nil || film.GetID() != "C" || film.GetPath() != "/港／台＼版.mkv" {
+		t.Fatal("name with slashes", film, err)
+	}
 	response = `{"code":10200,"data":{"data":[{"resourceId":"A","name":"movie"},{"resourceId":"B","name":"movie"}]}}`
 	if _, err := d.Get(ctx, "/movie"); err == nil {
 		t.Fatal("ambiguous lookup")
@@ -116,7 +120,7 @@ func TestPlayerBitQiuColdAndStale(t *testing.T) {
 		t.Fatal("wrong parent")
 	}
 	response = `{"code":10401,"message":"private"}`
-	if _, err := d.Get(ctx, "/movie"); !errors.Is(err, errAuth) || calls != 4 {
+	if _, err := d.Get(ctx, "/movie"); !errors.Is(err, errAuth) || calls != 5 {
 		t.Fatal("unexpected retry")
 	}
 	if err := d.Drop(ctx); err != nil || d.Cookie != "" || d.client != nil {

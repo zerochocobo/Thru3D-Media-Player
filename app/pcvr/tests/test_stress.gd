@@ -16,7 +16,7 @@ func require(ok: bool, label: String) -> void:
 func presented() -> bool:
 	var deadline := Time.get_ticks_msec() + 3000
 	while Time.get_ticks_msec() < deadline:
-		if not player._candidate and not player.bookmark_snapshot().is_empty(): return true
+		if not player._opening and not player._candidate and not player.bookmark_snapshot().is_empty(): return true
 		await process_frame
 	return false
 
@@ -54,7 +54,7 @@ func run() -> void:
 	player.close_video()
 	await process_frame
 	await process_frame
-	require(player._caption_jobs.is_empty() and not player._desktop_player and not player._candidate, "cleanup")
+	require(player._caption_jobs.is_empty() and not player._desktop_player and not player._opening and not player._candidate, "cleanup")
 	player.queue_free()
 	await process_frame
 	print("PCVR_STRESS switches=", scopes.size(), " confirmed=", confirmations, " errors=", errors)

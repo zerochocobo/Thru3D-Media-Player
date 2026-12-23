@@ -19,14 +19,18 @@
 #include <lm.h>
 #include <dpapi.h>
 #include <string>
+#include <vector>
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
+#include <atomic>
 #include <thread>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #pragma comment(lib,"shell32.lib")
+#pragma comment(lib,"shlwapi.lib")
 #pragma comment(lib,"advapi32.lib")
 extern "C" {
 #include <libavformat/avio.h>
@@ -55,6 +59,7 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("limit_depth", "raw", "params"), &PcvrStorage::limit_depth);
     ClassDB::bind_method(D_METHOD("layered_pair", "src", "dest", "raw", "params"), &PcvrStorage::layered_pair);
     ClassDB::bind_method(D_METHOD("release_pair"), &PcvrStorage::release_pair);
+    ClassDB::bind_static_method("PcvrStorage", D_METHOD("end_within","ms"), &PcvrStorage::end_within);
     ClassDB::bind_method(D_METHOD("voice_open"), &PcvrStorage::voice_open);
     ClassDB::bind_method(D_METHOD("voice_read"), &PcvrStorage::voice_read);
     ClassDB::bind_method(D_METHOD("voice_opus","input","encode"), &PcvrStorage::voice_opus);
@@ -73,7 +78,7 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("file_servers"), &PcvrStorage::file_servers);
     ClassDB::bind_method(D_METHOD("network_link"), &PcvrStorage::network_link);
     ClassDB::bind_method(D_METHOD("detect_encoding","sample"), &PcvrStorage::detect_encoding);
-    ClassDB::bind_method(D_METHOD("request", "url", "headers", "method", "body", "proxy"), &PcvrStorage::request, DEFVAL(String()));
+    ClassDB::bind_method(D_METHOD("request", "url", "headers", "method", "body", "proxy", "limit"), &PcvrStorage::request, DEFVAL(String()), DEFVAL(16777216));
 }
 
 PackedByteArray PcvrStorage::protect(PackedByteArray value, bool encrypt) {
@@ -112,6 +117,18 @@ Dictionary PcvrStorage::power_status() {
         status["plugged"]=power.ACLineStatus==1;
     }
     return status;
+}
+
+// Leaving waits for every worker, and Windows can hold one for minutes over a share that is gone.
+void PcvrStorage::end_within(int ms) {
+    static std::atomic<bool> armed{false};
+    if (armed.exchange(true)) return;
+    std::thread([ms] {
+        Sleep(DWORD(std::max(1000, ms)));
+        fputs("PCVR_EXIT a worker did not come back\n", stderr);
+        fflush(stderr);
+        TerminateProcess(GetCurrentProcess(), 0);
+    }).detach();
 }
 
 Dictionary PcvrStorage::speaker(double value) {
@@ -440,55 +457,152 @@ struct PcvrReader::Impl {
     wstring path, headers;
     bool tls = false;
     int64_t cursor = 0, length = -1;
-    DWORD code = 0;
+    DWORD code = 0, fault = 0; // of the last request: its answer, or what WinHTTP says went wrong
+    // Where the reader was sent, and how to get back when that address has expired.
+    wstring first, first_headers, here;
+    // The file has no known end, so its size and its last bytes cannot be asked for.
+    bool endless = false;
+    bool page = false;
+    String refusal; // the cloud core's own word for a refused read
+    // The reader may be told to stop while it waits inside WinHTTP. Closing the
+    // request from outside is the documented way to end a synchronous call.
+    std::mutex handles;
+    std::atomic<int> halted{0};
+
+    void drop() {
+        std::lock_guard<std::mutex> guard(handles);
+        request.reset();
+    }
 
     Impl(String url, String fields, String proxy) {
-        wstring target = wide(url);
-        headers = wide(fields);
-        URL_COMPONENTS parts{};
-        parts.dwStructSize = sizeof(parts);
-        parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
-        parts.dwUserNameLength = parts.dwPasswordLength = DWORD(-1);
-        if (!WinHttpCrackUrl(target.c_str(), 0, 0, &parts) || parts.dwUserNameLength || parts.dwPasswordLength ||
-                (parts.nScheme != INTERNET_SCHEME_HTTPS && parts.nScheme != INTERNET_SCHEME_HTTP)) return;
-        tls = parts.nScheme == INTERNET_SCHEME_HTTPS;
-        wstring host(parts.lpszHostName, parts.dwHostNameLength);
-        path = parts.dwUrlPathLength ? wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/";
-        if (parts.dwExtraInfoLength) path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
         const auto route = wide(proxy); // Already selected for this URL by shared ProxyPolicy.
         if (!route.empty() && (route.size()>300 || route.find_first_of(L";/@= \t\r\n")!=wstring::npos)) return;
         session.reset(WinHttpOpen(L"Thru3D PCVR", route.empty() ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
             route.empty() ? nullptr : route.c_str(), nullptr, 0));
         if (!session.ptr || !WinHttpSetTimeouts(session.ptr, 4000, 5000, 8000, 10000)) return;
+        first = wide(url);
+        first_headers = wide(fields);
+        go(first, first_headers);
+    }
+
+    bool go(const wstring &target, const wstring &fields) {
+        headers = fields;
+        here = target;
+        URL_COMPONENTS parts{};
+        parts.dwStructSize = sizeof(parts);
+        parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
+        parts.dwUserNameLength = parts.dwPasswordLength = DWORD(-1);
+        if (!WinHttpCrackUrl(target.c_str(), 0, 0, &parts) || parts.dwUserNameLength || parts.dwPasswordLength ||
+                (parts.nScheme != INTERNET_SCHEME_HTTPS && parts.nScheme != INTERNET_SCHEME_HTTP)) {
+            fault = ERROR_WINHTTP_INVALID_URL;
+            return false;
+        }
+        tls = parts.nScheme == INTERNET_SCHEME_HTTPS;
+        wstring host(parts.lpszHostName, parts.dwHostNameLength);
+        path = parts.dwUrlPathLength ? wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/";
+        if (parts.dwExtraInfoLength) path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+        drop();
         connection.reset(WinHttpConnect(session.ptr, host.c_str(), parts.nPort, 0));
+        return connection.ptr != nullptr;
+    }
+
+    // A media server may send the player on to the address that holds the film. Its
+    // sign-in stays behind; only the name of the player goes along, since some
+    // storage links answer to the one that asked for them.
+    bool follow() {
+        wchar_t text[8192]{};
+        DWORD bytes = sizeof(text), size = 8192;
+        wchar_t next[8192]{};
+        if (!WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_LOCATION, nullptr, text, &bytes, nullptr) ||
+                FAILED(UrlCombineW(here.c_str(), text, next, &size, 0))) return false;
+        const auto origin = [](const wstring &url) {
+            const size_t at = url.find(L"://");
+            return at == wstring::npos ? url : url.substr(0, url.find_first_of(L"/?#", at + 3));
+        };
+        wstring kept = headers;
+        if (_wcsicmp(origin(next).c_str(), origin(here).c_str())) {
+            kept.clear();
+            for (size_t i = 0; i < headers.size();) {
+                size_t end = headers.find(L"\r\n", i);
+                if (end == wstring::npos) end = headers.size();
+                if (!_wcsnicmp(headers.c_str() + i, L"User-Agent:", 11)) kept = headers.substr(i, end - i) + L"\r\n";
+                i = end + 2;
+            }
+        }
+        return go(next, kept);
     }
 
     bool send(const wchar_t *method, const wstring &extra, const char *data = nullptr, DWORD count = 0) {
+        code = 0;
         if (!connection.ptr) return false;
-        request.reset(WinHttpOpenRequest(connection.ptr, method, path.c_str(), nullptr, nullptr, nullptr,
-            WINHTTP_FLAG_ESCAPE_DISABLE | (tls ? WINHTTP_FLAG_SECURE : 0)));
+        fault = 0;
+        {
+            std::lock_guard<std::mutex> guard(handles);
+            if (halted) return false;
+            request.reset(WinHttpOpenRequest(connection.ptr, method, path.c_str(), nullptr, nullptr, nullptr,
+                WINHTTP_FLAG_ESCAPE_DISABLE | (tls ? WINHTTP_FLAG_SECURE : 0)));
+        }
         DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
         if (!request.ptr || !WinHttpSetOption(request.ptr, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) return false;
         auto h = headers + extra;
         DWORD bytes = sizeof(code);
-        return WinHttpSendRequest(request.ptr, h.c_str(), DWORD(h.size()), (void *)data, count, count, 0)
+        if (WinHttpSendRequest(request.ptr, h.c_str(), DWORD(h.size()), (void *)data, count, count, 0)
             && WinHttpReceiveResponse(request.ptr, nullptr)
             && WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                    nullptr, &code, &bytes, nullptr);
+                    nullptr, &code, &bytes, nullptr)) return true;
+        fault = GetLastError();
+        return false;
     }
 
     bool range() {
-        if (!send(L"GET", L"Range: bytes=" + std::to_wstring(cursor) + L"-\r\n")) return false;
+        if (ask()) return true;
+        // The place it was sent to may be an expired link. Ask for a new one.
+        if (halted || here == first) return false;
+        return go(first, first_headers) && ask();
+    }
+
+    bool skip(int64_t count) {
+        std::vector<uint8_t> waste(262144);
+        for (DWORD got = 0; count > 0; count -= got) {
+            if (!WinHttpReadData(request.ptr, waste.data(), DWORD(std::min<int64_t>(count, waste.size())), &got) || !got) return false;
+        }
+        return true;
+    }
+
+    bool ask() {
+        for (int hops = 0;; ++hops) {
+            if (!send(L"GET", L"Range: bytes=" + std::to_wstring(cursor) + L"-\r\n")) return false;
+            if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) break;
+            if (hops == 5 || !follow()) {
+                fault = ERROR_WINHTTP_REDIRECT_FAILED;
+                return false;
+            }
+        }
         wchar_t text[128]{};
         DWORD bytes = sizeof(text);
-        long long first = -1, last = -1, size = -1;
+        long long start = -1, last = -1, size = -1;
+        if (code >= 400) {
+            wchar_t word[64]{};
+            DWORD room = sizeof(word);
+            const bool given = WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CUSTOM, L"X-Thru3D-Upstream-Reason", word, &room, nullptr) &&
+                    wcsspn(word, L"abcdefghijklmnopqrstuvwxyz_") == wcslen(word);
+            refusal = given ? String(word) : String();
+        }
         if (code == 206) {
             if (!WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_RANGE, nullptr, text, &bytes, nullptr) ||
-                    swscanf_s(text, L"bytes %lld-%lld/%lld", &first, &last, &size) != 3 ||
-                    first != cursor || last < first || last >= size) return false;
-        } else if (code != 200 || cursor != 0 ||
-                !WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, text, &bytes, nullptr) ||
-                swscanf_s(text, L"%lld", &size) != 1) return false;
+                    swscanf_s(text, L"bytes %lld-%lld/%lld", &start, &last, &size) != 3 ||
+                    start != cursor || last < start || last >= size) return false;
+        } else if (code == 200) {
+            // This server always starts at the beginning. Playing works, a jump takes as long as reading up to it.
+            wchar_t type[64]{};
+            DWORD room = sizeof(type);
+            page = WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_TYPE, nullptr, type, &room, nullptr) && !_wcsnicmp(type, L"text/html", 9);
+            const bool known = WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, text, &bytes, nullptr) &&
+                    swscanf_s(text, L"%lld", &size) == 1;
+            if (page || (!known && length != -1)) return false;
+            if (!skip(cursor)) return false;
+            if (!known) return endless = true;
+        } else return false;
         if (size <= cursor || (length != -1 && size != length)) return false;
         length = size;
         return true;
@@ -503,34 +617,60 @@ int PcvrReader::read(uint8_t *buffer, int count) {
     if (s.length >= 0 && s.cursor >= s.length) return AVERROR_EOF;
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!s.request.ptr && !s.range()) {
-            s.request.reset();
-            return AVERROR(EIO);
+            s.drop();
+            return s.halted ? AVERROR_EXIT : AVERROR(EIO);
         }
         DWORD got = 0;
-        if (WinHttpReadData(s.request.ptr, buffer, DWORD(std::min<int64_t>(s.length - s.cursor, count)), &got) && got) {
+        const BOOL fine = WinHttpReadData(s.request.ptr, buffer, DWORD(s.endless ? count : std::min<int64_t>(s.length - s.cursor, count)), &got);
+        if (fine && got) {
             s.cursor += got;
             return int(got);
         }
-        s.request.reset();
+        if (fine && s.endless) return AVERROR_EOF;
+        if (!fine) s.fault = GetLastError();
+        s.drop();
+        if (s.halted) return AVERROR_EXIT;
     }
     return AVERROR(EIO);
+}
+
+void PcvrReader::interrupt(bool for_good) {
+    if (for_good) state->halted = 2;
+    else if (!state->halted) state->halted = 1;
+    state->drop();
+}
+
+int PcvrReader::status() const { return int(state->code); }
+int PcvrReader::fault() const { return state->page ? -1 : int(state->fault); }
+String PcvrReader::refusal() const { return state->refusal; }
+
+void PcvrReader::resume() {
+    int once = 1;
+    state->halted.compare_exchange_strong(once, 0);
 }
 
 int64_t PcvrReader::seek(int64_t offset, int whence) {
     auto &s = *state;
     whence &= ~AVSEEK_FORCE;
-    if (s.length < 0 && !s.range()) {
-        s.request.reset();
+    if (s.length < 0 && !s.endless && !s.range()) {
+        s.drop();
         return AVERROR(EIO);
+    }
+    if (s.endless) {
+        if (whence == AVSEEK_SIZE || whence == SEEK_END) return AVERROR(ENOSYS);
+        const int64_t place = whence == SEEK_CUR ? s.cursor + offset : offset;
+        if (place < 0) return AVERROR(EINVAL);
+        if (s.cursor != place) s.drop();
+        return s.cursor = place;
     }
     if (whence == AVSEEK_SIZE) return s.length;
     int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? s.cursor : whence == SEEK_END ? s.length : -1;
     if (base < 0 || offset < -base || offset > s.length - base) return AVERROR(EINVAL);
-    if (s.cursor != base + offset) s.request.reset();
+    if (s.cursor != base + offset) s.drop();
     return s.cursor = base + offset;
 }
 
-Dictionary PcvrStorage::request(String url, String headers, String method, String body, String proxy) {
+Dictionary PcvrStorage::request(String url, String headers, String method, String body, String proxy, int64_t limit) {
     Dictionary result;
     bool unstar = method == "DELETE" && url.contains("/FavoriteItems/") &&
                   !url.contains("?") && !url.contains("#") && body.is_empty();
@@ -544,7 +684,12 @@ Dictionary PcvrStorage::request(String url, String headers, String method, Strin
     DWORD got = 0;
     do {
         int used = output.size();
-        if (used >= 16777216 || output.resize(used + 65536) != OK ||
+        if (used >= limit) {
+            Dictionary large;
+            large["too_large"] = true;
+            return large;
+        }
+        if (output.resize(used + 65536) != OK ||
             !WinHttpReadData(http.request.ptr, output.ptrw() + used, 65536, &got)) return {};
         output.resize(used + got);
     } while (got);

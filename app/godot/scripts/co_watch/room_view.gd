@@ -77,8 +77,9 @@ static func _draw_start(menu: Node, room: Dictionary) -> void:
 	var editing: bool = menu.editor.active(NAME_TAG)
 	var shown := str(menu.draft) if editing else str(room.get("name", ""))
 	menu._button(NAME, "", Vector2(.13, y), Vector2(1.08, .085))
+	menu._buttons.back().caption_grown = true
 	var ink: Color = menu.UiTheme.color("label") if not shown.is_empty() else menu.MUTED
-	menu._left(shown if not shown.is_empty() else I18n.t("Choose a name others will see"), Vector2(-.39, y), menu.TEXT_BODY, .98, ink)
+	menu._left(shown if not shown.is_empty() else I18n.t("Choose a name others will see"), Vector2(-.52, 0), menu.TEXT_BODY, .98, ink, menu._buttons.back().node)
 	var named := not str(room.get("name", "")).is_empty()
 	menu._rule(y - .09)
 	# Left: a room here. Right: the code of someone else's.

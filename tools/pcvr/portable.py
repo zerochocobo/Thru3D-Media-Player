@@ -16,12 +16,13 @@ def layout(name):
 
 
 def members(folder):
-    # Strictly two levels, including hidden entries. Never follow a junction or
+    # Two levels and the one web video folder, including hidden entries. Never follow a junction or
     # pick up data from a previously used copy.
     if {safe(p).name for p in folder.iterdir()} != {companions.LAUNCHER, "README.txt", "runtime"}:
         raise ValueError("Unexpected portable root")
     runtime = safe(folder / "runtime")
-    paths = [folder / companions.LAUNCHER, folder / "README.txt", *runtime.iterdir()]
+    web = safe(runtime / companions.web_video.FOLDER)
+    paths = [folder / companions.LAUNCHER, folder / "README.txt", *(p for p in runtime.iterdir() if p != web), *web.iterdir()]
     if not all(safe(p).is_file() for p in paths):
         raise ValueError("Expected regular portable files")
     return {p.relative_to(folder).as_posix() for p in paths}
@@ -37,8 +38,10 @@ def validate(build, inputs, names):
                 "LICENSE-ffmpeg.txt", "LICENSE-EIRTeam-gdextension.txt", "LICENSE-godot-cpp.txt"}
     deps = json.loads((ROOT / "third_party/desktop-video/manifest.json").read_text())
     expected.update(entry["name"] for entry in deps["files"])
+    expected.add(companions.stereo.DLL)
     if inputs["build"]=="Debug":
         expected.update((rooms.DLL, rooms.NOTICE))
+    expected.update(companions.web_video.FOLDER + "/" + name for name in companions.web_video.names())
     expected = {layout(name) for name in expected}
     if names != expected or len(build["files"]) != len(expected) or {entry["name"] for entry in build["files"]} != expected:
         raise ValueError("Unexpected portable files " + repr(names ^ expected))
@@ -58,7 +61,7 @@ def pack(run):
     if (rooms.CONFIG in entries) != (build["build"] == "Debug"):
         raise ValueError("Mismatched room extension in PCVR package")
     for relative in names:
-        name = relative.rsplit("/", 1)[-1]
+        name = relative.removeprefix("runtime/")
         if name == "README.txt" or name.startswith("LICENSE") or name in companions.NOTICES:
             source = (companions.NOTICES[name] if name in companions.NOTICES else
                       "app/pcvr/portable/START.txt" if name == "README.txt" else

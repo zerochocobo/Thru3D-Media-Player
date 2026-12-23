@@ -47,13 +47,13 @@ func run() -> void:
 	menu.settings_provider = func(): return {KEY: bool(main.settings.get_value("casting", KEY, false)), SHOW_TYPED: bool(main.settings.get_value("privacy", SHOW_TYPED, false))}
 	menu.setting_changed.connect(main._on_setting_changed)
 	menu.refresh()
-	check(not menu.rows.any(func(row): return row.get("key") == KEY), "AirPlay password is hidden while Privacy is collapsed")
+	check(not menu.rows.any(func(row): return row.get("key") == KEY), "AirPlay password lives inside the Privacy page")
 	var privacy_index: int = menu.rows.find_custom(func(row): return row.title == menu.I18n.t("Privacy settings"))
 	menu._set_scroll(maxi(0, privacy_index - 1))
 	tap(menu, Menu.ROW_BASE + privacy_index - menu._first_line())
 	var index: int = menu.rows.find_custom(func(row): return row.get("key") == KEY)
-	check(menu.collections.privacy_expanded and index == privacy_index + 2 and not menu.rows[index].value,
-		"Opening Privacy reveals the AirPlay setting after the archive password book, off by default")
+	check(menu.settings_page == "privacy" and index > menu.rows.find_custom(func(row): return row.get("section", false) and row.title == menu.I18n.t("Password")) and not menu.rows[index].value,
+		"Privacy opens as its own page with the AirPlay setting among the passwords, off by default")
 	menu._set_scroll(maxi(0, index - 3))
 	check(not menu.show_typed_passwords(), "New password fields start concealed")
 	click(menu, true, SHOW_TYPED)
@@ -81,14 +81,14 @@ func run() -> void:
 			main._on_setting_changed(KEY, value); menu.refresh(); menu._set_scroll(maxi(0, index - 3))
 			check(menu.rows[index].title == menu.I18n.t("Require AirPlay password"), "Security title is localized")
 			var options: Array = menu.choices.targets.values().filter(func(item): return item.get("key") == KEY)
-			check(options.size() == 2, "Only On and Off are offered without a dropdown")
+			check(options.size() == 1 and options[0].value == not value, "One switch turns it the other way, without a dropdown")
 			if not output.is_empty():
 				menu.cancel_pointer("right_hand"); menu.cancel_pointer("left_hand")
 				await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 				check(viewport.get_texture().get_image().save_png(output.path_join("%s-%s.png" % [language, "on" if value else "off"])) == OK, "Localized preview saved")
 	menu.navigate_back()
-	check(not menu.collections.privacy_expanded and not menu.rows.any(func(row): return row.get("key") == KEY),
-		"Closing Privacy hides the AirPlay setting")
+	check(menu.settings_page.is_empty() and menu.tab == Menu.GENERAL_TAB and not menu.rows.any(func(row): return row.get("key") == KEY),
+		"Leaving Privacy returns to General")
 	menu.visible = false
 	# Choice signals and deferred menu redraws may still hold these nodes this frame.
 	menu.queue_free(); viewport.queue_free(); restarted.queue_free(); main.queue_free(); platform.queue_free()

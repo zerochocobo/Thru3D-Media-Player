@@ -20,10 +20,10 @@ func _run() -> void:
 	menu.setting_changed.connect(func(key, value): events.append([key, value]))
 	root.add_child(menu); menu.toggle(); menu.set_process(false)
 	var header: Dictionary = menu.rows.back()
-	check(header.get("diagnostic_group", false) and header.title == I18n.t("Report a problem"), "Report a problem is the last, collapsed General row")
-	check(not menu.rows.any(func(row): return row.get("setting", [""])[0] == "diagnostic_log"), "Collapsed: no log actions")
+	check(header.get("settings_page") == "report" and header.title == I18n.t("Report a problem"), "Report a problem is the last General row")
+	check(not menu.rows.any(func(row): return row.get("setting", [""])[0] == "diagnostic_log"), "No log actions outside the page")
 	menu._choose(header)
-	check(events == [["diagnostic_log", "recent"]], "Opening the group asks for the recent warnings once")
+	check(events == [["diagnostic_log", "recent"]], "Opening the page asks for the recent warnings once")
 	var actions: Array = menu.rows.filter(func(row): return row.has("setting") and row.setting[0] == "diagnostic_log").map(func(row): return row.setting[1])
 	check(actions == ["save", "share", "recent"] and not menu.rows.any(func(row): return row.get("setting", []) == ["diagnostic_report", true]),
 		"Public logs offer save, Wi-Fi sharing and recent lines without an upload form")
@@ -32,7 +32,7 @@ func _run() -> void:
 		menu.refresh()
 		check(not menu.rows.any(func(row): return row.get("setting", []) == ["diagnostic_report", true] or row.get("setting", []) == ["diagnostic_log", "upload"] or row.get("key", "") == "diagnostic_category" or row.get("diagnostic_note", false)),
 			"Public upload controls remain absent even with remembered official-build state")
-	# Internal note callbacks coalesce refreshes; public upload controls must remain hidden.
+	# Internal note callbacks coalesce refreshes. Public upload controls must remain hidden.
 	events.clear()
 	menu._edit_diagnostic_note("")
 	for index in 600:
@@ -80,16 +80,15 @@ func _run() -> void:
 	check(not menu.rows.any(func(row): return row.get("setting", []) == ["diagnostic_report", true]), "Official upload errors cannot restore the public upload form")
 	var lines: Array = menu.rows.filter(func(row): return row.get("diagnostic_line", false))
 	check(lines.size() == 1 and not lines[0].enabled, "Recent lines are listed and cannot be chosen")
-	check(menu.navigate_back() and not menu.rows.any(func(row): return row.get("diagnostic_line", false)), "Back collapses the group")
-	# About links straight to the open group.
+	check(menu.navigate_back() and menu.tab == Library.GENERAL_TAB and not menu.rows.any(func(row): return row.get("diagnostic_line", false)), "Back closes the page")
+	# About opens the same page, and Back returns to About.
 	menu.tab = Library.ABOUT_TAB; menu.refresh()
-	var link: Array = menu.rows.filter(func(row): return row.get("report_problem", false))
+	var link: Array = menu.rows.filter(func(row): return row.get("settings_page") == "report")
 	events.clear()
 	check(link.size() == 1 and link[0].title == I18n.t("Report a problem"), "About lists Report a problem")
 	if link.size() == 1: menu._choose(link[0])
-	var opened: int = menu.rows.find_custom(func(row): return row.get("diagnostic_group", false))
-	check(menu.tab == Library.GENERAL_TAB and menu._diagnostic_expanded and opened >= 0 and menu.rows[opened].icon == "chevron_down"
-		and events == [["diagnostic_log", "recent"]], "The link opens General with the group expanded")
+	check(menu.settings_page == "report" and events == [["diagnostic_log", "recent"]], "The link opens the report page")
+	check(menu.navigate_back() and menu.tab == Library.ABOUT_TAB, "Back from the report returns to About")
 	# A failure's one-tap log goes to the owner with its identity, action and report.
 	events.clear()
 	menu.request_quick_diagnostic("web:3", "upload", {"category": "web", "trigger": "web_beta"})

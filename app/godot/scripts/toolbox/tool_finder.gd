@@ -1,6 +1,7 @@
 extends MeshInstance3D
 ## Small binocular composition aid. The marks surround the subject, not the
 ## sensor bounds. The actual crop depends on both cameras' calibration.
+const UiTheme := preload("res://scripts/ui_theme.gd")
 const MARKS := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
@@ -12,6 +13,7 @@ uniform bool retry_depth = false;
 uniform float accepted = 0.0;
 uniform vec2 sensor = vec2(0.0);
 uniform bool thirds = false;
+uniform vec4 recording = vec4(0.0); // corner colour and whether it applies
 
 float dash(vec2 p, vec2 half_size) {
 	return length(max(abs(p)-half_size, vec2(0.0)));
@@ -47,6 +49,7 @@ void fragment() {
 	if (mark < d) {
 		d = mark - accepted;
 		ink = mix(retry_depth ? vec3(1.,.65,.16) : vec3(.95),mint,accepted);
+		ink = mix(ink,recording.rgb,recording.a);
 	}
 	float line = 1.-smoothstep(1.,1.+aa,d);
 	float outline = 1.-smoothstep(2.6,2.6+aa,d);
@@ -78,7 +81,7 @@ func _ready() -> void:
 	material_override = _material
 
 func aim(head: Transform3D, unit: float, kind: String, deadline: int, views: int, retry: bool,
-		frame := Vector2.ZERO, grid := false, duration := 2000) -> void:
+		frame := Vector2.ZERO, grid := false, duration := 2000, recording := false) -> void:
 	var now := Time.get_ticks_msec()
 	if views > _views: _accepted = now
 	_views = views
@@ -87,6 +90,8 @@ func aim(head: Transform3D, unit: float, kind: String, deadline: int, views: int
 	if mesh.size != size: mesh.size = size
 	_material.set_shader_parameter("sensor",frame*1000.)
 	_material.set_shader_parameter("thirds",grid)
+	var red := UiTheme.color("record")
+	_material.set_shader_parameter("recording",Vector4(red.r,red.g,red.b,1.0) if recording else Vector4.ZERO)
 	_material.set_shader_parameter("photo",kind == "stereo")
 	_material.set_shader_parameter("scanning",views > 0 and frame.x==0)
 	_material.set_shader_parameter("retry_depth",retry)

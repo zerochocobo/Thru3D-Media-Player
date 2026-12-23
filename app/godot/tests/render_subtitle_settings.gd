@@ -34,32 +34,33 @@ func _run() -> void:
 		state.subtitle_size = 125.0; state.subtitle_style = "yellow_black"
 		state.subtitle_line = 2; state.subtitle_backdrop = true
 		menu._activate(Library.TAB_BASE + Library.VIDEO_TAB)
-		check(menu.rows.filter(func(row): return row.has("video_settings_group")).map(func(row): return row.video_settings_group) == ["output", "depth", "alpha", "subtitles"]
+		check(menu.rows.filter(func(row): return row.has("settings_page")).map(func(row): return row.settings_page) == ["output", "depth", "alpha", "subtitles", "placement", "listening"]
 			and not menu.rows.any(func(row): return row.get("key", "") in ["output_width", "depth_render", "alpha_fps", "subtitle_size"]),
-			"Video defaults keep all four groups collapsed: " + language)
+			"Video opens each group as a page: " + language)
 		await shot(viewport, output.path_join("video_" + language + ".png"))
 		for group in ["output", "depth"]:
-			menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == group)[0])
+			menu.open_settings_page(group)
 			await shot(viewport, output.path_join(group + "_" + language + ".png"))
-			menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == group)[0])
-		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "alpha")[0])
+			menu.close_settings_page()
+		menu.open_settings_page("alpha")
 		check(["alpha_auto_from_filename", "alpha_keep_background", "alpha_profile", "matte_backend", "matte_model", "alpha_fps", "alpha_feather", "alpha_shrink", "alpha_mask_blend"]
 			.all(func(key): return menu.rows.any(func(row): return row.get("key", "") == key)), "Both behavior settings and the AI controls expand under Alpha: " + language)
 		await shot(viewport, output.path_join("alpha_" + language + ".png"))
 		menu._set_scroll(menu._max_scroll())
 		await shot(viewport, output.path_join("alpha_bottom_" + language + ".png"))
-		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "alpha")[0])
-		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
+		menu.open_settings_page("alpha")
+		menu.open_settings_page("subtitles")
 		state.audio_language = "original"; state.subtitle_language = "zh"; state.subtitle_language_second = "en"
 		menu.refresh()
-		menu._set_scroll(menu.rows.find_custom(func(row): return row.get("video_settings_group") == "subtitles"))
+		menu._set_scroll(0)
 		check(menu.choices.targets.values().any(func(item): return item.get("key") == "audio_language")
 			and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_language"), "Independent language dropdowns: " + language)
 		await shot(viewport, output.path_join("languages_" + language + ".png"))
-		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "appearance")[0])
+		menu.open_settings_page("subtitles")
 		check(["subtitle_pgs_tint", "subtitle_size", "subtitle_transparency", "subtitle_backdrop", "subtitle_style", "subtitle_line"].all(func(key): return menu.rows.any(func(row): return row.get("key", "") == key)), "Global subtitle style covers text and bitmap: " + language)
 		check(menu.text_snapshot().contains(I18n.t("Text subtitle backdrop")), "Global text backdrop switch visible: " + language)
 		await shot(viewport, output.path_join("subtitles_top_" + language + ".png"))
+		menu._set_scroll(maxi(0, menu.rows.find_custom(func(row): return row.get("key") == "subtitle_style") - 2))
 		var selected := 0; var previews := 0
 		for button in menu._buttons:
 			var item: Dictionary = menu.choices.targets.get(button.target, {})
@@ -84,10 +85,10 @@ func _run() -> void:
 			await shot(viewport, output.path_join("hover_" + language + ".png"))
 			menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 			break
-		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "stereo")[0])
+		menu.open_settings_page("placement")
 		check(["subtitle_eye", "subtitle_pop_out"].all(func(key): return menu.choices.targets.values().any(func(item): return item.get("key") == key)), "Global stereo controls visible: " + language)
 		await shot(viewport, output.path_join("global_stereo_" + language + ".png"))
-		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
+		menu.open_settings_page("placement")
 		check(["subtitle_distance", "subtitle_follow_view", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position"].all(func(key): return menu.choices.targets.values().any(func(item): return item.get("key") == key)), "Global VR controls visible: " + language)
 		check(menu.text_snapshot().contains(I18n.t("Subtitle direction")), "Explicit subtitle direction visible: " + language)
 		await shot(viewport, output.path_join("subtitles_" + language + ".png"))

@@ -126,7 +126,7 @@ class OpenListListingTest {
     }
 
     @Test fun similarNamesAndBothParenthesisWidthsSurviveListingSortingAndUris() {
-        val names = listOf("test.mp4", "test(2).mp4", "test（2）.mp4", "test (2).mp4", "test[2].mp4", "test.srt", "q.mp4")
+        val names = listOf("test.mp4", "test(2).mp4", "test（2）.mp4", "test (2).mp4", "test[2].mp4", "test.srt", "港／台＼版.mp4", "q.mp4")
         val client = client(names)
         assertEquals(names, client.list("/").map { it.name })
         for (order in CloudSortedPages.ORDERS + "source") {

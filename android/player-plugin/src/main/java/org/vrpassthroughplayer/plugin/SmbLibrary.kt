@@ -8,7 +8,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.codelibs.jcifs.smb.CIFSContext
 import org.codelibs.jcifs.smb.config.PropertyConfiguration
-import org.codelibs.jcifs.smb.context.BaseContext
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator
 import org.codelibs.jcifs.smb.impl.SmbFile
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile
@@ -54,7 +53,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
                 properties.setProperty("jcifs.client.soTimeout", "1100")
                 properties.setProperty("jcifs.client.maxRequestRetries", "1")
             }
-            val base = BaseContext(PropertyConfiguration(properties))
+            val base = SmbNames.context(PropertyConfiguration(properties), host, preview)
             return when (login) {
                 Login.GUEST -> base.withGuestCredentials()
                 Login.ANONYMOUS -> base.withAnonymousCredentials()
@@ -257,8 +256,10 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
             SmbClientPolicy.file(url, current).use { directory ->
                 val children = directory.listFiles()
                 try {
+                    val previews = InsvPreflight.hidden(children.map { it.name })
                     for (child in children.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))) {
                         val name = child.name.trimEnd('/')
+                        if (name in previews) continue
                         if (child.isDirectory && name.startsWith('.')) continue
                         if (clean.isEmpty() && '/' !in server.host && name.endsWith("$")) continue // hidden shares
                         val childPath = if (clean.isEmpty()) name else "$clean/$name"
@@ -454,6 +455,16 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
             SidecarAudio.Track(stream("smb://${rest.substringBefore('/')}/" + listOf(folder, it).filter(String::isNotEmpty).joinToString("/")), SidecarAudio.title(video, it))
         }
     }
+
+    fun insvFolder(uri: String): InsvFolder = InsvFolder(uri.substringAfterLast('/'), {
+        val rest = uri.removePrefix("smb://")
+        val server = server(rest.substringBefore('/'))
+        val folder = rest.substringAfter('/').substringBeforeLast('/', "")
+        if (folder.isEmpty() && !server.host.contains('/')) emptyList()
+        else SmbClientPolicy.file("smb://${server.host}/" + if (folder.isEmpty()) "" else "$folder/", cifs(server)).use { directory ->
+            directory.list().filterNot { it.endsWith('/') }
+        }
+    }) { name -> SidecarAudio.Track(streams().publish(ReadAheadSource(source(uri.substringBeforeLast('/') + "/" + name)), name), name) }
 
     fun subtitleTarget(uri: String): SubtitleExport.Target? {
         val rest = uri.removePrefix("smb://")
@@ -741,6 +752,7 @@ internal class SmbStreamSource(private val url: String, private val connection: 
                                override val size: Long) : StreamSource {
     override fun open(): StreamSource.Reader = SmbRecoveringReader(connection) { smbReader(url, it) }
     override val forkable get() = true
+    override val requestPerRead get() = true
     override fun fork(): StreamSource = SmbStreamSource(url, connection, size)
 }
 

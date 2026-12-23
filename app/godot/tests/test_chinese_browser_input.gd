@@ -36,10 +36,10 @@ func run() -> void:
 			var label := "%s/%s" % [profile[3], language]
 			var quest_supported: bool = profile[1] and I18n.language == "zh"
 			var is_supported := quest_supported or openxr
-			var input_group: Array = settings_menu.rows.filter(func(row): return row.get("general_settings_group") == "input")
+			var input_group: Array = settings_menu.rows.filter(func(row): return row.get("settings_page") == "input")
 			check(input_group.size() == int(is_supported), "Whole keyboard group follows the available options: " + label)
 			check(not settings_menu.rows.any(func(row): return row.get("key") in input_keys)
-				and not settings_menu._general_settings_expanded.has("input"), "Hidden or collapsed keyboard group leaves no controls or open state: " + label)
+					and settings_menu.settings_page.is_empty(), "A hidden or closed keyboard page leaves no controls or open state: " + label)
 			if input_group.is_empty(): continue
 			settings_menu._choose(input_group[0])
 			var options := settings_menu.rows.filter(func(row): return row.get("key") in input_keys)

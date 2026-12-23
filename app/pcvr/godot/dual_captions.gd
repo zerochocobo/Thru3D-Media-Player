@@ -15,6 +15,7 @@ func set_enabled(value: bool) -> bool:
 		enabled = true
 		editing_secondary = true
 	else:
+		if enabled or video._track_restore.has(CHANNEL): video._remember_track(CHANNEL,0)
 		reset()
 		video._caption_epoch += 1
 		video.subtitle_file_loading = ""
@@ -22,7 +23,7 @@ func set_enabled(value: bool) -> bool:
 	video.changed.emit()
 	return true
 
-func select(id: int, _remember: bool = true) -> bool:
+func select(id: int, remember: bool = true) -> bool:
 	if id < 0 or not enabled or (id>0 and (not available() or id==primary_id())): return false
 	if id>0:
 		var list: Array = video._captions.tracks
@@ -35,6 +36,7 @@ func select(id: int, _remember: bool = true) -> bool:
 	state.select(id)
 	state.set_delay(0.0)
 	state.text = ""
+	if remember: video._remember_track(CHANNEL,id)
 	video._poll_subtitles()
 	video.changed.emit()
 	return true

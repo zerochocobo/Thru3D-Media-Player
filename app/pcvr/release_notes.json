@@ -2,15 +2,135 @@
   "schema": 1,
   "entries": [
     {
-      "version": "0.20.7",
-      "date": "2026-12-22",
+      "version": "0.20.8",
+      "date": "2026-12-23",
       "title": {
-        "zh": "立体大小、本地媒体库与网页改进",
-        "zh_Hant": "立體大小、本機媒體庫與網頁改進",
-        "en": "Stereo size, local media library and web improvements",
-        "ja": "立体サイズ、ローカルメディアライブラリ、Web の改善"
+        "zh": "Windows 测试版源码更新",
+        "zh_Hant": "Windows 測試版原始碼更新",
+        "en": "Windows beta source update",
+        "ja": "Windows ベータ版のソース更新"
       },
       "items": [
+        {
+          "id": "pcvr-shared-layout",
+          "text": {
+            "zh": "共享播放器加入现代布局（Beta 版）和可自定义的播放栏，默认仍使用经典布局。",
+            "zh_Hant": "共用播放器加入現代版面（Beta 版）與可自訂的播放列，預設仍使用經典版面。",
+            "en": "The shared player adds the Modern (Beta) layout and a customizable playback toolbar. Classic remains the default.",
+            "ja": "共通プレーヤーにモダン（ベータ版）と再生バーのカスタマイズを追加しました。初期設定はクラシックです。"
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.7",
+      "date": "2026-12-23",
+      "title": {
+        "zh": "3D 影片、网页视频、图片与立体大小",
+        "zh_Hant": "3D 影片、網頁影片、圖片與立體大小",
+        "en": "3D films, web video, pictures and stereo size",
+        "ja": "3D 動画、Web 動画、画像、立体サイズ"
+      },
+      "items": [
+        {
+          "id": "pcvr-films-3d",
+          "text": {
+            "zh": "可播放未加密的 3D 蓝光 ISO 和文件夹、索尼 3D 摄像机的 MTS、iPhone 空间视频和 FS3D 影片，自动按左右 3D 显示。电脑跟不上时会改为 2D 继续播放。",
+            "zh_Hant": "可播放未加密的 3D 藍光 ISO 和資料夾、Sony 3D 攝影機的 MTS、iPhone 空間影片和 FS3D 影片，自動以左右 3D 顯示。電腦跟不上時會改為 2D 繼續播放。",
+            "en": "Play unencrypted 3D Blu-ray images and folders, MTS files from Sony 3D camcorders, iPhone spatial videos and FS3D films in 3D automatically. If the PC cannot keep up, the film continues in 2D.",
+            "ja": "暗号化されていない 3D ブルーレイの ISO とフォルダー、ソニー製 3D ビデオカメラの MTS、iPhone の空間ビデオ、FS3D 動画を自動で 3D 再生できます。PC の処理が追いつかないときは 2D で再生を続けます。"
+          }
+        },
+        {
+          "id": "pcvr-web-beta",
+          "text": {
+            "zh": "网页浏览器新增「播放 Beta」，支持 B 站、TED、TikTok、Instagram 等网站，网页视频开始播放后可交给播放器观看，返回时回到原网页。",
+            "zh_Hant": "網頁瀏覽器新增「播放 Beta」，支援 B 站、TED、TikTok、Instagram 等網站，網頁影片開始播放後可交給播放器觀看，返回時回到原網頁。",
+            "en": "Added Play Beta to the web browser for sites including Bilibili, TED, TikTok and Instagram. Once a web video is playing, open it in the player, then return to the same page.",
+            "ja": "ウェブブラウザーに「再生 Beta」を追加しました。Bilibili、TED、TikTok、Instagram などで再生中の動画をプレーヤーで開き、戻ると元のページに戻ります。"
+          }
+        },
+        {
+          "id": "pcvr-web-address",
+          "text": {
+            "zh": "YouTube 等网站的视频可点「用内置播放器打开」，也可以在「视频网址」中粘贴地址播放。",
+            "zh_Hant": "YouTube 等網站的影片可點「用內建播放器開啟」，也可以在「影片網址」中貼上網址播放。",
+            "en": "Videos on YouTube and other sites can be opened in the built-in player from the page, or by pasting their address in Video URL.",
+            "ja": "YouTube などの動画は、ページから内蔵プレーヤーで開けるほか、「動画のURL」にアドレスを貼り付けて再生できます。"
+          }
+        },
+        {
+          "id": "pcvr-sync-models",
+          "text": {
+            "zh": "自动 3D 和 AI 抠像更贴合当前画面，减少人物移动时的拖影。「Alpha 模型尺寸」可在 256 到 512 之间选择。",
+            "zh_Hant": "自動 3D 和 AI 去背更貼合目前畫面，減少人物移動時的拖影。「Alpha 模型尺寸」可在 256 到 512 之間選擇。",
+            "en": "Automatic 3D and AI matting follow the picture more closely, with less trailing when people move. Alpha model size can be set from 256 to 512.",
+            "ja": "自動 3D と AI 切り抜きが映像により正確に追従し、人物が動いたときの残像を減らしました。「Alpha モデルサイズ」は 256 から 512 まで選べます。"
+          }
+        },
+        {
+          "id": "pcvr-picture-modes",
+          "text": {
+            "zh": "画质模式新增补帧和 Anime4K。网页也可以使用锐化、降噪和调色。",
+            "zh_Hant": "畫質模式新增補幀和 Anime4K。網頁也可以使用銳化、降噪和調色。",
+            "en": "Picture quality mode adds frame interpolation and Anime4K. Web pages can also be sharpened, denoised and colour adjusted.",
+            "ja": "画質モードにフレーム補間と Anime4K を追加しました。Web ページでもシャープネス、ノイズ除去、色調整を使えます。"
+          }
+        },
+        {
+          "id": "pcvr-photo-formats",
+          "text": {
+            "zh": "可打开 GIF、APNG、动态 WebP、AVIF、RAW 和 HEIC 图片。支持从照片中抠出人像、把 360° 全景图转成 3D、查看空间照片的左右眼画面，以及把照片转成高斯模型。",
+            "zh_Hant": "可開啟 GIF、APNG、動態 WebP、AVIF、RAW 和 HEIC 圖片。支援從照片中擷取人像、把 360° 全景圖轉成 3D、檢視空間照片的左右眼畫面，以及把照片轉成高斯模型。",
+            "en": "Open GIF, APNG, animated WebP, AVIF, RAW and HEIC pictures. Cut people out of photos, turn 360° panoramas 3D, view both eyes of spatial photos, and turn a photo into a Gaussian model.",
+            "ja": "GIF、APNG、アニメーション WebP、AVIF、RAW、HEIC の画像を開けます。写真からの人物の切り抜き、360° パノラマの 3D 化、空間写真の両眼表示、写真のガウシアンモデル化に対応しました。"
+          }
+        },
+        {
+          "id": "pcvr-reading",
+          "text": {
+            "zh": "可阅读 PDF。漫画支持识别、翻译和朗读气泡中的文字。",
+            "zh_Hant": "可閱讀 PDF。漫畫支援辨識、翻譯和朗讀對話框中的文字。",
+            "en": "Read PDF files. Text in comic bubbles can be recognised, translated and read aloud.",
+            "ja": "PDF を読めるようになりました。漫画の吹き出しの文字を認識し、翻訳や読み上げができます。"
+          }
+        },
+        {
+          "id": "pcvr-voices",
+          "text": {
+            "zh": "可用自己的录音或影片中的片段克隆音色，用来朗读字幕、书籍和漫画。录音和音色只保存在这台电脑。",
+            "zh_Hant": "可用自己的錄音或影片中的片段克隆音色，用來朗讀字幕、書籍和漫畫。錄音和音色只儲存在這台電腦。",
+            "en": "Clone a voice from your own recording or a clip of a film, and have it read subtitles, books and comics. Recordings and voices stay on this PC.",
+            "ja": "自分の録音や動画の一部から音色を複製し、字幕、本、漫画の読み上げに使えます。録音と音色はこの PC だけに保存されます。"
+          }
+        },
+        {
+          "id": "pcvr-subtitle-search",
+          "text": {
+            "zh": "可在线搜索字幕，并保存到影片所在的文件夹。",
+            "zh_Hant": "可線上搜尋字幕，並儲存到影片所在的資料夾。",
+            "en": "Search for subtitles online and save them next to the film.",
+            "ja": "字幕をオンラインで検索し、動画と同じフォルダーに保存できます。"
+          }
+        },
+        {
+          "id": "pcvr-library-server",
+          "text": {
+            "zh": "本地媒体库新增媒体服务器模式，识别影片和剧集，用海报浏览。",
+            "zh_Hant": "本機媒體庫新增媒體伺服器模式，辨識影片和影集，用海報瀏覽。",
+            "en": "The local media library adds a media server view that recognises films and series and shows them as posters.",
+            "ja": "ローカルメディアライブラリにメディアサーバー表示を追加しました。映画とドラマを認識し、ポスターで閲覧できます。"
+          }
+        },
+        {
+          "id": "pcvr-steady",
+          "text": {
+            "zh": "网络影片断线后自动重连，电脑休眠后可接着播放。杜比视界 Profile 5 影片显示正常颜色。影片打不开时会写明原因。",
+            "zh_Hant": "網路影片斷線後自動重新連線，電腦休眠後可接著播放。杜比視界 Profile 5 影片顯示正常顏色。影片打不開時會寫明原因。",
+            "en": "Network films reconnect after an interruption and continue after the PC sleeps. Dolby Vision Profile 5 films show their proper colours. When a film cannot be opened, the reason is shown.",
+            "ja": "ネットワーク上の動画は切断後に自動で再接続し、PC のスリープ後も続きから再生できます。Dolby Vision Profile 5 の動画を正しい色で表示します。動画を開けないときは理由を表示します。"
+          }
+        },
         {
           "id": "pcvr-stereo-size",
           "text": {
@@ -45,15 +165,6 @@
             "zh_Hant": "拖曳進度時盡量保持自動 3D 和 AI 去背，減少畫面閃回平面。",
             "en": "Auto 3D and AI matting are held while you seek, so the picture flashes flat less often.",
             "ja": "シーク中も自動 3D と AI 切り抜きをできるだけ維持し、映像が一瞬平面に戻る現象を減らしました。"
-          }
-        },
-        {
-          "id": "pcvr-web-beta",
-          "text": {
-            "zh": "网页浏览器新增「播放 Beta」，支持 B 站、TED、TikTok、Instagram 等网站，网页视频开始播放后可交给播放器观看，返回时回到原网页。",
-            "zh_Hant": "網頁瀏覽器新增「播放 Beta」，支援 B 站、TED、TikTok、Instagram 等網站，網頁影片開始播放後可交給播放器觀看，返回時回到原網頁。",
-            "en": "Added Play Beta to the web browser for sites including Bilibili, TED, TikTok and Instagram. Once a web video is playing, open it in the player, then return to the same page.",
-            "ja": "ウェブブラウザーに「再生 Beta」を追加しました。Bilibili、TED、TikTok、Instagram などで再生中の動画をプレーヤーで開き、戻ると元のページに戻ります。"
           }
         },
         {

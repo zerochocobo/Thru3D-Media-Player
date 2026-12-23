@@ -27,16 +27,11 @@ signal toolbar_changed
 signal layout_changed
 var layout := CLASSIC:
 	set(value):
-		# The in-memory layout is the effective layout, including on a deferred
-		# refresh. Never rewrite a saved Debug choice when running Release.
-		var effective := MODERN if can_switch() and value == MODERN else CLASSIC
+		var effective := MODERN if value == MODERN else CLASSIC
 		if layout == effective: return
 		layout = effective
 		layout_changed.emit()
 var toolbar: Array = DEFAULT_BAR.duplicate()
-
-static func can_switch() -> bool:
-	return OS.is_debug_build()
 
 func modern() -> bool:
 	return layout == MODERN
@@ -98,9 +93,10 @@ func apply_toolbar(keys: Array) -> void:
 	toolbar = normalize(keys)
 	toolbar_changed.emit()
 
+## Every build offers both; the modern one is a beta the user turns on (2026-12-23).
 func row() -> Dictionary:
 	return {"title": I18n.t("Interface layout"), "key": LayoutKey, "value": layout,
-		"choices": [{"value": CLASSIC, "label": "Classic layout"}, {"value": MODERN, "label": "Modern"}]}
+		"choices": [{"value": CLASSIC, "label": "Classic layout"}, {"value": MODERN, "label": "Modern (Beta)"}]}
 
 func diagnostics(host: Node3D) -> Dictionary:
 	var shown := "none"

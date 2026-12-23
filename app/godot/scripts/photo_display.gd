@@ -107,6 +107,7 @@ var _inspect_turn_pending := false
 var magnification := 1.0
 var crop_center := Vector2(0.5, 0.5)
 var depth_requested := false
+var depth_sweep := true # DepthSweep, shared with videos.
 var auto_depth := false # User choice survives image navigation and incompatible source modes.
 var _depth_before_experience := {}
 var depth_enabled := false
@@ -547,6 +548,27 @@ func _source_size() -> Vector2:
 func experience_depth_active() -> bool:
 	return not _depth_before_experience.is_empty()
 
+## The bundled samples' invitations still open (player_menu.gd): uri -> icons, shared with the menu that ends them.
+var sample_guides := {}
+var _sample_waits := "" # The sample that opened flat, so that its 3D can be switched on by hand.
+var _sample_auto := false # What automatic 3D is for the other samples meanwhile.
+var _sample_warmed := ""
+
+## Samples open in 3D by themselves, except one that still invites to it: there is nothing to try, and no change to
+## see, in a picture that is 3D already.
+func _prepare_sample(uri: String) -> void:
+	var sample: bool = preload("res://scripts/builtin_experience.gd").owns(uri)
+	_use_experience_depth(sample)
+	var invited: Array = sample_guides.get(uri, []) if sample else []
+	if uri != _sample_waits or not invited.has("depth"):
+		if sample: auto_depth = auto_depth or (not _sample_waits.is_empty() and _sample_auto)
+		_sample_waits = uri if invited.has("depth") else ""
+		if not _sample_waits.is_empty(): _sample_auto = auto_depth; auto_depth = false
+	# Its cutout has a model of its own to compile on a new install; the viewer reads the bar meanwhile.
+	if invited.has("alpha") and _sample_warmed != uri and Methods.supports(platform, "warm_photo_portrait"):
+		_sample_warmed = uri
+		platform.warm_photo_portrait()
+
 func _use_experience_depth(active: bool) -> void:
 	if active == experience_depth_active(): return
 	if active:
@@ -567,7 +589,7 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 	source_location = location.duplicate(true) if not location.is_empty() else preload("res://scripts/media_location.gd").infer(uri)
 	var retain_frame := not local_uri.is_empty() and geometry == Geometry.Geometry.FLAT and gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES] and not portrait_requested
 	close_image(true, uri if source_location.has("online_source") else "")
-	_use_experience_depth(preload("res://scripts/builtin_experience.gd").owns(uri))
+	_prepare_sample(uri)
 	_pdf_session = pdf_key
 	archive_mode = preload("res://scripts/pdf_pages.gd").container_page(uri)
 	archive_entry = container.duplicate(true) if archive_mode else {}
@@ -590,7 +612,7 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 		gallery.set_mode(layout, "open_container")
 	# Close clears a burst. Select the first model before native warm-up, once
 	# the new album layout is known.
-	if auto_depth and Methods.supports(platform, "warm_photo_depth_runtime"):
+	if (auto_depth or not _sample_waits.is_empty()) and Methods.supports(platform, "warm_photo_depth_runtime"):
 		if depth_mode == "smart": _sync_depth_mode()
 		platform.warm_photo_depth_runtime()
 	placement_pending = not retain_frame
@@ -901,7 +923,7 @@ func select_image(target: int, direction: int = 0, turn_ms: int = -1) -> bool:
 func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
 	var current_render := render_cache.capture_current()
-	_use_experience_depth(preload("res://scripts/builtin_experience.gd").owns(str(queue[target].uri)))
+	_prepare_sample(str(queue[target].uri))
 	if not current_render.is_empty(): _display_result = current_render.result
 	if gallery.overview() and not _portrait_switching:
 		_release_full_photo(false)
@@ -1922,6 +1944,8 @@ func _pump_refine() -> void:
 	if mode == "progressive" and (now < _browse_until_ms or now < _pinch_until_ms \
 			or (not _space_pro and _prefetch_depth_request != 0)): return
 	if now < int(_refine_due.at): return
+	# A sample never starts the quality model's first compile: the effects it invites to would wait behind it.
+	if experience_depth_active() and Methods.supports(platform, "photo_refine_ready") and not platform.photo_refine_ready(): return
 	_refine_request = id
 	if not bool(platform.refine_photo_3d(id, depth_strength, DepthPosition.convergence(depth_position), _stereo_rotation(_depth_index(id)))):
 		DiagnosticLog.record("photo_depth_refine_rejected", {"request":id})
@@ -2921,6 +2945,31 @@ func _pair_matches(data: Dictionary, at: int = -1) -> bool:
 	if bool(data.get("panorama", false)): return true
 	return is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) and _fill_matches(data)
 
+## Textures, or data whose textures the layer path makes only on demand.
+func _depth_at_hand() -> bool:
+	return (_depth_texture != null or _display_depth_data.has("image")) and _rotation_matches(_display_depth_data) \
+		and (not Methods.supports(platform, "prepare_photo_3d") or _stereo_texture != null or _display_depth_data.has("stereo_image"))
+
+## The viewer's own switch: the 3D picture sweeps in over the flat one, at once or when it is ready.
+## Automatic 3D shows its pictures in 3D from the start and never sweeps.
+var _sweep_request := 0
+func set_depth_by_hand(enabled: bool) -> bool:
+	var switching := depth_sweep and enabled and not depth_requested and not animation.available()
+	var sweeping := switching and _depth_at_hand() and slideshow.begin("sweep", true)
+	var accepted := set_depth(enabled)
+	if sweeping: _show_sweep(depth_enabled)
+	_sweep_request = _display_request if switching and accepted and not depth_enabled else 0
+	return accepted
+
+func _show_sweep(ready: bool) -> void:
+	if not ready:
+		slideshow.clear(true)
+		return
+	# The eye buffers draw both pictures while it lasts, so the pair cannot wait for the layer.
+	if _depth_textures_pending: _create_depth_textures()
+	_apply_geometry()
+	slideshow.present()
+
 func set_depth(enabled: bool) -> bool:
 	if not enabled: _stop_portrait_splat()
 	if animation.available() and not portrait_requested and not spatial_requested:
@@ -2934,10 +2983,7 @@ func set_depth(enabled: bool) -> bool:
 	if enabled != depth_requested: _unlock_mode()
 	if geometry == Geometry.Geometry.FLAT: auto_depth = enabled
 	depth_requested = enabled
-	# Textures, or data whose textures the layer path makes only on demand.
-	depth_enabled = enabled and (_depth_texture != null or _display_depth_data.has("image")) \
-		and (not Methods.supports(platform, "prepare_photo_3d") or _stereo_texture != null or _display_depth_data.has("stereo_image"))
-	if enabled and not _rotation_matches(_display_depth_data): depth_enabled = false
+	depth_enabled = enabled and _depth_at_hand()
 	depth_error = ""
 	_spatial_auto_due=enabled
 	if not enabled: _suspend_conversion()
@@ -3100,8 +3146,12 @@ func _finish_depth(id: int, data: Dictionary, background: bool) -> void:
 		_portrait_pending_depth = data
 		_request_portrait_mask()
 		_apply_geometry(); changed.emit(); return
+	var sweeping := id == _sweep_request and slideshow.begin("sweep", true)
+	_sweep_request = 0
 	_commit_depth_data(data)
-	_apply_geometry(); changed.emit()
+	if sweeping: _show_sweep(depth_enabled)
+	else: _apply_geometry()
+	changed.emit()
 
 func _commit_depth_data(data: Dictionary) -> void:
 	# A fresh fast result (another strength or position) replaced the one a refinement was asked for.
@@ -3212,7 +3262,7 @@ func set_depth_strength(value: float) -> bool:
 		entry.erase("depth_failed"); entry.erase("portrait_failed")
 	if geometry == Geometry.Geometry.FLAT and not animation.depth_mode and Methods.supports(platform, "update_photo_3d_strength"):
 		platform.update_photo_3d_strength(depth_strength)
-	if not depth_requested: return set_depth(true)
+	if not depth_requested: return set_depth_by_hand(true)
 	# Reuse cached depth/person inference; coalesce slider changes before warping both eyes.
 	if not portrait_requested:
 		material.set_shader_parameter("depth_strength", depth_strength)
@@ -3632,7 +3682,7 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	gallery.clear()
 	if Methods.supports(platform, "panorama_original_view"): platform.panorama_original_view(next_online_uri)
 	local_uri = ""; display_name = ""; error = ""; index = -1; pending_index = -1
-	_use_experience_depth(false)
+	_use_experience_depth(false); _sample_waits = ""
 	restore_color_grade()
 	if restore_archive_layout:
 		queue.clear()

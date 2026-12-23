@@ -123,6 +123,10 @@ func popup_priority(node: Node, priority: int = 31) -> void:
 	if node is Label3D: node.render_priority = priority
 	for child in node.get_children(): popup_priority(child, priority + 1)
 
+## Everything the button of [operation] may come to say.
+func titles(operation: String) -> Array:
+	return ["Restart", "Restart?", "Restarting…", "Restart to apply"] if operation == "restart_app" else ["Exit", "Exit?", "Exiting…"]
+
 func title(operation: String) -> String:
 	if busy == operation: return I18n.t("Restarting…" if operation == "restart_app" else "Exiting…")
 	if armed == operation: return I18n.t("Restart?" if operation == "restart_app" else "Exit?")

@@ -83,16 +83,18 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
     backend.precision = fp16 ? MNN::BackendConfig::Precision_Low : MNN::BackendConfig::Precision_High;
     backend.power = MNN::BackendConfig::Power_High;
     config.backendConfig = &backend;
-    // The four eye/scout sessions execute serially. Share the Vulkan device, pipeline
-    // cache and tuning results; separate runtimes repeat compilation four times.
-    const bool shared_runtime = report_.vulkan && !cpu;
-    const auto vulkan_runtime = shared_runtime ? MNN::Interpreter::createRuntime({config}) : MNN::RuntimeInfo{};
+    // The four eye/scout sessions execute serially. Share the GPU device, its programs or pipelines
+    // and the tuning results; separate runtimes repeat compilation and tuning four times (OpenCL on
+    // Quest 3, lite 320x320, cold: 19.4 s apart, 5.0 s shared). It also puts both eyes on one queue,
+    // which process_ahb's single wait relies on.
+    const bool shared_runtime = !cpu;
+    const auto gpu_runtime = shared_runtime ? MNN::Interpreter::createRuntime({config}) : MNN::RuntimeInfo{};
     // batch 2 packs both stereo eyes into one session: one dispatch per op instead of two.
     const auto make_eye = [&](int batch) {
         auto slot = std::make_unique<Eye>();
         auto& eye = *slot;
         eye.batch = batch;
-        eye.session = shared_runtime ? net_->createSession(config, vulkan_runtime) : net_->createSession(config);
+        eye.session = shared_runtime ? net_->createSession(config, gpu_runtime) : net_->createSession(config);
         require(eye.session != nullptr, "MNN GPU session creation failed");
         MNNForwardType main = MNN_FORWARD_CPU;
         net_->getSessionInfo(eye.session, MNN::Interpreter::BACKENDS, &main);

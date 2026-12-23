@@ -64,6 +64,9 @@ const REASONS := {
 	"redirect_failed": "The media link redirected too many times.",
 	"stream_interrupted": "The media stream was interrupted.",
 	"unknown_format": "Cannot recognize the media format. It may be unsupported or damaged.",
+	"insv_unsupported": "This Insta360 file has no lens calibration the player can read, so its two lenses cannot be stitched. Export it as a 360 video in the Insta360 app.",
+	"insv_one_lens": "This Insta360 camera saves each lens in its own file. Keep the _00_ and _10_ files in the same folder, with their original names.",
+	"insv_decoder": "This headset could not decode both lenses of this Insta360 video at once. Play the .lrv file with the same date and time instead.",
 	"nothing_to_play": "No playable audio or video tracks were found.",
 	"decoder_failed": "The video decoder could not be started.",
 	"resolution_unsupported": "The video resolution exceeds what the player supports.",
@@ -183,7 +186,7 @@ static func clean(report: Dictionary) -> Dictionary:
 		if report.has(key): result[key] = safe_detail(str(report[key]))
 	for key in ["http_status", "mpv_code", "session_id", "logical_session_id", "generation"]:
 		if report.has(key): result[key] = int(report[key])
-	for key in ["video", "decoder", "media_server", "cloud", "output_wait", "decode_errors"]:
+	for key in ["video", "decoder", "media_server", "cloud", "read_wait", "output_wait", "decode_errors"]:
 		var section = report.get(key)
 		if not section is Dictionary: continue
 		var kept := {}
@@ -198,7 +201,7 @@ static func clean(report: Dictionary) -> Dictionary:
 				continue
 			if value is bool or value is int or value is float: kept[str(field)] = value
 			elif value is String: kept[str(field)] = safe_detail(value).left(64)
-		result[key] = kept
+		if key != "read_wait" or not kept.is_empty(): result[key] = kept
 	return result
 
 ## A stalled-source record from the bridge (mpv_source_diagnostic): numbers, flags, short labels, the

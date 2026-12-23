@@ -112,6 +112,10 @@ func update_posters() -> void:
 	_poster_counts = JSON.stringify({"files":count,"bytes":bytes})
 	_poster_lock.unlock()
 
+# Called on a worker by the storage page.
+func subtitle_storage_bytes(clear: bool) -> int:
+	return preload("res://pcvr/subtitle_store.gd").storage(clear)
+
 func media_server_cache_usage() -> String:
 	_poster_lock.lock()
 	var result := _poster_counts
@@ -275,19 +279,61 @@ var _book_slots := {}
 var _book_language := ""
 var _book_voice := ""
 var _book_gain := 1.0
+var _comics: Node
+var _reading_speed := 1.0
 
 func narration_supported() -> bool:
 	return _book_audio.supported()
 
 func comic_reader_speed(speed: float) -> void:
-	if is_finite(speed): _book_audio.speed = clampf(speed,0.5,3)
+	if not is_finite(speed): return
+	_reading_speed = clampf(speed,0.5,3)
+	_book_audio.speed = _reading_speed
+	if is_instance_valid(_comics): _comics.speech.speed = _reading_speed
+
+func _comic() -> Node:
+	if not is_instance_valid(_comics):
+		_comics = preload("res://pcvr/comic.gd").new()
+		_comics.speech.speed = _reading_speed
+		add_child(_comics)
+	return _comics
 
 func comic_reader_configure(voice: String,language: String) -> bool:
-	var voices := preload("res://scripts/narration_settings.gd").VOICES
-	if not voices.has(language) or voice not in voices[language] or not narration_supported(): return false
-	_book_language = language
-	_book_voice = voice
+	if not narration_supported() or not _comic().configure(voice,language): return false
+	if language!="auto":
+		_book_language = language
+		_book_voice = voice
 	return true
+
+func comic_reader_begin(epoch: int) -> bool:
+	comic_reader_stop()
+	return narration_supported() and _comic().begin(epoch)
+
+func comic_reader_page(epoch: int,index: int,width: int,height: int,rgb: PackedByteArray) -> bool:
+	return is_instance_valid(_comics) and _comics.page(epoch,index,width,height,rgb)
+
+func comic_reader_ahead(epoch: int,index: int,width: int,height: int,rgb: PackedByteArray) -> bool:
+	return is_instance_valid(_comics) and _comics.page(epoch,index,width,height,rgb,true)
+
+func comic_reader_prepare(epoch: int,index: int,block: int) -> bool:
+	return is_instance_valid(_comics) and _comics.prepare(epoch,index,block)
+
+func comic_reader_preview(voice: String,language: String,volume: float) -> bool:
+	return narration_supported() and _comic().preview(voice,language,volume)
+
+func comic_reader_speech_enabled(enabled: bool) -> void: _comic().speech_enabled(enabled)
+
+func comic_reader_translation_mode(mode: String,language: String) -> bool: return _comic().translation_mode(mode,language)
+
+func comic_reader_translations(epoch: int,mode: String,json: String) -> bool:
+	return is_instance_valid(_comics) and _comics.translations(epoch,mode,json)
+
+func comic_reader_warm() -> void:
+	if narration_supported(): _comic().warm()
+
+func comic_reader_release() -> void:
+	comic_reader_clear()
+	if is_instance_valid(_comics): _comics.release()
 
 func book_text(session: int,page: int) -> String:
 	if not is_instance_valid(_reader) or _reader.id!=session or session<=0: return "{}"
@@ -296,6 +342,7 @@ func book_text(session: int,page: int) -> String:
 func book_reader_begin(epoch: int) -> bool:
 	if not is_instance_valid(_reader) or _reader.id<=0 or epoch<=0 or _book_voice.is_empty(): return false
 	comic_reader_stop()
+	if is_instance_valid(_comics): _comics.clear()
 	_epoch_book = epoch
 	return true
 
@@ -312,10 +359,11 @@ func book_reader_next(epoch: int,slot: int,id: int) -> bool:
 	var words := _paragraph(epoch,slot,id)
 	if words.is_empty() or _next_plan.thread: return false
 	_ahead = {"text":words,"voice":_book_voice}
-	return _next_plan.begin({"op":"speech","language":_book_language,"voice":_book_voice,
+	return _next_plan.begin({"op":"speech","language":_book_language,"voice":_book_voice,"folder":preload("res://pcvr/voice_helper.gd").folder(),
 		"events":[{"text":words,"start":0,"end":10}]})
 
 func comic_reader_read(epoch: int,slot: int,id: int,voice: String,gain: float) -> bool:
+	if is_instance_valid(_comics) and _epoch_book==0 and epoch==_comics.document: return _comics.read(epoch,slot,id,voice,gain)
 	var words := _paragraph(epoch,slot,id)
 	if voice!=_book_voice or words.is_empty() or not is_finite(gain): return false
 	_book_gain = clampf(gain,0.0,1.0)
@@ -327,11 +375,11 @@ func comic_reader_read(epoch: int,slot: int,id: int,voice: String,gain: float) -
 		return true
 	return _book_audio.speak(words,voice,_book_language)
 
-func comic_reader_status(epoch: int,_revision: int) -> String:
-	if epoch!=_epoch_book or epoch<=0: return "{}"
+func comic_reader_status(epoch: int,revision: int) -> String:
+	if epoch!=_epoch_book or epoch<=0: return _comics.status(epoch,revision) if is_instance_valid(_comics) and _epoch_book==0 else "{}"
 	if _next_plan.thread:
 		var result: Variant = _next_plan.poll()
-		if result!=null: _ahead.cues = result.get("cues",[])
+		if result!=null: _ahead.cues = _book_audio.voiced(result)
 	_book_audio.tick_reader(self,_book_gain)
 	return JSON.stringify({"finished":_book_audio.finished,"speech":_book_audio.state,"revision":epoch})
 
@@ -341,10 +389,12 @@ func comic_reader_stop() -> void:
 	_book_audio.reset()
 	_next_plan.close()
 	_ahead = {}
+	if is_instance_valid(_comics): _comics.stop()
 
 func comic_reader_clear() -> void:
 	comic_reader_stop()
 	_book_audio.reset(true)
+	if is_instance_valid(_comics): _comics.clear()
 
 func book_open(uri: String,style: String) -> int:
 	if not is_instance_valid(_reader):
@@ -369,7 +419,7 @@ func book_search(session: int,query: String,token: int) -> bool:
 	return is_instance_valid(_reader) and _reader.search(session,query,token)
 
 func book_excerpt(session: int,at: String) -> String:
-	if not is_instance_valid(_reader) or session<=0 or session!=_reader.id or _reader.info.is_empty(): return ""
+	if not is_instance_valid(_reader) or session<=0 or session!=_reader.id or _reader.info.is_empty() or _reader.document>0: return ""
 	return str(_reader.service.send({"op":"book_excerpt","at":at}).get("text",""))
 
 func device_status() -> String:
@@ -406,7 +456,7 @@ var _web_projection := {}
 var _site_pause := 0 # the page the adapters hold, by its pause token
 
 func web_video_resolve_beta(address: String) -> int:
-	return web_video_resolve_selected(address,"") if pc_web.sites.live(pc_web.state) else web_video_resolve(address)
+	return web_video_resolve_selected(address,"") if pc_web.sites.live(pc_web.state) else _web_video_file(address)
 
 func web_video_resolve_selected(address: String,selection: String) -> int:
 	_web_sequence += 1
@@ -417,14 +467,25 @@ func web_video_resolve_selected(address: String,selection: String) -> int:
 func web_video_projection(uri: String) -> String:
 	return JSON.stringify(_web_projection) if uri==_web_ticket else "{}"
 
+## An address to a file plays as it is. Any other goes to the extractor for that page.
 func web_video_resolve(address: String) -> int:
-	if not pc_web.plain and pc_web.sites.live(pc_web.state): return web_video_resolve_selected(address,"")
+	address = address.strip_edges()
+	var shown: bool = pc_web.active and address==pc_web.state.get("url")
+	if (shown and pc_web.plain and not pc_web.state.get("native_supported",false)) or _web_file(address): return _web_video_file(address)
+	_web_sequence += 1
+	_web_result = {}
+	pc_web.sites.resolve_page(_web_sequence,address,pc_web.enqueue if pc_web.active else Callable())
+	return _web_sequence
+
+static func _web_file(address: String) -> bool:
+	return address.get_slice("?",0).get_slice("#",0).get_extension().to_lower() in VIDEO_EXTENSIONS
+
+func _web_video_file(address: String) -> int:
 	pc_web.sites.cancel()
 	_web_sequence += 1
 	_web_result = {"id":_web_sequence,"state":"error","error_code":"browser_playback_required"}
 	var page: bool = pc_web.active and address==pc_web.state.get("url") and pc_web.plain
-	var direct := address.get_slice("?",0).get_slice("#",0).get_extension().to_lower() in VIDEO_EXTENSIONS
-	if not page and not direct: return _web_sequence
+	if not page and not _web_file(address): return _web_sequence
 	var stream := pc_web.media if page else address
 	if stream.length()>8192 or stream.contains("\r") or stream.contains("\n") or stream.contains("\\"): return _web_sequence
 	if not stream.begins_with("https://") and not stream.begins_with("http://"): return _web_sequence

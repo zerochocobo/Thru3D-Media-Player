@@ -186,17 +186,13 @@ func _run() -> void:
 	check(menu.rows.is_empty() and paging.raw_count == 0, "Confirmed deletion updates full-mode cached rows and count")
 	paging.cancel(); menu.compact = false; menu.section = Menu.Section.SETTINGS; menu.tab = Menu.GENERAL_TAB
 	menu.scroll = 0.0; menu.refresh()
-	check(not menu.rows.any(func(row): return row.get("cloud_paging_group", false)), "Cloud paging is inside the collapsed file browsing group")
-	var files_header: Dictionary = menu.rows.filter(func(row): return row.get("general_settings_group") == "files")[0]
-	menu._choose(files_header)
-	var header: Dictionary = menu.rows.filter(func(row): return row.get("cloud_paging_group", false))[0]
-	check(header.get("subgroup", false), "Cloud paging is styled as a nested group")
-	check(menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("cloud_page_size/")).is_empty(), "Collapsed settings group creates no provider fields")
-	var closed_nodes: int = menu.get_child_count()
-	menu._choose(header)
+	check(not menu.rows.any(func(row): return str(row.get("key", "")).begins_with("cloud_page_size/")), "Cloud paging is inside the file browsing page")
+	var outside_nodes: int = menu.get_child_count()
+	menu.open_settings_page("files")
+	check(menu.rows.any(func(row): return row.get("section", false) and row.title == menu.I18n.t("Cloud page sizes")), "Cloud paging has its own caption")
 	var fields: Array = menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("cloud_page_size/"))
 	check(fields.map(func(row): return row.key) == Menu.AccountPanel.CLOUD_PROVIDERS.map(func(provider): return "cloud_page_size/" + provider), "Page size settings match the visible cloud providers")
-	check(fields.all(func(row): return row.choices.size() == 1), "Expanded group builds summaries without constructing any option lists")
+	check(fields.all(func(row): return row.choices.size() == 1), "The page builds summaries without constructing any option lists")
 	var target := -1
 	for id in menu.choices.targets:
 		if menu.choices.targets[id].get("key") == "cloud_page_size/115_open": target = int(id); break
@@ -205,14 +201,9 @@ func _run() -> void:
 	check(fields.filter(func(row): return row.choices.size() > 1).size() == 1, "Opening one provider constructs only that provider's options")
 	var popup_choices: Array = menu.choices.targets.values().filter(func(item): return item.get("kind") == "choose" and str(item.get("key", "")).begins_with("cloud_page_size/"))
 	check(popup_choices.size() == 4 and popup_choices.all(func(item): return item.key == "cloud_page_size/115_open"), "Only the opened provider's popup has rendered option buttons")
-	menu._choose(header)
-	check(menu.choices.popup.is_empty() and menu.choices.opened.is_empty() and menu.get_child_count() == closed_nodes, "Collapse frees popup and provider nodes")
-	for i in 12: menu._choose(header); menu._choose(header)
-	check(menu.get_child_count() == closed_nodes, "Repeated expansion does not accumulate menu nodes")
-	menu._choose(header)
-	menu._choose(menu.rows.filter(func(row): return row.get("general_settings_group") == "files")[0])
-	check(not paging.settings_expanded and not menu.rows.any(func(row): return row.get("cloud_paging_group", false)),
-		"Closing file settings also closes its cloud paging group")
+	check(menu.close_settings_page() and menu.choices.popup.is_empty() and menu.choices.opened.is_empty() and menu.get_child_count() == outside_nodes, "Closing the page frees popup and provider nodes")
+	for i in 12: menu.open_settings_page("files"); menu.close_settings_page()
+	check(menu.get_child_count() == outside_nodes, "Repeated visits do not accumulate menu nodes")
 	var preference_path: String = paging.preferences.path
 	menu.queue_free(); await process_frame; platform.free()
 	if FileAccess.file_exists(preference_path): DirAccess.remove_absolute(preference_path)

@@ -69,8 +69,8 @@ static func login(a: Dictionary,service: RefCounted = null) -> Dictionary:
 	if a.name.is_empty(): a.name = a.url.get_slice("/",2)
 	return a if dav(a,"/"+a.id,false).get("state")=="ready" else {}
 
-static func _cover(bytes: PackedByteArray, width := 1024) -> Dictionary:
-	if bytes.size() < 16 or bytes.size() > 8388608: return ERROR
+static func _cover(bytes: PackedByteArray, width := 1024, limit := 8388608) -> Dictionary:
+	if bytes.size() < 16 or bytes.size() > limit: return ERROR
 	var image := Image.new()
 	var rc := ERR_INVALID_DATA
 	if bytes[0] == 0xff and bytes[1] == 0xd8: rc = image.load_jpg_from_buffer(bytes)
@@ -89,16 +89,21 @@ static func server(a: Dictionary,q: Dictionary,service: RefCounted = null) -> Di
 	if value.is_empty(): return ERROR
 	if value.get("state")=="error": return value
 	if q.action=="cover": return _cover(Marshalls.base64_to_raw(value.get("image","")),int(q.get("max_width",1024)))
-	if q.action=="preview" and value.has("pc_cell"):
-		var rect: Array = value.pc_cell
-		var sheet := Image.new()
-		if rect.size()!=4 or sheet.load_jpg_from_buffer(Marshalls.base64_to_raw(value.image))!=OK: return ERROR
-		var crop := Rect2i(int(rect[0]),int(rect[1]),int(rect[2]),int(rect[3]))
-		if not crop.has_area() or not Rect2i(Vector2i.ZERO,sheet.get_size()).encloses(crop): return ERROR
-		value.image = Marshalls.raw_to_base64(sheet.get_region(crop).save_jpg_to_buffer(0.94))
-		value.erase("pc_cell")
+	if q.action=="preview" and not crop_preview(value): return ERROR
 	value.state = "ready"
 	return value
+
+## A sheet of stills arrives whole, with the one that was asked for marked on it.
+static func crop_preview(value: Dictionary) -> bool:
+	if not value.has("pc_cell"): return true
+	var rect: Array = value.pc_cell
+	var sheet := Image.new()
+	if rect.size()!=4 or sheet.load_jpg_from_buffer(Marshalls.base64_to_raw(value.image))!=OK: return false
+	var crop := Rect2i(int(rect[0]),int(rect[1]),int(rect[2]),int(rect[3]))
+	if not crop.has_area() or not Rect2i(Vector2i.ZERO,sheet.get_size()).encloses(crop): return false
+	value.image = Marshalls.raw_to_base64(sheet.get_region(crop).save_jpg_to_buffer(0.94))
+	value.erase("pc_cell")
+	return true
 
 static func directory_entry(path: String, name: String, folder: bool, uri: String, size: int, subtitle: bool, remote := false) -> Dictionary:
 	if remote:
@@ -186,7 +191,7 @@ static func dav_time(value: String) -> int:
 		if not str(item).is_valid_int() or str(item).length()>4: return 0
 	var day := int(fields[1])
 	var year := int(fields[3])
-	if year<1970 or year>9999 or day<1 or day>31 or int(clock[0]) not in range(24) or int(clock[1]) not in range(60) or int(clock[2]) not in range(60): return 0
+	if year<1970 or year>9999 or day<1 or day>31 or mini(int(clock[0]),mini(int(clock[1]),int(clock[2])))<0 or int(clock[0])>23 or maxi(int(clock[1]),int(clock[2]))>59: return 0
 	return Time.get_unix_time_from_datetime_dict({"year":year,"month":month,"day":day,
 		"hour":int(clock[0]),"minute":int(clock[1]),"second":int(clock[2])})*1000
 
@@ -258,20 +263,30 @@ static func direct_media(resolved: Dictionary) -> String:
 	if host.get_extension() in ["lan","local","localhost","internal","localdomain","home","arpa","intranet"]: return ""
 	return url
 
-static func resolve(a: Dictionary, uri: String, service: RefCounted = null) -> Dictionary:
+static func resolve(a: Dictionary, uri: String, service: RefCounted = null, why := {}) -> Dictionary:
 	if a.is_empty(): return {}
 	var scheme := str(uri.get_slice("://",0))
 	var prefix := scheme + "://" + str(a.id) + "/"
 	if not uri.begins_with(prefix): return {}
 	var relative := uri.substr(prefix.length())
 	if scheme == "smb":
-		var local := smb_root(a,relative)
-		return {"file":local} if not local.is_empty() and FileAccess.file_exists(local) else {}
+		var told := {}
+		var local := smb_root(a,relative,told)
+		if not local.is_empty() and FileAccess.file_exists(local): return {"file":local}
+		why.kind = "source"
+		why.reason = "access_denied" if told.get("auth_required",false) else \
+			"not_found" if not local.is_empty() and DirAccess.dir_exists_absolute(local.get_base_dir()) else "connection_failed"
+		return {}
 	if scheme == "cloud" and a.kind == "cloud":
 		var path := MediaUri.decode_path(relative)
 		if not safe_path(path): return {}
 		return {"url":a.url + "/" + encoded(path), "headers":headers(a)}
 	if scheme == "medialib" and a.kind == "server" and relative.begins_with("scene/"):
 		var stream := media(a,{"action":"stream","uri":uri},service)
-		return stream if not str(stream.get("url","")).is_empty() else {}
+		if not str(stream.get("url","")).is_empty(): return stream
+		why.kind = "source"
+		why.status = int(stream.get("status",0))
+		why.reason = {"DNS":"host_not_found","TIMEOUT":"server_timeout","REFUSED":"connection_failed","TLS":"tls_failed",
+			"NETWORK":"connection_failed"}.get(stream.get("transport",""),"")
+		return {}
 	return {}

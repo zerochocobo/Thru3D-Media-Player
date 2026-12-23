@@ -15,7 +15,8 @@ inline bool mel_mapping(const Metadata& m) {
 }
 
 inline bool fel_device(std::string_view model, std::string_view device,
-                       std::string_view brand, int sdk, std::string_view manufacturer = {}) {
+                       std::string_view brand, int sdk, std::string_view manufacturer = {},
+                       std::string_view board = {}) {
     auto equal = [](std::string_view a, std::string_view b) {
         if (a.size() != b.size()) return false;
         for (size_t i = 0; i < a.size(); ++i) {
@@ -24,13 +25,27 @@ inline bool fel_device(std::string_view model, std::string_view device,
         }
         return true;
     };
+    // Same XR2 Gen 1 platform check as mvhevc_hardware() and InsvPreflight.
+    // FEL only requires two ordinary HEVC decoders with independent surfaces.
+    if (equal(board,"kona")) return true;
+    if (board.empty() && (equal(device,"hollywood") || equal(model,"quest 2") ||
+                          equal(model,"quest pro"))) return true;
     if (equal(device,"eureka") || equal(model,"quest 3")) return true;
     if (!equal(brand,"pico") && !equal(manufacturer,"pico")) return false;
     if (model.size() > 5 && equal(model.substr(0,5),"pico ")) model.remove_prefix(5);
+    // Some firmware builds omit the platform property. These device IDs
+    // cover regional model numbers for PICO 4 / 4 Pro and Neo3 respectively.
+    if (board.empty() && (equal(device,"picoa8110") || equal(device,"picoa7h10") ||
+                          equal(model,"4") || equal(model,"4 pro") ||
+                          equal(model,"neo 3") || equal(model,"neo3"))) return true;
+    // The 4 Ultra reports "sparrow" across regional SKUs (A9210, A921D,
+    // A921J, A92U0, ...). Keep exact SKU fallbacks for missing device IDs.
+    auto ultra_sku = [&](std::string_view value) {
+        return equal(value,"a9210") || equal(value,"a921d") || equal(value,"a92y0");
+    };
     return equal(device,"swan") || equal(model,"space pro") || equal(model,"4 ultra") ||
         equal(model,"4 ultra enterprise") ||
-        (sdk >= 34 && (equal(model,"a9210") || equal(model,"a92y0") ||
-                      equal(device,"a9210") || equal(device,"a92y0")));
+        (sdk >= 34 && (equal(device,"sparrow") || ultra_sku(model) || ultra_sku(device)));
 }
 
 struct FelPacket {

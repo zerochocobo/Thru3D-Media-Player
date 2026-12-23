@@ -19,15 +19,42 @@ int main() {
     using quest::fel_device;
     assert(fel_device("Quest 3","eureka","oculus",34));
     assert(fel_device("A9210","","Pico",34));
+    assert(fel_device("A921D","sparrow","",34,"Pico"));
+    for (const char* sku : {"A9210","A921A","A921B","A921C","A921D","A921F","A921H","A921J","A92U0","A92Y0"})
+        assert(fel_device(sku,"sparrow","Pico",34));
+    assert(fel_device("","SPARROW","Pico",34));
+    assert(fel_device("PICO a921d","","PICO",34));
+    assert(fel_device("","A921D","Pico",34));
+    assert(!fel_device("A921D","sparrow","Pico",32));
+    assert(!fel_device("A921D","sparrow","Other",34));
+    assert(!fel_device("","sparrow","Other",34));
+    assert(!fel_device("","sparrow","Pico",32));
+    assert(!fel_device("A921X","","Pico",34));
     assert(fel_device("Pico A92Y0","","",34,"PICO"));
     assert(fel_device("","A92Y0","Pico",34));
     assert(!fel_device("A9210","","Pico",32));
     assert(fel_device("PICO 4 Ultra","","PICO",34));
     assert(fel_device("","swan","Pico",36));
     assert(fel_device("Pico Space Pro","","Pico",36));
-    assert(!fel_device("Quest 2","hollywood","oculus",32));
+    // All XR2 Gen 1 headsets, independent of brand and Android version.
+    assert(fel_device("Quest 2","hollywood","oculus",34,"Oculus","kona"));
+    assert(fel_device("Quest Pro","","Meta",32,"Meta","kona"));
+    assert(fel_device("A8110","PICOA8110","Pico",29,"Pico","kona"));
+    assert(fel_device("A821C","PICOA8110","Pico",29,"Pico","kona"));
+    assert(fel_device("Pico Neo 3","PICOA7H10","Pico",29,"Pico","kona"));
+    assert(fel_device("","","",29,"","kona"));
+    assert(!fel_device("","","",34,"","anorak"));
+    assert(!fel_device("","","",29,"","kona2"));
+    // Known models still work when ro.board.platform is unavailable.
+    assert(fel_device("Quest 2","hollywood","oculus",32));
+    assert(fel_device("Quest Pro","","oculus",34));
+    assert(fel_device("A821C","PICOA8110","Pico",29));
+    assert(fel_device("","PICOA7H10","",29,"Pico"));
+    assert(fel_device("PICO 4","","Pico",32));
+    assert(fel_device("PICO 4 Pro","","Pico",29));
+    assert(fel_device("Pico Neo 3","","Pico",29));
+    assert(!fel_device("A8110","PICOA8110","Other",29));
     assert(!fel_device("Quest 3S","panther","oculus",34));
-    assert(!fel_device("PICO 4","","Pico",32));
     assert(!fel_device("A9210","","Other",34));
     assert(!fel_device("","","",34));
 

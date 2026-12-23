@@ -91,6 +91,13 @@ internal class MediaSources(
         if (it.cloudBacked(uri)) CloudLibrary.playbackView(uri, layout, it) else it.playbackView(uri, layout)
     }
     fun recoveredDisc(path: String, plan: DiscStreamRecovery.Plan): String? = streams().recoveredDisc(path, plan)
+    /** A disc image under a handle of its own, for as long as the address is published. */
+    fun discImage(file: android.os.ParcelFileDescriptor): String? {
+        val held = file.dup()
+        var url: String? = null
+        try { url = streams().publishDisc(java.io.FileInputStream(held.fileDescriptor).channel) { held.close() }; return url }
+        finally { if (url == null) held.close() }
+    }
     fun finishIsoPreflight(uri: String) { server?.finishIsoPreflight(uri) }
 
     fun nextId(): Int = ids.incrementAndGet()
@@ -114,7 +121,7 @@ internal class MediaSources(
     init {
         CloudAccountChanges.subscribe(cloudAccountChanged)
         DlnaClient.log = { if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestDlna", it) }
-        SmbLanScan.log = { if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestSmb", it) }
+        SmbLanScan.log = { if (PlaybackPrivacy.diagnostics) { android.util.Log.i("QuestSmb", it); SmbTrail.shared.add(it) } }
         cloudNetwork.execute {
             if (!stopped) runCatching { context()?.let { CloudWebDav.restore(it) } }
             if (stopped) CloudWebDav.stop()
@@ -157,25 +164,40 @@ internal class MediaSources(
         val probeId = java.util.UUID.randomUUID().toString()
         fun reply(result: JSONObject) = result.put("source", "smb").toString()
         smbBrowseRequests.submit(id, probeId, {
-            reply(try { smb.connectDiscovered(JSONObject(request), probeId).put("state", "ready") }
-            catch (error: Throwable) { smbFailure(error) })
-        }, { reply(JSONObject().put("state", "error").put("error", "SMB server not responding. Refresh to retry")) })
+            reply(smbListed("found server") { smb.connectDiscovered(JSONObject(request), probeId).put("state", "ready") })
+        }, { reply(smbSilent()) })
         return id
     }
     fun smbCancelBrowse() = smbBrowseRequests.cancel()
+    /** One listing with its start, outcome and time in the diagnostic trail. */
+    private fun smbListed(what: String, list: () -> JSONObject): JSONObject {
+        val started = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000
+        SmbLanScan.log("smb list $what: start")
+        return try { list().also { SmbLanScan.log("smb list $what: ${it.optJSONArray("entries")?.length() ?: 0} entries in ${elapsed()} ms") } }
+        catch (error: Throwable) {
+            SmbLanScan.log("smb list $what: failed in ${elapsed()} ms ${SmbClientPolicy.failureChain(error)}")
+            smbFailure(error)
+        }
+    }
+    private fun smbSilent(): JSONObject {
+        SmbLanScan.log("smb list: gave up, no answer in ${SmbBrowseRequests.DEADLINE_MS / 1000} s")
+        return JSONObject().put("state", "error").put("error", "SMB server not responding. Refresh to retry")
+    }
     private fun smbFailure(error: Throwable): JSONObject {
         android.util.Log.w("ThruSmb", "failure ${SmbClientPolicy.failureChain(error)}")
         return JSONObject().put("state", "error")
-            .put("error", error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
+            .put("error", SmbClientPolicy.nameFailure(error) ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
     }
     fun smbBrowse(serverId: String, path: String, subtitlesOnly: Boolean = false): Int {
         val id = nextId()
         fun reply(result: JSONObject) = result.put("source", "smb").put("server_id", serverId).put("path", path).toString()
         smbBrowseRequests.submit(id, serverId, {
-            reply(try { JSONObject().put("entries", smb.browse(serverId, path, subtitlesOnly)).put("state", "ready")
-                .put("freshness", "fresh").put("complete", !subtitlesOnly) }
-            catch (error: Throwable) { smbFailure(error) })
-        }, { reply(JSONObject().put("state", "error").put("error", "SMB server not responding. Refresh to retry")) })
+            reply(smbListed(if (path.isEmpty()) "root" else "folder") {
+                JSONObject().put("entries", smb.browse(serverId, path, subtitlesOnly)).put("state", "ready")
+                    .put("freshness", "fresh").put("complete", !subtitlesOnly)
+            })
+        }, { reply(smbSilent()) })
         return id
     }
 
@@ -629,14 +651,62 @@ internal class MediaSources(
         else -> uri
     }
 
-    /** Disc preflight has its own FFmpeg reader. Give every reader of an ISO the same local lease. */
+    /** Disc preflight has its own FFmpeg reader, and an Insta360 recording one for its second lens. Give every
+     * reader of such a file the same local lease. */
     private fun httpPlayable(address: String): String {
         val target = java.net.URI(address)
-        if (!target.path.orEmpty().endsWith(".iso", true)) return address
-        val source = HttpRangeStreamSource.remote(target)
+        val recording = InsvPreflight.candidate(target.path.orEmpty())
+        if (!recording && !target.path.orEmpty().endsWith(".iso", true)) return address
+        val source = try { HttpRangeStreamSource.remote(target) }
+            catch (error: Exception) { if (recording) return address; throw error } // both read it directly, as far as it goes
         return try { streams().publish(source, target.path.substringAfterLast('/')) }
         catch (error: Exception) { source.close(); throw error }
     }
+
+    fun sharePairedReads(url: String): Boolean = url.startsWith("http://127.0.0.1:") && streams().sharePairedReads(url)
+
+    /** The files beside an Insta360 recording: the other lens's, and the camera's preview. Null where the source
+     * keeps no file names. Quick; what [InsvFolder] offers blocks. */
+    fun insvFolder(uri: String): InsvFolder? = runCatching {
+        val source = android.net.Uri.parse(uri)
+        when (source.scheme) {
+            "file" -> java.io.File(source.path.orEmpty()).let { film ->
+                InsvFolder(film.name, { film.parentFile?.list()?.toList().orEmpty() }) { name ->
+                    java.io.File(film.parentFile, name).takeIf { it.isFile && it.canRead() && it.length() > 0 }?.let { SidecarAudio.Track(it.absolutePath, name) }
+                }
+            }
+            "content" -> if (!local.documents.owns(uri)) null else {
+                val entries by lazy {
+                    val rows = local.documents.siblings(uri)
+                    (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.associateBy { it.getString("title") }
+                }
+                InsvFolder(StorageDocumentPolicy.parse(uri).document.path.substringAfterLast('/'), { entries.keys }) { name ->
+                    entries[name]?.let { context()?.contentResolver?.openFileDescriptor(android.net.Uri.parse(it.getString("uri")), "r") }
+                        ?.let { SidecarAudio.Track("fd://${it.fd}", name, it) }
+                }
+            }
+            "smb" -> smb.insvFolder(uri)
+            "usb" -> InsvFolder(source.lastPathSegment.orEmpty(), {
+                val rows = usb.siblings(uri)
+                (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.map { it.getString("title") }
+            }) { name -> SidecarAudio.Track(usb.stream(usb.sibling(uri, name), streams()), name) }
+            "medialib" -> mediaServers.insvFolder(uri)
+            "cloud" -> {
+                CloudLibrary.start(context() ?: error("Activity unavailable"))
+                CloudLibrary.insvFolder(uri, streams())
+            }
+            // A web server's folder cannot be listed; the other lens's file has a known name.
+            "http", "https", "dlna" -> java.net.URI(if (source.scheme == "dlna") dlna.playable(uri) else uri).let { address ->
+                InsvFolder(address.path.orEmpty().substringAfterLast('/'), { emptyList() }) { name ->
+                    val beside = java.net.URI(address.scheme, address.authority, address.path.substringBeforeLast('/') + "/" + name, address.query, null)
+                    val file = HttpRangeStreamSource.remote(beside)
+                    val url = try { streams().publish(file, name) } catch (error: Exception) { file.close(); throw error }
+                    SidecarAudio.Track(url, name)
+                }
+            }
+            else -> null
+        }
+    }.onFailure { android.util.Log.w("QuestInsv", "No folder: ${it.javaClass.simpleName}") }.getOrNull()
 
     /** Extra M4A tracks beside a video (clone voice first). Local files, the MediaStore library and
      * SMB; DLNA servers expose no sibling files. Blocks; worker threads only. Never throws. */

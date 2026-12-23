@@ -345,24 +345,25 @@ func _menu() -> void:
 	menu.refresh_values()
 	check(menu._interpolation_label == label and label.text == state.interpolation_caption, "FPS updates in place without rebuilding the popup")
 	var inside := true
-	for value in [0, 1]:
-		var rect: Rect2 = option.call(value).rect
-		inside = inside and menu._picture_panel_bounds.encloses(rect)
+	var row: Rect2 = option.call(0).rect # one switch: running, it offers off
+	inside = inside and menu._picture_panel_bounds.encloses(row)
 	check(inside, "The row lies within the panel")
+	# The one target the switch has now, whichever state it offers.
+	var shown := func() -> Dictionary: return menu._buttons.filter(func(button): return menu.choices.targets.get(button.target, {}).get("key", "") == "picture_interpolation")[0]
 	for blocker in Menu.PICTURE_INTERPOLATION_BLOCKERS:
 		if blocker == "load": continue
 		state.picture_interpolation_blocker = blocker
 		state.picture_interpolation = true
 		menu.refresh()
-		check(not option.call(1).enabled and menu._tips[option.call(1).target] == Menu.PICTURE_INTERPOLATION_BLOCKERS[blocker], "A video blocked by " + blocker + " greys the row and says why")
+		check(not shown.call().enabled and menu._tips[shown.call().target] == Menu.PICTURE_INTERPOLATION_BLOCKERS[blocker], "A video blocked by " + blocker + " greys the row and says why")
 	state.picture_interpolation_blocker = "load"
 	menu.refresh()
-	check(option.call(1).enabled and not option.call(1).get("selected", false) and menu._tips[option.call(1).target] == Menu.PICTURE_INTERPOLATION_STOPPED,
+	check(shown.call().enabled and not shown.call().get("selected", false) and menu._tips[shown.call().target] == Menu.PICTURE_INTERPOLATION_STOPPED,
 		"Stopped for the load, the row shows off and stays open to try again")
 	state.picture_interpolation_blocker = ""
 	state.picture_quality = false
 	menu.refresh()
-	check(not option.call(1).enabled and menu._tips[option.call(1).target] == Menu.PICTURE_LOCKED_HINT, "The row waits for the mode")
+	check(not shown.call().enabled and menu._tips[shown.call().target] == Menu.PICTURE_LOCKED_HINT, "The row waits for the mode")
 	for language in ["zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for text in ["Frame interpolation (Beta)", Menu.PICTURE_INTERPOLATION_HINT, Menu.PICTURE_INTERPOLATION_STOPPED] + Menu.PICTURE_INTERPOLATION_BLOCKERS.values():

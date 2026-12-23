@@ -170,7 +170,7 @@ func _run() -> void:
 	ui.narration_personal_voices = [{"id": ID, "name": "我的声音"}]; ui.narration_custom_voice = ID; menu.refresh()
 	check(menu._buttons.any(func(item): return item.target == menu.NARRATION_CLONE_START) and menu._buttons.any(func(item): return item.target == menu.NARRATION_VOICES), "Clone category exposes creation and management")
 	var action_buttons: Array = menu._buttons.filter(func(item): return item.target in [menu.NARRATION_CLONE_START, menu.NARRATION_VOICES])
-	check(action_buttons.size() == 2 and action_buttons.all(func(item): return item.node.position.x - item.rect.size.x / 2 >= -0.1801 and not item.node.get_child(0).text.is_empty()), "Clone creation and management are two text buttons confined to the value column")
+	check(action_buttons.size() == 2 and action_buttons.all(func(item): return menu._subtitle_panel_bounds.encloses(item.rect) and not item.node.get_child(0).text.is_empty()) and is_equal_approx(action_buttons[0].node.position.y, action_buttons[1].node.position.y), "Clone creation and management are two named rows side by side")
 	var personal_dropdown: Array = menu.choices.targets.values().filter(func(item): return item.get("key", "") == "narration_custom_voice")
 	check(personal_dropdown.size() == 1 and personal_dropdown[0].kind == "open" and menu.text_snapshot().contains(menu.I18n.t("My cloned voices")), "My voices is a dropdown even with one saved voice")
 	var choice_target: int = menu.choices.targets.keys().filter(func(target): return menu.choices.targets[target].get("key", "") == "narration_custom_voice")[0]
@@ -183,18 +183,23 @@ func _run() -> void:
 	var saved_choice: Dictionary = saved_rows.filter(func(row): return row.field.key == "narration_custom_voice")[0]
 	check(saved_choice.field.value == ID and saved_choice.field.choices.any(func(choice): return choice.value == ID), "Newly saved clone remains the selected dropdown value")
 	ui.narration_enabled = true; menu.refresh()
-	var line_buttons: Array = menu.choices.targets.values().filter(func(item): return item.get("key", "") == "narration_line")
-	check(line_buttons.size() == 3 and line_buttons.all(func(item): return item.kind == "choose"), "Reading line uses three direct buttons, not a dropdown")
+	# Beside the reading language there is room for a list, not for three buttons.
+	var line_choices := func() -> Array:
+		var lists: Array = menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].get("key", "") == "narration_line")
+		if lists.size() == 1: menu._activate(lists[0])
+		var offered: Array = menu.choices.targets.values().filter(func(item): return item.get("key", "") == "narration_line" and item.kind == "choose")
+		menu.choices.reset(); menu.refresh()
+		return offered
+	check(line_choices.call().size() == 3, "Reading line offers all three choices")
 	ui.narration_voice_kind = "preset"; menu.refresh()
-	line_buttons = menu.choices.targets.values().filter(func(item): return item.get("key", "") == "narration_line")
-	check(line_buttons.size() == 3, "Reading line buttons are shared by preset and clone categories")
+	check(line_choices.call().size() == 3, "Reading line choices are shared by preset and clone categories")
 	menu._activate(menu.SUBTITLE_APPEARANCE)
 	check(menu._subtitle_appearance_open and not menu.choices.targets.values().any(func(item): return str(item.get("key", "")).begins_with("narration_")), "Opening subtitle appearance replaces narration controls instead of stacking both groups")
 	menu._activate(menu.SUBTITLE_NARRATION)
 	check(menu.choices.targets.values().any(func(item): return item.get("key", "") == "narration_duck"), "Selecting narration restores its original controls")
 	ui.merge({"subtitle_files_available": true, "subtitle_files_state": "ready", "subtitle_files": ["other.srt"]}, true)
 	menu._activate(menu.SUBTITLE_FILES)
-	check(menu._subtitle_files_open and menu._subtitle_controls().is_empty() and not menu.choices.targets.values().any(func(item): return str(item.get("key", "")).begins_with("narration_")), "Opening external subtitles hides the other settings groups")
+	check(menu._subtitle_files_open and menu._subtitle_file_ids.values().has("other.srt") and menu.choices.targets.values().any(func(item): return str(item.get("key", "")).begins_with("narration_")), "External subtitles open in the track list's half, the settings stay beside them")
 	menu._activate(menu.SUBTITLE_FILES); menu._activate(menu.SUBTITLE_NARRATION)
 	check(menu.choices.targets.values().any(func(item): return item.get("key", "") == "narration_duck"), "Closing the external file list restores narration settings")
 	ui.subtitle_files_available = false
@@ -276,8 +281,6 @@ func _run() -> void:
 	manager.setting_changed.connect(func(key: String, value: Variant):
 		if key == "narration_voice_manager": video.narration.global_voice_command(value))
 	root.add_child(manager); manager.set_process(false); manager.section = manager.Section.SETTINGS; manager.tab = manager.VIDEO_TAB; manager.visible = true; manager.refresh()
-	manager._choose(manager.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
-	manager._choose(manager.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "narration")[0])
 	check(manager.rows.any(func(row): return row.get("voice_manager", false)), "Global settings contains voice manager entry")
 	check(manager.rows.any(func(row): return row.get("voice_manager", false) and row.title == manager.I18n.t("Subtitle narration")) and manager.text_snapshot().contains(manager.I18n.t("My cloned voices")), "Global settings exposes Subtitle narration with a direct Manage my voices button")
 	manager._choose({"voice_manager": true})

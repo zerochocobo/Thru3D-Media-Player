@@ -9,6 +9,9 @@ uniform float corner_radius = 0.02;
 // Adjacent subtitle columns share an outer plate with square internal edges.
 uniform bool round_left = true;
 uniform bool round_right = true;
+// Rows of one settings group stack into a card: only its first row rounds the top, its last the bottom.
+uniform bool round_top = true;
+uniform bool round_bottom = true;
 // Debug text bands: plates that are partly in the eye buffer and partly in band layers render solid
 // in both, so the two halves match.
 uniform bool solid = false;
@@ -46,6 +49,7 @@ uniform vec4 accent : source_color;
 void fragment() {
     float radius = min(corner_radius, min(surface_size.x, surface_size.y) * 0.5);
     if ((UV.x < 0.5 && !round_left) || (UV.x >= 0.5 && !round_right)) radius = 0.0;
+    if ((UV.y < 0.5 && !round_top) || (UV.y >= 0.5 && !round_bottom)) radius = 0.0;
     vec2 q = abs((UV - vec2(0.5)) * surface_size) - (surface_size * 0.5 - vec2(radius));
     float distance = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
     float edge = max(fwidth(distance), 0.0003);

@@ -16,6 +16,7 @@
 #include <sstream>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #define CAM_LOG(...) __android_log_print(ANDROID_LOG_INFO, "Thru3DCamera", __VA_ARGS__)
@@ -69,6 +70,12 @@ struct Config {
     CameraId left{}, right{};
     XrExtent2Di size{};
     int32_t fps{};
+    std::string modes; // video only: what both eyes offer, as JSON
+};
+// Zero asks for the default size.
+struct Video {
+    bool on{};
+    int width{}, height{}, fps{};
 };
 template<class T>
 std::vector<T> options(const Api &api, CameraId id, int type) {
@@ -81,7 +88,43 @@ std::vector<T> options(const Api &api, CameraId id, int type) {
     if (!opts.count || opts.count > opts.capacity) throw Failure{"capability_count"};
     return {items, items + opts.count};
 }
-Config choose(const Api &api, bool stereo, int photoMaxPixels, const std::vector<XrExtent2Di> &rejected) {
+bool offers(const std::vector<XrExtent2Di> &sizes, XrExtent2Di size) {
+    return std::any_of(sizes.begin(), sizes.end(), [&](auto r) {
+        return r.width == size.width && r.height == size.height;
+    });
+}
+void chooseVideo(Config &cfg, const Video &video, const std::vector<XrExtent2Di> &sizes,
+                 const std::vector<XrExtent2Di> &other, const std::vector<int32_t> &rates) {
+    const int width = video.width > 0 ? video.width : 1280, height = video.height > 0 ? video.height : 1280;
+    std::ostringstream modes;
+    modes.imbue(std::locale::classic());
+    modes << "\"sizes\":[";
+    int best = INT32_MAX, listed = 0;
+    for (auto size : sizes) {
+        // The same limits as SpatialClipPlan.sizes, so the choice is always on the list.
+        if (size.width < 640 || size.height < 480 || size.width > 2048 || size.height > 2048 ||
+                size.width % 2 || size.height % 2 || !offers(other, size)) continue;
+        modes << (listed++ ? "," : "") << '[' << size.width << ',' << size.height << ']';
+        const int cost = std::abs(size.width - width) + std::abs(size.height - height);
+        if (cost < best) { best = cost; cfg.size = size; }
+    }
+    if (!listed) throw Failure{"resolution"};
+    modes << "],\"rates\":[";
+    listed = 0;
+    int actual = 0;
+    for (auto [id, fps] : {std::pair{Fps30, 30}, std::pair{Fps60, 60}}) {
+        if (std::find(rates.begin(), rates.end(), id) == rates.end()) continue;
+        modes << (listed++ ? "," : "") << fps;
+        if (!cfg.fps || fps == video.fps) { cfg.fps = id; actual = fps; }
+    }
+    if (!listed) throw Failure{"fps"};
+    modes << "],\"fps\":" << actual;
+    cfg.modes = modes.str();
+    CAM_LOG("PICO video %dx%d fps=%d asked=%dx%d@%d", cfg.size.width, cfg.size.height, actual,
+            video.width, video.height, video.fps);
+}
+Config choose(const Api &api, bool stereo, int photoMaxPixels, const Video &video,
+              const std::vector<XrExtent2Di> &rejected) {
     Config cfg;
     CameraId ids[16]{};
     uint32_t count = 0;
@@ -111,19 +154,24 @@ Config choose(const Api &api, bool stereo, int photoMaxPixels, const std::vector
     if (!stereo) cfg.right = 0;
     const auto sizes = options<XrExtent2Di>(api, cfg.left, 8);
     const auto other = stereo ? options<XrExtent2Di>(api, cfg.right, 8) : sizes;
+    if (video.on) {
+        auto rates = options<int32_t>(api, cfg.left, 16);
+        const auto right = options<int32_t>(api, cfg.right, 16);
+        rates.erase(std::remove_if(rates.begin(), rates.end(), [&](int32_t fps) {
+            return std::find(right.begin(), right.end(), fps) == right.end();
+        }), rates.end());
+        chooseVideo(cfg, video, sizes, other, rates);
+        return cfg;
+    }
     int score = INT32_MAX;
     for (auto size : sizes) {
         const int limit = photoMaxPixels ? 4096 : 2048;
         if (size.width < 320 || size.height < 240 || size.width > limit || size.height > limit) continue;
         const int pixels = size.width * size.height;
         if (photoMaxPixels && pixels > photoMaxPixels) continue;
-        if (std::any_of(rejected.begin(), rejected.end(), [&](auto r) {
-                return r.width == size.width && r.height == size.height;
-            })) continue;
+        if (offers(rejected, size)) continue;
         const int cost = photoMaxPixels ? -pixels : std::abs(size.width - 1280) + std::abs(size.height - 1280);
-        if (cost < score && std::any_of(other.begin(), other.end(), [&](auto r) {
-                return r.width == size.width && r.height == size.height;
-            })) {
+        if (cost < score && offers(other, size)) {
             cfg.size = size;
             score = cost;
         }
@@ -234,7 +282,8 @@ struct Eye {
         started = true;
     }
 
-    void read(XrExtent2Di size) {
+    // Video keeps the camera's own rows and channels. The GPU reads them either way up.
+    void read(XrExtent2Di size, bool untouched) {
         if (!rgb.empty()) return;
         Acquire query{Header(25), last};
         Image image;
@@ -256,6 +305,14 @@ struct Eye {
                 raw.bytesPerPixel != 4 || raw.pixelStride != 4 || raw.stride < row ||
                 uint64_t(raw.height-1)*raw.stride + row > raw.bufferSize) throw Failure{"layout"};
         last = image.time;
+        if (untouched) {
+            rgb.reserve(row * raw.height);
+            for (uint32_t y = 0; y < raw.height; ++y) {
+                const auto *src = raw.buffer + uint64_t(y) * raw.stride;
+                rgb.insert(rgb.end(), src, src + row);
+            }
+            return;
+        }
         rgb.resize(raw.height * raw.width * 3);
         auto *dst = rgb.data();
         for (uint32_t y = 0; y < raw.height; ++y) {
@@ -311,13 +368,14 @@ Clock::time_point captureTime(XrTime time) {
 
 struct Backend {
     // Session life and worker joins never hold the frame lock.
-    std::mutex life, output;
+    std::mutex life, output, reading;
     Api api;
     bool supported{};
     std::thread worker;
     std::atomic<bool> stop{false};
     Frame frame;
-    std::string finder;
+    Frame lent; // guarded by reading. Hands its buffers back on the next frame.
+    std::string finder, modes;
     const char *state = "unsupported";
     const char *detail = "";
     bool stereo{};
@@ -330,11 +388,12 @@ struct Backend {
         frame = {};
         state = "unsupported";
         finder.clear();
+        modes.clear();
         detail = "";
         stereo = false;
     }
 
-    void run(bool pair, const Config &cfg, bool photo) {
+    void run(bool pair, const Config &cfg, bool photo, bool video) {
         Eye left(api), right(api);
         if (stop) return;
         left.open(cfg.left, cfg, stop);
@@ -342,25 +401,30 @@ struct Backend {
         if (pair) right.open(cfg.right, cfg, stop);
         const auto prefix = header(cfg, left.lens, right.lens);
         unsigned frames = 0, dropped = 0;
+        Clock::duration shift{};
         auto deadline = Clock::now() + 6s;
         while (!stop) {
             if (Clock::now() > deadline) throw Failure{"frame_timeout"};
-            left.read(cfg.size);
-            if (pair) right.read(cfg.size);
+            left.read(cfg.size, video);
+            if (pair) right.read(cfg.size, video);
             if (pair && !left.rgb.empty() && !right.rgb.empty() &&
                     std::abs(left.last - right.last) > 1000000) {
                 (left.last < right.last ? left : right).rgb.clear();
                 ++dropped;
             }
             if (left.rgb.empty() || (pair && right.rgb.empty())) {
-                std::this_thread::sleep_for(6ms);
+                std::this_thread::sleep_for(video ? 2ms : 6ms);
                 continue;
             }
-            const auto time = captureTime(left.last);
+            const Clock::time_point stamp{std::chrono::nanoseconds(left.last)};
+            // One clock decision per clip. Deciding again would make its time jump.
+            if (video && !frames) shift = captureTime(left.last) - stamp;
+            const auto time = video ? stamp + shift : captureTime(left.last);
             {
                 std::lock_guard<std::mutex> lock(output);
                 frame.prefix = prefix;
-                if (photo && finder.empty()) finder = prefix + "0}";
+                if ((photo || video) && finder.empty()) finder = prefix + "0}";
+                if (video && modes.empty()) modes = cfg.modes;
                 frame.time = time;
                 frame.left.swap(left.rgb);
                 frame.right.swap(right.rgb);
@@ -368,11 +432,11 @@ struct Backend {
             }
             left.rgb.clear();
             right.rgb.clear();
-            if (++frames == 1 || frames % 60 == 0)
+            if (++frames == 1 || frames % (video ? 600 : 60) == 0)
                 CAM_LOG("PICO frames=%u stereo=%d dropped=%u age_ms=%lld", frames, pair, dropped,
                         (long long)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-time).count());
             deadline = Clock::now() + 6s;
-            for (int i = 0; i < 8 && !stop; ++i) std::this_thread::sleep_for(10ms);
+            for (int i = 0; i < 8 && !stop && !video; ++i) std::this_thread::sleep_for(10ms);
         }
         CAM_LOG("PICO stopped frames=%u stereo=%d dropped=%u", frames, pair, dropped);
     }
@@ -384,7 +448,7 @@ struct Backend {
         state = "error";
         detail = error.stage;
     }
-    void start(bool pair, int photoMaxPixels) {
+    void start(bool pair, int photoMaxPixels, const Video &video = {}) {
         std::lock_guard<std::mutex> guard(life);
         close();
         if (!supported) return;
@@ -395,12 +459,12 @@ struct Backend {
         }
         stop = false;
         try {
-            worker = std::thread([this, pair, photoMaxPixels] {
+            worker = std::thread([this, pair, photoMaxPixels, video] {
                 try {
                     std::vector<XrExtent2Di> rejected;
                     while (!stop) {
-                        const auto cfg = choose(api, pair, photoMaxPixels, rejected);
-                        try { run(pair, cfg, photoMaxPixels > 0); return; }
+                        const auto cfg = choose(api, pair, photoMaxPixels, video, rejected);
+                        try { run(pair, cfg, photoMaxPixels > 0, video.on); return; }
                         catch (Failure error) {
                             // A listed size can fail with two streams open. Only retry
                             // before the first synchronized pair. Never switch mid-shot.
@@ -493,6 +557,7 @@ Java_org_vrpassthroughplayer_plugin_ToolboxPico_status(JNIEnv *env, jobject) {
                       b.state, b.detail, b.stereo ? "true" : "false");
         status = json;
         if (!b.finder.empty()) status += ",\"finder\":" + b.finder;
+        if (!b.modes.empty()) status += ",\"modes\":{" + b.modes + "}";
     }
     status += "}";
     return env->NewStringUTF(status.c_str());
@@ -529,4 +594,31 @@ Java_org_vrpassthroughplayer_plugin_ToolboxPico_take(JNIEnv *env, jobject) {
     append(frame.left.data(), frame.left.size());
     if (!frame.right.empty()) append(frame.right.data(), frame.right.size());
     return data;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_ToolboxPico_startVideo(JNIEnv *, jobject, jint width, jint height, jint fps) {
+    pico_cam::backend.start(true, 0, {true, width, height, fps});
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_ToolboxPico_takeVideo(JNIEnv *env, jobject, jobject left, jobject right) {
+    auto &b = pico_cam::backend;
+    std::lock_guard<std::mutex> guard(b.reading);
+    b.lent.left.clear();
+    b.lent.right.clear();
+    {
+        std::lock_guard<std::mutex> lock(b.output);
+        if (std::strcmp(b.state, "ready") != 0) return std::strcmp(b.state, "starting") == 0 ? 0 : -1;
+        if (b.modes.empty()) return -1;
+        if (b.frame.left.empty()) return 0;
+        std::swap(b.frame, b.lent);
+    }
+    const std::pair<jobject, const std::vector<uint8_t> *> eyes[] = {{left, &b.lent.left}, {right, &b.lent.right}};
+    for (const auto &[buffer, pixels] : eyes) {
+        void *target = env->GetDirectBufferAddress(buffer);
+        if (!target || env->GetDirectBufferCapacity(buffer) < jlong(pixels->size())) return -1;
+        std::memcpy(target, pixels->data(), pixels->size());
+    }
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(b.lent.time.time_since_epoch()).count();
 }

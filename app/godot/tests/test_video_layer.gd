@@ -327,6 +327,31 @@ func _check_mirror(layer: RefCounted, video: FakeVideo, origin: Node3D) -> void:
 				if row[17] == 0: rect.position.y = S - rect.end.y
 				var source := (eye + int(swap) + axes.x) % 2
 				_check(Rect2(0, source * S / 2, S, S / 2).encloses(rect) and rect.size.y < S / 2, "Mirror alignment stays in corrected source eye")
+	for geometry in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.EQUIRECT_360, Geometry.Geometry.FISHEYE]:
+		video.geometry = geometry
+		video._apply_geometry()
+		for tb in [false, true]:
+			video.top_bottom = tb
+			for axes in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+				video.mirror_axes = axes
+				for viewing in [0, 1, 2]:
+					video.viewing_eye = viewing
+					var values: PackedFloat32Array = layer.layer_values(video, origin)
+					for eye in 2:
+						var row := _layer(values, eye)
+						var rect := _rect(row)
+						if row[17] == 0: rect.position.y = S - rect.end.y
+						var logical: int = (eye + axes.x) % 2 if viewing == 0 else viewing - 1
+						var src := 1 - logical # manual eye swap still enabled
+						var bounds := Rect2(0, src * S / 2, S, S / 2) if tb else Rect2(src * S / 2, 0, S / 2, S)
+						_check(bounds.encloses(rect), "VR flip selects the original logical eye")
+						var sign_y := -1 if axes.x else 1
+						var latitude := (row[15] + row[16]) * sign_y
+						var shift: float = 0.0 if viewing else (logical - 0.5) * video.offset.y * (1 - 2 * axes.y)
+						_check(is_zero_approx(latitude) if viewing else latitude * shift > 0, "Rotating a sphere keeps the aligned latitude window")
+	video.viewing_eye = 0
+	video.geometry = Geometry.Geometry.FLAT
+	video._apply_geometry()
 	video.stereo_sbs = false
 	video.top_bottom = false
 	video.swap_eyes = false

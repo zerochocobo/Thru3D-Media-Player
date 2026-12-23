@@ -51,6 +51,11 @@ internal class MpvVideoBridge(
     private val recoveredDisc: (String, DiscStreamRecovery.Plan) -> String? = { _, _ -> null },
     private val networkRefusal: (String) -> PlaybackFailure? = { null },
     private val networkJumped: (String) -> Unit = {},
+    private val discImage: (ParcelFileDescriptor) -> String? = { null },
+    /** Library URI -> the files beside an Insta360 recording; null where the source has no file names. */
+    private val insvFolder: (String) -> InsvFolder? = { null },
+    /** Two readers of one loopback address fetch its bytes once. */
+    private val sharePairedReads: (String) -> Boolean = { false },
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -189,6 +194,10 @@ internal class MpvVideoBridge(
         /** This source's video is multi-layer HEVC on the headset's two-view hardware decoder (seen on an
          * earlier open in this process): a layer session draws both views through the layer copy. */
         val viewProbe = uri in multiviewSources
+        /** Insta360 recording: its film (closed after MPV and the layer copy) and the panorama's drawn width. */
+        @Volatile var insv: InsvPreflight.Film? = null
+        @Volatile var insvAheadMiB = 0 // of the network cache, for each of the two lenses; 0: a local film
+        @Volatile var insvWidth = 0
         val copyFlip = debugProperty("debug.vrpp.layer.copy_flip") != "0"
         val debugFanout = BuildConfig.DEBUG && try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
@@ -300,7 +309,7 @@ internal class MpvVideoBridge(
     /** Normal playback never probes the source again. Only a native alternating-seek signal
      * starts the bounded index check; a confirmed decision is consumed by one internal reopen. */
     private fun inspectInterleave(host: Host, status: JSONObject) {
-        if (host.closing || stopped || host.interleaveCheckStarted || host.interleavePolicy.sequential ||
+        if (host.closing || stopped || host.insv != null || host.interleaveCheckStarted || host.interleavePolicy.sequential ||
             !status.optBoolean("network_interleave_suspect")) return
         host.interleaveCheckStarted = true
         worker.post {
@@ -448,11 +457,92 @@ internal class MpvVideoBridge(
     fun captureAudioFlush(id: Int){sessions[id]?.host?.narration?.captureFlush()}
     /** User setting: decoded color width cap for sources opened from now on (0 = source size). */
     @Volatile var outputWidthCap = 0
+    /** The same for Insta360 panoramas: Auto leaves them their detail on every headset (0 = the lenses' own). */
+    @Volatile var insvWidthCap = 0
     /** Picture quality mode for the files opened next: plain layer playback goes through the layer copy,
      * which sharpens and grades it (LayerCopy). Alpha and 2D to 3D are unaffected. */
     @Volatile var pictureQuality = false
     /** RGBA frames instead of the decoder image for the source opened next (Host.rgbaFrames). Set per open. */
     @Volatile var rgbaFramesNext = false
+    /** Insta360 recordings: hold the picture still by the camera's recorded attitude. Applies at once. */
+    @Volatile var insvSteady = true
+        set(value) {
+            field = value
+            hosts.forEach { host -> host.insv?.let { InsvNative.steady(it.handle, value) } }
+        }
+    /** The film at [path], or the camera's preview of it, with the path to play. [folder] finds the file of the other
+     * lens, where each has its own. [named] false: only a renamed file's name hints at a recording. Null once the
+     * session has ended; throws the reason a film cannot be shown. */
+    private fun openInsv(app: Context, session: Session, path: String, folder: InsvFolder?, named: Boolean, tlsCaFile: String,
+                         proxyUrl: String, startMs: Int): Pair<String, InsvPreflight.Film>? {
+        val host = session.host
+        val network = path.startsWith("http://") || path.startsWith("https://")
+        host.insvAheadMiB = if (network) maxOf(64, networkCacheMiB(app, true, session.inference, host.memorySaver) / 2) else 0
+        fun once(from: String, beside: String, dual: Boolean): InsvPreflight.Film {
+            val probe = synchronized(host) {
+                check(!host.closing && !stopped) { "Insta360 probe cancelled" }
+                MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
+            }
+            try {
+                return InsvPreflight.parse(InsvNative.open(probe, from, beside, tlsCaFile, proxyUrl, dual, named, startMs.toLong(), host.insvAheadMiB))
+            } finally {
+                synchronized(host) { host.discProbe = 0 }
+                MpvSourceNative.closeDiscProbe(probe)
+            }
+        }
+        /** Another file of the recording, kept open until the film closes. */
+        fun beside(file: String?): String? {
+            val track = file?.let { folder?.open(it) } ?: return null
+            val loopback = track.location.startsWith("http://127.0.0.1:")
+            synchronized(host) {
+                if (host.closing || stopped) {
+                    track.descriptor?.close()
+                    if (loopback) releaseNetwork(track.location)
+                    return null
+                }
+                track.descriptor?.let { host.sidecars = host.sidecars + it }
+                if (loopback) host.audioLeases = host.audioLeases + track.location
+            }
+            return track.location
+        }
+        val dual = debugProperty("debug.vrpp.insv.dual") != "0"
+        val name = folder?.name.orEmpty()
+        val listed = folder?.names.orEmpty()
+        val otherName = InsvPreflight.otherLens(name)
+        var main = path
+        var other = ""
+        if (InsvPreflight.secondLens(name)) beside(otherName)?.let { main = it; other = path }
+        else if (listed.any { it.equals(otherName, true) }) other = beside(otherName).orEmpty()
+        fun preview(): Pair<String, InsvPreflight.Film>? = beside(InsvPreflight.preview(name, listed))?.let { small ->
+            try { small to once(small, "", false).copy(preview = true) }
+            catch (refused: InsvPreflight.Refused) { android.util.Log.w("QuestInsv", "Preview not usable: ${refused.message}"); null }
+        }
+        // Every headset is given the original: a Quest 2 decodes both lenses of an X6 (3840x3840 at 30 fps each)
+        // without a drop. Where the second decoder does not start, the camera's preview plays in its place below.
+        if (!dual) preview()?.let { return it }
+        if (named && network) sharePairedReads(main)
+        var film = runCatching { once(main, other, dual) }
+        fun refusal() = film.exceptionOrNull()?.let { it as? InsvPreflight.Refused ?: throw it }
+        if (host.closing || stopped) return null
+        refusal()?.let { android.util.Log.w("QuestInsv", "Not opened: ${it.message}") }
+        // A folder known only in part, or not at all: ask for the other lens by its name.
+        if (refusal()?.reason == "one_lens" && other.isEmpty()) beside(otherName)?.let { other = it; film = runCatching { once(main, other, dual) } }
+        if (refusal()?.reason in setOf("unreadable", "other_unreadable") && !host.closing && !stopped) film = runCatching { once(main, other, dual) }
+        val value = film.getOrNull()
+        if (value != null) {
+            // Only now known to be two tracks of one file: its second reader has to start on the shared bytes.
+            if (!named && network && value.twoTracks && !value.twoFiles && sharePairedReads(main)) {
+                InsvNative.close(value.handle)
+                return main to once(main, other, dual)
+            }
+            return main to value
+        }
+        val reason = refusal()?.reason
+        if (dual && reason in setOf("second_decoder", "one_lens", "other_unreadable"))
+            preview()?.let { return it.first to it.second.copy(lensMissing = reason == "one_lens") }
+        if (host.closing || stopped) return null
+        throw PlaybackFailureException(InsvPreflight.failure(refusal()!!, host.remote))
+    }
     /** Memory saver (low-memory headsets or the user's choice), for sources opened from now on: Alpha
      * holds packed copies instead of decoder buffers and keeps a smaller network cache. */
     @Volatile var memorySaver = false
@@ -615,6 +705,16 @@ internal class MpvVideoBridge(
                 var iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
                     source.path.orEmpty().lowercase().endsWith(".iso") || documentName.lowercase().endsWith(".iso")
                 if (iso) host.loadingPhase = "reading_disc"
+                // 4CD8C979: without the all-files permission a picked image can be read through the handle the
+                // system gave, but every disc reader opens its own and is refused. They read it over the loopback.
+                val image = host.descriptor?.descriptor
+                if (iso && image != null && path.startsWith("fd://") && !DiscDescriptor.reopens(image.fd)) {
+                    val lease = runCatching { discImage(image) }.getOrNull()
+                    android.util.Log.i("QuestMpvIso", "Disc image cannot be opened again (all_files=" +
+                        (if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) 1 else 0) +
+                        "); " + if (lease != null) "reading through its handle" else "its handle is unreadable")
+                    if (lease != null) { synchronized(host) { host.discImageLease = lease }; path = lease }
+                }
                 val disc = if (iso) {
                     // A menu session is sized and described by the disc's default preflight.
                     val result = try { DiscPreflight.probe(uri, path, maxOf(-1, host.discPlaylist)) { input, playlist ->
@@ -645,6 +745,10 @@ internal class MpvVideoBridge(
                                     failure = again
                                 }
                             }
+                            // The data itself repeats at different offsets. Neither rereading the
+                            // directory nor rebuilding a stream over the same offsets can help.
+                            if (DiscPreflightRetry.repeatingVolume(failure.message.orEmpty())) throw PlaybackFailureException(
+                                PlaybackFailure("disc_image_incomplete", "parsing", failure.message.orEmpty()), failure)
                             // Unreadable volume: say what the input actually held (format markers only).
                             val check = DiscVolumeCheck.inspect(input)
                             android.util.Log.w("QuestMpvIso", check)
@@ -660,11 +764,12 @@ internal class MpvVideoBridge(
                             throw IllegalStateException(detail, failure)
                         }
                     } } catch (failure: PlaybackFailureException) {
-                        if (failure.failure.reason != "disc_image_incomplete" || host.closing || stopped) throw failure
+                        if (failure.failure.reason != "disc_image_incomplete" || host.closing || stopped ||
+                            DiscPreflightRetry.repeatingVolume(failure.failure.detail)) throw failure
                         // No menu, titles or chapters, and the end may be missing, but the film is there to watch.
                         val plan = DiscStreamRecovery.inspect(path) ?: throw failure
                         val stream = recoveredDisc(path, plan) ?: throw failure
-                        synchronized(host) { host.discImageLease = host.networkLease; host.networkLease = stream }
+                        synchronized(host) { host.discImageLease = host.networkLease ?: host.discImageLease; host.networkLease = stream }
                         android.util.Log.i("QuestMpvIso", "Disc navigation blank; playing the main clip: " +
                             "${if (plan.views != null) "two views" else "one view"}, ${plan.base.size} extents, ${plan.size} bytes")
                         path = stream; iso = false
@@ -714,7 +819,30 @@ internal class MpvVideoBridge(
                 // only; the preflight measures the frame grid the pairing filter needs. A file it cannot pair, and
                 // any failure here, plays as before, and the frames then do not carry the paired packing.
                 // adb shell setprop debug.vrpp.fs3d 0 turns pairing and the tag detection off.
-                val fs3dAllowed = !iso && !mirror && mkv == null && tsMvc == null && debugProperty("debug.vrpp.fs3d") != "0"
+                // Insta360 originals: found by name, then by the calibration in the file. The other lens gets a
+                // decoder of its own; what cannot be stitched says so, since a raw lens picture is no fallback.
+                // A DLNA item's address is another question to its server: only for a file that looks like one.
+                val folder = if (iso || mirror || (uri.startsWith("dlna:") && !InsvPreflight.candidate(resolved))) null else insvFolder(uri)
+                val insvNamed = !iso && !mirror && InsvPreflight.candidate(uri, resolved, path, documentName, folder?.name.orEmpty())
+                val film = if (insvNamed || (folder != null && InsvPreflight.renamed(folder.name))) {
+                    try { openInsv(app, session, path, folder, insvNamed, tlsCaFile, proxyUrl, startMs) ?: return@post }
+                    catch (refused: PlaybackFailureException) {
+                        if (insvNamed) throw refused
+                        host.insvAheadMiB = 0
+                        null // a flat clip of the camera, or something else by that name
+                    }
+                } else null
+                if (film != null) {
+                    path = film.first; host.insv = film.second
+                    host.insvWidth = debugInt("debug.vrpp.insv.width", 0).takeIf { it in 1024..8192 }?.let { it / 8 * 8 }
+                        ?: InsvPreflight.outputWidth(film.second.panoramaWidth, insvWidthCap, host.layerRequested)
+                    InsvNative.steady(film.second.handle, insvSteady)
+                    host.quality = false // the copy draws the panorama in place of the picture settings' work
+                    android.util.Log.i("QuestInsv", "${film.second.camera}: ${film.second.panoramaWidth} wide drawn at ${host.insvWidth}, " +
+                        "tracks=${if (film.second.twoTracks) 2 else 1} files=${if (film.second.twoFiles) 2 else 1} ahead=${host.insvAheadMiB} attitude=${film.second.canSteady} preview=${film.second.preview} layer=${host.layerRequested}")
+                }
+                if (host.closing || stopped) return@post
+                val fs3dAllowed = !iso && !mirror && host.insv == null && mkv == null && tsMvc == null && debugProperty("debug.vrpp.fs3d") != "0"
                 val fs3d = if (host.frameSequential && fs3dAllowed) {
                     FrameSequentialPreflight.inspect({
                         val probe = synchronized(host) {
@@ -744,15 +872,15 @@ internal class MpvVideoBridge(
                 host.loadingPhase = "preparing"
                 val nativePath = if (iso && path.startsWith("fd://")) "/proc/self/fd/${path.removePrefix("fd://")}" else path
                 host.narrationPath = nativePath; host.narrationCa = tlsCaFile
-                val surfaceWidth = disc?.width ?: mkv?.width ?: tsMvc?.width ?: fs3d?.width ?: LAYER_SURFACE_SIZE
-                val surfaceHeight = disc?.height ?: mkv?.height ?: tsMvc?.height ?: fs3d?.height ?: LAYER_SURFACE_SIZE
+                val surfaceWidth = disc?.width ?: mkv?.width ?: tsMvc?.width ?: fs3d?.width ?: host.insv?.let { host.insvWidth } ?: LAYER_SURFACE_SIZE
+                val surfaceHeight = disc?.height ?: mkv?.height ?: tsMvc?.height ?: fs3d?.height ?: host.insv?.let { host.insvWidth / 2 } ?: LAYER_SURFACE_SIZE
                 // Extra audio is optional: a failed lookup plays the video without it.
                 val deferCloud = Uri.parse(uri).scheme == "cloud"
                 val extra = if (audio && !deferCloud && !mirror) sidecarAudio(uri) else emptyList()
                 host.listeningPrimaryAudio = extra.singleOrNull()?.takeIf { it.requiredPrimary }?.location.orEmpty()
                 host.markStartup("audio_sidecars_resolved_ms")
-                host.sidecars = extra.mapNotNull { it.descriptor }
-                host.audioLeases = extra.filter { it.location.startsWith("http://127.0.0.1:") }.map { it.location }
+                host.sidecars = host.sidecars + extra.mapNotNull { it.descriptor }
+                host.audioLeases = host.audioLeases + extra.filter { it.location.startsWith("http://127.0.0.1:") }.map { it.location }
                 if (!iso && !mirror) host.exportTarget = runCatching { subtitleTarget(uri) }.getOrNull()
                 val captions = if (deferCloud || mirror) emptyList() else discoverSubtitles(host, resolved)
                 host.subtitleMemoryId = runCatching { subtitleIdentity(uri) }.getOrDefault("")
@@ -799,7 +927,8 @@ internal class MpvVideoBridge(
                                 // Where the output cap shrinks the picture the copy reports it (scaled_down) and Godot
                                 // turns the mode off for the file: the decoder's own surface shows more than that copy.
                                 val quality = host.quality
-                                if (host.layer && (host.debugCopy || host.viewProbe || host.alphaLayer || quality)) host.copy = runCatching {
+                                val film = host.insv
+                                if (host.layer && (film != null || host.debugCopy || host.viewProbe || host.alphaLayer || quality)) host.copy = runCatching {
                                     LayerCopy(host.layerSurface!!, surfaceWidth, surfaceHeight, host.copyFlip, holdable = host.alphaLayer,
                                         heldLimit = debugInt("debug.vrpp.layer.held", LayerCopy.HELD_LIMIT).coerceIn(2, LayerCopy.HELD_LIMIT),
                                         // The output resolution setting caps the compositor window as it caps the RGBA frames.
@@ -807,13 +936,15 @@ internal class MpvVideoBridge(
                                         compact = debugProperty("debug.vrpp.layer.compact").let { if (BuildConfig.DEBUG && it.isNotEmpty()) it == "1" else host.memorySaver },
                                         quality = quality,
                                         // Debug A/B of the copy's parts, plain playback only.
-                                        deep = !host.alphaLayer && debugInt("debug.vrpp.layer.deep", 0) == 1,
+                                        deep = !host.alphaLayer && (film?.tenBit == true || debugInt("debug.vrpp.layer.deep", 0) == 1),
                                         sharpen = if (host.alphaLayer) 0f else debugInt("debug.vrpp.layer.sharpen", 0).coerceIn(0, 100) / 100f,
                                         windowDegrees = debugInt("debug.vrpp.layer.window", 0).coerceIn(0, 180).toFloat(),
                                         budgetMs = debugInt("debug.vrpp.layer.budget", (LayerCopy.DEFAULT_BUDGET_MS * 10).toInt()).coerceIn(10, 200) / 10.0,
-                                        tint = debugInt("debug.vrpp.layer.tint", 0) == 1, viewProbe = host.viewProbe)
+                                        tint = debugInt("debug.vrpp.layer.tint", 0) == 1, viewProbe = host.viewProbe && film == null,
+                                        insv = film?.handle ?: 0L, insvWidth = host.insvWidth)
                                         .also { it.keepFrames = host.alphaLayer; it.speed = host.speed }
                                 }.onFailure { android.util.Log.w("QuestPlayer", "Layer copy unavailable", it) }.getOrNull()
+                                check(film == null || !host.layer || host.copy != null) { "Insta360 panorama needs the layer copy" }
                                 if (host.layer && host.copy == null && host.debugFanout) host.fanout = runCatching {
                                     LayerFanout(host.layerSurface!!, surfaceWidth, surfaceHeight, holdable = host.alphaLayer).also { it.keepFrames = host.alphaLayer }
                                 }.onFailure { android.util.Log.w("QuestPlayer", "Layer fan-out unavailable", it) }.getOrNull()
@@ -823,10 +954,10 @@ internal class MpvVideoBridge(
                                 captions.flatMap { listOf(it.location, it.title) }.toTypedArray(), host.exactStart,
                                 if (host.layer) host.copy?.surface ?: host.fanout?.surface ?: host.layerSurface else null, disc?.mvc == true || mkv != null || tsMvc != null || fs3d != null, surfaceWidth, surfaceHeight, iso, tlsCaFile,
                                 host.interleavePolicy.sequential, if (iso) host.discPlaylist else -1,
-                                networkCacheMiB(app, host.remote, session.inference, host.memorySaver),
+                                host.insvAheadMiB.takeIf { host.insv != null && it > 0 } ?: networkCacheMiB(app, host.remote, session.inference, host.memorySaver),
                                 requiredPrimaryAudio = extra.any { it.requiredPrimary }, liveMirror = mirror, tsMvc = tsMvc != null,
                                 frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential,
-                                proxyUrl = proxyUrl, silent = silent)
+                                proxyUrl = proxyUrl, silent = silent, insv = host.insv?.handle ?: 0L, insvWidth = host.insvWidth)
                             check(host.handle > 0)
                             host.markStartup("native_created_ms")
                             host.loadingPhase = "reading"
@@ -908,6 +1039,8 @@ internal class MpvVideoBridge(
                 host.networkLease?.let(networkReadState)?.takeIf { it.isNotEmpty() }?.let { put("read", JSONObject(it)) }
                 // The source refused every try in a row: the reason is known, waiting on tells nothing more.
                 host.networkLease?.let(networkRefusal)?.let { put("refused", it.json()) }
+                // The last failed read nothing has made good since: what a wait that runs out was waiting on.
+                host.networkLease?.let(networkFailure)?.let { put("failure", it.json()) }
                 // A cold Alpha model compiles for 40 s (Quest 3S) to minutes (PICO Neo3) and holds the first frame.
                 if (session.alpha) session.model?.let { model ->
                     if (!model.isReady()) {
@@ -1729,6 +1862,8 @@ internal class MpvVideoBridge(
                         session.audioDelay = session.host.pipelineAudioDelay
                     }
                     status.put("user_audio_delay_seconds", session.host.userAudioDelay)
+                    session.host.insv?.let { status.put("insv", JSONObject(InsvNative.stats(it.handle)).put("width", session.host.insvWidth)
+                        .put("source_width", it.panoramaWidth).put("preview", it.preview)) }
                     session.host.frames?.let { fanout ->
                         status.put(if (fanout is LayerCopy) "layer_copy" else "layer_fanout",
                             fanout.stats().put("masks", session.layerMasks).put("audio_delay", session.audioDelay)
@@ -1819,6 +1954,7 @@ internal class MpvVideoBridge(
                     // Release only after MPV and its optional copy producer have stopped writing.
                     if (host.frames?.pollClosed() == false) continue
                     host.fanout = null; host.copy = null
+                    host.insv?.let { film -> host.insv = null; worker.post { InsvNative.close(film.handle) } }
                     layerSurfaceLease.release(host) { if (host.layer) VideoLayerNative.destroySurface() }
                     host.layer = false; host.layerSurface = null
                     host.closeDescriptors()
@@ -1892,6 +2028,8 @@ internal class MpvVideoBridge(
         var releaseProducer = true
         try {
             check(source.getBoolean("source_ticket_valid") && source.getBoolean("producer_fence_ready") && source.getBoolean("owner_context_shared"))
+            session.host.insv?.let { source.put("insv", true).put("insv_steady", it.canSteady).put("insv_preview", it.preview).put("insv_lens_missing", it.lensMissing)
+                .put("source_width", it.panoramaWidth).put("source_height", it.panoramaWidth / 2).put("pixel_aspect", 1.0).put("stereo_mode", "mono") }
             if (source.optBoolean("spatial_video")) session.spatial = true
             if (source.optBoolean("multiview")) rememberMultiview(session.host.uri)
             val width = source.getInt("width"); val height = source.getInt("height")
@@ -2130,6 +2268,13 @@ internal class MpvVideoBridge(
             // both, and it is made with the session: Godot opens the file again, which now has one.
             rememberMultiview(session.host.uri)
             if (session.host.copy == null) source.put("multiview_reopen", true)
+        }
+        session.host.insv?.let { film ->
+            // The surface holds the panorama; MPV only knows the lens picture it decoded.
+            source.put("insv", true).put("insv_steady", film.canSteady).put("insv_preview", film.preview).put("insv_lens_missing", film.lensMissing).put("multiview", false)
+                .put("width", session.host.insvWidth).put("height", session.host.insvWidth / 2)
+                .put("source_width", film.panoramaWidth).put("source_height", film.panoramaWidth / 2)
+                .put("pixel_aspect", 1.0).put("stereo_mode", "mono")
         }
         if (session.host.copy?.views == 2) {
             // The surface holds the full-width pair, as a software-decoded spatial video's frame does.
@@ -2696,6 +2841,7 @@ internal class MpvVideoBridge(
                 session.host.narration?.close(); session.host.narration = null
                 session.host.listening?.close(); session.host.listening = null
                 session.host.closing = true
+                session.host.insv?.let { InsvNative.cancel(it.handle) }
                 if (session.host.closeRequestedMs < 0) session.host.closeRequestedMs = android.os.SystemClock.elapsedRealtime()
                 MpvSourceNative.close(session.host.handle, true)
             }
@@ -2738,6 +2884,7 @@ internal class MpvVideoBridge(
             session.host.narration?.close(); session.host.narration = null
             session.host.listening?.close(); session.host.listening = null
             session.host.closing = true
+            session.host.insv?.let { InsvNative.cancel(it.handle) } // a draw may be waiting for the second lens
             synchronized(session.host) { MpvSourceNative.closeDiscProbe(session.host.discProbe) }
             if (session.host.handle > 0) MpvSourceNative.requestClose(session.host.handle)
             if (session.host.handle > 0) MpvSourceNative.setPlaying(session.host.handle, false)

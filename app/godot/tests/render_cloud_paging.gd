@@ -18,12 +18,11 @@ func _run() -> void:
 	for i in 30: menu._cloud_entries.append({"title": "Film %03d.mp4" % i, "uri": "cloud://account/%d.mp4" % i, "size": 2147483648})
 	for language in ["zh", "en", "ja"]:
 		I18n.use(language)
-		for view in ["paged", "jump", "warning", "progress", "all", "partial", "settings", "settings-expanded", "settings-dropdown", "compact"]:
+		for view in ["paged", "jump", "warning", "progress", "all", "partial", "settings", "settings-dropdown", "compact"]:
 			menu.section = Menu.Section.SETTINGS if view.begins_with("settings") else Menu.Section.CLOUD
 			menu.tab = Menu.GENERAL_TAB; menu.compact = view == "compact"
-			menu._set_general_settings_group("files", view.begins_with("settings"))
+			menu.settings_page = "files" if view.begins_with("settings") else ""
 			var paging: RefCounted = menu.cloud_pagination
-			paging.settings_expanded = view in ["settings-expanded", "settings-dropdown"]
 			menu.choices.opened = "cloud_page_size/115_open" if view == "settings-dropdown" else ""
 			paging.opened = view in ["jump", "warning", "progress"]
 			paging.warning = view == "warning"; paging.task = "all" if view == "progress" else ""

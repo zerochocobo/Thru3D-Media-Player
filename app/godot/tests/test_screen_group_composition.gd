@@ -37,25 +37,33 @@ func verify(tag: String, planes: int = 2) -> void:
 		if (item.node.layers & capture.eye_camera.cull_mask) != 0 or not live.any(func(slot): return slot.nodes.has(item.node)):
 			missed.append(item.node.text if item.node is Label3D else item.node.get_class())
 	check(missed.is_empty(), tag + " content left in the eye buffer " + str(missed))
-	var tab := control(Player.SCREEN_SETTINGS)
-	check(tab != null, tag + " missing screen tab")
+	var tab := control(Player.SETTINGS_CLOSE) # a page has a head in place of the tabs
+	check(tab != null, tag + " missing panel head")
 	for slot in live:
 		var density: float = slot.raw.size.x / slot.layer.quad_size.x
 		# Disc controls take the wide bar slot. The transport and list then share the
 		# remaining slot shapes and use the floor from render_settings_fold_slot.
-		var minimum := Capture.DENSITY * 0.9 if peers.is_empty() or slot.nodes.has(tab) else 700.0
+		# The low settings panel shares the wide shape with both bars: with the disc's bar up it takes
+		# a square slot, still above the display's own density.
+		var minimum := Capture.DENSITY * 0.9 if peers.is_empty() else 1000.0 if slot.nodes.has(tab) else 700.0
 		check(density >= minimum * capture._scale(), "%s slot %d dropped to %.0f px/m" % [tag, slot.index, density])
 
-func group(target: int, open: int, rows: Dictionary) -> void:
-	if target:
-		var header := control(target)
-		check(header != null, "Missing group header " + str(target))
-		if not header: return
-		var origin := header.to_global(Vector3(-0.34, 0, 0.3))
-		var direction := -header.global_basis.z
-		check(menu.press_pointer("right_hand", origin, direction, true), "Press group header " + str(target))
-		menu.release_pointer("right_hand", origin, direction, true)
-	check(menu._expanded_screen_group == open, "Expected open group " + str(open))
+func tap(target: int) -> void:
+	var header := control(target)
+	check(header != null, "Missing group header " + str(target))
+	if not header: return
+	var origin := header.to_global(Vector3(0, 0, 0.3))
+	var direction := -header.global_basis.z
+	check(menu.press_pointer("right_hand", origin, direction, true), "Press group header " + str(target))
+	menu.release_pointer("right_hand", origin, direction, true)
+
+## The first page carries [main]; every other group is a page whose head leads back.
+func group(open: int, main: int, rows: Dictionary) -> void:
+	var page := func() -> int: return menu._expanded_screen_group if menu._expanded_screen_group in menu._group_headers else main
+	if page.call() not in [main, open]: tap(page.call())
+	if open == main and page.call() != main: tap(page.call())
+	elif page.call() != open: tap(open)
+	check(page.call() == open, "Expected open group " + str(open))
 	for id in rows:
 		check((control(rows[id]) != null) == (open == id), "Group %d row visibility with %d open" % [id, open])
 	verify("group " + str(open))
@@ -115,17 +123,16 @@ func fixture(language: String, low_end: bool) -> void:
 	capture.configure(world, camera, null, [menu], low_end, true); capture.set_process(false)
 	var flat := {Player.SCREEN_PLACEMENT_GROUP: 450, Player.SCREEN_SHAPE_GROUP: Player.VIDEO_ASPECT_FACTOR,
 		Player.SCREEN_ROTATION_GROUP: 452, Player.SCREEN_RECENTER_GROUP: Player.SCREEN_SET_DEFAULT}
-	group(0, Player.SCREEN_PLACEMENT_GROUP, flat)
-	group(Player.SCREEN_ROTATION_GROUP, Player.SCREEN_ROTATION_GROUP, flat)
+	group(Player.SCREEN_PLACEMENT_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
+	group(Player.SCREEN_ROTATION_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
 	check(control(Player.GRIP_ROTATION_ON) != null, "Rotation includes the grip switch")
-	group(Player.SCREEN_RECENTER_GROUP, Player.SCREEN_RECENTER_GROUP, flat)
-	group(Player.SCREEN_RECENTER_GROUP, 0, flat)
+	group(Player.SCREEN_RECENTER_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
 	group(Player.SCREEN_PLACEMENT_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
 	state.merge({"screen_cinema": true, "spatial_video": true, "spatial_metadata": {"horizontal_fov_degrees": 70.0}}, true)
 	menu.refresh()
 	check(control(Player.SCREEN_PRESET) != null and control(Player.SPATIAL_FOV) != null, "Longest upright placement shows presets and spatial FOV")
 	verify("upright placement")
-	group(Player.SCREEN_ROTATION_GROUP, Player.SCREEN_ROTATION_GROUP, flat)
+	group(Player.SCREEN_ROTATION_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
 	check(control(Player.ROTATION_PRESET) != null and control(Player.GRIP_ROTATION_ON) == null, "Upright rotation offers explicit angles without wrist tilt")
 	upright_arrows(world, camera)
 	state.merge({"screen_cinema": false, "spatial_video": false, "screen_scene_locked": true, "cabin_distance_range": Vector3(3., 6.545, .1)}, true)
@@ -137,7 +144,7 @@ func fixture(language: String, low_end: bool) -> void:
 	check(control(Player.ROTATION_PRESET) == null and control(Player.MIRROR_HORIZONTAL) != null, "Other fixed screens keep flip only")
 	state.merge({"screen_scene_locked": false, "disc_menu_session": true}, true)
 	menu.refresh()
-	group(Player.SCREEN_SHAPE_GROUP, Player.SCREEN_SHAPE_GROUP, flat)
+	group(Player.SCREEN_SHAPE_GROUP, Player.SCREEN_PLACEMENT_GROUP, flat)
 	var disc := DiscBar.new(); world.add_child(disc)
 	disc.position = Vector3(0, -0.3, -1.1)
 	capture.register_companion(disc)
@@ -148,15 +155,14 @@ func fixture(language: String, low_end: bool) -> void:
 	menu.dismiss()
 	state.merge({"geometry": 1, "stereo": true, "disc_menu_session": false}, true)
 	menu.toggle(); menu._activate(Player.SCREEN_SETTINGS)
-	var immersive := {Player.VR_VIEW_GROUP: Player.VR_HORIZONTAL, Player.VR_LOCK_GROUP: Player.VR_SPACE_LOCK_DISTANCE,
+	var immersive := {Player.VR_VIEW_GROUP: Player.VR_HORIZONTAL,
 		Player.VR_ORIENTATION_GROUP: 452}
-	group(0, Player.VR_VIEW_GROUP, immersive)
-	group(Player.VR_RECENTER_GROUP, Player.VR_RECENTER_GROUP, immersive)
+	group(Player.VR_VIEW_GROUP, Player.VR_VIEW_GROUP, immersive)
+	group(Player.VR_RECENTER_GROUP, Player.VR_VIEW_GROUP, immersive)
 	var options: Array = menu.choices.targets.values().filter(func(item): return item.get("key") == "recenter_with_head")
 	check(options.size() == 2, "Two recenter modes share the screen settings surface")
-	group(Player.VR_LOCK_GROUP, Player.VR_LOCK_GROUP, immersive)
-	group(Player.VR_ORIENTATION_GROUP, Player.VR_ORIENTATION_GROUP, immersive)
-	group(Player.VR_ORIENTATION_GROUP, 0, immersive)
+	group(Player.VR_ORIENTATION_GROUP, Player.VR_VIEW_GROUP, immersive)
+	group(Player.VR_VIEW_GROUP, Player.VR_VIEW_GROUP, immersive)
 	capture.shutdown("test_complete"); capture.free()
 	world.free()
 

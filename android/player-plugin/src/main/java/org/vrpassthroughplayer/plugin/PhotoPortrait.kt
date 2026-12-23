@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 /** A fresh still-image RVM state; the resulting matte uses the exact existing colour warp. */
 internal object PhotoPortrait {
     const val EDGE = 512
+    const val PROFILE = "512x512"
     fun cameraMasks(context: Context, left: ByteArray, right: ByteArray): Array<FloatArray>? {
         fun buffer(channels: Int) = ByteBuffer.allocateDirect(EDGE*EDGE*4*channels).order(ByteOrder.LITTLE_ENDIAN)
         fun planar(rgb: ByteArray) = buffer(3).apply {
@@ -40,7 +41,7 @@ internal object PhotoPortrait {
     }
 
     private fun runtime(context: Context, token: Int, check: () -> Unit, progress: (String) -> Unit): RvmRuntime {
-        val info = RvmWarmup.inspect(context, "512x512")
+        val info = RvmWarmup.inspect(context, PROFILE)
         if (info.reason.isNotEmpty()) progress(info.reason)
         val prepared = ModelPreparationGate.run {
             check(); RvmRuntime.prepare(context.assets,true,info.profile,token.toLong(),1)

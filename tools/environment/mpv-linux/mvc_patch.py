@@ -18,11 +18,24 @@ def once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def split_hdmv_core(text):
+    # Some authored HDMV streams mark the AC-3 core 0x71, leaving the
+    # TrueHD access units on 0x72. Route it before either audio parser sees
+    # the packet. Keep the original 0x76 case and require an AC-3 header
+    # for the alternative id, only on a combined Blu-ray TrueHD PID.
+    return once(text,
+                'pes->stream_type == STREAM_TYPE_BLURAY_AUDIO_TRUEHD && pes->extended_stream_id == 0x76)',
+                '''pes->stream_type == STREAM_TYPE_BLURAY_AUDIO_TRUEHD &&
+        (pes->extended_stream_id == 0x76 ||
+         (pes->extended_stream_id == 0x71 && pkt->size >= 7 &&
+          AV_RB16(pkt->data) == 0x0b77 && (pkt->data[5] >> 3) <= 10)))''')
+
+
 def apply_mvc_patch(ffmpeg, archive):
     subprocess.run(['python3', str(ROOT / 'tools/environment/Prepare-MvcDecoder.py')], check=True)
     names = ['libavcodec/allcodecs.c', 'libavcodec/codec_id.h', 'libavcodec/codec_desc.c',
              'libavcodec/Makefile', 'libavformat/allformats.c', 'libavformat/Makefile',
-             'libavformat/dvdvideodec.c', 'libavformat/matroskadec.c',
+             'libavformat/dvdvideodec.c', 'libavformat/matroskadec.c', 'libavformat/mpegts.c',
              'libavfilter/allfilters.c', 'libavfilter/Makefile']
     original = {}
     with tarfile.open(archive) as tar:
@@ -33,6 +46,7 @@ def apply_mvc_patch(ffmpeg, archive):
     if set(original) != set(names):
         raise ValueError('Pinned FFmpeg archive is missing MVC patch inputs')
     edited = {name: content.decode() for name, content in original.items()}
+    edited['libavformat/mpegts.c'] = split_hdmv_core(edited['libavformat/mpegts.c'])
     p = 'libavcodec/allcodecs.c'
     edited[p] = once(edited[p], 'extern const FFCodec ff_h264_decoder;',
                     'extern const FFCodec ff_h264_decoder;\nextern const FFCodec ff_h264_mvc_decoder;')

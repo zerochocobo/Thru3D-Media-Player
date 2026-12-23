@@ -162,6 +162,20 @@ func run() -> void:
 			check(used(capture).any(func(slot): return slot.index == 4 and slot.nodes.has(player._status)), layout + " video details in bar layer")
 			var bar: Dictionary = capture.slots[4]
 			check_transport(bar, player, layout + " bookmarks")
+			# Names that stay on a sample's controls belong to the bar's own layer: no extra layer, no lower density.
+			var plain := used(capture).filter(func(slot): return not slot.empty).size()
+			var plain_size: Vector2 = bar.layer.quad_size
+			movie.merge({"depth_requested": false, "alpha_requested": false, "depth_enabled": false, "alpha_available": true, "depth_available": true}, true)
+			player.sample_guides = {movie.source_uri: ["alpha", "depth"]}
+			player.refresh()
+			await measure(capture, layout + " invited controls", scale, 4)
+			check(player._invited.size() == 2, layout + " both controls invite")
+			for button in player._invited: check(capture.slots[4].nodes.has(button.invite_plate), layout + " the name plate is in the bar layer")
+			check(used(capture).filter(func(slot): return not slot.empty).size() == plain and capture.slots[4].layer.quad_size.is_equal_approx(plain_size), layout + " invitations add no layer and keep the bar's density")
+			player.sample_guides = {}
+			movie.merge(Fixture.video_state(), true)
+			player.refresh(); await settle(capture)
+			bar = capture.slots[4]
 			movie.bookmarks = []
 			movie.shown_picture = {"size":[3840,2160]}
 			player.refresh()
@@ -193,7 +207,7 @@ func run() -> void:
 			player.refresh()
 			await measure(capture, layout + " live captions", scale, 4)
 			check(player._subtitle_panel_bounds.size.y < 0.80, layout + " automatic start and display fit within the previous listening panel")
-			check(used(capture).any(func(slot): return slot.index == 1 and slot.nodes.has(player._listening_detail_label)), layout + " counters use spare space on the left")
+			check(used(capture).any(func(slot): return slot.index not in [0, 4] and slot.nodes.has(player._listening_detail_label)), layout + " counters use spare space on the left")
 			player._reset_navigation()
 			player.state_provider = Fixture.stereo_state
 			player.section = 1
@@ -201,7 +215,7 @@ func run() -> void:
 			player.refresh()
 			await measure(capture, layout + " stereo size", scale, 4)
 			var size_label: Label3D = player._adjust_rows[player.STEREO_SIZE].label
-			check(used(capture).any(func(slot): return slot.index == 0 and slot.nodes.has(size_label)), layout + " stereo size in full-width settings panel")
+			check(used(capture).any(func(slot): return slot.index in [0, 4] and slot.nodes.has(size_label)), layout + " stereo size in full-width settings panel")
 			player._reset_navigation()
 			player.state_provider = Fixture.video_state
 		var extra := Fixture.video_state().merged(Fixture.extra_actions(), true)

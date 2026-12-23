@@ -306,7 +306,9 @@ internal object CloudLibrary {
                 if (!subtitlesOnly) playbackPages.replace(id, identity(account), remote, page.files,
                     offset == 0 && page.nextOffset < 0 && skippedRows == 0, folderId)
             }
+            val previews = InsvPreflight.hidden(page.files.map { it.name }) // within the page
             for (file in page.files) {
+                if (file.name in previews) continue
                 directoryEntry(path, file, client, subtitlesOnly)?.let { entries.put(it) }
             }
         }
@@ -701,6 +703,24 @@ internal object CloudLibrary {
         val selected = companionSelection(id, account, remote) ?: return@safe emptyList()
         val client = drive(account, selected.cancellation, selected.page.folderId)
         SidecarAudio.forCloud(remote, selected.automatic(client)) { publishCompanion(account, client, it, server, selected) }
+    }
+    /** The recording open now and the files beside it: those on the page it was opened from, or one asked for by name. */
+    fun insvFolder(uri: String, server: LocalStreamServer): InsvFolder {
+        val (id, remote) = split(CloudPaths.path(uri))
+        val parent = remote.substringBeforeLast('/').ifEmpty { "/" }
+        fun files(name: String?, page: List<CloudFile>) = page.filter { !it.folder && it.size > 0 && (name == null || it.name == name) }
+        return InsvFolder(remote.substringAfterLast('/'), {
+            safe { files(null, companionSelection(id, credentials(id), remote)?.page?.files.orEmpty()).map { it.name } }
+        }) { name ->
+            safe {
+                val account = credentials(id)
+                companionSelection(id, account, remote)?.let { selected ->
+                    val client = drive(account, selected.cancellation, selected.page.folderId)
+                    val file = files(name, selected.page.files).singleOrNull() ?: client.find(CloudPaths.child(parent, name))
+                    SidecarAudio.Track(publishCompanion(account, client, file, server, selected), name)
+                }
+            }
+        }
     }
     /** A VIDEO_TS folder, named by its VIDEO_TS.IFO, as one disc image under the video's lease. */
     fun discPlayable(uri: String, server: LocalStreamServer, cancellation: CloudCancellation? = null): String = safe {

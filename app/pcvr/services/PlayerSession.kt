@@ -78,6 +78,8 @@ internal class PlayerSession : AutoCloseable {
                 store.recordHistory = q.optBoolean("record",false)
                 store.visit(q.getString("url"),q.optString("title"),System.currentTimeMillis())
             }
+            // Asked as soon as the address is known: some pages keep loading for minutes.
+            "page" -> reply.put("video_page", runCatching { WebVideoPage.parse(q.getString("url")) }.isSuccess)
             "edit" -> {
                 val request = q.getJSONObject("request")
                 val error = store.edit(request)
@@ -190,7 +192,7 @@ internal class PlayerSession : AutoCloseable {
             "speech" -> {
                 val language = NarrationPolicy.language(q.getString("language"))
                 val voice = q.getString("voice")
-                require(voice in NarrationPolicy.voices.values.flatten())
+                val codes = WindowsVoices.codes(q)
                 val events = q.getJSONArray("events")
                 require(events.length() <= 128)
                 val prepared = JSONArray()
@@ -198,7 +200,7 @@ internal class PlayerSession : AutoCloseable {
                 val selected = NarrationPolicy.cues(events, language, line)
                 val missing = line > 0 && selected.isEmpty() && NarrationPolicy.cues(events, language).isNotEmpty()
                 for (cue in selected) {
-                    val text = NarrationPolicy.speechText(cue.text, language)
+                    val text = SubtitleNarrationText.prepare(cue.text, language)
                     if (text.isEmpty()) continue
                     val tries = JSONArray()
                     for (attempt in NarrationPolicy.attempts(false)) {
@@ -209,8 +211,9 @@ internal class PlayerSession : AutoCloseable {
                         .put("start", cue.start).put("end", cue.end)
                         .put("attempts", tries))
                 }
-                JSONObject().put("cues", prepared).put("line_missing", missing)
+                JSONObject().put("cues", prepared).put("line_missing", missing).also { if (codes != null) it.put("codes", codes) }
             }
+            "comic_speech" -> WindowsSpeech.comic(q)
             else -> error("Unknown player request")
         }
     }

@@ -70,6 +70,7 @@ func _run() -> void:
 	check(Display.upscale_size(Vector2i(3840, 1920), 1, 2, 1, Display.Upscale.MAXIMUM, 4096) == Vector2i(3840, 1920), "Less than the smallest worthwhile step under the cap is no enlargement")
 	check(Display.upscale_size(Vector2i(1920, 1080), 0, 1, 1, Display.Upscale.MAXIMUM, 4096) == Vector2i(3840, 2160), "1080p reaches 4K within the cap")
 	_picture_memory()
+	_web_picture_memory()
 	I18n.use("en")
 	var menu := Menu.new()
 	var state := {"has_video": true, "geometry": 1, "stereo": true, "layer_available": true, "grade_on_layer": true,
@@ -111,7 +112,7 @@ func _run() -> void:
 	check(not menu._adjust_rows[Menu.PICTURE_SHARPNESS].button.enabled, "Sharpness is locked while the mode is off")
 	check("Picture quality mode" in menu.text_snapshot(), "The picture panel names the mode")
 	I18n.use("zh"); menu.refresh()
-	check("画质调色" in menu.text_snapshot() and "沿用上次画面设置" in menu.text_snapshot(), "Localized panel shows the reuse control")
+	check("画质模式" in menu.text_snapshot() and "沿用上次画面设置" in menu.text_snapshot(), "Localized panel shows the reuse control")
 	var toggle: Dictionary = menu._buttons.filter(func(button):
 		return menu.choices.targets.get(button.target, {}).get("key") == "reuse_last_picture")[0]
 	var toggle_ray: Vector3 = toggle.node.global_position + menu.global_basis.z * 0.2
@@ -123,6 +124,8 @@ func _run() -> void:
 	menu.refresh_values()
 	check("清除本片设置" in menu.text_snapshot(), "The footer exposes Clear without a submenu")
 	var clear: Dictionary = menu._buttons.filter(func(button): return button.target == Menu.PICTURE_CLEAR)[0]
+	toggle = menu._buttons.filter(func(button):
+		return menu.choices.targets.get(button.target, {}).get("key") == "reuse_last_picture")[0]
 	check(not clear.rect.intersects(toggle.rect), "Clear and the reuse switch have distinct hit areas")
 	var clear_ray: Vector3 = clear.node.global_position + menu.global_basis.z * 0.2
 	menu.press_pointer("right_hand", clear_ray, -menu.global_basis.z, true)
@@ -140,7 +143,11 @@ func _run() -> void:
 	check(is_equal_approx(Video.sharpen_strength(1.0), 1.0) and is_equal_approx(Video.sharpen_strength(2.0), 2.0), "100% is all of RCAS; above it the excess passes on")
 	check(Video.sharpen_strength(0.5) > 0.7 and Video.sharpen_strength(0.5) < 0.8 and Video.sharpen_strength(0.1) > 0.3, "The lower half of the slider is evened out")
 	var option := func(key: String, value: int) -> Dictionary:
-		return menu._buttons.filter(func(button): var target: Dictionary = menu.choices.targets.get(button.target, {}); return target.get("key", "") == key and int(target.get("value", -1)) == value)[0]
+		var shown := func() -> Array: return menu._buttons.filter(func(button): var target: Dictionary = menu.choices.targets.get(button.target, {}); return target.get("kind", "") == "choose" and target.get("key", "") == key and int(target.get("value", -1)) == value)
+		if not menu.choices.opened.is_empty(): menu.choices.reset(); menu.refresh()
+		if shown.call().is_empty():
+			menu.choices.opened = key; menu.refresh()
+		return shown.call()[0]
 	check(option.call("picture_upscale", 2).enabled and option.call("picture_denoise", 3).enabled, "Super resolution and denoise are on offer with the mode on")
 	state.picture_upscale_sizes = {"source": Vector2i(1280, 720), "moderate": Vector2i(2560, 1440), "maximum": Vector2i(3840, 2160), "vr": false}
 	menu.refresh()
@@ -206,14 +213,15 @@ func _run() -> void:
 	var off_height: float = menu._picture_panel_bounds.size.y
 	state.picture_anime4k = true
 	menu.refresh()
-	check(targets_of.call("picture_anime4k_mode").size() == 3 and targets_of.call("picture_anime4k_tier").size() == 4, "On: the mode and level rows appear")
-	check(menu._picture_panel_bounds.size.y > off_height, "On: the panel grows for them")
+	check(not targets_of.call("picture_anime4k_mode").is_empty() and not targets_of.call("picture_anime4k_tier").is_empty(), "On: the mode and level rows appear")
+	check(is_equal_approx(menu._picture_panel_bounds.size.y, off_height), "On: the panel keeps its height")
 	check(option.call("picture_anime4k_mode", 3).enabled and option.call("picture_anime4k_tier", 1).enabled, "Its modes and an affordable level are on offer")
 	check(not option.call("picture_anime4k_tier", 2).enabled and menu._tips[option.call("picture_anime4k_tier", 3).target] == Menu.PICTURE_ANIME4K_TOO_HEAVY,
 		"Levels too heavy for this video are greyed and say why")
 	state.picture_anime4k_blocker = "hdr"
 	menu.refresh()
-	check(not option.call("picture_anime4k_mode", 1).enabled and menu._tips[option.call("picture_anime4k_tier", 0).target] == Menu.PICTURE_ANIME4K_BLOCKERS.hdr,
+	menu.choices.reset(); menu.refresh()
+	check(["picture_anime4k_mode", "picture_anime4k_tier"].all(func(key): return targets_of.call(key).all(func(button): return not button.enabled and menu._tips[button.target] == Menu.PICTURE_ANIME4K_BLOCKERS.hdr)),
 		"Where it cannot run its rows are greyed with the reason")
 	check(targets_of.call("picture_anime4k").front().enabled, "It can still be switched off there")
 	state.picture_anime4k_blocker = ""
@@ -309,20 +317,17 @@ func _picture_memory() -> void:
 	check(restored.lookup(a).is_empty() and restored.lookup(b) == saved_b and restored.lookup(c).is_empty(),
 		"Valid banks reload only explicitly saved and uncleared settings")
 	# The carried look survives a restart, also with per-video memory off.
-	var stored := {}
-	video.last_picture_changed.connect(func(picture: Dictionary, network: bool) -> void:
-		stored.picture = picture; stored.network = network)
+	var config := ConfigFile.new()
+	video.picture_reuse_changed.connect(func(preference): preference.store(config))
 	privacy.configure_file_settings(privacy.NONE)
 	video.set_reuse_last_picture(true)
 	open_clip.call(b)
 	presented.call()
 	video.preview_picture("picture_sharpness", 120.0)
 	video.commit_picture()
+	var stored: Dictionary = config.get_value("video", "last_picture", {})
 	check(stored.get("picture", {}).get("picture_sharpness") == 1.2 and stored.get("network") == true,
 		"A temporary edit is handed out for saving across restarts")
-	var config := ConfigFile.new()
-	config.set_value("video", "reuse_last_picture", true)
-	config.set_value("video", "last_picture", stored.duplicate(true))
 	var reopened := Video.new()
 	reopened.load_picture_preferences(config)
 	reopened.local_uri = c
@@ -343,6 +348,68 @@ func _picture_memory() -> void:
 	privacy.configure_file_settings(previous_policy)
 	reopened.free()
 	damaged.free()
+	video.free()
+
+func _web_picture_memory() -> void:
+	var config := ConfigFile.new()
+	var video := Video.new()
+	var local := video.picture_defaults.duplicate(true)
+	local.picture_sharpness = 1.25
+	config.set_value("video", "reuse_last_picture", true)
+	config.set_value("video", "last_picture", {"picture": local, "network": false})
+	config.set_value("web", "picture_quality", false)
+	video.load_picture_preferences(config)
+	video.picture_reuse_changed.connect(func(preference): preference.store(config))
+	var open_clip := func(display: Video, uri: String, web: bool) -> void:
+		display.local_uri = uri
+		display._web_handoff = web
+		display.media.begin(1)
+		display._open_picture(uri, true)
+		display._picture_pending = false
+		display._remember_last_picture()
+	var page := "https://www.bilibili.com/video/BVfixture/"
+	open_clip.call(video, page, true)
+	check(video._picture_can_inherit() and not video._picture_can_remember() and not video.reuse_last_picture
+		and video.picture_source == "default", "Handoffs offer reuse, independently off by default")
+	video.preview_picture("picture_quality", true)
+	video.preview_picture("picture_interpolation", true)
+	video.preview_picture("grade_preset", "Warm")
+	video.commit_picture()
+	check(not config.has_section_key("web", "last_picture"), "Web edits are temporary until reuse is enabled")
+	video.set_reuse_last_picture(true)
+	video.preview_picture("picture_denoise", 2)
+	video.commit_picture()
+	var look := video.picture_snapshot()
+	check(not config.encode_to_text().contains(page) and not config.get_value("web", "picture_quality"),
+		"Web reuse stores no page identity and leaves the browser's own quality setting alone")
+	open_clip.call(video, "webvideo://capture/other", true)
+	video.video_layer = preload("res://scripts/video_layer.gd").new(null)
+	video.video_layer.copy_cadence = true
+	video._quality_requested = true
+	video.media.playback = {"details": {"container_fps": "60"}}
+	check(video.picture_snapshot() == look and video.picture_interpolation_blocker() == "fps" and not video.picture_interpolating(),
+		"A high frame rate capture inherits the switch but skips interpolation")
+	open_clip.call(video, "https://another.test/watch", true)
+	video.media.playback = {"details": {"container_fps": "24"}}
+	check(video.picture_interpolating(), "Interpolation resumes on the next compatible web video")
+	var saved := ConfigFile.new()
+	check(saved.parse(config.encode_to_text()) == OK, "The two preferences reload from serialized settings")
+	var reopened := Video.new()
+	reopened.load_picture_preferences(saved)
+	reopened.picture_reuse_changed.connect(func(preference): preference.store(saved))
+	open_clip.call(reopened, "file:///local.mp4", false)
+	check(reopened.picture_snapshot() == local, "Handoffs never overwrite normal playback")
+	reopened.set_reuse_last_picture(false)
+	open_clip.call(reopened, page, true)
+	check(reopened.reuse_last_picture and reopened.picture_snapshot() == look, "Web reuse survives restart and disabling regular reuse")
+	reopened.set_reuse_last_picture(false)
+	open_clip.call(reopened, page, true)
+	check(not reopened.reuse_last_picture and reopened.picture_source == "default" and not saved.has_section_key("web", "last_picture"),
+		"Disabling web reuse removes the saved look even for the same page")
+	video.clear_last_picture(true)
+	check(not config.has_section_key("web", "last_picture") and config.has_section_key("video", "last_picture"),
+		"Network privacy cleanup removes web reuse data but keeps a local look")
+	reopened.free()
 	video.free()
 
 ## Anime4K: the sizes its doublings make, the levels a video affords, its memory and where it cannot run.

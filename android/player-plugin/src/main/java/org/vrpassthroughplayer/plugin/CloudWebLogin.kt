@@ -9,6 +9,11 @@ import org.vrpassthroughplayer.plugin.CloudLoginFailure.Stage
 /** Dedicated login renderer; provider state/nonce/appId checks stay in OpenListOAuthSession. */
 internal class CloudWebLogin(private val host: () -> Activity?, private val provider: String,
     private val authorized: (OpenListAuth.Credential) -> Boolean) : AccountWebLogin {
+    companion object {
+        /** Baidu grants at once to whoever is signed in, so with the browser's cookies every new binding
+         *  added the same account again and another one could never be chosen. */
+        fun signsInPrivately(provider: String) = provider == CloudDrive.BAIDU
+    }
     private val ui = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
     @Volatile private var paused = false
@@ -41,7 +46,8 @@ internal class CloudWebLogin(private val host: () -> Activity?, private val prov
         val attempt = epoch
         val connection = exchange
         val renderer = GeckoLoginSession(host, desktopOnly = provider == CloudDrive.BAIDU,
-            touchOnly = provider == CloudDrive.ONEDRIVE, initialDesktop = desktop) { url, main -> navigation(attempt, url, main) }
+            touchOnly = provider == CloudDrive.ONEDRIVE, initialDesktop = desktop,
+            privateMode = signsInPrivately(provider)) { url, main -> navigation(attempt, url, main) }
         gecko = renderer
         Thread({
             val target = runCatching { connection.request(provider) }

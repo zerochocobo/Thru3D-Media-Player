@@ -134,7 +134,7 @@ internal class AnimatedPhotoDepth(
         override fun open() {
             val host = context() ?: error("Depth context unavailable")
             try {
-                handle = ModelPreparationGate.run { model.create(host) }
+                handle = ModelPreparationGate.run(model.threads == 0) { model.create(host) }
                 check(handle > 0)
                 val info = JSONObject(DepthNative.describe(handle))
                 check(info.getInt("width") == width && info.getInt("height") == height)

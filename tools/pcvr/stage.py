@@ -165,6 +165,10 @@ def runtime(project, pcvr=False):
         hashes[name] = expected
         if name != "FFmpegPlayer.dll":
             deps["res://pcvr/decoder/" + name] = ""
+    if pcvr:
+        import stereo
+        hashes[stereo.DLL] = stereo.install(target)
+        deps["res://pcvr/decoder/" + stereo.DLL] = ""
     (target / "player.gdextension").write_text(
         '[configuration]\nentry_symbol = "ffmpeg_init"\ncompatibility_minimum = "4.1"\n\n'
         '[libraries]\nwindows.x86_64 = "res://pcvr/decoder/FFmpegPlayer.dll"\n\n'
@@ -221,7 +225,8 @@ def materialize(project, files, revision):
                         if text != original:
                             transformed.append(dest)
                     payload = text.encode("utf-8")
-            elif out.suffix == ".gd" and violations(name, text):
+            # Tests write the pictures they open, and are never in a player. The shared scan leaves them out too.
+            elif out.suffix == ".gd" and not dest.startswith("pcvr_tests/") and violations(name, text):
                 raise ValueError("Unreviewed pixel transfer in " + name)
             elif out.suffix == ".gd" and dest.startswith("pcvr/"):
                 windows[dest] = digest(text.replace("\r\n","\n").strip())
@@ -313,7 +318,7 @@ def stage(run, mode, revision, renderer, imports=None, build="Debug"):
     if revision:
         revision = git("rev-parse", "--verify", revision + "^{commit}").decode().strip()
         import parity
-        import vault, services, airplay, remote
+        import vault, services, airplay, remote, voices
         parity.verify_revision(revision, head)
         head = revision
         if git("status", "--porcelain", "--", rooms.SOURCE, "tools/pcvr", "tools/Build-PCVR.ps1", "third_party/desktop-video",
@@ -324,7 +329,7 @@ def stage(run, mode, revision, renderer, imports=None, build="Debug"):
                                    "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "third_party/bluray/source-lock.json", "native/mpv/patches/libudfread-metadata-file-entry.patch", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
               "native/narration/sense_voice.h", "native/narration/voice_vad.h", "native/narration/speech_segmenter.h",
               "native/narration/ort_environment.h", "native/narration/moss_runtime.h", "native/narration/narration_jni.cpp",
-              "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204",
+              "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204", *voices.INPUTS,
               "third_party/player-licenses/rvm.txt",
               "third_party/player-licenses/sensevoice.txt", "app/godot/i18n/listening_packs.json",
                                    "third_party/openlist", "tools/environment", "tools/check_release_notes.py", "LICENSE"):

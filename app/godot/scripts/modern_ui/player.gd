@@ -140,6 +140,10 @@ func _activate(target: int) -> void:
 	# Some instantaneous operations only emit a signal.
 	if was_open and not _more and visible and generation == _buttons_generation: refresh()
 
+## The bar under this panel already shows the volume and the subtitles.
+func _playback_summary() -> String:
+	return "" if ui_prefs.modern() else super._playback_summary()
+
 func _shortcut_x(target: int) -> float:
 	var slot := ui_prefs.toolbar.find(TARGETS[target])
 	if slot >= 0: return BarEditor.SLOT_X[slot]
@@ -164,6 +168,16 @@ func _draw_danmaku_button(centre: Vector2) -> void:
 		return
 	var enabled := bool(_state.danmaku.get("enabled", false))
 	_round(DANMAKU_OPEN, "danmaku", centre, 0.08, true, enabled, I18n.t("Danmaku") + " · " + I18n.t("On" if enabled else "Off"))
+
+## A panel as wide as the bar and opened from it takes the row's place: close to its button, and lower
+## over the film. The picture panel opens from the row, and a failed film needs the row's folder and close.
+func _shortcuts_yield() -> bool:
+	if super._shortcuts_yield(): return true
+	if not ui_prefs.modern() or _failure_open: return false
+	return _mode_open or _subtitle_open or _audio_open or (_settings_open() and not editing_picture())
+
+func _depth_span() -> Vector2:
+	return super._depth_span() + (Vector2.ONE * Transport.POPUP_LIFT if ui_prefs.modern() else Vector2.ZERO)
 
 func _danmaku_panel_x(width: float) -> float:
 	if not ui_prefs.modern(): return super._danmaku_panel_x(width)
@@ -204,8 +218,8 @@ func _back_filename(label: Label3D, width: float) -> void:
 
 func _arrange_bar() -> void:
 	_overflow.clear()
-	Transport.header(self, false, not _volume_open)
-	if _volume_open: return
+	Transport.header(self, false, not _shortcuts_yield())
+	if _shortcuts_yield(): return
 	var found_recent := false
 	for button in _buttons:
 		match button.target:
@@ -217,8 +231,7 @@ func _arrange_bar() -> void:
 		var recent: bool = button.target == _recent_action
 		if recent: found_recent = true
 		var stopping: bool = button.target == CAPTURE_RECORD and _state.capture.get("recording", false)
-		var under_depth: bool = slot >= 0 and _depth_open and absf(BarEditor.SLOT_X[slot] - _depth_x()) < 0.055
-		if stopping and (under_depth or (slot < 0 and (not recent or _more))):
+		if stopping and slot < 0 and (not recent or _more):
 			Transport.place(button, Vector2(0.004, 0.11), Vector2(0.075, 0.066))
 		elif slot >= 0:
 			Transport.upper_icon(self, button, BarEditor.SLOT_X[slot])
@@ -269,6 +282,7 @@ func _draw_overflow() -> void:
 		button.node.material_override.set_shader_parameter("corner_radius", 0.022)
 		_style_face(button.node, Finish.BUTTON)
 		if button.base_color.a == 0.0: button.base_color = TILE
+		else: Transport.quiet(self, button)
 		for child in button.node.get_children():
 			if child is MeshInstance3D: child.position.y += 0.022
 		button.rect.position += centre
@@ -285,8 +299,8 @@ func _draw_overflow() -> void:
 	_button(EDIT, I18n.t("Edit playback bar"), Vector2(edit_x, y), Vector2(0.395 if compact else 0.55, 0.082))
 	_glyph(FOLD, "close", Vector2(size.x * 0.5 - 0.075, y), 0.08, true, I18n.t("Close"))
 
-## Arc around the same eye and keep the existing surface's logical coordinates.
-## Cinema and the attached library retain their calibrated placement.
+## Which part of a panel stands over the bar. Every panel opens in front, where the bar already is:
+## nothing asks for a turn of the head, or ends up in a wall beside the seat.
 func _place_upper_surface(surface: Node3D, rect: Rect2) -> void:
 	var key := str(surface.get_meta("cinema_popup_key", ""))
 	if "_draw_music_strip" in key:
@@ -296,25 +310,4 @@ func _place_upper_surface(surface: Node3D, rect: Rect2) -> void:
 		# The music strip can extend past the edge of More. Keep the original
 		# button under the same pointer as the strip opens and closes.
 		surface.set_meta("popup_anchor_bounds", _overflow_bounds)
-	var settings := section in [1, 2] and ("_draw_panel" in key or "_draw_adjustments" in key or "_draw_picture_panel" in key)
-	if not ui_prefs.modern() or cinema_world_anchor or _layout_eye == null or not settings:
-		super._place_upper_surface(surface, rect)
-		return
-	var bounds: Rect2 = surface.get_meta("popup_anchor_bounds", rect)
-	var eye := to_global(_layout_eye)
-	var anchor := panel_centre()
-	var ray := to_global(anchor) - eye
-	var distance := ray.length()
-	if distance < 0.01: return
-	var forward := ray.normalized()
-	var up := global_basis * _layout_up
-	var right := forward.cross(up).normalized()
-	var scale_x := global_basis.x.length()
-	var edge := to_global(Vector3(_bar_bounds().end.x, anchor.y, anchor.z)) - eye
-	var angle := atan2(edge.dot(right), edge.dot(forward)) + atan2(bounds.size.x * scale_x * 0.5, distance) + atan2(SurfaceLayout.GAP_METRES * scale_x, distance)
-	var point := eye + distance * (forward * cos(angle) + right * sin(angle))
-	var pose := Transform3D(Basis.IDENTITY.scaled(global_basis.get_scale()), point)
-	var mid := Vector2(bounds.get_center().x, bounds.end.y - 0.32)
-	surface.global_transform = SurfaceLayout.facing(pose, eye, Vector3.ZERO, up).translated_local(-Vector3(mid.x, mid.y, 0))
-	surface.set_meta("menu_surface_bounds", rect)
-	composition_layout_changed.emit()
+	super._place_upper_surface(surface, rect)

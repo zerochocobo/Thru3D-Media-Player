@@ -219,6 +219,7 @@ func _draw_ranges() -> void:
 		menu._button(target, "", Vector2((left + right) / 2, LANE_Y), Vector2(right - left, 0.032), picker.is_empty() and menu._state.get("bookmark_seekable", false))
 		var button: Dictionary = menu._buttons.back()
 		button.base_color = fill; button.hover_color = fill.lightened(0.18)
+		button["exact"] = true # marks on the time line leave the line around them to seeking
 		var band: MeshInstance3D = button.node
 		# Hit the visibly top range where ranges overlap, with endpoints in front.
 		band.position.z = 0.001 + 0.0005 * float(index + 1) / segments.size()
@@ -229,7 +230,9 @@ func _draw_ranges() -> void:
 
 func _draw_list() -> void:
 	# Both collections retain their identity and position throughout editing.
+	var modern: bool = menu.cards.on()
 	var panel = menu._quad(Vector2(1.12, 0.57), Vector3(0, 0.565, 0.001), menu.PANEL, 10)
+	if modern: panel.material_override.set_shader_parameter("corner_radius", 0.045)
 	menu._pointer_panels.append(panel)
 	menu.add_child(panel); menu._decorations.append(panel)
 	if picker.is_empty() and subset.is_empty() and not _points().is_empty():
@@ -238,13 +241,14 @@ func _draw_list() -> void:
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 			menu._buttons.back().base_color = menu.SELECTED if _listing_points() == option[3] else menu.TILE
 			targets[option[0]] = {"kind": "listing", "listing": "points" if option[3] else "bookmarks"}
+		menu.cards.segments(2, 0.32, -0.36)
 	else:
-		var marker_heading = menu._label(menu.I18n.t("Bookmarks"), Vector3(-0.36, 0.8, 0.01), 20)
+		var marker_heading = _heading("Bookmarks", -0.36, -0.505 if subset.is_empty() else -0.46)
 		if not picker.is_empty(): marker_heading.modulate = menu.ACCENT
-	menu._label(menu.I18n.t("Loop segments"), Vector3(0.12, 0.8, 0.01), 20)
+	_heading("Loop segments", 0.12, -0.105)
 	menu._glyph(NEW_LOOP, "plus", Vector2(0.4, 0.8), 0.055, editing.is_empty() and menu._state.get("bookmark_seekable", false) and menu._state.get("bookmarks", []).size() >= 2, menu.I18n.t("New loop segment"))
 	menu._glyph(CLOSE, "close", Vector2(0.505, 0.8), 0.055, true, menu.I18n.t("Close"))
-	menu._decoration(Vector2(0.001, 0.39), Vector2(-0.145, 0.57), Color(menu.MUTED, 0.25))
+	if not modern: menu._decoration(Vector2(0.001, 0.39), Vector2(-0.145, 0.57), Color(menu.MUTED, 0.25))
 	_draw_markers()
 	_draw_loops()
 	_draw_seek_options()
@@ -253,11 +257,21 @@ func _draw_list() -> void:
 		menu._button(PANEL_UNDO, menu.I18n.t("Undo"), Vector2(0.433, 0.368), Vector2(0.19, 0.047))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 15)
 
+func _heading(text: String, x: float, modern_x: float) -> Label3D:
+	var modern: bool = menu.cards.on()
+	var label: Label3D = menu._label(menu.I18n.t(text), Vector3(modern_x if modern else x, 0.8, 0.01), 20)
+	if modern:
+		label.font = menu.ui_bold_font()
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	return label
+
 func _draw_markers() -> void:
+	var modern: bool = menu.cards.on()
+	menu.cards.open(-0.53, -0.16, 0.066)
 	var entries := _entries()
 	offset = clampi(offset, 0, maxi(0, entries.size() - ROWS))
 	if not subset.is_empty():
-		menu._glyph(ALL_MARKERS, "back", Vector2(-0.51, 0.8), 0.045, true, menu.I18n.t("All bookmarks"))
+		menu._glyph(ALL_MARKERS, "previous" if modern else "back", Vector2(-0.51, 0.8), 0.045, true, menu.I18n.t("All bookmarks"))
 	if entries.is_empty(): menu._label(menu.I18n.t("No bookmarks"), Vector3(-0.35, 0.6, 0.01), 16).modulate = menu.MUTED
 	if _listing_points():
 		# Source points are read-only: one wide row each, time then name, no delete.
@@ -265,11 +279,13 @@ func _draw_markers() -> void:
 		for row in mini(ROWS, entries.size() - offset):
 			var item: Dictionary = entries[offset + row]
 			var caption: String = menu._time(int(item.position_ms)) + ("  " + str(item.title) if not str(item.title).is_empty() else "")
-			menu._button(ROW + row, menu._fit_title(caption, "", 0.31, 16), Vector2(-0.335, 0.7 - row * 0.066), Vector2(0.33, 0.058), menu._state.get("bookmark_seekable", false))
+			if modern: menu.cards.button(ROW + row, menu._fit_title(caption, "", 0.31, 16), 0.7 - row * 0.066, menu._state.get("bookmark_seekable", false))
+			else: menu._button(ROW + row, menu._fit_title(caption, "", 0.31, 16), Vector2(-0.335, 0.7 - row * 0.066), Vector2(0.33, 0.058), menu._state.get("bookmark_seekable", false))
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 16)
 			if item.id == current: menu._buttons.back().base_color = menu.SELECTED
 			menu._tips[ROW + row] = caption
 			targets[ROW + row] = {"kind": "seek", "id": item.id, "column": "markers"}
+		menu.cards.close()
 		_draw_paging("markers", entries.size(), offset, ROWS)
 		return
 	for row in mini(ROWS, entries.size() - offset):
@@ -277,7 +293,8 @@ func _draw_markers() -> void:
 		var y := 0.7 - row * 0.066
 		var enabled: bool = menu._state.get("bookmark_seekable", false) and int(item.position_ms) < int(menu._state.get("duration_ms", 0))
 		if not picker.is_empty(): enabled = _can_pick(item, picker)
-		menu._button(ROW + row, menu._time(int(item.position_ms)), Vector2(-0.365, y), Vector2(0.265, 0.058), enabled)
+		if modern: menu.cards.button(ROW + row, menu._time(int(item.position_ms)), y, enabled, NAN, -0.53, -0.232)
+		else: menu._button(ROW + row, menu._time(int(item.position_ms)), Vector2(-0.365, y), Vector2(0.265, 0.058), enabled)
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 		# Keep both chosen endpoints visible, even when A is unavailable as a B candidate.
 		if not editing.is_empty() and item.id in [editing.a, editing.b]:
@@ -289,8 +306,11 @@ func _draw_markers() -> void:
 		targets[ROW + row] = {"kind": "seek" if picker.is_empty() else "pick", "id": item.id, "column": "markers", "end": picker}
 		var count: int = _starts(str(item.id)).size() + _ends(str(item.id)).size()
 		var deletion: String = menu.I18n.t("Delete bookmark") if count == 0 else menu.I18n.t("Delete bookmark and %d loops") % count
-		menu._glyph(DELETE_ROW + row, "trash", Vector2(-0.2, y), 0.05, editing.is_empty(), deletion)
+		if modern: menu.cards.plate(y, NAN, -0.232, -0.16)
+		menu._glyph(DELETE_ROW + row, "trash", Vector2(-0.196 if modern else -0.2, y), 0.058 if modern else 0.05, editing.is_empty(), deletion)
+		menu.cards.lift(menu._buttons.back())
 		targets[DELETE_ROW + row] = {"kind": "delete", "id": item.id, "column": "markers"}
+	menu.cards.close()
 	_draw_paging("markers", entries.size(), offset, ROWS)
 
 func _draw_loops() -> void:
@@ -298,15 +318,18 @@ func _draw_loops() -> void:
 	var rows := _rows("loops")
 	loop_offset = clampi(loop_offset, 0, maxi(0, entries.size() - rows))
 	if entries.is_empty() and editing.is_empty(): menu._label(menu.I18n.t("No loop segments"), Vector3(0.17, 0.6, 0.01), 17).modulate = menu.MUTED
+	menu.cards.open(-0.13, 0.505, 0.066)
+	var tall := 0.05 if menu.cards.on() else 0.058
 	for row in mini(rows, entries.size() - loop_offset):
+		var first: int = menu._buttons.size()
 		var item: Dictionary = entries[loop_offset + row]
 		var y := 0.7 - row * 0.066
 		var enabled: bool = menu._state.get("bookmark_seekable", false) and int(item.b_ms) < int(menu._state.get("duration_ms", 0))
 		var capture_state: Dictionary = menu._state.get("capture", {})
 		var exports: Dictionary = capture_state.get("loop_exports", {})
 		var exporting: bool = exports.has(item.id)
-		_endpoint(LOOP_ROW + row, "A  " + menu._time(int(item.a_ms)), Vector2(-0.015, y), Vector2(0.205, 0.058), item, true, enabled)
-		_endpoint(LOOP_END + row, "B  " + menu._time(int(item.b_ms)), Vector2(0.205, y), Vector2(0.205, 0.058), item, false, enabled)
+		_endpoint(LOOP_ROW + row, "A  " + menu._time(int(item.a_ms)), Vector2(-0.015, y), Vector2(0.205, tall), item, true, enabled)
+		_endpoint(LOOP_END + row, "B  " + menu._time(int(item.b_ms)), Vector2(0.205, y), Vector2(0.205, tall), item, false, enabled)
 		menu._glyph(LOOP_EDIT + row, "edit", Vector2(0.345, y), 0.05, editing.is_empty() and not exporting, menu.I18n.t("Edit"))
 		if editing.get("id", "") == item.id: menu._buttons.back().base_color = menu.SELECTED
 		targets[LOOP_EDIT + row] = {"kind": "edit", "item": item.duplicate(true), "column": "loops"}
@@ -319,6 +342,10 @@ func _draw_loops() -> void:
 		else:
 			menu._glyph(LOOP_EXPORT + row, "film_cut", Vector2(0.475, y), 0.05, enabled and editing.is_empty() and capture_state.get("loop_available", false) and not capture_state.get("clip_busy", false), menu.I18n.t("Save loop clip") + " · " + _range(item))
 		targets[LOOP_EXPORT + row] = {"kind": "loop_export", "id": item.id, "column": "loops"}
+		if menu.cards.on():
+			menu.cards.plate(y)
+			for button in menu._buttons.slice(first): menu.cards.lift(button)
+	menu.cards.close()
 	_draw_paging("loops", entries.size(), loop_offset, rows)
 	if not editing.is_empty(): _draw_editor()
 
@@ -363,17 +390,23 @@ func _draw_editor() -> void:
 	targets[SAVE] = {"kind": "save", "draft": editing.duplicate(true)}
 
 func _draw_seek_options() -> void:
-	menu._label(menu.I18n.t("Video time positioning"), Vector3(-0.355, 0.315, 0.01), 13).modulate = menu.MUTED
+	var y := 0.33 if menu.cards.on() else 0.315
+	var caption: Label3D = menu._label(menu.I18n.t("Video time positioning"), Vector3(-0.505 if menu.cards.on() else -0.355, y, 0.01), menu.TEXT_BODY if menu.cards.on() else 13)
+	if menu.cards.on():
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		caption.text = ""; menu.cards.put(caption, menu.I18n.t("Video time positioning"), 0.34)
+	else: caption.modulate = menu.MUTED
 	var choice := SeekPolicy.bookmark_override(menu._state.get("bookmark_seek_mode", SeekPolicy.GLOBAL))
 	for option in [[MODE_GLOBAL, SeekPolicy.GLOBAL, "Follow global", -0.07, 0.22],
 		[MODE_SPEED, SeekPolicy.SPEED, "Speed", 0.135, 0.16], [MODE_EXACT, SeekPolicy.EXACT, "Precise", 0.315, 0.16]]:
 		var target: int = option[0]
-		menu._button(target, menu.I18n.t(option[2]), Vector2(option[3], 0.315), Vector2(option[4], 0.048))
+		menu._button(target, menu.I18n.t(option[2]), Vector2(option[3], y), Vector2(option[4], 0.048))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 13)
 		menu._buttons.back().base_color = menu.SELECTED if choice == option[1] else menu.TILE
 		targets[target] = {"kind": "seek_mode", "mode": option[1]}
 		menu._tips[target] = menu.I18n.t("Follow global setting") + " · " + menu.I18n.t(SeekPolicy.caption(menu._state.get("seek_mode", SeekPolicy.SPEED))) \
 			if option[1] == SeekPolicy.GLOBAL else menu.I18n.t("Faster jumps, less precise" if option[1] == SeekPolicy.SPEED else "Accurate jumps, may take longer")
+	menu.cards.segments(3, 0.60, 0.17)
 
 func _belongs(target: int) -> bool:
 	return target in [ADD, LIST, CLOSE, NEW_LOOP, ALL_MARKERS, CANCEL_EDIT, PANEL_UNDO] or targets.has(target)
@@ -510,6 +543,15 @@ func _pick_marker(marker_id: String, endpoint: String) -> void:
 			offset = clampi(offset, index - ROWS + 1, index); break
 	menu.refresh()
 
+## One step back, for the modern layout: out of choosing an end, out of the editor, out of a group of
+## bookmarks. False when only the panel itself is left to close.
+func back() -> bool:
+	if not picker.is_empty() and not str(editing.get("a", "")).is_empty() and not str(editing.get("b", "")).is_empty(): picker = ""
+	elif not editing.is_empty(): picker = ""; editing.clear()
+	elif not subset.is_empty(): subset.clear(); offset = 0
+	else: return false
+	return true
+
 func _close_other_popups() -> void:
 	if menu.editing_picture():
 		menu._finish_adjustment()
@@ -519,6 +561,7 @@ func _close_other_popups() -> void:
 	menu._subtitle_open = false; menu._mode_open = false; menu._volume_open = false
 	menu._close_depth_slider()
 	menu._pip_open = false
+	menu._audio_open = false; menu._danmaku_open = false
 	menu.disc_titles.reset()
 
 func stick_scroll(y: float, delta: float) -> void:

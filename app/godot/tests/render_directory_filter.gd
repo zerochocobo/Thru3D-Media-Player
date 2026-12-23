@@ -33,7 +33,7 @@ func run() -> void:
 		menu.subtitle_filter.reset(); menu.compact=false; menu.section=Library.Section.RECENT; menu.collections.home_tab=1; menu.media_filter=0; menu.refresh()
 		await shot(view, language + "-favorites-all")
 		menu._activate(Library.FILTER_BASE+3); await shot(view,language+"-favorites-folders")
-		menu.section=Library.Section.SETTINGS; menu.tab=Library.VIDEO_TAB; menu._video_settings_expanded={"subtitles":true}; menu._subtitle_settings_expanded="appearance"
+		menu.section=Library.Section.SETTINGS; menu.tab=Library.VIDEO_TAB; menu.settings_page="subtitles"
 		menu.settings_provider=func():return {"subtitle_transparency":50.0}
 		menu.refresh()
 		var row_index := menu.rows.find(menu.rows.filter(func(row):return row.get("key")=="subtitle_transparency")[0]); menu._set_scroll(maxi(0,row_index-2))

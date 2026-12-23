@@ -956,6 +956,15 @@ func _settings_label(text: String, x: float, y: float, room: float = SETTINGS_LA
 		set_label_size(label, 15); label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.width = room / label.pixel_size
 
+## A tray under choices in an open popup goes above the popup's own panel.
+func _tray(span: Rect2, priority: int, parent: Node3D = null, z: float = 0.001, fill: Color = TILE) -> MeshInstance3D:
+	var plate := super(span, priority, parent, z, fill)
+	if parent == null and (depth_settings or picture_settings):
+		plate.position.z = 0.030
+		plate.material_override.render_priority = 30
+		plate.sorting_offset = 0.01
+	return plate
+
 func _settings_field(row: Dictionary, x: float, y: float, width: float, align_right: bool = false) -> void:
 	var first := _buttons.size()
 	var field_width := 0.09 if row.get("switch", false) else width
@@ -1017,6 +1026,7 @@ func _draw_depth_settings() -> void:
 	var title := _label(I18n.t("Settings"), Vector3(area.position.x + PAD, top - TITLE_H / 2 - 0.005, 0.04), 22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 32
 	_button(browser.BASE + 17, "", Vector2(area.end.x - PAD - 0.03, top - TITLE_H / 2 - 0.005), Vector2(0.07, 0.07), true, "close")
+	_modern_panel(panel, _buttons.back())
 	_buttons.back().node.position.z = 0.04
 	_depth_overlay_priority(_buttons.back().node)
 	var x := area.position.x + PAD
@@ -1033,6 +1043,8 @@ func _draw_depth_settings() -> void:
 			fields = tab[2]
 			tab_button.base_color = SELECTED
 			tab_button.node.material_override.set_shader_parameter("surface_color", SELECTED)
+	cards.segments(tabs.size())
+	for tab_button in _buttons.slice(-tabs.size()):
 		tab_button.node.position.z += 0.038; _depth_overlay_priority(tab_button.node)
 	var label_w := 0.30
 	var control_x: float = x + label_w + 0.02
@@ -1067,6 +1079,7 @@ func _draw_picture_settings() -> void:
 	var title := _label(I18n.t("Picture quality"), Vector3(-0.30, 0.325, 0.04), 24)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 32
 	_button(effect_controls.PICTURE, "", Vector2(0.54, 0.325), Vector2(0.08, 0.08), true, "close")
+	_modern_panel(panel, _buttons.back())
 	_buttons.back().node.position.z = 0.04
 	_depth_overlay_priority(_buttons.back().node)
 	var look: Variant = browser.picture_provider.call() if browser.picture_provider.is_valid() else null

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
 
@@ -22,7 +23,7 @@ func (d *Player115) PlayerSearch(ctx context.Context, dir model.Obj, query, kind
 	if err != nil || offset < 0 || offset >= 200 || dir == nil || !dir.IsDir() || strings.TrimSpace(query) == "" {
 		return nil, "", 0, false, invalidRow
 	}
-	rows, total, _, err := d.page(ctx, dir.GetID(), offset, int(min(48, 200-offset)), "", query, kind, false)
+	rows, total, _, err := d.page(ctx, dir.GetID(), offset, int(min(48, 200-offset)), "", playername.SearchText(query), kind, false)
 	if err != nil {
 		return nil, "", 0, false, err
 	}
@@ -54,7 +55,7 @@ func (d *Player115) matches(ctx context.Context, dir model.Obj, query string, li
 	if d.privateDirty {
 		return nil, false, privateBusy
 	}
-	key := []rune(query)
+	key := []rune(playername.SearchText(query))
 	if len(key) > 128 {
 		key = key[:128]
 	}

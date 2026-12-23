@@ -125,7 +125,7 @@ func _run() -> void:
 	platform.respond(9,"ready",{"renamed":true,"new_uri":"file:///storage/test/new.mp4","new_title":"new.mp4"})
 	check(renamed.size() == 1 and menu.rows[0].uri.ends_with("new.mp4"), "Rename success updates browsing identity and emits migration")
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
-	menu._choose(menu.rows.filter(func(row): return row.get("general_settings_group") == "files")[0])
+	menu.open_settings_page("files")
 	check(menu.rows.any(func(row): return row.get("key", "") == "file_editing" and row.title == "Allow file management"), "Global setting uses the requested file management label")
 	menu.section = Menu.Section.CLOUD; menu._cloud_stack = [{"id":"/account","title":"Cloud"}]; menu.refresh()
 	menu.file_actions.choose_order("source")

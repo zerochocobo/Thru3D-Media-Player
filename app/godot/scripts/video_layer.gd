@@ -582,6 +582,12 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		var invert_origin := encoded_mirror.x != encoded_mirror.y
 		if invert_origin: rect.position.y = image.y - rect.end.y
 		var eye_shape: PackedFloat32Array = aligned.shape
+		if type == 2 and encoded_mirror.x != 0:
+			# The half-turn also exchanges the poles. Keep the vertically aligned
+			# latitude window in the same place after rotating the sphere.
+			var upper := eye_shape[2]
+			eye_shape[2] = -eye_shape[3]
+			eye_shape[3] = -upper
 		if focus.x > 0.0:
 			# Each eye's sphere centred on that eye with its radius at the focused depth.
 			var across: Vector3 = surface.stereo_focus_axis() if surface.has_method("stereo_focus_axis") else Vector3.RIGHT

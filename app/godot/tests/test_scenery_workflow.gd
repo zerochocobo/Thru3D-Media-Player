@@ -39,7 +39,7 @@ func _run() -> void:
 	check(main.photo.can_background(),"Current panorama can be used directly")
 	check(not menu._buttons.any(func(item): return item.target==menu.PHOTO_BACKGROUND),"Background action stays in settings")
 	tap(menu,11)
-	tap(menu,menu.PHOTO_BACKGROUND_GROUP)
+	tap(menu,menu.PHOTO_PICTURE_GROUP)
 	check(menu.section==1,"Current panorama background actions belong to the existing player settings panel")
 	main.photo.set_projection(0); menu.refresh()
 	check(main.photo.background_issue()==Rules.PROJECTION and not main.photo.can_background(),"Flat panorama viewing explains how to choose a supported projection")

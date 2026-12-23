@@ -207,6 +207,11 @@ func check_external_entry(output: String) -> void:
 		if enabled:
 			first_pair(video, host, false, {"depth_requested": true, "depth_ran": true})
 			check(video.depth_ready(), "External entry reaches converted output after first-frame initialization")
+	for sweeping in [false, true]:
+		main._on_setting_changed("depth_sweep", sweeping)
+		var saved := ConfigFile.new()
+		check(saved.load(main.settings_path) == OK and preload("res://scripts/depth_sweep.gd").load_enabled(saved) == sweeping, "The 3D sweep-in choice is remembered: %s" % sweeping)
+		check(video.depth_sweep == sweeping and main._library_settings().depth_sweep == sweeping, "It applies to the playing video and shows in the settings")
 	# Exercise saved projection preferences through the production external poll and real first pairs.
 	main._on_setting_changed("video_auto_3d", false)
 	for layer in [false, true]:

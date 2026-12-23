@@ -14,6 +14,8 @@ extern "C" {
 
 #pragma comment(lib, "opengl32.lib")
 using Microsoft::WRL::ComPtr;
+#define PCVR_DOLBY_D3D11
+#include "pcvr_dolby.h"
 
 namespace {
 template<typename T> T proc(const char *name) {
@@ -26,6 +28,38 @@ struct ContextLock {
     explicit ContextLock(AVD3D11VADeviceContext *c) : ctx(c) { ctx->lock(ctx->lock_ctx); }
     ~ContextLock() { ctx->unlock(ctx->lock_ctx); }
 };
+
+// Keep PQ / HLG code values through YUV conversion. The common material
+// applies the selected tone curve once per eye, before colour grading.
+// True: the picture went through the 709 matrix, which the pixel shader has to invert before EOTF.
+bool set_colours(ID3D11VideoContext *commands, ID3D11VideoProcessorEnumerator *formats, ID3D11VideoProcessor *processor,
+        const AVFrame *frame, DXGI_FORMAT format) {
+    bool matrix709 = false;
+    if (frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67) {
+        ComPtr<ID3D11VideoContext1> cx;
+        ComPtr<ID3D11VideoProcessorEnumerator1> caps;
+        const auto yuv = frame->color_range == AVCOL_RANGE_JPEG ?
+            DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
+        const auto rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020;
+        BOOL ok = FALSE;
+        if (SUCCEEDED(commands->QueryInterface(IID_PPV_ARGS(&cx))) && SUCCEEDED(formats->QueryInterface(IID_PPV_ARGS(&caps))) &&
+                SUCCEEDED(caps->CheckVideoProcessorFormatConversion(format, yuv, DXGI_FORMAT_R8G8B8A8_UNORM, rgb, &ok)) && ok) {
+            cx->VideoProcessorSetStreamColorSpace1(processor, 0, yuv);
+            cx->VideoProcessorSetOutputColorSpace1(processor, rgb);
+            return false;
+        }
+        // Drivers that don't advertise an RGB2020 output can still blit P010.
+        matrix709 = true;
+    }
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs{};
+    cs.YCbCr_Matrix = matrix709 || frame->colorspace == AVCOL_SPC_BT709 ||
+        (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->width >= 1280);
+    cs.Nominal_Range = frame->color_range == AVCOL_RANGE_JPEG ? 2 : 1;
+    commands->VideoProcessorSetStreamColorSpace(processor, 0, &cs);
+    cs.Nominal_Range = 2;
+    commands->VideoProcessorSetOutputColorSpace(processor, &cs);
+    return matrix709;
+}
 }
 
 bool PcvrGpu::supported() {
@@ -41,6 +75,8 @@ bool PcvrGpu::supported() {
     return false;
 }
 
+void PcvrGpu::warm_dolby() { PcvrDolbyPass::compiled(); }
+
 struct PcvrGpu::Impl {
     HGLRC context = wglGetCurrentContext();
     ComPtr<ID3D11Device> device;
@@ -51,6 +87,7 @@ struct PcvrGpu::Impl {
     ComPtr<ID3D11Texture2D> surface;
     ComPtr<ID3D11VideoProcessorOutputView> output;
     ComPtr<ID3D11Texture2D> staging;
+    PcvrDolbyPass dolby;
     int width = 0, height = 0;
     GLuint shared = 0, memory = 0;
     void (APIENTRY *destroy)(GLsizei, const GLuint *) = proc<decltype(destroy)>("glDeleteMemoryObjectsEXT");
@@ -256,47 +293,24 @@ const char *PcvrGpu::present(AVFrame *frame, uint64_t texture) {
     auto &s = *state;
     if (!s.staging || s.device.Get() != hw->device || s.context != wglGetCurrentContext() ||
             frame->width != s.width || frame->height != s.height) return "changed";
+    auto dc = hw->device_context;
+    const auto slice = static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1]));
+    const auto rpu = pcvr_dolby(frame);
+    if (rpu) {
+        matrix709 = false;
+        if (!s.dolby.draw(s.device.Get(), dc, input, slice, desc, frame, rpu, s.surface.Get())) return "dolby";
+    } else {
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC view{};
     view.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-    view.Texture2D.ArraySlice = static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1]));
+    view.Texture2D.ArraySlice = slice;
     ComPtr<ID3D11VideoProcessorInputView> source;
     if (FAILED(s.video->CreateVideoProcessorInputView(input, s.formats.Get(), &view, &source))) return "input";
-    // Keep PQ / HLG code values through YUV conversion. The common material
-    // applies the selected tone curve once per eye, before colour grading.
-    bool use_legacy=true;
-    matrix709=false;
-    if(frame->color_trc==AVCOL_TRC_SMPTE2084 || frame->color_trc==AVCOL_TRC_ARIB_STD_B67){
-        ComPtr<ID3D11VideoContext1> cx;
-        ComPtr<ID3D11VideoProcessorEnumerator1> caps;
-        const auto yuv=frame->color_range==AVCOL_RANGE_JPEG ?
-            DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
-        const auto rgb=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020;
-        BOOL ok=FALSE;
-        if(SUCCEEDED(s.commands.As(&cx)) && SUCCEEDED(s.formats.As(&caps)) &&
-           SUCCEEDED(caps->CheckVideoProcessorFormatConversion(desc.Format,yuv,DXGI_FORMAT_R8G8B8A8_UNORM,rgb,&ok)) && ok){
-            cx->VideoProcessorSetStreamColorSpace1(s.processor.Get(),0,yuv);
-            cx->VideoProcessorSetOutputColorSpace1(s.processor.Get(),rgb);
-            use_legacy=false;
-        }else{
-            // Drivers that don't advertise an RGB2020 output can still blit
-            // P010. Invert their 709 matrix in the pixel shader before EOTF.
-            matrix709=true;
-        }
-    }
-    if(use_legacy){
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs{};
-    cs.YCbCr_Matrix = matrix709 || frame->colorspace == AVCOL_SPC_BT709 ||
-        (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->width >= 1280);
-    cs.Nominal_Range = frame->color_range == AVCOL_RANGE_JPEG ? 2 : 1;
-    s.commands->VideoProcessorSetStreamColorSpace(s.processor.Get(), 0, &cs);
-    cs.Nominal_Range = 2;
-    s.commands->VideoProcessorSetOutputColorSpace(s.processor.Get(), &cs);
-    }
+    matrix709 = set_colours(s.commands.Get(), s.formats.Get(), s.processor.Get(), frame, desc.Format);
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = source.Get();
     if (FAILED(s.commands->VideoProcessorBlt(s.processor.Get(), s.output.Get(), 0, 1, &stream))) return "blt";
-    auto dc = hw->device_context;
+    }
     if (!s.await_conversion()) {
         if (s.semaphore) {
             s.remove_sem(1,&s.semaphore);
@@ -313,4 +327,130 @@ const char *PcvrGpu::present(AVFrame *frame, uint64_t texture) {
     if (s.deferred) s.copied = s.fence(0x9117,0); // GL_SYNC_GPU_COMMANDS_COMPLETE
     if (!s.copied) glFinish();
     return glGetError() == GL_NO_ERROR ? nullptr : "gl_copy";
+}
+
+struct PcvrAhead::Impl {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11VideoContext> commands;
+    ComPtr<ID3D11VideoProcessorEnumerator> formats;
+    ComPtr<ID3D11VideoProcessor> processor;
+    ComPtr<ID3D11VideoDevice> video;
+    ComPtr<ID3D11Texture2D> reduced, staging;
+    ComPtr<ID3D11VideoProcessorOutputView> output;
+    AVBufferRef *owner = nullptr; // keeps the device and its lock
+    D3D11_TEXTURE2D_DESC source{};
+    int width = 0, height = 0;
+
+    ~Impl() { av_buffer_unref(&owner); }
+
+    bool init(AVD3D11VADeviceContext *hw, AVBufferRef *ref, const D3D11_TEXTURE2D_DESC &from, int w, int h) {
+        source = from;
+        width = w;
+        height = h;
+        device = hw->device;
+        owner = av_buffer_ref(ref);
+        if (!owner || FAILED(device.As(&video)) || FAILED(hw->device_context->QueryInterface(IID_PPV_ARGS(&commands)))) return false;
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC info{};
+        info.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        info.InputWidth = from.Width;
+        info.InputHeight = from.Height;
+        info.InputFrameRate = info.OutputFrameRate = {60, 1};
+        info.OutputWidth = w;
+        info.OutputHeight = h;
+        info.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+        if (FAILED(video->CreateVideoProcessorEnumerator(&info, &formats)) ||
+                FAILED(video->CreateVideoProcessor(formats.Get(), 0, &processor))) return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Width = w;
+        desc.Height = h;
+        desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &reduced))) return false;
+        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
+        view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+        if (FAILED(video->CreateVideoProcessorOutputView(reduced.Get(), formats.Get(), &view, &output))) return false;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &staging))) return false;
+        commands->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
+        commands->VideoProcessorSetStreamFrameFormat(processor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+        return true;
+    }
+
+    AVD3D11VADeviceContext *hw() const {
+        return static_cast<AVD3D11VADeviceContext *>(reinterpret_cast<AVHWDeviceContext *>(owner->data)->hwctx);
+    }
+};
+
+PcvrAhead::~PcvrAhead() { delete state; }
+
+bool PcvrAhead::grab(AVFrame *frame, int w, int h, int as) {
+    pending = false;
+    width = w;
+    height = h;
+    layout = as;
+    if (unable || !frame || !frame->hw_frames_ctx || !frame->data[0] || frame->format != AV_PIX_FMT_D3D11 || pcvr_dolby(frame) ||
+            width < 1 || height < 1 || width > 2048 || height > 2048) return false;
+    auto frames = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data);
+    auto hw = static_cast<AVD3D11VADeviceContext *>(frames->device_ctx->hwctx);
+    auto input = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
+    D3D11_TEXTURE2D_DESC desc{};
+    input->GetDesc(&desc);
+    ContextLock guard(hw);
+    if (state && (state->device.Get() != hw->device || state->width != width || state->height != height ||
+            state->source.Width != desc.Width || state->source.Height != desc.Height || state->source.Format != desc.Format)) {
+        delete state;
+        state = nullptr;
+    }
+    if (!state) {
+        state = new Impl;
+        if (!state->init(hw, frames->device_ref, desc, width, height)) {
+            unable = true;
+            return false;
+        }
+    }
+    auto &s = *state;
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC view{};
+    view.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    view.Texture2D.ArraySlice = static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1]));
+    ComPtr<ID3D11VideoProcessorInputView> source;
+    if (FAILED(s.video->CreateVideoProcessorInputView(input, s.formats.Get(), &view, &source))) return false;
+    set_colours(s.commands.Get(), s.formats.Get(), s.processor.Get(), frame, desc.Format);
+    const int parts = layout == 2 ? 2 : 1;
+    for (int i = 0; i < parts; ++i) {
+        const RECT from = {0, frame->height * i / parts, frame->width, frame->height * (i + 1) / parts};
+        const RECT to = {width * i / parts, 0, width * (i + 1) / parts, height};
+        s.commands->VideoProcessorSetStreamSourceRect(s.processor.Get(), 0, TRUE, &from);
+        s.commands->VideoProcessorSetStreamDestRect(s.processor.Get(), 0, TRUE, &to);
+        s.commands->VideoProcessorSetOutputTargetRect(s.processor.Get(), TRUE, &to);
+        D3D11_VIDEO_PROCESSOR_STREAM stream{};
+        stream.Enable = TRUE;
+        stream.pInputSurface = source.Get();
+        if (FAILED(s.commands->VideoProcessorBlt(s.processor.Get(), s.output.Get(), 0, 1, &stream))) return false;
+    }
+    hw->device_context->CopyResource(s.staging.Get(), s.reduced.Get());
+    hw->device_context->Flush();
+    pending = true;
+    return true;
+}
+
+int PcvrAhead::read(uint8_t *out) {
+    if (!pending || !state) return -1;
+    auto hw = state->hw();
+    ContextLock guard(hw);
+    D3D11_MAPPED_SUBRESOURCE map{};
+    HRESULT result = DXGI_ERROR_WAS_STILL_DRAWING;
+    // The first question only makes the driver look. Its answer is out of date.
+    for (int i = 0; i < 4 && result == DXGI_ERROR_WAS_STILL_DRAWING; ++i)
+        result = hw->device_context->Map(state->staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+    if (result == DXGI_ERROR_WAS_STILL_DRAWING) return 0;
+    pending = false;
+    if (FAILED(result)) return -1;
+    for (int y = 0; y < state->height; ++y)
+        memcpy(out + size_t(y) * state->width * 4, static_cast<const uint8_t *>(map.pData) + size_t(y) * map.RowPitch, size_t(state->width) * 4);
+    hw->device_context->Unmap(state->staging.Get(), 0);
+    return 1;
 }

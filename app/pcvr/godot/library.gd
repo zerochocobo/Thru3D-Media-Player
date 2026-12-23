@@ -81,6 +81,9 @@ func _rebuild_rows() -> void:
 	super._rebuild_rows()
 	if section==Section.SETTINGS:
 		rows.assign(rows.filter(preload("res://pcvr/capabilities.gd").supports_row))
+		# A caption goes with the settings under it.
+		var captioned := func(i: int) -> bool: return not rows[i].get("section",false) or (i+1<rows.size() and not rows[i+1].get("section",false))
+		rows.assign(range(rows.size()).filter(captioned).map(func(i): return rows[i]))
 		focus_index = clampi(focus_index,0,maxi(0,rows.size()-1))
 
 # A saved report is already on this computer, so there is nothing to share on

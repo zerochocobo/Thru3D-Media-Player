@@ -165,24 +165,20 @@ func _run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	root.add_child(menu)
 	menu.toggle(); menu.section = 1; menu._adjustment = "screen"; menu.refresh()
-	var heading: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_LOCK_GROUP)[0]
+	var heading: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_SPACE_LOCK_OFF)[0]
 	for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
 		check(menu._adjust_rows.has(target) and not menu._adjust_rows[target].button.enabled, "Locked slider %d is paused" % target)
 		var row: Dictionary = menu._adjust_rows[target]
-		check(is_instance_valid(row.get("space_lock_icon")) and row.label.text.is_empty() and not row.knob.visible and not row.fill.visible,
-			"Locked slider %d shows a lock where its value and knob were" % target)
+		check(is_instance_valid(row.get("lock_icon")) and row.label.text.is_empty() and not row.knob.visible and not row.fill.visible,
+			"Locked slider %d shows a lock beside its name, its value and knob gone" % target)
 	var buzzed: Array[String] = []
 	menu.space_lock_blocked.connect(func(hand: String): buzzed.append(hand))
 	menu._activate(Menu.VR_ZOOM)
-	check(buzzed == [""] and heading.base_color == Menu.ACCENT, "Touching a paused slider lights up the space lock group")
-	menu._activate(Menu.VR_LOCK_GROUP)
-	var targets := menu._buttons.map(func(item): return item.target)
-	check(Menu.VR_SPACE_LOCK_ON in targets and Menu.VR_SPACE_LOCK_OFF in targets, "Space lock group shows the switch")
-	var switch: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_SPACE_LOCK_ON)[0]
-	check(is_instance_valid(switch.get("space_lock_icon")), "The switch that holds the lock carries the same lock")
+	check(buzzed == [""] and heading.base_color == Menu.SELECTED, "Touching a paused slider lights up the space lock switch")
+	check(menu._adjust_rows.has(Menu.VR_SPACE_LOCK_DISTANCE) and menu._adjust_rows[Menu.VR_SPACE_LOCK_DISTANCE].button.enabled, "The lock distance is beside its switch and stays adjustable")
 	menu.setting_requested.connect(func(key, value): state[key] = value)
 	menu._activate(Menu.VR_SPACE_LOCK_OFF)
-	menu._activate(Menu.VR_VIEW_GROUP)
+	check(menu._buttons.any(func(item): return item.target == Menu.VR_SPACE_LOCK_ON), "Unlocked, the switch offers the lock")
 	check(menu._adjust_rows[Menu.VR_ZOOM].button.enabled and not menu._adjust_rows[Menu.VR_ZOOM].label.text.is_empty(), "Unlocked, the slider shows its value again")
 	menu._activate(Menu.VR_ZOOM)
 	check(buzzed.size() == 1, "Unlocked rows do not report the lock")

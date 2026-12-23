@@ -31,6 +31,11 @@ var camera: Node3D
 ## Debug A/B: steps stay one group each so every group's compile time is measured on its own.
 var probe := false
 
+## Returns a node with the player's own first-use materials. They compile behind the veil of the first scene that needs
+## one, so the first 2D to 3D or AI passthrough does not stop the picture. A headset without such a scene is left alone.
+var playback_samples := Callable()
+const PLAYBACK_KEY := "playback"
+
 var _sessions: Array[Dictionary] = []
 var _step: Dictionary = {}
 var _veil: MeshInstance3D
@@ -236,7 +241,9 @@ func _begin_step(session: Dictionary) -> void:
 		session.extra = bool(session.root.call("shader_warm_step"))
 		offscreen = session.extra
 	_step = {"offscreen": offscreen, "session": session, "groups": groups, "items": items, "parents": parents, "multis": multis, "start_us": Time.get_ticks_usec()}
-	_show_progress(float(session.done) / maxf(1.0, session.order.size()))
+	var before := int(session.get("before", 0))
+	var after := 2 if session.key != PLAYBACK_KEY and _playback_due() else 0
+	_show_progress(float(before + int(session.done)) / maxf(1.0, before + session.order.size() + after))
 
 ## The step's frame has been drawn (with its compiles): put culling back and size the next step.
 func _finish_step() -> void:
@@ -269,6 +276,21 @@ func _complete(session: Dictionary) -> void:
 	DiagnosticLog.record("shader_warm", {"key": session.key, "ms": snappedf(total, 1.0), "groups": session.order.size(),
 		"steps": session.times.size(), "probe": probe, "slowest": slow.slice(0, 16), "unseen": session.unseen})
 	_sessions.erase(session)
+	if session.key == PLAYBACK_KEY: session.root.queue_free()
+	elif _playback_due(): _cover_playback(session.order.size())
+
+func _playback_due() -> bool:
+	return playback_samples.is_valid() and camera != null and not warmed(PLAYBACK_KEY)
+
+## The scene's veil stays up: the samples are the next visible session, a metre ahead and inside the veil.
+func _cover_playback(before: int) -> void:
+	for session in _sessions:
+		if session.key == PLAYBACK_KEY: return
+	var samples: Node3D = playback_samples.call()
+	samples.position = Vector3(0, 0, -1.0)
+	camera.add_child(samples)
+	_cover(samples, PLAYBACK_KEY)
+	_sessions.back()["before"] = before
 
 ## A scene that went away or was freed mid-warm gives its geometry back as it was.
 func _release(session: Dictionary, restore_all: bool) -> void:

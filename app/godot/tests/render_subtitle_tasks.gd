@@ -16,7 +16,7 @@ func run() -> void:
 	var menu := Library.new(); camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.section = menu.Section.SETTINGS; menu.tab = menu.VIDEO_TAB; menu.settings_provider = func(): return {"subtitle_defaults": defaults}
 	for language in ["zh", "en", "ja", "zh_Hant"]:
-		I18n.use(language); menu.subtitle_queue_open = false; menu._video_settings_expanded["subtitles"] = true; menu._subtitle_settings_expanded = "listening"; menu.scroll = 0; menu.refresh()
+		I18n.use(language); menu.subtitle_queue_open = false; menu.settings_page = "listening"; menu.scroll = 0; menu.refresh()
 		await shot(viewport, output.path_join(language + "-defaults.png"))
 		menu.subtitle_queue_open = true; menu.scroll = 0; menu.refresh()
 		await shot(viewport, output.path_join(language + "-queue.png"))

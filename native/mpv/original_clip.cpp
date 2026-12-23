@@ -3,6 +3,7 @@
 #include "embedded_cover_core.h"
 #ifndef THRU3D_CAPTURE_HOST
 #include "video_thumbnail_core.h"
+#include "insv/insv_cover.h"
 #include "playback_proxy_jni.h"
 #include <android/bitmap.h>
 #include <android/sharedmem.h>
@@ -146,7 +147,10 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
             if (cover) note("embedded_cover");
             if (cover || env->ExceptionCheck()) return cover;
         }
-        const auto picture = quest::capture::thumbnail_frame(bounded);
+        quest::capture::Frame picture{nullptr, nullptr};
+        const char* outcome = "video_frame";
+        if (quest::insv::cover_candidate(bounded) && (picture = quest::insv::cover_frame(bounded))) outcome = "embedded_cover";
+        if (!picture) picture = quest::capture::thumbnail_frame(bounded);
         if (!picture || quest::capture::ThumbnailInput::interrupt(&bounded)) {
             note(std::chrono::steady_clock::now() >= bounded.deadline ? "decode_deadline" : bounded.issue);
             return nullptr;
@@ -155,7 +159,7 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
         const int width = std::max(1, picture->width * 512 / edge);
         const int height = std::max(1, picture->height * 512 / edge);
         const auto bitmap = render_bitmap(env, *picture, width, height);
-        note(bitmap ? "video_frame" : "bitmap_failed");
+        note(bitmap ? outcome : "bitmap_failed");
         return bitmap;
     } catch (...) {
         return nullptr;

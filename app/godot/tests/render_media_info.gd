@@ -74,7 +74,7 @@ func _run() -> void:
 			failures += 1
 			break
 		if visit == 0: await _save(viewport, output.path_join("info_image_%s.png" % language))
-		_click_tab(photo, 11)
+		_click_tab(photo, PhotoMenu.PHOTO_PICTURE_GROUP)
 		var extra := photo.find_children("*", "MeshInstance3D", true, false).size() - settings_meshes
 		if photo.section != 1 or extra != 0:
 			push_error("Returning from photo info (visit %d): %d extra meshes" % [visit + 1, extra])

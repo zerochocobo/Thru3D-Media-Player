@@ -182,9 +182,9 @@ func draw() -> void:
 		if has_hidden_switch():
 			draw_hidden_switch(menu._action_position(0.58), true, available and not menu._cloud_busy and menu.account_panel.supported())
 		if not menu._cloud_stack.is_empty(): return
-		menu._button(EDIT, "", Vector2(0.47, 0.46), Vector2(0.09, 0.07), available, "edit")
+		menu._button(EDIT, "", menu._title_action(0.47), Vector2(0.09, 0.07), available, "edit")
 		menu._tips[EDIT] = I18n.t("Edit")
-		menu._button(REMOVE, "", Vector2(0.58, 0.46), Vector2(0.09, 0.07), available and menu.PlatformMethods.supports(menu.platform, "media_cloud_remove") and not menu._cloud_entries.is_empty(), "trash")
+		menu._button(REMOVE, "", menu._title_action(0.58), Vector2(0.09, 0.07), available and menu.PlatformMethods.supports(menu.platform, "media_cloud_remove") and not menu._cloud_entries.is_empty(), "trash")
 		menu._tips[REMOVE] = I18n.t("Remove account")
 	else:
 		var inset: float = menu._folder_header_inset()

@@ -44,7 +44,9 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
                          private val windowDegrees: Float = 0f, private val budgetMs: Double = DEFAULT_BUDGET_MS,
                          private val tint: Boolean = false,
                          /** MV-HEVC probe: draw both views of a decoder image that carries two ([drawViews]). */
-                         private val viewProbe: Boolean = false) : LayerFrames {
+                         private val viewProbe: Boolean = false,
+                         /** Insta360 recording: every frame is drawn as its panorama, [insvWidth] wide ([drawInsv]). */
+                         private val insv: Long = 0L, private val insvWidth: Int = 0) : LayerFrames {
     /** Views per frame on the compositor surface: 2 once the MV-HEVC probe has drawn a pair. */
     @Volatile var views = 1; private set
     private val thread = HandlerThread("LayerCopy").apply { start() }
@@ -475,6 +477,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
      * from [image] to [after] instead (the two frames' sequences name them to the native side). */
     private fun render(image: Image, sequence: Long, after: Image? = null, afterSequence: Long = 0L, phase: Float = 0f) {
         if (closed || context == EGL14.EGL_NO_CONTEXT) return
+        if (insv != 0L) { drawInsv(image, sequence); return }
         val (w, h, outW, outH) = sizes(image)
         lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH"
         if (viewProbe && after == null && drawViews(image, sequence, w, h, outW, outH)) return
@@ -538,6 +541,28 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         if (EGL14.eglSwapBuffers(display, window)) { drawn.incrementAndGet(); presented = sequence; outputFrames.submitted(sequence, 0f) }
         else { failed.incrementAndGet(); lastError = "swap 0x" + Integer.toHexString(EGL14.eglGetError()) }
         return true
+    }
+
+    /** Insta360: this lens's picture and the other one's of the same time, stitched. The picture settings do not
+     * apply. A frame that cannot be drawn is left out: one lens on its own is not what the camera saw. */
+    private fun drawInsv(image: Image, sequence: Long) {
+        val crop = image.cropRect
+        val w = crop.width().takeIf { it > 0 } ?: image.width
+        val h = crop.height().takeIf { it > 0 } ?: image.height
+        val outW = insvWidth; val outH = insvWidth / 2
+        lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH panorama"
+        outputSize = outW to outH
+        if (!ensureWindow(outW, outH)) return
+        val buffer = image.hardwareBuffer ?: return
+        val started = SystemClock.elapsedRealtimeNanos()
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) bufferIds.add(buffer.id)
+            if (!InsvNative.draw(insv, buffer, image.timestamp, w, h, outW, outH, flip)) { failed.incrementAndGet(); lastError = "panorama"; return }
+        } finally { buffer.close() }
+        if (EGL14.eglSwapBuffers(display, window)) { drawn.incrementAndGet(); presented = sequence; outputFrames.submitted(sequence) }
+        else { failed.incrementAndGet(); lastError = "swap 0x" + Integer.toHexString(EGL14.eglGetError()) }
+        val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1e6
+        drawMs = if (drawMs == 0.0) ms else drawMs * 0.95 + ms * 0.05
     }
 
     private fun draw(frame: Held) {
@@ -686,6 +711,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             synchronized(this) { latest?.release(); latest = null }
             if (context != EGL14.EGL_NO_CONTEXT) {
                 if (window != EGL14.EGL_NO_SURFACE) EGL14.eglMakeCurrent(display, window, window, context)
+                if (insv != 0L) InsvNative.releaseGl(insv)
                 VideoLayerNative.releaseBlit()
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                 if (window != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, window)

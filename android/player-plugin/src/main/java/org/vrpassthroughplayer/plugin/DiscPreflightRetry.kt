@@ -10,9 +10,11 @@ internal object DiscPreflightRetry {
 
     fun code(message: String): Int? = pattern.find(message)?.groupValues?.get(1)?.toIntOrNull()
 
+    fun repeatingVolume(message: String) = "check=volume_repeats_4g" in message
+
     fun worthRetry(input: String, message: String): Boolean {
         val remote = input.startsWith("http://") || input.startsWith("https://")
         val code = code(message) ?: return false
-        return remote && code < 0 && code != UNSUPPORTED
+        return remote && code < 0 && code != UNSUPPORTED && !repeatingVolume(message)
     }
 }

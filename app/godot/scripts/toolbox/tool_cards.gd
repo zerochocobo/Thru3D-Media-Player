@@ -13,18 +13,20 @@ const ITEMS := [
 const COMPACT_SIZE := Vector2(0.414, 0.33)
 
 static func draw(menu) -> void:
-	var header: Label3D = menu._label(menu.I18n.t("Toolbox"), Vector3(0.13, 0.47, 0.004), 28)
-	header.font = menu.ui_bold_font()
+	if not menu._draw_page_title(menu.I18n.t("Toolbox")):
+		var header: Label3D = menu._label(menu.I18n.t("Toolbox"), Vector3(0.13, 0.47, 0.004), 28)
+		header.font = menu.ui_bold_font()
 	var columns := 2 if ITEMS.size() <= 4 else 3
+	var place: Vector3 = menu._tool_card_place()
 	for index in ITEMS.size():
 		var item: Dictionary = ITEMS[index]
 		var column := index % columns
 		var count := mini(columns, ITEMS.size() - index + column)
-		var center := Vector2(0.13 + 0.46 * (column - (count - 1) * 0.5), 0.17 if index < columns else -0.28)
-		card(menu, BASE + index, item, center)
+		var center := Vector2(place.x + place.y * (column - (count - 1) * 0.5), 0.17 if index < columns else -0.28)
+		card(menu, BASE + index, item, center, false, place.z)
 
-static func card(menu, target: int, item: Dictionary, center: Vector2, compact := false) -> void:
-	menu._button(target, menu.I18n.t(item.title), center, COMPACT_SIZE if compact else Vector2(0.434, 0.42))
+static func card(menu, target: int, item: Dictionary, center: Vector2, compact := false, width := 0.434) -> void:
+	menu._button(target, menu.I18n.t(item.title), center, COMPACT_SIZE if compact else Vector2(width, 0.42))
 	var button: Dictionary = menu._buttons.back()
 	button.caption_grown = true
 	var title: Label3D = button.node.get_child(0)
@@ -38,5 +40,5 @@ static func card(menu, target: int, item: Dictionary, center: Vector2, compact :
 		badge.modulate = menu.ACCENT
 	var detail: Label3D = menu._label(menu.I18n.t(item.detail), Vector3(0, -0.086 if compact else -0.10, 0.004), menu.TEXT_BODY, button.node)
 	detail.modulate = menu.MUTED.lerp(button.foreground, 0.32)
-	detail.width = 0.39 / detail.pixel_size
+	detail.width = (0.39 if compact else width - 0.044) / detail.pixel_size
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

@@ -20,8 +20,13 @@ func _init(owner_video: Node3D) -> void: video = owner_video
 func supported() -> bool:
 	return Methods.supports(video.platform, "original_capture_supported") and video.platform.original_capture_supported()
 
+## Screenshots and clips read the file itself, where an Insta360 original holds the two lens pictures.
+func _lens_pictures() -> bool:
+	return video.has_method("insta360_recording") and video.insta360_recording()
+
 func ready() -> bool:
 	if video.get("cast_token"): return false
+	if _lens_pictures(): return false
 	return supported() and video.geometry in [0, 1, 2, 3] and not video.packed_file and not frame().is_empty()
 
 func frame() -> Dictionary:
@@ -39,7 +44,7 @@ func mode(allow_flat: bool = true) -> Dictionary:
 		"top_bottom": video.top_bottom, "stereo_half": video.stereo_half, "swap_eyes": video.swap_eyes, "fisheye_fov": video.fisheye_fov}, allow_flat)
 
 func loop_available() -> bool:
-	return not video.get("cast_token") and supported() and not video.packed_file and not video.local_uri.is_empty() and not mode(true).is_empty()
+	return not video.get("cast_token") and not _lens_pictures() and supported() and not video.packed_file and not video.local_uri.is_empty() and not mode(true).is_empty()
 
 func export_loop(segment: Dictionary) -> bool:
 	if not loop_available() or busy("clip") or not recording.is_empty(): return false

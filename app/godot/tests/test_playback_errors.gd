@@ -13,6 +13,11 @@ class Host extends RefCounted:
 	func close_mpv_video(id: int) -> void: closed.append(id)
 	func mpv_supported() -> bool: return false
 
+## A plugin that reports what the source is doing, as get_mpv_loading_status does.
+class ReadingHost extends Host:
+	var status := {}
+	func get_mpv_loading_status(_id: int) -> String: return JSON.stringify(status)
+
 class InactiveBrowser extends RefCounted:
 	func active() -> bool: return false
 
@@ -389,6 +394,28 @@ func _run() -> void:
 	for at in [130000, 134000]: video._check_playback_timeout(at)
 	check(video.media.state == "failed" and str(video.media.error_report.get("code", "")) == "MPV_BUFFER_TIMEOUT" and host.closed.back() == 14,
 		"Data that never comes is reported as a buffering timeout: " + str(video.media.error_report))
+	check(not video.media.error_report.has("read_wait") or not video.media.error_report.read_wait.has("origin_status"), "Nothing is made up when the plugin says nothing")
+	# 53ACATYW: 115 sent nothing for 30 s after a jump and the report held the code alone. It now says what
+	# the source last answered and which failure the proxy still holds, asked for afresh at that moment.
+	var reader := ReadingHost.new(); video.platform = reader
+	reader.status = {"phase": "reading", "read": {"origin_status": 0, "origin_failures": 2, "origin_waiting": 1, "origin_idle_ms": 30120, "origin_timeout_retries": 1,
+			"proxy_failed_in_row": 1, "origin_offset": 123456789},
+		"failure": {"reason": "network_timeout", "http_status": 0, "exception_type": "SocketTimeoutException", "detail": "https://cdn.example/secret",
+			"cloud": {"provider": "115_open", "step": "proxy", "error": "timeout", "attempts": 2}}}
+	for way in ["buffering", "standstill"]:
+		video._loading_status = {"read": {"origin_status": 206}}; video.local_uri = "cloud://saved/slow.mkv"; video.media.error_report = {}
+		video.media.begin(20); video.media.state = "playing"; video.media.frame_counter = 9; video._waiting_first = false
+		video.media.playback = {"details": {"paused_for_cache": "yes"}} if way == "buffering" else slow
+		video._stall_watch.forget(); video._buffering_deadline_ms = 0
+		for at in [100000, 104000, 130000, 134000, 138000]:
+			if video.media.state == "playing": video._check_playback_timeout(at)
+		var wait_report: Dictionary = video.media.error_report.get("read_wait", {})
+		check(str(video.media.error_report.get("code", "")) == "MPV_BUFFER_TIMEOUT" and wait_report.get("origin_status", -1) == 0 and wait_report.get("origin_idle_ms", 0) == 30120
+			and wait_report.get("origin_failures", 0) == 2 and wait_report.get("failure_reason", "") == "network_timeout" and wait_report.get("cloud_provider", "") == "115_open"
+			and wait_report.get("cloud_error", "") == "timeout", way + ": the report says what the source was doing: " + str(video.media.error_report))
+		check(not str(video.media.error_report).contains("secret") and not wait_report.has("origin_offset"), way + ": no address or position goes into it")
+		check(Errors.message(video.media.error_report) == Errors.MESSAGES.MPV_BUFFER_TIMEOUT, way + ": the message is unchanged")
+	video.platform = host; video._loading_status = {}
 	video.media.begin(15); video.media.state = "playing"; video.media.frame_counter = 9
 	video.media.playback = {"details": {"paused": "no", "paused_for_cache": "no", "eof_reached": "no", "position_seconds": "9.677", "cache_duration": "6.0"}}
 	for at in [200000, 204000]: video._check_playback_timeout(at)

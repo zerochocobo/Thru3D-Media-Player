@@ -18,7 +18,7 @@ func capture(name: String) -> void:
 
 func capture_upright_row(camera: Camera3D, menu: Node3D, button: Dictionary) -> void:
 	var row: Rect2 = button.rect
-	var top_left := camera.unproject_position(menu.to_global(Vector3(menu.PHOTO_LABEL_X - 0.014, row.end.y + 0.004, 0)))
+	var top_left := camera.unproject_position(menu.to_global(Vector3(row.position.x - 0.014, row.end.y + 0.004, 0)))
 	var bottom_right := camera.unproject_position(menu.to_global(Vector3(row.end.x + 0.014, row.position.y - 0.004, 0)))
 	var outline := ReferenceRect.new()
 	outline.editor_only = false
@@ -30,32 +30,17 @@ func capture_upright_row(camera: Camera3D, menu: Node3D, button: Dictionary) -> 
 	await capture("upright-photo-zh")
 	outline.free()
 
-func check_folded_headers(menu: Node3D, language: String) -> void:
-	var browsing_options := PackedStringArray([I18n.t("Image transition"), I18n.t("Autoplay interval"), I18n.t("Adjacent cache")])
+func check_tabs(menu: Node3D, language: String) -> void:
+	var edge := -INF
 	for group in Menu.PHOTO_GROUPS:
-		var target: int = group[0]
-		if menu._expanded_photo_group == target: continue
-		var button: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
-		var title: Label3D
-		var preview: Label3D
-		for child in button.node.get_children():
-			if child is Label3D and not child.text.is_empty():
-				if child.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT: title = child
-				if child.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT: preview = child
-		if not title or not preview:
-			failures.append("Missing folded header text: %s/%s" % [language, group[1]])
-			continue
-		var title_box: Rect2 = menu._caption_box(title, 1.0)
-		var preview_box: Rect2 = menu._caption_box(preview, 1.0)
-		if title_box.end.x >= preview_box.position.x or preview_box.end.x >= button.rect.size.x / 2:
-			failures.append("Folded header text overlaps or overflows: %s/%s" % [language, group[1]])
-		if target == Menu.PHOTO_BACKGROUND_GROUP and (title.text != I18n.t("Background") or not preview.text.contains(I18n.t("Set as background"))):
-			failures.append("Background action missing from header: " + language)
-		if target == Menu.PHOTO_BROWSE_GROUP and preview.text != " · ".join(browsing_options):
-			failures.append("Browsing header should list all three options: " + language)
-		var point: Vector3 = button.node.to_global(Vector3(preview_box.get_center().x, 0, 1))
-		if menu.ray_hit(point, -menu.global_basis.z).get("target") != target:
-			failures.append("Header preview should open its group: %s/%s" % [language, group[1]])
+		var found: Array = menu._buttons.filter(func(b): return b.target == group[0])
+		if found.is_empty(): continue # a page this picture has nothing for
+		var tab: Dictionary = found[0]
+		var box: Rect2 = menu._caption_box(tab.node.get_child(0), 1.0)
+		if tab.rect.position.x < edge: failures.append("Tabs overlap: %s/%s" % [language, group[1]])
+		if box.size.x > tab.rect.size.x: failures.append("Tab name overflows: %s/%s" % [language, group[1]])
+		if menu.ray_hit(tab.node.to_global(Vector3(0, 0, 1)), -menu.global_basis.z).get("target") != group[0]: failures.append("Tab not reachable: %s/%s" % [language, group[1]])
+		edge = tab.rect.end.x
 
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
@@ -92,7 +77,7 @@ func run() -> void:
 	for language in ["zh","zh_Hant","en","ja"]:
 		for enabled in [false,true]:
 			I18n.use(language); state.ground_vertical=enabled; menu.refresh()
-			var button: Dictionary=menu._buttons.filter(func(b): return b.target==(Menu.PHOTO_GROUND_VERTICAL_ON if enabled else Menu.PHOTO_GROUND_VERTICAL_OFF))[0]
+			var button: Dictionary=menu._buttons.filter(func(b): return b.target==(Menu.PHOTO_GROUND_VERTICAL_OFF if enabled else Menu.PHOTO_GROUND_VERTICAL_ON))[0] # the switch carries its other state
 			var label:=button.node.get_child(0) as Label3D
 			var width: float=menu.ui_font().get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,label.font_size).x*label.pixel_size
 			if width>button.rect.size.x-.025: failures.append("Toggle label overflow "+language)
@@ -103,13 +88,13 @@ func run() -> void:
 			if language=="zh":
 				if enabled: await capture_upright_row(camera, menu, button)
 				menu.update_pointer("mouse",camera.global_position,(button.node.global_position-camera.global_position).normalized(),true)
-				menu._hover["mouse"]=Menu.PHOTO_GROUND_VERTICAL_ON if enabled else Menu.PHOTO_GROUND_VERTICAL_OFF; menu._update_tooltip()
+				menu._hover["mouse"]=button.target; menu._update_tooltip()
 				await capture("tooltip-%s"%("on" if enabled else "off"))
 				menu.cancel_pointer("mouse")
-		check_folded_headers(menu, language)
+		check_tabs(menu, language)
 		menu._activate(Menu.PHOTO_BROWSE_GROUP)
 		await process_frame
-		check_folded_headers(menu, language)
+		check_tabs(menu, language)
 		if language == "zh": await capture("browsing-options-zh")
 		menu._activate(Menu.PHOTO_PICTURE_GROUP)
 	view.free()

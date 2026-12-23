@@ -81,6 +81,8 @@ func check_persistence(video: Node, path: String) -> void:
 	video.open_local("file:///mirror_2D.mp4", "mirror_2D.mp4")
 	check(video.active_mirror() == Vector2i.ZERO, "Reset is remembered for this file")
 	menu.free()
+	for modern in [false, true]:
+		check_immersive_mirror(main, video, modern)
 	# Backgrounding can happen while the trigger is held, before a release event.
 	video.open_local("file:///background_LR_180.mp4", "background_LR_180.mp4")
 	video.set_stereo_alignment("stereo_horizontal", 1.25)
@@ -258,6 +260,45 @@ func check_size(video: Node, layer: RefCounted, origin: Node3D) -> void:
 	video.set_stereo_focus(original_focus)
 	head.free()
 
+func check_immersive_mirror(main: Node, video: Node, modern: bool) -> void:
+	var menu := preload("res://scripts/modern_ui/player.gd").new() if modern else Menu.new()
+	if modern: menu.ui_prefs.layout = "modern"
+	root.add_child(menu)
+	menu.set_process(false)
+	menu.state_provider = main._menu_state
+	menu.adjustment_requested.connect(main._on_playback_adjustment)
+	menu.visible = true
+	menu.section = 1
+	menu._adjustment = "screen"
+	for geometry in [1, 2, 3]:
+		var name := "mirror_%s_%s_LR_180.mp4" % [modern, geometry]
+		video.open_local("file:///" + name, name)
+		video.geometry = geometry
+		video.stereo_sbs = geometry != 2
+		video.swap_eyes = video.stereo_sbs
+		video._apply_geometry()
+		var session: int = video.media.session_id
+		menu._expanded_screen_group = Menu.VR_ORIENTATION_GROUP
+		menu.refresh()
+		for step in [[Menu.MIRROR_HORIZONTAL, Vector2i.RIGHT], [Menu.MIRROR_VERTICAL, Vector2i.ONE], [Menu.MIRROR_RESET, Vector2i.ZERO]]:
+			var buttons: Array = menu._buttons.filter(func(b): return b.target == step[0])
+			check(buttons.size() == 1, "One VR flip control for " + name)
+			if buttons.size() != 1: continue
+			var button: Node3D = buttons[0].node
+			var origin := button.global_position + button.global_basis.z
+			var direction := -button.global_basis.z
+			menu.press_pointer("right", origin, direction, true)
+			menu.release_pointer("right", origin, direction, true)
+			menu.refresh_values()
+			check(video.active_mirror() == step[1] and video.material.get_shader_parameter("mirror_axes") == Vector2(step[1]), "VR ray changes the displayed axes " + name)
+			check(video.media.session_id == session and video.swap_eyes == video.stereo_sbs, "Mirror preserves decoder and saved eye order")
+		video.set_picture_mirror(Vector2i.RIGHT)
+		video.close_video()
+		video.open_local("file:///" + name, name)
+		check(video.geometry == geometry and video.active_mirror() == Vector2i.RIGHT, "VR mirror survives reopening " + name)
+		video.set_picture_mirror(Vector2i.ZERO)
+	menu.free()
+
 func _run() -> void:
 	var path := ProjectSettings.globalize_path("res://../../build/output/stereo-view/memory-" + str(Time.get_ticks_usec()))
 	var memory := Memory.new(path)
@@ -323,7 +364,7 @@ func _run() -> void:
 	video.open_local("file:///ordinary_2D.mp4", "ordinary_2D.mp4")
 	check(video.active_mirror() == Vector2i.ONE, "Same film restores both mirror choices")
 	video.geometry = 3
-	check(video.active_mirror() == Vector2i.ZERO, "Panoramas suspend flat mirror choices")
+	check(video.active_mirror() == Vector2i.ONE, "Projection changes keep the same film's mirror choices")
 	video.geometry = 0
 	video.disc.menu_session = true
 	check(video.active_mirror() == Vector2i.ZERO, "Disc menu keeps its original hit targets")

@@ -9,13 +9,18 @@ import uuid
 import zipfile
 
 import cloud
+import comic
 import inference
+import pdf
+import photo_codec
 import rooms
 import dvd
 import airplay
 import remote
+import stereo
 import vault, services
 import web_adapters
+import web_video
 from isolation import ROOT, safe, git
 
 VERSION = "1.0.2903.40"
@@ -35,8 +40,9 @@ NOTICES = {"FFmpeg-Runtime-NOTICE.txt": "tools/pcvr/FFmpeg-Runtime-NOTICE.txt",
            "AssetStudio-LICENSE.txt": "third_party/unity-scene/AssetStudio-LICENSE.txt",
            "OpenList-NOTICE.md": "third_party/openlist/NOTICE.md",
            "OpenList-GO-LICENSE.txt": "third_party/openlist/GO_LICENSE"}
-PROGRAMS = {remote.DLL, remote.NOTICE, airplay.DLL, airplay.NOTICE, dvd.PROGRAM, dvd.NOTICE, "Thru3D-PCVR.exe", "Thru3D-Login.exe", "Thru3D-Cloud.exe", services.PROGRAM, vault.PROGRAM, vault.NOTICE}
-EXPECTED = set(FILES) | set(NOTICES) | PROGRAMS | {"OpenList-Dependencies.zip"} | inference.EXPECTED
+PROGRAMS = {stereo.NOTICE, remote.DLL, remote.NOTICE, airplay.DLL, airplay.NOTICE, dvd.PROGRAM, dvd.NOTICE, "Thru3D-PCVR.exe", "Thru3D-Login.exe", "Thru3D-Cloud.exe", services.PROGRAM, vault.PROGRAM, vault.NOTICE, pdf.PROGRAM}
+EXPECTED = set(FILES) | set(NOTICES) | PROGRAMS | {"OpenList-Dependencies.zip"} | inference.EXPECTED | comic.EXPECTED
+EXPECTED |= photo_codec.EXPECTED
 
 
 LAUNCHER = "Thru3D-PCVR.exe"
@@ -63,14 +69,14 @@ def build(package, head, mode):
         raise ValueError("Unknown build source")
     # A concurrent commit to an unrelated project must not invalidate the sealed
     # stage. Compare the actual build inputs against the selected revision.
-    inputs = (*remote.INPUTS, *airplay.INPUTS, dvd.LOCK, dvd.CORE, dvd.bluray.LOCK, dvd.bluray.PATCH, rooms.SOURCE, "tools/pcvr", "tools/Build-PCVR.ps1", "tools/environment", "cloud/openlist",
+    inputs = (*stereo.INPUTS, *remote.INPUTS, *comic.INPUTS, *airplay.INPUTS, dvd.LOCK, dvd.CORE, dvd.bluray.LOCK, dvd.bluray.PATCH, rooms.SOURCE, "tools/pcvr", "tools/Build-PCVR.ps1", "tools/environment", "cloud/openlist",
               "app/pcvr", "third_party/openlist", "third_party/desktop-video", "third_party/fidelityfx-fsr", "third_party/unity-scene", "LICENSE",
               "third_party/moonshine", "native/unity-scene", "native/xr-layer/picture_glsl.h", "native/mpv/original_frame_core.h", "native/mpv/original_clip_core.h", "native/mpv/json_quote.h", "native/rvm/picture_bars.h", "native/rvm/depth_stabilizer.cpp", "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
               "native/narration/sense_voice.h", "native/narration/voice_vad.h", "native/narration/speech_segmenter.h",
               "native/narration/ort_environment.h", "native/narration/moss_runtime.h", "native/narration/narration_jni.cpp",
-              "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204",
+              "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204", *inference.voices.INPUTS,
               "third_party/player-licenses/rvm.txt", "third_party/player-licenses/depth.txt", "third_party/player-licenses/zipdepth.txt",
-              "third_party/player-licenses/sensevoice.txt", "app/godot/i18n/listening_packs.json", vault.APACHE, *vault.SHARED, *services.SHARED,
+              "third_party/player-licenses/sensevoice.txt", "third_party/player-licenses/da360.txt", "app/godot/i18n/listening_packs.json", vault.APACHE, *vault.SHARED, *services.SHARED, *web_video.INPUTS, *photo_codec.INPUTS,
               *("android/web-browser/src/main/assets/web-browser/"+p.name for p in web_adapters.inputs() if p.parent==web_adapters.SHARED))
     if mode == "Revision" and (git("diff","--name-only",head,"--",*inputs) or
                                git("ls-files","--others","--exclude-standard","--",*inputs)):
@@ -79,6 +85,7 @@ def build(package, head, mode):
     runtime = safe(package / "runtime")
     if not runtime.is_dir():
         raise ValueError("Missing dedicated Windows runtime")
+    web_video.prepare() # a missing download should not surface after the long builds
     rooms.notices(runtime)
     if (package / LAUNCHER).exists() or any((runtime / name).exists() for name in EXPECTED):
         raise ValueError("Companion destination must be new")
@@ -89,8 +96,12 @@ def build(package, head, mode):
     airplay.build(scratch)
     remote.build(scratch)
     vault.build(scratch)
+    pdf.build(scratch)
+    stereo.install(scratch, stereo.NOTICE)
+    comic.build(scratch)
     services.build(scratch)
     inference.build(scratch)
+    photo_codec.build(scratch)
     tree = cloud.prepare()
     cloud.build(tree)
     shutil.copyfile(tree.parent / "Thru3D-Cloud.exe", scratch / "Thru3D-Cloud.exe")
@@ -108,6 +119,7 @@ def build(package, head, mode):
     for name in EXPECTED:
         target = package if name == LAUNCHER else runtime
         shutil.copyfile(safe(scratch / name), safe(target / name))
+    web_video.install(runtime)
 
 
 if __name__ == "__main__":
@@ -119,5 +131,9 @@ if __name__ == "__main__":
         dvd.build(dest)
         airplay.build(dest, local=True)
         remote.build(dest)
+        pdf.build(dest)
+        comic.build(dest)
+        web_video.install(dest)
+        photo_codec.build(dest)
     else:
         build(Path(sys.argv[1]), sys.argv[2],sys.argv[3])

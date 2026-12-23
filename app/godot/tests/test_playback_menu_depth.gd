@@ -86,7 +86,7 @@ func run() -> void:
 	main.xr_camera.global_transform = main.head_pose
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.DISPLAY_TAB; main.recent_menu.refresh()
-	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "interface")[0])
+	main.recent_menu.open_settings_page("interface")
 	var depth_row: int = main.recent_menu.rows.find_custom(func(row): return row.get("key") == Depth.KEY)
 	check(depth_row > 0 and main.recent_menu.rows[depth_row].choices == Depth.choices()
 		and main.recent_menu.rows[depth_row - 1].get("key") == "hand_model",

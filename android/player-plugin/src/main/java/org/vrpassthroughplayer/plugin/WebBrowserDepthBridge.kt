@@ -61,8 +61,8 @@ object WebBrowserDepthBridge {
             }
             DepthWorker.handler.post {
                 try {
-                    if(depth) ModelPreparationGate.run {
-                        val model=spec!!.create(host)
+                    if(depth) ModelPreparationGate.run(spec!!.threads == 0) {
+                        val model=spec.create(host)
                         check(model!=0L);DepthNative.close(model)
                     }
                     if(matte) RvmWorkers.video.post {
@@ -71,7 +71,7 @@ object WebBrowserDepthBridge {
                             val threads = RvmNative.cpuThreads()
                             val info = if (threads == 0) RvmWarmup.inspect(host, profile, portrait) else null
                             pending.matteWarmup = info?.reason.orEmpty()
-                            ModelPreparationGate.run {
+                            ModelPreparationGate.run(threads == 0) {
                                 RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath,RvmNative.fp16())
                                 RvmRuntime.prepare(host.assets,true,profile,sessionIds.getAndIncrement(),1L,threads).close()
                             }
@@ -393,7 +393,8 @@ object WebBrowserDepthBridge {
                     val generation = epoch + 1
                     if (matteRuntime == null) {
                         RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath,RvmNative.fp16())
-                        matteRuntime = ModelPreparationGate.run { RvmRuntime.prepare(host.assets,true,"${matteSize}x$matteSize",sessionId,generation,RvmNative.cpuThreads()) }
+                        val threads = RvmNative.cpuThreads()
+                        matteRuntime = ModelPreparationGate.run(threads == 0) { RvmRuntime.prepare(host.assets,true,"${matteSize}x$matteSize",sessionId,generation,threads) }
                         matteEpoch = generation
                     }
                     if (generation > matteEpoch) { check(matteRuntime!!.reset(generation)); matteEpoch = generation }
@@ -422,7 +423,7 @@ object WebBrowserDepthBridge {
             DepthWorker.handler.post {
                 try {
                     if (closed.get()) return@post
-                    if (model == 0L) model = ModelPreparationGate.run { depthSpec.create(host) }
+                    if (model == 0L) model = ModelPreparationGate.run(depthSpec.threads == 0) { depthSpec.create(host) }
                     check(model != 0L)
                     if (depthBackend.isEmpty()) depthBackend = JSONObject(DepthNative.describe(model)).optString("backend")
                     val raw = rawInput

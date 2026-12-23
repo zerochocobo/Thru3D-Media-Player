@@ -73,7 +73,7 @@ func run() -> void:
 			menu._depth_open = scene == "magazine-depth"
 			if scene.begins_with("background-actions"):
 				menu.section = 1
-				menu._expanded_photo_group = Menu.PHOTO_BACKGROUND_GROUP
+				menu._expanded_photo_group = Menu.PHOTO_PICTURE_GROUP
 			menu.refresh()
 			if scene == "magazine-depth":
 				var rail: Rect2 = menu._buttons.filter(func(b): return b.target == Menu.DEPTH)[0].rect

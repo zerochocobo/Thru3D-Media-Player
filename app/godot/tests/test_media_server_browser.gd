@@ -22,7 +22,9 @@ func check_favorite_face(menu: Node, selected: bool, enabled: bool = true) -> vo
 	var icon: MeshInstance3D = button.node.get_child(1)
 	check(button.enabled == enabled, "favorite input follows pending request")
 	check(icon.material_override.albedo_texture == menu.Icons.texture("heart_filled" if selected else "heart"), "confirmed favorite selects filled or outline heart")
-	check((icon.material_override.albedo_color == menu.server_browser.gallery.FAVORITE_COLOR) == selected, "favorite heart visibly changes color")
+	# Under the ray the red moves towards the text colour as far as the hover fill asks.
+	var ink: Color = icon.material_override.albedo_color
+	check((icon.get_meta("rest_ink", [ink])[0] == menu.server_browser.gallery.FAVORITE_COLOR) == selected and (ink.r > ink.g * 1.2) == selected, "favorite heart visibly changes color")
 	check(button.node.get_children().any(func(node): return node is Label3D and node.text == "Favorited") == selected, "favorite caption follows confirmed state")
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")

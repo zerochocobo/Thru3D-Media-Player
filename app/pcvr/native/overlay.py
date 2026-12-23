@@ -8,6 +8,10 @@ import sys
 import tracks
 import gpu
 import network
+import demux
+import stereo_hook
+import opening
+import picture_gl
 
 
 def patch(src, name, edits):
@@ -182,6 +186,10 @@ def main(src):
 
     gpu.apply(src, patch)
     network.apply(src, patch)
+    demux.apply(src, patch)
+    stereo_hook.apply(src, patch)
+    opening.apply(src, patch)
+    picture_gl.apply(src, patch)
 
 
 if __name__ == "__main__":

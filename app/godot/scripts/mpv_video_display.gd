@@ -157,6 +157,7 @@ var auto_depth := false # This file's conversion choice, retained while changing
 const Auto3D := preload("res://scripts/video_auto_3d.gd")
 var default_auto_depth := false # Seeds normal opens and eligible ephemeral casts.
 var _default_depth_pending := false # Wait for decoded dimensions even with a known flat layout.
+var depth_sweep := true # DepthSweep: a switch by hand sweeps the 3D picture in.
 var _depth_manual := false # Only an explicit per-file On can bypass the automatic size limit.
 const LastMode := preload("res://scripts/video_mode_default.gd")
 signal last_mode_changed(mode: Dictionary)
@@ -368,11 +369,30 @@ var picture_memory := PictureMemory.new()
 var picture_defaults := picture_memory.load_defaults(ConfigFile.new())
 var picture_source := "default"
 var picture_open_id := 0
-## Carries the last look across restarts; empty when cleared. Never the file it came from.
-signal last_picture_changed(picture: Dictionary, network: bool)
-var reuse_last_picture := false
-var _last_picture := {}
-var _last_picture_network := false
+## Browser handoffs share a look across sites, never a URL or an individual file record.
+class PictureReuse:
+	var section: String
+	var enabled := false
+	var picture := {}
+	var network := false
+
+	func _init(name: String) -> void:
+		section = name
+
+	func store(settings: ConfigFile) -> void:
+		settings.set_value(section, "reuse_last_picture", enabled)
+		if not picture.is_empty():
+			settings.set_value(section, "last_picture", {"picture": picture.duplicate(true), "network": network})
+		elif settings.has_section_key(section, "last_picture"):
+			settings.erase_section_key(section, "last_picture")
+
+signal picture_reuse_changed(preference: PictureReuse)
+var _video_reuse := PictureReuse.new("video")
+var _web_reuse := PictureReuse.new("web")
+var _picture_reuse: PictureReuse:
+	get: return _web_reuse if _web_handoff else _video_reuse
+var reuse_last_picture: bool:
+	get: return _picture_reuse.enabled
 var _picture_committed := {}
 var _picture_eligible := false
 var _picture_pending := true
@@ -471,6 +491,8 @@ var _shown_uri := ""
 ## Seconds buffered at the wanted spot below which an output wait with no bytes is the source's fault.
 const READ_STALL_CACHE_SECONDS := 1.0
 var _waiting_first := false
+var parked := false
+var exact_start := false # opens made while set begin at their very position, not the keyframe before it
 const StallWatch := preload("res://scripts/playback_stall_watch.gd")
 var _stall_watch := StallWatch.new()
 ## Files whose hardware decoder froze twice at the same spot in this run (4 frames of a 720p
@@ -572,6 +594,7 @@ var _hdr_blocked_uri := ""
 var _layer_generation := 0 # video_layer.generation the layer session's surface belongs to
 ## A seek on the layer: its surface keeps the last frame, so it stays shown until the target arrives.
 var _layer_seek_hold := false
+var _layer_surface_size := Vector2(VideoLayer.SURFACE_SIZE, VideoLayer.SURFACE_SIZE)
 ## A held seek stick shows each landed frame still; playback resumes with the release.
 var _scrub_hold := false
 var _hole_material: ShaderMaterial
@@ -652,6 +675,15 @@ const FISHEYE_SLOW_SECONDS := 5
 ## a few frames a second at 4K and above. Name it once per file instead of a silent stutter.
 const SOFTWARE_DECODE_NOTICE_PIXELS := 6000000
 const SOFTWARE_DECODE_NOTICE_MS := 8000
+## An Insta360 original this headset plays as the camera's small preview beside it.
+const INSTA360_PREVIEW_NOTICE := "Playing the camera's low-resolution preview: the original cannot be played directly here"
+const INSTA360_LENS_NOTICE := "Playing the camera's low-resolution preview: the other lens's file is missing from this folder"
+var _insta360_named := false
+var _insta360_notice_uri := ""
+var _insta360_notice := ""
+var _insta360_notice_until := 0
+## Hold an Insta360 recording still by the camera's recorded attitude (native/mpv/insv).
+var insta360_steady := true
 var _software_notice_uri := ""
 var _software_notice_until := 0
 const WEB_DECODER_RETRIES := 5
@@ -683,6 +715,27 @@ var _upscale_checked_ms := 0
 
 func _init() -> void:
 	add_child(danmaku)
+
+## What a first 2D to 3D or AI passthrough draws in the eye buffers, for the shader warm-up: the plain pair shader and
+## the full one. On a fresh install they compiled after the tap and stopped the picture for seconds (2026-12-23).
+func shader_samples() -> Node3D:
+	var samples := Node3D.new()
+	samples.name = "PlaybackShaderSamples"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.02, 0.02)
+	for alpha in [false, true]:
+		var sample := MeshInstance3D.new()
+		sample.name = "AlphaVideo" if alpha else "PlainVideo"
+		sample.mesh = quad
+		var look := ShaderMaterial.new()
+		look.shader = Binding.PAIR_SHADER
+		look.set_shader_parameter("plain_fast_path", true)
+		look.set_shader_parameter("sharpness", 0.0)
+		look.set_shader_parameter("alpha_enabled", alpha)
+		look.shader = Binding._draw_shader(look, Binding.PAIR_SHADER)
+		sample.material_override = look
+		samples.add_child(sample)
+	return samples
 
 func _ready() -> void:
 	danmaku.status_changed.connect(changed.emit)
@@ -1015,7 +1068,7 @@ func open_library(uri: String, title: String, metadata: Dictionary = {}, from_st
 		opened = open_recent(uri, from_start, metadata)
 	else:
 		requested_play = true
-		opened = open_local(uri, title, 0, true, false, "", metadata)
+		opened = open_local(uri, title, 0 if from_start else _resume(uri), true, false, "", metadata)
 	if opened and RecentFiles.valid_cover(cover): _library_cover = cover
 	return opened
 
@@ -1125,6 +1178,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_capture_preference_exists = not saved.is_empty()
 	# Alpha-packed and Alpha-wanted files say so in their names (PTMediaServer / DeoVR markers).
 	_layout_basename = basename if not basename.is_empty() else (title if not title.is_empty() else MediaUri.filename(uri))
+	_insta360_named = Naming.insta360(uri) or Naming.insta360(_layout_basename)
 	var stated := Naming.from_metadata(_layout_basename, metadata)
 	if uri.begins_with("medialib://"): stated.erase("alpha")
 	# A transient transport marker is not a recognized video format.
@@ -1227,7 +1281,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	local_uri = uri
 	if not pip.reopening:
 		_stall_watch.forget()
-		_open_picture(uri, restore_mode and cast_token == 0 and not _web_handoff and not metadata.get("external_temporary", false),
+		_open_picture(uri, restore_mode and cast_token == 0 and not metadata.get("external_temporary", false),
 			OS.is_debug_build() and bool(metadata.get("picture_diagnostic", false)))
 		var chroma_eligible: bool = restore_mode and cast_token == 0 and not _web_handoff and not bool(metadata.get("external_temporary", false)) \
 			and not bool(metadata.get("web_fullscreen", false)) and _stream_projection.is_empty() and not alpha
@@ -1266,7 +1320,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if depth_requested and OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		Engine.get_singleton("QuestPlayer").warm_depth()
 	# A paused web handoff can resume between distant HLS keyframes.
-	_last_seek_mode = SeekPolicy.EXACT if _web_handoff and start_ms > 0 and metadata.get("web_handoff_exact_start", false) else SeekPolicy.normalize(seek_mode)
+	_last_seek_mode = SeekPolicy.EXACT if exact_start or _web_handoff and start_ms > 0 and metadata.get("web_handoff_exact_start", false) else SeekPolicy.normalize(seek_mode)
 	# The cover comes from a displayed frame (never a second decoder). The layer has none to read, so a
 	# layer session leaves it to the next eye-buffer session (Alpha, 3D, effects) instead of switching.
 	# A disc menu draws its buttons over the eye-buffer picture; it is not a detour to return from.
@@ -1314,6 +1368,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		frame_sequential = false
 	if PlatformMethods.supports(platform, "set_mpv_frame_sequential"):
 		platform.set_mpv_frame_sequential(frame_sequential)
+	if PlatformMethods.supports(platform, "set_mpv_insv_steady"): platform.set_mpv_insv_steady(insta360_steady)
 	# Remembered from an earlier run: the layer session then draws both decoder views from its first frame.
 	if bool(mode_memory.lookup(uri).get("multiview", false)) and PlatformMethods.supports(platform, "set_mpv_multiview"):
 		platform.set_mpv_multiview(uri)
@@ -1326,6 +1381,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	var id: int = platform.open_mpv_video(uri, maxi(start_ms, 0), stereo_sbs, profile, alpha_requested, true, depth_requested,
 		stereo_sbs and top_bottom, _last_seek_mode == SeekPolicy.EXACT)
 	media.begin(id)
+	_layer_surface_size = Vector2(VideoLayer.SURFACE_SIZE, VideoLayer.SURFACE_SIZE)
 	if id > 0:
 		chroma.bind_session(uri, id)
 	else:
@@ -1396,7 +1452,25 @@ func _unbind() -> void:
 	if caption:
 		caption.visible = false
 
+## Another player shows this film now: its decoder goes (a second 8K one costs this app its place in
+## memory), the file and every choice stay for unpark().
+func park() -> void:
+	if parked or not platform or media.session_id <= 0: return
+	parked = true
+	_update_layer()
+	platform.close_mpv_video(media.session_id)
+
+func unpark(position_ms: int, playing: bool) -> void:
+	if not parked: return
+	parked = false
+	exact_start = true
+	_reopen_at(position_ms, _layer_session or _layer_requested, "unpark", false)
+	exact_start = false
+	requested_play = playing
+	changed.emit()
+
 func close_video() -> void:
+	parked = false
 	danmaku.close()
 	network.finish()
 	_read_hold = false # the hold belongs to the session that is closing
@@ -1550,7 +1624,11 @@ func clear_history() -> void:
 		Log.record("recent_file_save_failed", {"error": recent_files.last_error})
 	_history_started = false
 
+## A file that comes with its own position, whatever the history says: {"uri", "position_ms"}.
+var resume_override := {}
+
 func _resume(uri: String) -> int:
+	if resume_override.get("uri", "") == uri: return int(resume_override.position_ms)
 	return recent_files.resume_position(uri) if history_enabled else 0
 
 func discard_history_thumbnail() -> void:
@@ -1661,6 +1739,13 @@ func _start_seek_freeze() -> bool:
 
 func _is_frozen() -> bool:
 	return int(_binding.ticket.get("frozen_frame_id", 0)) > 0
+
+## The pixels of the surface the video layer shows. A seek keeps the surface but starts a session that has not
+## reported it yet: the nominal size would be a rectangle outside a smaller surface, which hides the layer.
+func layer_surface_size() -> Vector2:
+	var reported := Vector2(float(media.playback.get("layer_surface_width", 0.0)), float(media.playback.get("layer_surface_height", 0.0)))
+	if reported.x > 0.0 and reported.y > 0.0: _layer_surface_size = reported
+	return _layer_surface_size
 
 ## The displayed picture outlives its decoder session during a seek. Include
 ## the time spent copying it, but never report a hold after a failed capture.
@@ -3469,15 +3554,15 @@ func cycle_profile() -> void:
 	changed.emit()
 
 func active_mirror() -> Vector2i:
-	if geometry != Geometry.Geometry.FLAT or disc.menu_session: return Vector2i.ZERO
+	if disc.menu_session: return Vector2i.ZERO
 	return Vector2i(int(mirror_horizontal), int(mirror_vertical))
 
 func set_picture_mirror(axes: Vector2i) -> void:
-	if local_uri.is_empty() or geometry != Geometry.Geometry.FLAT or disc.menu_session: return
+	if local_uri.is_empty() or disc.menu_session: return
 	if axes.clampi(0, 1) != axes or axes == active_mirror(): return
 	mirror_horizontal = axes.x != 0
 	mirror_vertical = axes.y != 0
-	if black_bars.automatic and not black_bars.manual:
+	if geometry == Geometry.Geometry.FLAT and black_bars.automatic and not black_bars.manual:
 		black_bars.reset_tracking(true)
 		_apply_geometry()
 	_apply_stereo_view()
@@ -3686,6 +3771,9 @@ func _complete_source_layout() -> void:
 		_apply_geometry()
 		return
 	if _layout_pending == null and not _default_depth_pending: return
+	# Found in the file where the listed title did not say so (a media server's item).
+	if bool(media.format.get("insv", false)) and _layout_pending is Dictionary and not _layout_pending.has("geometry"):
+		_layout_pending = {"geometry": Geometry.Geometry.EQUIRECT_360, "stereo": false}
 	var width := int(media.format.width)
 	var height := int(media.format.height)
 	var revise := false
@@ -3974,6 +4062,13 @@ func _present_pending() -> void:
 		"pixel_aspect": par if is_finite(par) and par > 0.0 and par <= 16.0 else 1.0,
 		"stereo_mode": str(claimed.get("stereo_mode", "")), "unapplied_rotation_degrees": 0,
 		"source_rotation_degrees": int(claimed.get("source_rotation_degrees", claimed.get("surface_rotation_degrees", 0)))}
+	if bool(claimed.get("insv", false)):
+		media.format.merge({"insv": true, "insv_steady": bool(claimed.get("insv_steady", false)),
+			"source_width": int(claimed.get("source_width", 0)), "source_height": int(claimed.get("source_height", 0))})
+		if bool(claimed.get("insv_preview", false)) and _insta360_notice_uri != local_uri:
+			_insta360_notice_uri = local_uri
+			_insta360_notice = INSTA360_LENS_NOTICE if bool(claimed.get("insv_lens_missing", false)) else INSTA360_PREVIEW_NOTICE
+			_insta360_notice_until = Time.get_ticks_msec() + SOFTWARE_DECODE_NOTICE_MS
 	_accept_source_rotation(int(media.format.source_rotation_degrees))
 	_rvm_alpha = bool(claimed.alpha_requested) and bool(claimed.inference_ran)
 	depth_enabled = bool(claimed.get("depth_requested", false)) and bool(claimed.get("depth_ran", false))
@@ -4250,6 +4345,7 @@ func _check_playback_timeout(now_ms: int) -> void:
 		_check_playback_stall(now_ms)
 		return
 	var id: int = media.session_id
+	_refresh_loading_status()
 	var reading := _wait_timeout_reading(now_ms)
 	if code == "MPV_OUTPUT_TIMEOUT" and _read_stalled(reading): code = "MPV_READ_STALL"
 	# 38 s without the drive answering, reported as a video output problem.
@@ -4265,7 +4361,8 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
 		"seek_render_retries": media.playback.get("seek_render_retries", 0),
 		"frame_path": _frame_path()}.merged(reading))
-	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "resolving" if code == "MPV_CLOUD_TIMEOUT" else "reading"}))
+	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "resolving" if code == "MPV_CLOUD_TIMEOUT" else "reading",
+		"read_wait": _read_wait(reading)}))
 	if platform: platform.close_mpv_video(id)
 
 ## The picture waits for data its source keeps refusing (403 to every read after a jump, then
@@ -4355,6 +4452,37 @@ func _wait_timeout_reading(now_ms: int) -> Dictionary:
 	if origin is Dictionary and not origin.is_empty(): reading["read"] = origin
 	return reading
 
+## The loading status is only polled while a film opens or MPV says it buffers; a report of a wait
+## that ended otherwise would describe the opening.
+func _refresh_loading_status() -> void:
+	if not PlatformMethods.supports(platform, "get_mpv_loading_status"): return
+	var status: Variant = JSON.parse_string(platform.get_mpv_loading_status(media.session_id))
+	if status is Dictionary: _loading_status = status
+
+const READ_WAIT_COUNTS := ["origin_status", "origin_failures", "origin_requests", "origin_waiting", "origin_reading", "origin_idle_ms",
+	"origin_request_age_ms", "origin_body_retries", "origin_timeout_retries", "origin_busy_waits", "proxy_failed", "proxy_failed_in_row", "proxy_failed_status"]
+
+## What the source was doing when the data did not come (53ACATYW: 115 sent nothing for 30 s after a jump,
+## and the report held the code alone): its last answer, how long it has been silent, and the failure the
+## player's proxy still holds. Counts and fixed labels, never an address or a name.
+func _read_wait(reading: Dictionary) -> Dictionary:
+	var result := {}
+	for field in ["cache_seconds", "bytes_per_second"]:
+		if reading.has(field): result[field] = reading[field]
+	var read: Variant = reading.get("read", {})
+	if read is Dictionary:
+		for field in READ_WAIT_COUNTS:
+			if read.has(field): result[field] = read[field]
+	var held: Variant = _loading_status.get("failure")
+	if held is Dictionary:
+		for field in ["reason", "source_code", "exception_type", "http_status"]:
+			if not str(held.get(field, "")) in ["", "0"]: result["failure_" + field] = held[field]
+		var cloud: Variant = held.get("cloud")
+		if cloud is Dictionary:
+			for field in ["provider", "step", "error", "provider_connections"]:
+				if not str(cloud.get(field, "")).is_empty(): result["cloud_" + field] = str(cloud[field])
+	return result
+
 ## Sound can keep playing while the picture and MPV's clock stand still (decoder or audio-clock
 ## stall). Reopen once at the shown position, keeping every choice, instead of freezing for good.
 func _check_playback_stall(now_ms: int) -> void:
@@ -4383,7 +4511,11 @@ func _check_playback_stall(now_ms: int) -> void:
 		if now_ms - int(_starved_stall[2]) < OUTPUT_TIMEOUT_MS: return
 		_starved_stall = [0, 0, 0]
 		var starved: int = media.session_id
-		_on_error(starved, JSON.stringify({"code": "MPV_BUFFER_TIMEOUT", "stage": "reading"}))
+		_refresh_loading_status()
+		var starving := _wait_timeout_reading(now_ms)
+		DiagnosticLog.record("mpv_wait_timeout", {"code": "MPV_BUFFER_TIMEOUT", "session_id": starved, "state": media.state,
+			"frames": media.frame_counter, "waiting_first": _waiting_first}.merged(starving))
+		_on_error(starved, JSON.stringify({"code": "MPV_BUFFER_TIMEOUT", "stage": "reading", "read_wait": _read_wait(starving)}))
 		if platform: platform.close_mpv_video(starved)
 		return
 	if verdict == StallWatch.STUCK and _silent_from_ms >= 0 and local_uri == _silent_uri:
@@ -4476,6 +4608,7 @@ func hud_caption() -> String:
 	if _software_notice_uri == local_uri and Time.get_ticks_msec() < _software_notice_until and software_decode_limited():
 		return I18n.t("Hardware decoding unavailable for %s · playback may stutter") % ("%d×%d" % [int(media.format.width), int(media.format.height)])
 	if Time.get_ticks_msec() < _silent_notice_until and silent_output(): return I18n.t(SILENT_NOTICE)
+	if _insta360_notice_uri == local_uri and Time.get_ticks_msec() < _insta360_notice_until: return I18n.t(_insta360_notice)
 	return listening.status_caption(listening.playback_position(control.display_position_ms() / 1000.0 - audio_delay))
 
 func library_preview_idle() -> bool:
@@ -5486,7 +5619,7 @@ func _process_frame(_delta: float) -> void:
 			narration.apply()
 			_update_layer()
 			return
-	mode_transition.poll()
+	mode_transition.poll(_delta)
 	system_volume.poll()
 	narration.apply()
 	listening.tick()
@@ -5702,7 +5835,13 @@ func _tick_autofocus(delta: float) -> void:
 		moved = autofocus.distance > 0.0
 		autofocus.reset()
 	else:
-		moved = autofocus.tick(platform, media.session_id, frame, _picture_direction(panel.global_basis.orthonormalized().inverse() * -view_camera.global_basis.z),
+		# Measure the unflipped source at the reflected gaze point. Its original
+		# disparity already includes the sign restored by exchanging views.
+		var gaze := _picture_direction(panel.global_basis.orthonormalized().inverse() * -view_camera.global_basis.z)
+		var mirror := active_mirror()
+		if mirror.x: gaze.x = -gaze.x
+		if mirror.y: gaze.y = -gaze.y
+		moved = autofocus.tick(platform, media.session_id, frame, gaze,
 			span, top_bottom, swap_eyes, stereo_offset_uv().x, ProjectedSubtitles.runtime_ipd(), delta, lens)
 	# Size follows the eye axis every frame even with focus off.
 	if (stereo_focus_mode != Focus.OFF or space_locked_view() or stereo_size != 0) and geometry != Geometry.Geometry.FLAT: _apply_stereo_focus()
@@ -5800,8 +5939,14 @@ func _fisheye_window(span: Vector2) -> Array:
 	if inside < 0.0: return [0.5, 0.5, 0.0, 0.0]
 	var hit := from + along * (sqrt(inside) - toward)
 	var reach := deg_to_rad(FISHEYE_WINDOW_DEGREES)
-	return [snappedf(0.5 + atan2(hit.x, -hit.z) / span.x, 0.002), snappedf(0.5 - asin(clampf(hit.y / SPHERE_RADIUS, -1.0, 1.0)) / span.y, 0.002),
-		reach / span.x, reach / span.y]
+	var at := Vector2(0.5 + atan2(hit.x, -hit.z) / span.x, 0.5 - asin(clampf(hit.y / SPHERE_RADIUS, -1.0, 1.0)) / span.y)
+	at = _source_focus(at).snapped(Vector2(0.002, 0.002))
+	return [at.x, at.y, reach / span.x, reach / span.y]
+
+## Sharpen the source region seen through the mirrored layer.
+func _source_focus(at: Vector2) -> Vector2:
+	var mirror := active_mirror()
+	return Vector2(1.0 - at.x if mirror.x else at.x, 1.0 - at.y if mirror.y else at.y)
 
 func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var ticket := _binding.ticket
@@ -6055,7 +6200,21 @@ func _layer_return_key() -> String:
 ## (XR_FB_composition_layer_alpha_blend). Without that blend the video layer would show uncut, so
 ## Alpha uses the eye buffers instead.
 func _layer_alpha() -> bool:
-	return not alpha_over_scenery and not portrait_requested() and _layer_alpha_allowed and video_layer != null and video_layer.alpha_blend
+	return not insta360_recording() and not alpha_over_scenery and not portrait_requested() and _layer_alpha_allowed and video_layer != null and video_layer.alpha_blend
+
+## An Insta360 recording: the backend draws its panorama where the layer copy would do the picture
+## settings' work, so the mode and Alpha's mask on the layer are not available to it.
+func insta360_recording() -> bool:
+	return _insta360_named or bool(media.format.get("insv", false))
+
+func set_insta360_steady(enabled: bool) -> void:
+	if insta360_steady == enabled: return
+	insta360_steady = enabled
+	if not bool(media.format.get("insv_steady", false)) or not PlatformMethods.supports(platform, "set_mpv_insv_steady"): return
+	platform.set_mpv_insv_steady(enabled)
+	# A paused picture is drawn again by decoding it again.
+	if not requested_play and media.state in ["paused", "ended"]: seek_absolute(control.display_position_ms(), SeekPolicy.EXACT)
+	changed.emit()
 
 ## Short code for the FPS overlay: why playback is in the eye buffers ("" when on the layer).
 func layer_block_reason() -> String:
@@ -6380,11 +6539,12 @@ var _copy_picture := PackedFloat32Array()
 var _copy_focus := []
 
 func load_picture_preferences(settings: ConfigFile) -> void:
-	reuse_last_picture = bool(settings.get_value("video", "reuse_last_picture", false))
-	var stored: Variant = settings.get_value("video", "last_picture", {})
-	if reuse_last_picture and stored is Dictionary:
-		_last_picture = picture_memory.clean(stored.get("picture"))
-		_last_picture_network = bool(stored.get("network", false))
+	for preference in [_video_reuse, _web_reuse]:
+		preference.enabled = bool(settings.get_value(preference.section, "reuse_last_picture", false))
+		var stored: Variant = settings.get_value(preference.section, "last_picture", {})
+		if not preference.enabled or not stored is Dictionary: stored = {}
+		preference.picture = picture_memory.clean(stored.get("picture"))
+		preference.network = preference == _web_reuse or bool(stored.get("network", false))
 	_apply_picture(picture_defaults)
 
 func picture_snapshot() -> Dictionary:
@@ -6416,41 +6576,45 @@ func _apply_picture(picture: Dictionary) -> void:
 
 func _open_picture(uri: String, eligible: bool, diagnostic: bool = false) -> void:
 	picture_open_id += 1
-	_picture_eligible = eligible and not ModeMemory.key_for(uri).is_empty()
+	_picture_eligible = not _web_handoff and eligible and not ModeMemory.key_for(uri).is_empty()
 	_picture_pending = true
 	_picture_edited = false
 	var saved := picture_memory.lookup(uri) if _picture_can_remember() else {}
-	var inherited := reuse_last_picture and _picture_can_inherit() and not _last_picture.is_empty()
+	var inherited := reuse_last_picture and _picture_can_inherit() and not _picture_reuse.picture.is_empty()
 	picture_source = "file" if not saved.is_empty() else "last" if inherited else "default"
 	if not diagnostic:
-		_apply_picture(saved if picture_source == "file" else _last_picture if inherited else picture_defaults)
+		_apply_picture(saved if picture_source == "file" else _picture_reuse.picture if inherited else picture_defaults)
 	_picture_committed = picture_snapshot()
 
 func _picture_can_remember() -> bool:
 	return _picture_eligible and ModeMemory.Privacy.settings_allowed(local_uri)
 
 func _picture_can_inherit() -> bool:
-	return _picture_eligible
+	return _picture_eligible or (_web_handoff and cast_token == 0)
 
 func _remember_last_picture() -> void:
-	if not reuse_last_picture or not _picture_can_inherit() or _picture_pending or not media.accepts(media.session_id): return
-	var network := not ModeMemory.Privacy.is_local(local_uri)
-	var changed_look := _last_picture != _picture_committed or _last_picture_network != network
-	_last_picture = _picture_committed.duplicate(true)
-	_last_picture_network = network
-	if changed_look: last_picture_changed.emit(_last_picture.duplicate(true), network)
+	if reuse_last_picture and _capture_last_picture(): picture_reuse_changed.emit(_picture_reuse)
+
+func _capture_last_picture() -> bool:
+	if not _picture_can_inherit() or _picture_pending or not media.accepts(media.session_id): return false
+	var network := _web_handoff or not ModeMemory.Privacy.is_local(local_uri)
+	if _picture_reuse.picture == _picture_committed and _picture_reuse.network == network: return false
+	_picture_reuse.picture = _picture_committed.duplicate(true)
+	_picture_reuse.network = network
+	return true
 
 func clear_last_picture(network_only: bool = false) -> void:
-	if network_only and not _last_picture_network: return
-	var had := not _last_picture.is_empty()
-	_last_picture.clear()
-	_last_picture_network = false
-	if had: last_picture_changed.emit({}, false)
+	for preference in [_video_reuse, _web_reuse]:
+		if preference.picture.is_empty() or (network_only and not preference.network): continue
+		preference.picture = {}
+		picture_reuse_changed.emit(preference)
 
 func set_reuse_last_picture(enabled: bool) -> void:
-	reuse_last_picture = enabled
-	if enabled: _remember_last_picture()
-	else: clear_last_picture()
+	if reuse_last_picture == enabled: return
+	_picture_reuse.enabled = enabled
+	if enabled: _capture_last_picture()
+	else: _picture_reuse.picture = {}
+	picture_reuse_changed.emit(_picture_reuse)
 
 func preview_picture(key: String, value: Variant) -> void:
 	if not PictureMemory.is_adjustment(key): return
@@ -6522,6 +6686,7 @@ func set_picture_quality(enabled: bool) -> void:
 func picture_quality_blocker() -> String:
 	if picture_quality_available(): return ""
 	if chroma.wanted(): return "chroma"
+	if insta360_recording(): return "source"
 	if alpha_requested and _layer_alpha() and alpha_copy_packed: return "alpha_memory"
 	if alpha_requested and not _eye_quality_possible():
 		# A plugin without the eye buffers' draw carries the mode under Alpha only on the layer: say what keeps it off there.
@@ -6664,7 +6829,7 @@ func picture_quality_available(uri: String = "") -> bool:
 	if not _layer_session and _feather_needs_eye_buffer() and not _eye_quality_possible(): return false
 	return picture_quality_supported() and (not alpha_requested or (not alpha_copy_packed if _layer_alpha() else _eye_quality_possible())) \
 		and (not depth_requested or (_eye_quality_possible() and PlatformMethods.supports(platform, "enhance_layer_texture"))) \
-		and not packed_file and not chroma.wanted() \
+		and not packed_file and not chroma.wanted() and not insta360_recording() \
 		and (geometry != Geometry.Geometry.FISHEYE or _fisheye_quality_possible()) and (uri.is_empty() or (uri != _quality_refused_uri \
 		and (uri != _layer_blocked_uri or PlatformMethods.supports(platform, "enhance_layer_texture"))))
 
@@ -6771,9 +6936,6 @@ func _sync_copy_focus() -> void:
 		if along.z > -0.0001: return
 		var hit := from + along * (-from.z / along.z)
 		at = Vector2(hit.x / _flat.size.x + 0.5, 0.5 - hit.y / _flat.size.y)
-		var mirror := active_mirror()
-		if mirror.x != 0: at.x = 1.0 - at.x
-		if mirror.y != 0: at.y = 1.0 - at.y
 		per_degree = Vector2.ONE * absf(from.z) * tan(deg_to_rad(1.0)) / _flat.size
 	else:
 		# The picture sphere is not centred on the head once zoomed or moved: where the gaze meets it.
@@ -6784,6 +6946,7 @@ func _sync_copy_focus() -> void:
 		var span := TAU if geometry == Geometry.Geometry.EQUIRECT_360 else PI
 		at = Vector2(0.5 + atan2(hit.x, -hit.z) / span, 0.5 - asin(clampf(hit.y / SPHERE_RADIUS, -1.0, 1.0)) / PI)
 		per_degree = Vector2(deg_to_rad(1.0) / span, 1.0 / 180.0)
+	at = _source_focus(at)
 	var layout := (2 if top_bottom else 1) if stereo_sbs else 0
 	var wraps := geometry == Geometry.Geometry.EQUIRECT_360
 	var sent := [at.snapped(Vector2(0.002, 0.002)), per_degree, layout, wraps]
@@ -6893,6 +7056,12 @@ func _update_layer() -> void:
 		video_layer.hide(self); video_layer_shown = false; panel.visible = false
 		_subtitle_on_layer = false; _flat_subtitle_on_layer = false; _sync_subtitle_surface()
 		return
+	if parked:
+		# Quest rejects every frame that holds a layer whose decoder has gone. The session then never
+		# becomes visible again, so the film would wait for a focus that cannot come.
+		video_layer.hide(self); video_layer_shown = false
+		_subtitle_on_layer = false; _flat_subtitle_on_layer = false; _sync_subtitle_surface()
+		return
 	_sync_picture_lock()
 	var layer_settled: bool = _layer_session and media.accepts(media.session_id) and media.frame_counter > 0 \
 		and media.state != "failed" and _pending_revision.is_empty()
@@ -6938,8 +7107,7 @@ func _update_layer() -> void:
 		return
 	var origin := _origin()
 	if _layer_seek_hold and not _waiting_first: _layer_seek_hold = false
-	var layer_size := Vector2(float(media.playback.get("layer_surface_width", VideoLayer.SURFACE_SIZE)), \
-		float(media.playback.get("layer_surface_height", VideoLayer.SURFACE_SIZE)))
+	var layer_size := layer_surface_size()
 	var previous_processed := _processed_picture
 	if pip.compositor.alpha_picture(): _sync_eye_quality() # Alpha's own picture is drawn from the enhanced frame
 	_processed_picture = pip.compositor.prepare_main() if origin != null else false

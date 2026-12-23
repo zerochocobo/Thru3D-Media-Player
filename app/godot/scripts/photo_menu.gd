@@ -179,8 +179,8 @@ func _press_quick_icon(hand: String, target: int) -> bool:
 		_icon_tap.clear(); return false
 	return super._press_quick_icon(hand,target)
 
-func _photo_mode_option(target: int, title: String, y: float, selected: bool) -> void:
-	_button(target,title,Vector2(DEPTH_X,y),Vector2(.29,.065))
+func _photo_mode_option(target: int, title: String, at: Vector2, selected: bool) -> void:
+	_button(target,title,at,Vector2(.29,.065))
 	var button: Dictionary=_buttons.back()
 	button.base_color=SELECTED if selected else TILE
 	button["photo_mode_selected"]=selected
@@ -194,11 +194,16 @@ func _photo_mode_option(target: int, title: String, y: float, selected: bool) ->
 		var dot:=_quad(Vector2(.012,.012),Vector3(0,0,.002),ACCENT,15)
 		dot.material_override.set_shader_parameter("corner_radius",.006); inside.add_child(dot)
 
-func _draw_photo_modes(centre: float) -> void:
-	var panel:=_quad(Vector2(.32,.21),Vector3(DEPTH_X,centre,.001),Color(PANEL,1),10)
+func _photo_modes_at(alone: bool) -> Vector2:
+	return Vector2(DEPTH_X, .18 if alone else _depth_span().y+.21)
+
+func _draw_photo_modes(alone: bool) -> void:
+	var centre:=_photo_modes_at(alone)
+	var panel:=_quad(Vector2(.32,.21),Vector3(centre.x,centre.y,.001),Color(PANEL,1),10)
+	if cards.on(): panel.material_override.set_shader_parameter("corner_radius",.045)
 	add_child(panel); _decorations.append(panel); _block_rays(panel,panel.mesh.size)
-	_photo_mode_option(PHOTO_SPATIAL,I18n.t("Spatial stereo"),centre+.045,_spatial_mode())
-	_photo_mode_option(PHOTO_STATIC,I18n.t("Static 3D"),centre-.045,not _spatial_mode())
+	_photo_mode_option(PHOTO_SPATIAL,I18n.t("Spatial stereo"),centre+Vector2(0,.045),_spatial_mode())
+	_photo_mode_option(PHOTO_STATIC,I18n.t("Static 3D"),centre-Vector2(0,.045),not _spatial_mode())
 
 func _draw_depth() -> void:
 	var native: bool=_state.get("native_stereo",false)
@@ -206,12 +211,12 @@ func _draw_depth() -> void:
 	if not native and not _spatial_mode():
 		super._draw_depth()
 		var before:=get_children()
-		_draw_photo_modes(_depth_span().y+.21)
+		_draw_photo_modes(false)
 		_raise_quick_popup(before)
 		return
 	# Native stereo always keeps its captured depth; spatial relief also has no adjustable rail.
 	var before:=get_children()
-	_draw_photo_modes(.18)
+	_draw_photo_modes(true)
 	_raise_quick_popup(before)
 
 func _reset_navigation() -> void:
@@ -376,7 +381,7 @@ func _draw_bar() -> void:
 	var portrait: bool = _state.get("portrait_requested",false)
 	var swapping: bool = _state.get("gallery_swapping", false)
 	if not _state.get("archive_mode", false): _glyph(PHOTO_GALLERY, "images", Vector2(-0.535, 0.025), 0.075, _state.get("count", 0) > 0, I18n.t("Images"))
-	_sample_control(PHOTO_INSPECT, "zoom", Vector2(-0.43, 0.025), 0.075, has and not portrait, _inspect_tip())
+	_glyph(PHOTO_INSPECT, "zoom", Vector2(-0.43, 0.025), 0.075, has and not portrait, _inspect_tip())
 	_glyph(PHOTO_ADJUST, "adjust", Vector2(-0.325, 0.025), 0.075, has, I18n.t("Adjust image"))
 	var autoplay: bool = _state.get("autoplay_enabled", false)
 	_glyph(PHOTO_AUTOPLAY, "photo_autoplay", Vector2(-0.225, 0.025), 0.075,
@@ -392,11 +397,12 @@ func _draw_bar() -> void:
 		_label(counter, Vector3(0,-0.028,0.004),13)
 	else: _label(counter, Vector3(0, 0.025, 0.004), 16 if pages > 1 else 18)
 	_glyph(PHOTO_NEXT, "next", Vector2(0.14, 0.025), 0.085, _state.get("can_next", false) and not swapping, I18n.t("Next image"))
-	_glyph(PHOTO_PORTRAIT, "alpha", Vector2(0.23, 0.025), 0.075, portrait or _state.get("portrait_available",false), I18n.t("Exit portrait" if portrait else "Portrait passthrough"))
+	_sample_control(PHOTO_PORTRAIT, "alpha", Vector2(0.23, 0.025), 0.075, portrait or _state.get("portrait_available",false),
+		I18n.t("Exit portrait" if portrait else "Portrait passthrough"), I18n.t("Portrait passthrough"))
 	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
 	# A whole-sphere panorama in 360 projection converts too (photo_display.panorama_depth).
 	if int(_state.get("geometry", 0)) == 0 or _state.get("depth_panorama", false):
-		_sample_control(PHOTO_DEPTH, "depth", Vector2(DEPTH_X, 0.025), 0.075, _can_depth(), _depth_tip())
+		_sample_control(PHOTO_DEPTH, "depth", Vector2(DEPTH_X, 0.025), 0.075, _can_depth(), _depth_tip(), I18n.t("2D to 3D"))
 		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
 	_glyph(MODE, "view_mode", Vector2(0.41, 0.025), 0.075, has and not portrait, I18n.t("Image mode"))
 	_glyph(11, "settings", Vector2(0.5, 0.025), 0.075, has, I18n.t("Settings"))
@@ -489,13 +495,7 @@ func _settings_popup() -> bool:
 	if _adjustment == "bar_transparency": return true
 	return false
 
-func _slider_geometry() -> Dictionary:
-	if _adjustment == "photo_curve":
-		return {"title_x": -0.66, "title_size": TEXT_BODY, "value_x": -0.55, "value_size": TEXT_BODY,
-			"left": -0.47, "width": 1.02, "hit": 0.08, "height": 0.08, "thickness": 0.009,
-			"knob": 0.025, "reset_x": 0.66, "reset_size": 0.065}
-	return {"title_x": -0.66, "title_size": TEXT_BODY, "value_x": -0.06, "value_size": TEXT_BODY, "left": 0.03, "width": 0.6, "hit": 0.1,
-		"height": 0.08, "thickness": 0.009, "knob": 0.025, "reset_x": 0.715, "reset_size": 0.065}
+func _slider_geometry() -> Dictionary: return cards.slider(0.40)
 
 func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: float, geometry: Dictionary = {}) -> void:
 	super._adjustment_row(target, key, title, span, y, geometry)
@@ -510,52 +510,49 @@ func _adjustment_default(key: String) -> Variant:
 	return {"screen_distance": Photo.DEFAULT_DISTANCE, "screen_scale": 1.0,
 		"gallery_scale": 1.0, "inspect_magnification": Photo.DEFAULT_MAGNIFICATION, "edge_feather_strength": Photo.DEFAULT_EDGE_FEATHER}.get(key)
 
-func _draw_adjustments() -> void:
-	if _adjustment == "photo_curve":
-		_set_backdrop(Vector2(1.55, 0.40), Vector2(0, 0))
-		_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, 0.15), Vector2(0.09, 0.065), true, "up")
-		_button(CLOSE, "", Vector2(0.66, 0.15), Vector2(0.09, 0.065), true, "close")
-		_label(I18n.t("Screen curve"), Vector3(0, 0.15, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
-		_draw_curve_slider(-0.015, "")
-		_refresh_adjustments()
-		return
-	if _adjustment == "comic_translation":
-		_draw_translation_settings(); return
-	if _adjustment == "comic_voice":
-		_draw_comic_settings(); return
-	if _adjustment == "color_grade":
-		_draw_color_grade(); return
-	if _adjustment != "photo_view":
-		super._draw_adjustments()
-		return
-	if int(_state.get("layout", 0)) in [2, 3] and int(_state.get("gallery_focus", -1)) < 0:
-		var wall := int(_state.layout) == Photo.Gallery.Layout.WALL
-		_set_backdrop(Vector2(1.55, 0.645 if wall else 0.50), Vector2(0, -0.0725 if wall else 0.0))
-		_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, 0.19), Vector2(0.09, 0.065), true, "up")
-		_button(CLOSE, "", Vector2(0.66, 0.19), Vector2(0.09, 0.065), true, "close")
-		_label(I18n.t(Photo.Gallery.NAMES[int(_state.layout)]), Vector3(0, 0.19, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
-		_adjustment_row(450, "gallery_scale", "Image size", Vector3(Photo.Gallery.SCALE_LIMITS.x, Photo.Gallery.SCALE_LIMITS.y, 0.05), 0.02)
-		_adjustment_row(451, "gallery_distance", "Distance", Vector3(Photo.Gallery.DISTANCE_LIMITS.x, Photo.Gallery.DISTANCE_LIMITS.y, 0.1), -0.125)
-		if wall:
-			_adjustment_row(453, "edge_feather_strength", "Edge feather", Vector3(Photo.EDGE_FEATHER_LIMITS.x, Photo.EDGE_FEATHER_LIMITS.y, 0.05), -0.27)
-			_place_device_status(Vector2(0, -0.46))
-		_refresh_adjustments(); return
-	var spatial: bool = _state.get("has_image", false) and not _state.get("loading", false) and _state.get("native_stereo", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
-	var feather := int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE
-	var extra := 0.145 if feather else 0.0
-	var mirror_height := 0.145 if _state.get("can_mirror", false) else 0.0
-	_set_backdrop(Vector2(1.55, (0.74 if spatial else 0.64) + extra + mirror_height), Vector2(0, (-0.05 if spatial else 0.0) - (extra + mirror_height) * 0.5))
-	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, 0.25), Vector2(0.09, 0.065), true, "up")
-	_button(CLOSE, "", Vector2(0.66, 0.25), Vector2(0.09, 0.065), true, "close")
-	_label(I18n.t("Adjust image"), Vector3(0, 0.25, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
-	_adjustment_row(450, "screen_distance", "Distance", Vector3(Photo.PHOTO_DISTANCE_LIMITS.x, Photo.PHOTO_DISTANCE_LIMITS.y, 0.1), 0.10)
-	_adjustment_row(451, "screen_scale", "Image size", Vector3(Photo.PHOTO_SCALE_LIMITS.x, Photo.PHOTO_SCALE_LIMITS.y, 0.05), -0.045)
-	_adjustment_row(452, "inspect_magnification", "Magnification", Vector3(Photo.INSPECT_LIMITS.x, Photo.INSPECT_LIMITS.y, 0.1), -0.19)
+## Settings panels in place of the bar: the same frame, head and rows as the player's.
+func _photo_page(title: String, height: float, back: int = PHOTO_ADJUST_BACK) -> float:
+	height = maxf(height, PHOTO_SETTINGS_HEIGHT) # one frame for the tabs and the pages behind them
+	_set_backdrop(Vector2(POPUP_WIDTH, height), Vector2(0, PHOTO_PAGE_TOP - height / 2))
+	_round_backdrop()
+	cards.open(-0.51, 0.51, PHOTO_PAGE_ROW)
+	if not title.is_empty(): cards.header(I18n.t(title), PHOTO_PAGE_TOP - 0.055, CLOSE, back)
+	return PHOTO_PAGE_TOP - 0.11 - PHOTO_PAGE_ROW * 0.5
+
+func _round_backdrop() -> void:
+	if _modern_finish(): _backdrop.material_override.set_shader_parameter("corner_radius", 0.045)
+
+func _draw_photo_view_page() -> void:
+	var overview := int(_state.get("layout", 0)) in [2, 3] and int(_state.get("gallery_focus", -1)) < 0
+	var wall := int(_state.get("layout", 0)) == Photo.Gallery.Layout.WALL
+	var spatial: bool = not overview and _state.get("has_image", false) and not _state.get("loading", false) and _state.get("native_stereo", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
+	var feather := wall if overview else int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE
+	var mirror: bool = not overview and _state.get("can_mirror", false)
+	var count := 2 + int(not overview) + int(feather) + int(spatial) + int(mirror)
+	var y := _photo_page(Photo.Gallery.NAMES[int(_state.layout)] if overview else "Adjust image", 0.11 + count * PHOTO_PAGE_ROW + 0.03)
+	if overview:
+		_adjustment_row(450, "gallery_scale", "Image size", Vector3(Photo.Gallery.SCALE_LIMITS.x, Photo.Gallery.SCALE_LIMITS.y, 0.05), y)
+		_adjustment_row(451, "gallery_distance", "Distance", Vector3(Photo.Gallery.DISTANCE_LIMITS.x, Photo.Gallery.DISTANCE_LIMITS.y, 0.1), y - PHOTO_PAGE_ROW)
+	else:
+		_adjustment_row(450, "screen_distance", "Distance", Vector3(Photo.PHOTO_DISTANCE_LIMITS.x, Photo.PHOTO_DISTANCE_LIMITS.y, 0.1), y)
+		_adjustment_row(451, "screen_scale", "Image size", Vector3(Photo.PHOTO_SCALE_LIMITS.x, Photo.PHOTO_SCALE_LIMITS.y, 0.05), y - PHOTO_PAGE_ROW)
+	y -= 2 * PHOTO_PAGE_ROW
+	if not overview:
+		_adjustment_row(452, "inspect_magnification", "Magnification", Vector3(Photo.INSPECT_LIMITS.x, Photo.INSPECT_LIMITS.y, 0.1), y)
+		y -= PHOTO_PAGE_ROW
 	if feather:
-		_adjustment_row(453, "edge_feather_strength", "Edge feather", Vector3(Photo.EDGE_FEATHER_LIMITS.x, Photo.EDGE_FEATHER_LIMITS.y, 0.05), -0.335)
+		_adjustment_row(453, "edge_feather_strength", "Edge feather", Vector3(Photo.EDGE_FEATHER_LIMITS.x, Photo.EDGE_FEATHER_LIMITS.y, 0.05), y)
+		y -= PHOTO_PAGE_ROW
 	if spatial:
-		_button(SPATIAL_FOV, I18n.t("Match spatial photo capture FOV"), Vector2(0, -0.31 - extra), Vector2(1.12, 0.06), bool(_state.get("spatial_fov_available", false)))
-		set_label_size(_buttons.back().node.get_child(0), 18)
+		cards.link(SPATIAL_FOV, I18n.t("Match spatial photo capture FOV"), y, "", "", bool(_state.get("spatial_fov_available", false)))
+		y -= PHOTO_PAGE_ROW
+	if not overview: _gate_photo_rows()
+	if mirror: _draw_mirror(y)
+	cards.close()
+	_refresh_adjustments()
+
+## The sliders wait for a picture, and the flat ones for a flat picture.
+func _gate_photo_rows() -> void:
 	for target in _adjust_rows:
 		var enabled: bool = _state.get("has_image", false) and (target != 452 or not _state.get("portrait_requested",false)) and (target == 452 or int(_state.get("geometry", 0)) == 0)
 		for button in _buttons:
@@ -564,42 +561,46 @@ func _draw_adjustments() -> void:
 		row.label.modulate = UiTheme.color("label") if enabled else MUTED
 		row.fill.material_override.set_shader_parameter("surface_color", ACCENT if enabled else MUTED)
 		row.knob.material_override.set_shader_parameter("surface_color", UiTheme.color("knob") if enabled else MUTED)
-	if mirror_height > 0.0: _draw_mirror((-0.455 if spatial else -0.335) - extra, _slider_geometry().title_x)
-	_place_device_status(Vector2(0, (-0.485 if spatial else -0.385) - extra - mirror_height))
+
+## The video's colour values for the image on show; their three groups are the tabs beside the title.
+func _draw_color_page() -> void:
+	const HEIGHT := 0.63
+	const FOOT := 0.060
+	var keys: Array = Grade.PAGES[_grade_page]
+	var enabled: bool = _grade_target_ready()
+	_photo_page("", HEIGHT)
+	var head := PHOTO_PAGE_TOP - 0.055
+	cards.header(I18n.t("Color & brightness"), head, CLOSE, PHOTO_ADJUST_BACK)
+	_glyph(GRADE_PAGE_RESET, "reset", Vector2(cards.right - 0.108, head), 0.054, _grade_page_needs_reset(), I18n.t("Reset page"))
+	_tab_strip(GRADE_PAGES.map(func(title: String) -> Array: return [PHOTO_GRADE_PAGE + GRADE_PAGES.find(title), title, GRADE_PAGES[_grade_page] == title, true]), -0.17, cards.right - 0.145, head)
+	var y := PHOTO_PAGE_TOP - 0.11
+	for i in Grade.PRESETS.size():
+		_button(PHOTO_GRADE_PRESET + i, I18n.t(Grade.PRESETS[i]), Vector2(-0.378 + i * 0.252, y - 0.024), Vector2(0.24, 0.048), enabled)
+		_preset_buttons[Grade.PRESETS[i]] = _buttons.back()
+	cards.segments(Grade.PRESETS.size(), 1.012, 0.0)
+	y -= 0.062
+	var rows := keys.map(func(key: String) -> Array: return [func(at: float) -> void: _adjustment_row(450 + keys.find(key), key, Grade.NAMES[key], Grade.limits(key), at), 1])
+	var bottom := PHOTO_PAGE_TOP - HEIGHT + 0.022
+	cards.pitch = cards.fit_pitch(rows, y - bottom - FOOT - cards.GAP, PHOTO_PAGE_ROW)
+	cards.flow(rows, y - cards.pitch * 0.5)
+	cards.close()
+	cards.pitch = FOOT
+	cards.flow([[func(at: float) -> void: cards.link(PHOTO_GRADE_RESET, I18n.t("Reset custom"), at, "", "reset", enabled), 2],
+		[func(at: float) -> void: cards.toggle(PHOTO_GRADE_REUSE, PHOTO_GRADE_REUSE, I18n.t("Reuse last picture settings"), bool(_state.get("reuse_last_grade", false)), at), 2]], bottom + FOOT * 0.5)
+	cards.close()
 	_refresh_adjustments()
 
-## The video grading page in the photo panel's own frame; values belong to the image on show.
-func _draw_color_grade() -> void:
-	var keys: Array = Grade.PAGES[_grade_page]
-	var height := 0.555 + keys.size() * 0.09
-	var top := 0.25
-	_set_backdrop(Vector2(1.55, height), Vector2(0, top + 0.07 - height / 2))
-	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, top), Vector2(0.09, 0.065), true, "up")
-	_button(CLOSE, "", Vector2(0.66, top), Vector2(0.09, 0.065), true, "close")
-	_label(I18n.t("Color & brightness"), Vector3(0, top, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
-	var enabled: bool = _grade_target_ready()
-	var preset_width := 1.40 / Grade.PRESETS.size()
-	for i in Grade.PRESETS.size():
-		_button(PHOTO_GRADE_PRESET + i, I18n.t(Grade.PRESETS[i]), Vector2(-0.70 + (i + 0.5) * preset_width, top - 0.11), Vector2(preset_width - 0.02, 0.065), enabled)
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		_preset_buttons[Grade.PRESETS[i]] = _buttons.back()
-	for i in 3:
-		_button(PHOTO_GRADE_PAGE + i, I18n.t(["Basic", "RGB gain", "RGB gamma / offset"][i]), Vector2(-0.4733 + i * 0.4733, top - 0.195), Vector2(0.4533, 0.06))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		if i == _grade_page: _buttons.back().base_color = SELECTED
-	for i in keys.size():
-		_adjustment_row(450 + i, keys[i], Grade.NAMES[keys[i]], Grade.limits(keys[i]), top - 0.29 - i * 0.09)
-	var bottom := top - 0.29 - keys.size() * 0.09 - 0.005
-	_button(GRADE_PAGE_RESET, I18n.t("Reset page"), Vector2(-0.25, bottom), Vector2(0.46, 0.06), _grade_page_needs_reset())
-	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-	_button(PHOTO_GRADE_RESET, I18n.t("Reset custom"), Vector2(0.25, bottom), Vector2(0.46, 0.06), enabled)
-	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-	var carried: bool = _state.get("reuse_last_grade", false)
-	var carry := _label(I18n.t("Reuse last picture settings"), Vector3(0.36, bottom - 0.085, 0.004), TEXT_BODY)
-	carry.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_button(PHOTO_GRADE_REUSE, "", Vector2(0.435, bottom - 0.085), Vector2(0.09, 0.065), true, "check" if carried else "checkbox", carried)
-	_place_device_status(Vector2(0, bottom - 0.195))
-	_refresh_adjustments()
+func _draw_adjustments() -> void:
+	match _adjustment:
+		"photo_curve":
+			_draw_curve_slider(_photo_page("Screen curve", 0.11 + PHOTO_PAGE_ROW + 0.03))
+			cards.close()
+			_refresh_adjustments()
+		"photo_view": _draw_photo_view_page()
+		"color_grade": _draw_color_page()
+		"comic_translation": _draw_translation_settings()
+		"comic_voice": _draw_comic_settings()
+		_: super._draw_adjustments()
 
 func _grade_target_ready() -> bool:
 	return _state.get("has_image", false)
@@ -635,10 +636,10 @@ func _refresh_adjustments() -> void:
 		if row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
 		row.label.text = "%.1f m" % value if row.key in ["screen_distance", "gallery_distance"] else ("%d%%" % roundi(value * 100) if row.key in ["screen_scale", "gallery_scale", "edge_feather_strength"] else "%.1f×" % value)
 		row.fill.visible = fraction > 0
-		row.fill.mesh.size.x = maxf(0.001, fraction * 0.6)
-		row.fill.position.x = 0.03 + fraction * 0.3
+		row.fill.mesh.size.x = maxf(0.001, fraction * float(row.width))
+		row.fill.position.x = float(row.left) + fraction * float(row.width) * 0.5
 		row.fill.material_override.set_shader_parameter("surface_size", row.fill.mesh.size)
-		row.knob.position.x = 0.03 + fraction * 0.6
+		row.knob.position.x = float(row.left) + fraction * float(row.width)
 	_refresh_slider_resets()
 
 func _photo_background_button(y: float) -> void:
@@ -646,9 +647,7 @@ func _photo_background_button(y: float) -> void:
 	var busy: bool = _state.get("photo_background_saving", false)
 	var locked: bool = _state.get("scene_locked", false)
 	var valid: bool = _state.get("can_background", false)
-	_button(PHOTO_BACKGROUND, I18n.t("Background set" if applied else "Saving…" if busy else "Set as background"),
-		Vector2(0, y), Vector2(0.95, 0.075), valid and not applied and not busy and not locked, "check" if applied else "image")
-	if applied: _buttons.back().base_color = SELECTED
+	cards.link(PHOTO_BACKGROUND, I18n.t("Background set" if applied else "Saving…" if busy else "Set as background"), y, "", "check" if applied else "image", valid and not applied and not busy and not locked)
 	_buttons.back()["hover_disabled"] = true
 	if locked: _tips[PHOTO_BACKGROUND] = I18n.t("Scene locked while in a room")
 	elif not valid: _tips[PHOTO_BACKGROUND] = I18n.t(str(_state.get("background_issue", preload("res://scripts/panorama_background_rules.gd").OPEN)))
@@ -657,23 +656,22 @@ func _photo_background_button(y: float) -> void:
 func _info_page() -> Dictionary:
 	return MediaInfoPage.image_page(_state.get("info_source", {}) if _state.get("info_source", {}) is Dictionary else {})
 
-## The panel's two tabs, Images and Info, beside the back arrow.
-func _draw_photo_tabs(y: float) -> void:
-	for index in 2:
-		_button(11 + index, I18n.t(["Images", "Info"][index]), Vector2(-0.09 + index * 0.18, y), Vector2(0.16, 0.058))
-		set_label_size(_buttons.back().node.get_child(0), 18)
-		if section == 1 + index: _buttons.back().base_color = SELECTED
+## Images' settings by group, then the picture's info: tabs of one panel, close at their end.
+func _draw_photo_tabs() -> void:
+	var tabs := PHOTO_GROUPS.map(func(group: Array) -> Array: return [group[0], group[1], section == 1 and group[0] == _expanded_photo_group, true])
+	_tab_strip(tabs + [[12, "Info", section == 2, true]], -0.51, 0.425, PHOTO_PAGE_TOP - 0.055)
+	_glyph(10, "close", Vector2(0.47, PHOTO_PAGE_TOP - 0.055), 0.055, true, I18n.t("Close"))
 
 ## The picture's info page (media_info_page.gd), under the same header as the settings.
 func _draw_photo_info() -> void:
 	_settings_drawn = _settings_key()
-	const WIDTH := 1.16
-	const TOP := 0.275
+	const WIDTH := POPUP_WIDTH
+	const TOP := PHOTO_PAGE_TOP
 	var page := _info_page()
-	var height := 0.225 + MediaInfoPage.body_height(page) + 0.035
+	var height := maxf(PHOTO_SETTINGS_HEIGHT, 0.225 + MediaInfoPage.body_height(page) + 0.035)
 	_set_backdrop(Vector2(WIDTH, height), Vector2(0, TOP - height / 2))
-	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
-	_draw_photo_tabs(0.2)
+	_round_backdrop()
+	_draw_photo_tabs()
 	var left := -WIDTH / 2 + 0.035
 	var name := _label(_fit_title(str(page.get("title", "")), "", WIDTH - 0.08, 20), Vector3(left, 0.125, 0.004), 20)
 	name.font = ui_bold_font(); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -685,158 +683,116 @@ func _draw_photo_info() -> void:
 const PHOTO_PICTURE_GROUP := 986090
 const PHOTO_STEREO_GROUP := 986091
 const PHOTO_BROWSE_GROUP := 986092
-const PHOTO_BACKGROUND_GROUP := 986093
 const PHOTO_READING_GROUP := 986094
-const PHOTO_GROUPS := [
-	[PHOTO_PICTURE_GROUP, "Picture", "screen", ["Screen curve", "Upright photo", "Color & brightness"]],
-	[PHOTO_STEREO_GROUP, "Stereo effects", "depth", ["3D depth", "2D to 3D effect"]],
-	[PHOTO_BROWSE_GROUP, "Photo browsing", "photo_autoplay", ["Image transition", "Autoplay interval", "Adjacent cache"]],
-	[PHOTO_BACKGROUND_GROUP, "Background", "image", ["Set as background", "Keep background during passthrough"]],
-	[PHOTO_READING_GROUP, "Comic reading", "comic_voice", ["Read aloud", "Voice"]],
-]
-const PHOTO_ROW := 0.086
-const PHOTO_LABEL_X := -0.475
-const PHOTO_RIGHT_EDGE := 0.475
-const PHOTO_FIELD := 0.52
+const PHOTO_GROUPS := [[PHOTO_PICTURE_GROUP, "Picture"], [PHOTO_STEREO_GROUP, "Stereo effects"], [PHOTO_BROWSE_GROUP, "Photo browsing"], [PHOTO_READING_GROUP, "Comic reading"]]
+const PHOTO_PAGE_ROW := 0.078
+const PHOTO_PAGE_TOP := 0.275
+const PHOTO_SETTINGS_HEIGHT := 0.56
 var _expanded_photo_group := PHOTO_PICTURE_GROUP
 
-func _photo_row_label(title: String, y: float) -> void:
-	var label := _label(I18n.t(title), Vector3(PHOTO_LABEL_X, y, 0.004), TEXT_BODY)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-
-## Show the current value and an arrow on rows that open another control.
-func _photo_value_row(target: int, title: String, value: String, y: float, enabled: bool) -> void:
-	_photo_row_label(title, y)
-	_button(target, value, Vector2(PHOTO_RIGHT_EDGE - PHOTO_FIELD / 2, y), Vector2(PHOTO_FIELD, 0.075), enabled)
-	var button: Dictionary = _buttons.back()
-	var caption: Label3D = button.node.get_child(0)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	caption.position.x = -PHOTO_FIELD / 2 + 0.022
-	_icon("next", Vector3(PHOTO_FIELD / 2 - 0.03, 0, 0.004), 0.029, button.foreground if enabled else MUTED, button.node)
-
-func _photo_option(target: int, text: String, y: float, on_right: bool, selected: bool, tip: String) -> void:
-	_button(target, I18n.t(text), Vector2(PHOTO_RIGHT_EDGE - (0.125 if on_right else 0.395), y), Vector2(0.25, 0.075))
-	if selected: _buttons.back().base_color = SELECTED
-	_tips[target] = I18n.t(tip)
+## The settings panels of both layouts are drawn as the same rows.
+func _card_pages() -> bool:
+	return section != 0 or _adjustment in ["photo_view", "photo_curve", "color_grade", "comic_voice", "comic_translation"]
 
 func _draw_panel() -> void:
 	if section == 2:
 		_draw_photo_info()
 		return
-	const TOP := 0.275
-	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
-	_draw_photo_tabs(0.2)
-	var y := 0.103
-	for group in PHOTO_GROUPS:
-		var expanded: bool = _expanded_photo_group == group[0]
-		_group_header(group[0], group[1], expanded, y, group[2], group[3])
-		y -= 0.079
-		if expanded:
-			match _expanded_photo_group:
-				PHOTO_PICTURE_GROUP: y = _draw_photo_picture_rows(y)
-				PHOTO_STEREO_GROUP: y = _draw_photo_depth_rows(y)
-				PHOTO_BROWSE_GROUP: y = _draw_photo_browsing_rows(y)
-				PHOTO_BACKGROUND_GROUP:
-					_photo_background_button(y)
-					y -= PHOTO_ROW
-					_keep_background_row(y)
-				PHOTO_READING_GROUP:
-					var supported: bool = _state.get("comic_supported", false)
-					_button(PHOTO_COMIC, I18n.t("Read aloud") + "  " + I18n.t("On" if _state.get("comic_enabled", false) else "Off"), Vector2(-0.245, y), Vector2(0.46, 0.075), supported)
-					_button(PHOTO_COMIC_VOICE, I18n.t("Voice"), Vector2(0.245, y), Vector2(0.46, 0.075), supported)
-			y -= 0.095
-	var bottom := y - 0.008
-	_set_backdrop(Vector2(1.16, TOP - bottom), Vector2(0, (TOP + bottom) / 2))
+	var rows := []
+	match _expanded_photo_group:
+		PHOTO_STEREO_GROUP: rows = _photo_depth_rows()
+		PHOTO_BROWSE_GROUP: rows = _photo_browsing_rows()
+		PHOTO_READING_GROUP:
+			var supported: bool = _state.get("comic_supported", false)
+			rows = [[func(y: float) -> void: _photo_reason(cards.toggle(PHOTO_COMIC, PHOTO_COMIC, I18n.t("Read aloud"), bool(_state.get("comic_enabled", false)), y, supported), "Comic reading unavailable"), 1],
+				[func(y: float) -> void: _photo_reason(cards.link(PHOTO_COMIC_VOICE, I18n.t("Voice"), y, "", "next", supported), "Comic reading unavailable"), 1]]
+		_: rows = _photo_picture_rows()
+	_draw_photo_tabs()
+	cards.flow(rows, _photo_page("", PHOTO_SETTINGS_HEIGHT))
+	cards.close()
+	var bottom := PHOTO_PAGE_TOP - PHOTO_SETTINGS_HEIGHT
 	_status = _label(_photo_status(), Vector3(0, bottom + 0.027, 0.004), 15)
 	_status.modulate = MUTED
-	choices.bounds = Vector2(bottom + 0.01, TOP - 0.02)
+	choices.bounds = Vector2(bottom + 0.01, PHOTO_PAGE_TOP - 0.01)
 	choices.finish()
 
-func _draw_photo_picture_rows(y: float) -> float:
-	_photo_value_row(PHOTO_CURVE, "Screen curve", _curve_caption(float(_state.get("screen_curve", 0))), y,
-		int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false))
-	y -= PHOTO_ROW
-	_photo_row_label("Upright photo", y)
-	var vertical: bool = _state.get("ground_vertical", false)
-	_photo_option(PHOTO_GROUND_VERTICAL_OFF, "Off", y, false, not vertical, "The photo tilts to face you when you move it up or down.")
-	_photo_option(PHOTO_GROUND_VERTICAL_ON, "On", y, true, vertical, "The photo stays upright like a picture on a wall when you move it up or down.")
-	if _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false) \
-			and not _state.get("gallery_overview", false) and int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE:
-		y -= PHOTO_ROW
-		_draw_grip_rotation(y, true)
-		var caption := _label("", Vector3(-0.065, y, 0.004), TEXT_AUX)
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		_glyph(PHOTO_ROTATION_RESET, "refresh", Vector2(0.435, y), 0.07, false, I18n.t("Straighten"))
-		_buttons.back()["angle_label"] = caption
-		_refresh_photo_rotation(_buttons.back())
-	y -= PHOTO_ROW
-	_photo_value_row(PHOTO_COLOR, "Color & brightness", I18n.t(str(_state.get("color_grade", {}).get("preset", "Original"))), y, _state.get("has_image", false))
-	_tips[PHOTO_COLOR] = I18n.t("Saved for this image only")
-	return y
+## A row that cannot be used says why.
+func _photo_reason(row: Dictionary, reason: String) -> void:
+	if row.enabled: return
+	row["hover_disabled"] = true
+	_tips[row.target] = I18n.t(reason)
+
+func _photo_picture_rows() -> Array:
+	var flat: bool = int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false)
+	var rows := [[func(y: float) -> void: _photo_reason(cards.link(PHOTO_CURVE, I18n.t("Screen curve"), y, _curve_caption(float(_state.get("screen_curve", 0))), "next", flat), "Flat images only"), 2],
+		[func(y: float) -> void:
+			cards.link(PHOTO_COLOR, I18n.t("Color & brightness"), y, I18n.t(str(_state.get("color_grade", {}).get("preset", "Original"))), "next", _state.get("has_image", false))
+			_tips[PHOTO_COLOR] = I18n.t("Saved for this image only"), 2],
+		[func(y: float) -> void: _photo_switch("Upright photo", PHOTO_GROUND_VERTICAL_ON, PHOTO_GROUND_VERTICAL_OFF, bool(_state.get("ground_vertical", false)), y,
+			"The photo stays upright like a picture on a wall when you move it up or down.", "The photo tilts to face you when you move it up or down."), 1]]
+	if flat and _state.get("has_image", false) and not _state.get("gallery_overview", false) and int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE:
+		rows.append([_draw_grip_rotation, 1])
+		rows.append([func(y: float) -> void:
+			cards.link(PHOTO_ROTATION_RESET, I18n.t("Straighten"), y, " ", "reset")
+			_buttons.back()["angle_label"] = _buttons.back().value_label
+			_refresh_photo_rotation(_buttons.back()), 2])
+		rows.append([_photo_background_button, 2])
+	else: rows.append([_photo_background_button, 1])
+	rows.append([func(y: float) -> void: cards.setting(I18n.t("Keep background during passthrough"), _setting_choices("alpha_keep_background"), y), 1])
+	return rows
+
+func _photo_switch(title: String, on_target: int, off_target: int, value: bool, y: float, on_tip: String, off_tip: String) -> void:
+	var row: Dictionary = cards.toggle(on_target, off_target, I18n.t(title), value, y)
+	_tips[row.target] = I18n.t(on_tip) if on_tip == off_tip else I18n.t("On") + " · " + I18n.t(on_tip) + "\n" + I18n.t("Off") + " · " + I18n.t(off_tip)
+
+## Choices side by side at the end of a row, each [target, name, hint, current].
+func _photo_choices(title: String, options: Array, width: float, y: float) -> void:
+	cards.plate(y)
+	cards.title(I18n.t(title), y, cards.right - cards.left - cards.PAD * 2.0 - width - 0.02)
+	var end: float = cards.right - cards.PAD
+	for index in options.size():
+		var option: Array = options[index]
+		_button(option[0], I18n.t(option[1]), Vector2(end - width + (index + 0.5) * width / options.size(), y), Vector2(width / options.size() - 0.012, 0.075))
+		_fit_caption(_buttons.back(), TEXT_BODY)
+		if option[3]: _buttons.back().base_color = SELECTED
+		_tips[option[0]] = I18n.t(option[2])
+	cards.segments(options.size(), width, end - width * 0.5)
 
 func _refresh_photo_rotation(reset: Dictionary) -> void:
 	var angle := wrapf(float(_state.get("screen_rotation", 0.0)), -180.0, 180.0)
 	reset.angle_label.text = _rotation_caption(angle)
 	_set_button_enabled(reset, not is_zero_approx(angle))
 
-func _draw_photo_depth_rows(y: float) -> float:
-	var right := PHOTO_RIGHT_EDGE
-	_photo_value_row(PHOTO_STRENGTH, "3D depth", _depth_caption(), y, _can_depth())
-	var position_available: bool = _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false)
-	if position_available:
-		y -= PHOTO_ROW
-		_photo_row_label(DepthPosition.TITLE, y)
-		_draw_depth_position_field(Vector2(right - PHOTO_FIELD / 2, y), PHOTO_FIELD)
-		y -= 0.035 # Space for the two captions below the rail.
+func _photo_depth_rows() -> Array:
+	var rows := [[func(y: float) -> void: cards.link(PHOTO_STRENGTH, I18n.t("3D depth"), y, _depth_caption(), "next", _can_depth()), 1]]
+	if _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false):
+		rows.append([func(y: float) -> void: cards.setting(I18n.t(DepthPosition.TITLE), DepthPosition.row(_state.get(DepthPosition.KEY, 0)), y), 1])
 	if _state.get("depth_mode_choice", true):
-		y -= PHOTO_ROW
-		_photo_row_label("3D conversion", y)
-		var smart: bool = _state.get("smart_depth_choice", false)
 		# Keep the existing action IDs. Smart occupies the first position on Space Pro.
-		var order := [3, 0, 1, 2] if smart else [0, 1, 2]
-		var pitch := 0.165 if smart else 0.22
-		for slot in order.size():
-			var i: int = order[slot]
-			var mode: Array = DEPTH_MODES[i]
-			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(right - 0.654 + (slot + 0.5) * pitch, y), Vector2(pitch - 0.012, 0.075))
-			_fit_caption(_buttons.back(), TEXT_AUX)
-			if str(_state.get("depth_mode", "progressive")) == mode[0]: _buttons.back().base_color = SELECTED
-			_tips[PHOTO_DEPTH_MODE_BASE + i] = I18n.t(mode[2])
-	y -= PHOTO_ROW
-	_photo_row_label("2D to 3D effect", y)
-	for i in FILL_MODES.size():
-		var fill: Array = FILL_MODES[i]
-		_photo_option(PHOTO_FILL_BASE + i, fill[1], y, i == 1, str(_state.get("fill_mode", "fill")) == fill[0], fill[2])
+		var order := [3, 0, 1, 2] if _state.get("smart_depth_choice", false) else [0, 1, 2]
+		var modes := order.map(func(index: int) -> Array: return [PHOTO_DEPTH_MODE_BASE + index, DEPTH_MODES[index][1], DEPTH_MODES[index][2], str(_state.get("depth_mode", "progressive")) == DEPTH_MODES[index][0]])
+		rows.append([func(y: float) -> void: _photo_choices("3D conversion", modes, 0.66, y), 1])
+	var fills := range(FILL_MODES.size()).map(func(index: int) -> Array: return [PHOTO_FILL_BASE + index, FILL_MODES[index][1], FILL_MODES[index][2], str(_state.get("fill_mode", "fill")) == FILL_MODES[index][0]])
+	rows.append([func(y: float) -> void: _photo_choices("2D to 3D effect", fills, 0.50, y), 1])
 	if str(_state.get("fill_mode", "fill")) == "stretch":
-		y -= PHOTO_ROW
-		_photo_row_label(DepthEdgeSteady.TITLE, y)
-		for enabled in [false, true]:
-			var target := PHOTO_STEADY_ON if enabled else PHOTO_STEADY_OFF
-			_photo_option(target, "On" if enabled else "Off", y, enabled, bool(_state.get("edge_steady", DepthEdgeSteady.DEFAULT)) == enabled, DepthEdgeSteady.HINT)
-	return y
+		rows.append([func(y: float) -> void: _photo_switch(DepthEdgeSteady.TITLE, PHOTO_STEADY_ON, PHOTO_STEADY_OFF, bool(_state.get("edge_steady", DepthEdgeSteady.DEFAULT)), y, DepthEdgeSteady.HINT, DepthEdgeSteady.HINT), 1])
+	return rows
 
-func _draw_photo_browsing_rows(y: float) -> float:
-	var right := PHOTO_RIGHT_EDGE
-	var field_x := right - PHOTO_FIELD / 2
-	_photo_row_label("Image transition", y)
+func _photo_browsing_rows() -> Array:
 	var labels := {"cut": "Cut", "fade": "Crossfade", "wipe": "Soft wipe", "depth": "Depth dissolve", "slide": "Slide"}
 	var effects: Array = []
 	for effect in Photo.autoplay_effects():
 		effects.append({"value":effect, "label":labels[effect]})
 		if effect == "depth": effects.back().hint = "Near areas appear first; images without 3D depth crossfade"
-	choices.field(null, {"key":"autoplay_effect", "value":_state.get("autoplay_effect", "slide"), "dropdown":true,
-		"width": PHOTO_FIELD, "hint":"Used for manual switching and autoplay", "choices":effects}, Vector2(field_x, y), PHOTO_FIELD, 0.065)
-	y -= PHOTO_ROW
-	_photo_row_label("Autoplay interval", y)
-	choices.field(null, {"key":"autoplay_interval", "value":_state.get("autoplay_interval", 5.0), "slider":true,
-		"span":Vector3(3,30,1), "unit":"s", "decimals":0, "reset_value":5.0}, Vector2(field_x, y), PHOTO_FIELD, 0.065)
-	y -= PHOTO_ROW
-	_photo_row_label("Adjacent cache", y)
-	for count in [1, 2]:
-		var target := PHOTO_CACHE_ONE if count == 1 else PHOTO_CACHE_TWO
-		_photo_option(target, "1 each" if count == 1 else "2 each", y, count == 2, int(_state.get("cache_each", 1)) == count,
-			"Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.")
-	return y
+	var transition := {"key":"autoplay_effect", "value":_state.get("autoplay_effect", "slide"), "dropdown":true,
+		"hint":"Used for manual switching and autoplay", "choices":effects}
+	var interval := {"key":"autoplay_interval", "value":_state.get("autoplay_interval", 5.0), "slider":true,
+		"span":Vector3(3,30,1), "unit":"s", "decimals":0, "reset_value":5.0}
+	var caches := [1, 2].map(func(count: int) -> Array: return [PHOTO_CACHE_ONE if count == 1 else PHOTO_CACHE_TWO, "1 each" if count == 1 else "2 each",
+		"Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.", int(_state.get("cache_each", 1)) == count])
+	return [[func(y: float) -> void: cards.setting(I18n.t("Image transition"), transition, y), 1],
+		[func(y: float) -> void: cards.setting(I18n.t("Autoplay interval"), interval, y), 1],
+		[func(y: float) -> void: _photo_choices("Adjacent cache", caches, 0.34, y), 1]]
 
 func _draw_gallery() -> void:
 	var entries: Array = queue_provider.call() if queue_provider.is_valid() else []
@@ -889,46 +845,50 @@ var _comic_preview_drawn_busy := false
 func _comic_preview_busy(value: Dictionary) -> bool:
 	return value.get("comic_speech", "idle") in ["preparing", "speaking"]
 
+## Page foot of the modern comic pages: a line under the card, starting where its titles do.
+func _comic_foot(text: String, y: float) -> Label3D:
+	var label := _label(text, Vector3(cards.left + cards.PAD, y, 0.004), TEXT_AUX)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.modulate = MUTED
+	return label
+
 func _draw_comic_settings() -> void:
 	_comic_preview_drawn_busy = _comic_preview_busy(_state)
-	var rows := ComicSettings.rows(_state)
+	var busy := _comic_preview_drawn_busy
 	var custom: bool = _state.get("comic_voice_kind", "preset") == "custom"
-	var has_voice_row: bool = rows.any(func(row): return row.field.key in ["comic_voice", "comic_custom_voice"])
-	var count := rows.size() + (1 if custom else 0)
-	var height := 0.24 + count * SUBTITLE_SETTING_PITCH
-	var top := height / 2.0
-	_set_backdrop(Vector2(1.08, height))
-	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.47, top - 0.06), Vector2(0.075, SUBTITLE_SETTING_HEIGHT), true, "up")
-	_button(CLOSE, "", Vector2(0.47, top - 0.06), Vector2(0.075, SUBTITLE_SETTING_HEIGHT), true, "close")
-	_label(I18n.t("Comic reading"), Vector3(0, top - 0.06, 0.004), TEXT_PAGE_TITLE)
+	var preview_available: bool = _state.get("comic_supported", false) and (not custom or not str(_state.get("comic_custom_voice", "")).is_empty())
+	var settings := ComicSettings.rows(_state)
+	var has_voice_row: bool = settings.any(func(row): return row.field.key in ["comic_voice", "comic_custom_voice"])
+	var rows := []
+	for row: Dictionary in settings:
+		if row.field.key == "comic_enabled": row.field["switch"] = true
+		if row.field.key == "comic_language" and _state.get("translation_enabled", false):
+			# Reads the translation, so the language is chosen there.
+			rows.append([func(y: float) -> void:
+				cards.plate(y); cards.title(I18n.t("Translate to"), y)
+				var target := _label({"zh-Hans": "简体中文", "zh-Hant": "繁體中文", "ja": "日本語", "en": "English"}.get(_state.get("translation_target", "zh-Hans"), ""), Vector3(cards.right - cards.PAD, y, 0.004), TEXT_BODY)
+				target.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; target.modulate = MUTED, 1])
+		else: rows.append([func(y: float) -> void: cards.setting(I18n.t(row.title), row.field, y), 1])
+		if custom and (row.field.key == "comic_custom_voice" or (not has_voice_row and row.field.key == "comic_voice_kind")):
+			rows.append([func(y: float) -> void: cards.link(PHOTO_COMIC_MANAGE, I18n.t("My cloned voices"), y), 1])
+	rows.append([func(y: float) -> void:
+		var status := _photo_status()
+		_status = cards.link(PHOTO_COMIC_PREVIEW, I18n.t("Stop preview" if busy else "Preview voice"), y, status if not status.is_empty() else " ", "stop" if busy else "play", busy or preview_available).get("value_label")
+		_tips[PHOTO_COMIC_PREVIEW] = I18n.t("Stop preview" if busy else "Preview voice"), 1])
+	_draw_comic_rows("Comic reading", rows, 0.03)
+
+## A comic page of [rows], kept to one height; [foot] is what stays free beneath them.
+func _draw_comic_rows(title: String, rows: Array, foot: float) -> void:
+	const HEIGHT := 0.63
+	var pitch: float = cards.fit_pitch(rows, HEIGHT - 0.11 - foot, PHOTO_PAGE_ROW)
+	var height := 0.11 + rows.size() * pitch + foot
+	_photo_page(title, height)
 	# PlayerMenu already began this choice scope. Beginning a second scope here
 	# resets the just-opened dropdown on every redraw (including pointer release).
-	choices.bounds = Vector2(-top + 0.045, top - 0.105)
-	var y := top - 0.16
-	for row: Dictionary in rows:
-		if row.field.key == "comic_language": continue
-		var label := _label(I18n.t(row.title), Vector3(-0.48, y, 0.004), TEXT_BODY)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var voice_row: bool = row.field.key in ["comic_voice", "comic_custom_voice"]
-		if row.field.key == "comic_enabled":
-			row.field["switch"] = true; row.field.hint = "Comic reading"
-			choices.field(null, row.field, Vector2(-0.135, y), 0.09, SUBTITLE_SETTING_HEIGHT)
-			if _state.get("translation_enabled", false):
-				var target: String = {"zh-Hans": "简体中文", "zh-Hant": "繁體中文", "ja": "日本語", "en": "English"}.get(_state.get("translation_target", "zh-Hans"), "")
-				_label(I18n.t("Translate to") + " · " + target, Vector3(0.21, y, 0.004), TEXT_BODY)
-			else: choices.field(null, rows[1].field, Vector2(0.21, y), 0.50, SUBTITLE_SETTING_HEIGHT)
-		else:
-			choices.field(null, row.field, Vector2(0.09 if voice_row else 0.14, y), 0.54 if voice_row else 0.64, SUBTITLE_SETTING_HEIGHT)
-		y -= SUBTITLE_SETTING_PITCH
-		if custom and (voice_row or (not has_voice_row and row.field.key == "comic_voice_kind")):
-			_button(PHOTO_COMIC_MANAGE, I18n.t("My cloned voices"), Vector2(0.14, y), Vector2(0.64, SUBTITLE_SETTING_HEIGHT))
-			y -= SUBTITLE_SETTING_PITCH
-	var busy := _comic_preview_busy(_state)
-	var preview_available: bool = _state.get("comic_supported", false) and (not custom or not str(_state.get("comic_custom_voice", "")).is_empty())
-	_button(PHOTO_COMIC_PREVIEW, I18n.t("Stop preview" if busy else "Preview voice"), Vector2(0.14, y), Vector2(0.64, SUBTITLE_SETTING_HEIGHT), busy or preview_available)
-	_tips[PHOTO_COMIC_PREVIEW] = I18n.t("Stop preview" if busy else "Preview voice")
-	_status = _label(_fit_title(_photo_status(), "", 0.94, TEXT_AUX), Vector3(0, -top + 0.035, 0.004), TEXT_AUX)
-	_status.modulate = MUTED
+	choices.bounds = Vector2(PHOTO_PAGE_TOP - height + 0.015, PHOTO_PAGE_TOP - 0.01)
+	cards.pitch = pitch
+	cards.flow(rows, PHOTO_PAGE_TOP - 0.11 - pitch * 0.5)
+	cards.close()
 	choices.finish()
 
 func _draw_translation_settings() -> void:
@@ -942,27 +902,11 @@ func _draw_translation_settings() -> void:
 		{"title": "Source language", "field": {"key": "translation_source", "value": _state.get("translation_source", "auto"), "choices": sources}},
 		{"title": "Text size", "field": {"key": "translation_size", "value": _state.get("translation_size", 1.0), "choices": [{"value": 0.85, "label": "Small"}, {"value": 1.0, "label": "Standard"}, {"value": 1.2, "label": "Large"}]}},
 		{"title": "Translation style", "field": {"key": "translation_appearance", "value": _state.get("translation_appearance", "light"), "dropdown":true, "choices":[{"value":"light","label":"Black on white"},{"value":"dark","label":"White on black"}]}}]
-	var height := 0.32 + rows.size() * SUBTITLE_SETTING_PITCH
-	var top := height / 2.0
-	_set_backdrop(Vector2(1.08, height))
-	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.47, top - 0.06), Vector2(0.075, SUBTITLE_SETTING_HEIGHT), true, "up")
-	_button(CLOSE, "", Vector2(0.47, top - 0.06), Vector2(0.075, SUBTITLE_SETTING_HEIGHT), true, "close")
-	_label(I18n.t("Comic translation"), Vector3(0, top - 0.06, 0.004), TEXT_PAGE_TITLE)
-	choices.bounds = Vector2(-top + 0.12, top - 0.105)
-	var y := top - 0.16
-	for row: Dictionary in rows:
-		var label := _label(I18n.t(row.title), Vector3(-0.48, y, 0.004), TEXT_BODY)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var toggle: bool = row.field.get("switch", false)
-		choices.field(null, row.field, Vector2(0.40 if toggle else 0.15, y), 0.09 if toggle else 0.64, SUBTITLE_SETTING_HEIGHT)
-		y -= SUBTITLE_SETTING_PITCH
-	_status = _label(_fit_title(_translation_status(), "", 0.78, TEXT_AUX), Vector3(-0.06, -top + 0.09, 0.004), TEXT_AUX)
-	_status.modulate = MUTED
-	_button(PHOTO_TRANSLATION_RETRY, "", Vector2(0.46, -top + 0.09), Vector2(0.065, 0.065), _state.get("translation_enabled", false), "restart")
-	_tips[PHOTO_TRANSLATION_RETRY] = I18n.t("Retry translation")
-	var notice := _label(I18n.t("Recognized text is sent to Microsoft"), Vector3(0, -top + 0.035, 0.004), TEXT_AUX)
-	notice.modulate = MUTED
-	choices.finish()
+	var lines := rows.map(func(row: Dictionary) -> Array: return [func(y: float) -> void: cards.setting(I18n.t(row.title), row.field, y), 1])
+	lines.append([func(y: float) -> void:
+		_status = cards.link(PHOTO_TRANSLATION_RETRY, I18n.t("Retry translation"), y, _translation_status(), "restart", _state.get("translation_enabled", false)).get("value_label"), 1])
+	_draw_comic_rows("Comic translation", lines, 0.065)
+	_comic_foot(I18n.t("Recognized text is sent to Microsoft"), _backdrop.position.y - _backdrop.mesh.size.y * 0.5 + 0.035)
 
 func _translation_status() -> String:
 	if not _state.get("translation_enabled", false): return I18n.t("Off")
@@ -986,8 +930,12 @@ func _activate(target: int) -> void:
 		_expanded_photo_group = PHOTO_PICTURE_GROUP
 	if target >= PHOTO_PICTURE_GROUP and target <= PHOTO_READING_GROUP:
 		choices.reset()
-		_expanded_photo_group = NONE if target == _expanded_photo_group else target
+		section = 1; _expanded_photo_group = target
 		refresh()
+		return
+	if target == CLOSE and (section != 0 or not _adjustment.is_empty()):
+		# Close takes away the panel it stands on, not the whole menu.
+		_reset_navigation(); refresh()
 		return
 	if _adjustment == "photo_view" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
 		_activate_mirror(target); refresh_values(); return
@@ -1162,8 +1110,8 @@ func _inspect_tip() -> String:
 	return I18n.t("Inspect") + "  %.1f×" % float(_state.get("inspect_magnification", Photo.DEFAULT_MAGNIFICATION))
 
 func _fitted_photo_status() -> String:
-	if _adjustment == "comic_translation": return _fit_title(_translation_status(), "", 0.78, TEXT_AUX)
-	if _adjustment == "comic_voice": return _fit_title(_photo_status(), "", 0.94, TEXT_AUX)
+	if _adjustment == "comic_translation": return _fit_title(_translation_status(), "", 0.50, TEXT_AUX)
+	if _adjustment == "comic_voice": return _fit_title(_photo_status(), "", 0.50, TEXT_AUX)
 	if section == 0 and _adjustment.is_empty(): return _fit_title(_photo_status(), "", .63, 15)
 	return _photo_status()
 
@@ -1222,6 +1170,7 @@ func _update_highlights() -> void:
 	super._update_highlights()
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
+	if button.has("card_row") and not button.enabled: return button.base_color
 	if button.target == PHOTO_AUTOPLAY and _state.get("autoplay_enabled", false): return SELECTED
 	if (button.target == PHOTO_INSPECT and _state.get("inspect", false)) or (button.target == PHOTO_DEPTH and (_state.get("depth_requested", false) or _state.get("native_stereo",false))):
 		return SELECTED

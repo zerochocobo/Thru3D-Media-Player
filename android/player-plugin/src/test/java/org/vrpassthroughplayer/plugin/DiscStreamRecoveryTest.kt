@@ -53,6 +53,44 @@ class DiscStreamRecoveryTest {
         if (offset >= size) DiscVolumeCheck.Read(ByteArray(0), total = size.toLong())
         else DiscVolumeCheck.Read(image.copyOfRange(offset.toInt(), minOf(size.toLong(), offset + length).toInt()), total = size.toLong())
     }
+    @Test fun blankAnchorUsesCheckedReserveAndMirrorForBothViews() {
+        val image = UdfImage.reserve(disc())
+        val last = image.size - UdfImage.SECTOR
+        val navigation = DiscNavigationCheck.walk(reads(image))
+        assertTrue(navigation.incomplete)
+        assertTrue(navigation.line.contains("backup=valid"))
+        val plan = DiscStreamRecovery.plan(reads(image))!!
+        assertNotNull(plan.views)
+        assertEquals(5, plan.base.size)
+        assertEquals((base.size + dependent.size).toLong(), plan.size)
+        // The other standard reserve position is sufficient if the last anchor is bad.
+        image[last + 4]++
+        assertNotNull(DiscStreamRecovery.plan(reads(image))?.views)
+        image[last - 256 * UdfImage.SECTOR + 4]++
+        assertNull(DiscStreamRecovery.plan(reads(image)))
+    }
+
+    @Test fun neverGuessAMetadataAddressFromDamagedOrUnverifiedDescriptors() {
+        fun refused(image: ByteArray) {
+            assertTrue(!DiscNavigationCheck.walk(reads(image)).incomplete)
+            assertNull(DiscStreamRecovery.plan(reads(image)))
+        }
+        val sector = UdfImage.SECTOR
+        val image = disc()
+        refused(UdfImage.reserve(image, wrongLocation = true))
+        refused(UdfImage.reserve(image, shortMap = true))
+        val valid = UdfImage.reserve(image)
+        // Nonblank unknown primary, partition, logical volume, metadata allocation and file set.
+        for (offset in listOf(256 * sector, valid.size - 256 * sector + 22, valid.size - 255 * sector + 264,
+            (UdfImage.START + 200) * sector + 220, (UdfImage.START + 32) * sector + 404)) {
+            refused(valid.copyOf().also { it[offset]++ })
+        }
+        refused(valid.copyOf(valid.size - 1))
+        refused(UdfImage.reserve(UdfImage.of(mapOf("OTHER/a.txt" to byteArrayOf(1)))))
+        assertNull(DiscStreamRecovery.plan(reads(valid)) { true })
+        val read = reads(valid)
+        assertNull(DiscStreamRecovery.plan({ at, n -> DiscVolumeCheck.Read(read(at, n).bytes, total = -1) }))
+    }
     private fun memory(image: ByteArray) = object : StreamSource {
         override val size = image.size.toLong()
         override fun open() = object : StreamSource.Reader {

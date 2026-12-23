@@ -10,6 +10,7 @@
 #include "depth_stabilizer.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
+#include "pano_stereo.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -65,20 +66,81 @@ struct Engine {
     virtual ~Engine() = default;
 };
 
+// A whole 360 picture at 1036x518 in, its near map (float, 0 far .. 1 near) out. One picture at a time.
+class Panorama final : public Engine {
+    static constexpr int W = 1036, H = 518;
+    HMODULE ort;
+    std::unique_ptr<Ort::Env> env;
+    std::unique_ptr<Ort::Session> session;
+    using Attach = OrtStatus* (WINAPI*)(OrtSessionOptions*, int);
+    void load(bool gpu, int device) {
+        session.reset();
+        Ort::SessionOptions opts;
+        opts.SetIntraOpNumThreads(3);
+        opts.SetInterOpNumThreads(1);
+        opts.AddConfigEntry("session.intra_op.allow_spinning", "0");
+        opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+        opts.DisableMemPattern();
+        if (gpu) {
+            library(L"DirectML.dll");
+            Ort::ThrowOnError(symbol<Attach>(ort, "OrtSessionOptionsAppendExecutionProvider_DML")(opts, device));
+        }
+        session = std::make_unique<Ort::Session>(*env, (home / L"pcvr-panorama.onnx").c_str(), opts);
+        backend = gpu ? 2 : 1;
+    }
+    Bytes depth(const Bytes& data) {
+        require(data.size() == size_t(W) * H * 4);
+        Floats src(size_t(W) * H * 3);
+        for (size_t i = 0; i < size_t(W) * H; ++i) for (int c = 0; c < 3; ++c) src[size_t(c) * W * H + i] = data[i * 4 + c] / 255.f;
+        auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        int64_t shape[] = {1, 3, H, W};
+        auto input = Ort::Value::CreateTensor<float>(mem, src.data(), src.size(), shape, 4);
+        const char* in[] = {"src"};
+        const char* out[] = {"depth"};
+        auto values = session->Run(Ort::RunOptions{nullptr}, in, &input, 1, out, 1);
+        require(values[0].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(W) * H);
+        const float* found = values[0].GetTensorData<float>();
+        for (size_t i = 0; i < size_t(W) * H; ++i) require(std::isfinite(found[i]));
+        Bytes result(size_t(W) * H * sizeof(float));
+        quest::pano_near_map(found, W, H, reinterpret_cast<float*>(result.data()));
+        return result;
+    }
+public:
+    Panorama(bool cpu, int adapter) : ort(library(L"pcvr-ort.dll")) {
+        auto api = symbol<decltype(&OrtGetApiBase)>(ort, "OrtGetApiBase")()->GetApi(ORT_API_VERSION);
+        require(api != nullptr);
+        Ort::InitApi(api);
+        env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "pcvr");
+        if (!cpu) {
+            try { load(true, adapter); return; } catch (...) {}
+        }
+        load(false, 0);
+    }
+    Bytes run(uint32_t, const Bytes& data) override {
+        try { return depth(data); }
+        catch (...) {
+            if (backend != 2) throw;
+            load(false, 0);
+            return depth(data);
+        }
+    }
+};
+
 class Vision final : public Engine {
     HMODULE ort;
     std::unique_ptr<Ort::Env> env;
     std::unique_ptr<Ort::Session> session;
     const bool depth, standard;
-    const int photo;
+    const int photo, adapter;
+    bool used = false;
     std::array<Floats,4> states[2];
-    const int width, height, pixels;
+    int width, height, pixels; // Fixed, but for the matte of a film: each request brings its own square.
     std::unique_ptr<quest::DepthStabilizer> stabilizer;
     quest::PictureBars bars;
     Floats previous[2], colors[2];
     using Attach = OrtStatus* (WINAPI*)(OrtSessionOptions*, int);
     const wchar_t* model() const {
-        if (photo) return photo==518 ? L"pcvr-photo-quality.onnx" : L"pcvr-photo-fast.onnx";
+        if (photo && depth) return photo==518 ? L"pcvr-photo-quality.onnx" : L"pcvr-photo-fast.onnx";
         return depth ? L"pcvr-depth.onnx" : (standard ? L"pcvr-rvm.onnx" : L"pcvr-matte.onnx"); }
 
     void load(bool gpu, int device) {
@@ -102,9 +164,14 @@ class Vision final : public Engine {
             stabilizer->set_speed(1.5f);
             bars = {};
         }
+        forget();
+    }
+
+    void forget() {
         for (int i = 0; i < 2; ++i) {
             previous[i].assign(2 * pixels / 16, 0);
             colors[i].clear();
+            for (auto& v : states[i]) v.clear();
         }
     }
 
@@ -196,8 +263,18 @@ class Vision final : public Engine {
 
     Bytes frame(uint32_t flags, const Bytes& data) {
         const int eyes = (flags & 2) ? 2 : 1;
-        if(photo) require((flags & 20u)==20u);
+        if(photo && depth) require((flags & 20u)==20u);
+        if (!depth && !photo && data.size() != size_t(4 * pixels * eyes)) {
+            const int side = int(std::lround(std::sqrt(data.size() / (4. * eyes))));
+            require(side == 256 || side == 320 || side == 384 || side == 512);
+            width = height = side;
+            pixels = side * side;
+            // DirectML prepares a model for the first size it sees. Any other is prepared again at every picture.
+            if (used) load(backend == 2, adapter);
+            else forget();
+        }
         require((!depth || eyes == 1) && data.size() == size_t(4 * pixels * eyes));
+        used = true;
         Bytes packed(2 * pixels);
         for (int eye=0; eye<eyes; ++eye) {
             Floats src(pixels * (depth || standard ? 3 : 4), 255);
@@ -222,8 +299,8 @@ class Vision final : public Engine {
         return packed;
     }
 public:
-    Vision(bool is_depth, bool is_standard, bool cpu, int adapter, int photo_size)
-        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), photo(photo_size),
+    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size)
+        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), photo(photo_size), adapter(device),
           width(photo ? photo : depth ? 512 : 256), height(photo ? photo : depth ? 288 : 256), pixels(width*height) {
         auto base = symbol<decltype(&OrtGetApiBase)>(ort,"OrtGetApiBase")();
         auto api = base->GetApi(ORT_API_VERSION);
@@ -384,20 +461,23 @@ int wmain(int argc, wchar_t** argv) {
         require(n && n < std::size(exe) && argc >= 2);
         home = fs::path(exe).parent_path();
         auto mode = std::wstring(argv[1]);
-        const int photo = mode==L"photo-fast" ? 512 : mode==L"photo-quality" ? 518 : 0;
+        const int photo = mode==L"photo-fast" ? 512 : mode==L"photo-quality" ? 518 : mode==L"photo-matte" ? 512 : 0;
         std::unique_ptr<Engine> engine;
         for (;;) {
             uint32_t header[2];
             if (!transfer(input, header, sizeof(header), false)) break;
-            require(header[0] <= (photo ? unsigned(photo*photo*4) : 1024u*1024u));
+            require(header[0] <= (photo ? unsigned(photo*photo*4) : mode == L"panorama" ? 1036u*518u*4u : 2u*512u*512u*4u));
             Bytes payload(header[0]);
             if (!transfer(input, payload.data(), header[0], false)) break;
             // The parent checks every downloaded weight before writing its first request.
             if (!engine) {
-                if (photo || mode == L"depth" || mode == L"matte" || mode == L"rvm") {
+                if (mode == L"panorama") {
+                    auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
+                    engine = std::make_unique<Panorama>(argc>2 && std::wstring(argv[2])==L"cpu", adapter ? _wtoi(adapter) : 0);
+                } else if (photo || mode == L"depth" || mode == L"matte" || mode == L"rvm") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     int device = adapter ? _wtoi(adapter) : 0;
-                    engine = std::make_unique<Vision>(photo || mode==L"depth", mode==L"rvm", argc>2 && std::wstring(argv[2])==L"cpu", device,photo);
+                    engine = std::make_unique<Vision>(mode==L"depth" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo);
                 } else {
                     const bool sense = mode.rfind(L"sense-", 0) == 0;
                     if (sense) mode.erase(0,6);

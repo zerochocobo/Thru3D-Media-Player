@@ -206,6 +206,9 @@ func _theme_changed() -> void:
 	_label.modulate = UiTheme.color("label")
 	refresh(true)
 
+func set_corner(radius: float) -> void:
+	_pill.material_override.set_shader_parameter("corner_radius", radius)
+
 func _refresh_brand() -> void:
 	if UiTheme.light():
 		var material := ShaderMaterial.new()

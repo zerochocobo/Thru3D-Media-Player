@@ -40,6 +40,18 @@ func run() -> void:
 	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
 	main._update_controls_visibility(menu)
 	check(not menu.visible, "Stationary hover cannot keep an ordinary transport open indefinitely")
+	# A bundled sample waits with its controls until the effect it introduces was used.
+	menu.sample_guides = {video.local_uri: ["depth"]}
+	menu.visible = true; menu.refresh()
+	check(menu.inviting(), "A sample's 2D to 3D control is pointed out")
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
+	main._update_controls_visibility(menu)
+	check(menu.visible, "The transport stays while it invites")
+	menu._consume_sample_control(112); menu.refresh()
+	check(not menu.inviting() and menu.sample_guides.is_empty(), "Using the effect ends the invitation")
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
+	main._update_controls_visibility(menu)
+	check(not menu.visible, "Then it hides on its own again")
 	menu.visible = true; menu.refresh()
 	for frame in 510:
 		main._update_controller_feedback(0.01)

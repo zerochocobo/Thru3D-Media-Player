@@ -6,6 +6,7 @@ uniform bool stereo_half = false;
 uniform float fisheye_fov = 180.0;
 uniform bool swap_eyes = false;
 uniform vec2 mirror_axes = vec2(0.0); // Per-eye display axes, after file orientation.
+uniform bool projection_mesh = false;
 uniform int viewing_eye = 0; // 0 stereo, 1 logical left, 2 logical right (after swap)
 uniform int pip_viewing_eye = 0; // private window override; 0 follows the main stereo view
 uniform vec2 stereo_offset = vec2(0.0); // total displacement in displayed per-eye UV
@@ -43,7 +44,8 @@ int source_eye() {
 }
 
 vec2 aligned_eye_uv(vec2 uv) {
-	uv = mix(uv, vec2(1.0) - uv, mirror_axes);
+	// Authored meshes reflect their vertices instead. Their UVs may even pack both eyes.
+	if (!projection_mesh) { uv = mix(uv, vec2(1.0) - uv, mirror_axes); }
 	if (!stereo_sbs || viewing_eye != 0 || pip_viewing_eye != 0) { return uv; }
 	vec2 p = uv + (mirror_view() == 0 ? -0.5 : 0.5) * stereo_offset;
 	// Longitude wraps within this eye, never into the other half of a packed frame.

@@ -115,7 +115,7 @@ func poll(platform: Object, session_id: int, now_ms: int) -> bool:
 	return true
 
 ## Main title first, then longer titles first; identical copies (obfuscation
-## playlists, duplicate cuts) are listed once.
+## playlists, duplicate cuts) are listed once per viewing mode.
 static func ordered(rows: Array, main_playlist: int) -> Array:
 	var valid := rows.filter(func(row): return row is Dictionary and int(row.get("playlist", -1)) >= 0)
 	# DVD title numbers identify authored episodes. Equal lengths and stream
@@ -130,7 +130,9 @@ static func ordered(rows: Array, main_playlist: int) -> Array:
 	var seen := {}
 	var result: Array = []
 	for row in valid:
-		var key := str([int(int(row.get("duration_ms", 0)) / 1000), int(row.get("chapters", 0)), int(row.get("audio", 0)), int(row.get("subtitles", 0)), int(row.get("height", 0))])
+		var key := str([int(int(row.get("duration_ms", 0)) / 1000), int(row.get("chapters", 0)),
+			int(row.get("audio", 0)), int(row.get("subtitles", 0)), int(row.get("height", 0)),
+			bool(row.get("stereo", false))])
 		if seen.has(key): continue
 		seen[key] = true
 		result.append(row)

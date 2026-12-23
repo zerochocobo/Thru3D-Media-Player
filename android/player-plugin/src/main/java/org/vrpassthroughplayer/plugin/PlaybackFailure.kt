@@ -98,6 +98,8 @@ internal data class PlaybackFailure(
                 // (the system holds it, or it is unplugged). The panel said "no specific cause".
                 typed.message == UsbClaimPolicy.RECONNECT -> "usb_reopen"
                 StorageDocumentReadPolicy.providerFailure(typed) -> "storage_provider_failed"
+                // 4CD8C979: the system refused the image itself; the panel said "no specific cause".
+                DiscDescriptor.refused(typed.message.orEmpty()) -> "file_access_denied"
                 typed is FileNotFoundException && stage in setOf("opening", "resolving", "reading", "parsing") -> "not_found"
                 cloud?.reason == "cloud_login_required" -> "login_required"
                 cloud != null && cloud.httpStatus in 400..599 -> cloudHttp(cloud.httpStatus).reason

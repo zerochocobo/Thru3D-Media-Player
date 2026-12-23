@@ -4,30 +4,49 @@
 const Thru3DLink = (() => {
   let call = null, first = null, last = null; // linked by hand: a page can replace Array's methods
   // Every document takes the binding out of the page's sight, even one that has no use for it.
-  let count = 0;
+  let count = 0, opens = null, newest = null; // the ports still open, in order
   const document = Math.random();
-  const recent = [0, 0, 0, 0, 0, 0, 0, 0];
+  const KEEP = 24, recent = {__proto__:null};
+  // Whatever is said while the binding is being handed over is lost, so speak right after it.
+  const later = queueMicrotask;
+  let handed = false;
+  const speak = fresh => {
+    handed = true;
+    for (let o = opens; o; o = o.next) call(o.text); // without its opening, a port's later reports are ignored
+    if (fresh) for (let row = first; row; row = row.next) call(row.text);
+    else for (let n = count > KEEP ? count - KEEP : 0; n < count; n++) call(recent[n % KEEP]);
+    first = last = null;
+  };
   Object.defineProperty(globalThis, THRU3D_TOKEN, {get() {}, set(f) {
     if (typeof f !== 'function') return;
-    if (call) { // renewed for another document; anything said in between was lost
-      for (let n = count > 8 ? count - 8 : 0; n < count; n++) call(recent[n % 8]);
-      return;
-    }
-    call = f;
-    for (; first; first = first.next) call(first.text);
-    last = null;
+    const fresh = !call; // or renewed for another document; anything said in between was lost
+    if (fresh) call = f;
+    handed = false;
+    later(() => speak(fresh));
   }});
   if (!/^https?:$/.test(location.protocol)) return null;
   const above = location.ancestorOrigins, top = new URL(above.length ? above[above.length - 1] : location.origin).hostname;
   if (!THRU3D_SITES.some(site => top === site || top.endsWith('.' + site))) return null;
   const ports = new Map(), stringify = JSON.stringify, parse = JSON.parse;
   let serial = 0;
+  const shut = port => {
+    for (let before = null, o = opens; o; before = o, o = o.next) if (o.port === port) {
+      if (before) before.next = o.next; else opens = o.next;
+      if (newest === o) newest = before;
+      return;
+    }
+  };
   const say = message => {
     message.document = document;
     message.n = count + 1;
     const text = stringify(message);
-    recent[count++ % 8] = text;
-    if (call) { call(text); return; }
+    recent[count++ % KEEP] = text;
+    if (message.open) {
+      const row = {port:message.port, text, next:null};
+      if (newest) newest.next = row; else opens = row;
+      newest = row;
+    } else if (message.close) shut(message.port);
+    if (handed) { call(text); return; }
     const row = {text, next:null};
     if (last) last.next = row; else first = row;
     last = row;
@@ -39,7 +58,7 @@ const Thru3DLink = (() => {
       postMessage(data) { if (!live) throw new Error('Port closed'); say({port:id, data}); },
       disconnect() { if (live) { live = false; ports.delete(id); say({port:id, close:true}); } }};
     ports.set(id, m => {
-      if (m.close) { live = false; ports.delete(id); for (const f of end) f(port); }
+      if (m.close) { live = false; ports.delete(id); shut(id); for (const f of end) f(port); }
       else for (const f of message) f(m.data);
     });
     say({port:id, open:name, native, url:location.href});

@@ -16,6 +16,8 @@ var _uri := ""
 var _reset := false
 var _sent := {}
 var _leases := []
+var _held := {} # a page request waiting for that site's sign-in from the browser
+var _held_until := 0
 
 func report(items: Array) -> void:
 	for item in items:
@@ -44,7 +46,25 @@ func resolve(id: int,url: String,selection: String) -> void:
 	resolved = {"id":id,"state":"resolving"}
 	_calls.append({"op":"web_resolve","url":url,"selection":selection})
 
+## The page's own address, through the bundled extractor. Its site's sign-in is asked for
+## here and nowhere else, passes through memory once and is never written or logged.
+func resolve_page(id: int,url: String,ask: Callable) -> void:
+	resolve(id,url,"")
+	_calls[-1].merge({"page":true,"runtime":program().get_base_dir().path_join("web-video"),
+		"work":ProjectSettings.globalize_path("user://pcvr-web-video"),"cookies":[]})
+	if not ask.is_valid(): return
+	_held = _calls.pop_back()
+	_held_until = Time.get_ticks_msec()+8000
+	ask.call({"action":"site_session","url":url,"request":id})
+
+func session(answer: Variant) -> void:
+	if _held.is_empty() or not answer is Dictionary or int(answer.get("id",-1))!=int(resolved.get("id",0)): return
+	_held.cookies = answer.get("cookies",[])
+	_calls.append(_held)
+	_held = {}
+
 func cancel() -> void:
+	_held = {}
 	_calls = _calls.filter(func(c): return c.op=="web_release")
 	if _wanted or _opening or _sent.get("op") in ["web_resolve","web_open"]: _calls.append({"op":"web_cancel"})
 	_wanted = 0
@@ -65,6 +85,7 @@ func shutdown() -> void:
 	_calls.clear()
 
 func _fail(code: String) -> void:
+	_held = {}
 	_wanted = 0
 	_opening = 0
 	if not resolved.is_empty(): resolved.merge({"state":"error","error_code":code},true)
@@ -131,9 +152,12 @@ func pump(page: Dictionary,shown: bool,enqueue: Callable) -> void:
 	for item in _outbox:
 		enqueue.call({"action":"site_restart"} if item.has("restart") else {"action":"site_post","port":item.port,"data":item.data})
 	_outbox.clear()
-	# Nothing runs until a supported page has reported.
-	if child.is_empty() and _events.is_empty(): return
 	var now := Time.get_ticks_msec()
+	if not _held.is_empty() and now>_held_until: _fail("browser_session_unavailable")
+	# Nothing runs until a supported page has reported or an address was asked for.
+	if child.is_empty():
+		_calls = _calls.filter(func(c): return c.op=="web_resolve")
+		if _events.is_empty() and _calls.is_empty(): return
 	var packet := {}
 	if now>=_next and shown and page.has("navigation"):
 		_next = now+150
@@ -152,5 +176,6 @@ func pump(page: Dictionary,shown: bool,enqueue: Callable) -> void:
 		elif (_wanted or _opening) and now%100<50: packet = {"op":"web_status" if _wanted else "web_opened"}
 		else: return
 	packet.id = resolved.get("id",0)
-	_sent = packet
+	_sent = packet.duplicate()
+	_sent.erase("cookies")
 	if not begin(packet): _finish({})

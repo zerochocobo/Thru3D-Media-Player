@@ -2,6 +2,207 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.8",
+      "date": "2026-12-23",
+      "title": {
+        "zh": "现代界面、影石原片、空间视频、杜比视界",
+        "zh_Hant": "現代介面、Insta360 原始影片、空間影片、杜比視界",
+        "en": "Modern layout, Insta360 originals, spatial video and Dolby Vision",
+        "ja": "モダンレイアウト・Insta360原本・空間動画・Dolby Vision"
+      },
+      "items": [
+        {
+          "id": "modern-layout-beta",
+          "text": {
+            "zh": "新增「现代（Beta 版）」界面，悬停展开来源栏，可自定义播放栏。在设置 → 显示中切换，默认经典版。",
+            "zh_Hant": "新增「現代（Beta 版）」介面，頂部來源圖示列懸停展開文字，播放列可自訂。設定 → 顯示 → 介面配置切換，預設經典版。",
+            "en": "Added the Modern (Beta) layout, with a top icon rail that expands to show labels on hover and a customizable playback toolbar. Switch via Settings > Display > UI layout. Classic is the default.",
+            "ja": "モダン（ベータ版）レイアウトを追加しました。上部のソースアイコン列はホバーで名前を表示し、再生ツールバーをカスタマイズできます。設定→表示→UIレイアウトで切り替え、既定はクラシックです。"
+          }
+        },
+        {
+          "id": "insta360-direct-playback",
+          "text": {
+            "zh": "所有头显开放影石 Insta360 .insv 原片直放，支持 X5、X6、ONE X、ONE RS 一英寸版。双镜头分文件请放同一目录。本地及网络原片自动拼接为最高 8K 的 360° 全景，扶正和防抖默认开，硬解不足可用 .lrv 预览。加快 SMB 读取，修复快进白屏。",
+            "zh_Hant": "新增 Insta360 .insv 原始影片直接播放，支援 X5、X6、ONE X、ONE RS 一吋版，雙鏡頭檔案置於同一目錄。全面開放頭戴裝置播放，最高 8K 360° 全景自動拼接，支援本機及網路、自動扶正與防震（預設開），硬體解碼能力不足時可使用 .lrv 預覽。加快 SMB 讀取，修正快轉時畫面變白的問題。",
+            "en": "Added direct playback of Insta360 .insv originals from X5, X6, ONE X and ONE RS 1-Inch. Place separate lens files in the same folder. Available on all headsets, with automatic stitching of up to 8K 360° panoramas, local and network playback, horizon leveling and stabilization (on by default), and .lrv previews when hardware decoding is insufficient. Improved SMB read speeds and fixed white flashes when seeking.",
+            "ja": "Insta360 X5・X6・ONE X・ONE RS 1インチ版の.insv原本を直接再生できます。レンズごとのファイルは同じフォルダーに置いてください。全ヘッドセットに開放し、最大8Kの360°全景の自動合成、ローカル・ネットワーク再生、水平補正と手ブレ補正（既定でオン）に対応します。ハードウェアデコードが不足する場合は.lrvプレビューを利用できます。SMBの読み込みを高速化し、シーク時に画面が白くなる問題を修正しました。"
+          }
+        },
+        {
+          "id": "dolby-vision-fel-xr2-compatibility",
+          "text": {
+            "zh": "XR2 一代头显默认开启杜比视界 P7 FEL 双层硬解和增强层合成，已在 Quest 2、PICO 4 验证。完善 PICO 4 Ultra 型号识别。",
+            "zh_Hant": "新增 XR2 第一代頭戴裝置的杜比視界 P7 FEL 雙層硬體解碼與增強層重建（預設啟用），已驗證 Quest 2、PICO 4，並相容更多 PICO 4 Ultra 型號。",
+            "en": "Enabled Dolby Vision Profile 7 FEL dual-layer hardware decoding and enhancement-layer reconstruction by default on first-generation XR2 headsets. Verified on Quest 2 and PICO 4, with expanded model recognition for PICO 4 Ultra.",
+            "ja": "第1世代XR2搭載ヘッドセットでDolby Vision Profile 7 FELの2層ハードウェアデコードと拡張レイヤーの再構成に対応しました（既定で有効）。Quest 2とPICO 4で検証済み。PICO 4 Ultraの対応機種判定も拡充しました。"
+          }
+        },
+        {
+          "id": "spatial-camera-video",
+          "text": {
+            "zh": "空间相机可录制左右全宽 3D MP4，按设备能力选择分辨率、30／60 帧及录音。",
+            "zh_Hant": "新增空間相機影片錄製，相容頭戴裝置可儲存左右全寬 3D MP4，依裝置能力選擇解析度、30／60 幀及是否錄音。拍照、錄影設定整合到相機面板，錄完可直接查看。",
+            "en": "Added spatial video recording on compatible headsets, saving full-width side-by-side 3D MP4 files with device-dependent resolution, 30/60 fps and optional audio. Photo and video settings are integrated into the camera panel, with direct playback of recordings.",
+            "ja": "対応ヘッドセットの空間カメラに空間動画の撮影を追加しました。フル幅左右3DのMP4で保存し、デバイスに応じて解像度、30／60fps、録音を選べます。写真・動画の設定をカメラパネルに統合し、撮影後すぐに確認できます。"
+          }
+        },
+        {
+          "id": "vr-video-mirror",
+          "text": {
+            "zh": "VR 视频可左右或上下翻转，逐片记忆。左右翻转自动换眼，可设手柄快捷键。",
+            "zh_Hant": "新增 VR 影片左右和上下翻轉，並依影片記憶。雙目畫面水平鏡像時自動換眼，維持正確的立體視差，支援自訂控制器快捷鍵。",
+            "en": "Added horizontal and vertical mirroring for VR videos, remembered per video. Horizontal mirroring swaps the eyes automatically to preserve stereo depth, with a customizable controller shortcut.",
+            "ja": "VR動画の左右・上下反転に対応し、動画ごとに記憶します。両眼映像の左右反転では左右眼を自動で入れ替え、立体視差を保ちます。コントローラーショートカットも割り当てられます。"
+          }
+        },
+        {
+          "id": "web-handoff-picture-memory",
+          "text": {
+            "zh": "网页接管视频可独立沿用上次画质、补帧等设置（默认关）。",
+            "zh_Hant": "新增網頁接管影片獨立的「沿用上次畫面設定」，可連續使用上次的畫質、補幀等設定，與一般影片的記憶分開。預設關閉。",
+            "en": "Added independent last-picture settings for web videos opened in the built-in player. Quality, frame interpolation and other picture preferences can carry over between web videos, separately from regular videos. Off by default.",
+            "ja": "内蔵プレーヤーに引き継いだWeb動画用に、前回の画面設定を独立して記憶する機能を追加しました。画質やフレーム補間などをWeb動画間で引き継ぎ、通常の動画設定とは別に管理します。既定はオフです。"
+          }
+        },
+        {
+          "id": "guided-samples-and-3d-sweep",
+          "text": {
+            "zh": "影片和图片手动开启 2D 转 3D 时新增划过动画（可关），内置 3D 和 AI 透视体验引导。",
+            "zh_Hant": "新增手動開啟 2D 轉 3D 的從左到右掃過動畫（預設開，可關閉），內建體驗內容引導使用 2D 轉 3D 或 AI 透視。",
+            "en": "Added a left-to-right reveal animation when manually enabling 2D-to-3D on videos and photos (on by default, optional). Guided sample media highlight 2D-to-3D and AI passthrough controls.",
+            "ja": "動画・写真で2D→3Dを手動で有効にした際、左から右へ切り替わるアニメーションを追加しました（既定でオン、オフも可能）。内蔵体験コンテンツで2D→3DやAIパススルーの操作を案内します。"
+          }
+        },
+        {
+          "id": "settings-panel-reorganization",
+          "text": {
+            "zh": "两套界面均采用两级设置，播放、字幕、画质和图片面板改用标签页。",
+            "zh_Hant": "改善兩套介面設定結構，全域設定改為兩級，播放、字幕、畫質及圖片面板採用分頁，降低面板高度，統一控制項。",
+            "en": "Reorganized settings in both layouts into two levels. Playback, subtitles, picture quality and photo panels use tabs, reduced panel heights and consistent controls.",
+            "ja": "両レイアウトの設定構成を改善し、全体設定を2階層にしました。再生・字幕・画質・写真パネルをタブ化して高さを抑え、操作部品を統一しました。"
+          }
+        },
+        {
+          "id": "ui-theme-contrast",
+          "text": {
+            "zh": "改善深浅配色，修复白底白字、悬停文字难辨及画中画切换配色异常。",
+            "zh_Hant": "改善兩套介面的深淺配色，修正深色主題白底白字、懸停文字難辨及子母畫面切換配色異常。",
+            "en": "Improved contrast in both layouts across light and dark themes, fixing white text on white cards, hard-to-read hover states and theme switching in picture-in-picture.",
+            "ja": "両レイアウトの明暗テーマの配色を改善し、ダークテーマで白いカードに白い文字が表示される問題、ホバー時の視認性、ピクチャーインピクチャーでのテーマ切り替え不具合を修正しました。"
+          }
+        },
+        {
+          "id": "ai-model-startup-preparation",
+          "text": {
+            "zh": "优化 AI 预热，减少重复编译，缩短首次启用 2D 转 3D 和 AI 透视的等待，减少照片抠图卡顿。",
+            "zh_Hant": "改善 AI 預熱，CPU 模型無需等待無關 GPU 編譯，減少重複編譯，提前準備著色器及照片去背模型，減少首次 2D 轉 3D、AI 透視等待及照片瀏覽卡頓。",
+            "en": "Improved AI warm-up so CPU models no longer wait for unused GPU compilation. Reduced repeated compilation and prepared shaders and photo matting models earlier, reducing first-use 2D-to-3D and AI passthrough delays and photo browsing stalls.",
+            "ja": "AIのウォームアップを改善し、CPUモデルが未使用GPUのコンパイルを待たずに済むようにしました。重複コンパイルを減らし、シェーダーと写真の切り抜きモデルを事前準備して、初回の2D→3DやAIパススルーの待ち時間と写真閲覧時のカクつきを軽減します。"
+          }
+        },
+        {
+          "id": "bluray-title-selection",
+          "text": {
+            "zh": "蓝光优先选择立体正片，2D、3D 版本可分别选择。",
+            "zh_Hant": "改善藍光光碟選片，優先識別完整立體正片，避免誤選短片頭或花絮。同片的 2D 和 3D 版本可分別選擇。",
+            "en": "Improved Blu-ray title selection to prioritize complete stereoscopic features and avoid selecting short intros or extras. Matching 2D and 3D versions remain separately selectable.",
+            "ja": "Blu-rayのタイトル選択を改善し、完全な立体本編を優先して短いイントロや特典映像の誤選択を防ぎます。同じ作品の2D版と3D版も個別に選択できます。"
+          }
+        },
+        {
+          "id": "bluray-mvc-playback-compatibility",
+          "text": {
+            "zh": "改善蓝光 3D MVC 起播、定位、跨段换层及 TrueHD／AC-3 音轨兼容性。",
+            "zh_Hant": "改善藍光 3D MVC 相容性，修正部分起播、跨段／換層卡頓、定位失敗及 TrueHD／AC-3 音軌跨段異常。",
+            "en": "Improved Blu-ray 3D MVC compatibility, fixing startup, clip and layer transition stalls, seeking failures, and TrueHD/AC-3 audio issues across segments in some titles.",
+            "ja": "Blu-ray 3D MVCの互換性を改善し、一部の再生開始、区間や層の切り替え時の停止、シーク失敗、区間切り替え時のTrueHD／AC-3音声の不具合を修正しました。"
+          }
+        },
+        {
+          "id": "bluray-disc-recovery",
+          "text": {
+            "zh": "完整蓝光 SSIF 缺少独立基础视频时也可播放。ISO 的 UDF 索引损坏时尝试用备用索引恢复。",
+            "zh_Hant": "改善異常藍光 ISO 和 SSIF 的讀取，完整 SSIF 缺少獨立基礎影片檔案時可播放，部分 UDF 索引損壞時嘗試備用索引復原，減少對損壞區域的無效重讀。",
+            "en": "Improved reading of problematic Blu-ray ISO and SSIF sources, including complete SSIFs without separate base-video files and recovery using verified UDF backup indexes on some damaged discs. Reduced redundant reads at damaged regions.",
+            "ja": "異常なBlu-ray ISOやSSIFの読み込みを改善しました。独立したベース動画ファイルがなくても完全なSSIFを再生でき、一部のUDFインデックス破損時にはバックアップを使用して復旧を試みます。破損区間の無駄な再読み込みを削減しました。"
+          }
+        },
+        {
+          "id": "smb-host-connection",
+          "text": {
+            "zh": "SMB 通过电脑名连接时并行尝试多个地址，失败时提示改用 IP。",
+            "zh_Hant": "改善 SMB 電腦名稱連線，名稱解析出多個位址時會並行嘗試可用位址，減少目錄載入逾時，失敗時提示改用 IP 位址。",
+            "en": "Improved SMB connections by computer name. When a hostname resolves to multiple addresses, the player tries them concurrently to reduce directory-loading timeouts and suggests an IP address if connection fails.",
+            "ja": "コンピューター名によるSMB接続を改善しました。名前から複数のIPアドレスが解決された場合は並行して接続を試し、フォルダー読み込みのタイムアウトを減らします。接続できない場合はIPアドレスの使用を案内します。"
+          }
+        },
+        {
+          "id": "115-startup-busy-retry",
+          "text": {
+            "zh": "115 网盘起播遇限流时自动重试，最长约 20 秒。",
+            "zh_Hant": "改善 115 網盤連線數受限時的起播重試，最長等待約 20 秒，減少短暫限流造成的開啟失敗。",
+            "en": "Improved initial playback retries when the 115 cloud drive limits concurrent connections, waiting up to about 20 seconds to reduce failures caused by temporary limits.",
+            "ja": "115クラウドドライブで接続数が制限された場合の再生開始時の再試行を改善しました。最大約20秒待機し、一時的な制限による再生開始失敗を減らします。"
+          }
+        },
+        {
+          "id": "baidu-private-sign-in",
+          "text": {
+            "zh": "绑定百度网盘时改用隐私模式，不再自动登录已有账号。",
+            "zh_Hant": "綁定百度網盤時改用隱私模式，不再自動登入現有帳號。",
+            "en": "Linking Baidu Netdisk now uses a private session so you no longer sign in automatically with an existing account.",
+            "ja": "百度網盤の連携時にプライベートモードを使用し、既存のアカウントで自動ログインしないようにしました。"
+          }
+        },
+        {
+          "id": "cloud-filename-slash-support",
+          "text": {
+            "zh": "修复 115、夸克、阿里云盘等因文件名含斜杠或反斜杠而漏列文件、目录加载失败的问题。可用全角符号搜索。",
+            "zh_Hant": "修正 115、夸克、阿里雲盤等網盤的檔名含斜線或反斜線時，檔案消失或目錄載入失敗的問題。斜線以全形顯示，支援搜尋及開啟。",
+            "en": "Fixed slashes and backslashes in filenames causing files to disappear or folder loading to fail on 115, Quark, Aliyun Drive and other supported cloud drives. Slashes are displayed as full-width characters, and files can be searched and opened.",
+            "ja": "115・Quark・阿里雲盤などで、ファイル名にスラッシュやバックスラッシュがあるとファイルが表示されない、またはフォルダーを読み込めない問題を修正しました。全角の記号で表示し、検索・再生が可能です。"
+          }
+        },
+        {
+          "id": "pc-stream-keyboard-input",
+          "text": {
+            "zh": "修复电脑串流开启虚拟键盘后手柄无法操作桌面的问题。",
+            "zh_Hant": "修正電腦串流開啟虛擬鍵盤後控制器無法操作桌面的問題，鍵盤外的桌面可以繼續點擊、捲動和拖曳。",
+            "en": "Fixed controllers being unable to interact with the streamed desktop while the virtual keyboard was open. Clicking, scrolling and dragging remain available outside the keyboard.",
+            "ja": "PCストリーミングで仮想キーボードを開くとコントローラーでデスクトップを操作できなくなる問題を修正しました。キーボード外の領域でクリック、スクロール、ドラッグを続けられます。"
+          }
+        },
+        {
+          "id": "system-picker-iso-access",
+          "text": {
+            "zh": "修复未授权访问所有文件时，从系统文件入口打开本地 ISO 可能失败的问题。",
+            "zh_Hant": "修正未授予所有檔案存取權限時，經系統檔案入口選擇的本機 ISO 可能無法開啟的問題。",
+            "en": "Fixed local ISO files selected through the system file picker potentially failing to open without all-files access permission.",
+            "ja": "すべてのファイルへのアクセス権限がない場合に、システムのファイル選択画面から選んだローカルISOを開けない問題を修正しました。"
+          }
+        },
+        {
+          "id": "115-subtitle-export-recovery",
+          "text": {
+            "zh": "修复 115 网盘保存字幕时误报原影片已移走的问题。",
+            "zh_Hant": "修正 115 網盤儲存字幕時，搜尋結果漏項可能誤報原影片已移走的問題，自動重新核對原目錄。",
+            "en": "Fixed saving subtitles to 115 cloud drive potentially reporting that a video had moved when search results omitted it. The player now rechecks the original folder.",
+            "ja": "115クラウドドライブへの字幕保存時、検索結果に動画が含まれないと元の動画が移動したと誤判定する問題を修正し、元のフォルダーを再確認するようにしました。"
+          }
+        },
+        {
+          "id": "photo-selection-marker",
+          "text": {
+            "zh": "修复图片勾选标记被封面遮挡。",
+            "zh_Hant": "修正圖片卡片勾選標記被封面遮擋的問題。",
+            "en": "Fixed photo card selection marks sometimes being obscured by cover images.",
+            "ja": "写真カードの選択マークがカバー画像に隠れることがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.7",
       "date": "2026-12-22",
       "title": {

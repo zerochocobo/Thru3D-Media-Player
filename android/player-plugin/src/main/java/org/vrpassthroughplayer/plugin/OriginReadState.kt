@@ -13,6 +13,7 @@ internal class OriginReadState(private val clock: () -> Long = System::nanoTime)
     private val bodyRetries = AtomicLong()
     private val timeoutRetries = AtomicLong()
     private val failures = AtomicLong()
+    private val busyWaits = AtomicLong()
     @Volatile private var lastRequestNs = 0L
     @Volatile private var lastByteNs = 0L
     @Volatile private var lastOffset = -1L
@@ -32,13 +33,15 @@ internal class OriginReadState(private val clock: () -> Long = System::nanoTime)
     /** A range request that got no response in time and was sent again once. */
     fun timeoutRetried() { timeoutRetries.incrementAndGet() }
     fun failed() { failures.incrementAndGet() }
+    /** The drive had no connection free; the same range is asked for again after a wait. */
+    fun busyWaited() { busyWaits.incrementAndGet() }
 
     fun snapshot(): Map<String, Long> {
         val now = clock()
         fun age(stamp: Long) = if (stamp == 0L) -1L else (now - stamp) / 1_000_000
         return mapOf("origin_requests" to requests.get(), "origin_waiting" to waiting.get().toLong(), "origin_reading" to reading.get().toLong(),
             "origin_body_retries" to bodyRetries.get(), "origin_timeout_retries" to timeoutRetries.get(),
-            "origin_failures" to failures.get(),
+            "origin_failures" to failures.get(), "origin_busy_waits" to busyWaits.get(),
             "origin_request_age_ms" to age(lastRequestNs), "origin_idle_ms" to age(lastByteNs),
             "origin_offset" to lastOffset, "origin_status" to lastStatus.toLong())
     }

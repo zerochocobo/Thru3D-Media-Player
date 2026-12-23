@@ -74,6 +74,20 @@ func run() -> void:
 					check(absf(center.r-expected.x)<0.035 and absf(center.g-expected.y)<0.035,"GPU UV matches independent triangle ray "+label+str([center,expected]))
 					check(absf(center.b-(0.8 if eye==1 else 0.2))<0.03,"Eye isolation "+label)
 					if direction == Vector2.ZERO: rendered.save_png(output.path_join(file+"-"+pipeline+"-eye%d.png"%eye))
+			# The desktop camera displays eye 0. A horizontal flip must select the other
+			# mesh in stereo, while leaving its authored (possibly packed) UVs intact.
+			material.set_shader_parameter("viewing_eye", 0)
+			camera.rotation = Vector3(deg_to_rad(-12), deg_to_rad(24), 0)
+			for axes in [Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+				material.set_shader_parameter("mirror_axes", axes)
+				await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+				var pixel := vp.get_texture().get_image().get_pixel(128, 128)
+				var source := int(axes.x) if stereo else 0
+				var ray := -camera.basis.z * Vector3(1 - 2 * axes.x, 1 - 2 * axes.y, 1)
+				var uv := oracle(mesh, ray, source)
+				if int(data.stereo_mode) == 3: uv.x = uv.x * 2 - source
+				check(uv.x >= 0 and absf(pixel.r - uv.x) < .035 and absf(pixel.g - uv.y) < .035 and absf(pixel.b - (.8 if source else .2)) < .03,
+					"Mirrored stream ray and eye " + str([file, pipeline, axes, pixel, uv]))
 	FileAccess.open(output.path_join("verification.json"),FileAccess.WRITE).store_string(JSON.stringify({"checks":checks,"failures":failures},"\t"))
 	vp.free()
 	for failure in failures: push_error(failure)

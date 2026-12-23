@@ -11,15 +11,33 @@ var _pc_refine_at := 0
 var _pc_id := 0
 var _pc_idle := 0
 var regions := preload("res://pcvr/panorama.gd").new()
+var motion := preload("res://pcvr/motion.gd").new(self) # photo_animation.gd asks this instead of the plugin
+
+var _pc_pano := preload("res://pcvr/panorama_depth.gd").new(self)
+var splat := preload("res://pcvr/photo_splat.gd").new(self) # photo_portrait_splat.gd asks this instead of the plugin
+
+func can_photo_splat() -> bool:
+	return _pc_depth.Inference.available() and not _native_portrait_source() and not animation.available() and _selected_for_conversion() \
+		and (not portrait_requested or portrait_enabled)
+
+func panorama_depth() -> bool:
+	if _texture==null or not _display_request or geometry!=Geometry.Geometry.EQUIRECT_360 or stereo_sbs or magazine.active() \
+			or _metadata.get("native_stereo",false) or animation.available(): return false
+	if _size.y<=0 or absf(_size.x/_size.y-2.0)>0.1 or not Info.panorama_rect(_metadata).is_equal_approx(Vector4(0,0,1,1)): return false
+	return _pc_pano.available()
+
+func _apply_geometry() -> void:
+	super._apply_geometry()
+	if _pc_pano: _pc_pano.apply(self)
 
 func _pc_can_convert() -> bool:
 	return _texture!=null and _display_request!=0 and geometry==Geometry.Geometry.FLAT and not stereo_sbs \
 		and not _metadata.get("magazine_unregistered",false) and not _metadata.get("native_stereo",false) \
-		and not animation.available() and not spatial_requested and not portrait_requested and _pc_depth.Inference.available()
+		and not animation.available() and not spatial_requested and _pc_depth.Inference.available()
 
 func snapshot() -> Dictionary:
 	var info := super.snapshot()
-	info.depth_available = _pc_can_convert()
+	info.depth_available = _pc_can_convert() or animation.supports_depth() or panorama_depth()
 	return info
 
 # One small pending depth map, scoped to the actual shared colour-cache
@@ -117,6 +135,16 @@ func _pc_cancel() -> void:
 	_depth_busy = false
 
 func set_depth(enabled: bool) -> bool:
+	if animation.available() and not portrait_requested and not spatial_requested: return animation.set_depth(enabled)
+	if panorama_depth():
+		if enabled!=depth_requested: _unlock_mode()
+		if enabled and not _pc_pano.request(): return false
+		if not enabled:
+			_pc_pano.cancel()
+			_suspend_conversion()
+		_apply_geometry()
+		changed.emit()
+		return true
 	if enabled and not _pc_can_convert(): return false
 	if enabled!=depth_requested: _unlock_mode()
 	if geometry==Geometry.Geometry.FLAT: auto_depth = enabled
@@ -142,7 +170,15 @@ func set_depth(enabled: bool) -> bool:
 	return true
 
 func set_depth_strength(value: float) -> bool:
-	if not is_finite(value) or not _pc_can_convert(): return false
+	if is_finite(value) and panorama_depth():
+		panorama_strength = DepthStrength.clamp_value(value,DepthStrength.PHOTO_MAX)
+		if panorama_strength<=0.0: return set_depth(false)
+		if not depth_requested: return set_depth(true)
+		if depth_enabled: _display_depth_data.strength = panorama_strength
+		_apply_geometry()
+		changed.emit()
+		return true
+	if not is_finite(value) or not (_pc_can_convert() or animation.supports_depth()): return false
 	var strength := DepthStrength.clamp_value(value,DepthStrength.PHOTO_MAX)
 	if strength<=0.0: return set_depth(false)
 	depth_strength = strength
@@ -152,8 +188,28 @@ func set_depth_strength(value: float) -> bool:
 	changed.emit()
 	return true
 
+## The whole file of a moving picture stays with its place in the list, for the pictures nearby.
+var _pc_moving := {}
+var _pc_moving_at := 0
+
+func _pc_keep_motion(at: int) -> void:
+	for near in range(maxi(at-2,0),mini(at+3,queue.size())):
+		var info: Variant = queue[near].get("photo_info")
+		if info is Dictionary and info.has("pc_motion"): _pc_moving[near] = info
+	for near: int in _pc_moving.keys():
+		if absi(near-at)<=2: continue
+		_pc_moving[near].erase("pc_motion")
+		_pc_moving.erase(near)
+
 func _process(delta: float) -> void:
 	super._process(delta)
+	if motion.id and motion.id!=_display_request: motion.stop()
+	if _pc_moving_at!=_display_request:
+		_pc_moving_at = _display_request
+		_pc_keep_motion(index)
+	_pc_cut_tick()
+	_pc_pano.tick()
+	splat.tick()
 	if not _pc_id and _pc_next.get("pending",false):
 		_pc_receive_next()
 		# The neighbor owns the worker only. Keep stereo controls on the
@@ -239,7 +295,7 @@ func _pc_render() -> void:
 	var shift := clampf(width*0.035,2.0,96.0)*depth_strength/maxi(1,width)
 	var pair := _pc_depth.pair
 	var params := pair.options(_texture,shift,DepthPosition.convergence(depth_position),turns,
-		_pc_content,fill_mode=="fill",4096)
+		_pc_content,fill_mode=="fill" and not portrait_requested,4096)
 	params.model = _pc_model_size
 	params.fade = edge_steady and fill_mode=="stretch"
 	if not pair.render(_texture,_pc_depth.raw,params,_display_request): return
@@ -251,6 +307,11 @@ func _pc_render() -> void:
 	_apply_geometry()
 
 func _pc_release(final := false) -> void:
+	motion.stop()
+	_pc_moving_at = 0
+	_pc_keep_motion(-9)
+	_pc_pano.clear(final)
+	splat.stop()
 	pc_cpu_notice_until = 0
 	_pc_cancel()
 	if final:
@@ -258,6 +319,8 @@ func _pc_release(final := false) -> void:
 		_pc_fine.worker.stop()
 	_pc_depth.pair.clear()
 	_pc_depth.raw.clear()
+	_pc_cut_cancel()
+	if final: _pc_matte.worker.stop()
 
 func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	_pc_release()
@@ -282,7 +345,7 @@ func _pc_received(reply: Dictionary,id: int,generation: int,uri: String) -> void
 	if id!=_request or generation!=_serial or not loading: return
 	_remote_bytes = reply.get("bytes",PackedByteArray())
 	_on_ready(id,JSON.stringify({"state":"error" if _remote_bytes.is_empty() else "ready","path":uri,
-		"error":str(reply.get("error","")) if uri.begins_with("comic://") else ""}))
+		"error":str(reply.get("error",""))}))
 	_remote_bytes = PackedByteArray()
 
 static func _source_bytes(data: PackedByteArray) -> PackedByteArray: return data
@@ -302,5 +365,100 @@ func _start_decode_depth(job: Dictionary) -> void:
 static func _cast_bytes(url: String) -> PackedByteArray:
 	if not url.begins_with("http://") and not url.begins_with("https://"): return PackedByteArray()
 	var client = ClassDB.instantiate("PcvrStorage")
-	var reply: Dictionary = client.request(url,"","GET","",preload("res://pcvr/services.gd").route(url))
+	var reply: Dictionary = client.request(url,"","GET","",preload("res://pcvr/services.gd").route(url),preload("res://pcvr/network.gd").MAX_PICTURE)
 	return reply.get("body",PackedByteArray()) if int(reply.get("code",0))==200 else PackedByteArray()
+
+## Portrait passthrough. The person's mask keeps the photo's own packing and is looked up after
+## the depth shift, where the picture itself is: one matte serves every strength, turn and eye.
+const CUT_EDGE := 512
+var _pc_matte := preload("res://pcvr/vision.gd").new()
+var _pc_cut := {}
+var _pc_cut_idle := 0
+
+func can_portrait() -> bool:
+	return _selected_for_conversion() and _pc_depth.Inference.available() and (_native_portrait_source() or _pc_can_convert())
+
+func _request_portrait_mask() -> bool:
+	if not portrait_requested: return true
+	_portrait_native = true
+	if _portrait_texture: portrait_enabled = true
+	elif _portrait_sent_epoch!=_portrait_epoch:
+		_portrait_sent_epoch = _portrait_epoch
+		_pc_cut_begin()
+	return true
+
+## Eyes one by one, and a wide eye in up to four squares, so nobody is squeezed into a sliver.
+static func _pc_cut_grid(size: Vector2,layout: int,native: bool) -> Vector2i:
+	var eye := size/Vector2(2 if layout==1 else 1,2 if layout==2 else 1)
+	var across := clampi(roundi(eye.x/eye.y),1,4) if native else 1
+	return Vector2i(across*(2 if layout==1 else 1),2 if layout==2 else 1)
+
+func _pc_cut_begin() -> void:
+	_pc_cut_cancel()
+	var grid := _pc_cut_grid(_texture.get_size(),_native_portrait_layout(),_native_portrait_source())
+	_pc_cut = {"id":_display_request,"epoch":_portrait_epoch,"grid":grid,"at":0,"seen":0,
+		"mask":Image.create_empty(grid.x*CUT_EDGE,grid.y*CUT_EDGE,false,Image.FORMAT_R8)}
+	if not _pc_matte.worker.busy(): _pc_cut_sample()
+
+func _pc_cut_sample() -> void:
+	var grid := Vector2(_pc_cut.grid)
+	var cell := Vector2(int(_pc_cut.at)%int(grid.x),int(_pc_cut.at)/int(grid.x))
+	_pc_matte.active = "photo-matte"
+	_pc_matte.depth_flags = 1 # every square starts afresh
+	_pc_matte.content = Vector4(-cell.x,-cell.y,grid.x,grid.y)
+	_pc_matte._setup(self)
+	_pc_matte.sampler.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_pc_matte.sample_texture(self,_texture,Vector2i.ONE*CUT_EDGE,0,int(_pc_cut.at)+1)
+
+func _pc_cut_cancel() -> void:
+	if _pc_cut.is_empty(): return
+	_pc_cut = {}
+	_pc_matte.cancel_sample()
+	_pc_matte.worker.invalidate()
+
+func _pc_cut_tick() -> void:
+	var worker := _pc_matte.worker
+	if not _pc_cut.is_empty() and (_pc_cut.epoch!=_portrait_epoch or _pc_cut.id!=_display_request or not portrait_requested): _pc_cut_cancel()
+	if _pc_cut.is_empty():
+		if worker.busy(): worker.poll()
+		elif not worker.child.is_empty():
+			if portrait_session_active(): _pc_cut_idle = 0
+			elif not _pc_cut_idle: _pc_cut_idle = Time.get_ticks_msec()+15000
+			elif Time.get_ticks_msec()>=_pc_cut_idle: worker.stop()
+		return
+	_pc_cut_idle = 0
+	var reply := worker.poll()
+	if reply.has("retry") or (reply.is_empty() and not _pc_matte.scheduled and not worker.busy() and not _pc_matte.failed):
+		_pc_cut_sample()
+		return
+	if _pc_matte.failed or reply.has("error") or (reply.has("data") and reply.data.size()!=2*CUT_EDGE*CUT_EDGE):
+		_pc_cut_end("Portrait unavailable")
+		return
+	if not reply.has("data") or int(reply.pts)!=int(_pc_cut.at)+1: return
+	var piece := Image.create_from_data(2*CUT_EDGE,CUT_EDGE,false,Image.FORMAT_R8,reply.data)
+	var at: int = _pc_cut.at
+	var across: int = _pc_cut.grid.x
+	_pc_cut.mask.blit_rect(piece,Rect2i(0,0,CUT_EDGE,CUT_EDGE),Vector2i(at%across,at/across)*CUT_EDGE)
+	for i in range(0,reply.data.size(),14): _pc_cut.seen += int(reply.data[i]>89)
+	_pc_cut.at = at+1
+	if at+1<across*int(_pc_cut.grid.y):
+		_pc_cut_sample()
+		return
+	if _pc_cut.seen<4: # a few dozen pixels of the model's square are nobody
+		_pc_cut_end("No person detected")
+		return
+	var mask: Image = _pc_cut.mask
+	_pc_cut = {}
+	mask.generate_mipmaps()
+	_portrait_texture = ImageTexture.create_from_image(mask)
+	_portrait_strength = depth_strength
+	_portrait_serial += 1
+	portrait_enabled = true
+	_apply_geometry()
+	changed.emit()
+
+func _pc_cut_end(reason: String) -> void:
+	_pc_cut_cancel()
+	set_portrait(false,true)
+	portrait_error = reason
+	changed.emit()

@@ -232,7 +232,8 @@ func run() -> void:
 	check(not fields.any(func(field): return field.get("key") == "comic_duck"), "Automatic music ducking does not occupy a comic settings row")
 	check(click_field(menu, "comic_voice", "open") and menu.choices.opened == "comic_voice", "Preset dropdown remains open after a real pointer release and redraw")
 	check(click_field(menu, "comic_voice", "choose", "Ava") and emitted.back()[0] == "comic_voice" and emitted.back()[1] == "Ava", "Pointer selection emits the chosen preset")
-	check(click_field(menu, "comic_language", "open") and menu.choices.opened == "comic_language", "Language dropdown stays open")
+	if menu.choices.targets.values().any(func(field): return field.get("key") == "comic_language" and field.kind == "open"):
+		check(click_field(menu, "comic_language", "open") and menu.choices.opened == "comic_language", "Language dropdown stays open")
 	check(click_field(menu, "comic_language", "choose", "ja") and emitted.back() == ["comic_language", "ja"], "Pointer selects Japanese")
 	menu.choices.reset(); menu.refresh()
 	menu._activate(Menu.PHOTO_COMIC_PREVIEW)

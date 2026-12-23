@@ -80,13 +80,11 @@ func run() -> void:
 					point(menu, Actions.EDIT_MODE, hand, true)
 					check(menu.section == Menu.Section.SETTINGS and menu.tab == Menu.GENERAL_TAB and not menu.compact, context + " opens full general settings")
 					check(not menu.file_actions.enabled and not menu.file_actions.editing and changes.size() == before and platform.calls.is_empty(), context + " shortcut never enables or writes")
-					var group_index: int = menu.rows.find_custom(func(row): return row.get("general_settings_group") == "files")
 					var setting_index: int = menu.rows.find_custom(func(row): return row.get("key") == "file_editing")
-					check(group_index >= 0 and menu.rows[group_index].icon == "chevron_down" and setting_index == group_index + 1,
-						context + " file settings expand around the destination")
+					check(menu.settings_page == "files" and setting_index == 0, context + " opens the file page at the destination")
 					check(setting_index >= menu._visible_line() and setting_index < menu._visible_line() + menu._lines(),
 						context + " destination is within the visible viewport")
-					var setting_button := button(menu, Menu.ROW_BASE + menu._row_slot(setting_index))
+					var setting_button: Dictionary = menu._buttons.filter(func(item): return item.get("settings_row", -1) == setting_index)[0]
 					check(not setting_button.is_empty() and setting_button.node.get_child(0).modulate == menu.ACCENT,
 						context + " destination setting is highlighted")
 					var on_target := -999

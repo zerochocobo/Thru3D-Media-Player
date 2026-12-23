@@ -8,7 +8,6 @@ uniform vec3 focus_centre = vec3(0.0);
 #include "res://shaders/bitmap_subtitles.gdshaderinc"
 
 uniform bool separate_subtitles = false;
-uniform bool projection_mesh = false;
 uniform bool projection_uv_packed = false;
 
 uniform int chroma_preset = 0;
@@ -83,6 +82,7 @@ vec2 chroma_raw_eye_uv(vec2 displayed_uv) {
 
 void vertex() {
 	eye_index = int(VIEW_INDEX);
+	if (projection_mesh) { VERTEX.xy *= vec2(1.0) - 2.0 * mirror_axes; }
 	media_direction = VERTEX;
 	VERTEX = VERTEX * focus_scale + focus_centre + (eye_index == 0 ? -focus_offset : focus_offset);
 	subtitle_patch_position = vec3(0.0);

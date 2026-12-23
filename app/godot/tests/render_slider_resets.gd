@@ -24,7 +24,8 @@ func check(ok: bool, label: String) -> void:
 func snapshot(name: String) -> void:
 	for frame in 2: await process_frame; await RenderingServer.frame_post_draw
 	if menu.editing_picture():
-		check(menu._preset_buttons.size() == 4 and not menu._preset_buttons.has("Daylight"), name + ": exactly four presets")
+		# The presets are on the colour tab, not repeated on its next page.
+		check(menu._preset_buttons.size() == (0 if menu._picture_advanced else 4) and not menu._preset_buttons.has("Daylight"), name + ": exactly four presets")
 	for button in menu._buttons:
 		if menu.editing_picture() and button.target >= 410 and button.target < 410 + Grade.PRESETS.size():
 			var caption: Label3D = button.node.get_child(0)
@@ -75,8 +76,10 @@ func run() -> void:
 		# Subtitles open on their appearance group; a second press would fold it.
 		if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
 		for section in [menu.SUBTITLE_COMMON, menu.SUBTITLE_PLACEMENT, menu.SUBTITLE_COLORS]:
+			# The pages are reached from the first one.
+			if menu._subtitle_section not in [menu.SUBTITLE_COMMON, section]: menu._activate(menu._subtitle_section)
 			if menu._subtitle_section != section: menu._activate(section)
-			check(menu.choices.sliders.size() == {menu.SUBTITLE_COMMON: 2, menu.SUBTITLE_PLACEMENT: 3, menu.SUBTITLE_COLORS: 1}[section], "Each section shows the expected sliders")
+			check(menu.choices.sliders.size() == {menu.SUBTITLE_COMMON: 2, menu.SUBTITLE_PLACEMENT: 3, menu.SUBTITLE_COLORS: 1}[section], "Section %d shows the expected sliders, not %d" % [section, menu.choices.sliders.size()])
 			await snapshot("subtitles-%s-%d" % [language, section])
 		state.geometry = 0
 	I18n.use("zh"); make_menu(); menu.section = 1; menu._adjustment = "screen"

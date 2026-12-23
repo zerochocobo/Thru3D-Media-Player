@@ -259,6 +259,28 @@ def portable_script(name, text):
                       'and (filename.get_extension().to_lower() in EXTENSIONS or (bitmap and filename.get_extension().to_lower() in ["sup","idx"]))')
         text = change(text, 'return supported(filename(uri))',
                       'var local := scheme=="file" and decoded.length()>4 and decoded[0]=="/" and decoded.substr(2,2)==":/" and decoded[1].to_upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"\n\treturn supported(filename(uri),local)')
+    if name == "scripts/photo_magazine.gd":
+        # The second page comes from the same places as the first. Its number must differ from the
+        # neighbours prepared ahead, which are negative as well, or its answer goes to one of them.
+        text = change(text, "photo.platform.open_photo(uri) if photo.platform else -int(job.id)",
+                      "photo.platform.open_photo(uri) if photo.platform else -(1 << 30) - int(job.id)")
+        text = change(text, "\telif not photo.platform:\n\t\tphoto._on_ready(photo._request,",
+                      '\telif not photo.platform and uri.get_slice("://", 0) in ["smb","cloud","comic","pdfpage","dlna"] and photo.has_method("_pc_open_remote"):\n'
+                      '\t\tphoto.call("_pc_open_remote", photo._request, uri)\n\telif not photo.platform:\n\t\tphoto._on_ready(photo._request,')
+    if name == "scripts/photo_comic_reader.gd":
+        # The picture viewer opens local files by itself, without a platform of its own.
+        if text.count("photo.platform") < 20:
+            raise ValueError("Review the comic page reader's platform")
+        text = text.replace("photo.platform", "_pc_platform()")
+        text = change(text, "func active() -> bool:", """func _pc_platform() -> Object:
+\treturn photo.platform if photo.platform or not photo.has_method("_page_owner") else photo.call("_page_owner")
+
+func active() -> bool:""")
+    if name == "scripts/subtitle_search.gd":
+        # The headset's platform object is absent on PC. The film's own service answers.
+        if text.count("video.platform") != 3:
+            raise ValueError("Review subtitle search transport")
+        text = text.replace("video.platform", "video.pc_subtitle_service()")
     if name == "scripts/environments/cinema_desktop_video.gd":
         # PC inherits the production per-file implementation past the demo stub.
         text = change(text, "func _remember_mode(_user_change: bool = true) -> void:\n\tpass\n", "")
@@ -282,8 +304,18 @@ def portable_script(name, text):
         text = change(text, 'int(_desktop_player.get_stream_length() * 1000.0)',
                       'int(_desktop_player.stream.get_meta("pcvr_dvd_ms",_desktop_player.get_stream_length() * 1000.0))')
     if name == "scripts/web_video_home.gd":
-        text = change(text,'var native_playback := Sites.supports_native(site)','var native_playback := false')
-        text = change(text,'var beta_playback := Sites.supports_beta(site)','var beta_playback := false')
+        # Only sites opened by address on a PC so far, not everything the headset was checked with.
+        text = change(text,'var native_playback := Sites.supports_native(site)',
+                      'var native_playback: bool = str(site.name) in ["YouTube","Dailymotion","TED","Internet Archive","Streamable"]')
+    if name == "scripts/web_video_sites.gd":
+        # Marked only after the real site gave its button, played, seeked and came back to the page on Windows.
+        # Other sites keep their in-page button where it works.
+        text = change(text,'''const BETA_PLAYBACK := ["Bilibili", "Weibo", "Tencent Video", "Mango TV", "Douyin",
+	"iQIYI", "Migu Video", "Tencent Sports",
+	"Niconico", "TikTok", "Instagram Reels", "Internet Archive", "TED", "Dailymotion"]''',
+                      '''const BETA_PLAYBACK := ["Bilibili", "Weibo", "Tencent Video", "Mango TV", "Migu Video",
+	"Niconico", "TikTok", "Instagram Reels", "Internet Archive", "TED", "Dailymotion",
+	"Twitch", "Streamable", "Odysee", "Naver Clip"]''')
     if name == "scripts/web_video_panel.gd":
         text = change(text, 'if not supported(): return [{"title": I18n.t("Headset only"), "enabled": false}]',
                       '''if not supported() and menu.web_browser.supported():
@@ -305,6 +337,8 @@ def portable_script(name, text):
         for effect in ("INTERPOLATION", "ANIME4K"):
             prefix = "const PICTURE_" + effect + "_BLOCKERS := {"
             text = change(text, prefix, prefix + '\n\t"windows": "Unavailable on Windows",')
+        text = change(text, '"size": "This video is larger than 4K: the headset cannot draw the pictures in between in time."',
+                      '"size": "This video is larger than 8K. The pictures in between cannot be drawn in time."')
     if name in ("scripts/depth_backend.gd","scripts/matte_backend.gd"):
         # CPU and DirectML consume the same model on Windows.
         for key, label in {"GPU_LABEL":"GPU","CPU_LABEL":"CPU","GPU_HINT":"DirectML",
@@ -332,9 +366,9 @@ def portable_script(name, text):
             key = 'func ' + signature + ' -> bool:'
             text = change(text, key, key + '\n\tif current.has("pc_media"): return bool(current.pc_media)')
         key = 'func beta_available(current: Dictionary) -> bool:'
-        text = change(text, key, key + '\n\tif current.has("pc_media") and not current.get("start_page",false): return true')
+        text = change(text, key, key + '\n\tif current.has("pc_media") and not current.get("start_page",false): return bool(current.pc_media) or not current.get("native_supported",false) or Sites.beta_replaces_legacy_url(str(current.get("url","")))')
         text = change(text, 'var replaces_legacy: bool = not sports_target(current).is_empty()',
-                      'var replaces_legacy: bool = current.has("pc_media") or not sports_target(current).is_empty()')
+                      'var replaces_legacy: bool = (current.has("pc_media") and not current.get("native_supported",false)) or not sports_target(current).is_empty()')
     if name == "scripts/web_browser_library_panel.gd":
         text = change(text, 'if not FileAccess.file_exists(path): return null\n\tvar image := Image.load_from_file(path)',
                       'var image: Image = menu().platform.pc_web.bookmark_image(path)')
@@ -374,12 +408,16 @@ def portable_script(name, text):
         text = change(text,'if not _recovered: _recover(percent)', '_recovered = true')
     if name == "scripts/narration_settings.gd":
         # Keep video.platform null for desktop decoding. Route just the TTS
-        # payload. Voice management has a separate Android lifecycle.
+        # payload, and the voices of the user's own to their Windows desk.
+        for method in ("mpv_voice_clone_request","mpv_voice_clone_status","narration_voice_manager_request","narration_voice_manager_status"):
+            if text.count('Methods.supports(video.platform, "'+method+'")')<1 or text.count("video.platform."+method+"(")<1: raise ValueError("Review PC voice requests")
+            text = text.replace('Methods.supports(video.platform, "'+method+'")','Methods.supports(_voices(), "'+method+'")').replace("video.platform."+method+"(","_voices()."+method+"(")
+        text += '\nfunc _voices() -> Object: return video.get("voice_lab") if video.get("voice_lab")!=null else video.platform\n'
         text = change(text, 'Methods.supports(video.platform, "set_mpv_narration")',
                       '(video.read_aloud.supported() if video.get("read_aloud")!=null else Methods.supports(video.platform,"set_mpv_narration"))')
         text = change(text, "video.platform.set_mpv_narration(", '(video.get("read_aloud") if video.get("read_aloud")!=null else video.platform).set_mpv_narration(')
         text = change(text, 'return clone_command({"operation": "preview", "id": selected_voice(), "language": resolved_language()})',
-                      'return video.read_aloud.audition(video,selected_voice(),resolved_language())')
+                      'return clone_command({"operation": "preview", "id": custom_voice, "language": resolved_language()}) if voice_kind == "custom" else video.read_aloud.audition(video,selected_voice(),resolved_language())')
         text = change(text, 'func _normal_preview_busy() -> bool:',
                       'func _normal_preview_busy() -> bool:\n\tif video.get("read_aloud")!=null: return video.read_aloud.preview')
         text = change(text, 'result.append({"title": "Voice type",',
@@ -467,10 +505,6 @@ def portable_script(name, text):
         text = change(text, 'if chosen.operation == "play": menu.chosen.emit(str(chosen.uri), str(chosen.title))',
                       'if chosen.operation == "play":\n\t\t\t\tmenu.chosen.emit(str(chosen.uri), str(chosen.title))\n'
                       '\t\t\t\tmenu.setting_changed.emit("subtitle_task_command", {"operation":"attach", "id":chosen.id})')
-    if name == "scripts/local_library_pages.gd":
-        # The desktop index serves the shared flat list and folder picker only.
-        text = change(text, 'return "server" if mode == "server" and Methods.supports(menu.platform, "media_server_request") else "files"', 'return "files"')
-        text = change(text, '\tmenu._button(SERVER_MODE, "", menu._action_position(0.25), Vector2(0.09, 0.065), Methods.supports(menu.platform, "media_server_request"), "media_library")\n\tmenu._tips[SERVER_MODE] = I18n.t("Media server view")', '')
     if name == "scripts/library_menu.gd":
         text = change(text, 'if _mobi_comic(row):', 'if _mobi_comic(row) and PlatformMethods.supports(platform, "mobi_open"):')
         text = change(text, '"delete_effect", "move_scope",', '"delete_effect", "move_scope", "move_key",')
@@ -486,6 +520,9 @@ def portable_script(name, text):
                       'if extension in Catalog.EXTENSIONS and extension not in Catalog.DESKTOP_EXTENSIONS:\n\t\treturn preload("res://pcvr/music_decode.gd").load_track(path,Catalog.MAX_BYTES)\n\tmatch extension:\n\t\t"mp3":')
     if name == "scripts/main.gd":
         text = change(text, 'BackgroundAudio.Catalog.DESKTOP_EXTENSIONS.map', 'BackgroundAudio.Catalog.EXTENSIONS.map')
+        # A sample's address and a voice's name stay out of the log.
+        text = change(text, 'Log.record("setting_changed", {"key": key, "value": value})',
+                      'Log.record("setting_changed", {"key": key, "value": str(value.get("operation", "")) if key == "narration_voice_manager" else value})')
     if name in ("scripts/background_audio.gd", "scripts/background_audio_import.gd", "scripts/audio_library.gd"):
         if name == "scripts/background_audio_import.gd":
             text = change(text, '"user://background_audio/imports"', '"user://"')
@@ -512,10 +549,6 @@ static func owned(path: String, verify := false) -> bool:
     if not parent or parent.is_link(filename): return false
     return not verify or not FileAccess.file_exists(path) or FileAccess.get_sha256(path)==filename.get_basename().trim_prefix("pcvr-audio-import_")
 """.replace("    ", "\t")
-    if name == "scripts/file_audio_timing.gd":
-        # Interleaved demux cannot guarantee audio ahead of the video queue.
-        text = change(text, "STEP), -MAX_DELAY, MAX_DELAY", "STEP), 0.0, MAX_DELAY")
-        text = change(text, '"span": Vector3(-MAX_DELAY, MAX_DELAY, STEP)', '"hint": "Windows playback only delays audio", "span": Vector3(0.0, MAX_DELAY, STEP)')
     if name == "scripts/mpv_video_display.gd":
         # Keep the original validation, choices, track keys, persistence and restore
         # flow. PC re-decodes the selected raw bytes in place, retaining both delays.
@@ -616,6 +649,19 @@ static func owned(path: String, verify := false) -> bool:
         text = change(text, 'menu._fit_title(value, "", 0.83, 20)',
                       'str(page*5+i+1)+"    "+"•".repeat(mini(16,value.length()))')
         text = change(text, 'menu._tips[SELECT+i] = value', 'menu._tips.erase(SELECT+i)')
+    if name == "scripts/photo_portrait_splat.gd":
+        text = change(text,'host.platform','host.get("splat")')
+        text = change(text,'str(host._display_depth_data.get("portrait_data", {}).get("source_mask",""))','"mask" if host.get("_portrait_texture") else ""')
+        text = change(text,'mask = Raw.read(mask_path, 4096, 8388608)','mask = depth.get_meta("mask",null)')
+        # The depth on screen may be the fast model's, or already limited for a flat pair.
+        text = change(text,'if data.has("image") and (data.get("model","quality") == "quality" or not Methods.supports(host.get("splat"),"prepare_photo_scene_depth")):','if false:')
+    if name == "scripts/model_viewer/model_viewer.gd":
+        text = change(text,'supports(app.photo.platform, "save_photo_splat")','supports(app.photo.get("splat"), "save_photo_splat")')
+        text = change(text,'int(item().get("splats", 0)), app.photo.platform)','int(item().get("splats", 0)), app.photo.splat)')
+        text = change(text,'"Download/Thru3D/Portraits"','"Downloads/Thru3D/Portraits"')
+    if name == "scripts/photo_animation.gd":
+        # The Windows decoder process answers for the plugin (motion.gd).
+        text = change(text, "host.platform", 'host.get("motion")')
     if name == "scripts/photo_display.gd":
         text = change(text, 'not Methods.supports(platform, "pdf_retain") or not platform.pdf_retain(pdf_key)',
                       'not has_method("_page_owner") or not call("_page_owner") or not call("_page_owner").pdf_retain(pdf_key)')
@@ -631,24 +677,45 @@ static func owned(path: String, verify := false) -> bool:
                       'if result.has("thumbnail") and not preload("res://scripts/pdf_pages.gd").container_page(local_uri) and local_uri != ephemeral_uri')
         text = change(text,'panorama_tiles.configure(_metadata,platform)',
                       'panorama_tiles.configure(_metadata,get("regions") if get("regions")!=null else platform)')
-        text = change(text, 'if int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024:',
+        text = change(text, 'if int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024:\n\t\treturn {"error": "Image too large"}',
                       '''var detail := pc_bytes.is_empty() and not raw and preload("res://pcvr/panorama.gd").eligible(path,header)
-	if not detail and (int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024):''')
+	var pc_large: Image = null
+	if not detail and not raw and not extended_image and preload("res://pcvr/photo_codec.gd").oversize(header):
+		if job.get("prefetch", false): return {"uncached":true,"info":info}
+		pc_large = preload("res://pcvr/photo_codec.gd").fit(path,pc_bytes,1024 if job.get("pc_thumbnail_only",false) else 16384)
+		if not pc_large: return {"error": "Image too large"}''')
+        # A spatial photo's relief: the answer comes from photo_splat.gd.
+        for before in ('platform,"prepare_photo_scene_depth"','platform,"cancel_photo_scene_depth"','platform.prepare_photo_scene_depth(','platform.cancel_photo_scene_depth('):
+            text = change(text,before,before.replace("platform",'get("splat")',1))
+        text = change(text,'''			thumbnail = image.duplicate() as Image
+			var ratio := 384.0 / maxf(image.get_width(), image.get_height())
+			thumbnail.resize(maxi(1, int(image.get_width() * ratio)), maxi(1, int(image.get_height() * ratio)), Image.INTERPOLATE_BILINEAR)''',
+                      '''			var eye := Vector2i(image.get_width() / (2 if info.get("native_stereo", false) else 1), image.get_height())
+			thumbnail = image.duplicate() as Image if eye == image.get_size() else image.get_region(Rect2i(Vector2i.ZERO, eye))
+			var ratio := 384.0 / maxf(eye.x, eye.y)
+			thumbnail.resize(maxi(1, int(eye.x * ratio)), maxi(1, int(eye.y * ratio)), Image.INTERPOLATE_BILINEAR)''')
         text = change(text,'if raw or header.codec == "rgba":','''if detail:
 		image = preload("res://pcvr/panorama.gd").overview(path,Vector2i(width,height))
 		if not image: return {"error":"Image unavailable"}
 		info.region_source = path
 	elif raw or header.codec == "rgba":''')
         text = change(text, 'if header.is_empty() or int(header.width) <= 0 or int(header.height) <= 0:', """var extended_image: Image
-	if not raw and header.is_empty() and (Info.is_image(path) or not pc_bytes.is_empty()):
+	var pc_still := {} if raw else preload("res://pcvr/photo_codec.gd").still(path,pc_bytes,job.get("pc_thumbnail_only",false),job.get("prefetch",false))
+	if pc_still.has("later"): return {"uncached":true}
+	if not pc_still.is_empty():
+		extended_image = pc_still.image
+		header = pc_still.header
+	elif not raw and header.is_empty() and (Info.is_image(path) or not pc_bytes.is_empty()):
 		extended_image = preload("res://pcvr/panorama.gd").extended(path,pc_bytes)
 		if extended_image:
 			header = {"width":extended_image.get_width(),"height":extended_image.get_height(),"codec":"rgba","orientation":1}
 	if header.is_empty() or int(header.width) <= 0 or int(header.height) <= 0:""")
         text = change(text,'elif raw or header.codec == "rgba":','elif extended_image:\n\t\timage = extended_image\n\telif raw or header.codec == "rgba":')
-        text = change(text,'if not raw and header.codec != "rgba":','if not detail and not raw and header.codec != "rgba":')
+        text = change(text,'if not raw and header.codec != "rgba":','if pc_large:\n\t\timage = pc_large\n\telif not detail and not raw and header.codec != "rgba":')
         text = change(text,'var spread := job.has("magazine_first")',
-                      'if job.get("pc_thumbnail_only",false) and thumbnail:\n\t\treturn {"jpeg":Thumbnails.encode(thumbnail),"facts":{"kind":"image","width":image.get_width(),"height":image.get_height()}}\n\tvar spread := job.has("magazine_first")')
+                      'if job.get("pc_thumbnail_only",false) and thumbnail:\n\t\treturn {"jpeg":Thumbnails.encode(thumbnail),"facts":{"kind":"image","width":int(info.get("pc_width",width)),"height":int(info.get("pc_height",height))}}\n\tvar spread := job.has("magazine_first")')
+        text = change(text, 'var width := int(info.get("width", 0)); var height := int(info.get("height", 0))\n\tif uri.is_empty()',
+                      'var width := int(info.get("pc_width", info.get("width", 0))); var height := int(info.get("pc_height", info.get("height", 0)))\n\tif uri.is_empty()')
         text = change(text, 'info.merge(job.info, true)',
                       'info.merge(job.info, true)\n\tif path.get_file().begins_with("pcvr-capture-"): info.capture_mode = preload("res://pcvr/capture.gd").read_layout(path)')
         text = change(text, 'if not platform:\n\t\tvar path := MediaUri.decode_path(str(item.uri).trim_prefix("file://"))',

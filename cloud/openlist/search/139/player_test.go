@@ -200,7 +200,7 @@ func TestPlayerMobile139ColdPath(t *testing.T) {
 			t.Fatal("wrong personal API")
 		}
 		if strings.Contains(string(data), `"parentFileId":"folder1"`) {
-			return playerResponse(r, 200, `{"success":true,"data":{"items":[{"name":"电影.mkv","type":"file","fileId":"file1","size":5368709120,"updatedAt":"2026-12-10T00:00:00.000+08:00"},{"name":"../unsafe","fileId":"invalid"}]}}`)
+			return playerResponse(r, 200, `{"success":true,"data":{"items":[{"name":"电影.mkv","type":"file","fileId":"file1","size":5368709120,"updatedAt":"2026-12-10T00:00:00.000+08:00"},{"name":"..","fileId":"invalid"}]}}`)
 		}
 		if strings.Contains(string(data), `"pageCursor":"next+"`) {
 			return playerResponse(r, 200, `{"success":true,"data":{"items":[{"type":"folder","name":"Movies","fileId":"folder1"}]}}`)
@@ -234,6 +234,20 @@ func TestPlayerMobile139ColdPath(t *testing.T) {
 	}
 	if calls != before {
 		t.Fatal("invalid input reached the server")
+	}
+}
+
+func TestPlayerMobile139NamesWithSlashes(t *testing.T) {
+	d := playerTestDrive(func(r *http.Request) (*http.Response, error) {
+		data, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(data), `"parentFileId":"folder1"`) {
+			return playerResponse(r, 200, `{"success":true,"data":{"items":[{"name":"港/台\\版.mkv","type":"file","fileId":"file1","size":100}]}}`)
+		}
+		return playerResponse(r, 200, `{"success":true,"data":{"items":[{"type":"folder","name":"合/集","fileId":"folder1"}]}}`)
+	})
+	obj, err := d.Get(t.Context(), "/合／集/港／台＼版.mkv")
+	if err != nil || obj.GetID() != "file1" || obj.GetName() != "港／台＼版.mkv" {
+		t.Fatal(obj, err)
 	}
 }
 

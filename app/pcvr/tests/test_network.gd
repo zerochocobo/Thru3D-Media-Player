@@ -164,6 +164,23 @@ func check_cast() -> void:
 	net.dlna_receiver_detach()
 	player.cast_token = 0
 
+## A film of a season is followed by the next number, however the server lists them.
+func season(id: String) -> void:
+	var rows := []
+	var next := 0
+	while next>=0 and rows.size()<8:
+		var part := await wait_result(net.media_server_request(JSON.stringify({"server_id":id,"generation":4,"action":"browse",
+			"mode":"episode_queue","series_id":"series","season_id":"season","start_index":next,"page":1})))
+		check(int(part.get("next_offset",-2)) in [2,-1] and int(part.get("total",0))==4,"Season page")
+		if not part.has("next_offset") or int(part.next_offset)==next: return
+		rows.append_array(part.entries)
+		next = int(part.next_offset)
+	var Episodes := load("res://scripts/media_server_episodes.gd")
+	var picked: Array = rows.filter(func(row): return row.id=="e2")
+	check(rows.size()==3 and picked.size()==1,"Playable episodes of the season")
+	if picked.is_empty(): return
+	check(Episodes.ordered(picked[0],rows,true).map(func(row): return row.id)==["e1","e2","e10"],"Season order")
+
 func run() -> void:
 	port = OS.get_cmdline_user_args()[0]
 	net.catalog = "user://test-" + net._id() + ".bin"
@@ -210,6 +227,7 @@ func run() -> void:
 		if provider=="fnos": check(not selection.has("report"),"Never report to fnOS")
 		else: check(selection.get("report",{}).get("source")=="other","Report selected version")
 		if provider=="emby":
+			await season(id)
 			for version in ["direct","fallback"]:
 				var opened := []
 				var selected: String = uri+"?source="+version

@@ -83,7 +83,7 @@ func run() -> void:
 	# A captured slider cannot be reset by the other hand.
 	video.set_stereo_alignment("stereo_horizontal", 2.0); menu.refresh_values()
 	var row := row_for(menu, "stereo_horizontal")
-	var origin: Vector3 = menu.to_global(Vector3(menu.SLIDER_LEFT + menu.SLIDER_WIDTH * 0.5, row.knob.position.y, 1))
+	var origin: Vector3 = menu.to_global(Vector3(row.left + row.width * 0.5, row.knob.position.y, 1))
 	menu.press_pointer("right", origin, -menu.global_basis.z, true)
 	var held: float = video.stereo_horizontal; var before := commits
 	var reset_origin: Vector3 = row.reset.node.to_global(Vector3(0, 0, 1))
@@ -102,7 +102,7 @@ func run() -> void:
 	click(menu, menu._buttons.filter(func(button): return button.target == Menu.ROTATION_RESET)[0])
 	check(is_zero_approx(video.wrist_tilt) and video.panel.transform.is_equal_approx(video.flat_pose), "Straighten clears a fractional wrist turn without moving the screen")
 	video.geometry = 1; video._apply_geometry(); main.settings.set_value("video", "alpha_fps", 35)
-	menu._adjustment = ""; menu.section = 1; menu.refresh(); menu._activate(menu.ALPHA_GROUP)
+	menu._adjustment = ""; menu.section = 1; menu.refresh(); menu._activate(menu.ALPHA_GROUP); menu._activate(menu.ALPHA_TUNING)
 	click(menu, row_for(menu, "alpha_fps").reset)
 	var saved_fps := ConfigFile.new(); saved_fps.load(main.settings_path)
 	check(main._alpha_fps() == main._alpha_fps_default() and saved_fps.get_value("video", "alpha_fps") == main._alpha_fps_default(), "Alpha FPS resets and persists the device default without touching other playback settings")
@@ -118,6 +118,8 @@ func run() -> void:
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
 	for key in ["subtitle_vertical_position", "subtitle_distance", "subtitle_size"]:
 		var group := Menu.SUBTITLE_COMMON if key == "subtitle_size" else Menu.SUBTITLE_PLACEMENT
+		# The pages behind the tab are reached from its first one.
+		if menu._subtitle_section not in [Menu.SUBTITLE_COMMON, group]: menu._activate(menu._subtitle_section)
 		if menu._subtitle_section != group: menu._activate(group)
 		var reset_target: int = menu.choices.targets.keys().filter(func(target): return menu.choices.targets[target].get("kind") == "reset" and menu.choices.targets[target].key == key)[0]
 		var button: Dictionary = menu._buttons.filter(func(item): return item.target == reset_target)[0]

@@ -249,7 +249,7 @@ func _draw_joints(bottom: float) -> void:
 	var header := top - 0.052
 	var state: Dictionary = _state.joints
 	_set_backdrop(Vector2(WIDTH, top - bottom), Vector2(0, (top + bottom) * 0.5))
-	_round(JOINT_DONE, "back", Vector2(left + 0.031, header), 0.062, true, false, I18n.t("Done"))
+	_round(JOINT_DONE, _back_icon(), Vector2(left + 0.031, header), 0.062, true, false, I18n.t("Done"))
 	_left(I18n.t("Edit joints"), Vector2(left + 0.081, header), TEXT_TITLE, 0.37, UiTheme.color("label"))
 	_button(JOINT_RESET_ALL, I18n.t("Reset pose"), Vector2(0.233, header), Vector2(0.20, 0.054))
 	_choices.field(null, {"key": "joint_select", "value": state.selected, "display_value": I18n.t("Select joint"),
@@ -382,7 +382,7 @@ func _draw_shelf() -> void:
 	_set_backdrop(Vector2(SHELF_WIDTH, height))
 	var top := height * 0.5
 	var left := -SHELF_WIDTH * 0.5 + 0.035
-	_round(SHELF_BACK, "back", Vector2(left + 0.03, top - 0.055), 0.062, true, false, I18n.t("Back"))
+	_round(SHELF_BACK, _back_icon(), Vector2(left + 0.03, top - 0.055), 0.062, true, false, I18n.t("Back"))
 	var x := left + 0.085
 	for index in SHELF_TABS.size():
 		var tab: Array = SHELF_TABS[index]
@@ -413,8 +413,12 @@ func _card(row: Dictionary, centre: Vector2) -> void:
 	_cards.append(row)
 	var target := CARD + _cards.size() - 1
 	var current := str(row.get("id", "")) == str(_state.get("id", "_"))
-	_button(target, "", centre, SHELF_CARD, true, "", current)
+	_button(target, "", centre, SHELF_CARD)
 	var node: Node3D = _buttons.back().node
+	if current: # The selection fill: the card's words stay readable on it, as on the cards around it.
+		_buttons.back().base_color = UiTheme.color("selected")
+		_style_face(node, Finish.CURRENT_CHOICE)
+		node.material_override.set_shader_parameter("surface_color", _buttons.back().base_color)
 	var picture: Variant = row.get("texture")
 	var frame := Vector2(SHELF_CARD.x - 0.02, SHELF_CARD.y - 0.06)
 	if picture is Texture2D:

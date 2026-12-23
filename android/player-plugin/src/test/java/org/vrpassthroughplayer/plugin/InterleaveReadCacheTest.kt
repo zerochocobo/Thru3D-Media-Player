@@ -90,6 +90,24 @@ class InterleaveReadCacheTest {
         }
         assertEquals(other.opens.get(), other.closes.get())
     }
+    /** An Insta360 recording with both lenses in one file: MPV reads one, the second lens's reader the other. */
+    @Test fun twoReadersASecondApartFetchAFilmOnce() {
+        val meter = TransferMeter()
+        AdaptiveInterleaveSource(Origin(), meter).use { source ->
+            assertTrue(source.enable(windowBytes = 1 shl 20))
+            val lead = source.open(); val follow = source.open()
+            val step = 200_000
+            verify(lead, 0, step * 3)
+            for (at in 0 until 40) { // the follower stays 600 kB behind, then overtakes and leads by as much
+                verify(lead, (step * (at + 3)).toLong(), step); verify(follow, (step * at).toLong(), step)
+            }
+            verify(follow, step * 40L, step * 6)
+            for (at in 0 until 20) { verify(lead, (step * (at + 43)).toLong(), step); verify(follow, (step * (at + 46)).toLong(), step) }
+            assertEquals(step * 66L, meter.snapshot().bytes)
+            assertEquals(1L, source.stats()!!.getValue("reader_opens"))
+            lead.close(); follow.close()
+        }
+    }
     @Test fun cacheHitsDoNotInflateOriginTransferMeter() {
         val meter = TransferMeter()
         AdaptiveInterleaveSource(Origin(), meter).use { source ->

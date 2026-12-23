@@ -259,7 +259,7 @@ func _draw_status(state: Dictionary, sheets: int) -> void:
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	menu._button(POLICY, menu._fit_title(I18n.t("Background processing") + " · " + I18n.t(policy), "", 0.49, menu.TEXT_BODY), Vector2(0.335, -0.41), Vector2(0.53, 0.07))
 	if sheets <= 1: return
-	menu._round(PREVIOUS, "back", Vector2(0.65, -0.41), 0.06, sheet > 0)
+	menu._round(PREVIOUS, menu._back_icon(), Vector2(0.65, -0.41), 0.06, sheet > 0)
 	menu._label("%d/%d" % [sheet + 1, sheets], Vector3(0.715, -0.41, 0.004), menu.TEXT_AUX).modulate = menu.MUTED
 	menu._round(NEXT, "next", Vector2(0.78, -0.41), 0.06, sheet < sheets - 1)
 

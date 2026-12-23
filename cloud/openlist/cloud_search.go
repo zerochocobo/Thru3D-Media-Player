@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
@@ -137,7 +138,7 @@ func matchesSearch(obj model.Obj, query, kind string) bool {
 			strings.IndexFunc(obj.GetName(), func(r rune) bool { return r < 32 }) < 0 && strings.Contains("|.srt|.ass|.ssa|.vtt|.smi|.sami|.sub|", "|"+ext+"|")
 	}
 	image := strings.Contains("|.jpg|.jpeg|.png|.webp|.heic|.heif|.tif|.tiff|.hdr|.rgbe|.exr|.avif|.avifs|.apng|.gif|.dng|.cr2|.cr3|.nef|.nrw|.arw|.raf|.rw2|.orf|.pef|.srw|", "|"+ext+"|")
-	video := strings.Contains("|.mp4|.mkv|.mk3d|.webm|.mov|.m4v|.avi|.ts|.m2ts|.mpg|.mpeg|.vob|.wmv|.flv|.3gp|.rmvb|.rm|.f4v|.asf|", "|"+ext+"|")
+	video := strings.Contains("|.mp4|.mkv|.mk3d|.webm|.mov|.m4v|.avi|.ts|.m2ts|.mpg|.mpeg|.vob|.wmv|.flv|.3gp|.rmvb|.rm|.f4v|.asf|.insv|.lrv|", "|"+ext+"|")
 	document := ext == ".pdf"
 	return kind == "all" && (image || video || document) || kind == "image" && image || kind == "video" && video
 }
@@ -160,6 +161,7 @@ func searchCloud(c *gin.Context) {
 		searchError(c, "Cloud account unavailable")
 		return
 	}
+	req.Query = playername.Safe(req.Query) // Names are listed in this spelling, never with a slash.
 	ctx := c.Request.Context()
 	if _, native := storage.(cloudNativeMatches); native && req.Scope == "current" {
 		var cancel context.CancelFunc

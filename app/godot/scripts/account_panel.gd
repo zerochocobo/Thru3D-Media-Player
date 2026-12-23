@@ -6,7 +6,7 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const PointerFilter := preload("res://scripts/web_pointer_filter.gd")
 # Keep the private picker in sync with PlayerHidden's anonymous playback formats.
-const PRIVATE_VIDEO := ["iso", "mkv", "mp4", "m4v", "m2ts", "mov", "ts", "avi", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "mk3d"]
+const PRIVATE_VIDEO := ["iso", "mkv", "mp4", "m4v", "m2ts", "mov", "ts", "avi", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "mk3d", "insv", "lrv"]
 const BASE := 2000
 const REVEAL := BASE + 32
 ## The media-server address is three parts (user, 2026-12-17): this http/https switch, domain or IP, port.
@@ -542,16 +542,18 @@ func draw() -> void:
 	if compact: menu._set_backdrop(Vector2(1.46, 0.68), Vector2(0.13, 0.38))
 	var enabled := not bool(data.get("busy", false))
 	if view != "hidden_lock":
-		menu._button(BASE, "", Vector2(-0.52, header), Vector2(0.09, 0.07), view != "hidden115" or enabled, "up")
+		menu._button(BASE, "", Vector2(menu._back_x(), header), Vector2(0.09, 0.07), view != "hidden115" or enabled, "up")
+		menu._style_action(menu._buttons.back())
 	if view == "hidden115":
 		var current := str(data.get("result", {}).get("folder_name", ""))
 		if current.is_empty(): current = "115"
 		if enabled and str(data.get("error", "")).is_empty():
-			var heading: Label3D = menu._label(menu._fit_title(current, "", 0.59, 21), Vector3(-0.44, header, 0.004), 21)
+			var heading: Label3D = menu._label(menu._fit_title(current, "", 0.59, 21), Vector3(menu._back_x() + 0.08, header, 0.004), 21)
 			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			if menu._modern_finish(): heading.font = menu.ui_bold_font()
 		menu.draw_view_modes()
 		menu.cloud_accounts.draw_hidden_switch(Vector2(0.471, 0.445), false, enabled)
-	else: menu._label(I18n.t(title), Vector3(0.13, header, 0.004), 24)
+	else: menu._form_title(I18n.t(title), header)
 	if view == "hidden_lock":
 		if enabled: menu._button(menu.CloudAccountActions.HIDDEN_MODE, I18n.t("Retry"), Vector2(0.15, 0.1), Vector2(0.50, 0.09), true, "", true)
 	elif view == "hidden_key":
@@ -567,7 +569,7 @@ func draw() -> void:
 		if view == "choose" and kind == "server": _draw_server_choices()
 		elif view == "choose": _draw_cloud_choices()
 		else: menu._draw_rows()
-		if view == "accounts": menu._button(BASE + 22, "", Vector2(0.8, 0.46), Vector2(0.09, 0.07), true, "plus")
+		if view == "accounts": menu._button(BASE + 22, "", menu._title_action(0.8), Vector2(0.09, 0.07), true, "plus")
 		if view == "discover": menu._button(BASE + 22, I18n.t("Add manually"), Vector2(0.15, -0.51), Vector2(0.38, 0.07))
 	elif view == "form" or view == "sms":
 		draw_fields(enabled); draw_keyboard(enabled)

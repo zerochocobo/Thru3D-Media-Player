@@ -92,6 +92,7 @@ def fixture(work, source, files):
     runtime.mkdir(parents=True)
     for name in files:
         if name != "runtime/Thru3D-Engine.pck":
+            (folder / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(source / name, folder / name)
     project = work / "project"
     project.mkdir()
@@ -170,8 +171,9 @@ def verify(run):
 
 
 def verify_files(folder, hashes):
-    expected = {Path(name).name for name in hashes if name.startswith("runtime/")}
-    if {p.name for p in (folder / "runtime").iterdir()} != expected | {"Thru3D-Engine.pck"}:
+    runtime = folder / "runtime"
+    expected = {name.removeprefix("runtime/") for name in hashes if name.startswith("runtime/")}
+    if {p.relative_to(runtime).as_posix() for p in runtime.rglob("*") if not p.is_dir()} != expected | {"Thru3D-Engine.pck"}:
         raise RuntimeError("Unexpected data in runtime")
     for name, digest in hashes.items():
         with (folder / name).open("rb") as stream:

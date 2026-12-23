@@ -103,11 +103,13 @@ func changed(uri: String,result: Dictionary) -> void:
 	if result.get("deleted",false): moves[uri] = {}
 	if moves.is_empty() or not entries.any(func(row): return moves.has(row.uri)): return
 	var next := []
+	var told := []
 	for row in entries:
 		if not moves.has(row.uri):
 			next.append(row)
 			continue
 		var move: Dictionary = moves[row.uri]
+		told.append({"from":row.id,"to":str(row.id).get_base_dir().path_join(move.to) if move.has("new_uri") else ""})
 		if not move.has("new_uri"): continue
 		var moved: Dictionary = row.duplicate()
 		moved.id = str(row.id).get_base_dir().path_join(move.to)
@@ -115,6 +117,7 @@ func changed(uri: String,result: Dictionary) -> void:
 		moved.uri = move.new_uri
 		next.append(moved)
 	_replace(roots,next,built)
+	if host and host.get("_shelf"): host._shelf.edited(told)
 
 func _replace(folders: Array,items: Array,stamp: int) -> void:
 	roots = folders
@@ -172,11 +175,15 @@ func _progress() -> Dictionary:
 	guard.unlock()
 	return {"found":count,"files":count}
 
+## Either view was opened: the first use picks folders, later ones compare the disk quietly.
+func look() -> void:
+	_first_use()
+	if not worker and not roots.is_empty() and built>0 and Time.get_ticks_msec()-checked>=CHECK_MS: _start(true)
+
 ## Prepares the reply for every indexed file on its own thread. `done` receives
 ## the finished text and the identities that deleting or renaming will need.
 func list_all(done: Callable) -> void:
-	_first_use()
-	if not worker and not roots.is_empty() and built>0 and Time.get_ticks_msec()-checked>=CHECK_MS: _start(true)
+	look()
 	var lister := Thread.new()
 	_lists.append(lister)
 	if lister.start(_list.bind(entries,status(),done,lister))!=OK:
@@ -265,6 +272,7 @@ func request(q: Dictionary) -> Dictionary:
 			if worker: return failed
 			_automatic = false
 			_replace(roots.map(func(row):return {"name":row.name,"path":row.path}),[],0)
+			if host.get("_shelf"): host._shelf.clear()
 		"local_forget":
 			reply.uri = str(q.get("uri",""))
 			changed(reply.uri,{"deleted":true})

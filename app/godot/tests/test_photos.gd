@@ -27,6 +27,12 @@ class PhotoHost extends RefCounted:
 		return true
 	func cancel_photo(_id: int) -> void: pass
 	func release_photo(_id: int) -> void: pass
+	var portrait_warms := 0
+	var refines := 0
+	var refine_ready := false
+	func warm_photo_portrait() -> void: portrait_warms += 1
+	func photo_refine_ready() -> bool: return refine_ready
+	func refine_photo_3d(_id: int, _strength: float, _convergence: float, _rotation: int) -> bool: refines += 1; return true
 
 func check(value: bool, message: String) -> void:
 	checks += 1
@@ -39,6 +45,52 @@ func settle(photo: Node3D) -> void:
 	while photo.loading and Time.get_ticks_msec() < deadline:
 		await create_timer(0.01).timeout
 	check(not photo.loading, "Async decode completes within deadline")
+
+## A sample that still invites to its 3D opens flat; one tried before opens in 3D by itself.
+func check_invited_samples(main: Node3D, host: PhotoHost, own: Dictionary) -> void:
+	var photo: Node3D = main.photo
+	var samples: Array = []
+	for file in ["guided-a.jpg", "guided-b.jpg"]:
+		var uri := Library.Experience.file_uri(ProjectSettings.globalize_path(Library.Experience.CACHE_DIR).path_join(file))
+		host.source_paths[uri] = host.source_paths.values()[0]
+		samples.append({"uri": uri, "title": file, "kind": "image"})
+	var guides := {samples[0].uri: ["alpha", "depth"], samples[1].uri: ["depth"]}
+	photo.sample_guides = guides
+	host.inference = 0; host.portrait_warms = 0; host.refines = 0
+	photo.open_image(samples[0].uri, samples[0].title, samples)
+	await settle(photo)
+	check(not photo.depth_requested and host.inference == 0, "A sample that invites to 3D opens flat, without waiting for a depth map")
+	check(host.portrait_warms == 1, "A sample that invites to passthrough prepares the cutout's model once")
+	guides.erase(samples[0].uri) # its button was used
+	photo.set_depth_by_hand(true)
+	await process_frame
+	check(photo.depth_requested and host.inference == 1, "Its button switches 3D on")
+	photo.navigate(1)
+	await settle(photo)
+	check(not photo.depth_requested, "The next sample opens flat too while it invites to its own 3D")
+	photo.navigate(-1)
+	await settle(photo)
+	check(photo.depth_requested and host.portrait_warms == 1, "Back on the one already tried, 3D comes by itself")
+	photo.open_image(own.uri, own.title)
+	await settle(photo)
+	check(not photo.auto_depth and not photo.depth_requested, "The viewer's own pictures keep the viewer's own choice")
+	photo.sample_guides = {}
+	photo.open_image(samples[1].uri, samples[1].title, samples)
+	await settle(photo)
+	check(photo.depth_requested, "Without an invitation a sample opens in 3D")
+	# Its quality map waits until the model is compiled; the viewer's own picture starts that compile.
+	photo.depth_mode = "progressive"; photo._display_depth_data.model = "fast"
+	photo._display_depth_data.source_id = photo._display_request
+	photo.depth_enabled = true; photo._depth_busy = false; photo._browse_until_ms = 0; photo._refine_request = 0
+	photo._refine_due = {"id": photo._display_request, "at": 0}
+	photo._pump_refine()
+	check(host.refines == 0, "A sample does not start the quality model's first compile")
+	host.refine_ready = true
+	photo._pump_refine()
+	check(host.refines == 1, "A sample is refined once that model is ready")
+	photo._refine_request = 0
+	photo.open_image(own.uri, own.title)
+	await settle(photo)
 
 func check_mode_lock(entries: Array, pano: String) -> void:
 	var photo := Photo.new()
@@ -285,6 +337,7 @@ func _run() -> void:
 	main._on_library_chosen(sample, "demo.jpg")
 	await settle(main.photo)
 	check(main.photo.auto_depth and main.photo.depth_requested, "Experience photos request depth before the user has made a choice")
+	check(is_same(main.photo.sample_guides, main.photo_menu.sample_guides), "The picture follows the invitations its bar ends")
 	main._on_photo_action("stereo_2d")
 	main._on_depth_strength(1.5, true)
 	main._on_photo_action("photo_spatial_on")
@@ -294,6 +347,7 @@ func _run() -> void:
 	await settle(main.photo)
 	check(not main.photo.auto_depth and not main.photo.spatial_preferred and main.photo.depth_strength == 1.0,
 		"Opening an ordinary picture directly restores the preferences before the sample")
+	await check_invited_samples(main, host, entries[0])
 	host.inference = 0
 	main._remember_photo_auto_depth(false)
 	var initial_photo_off := ConfigFile.new()

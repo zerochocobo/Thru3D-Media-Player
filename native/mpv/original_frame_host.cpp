@@ -1,5 +1,6 @@
 #include "video_thumbnail_core.h"
 #include "embedded_cover_core.h"
+#include "insv/insv_cover.h"
 #include <fstream>
 #include <iostream>
 
@@ -31,11 +32,14 @@ int main(int argc,char** argv) {
                 return 0;
             }
             const auto cover = quest::capture::find_embedded_cover(*input.format, 512 * 1024);
-            auto picture = cover.data ? quest::capture::Frame(nullptr, nullptr) : quest::capture::thumbnail_frame(input);
+            const bool panorama = !cover.data && quest::insv::cover_candidate(input);
+            auto picture = panorama ? quest::insv::cover_frame(input) : quest::capture::Frame(nullptr, nullptr);
+            const bool stitched = bool(picture);
+            if (!cover.data && !picture) picture = quest::capture::thumbnail_frame(input);
             std::vector<uint8_t> rgba(320 * 180 * 4);
             if (picture) quest::capture::frame_rgba(*picture, rgba.data(), 320 * 4, 320, 180);
             const bool visible = std::any_of(rgba.begin(), rgba.end(), [](uint8_t value) { return value > 0 && value < 255; });
-            std::cout << "{\"decoded\":" << (visible ? "true" : "false")
+            std::cout << "{\"decoded\":" << (visible ? "true" : "false") << ",\"insta360_cover\":" << (stitched ? "true" : "false")
                       << ",\"cover_bytes\":" << cover.size << ",\"bytes\":" << read
                       << ",\"reads\":" << input.reads << "}\n";
             return 0;

@@ -167,6 +167,160 @@ func sbs_seek() -> void:
 			check(v.platform.plays.back() == [3, outcome == "playing"], "The recovered frame respects the latest play intent")
 		await dispose(v)
 
+## A 2D to 3D switch taken as far as its first 3D frame.
+func switched(by_hand: bool, layer := true, sweeping := true, steady := true) -> Player:
+	var v := player(layer)
+	v.depth_sweep = sweeping
+	v.requested_play = true
+	v.depth_requested = true; v.auto_depth = true; v._depth_manual = by_hand
+	v._request_revision()
+	if layer:
+		await arm_snapshot(v)
+		v._try_revision()
+	else:
+		v._on_frozen_pair(7, JSON.stringify({"request_id": v.platform.freezes.back()[2], "state": "ready", "pair": {
+			"session_id": 7, "slot_token": 2, "pts_us": 1500000, "frozen_frame_id": 720}}))
+		if gl:
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+		else: v.mode_transition.armed_draw = -1
+		v.mode_transition.poll(); v._try_revision()
+	v._binding.bind(v.material, {"session_id": v.media.session_id, "slot_token": 97})
+	v.panel.visible = true; v._waiting_first = false
+	v.mode_transition.target_ready(v.media.session_id)
+	v.mode_transition.finish_frame()
+	if steady and not v.mode_transition.sweep.is_empty():
+		v.depth_enabled = true
+		for draw in 10:
+			if v.mode_transition.sweep.moving: break
+			v.mode_transition.poll()
+	return v
+
+func sweeps() -> void:
+	# A flat first frame, then the 3D one, then its layer: the 2D picture stays whole until all have settled.
+	var waiting: Player = await switched(true, true, true, false)
+	var held: RefCounted = waiting.mode_transition
+	var whole := func(change: RefCounted) -> bool: return not change.sweep.is_empty() and not change.sweep.moving \
+		and change.sweep.overlay.visible and change.sweep.material.get_shader_parameter("held_sweep") in [null, Vector3(1, 0, 0)]
+	waiting.depth_enabled = false; waiting.video_layer_shown = false
+	for draw in 20: held.poll()
+	check(whole.call(held), "The sweep does not start over a flat frame")
+	waiting.depth_enabled = true
+	held.poll(); held.poll()
+	waiting.video_layer_shown = true
+	held.poll(); held.poll()
+	check(whole.call(held), "The picture's move onto its layer is covered as well")
+	for draw in held.STEADY_DRAWS: held.poll()
+	check(held.sweep.moving and held.sweep.material.get_shader_parameter("held_sweep").z < 0.02, "The sweep starts at the left once the 3D picture is steady")
+	await dispose(waiting)
+	waiting = await switched(true, true, true, false)
+	held = waiting.mode_transition
+	waiting.depth_enabled = false
+	var draws := 0
+	while draws < 200 and not held.sweep.is_empty() and not held.sweep.moving: held.poll(); draws += 1
+	check(held.sweep.get("moving", false) and draws in range(85, 95), "Without a 3D frame the held picture leaves after a second and a half: %d" % draws)
+	await dispose(waiting)
+
+	var v: Player = await switched(true)
+	var change: RefCounted = v.mode_transition
+	check(not change.active() and v.platform.plays.back() == [v.media.session_id, true], "The 3D video plays from the start of the sweep")
+	check(not change.sweep.is_empty() and change.sweep.overlay.visible and change.sweep.overlay.sorting_offset > 0.0, "The viewer's own switch keeps the 2D picture above the 3D one")
+	var seen: Array[float] = []
+	for step in 200:
+		if change.sweep.is_empty(): break
+		seen.append(change.sweep.material.get_shader_parameter("held_sweep").z)
+		change.poll(5.0 if step == 3 else 1.0 / 60.0)
+	check(seen.size() in range(50, 62), "It takes about a second and a stalled frame cannot skip it: %d" % seen.size())
+	check(seen[0] > 0.0 and seen.back() > 0.95 and range(1, seen.size()).all(func(i): return seen[i] >= seen[i - 1]), "The sweep only moves forward")
+	await dispose(v)
+
+	for by_hand in [false, true]:
+		var label := "3D with the sweep-in turned off" if by_hand else "3D that was not switched on by hand"
+		v = await switched(by_hand, true, not by_hand, false)
+		held = v.mode_transition
+		check(not held.active() and v.platform.plays.back() == [v.media.session_id, true] and whole.call(held), label + " plays under the old picture")
+		v.depth_enabled = true
+		for draw in held.STEADY_DRAWS + 1:
+			check(whole.call(held), label + " stays covered until it is steady")
+			held.poll()
+		check(held.sweep.is_empty() and held.overlay == null, label + " then appears at once, without a sweep")
+		await dispose(v)
+		v = await switched(by_hand, true, not by_hand, false)
+		held = v.mode_transition
+		v.depth_enabled = false
+		draws = 0
+		while draws < 200 and not held.sweep.is_empty(): held.poll(); draws += 1
+		check(draws in range(28, 33), label + " is covered for half a second at most: %d" % draws)
+		await dispose(v)
+
+	# Going back to 2D: the reopened picture's layer is there before it shows anything.
+	v = player(false, true)
+	v.requested_play = true
+	v.depth_requested = false; v.auto_depth = false
+	v._request_revision()
+	v._on_frozen_pair(7, JSON.stringify({"request_id": v.platform.freezes.back()[2], "state": "ready", "pair": {
+		"session_id": 7, "slot_token": 2, "pts_us": 1500000, "frozen_frame_id": 730}}))
+	if gl:
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	else: v.mode_transition.armed_draw = -1
+	v.mode_transition.poll(); v._try_revision()
+	v._binding.bind(v.material, {"session_id": v.media.session_id, "slot_token": 97, "color_target": "layer"})
+	v.panel.visible = true; v._waiting_first = false; v.depth_enabled = false; v.video_layer_shown = true
+	v.mode_transition.target_ready(v.media.session_id)
+	v.mode_transition.finish_frame()
+	held = v.mode_transition
+	check(not held.active() and v.platform.plays.back() == [v.media.session_id, true], "The 2D video plays again at once")
+	for draw in held.STEADY_DRAWS:
+		check(whole.call(held) and v.platform.released.is_empty(), "The 3D picture covers the 2D layer's first draws")
+		held.poll()
+	check(held.sweep.is_empty(), "The 2D picture takes over without a sweep")
+	if gl: await RenderingServer.frame_post_draw
+	else: await process_frame
+	var back: Host = v.platform
+	await dispose(v)
+	check(back.released == [730], "The covering frame is released once: %s" % [back.released])
+	# Passthrough shows the room at once.
+	v = player(false, true)
+	v.depth_requested = false; v.auto_depth = false; v.alpha_requested = true
+	v._request_revision()
+	v._on_frozen_pair(7, JSON.stringify({"request_id": v.platform.freezes.back()[2], "state": "ready", "pair": {
+		"session_id": 7, "slot_token": 2, "pts_us": 1500000, "frozen_frame_id": 731}}))
+	if gl:
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	else: v.mode_transition.armed_draw = -1
+	v.mode_transition.poll(); v._try_revision()
+	v._binding.bind(v.material, {"session_id": v.media.session_id, "slot_token": 97})
+	v.panel.visible = true; v._waiting_first = false
+	v.mode_transition.target_ready(v.media.session_id)
+	v.mode_transition.finish_frame()
+	check(not v.mode_transition.active() and v.mode_transition.sweep.is_empty(), "No picture is left over the room when passthrough starts")
+	await dispose(v)
+
+	# A turned screen still sweeps to the world's right.
+	v = await switched(true)
+	v.screen_rotation = 90.0
+	v.mode_transition.poll()
+	var along: Vector3 = v.mode_transition.sweep.material.get_shader_parameter("held_sweep")
+	check(Vector2(along.x, along.y).is_equal_approx(Vector2(0, -1)), "A quarter turn sweeps along the picture's height: %s" % along)
+	v.depth_requested = false
+	v.mode_transition.poll()
+	check(v.mode_transition.sweep.is_empty(), "Switching 3D off ends the sweep")
+	await dispose(v)
+
+	for ending in ["seek", "close"]:
+		v = await switched(true, false)
+		check(v.platform.released.is_empty() and not v.mode_transition.sweep.is_empty(), "The frozen frame lives through the sweep")
+		var host: Host = v.platform
+		if ending == "seek":
+			v.media.begin(v.media.session_id + 1)
+			v.mode_transition.poll()
+		else: v.close_video()
+		check(v.mode_transition.sweep.is_empty(), "A %s ends the sweep" % ending)
+		await dispose(v)
+		check(host.released == [720], "The frozen frame is released once after a %s: %s" % [ending, host.released])
+
 func run() -> void:
 	gl = DisplayServer.get_name() != "headless"
 	check(Transition.snapshot_size(Vector2i(8192, 4096)) == Vector2i(2048, 1024), "8K snapshots have a bounded independent allocation")
@@ -179,6 +333,7 @@ func run() -> void:
 	var margins := Vector4(.06, .10, .06, .10)
 	v.black_bars.detected = margins
 	v._apply_geometry()
+	v.material.set_shader_parameter("sharpness", 0.0) # The headless renderer reports no uniform defaults.
 	var cropped := v._flat.size
 	v.depth_requested = true; v.auto_depth = true
 	v._request_revision()
@@ -189,6 +344,7 @@ func run() -> void:
 	check(v._binding.layer, "A queued source frame cannot replace the capture source")
 	await arm_snapshot(v)
 	check(v.opens.is_empty() and v.mode_transition.stage == "held", "A rendered hold is required before reopening the decoder")
+	check(v.mode_transition.hold_material.shader == Binding.plain_variant(Binding.PAIR_SHADER), "The held 2D picture draws with the short shader, not the slow-compiling full one")
 	v._try_revision()
 	check(v.opens.size() == 1 and v.opens[0].held and not v.opens[0].layer, "The decoder reopens only beneath a visible independent image")
 	check(v.mode_transition.overlay.visible and not v.panel.visible and v.mode_transition.stage == "preparing", "Closing the old session cannot hide the held picture")
@@ -220,6 +376,8 @@ func run() -> void:
 	v.video_layer_shown = true; v.mode_transition.finish_frame()
 	check(not v.mode_transition.active() and v.platform.plays.back() == [v.media.session_id, true], "The committed frame restores the latest playing intent")
 	await dispose(v)
+
+	await sweeps()
 
 	# Capture rejection preserves the old session and rolls the desired mode back.
 	for outcome in ["rejected", "failed", "timeout"]:
@@ -285,6 +443,8 @@ func run() -> void:
 	v._try_revision()
 	v._on_error(v.media.session_id, JSON.stringify({"code": "MPV_OUTPUT_TIMEOUT"}))
 	check(v.mode_transition.overlay.visible and v.mode_transition.rolling_back and not v.depth_requested, "A failed replacement restores the old mode behind the snapshot")
+	# The deferred reopen runs after this frame's signal unless a physics step flushed it first.
+	await process_frame
 	await process_frame
 	check(v.opens.size() == 2 and v.opens.back().layer and v.opens.back().held, "Rollback reopens the old route with the picture still visible")
 	v._on_error(v.media.session_id, JSON.stringify({"code": "MPV_OUTPUT_TIMEOUT"}))
@@ -295,6 +455,7 @@ func run() -> void:
 	v.depth_requested = true; v.auto_depth = true; v._request_revision()
 	await arm_snapshot(v)
 	v.reject_open = true; v._try_revision()
+	await process_frame
 	await process_frame
 	check(v.opens.size() == 2 and not v.mode_transition.active(), "An immediately rejected replacement and rollback also end without an infinite hold")
 	await dispose(v)
@@ -345,7 +506,7 @@ func pixels() -> void:
 		"color_texture_id":RenderingServer.texture_get_native_handle(textures[0].get_rid()),
 		"alpha_texture_id":RenderingServer.texture_get_native_handle(textures[1].get_rid()),
 		"alpha_slot_token":3,"alpha_frame_id":3,"alpha_pts_us":1500000,"rotation_degrees":0,
-		"model_content_rect":[0,0,1,1],"stereo_sbs":false,"alpha_requested":false,"inference_ran":false,"depth_requested":true}
+		"model_content_rect":[0,0,1,1],"stereo_sbs":false,"alpha_requested":false,"inference_ran":true,"depth_requested":true,"depth_ran":true}
 	v.platform.claim = pair
 	v._pending_pair = pair
 	v.platform.reject_ack = true
@@ -355,7 +516,21 @@ func pixels() -> void:
 	check(view.get_texture().get_image().get_pixel(48,48).r > .6, "Rejected new frame still shows the old pixels")
 	v.platform.reject_ack = false
 	v._pending_pair = pair
+	v._depth_manual = true
 	v._present_pending(); v._update_layer(); v.mode_transition.finish_frame()
+	for step in 30 + v.mode_transition.STEADY_DRAWS: v.mode_transition.poll(1.0 / 60.0)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var halfway := view.get_texture().get_image()
+	halfway.save_png(ProjectSettings.globalize_path("res://../../build/output/video-mode-transition/sweep-halfway.png"))
+	var columns := {"left": 0, "right": 0, "light": 0}
+	for x in 96:
+		var pixel := halfway.get_pixel(x, 48)
+		if pixel.g > .6 and pixel.r < .15: columns.left = maxi(columns.left, x)
+		elif pixel.r > .6 and pixel.g < .3 and columns.right == 0: columns.right = x
+		elif pixel.g > .4 and pixel.r > .4: columns.light += 1
+	check(columns.left > 20 and columns.right > columns.left and columns.right < 76 and columns.light > 0, "Halfway the new picture is left of the light line and the old one right of it: %s" % columns)
+	for step in 40: v.mode_transition.poll(1.0 / 60.0)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var shown := view.get_texture().get_image().get_pixel(48,48)

@@ -151,6 +151,8 @@ var _pending := {}
 var _generation := 0
 var sites := preload("res://pcvr/sites.gd").new()
 var plain := false # an ordinary file in the page, without a site adapter
+var _video_page := "" # the last address known to be one video's own page
+var _asked_page := ""
 var media := ""
 var media_referer := ""
 var _retry := 0
@@ -161,6 +163,7 @@ func _failed() -> void:
 	_library.close()
 	_retry = Time.get_ticks_msec()+2000
 	_requests.clear()
+	_asked_page = ""
 	_pending = {}
 	if _operation.get("state")=="pending":
 		_operation = {"id":_serial,"error":"storage_failed","state":"error"}
@@ -182,6 +185,7 @@ func _store_tick() -> void:
 		_preview_state(request)
 		match request.event:
 			"init": _policy = {"server":result.server,"bypass":result.bypass,"offline":request.offline}
+			"page": if result.get("video_page",false): _video_page = request.url
 			"address":
 				if active and request.generation==_generation and not str(result.get("url","")).is_empty():
 					frame = null
@@ -439,7 +443,9 @@ class Capture:
 			reason = "timeout" if pixels.is_empty() else "unsupported-"+str(pixels[0])
 			if pixels.size()==9: reason += "-%dx%d"%[pixels.decode_s32(1),pixels.decode_s32(5)]
 			disabled = tag
-			retry_at = now+(5000 if tag==retried else 1500) if pixels.is_empty() else 0
+			# A busy desktop refuses a window (4) for a while, at no cost. Only 3, no such capture in this Windows, is for good.
+			var refused := pixels[0] if pixels.size()==1 else 0
+			retry_at = 0 if refused==3 else now+(5000 if tag==retried and refused!=4 else 1500)
 			reset()
 			return
 		var image := Image.create_from_data(w,h,false,Image.FORMAT_RGBA8,pixels)
@@ -504,6 +510,7 @@ func _receive_frames(pipe: FileAccess, stream: FrameLoop,pid: int) -> void:
 		stream.mutex.lock()
 		var prior: Variant = stream.reply
 		if prior is Dictionary and prior.has("sites") and reply.has("sites"): reply.sites = prior.sites+reply.sites
+		if prior is Dictionary and prior.get("session") and reply.has("sites") and not reply.get("session"): reply.session = prior.session
 		# Only carry a pending frame through an empty poll of the same page.
 		if not done and not idle and not pixels and prior is Dictionary and prior.has("image") \
 				and reply.surface==prior.surface and reply.state.tab_id==prior.state.tab_id and reply.state.navigation==prior.state.navigation \
@@ -687,10 +694,12 @@ func pump() -> void:
 			_fault(str(reply.get("failure","WebView2 Runtime unavailable")))
 			return
 		sites.report(reply.get("sites",[]))
+		if reply.get("session"): sites.session(reply.session)
 		plain = bool(reply.state.get("pc_media",false))
 		if sites.live(reply.state):
 			reply.state.merge(sites.state,true)
 			reply.state.erase("pc_media")
+		reply.state.native_supported = not _video_page.is_empty() and reply.state.get("url")==_video_page
 		_accept_page(reply.state)
 		var issue := str(state.get("error",""))
 		if issue!=_last_failure:
@@ -699,6 +708,9 @@ func pump() -> void:
 		page_status(state)
 		media = str(reply.get("media",""))
 		media_referer = str(reply.get("referer",""))
+		if state.get("url","") not in ["",_asked_page,"about:blank"] and _requests.size()<64:
+			_asked_page = state.url
+			_requests.append({"event":"page","url":state.url})
 		if not state.get("loading",true) and state.get("error","")=="" and state.url!=_last_page:
 			_last_page = state.url
 			if _last_page!="about:blank" and _requests.size()<64:

@@ -1,4 +1,4 @@
-/* Blu-ray open-GOP recovery gate. Owned adapter code, LGPL-2.1-or-later. */
+/* Blu-ray MVC recovery gates. Owned adapter code, LGPL-2.1-or-later. */
 #ifndef THRU3D_MVC_RECOVERY_H
 #define THRU3D_MVC_RECOVERY_H
 #include <stdint.h>
@@ -103,5 +103,17 @@ static inline void mvc_recovery_picture(MvcRecovery *s, int frame_num, int mask,
 static inline int mvc_recovery_allows(const MvcRecovery *s, int64_t pts)
 {
     return s->ready && pts >= s->first_pts;
+}
+
+/* A Blu-ray TrueHD access unit spans 40/48000 s (75 MPEG ticks). A major
+   sync starting a fraction of one unit before the next clip can carry the
+   state for many subsequent units. Keep only a complete, overlapping one. */
+static inline int mvc_truehd_leading_sync(const uint8_t *p, int size,
+                                          int64_t pts, int64_t in_point)
+{
+    if (!p || size < 32 || in_point < 0 || pts >= in_point || pts <= in_point - 75)
+        return 0;
+    return 2 * (((p[0] & 15) << 8) | p[1]) == size &&
+           p[4] == 0xf8 && p[5] == 0x72 && p[6] == 0x6f && p[7] == 0xba;
 }
 #endif

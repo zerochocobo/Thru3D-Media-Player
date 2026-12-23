@@ -33,11 +33,17 @@ static func _has(name: String, alternatives: String) -> bool:
 		_patterns[alternatives] = RegEx.create_from_string("(?i)" + _EDGE + "(?:" + alternatives + ")" + _END)
 	return _patterns[alternatives].search(name) != null
 
+## Insta360 originals (.insv) and the camera's preview of them (.lrv): the backend stitches both lenses
+## into one 360 picture (native/mpv/insv).
+static func insta360(file_name: String) -> bool:
+	return file_name.get_slice("?", 0).get_extension().to_lower() in ["insv", "lrv"]
+
 ## What the name states. Keys appear only when stated: geometry, stereo, top_bottom, swap,
 ## stereo_half, fisheye_fov, alpha, packed, frame_sequential.
 ## packed: an alpha-packed fisheye output (mask in the frame's corners, PTMediaServer
 ## "_LR_180_FISHEYE_F180_alpha"); other alpha names ask for live matting.
 static func from_name(file_name: String) -> Dictionary:
+	if insta360(file_name): return {"geometry": Geometry.Geometry.EQUIRECT_360, "stereo": false}
 	var name := file_name.get_file()
 	if name.get_extension().length() in range(2, 5):
 		name = name.get_basename()

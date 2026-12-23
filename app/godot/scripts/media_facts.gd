@@ -142,6 +142,8 @@ static func from_playback(details: Dictionary, format: Dictionary) -> Dictionary
 	var height := str(stream.get("height", "")).to_int()
 	if width <= 0 or height <= 0:
 		width = int(format.get("width", 0)); height = int(format.get("height", 0))
+	if format.get("insv", false) and int(format.get("source_width", 0)) > 0: # one lens a track: the panorama's size
+		width = int(format.source_width); height = int(format.source_height)
 	var fps := str(details.get("container_fps", "")).to_float()
 	if fps <= 0.0: fps = str(stream.get("fps", "")).to_float()
 	var result := {"kind": "video", "width": width, "height": height, "fps": snappedf(fps, 0.001) if fps > 0.0 and fps < 1000.0 else 0.0,

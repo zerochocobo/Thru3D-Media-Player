@@ -83,7 +83,7 @@ func run() -> void:
 	menu.visible = true; menu.set_process(false)
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
 	check(Menu.SETTING_ORDER.map(func(tab): return Menu.SETTING_TABS[tab]) == ["General", "Display", "Video", "Controls", "Network", "About"], "Network before About")
-	check(menu.rows.back().get("diagnostic_group", false) and row("speed_test").is_empty(), "General still ends with Report a problem")
+	check(menu.rows.back().get("settings_page") == "report" and row("speed_test").is_empty(), "General still ends with Report a problem")
 	var network_tab: Dictionary = menu._buttons.filter(func(button): return button.target == Menu.TAB_BASE + Menu.NETWORK_TAB)[0]
 	var point: Vector3 = network_tab.node.to_global(Vector3(0, 0, 1))
 	menu.press_pointer("right_hand", point, -menu.global_basis.z, true)
@@ -94,7 +94,7 @@ func run() -> void:
 	menu.network_settings._next_link = 0
 	menu.network_settings.tick()
 	check(row("network_link").detail == "Wired", "Network changes refresh the page")
-	check(menu.rows.size() == 5 and row("key", "proxy_browser_mode").value == "default" and row("key", "proxy_playback_mode").value == "default", "Defaults hide both manual editors")
+	check(menu.rows.all(func(item): return not str(item.get("proxy_field", "")).ends_with("_host") and not str(item.get("proxy_field", "")).ends_with("_port")) and row("key", "proxy_browser_mode").value == "default" and row("key", "proxy_playback_mode").value == "default", "Defaults hide both manual editors")
 	check(restart_title() == "Restart", "No restart notice until settings change")
 	pick("browser_mode", "manual")
 	check(row("proxy_field", "browser_port").detail == "7890" and not row("proxy_test", "browser").enabled and host.writes == 0, "Manual selection waits for an address")
@@ -140,7 +140,7 @@ func run() -> void:
 	host.replies[3] = {"state": "ok"}
 	menu.network_settings._next_poll = 0; menu.network_settings.tick()
 	check(row("proxy_test", "playback").detail.is_empty() and host.config.playback_port == 3128, "Late test result discarded after an edit")
-	menu._choose(row("general_settings_group", "proxy"))
+	menu._set_scroll(menu._max_scroll())
 	check(row("key", "proxy_bypass_lan").value and row("proxy_field", "bypass_hosts").has("tip"), "Advanced direct addresses and local bypass")
 	check(visible_row(row("proxy_field", "bypass_hosts")) and row("proxy_field", "bypass_hosts").detail == "—", "Empty bypass list visibly has no rules")
 	host.save_error = "save"
@@ -154,7 +154,6 @@ func run() -> void:
 	host.save_error = ""
 	edit("bypass_hosts", "example.org， 192.168.1.11")
 	check(not host.config.bypass_lan and host.config.bypass_hosts == "example.org, 192.168.1.11", "Direct domain and address list")
-	check(menu.navigate_back() and row("proxy_field", "bypass_hosts").is_empty(), "Back closes Advanced")
 	menu._choose(row("proxy_field", "browser_host"))
 	menu.system_text_input.set_text("proxy_browser_host", "localhost")
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
@@ -166,7 +165,7 @@ func run() -> void:
 	check(row("key", "proxy_browser_mode").value == "manual" and row("key", "proxy_browser_mode").hint == Network.ERRORS.save, "A failed switch to default keeps the saved manual choice visible")
 	host.save_error = ""
 	pick("browser_mode", "default"); pick("playback_mode", "default")
-	check(menu.rows.size() == 6 and host.config.playback_mode == "default" and host.config.browser_mode == "default", "Both proxies can be disabled")
+	check(menu.rows.all(func(item): return not str(item.get("proxy_field", "")).ends_with("_host") and not str(item.get("proxy_field", "")).ends_with("_port")) and host.config.playback_mode == "default" and host.config.browser_mode == "default", "Both proxies can be disabled")
 	for lang in ["zh", "zh_Hant", "ja"]:
 		I18n.use(lang)
 		menu.refresh()

@@ -86,19 +86,24 @@ static int ts_mvc_close(AVFormatContext *context)
     return 0;
 }
 
-/* Bit 0: a picture; bit 1: only stream terminators; bit 2: SPS or IDR (random access). */
+/* Bit 0: a picture; bit 1: only stream terminators; bit 2: a usable
+ * restart candidate. Annex B has no out-of-band parameter sets here.
+ * Some discs insert extra IDRs between headers. A fresh decoder cannot
+ * use those after a seek, although the running decoder plays them fine.
+ * The decoder still verifies an IDR or a real recovery point. */
 static int ts_mvc_classify(const AVPacket *packet)
 {
-    int picture = 0, terminator = 0, entry = 0;
+    int sps = 0, pps = 0, terminator = 0;
     for (int at = 0; at + 3 < packet->size; at++) {
         if (packet->data[at] || packet->data[at + 1] || packet->data[at + 2] != 1) continue;
         int type = packet->data[at + 3] & 31;
         terminator |= type == 10 || type == 11;
-        picture |= (type >= 1 && type <= 5) || type == 20;
-        entry |= type == 5 || type == 7;
+        if ((type >= 1 && type <= 5) || type == 20) return 1 | ((sps && pps) << 2);
+        sps |= type == 7;
+        pps |= type == 8;
         at += 3;
     }
-    return picture | (terminator && !picture) << 1 | (entry && picture) << 2;
+    return terminator << 1;
 }
 
 static int ts_mvc_scan_input(AVFormatContext *context, ThruTsMvc *layout)

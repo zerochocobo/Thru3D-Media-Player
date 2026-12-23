@@ -4,6 +4,48 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.8 — 2026-12-23
+
+### Standalone headsets
+
+- Added the Modern (Beta) layout, with a top icon rail that expands to show labels on hover and a customizable playback toolbar. Switch via Settings > Display > UI layout. Classic is the default.
+- Added direct playback of Insta360 .insv originals from X5, X6, ONE X and ONE RS 1-Inch. Place separate lens files in the same folder. Available on all headsets, with automatic stitching of up to 8K 360° panoramas, local and network playback, horizon leveling and stabilization (on by default), and .lrv previews when hardware decoding is insufficient. Improved SMB read speeds and fixed white flashes when seeking.
+- Enabled Dolby Vision Profile 7 FEL dual-layer hardware decoding and enhancement-layer reconstruction by default on first-generation XR2 headsets. Verified on Quest 2 and PICO 4, with expanded model recognition for PICO 4 Ultra.
+- Added spatial video recording on compatible headsets, saving full-width side-by-side 3D MP4 files with device-dependent resolution, 30/60 fps and optional audio. Photo and video settings are integrated into the camera panel, with direct playback of recordings.
+- Added horizontal and vertical mirroring for VR videos, remembered per video. Horizontal mirroring swaps the eyes automatically to preserve stereo depth, with a customizable controller shortcut.
+- Added independent last-picture settings for web videos opened in the built-in player. Quality, frame interpolation and other picture preferences can carry over between web videos, separately from regular videos. Off by default.
+- Added a left-to-right reveal animation when manually enabling 2D-to-3D on videos and photos (on by default, optional). Guided sample media highlight 2D-to-3D and AI passthrough controls.
+- Reorganized settings in both layouts into two levels. Playback, subtitles, picture quality and photo panels use tabs, reduced panel heights and consistent controls.
+- Improved contrast in both layouts across light and dark themes, fixing white text on white cards, hard-to-read hover states and theme switching in picture-in-picture.
+- Improved AI warm-up so CPU models no longer wait for unused GPU compilation. Reduced repeated compilation and prepared shaders and photo matting models earlier, reducing first-use 2D-to-3D and AI passthrough delays and photo browsing stalls.
+- Improved Blu-ray title selection to prioritize complete stereoscopic features and avoid selecting short intros or extras. Matching 2D and 3D versions remain separately selectable.
+- Improved Blu-ray 3D MVC compatibility, fixing startup, clip and layer transition stalls, seeking failures, and TrueHD/AC-3 audio issues across segments in some titles.
+- Improved reading of problematic Blu-ray ISO and SSIF sources, including complete SSIFs without separate base-video files and recovery using verified UDF backup indexes on some damaged discs. Reduced redundant reads at damaged regions.
+- Improved SMB connections by computer name. When a hostname resolves to multiple addresses, the player tries them concurrently to reduce directory-loading timeouts and suggests an IP address if connection fails.
+- Improved initial playback retries when the 115 cloud drive limits concurrent connections, waiting up to about 20 seconds to reduce failures caused by temporary limits.
+- Linking Baidu Netdisk now uses a private session so you no longer sign in automatically with an existing account.
+- Fixed slashes and backslashes in filenames causing files to disappear or folder loading to fail on 115, Quark, Aliyun Drive and other supported cloud drives. Slashes are displayed as full-width characters, and files can be searched and opened.
+- Fixed controllers being unable to interact with the streamed desktop while the virtual keyboard was open. Clicking, scrolling and dragging remain available outside the keyboard.
+- Fixed local ISO files selected through the system file picker potentially failing to open without all-files access permission.
+- Fixed saving subtitles to 115 cloud drive potentially reporting that a video had moved when search results omitted it. The player now rechecks the original folder.
+- Fixed photo card selection marks sometimes being obscured by cover images.
+
+### Windows PCVR beta
+
+This [Windows source update](docs/PCVR.md) includes the shared layout changes and features introduced in later 0.20.7 beta builds. The latest packaged Windows beta is still 0.20.7. Some features require separate models, codecs or services.
+
+- The shared player adds the Modern (Beta) layout and a customizable playback toolbar. Classic remains the default.
+- Play unencrypted 3D Blu-ray images and folders, MTS files from Sony 3D camcorders, iPhone spatial videos and FS3D films in 3D automatically. If the PC cannot keep up, the film continues in 2D.
+- Videos on YouTube and other sites can be opened in the built-in player from the page, or by pasting their address in Video URL.
+- Automatic 3D and AI matting follow the picture more closely, with less trailing when people move. Alpha model size can be set from 256 to 512.
+- Picture quality mode adds frame interpolation and Anime4K. Web pages can also be sharpened, denoised and colour adjusted.
+- Open GIF, APNG, animated WebP, AVIF, RAW and HEIC pictures. Cut people out of photos, turn 360° panoramas 3D, view both eyes of spatial photos, and turn a photo into a Gaussian model.
+- Read PDF files. Text in comic bubbles can be recognised, translated and read aloud.
+- Clone a voice from your own recording or a clip of a film, and have it read subtitles, books and comics. Recordings and voices stay on this PC.
+- Search for subtitles online and save them next to the film.
+- The local media library adds a media server view that recognises films and series and shows them as posters.
+- Network films reconnect after an interruption and continue after the PC sleeps. Dolby Vision Profile 5 films show their proper colours. When a film cannot be opened, the reason is shown.
+
 ## 0.20.7 — 2026-12-22
 
 ### Standalone headsets

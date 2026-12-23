@@ -211,7 +211,8 @@ internal object LocalLibraryChanges {
             val files = names.filter { !it.startsWith(".") && LocalLibraryScanner.relevant(it) && File(path, it).isFile }
             val folders = names.filter { !it.startsWith(".") && !LocalLibraryScanner.skipped(it) && File(path, it).isDirectory }
             if (data.signatures[path] == LocalLibraryScanner.signature(files, folders)) continue
-            val videos = (files.filter { LocalLibraryRecognizer.isVideo(it) || DvdFolderImage.index(it) } + LocalLibraryFiles.listed(files)).toSet()
+            val previews = InsvPreflight.hidden(files)
+            val videos = (files.filter { it !in previews && LocalLibraryRecognizer.isVideo(it) || DvdFolderImage.index(it) } + LocalLibraryFiles.listed(files)).toSet()
             val recorded = (byFolder[path].orEmpty().map { it.basename } + itemsByFolder[path].orEmpty().map { it.basename }).toSet()
             val newFolders = folders.count { "$path/$it" !in known }
             added += (videos - recorded).size + newFolders

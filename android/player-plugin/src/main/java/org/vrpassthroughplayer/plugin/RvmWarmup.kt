@@ -99,6 +99,38 @@ internal object RvmWarmup {
         return Preparation(profile, model, cache, reason(cache, model, previous))
     }
 
+    /** Programs do not depend on the picture size: those compiled for another one leave only the work sizes to tune
+     * (Quest 3, 512x512: 0.33 s instead of 6.5 s, identical masks; about 5% slower an inference, so not for video). */
+    fun borrow(cache: File) {
+        val build = cache.name.substringAfter("_fp", "")
+        if (cache.length() > 4096 || build.isEmpty()) return
+        val donor = cache.parentFile?.listFiles().orEmpty().firstOrNull {
+            it != cache && it.length() > 4096 && it.name.startsWith("mnn_rvm_") && it.name.substringAfter("_fp", "") == build
+        } ?: return
+        val copy = File("${cache.path}.tmp")
+        try {
+            donor.copyTo(copy, overwrite = true)
+            java.nio.file.Files.move(copy.toPath(), cache.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { copy.delete() }
+    }
+
+    /** For a still's cutout: compiles the chosen model for [profile] unless its programs are cached. Only on
+     * [RvmWorkers.prepare]; [progress] gets the reason while it compiles, then "". Work given up before its turn
+     * compiles nothing. */
+    fun compile(app: Context, profile: String, cancelled: () -> Boolean, progress: (String) -> Unit = {}) {
+        if (RvmNative.unavailable != null || cancelled()) return
+        val info = inspect(app, profile)
+        if (info.reason.isEmpty()) return
+        compiling = info
+        try {
+            progress(info.reason)
+            ModelPreparationGate.run {
+                if (!cancelled()) { borrow(info.cache); RvmNative.warmupGpu(app.assets, profile, info.model); info.completed(app) }
+            }
+            progress("")
+        } finally { compiling = null }
+    }
+
     private fun warm(app: Context, profile: String, model: String, initial: Preparation?, report: (JSONObject) -> Unit) {
         val base = JSONObject().put("profile_key", profile).put("model", model)
         try {
@@ -109,6 +141,7 @@ internal object RvmWarmup {
             }
             compiling = info
             report(JSONObject(base.toString()).put("state", "warming").put("matte_warmup", info.reason))
+            DepthWarmup.awaitPending()
             val result = ModelPreparationGate.run { RvmNative.warmupGpu(app.assets, profile, model) }
             info.completed(app)
             report(JSONObject(result).put("model", model).put("state", "ready"))

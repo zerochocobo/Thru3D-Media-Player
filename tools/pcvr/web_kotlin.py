@@ -10,12 +10,12 @@ Mango MediaPolicy Migu Naver NetworkMedia NetworkPolicy Niconico Odysee Playback
 Streamable Ted Tencent TencentSports TikTok Twitch Weibo Youku""".split()
 CAPTURE = """Archive Bilibili Browser Cctv Dailymotion Douyin Instagram Iqiyi Mango Migu Naver Network Niconico Odysee Plex RedBull
 Reddit Streamable Ted Tencent TikTok Twitch Weibo Youku""".split()
-VIDEO = """BilibiliHevcDiagnostics BilibiliLive BrowserResourceReader Descriptor DirectFile Hls
+VIDEO = """BilibiliHevcDiagnostics BilibiliLive BrowserResourceReader DirectFile
 InternationalPages IqiyiResources LiveHls LivePlaylist Mp4Header PageProjection RequestHeaders Resolution""".split()
-FILES = [APP+"WebBrowser"+n+".kt" for n in SITES] + [PLUGIN+"WebVideo"+n+"Capture.kt" for n in CAPTURE] + \
+FILES = [APP+"WebVideoSessionScope.kt"] + [APP+"WebBrowser"+n+".kt" for n in SITES] + [PLUGIN+"WebVideo"+n+"Capture.kt" for n in CAPTURE] + \
         [PLUGIN+"WebVideo"+n+".kt" for n in VIDEO] + [PLUGIN+n+".kt" for n in ("SphericalVideoMetadata","OriginReadState","ArchiveRangePacer","Mp4AudioPacketCache")]
 ADAPTED = [APP+"WebBrowser.kt", APP+"WebBrowserRedBull.kt"] + \
-          [PLUGIN+n+".kt" for n in ("WebVideoResolver","WebVideoStreams","WebVideoCapabilities",
+          [PLUGIN+n+".kt" for n in ("WebVideoResolver","WebVideoStreams","WebVideoDescriptor","WebVideoHls","WebVideoCapabilities",
               "WebVideoContainer","WebVideoTsDimensions","Mp4InterleavePolicy","LocalStreamServer","HttpRangeStreamSource")]
 SHARED = FILES+ADAPTED
 
@@ -178,17 +178,28 @@ internal class WebSites {
 
 def assemble(prefix):
     resolver = read(PLUGIN+"WebVideoResolver.kt")
-    for line in ("import android.content.Context\n", "import com.yausername.youtubedl_android.YoutubeDL\n", "import java.io.File\n", "import java.io.InputStream\n"):
+    for line in ("import android.content.Context\n", "import com.yausername.youtubedl_android.YoutubeDL\n", "import java.io.File\n"):
         resolver = edit(resolver, line, "")
     resolver = edit(resolver, "WebVideoResolver(private val context: () -> Context?, private val ready", "WebVideoResolver(private val ready")
     resolver = edit(resolver, '                val app = context() ?: error("Activity unavailable")\n', "")
     resolver = edit(resolver, "extract(app, ", "extract(", resolver.count("extract(app, "))
-    # No yt-dlp on Windows: only what the page itself is playing.
-    end = resolver.rindex("}")
-    start = resolver.index("    private fun extract(app: Context, ")
-    resolver = resolver[:start] + """    private fun extract(page: WebVideoPage, attempt: Attempt, cookies: org.json.JSONArray,
-        stereoRetry: Boolean = false): JSONObject = throw ExtractionFailure("browser_playback_required")
-""" + resolver[end:]
+    # The same extraction, deadlines and error names, with the bundled Windows runtime.
+    resolver = edit(resolver, "extract(app: Context, ", "extract(")
+    resolver = edit(resolver, cut(resolver, "        // Bootstrap the pinned Android Python/QuickJS distribution", '        attempt.stage = "session"\n        val session = cookies'), """        if (!WindowsExtractor.available) throw ExtractionFailure("browser_playback_required")
+        attempt.check()
+""")
+    resolver = edit(resolver, cut(resolver, "        val command = listOf(File(bin,", "        attempt.process = process\n"), "        val process = WindowsExtractor.start()\n")
+    resolver = edit(resolver, "try { process.outputStream.use { it.write(session) } } finally", "try { WindowsExtractor.send(process, page, stereoRetry, session) } finally")
+    resolver = edit(resolver, cut(resolver, "                if (BuildConfig.DEBUG) {\n                    // Debug builds name the failure type only", "                throw ExtractionFailure(when {"), "")
+    resolver = edit(resolver, "            return JSONObject(json)\n", "            return WindowsExtractor.result(page, stereoRetry, json)\n")
+    resolver = edit(resolver, cut(resolver, "    private fun prepareScript(app: Context)", "        return target\n    }\n") + "        return target\n    }\n", "")
+    # A desktop GPU takes 4K and 8K pages; YouTube steps up to 8K on its own.
+    resolver = edit(resolver, "if (youtube && !browserQuality) maxOf(it, 2160) else it", "if (!browserQuality) maxOf(it, if (youtube) 2160 else 4320) else it")
+    # The same picture as a plain file seeks at once; a playlist sends whole segments first.
+    formats = edit(read(PLUGIN+"WebVideoDescriptor.kt"), '.thenBy { it.dynamicRange == "sdr" }.thenBy { it.bitrate }',
+                   '.thenBy { it.dynamicRange == "sdr" }.thenBy { it.transport == "file" }.thenBy { it.bitrate }')
+    hls = edit(read(PLUGIN+"WebVideoHls.kt"), 'return publish(ByteSource(rewritten), "playlist.m3u8").also {', """val joined = if (depth == 0) WindowsFragments.join(server, rewritten.toString(Charsets.UTF_8)) else null
+            return publish(joined ?: ByteSource(rewritten), if (joined != null) "video.mp4" else "playlist.m3u8").also {""")
     streams = read(PLUGIN+"WebVideoStreams.kt")
     streams = cut(streams, "    /** Use the actual video lease, so another open", "    /** Network worker only.", keep=True)
     streams = edit(streams, cut(streams, "    @Synchronized fun audio(page: String)", "\n    }\n")+"\n    }\n",
@@ -204,7 +215,8 @@ def assemble(prefix):
     codecs = edit(codecs, cut(codecs, "            MediaCodecList(MediaCodecList", "        // AV1 ISOBMFF"), """            listOf(object : Decoder {
                 override val hardware = true
                 override val types = setOf("video/avc", "video/hevc", "video/av01", "video/x-vnd.on2.vp9")
-                override fun check(track: WebVideoTrack, mime: String, profile: Int?, level: Int?) = Check.SUPPORTED
+                override fun check(track: WebVideoTrack, mime: String, profile: Int?, level: Int?) =
+                    if (WindowsDecoders.fits(track)) Check.SUPPORTED else Check.SIZE
             })
 
 """)
@@ -214,6 +226,7 @@ def assemble(prefix):
         text = edit(read(PLUGIN+name+".kt"), "import androidx.media3.container.NalUnitUtil\n", "")
         parsers[name] = edit(text, "    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)\n", "")
     return {**parsers, "WebVideoCapabilities": codecs, "WebSites": sites(prefix), "WebVideoResolver": resolver, "WebVideoStreams": streams,
+            "WebVideoDescriptor": formats, "WebVideoHls": hls,
             "HttpRangeStreamSource": source, "WebBrowserRedBull": redbull,
             "StreamSource": prefix+"import java.io.Closeable\n"+cut(local, "/** Random-access byte source", "/** Loopback-only HTTP/1.1"),
             "Mp4InterleavePolicy": prefix+"internal object Mp4InterleavePolicy {\n"+cut(read(PLUGIN+"Mp4InterleavePolicy.kt"), "    interface Reader {", "    fun inspect(")+"}\n",

@@ -111,15 +111,18 @@ func run() -> void:
 		menu.state_provider = func(): return state.duplicate()
 		root.add_child(menu); menu.set_process(false); menu.toggle()
 		menu.section = 1
-		menu._depth_expanded = true # the position slider sits under the 2D to 3D header
+		var speed := {}
+		if not is_photo:
+			menu.refresh(); speed = menu._adjust_rows[453] # on the playback tab
+			speed = {"left": speed.left, "width": speed.width, "label_x": speed.label.position.x}
+		menu._depth_expanded = true # the position slider is on the 2D to 3D tab
 		if is_photo: menu._activate(PhotoMenu.PHOTO_STEREO_GROUP)
 		menu.refresh()
 		if not is_photo:
 			menu.adjustment_requested.connect(main._on_playback_adjustment)
 			menu.adjustment_committed.connect(main._save_playback_adjustments)
 			var slider: Dictionary = menu._adjust_rows[Menu.DEPTH_POSITION]
-			var speed: Dictionary = menu._adjust_rows[453]
-			check(slider.left == speed.left and slider.width == speed.width and slider.label.position.x == speed.label.position.x, "Settings slider columns align")
+			check(slider.left == speed.left and slider.width == speed.width and slider.label.position.x == speed.label_x, "Settings slider columns align")
 			var p: Vector3 = menu.to_global(Vector3(slider.left + slider.width, slider.button.node.position.y, 1))
 			check(menu.press_pointer("right_hand", p, -menu.global_basis.z, true), "Settings ray captures position slider")
 			check(menu.has_pointer_capture(), "Settings drag owns pointer")

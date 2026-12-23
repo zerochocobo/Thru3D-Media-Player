@@ -17,7 +17,8 @@ MESON = "meson-1.9.1-py3-none-any.whl"
 PIN = "f824ab770c041a202f532f69e114c971918ed2daff7ea56583d80642564598d0"
 
 
-def build(work,env):
+def unpack(work):
+    """Verified sources with the headset's UDF fix; returns the tree and the Meson command."""
     wheel = safe(ROOT/"tmp/pcvr-toolchains"/MESON)
     if not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest()!=PIN:
         raise ValueError("Cache pinned " + MESON + " in tmp/pcvr-toolchains first")
@@ -50,7 +51,11 @@ def build(work,env):
     win.write_text("#define ssize_t intptr_t\n"+win.read_text(encoding="utf8"),encoding="utf8")
     win = udf/"src/udfread.h"
     win.write_text("#ifndef ssize_t\n#define ssize_t intptr_t\n#endif\n"+win.read_text(encoding="utf8"),encoding="utf8")
-    meson = [sys.executable,"-B","-m","mesonbuild.mesonmain"]
+    return bd,[sys.executable,"-B","-m","mesonbuild.mesonmain"],sources
+
+
+def build(work,env):
+    bd,meson,sources = unpack(work)
     env = dict(env,PYTHONPATH=str(work/"meson"),CC="cl",CXX="cl")
     out = work/"bd"
     subprocess.run([*meson,"setup",str(out),str(bd),"--wrap-mode=nodownload","--force-fallback-for=libudfread",

@@ -134,10 +134,12 @@ func _draw_header(top: float) -> float:
 		_text(node, "\n".join(shown), Vector2(TEXT_LEFT, y), 18)
 		if lines.size() > line_count:
 			menu._button(browser.ACTION + 56, I18n.t("More"), Vector2(RIGHT - 0.07, y - _line_height(18) * (line_count - 0.5)), Vector2(0.14, 0.05), true, "", false, node)
+			menu._style_action(menu._buttons.back())
 	var play_label := I18n.t("Continue watching" if int(playback.get("position_ms", 0)) > 0 else "Play / resume")
 	if gallery.parts().size() > 1: play_label += " · " + str(playback.get("part_label", ""))
 	var x := TEXT_LEFT
 	menu._button(browser.ACTION + 30, play_label, Vector2(x + 0.17, actions_y), Vector2(0.34, 0.075), not browser.busy, "play", false, node)
+	menu._style_action(menu._buttons.back())
 	# The plate becomes one hollow outline over the artwork, as before; no extra surface or capture.
 	var play_button: Dictionary = menu._buttons.back()
 	play_button.node.material_override.shader = gallery.BUTTON_OUTLINE
@@ -149,6 +151,7 @@ func _draw_header(top: float) -> float:
 	x += 0.36
 	var favorite: bool = browser._is_favorite(detail)
 	menu._button(browser.ACTION + 31, "", Vector2(x + 0.0375, actions_y), Vector2(0.075, 0.075), not browser.busy, "heart_filled" if favorite else "heart", false, node)
+	menu._style_action(menu._buttons.back())
 	menu._tips[browser.ACTION + 31] = I18n.t("Favorited" if favorite else "Favorite")
 	if favorite:
 		var favorite_button: Dictionary = menu._buttons.back()
@@ -157,10 +160,12 @@ func _draw_header(top: float) -> float:
 		caption.modulate = UiTheme.color("text")
 	x += 0.09
 	menu._button(browser.ACTION + 38, "", Vector2(x + 0.0375, actions_y), Vector2(0.075, 0.075), true, "info", false, node)
+	menu._style_action(menu._buttons.back())
 	menu._tips[browser.ACTION + 38] = I18n.t("Info")
 	x += 0.09
 	if browser.has_detail_actions():
 		menu._button(browser.DETAIL_MORE, "", Vector2(x + 0.0375, actions_y), Vector2(0.075, 0.075), not browser.busy, "more", false, node)
+		menu._style_action(menu._buttons.back())
 		menu._tips[browser.DETAIL_MORE] = I18n.t("More options")
 	return top + HEADER_HEIGHT + SECTION_GAP
 

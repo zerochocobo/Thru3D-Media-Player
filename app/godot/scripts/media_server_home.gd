@@ -220,6 +220,7 @@ func _draw_hero(shown: Array, top: float) -> float:
 	var overview: Label3D = menu._label("", Vector3(x, 0.036, 0.006), 17, plate.node)
 	overview.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; overview.vertical_alignment = VERTICAL_ALIGNMENT_TOP; overview.render_priority = 14
 	menu._button(HERO_PLAY, I18n.t("Play / resume"), Vector2(x + 0.13, -0.12), Vector2(0.26, 0.075), not browser.busy, "play", false, plate.node)
+	menu._style_action(menu._buttons.back())
 	var play: Dictionary = menu._buttons.back()
 	_raise(play.node, 4) # Above the backdrop and its shade.
 	var dots: Array = []
@@ -231,7 +232,7 @@ func _draw_hero(shown: Array, top: float) -> float:
 		menu._button(HERO_PREVIOUS, "‹", Vector2(LEFT - 0.035, -HERO_HEIGHT / 2), Vector2(0.05, 0.10), true, "", false, node)
 		menu._button(HERO_NEXT, "›", Vector2(RIGHT + 0.035, -HERO_HEIGHT / 2), Vector2(0.05, 0.10), true, "", false, node)
 		arrow_buttons["hero"] = menu._buttons.slice(-2)
-		for button in arrow_buttons.hero: button.node.visible = hovered_strip == "hero"
+		for button in arrow_buttons.hero: menu._style_action(button); button.node.visible = hovered_strip == "hero"
 	hero = {"node": node, "plate": plate, "picture": picture, "beside": beside, "beside_index": -1, "area": size - Vector2(0.008, 0.008), "slide": 0.0, "slide_to": 0.0, "title": title, "meta": meta, "overview": overview, "play": play, "dots": dots, "slides": shown, "shown": -1, "next_at": Time.get_ticks_msec() + HERO_ROTATE_MS}
 	_show_slide(posmod(hero_index, shown.size()), false)
 	return top + HERO_HEIGHT + SECTION_GAP
@@ -365,6 +366,7 @@ func _draw_row(name: String, title: String, kind: String, items: Array, base: in
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; heading.font = menu.ui_bold_font()
 	if all_target >= 0:
 		menu._button(all_target, I18n.t("All") + " ›", Vector2(RIGHT - 0.08, -0.026), Vector2(0.16, 0.045), true, "", false, node)
+		menu._style_action(menu._buttons.back())
 	var count := mini(items.size(), ROW_LIMIT)
 	var pitch := image.x + GAP
 	start = clampi(start, 0, maxi(0, count - int(spec.visible)))
@@ -385,7 +387,7 @@ func _draw_row(name: String, title: String, kind: String, items: Array, base: in
 		menu._button(arrows[0], "‹", Vector2(LEFT - 0.035, centre_y), Vector2(0.05, 0.10), start > 0, "", false, node)
 		menu._button(arrows[1], "›", Vector2(RIGHT + 0.035, centre_y), Vector2(0.05, 0.10), start < count - int(spec.visible), "", false, node)
 		arrow_buttons[name] = menu._buttons.slice(-2)
-		for button in arrow_buttons[name]: button.node.visible = hovered_strip == name
+		for button in arrow_buttons[name]: menu._style_action(button); button.node.visible = hovered_strip == name
 	return top + height
 
 func _card_picture(strip: Dictionary, index: int, options: Dictionary) -> Dictionary:
@@ -541,7 +543,8 @@ func _draw_scrollbar(height: float) -> void:
 	_track_height = top_edge - BOTTOM
 	var track: MeshInstance3D = menu._decoration(Vector2(0.006, _track_height), Vector2(RIGHT + 0.085, (top_edge + BOTTOM) / 2), Color(menu.MUTED, 0.25))
 	track.material_override.render_priority = 12
-	_thumb = menu._decoration(Vector2(0.01, _track_height * _track_height / height), Vector2(RIGHT + 0.085, top_edge), menu.MUTED)
+	track.visible = not menu._modern_finish()
+	_thumb = menu._decoration(Vector2(menu._bar_width() if menu._modern_finish() else 0.01, _track_height * _track_height / height), Vector2(RIGHT + 0.085, top_edge), menu._bar_color())
 	_thumb.material_override.render_priority = 13
 
 ## --- Placement -----------------------------------------------------------------------------

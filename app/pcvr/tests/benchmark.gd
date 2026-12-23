@@ -29,7 +29,7 @@ func run() -> void:
 		while Time.get_ticks_msec() - start < 12000 and not player.playback_end_ready():
 			await RenderingServer.frame_post_draw
 			var now := Time.get_ticks_msec()
-			if player._candidate or not player._has_desktop_video(): continue
+			if player._opening or player._candidate or not player._has_desktop_video(): continue
 			var tex := player._desktop_texture
 			var pts := roundi(float(tex.get_meta("pcvr_pts_ms", -1)))
 			if pts < 0 or frames.has(pts): continue

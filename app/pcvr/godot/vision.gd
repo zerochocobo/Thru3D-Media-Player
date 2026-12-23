@@ -15,6 +15,8 @@ var fill := false
 var fade := false
 var full_size := false
 var matte_interval := 33
+var matte_size := 320
+var _side := 0 # of the picture the model has in hand
 var content := Vector4(0,0,1,1)
 var mask_worker: RefCounted
 var mask_only := false
@@ -29,6 +31,15 @@ var last := -1
 var shown := -1
 var completed := 0
 var failed := false
+# The decoder hands out small copies of pictures that are still to come. Their depth or mask waits here
+# for its picture, instead of following the picture that it was made from by a tenth of a second.
+var ready: Array[Dictionary] = []
+var lead := 80.0
+var _source: Texture2D
+var _asked := 0
+var _run := 0.0 # milliseconds, as seen from here
+var _plain_until := 0 # Nothing could be had early. The picture on the screen serves until then.
+var _plain_ms := 1000
 
 func _setup(owner: Node) -> void:
 	if target: return
@@ -63,10 +74,39 @@ void fragment() {
 # A jump leaves the last complete picture and its depth on screen until the
 # new place has its own. Clearing both would flash flat or opaque.
 const HOLD_MS := 500
+const ASK_MS := 36
+# A second request waits out the first. That pays while the model is quick. A slow one would only make
+# older answers of it, and past the queue of decoded pictures there is nothing to have early.
+const PAIR_MS := 70.0
+const AHEAD_MS := 180.0
 var held := false
 var stale_at := 0
 
+func _forget_ahead() -> void:
+	ready.clear()
+	_asked = 0
+	if not is_instance_valid(_source): return
+	_source.remove_meta("pcvr_ahead_%d"%int(mask_only))
+	_source.remove_meta("pcvr_want_%d"%int(mask_only))
+
+# False: the model has to take the picture on the screen. Else the next one is on its way,
+# asked for just early enough to lie ready when the model comes free.
+func _ask_ahead(owner: Node, size: Vector2i, now: int) -> bool:
+	if _source!=owner._desktop_texture:
+		_forget_ahead()
+		_source = owner._desktop_texture
+	if not owner.requested_play or shown<0 or held or _run>AHEAD_MS or now<_plain_until or not _source.get_meta("pcvr_gpu",false) or _source.get_meta("pcvr_dolby",false):
+		_forget_ahead()
+		return false
+	if _asked==0 and now>=(maxi(next,worker.submitted+int(_run)) if _taken() else next)-ASK_MS:
+		_asked = now
+		_source.set_meta("pcvr_want_%d"%int(mask_only),Vector4i(size.x*(2 if layout>0 else 1),size.y,layout,roundi(lead)))
+	return true
+
+func _taken() -> bool: return worker.busy() if _run>PAIR_MS else worker.full()
+
 func hold(owner: Node) -> void:
+	_forget_ahead()
 	if shown<0 or failed:
 		clear(owner)
 		return
@@ -81,6 +121,7 @@ func hold(owner: Node) -> void:
 	worker.invalidate()
 
 func cancel_sample() -> void:
+	_forget_ahead()
 	held = false
 	stale_at = 0
 	generation += 1
@@ -146,8 +187,11 @@ func _sampled(token: int, pts: int) -> void:
 		failed = true
 		return
 	sample.convert(Image.FORMAT_RGBA8)
+	_send(sample.get_data(),pts)
+
+func _send(data: PackedByteArray, pts: int) -> void:
 	var step := clampi(roundi(float(pts-last)/16.667),1,60) if last>=0 else 1
-	if not worker.send(active,sample.get_data(),(step<<8) | (2 if layout>0 else 0) | depth_flags,pts):
+	if not worker.send(active,data,(step<<8) | (2 if layout>0 else 0) | depth_flags,pts,true):
 		failed = true
 	last = pts
 
@@ -203,10 +247,18 @@ func tick(owner: Node, pts: int) -> void:
 		mask_worker.matte_model = matte_model
 		mask_worker.matte_cpu = matte_cpu
 		mask_worker.matte_interval = matte_interval
+		mask_worker.matte_size = matte_size
 		mask_worker.tick(owner,pts)
 	worker.force_cpu = depth_cpu if depth else matte_cpu
-	var size := Vector2i(512,288) if depth else Vector2i(256,256)
+	var size := Vector2i(512,288) if depth else Vector2i.ONE*matte_size
 	var result := worker.poll()
+	if result.has("data"): _run = lerpf(_run,minf(result.took,400.0),0.2)
+	if not depth and _side!=matte_size:
+		_side = matte_size
+		last = -1 # A paused picture gets its new mask too.
+		result = {}
+		worker.invalidate()
+		_forget_ahead()
 	if result.has("data") and not fallback_shown and worker.backend=="CPU" and not worker.force_cpu:
 		fallback_shown = true
 		owner.pc_model_message("Using CPU")
@@ -224,6 +276,14 @@ func tick(owner: Node, pts: int) -> void:
 		owner.changed.emit()
 		return
 	if result.has("retry"): last = -1
+	if result.has("data") and shown>=0 and not held and int(result.pts)>pts:
+		# Enough of a lead to be ready one screen refresh early, and no more: the queue is short.
+		lead = clampf(lead+(16.0-(int(result.pts)-pts))*0.15,0.0,250.0)
+		ready.append(result)
+		result = {}
+	elif result.has("data") and int(result.pts)<pts: lead = clampf(lead+(pts-int(result.pts)+16.0)*0.3,0.0,250.0)
+	# A picture lasts longer than a refresh: what belongs to one that is due within half of it is due as well.
+	while not ready.is_empty() and int(ready[0].pts)<=pts+4: result = ready.pop_front()
 	if result.has("data"):
 		if absi(pts-int(result.pts)) <= (400 if owner.requested_play else 40):
 			if depth:
@@ -232,7 +292,7 @@ func tick(owner: Node, pts: int) -> void:
 				_depth_frame(owner,pts,size)
 			else:
 				var mask := Image.create_from_data(size.x*2,size.y,false,Image.FORMAT_R8,result.data)
-				if preview: preview.update(mask)
+				if preview and Vector2i(preview.get_size())==mask.get_size(): preview.update(mask)
 				else: preview = ImageTexture.create_from_image(mask)
 				owner.material.set_shader_parameter("alpha_texture",preview)
 				owner.material.set_shader_parameter("model_size",Vector2(size))
@@ -257,8 +317,29 @@ func tick(owner: Node, pts: int) -> void:
 			return
 	else: stale_at = 0
 	if depth and not held: _depth_frame(owner,pts,size)
-	if worker.busy() or scheduled or pts==last or now<next: return
-	next = now + maxi(80 if worker.backend == "CPU" else 0,33 if depth else matte_interval)
+	var ahead := _ask_ahead(owner,size,now)
+	if (_taken() if ahead else worker.busy()) or scheduled or now<next or (pts==last and not ahead): return
+	var copy: Dictionary = _source.get_meta("pcvr_ahead_%d"%int(mask_only),{}) if ahead else {}
+	if ahead and copy.is_empty() and now-_asked<100: return
+	if ahead and copy.is_empty() and pts==last: # The film ended or waits for data, and this picture has been asked about.
+		_asked = 0
+		return
+	if ahead and copy.is_empty():
+		_plain_until = now+_plain_ms
+		_plain_ms = mini(_plain_ms*2,60000)
+		_forget_ahead()
+	if not copy.is_empty() and copy.size!=Vector3i(size.x*(2 if layout>0 else 1),size.y,layout):
+		_forget_ahead() # asked for before the size or the layout changed
+		return
+	_asked = 0
+	var gap := maxi(80 if worker.backend == "CPU" else 0,33 if depth else matte_interval)
+	next = maxi(next+gap,now+gap/2) # On average: a wait rounded up to the next refresh is made up for.
+	if not copy.is_empty():
+		_plain_ms = 1000
+		_source.remove_meta("pcvr_ahead_%d"%int(mask_only))
+		_send(copy.data,roundi(copy.pts))
+		_ask_ahead(owner,size,now)
+		return
 	sample_texture(owner,owner._desktop_texture,size,stereo,pts)
 
 func sample_texture(owner: Node, texture: Texture2D, size: Vector2i, stereo: int, pts: int) -> void:

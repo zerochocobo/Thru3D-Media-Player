@@ -249,7 +249,7 @@ func _run() -> void:
 	if menu._subtitle_detail_group() != "appearance" or menu.choices.sliders.size() != 3:
 		failures.append("Selected authored subtitles open the appearance detail by default")
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
-	if not menu.choices.sliders.is_empty(): failures.append("Explicitly folding appearance hides its controls")
+	if menu._subtitle_detail_group() != "appearance" or menu.choices.sliders.is_empty(): failures.append("Pressing the open tab keeps its controls")
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
 	# Capture the complete expanded list, including its header and close control.
 	camera.fov = 75
@@ -304,6 +304,8 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	viewport.get_texture().get_image().save_png(output.path_join("subtitles-pgs.png"))
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
+	# The pages behind the tab are reached from its first one.
+	if menu._subtitle_section not in [Menu.SUBTITLE_COMMON, Menu.SUBTITLE_COLORS]: menu._activate(menu._subtitle_section)
 	if menu._subtitle_section != Menu.SUBTITLE_COLORS: menu._activate(Menu.SUBTITLE_COLORS)
 	if menu.choices.sliders.size() != 1 or not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_pgs_tint") or menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"):
 		failures.append("PGS must offer tint and transparency without text color controls")

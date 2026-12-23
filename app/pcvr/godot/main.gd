@@ -66,7 +66,6 @@ func _menu_state() -> Dictionary:
 	state.subtitle_browse_available = video._has_desktop_video()
 	state.subtitle_delay_available = state.subtitle_browse_available
 	if photo_active: state.capture = {"available": false}
-	state.frame_sequential_offered = false
 	state.packed_mask_available = video.packed_mask_available()
 	state.chroma_available = video.chroma_available()
 	return state
@@ -90,6 +89,7 @@ func _apply_pc_models() -> void:
 	vision.matte_model = next_matte
 	vision.matte_cpu = matte_cpu
 	vision.depth_cpu = depth_cpu
+	vision.matte_size = int(_alpha_profile().get_slice("x",0))
 	vision.matte_interval = ceili(1000.0/clampi(_alpha_fps(),10,60))
 	vision.fill = _depth_render_mode()=="fill"
 	vision.fade = DepthEdgeFade.load_enabled(settings)
@@ -146,7 +146,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		_send_log("settings",{"category":category,"note":str(diagnostic_state.get("note",""))})
 		return
 	super._on_setting_changed(key,value)
-	if key in ["alpha_fps",MatteModel.KEY,MatteBackend.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
+	if key in ["alpha_fps","alpha_profile",MatteModel.KEY,MatteBackend.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
 
 func _sync_airplay_password() -> void:
 	if video and is_instance_valid(video.sources) and is_instance_valid(video.sources.mirror):
@@ -160,6 +160,7 @@ func _ready() -> void:
 	_apply_pc_models()
 	var files: Node
 	if video._load_decoder() and ClassDB.class_exists("PcvrStorage"):
+		add_child(preload("res://pcvr/exit_guard.gd").new())
 		files = preload("res://pcvr/network.gd").new()
 		video.sources = files
 		favorites.platform = files
@@ -259,6 +260,13 @@ func _remote_focus(active: bool) -> void:
 			pc_desktop._stop("exit")
 	service.focus(active)
 
+## The headset says whether the player is in use. SteamVR or a click on the desktop taking the
+## window's focus must not stop moving pictures, the slideshow, music or hands on a photo wall.
+func _notification(what: int) -> void: # after the shared one
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and _background_app_paused:
+		_background_app_paused = false
+		if background_audio: _sync_background_audio()
+
 func _on_controller_button(action: String, hand: String = "") -> void:
 	if action=="primary_click":
 		var tracker := _hand_action_tracker(hand)
@@ -340,6 +348,11 @@ func _leave_pc_room() -> void:
 	var session: Node = co_watch.room
 	if session and session.state in [session.State.OPENING,session.State.KNOCKING,session.State.OPEN]:
 		session.leave()
+
+func _finish_app(restart: bool, trial: bool = false) -> bool:
+	var ending := super(restart,trial)
+	if ending: preload("res://pcvr/exit_guard.gd").arm()
+	return ending
 
 func _close_xr(reason: String) -> void:
 	if _xr_closed: return

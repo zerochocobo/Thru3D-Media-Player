@@ -10,6 +10,46 @@ internal object UdfImage {
     private fun put16(d: ByteArray, at: Int, v: Int) { d[at] = v.toByte(); d[at + 1] = (v shr 8).toByte() }
     private fun put32(d: ByteArray, at: Int, v: Int) { put16(d, at, v); put16(d, at + 2, v ushr 16) }
 
+    /** A blank beginning with valid reserve descriptors and a metadata mirror.
+     * The primary metadata file is unavailable but its directory data survives. */
+    fun reserve(image: ByteArray, wrongLocation: Boolean = false, shortMap: Boolean = false): ByteArray {
+        val d = image.copyOf(image.size + 300 * SECTOR)
+        val last = d.size / SECTOR - 1
+        val sequence = last - 255
+        val mirror = (START + 200) * SECTOR
+        fun tag(at: Int, location: Int, length: Int = 496) {
+            put16(d, at + 2, 3); put16(d, at + 10, length); put32(d, at + 12, location)
+            var crc = 0
+            for (i in at + 16 until at + 16 + length) {
+                for (bit in 7 downTo 0) {
+                    val feedback = ((crc ushr 15) xor (d[i].toInt() ushr bit)) and 1
+                    crc = (crc shl 1) and 0xffff
+                    if (feedback != 0) crc = crc xor 0x1021
+                }
+            }
+            put16(d, at + 8, crc)
+            d[at + 4] = 0
+            d[at + 4] = (at until at + 16).sumOf { d[it].toInt() }.toByte()
+        }
+        for (block in listOf(last, last - 256)) {
+            val at = block * SECTOR
+            put16(d, at, 2); put32(d, at + 24, 16 * SECTOR); put32(d, at + 28, sequence)
+            tag(at, block + if (wrongLocation) 1 else 0)
+        }
+        image.copyInto(d, sequence * SECTOR, 32 * SECTOR, 35 * SECTOR)
+        tag(sequence * SECTOR, sequence)
+        val volume = (sequence + 1) * SECTOR
+        put32(d, volume + 446 + 44, 200)
+        tag(volume, sequence + 1, if (shortMap) 424 else 494)
+        tag((sequence + 2) * SECTOR, sequence + 2)
+        image.copyInto(d, mirror, START * SECTOR, (START + 1) * SECTOR)
+        d[mirror + 27] = 251.toByte()
+        tag(mirror, 200, 208)
+        tag((START + 32) * SECTOR, 0)
+        d.fill(0, 0, (START + 1) * SECTOR)
+        return d
+    }
+
     /** UDF 2.50 with a metadata partition: extended file entries, long descriptors, file data at the end.
      * [clips] are placed files: runs of whole sectors at their partition blocks (from CLIPS on), listed by
      * descriptors of which an entry holds two and continues the rest in a further block. */

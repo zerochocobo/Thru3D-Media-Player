@@ -41,7 +41,9 @@ internal object MpvSourceNative {
                                    detectFrameSequential: Boolean = false,
                                    proxyUrl: String = NetworkProxy.playback.proxyUrlFor(localPath),
                                    /** Time the sound without playing it: the headset's output takes none. */
-                                   silent: Boolean = false): Long
+                                   silent: Boolean = false,
+                                   /** InsvNative film of this file, and its panorama's width in the eye buffers' path. */
+                                   insv: Long = 0L, insvWidth: Int = 0): Long
     /** ISO header/title preflight on the source worker. playlist -1 selects the longest title.
      * JSON: width, height, duration_us, mvc, playlist (selected) and the selectable titles. */
     @JvmStatic external fun beginDiscProbe(): Long

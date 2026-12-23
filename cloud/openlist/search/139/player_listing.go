@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
@@ -56,6 +57,7 @@ func (d *PlayerMobile139) PlayerPageSized(ctx context.Context, dir model.Obj, cu
 			return nil, "", 0, errors.New("invalid mobile139 file identity")
 		}
 		seen[item.FileId] = true
+		item.Name = playername.Safe(item.Name)
 		if !playerSegment(item.Name) {
 			continue
 		}

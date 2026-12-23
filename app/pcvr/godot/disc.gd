@@ -16,6 +16,10 @@ var opening := {}
 var report := {}
 var expires := 0
 var failed := false
+## The disc as one image, for titles that its main sectors alone do not hold: a file, or the address of a
+## folder's files laid out as one.
+var image := {}
+var _folder: RefCounted
 var selection := preload("res://scripts/disc_titles.gd").new()
 var _title := -1
 
@@ -38,6 +42,7 @@ func start(path: String,playlist: int,request: Dictionary) -> bool:
 	child = OS.execute_with_pipe(exe,[],true)
 	if child.is_empty(): return false
 	source = request.uri
+	if path.get_extension().to_lower()=="iso": image = {"path":path}
 	selection.request(source,playlist)
 	selection.before_open(self,source,false)
 	opening = request
@@ -63,6 +68,13 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	first.encode_s32(4,playlist)
 	first.append_array(raw)
 	var meta := _call(pipe,first,256*1024)
+	if DirAccess.dir_exists_absolute(path.path_join("BDMV")):
+		var told = JSON.parse_string(meta.get_string_from_utf8())
+		if told is Dictionary and (told.get("stereo",false) or int(told.get("clips",1))>1):
+			expires = Time.get_ticks_msec()+60000 # its small files are all read first
+			_folder = preload("res://pcvr/services.gd").new()
+			var url := str(_folder.send({"op":"disc_image","path":path}).get("url",""))
+			if not url.is_empty(): image = {"loopback":url}
 	gate.lock()
 	outbox.append([0,meta])
 	gate.unlock()
@@ -121,7 +133,7 @@ func poll() -> void:
 			break
 		if item[0]==0:
 			var value = JSON.parse_string(data.get_string_from_utf8())
-			if not value is Dictionary or int(value.get("size",0))<2048:
+			if not value is Dictionary or (int(value.get("size",0))<2048 and image.is_empty()):
 				failed = true
 				break
 			report = value
@@ -153,6 +165,8 @@ func stop() -> void:
 	gate.unlock()
 	signal_work.post()
 	if not child.is_empty() and thread.is_alive() and OS.is_process_running(child.pid): OS.kill(child.pid)
+	if _folder and OS.is_process_running(_folder.child.get("pid",0)): OS.kill(_folder.child.pid)
 	if thread.is_started(): thread.wait_to_finish()
+	if _folder: _folder.close()
 	child.clear()
 	_requests.clear()

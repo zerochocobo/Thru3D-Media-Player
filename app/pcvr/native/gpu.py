@@ -4,18 +4,30 @@ import shutil
 
 
 def apply(src, patch):
-    for name in ("pcvr_gpu.h", "pcvr_gpu.cpp"):
+    for name in ("pcvr_gpu.h", "pcvr_gpu.cpp", "pcvr_dolby.h"):
         shutil.copyfile(Path(__file__).with_name(name), src / name)
     patch(src, "video_decoder.h", [
-        ("#include <thread>", '#include <thread>\n#include <memory>\n#include <atomic>\n#include "pcvr_gpu.h"'),
+        ("#include <thread>", '#include <thread>\n#include <memory>\n#include <atomic>\n#include "pcvr_gpu.h"\n#include "pcvr_dolby.h"'),
         ("bool d3d11 = false;", """bool d3d11 = false;
     std::shared_ptr<AVFrame> surface;
     int hdr_transfer = 0;
     int64_t decode_us = 0, transfer_us = 0, convert_us = 0;"""),
+        ("    Vector<Ref<DecodedFrame>> get_decoded_frames(bool p_clear = true);",
+         "    Vector<Ref<DecodedFrame>> get_decoded_frames(bool p_clear = true);\n    Vector<Ref<DecodedFrame>> take_decoded_frames(int room);"),
         ("int selected_audio = 0;", """int selected_audio = 0;
     std::atomic<bool> interop{false};"""),
     ])
     patch(src, "video_decoder.cpp", [
+        ("Vector<Ref<DecodedFrame>> VideoDecoder::get_decoded_frames(bool p_clear) {", """Vector<Ref<DecodedFrame>> VideoDecoder::take_decoded_frames(int room) {
+    MutexLock lock(*decoded_frames_mutex.ptr());
+    const int count = MIN(room, int(decoded_frames.size()));
+    Vector<Ref<DecodedFrame>> frames;
+    for (int i = 0; i < count; ++i) frames.push_back(decoded_frames[i]);
+    for (int i = 0; i < count; ++i) decoded_frames.remove_at(0);
+    return frames;
+}
+
+Vector<Ref<DecodedFrame>> VideoDecoder::get_decoded_frames(bool p_clear) {"""),
         ("thread->join();", "thread->join();\n        decoded_frames.clear();"),
         ("video_file = p_file;", """video_file = p_file;
     interop = OS::get_singleton()->get_environment("THRU3D_PCVR_TRANSFER") != "cpu" && PcvrGpu::supported();"""),
@@ -48,7 +60,7 @@ def apply(src, patch):
             decoded->convert_us = pcvr_ticks() - begin_convert;"""),
     ])
     patch(src, "video_stream_ffmpeg.h", [
-        ("Ref<VideoDecoder> decoder;", "PcvrGpu gpu;\n    Ref<VideoDecoder> decoder;\n    int wait_for_target = 3;"),
+        ("Ref<VideoDecoder> decoder;", "PcvrGpu gpu;\n    PcvrAhead ahead[2];\n    void look_ahead();\n    void forget_ahead();\n    Ref<VideoDecoder> decoder;\n    int wait_for_target = 3;"),
     ])
     patch(src, "video_stream_ffmpeg.cpp", [
         ('#include "video_stream_ffmpeg.h"', '#include "video_stream_ffmpeg.h"\n' + FALLBACK),
@@ -86,10 +98,70 @@ def apply(src, patch):
             texture->set_meta("pcvr_color_us", last_frame->convert_us);
             texture->set_meta("pcvr_present_us", int64_t(pcvr_ticks() - start));
             texture->set_meta("pcvr_pts_ms", last_frame->get_time());"""),
+        # Always the same number of pictures ahead, not three to six in turns.
+        ("""    if (available_frames.size() == 0 && decoder->get_decoded_frames(false).size() > 0) {
+        for (Ref<DecodedFrame> frame : decoder->get_decoded_frames()) {""",
+         """    if (available_frames.size() < 3 && decoder->get_decoded_frames(false).size() > 0) {
+        for (Ref<DecodedFrame> frame : decoder->take_decoded_frames(3 - int(available_frames.size()))) {"""),
+        ("        frames_processed++;\n    }\n", "        frames_processed++;\n    }\n    look_ahead();\n"),
+        ("    just_seeked = true;\n    available_frames.clear();", "    just_seeked = true;\n    forget_ahead();\n    available_frames.clear();"),
+        ("    decoder->return_frames(decoded_frames);", "    forget_ahead();\n    decoder->return_frames(decoded_frames);"),
+        ("void VideoStreamFFmpegPlayback::clear() {\n", AHEAD + "void VideoStreamFFmpegPlayback::clear() {\n    forget_ahead();\n"),
     ])
 
 
-QUEUE = r"""const auto trc = p_received_frame->color_trc == AVCOL_TRC_UNSPECIFIED ?
+# A model asks for a size, a layout and how many milliseconds ahead. The answer is one small
+# picture out of the queue, before its turn, so that its depth or mask is ready in time.
+AHEAD = r"""static const char *const AHEAD_WANT[2] = {"pcvr_want_0", "pcvr_want_1"};
+static const char *const AHEAD_HAVE[2] = {"pcvr_ahead_0", "pcvr_ahead_1"};
+
+void VideoStreamFFmpegPlayback::forget_ahead() {
+    for (int i = 0; i < 2; ++i) {
+        ahead[i].drop();
+        if (texture.is_null()) continue;
+        texture->remove_meta(AHEAD_WANT[i]);
+        texture->remove_meta(AHEAD_HAVE[i]);
+    }
+}
+
+void VideoStreamFFmpegPlayback::look_ahead() {
+    if (texture.is_null() || !decoder->interop) return;
+    for (int i = 0; i < 2; ++i) {
+        PcvrAhead &copy = ahead[i];
+        if (copy.pending) {
+            PackedByteArray data;
+            if (data.resize(copy.width * copy.height * 4) != OK) continue;
+            const int got = copy.read(data.ptrw());
+            if (got == 0) continue;
+            if (got > 0) {
+                Dictionary row;
+                row["pts"] = copy.pts;
+                row["size"] = Vector3i(copy.width, copy.height, copy.layout);
+                row["data"] = data;
+                texture->set_meta(AHEAD_HAVE[i], row);
+            }
+        }
+        if (copy.unable || !texture->has_meta(AHEAD_WANT[i])) continue;
+        const Vector4i want = texture->get_meta(AHEAD_WANT[i]);
+        const double target = playback_position + want.w;
+        Ref<DecodedFrame> best;
+        auto consider = [&](const Ref<DecodedFrame> &frame) {
+            if (!frame->surface || frame->get_time() <= copy.pts) return;
+            if (best.is_null() || Math::abs(frame->get_time() - target) < Math::abs(best->get_time() - target)) best = frame;
+        };
+        for (const Ref<DecodedFrame> &frame : available_frames) consider(frame);
+        for (const Ref<DecodedFrame> &frame : decoder->get_decoded_frames(false)) consider(frame);
+        if (best.is_null()) continue;
+        texture->remove_meta(AHEAD_WANT[i]);
+        if (copy.grab(best->surface.get(), want.x, want.y, want.z)) copy.pts = best->get_time();
+    }
+}
+
+"""
+
+QUEUE = r"""// pcvr_gpu.cpp turns a Dolby Vision frame into HDR10's values, whatever the stream calls them.
+        const auto trc = from_d3d11 && interop && pcvr_dolby(p_received_frame) ? AVCOL_TRC_SMPTE2084 :
+            p_received_frame->color_trc == AVCOL_TRC_UNSPECIFIED ?
             video_codec_context->color_trc : p_received_frame->color_trc;
         const int hdr_transfer = trc == AVCOL_TRC_SMPTE2084 ? 1 : trc == AVCOL_TRC_ARIB_STD_B67 ? 2 : 0;
         const int full_range = p_received_frame->color_range == AVCOL_RANGE_JPEG;
@@ -151,6 +223,7 @@ PRESENT = r"""auto start = pcvr_ticks();
                         decoder->interop = false;
                     } else direct = true;
                 }
+                texture->set_meta("pcvr_dolby", direct && pcvr_dolby(frame) != nullptr);
                 if (!direct) {
                     decoder->interop = false;
                     texture->remove_meta("pcvr_gl");

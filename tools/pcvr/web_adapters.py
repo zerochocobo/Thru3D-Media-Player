@@ -7,11 +7,26 @@ from isolation import ROOT, safe
 
 SHARED = ROOT / "android/web-browser/src/main/assets/web-browser"
 SOURCE = ROOT / "app/pcvr/web"
+SCOPE = ROOT / "android/web-browser/src/main/java/org/vrpassthroughplayer/plugin/WebVideoSessionScope.kt"
 # WebView2 already is a desktop browser with a fast text raster, and nothing here exports its cookie jar.
 SKIP = {"desktop-video.js", "background.js", "danmaku.js"}
 
 
+# A vertical page also loads its neighbours: four playlists are not enough to keep the one on screen.
+# TikTok makes the playing element itself transparent in Chromium and shows its picture another way.
+# Niconico offers one picture with two sounds. Once the page has loaded both, take the better one, listed first.
+CHANGES = {"niconico.js": [("if(unique.length!==1)return null;", "if(!unique.length||unique.some(t=>t.video!==unique[0].video))return null;")],
+           "tiktok.js": [("s.visibility==='hidden'||s.opacity==='0'))return false;",
+                          "s.visibility==='hidden'||s.opacity==='0'&&(n!==video||location.hostname!=='www.tiktok.com')))return false;")],
+           "migu-response.js": [("started:entry.started},8);", "started:entry.started},24);"),
+                                ("digest,observed},4);", "digest,observed},24);")]}
+
+
 def adapt(name, text):
+    for before, after in CHANGES.get(name, ()):
+        if text.count(before) != 1:
+            raise ValueError("Review the change to " + name)
+        text = text.replace(before, after)
     # Page objects are not wrapped in the page's own world.
     text = re.sub(r"\?\.wrappedJSObject(?=\?\.)|\??\.wrappedJSObject\b", "", text)
     for gecko in ("wrappedJSObject", "cloneInto", "moz-extension"):
@@ -55,13 +70,23 @@ else new MutationObserver((_, seen) => {
 })();"""
 
 
+def scope():
+    """The sign-in domains the headset pairs per site, for the browser host."""
+    text = safe(SCOPE).read_text(encoding="utf8")
+    block = text[text.index("val groups"):text.index("fun domains(")]
+    groups = [re.findall(r'"([a-z0-9.-]+)"', g) for g in re.findall(r"listOf\(([^()]*)\)", block)]
+    if len(groups) < 20 or not all(groups) or sum(map(len, groups)) != block.count('"') // 2:
+        raise ValueError("Review the shared session scope")
+    return json.dumps(groups)
+
+
 def inputs():
-    return [Path(__file__), *sorted(SOURCE.glob("*.js")), *sorted(SHARED.glob("*.js")), SHARED / "manifest.json"]
+    return [Path(__file__), SCOPE, *sorted(SOURCE.glob("*.js")), *sorted(SHARED.glob("*.js")), SHARED / "manifest.json"]
 
 
 def write(folder):
     paths = []
-    for name, text in (("web-background.js", background()), ("web-content.js", content())):
+    for name, text in (("web-background.js", background()), ("web-content.js", content()), ("web-scope.json", scope())):
         paths.append(folder / name)
         paths[-1].write_text(text, encoding="utf8", newline="\n")
     return paths

@@ -16,12 +16,13 @@ import java.util.concurrent.Executors
 
 /** One explicit capture session at a time. No device enumeration or permissions on library startup. */
 internal class ToolboxCamera(private val host: () -> Activity?) {
-    enum class Mode(val photoResolution: Boolean) { STANDARD(false), PHOTO(true), PANORAMA(true) }
+    enum class Mode(val photoResolution: Boolean) { STANDARD(false), PHOTO(true), PANORAMA(true), VIDEO(false) }
 
     companion object {
         const val REQUEST = 0x56C1
         private const val HEADSET = "horizonos.permission.HEADSET_CAMERA"
         private const val DIRECTORY = "Pictures/Thru3D"
+        private val SAFE = SpatialClipRequest(1280,1280,30)
     }
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ToolboxPictures") }
@@ -44,7 +45,28 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
     private val recent = mutableListOf<PhotoRoll.Entry>()
     private var photos: PhotoSession? = null
     private var quest: QuestToolCamera? = null
+    private var video: SpatialClipSession? = null
+    private var videoRequest = SpatialClipRequest(0,0,0)
+    private var videoSound = SpatialClipSession.Sound.NONE
+    private var askedSound = false
+    private val clips = mutableListOf<SpatialClipRecorder.Clip>()
     private var result = """{"state":"idle","stereo":false}"""
+    // Cameras close on threads of their own. The next one waits for that: the same device cannot
+    // open twice, and a late close would end the new session on PICO.
+    private var closing: (() -> Boolean)? = null
+    private var closingUntil = 0L
+
+    private fun leave(released: () -> Boolean) {
+        closing = released
+        closingUntil = android.os.SystemClock.elapsedRealtime()+3000
+    }
+
+    private fun busyClosing(): Boolean {
+        val released = closing ?: return false
+        if (android.os.SystemClock.elapsedRealtime() < closingUntil && !released()) return true
+        closing = null
+        return false
+    }
 
     private fun state(value: String, detail: String = "") {
         result = JSONObject().put("state", value).put("stereo", stereo).put("detail", detail).toString()
@@ -56,11 +78,7 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
         stereo = both
         val activity = host() ?: return state("error", "activity")
         // Don't offer camera permission on other OpenXR runtimes or camera-less distributions.
-        val declared = runCatching {
-            @Suppress("DEPRECATION")
-            activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS)
-                .requestedPermissions?.contains(permission) == true
-        }.getOrDefault(false)
+        val declared = declares(activity,permission)
         useSpatial = pico && !runCatching { ToolboxPico.available() }.getOrDefault(false)
         this.mode = mode
         // Both photo tools prefer the largest mode. Only stills use the shutter
@@ -87,19 +105,27 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
             }.getOrDefault(false)))) {
             return state("unsupported")
         }
-        if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+        val missing = mutableListOf<String>()
+        if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission)
+        // Ask for the microphone before the camera opens. The dialog pauses the
+        // activity, and that ends a running camera.
+        if (mode == Mode.VIDEO && videoSound == SpatialClipSession.Sound.DENIED && !askedSound) {
+            askedSound = true
+            missing.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (missing.isEmpty()) {
             startOnPoll = true
             state("starting")
             return
         }
         val ticket = epoch
         requesting = true
-        state("permission")
+        state("permission",if (permission in missing) "" else "microphone")
         activity.runOnUiThread {
             synchronized(this) {
                 if (!requesting || ticket != epoch || closed) return@runOnUiThread
                 try {
-                    activity.requestPermissions(arrayOf(permission), REQUEST)
+                    activity.requestPermissions(missing.toTypedArray(), REQUEST)
                 } catch (_: Exception) {
                     requesting = false
                     state("denied")
@@ -108,20 +134,56 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
         }
     }
 
-    @Synchronized fun permissionResult(granted: Boolean) {
+    private fun declares(activity: Activity, name: String) = runCatching {
+        @Suppress("DEPRECATION")
+        activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.contains(name) == true
+    }.getOrDefault(false)
+
+    private fun hears(activity: Activity) =
+        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Options: width, height and fps (0 for the camera's own choice), sound, and ask_sound
+     * after the user switched sound on, which is worth another permission request. */
+    @Synchronized fun startVideo(json: String) {
+        val options = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+        videoRequest = SpatialClipRequest(options.optInt("width"),options.optInt("height"),options.optInt("fps",30))
+        val activity = host()
+        videoSound = when {
+            activity == null || !declares(activity,Manifest.permission.RECORD_AUDIO) -> SpatialClipSession.Sound.NONE
+            !options.optBoolean("sound",true) -> SpatialClipSession.Sound.OFF
+            hears(activity) -> SpatialClipSession.Sound.ON
+            else -> SpatialClipSession.Sound.DENIED
+        }
+        if (options.optBoolean("ask_sound")) askedSound = false
+        start(true,Mode.VIDEO)
+    }
+
+    @Synchronized fun record(json: String) = video?.record(json) ?: false
+    @Synchronized fun finishRecording() = video?.finish() ?: false
+    @Synchronized fun videoFiles() = video?.files() ?: "[]"
+
+    // The microphone is optional. Only the camera decides whether the tool can go on.
+    @Synchronized fun permissionResult() {
         if (closed || !requesting) return
         requesting = false
+        val activity = host()
+        val granted = activity?.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        if (videoSound == SpatialClipSession.Sound.DENIED && activity != null && hears(activity))
+            videoSound = SpatialClipSession.Sound.ON
         startOnPoll = granted
         state(if (granted) "starting" else "denied")
     }
 
     @Synchronized fun status(): String {
         // Resume after permission on the Godot thread, never from an Android dialog callback.
-        if (startOnPoll && !paused) {
+        if (startOnPoll && !paused && !busyClosing()) {
             startOnPoll = false
             val activity = host()
             if (activity == null || activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 state("denied")
+            } else if (mode == Mode.VIDEO) {
+                video = openVideo(activity.applicationContext)
             } else if (useSpatial) {
                 runCatching {
                     spatial = SpatialToolCamera(activity.applicationContext, stereo, mode).also { it.start() }
@@ -137,13 +199,31 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
                 quest = QuestToolCamera(activity.applicationContext, stereo, mode == Mode.PHOTO, high).also { it.start() }
             }
         }
+        video?.let { session ->
+            val status = session.status()
+            // One retry with modest settings when the chosen ones never delivered a picture.
+            if (!streaming && status.startsWith("{\"state\":\"error\"") && videoRequest != SAFE) {
+                session.stop()
+                leave { session.released }
+                video = null
+                videoRequest = SAFE
+                startOnPoll = true
+                state("starting")
+                return result
+            }
+            if (status.startsWith("{\"state\":\"ready\"")) streaming = true
+            return status
+        }
         val raw = if (runningPico) runCatching { ToolboxPico.status() }.getOrElse { """{"state":"error","stereo":false}""" }
             else spatial?.status ?: quest?.status ?: result
         val canRetryQuest = !streaming && high && quest != null
         if (photos == null && !canRetryQuest) return raw
         val info = JSONObject(raw)
         if (canRetryQuest && info.optString("state") == "error") {
-            quest?.stop()
+            quest?.let { old ->
+                old.stop()
+                leave { old.released }
+            }
             quest = null
             high = false
             startOnPoll = true
@@ -165,8 +245,18 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
         return true
     }
 
+    private fun openVideo(context: Context): SpatialClipSession {
+        val asked = videoRequest
+        val source: (SpatialClipSource.Host) -> SpatialClipSource = when {
+            useSpatial -> { host -> SpaceProClipSource(context,asked,host) }
+            pico -> { host -> PicoClipSource(asked,host) }
+            else -> { host -> QuestClipSource(context,asked,host) }
+        }
+        return SpatialClipSession(context,asked,videoSound,io,clips,source,!pico).also { it.start() }
+    }
+
     @Synchronized fun edit(index: Int, json: String) = photos?.edit(index,json) ?: false
-    @Synchronized fun preview() = photos?.preview() ?: ByteArray(0)
+    @Synchronized fun preview() = video?.thumbnail() ?: photos?.preview() ?: ByteArray(0)
     @Synchronized fun photoFiles() = photos?.files() ?: "[]"
 
     private fun cameraPictures(context: Context): List<PhotoRoll.Output> {
@@ -205,8 +295,17 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
         runningPico = false
         spatial?.stop()
         spatial = null
-        quest?.stop()
+        quest?.let { old ->
+            old.stop()
+            leave { old.released }
+        }
         quest = null
+        // Returns at once. A running clip is finished and saved in the background.
+        video?.let { old ->
+            old.stop()
+            leave { old.released }
+        }
+        video = null
         stereo = false
         state("idle")
     }
@@ -214,7 +313,7 @@ internal class ToolboxCamera(private val host: () -> Activity?) {
     @Synchronized fun pause() {
         paused = true
         // Permission dialogs can pause the Activity. Leave a pending user request intact.
-        if (runningPico || spatial != null || quest != null) stop()
+        if (runningPico || spatial != null || quest != null || video != null) stop()
     }
     @Synchronized fun resume() { paused = false }
 
@@ -301,4 +400,7 @@ internal object ToolboxPico {
     external fun stop()
     external fun status(): String
     external fun take(): ByteArray
+    external fun startVideo(width: Int, height: Int, fps: Int)
+    /** Copies the newest pair as RGBA, bottom row first. Its exposure in CLOCK_MONOTONIC ns, 0 for none, -1 once stopped. */
+    external fun takeVideo(left: java.nio.ByteBuffer, right: java.nio.ByteBuffer): Long
 }

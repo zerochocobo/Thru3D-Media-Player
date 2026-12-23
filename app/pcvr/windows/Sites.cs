@@ -194,28 +194,45 @@ sealed class SiteBridge {
                     // The page changes here; a download or an empty answer leaves the one before it in place.
                     var frame=(Map)json.Deserialize<Map>(e.ParameterObjectAsJson)["frame"];
                     if(!frame.ContainsKey("parentId")){if(Supported(Text(frame,"url")))Watch(id,page);else Forget(id);}
-                    if(pages.ContainsKey(id))Bind(page,e.SessionId??"");
+                    if(pages.ContainsKey(id))Renew(id,page,e.SessionId??"");
                 }
                 if(pages.ContainsKey(id))
                     Raw("{\"tab\":"+id+",\"event\":\""+kind+"\",\"session\":"+json.Serialize(e.SessionId??"")+",\"params\":"+e.ParameterObjectAsJson+"}");
             };
         }
+        page.GetDevToolsProtocolEventReceiver("Page.domContentEventFired").DevToolsProtocolEventReceived+=(s,e)=>{
+            if(pages.ContainsKey(id))Renew(id,page,e.SessionId??"");
+        };
         page.GetDevToolsProtocolEventReceiver("Target.attachedToTarget").DevToolsProtocolEventReceived+=async (s,e)=>{
             if(!pages.ContainsKey(id))return;
             try {
                 string session=Text(json.Deserialize<Map>(e.ParameterObjectAsJson),"sessionId");
                 await Enter(page,session);
-                Bind(page,session); // the frame's document may already be running
+                Renew(id,page,session); // the frame's document may already be running
             } catch(Exception error){Log("frame "+error.GetType().Name);}
         };
     }
     // Runtime.enable would give every new document its binding, but pages can tell that it is
     // on, and some then blank themselves. Without it each new document has to be given one, and
     // one already added is not given again.
-    async void Bind(CoreWebView2 page,string session) {
+    async Task Bind(CoreWebView2 page,string session) {
         string name=json.Serialize(new{name=token});
         try {await Task.WhenAll(Call(page,session,"Runtime.removeBinding",name),Call(page,session,"Runtime.addBinding",name));}
         catch(Exception e){Log("bind "+e.GetType().Name);}
+    }
+    // Given again once the page has settled: a report made between the two calls above is lost, and
+    // the page then says it again. What was heard is not heard twice.
+    readonly Dictionary<string,int> renewals=new Dictionary<string,int>();
+    async void Renew(int id,CoreWebView2 page,string session) {
+        string key=id+"/"+session;
+        int turn,now;
+        renewals.TryGetValue(key,out turn);
+        renewals[key]=++turn;
+        await Bind(page,session);
+        await Task.Delay(1500);
+        if(!renewals.TryGetValue(key,out now) || now!=turn)return;
+        renewals.Remove(key);
+        if(pages.ContainsKey(id))await Bind(page,session);
     }
     void Forget(int id) {if(pages.Remove(id))Post(new{tab_close=id});}
     public void Closed(int id) {Forget(id);ready.Remove(id);held.Remove(id);preparing.Remove(id);}

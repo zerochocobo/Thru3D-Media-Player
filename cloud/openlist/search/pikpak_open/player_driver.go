@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
@@ -247,6 +248,7 @@ func (d *PlayerPikPak) PlayerPageSized(ctx context.Context, dir model.Obj, curso
 			return nil, "", 0, errors.New("invalid pikpak file identity")
 		}
 		seen[file.ID] = true
+		file.Name = playername.Safe(file.Name)
 		// Names the player cannot address as a path segment are left out.
 		if !file.Trashed && playerName(file.Name) && (file.folder() || file.Kind == "drive#file") {
 			rows = append(rows, file.object())
@@ -389,6 +391,7 @@ func (d *PlayerPikPak) PlayerArchiveTarget(ctx context.Context, remote, id strin
 		if err := d.request(ctx, "/drive/v1/files/"+url.PathEscape(current), nil, &object); err != nil {
 			return nil, nil, err
 		}
+		object.Name = playername.Safe(object.Name)
 		if object.ID != current || object.Name != names[i] || object.Trashed || object.folder() != (i < len(names)-1) {
 			return nil, nil, errors.New("pikpak playback file moved")
 		}

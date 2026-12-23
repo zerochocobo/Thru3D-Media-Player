@@ -101,6 +101,8 @@ class BoundaryTests(unittest.TestCase):
         records = json.loads((ROOT / "third_party/desktop-video/manifest.json").read_text())
         names = {item["name"] for item in records["files"]}
         names.update(portable.companions.EXPECTED)
+        names.add(portable.companions.stereo.DLL)
+        names.update("web-video/" + name for name in portable.companions.web_video.names())
         names.update({"Thru3D-Engine.exe", "Thru3D-Engine.pck", "README.txt", "LICENSE",
                       "LICENSE-ffmpeg.txt", "LICENSE-godot-cpp.txt", "LICENSE-EIRTeam-gdextension.txt"})
         names = {name if name in ("Thru3D-PCVR.exe", "README.txt") else "runtime/" + name for name in names}
@@ -109,12 +111,12 @@ class BoundaryTests(unittest.TestCase):
         inputs = dict(build, revision="abc")
         portable.validate(build, inputs, names)
         self.assertEqual({p for p in names if "/" not in p}, {"Thru3D-PCVR.exe", "README.txt"})
-        for required in ("runtime/Thru3D-Engine.exe", "runtime/FFmpegPlayer.dll", "runtime/Thru3D-Cloud.exe"):
+        for required in ("runtime/Thru3D-Engine.exe", "runtime/FFmpegPlayer.dll", "runtime/Thru3D-Cloud.exe", "runtime/web-video/run.py"):
             self.assertIn(required, names)
             with self.assertRaises(ValueError):
                 portable.validate(build, inputs, names - {required})
         for extra in ("android.jks", "history.json", "debug.log", "other.dll", "runtime/private.db",
-                      "Thru3D-Engine.exe", "runtime/Thru3D-PCVR.exe", "runtime/" + portable.rooms.DLL):
+                      "Thru3D-Engine.exe", "runtime/Thru3D-PCVR.exe", "runtime/web-video/cookies.txt", "web-video/run.py", "runtime/" + portable.rooms.DLL):
             with self.assertRaises(ValueError):
                 portable.validate(build, inputs, names | {extra})
         with self.assertRaises(ValueError):

@@ -407,7 +407,9 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
                 UsbFsNative.list(open.volume,open.path.toByteArray(Charsets.UTF_8))
             }
             val raw=JSONArray(listed.toString(Charsets.UTF_8))
-            val rows=(0 until raw.length()).map(raw::getJSONObject).filter { !it.getString("name").startsWith('.') && (it.getBoolean("directory") || !mediaOnly || MediaKinds.listedFileName(it.getString("name"))) }
+            val all=(0 until raw.length()).map(raw::getJSONObject)
+            val previews=InsvPreflight.hidden(all.map { it.getString("name") })
+            val rows=all.filter { !it.getString("name").startsWith('.') && it.getString("name") !in previews && (it.getBoolean("directory") || !mediaOnly || MediaKinds.listedFileName(it.getString("name"))) }
                 .sortedWith(compareBy({ !it.getBoolean("directory") },{ it.getString("name").lowercase() }))
             JSONArray().apply { for(row in rows) {
                 val name=row.getString("name"); val folder=row.getBoolean("directory"); val location=child(uri,name)

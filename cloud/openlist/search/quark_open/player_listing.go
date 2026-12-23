@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/go-resty/resty/v2"
 )
@@ -71,6 +72,7 @@ func (d *QuarkOpen) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, 
 	objects := make([]model.Obj, 0, len(resp.Data.FileList))
 	for _, file := range resp.Data.FileList {
 		obj := fileToObj(file)
+		obj.Name = playername.Safe(obj.Name)
 		obj.Path = path.Join(dir.GetPath(), obj.GetName())
 		objects = append(objects, obj)
 	}

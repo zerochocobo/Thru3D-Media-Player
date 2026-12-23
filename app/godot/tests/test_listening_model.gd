@@ -59,6 +59,9 @@ func run() -> void:
 	for locale in ["zh", "zh_Hant", "en", "ja"]:
 		Listening.I18n.use(locale)
 		menu.refresh()
+		# Where the two names do not fit side by side the choice opens as a list.
+		for key in menu.choices.targets.keys():
+			if menu.choices.targets[key].get("key", "") == "listening_model" and menu.choices.targets[key].kind == "open": menu.choices.action(key); break
 		var tip := ""
 		for key in menu.choices.targets:
 			if str(menu.choices.targets[key].get("value", "")) == "sensevoice":

@@ -173,7 +173,7 @@ func _log_rows() -> Array[Dictionary]:
 		if int(entry.context) > 0: detail += " · " + I18n.t("%d lines of context") % int(entry.context)
 		# No arrow on a batch with nothing kept to open (history off).
 		var openable := not pairs.is_empty() or not reply.is_empty()
-		result.append({"title": head, "detail": detail, "icon": "info" if not openable else "chevron_down" if index == _expanded else "next", "proxy_field": "log",
+		result.append({"title": head, "detail": detail, "icon": "info" if not openable else "chevron_up" if index == _expanded else "chevron_down", "proxy_field": "log",
 			"translation_log": index, "enabled": openable, "selected": index == _expanded})
 		if index == _expanded:
 			for pair: Variant in pairs:

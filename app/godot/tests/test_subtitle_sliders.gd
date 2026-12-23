@@ -13,6 +13,11 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void: call_deferred("_run")
 
+## The pages behind the appearance tab are reached from its first one.
+func open_section(menu: Node3D, section: int) -> void:
+	if menu._subtitle_section not in [Menu.SUBTITLE_COMMON, section]: menu._activate(menu._subtitle_section)
+	if menu._subtitle_section != section: menu._activate(section)
+
 func _run() -> void:
 	var settings := ConfigFile.new()
 	check(Depth.restore_position(settings) == 0, "New settings default to centre")
@@ -48,7 +53,7 @@ func _run() -> void:
 	check(menu._subtitle_detail_group() == "appearance", "CC opens on its appearance details")
 	var rails := []
 	for section in [Menu.SUBTITLE_COMMON, Menu.SUBTITLE_COLORS, Menu.SUBTITLE_PLACEMENT]:
-		if section != menu._subtitle_section: menu._activate(section)
+		open_section(menu, section)
 		check(menu.choices.opened.is_empty(), "Changing sections does not open a chooser")
 		for id in menu.choices.sliders: rails.append(menu.choices.targets[id].key)
 		for target in menu.choices.sliders.keys():
@@ -89,9 +94,9 @@ func _run() -> void:
 	menu.toggle(); menu._activate(110)
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
 	check(menu._subtitle_section == Menu.SUBTITLE_COMMON and menu.choices.sliders.size() == 2, "A new movie opens with sync and size")
-	menu._activate(Menu.SUBTITLE_PLACEMENT)
+	open_section(menu, Menu.SUBTITLE_PLACEMENT)
 	check(menu.choices.sliders.size() == 1, "PGS vertical position is adjustable")
-	menu._activate(Menu.SUBTITLE_COLORS)
+	open_section(menu, Menu.SUBTITLE_COLORS)
 	check(menu.choices.sliders.size() == 1 and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS has transparency and no text-only style")
 	var pgs_targets := menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].get("key") == "subtitle_pgs_tint")
 	check(pgs_targets.size() == 5 and menu.choices.opened.is_empty(), "PGS has original and four inline tint swatches")
@@ -119,10 +124,10 @@ func _run() -> void:
 	var blocker: Dictionary = menu._ray_blockers[0]
 	var top: float = blocker.node.position.y + blocker.rect.size.y / 2.0
 	var left_x: float = menu._subtitle_main_bounds.get_center().x
-	for point_local in [Vector3(menu._subtitle_main_bounds.position.x + 0.015, top - 0.35, 1), Vector3(left_x, top - 0.19 - Menu.SUBTITLE_MAIN_PITCH / 2, 1), Vector3(left_x, 0.30, 1)]:
+	for point_local in [Vector3(menu._subtitle_main_bounds.position.x + 0.015, top - 0.35, 1), Vector3(left_x, top - 0.012, 1), Vector3(left_x, 0.30, 1)]:
 		var origin := menu.to_global(point_local)
 		var hit := menu.ray_hit(origin, -menu.global_basis.z)
-		check(not hit.is_empty() and not hit.enabled and hit.target == menu.NONE, "Panel margin/row gap stops the ray")
+		check(not hit.is_empty() and not hit.enabled and hit.target == menu.NONE, "The panel's margin stops the ray")
 		check(menu.press_pointer("right", origin, -menu.global_basis.z, true) and menu._subtitle_open and menu.visible, "Blank press is consumed without dismissing subtitles")
 	var row: Dictionary = menu._buttons.filter(func(button): return button.target == Menu.SUBTITLE_ROW + 2)[0]
 	var row_origin: Vector3 = row.node.to_global(Vector3(0, 0, 1))

@@ -719,7 +719,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
     })
     private val partMarker = Regex("(?:^|[ ._-])((?:cd|part|pt|disc|disk)[ ._-]?([0-9]{1,9}))(?=[ ._-]|$)", RegexOption.IGNORE_CASE)
-    private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp")
+    private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp", "insv", "lrv")
     private fun imageNode(id: String, type: String, index: Int, tag: String = "") = JSONObject()
         .put("id", id).put("image_type", type).put("image_index", index).put("image_tag", tag.take(256))
     private fun backdrops(data: JSONObject, artwork: JSONArray): JSONArray {
@@ -922,6 +922,20 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 url.path.substringAfterLast('/'), remote = true, headers = headers, playback = playback, server = server)
         }
         return server
+    }
+    override fun beside(id: String, name: String): MediaStreamLink? {
+        val data = item(id)
+        fun named(row: JSONObject) = basename(row.optString("Path")).equals(name, true)
+        // Files this alike may have become two versions of one item.
+        data.optJSONArray("MediaSources").records().firstOrNull(::named)?.let { return stream(id, it.getString("Id")) }
+        val parent = data.text("ParentId").ifBlank { return null }
+        for (page in 0 until 10) {
+            val rows = get("Users/${user()}/Items", mapOf("ParentId" to parent, "Recursive" to false, "Fields" to "Path",
+                "StartIndex" to page * 500, "Limit" to 500)).optJSONArray("Items").records()
+            rows.firstOrNull { !it.optBoolean("IsFolder") && named(it) }?.let { return stream(appId(it)) }
+            if (rows.size < 500) return null
+        }
+        return null
     }
     /** Why a source's own address is not opened directly, as a fixed label; empty when it is. */
     private fun remoteRefusal(path: String, url: URI?): String = when {

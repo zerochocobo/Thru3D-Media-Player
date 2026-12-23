@@ -124,8 +124,7 @@ func _run() -> void:
 	# Player menu: a settings tile with the same global choice.
 	var menu := Menu.new()
 	menu._state = {"has_video": true, "hdr_to_sdr": HdrToSdr.OFF}
-	check("hdr_to_sdr" in Menu.OPERATIONS[1] and Menu.OPERATIONS[1].size() == Menu.HEADINGS.size()
-		and Menu.HEADINGS.size() == Menu.SETTING_ICONS.size(), "The tile has a heading and an icon")
+	check("hdr_to_sdr" in Menu.OPERATIONS[1] and Menu.OPERATIONS[1].size() == Menu.HEADINGS.size(), "The setting has a heading")
 	var choice: Dictionary = menu._setting_choices("hdr_to_sdr")
 	check(choice.get("key") == "hdr_to_sdr" and choice.get("value") == HdrToSdr.OFF and choice.choices.size() == 2,
 		"The tile offers Auto and Off with the current value: %s" % choice)

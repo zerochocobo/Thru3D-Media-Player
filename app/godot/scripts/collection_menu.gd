@@ -61,7 +61,6 @@ var batch := []
 var history_undo := {}
 var pending_favorites := {}
 var source_accounts := {}
-var privacy_expanded := false
 var task_started := 0
 
 func reveal(rows: Array) -> void:
@@ -370,7 +369,7 @@ func draw_header() -> void:
 
 func draw_folder_header(compact: bool) -> void:
 	var location: Dictionary = menu.archives.favorite_location() if menu.archives.browsing else Location.capture(menu, {})
-	var toolbar := Vector2(-0.40, 0.445)
+	var toolbar := Vector2(-0.40, menu._tools_y())
 	if not location.is_empty() and not menu._crumbs().is_empty() and not menu.local_library.inside():
 		var selected: bool = store != null and store.contains(Location.folder_uri(location))
 		var locked: bool = store != null and store.locked
@@ -378,7 +377,7 @@ func draw_folder_header(compact: bool) -> void:
 		menu._button(FAVORITE_FOLDER, "", Vector2(0.39, 0.36) if compact else toolbar, Vector2(0.075 if compact else 0.09, 0.065), store != null and not store.busy, "lock" if locked else "star_filled" if selected else "star")
 		menu._tips[FAVORITE_FOLDER] = menu.I18n.t("Unlock favorites" if locked else "Remove favorite" if selected else "Favorite this location")
 	if not home_return.is_empty():
-		menu._button(RETURN_HOME, "", Vector2(0.12, -0.365) if compact else Vector2(-0.52, menu._header_y()), Vector2(0.075, 0.065), true, "history")
+		menu._button(RETURN_HOME, "", Vector2(0.12, -0.365) if compact else Vector2(menu._back_x(), menu._header_y()), Vector2(0.075, 0.065), true, "history")
 		menu._tips[RETURN_HOME] = menu.I18n.t("Back to recent and favorites")
 
 func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, parent: Node3D) -> void:
@@ -419,7 +418,7 @@ func _source_chip(row: Dictionary, centre: Vector2, parent: Node3D) -> void:
 	var picture: bool = str(row.get("icon", "video")) in ["video", "image"] or row.has("reading_card")
 	if picture:
 		var plate: MeshInstance3D = menu._quad(Vector2(0.052 + extra, 0.044), corner + Vector3(extra * 0.5, 0, 0), Color(0, 0, 0, 0.72), 13)
-		plate.material_override.set_shader_parameter("corner_radius", 0.008)
+		plate.material_override.set_shader_parameter("corner_radius", 0.022 if menu._modern_finish() else 0.008)
 		parent.add_child(plate)
 	var glyph: MeshInstance3D = menu._icon(source, corner + Vector3(0, 0, 0.001), 0.034, Color(1, 1, 1, 0.95) if picture else menu.MUTED, parent)
 	glyph.material_override.render_priority = 14

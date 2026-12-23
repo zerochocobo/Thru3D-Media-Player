@@ -5,8 +5,12 @@ extends RefCounted
 ## window covering both pictures at their own sizes only while it lasts, so releasing it moves nothing.
 const FADE_SECONDS := 0.45
 ## Sweeping reveals need longer than a uniform mix to read as movement rather than a flicker.
-const SECONDS := {"fade": FADE_SECONDS, "wipe": 0.6, "depth": 0.8}
-const STYLES := {"fade": 0, "wipe": 1, "depth": 2}
+const SECONDS := {"fade": FADE_SECONDS, "wipe": 0.6, "depth": 0.8, "sweep": SWEEP_SECONDS}
+const STYLES := {"fade": 0, "wipe": 1, "depth": 2, "sweep": 3}
+## "sweep" is not a slideshow style: the same picture's 3D takes over from its 2D (set_depth_by_hand).
+const SWEEP_SECONDS := 1.0
+## The first 3D frames can be slow ones (uploads, first use); none of them may skip a piece of the sweep.
+const SWEEP_STEP := 0.05
 const IDENTITY := Vector4(1, 0, 0, 1)
 var photo: Node3D
 var frame_size := Vector2.ZERO
@@ -104,6 +108,8 @@ func present() -> void:
 	# The outgoing picture filled its own panel; the shared window keeps it at that size.
 	if manual: target.set_shader_parameter("slideshow_old_mapping", _map(_manual_base.x / _manual_base.y, 0.0, _manual_base.y))
 	target.set_shader_parameter("slideshow_style", STYLES.get(effect, 0))
+	var turned := deg_to_rad(frame_rotation)
+	target.set_shader_parameter("slideshow_along", Vector2(cos(turned), -sin(turned)))
 	# The incoming map orders its own reveal; a picture without one borrows the outgoing map, else crossfades.
 	var depth_source := 0
 	if effect == "depth":
@@ -116,7 +122,7 @@ func present() -> void:
 
 func tick(delta: float) -> void:
 	if not fading: return
-	elapsed += maxf(0, delta)
+	elapsed += clampf(delta, 0, SWEEP_STEP) if effect == "sweep" else maxf(0, delta)
 	var fraction := clampf(elapsed / float(SECONDS.get(effect, FADE_SECONDS)), 0, 1)
 	photo.material.set_shader_parameter("slideshow_mix", smoothstep(0.0, 1.0, fraction))
 	if fraction >= 1.0: finish()
