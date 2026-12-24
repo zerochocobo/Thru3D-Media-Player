@@ -6,6 +6,8 @@ extends Node
 const Library := preload("res://scripts/scene_import/scene_props_library.gd")
 const VhsPictures := preload("res://scripts/environments/vhs_pictures.gd")
 const Props := preload("res://scripts/scene_import/scene_props.gd")
+const Picture := preload("res://scripts/scene_import/scene_picture.gd")
+const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
@@ -22,6 +24,9 @@ var _placing := {}
 var app: Node
 var library := Library.new()
 var props: Node3D = Props.new()
+var picture_editor := preload("res://scripts/scene_import/scene_picture_editor.gd").new()
+var _stereo := preload("res://scripts/scene_import/scene_picture_stereo.gd").new()
+var _preview := {}
 ## The place on show; empty where nothing can be put (a built-in scene, an immersive film).
 var place := ""
 var decorating := false
@@ -50,6 +55,7 @@ var _adds: Array = []
 var _thumbnails := {}
 var _shots := 0
 var _taking_picture := false
+var _picture_queue: Array[Array] = []
 var _relight := 0.0
 var _entering := false
 var _enter_task := -1
@@ -70,6 +76,16 @@ func setup(owner: Node) -> void:
 	props.arranged.connect(_arranged)
 	props.changed.connect(_props_changed)
 	props.felt.connect(_felt)
+	add_child(picture_editor)
+	picture_editor.setup(app, self)
+	set_picture_platform(library.platform)
+
+func set_picture_platform(platform: Object) -> void:
+	_stereo.setup(platform, tier() == Budget.LOW)
+	_sync_pictures()
+
+func _sync_pictures() -> void:
+	_stereo.sync(props.items, library.visiting, props.visible)
 
 func tier() -> String:
 	return Budget.LOW if app.get("low_end_gpu") else Budget.HIGH
@@ -107,12 +123,14 @@ func present(hidden: bool, passthrough: bool) -> void:
 	set_decorating(false)
 	_save()
 	if key.is_empty():
+		_sync_pictures()
 		_set_animation_visibility(false)
 		# Hidden for a moment keeps everything ready; a built-in scene needs the memory.
 		_resume = was and hidden
 		if not hidden: _release()
 		return
 	if key == _held_place:
+		_sync_pictures()
 		_update_prints()
 		_set_animation_visibility(true)
 		# Back from a moment out of sight (a system panel, a film): decorating goes on, without the how-to again.
@@ -133,10 +151,13 @@ func reload() -> void:
 	place = "?"
 
 func _release() -> void:
+	picture_editor.cancel()
+	cancel_picture_preview()
 	_cancel_placement()
 	_set_animation_visibility(false)
 	_reading = {}
 	props.clear()
+	_sync_pictures()
 	_queue.clear()
 	_unread.clear()
 	_dirty = false
@@ -169,6 +190,7 @@ func _process(delta: float) -> void:
 		_relight = 0.5
 		props.relight()
 	if not props.busy and not _queue.is_empty(): _read_next()
+	if decorating: picture_editor.tick(delta)
 	if _dirty and not props.holding() and not props.busy and _queue.is_empty(): _save()
 
 func _read_next() -> void:
@@ -217,7 +239,11 @@ func _props_changed() -> void:
 		else: _refuse(asked, str(props.error))
 	elif not props.items.is_empty() and str(props.items.back().id) == str(asked.id):
 		var item: Dictionary = props.items.back()
-		if str(item.kind) == "gaussian":
+		if str(item.kind) == "image":
+			item.picture = Picture.config(asked.get("row", {}).get("picture"))
+			Picture.apply(item)
+			_sync_pictures()
+		elif str(item.kind) == "gaussian":
 			library.note_splats(str(asked.id), int(item.splats))
 		elif str(item.kind) == "model":
 			if library.items.get(item.id, {}).get("drawing", false): props.prepare_drawing(item)
@@ -234,6 +260,51 @@ func _props_changed() -> void:
 				if not FrozenPose.apply(item.node, library.read_pose(str(item.id), ref)):
 					error = "Could not load pose"
 		_picture(item)
+
+## Preview updates geometry and picking immediately. Only release starts a new
+## stereo job and writes the placement. An interrupted drag never becomes a save.
+func edit_picture(item: Dictionary, changes: Dictionary, pose: Transform3D, commit: bool) -> bool:
+	if not decorating or not available() or not item.has("picture") or not props.items.has(item): return false
+	if not pose.is_finite() or pose.basis.determinant() <= 0.0 or props.holding(): return false
+	if changes.get("stereo", false) and not item.stereo_supported: return false
+	if not _preview.is_empty() and _preview != item: cancel_picture_preview()
+	var node: Node3D = item.node
+	if _preview.is_empty():
+		_preview = item
+		item["picture_before"] = {"local": node.transform, "picture": item.picture}
+	var config: Dictionary = item.picture.duplicate()
+	config.merge(changes, true)
+	item.picture = Picture.config(config)
+	node.global_transform = pose
+	Picture.apply(item)
+	if not commit: return true
+	var before: Dictionary = item.picture_before
+	item.erase("picture_before")
+	_preview = {}
+	if place == "vhs_cinema" and before.picture.crop != item.picture.crop:
+		VhsPictures.refit(item, before.local, props.items)
+	var was_dirty := _dirty
+	_dirty = true
+	if not _save():
+		_dirty = was_dirty
+		node.transform = before.local
+		item.picture = before.picture
+		Picture.apply(item)
+		return false
+	_update_prints()
+	_sync_pictures()
+	return true
+
+func cancel_picture_preview() -> void:
+	if _preview.is_empty(): return
+	var item := _preview
+	_preview = {}
+	var before: Dictionary = item.picture_before
+	item.erase("picture_before")
+	if not is_instance_valid(item.node): return
+	item.node.transform = before.local
+	item.picture = before.picture
+	Picture.apply(item)
 
 func _apply_animation(item: Dictionary) -> void:
 	var animation: ModelAnimation = item.model_animation
@@ -371,7 +442,7 @@ func drawn() -> Dictionary:
 		if kept is Dictionary: scene = int(kept.get("triangles", 0))
 	var out: int = props.triangles()
 	var smooth := int(props.limits(tier()).get("smooth_triangles", props.limits(tier()).total_triangles))
-	return {"scene": scene, "items": out, "total": scene + out, "smooth": smooth, "over": maxi(0, scene + out - smooth), "splats": props.splats()}
+	return {"scene": scene, "items": out, "total": scene + out, "smooth": smooth, "over": maxi(0, scene + out - smooth), "splats": props.drawn_splats()}
 
 ## Whether things can be put where the viewer is now.
 func available() -> bool:
@@ -391,7 +462,7 @@ func set_decorating(on: bool) -> void:
 	if on == decorating: return
 	decorating = on
 	props.active = on
-	if not on: props.drop_all()
+	if not on: let_go()
 	hint_until = Time.get_ticks_msec() + HINT_MS if on else 0
 
 ## B steps out of decorating; false when there was nothing to step out of.
@@ -409,6 +480,8 @@ func switch_sticks() -> bool:
 
 ## A menu opened over the view: whatever is in hand is left where it is.
 func let_go() -> void:
+	picture_editor.cancel()
+	cancel_picture_preview()
 	props.drop_all()
 
 ## Puts a copy of one of the viewer's things in front of them, and starts decorating.
@@ -587,6 +660,8 @@ func _added(id: String, fresh: bool) -> void:
 
 ## Takes back the thing held last ("selected") or everything in this place ("all").
 func take_back(which: String) -> void:
+	picture_editor.cancel()
+	cancel_picture_preview()
 	if which == "all":
 		_cancel_placement()
 		_reading = {}
@@ -596,9 +671,12 @@ func take_back(which: String) -> void:
 		_dirty = false
 		if not _held_place.is_empty(): library.set_placed(_held_place, [])
 	elif not (props.selected as Dictionary).is_empty(): props.remove(props.selected)
+	_sync_pictures()
 
 ## Removes things from the library, and every copy of them from every place.
 func remove(ids: Array) -> void:
+	picture_editor.cancel()
+	cancel_picture_preview()
 	if not _placing.is_empty() and ids.has(_placing.id): _cancel_placement()
 	for id in ids:
 		if str(_reading.get("id", "")) == str(id): _reading = {}
@@ -606,6 +684,9 @@ func remove(ids: Array) -> void:
 		_thumbnails.erase(str(id))
 		_queue = _queue.filter(func(row: Dictionary) -> bool: return str(row.id) != str(id))
 		_unread = _unread.filter(func(row: Dictionary) -> bool: return str(row.item) != str(id))
+	_sync_pictures()
+	for id in ids:
+		if library.items.get(id, {}).get("kind") == "image": _stereo.forget(str(id))
 	library.remove(ids, props.cache_dir)
 
 func rename(id: String, title: String) -> bool:
@@ -682,26 +763,21 @@ func _picture(item: Dictionary, ready_picture: Callable = Callable()) -> void:
 		image.resize(THUMBNAIL_SIZE.x, maxi(1, THUMBNAIL_SIZE.x * image.get_height() / image.get_width()), Image.INTERPOLATE_BILINEAR)
 	else:
 		if DisplayServer.get_name() == "headless": return
+		if not is_instance_valid(item.get("node")): return
 		var node: Node3D = item.node
-		if item.has("gaussian"):
-			# A freshly uploaded Gaussian is invisible until its first sort completes.
-			# Do not cache a background-only card or write it after deletion.
-			var raster: MultiMeshInstance3D = item.gaussian
-			for frame in 120:
-				if not is_instance_valid(raster) or not raster.is_visible_in_tree(): return
-				if raster.multimesh and raster.multimesh.visible_instance_count != 0: break
-				await get_tree().process_frame
-			if not is_instance_valid(raster) or not raster.multimesh or raster.multimesh.visible_instance_count == 0: return
-		# A batch of imports shares one card camera layer. Photograph one model at
-		# a time so another arriving at the same place never appears in its picture.
-		while _taking_picture: await get_tree().process_frame
-		if not is_instance_valid(node) or not node.is_visible_in_tree() or FileAccess.file_exists(library.thumbnail_path(id)): return
+		if not node.is_visible_in_tree(): return
+		# Only one card uses the shared camera layer at a time.
+		if _taking_picture:
+			_picture_queue.append([item, ready_picture])
+			return
 		_taking_picture = true
-		var seen: Array = node.find_children("*", "VisualInstance3D", true, false)
+		var source := item.get("gaussian") as GaussianRaster
+		var separate := source != null and not source.shared_model().is_empty()
+		var seen: Array = [] if separate else node.find_children("*", "VisualInstance3D", true, false)
 		for part in seen: (part as VisualInstance3D).layers |= THUMBNAIL_LAYER
-		var viewport := SubViewport.new()
+		var viewport := preload("res://scripts/scene_import/scene_thumbnail.gd").new()
 		viewport.size = THUMBNAIL_SIZE
-		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		viewport.own_world_3d = separate
 		var camera := Camera3D.new()
 		camera.cull_mask = THUMBNAIL_LAYER
 		camera.fov = 40.0
@@ -722,15 +798,24 @@ func _picture(item: Dictionary, ready_picture: Callable = Callable()) -> void:
 		camera.far = reach * 12.0
 		camera.look_at_from_position(from, node.global_position, Vector3.UP)
 		camera.current = true
-		for frame in 3: await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		image = viewport.get_texture().get_image()
-		viewport.queue_free()
-		_taking_picture = false
-		if is_instance_valid(node):
-			for part in seen:
-				if is_instance_valid(part): (part as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
-		if image == null or image.is_empty() or not is_instance_valid(node) or not library.items.has(id): return
+		viewport.capture(_card_ready.bind(id, weakref(node), seen, ready_picture), source)
+		return
+	_write_card_image(id, image, ready_picture)
+
+func _card_ready(image: Image, id: String, model: WeakRef, seen: Array, ready_picture: Callable) -> void:
+	_taking_picture = false
+	for part in seen:
+		if is_instance_valid(part): (part as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
+	if not _picture_queue.is_empty(): _next_card.call_deferred()
+	if image == null or image.is_empty() or not model.get_ref() or not library.items.has(id): return
+	_write_card_image(id, image, ready_picture)
+
+func _next_card() -> void:
+	while not _taking_picture and not _picture_queue.is_empty():
+		var job: Array = _picture_queue.pop_front()
+		_picture(job[0], job[1])
+
+func _write_card_image(id: String, image: Image, ready_picture: Callable) -> void:
 	DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
 	if image.get_format() != Image.FORMAT_RGB8: image.convert(Image.FORMAT_RGB8)
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return
@@ -744,7 +829,7 @@ func caption() -> Array:
 	return ["Decorating", "Grip to pick up · Stick pushes and turns · Both grips resize" if props.stick_mode == "move"
 		else "Grip to pick up · Stick resizes and tilts · Both grips resize", "A or X switches the stick · B to finish"]
 
-func snapshot() -> Dictionary:
+func snapshot(include_cards := true) -> Dictionary:
 	var chosen: Dictionary = props.selected
 	var limit: Dictionary = props.limits(tier())
 	# By the name the viewer gave it; a file the bench put out has only its own.
@@ -752,7 +837,8 @@ func snapshot() -> Dictionary:
 	var animated: Array = _animation_rows() if available() else []
 	var animated_selection: int = chosen.node.get_instance_id() if chosen.has("model_animation") and available() else 0
 	var problem := error if not error.is_empty() else str(library.error) if not str(library.error).is_empty() else str(props.error)
-	return {"rows": library.rows(place), "place": place, "available": available(), "why": unavailable(), "decorating": decorating,
+	return {"rows": library.rows(place) if include_cards else [], "card_revision": library.card_revision,
+		"place": place, "available": available(), "why": unavailable(), "decorating": decorating,
 		"out": props.items.size(), "models": props.count("model") + props.count("gaussian"), "images": props.count("image"),
 		"model_limit": int(limit.count), "image_limit": int(limit.images), "triangle_limit": int(limit.triangles), "smooth_limit": int(limit.get("smooth_triangles", limit.total_triangles)),
 		"waiting": _queue.size() + (1 if props.busy else 0), "unread": _unread.size(),
@@ -763,6 +849,7 @@ func snapshot() -> Dictionary:
 		"entering": _entering, "stick_mode": props.stick_mode, "scenes": app.get("scene_import") != null, "viewer": app.get("model_viewer") != null}
 
 func _exit_tree() -> void:
+	_stereo.close()
 	_cancel_placement()
 	if _enter_task >= 0: WorkerThreadPool.wait_for_task_completion(_enter_task)
 	_enter_task = -1

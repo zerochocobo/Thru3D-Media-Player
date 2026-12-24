@@ -22,7 +22,13 @@ internal class CopyInput(val file: File, val size: Long, val modified: Long)
 internal class CloudFailure(val reason: String = "", val httpStatus: Int = 0) : IOException(reason)
 internal class CloudCancellation {
     @Volatile private var cancelled = false
-    fun cancel() { cancelled = true }
+    private var action: (() -> Unit)? = null
+    @Synchronized fun attachAction(value: () -> Unit) { action = value }
+    @Synchronized fun detachAction() { action = null }
+    fun cancel() {
+        cancelled = true
+        synchronized(this) { action.also { action = null } }?.invoke()
+    }
     fun checkActive() { if (cancelled) throw CloudFailure() }
 }
 
@@ -32,6 +38,8 @@ internal class WindowsSubtitles {
         val started = System.nanoTime()
         lateinit var work: Future<JSONObject>
         @Volatile var active = true
+        @Volatile var upload: File? = null
+        val uploaded = java.util.concurrent.CompletableFuture<String>()
     }
     private val queue = Executors.newSingleThreadExecutor { Thread(it, "subtitles").apply { isDaemon = true } }
     private var root = ""
@@ -76,7 +84,7 @@ internal class WindowsSubtitles {
             next.work = queue.submit<JSONObject> {
                 if (!next.active) JSONObject().put("error", "cancelled")
                 else if (input.getString("action") == "export")
-                    SubtitleExport.run(store, key, input.getString("uri"), target(q), File(System.getProperty("java.io.tmpdir")), next.export)
+                    SubtitleExport.run(store, key, input.getString("uri"), target(q, next), File(System.getProperty("java.io.tmpdir")), next.export)
                 else client.run(key, input) { next.active }
             }
             job = next
@@ -85,7 +93,12 @@ internal class WindowsSubtitles {
         "subtitle_poll" -> {
             val current = job
             val out = JSONObject()
+            val file = current?.upload?.takeIf { current.id == q.getInt("id") }
             if (current == null || current.id != q.getInt("id")) out.put("result", JSONObject().put("error", "cancelled"))
+            else if (file != null) {
+                current.upload = null
+                out.put("name", file.name).put("upload", java.util.Base64.getEncoder().encodeToString(file.readBytes()))
+            }
             else try {
                 val result = try { current.work.get(q.optLong("wait", 0).coerceIn(0, 500), TimeUnit.MILLISECONDS) }
                     catch (e: java.util.concurrent.ExecutionException) { JSONObject().put("error", "unavailable") }
@@ -97,6 +110,9 @@ internal class WindowsSubtitles {
             }
             out
         }
+        "subtitle_uploaded" -> JSONObject().also {
+            job?.takeIf { it.id == q.getInt("id") }?.uploaded?.complete(q.getString("result"))
+        }
         "subtitle_cancel" -> JSONObject().also { if (root.isNotEmpty()) cancel() }
         "subtitle_storage" -> {
             open(q.getString("root"), "")
@@ -106,9 +122,24 @@ internal class WindowsSubtitles {
     }
 
     /** The player resolved the film and checked the file management switch. Only its own folder is written to. */
-    private fun target(q: JSONObject): SubtitleExport.Target? {
+    private fun target(q: JSONObject, job: Job): SubtitleExport.Target? {
         val refused = q.optString("refused")
         if (refused.isNotEmpty()) return SubtitleExport.Target("film.mp4") { _, _ -> throw SubtitleExport.Failure(refused) }
+        // The player owns the drives. It takes the file with its next question and tells what became of it.
+        val drive = q.optString("drive")
+        if (drive.isNotEmpty()) return SubtitleExport.Target(drive) { source, stop ->
+            job.upload = source.file
+            var result: String? = null
+            while (result == null) {
+                stop.checkActive()
+                result = try { job.uploaded.get(100, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }
+            }
+            when (result) {
+                "moved" -> throw SubtitleExport.Failure("export_changed")
+                "large" -> throw SubtitleExport.Failure("export_large")
+                else -> if (result.startsWith("export_")) throw SubtitleExport.Failure(result) else result
+            }
+        }
         val path = q.optString("video").ifEmpty { return null }
         val video = File(path)
         require(video.isAbsolute)

@@ -32,7 +32,8 @@ enum : GLenum {
     GL_VERTEX_SHADER = 0x8B31, GL_FRAGMENT_SHADER = 0x8B30, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82,
     GL_CURRENT_PROGRAM = 0x8B8D, GL_VERTEX_ARRAY_BINDING = 0x85B5,
     GL_QUERY_RESULT = 0x8866, GL_QUERY_RESULT_AVAILABLE = 0x8867,
-    GL_RGBA16F = 0x881A, GL_R16F = 0x822D,
+    GL_RGBA16F = 0x881A, GL_R16F = 0x822D, GL_SRGB8_ALPHA8 = 0x8C43, GL_FRAMEBUFFER_SRGB = 0x8DB9,
+    GL_TEXTURE_2D_ARRAY = 0x8C1A, GL_TEXTURE_BINDING_2D_ARRAY = 0x8C1D,
     // The shared code tests for decoder images, which this context never has.
     GL_TEXTURE_EXTERNAL_OES = 0x8D65,
 };
@@ -55,6 +56,7 @@ enum : GLenum {
     X(void, glDeleteVertexArrays, (GLsizei, const GLuint*)) \
     X(void, glEndQuery, (GLenum)) \
     X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
+    X(void, glFramebufferTextureLayer, (GLenum, GLenum, GLuint, GLint, GLint)) \
     X(void, glGenFramebuffers, (GLsizei, GLuint*)) \
     X(void, glGenQueries, (GLsizei, GLuint*)) \
     X(void, glGenVertexArrays, (GLsizei, GLuint*)) \
@@ -69,6 +71,7 @@ enum : GLenum {
     X(void, glUniform1f, (GLint, GLfloat)) \
     X(void, glUniform1i, (GLint, GLint)) \
     X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
+    X(void, glUniform3f, (GLint, GLfloat, GLfloat, GLfloat)) \
     X(void, glUseProgram, (GLuint))
 
 namespace {
@@ -103,7 +106,7 @@ bool load_gl() {
     get(pc_glShaderSource, "glShaderSource");
     get(pc_glBindVertexArray, "glBindVertexArray");
     get(pc_glTexStorage2D, "glTexStorage2D", false);
-    get(glCopyImageSubData, "glCopyImageSubData", false); // only by the shared pair_push, not used here
+    get(glCopyImageSubData, "glCopyImageSubData", false);
     get(pc_wglCreateContextAttribs, "wglCreateContextAttribsARB", false);
     if (!whole) return false;
     glGenVertexArrays(1, &empty_array);

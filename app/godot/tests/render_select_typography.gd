@@ -47,7 +47,7 @@ func run() -> void:
 	var global_state := {"background": "belfast", "background_yaw": 0, "background_brightness": 1.0, "privacy_mode": "all", "file_settings_memory": "all", "alpha_profile": "320x320", "alpha_fps": 30}
 	var library := Library.new(); library.settings_provider = func(): return global_state
 	camera.add_child(library); library.toggle(); library.set_process(false); library.section = Library.Section.SETTINGS
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for tab in [Library.GENERAL_TAB, Library.DISPLAY_TAB, Library.VIDEO_TAB, Library.BACKGROUND_TAB]:
 			library.tab = tab; library.scroll = 0; library.refresh()
@@ -60,7 +60,7 @@ func run() -> void:
 		"capabilities_available": true, "alpha_available": true, "alpha_enabled": true, "alpha_fps": 30, "alpha_feather": 100, "alpha_shrink": 40, "screen_distance": 4.5, "screen_scale": 150.0, "screen_rotation": 15.0, "playback_speed": 1.5, "viewing_eye": 0}
 	var player := Player.new(); player.state_provider = func(): return state
 	camera.add_child(player); player.toggle(); player.set_process(false); player.position.y = -0.30
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for view in ["playback", "screen", "cinema", "color_grade", "stereo_view"]:
 			player.section = 1; player._adjustment = "" if view == "playback" else "screen" if view == "cinema" else "picture" if view == "color_grade" else view
@@ -75,7 +75,7 @@ func run() -> void:
 	photo.free()
 	var audio := Audio.new(); var music := Music.new(); music.audio = audio
 	camera.add_child(music); music.position.z = -2.0; music.open(false); music.set_process(false); music.view = "tracks"
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); music.refresh(); await shot(music, language + "-music")
 	music.free(); audio.importer.free(); audio.free(); viewport.free()
 	await process_frame

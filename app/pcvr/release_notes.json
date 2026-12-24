@@ -2,22 +2,277 @@
   "schema": 1,
   "entries": [
     {
-      "version": "0.20.8",
-      "date": "2026-12-23",
+      "version": "0.20.9",
+      "date": "2026-12-24",
       "title": {
-        "zh": "Windows 测试版源码更新",
-        "zh_Hant": "Windows 測試版原始碼更新",
-        "en": "Windows beta source update",
-        "ja": "Windows ベータ版のソース更新"
+        "zh": "光盘菜单、网络光盘与自动对焦",
+        "zh_Hant": "光碟選單、網路光碟與自動對焦",
+        "en": "Disc menus, network discs and automatic focus",
+        "ja": "ディスクメニュー、ネットワーク上のディスク、自動フォーカス"
       },
       "items": [
         {
-          "id": "pcvr-shared-layout",
+          "id": "pcvr-discs",
           "text": {
-            "zh": "共享播放器加入现代布局（Beta 版）和可自定义的播放栏，默认仍使用经典布局。",
-            "zh_Hant": "共用播放器加入現代版面（Beta 版）與可自訂的播放列，預設仍使用經典版面。",
-            "en": "The shared player adds the Modern (Beta) layout and a customizable playback toolbar. Classic remains the default.",
-            "ja": "共通プレーヤーにモダン（ベータ版）と再生バーのカスタマイズを追加しました。初期設定はクラシックです。"
+            "zh": "可播放共享文件夹（SMB）、网盘和媒体服务器里的 DVD 与蓝光 ISO，并可选择标题。未加密的 DVD 和蓝光光盘新增「光盘菜单」，用射线点选菜单按钮。3D 蓝光和 BD-J 菜单不支持。",
+            "zh_Hant": "可播放共用資料夾（SMB）、網盤和媒體伺服器裡的 DVD 與藍光 ISO，並可選擇標題。未加密的 DVD 和藍光光碟新增「光碟選單」，用射線點選選單按鈕。3D 藍光和 BD-J 選單不支援。",
+            "en": "Play DVD and Blu-ray ISO images from shared (SMB) folders, cloud drives and media servers, and choose their titles. Unencrypted DVD and Blu-ray discs now offer Disc menu, with buttons you can click with the ray. Menus of 3D Blu-ray discs and BD-J menus are not supported.",
+            "ja": "共有フォルダー（SMB）、クラウドドライブ、メディアサーバーにある DVD とブルーレイの ISO を再生し、タイトルを選べます。暗号化されていない DVD とブルーレイでは「ディスクメニュー」を使え、レイでボタンを選択できます。3D ブルーレイのメニューと BD-J メニューには対応していません。"
+          }
+        },
+        {
+          "id": "pcvr-room",
+          "text": {
+            "zh": "人像透视可以透出真实房间：关闭「透视时保留背景」即可，临时透视、窗口透视和「透视」背景也能使用。需先在串流软件中打开抠像（SteamVR 的「色键内容」，头显里的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），颜色默认为绿色。",
+            "zh_Hant": "人像透視可以透出真實房間：關閉「透視時保留背景」即可，臨時透視、視窗透視和「透視」背景也能使用。需先在串流軟體中開啟去背（SteamVR 的「色鍵內容」，頭顯裡的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），顏色預設為綠色。",
+            "en": "Portrait passthrough can now show your real room: turn off Keep background during passthrough. Temporary passthrough, window passthrough and the Passthrough background work too. First turn on chroma key in your streaming app (Key Content in SteamVR with Steam Link 2.1 or later on the headset, RGB Chroma Key in ALVR, or VR passthrough in Virtual Desktop). The default key color is green.",
+            "ja": "人物パススルーで現実の部屋を表示できるようになりました。「パススルー中も背景を保持」をオフにしてください。一時パススルー、ウィンドウパススルー、背景の「パススルー」も使えます。先にストリーミングアプリ側でクロマキーをオンにしてください（SteamVR の「キーコンテンツ」（ヘッドセット側の Steam Link 2.1 以降が必要）、ALVR の RGB Chroma Key、Virtual Desktop の VR passthrough）。キーカラーの初期設定は緑です。"
+          }
+        },
+        {
+          "id": "pcvr-person-in-scene",
+          "text": {
+            "zh": "修复 VR 影片保留场景背景使用人像透视时，人物在魔法阁楼、圣诞小屋里不显示，在巨幕影院里背景没有抠掉的问题。",
+            "zh_Hant": "修正 VR 影片保留場景背景使用人像透視時，人物在魔法閣樓、聖誕小屋裡不顯示，在巨幕影院裡背景沒有去除的問題。",
+            "en": "Fixed AI passthrough in VR videos with the scene kept: people were missing in the Wizard's Attic and Christmas Cabin, and the video background stayed in the giant-screen cinema.",
+            "ja": "VR動画でシーンの背景を残して人物パススルーを使うと、魔法使いの屋根裏とクリスマスの山小屋で人物が表示されず、巨大スクリーンシアターで動画の背景が残る問題を修正しました。"
+          }
+        },
+        {
+          "id": "pcvr-autofocus",
+          "text": {
+            "zh": "VR 3D 影片新增自动对焦，按正在看的位置调整左右眼对齐，看近处更轻松。",
+            "zh_Hant": "VR 3D 影片新增自動對焦，按正在看的位置調整左右眼對齊，看近處更輕鬆。",
+            "en": "Added automatic stereo focus for 3D VR videos. It aligns the two eyes for the part you are looking at, so close subjects are easier to view.",
+            "ja": "3D の VR 動画に自動フォーカスを追加しました。見ている位置に合わせて左右の目の像を調整し、近くの被写体を見やすくします。"
+          }
+        },
+        {
+          "id": "pcvr-3d-start",
+          "text": {
+            "zh": "打开 2D 转 3D 或人像透视时显示准备进度。显卡准备较慢时先用 CPU 出画面，准备好后自动换回。关闭后再开或换下一部片不用重新等待。",
+            "zh_Hant": "開啟 2D 轉 3D 或人像透視時顯示準備進度。顯示卡準備較慢時先用 CPU 出畫面，準備好後自動換回。關閉後再開或換下一部片不用重新等待。",
+            "en": "2D to 3D and portrait passthrough now show that the model is being prepared. If the graphics card takes long, the CPU starts first and the card takes over when it is ready. Turning the effect off and on, or opening the next video, no longer means waiting again.",
+            "ja": "2D から 3D への変換と人物パススルーをオンにすると、準備中の表示が出ます。グラフィックカードの準備に時間がかかるときは先に CPU で表示し、準備ができると自動で切り替わります。オフにしてから再びオンにするときや次の動画では、待ち直す必要がありません。"
+          }
+        },
+        {
+          "id": "pcvr-books-network",
+          "text": {
+            "zh": "可阅读共享文件夹、网盘和媒体服务器里的电子书与漫画压缩包。Komga 的 EPUB、PDF 和漫画会同步阅读进度。最近播放中的书籍和漫画显示封面。",
+            "zh_Hant": "可閱讀共用資料夾、網盤和媒體伺服器裡的電子書與漫畫壓縮檔。Komga 的 EPUB、PDF 和漫畫會同步閱讀進度。最近播放中的書籍和漫畫顯示封面。",
+            "en": "Read e-books and comic archives from shared folders, cloud drives and media servers. Reading progress for EPUB, PDF and comics is synced with Komga. Books and comics show their covers in Recent.",
+            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーの電子書籍とコミックの圧縮ファイルを読めます。Komga の EPUB、PDF、コミックは読書の進み具合を同期します。最近再生した書籍とコミックには表紙を表示します。"
+          }
+        },
+        {
+          "id": "pcvr-network-import",
+          "text": {
+            "zh": "共享文件夹、网盘和媒体服务器里的 3D 模型、场景、图片和音乐，可以直接加入「我的物品」、场景和背景音乐。",
+            "zh_Hant": "共用資料夾、網盤和媒體伺服器裡的 3D 模型、場景、圖片和音樂，可以直接加入「我的物品」、場景和背景音樂。",
+            "en": "3D models, scenes, pictures and music in shared folders, on cloud drives and on media servers can be added directly to My items, scenes and background music.",
+            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーにある 3D モデル、シーン、画像、音楽を、「マイアイテム」やシーン、BGM に直接追加できます。"
+          }
+        },
+        {
+          "id": "pcvr-covers",
+          "text": {
+            "zh": "媒体服务器可显示动态封面，在媒体服务器设置中开启「自动播放动态封面」。本机影片优先使用文件自带的封面。",
+            "zh_Hant": "媒體伺服器可顯示動態封面，在媒體伺服器設定中開啟「自動播放動態封面」。本機影片優先使用檔案內嵌的封面。",
+            "en": "Media servers can show animated covers. Turn on Auto-play animated covers in the media server settings. Videos on this PC use the cover stored in the file when there is one.",
+            "ja": "メディアサーバーの動くカバー画像を表示できます。メディアサーバーの設定で「動くカバー画像を自動再生」をオンにしてください。PC 内の動画は、ファイルに埋め込まれたカバー画像を優先して使います。"
+          }
+        },
+        {
+          "id": "pcvr-folder-delete",
+          "text": {
+            "zh": "可删除本机和共享文件夹里的整个文件夹。删除前会列出文件数量，本机的移到回收站，共享文件夹里的直接删除。",
+            "zh_Hant": "可刪除本機和共用資料夾裡的整個資料夾。刪除前會列出檔案數量，本機的移到資源回收筒，共用資料夾裡的直接刪除。",
+            "en": "Whole folders can be deleted on this PC and in shared folders. The number of files is shown first. Folders on this PC go to the Recycle Bin, while those in shared folders are deleted permanently.",
+            "ja": "PC 内と共有フォルダー内のフォルダーを丸ごと削除できます。削除前にファイル数を表示します。PC 内のフォルダーはごみ箱に移動し、共有フォルダー内のフォルダーは完全に削除します。"
+          }
+        },
+        {
+          "id": "pcvr-drive-subtitles",
+          "text": {
+            "zh": "字幕翻译为网盘影片生成的字幕也能存到影片旁边。",
+            "zh_Hant": "字幕翻譯為網盤影片產生的字幕也能存到影片旁邊。",
+            "en": "Subtitles made by Subtitle translation for films on cloud drives can now be saved beside the film too.",
+            "ja": "字幕翻訳でクラウドドライブの動画向けに作成した字幕も、動画と同じ場所に保存できるようになりました。"
+          }
+        },
+        {
+          "id": "modern-wide-menu",
+          "text": {
+            "zh": "现代版（Beta 版）主菜单改为宽屏，文件卡片每页由 12 张增至 18 张。顶部来源栏和图标同步放大，设置分类移至左侧。",
+            "zh_Hant": "現代版（Beta 版）主選單改為寬螢幕配置，檔案卡片每頁由 12 張增至 18 張。頂部來源列和圖示同步放大，設定分類移至左側。",
+            "en": "The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.",
+            "ja": "モダンUI（ベータ版）のメインメニューをワイド化し、1ページのファイルカードを12枚から18枚に増やしました。上部のソースバーとアイコンを大きくし、設定のカテゴリーを左側に移しました。"
+          }
+        },
+        {
+          "id": "modern-menu-resize",
+          "text": {
+            "zh": "拖动现代版主菜单的任一角，可将菜单缩放至 70%–130%。松开后自动保存，重启后仍生效。",
+            "zh_Hant": "拖曳現代版主選單的任一角，可將選單縮放至 70%–130%。放開後自動儲存，重新啟動後仍生效。",
+            "en": "Drag any corner of the Modern main menu to resize it from 70% to 130%. The size is saved when you let go and restored on restart.",
+            "ja": "モダンUIのメインメニューは四隅のどこからでもドラッグして70～130%に拡大・縮小できます。手を離すとサイズが保存され、再起動後も維持されます。"
+          }
+        },
+        {
+          "id": "video-mode-auto-matching",
+          "text": {
+            "zh": "新增视频模式自动匹配设置，可分别控制文件名匹配、画面特征检测和宽高比推断；播放中可重新检测，保留手动选择。",
+            "zh_Hant": "新增影片模式自動匹配設定，可分別控制檔名匹配、畫面特徵偵測和長寬比推斷；播放時可重新偵測，保留手動選擇。",
+            "en": "New automatic video mode settings separately control filename matching, frame analysis, and aspect-ratio inference. Re-detect during playback while preserving manual choices.",
+            "ja": "動画モードの自動判定設定を追加しました。ファイル名・映像の特徴・縦横比による判定を個別に設定でき、手動選択を保持しながら再生中に再検出できます。"
+          }
+        },
+        {
+          "id": "scene-picture-editing",
+          "text": {
+            "zh": "在装饰模式下用手柄选中图片，可裁剪四边、柔化边缘，每份独立保存，不改原图。同一场景中只要有一份被裁剪，联机时就不共享这张图片。",
+            "zh_Hant": "在裝飾模式下用控制器選取圖片，可裁切四邊、柔化邊緣，每份獨立儲存，不會修改原圖。同一場景中只要有一份經過裁切，連線時就不會分享這張圖片。",
+            "en": "Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.",
+            "ja": "装飾モードでコントローラーを使って画像を選ぶと、四辺の切り抜きや縁のぼかしができます。原本を変更せず、配置ごとに保存します。同じシーンで一つでも切り抜くと、その画像はオンラインで共有されません。"
+          }
+        },
+        {
+          "id": "scene-picture-stereo",
+          "text": {
+            "zh": "场景中的照片可开启 2D 转 3D，调节立体强度并随场景保存。含透明像素的图片暂不支持转 3D。",
+            "zh_Hant": "場景中的相片可開啟 2D 轉 3D，調整立體強度並隨場景儲存。含透明像素的圖片暫不支援轉換。",
+            "en": "Turn photos in your scene into 3D, adjust the depth and save the settings with the scene. Photos with transparent pixels are not supported for 3D conversion.",
+            "ja": "シーンに飾った写真を3Dに変換し、立体感の強さをシーンごとに保存できます。透明な部分がある画像は3D変換に未対応です。"
+          }
+        },
+        {
+          "id": "favorite-resume",
+          "text": {
+            "zh": "清空「最近播放」、删除记录或旧记录自动移除后，单独收藏的影片仍可从收藏中续播。仅收藏文件夹不保留其中影片的进度。",
+            "zh_Hant": "清空「最近播放」、刪除記錄或舊記錄自動移除後，仍可從收藏中續播個別收藏的影片。只收藏資料夾不會保留其中影片的進度。",
+            "en": "Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.",
+            "ja": "「最近再生した項目」を消去したり、古い履歴が自動で削除されたりしても、個別にお気に入りに登録した動画は続きから再生できます。フォルダーのみの登録は対象外です。"
+          }
+        },
+        {
+          "id": "gaussian-viewer-coverage",
+          "text": {
+            "zh": "改善高斯模型查看器中 SHARP 模型移动和放大时的细节，减少部分双层 PLY 模型的斜纹和缝隙。",
+            "zh_Hant": "改善高斯模型檢視器中 SHARP 模型移動和放大時的細節，減少部分雙層 PLY 模型的斜紋和縫隙。",
+            "en": "The Gaussian splat viewer preserves more detail when moving around or zooming in on SHARP models, with fewer diagonal streaks and gaps on some dual-layer PLY files.",
+            "ja": "ガウシアンスプラットビューアーで視点を移動したり拡大したりした際にSHARPモデルの細部を保ちやすくし、一部の2層PLYモデルで斜めの縞や隙間を軽減しました。"
+          }
+        },
+        {
+          "id": "pcvr-headset-start",
+          "text": {
+            "zh": "电脑默认的 VR 软件连不上头显、而 SteamVR 已打开时，自动改用 SteamVR。仍连不上时提示页会说明原因，并可重试，不再自动退出。",
+            "zh_Hant": "電腦預設的 VR 軟體連不上頭顯、而 SteamVR 已開啟時，自動改用 SteamVR。仍連不上時提示頁會說明原因，並可重試，不再自動結束。",
+            "en": "If the PC's default VR software cannot reach the headset while SteamVR is open, the player now switches to SteamVR by itself. If there is still no headset, a page says why and lets you retry instead of closing.",
+            "ja": "PC の既定の VR ソフトがヘッドセットに接続できず、SteamVR が起動しているときは、自動で SteamVR に切り替わります。それでも接続できない場合は、原因を表示した画面から再試行でき、自動で終了しなくなりました。"
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.8",
+      "date": "2026-12-24",
+      "title": {
+        "zh": "影石原片、现代界面、VR 翻转与 3D 蓝光",
+        "zh_Hant": "Insta360 原片、現代介面、VR 翻轉與 3D 藍光",
+        "en": "Insta360 originals, Modern layout, VR mirroring and 3D Blu-ray",
+        "ja": "Insta360 原本、モダンレイアウト、VR 反転、3D ブルーレイ"
+      },
+      "items": [
+        {
+          "id": "pcvr-insta360",
+          "text": {
+            "zh": "可直接播放影石 Insta360 的 .insv 原片，自动拼接成最高 8K 的 360° 全景，支持 X5、X6、ONE X 和 ONE RS 一英寸版。每个镜头单独一个文件的机型，请把两个文件放在同一文件夹。扶正和防抖默认打开，可在设置 → 屏幕中关闭。电脑无法解码两个镜头时，会改放同名的 .lrv 预览。",
+            "zh_Hant": "可直接播放 Insta360 的 .insv 原片，自動拼接成最高 8K 的 360° 全景，支援 X5、X6、ONE X 和 ONE RS 一吋版。每個鏡頭單獨一個檔案的機型，請把兩個檔案放在同一資料夾。扶正和防震預設開啟，可在設定 → 螢幕中關閉。電腦無法解碼兩個鏡頭時，會改放同名的 .lrv 預覽。",
+            "en": "Play Insta360 .insv originals directly, stitched into 360° panoramas up to 8K, from X5, X6, ONE X and ONE RS 1-Inch. If the camera saves each lens in its own file, keep both files in the same folder. Leveling and stabilization are on by default and can be turned off in Settings > Screen. If the PC cannot decode both lenses, the matching .lrv preview plays instead.",
+            "ja": "Insta360 の .insv 原本を直接再生し、最大 8K の 360° 全景に自動合成します。X5、X6、ONE X、ONE RS 1インチ版に対応します。レンズごとにファイルが分かれる機種は、2 つのファイルを同じフォルダーに置いてください。水平補正と手ブレ補正は既定でオンで、設定 → 画面でオフにできます。PC で両レンズをデコードできないときは、対応する .lrv プレビューを再生します。"
+          }
+        },
+        {
+          "id": "pcvr-modern-layout",
+          "text": {
+            "zh": "新增「现代（Beta 版）」界面，播放栏的常用按钮可以自己选择和排列。在设置 → 显示 → 界面布局中切换，默认仍是经典版。",
+            "zh_Hant": "新增「現代（Beta 版）」介面，播放列的常用按鈕可以自己選擇和排列。在設定 → 顯示 → 介面配置中切換，預設仍是經典版。",
+            "en": "Added the Modern (Beta) layout, with playback buttons you can choose and arrange. Switch in Settings > Display > UI layout. Classic stays the default.",
+            "ja": "「モダン（ベータ版）」レイアウトを追加しました。再生バーのボタンを選んで並べ替えできます。設定 → 表示 → UI レイアウトで切り替えます。既定はクラシックのままです。"
+          }
+        },
+        {
+          "id": "pcvr-vr-mirror",
+          "text": {
+            "zh": "VR 影片可左右或上下翻转，每部影片单独记忆。左右翻转时自动交换两眼画面，也可以设成手柄快捷键。",
+            "zh_Hant": "VR 影片可左右或上下翻轉，每部影片單獨記憶。左右翻轉時自動交換兩眼畫面，也可以設成手把快捷鍵。",
+            "en": "VR videos can be mirrored horizontally or vertically, remembered per video. Horizontal mirroring swaps the eyes so depth stays correct. Both can be set as controller shortcuts.",
+            "ja": "VR 動画を左右または上下に反転でき、動画ごとに記憶します。左右反転では両目の映像を自動で入れ替えます。コントローラーのショートカットにも設定できます。"
+          }
+        },
+        {
+          "id": "pcvr-bluray-3d",
+          "text": {
+            "zh": "3D 蓝光会优先选择立体正片，同一部影片的 2D 版和 3D 版可分别选择。修复部分光盘在开头、跳转和换段时卡住，以及 TrueHD、AC-3 声音异常的问题。",
+            "zh_Hant": "3D 藍光會優先選擇立體正片，同一部影片的 2D 版和 3D 版可分別選擇。修正部分光碟在開頭、跳轉和換段時卡住，以及 TrueHD、AC-3 聲音異常的問題。",
+            "en": "3D Blu-ray discs now start with the 3D feature, and the 2D and 3D versions of a film can be chosen separately. Fixed some discs stalling at the start, when seeking or between clips, and TrueHD and AC-3 sound faults.",
+            "ja": "3D ブルーレイは立体の本編を優先して再生し、同じ作品の 2D 版と 3D 版を個別に選べます。一部のディスクで再生開始時、シーク時、区間の切り替え時に止まる問題と、TrueHD・AC-3 の音声の不具合を修正しました。"
+          }
+        },
+        {
+          "id": "pcvr-headset-frame-rate",
+          "text": {
+            "zh": "头显里更流畅：播放和菜单偶尔掉帧的情况减少，2D 转 3D 和网页视频的帧率明显提高。",
+            "zh_Hant": "頭顯裡更流暢：播放和選單偶爾掉幀的情況減少，2D 轉 3D 和網頁影片的幀率明顯提高。",
+            "en": "Smoother in the headset: fewer dropped frames during playback and in menus, and clearly higher frame rates for 2D to 3D and web videos.",
+            "ja": "ヘッドセットでの表示がより滑らかになりました。再生中やメニューでのコマ落ちが減り、2D→3D 変換と Web 動画のフレームレートが大きく向上しました。"
+          }
+        },
+        {
+          "id": "pcvr-3d-sweep",
+          "text": {
+            "zh": "手动打开 2D 转 3D 时，立体画面从左向右展开，影片和图片都有效，可在设置中关闭。",
+            "zh_Hant": "手動開啟 2D 轉 3D 時，立體畫面由左向右展開，影片和圖片都有效，可在設定中關閉。",
+            "en": "When you turn on 2D to 3D yourself, the 3D picture sweeps in from left to right on videos and photos. It can be turned off in Settings.",
+            "ja": "2D→3D を手動でオンにすると、立体の映像が左から右へ広がります。動画と写真の両方で有効で、設定でオフにできます。"
+          }
+        },
+        {
+          "id": "pcvr-settings",
+          "text": {
+            "zh": "设置改为两级，播放、字幕、画质和图片面板改用标签页，更容易找到选项。",
+            "zh_Hant": "設定改為兩級，播放、字幕、畫質和圖片面板改用分頁，更容易找到選項。",
+            "en": "Settings are now two levels deep, and the playback, subtitle, picture quality and photo panels use tabs, so options are easier to find.",
+            "ja": "設定を 2 階層にし、再生、字幕、画質、写真のパネルをタブ化して、項目を見つけやすくしました。"
+          }
+        },
+        {
+          "id": "pcvr-web-picture",
+          "text": {
+            "zh": "从网页交给播放器的影片可以单独沿用上次的画质和补帧设置，默认关闭。",
+            "zh_Hant": "從網頁交給播放器的影片可以單獨沿用上次的畫質和補幀設定，預設關閉。",
+            "en": "Web videos opened in the player can keep the last picture quality and frame interpolation settings, separately from other films. Off by default.",
+            "ja": "Web ページからプレーヤーで開いた動画は、前回の画質とフレーム補間の設定を通常の動画とは別に引き継げます。既定はオフです。"
+          }
+        },
+        {
+          "id": "pcvr-share-subtitles",
+          "text": {
+            "zh": "字幕翻译可以为共享文件夹（SMB）、网盘和媒体服务器里的影片生成整片字幕，共享文件夹里的还能存到影片旁边。WebDAV 网盘可以按名字搜索当前文件夹。",
+            "zh_Hant": "字幕翻譯可以為共用資料夾（SMB）、網盤和媒體伺服器裡的影片產生整片字幕，共用資料夾裡的還能存到影片旁邊。WebDAV 網盤可以按名稱搜尋目前資料夾。",
+            "en": "Subtitle translation can now make subtitles for whole films in shared (SMB) folders, on cloud drives and on media servers, and save those of shared folders beside the film. WebDAV drives can be searched by name within the current folder.",
+            "ja": "字幕翻訳で、共有フォルダー（SMB）、クラウドドライブ、メディアサーバー内の動画にも全編の字幕を作成できます。共有フォルダーの字幕は動画と同じ場所に保存できます。WebDAV ドライブは現在のフォルダー内を名前で検索できます。"
+          }
+        },
+        {
+          "id": "pcvr-drive-fixes",
+          "text": {
+            "zh": "修复网盘中名字带斜杠的文件不显示的问题。115 网盘连接数受限时会自动等待重试，不再立刻报错。",
+            "zh_Hant": "修正網盤中名稱帶斜線的檔案不顯示的問題。115 網盤連線數受限時會自動等待重試，不再立刻報錯。",
+            "en": "Fixed files with slashes in their names missing from cloud drives. When 115 limits concurrent connections, the player now waits and tries again instead of reporting an error at once.",
+            "ja": "クラウドドライブで、名前にスラッシュを含むファイルが表示されない問題を修正しました。115 で接続数が制限されたときは、すぐにエラーにせず、待って再試行します。"
           }
         }
       ]

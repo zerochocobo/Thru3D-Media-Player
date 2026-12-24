@@ -12,6 +12,11 @@ const BOARD_BOTTOM := -0.59
 const FOOTER_Y := -0.675
 const LEFT := -0.51
 const RIGHT := 0.78
+## Sources, folders and settings use a 16:9 board, the shape of PICO's own windows, about the same
+## middle. Forms, which would only grow gaps, keep the ordinary one.
+const WIDE := 0.33
+## From the edge of the content to the edge of the board, both sides together.
+const MARGINS := 0.17
 const TRAY_PAD := 0.005
 
 static func title(menu: Node3D, text: String, x: float, y: float = 0.46) -> void:
@@ -116,15 +121,26 @@ static func form(buttons: Array, labels: Array, keyboard: int = -1, columns: boo
 	for label: Label3D in labels:
 		if label.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and absf(label.position.x - middle) < 0.06: label.position.x = middle
 
-## A list row reaches the edges the media cards have.
-static func fill_row(button: Dictionary) -> void:
-	if not is_equal_approx(button.rect.size.x, 1.24) or not button.node is MeshInstance3D: return
-	var width := RIGHT - LEFT
-	button.rect.position.x -= (width - button.rect.size.x) * 0.5
-	button.rect.size.x = width
-	button.node.mesh.size.x = width
-	button.node.material_override.set_shader_parameter("surface_size", button.node.mesh.size)
-	button.node.material_override.set_shader_parameter("corner_radius", 0.022)
+## A list row reaches the edges the media cards have. What is on it, and the keys laid over it, keep
+## their distance from the end they stand at.
+static func fill_rows(buttons: Array, middle: float, width: float) -> void:
+	var out := (width - (RIGHT - LEFT)) * 0.5
+	var rows := buttons.filter(func(button): return button.node is MeshInstance3D and (is_equal_approx(button.rect.size.x, 1.24) \
+		or out > 0.0 and is_equal_approx(button.rect.size.x, 1.13)))
+	if rows.is_empty(): return
+	for button in buttons:
+		if button in rows:
+			button.rect = button.rect.grow_individual((width - 1.24) * 0.5, 0, (width - 1.24) * 0.5, 0)
+			button.node.mesh.size.x = button.rect.size.x
+			button.node.material_override.set_shader_parameter("surface_size", button.node.mesh.size)
+			button.node.material_override.set_shader_parameter("corner_radius", 0.022)
+			for part in button.node.get_children(): part.position.x += out if part.position.x > 0.0 else -out
+		else:
+			var centre: Vector2 = button.rect.get_center()
+			var aside := out if centre.x > middle else -out
+			button.rect.position.x += aside
+			if button.node.get_parent().get_parent() is MeshInstance3D: continue
+			button.node.position.x += aside
 
 ## Settings rows of one group read as a single card: a seam of panel between them, and round corners
 ## only where the group starts and ends.
@@ -165,8 +181,8 @@ static func media_line(button: Dictionary) -> void:
 
 ## Recent rows can have their privacy fields stripped. Use bundled artwork only.
 static func cover(menu: Node3D, y: float, height: float, art: Texture2D = null) -> void:
-	var surface := _artwork(menu, Vector2(RIGHT - LEFT, height), art if art else Landscape, 1 if art else 0)
-	surface.position = Vector3((LEFT + RIGHT) * 0.5, y, 0.002)
+	var surface := _artwork(menu, Vector2(menu._cover_span().y, height), art if art else Landscape, 1 if art else 0)
+	surface.position = Vector3(menu._cover_span().x + menu._cover_span().y * 0.5, y, 0.002)
 	menu.add_child(surface)
 	menu._decorations.append(surface)
 
@@ -187,7 +203,7 @@ static func _artwork(menu: Node3D, size: Vector2, picture: Texture2D, style: int
 	return surface
 
 static func picture_action(menu: Node3D, target: int, title: String, picture: Texture2D, center: Vector2, enabled := true) -> Dictionary:
-	var size := Vector2(0.634, 0.295)
+	var size := Vector2((menu._cover_span().y - 0.022) * 0.5, 0.295)
 	menu._button(target, title, center, size, enabled)
 	var button: Dictionary = menu._buttons.back()
 	button.caption_grown = true
@@ -199,13 +215,13 @@ static func picture_action(menu: Node3D, target: int, title: String, picture: Te
 	button.picture = frame
 	var ink: Color = button.foreground if enabled else menu.MUTED
 	var caption: Label3D = button.node.get_child(0)
-	caption.position = Vector3(-0.278, -0.091, 0.005)
+	caption.position = Vector3(-size.x * 0.5 + 0.039, -0.091, 0.005)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	caption.modulate = ink
 	caption.font = menu.ui_bold_font()
 	menu.set_label_size(caption, menu.TEXT_TITLE)
 	caption.render_priority = 14
-	var arrow: MeshInstance3D = menu._icon("next", Vector3(0.27, -0.091, 0.005), 0.032, ink, button.node)
+	var arrow: MeshInstance3D = menu._icon("next", Vector3(size.x * 0.5 - 0.047, -0.091, 0.005), 0.032, ink, button.node)
 	arrow.material_override.render_priority = 14
 	return button
 
@@ -226,16 +242,17 @@ static func feature_button(menu: Node3D, target: int, caption: String, glyph: St
 ## The shortcut opens a row through the same selection and playback policy as its tile.
 static func feature(menu: Node3D, row: Dictionary) -> Dictionary:
 	cover(menu, 0.2475, 0.265)
-	var heading: Label3D = menu._label("", Vector3(-0.451, 0.297, 0.005), menu.TEXT_PAGE_TITLE)
+	var left: float = menu._cover_span().x + 0.059
+	var heading: Label3D = menu._label("", Vector3(left, 0.297, 0.005), menu.TEXT_PAGE_TITLE)
 	heading.font = menu.ui_bold_font()
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	heading.render_priority = 13
 	var width := 0.305
 	for title in ["Continue watching", "Browse files"]:
 		width = maxf(width, menu.text_width(I18n.t(title), menu.TEXT_BODY) + 0.124)
-	var banner := feature_button(menu, FEATURE, "", "folder", Vector2(-0.451 + width * 0.5, 0.198), width)
+	var banner := feature_button(menu, FEATURE, "", "folder", Vector2(left + width * 0.5, 0.198), width)
 	banner.heading = heading
-	banner.elapsed = menu._label("", Vector3(-0.451 + width + 0.09, 0.198, 0.005), menu.TEXT_BODY)
+	banner.elapsed = menu._label("", Vector3(left + width + 0.09, 0.198, 0.005), menu.TEXT_BODY)
 	banner.elapsed.render_priority = 15
 	update_feature(menu, banner, row)
 	return banner

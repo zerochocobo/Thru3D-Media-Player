@@ -28,7 +28,7 @@ func _run() -> void:
 	menu.toggle()
 	menu._activate(Library.NAV_BASE + Library.Section.SETTINGS)
 	menu._activate(Library.TAB_BASE + Library.SUBTITLES_TAB)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		state.subtitle_distance = 5.0; state.subtitle_position = 0.0; state.subtitle_direction = 0
 		state.subtitle_size = 125.0; state.subtitle_style = "yellow_black"
@@ -117,7 +117,7 @@ func _run() -> void:
 		"subtitle_size": 125.0, "subtitle_style": "yellow_black", "subtitle_line": 2, "text_subtitle_tracks": 2}
 	player.state_provider = func(): return player_state
 	var track_names := {"zh": ["中文字幕", "英文字幕"], "zh_Hant": ["中文字幕", "英文字幕"], "en": ["Chinese subtitles", "English subtitles"], "ja": ["中国語字幕", "英語字幕"]}
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		player_state.title = I18n.t("Video")
 		for index in 2: player_state.subtitle_options[index].title = track_names[language][index]

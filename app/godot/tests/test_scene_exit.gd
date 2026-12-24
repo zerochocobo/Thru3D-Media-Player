@@ -55,7 +55,7 @@ class App extends Node3D:
 		scene_import.library.directory = path.path_join("scenes")
 		scene_import.setup(self)
 	func _update_background() -> void: scene_import.present(background.choice == "dark")
-	func _library_settings() -> Dictionary: return {}
+	func _scenery_settings() -> Dictionary: return {}
 	func room_scene_allows() -> bool: return not room_scene_locked or room_scene_changing
 
 var app: App

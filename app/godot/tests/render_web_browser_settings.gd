@@ -25,7 +25,7 @@ func run() -> void:
 	host.global_transform=Transform3D(Basis.IDENTITY,Vector3(-.13,0,-1.65)); host.set_process(false)
 	# A cinema around the floating window shows the big screen row.
 	browser.cinema_provider=func(): return {"position":[0,3,-12],"width":10.0,"height":5.625,"yaw":0.0}
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for expanded in [false,true]:
 			browser.pause_on_handoff=expanded

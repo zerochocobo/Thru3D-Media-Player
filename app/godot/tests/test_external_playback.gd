@@ -70,7 +70,12 @@ func run() -> void:
 	check(video.open_local("externalvideo://fixture/video", "Movie", 1234, true, false, "", {"external_temporary": true}), "External request reaches the real playback dispatch")
 	check(int(bridge.calls.back()[1]) == 1234 and video._layout_pending.get("external_unknown", false), "Start position and external source identity reach the player")
 	complete(video, 3840, 1920)
-	check(video.geometry == 1 and video.stereo_sbs, "External 2:1 source resolves to VR180 SBS after the first frame")
+	check(video.geometry == 0 and not video.stereo_sbs and video._layout_match != null, "External 2:1 waits for evidence like a local film")
+	video._finish_layout_match(video._layout_match, Video.LayoutMatch.Result.FLAT)
+	check(video.geometry == 0 and video.mode_memory.lookup(video.local_uri).is_empty(), "Flat external video stays flat without saving its identity")
+	# Here the fake source only supplies dimensions. Exercise the compatible fallback.
+	video.match_frames = false
+	video.match_ratio = true
 	check_preferences(video, bridge)
 	video.free()
 	for failure in failures: push_error(failure)
@@ -168,6 +173,8 @@ func check_preferences(video: Node3D, bridge: Host) -> void:
 	check(fresh.reuse_last_mode and fresh.geometry == 0 and not fresh.stereo_sbs and fresh.depth_requested and fresh.playback_speed == 1.65,
 		"Restart restores mode reuse, automatic conversion and speed for a new external locator")
 	open_external(fresh)
+	check(fresh._layout_match != null and not fresh.depth_requested and not bridge.depths.back(), "External 8K waits for the image before starting conversion")
+	fresh._finish_layout_match(fresh._layout_match, Video.LayoutMatch.Result.VR180_SBS)
 	check(fresh.geometry == 1 and fresh.stereo_sbs and not fresh.depth_requested and not bridge.depths.back() and not bridge.revisions.back(),
 		"External 8K 2:1 after flat playback bypasses automatic conversion at open and revision")
 	fresh.free(); restarted.free()

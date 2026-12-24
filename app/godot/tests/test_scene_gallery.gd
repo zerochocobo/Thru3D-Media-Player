@@ -40,7 +40,7 @@ func _run() -> void:
 	_check(gallery.rows.map(func(row): return row.slug) == ["whole", "resumed", "spoiled", "slow", "gone"], "Rows that could reach outside the scene folder are left out")
 	var configured: Array = gallery.sites
 	gallery.sites = []
-	for language in ["zh", "en", "ja", "zh_Hant"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		_check(gallery.site_order().is_empty(), "Public catalog has no default origin in %s" % language)
 	_check(not gallery.request("whole", "high") and gallery.states.get("whole", {}).get("state") == Gallery.FAILED, "Unconfigured downloads fail before creating a job")

@@ -22,7 +22,7 @@ func run() -> void:
 		"subtitle_options": [track], "subtitle_track": 1, "subtitle_browse_available": true, "subtitle_encoding_row": Encoding.row(track, "file:///movie.mkv")}
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.position.y = -0.35; menu.toggle(); menu.set_process(false); menu._subtitle_open = true
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); menu._subtitle_appearance_open = false; menu.choices.opened = ""; menu.refresh()
 		check(not menu.text_snapshot().contains(I18n.t("Subtitle encoding")), "Collapsed menu omits encoding: " + language)
 		await save(viewport, output.path_join(language + "-collapsed.png"))

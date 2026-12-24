@@ -19,7 +19,7 @@ func _run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.set_process(false); menu.position.y = -0.45; menu.section = 1
 	menu._depth_expanded = true # The setting sits in the folded 2D to 3D group of the player settings.
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for kind in ["library", "player"]:
 			library.visible = kind == "library"; menu.visible = kind == "player"

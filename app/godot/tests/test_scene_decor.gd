@@ -117,9 +117,28 @@ func _run() -> void:
 	_check(landed.size() == 3 and str(library.items.get(poster_id, {}).get("kind", "")) == "image", "A picture lands too")
 	var stand := Transform3D(Basis(Vector3.UP, 0.7).scaled(Vector3.ONE * 2.5), Vector3(1, 2, -3))
 	var back := Library.unpack(Library.pack(stand))
+	var revision: int = library.card_revision
 	_check(_near(back.origin, stand.origin) and is_equal_approx(back.basis.get_scale().x, 2.5) and back.basis.orthonormalized().is_equal_approx(stand.basis.orthonormalized()), "A place survives being written down")
 	_check(library.set_placed("dark", [{"item": statue_id, "at": Library.pack(stand)}, {"item": "gone", "at": Library.pack(stand)}]) and library.placed("dark").size() == 1, "Only things in the library can stand in a place")
 	_check(library.rename(statue_id, "  Bronze statue \n") and str(library.items[statue_id].title) == "Bronze statue", "A thing can be renamed")
+	_check(library.card_revision > revision, "Placing and renaming invalidate the open card list")
+	revision = library.card_revision
+	var cards: Array = library.rows("dark")
+	_check(library.card_revision == revision and cards.size() == 2, "Reading the list leaves its revision alone")
+	var guest: Dictionary = library.items[statue_id].duplicate(true)
+	guest.title = "Guest statue"
+	library.visit(statue_id, guest, statue)
+	_check(library.card_revision > revision, "Receiving a guest item invalidates the card list")
+	revision = library.card_revision
+	library.visit_place("dark", [library.placed("dark")[0], library.placed("dark")[0]])
+	_check(library.card_revision > revision, "Receiving a room changes the placement counts")
+	for card in library.rows("dark"):
+		_check((card.placed == 2 and card.title == guest.title) if card.id == statue_id else card.placed == 0,
+			"Multiple copies count on the right card only")
+	revision = library.card_revision
+	library.end_visit()
+	_check(library.card_revision > revision and library.rows("dark") == cards,
+		"The local cards and original counts return on leaving a room")
 	var reread: Node = Library.new()
 	reread.directory = library.directory
 	reread.load_catalog()
@@ -144,6 +163,11 @@ func _run() -> void:
 	_check(decor.unavailable() == "Decoration is not available in this scene" and decor.snapshot().why == decor.unavailable(), "and the menu is told why")
 	_check(not decor.put(statue_id) and not decor.error.is_empty(), "and asking says so")
 	decor.present(false, false)
+	var simple: Dictionary = decor.snapshot(false)
+	var full: Dictionary = decor.snapshot()
+	_check(simple.rows.is_empty() and full.rows.size() == 1, "Polling the live totals skips the saved item list")
+	full.rows = []
+	_check(simple == full, "Polling retains all non-card decoration fields")
 	_check(decor.place == "dark" and decor.available() and decor.props.visible, "The dark background is a place")
 	_check(decor.put(statue_id) and decor.decorating, "Putting a thing out starts decorating")
 	await _settle(decor)

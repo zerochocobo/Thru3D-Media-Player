@@ -191,9 +191,35 @@ func run() -> void:
 	video.close_video()
 	check(video.sources.subtitle_storage_bytes(true)==0 and await open(film),"Cleared and opened at once")
 	check(video.subtitle_search.state.files.is_empty(),"Deleted subtitles are not listed %d"%video.subtitle_search.state.files.size())
+	await drive_film(sample)
 	video.close_video()
 	app.queue_free()
 	await process_frame
 	await process_frame
 	print("PCVR_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)
+
+## A found subtitle goes up to the folder of a drive's film.
+func drive_film(sample: String) -> void:
+	var drive = load("res://pcvr_tests/test_inference.gd").Drive.new()
+	drive.film = FileAccess.get_file_as_bytes(sample)
+	video.sources._saved["drive"] = {"id":"drive","kind":"cloud","provider":"webdav","name":"Drive","url":"http://127.0.0.1:%d/dav"%drive.begin(),"username":"u","password":"p"}
+	video.sources._cloud.program = preload("res://pcvr/services.gd").program().get_base_dir().path_join("Thru3D-Cloud.exe")
+	check(video.open_library("cloud://drive/Films/A%20film.mp4","A film") and await until(func(): return video._has_desktop_video() and video.local_uri.begins_with("cloud://") and video.subtitle_search.state.get("ready",false)),"A drive's film plays")
+	video.loop_enabled = true
+	await ask({"action":"titles","query":"Fixture Film","locale":"en-US"})
+	await ask({"action":"search","id":"603","type":"movie","language":"en,zh","title":"Fixture Film","year":1999})
+	var found := str((await ask({"action":"download","ref":"first"})).get("saved",""))
+	video.sources.media_file_management_enabled(false)
+	check((await ask({"action":"export","uri":found})).error=="export_disabled","File management off for a drive too")
+	video.sources.media_file_management_enabled(true)
+	var state: Dictionary = await ask({"action":"export","uri":found})
+	check(state.error.is_empty() and state.get("exported","")=="A film.en.srt" and str(drive.files.get("/dav/Films/A film.en.srt","")).contains("First line"),
+		"Saved beside the drive's film: "+str([state.error,state.get("exported",""),drive.files.keys()]))
+	drive.files["/dav/Films/A film.en.srt"] = "edited"
+	state = await ask({"action":"export","uri":found})
+	check(state.error=="export_exists" and drive.files["/dav/Films/A film.en.srt"]=="edited" and drive.overwritten==0,"An existing file of the drive is kept: "+state.error)
+	drive.files.erase("/dav/Films/A film.mp4")
+	state = await ask({"action":"export","uri":found})
+	check(state.error=="export_changed","The film moved away: "+state.error)
+	drive.end()

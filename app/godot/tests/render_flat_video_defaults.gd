@@ -21,7 +21,7 @@ func run() -> void:
 	menu.adjustment_requested.connect(func(key, value):
 		if key == "screen_set_default": state.screen_default_locked = bool(value))
 	camera.add_child(menu); menu.position.y = -0.45; menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for spatial in [false, true]:
 			state.spatial_video = spatial; state.spatial_metadata = {"horizontal_fov_degrees": 90} if spatial else {}

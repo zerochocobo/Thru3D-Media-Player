@@ -57,6 +57,9 @@ func _run() -> void:
 	video.mode_lock_changed.connect(main._on_mode_lock_changed.bind("video"))
 	video.load_last_mode_preferences(main.settings)
 	check(not video.reuse_last_mode and video.last_mode.is_empty(), "Fresh and existing users default off")
+	# This fixture supplies dimensions only. Reuse is tested against the optional legacy fallback.
+	video.match_frames = false
+	video.match_ratio = true
 	for invalid in [null, {}, {"geometry": 1.5, "layout": 1, "fisheye_fov": 180}, {"geometry": 1, "layout": 8, "fisheye_fov": 180}, {"geometry": 1, "layout": 1, "fisheye_fov": 90}, {"geometry": 1, "layout": 1, "fisheye_fov": 180, "swap_eyes": "true"}]:
 		check(Default.clean(invalid).is_empty(), "Malformed last mode safely ignored")
 	open_unknown(3840, 1920)
@@ -153,7 +156,7 @@ func _run() -> void:
 	var menu := Menu.new(); main.player_menu = menu
 	menu.state_provider = main._menu_state; menu.setting_requested.connect(main._on_player_setting)
 	root.add_child(menu); menu.set_process(false); menu.visible = true; menu._mode_open = true
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for projection in range(4):
 			video.set_projection(projection); menu.refresh()

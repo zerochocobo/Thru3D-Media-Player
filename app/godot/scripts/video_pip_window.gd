@@ -6,13 +6,14 @@ const MAX_SIZE := 2.4
 const ASPECTS := [0.0, 16.0 / 9.0, 4.0 / 3.0, 1.0, 9.0 / 16.0]
 const ASPECT_LABELS := ["Source aspect", "16:9", "4:3", "1:1", "9:16"]
 const SOFT_EDGE_METRES := 0.012
-const RESIZE_CORNER := 3 # Bottom right; the opposite corner remains anchored.
+const Handles := preload("res://scripts/picture_handles.gd")
+const RESIZE_CORNER := Handles.CORNER # Bottom right; the opposite corner remains anchored.
 const RESIZE_EDGES := [3, 1] # Right and bottom, respectively.
-const IMAGE_EDGES := [0, 1, 2, 3]
-const FULL_IMAGE := Rect2(0, 0, 1, 1)
-const MIN_IMAGE_SPAN := 0.2
+const IMAGE_EDGES := Handles.EDGES
+const FULL_IMAGE := Handles.FULL
+const MIN_IMAGE_SPAN := Handles.MIN_SPAN
 const RESTORE_IMAGE := 30
-const HANDLE_HIT_RADIUS := 0.027
+const HANDLE_HIT_RADIUS := Handles.HIT_RADIUS
 const Edges := preload("res://scripts/video_pip_edges.gd")
 var slot := 1
 var zoom := 1.0
@@ -348,7 +349,7 @@ func corner_point(index: int) -> Vector2:
 	return size * Vector2(-0.5 if index % 2 == 0 else 0.5, 0.5 if index < 2 else -0.5)
 
 func edge_point(index: int) -> Vector2:
-	return [Vector2(0, size.y / 2), Vector2(0, -size.y / 2), Vector2(-size.x / 2, 0), Vector2(size.x / 2, 0)][index]
+	return Handles.edge_point(index, size)
 
 func resize_edges() -> Array:
 	if live_source or image_loading: return []
@@ -360,14 +361,7 @@ func resize_handle(hit: Dictionary) -> int:
 	return 4 + edge if edge in resize_edges() else -1
 
 func _add_resize_handle(index: int, point: Vector2, mark_size: Vector2) -> void:
-	var node := Node3D.new(); node.position = Vector3(point.x, point.y, 0)
-	add_child(node); _decorations.append(node)
-	var halo := _quad(Vector2.ONE * 0.048, Vector3(0, 0, 0.002), PANEL, 4)
-	halo.material_override.set_shader_parameter("hovered", true)
-	node.add_child(halo)
-	var mark := _quad(mark_size, Vector3(0, 0, 0.004), ACCENT, 4)
-	node.add_child(mark)
-	_resize_handles[index] = {"node": node, "halo": halo, "mark": mark}
+	_resize_handles[index] = Handles.create(self, point, mark_size)
 
 func _update_resize_highlights() -> void:
 	var hovered := _resize_hover.values()
@@ -376,13 +370,7 @@ func _update_resize_highlights() -> void:
 		var held: bool = _resize_active == index
 		var over := _resize_available and hovered.has(index)
 		var shown := controls_root.visible or identified or over or held
-		var state := (4 if shown else 0) + (2 if held else (1 if over else 0))
-		if handle.get("state", -1) == state: continue
-		handle.state = state
-		handle.node.visible = shown
-		handle.halo.visible = over or held
-		handle.mark.scale = Vector3.ONE * (1.5 if held else (1.25 if over else 1.0))
-		handle.mark.material_override.set_shader_parameter("surface_color", UiTheme.color("pip_held") if held else (UiTheme.color("label") if over else ACCENT))
+		Handles.highlight(handle, shown, over, held)
 
 func set_resize_feedback(capture: Dictionary, available: bool) -> void:
 	_resize_active = resize_handle(capture)
@@ -438,22 +426,9 @@ func window_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	var p: Variant = plane_point(origin, direction)
 	if p == null: return {}
 	var point := Vector2(p.x, p.y)
-	var corner := -1
-	var nearest := HANDLE_HIT_RADIUS
-	var corner_distance := point.distance_to(corner_point(RESIZE_CORNER))
-	if corner_distance < nearest:
-		corner = RESIZE_CORNER
-		nearest = corner_distance
-	var edge := -1
-	# Small crops can fit several handles inside a hit radius. Prefer the nearest
-	# and preserve the middle of a thin picture for moving the window.
-	for i in resize_edges():
-		var distance := point.distance_to(edge_point(i))
-		if distance >= nearest: continue
-		if image_mode and (absf(point.y) < size.y * 0.15 if i < 2 else absf(point.x) < size.x * 0.15): continue
-		nearest = distance
-		corner = -1
-		edge = i
+	var handle := Handles.hit(point, size, resize_edges(), image_mode)
+	var corner := RESIZE_CORNER if handle == RESIZE_CORNER else -1
+	var edge := handle - 4 if handle >= 4 else -1
 	# Includes the invisible corridor between picture, toolbar and zoom choices.
 	var below := 0.21 if zoom_open or shape_open or not pdf_document.is_empty() else 0.125
 	# Eyes on the dot under the bar are still on this window: the bar, and the dot with it, stay.

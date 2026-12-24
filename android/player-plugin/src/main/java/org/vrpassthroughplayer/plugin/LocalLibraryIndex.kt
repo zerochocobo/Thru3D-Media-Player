@@ -102,12 +102,14 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
             else list.sortedBy { LocalLibraryNames.sortKey(it.basename) })
     }
     private val folderCover = HashMap<String, LocalEntry>()
+    private val folderAdded = HashMap<String, Long>()
     init {
         // A folder shows the first poster found inside it, or else the first video.
         for (entry in leads.sortedBy { if (it.poster != null) 0 else 1 }) {
             var path = entry.folder
             while (path in folderPaths) {
                 folderCover.putIfAbsent(path, entry)
+                folderAdded[path] = maxOf(folderAdded[path] ?: 0L, entry.added)
                 if (path == entry.location) break
                 path = path.substringBeforeLast('/')
             }
@@ -206,13 +208,15 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
         val parent = request.optString("parent_id")
         val library = if (request.optBoolean("all_libraries")) "" else request.optString("library_id")
         val q = LocalLibraryNames.normalized(request.optString("q").take(200))
-        var natural = false
+        // The UI supplies a default sort even before a choice has been made. Only in that
+        // case keep the scanner's episode, track, photo or folder order.
+        val natural = (parent.isNotEmpty() || library == libraryId("folders")) && q.isEmpty() &&
+            (!request.has("sort") || request.optBoolean("local_default_order"))
+        val titleAlbum = albumById[parent]?.takeIf { !natural && request.optString("sort") == "title" }
         var items: List<Any> = when {
-            parent.isNotEmpty() -> { natural = true; children(parent) }
-            library.startsWith("lib-") -> {
-                natural = library == libraryId("folders")
-                libraryItems(library.removePrefix("lib-"))
-            }
+            titleAlbum != null -> if (request.optString("direction") == "DESC") titleAlbum.byTitle.asReversed() else titleAlbum.byTitle
+            parent.isNotEmpty() -> children(parent)
+            library.startsWith("lib-") -> libraryItems(library.removePrefix("lib-"))
             library.isEmpty() -> if (q.isNotEmpty()) series + main else main
             else -> throw MediaServerFailure("Invalid server request")
         }
@@ -222,9 +226,9 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
             val wanted = request.optJSONArray(kind)?.let { list -> (0 until minOf(list.length(), 100)).map { list.optString(it) }.toSet() }.orEmpty()
             if (wanted.isNotEmpty()) items = items.filter { item -> facetNames(item, kind).any { it in wanted } }
         }
-        // Inside a series, season or folder the natural order stays; lists and searches follow the chosen sort.
-        val sorted = if (natural && q.isEmpty()) items else sort(items, request)
-        val pageItems = sorted.drop((page - 1) * PAGE).take(PAGE)
+        val sorted = if (natural || titleAlbum != null) items else sort(items, request)
+        val first = minOf((page - 1) * PAGE, sorted.size)
+        val pageItems = sorted.subList(first, minOf(first + PAGE, sorted.size))
         return JSONObject().put("entries", JSONArray(pageItems.map(::node))).put("total", sorted.size).put("page", page)
     }
 
@@ -289,9 +293,11 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
             "title" -> title
             "date" -> compareBy<Any> { date(it) }.then(title)
             "rating100" -> compareBy<Any> { rating(it) }.then(title)
-            else -> compareBy<Any> { added(it) }.then(title)
+            else -> compareBy<Any> { added(it) }.thenBy { (it as? LocalItem)?.modified ?: 0L }.then(title)
         }
-        return items.sortedWith(if (ascending) comparator else comparator.reversed())
+        val directed = if (ascending) comparator else comparator.reversed()
+        // The folder tree lists directories before files in either direction.
+        return items.sortedWith(compareBy<Any> { it !is String }.then(directed))
     }
     private fun sortTitle(item: Any): String = when (item) {
         is LocalEntry -> item.sortTitle.ifEmpty { groupById[item.seriesId]?.title?.let { "$it ${item.title}" } ?: item.title }
@@ -308,6 +314,7 @@ internal class LocalLibraryIndex(val data: LocalLibraryData, val favorites: Set<
     }
     private fun rating(item: Any): Double = (item as? LocalEntry)?.rating ?: 0.0
     private fun added(item: Any): Long = when (item) {
+        is String -> folderAdded[item] ?: 0L
         is LocalEntry -> item.added
         is LocalGroup -> episodesBySeries[item.id].orEmpty().maxOfOrNull { it.added } ?: episodesBySeason[item.id].orEmpty().maxOfOrNull { it.added } ?: 0
         is LocalItem -> item.added
@@ -502,4 +509,10 @@ internal fun itemId(item: LocalItem) = LocalLibraryIds.of("i", item.path)
 internal class LocalAlbum(val id: String, val library: String, val folder: String, val items: List<LocalItem>) {
     val title get() = folder.substringAfterLast('/').ifEmpty { folder }
     val added get() = items.maxOf { it.added }
+    // Both the browser and the viewer page through this index. Compute each natural key only
+    // once, and leave the newest-first list intact for the cover and the default photo order.
+    val byTitle by lazy {
+        items.map { LocalLibraryNames.sortKey(it.basename) to it }
+            .sortedWith(compareBy({ it.first }, { it.second.basename })).map { it.second }
+    }
 }

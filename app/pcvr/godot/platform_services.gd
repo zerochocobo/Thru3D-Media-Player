@@ -589,13 +589,25 @@ func web_browser_pointer(command: String,x: float,y: float,scroll: float) -> voi
 signal archive_ready(id: int,payload: String)
 var _volume := preload("res://pcvr/volume.gd").new()
 
-func archive_open(uri: String,_title: String,password: String,persist: bool) -> int:
+func archive_open(uri: String,title: String,password: String,persist: bool) -> int:
 	_serial += 1
+	var id := _serial
 	if password.is_empty(): password = str(_volume.keys({"action":"lookup","uri":uri}).get("password",""))
 	var remember := Callable()
 	if not password.is_empty(): remember = _volume.verified.bind(uri,password,persist)
-	if not _volume.read_book(_serial,uri,password,archive_ready.emit,remember): return -1
-	return _serial
+	return id if _read_archive(id,uri,title,password,remember) else -1
+
+func _read_archive(id: int,uri: String,_title: String,password: String,remember: Callable) -> bool:
+	return _volume.read_book(id,uri,password,archive_ready.emit,remember)
+
+## The first page as the card's picture, when a comic opens at a later one.
+func archive_cover(uri: String) -> int:
+	_serial += 1
+	return _serial if _volume.request(uri,_comic_cover.bind(_serial)) else 0
+
+func _comic_cover(reply: Dictionary,id: int) -> void:
+	var jpg: String = await preload("res://pcvr/reader.gd").cover(get_tree(),reply.get("bytes",PackedByteArray()))
+	archive_ready.emit(id,JSON.stringify({"cover_jpg":jpg}))
 
 func archive_close(session: String) -> void:
 	if session.is_empty() or session==_volume.session: _volume.release()

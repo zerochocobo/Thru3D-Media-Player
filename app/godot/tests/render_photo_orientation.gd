@@ -74,7 +74,7 @@ func run() -> void:
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 1.15
 	camera.position.y = menu.position.y - 0.22
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		for enabled in [false,true]:
 			I18n.use(language); state.ground_vertical=enabled; menu.refresh()
 			var button: Dictionary=menu._buttons.filter(func(b): return b.target==(Menu.PHOTO_GROUND_VERTICAL_OFF if enabled else Menu.PHOTO_GROUND_VERTICAL_ON))[0] # the switch carries its other state

@@ -11,6 +11,7 @@ var film: PackedByteArray
 var matroska: PackedByteArray
 var asked := [] # what the second origin was sent
 var expired := false
+var crowded := 0
 var guard := Mutex.new()
 
 func check(ok: bool,label: String) -> void:
@@ -67,7 +68,10 @@ func _answer(peer: StreamPeerTCP,request: String,second: bool) -> void:
 		"near": head = "HTTP/1.1 307 Temporary Redirect\r\nLocation: /range/film.mp4\r\n"
 		"loop": head = "HTTP/1.1 302 Found\r\nLocation: /loop\r\n"
 		"denied": head = "HTTP/1.1 403 Forbidden\r\n"
-		"full": head = "HTTP/1.1 403 Forbidden\r\nX-Thru3D-Upstream-Reason: cdn_connections_limited\r\n"
+		"full","freed":
+			head = "HTTP/1.1 403 Forbidden\r\nX-Thru3D-Upstream-Reason: cdn_connections_limited\r\n"
+			crowded += 1
+			if path.get_slice("/",1)=="freed" and crowded>3: head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
 		"busy": head = "HTTP/1.1 503 Service Unavailable\r\n"
 		"page":
 			head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
@@ -198,7 +202,15 @@ func run() -> void:
 		small.append(reading.wait_to_finish())
 	check(small[0].get("too_large",false) and not small[0].has("body") and small[1].get("body",PackedByteArray()).size()==film.size(),"A file beyond the limit is told apart from one that is missing")
 	check(why(base+"busy/film.mp4")=="server_busy" and why(base+"busy/film.mp4","cloud")=="http_error","Busy server, not a busy drive")
+	crowded = 0
+	var told_full := Time.get_ticks_msec()
 	check(why(base+"full/film.mp4","cloud")=="connections_limited","Too many connections")
+	told_full = Time.get_ticks_msec()-told_full
+	check(told_full>12000 and told_full<20000 and crowded<14,"Asked again for a while, not for ever and not all the time: %d ms, %d times"%[told_full,crowded])
+	crowded = 0
+	row = opened(base+"freed/film.mp4")
+	check(row[0] and crowded>3,"A drive that let go of the last films")
+	row = []
 	check(why(base+"page/film.mp4")=="not_media","A sign-in page")
 	check(why("http://127.0.0.1:1/film.mp4")=="connection_failed","Nobody listens "+str(opened("http://127.0.0.1:1/film.mp4")[2]))
 	check(why("http://nobody.invalid/film.mp4")=="host_not_found","No such host "+str(opened("http://nobody.invalid/film.mp4")[2]))

@@ -27,7 +27,7 @@ func run() -> void:
 	menu.toggle(); menu.section = Menu.Section.SETTINGS; menu.tab = Menu.CONTROLS_TAB
 	menu.controls_page.mode = 1; menu.controls_page.selected_gesture = 5; menu.refresh()
 	check(menu.controls_page.bindings.pinch_hand == "both", "Fresh gesture page defaults to both hands")
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		for index in 3:
 			var target: int = menu.ControlsPage.PINCH_HAND + index

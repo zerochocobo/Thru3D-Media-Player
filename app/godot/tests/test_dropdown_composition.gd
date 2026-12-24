@@ -151,7 +151,7 @@ func fixture(attached: bool, low: bool, language: String, dropdown: bool = true)
 	world.queue_free(); await process_frame
 
 func run() -> void:
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		for low in [false, true]:
 			for attached in [false, true]: await fixture(attached,low,language)
 		for attached in [false,true]: await fixture(attached,false,language,false)

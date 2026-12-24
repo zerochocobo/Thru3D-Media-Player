@@ -100,7 +100,7 @@ func run() -> void:
 	if v.vr_passthrough.active() or not v.requested_play: failures += 1
 	main._on_session_control("temporary_passthrough"); v.vr_passthrough.poll(1.0)
 	simulate_display_eyes(v.vr_passthrough.material)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		main.vr_passthrough_menu.I18n.use(language); main.vr_passthrough_menu.refresh()
 		var first: Image
 		for eye in [0, 1]:

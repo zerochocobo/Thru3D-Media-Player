@@ -56,7 +56,7 @@ func run() -> void:
 	menu.refresh()
 	menu._activate(menu.SUBTITLE_LISTENING)
 	var locale_before := Listening.I18n.choice
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in preload("res://scripts/i18n.gd").ids():
 		Listening.I18n.use(locale)
 		menu.refresh()
 		# Where the two names do not fit side by side the choice opens as a list.

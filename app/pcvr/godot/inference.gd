@@ -7,6 +7,7 @@ var task: Thread
 var child := {}
 var mode := ""
 var submitted := 0
+var started := 0 # the process
 var reset := true
 var backend := ""
 var cpu := false
@@ -16,7 +17,9 @@ var epoch := 0
 var ticket := 0
 var timestamp := 0
 var verified := false
+var patient := false # Something else serves meanwhile, so a slow start may take its time.
 var film := false
+var after := Callable() # Work on an answer that belongs on the same thread. Returns what to add to it.
 var _following := {}
 var _turn := Mutex.new()
 var _valid := [0] # the epoch, for a request that has not reached the pipe yet
@@ -58,6 +61,17 @@ func _close() -> void:
 	verified = false
 	reset = true
 
+# Compare policy, not the provider used after a failed DirectML attempt.
+func _policy() -> bool: return force_cpu or OS.get_environment("THRU3D_PCVR_AI").to_lower()=="cpu"
+
+## False: what runs now is for something else and has to go first.
+func keeps(wanted: String) -> bool: return mode.is_empty() or (mode==wanted and _policy()==_requested_cpu)
+
+## A processor worker started to stand in takes the place of a graphics card that never answered.
+func take_over() -> void:
+	force_cpu = false
+	_requested_cpu = _policy()
+
 func stop() -> void:
 	invalidate()
 	_close()
@@ -65,9 +79,8 @@ func stop() -> void:
 
 func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind := false) -> bool:
 	if (full() if behind else busy()) or wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
-	# Compare policy, not the provider used after a failed DirectML attempt.
-	var request_cpu := force_cpu or OS.get_environment("THRU3D_PCVR_AI").to_lower()=="cpu"
-	if mode != wanted or request_cpu!=_requested_cpu:
+	var request_cpu := _policy()
+	if not keeps(wanted) or mode.is_empty():
 		stop()
 		mode = wanted
 		_requested_cpu = request_cpu
@@ -78,13 +91,14 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 		if wanted=="moss": exe = program().get_base_dir().path_join("Thru3D-Speech.exe")
 		child = OS.execute_with_pipe(exe,PackedStringArray([mode,"cpu" if cpu else "auto"]),true)
 		if child.is_empty(): return false
+		started = Time.get_ticks_msec()
 	var request := PackedByteArray()
 	request.resize(8)
 	request.encode_u32(0,body.size())
 	request.encode_u32(4,flags | int(reset))
 	request.append_array(body)
 	var thread := Thread.new()
-	if thread.start(_exchange.bind(child.stdio,request,mode if not verified else "",_turn,_valid,epoch)) != OK:
+	if thread.start(_exchange.bind(child.stdio,request,mode if not verified else "",_turn,_valid,epoch,after)) != OK:
 		stop()
 		return false
 	reset = false
@@ -97,10 +111,11 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 	submitted = Time.get_ticks_msec()
 	return true
 
-static func _exchange(pipe: FileAccess, request: PackedByteArray, verify: String, turn: Mutex, valid: Array, epoch: int) -> Dictionary:
+static func _exchange(pipe: FileAccess, request: PackedByteArray, verify: String, turn: Mutex, valid: Array, epoch: int, then: Callable) -> Dictionary:
 	turn.lock()
 	var reply := _ask(pipe,request,verify) if valid[0]==epoch else {"skipped":true}
-	turn.unlock()
+	turn.unlock() # The next picture need not wait for what follows.
+	if then.is_valid() and reply.has("data"): reply.merge(then.call(reply.data))
 	return reply
 
 static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> Dictionary:
@@ -127,7 +142,7 @@ static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> 
 func _timeout_ms() -> int:
 	if mode=="clip": return 1800000
 	if film or mode in ["moss","photo-quality","panorama"]: return 60000
-	if mode in ["depth","matte","rvm","photo-fast","photo-matte"] and not verified: return 45000
+	if mode in ["depth","matte","rvm","photo-fast","photo-matte"] and not verified: return 150000 if patient else 45000
 	return 15000
 
 func poll() -> Dictionary:
@@ -148,14 +163,15 @@ func poll() -> Dictionary:
 		_following = {}
 	if reply.is_empty():
 		_close()
+		var fall: bool = mode in ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"] and not cpu
+		if fall: cpu = true
 		if asked!=epoch: return {}
-		if mode in ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"] and not cpu:
-			cpu = true
-			return {"retry":true}
-		return {"error":true}
+		return {"retry":true} if fall else {"error":true}
+	# An answer about a picture that is gone still says that the model is ready.
+	if reply.has("backend"):
+		verified = true
+		backend = reply.backend
 	if asked != epoch: return {}
 	reply.pts = made_at
 	reply.took = took
-	verified = true
-	backend = reply.backend
 	return reply

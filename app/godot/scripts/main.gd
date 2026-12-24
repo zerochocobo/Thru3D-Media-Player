@@ -39,6 +39,7 @@ const GazePinch := preload("res://scripts/gaze_pinch.gd")
 const RayMenuScript := preload("res://scripts/ray_menu.gd")
 const HeadDot := preload("res://scripts/head_dot.gd")
 const EyeMoveHandle := preload("res://scripts/eye_move_handle.gd")
+const CornerZoom := preload("res://scripts/modern_ui/corner_zoom.gd")
 const ScenePropHands := preload("res://scripts/scene_import/scene_prop_hands.gd")
 var gaze_pinch := GazePinch.new()
 var _controller_raw_sticks := {}
@@ -243,6 +244,8 @@ const REACH_PANEL_GAIN := 6.0
 const SPREAD_ZOOM_GAIN := 1.5
 ## The dot under the open panel that the eyes pinch to move it (eye_move_handle.gd).
 var eye_move_handle: Node3D
+## The corners the modern main menu is pulled larger and smaller by (corner_zoom.gd).
+var corner_zoom: Node3D
 var _controller_consumed := {}
 ## Real controller presses routed as "hand/action", so the release ends them even if that hand has since become a gesture.
 var _controller_presses := {}
@@ -281,6 +284,7 @@ const REPORT_MIN_GAP_MS := 2000
 var _report_tooling_until := -1
 var _report_due_ms := -1
 var _report_saved_ms := -REPORT_MIN_GAP_MS
+var _reported_playback := []
 var platform_plugin: Object
 var last_request := 0
 var android_report: Dictionary = {}
@@ -508,6 +512,8 @@ func _ready() -> void:
 	origin.add_child(controller_feedback)
 	eye_move_handle = EyeMoveHandle.new()
 	add_child(eye_move_handle)
+	corner_zoom = CornerZoom.new()
+	add_child(corner_zoom)
 	var board := Board.new()
 	calibration_board = board
 	board.name = "CalibrationBoard"
@@ -551,6 +557,7 @@ func _ready() -> void:
 	favorites.lock_level = str(settings.get_value("privacy", "lock_level", "relaxed"))
 	if Engine.has_singleton("QuestPlayer"): favorites.platform = Engine.get_singleton("QuestPlayer")
 	favorites.changed.connect(_on_favorites_changed)
+	favorites.locking.connect(_save_protected_progress)
 	favorites.lock_changed.connect(_on_favorites_lock_changed)
 	controller_bindings.restore(settings.get_value("input", "controller_bindings", {}))
 	external_input.restore(settings.get_value("input", "external_bindings", {}), not settings.get_value("input", "wheel_defaults", false))
@@ -651,6 +658,7 @@ func _ready() -> void:
 	_restore_audio_preferences()
 	video.mode_lock_changed.connect(_on_mode_lock_changed.bind("video"))
 	video.thumbnail_ready.connect(_on_video_thumbnail_ready)
+	video.layout_match_changed.connect(_refresh_mode_match, CONNECT_DEFERRED)
 	video.prefer_clone_voice = bool(settings.get_value("audio", "prefer_clone_voice", false))
 	video.narration.load_settings(settings)
 	subtitle_tasks = preload("res://scripts/subtitle_tasks.gd").new(video)
@@ -774,6 +782,7 @@ func _ready() -> void:
 		recent_menu.quest_hybrid = preload("res://scripts/quest_hybrid.gd").new(self, Engine.get_singleton("QuestHybrid"))
 		add_child(recent_menu.quest_hybrid)
 	recent_menu.ui_prefs = ui_prefs
+	recent_menu.set_meta("menu_capture_own_scale", true)
 	RayMenuScript.layout_prefs = ui_prefs
 	recent_menu.bind_experience_guide(settings, settings_path, load_result == ERR_FILE_NOT_FOUND)
 	recent_menu.unread_from = str(settings.get_value(VersionHistory.SECTION, "unread_from", ""))
@@ -969,6 +978,7 @@ func _ready() -> void:
 	menu_composition.eye_buffer_only = _eye_buffer_menus()
 	menu_composition.configure(origin, camera, display, [recent_menu, video_menu, photo_menu, music_menu, scenery_menu], low_end_gpu)
 	menu_composition.register_companion(vr_passthrough_menu)
+	menu_composition.register_companion(corner_zoom)
 	if not display.preview: book.layers.configure(origin, display, low_end_gpu)
 	# The reading ring is a menu like the others: drawn in the eye buffer it was resampled and soft.
 	menu_composition.register_menu(book.bar)
@@ -1505,6 +1515,8 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 		return "handled.doodle_release"
 	if action == "trigger_click" and _model_viewer_release(hand):
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.model_viewer_release"
+	if action == "trigger_click" and scene_decor and scene_decor.picture_editor.release(hand):
+		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.picture_edit_release"
 	if passthrough_window.drawing() and passthrough_window.draw_hand == hand and action == "trigger_click":
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action)
 		_finish_window_draw(hand); return "handled.passthrough_window_draw"
@@ -1561,6 +1573,8 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 
 func _finish_interface_move() -> void:
 	if interface_move.capture.is_empty(): return
+	if interface_move.capture.has("zoom"):
+		interface_move.cancel(); _keep_corner_zoom(); stick_controls.suspend(); return
 	if picture_center_guide: picture_center_guide.release(str(interface_move.capture.hand))
 	if interface_move.capture.moved:
 		_menu_touched_ms = Time.get_ticks_msec()
@@ -1872,10 +1886,25 @@ func _model_viewer_release(hand: String) -> bool:
 		if model_viewer_bar.visible: _place_menu(model_viewer_bar)
 	return true
 
+## Only a free controller ray edits a picture. Menus, the wrist watch and
+## picture-in-picture keep their own input. Bare hands keep their grab gesture.
+func _picture_editing_available() -> bool:
+	return _input_focused() and not _watch_owned and not _active_menu() and not passthrough_window.drawing() \
+		and interface_move.capture.is_empty() and not photo_active and not (book and book.active)
+
+func _picture_editor_ray(hand: String) -> Variant:
+	if _hand_ray(hand) or mouse_pointer.owning: return null
+	var ray: Variant = _device_ray(hand)
+	if ray == null: return null
+	for manager in _pip_managers():
+		if manager.active() and (manager.blocked() or not manager.hit(ray[0], ray[1]).is_empty()): return null
+	return ray
+
 ## A grip while decorating takes the thing under this hand, unless the hand points at a menu.
 ## A second grip joins the hand already holding wherever it points.
 func _decor_grip(hand: String) -> bool:
 	if scene_props == null or not _props_live(): return false
+	if scene_decor and scene_decor.picture_editor.capturing(): return true
 	var menu := _active_menu()
 	var ray: Variant = _ray(hand)
 	if not scene_props.holding() and menu and ray != null and menu.has_method("ray_hit") and not menu.ray_hit(ray[0], ray[1]).is_empty(): return false
@@ -1940,6 +1969,8 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 			_on_pointer_button(action, hand)
 			return "routed.mouse_pointer"
 		if _head_aims(hand) and _eye_handle_press(hand): return "handled.head_move"
+	# The corners too are outside the panel. A chord already begun on this hand keeps its trigger.
+	if first_press and action == "trigger_click" and controller_bindings.down[hand].size() == 1 and _corner_zoom_press(hand): return "handled.corner_zoom"
 	# A plain grip on a hidden panel reveals this hand's ray on release; any other key
 	# pressed with it (a chord) keeps playback input invisible as before.
 	if action == "grip_click":
@@ -1978,6 +2009,10 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		var viewer_route := _model_viewer_button(action, hand, first_press)
 		if not viewer_route.is_empty():
 			_controller_consumed[hand + "/" + action] = true; return viewer_route
+	if first_press and scene_decor and scene_decor.decorating and not _chord_held(hand) \
+			and scene_decor.picture_editor.press(hand, action):
+		_controller_consumed[hand + "/" + action] = true
+		return "handled.picture_edit"
 	# A or X changes what the stick does to the thing in hand; the picture over it changes with it.
 	if action == "ax_button" and first_press and not _active_menu() and scene_decor and scene_decor.switch_sticks():
 		_controller_consumed[hand + "/" + action] = true
@@ -2774,6 +2809,8 @@ func _place_eye_move_handle(menu: Node3D, moving: bool) -> void:
 ## as the eyes' ray is, ray_menu.gd), or the dot under it.
 func _gaze_lands(hand: String, ray: Array) -> bool:
 	if eye_move_handle and eye_move_handle.visible and eye_move_handle.degrees_from(ray) <= EyeMoveHandle.HOVER_DEGREES: return true
+	var framed := _corner_zoom_menu()
+	if framed != null and corner_zoom.corner_at(framed, ray) >= 0: return true
 	var menu := _active_menu()
 	if menu == null or not menu.has_method("ray_hit"): return false
 	var had: bool = RayMenuScript.eye_rays.has(hand)
@@ -2830,8 +2867,76 @@ func _pinch_scale_allowed(inputs: Dictionary) -> bool:
 			if ray != null and menu.has_method("pointer_hit") and not menu.pointer_hit(ray[0], ray[1]).is_empty(): return false
 	return true
 
+## The modern main menu when it stands by itself with nothing over it: its corners change its size.
+func _corner_zoom_menu() -> Node3D:
+	if corner_zoom == null or not ui_prefs.modern() or not recent_menu is LibraryMenu or recent_menu.compact: return null
+	if _active_menu() != recent_menu or _library_is_attached() or not recent_menu.is_visible_in_tree() or recent_menu.space_locked(): return null
+	if not _input_focused() or _watch_owned or passthrough_window.drawing() or _vr_passthrough_active(): return null
+	if ChineseInput.active() or recent_menu.web_browser.active() or _menu_captured(recent_menu): return null
+	return recent_menu
+
+func _corner_zoom_press(hand: String) -> bool:
+	if not interface_move.capture.is_empty() or hand_lock.blocked(hand): return false
+	var menu := _corner_zoom_menu()
+	var ray: Variant = _ray(hand)
+	var head: Variant = _head_pose()
+	if menu == null or ray == null or head == null: return false
+	var corner: int = corner_zoom.corner_at(menu, ray)
+	if corner < 0 or _on_menu_button(menu, ray): return false
+	var target := {"node": menu, "kind": "menu", "pose": menu.global_transform, "key": _menu_key(menu)}
+	if not corner_zoom.hold(menu, corner, ray, ui_prefs.library_zoom, LayoutPrefs.ZOOM_LIMITS): return false
+	if not interface_move.begin(hand, "trigger_click", InterfaceMove.ray_pose(ray[0], ray[1]), [target], menu.to_global(CornerZoom.point(menu, corner)), head):
+		corner_zoom.release(); return false
+	interface_move.capture["zoom"] = ui_prefs.library_zoom
+	# Taken at once: no other key or stick acts on the menu until it is let go.
+	interface_move.capture.moved = true
+	interface_move.capture["eye_source"] = ("mouse" if mouse_pointer.owning else "head") if _external_press else ("hand" if _gripless(hand) else "controller")
+	stick_controls.suspend()
+	_on_whisper_haptic(hand)
+	return true
+
+func _pull_corner_zoom() -> void:
+	var capture := interface_move.capture
+	var hand := str(capture.hand)
+	var ray: Variant = _ray(hand)
+	if ray == null or _corner_zoom_menu() == null: _finish_interface_move(); return
+	var size: float = corner_zoom.pull(ray)
+	if not is_finite(size): return
+	if not is_equal_approx(size, ui_prefs.library_zoom):
+		if size == 1.0 or size in [LayoutPrefs.ZOOM_LIMITS.x, LayoutPrefs.ZOOM_LIMITS.y]: _on_whisper_haptic(hand)
+		_rescale_ui_host(recent_menu, recent_menu.panel_centre(), size / ui_prefs.library_zoom)
+		ui_prefs.library_zoom = size
+	capture.anchor = recent_menu.to_global(CornerZoom.point(recent_menu, corner_zoom.held))
+	_menu_touched_ms = Time.get_ticks_msec(); stick_controls.suspend()
+
+## Let go, or taken away by a gesture, a lost ray or a closed menu: the size it had stays.
+func _keep_corner_zoom() -> void:
+	if corner_zoom == null or corner_zoom.held < 0: return
+	corner_zoom.release()
+	if is_equal_approx(LayoutPrefs.zoom_of(settings.get_value("ui", LayoutPrefs.ZOOM_KEY, 1.0)), ui_prefs.library_zoom): return
+	settings.set_value("ui", LayoutPrefs.ZOOM_KEY, ui_prefs.library_zoom)
+	settings.save(settings_path)
+	Log.record("menu_zoom", {"size": snappedf(ui_prefs.library_zoom, 0.01), "distance": snappedf(_library_distance(), 0.01)})
+	if recent_menu.is_visible_in_tree(): recent_menu.refresh()
+
+func _update_corner_zoom(delta: float) -> void:
+	if corner_zoom == null: return
+	if interface_move.capture.get("zoom") != null and interface_move.capture.eye_source == "hand":
+		var hand: String = interface_move.capture.hand
+		# As the dot's: a bare hand's opening is not dispatched while it holds something.
+		if not hand_pointers.has(hand) or not hand_pointers[hand].down or hand_pointers[hand].ray == null: _finish_interface_move()
+	if not interface_move.capture.has("zoom"): _keep_corner_zoom()
+	var menu := _corner_zoom_menu()
+	var rays := {}
+	if menu != null and interface_move.capture.is_empty():
+		for hand in ControllerBindings.HANDS:
+			var ray: Variant = null if hand_lock.blocked(hand) else _ray(hand)
+			if ray != null: rays[hand] = ray
+	corner_zoom.place(menu, rays, _on_menu_button, delta)
+
 ## A pinch with the eyes on the dot under the panel takes hold of the panel.
 func _eye_handle_press(hand: String) -> bool:
+	if _corner_zoom_press(hand): return true
 	if eye_move_handle == null or not eye_move_handle.visible or eye_move_handle.held or not interface_move.capture.is_empty(): return false
 	if not _gripless(hand) or hand_lock.blocked(hand): return false
 	# The ray of the press itself (where the eyes were as the fingers closed), not last frame's hover.
@@ -2875,6 +2980,7 @@ func _update_interface_move() -> void:
 	var mouse_grip: bool = interface_move.capture.get("mouse_grip", false)
 	if mouse_grip and not mouse_pointer.owning:
 		interface_move.cancel(); stick_controls.suspend(); return
+	if interface_move.capture.has("zoom"): _pull_corner_zoom(); return
 	var pose: Variant = _ray_move_pose(interface_move.capture.hand) if mouse_grip or interface_move.capture.get("eye_handle", false) else _move_pose(interface_move.capture.hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null or not _input_focused(): interface_move.cancel(); stick_controls.suspend(); return
@@ -3228,6 +3334,7 @@ func _process_main(delta: float) -> void:
 	_update_interface_move()
 	_sync_login_window()
 	_update_eye_move_handle()
+	_update_corner_zoom(delta)
 	_update_pip_input()
 	if book and book.active: _book_tick(delta)
 	if photo and video:
@@ -3527,6 +3634,8 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 			var hand: String = capture.hand
 			video.pip.adjust_distance(hand, left if hand == "left_hand" else right, delta, _move_pose(hand), _head_pose())
 		stick_controls.suspend(); return "routed.pip_distance"
+	if interface_move.capture.has("zoom"):
+		stick_controls.suspend(); return "blocked.corner_zoom"
 	if not interface_move.capture.is_empty() and _input_focused():
 		var held := left if interface_move.capture.hand == "left_hand" else right
 		var chord_pending: bool = interface_move.pending() and controller_bindings.down[interface_move.capture.hand].has("trigger_click")
@@ -4678,6 +4787,9 @@ func _update_controller_feedback(delta: float) -> void:
 		var decorating: bool = not joint_mode and menu == null and scene_props != null and _props_live()
 		if decorating:
 			var taken: Variant = scene_props.aim(hand)
+			if scene_decor and scene_decor.decorating:
+				var control: Variant = scene_decor.picture_editor.aim(hand)
+				if control is Vector3: taken = control
 			world_pointer = true
 			if taken != null: point = taken
 		var editor_captured: bool = joint_mode and model_viewer.editing_drag(hand)
@@ -5383,7 +5495,13 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 		if hand == interface_move.capture.hand:
 			menu.update_move_pointer(hand, origin, interface_move.capture.anchor, tracked)
 		return true
-	menu.miss_points[hand] = _media_move_anchor(_viewer(), ray) if tracked else null
+	# The floating PC keyboard draws the beam, but the stream owns the picture behind it.
+	if tracked and pc_desktop and pc_desktop.active and menu == ChineseInput.popup and menu.key_layout:
+		var screen: Node3D = pc_desktop.screen
+		var uv: Vector2 = screen.hit(ray)
+		menu.miss_points[hand] = screen.to_global(screen.position_at(uv)) if uv.is_finite() else null
+	else:
+		menu.miss_points[hand] = _media_move_anchor(_viewer(), ray) if tracked else null
 	menu.update_pointer(hand, origin, direction, tracked)
 	return true
 
@@ -7171,7 +7289,7 @@ func _diagnostic_header() -> String:
 		"gpu": gpu_adapter, "package": display.package_kind(), "wrong_package": display.on_wrong_package(), "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), MatteModel.KEY: MatteModel.load_value(settings), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
 		"render_scale": display.render_scale, "refresh_cap": _refresh_cap(xr.get("refresh_rates", [])), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
-		"language": I18n.choice, "xr": xr, "ui_layout": ui_prefs.diagnostics(_active_menu()),
+		"language": I18n.choice, "ui_language": I18n.language, "system_locale": OS.get_locale(), "xr": xr, "ui_layout": ui_prefs.diagnostics(_active_menu()),
 		"controller_input": _controller_input_report(), "hand_gestures": hand_gestures.snapshot(), "hand_trial": hand_trial.snapshot(), "gaze_pinch": gaze_pinch.snapshot()}
 	if scene_import:
 		var scene: Dictionary = scene_import.diagnostic()
@@ -7291,9 +7409,36 @@ func _restore_playback_speed() -> void:
 	video.preferred_playback_speed = float(saved) if valid else 1.0
 	video.playback_speed = video.preferred_playback_speed
 
+## The scene menu polls on the XR thread. Keep its settings independent of
+## speech, subtitle jobs, model readiness and display capability queries.
+func _scenery_settings() -> Dictionary:
+	return {
+		"background": background.choice if background else "cinema",
+		"background_custom": background.has_custom() if background else false,
+		"background_title": background.custom_title if background else "",
+		"background_yaw": background.yaw if background else 0.0,
+		"background_brightness": background.brightness if background else 1.0,
+		"background_loading": background.loading if background else false,
+		"background_error": background.error if background else "",
+		"cinema_lights": str(settings.get_value("appearance", "cinema_lights", "auto")),
+		"cinema_screen_light": _cinema_screen_light(),
+		"cinema_viewing_brightness": str(settings.get_value("appearance", "cinema_viewing_brightness", "low")),
+		"cinema_ready": cinema_environment.is_ready if cinema_environment else false,
+		"cinema_loading": cinema_environment.loading if cinema_environment else false,
+		"cinema_error": cinema_environment.error if cinema_environment else "",
+		"cinema_interaction": cinema_environment.interaction if cinema_environment else "watch",
+		"cinema_seat": str(cinema_environment.snapshot().get("seat", "")) if cinema_environment else "",
+		"beach_time_mode": _beach_time_mode(),
+		"beach_volume": _beach_volume(),
+		"beach_screen_light": float(settings.get_value("private_beach", "screen_light", 1.0)),
+		"beach_screen": _beach_screen_values(),
+		"beach_screen_default": _beach_screen_values(true),
+		"beach_screen_loading": beach_environment.beach.screen_loading if beach_environment else false,
+		"beach_screen_error": beach_environment.beach.screen_error if beach_environment else ""}
+
 func _library_settings() -> Dictionary:
 	var rates := display.available_refresh_rates()
-	return {"subtitle_defaults": subtitle_tasks.snapshot() if subtitle_tasks else {},"cloud_page_sizes": settings.get_value("library", "cloud_page_sizes", {}), "output_width": Quality.load_output_choice(settings), "memory_mode": Quality.load_memory_choice(settings), "diagnostic_log": diagnostic_state, "alpha_fps": _alpha_fps(),
+	var state := {"subtitle_defaults": subtitle_tasks.snapshot() if subtitle_tasks else {},"cloud_page_sizes": settings.get_value("library", "cloud_page_sizes", {}), "output_width": Quality.load_output_choice(settings), "memory_mode": Quality.load_memory_choice(settings), "diagnostic_log": diagnostic_state, "alpha_fps": _alpha_fps(),
 		"watch_color": WristWatch.Palette.load_choice(settings),
 		"color_theme": UiTheme.current,
 		"playback_menu_depth": PlaybackMenuDepth.load_mode(settings),
@@ -7317,6 +7462,7 @@ func _library_settings() -> Dictionary:
 		"alpha_precision": Quality.load_alpha_precision(settings), "alpha_warming": video.warming.keys(),
 		"alpha_keep_background": _alpha_keep_background(),
 		"alpha_auto_from_filename": video.auto_passthrough_from_filename,
+		"video_matching": video.layout_match_settings(),
 		"alpha_cold": video.ALPHA_PROFILES.filter(func(p): return not video.profile_ready(p)),
 		"alpha_feather": _alpha_edge_value("alpha_feather"), "alpha_shrink": _alpha_edge_value("alpha_shrink"), "alpha_mask_blend": _alpha_mask_blend(),
 		"show_status_info": bool(settings.get_value("ui", "show_status_info", true)),
@@ -7362,29 +7508,10 @@ func _library_settings() -> Dictionary:
 		"subtitle_transparency": video.subtitle_transparency,
 		"subtitle_pgs_tint": video.subtitle_pgs_tint,
 		"subtitle_line": video.subtitle_line,
-		"background": background.choice if background else "cinema",
-		"background_custom": background.has_custom() if background else false,
-		"background_title": background.custom_title if background else "",
-		"background_yaw": background.yaw if background else 0.0,
-		"background_brightness": background.brightness if background else 1.0,
-		"background_loading": background.loading if background else false,
-		"background_error": background.error if background else "",
-		"cinema_lights": str(settings.get_value("appearance", "cinema_lights", "auto")),
-		"cinema_screen_light": _cinema_screen_light(),
-		"cinema_viewing_brightness": str(settings.get_value("appearance", "cinema_viewing_brightness", "low")),
-		"cinema_ready": cinema_environment.is_ready if cinema_environment else false,
-		"cinema_loading": cinema_environment.loading if cinema_environment else false,
-		"cinema_error": cinema_environment.error if cinema_environment else "",
-		"cinema_interaction": cinema_environment.interaction if cinema_environment else "watch",
-		"cinema_seat": str(cinema_environment.snapshot().get("seat", "")) if cinema_environment else "",
-		"beach_time_mode": _beach_time_mode(),
-		"beach_volume": _beach_volume(),
-		"beach_screen_light": float(settings.get_value("private_beach", "screen_light", 1.0)),
-		"beach_screen": _beach_screen_values(),
-		"beach_screen_default": _beach_screen_values(true),
-		"beach_screen_loading": beach_environment.beach.screen_loading if beach_environment else false,
-		"beach_screen_error": beach_environment.beach.screen_error if beach_environment else "",
-		"version": str(ProjectSettings.get_setting("application/config/version", ""))}.merged(video.track_preferences)
+		"version": str(ProjectSettings.get_setting("application/config/version", ""))}
+	state.merge(_scenery_settings())
+	state.merge(video.track_preferences)
+	return state
 
 func _sync_airplay_password() -> void:
 	if PlatformMethods.supports(platform_plugin, "airplay_receiver_require_password"):
@@ -7402,31 +7529,34 @@ func _resize_ui_hosts(previous: String) -> void:
 	if previous == ui_prefs.layout: return
 	var old := LayoutPrefs.new()
 	old.layout = previous
+	old.library_zoom = ui_prefs.library_zoom
 	for host: Node3D in [recent_menu, video_menu, photo_menu]:
 		if not is_instance_valid(host): continue
 		var library := host == recent_menu
 		var factor := ui_prefs.size_factor(library) / old.size_factor(library)
-		var centre := Vector3(0.13, 0, 0) if library else Vector3(0, -0.025, 0)
-		var modes := PlaybackMenuDepth.MODES if host == video_menu else [PlaybackMenuDepth.DEFAULT]
-		for mode in modes:
-			var key := _menu_depth_key(host, mode)
-			if interface_move.placements.has(key):
-				interface_move.placements[key] = LayoutPrefs.resized(interface_move.placements[key], centre, factor)
-			view_follow.forget(key)
-		if library and _library_is_attached(): continue
-		if host == video_menu and not _cinema_transport_saved.is_empty():
-			var saved := _cinema_transport_saved
-			saved.pose = LayoutPrefs.resized(saved.pose, centre, factor)
-			if saved.locks.get("space_pose") is Transform3D:
-				saved.locks.space_pose = LayoutPrefs.resized(saved.locks.space_pose, centre, factor)
-			host._cinema_popup_centres.clear()
-		var original := host.global_transform
-		host.global_transform = LayoutPrefs.resized(original, centre, factor)
-		if host.has_meta("space_pose"):
-			host.set_meta("space_pose", LayoutPrefs.resized(host.get_meta("space_pose"), centre, factor))
-		if host._layout_eye != null:
-			host._layout_eye = host.to_local(original * host._layout_eye)
-			host._layout_up /= factor
+		_rescale_ui_host(host, Vector3(0.13, 0, 0) if library else Vector3(0, -0.025, 0), factor)
+
+func _rescale_ui_host(host: Node3D, centre: Vector3, factor: float) -> void:
+	var modes := PlaybackMenuDepth.MODES if host == video_menu else [PlaybackMenuDepth.DEFAULT]
+	for mode in modes:
+		var key := _menu_depth_key(host, mode)
+		if interface_move.placements.has(key):
+			interface_move.placements[key] = LayoutPrefs.resized(interface_move.placements[key], centre, factor)
+		view_follow.forget(key)
+	if host == recent_menu and _library_is_attached(): return
+	if host == video_menu and not _cinema_transport_saved.is_empty():
+		var saved := _cinema_transport_saved
+		saved.pose = LayoutPrefs.resized(saved.pose, centre, factor)
+		if saved.locks.get("space_pose") is Transform3D:
+			saved.locks.space_pose = LayoutPrefs.resized(saved.locks.space_pose, centre, factor)
+		host._cinema_popup_centres.clear()
+	var original := host.global_transform
+	host.global_transform = LayoutPrefs.resized(original, centre, factor)
+	if host.has_meta("space_pose"):
+		host.set_meta("space_pose", LayoutPrefs.resized(host.get_meta("space_pose"), centre, factor))
+	if host._layout_eye != null:
+		host._layout_eye = host.to_local(original * host._layout_eye)
+		host._layout_up /= factor
 
 func _refresh_ui_layout(changed: bool) -> void:
 	while _menu_captured(recent_menu) or _menu_captured(video_menu) or _menu_captured(photo_menu):
@@ -7867,6 +7997,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		"alpha_fps":
 			_apply_alpha_fps(value)
 			settings.save(settings_path)
+		"match_filename", "match_frames", "match_ratio":
+			video.set(key, bool(value))
+			settings.set_value("video", key, bool(value))
+			settings.save(settings_path)
 		"alpha_auto_from_filename":
 			video.auto_passthrough_from_filename = bool(value)
 			settings.set_value("alpha", "auto_from_filename", bool(value))
@@ -8180,6 +8314,8 @@ func _on_menu_action(operation: String) -> void:
 				video.set_stereo_layout(0)
 		"lock_mode":
 			video.toggle_mode_lock()
+		"match_retry":
+			video.retry_layout_match()
 		"stereo_sbs": video.set_stereo_layout(1)
 		"stereo_fs3d": video.set_frame_sequential(true)
 		"stereo_tb": video.set_stereo_layout(2)
@@ -8551,7 +8687,7 @@ func _menu_state() -> Dictionary:
 		"danmaku": video.danmaku.snapshot(), "danmaku_transparency": video.danmaku.transparency,
 		"has_previous_video": not _adjacent_video(-1).is_empty(), "has_next_video": not _adjacent_video(1).is_empty() or (video_queue.any(func(row): return row.uri == video.local_uri) and (video_queue_pages.has_more() or playback_mode == "repeat_all")),
 		"playing": video.requested_play, "playback_state": video.media.state, "loading_caption": _video_loading_caption(),
-		"alpha_requested": video.alpha_wanted(), "alpha_enabled": video.alpha_enabled,
+		"alpha_requested": video.alpha_wanted(), "alpha_enabled": video.alpha_shown(),
 		"loop": video.loop_enabled, "playback_mode": playback_mode, "stereo": video.stereo_sbs, "swap_eyes": video.swap_eyes,
 		"viewing_eye": video.viewing_eye, "stereo_horizontal": video.stereo_horizontal, "stereo_vertical": video.stereo_vertical, "stereo_focus": video.stereo_focus, "stereo_focus_mode": video.stereo_focus_mode,
 		"stereo_size": video.stereo_size,
@@ -8574,6 +8710,7 @@ func _menu_state() -> Dictionary:
 		"chroma_despill": video.chroma.despill * 100.0,
 		"projection": ["Flat", "VR180", "Fisheye", "360"][video.geometry], "geometry": video.geometry, "profile": video.profile,
 		"mode_lock": video.mode_lock,
+		"mode_match": video.layout_match_control(),
 		"spatial_video": video.is_spatial_video(),
 		"spatial_metadata": video.spatial_metadata(), "spatial_auto_disparity": video.spatial_auto_disparity,
 		"spatial_fov_available": video.spatial_fov_scale() > 0.0,
@@ -8930,6 +9067,10 @@ func _on_video_changed_now() -> void:
 		_player_values_due = Time.get_ticks_msec() + PLAYER_VALUES_MS
 		player_menu.refresh_values()
 	if recent_menu: recent_menu.refresh_alpha_sizes() # first-use compile of the Alpha model sizes
+
+func _refresh_mode_match() -> void:
+	if player_menu and player_menu.visible and player_menu._mode_open:
+		player_menu.refresh()
 
 func _on_video_thumbnail_ready(uri: String) -> void:
 	if not recent_menu: return
@@ -10502,9 +10643,9 @@ func _update_background() -> void:
 	if display.applied_passthrough != passthrough or display.requested_passthrough != passthrough:
 		display.set_passthrough(passthrough)
 	portrait_screen.finish(self)
-	# A VR cutout lies on the 50 m sphere, behind every wall of an imported scene; only the flat
+	# A VR cutout lies on the 50 m sphere, behind every wall of a room; only the flat
 	# portrait has a real place among the scene's surfaces.
-	var scene_shown: bool = _cinema_scene_active() or (scene_import != null and scene_import.movable() \
+	var scene_shown: bool = _cinema_scene_active() or (_room_visible() \
 		and video != null and video.geometry != Geometry.Geometry.FLAT)
 	if video: video.set_cinema_alpha_overlay(alpha and keep_background and scene_shown and not photo_active)
 	if photo:
@@ -11297,13 +11438,23 @@ func _on_report_timer() -> void:
 	if (OS.is_debug_build() and now < _report_tooling_until) or (status_label and status_label.visible):
 		_save_report()
 	elif _report_due_ms >= 0 and now >= _report_due_ms:
-		_save_report()
+		_report_due_ms = -1
+		# video.changed also fires on frame delivery. Compare only when the
+		# timer expires, outside the per-frame path and live diagnostics.
+		if PlaybackDiagnostics.report_due(_reported_playback, _report_playback(), now - _report_saved_ms):
+			_save_report()
+
+func _report_playback() -> Array:
+	if photo_active or Privacy.mode != Privacy.ALL: return []
+	return PlaybackDiagnostics.playing_state(video, str(background.choice) if background else "")
 
 func _queue_report() -> void:
 	if _report_due_ms < 0: _report_due_ms = _report_saved_ms + REPORT_MIN_GAP_MS
 
 func _save_report() -> void:
-	_report_due_ms = -1; _report_saved_ms = Time.get_ticks_msec()
+	_report_due_ms = -1
+	_report_saved_ms = Time.get_ticks_msec()
+	_reported_playback = _report_playback()
 	if Privacy.mode != Privacy.ALL: return
 	var report := {
 		"schema_version": 1,
@@ -12654,9 +12805,14 @@ func _toggle_song_favorite(uri: String, title: String) -> void:
 func _on_favorites_changed() -> void:
 	if _migrating_favorites: return
 	_import_legacy_history()
+	_save_protected_progress()
 	if recent_menu and recent_menu.visible: recent_menu.refresh()
 	for menu in [video_menu, photo_menu]:
 		if menu and menu.visible and not menu.has_pointer_capture(): menu.refresh()
+
+func _save_protected_progress() -> void:
+	if video and favorites.protected and not favorites.locked and video.recent_files.pending_favorite_clear.is_empty():
+		favorites.remember_video_progress(video.recent_files.entries.values())
 
 func _on_favorites_lock_changed() -> void:
 	if not favorites.locked or not recent_menu is LibraryMenu: return
@@ -12710,9 +12866,12 @@ func _clear_private_history(network_only: bool) -> void:
 	if favorites and not favorites.locked:
 		for entry in favorites.list_records():
 			if not network_only or not Privacy.is_local(str(entry.uri)): private_uris.append(str(entry.uri))
-		if not favorites.clear_recent_records(private_uris): _privacy_cleanup_failed(); return
-	elif network_only:
-		video.recent_files.skip_legacy_network = true
+		if not favorites.clear_recent_records(private_uris) or not favorites.clear_video_progress(network_only):
+			_privacy_cleanup_failed(); return
+	else:
+		if network_only: video.recent_files.skip_legacy_network = true
+		if favorites and video.recent_files.pending_favorite_clear != "all":
+			video.recent_files.pending_favorite_clear = "network" if network_only else "all"
 	if not network_only: video.recent_files.clear_all()
 	if not video.recent_files.purge_keys(keys): _privacy_cleanup_failed(); return
 	if not network_only or not Privacy.is_local(video.local_uri):

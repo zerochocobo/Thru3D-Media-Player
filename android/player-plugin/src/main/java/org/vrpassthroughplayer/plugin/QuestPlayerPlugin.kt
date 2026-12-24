@@ -539,6 +539,14 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         resolveRequest = { _, uri -> if (ReadingPageCache.supported(uri)) readingPages.acquireCached(uri) else sources.photoPlayable(uri) }) { name, id, json ->
         if (!closed.get()) emitSignal(if (name == "photo_depth") "photo_preload_depth" else name, id, json)
     }
+    private val decorStereo = DecorStereo({ activity?.applicationContext },
+        { mpv.playingDepth() || photos.depthPending() || photoPreloads.depthPending() }) { token, payload ->
+        if (!closed.get()) emitSignal("decor_stereo_ready", token, payload)
+    }
+    @UsedByGodot fun request_decor_stereo(token: Int, path: String, key: String, edge: Int, strength: Double): Boolean =
+        !closed.get() && decorStereo.request(token, path, key, edge, strength.toFloat())
+    @UsedByGodot fun cancel_decor_stereo(token: Int) { decorStereo.cancel(token) }
+    @UsedByGodot fun forget_decor_stereo(key: String) { if (!closed.get()) decorStereo.forget(key) }
     @UsedByGodot fun open_photo(uri: String): Int {
         if (closed.get()) return -1
         val id = requestId.incrementAndGet()
@@ -882,6 +890,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         SignalInfo("photo_preload_portrait", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_preview_ready", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_depth", Int::class.javaObjectType, String::class.java),
+        SignalInfo("decor_stereo_ready", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_scene_depth", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_preload_depth", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_depth_refined", Int::class.javaObjectType, String::class.java),
@@ -1785,6 +1794,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         WebBrowserDepthBridge.closeAll()
         WebBrowserQualityBridge.closeAll()
         activity?.let { ExternalInputProbe.close(it); CaptureProbe.close(it) }
-        if (closed.compareAndSet(false, true)) { proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
+        if (closed.compareAndSet(false, true)) { proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); decorStereo.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
     }
 }

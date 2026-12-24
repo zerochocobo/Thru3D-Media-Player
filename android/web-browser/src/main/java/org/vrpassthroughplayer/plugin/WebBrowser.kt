@@ -449,8 +449,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         if (error.isNotEmpty()) return error
         return try {
             val context = activity()?.applicationContext ?: error("activity")
-            val catalog = context.assets.open("translations.json").bufferedReader().use { JSONObject(it.readText()) }
-            val title = catalog.optJSONObject(request.optString("language"))?.optString("Manage over Wi-Fi", "Manage over Wi-Fi") ?: "Manage over Wi-Fi"
+            // English has no file of its own.
+            val texts = WebBookmarkShare.texts("/ui/${request.optString("language")}.json")?.let { path ->
+                runCatching { context.assets.open(path).bufferedReader().use { JSONObject(it.readText()) } }.getOrNull() }
+            val title = texts?.optString("Manage over Wi-Fi", "Manage over Wi-Fi") ?: "Manage over Wi-Fi"
             bookmarkServiceContext = context
             WebBookmarkService.begin(context, title) { bookmarkShare.close() }
             if (!bookmarkShare.status().optBoolean("active")) { WebBookmarkService.end(context); bookmarkServiceContext = null }

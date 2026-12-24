@@ -129,6 +129,7 @@ struct Map {
         return changed;
     }
     int old_width=0,old_height=0;
+    bool curved_already=false; // limit_depth has been over this map with "curved" set
 };
 struct Bridge : Api,Map {
     HGLRC context=wglGetCurrentContext();
@@ -185,7 +186,8 @@ PackedByteArray PcvrStorage::limit_depth(PackedByteArray raw,Dictionary params){
     try {
         pcvr_gl::Map map;
         map.prepare(params);
-        auto result=map.limited_near(pcvr_map(raw,map.input_width,map.input_height));
+        auto near_map=pcvr_map(raw,map.input_width,map.input_height);
+        auto result=bool(params.get("curved",false)) ? map.curved_near(near_map) : map.limited_near(near_map);
         memcpy(raw.ptrw(),result.data(),result.size());
         return raw;
     } catch(const std::exception& e){UtilityFunctions::push_warning("Depth: ",String::utf8(e.what()));return {};}
@@ -197,6 +199,7 @@ bool PcvrStorage::layered_pair(int64_t src,int64_t dest,PackedByteArray raw,Dict
         if(!fill)fill=std::make_shared<Fill>();
         auto& f=*fill;
         if(f.prepare(params)) f.ease_near.clear();
+        f.curved_already=params.get("curved",false);
         if(!glIsTexture(GLuint(src))||!glIsTexture(GLuint(dest)))return false;
         pcvr_gl::State state(f);
         if(!f.fbo){f.glGenFramebuffers(1,&f.fbo);f.glGenVertexArrays(1,&f.vao);}

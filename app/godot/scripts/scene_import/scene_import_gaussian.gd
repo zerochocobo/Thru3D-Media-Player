@@ -6,14 +6,20 @@ const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Ground := preload("res://scripts/scene_import/scene_import_gaussian_floor.gd")
+const ENTRY_CLEARANCE := .35
 var ground: RefCounted
 var _pending := {}
 
 static func read(path: String, tier: String, scene_size: float = 1.0) -> Dictionary:
 	if not preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES: return {"error": "Unsupported scene format"}
 	if FileAccess.get_size(path) > GaussianFile.MAX_BYTES: return {"error": "Model file too large"}
-	var model := GaussianFile.new().read(path, GaussianFile.budget(tier == Budget.LOW))
+	var model := GaussianFile.new().read_for_display(path, tier == Budget.LOW, 0, true)
 	if model.has("error"): return model
+	return build(model, path, tier, scene_size)
+
+## Only the static import sample is used for entry and support. Never depend
+## on the first eye pose or a changing per-frame draw budget.
+static func build(model: Dictionary, path: String, tier: String, scene_size: float) -> Dictionary:
 	var scene := Node3D.new()
 	scene.name = "GaussianScene"
 	var visual := new()
@@ -33,11 +39,14 @@ static func read(path: String, tier: String, scene_size: float = 1.0) -> Diction
 		reference = bounds.get_center()
 		reference.y = 0.0
 	visual.ground = Ground.build(points, visual.basis, reference, 1.0 / scene_size)
-	var stats := {"bounds": bounds, "splats": model.count, "drawn": points.size(),
-		"meshes": 1, "triangles": 0, "batches": 1, "textures": 2,
-		"largest_texture": GaussianFile.WIDTH, "texture_bytes": (model.image as Image).get_data_size() + 4 * points.size()}
+	var compact := model.has("cloud")
+	var stats := {"bounds": bounds, "splats": model.count, "drawn": model.drawn,
+		"resident": model.get("resident", points.size()), "meshes": 1, "triangles": 0, "batches": 1,
+		"textures": 3 if compact else 2,
+		"largest_texture": maxi(1536, model.shape_image.get_height()) if compact else GaussianFile.WIDTH,
+		"texture_bytes": int(model.texture_bytes) if compact else (model.image as Image).get_data_size() + 4 * points.size()}
 	if visual.ground: stats["ground"] = visual.ground.summary()
-	var layout := {"spawn": Transform3D(Basis.IDENTITY, eye), "floor": [], "source": "eye"}
+	var layout := {"spawn": Transform3D(Basis.IDENTITY, eye), "floor": [], "source": "eye" if eye == Vector3.ZERO else "outside"}
 	if visual.ground:
 		layout.spawn = visual.ground.spawn
 		layout.source = "floor"
@@ -53,13 +62,17 @@ static func _entry(points: PackedVector3Array, axes: Basis, bounds: AABB) -> Vec
 	var span := maxf(bounds.size.x, bounds.size.y)
 	var samples := mini(2048, points.size())
 	var visible := 0
-	if centre.length() <= maxf(18.0, bounds.size.length() * 2.0):
+	# A small object scan can be centred on the origin, with a few points
+	# directly ahead even when the eye is inside it. Keep the origin for
+	# camera-facing scans and full rooms. A saved entry still overrides this.
+	var inside_object := bounds.has_point(Vector3.ZERO) and maxf(span, bounds.size.z) <= ENTRY_CLEARANCE * 2.0
+	if not inside_object and centre.length() <= maxf(18.0, bounds.size.length() * 2.0):
 		for i in samples:
 			var p := axes * points[i * points.size() / samples]
 			if p.z < -.05 and absf(p.x) <= -p.z and absf(p.y) <= -p.z:
 				visible += 1
 				if visible * 100 >= samples: return Vector3.ZERO
-	return Vector3(centre.x, centre.y, bounds.end.z + maxf(.35, span * .85))
+	return Vector3(centre.x, centre.y, bounds.end.z + maxf(ENTRY_CLEARANCE, span * .85))
 
 func _ready() -> void:
 	if _pending.is_empty(): return

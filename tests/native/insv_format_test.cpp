@@ -1,11 +1,13 @@
 // Build with a C++17 host compiler and -I native/mpv. With files as arguments it also prints where a few
-// directions land, for comparison with research/insv/stitch.py; it never prints the metadata's serial number.
+// directions land. It never prints the serial number from the metadata.
 #undef NDEBUG
 #include <cassert>
 #include <cstdio>
 #include <fstream>
 #include "insv/insv_lens.h"
 #include "insv/nal_units.h"
+#include "insv/insv_seam.h"
+#include "insv/insv_motion.h"
 using namespace quest::insv;
 
 namespace {
@@ -207,10 +209,78 @@ void levelled() {
 }
 } // namespace
 
+// Two strips of a made-up scene that the lenses see `apart(column)` degrees apart, the first lens `brighter` times as
+// bright; `plain` columns are a bare wall.
+template<class Apart, class Plain> std::vector<uint8_t> strips(Apart apart, Plain plain, double brighter = 1, double seed = 0) {
+    std::vector<uint8_t> out(SeamFinder::kStrip);
+    for (int lens = 0; lens < 2; ++lens) for (int r = 0; r < SeamFinder::kRows; ++r) for (int c = 0; c < SeamFinder::kColumns; ++c) {
+        const double x = (r - SeamFinder::kRows / 2) * SeamFinder::kStep + (lens ? 0.5 : -0.5) * apart(c), a = c * 0.5 + seed;
+        const double v = plain(c) ? 120 : 110 + 30 * std::sin(x * 2.1 + a * 0.9) + 25 * std::sin(x * 4.7 - a * 1.7) + 20 * std::cos(a * 2.3 + x);
+        for (int k = 0; k < 3; ++k) out[((lens * SeamFinder::kRows + r) * SeamFinder::kColumns + c) * 4 + k] =
+            static_cast<uint8_t>(std::min(std::max(v * (lens ? 1 : brighter), 0.0), 255.0));
+    }
+    return out;
+}
+void seam() {
+    auto textured = [](int) { return false; };
+    auto away = [](int c) { return std::abs(std::remainder((c + 0.5) * 0.5 - 90, 360)); }; // from the stick
+    // A wall that comes closer round the ring, one lens a little brighter: found everywhere but towards the stick.
+    auto wall = [](int c) { return 2.5 + 2 * std::sin(c * M_PI / 360); };
+    SeamFinder finder(90);
+    const auto near_table = finder.feed(strips(wall, textured, 1.1).data(), 0, true);
+    for (int c = 0; c < SeamTable::kColumns; ++c) {
+        const double got = near_table.values[c * 4];
+        if (away(c) > 30) assert(near(got, wall(c), 0.15));
+        if (away(c) < 8) assert(got <= 0.01);
+        if (away(c) > 30) for (int k = 1; k < 4; ++k) assert(near(near_table.values[c * 4 + k], std::log(1.1), 0.03));
+    }
+    // Far away, and a calibration a little off the other way: next to nothing, and not a guess.
+    SeamFinder far_finder(90);
+    const auto far_table = far_finder.feed(strips([](int) { return -0.3; }, textured).data(), 0, true);
+    for (int c = 0; c < SeamTable::kColumns; ++c) assert(near(far_table.values[c * 4], -0.3, 0.1));
+    // A bare stretch of wall says nothing itself; what is beside it goes on across, without a step anywhere.
+    SeamFinder bare(270);
+    const auto bridged = bare.feed(strips([](int) { return 3.0; }, [](int c) { return c > 100 && c < 260; }).data(), 0, true);
+    for (int c = 0; c < SeamTable::kColumns; ++c) {
+        if (c > 60 && c < 300) assert(near(bridged.values[c * 4], 3, 0.6));
+        assert(std::abs(bridged.values[c * 4] - bridged.values[(c + 1) % SeamTable::kColumns * 4]) < 0.3);
+    }
+    // Nothing at all to go by: cut as if far away.
+    SeamFinder blank(90);
+    const auto nothing = blank.feed(strips([](int) { return 0.0; }, [](int) { return true; }).data(), 0, true);
+    for (const float v : nothing.values) assert(near(v, 0, 0.05));
+    // A curtain with hardly a pattern between two hems, each a dark edge beside a bright one: both lenses see it in the
+    // same place, however alike the hems are. Taking one for the other bent the window frame around it.
+    auto curtain = strips([](int) { return 0.0; }, textured);
+    for (int lens = 0; lens < 2; ++lens) for (int r = 0; r < SeamFinder::kRows; ++r) for (int c = 400; c < 560; ++c) {
+        const double x = (r - SeamFinder::kRows / 2) * SeamFinder::kStep, hem = std::min(std::max((std::abs(x) - 1.6) / 1.2, 0.0), 1.0);
+        const double v = 130 + 7 * std::sin(x * 2.3 + c * 0.05) + (x > 0 ? 45 : 25) * hem * std::sin(x * M_PI / 4);
+        for (int k = 0; k < 3; ++k) curtain[((lens * SeamFinder::kRows + r) * SeamFinder::kColumns + c) * 4 + k] = static_cast<uint8_t>(v);
+    }
+    SeamFinder window(90);
+    const auto hung = window.feed(curtain.data(), 0, true);
+    for (int c = 0; c < SeamTable::kColumns; ++c) assert(near(hung.values[c * 4], 0, 0.3));
+    // It moves over from one distance to the next within half a second, and at once after a seek.
+    const auto closer = strips([](int) { return 6.0; }, textured, 1, 40);
+    auto table = finder.feed(closer.data(), 0.07, false);
+    assert(table.values[500 * 4] < 5.5);
+    for (int i = 0; i < 10; ++i) table = finder.feed(closer.data(), 0.07, false);
+    assert(near(table.values[500 * 4], 6, 0.3));
+    SeamFinder again(90);
+    again.feed(strips(wall, textured).data(), 0, true);
+    assert(near(again.feed(closer.data(), 0, true).values[500 * 4], 6, 0.15));
+    // The stick leaves along the sensor's first axis; the turn of the picture stands in where the sensor is unknown.
+    Recording file;
+    auto stick = [&](const char* camera, double roll) { file.camera = camera; file.lens[0].angles[2] = roll; return stick_direction(file); };
+    assert(stick("Insta360 X6", 89.9) == 90 && stick("Insta360 OneRS", 179.4) == 270 && stick("Insta360 One2", 0) == 180);
+    assert(stick("Insta360 X3", 90.1) == 90);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) { for (int i = 1; i < argc; ++i) show(argv[i]); return 0; }
     units();
     levelled();
+    seam();
     const int64_t first = 61000000;
     const std::string frames = raw(first) + raw(0.01);
     const Parts parts{{2, "thumb"}, {4, frames}, {10, attitude(60, first - 100000)}, {1, metadata()}};

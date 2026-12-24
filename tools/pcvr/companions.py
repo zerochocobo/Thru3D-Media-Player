@@ -58,7 +58,7 @@ def host(dest):
     for source, name in [("Login.cs", "Thru3D-Login.exe"), ("Launcher.cs", LAUNCHER)]:
         extra = ["/reference:" + str(dest / lib) for lib in FILES if lib.startswith("Microsoft.")] if source == "Login.cs" else []
         extra += ["/resource:%s,%s" % (path, path.name) for path in adapters] if source == "Login.cs" else []
-        parts = ("Browser.cs", "Sites.cs") if source == "Login.cs" else ("PlayerJob.cs",)
+        parts = ("Browser.cs", "Sites.cs") if source == "Login.cs" else ("PlayerJob.cs", "XrRuntime.cs")
         subprocess.run([str(CSC), "/nologo", "/optimize+", "/target:winexe", "/platform:x64", "/codepage:65001",
                         "/reference:System.Web.Extensions.dll", *extra, "/out:" + str(dest / name),
                         str(SOURCES / source), *(str(SOURCES / part) for part in parts)], cwd=dest, check=True)
@@ -71,7 +71,7 @@ def build(package, head, mode):
     # stage. Compare the actual build inputs against the selected revision.
     inputs = (*stereo.INPUTS, *remote.INPUTS, *comic.INPUTS, *airplay.INPUTS, dvd.LOCK, dvd.CORE, dvd.bluray.LOCK, dvd.bluray.PATCH, rooms.SOURCE, "tools/pcvr", "tools/Build-PCVR.ps1", "tools/environment", "cloud/openlist",
               "app/pcvr", "third_party/openlist", "third_party/desktop-video", "third_party/fidelityfx-fsr", "third_party/unity-scene", "LICENSE",
-              "third_party/moonshine", "native/unity-scene", "native/xr-layer/picture_glsl.h", "native/mpv/original_frame_core.h", "native/mpv/original_clip_core.h", "native/mpv/json_quote.h", "native/rvm/picture_bars.h", "native/rvm/depth_stabilizer.cpp", "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
+              "third_party/moonshine", "native/unity-scene", "native/xr-layer/picture_glsl.h", "native/mpv/original_frame_core.h", "native/mpv/original_clip_core.h", "native/mpv/json_quote.h", "native/rvm/picture_bars.h", "native/rvm/depth_stabilizer.cpp", "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "native/mpv/insv", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
               "native/narration/sense_voice.h", "native/narration/voice_vad.h", "native/narration/speech_segmenter.h",
               "native/narration/ort_environment.h", "native/narration/moss_runtime.h", "native/narration/narration_jni.cpp",
               "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204", *inference.voices.INPUTS,

@@ -28,7 +28,7 @@
     "anime4k_picture_pending": "()->Boolean indirect-or-missing",
     "anime4k_picture_refused": "()->Boolean indirect-or-missing",
     "archive_close": "(String)->Unit direct",
-    "archive_cover": "(String)->Int indirect-or-missing",
+    "archive_cover": "(String)->Int direct",
     "archive_open": "(String,String,String,Boolean)->Int direct",
     "archive_passwords": "(String,String)->String direct",
     "arm_hand_trial": "()->Boolean indirect-or-missing",
@@ -53,6 +53,7 @@
     "book_search": "(Int,String,Int)->Boolean direct",
     "book_text": "(Int,Int)->String direct",
     "cancel_background_audio_import": "(Int)->Unit indirect-or-missing",
+    "cancel_decor_stereo": "(Int)->Unit indirect-or-missing",
     "cancel_embedded_cover": "(Int)->Unit indirect-or-missing",
     "cancel_local_video_access": "(Int)->Unit indirect-or-missing",
     "cancel_local_video_pick": "(Int)->Unit indirect-or-missing",
@@ -142,6 +143,7 @@
     "favorites_vault_result": "(Int)->String direct",
     "favorites_vault_save": "(String,String)->Boolean direct",
     "finish_app": "(Boolean)->Unit indirect-or-missing",
+    "forget_decor_stereo": "(String)->Unit indirect-or-missing",
     "freeze_mpv_pair": "(Int,Long,Int)->Boolean indirect-or-missing",
     "gaze_pinch_state": "()->Int indirect-or-missing",
     "get_mpv_layer_thumbnail_state": "(Int)->String indirect-or-missing",
@@ -186,11 +188,11 @@
     "local_thumbnail_request": "(String)->Int direct",
     "local_thumbnail_state": "(Int)->String direct",
     "local_thumbnail_take": "(Int)->ByteArray direct",
-    "media_artwork_frame": "(Int)->String indirect-or-missing",
-    "media_artwork_pixels": "(Int,Long)->ByteArray indirect-or-missing",
-    "media_artwork_start": "(String,Int)->Int indirect-or-missing",
-    "media_artwork_stop": "(Int)->Unit indirect-or-missing",
-    "media_artwork_upload": "(Int,Long,Int)->Boolean indirect-or-missing",
+    "media_artwork_frame": "(Int)->String direct",
+    "media_artwork_pixels": "(Int,Long)->ByteArray direct",
+    "media_artwork_start": "(String,Int)->Int direct",
+    "media_artwork_stop": "(Int)->Unit direct",
+    "media_artwork_upload": "(Int,Long,Int)->Boolean direct",
     "media_clipboard_text": "()->String direct",
     "media_cloud_browse": "(String,Boolean)->Int direct",
     "media_cloud_cancel": "(Int)->Unit direct",
@@ -362,6 +364,7 @@
     "request_capabilities": "()->Int indirect-or-missing",
     "request_controlled_probe": "(String,Int,Boolean,String)->Int indirect-or-missing",
     "request_controlled_status": "(Int)->Unit indirect-or-missing",
+    "request_decor_stereo": "(Int,String,String,Int,Double)->Boolean indirect-or-missing",
     "request_embedded_cover": "(String)->Int indirect-or-missing",
     "request_fisheye_readback": "(Int)->Unit indirect-or-missing",
     "request_lens_stereo_focus": "(Int,Boolean,FloatArray)->Boolean indirect-or-missing",
@@ -564,11 +567,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "af599749eee1650d63ed1bebe6764785569e7015",
-    "app/godot": "47eaddbccc6a03cb8eb91a00e6c235fda093edba",
-    "native": "8895db80cac7db1f861c945366f7c3e6a7ac9259",
-    "cloud/openlist": "f99a7b4505366b6d0513a559f79f895a89030f8e",
-    "tools/Build-Player.ps1": "06fea67ccbba3e63ed695d8929a7c639086ccfb5"
+    "android": "136bd4937e3798df5dbe37384e4a449167e4f8a5",
+    "app/godot": "b556e1a75f04b06a55a921158807b439129a66fd",
+    "native": "5b938b660b8900091542ff2e66762aa14f1e23a7",
+    "cloud/openlist": "82a216157d051b269568af97ef8722f0b6d4d3b3",
+    "tools/Build-Player.ps1": "03eff455f003128c3a916f65e8588c2ba596b7be"
   },
-  "version": "0.20.8"
+  "version": "0.20.9"
 }

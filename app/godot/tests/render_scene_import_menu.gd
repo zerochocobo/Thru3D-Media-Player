@@ -80,7 +80,7 @@ func _run() -> void:
 	menu.session_controls_provider = func(): return {"scene_move":"sit", "cinema_tilt":35, "passthrough_visible":true}
 	menu.refresh_session_controls()
 	menu._activate_footer(menu.FREE_MOVEMENT)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.refresh()
 		_check(menu._tilt_fields.sliders.has(menu.VIEW_TILT), "Tilt beside imported scene postures: " + language)

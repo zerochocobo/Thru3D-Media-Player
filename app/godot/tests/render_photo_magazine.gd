@@ -51,7 +51,7 @@ func run() -> void:
 		quit(0 if failures.is_empty() else 1)
 		return
 	await render_stereo_spread(view, camera)
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for scene in ["wall","layouts","rows","background-actions","background-actions-saving","background-actions-set","background-actions-error","magazine","archive","reading-order","magazine-rtl","magazine-depth","magazine-portrait","failed"]:
 			var state := {"has_image":scene != "failed","count":168,"index":16,"title":"Magazine / 017.png", "layout":4 if scene in ["magazine","archive","reading-order","magazine-rtl","magazine-depth","magazine-portrait"] else 2,
@@ -204,7 +204,7 @@ func render_inline_controls(view: SubViewport, camera: Camera3D, photo: Node3D) 
 	var controls := preload("res://scripts/photo_magazine_controls.gd").new()
 	host.add_child(controls); controls.setup(host); controls.set_process(false)
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE; camera.fov = 55; camera.position = Vector3(0,-.2,4)
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for variant in ["normal","large","far","rotated"]:
 			camera.position.z = 5.2 if variant == "rotated" else 4.0

@@ -99,7 +99,7 @@ func _run() -> void:
 		observations.append({"direction":(pose.origin-pair.target).normalized(),"evidence":pair.evidence})
 	var snapshot := sample.preview()
 	var model := sample.finish(36000)
-	for locale in ["zh","zh_Hant","ja","en"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		Palette.use("default" if locale in ["zh","en"] else "pearl")
 		camera.rotation.x = 0.0 # The ruler's toolbar sits above the working area.

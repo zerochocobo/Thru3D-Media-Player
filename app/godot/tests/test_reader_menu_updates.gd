@@ -17,7 +17,7 @@ func run() -> void:
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
 	var camera := Camera3D.new(); camera.position = Vector3(-0.12, 0, 2.2); camera.fov = 50; viewport.add_child(camera)
 	var library := Library.new(); viewport.add_child(library); library.visible = true; library.set_process(false)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for selected in [false, true]:
 			library.section = Library.Section.WEB if selected else Library.Section.RECENT; library.refresh()
@@ -36,7 +36,7 @@ func run() -> void:
 				await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 				viewport.get_texture().get_image().save_png(output.path_join(language + "-browser-" + str(selected) + ".png"))
 	library.free()
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var settings := Settings.new(); var state := settings.snapshot([])
 		state.merge({"comic_supported": true, "has_image": true})

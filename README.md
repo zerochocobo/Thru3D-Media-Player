@@ -6,14 +6,14 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.8** · Android versionCode **186**
+**0.20.9** · Android versionCode **188**
 
 | Target | Start here | Source |
 | --- | --- | --- |
 | Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
 | Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
 
-The Windows beta plays stereo video and opens web pages in WebView2. Browse local films and series by poster, search for subtitles, or read PDF files and comics. The [PCVR source update](CHANGELOG.md#windows-pcvr-beta) includes work from later 0.20.7 builds. The latest packaged Windows beta is 0.20.7.
+The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -21,8 +21,10 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Standalone headset features
 
-- Switch between Classic and **Modern (Beta)** in Settings → Display → UI layout. Classic is the default. In Modern, hover over the source icons to see labels and choose which controls appear on the playback toolbar.
-- Play original Insta360 **.insv** files from the X5, X6, ONE X and ONE RS 1-Inch locally or over the network. For two-file recordings, keep both lenses in the same folder. The player stitches up to 8K 360° video during playback. Horizon leveling and stabilization are on by default. A matching .lrv preview can help when the headset cannot decode both streams.
+- Switch between Classic and **Modern (Beta)** in Settings → Display → UI layout. Classic is the default. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback toolbar, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
+- Configure **Automatic mode matching** in Settings → Video. Filename matching and frame analysis are on by default. Aspect ratio guessing is optional. Recheck the video during playback if the opening was inconclusive. Your manual selection takes priority.
+- View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096 when memory allows. Crop scene decorations and soften their edges without changing the original file. Convert opaque pictures to stereo with 10%–200% strength, saved per scene.
+- Play original Insta360 **.insv** files from the X5, X6, ONE X and ONE RS 1-Inch locally or over the network. For two-file recordings, keep both lenses in the same folder. The player stitches up to 8K 360° video during playback. Horizon leveling and stabilization are on by default. A matching .lrv preview can help when the headset cannot decode both streams. The player aligns nearby objects along the seam and balances the two lenses. Very close objects can still appear misaligned.
 - Play Dolby Vision Profile 7 FEL with dual-layer hardware decoding and enhancement-layer reconstruction for SDR output. Enabled by default on first-generation XR2 headsets. Verified on Quest 2, Quest 3 and PICO 4. Media details show FEL or MEL and enhancement-layer status.
 - Mirror VR video horizontally or vertically. The player remembers the choice for each video and swaps eyes automatically when mirroring horizontally to preserve stereo depth.
 - Adjust stereo size per binocular VR180 or fisheye video. Hold the right grip and move the stick horizontally, or assign a shortcut. Recenter immersive video to your current head pose.
@@ -253,7 +255,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Plex phone/computer pairing and original-file library playback.
 - Dolby Vision Profile 5 color handling on compatible hardware; no blanket profile, certification or native HDR claim.
 - Picture rotation, flat-screen distance/size/curvature and text subtitle sizing/position; subtitles remain upright when the picture rotates.
-- Controller ray/trigger selection and hand interaction; English, Chinese and Japanese UI.
+- Use a controller ray and trigger or hand tracking. The interface follows the system language and supports English, Simplified and Traditional Chinese, Japanese, Spanish, Korean and German. Spanish, Korean and German use English for release notes.
 - Persistent timestamp bookmarks, source-frame previews for recent playback, and paged media navigation.
 - Rendered hands/controllers and display-quality controls, including sharpness and flat-screen adjustments.
 - VR-native account forms and in-app web login; speed-first and precise seek policies.

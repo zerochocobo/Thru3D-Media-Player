@@ -6,7 +6,7 @@ import shutil
 
 def apply(src):
     here = Path(__file__).parent
-    for name in ("pcvr_fill.h", "pcvr_page.h", "photo_depth.h", "photo_rotation.h", "near_foreground.h", "near_edge_fade.h"):
+    for name in ("pcvr_fill.h", "pcvr_page.h", "pcvr_share.h", "pcvr_focus.h", "photo_depth.h", "photo_rotation.h", "near_foreground.h", "near_edge_fade.h"):
         shutil.copyfile(here / name, src / name)
     bridge = (here / "render_bridge.cpp").read_text(encoding="utf8")
 
@@ -57,6 +57,7 @@ vec4 colour(float x) {""")
     draw = draw.replace("if (!ease_frame_oes)", "if (!ease_edges_2d)")
     draw = re.sub(r"^.*(?:program\(\(std::string\(warp_frame_oes|glInvalidateFramebuffer|(?:map|frame)_timer\.).*\n", "", draw, flags=re.M)
     draw = re.sub(r"slot.decoder_texture \? ease_\w+_oes : ", "", draw)
+    draw = once(draw, "curved_near(slot.near)", "curved_already ? slot.near : curved_near(slot.near)")
     draw = draw.replace("warp_maps++;", "").replace("const auto bind = []", "const auto bind = [this]")
     draw = once(draw, 'glUniform1i(glGetUniformLocation(prog, "window"), 4);',
                 """glUniform1i(glGetUniformLocation(prog, "window"), 4);

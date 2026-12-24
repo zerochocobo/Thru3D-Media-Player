@@ -66,7 +66,7 @@ func render_menu(output: String) -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	viewport.add_child(menu); menu.set_process(false); menu.position = Vector3(0, -0.22, -1.4)
 	menu.visible = true; menu._mode_open = true
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for geometry in ([0, 1, 2, 3] if language == "zh" else [1]):
 			state.geometry = geometry; menu.refresh()

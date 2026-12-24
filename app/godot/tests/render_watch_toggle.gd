@@ -52,7 +52,7 @@ func _run() -> void:
 	library.settings_provider = func(): return {"watch_color": "violet"}
 	camera.add_child(library); library.set_process(false); library.visible = true
 	library.section = library.Section.SETTINGS; library.tab = library.DISPLAY_TAB
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		library.I18n.use(language); library.refresh()
 		library._set_scroll(library._max_scroll())
 		await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw

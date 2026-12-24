@@ -14,7 +14,7 @@ func run() -> void:
 	var platform := SearchTest.Platform.new(); var menu := Menu.new(); camera.add_child(menu)
 	menu.attach_platform(platform); menu.toggle(); menu._activate(Menu.NAV_BASE + Menu.Section.CLOUD)
 	platform.browse_reply(1); menu._choose(menu.rows[0]); platform.browse_reply(2)
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.cloud_search.scopes = ["current", "tree", "all"]; menu.cloud_search.open()
 		menu.cloud_search._set_draft("旅行"); menu.refresh()
 		await shot(viewport, menu, output.path_join(language + "-input.png"))
@@ -29,7 +29,7 @@ func run() -> void:
 		await shot(viewport, menu, output.path_join(language + "-current-only.png"))
 		menu.cloud_search.close()
 	menu.section = Menu.Section.MEDIA_SERVER
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for purpose in ["search", "save"]:
 			menu.server_browser.keyboard = purpose; menu.server_browser.text = "旅行电影 / 日本語"

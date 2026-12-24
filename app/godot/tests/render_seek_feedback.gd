@@ -32,7 +32,7 @@ func run() -> void:
 	var subtitle := Label3D.new(); subtitle.font = preload("res://scripts/ray_menu.gd").ui_font()
 	subtitle.font_size = 32; subtitle.pixel_size = 0.0008; subtitle.position = Vector3(0, -0.28, -1.2)
 	camera.add_child(subtitle)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for placement in ["flat", "immersive", "waiting", "controls", "fade", "hours", "subtitle"]:
 			camera.rotation.x = deg_to_rad(65.0) if placement == "immersive" else 0.0

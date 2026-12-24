@@ -15,7 +15,7 @@ func run() -> void:
 	menu.web_browser.open("https://www.bilibili.com/video/BV1234567890/")
 	var browser: RefCounted = menu.web_browser
 	browser.cinema_provider = func(): return {"position":[0,3,-12], "width":10.0, "height":5.625}
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for beta in [false, true]:
 			for count in [1, 4]:

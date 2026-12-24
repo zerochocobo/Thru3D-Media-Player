@@ -67,7 +67,7 @@ func _run() -> void:
 		return
 	check(not video.narration.enabled,"Narration starts off")
 	video.subtitles.select(1)
-	for locale in ["en", "zh", "zh_Hant", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		video.narration.memory = video.NarrationSettings.Memory.new(narration_path + "-" + locale)
 		video.narration.load_settings(ConfigFile.new())
@@ -215,7 +215,7 @@ func _run() -> void:
 	check(menu.choices.targets.values().any(func(item): return item.get("key", "") == "narration_language"),"Off retains the reading language for configuration before startup")
 	var off_target: int = menu.choices.targets.keys().filter(func(target): return menu.choices.targets[target].get("key", "") == "narration_enabled")[0]
 	check(menu.choices.targets[off_target].get("row",false),"Off keeps the shared switch row")
-	for locale in ["zh","zh_Hant","ja","en"]:
+	for locale in I18n.ids():
 		I18n.use(locale);menu.refresh();check(not button(menu,menu.SUBTITLE_CLOSE).is_empty(),"Subtitle panel draws " + locale)
 	_test_per_video(main, video, host, narration_path + "-scope")
 	_test_shortcut(main, video, host, narration_path + "-shortcut")

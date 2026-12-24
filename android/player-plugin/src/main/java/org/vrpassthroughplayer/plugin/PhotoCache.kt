@@ -10,7 +10,7 @@ internal object PhotoCache {
     private val photoNames = listOf("photos", "photo-preloads", "photo-gallery", "pip-images")
     private val readingNames = listOf("comic-pages", "pdf-pages", "pdf-sources", "book-pages")
     // Kept between runs: the user's cache cleanup and its size count include them, the cleanup at start does not.
-    private val lasting = listOf(PhotoDepthStore.NAME)
+    private val lasting = listOf(PhotoDepthStore.NAME, DecorStereoStore.NAME)
     private val lastingReading = listOf("book-layouts")
 
     private fun directories(category: String, leftovers: Boolean = false): List<String> = when (category) {

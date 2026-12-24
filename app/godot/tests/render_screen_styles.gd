@@ -44,7 +44,7 @@ func _reflection_pages() -> void:
 	for layout in ["classic","modern"]:
 		prefs.layout = layout
 		prefs.apply_theme(ConfigFile.new())
-		for locale in ["zh","zh_Hant","ja","en"]:
+		for locale in I18n.ids():
 			I18n.use(locale)
 			for id in fixtures:
 				state.clear()
@@ -88,7 +88,7 @@ func run() -> void:
 	menu._activate(menu.styles.CARD+2)
 	await save("pc-zh")
 	menu._activate(menu.styles.TARGET)
-	for locale in ["zh","en","ja","zh_Hant"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		var ui := menu.styles
 		menu._activate(ui.TAB)

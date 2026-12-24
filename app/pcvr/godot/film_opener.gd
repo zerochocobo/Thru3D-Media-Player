@@ -1,6 +1,7 @@
 extends RefCounted
 ## Reads the headers of a local film and starts its decoder on a worker, so the picture never stops for it.
 const OpenFailure := preload("res://pcvr/open_failure.gd")
+const Recording := preload("res://pcvr/recording.gd")
 var facts := {} # why the last film did not open
 var _serial := 0
 var _current := 0
@@ -18,8 +19,8 @@ func open(path: String, stream: Object, audio: int, done: Callable) -> int:
 
 func _work(id: int, path: String, stream: Object, audio: int, gpu: bool, done: Callable) -> void:
 	var why := {}
-	if not stream.prepare_source(path,"","",audio,gpu,""):
-		why = stream.get_open_failure()
+	if not (stream.prepare_source("",path,"",audio,gpu,"") if path.begins_with("pcvr-feed://") else Recording.open_file(stream,path,audio,gpu)):
+		why = Recording.failure(stream)
 		if why.get("kind")=="format": why.incomplete = OpenFailure.incomplete(path)
 		stream = null
 	_ready.call_deferred(id,stream,why,done)

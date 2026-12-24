@@ -466,7 +466,7 @@ func _run() -> void:
 		"The next frame asks for the fallback size directly instead of retrying 8192")
 	check(video.picture_quality_blocker() == "chroma" and Menu.PICTURE_QUALITY_BLOCKERS.has("chroma"),
 		"Picture quality names ChromaKey, not AI portrait passthrough, as what keeps it off")
-	for lang in ["zh", "zh_Hant", "ja"]:
+	for lang in I18n.translated_ids():
 		I18n.use(lang)
 		var text: String = Menu.PICTURE_QUALITY_BLOCKERS.chroma
 		check(I18n.t(text) != text, "ChromaKey picture quality blocker is translated in " + lang)
@@ -588,7 +588,7 @@ func _run() -> void:
 	menu.toggle()
 	video.open_local(flat_uri, "studio_green_2d.mp4", 0, true)
 	_bind_mock_frame(video, video.media.session_id, 30)
-	for lang in ["en", "zh", "zh_Hant", "ja"]:
+	for lang in I18n.ids():
 		I18n.use(lang)
 		for proj in [0, 1, 2, 3]:
 			video.set_projection(proj)

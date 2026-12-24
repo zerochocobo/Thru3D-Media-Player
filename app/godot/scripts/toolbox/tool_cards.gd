@@ -26,7 +26,7 @@ static func draw(menu) -> void:
 		card(menu, BASE + index, item, center, false, place.z)
 
 static func card(menu, target: int, item: Dictionary, center: Vector2, compact := false, width := 0.434) -> void:
-	menu._button(target, menu.I18n.t(item.title), center, COMPACT_SIZE if compact else Vector2(width, 0.42))
+	menu._button(target, menu.I18n.t(item.title), center, Vector2(width, COMPACT_SIZE.y) if compact else Vector2(width, 0.42))
 	var button: Dictionary = menu._buttons.back()
 	button.caption_grown = true
 	var title: Label3D = button.node.get_child(0)
@@ -40,5 +40,5 @@ static func card(menu, target: int, item: Dictionary, center: Vector2, compact :
 		badge.modulate = menu.ACCENT
 	var detail: Label3D = menu._label(menu.I18n.t(item.detail), Vector3(0, -0.086 if compact else -0.10, 0.004), menu.TEXT_BODY, button.node)
 	detail.modulate = menu.MUTED.lerp(button.foreground, 0.32)
-	detail.width = (0.39 if compact else width - 0.044) / detail.pixel_size
+	detail.width = (width - (0.024 if compact else 0.044)) / detail.pixel_size
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

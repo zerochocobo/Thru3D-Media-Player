@@ -19,7 +19,7 @@ func _run() -> void:
 	var menu := Menu.new()
 	menu.state_provider=func(): return state
 	camera.add_child(menu);menu.position.y=-0.35;menu.toggle();menu.set_process(false)
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for view in ["chinese","english","unknown","hidden","loading","preparing","preview","sample-playing","failed"]:
 			state.narration_resolved_language="" if view=="unknown" else ("zh" if view in ["chinese","loading","preparing","preview","failed"] else "en")

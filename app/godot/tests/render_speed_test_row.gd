@@ -13,7 +13,7 @@ func run() -> void:
 	var menu := Menu.new(); camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.platform = Host.new()
 	menu.section = Menu.Section.SETTINGS
-	for lang in ["zh", "zh_Hant", "en", "ja"]:
+	for lang in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(lang)
 		for name in ["default", "browser", "playback", "advanced"]:
 			menu.platform.config.merge({"browser_mode": "default" if name == "default" else "manual",

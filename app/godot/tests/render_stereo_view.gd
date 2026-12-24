@@ -276,7 +276,7 @@ func _menus() -> void:
 	camera.add_child(menu)
 	menu.position = Vector3(0, -0.25, -1.8)
 	menu.toggle(); menu.section = 1; menu._adjustment = "stereo_view"
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for selected in [0, 1, 2]:
 			state.viewing_eye = selected
@@ -295,7 +295,7 @@ func _menus() -> void:
 	state.spatial_fov_available = true
 	state.viewing_eye = 0
 	state.mirror_axes = Vector2i.ONE
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for popup in ["stereo_view", "screen"]:
 			menu._adjustment = popup; menu.refresh()
@@ -316,7 +316,7 @@ func _menus() -> void:
 	menu._expanded_screen_group = Menu.VR_ORIENTATION_GROUP
 	for layout in ["classic", "modern"]:
 		menu.ui_prefs.layout = layout
-		for language in ["en", "zh", "zh_Hant", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			menu.refresh()
 			await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw

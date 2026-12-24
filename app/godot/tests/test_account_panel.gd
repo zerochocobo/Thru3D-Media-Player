@@ -165,7 +165,7 @@ func _run() -> void:
 	check(not privacy.cache_allowed(private_uri) and not privacy.persist_allowed(private_uri) and not privacy.record_allowed(private_uri), "No history or disk cache for hidden videos")
 	panel.open("cloud")
 	var original_locale: String = menu.I18n.choice
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(locale); menu.refresh()
 		for provider in ["bitqiu", "mobile139"]:
 			check(not menu.rows.any(func(row): return row.get("account_provider") == provider) and not menu.text_snapshot().contains(panel.provider_name(provider)), provider + " is hidden in " + locale)

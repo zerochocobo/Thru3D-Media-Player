@@ -61,6 +61,30 @@ func play(uri: String) -> void:
 	player.close_video()
 	await process_frame
 
+func search(cloud: String,folder: Dictionary) -> void:
+	var path := "/"+cloud+"/sub"
+	check(folder.get("search_scopes")==["current"] and net._public("cloud")[0].search_scopes==["current"],"WebDAV offers a search")
+	var found := await wait_result(net.media_cloud_search(path,"CLIP","current","all","",false))
+	check(found.get("source")=="cloud_search" and found.get("query")=="CLIP" and found.get("entries",[]).size()==1 and found.next_cursor=="","Search one folder")
+	if found.get("entries",[]).size()==1:
+		var row: Dictionary = found.entries[0]
+		check(row.relative_path=="/sub/"+row.title and row.search_path==path,"Where it is")
+		var opened := await wait_result(net.media_cloud_search_resolve(path,row.search_token))
+		check(opened.get("source")=="cloud_search_resolve" and opened.token==row.search_token and opened.entry.uri==folder.entries[0].uri and opened.entry.has("sort_orders"),"Open what was found")
+	found = await wait_result(net.media_cloud_search(path,"o","current","image","",false))
+	check(found.get("entries",[]).size()==1 and found.entries[0].kind=="image","Pictures only")
+	check(net.media_cloud_search(path,"o","tree","all","",false)==0 and net.media_cloud_search(path," ","current","all","",false)==0,"Nothing else to search")
+	var stale := net.media_cloud_search_resolve(path,"gone:0")
+	while not responses.has(stale): await process_frame
+	check(responses[stale].state=="error" and responses[stale].token=="gone:0","An old result")
+	var many := []
+	for i in 60: many.append({"id":path+"/Part %d.mp4"%i,"title":"Part %d.mp4"%i,"container":false,"kind":"video","uri":"cloud://x"})
+	var q := {"path":path,"scope":"current","kind":"video","cursor":"","query":"part"}
+	var rows := net.Cloud.dav_matches(many,"part","video")
+	var first := net.Cloud.dav_search_page(q,rows,"k",0)
+	check(first.entries.size()==48 and first.next_cursor=="k:48" and first.entries[2].title=="Part 2.mp4","First 48")
+	check(net.Cloud.dav_search_page(q,rows,"k",48).entries.size()==12 and net.Cloud.dav_search_page(q,rows,"k",48).next_cursor=="","The rest")
+
 func moves() -> void:
 	var sandbox := ProjectSettings.globalize_path("user://move-"+net._id()).replace("\\","/").simplify_path()
 	var destination := sandbox+"/target"
@@ -267,6 +291,7 @@ func run() -> void:
 		var listing := await wait_result(net.media_cloud_browse("/" + cloud,false))
 		check(listing.get("entries",[]).size() == 1 and listing.entries[0].container,"Depth and origin")
 		var folder := await wait_result(net.media_cloud_browse("/" + cloud + "/sub",false))
+		await search(cloud,folder)
 		if not folder.get("entries",[]).is_empty():
 			var uri: String = folder.entries[0].uri
 			check(uri.ends_with("clip%20%2B%20%2520.mp4"),"WebDAV name encoding")

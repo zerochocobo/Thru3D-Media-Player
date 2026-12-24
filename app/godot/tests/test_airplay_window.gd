@@ -73,7 +73,7 @@ func ray_to(window: Node3D, point: Vector2) -> Array:
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var previous_language: String = I18n.language
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.language = language
 		var off: PackedStringArray = CastPanel.receiver_tooltip({"enabled": false}).split("\n")
 		check(off[0] == "DLNA: " + I18n.t("Off") and off[1] == "AirPlay: " + I18n.t("Off"), "Both off states precede instructions in " + language)

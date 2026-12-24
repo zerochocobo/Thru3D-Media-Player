@@ -90,7 +90,7 @@ func _menu() -> void:
 	menu.refresh()
 	check(chosen.call(0) and not chosen.call(2), "Stopped for the load, the row shows off")
 	check(option.call(2).enabled and menu._tips[option.call(2).target] == Menu.PICTURE_UPSCALE_STOPPED, "and stays open to try again, saying why")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		check(I18n.t(Menu.PICTURE_UPSCALE_STOPPED) != Menu.PICTURE_UPSCALE_STOPPED, language + " has the stopped hint")
 	I18n.use("en")

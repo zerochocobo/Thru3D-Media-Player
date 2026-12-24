@@ -221,8 +221,8 @@ func draw(layout: RefCounted, top: float) -> float:
 	var menu: Node = browser.menu
 	var height: float = 0.68 + layout.SECTION_GAP
 	var node: Node3D = layout._section("episodes", top, height)
-	var left: float = layout.LEFT
-	var right: float = layout.RIGHT
+	var left: float = layout.edge_left()
+	var right: float = layout.edge_right()
 	var centre := (left + right) / 2
 	var page := int(group.page)
 	var pages := _page(int(group.last))

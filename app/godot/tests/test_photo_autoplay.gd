@@ -272,7 +272,7 @@ func controls_checks(photo: Node3D) -> void:
 	var restored:=Photo.new();restored.restore_view_settings(saved)
 	check(restored.autoplay.interval==11 and not restored.autoplay.enabled,"Only interval persists; viewing never auto-starts after restart");restored.free()
 	menu._activate(11); menu._activate(Menu.PHOTO_BROWSE_GROUP)
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language);menu.section=1;menu.refresh()
 		var sliders: Array=menu.choices.targets.values().filter(func(item):return item.get("key")=="autoplay_interval" and item.get("kind")=="slider")
 		check(sliders.size()==1,"Image settings provide the interval slider in "+language)

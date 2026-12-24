@@ -42,19 +42,8 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
-def prepare():
-    archive = CACHE / "openlist.zip"
-    if digest(archive) != PIN:
-        raise ValueError("Review pinned OpenList distribution")
-    for name in ("gocache", "gotmp"):
-        safe(OUT / name).mkdir(parents=True,exist_ok=True)
-    work = safe(OUT / ("try-" + uuid.uuid4().hex[:9]))
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(work)
-    source = work / ("OpenList-" + REV)
-    for patch in PATCHES:
-        command(["git", "apply", "--no-index", "--whitespace=nowarn", "--directory=" +
-                 source.relative_to(ROOT).as_posix(), str(patch)])
+def adapt(source):
+    """The shared drive sources with what Windows needs changed. May run again over the same tree."""
     for adapter in sorted(ADAPTERS.rglob("*.go")):
         if adapter.parent == ADAPTERS:
             dest = source / "cloudcore"
@@ -62,17 +51,10 @@ def prepare():
             dest = source / ("pkg" if adapter.parent.name == "gowebdav" else "drivers") / adapter.parent.name
         dest.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(adapter, dest / adapter.name)
-    replace(source / "internal/model/storage.go", 'json:"addition" gorm:"type:text"',
-            'json:"addition" gorm:"type:text;serializer:vrpp_secret"')
     # Only the disposable Windows driver can recover an interrupted private
     # session. An empty in-memory view after a restart does not prove show=0.
     replace(source / "drivers/115/player_private.go", 'return fail(d.lockHidden(ctx))',
             'if id == "pcvr-relock" { d.privateDirty = true }\n\t\treturn fail(d.lockHidden(ctx))')
-    public = source / "public/dist"
-    public.mkdir(exist_ok=True)
-    (public / "index.html").write_text("<!doctype html><title>Thru3D</title>",encoding="ascii")
-    command(["pwsh","-NoProfile","-File",str(ZIP),"-Source",str(source),"-Go",str(GO),
-             "-ModuleCache",str(CACHE / "modules")])
     # This private build never owns a scratch directory. Never run a recursive
     # OpenList cleanup in a directory containing the executable or user files.
     core = source / "cloudcore/cloudcore.go"
@@ -86,7 +68,7 @@ def prepare():
     # Keep comicIndex, listing, page validation and codecs from Cloudcore.
     # Adapt only the source and result buffer for an isolated read-only process.
     comic = source / "cloudcore/comic_archive.go"
-    replace(comic, "type comicSource struct {", "type comicSource struct {\n\twindowsFile *os.File")
+    replace(comic, "type comicSource struct {", "type comicSource struct {\n\twindowsFile io.ReaderAt")
     replace(comic, "type comicSession struct {", "type comicSession struct {\n\twindowsPage []byte")
     replace(comic, "s.lastRead = time.Now()\n\treq, _ := http.NewRequestWithContext", """s.lastRead = time.Now()
     if s.windowsFile != nil {
@@ -100,7 +82,32 @@ def prepare():
         return "",nil
     }
     filename := filepath.Join(c.dir,""")
+    # The caller names its own temporary file. A name of a drive may not exist on Windows.
+    replace(source / "cloudcore/cloud_upload.go", "filepath.Base(src.local) != t.Name || ", "")
     shutil.copyfile(WINDOWS / "core/windows_pages.go", source / "cloudcore/windows_pages.go")
+
+
+def prepare():
+    archive = CACHE / "openlist.zip"
+    if digest(archive) != PIN:
+        raise ValueError("Review pinned OpenList distribution")
+    for name in ("gocache", "gotmp"):
+        safe(OUT / name).mkdir(parents=True,exist_ok=True)
+    work = safe(OUT / ("try-" + uuid.uuid4().hex[:9]))
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(work)
+    source = work / ("OpenList-" + REV)
+    for patch in PATCHES:
+        command(["git", "apply", "--no-index", "--whitespace=nowarn", "--directory=" +
+                 source.relative_to(ROOT).as_posix(), str(patch)])
+    replace(source / "internal/model/storage.go", 'json:"addition" gorm:"type:text"',
+            'json:"addition" gorm:"type:text;serializer:vrpp_secret"')
+    adapt(source)
+    public = source / "public/dist"
+    public.mkdir(exist_ok=True)
+    (public / "index.html").write_text("<!doctype html><title>Thru3D</title>",encoding="ascii")
+    command(["pwsh","-NoProfile","-File",str(ZIP),"-Source",str(source),"-Go",str(GO),
+             "-ModuleCache",str(CACHE / "modules")])
     return source
 
 

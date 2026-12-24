@@ -16,6 +16,9 @@
 #endif
 #include "gdextension_interface.h"
 #include "layer_extensions.h"
+#ifdef __ANDROID__
+#include "../gaussian/gd_binding.h"
+#endif
 
 #ifdef _WIN32
 #define THRU3D_EXPORT __declspec(dllexport)
@@ -313,6 +316,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
 #ifndef __ANDROID__
     (void)level;
     return;
+#else
+    if (level == GDEXTENSION_INITIALIZATION_SCENE) thru::gs::register_model(yvr::get_proc, library);
 #endif
     if (level != GDEXTENSION_INITIALIZATION_CORE) return;
     yvr::initialize();
@@ -341,7 +346,13 @@ void initialize(void*, GDExtensionInitializationLevel level) {
     if (wrapper && bind) ptrcall(bind, wrapper, nullptr, nullptr);
 }
 
-void deinitialize(void*, GDExtensionInitializationLevel) {}
+void deinitialize(void*, GDExtensionInitializationLevel level) {
+#ifdef __ANDROID__
+    if (level == GDEXTENSION_INITIALIZATION_SCENE) thru::gs::unregister_model();
+#else
+    (void)level;
+#endif
+}
 
 template <typename T>
 bool load(GDExtensionInterfaceGetProcAddress get, T& function, const char* symbol) {

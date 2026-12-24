@@ -121,8 +121,9 @@ func stored(web: Object) -> Dictionary:
 var changes := 0
 var last_tick := -1
 
-func _probe_tick(image: Image) -> void:
-	var tick := image.get_pixel(image.get_width()*98/100,image.get_height()*98/100).to_rgba32()
+func _probe_tick() -> void:
+	var web: Object = files.pc_web
+	var tick: int = web.page_image(Rect2i(Vector2i(web.frame.get_size()*0.98),Vector2i.ONE)).get_pixel(0,0).to_rgba32()
 	if last_tick>=0 and last_tick!=tick: changes+=1
 	last_tick = tick
 
@@ -131,7 +132,7 @@ func run() -> void:
 	var marker := Image.create(4,4,false,Image.FORMAT_RGBA8)
 	var packet := {"success":true,"surface":1,"window":2,"pixel_width":4,"pixel_height":4,
 		"state":{"loading":false,"tab_id":1,"navigation":23}}
-	var previous := {"image":marker,"hwnd":2,"epoch":1,"tab":1,"nav":22}
+	var previous := {"image":marker,"ticket":0,"size":Vector2i(4,4),"hwnd":2,"epoch":1,"tab":1,"nav":22}
 	guard.pending = previous
 	guard.confirm(packet)
 	check(not packet.has("image") and guard.pending.is_empty(),"Reject pixels pulled during navigation")

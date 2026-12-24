@@ -39,6 +39,8 @@ static class Launcher {
         bool created;
         using (var instance = new System.Threading.Mutex(false, @"Local\Thru3D-PCVR-" + token, out created)) {
             if (!created) {
+                // Starting it again while it says that no headset answered means: try again.
+                if (args.Length == 0 && XrRuntime.Release(Path.Combine(home, "user_data"))) return 0;
                 MessageBox.Show(Local("Thru3D is already running in this folder.", "此目录的播放器已启动。",
                 "此資料夾的播放器已啟動。", "このフォルダーのプレーヤーは既に起動しています。"), "Thru3D");
                 return 4;
@@ -112,10 +114,13 @@ static class Launcher {
         // Godot appends "user_data". Keep every existing profile at its original path.
         Environment.SetEnvironmentVariable("APPDATA", home);
         Environment.SetEnvironmentVariable("LOCALAPPDATA", data);
-        var command = new StringBuilder(Quote(exe));
-        foreach (string arg in args) command.Append(' ').Append(Quote(arg));
         try {
-            return PlayerJob.Run(exe, command, runtime);
+            return XrRuntime.Run(data, () => {
+                // Windows may write into the command line, so each start gets its own.
+                var command = new StringBuilder(Quote(exe));
+                foreach (string arg in args) command.Append(' ').Append(Quote(arg));
+                return PlayerJob.Run(exe, command, runtime);
+            });
         } catch (Win32Exception error) {
             MessageBox.Show(Local("Could not start the managed player.", "无法启动播放器进程组。",
                 "無法啟動播放器處理程序群組。", "プレーヤーを起動できませんでした。") + "\nWindows " + error.NativeErrorCode, "Thru3D");

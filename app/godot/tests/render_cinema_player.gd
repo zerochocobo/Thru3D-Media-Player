@@ -133,7 +133,7 @@ func _run() -> void:
 		await _shot("01-GT-curve-%d-front-left" % roundi(level * 100))
 	main._on_player_setting("screen_curve", 0.0)
 	main.xr_origin.global_transform = rig_before; main.xr_camera.transform = tracked_before
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		_close_menus(); main._show_player_menu()
 		if language == "zh":

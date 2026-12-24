@@ -364,7 +364,7 @@ func _menu() -> void:
 	state.picture_quality = false
 	menu.refresh()
 	check(not shown.call().enabled and menu._tips[shown.call().target] == Menu.PICTURE_LOCKED_HINT, "The row waits for the mode")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		for text in ["Frame interpolation (Beta)", Menu.PICTURE_INTERPOLATION_HINT, Menu.PICTURE_INTERPOLATION_STOPPED] + Menu.PICTURE_INTERPOLATION_BLOCKERS.values():
 			check(I18n.t(text) != text, "%s has a translation for: %s" % [language, text.left(40)])

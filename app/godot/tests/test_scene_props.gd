@@ -142,6 +142,12 @@ func _run() -> void:
 	props.head_source = func() -> Variant: return head
 	props._point()
 	_check(props.hinted() == item and props._hint.global_position.y > node.global_position.y, "What the stick does shows over the prop pointed at")
+	props.active = false
+	for frame in 3: props._point()
+	_check(props.hovered("right_hand").is_empty() and not props._halo.visible and props.hinted().is_empty(), "Leaving decoration clears the hover, highlight and hint")
+	props.active = true
+	props._point()
+	_check(props.hovered("right_hand") == item and props._halo.visible and props.hinted() == item, "Returning to decoration restores targeting without moving the ray")
 	var move_hint: Texture2D = (props._hint.mesh.material as StandardMaterial3D).albedo_texture
 	_check(move_hint != null and move_hint.get_width() > 2 * move_hint.get_height(), "as two pictures side by side, and the key that changes them")
 	rays["left_hand"] = [stand, Vector3.LEFT]

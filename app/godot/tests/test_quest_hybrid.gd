@@ -13,6 +13,10 @@ class Bridge extends RefCounted:
 	var film := ""
 	var returned := ""
 	func switch_mode(value: String) -> void: calls += 1; film = value
+	var questions := 0
+	var silent := false # the window has not answered yet
+	func ask_window() -> void: questions += 1
+	func asking() -> bool: return silent
 	func take_film() -> String:
 		var value := returned
 		returned = ""
@@ -39,7 +43,22 @@ class Video extends RefCounted:
 		func save_progress(uri: String, position: int, duration: int, ended: bool, force: bool) -> bool:
 			saved = [uri, position, duration, ended, force]
 			return true
+	class Subtitles extends RefCounted:
+		var requested_track := 0
+		var requested_delay := 0.0
 	signal changed
+	var subtitles := Subtitles.new()
+	var subtitle_auto_load := true
+	var track_preferences := {"subtitle_language": "ja", "subtitle_language_second": "zh"}
+	var _subtitle_auto_pending := true
+	var _track_restore := {}
+	var _subtitle_load_request := 0
+	var refuse_subtitle := false
+	func set_subtitle_track(id: int) -> bool:
+		if refuse_subtitle: return false
+		log.append(["subtitle", id]); return true
+	func select_subtitle_file(name: String) -> bool: log.append(["file", name]); return true
+	func select_subtitle_uri(uri: String) -> bool: log.append(["address", uri]); return true
 	var media := Media.new()
 	var control := Clock.new()
 	var vr_passthrough := Off.new()
@@ -60,10 +79,17 @@ class Video extends RefCounted:
 	func stereo_layout() -> int: return layout
 	func checkpoint_playback() -> void: log.append("saved")
 	func pause_playback() -> void: requested_play = false; log.append("paused")
+	var depth_requested := false
+	var depth_strength := 0.5
+	var depth_position := 10.0
+	var depth_foreground := 0.0
+	func set_depth(on: bool) -> bool: depth_requested = on; log.append(["depth", on]); return true
 	var parked := false
 	var exact_start := false
 	func park() -> void: parked = true; log.append("parked")
-	func unpark(position: int, play: bool) -> void: parked = false; requested_play = play; log.append(["unpark", position, play])
+	func unpark(position: int, play: bool, depth: Variant = null) -> void:
+		if depth != null: depth_requested = depth
+		parked = false; requested_play = play; log.append(["unpark", position, play])
 	func seek_absolute(position: int, mode: String) -> bool: log.append([position, mode]); return true
 	func _set_backend_playing(_id: int, playing: bool) -> void: log.append(playing)
 
@@ -77,6 +103,13 @@ class Host extends Node:
 	var video_menu: Node3D
 	var focused := false
 	var opened := []
+	var xr_camera := XRCamera3D.new()
+	var layers := [OpenXRCompositionLayerQuad.new(), OpenXRCompositionLayerQuad.new()]
+	func _init() -> void:
+		xr_camera.cull_mask = 5
+		for node in [xr_camera] + layers: add_child(node)
+	func _depth_render_mode() -> String: return "stretch"
+	func _depth_backend() -> String: return "cpu"
 	var exact := false
 	func _input_focused() -> bool: return focused
 	func _on_library_chosen(uri: String, title: String) -> void: opened = [uri, title, video.resume_override.duplicate()]; exact = video.exact_start; video.requested_play = true
@@ -124,7 +157,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	for layout in ["classic", "modern"]:
 		bar.ui_prefs.layout = layout
 		bridge.calls = 0
-		for locale in ["zh", "zh_Hant", "ja", "en"]:
+		for locale in I18n.ids():
 			I18n.use(locale)
 			for eye in [false, true]:
 				session.eye_switch = eye
@@ -145,21 +178,29 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 			var toward: Vector3 = switch.node.global_position.normalized()
 			bar.press_pointer("right_hand", Vector3.ZERO, toward, true)
 			bar.release_pointer("right_hand", Vector3.ZERO, toward, true)
+			leave_dark(host, hybrid, bridge)
 			check(bridge.calls == 1 and video.log == ["saved", "paused", "parked"], "the film stops here once it moves")
 			host.focused = true
 			hybrid._process(0.1)
 			check(video.parked, "stays parked while leaving")
 			bridge.calls = 0
 			check(not hybrid.can_switch(bar), "no second switch before the film is back")
+			check(bridge.questions == 0, "the window is left alone while it opens")
 			host.focused = false; video.parked = false
 			var film: Dictionary = JSON.parse_string(bridge.film)
 			bridge.calls = 0
 			check(film.uri == video.local_uri and film.name == "a.mp4" and int(film.position_ms) == 61250 and film.playing and int(film.audio) == 2, "film carried")
+			check(film.depth == false and is_equal_approx(film.depth_view.strength, 0.5) and is_equal_approx(film.depth_view.convergence, 0.32)
+				and film.depth_view.stretch and film.depth_view.steady and film.depth_view.fade and int(film.depth_view.motion) == 3 and film.depth_view.cpu, "2D to 3D settings carried")
+			check(film.subtitle_rule.auto and film.subtitle_rule.order == ["ja", "zh"] and film.subtitle_rule.reading is String, "subtitle settings carried")
 	bridge.calls = 0
 	video.requested_play = true
 	for item in [[0, 0, false], [1, 1, false], [2, 2, false], [3, 1, true], [4, 2, true]]:
 		video.layout = item[0]
 		check(hybrid.playing_film().layout == item[1] and hybrid.playing_film().half == item[2], "3D layout %d" % item[0])
+		video.depth_requested = true
+		check(hybrid.playing_film().depth == (item[0] == 0), "2D to 3D of a flat film only")
+		video.depth_requested = false
 	video.swap_eyes = true
 	check(hybrid.playing_film().layout == 0, "exchanged eyes start flat")
 	video.swap_eyes = false; video.layout = 0
@@ -168,6 +209,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	video.media.frame_counter = 40; video.control.at = 61250
 	video.media.playback.details.audio_tracks[1].external = true
 	check(not hybrid.playing_film().has("audio"), "added sound stays")
+	check_subtitles_sent(video, hybrid)
 	for change in [["local_uri", "smb://nas/a.mp4"], ["local_uri", "file:///sdcard/a.ISO"], ["cast_token", 3], ["frame_sequential", true]]:
 		var before = video.get(change[0])
 		video.set(change[0], change[1])
@@ -181,28 +223,121 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	check(has(bar, bar.SWITCH_QUEST_MODE), "switch back with an ordinary film")
 	bar.quest_hybrid = null
 
+func check_subtitles_sent(video: Video, hybrid: Node) -> void:
+	var tracks := [{"id": 1.0, "external": false}, {"id": 2.0, "external": true, "title": "a.srt", "source_file": "a.srt", "encoding": "Big5"},
+		{"id": 3.0, "external": true, "title": "Found.srt", "source_uri": "substore://local/x.srt", "source_file": "x.srt"}, {"id": 4.0, "external": true}]
+	video.media.playback.details.subtitle_tracks = tracks
+	check(not hybrid.playing_film().has("subtitle"), "no subtitle yet: the window looks itself")
+	video._subtitle_auto_pending = false
+	check(hybrid.playing_film().subtitle == {"id": 0}, "switched off stays off")
+	video._track_restore = {"subtitle": {"id": 1}}
+	check(not hybrid.playing_film().has("subtitle"), "a remembered one still loading is not off")
+	video._track_restore = {}; video.subtitles.requested_delay = 1.5
+	for item in [[1, {"id": 1, "delay": 1.5}], [2, {"id": 2, "delay": 1.5, "source": "a.srt", "title": "a.srt", "encoding": "Big5"}],
+		[3, {"id": 3, "delay": 1.5, "source": "substore://local/x.srt", "title": "Found.srt", "encoding": "auto"}]]:
+		video.subtitles.requested_track = item[0]
+		check(hybrid.playing_film().subtitle == item[1], "subtitle %d carried" % item[0])
+	for id in [4, 9, -1]:
+		video.subtitles.requested_track = id
+		check(not hybrid.playing_film().has("subtitle"), "nameless subtitle %d" % id)
+	video.subtitles.requested_track = 0; video.subtitles.requested_delay = 0.0; video._subtitle_auto_pending = true
+
+func check_subtitles_back(host: Host, hybrid: Node, film: Dictionary) -> void:
+	var video := host.video
+	for item in [[{"id": 0, "source": ""}, ["subtitle", 0]], [{"id": 1.0, "source": ""}, ["subtitle", 1]], [{"id": 0, "source": "a.srt"}, ["subtitle", 2]],
+		[{"id": 0, "source": "substore://local/x.srt"}, ["subtitle", 3]], [{"id": 0, "source": "b.ass"}, ["file", "b.ass"]], [{"id": 0, "source": "substore://local/y.srt"}, ["address", "substore://local/y.srt"]]]:
+		video.parked = true; video.log.clear()
+		hybrid.receive(film.merged({"subtitle": item[0]}))
+		video.log.clear()
+		var details: Dictionary = video.media.playback.details
+		video.media.playback.details = {}
+		hybrid._process(0.1)
+		check(video.log.is_empty(), "waits for the film to open")
+		video.media.playback.details = details; video.refuse_subtitle = true
+		hybrid._process(0.1)
+		video.refuse_subtitle = false
+		for frame in 3: hybrid._process(0.1)
+		check(video.log == [item[1]], "subtitle of the window, once %s %s" % [item, video.log])
+	video.parked = true
+	hybrid.receive(film.merged({"subtitle": {"id": 1, "source": ""}}))
+	video.log.clear()
+	var uri := video.local_uri
+	video.local_uri = "file:///sdcard/other.mp4"
+	hybrid._process(0.1)
+	video.local_uri = uri
+	hybrid._process(0.1)
+	check(video.log.is_empty() and hybrid.subtitle.is_empty(), "another film was opened meanwhile")
+
+func check_depth_back(host: Host, hybrid: Node, film: Dictionary) -> void:
+	var video := host.video
+	for on in [true, false]:
+		video.parked = true; video.log.clear()
+		hybrid.receive(film.merged({"depth": on}))
+		check(video.log == [["unpark", 75000, true]] and video.depth_requested == on, "opens the way it was watched there")
+		video.log.clear()
+		for frame in 3: hybrid._process(0.1)
+		check(video.log.is_empty() and hybrid.depth.is_empty(), "once")
+	host.playing = false
+	hybrid.receive(film.merged({"depth": true}))
+	video.media.frame_counter = 0
+	hybrid._process(0.1)
+	check(video.log.is_empty(), "another film first reads its own memory")
+	video.media.frame_counter = 40
+	hybrid._process(0.1); hybrid._process(0.1)
+	check(video.log == [["depth", true]], "then it converts")
+	video.depth_requested = false; host.playing = true; host.opened = []; video.log.clear(); video.recent_files.saved.clear()
+
+## The last picture the system keeps behind the window is black.
+func leave_dark(host: Host, hybrid: Node, bridge: Bridge) -> void:
+	check(bridge.calls == 0 and not hybrid.can_switch(host.menu), "black before the window opens")
+	host.layers[0].position = Vector3(0, 1.5, -2) # as a menu does in every frame
+	hybrid._process(0.1)
+	check(host.xr_camera.cull_mask == 0 and host.xr_camera.environment.background_color == Color.BLACK and host.layers.all(func(layer): return layer.position.y < -900), "nothing left to see")
+	check(host.layers[0].visible, "an invisible layer would free its swapchain")
+	for frame in hybrid.DARK_FRAMES + 2: hybrid._process(0.1)
+	check(bridge.calls == 1 and host.xr_camera.cull_mask == 0, "stays black while leaving")
+	host.layers[1].position = Vector3.ZERO
+	hybrid._process(0.1)
+	check(host.layers[1].position.y < -900, "until the app stops")
+	bridge.calls = 0
+	hybrid._process(0.1)
+	check(host.xr_camera.cull_mask == 5 and host.xr_camera.environment == null and host.layers[0].position.is_equal_approx(Vector3(0, 1.5, -2)) and host.layers[1].position == Vector3.ZERO, "the scene is back")
+	bridge.calls = 1
+
 func has(menu: Node3D, target: int) -> bool:
 	return menu._buttons.any(func(b): return b.target == target)
 
 func check_return(host: Host, hybrid: Node, bridge: Bridge) -> void:
 	var video := host.video
 	var film := {"uri": video.local_uri, "name": "a.mp4", "position_ms": 75000, "duration_ms": 90000, "playing": true, "open": true}
-	video.log.clear(); video.requested_play = false
-	bridge.returned = JSON.stringify(film)
+	# Every arrival with the headset asks an open window for its film, once, and waits for the answer.
+	video.log.clear(); video.parked = true; bridge.silent = true; bridge.questions = 0
 	hybrid.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	hybrid._process(0.1)
-	check(video.log.is_empty(), "waits for the headset")
+	check(bridge.questions == 0, "waits for the headset")
 	host.focused = true
-	hybrid._process(0.1)
-	check(video.log == [[75000, "exact"]] and video.requested_play and host.opened.is_empty(), "same film goes on")
-	hybrid._process(0.1)
-	check(video.log.size() == 1, "once")
-	video.log.clear(); video.requested_play = false
-	hybrid.receive(film.merged({"position_ms": 61300}, true))
-	check(video.log == [true] and video.requested_play, "same place needs no seek")
-	video.log.clear()
+	for frame in 3: hybrid._process(0.1)
+	check(bridge.questions == 1 and video.log.is_empty() and video.parked, "waits for the window's answer")
+	bridge.returned = JSON.stringify(film.merged({"playing": false}, true)); bridge.silent = false
+	for frame in 3: hybrid._process(0.1)
+	check(video.log == [["unpark", 75000, false]] and bridge.questions == 1, "goes on where the window was, once")
+	# What was opened here since then is never moved or paused by an older film.
+	video.requested_play = true; host.playing = true
+	for open in [true, false]:
+		for uri in [video.local_uri, "file:///sdcard/known.mp4"]:
+			video.log.clear(); video.recent_files.saved.clear()
+			hybrid.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+			bridge.returned = JSON.stringify(film.merged({"uri": uri, "playing": false, "open": open}, true))
+			for frame in 3: hybrid._process(0.1)
+			check(video.log.is_empty() and video.requested_play and host.opened.is_empty(), "the playing film stays %s %s" % [open, uri])
+			check(video.recent_files.saved.is_empty() == (uri == video.local_uri), "only another film keeps its place")
+			check(bridge.returned.is_empty(), "nothing is left for later")
+	check_subtitles_back(host, hybrid, film)
+	check_depth_back(host, hybrid, film)
+	video.recent_files.saved.clear()
+	video.log.clear(); video.parked = true
 	hybrid.receive(film.merged({"position_ms": 90000, "playing": false, "open": false}, true))
-	check(video.log == [[88500, "exact"]] and not video.requested_play, "finished film rests before its end")
+	check(video.log == [["unpark", 88500, false]], "finished film rests before its end")
 	# Its decoder went with the switch.
 	for left in [[film, [["unpark", 75000, true]]], [film.merged({"playing": false, "open": false}, true), [["unpark", 75000, false]]], [{}, [["unpark", 61250, false]]]]:
 		video.log.clear(); video.parked = true; bridge.returned = JSON.stringify(left[0]) if not left[0].is_empty() else ""
@@ -210,9 +345,9 @@ func check_return(host: Host, hybrid: Node, bridge: Bridge) -> void:
 		check(video.log == left[1] and not video.parked, "reopened in place %s" % [left[1]])
 	video.log.clear(); video.parked = true
 	bridge.returned = JSON.stringify(film.merged({"uri": "file:///sdcard/known.mp4", "open": false}, true))
-	hybrid._process(0.1)
+	hybrid._process(0.1); hybrid._process(0.1)
 	check(video.log == [["unpark", 61250, false]] and video.recent_files.saved[0] == "file:///sdcard/known.mp4", "another film closed in the window: this one waits where it went")
-	video.recent_files.saved.clear()
+	video.recent_files.saved.clear(); host.playing = false
 	var other := film.merged({"uri": "file:///sdcard/known.mp4", "name": "known.mp4"}, true)
 	hybrid.receive(other.merged({"playing": false}, true))
 	check(host.opened == ["file:///sdcard/known.mp4", "known.mp4", {"uri": "file:///sdcard/known.mp4", "position_ms": 75000}], "another film opens at its place")
@@ -245,7 +380,7 @@ func run() -> void:
 	host.add_child(hybrid)
 	for layout in ["classic", "modern"]:
 		menu.ui_prefs.layout = layout
-		for locale in ["zh", "zh_Hant", "ja", "en"]:
+		for locale in I18n.ids():
 			I18n.use(locale)
 			bridge.calls = 0
 			session.eye_switch = false
@@ -273,6 +408,8 @@ func run() -> void:
 			check(hit.get("target") == menu.SWITCH_QUEST_MODE, "ray hit")
 			menu.press_pointer("right_hand", Vector3.ZERO, center.normalized(), true)
 			menu.release_pointer("right_hand", Vector3.ZERO, center.normalized(), true)
+			check(not has_switch(menu), "hidden while the picture turns black")
+			leave_dark(host, hybrid, bridge)
 			check(bridge.calls == 1, "one switch on input")
 			check(not has_switch(menu), "hidden while switching")
 			menu._activate_footer(menu.SWITCH_QUEST_MODE)

@@ -77,7 +77,7 @@ func run() -> void:
 	check(host.asks.size() == 1, "opening tools stays offline")
 	tap(menu, SearchView.LANG)
 	check(menu.search_panel.rows.size() > 10 and host.asks.size() == 1, "language picker is local")
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		menu.refresh()
 		for target in [SearchView.PREVIOUS, SearchView.NEXT]:
@@ -107,7 +107,7 @@ func run() -> void:
 	check(host.asks.back()[2].language == selected, "search uses selected language")
 	for reason in ["network_hour", "service_day"]:
 		reply(video, {"error":reason, "retry_at":"08:00"})
-		for locale in ["zh", "zh_Hant", "en", "ja"]:
+		for locale in I18n.ids():
 			I18n.use(locale)
 			menu.refresh()
 			var message: String = menu.search_panel.error_text()
@@ -122,7 +122,7 @@ func run() -> void:
 		row.ref = "ref" if i == 0 else str(i)
 		items.append(row)
 	reply(video, {"items":items})
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		menu.refresh()
 		tap(menu, SearchView.NEXT); tap(menu, SearchView.PREVIOUS)
@@ -196,7 +196,7 @@ func run() -> void:
 		check(host.asks.back()[2] == {"action":"export", "uri":file.uri}, "export sends no writable path or download ticket")
 		reply(video, {"error":"export_drive"}); menu.refresh()
 		check(menu.search_panel.error == SearchView.ERRORS.export_drive and video.subtitles.requested_track == 17, "export error retains active subtitle")
-		for locale in ["zh", "zh_Hant", "en", "ja"]:
+		for locale in I18n.ids():
 			I18n.use(locale)
 			menu.refresh()
 			var button: Dictionary = menu._buttons.filter(func(b):return b.target == SearchView.EXPORT).front()

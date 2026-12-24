@@ -16,7 +16,7 @@ func check(value: bool, reason: String) -> void:
 	if not value: failures.append(reason)
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for phase in Loading.PHASES:
 			var caption := Loading.caption({"remote": true, "phase": phase, "elapsed_ms": 15000, "bytes_per_second": 8200000})
@@ -49,6 +49,9 @@ func run() -> void:
 	video.requested_play = true; video.media.playback = {"details": {"paused_for_cache": "yes"}}
 	video._poll_loading(Time.get_ticks_msec() + 501)
 	check(video.loading_caption().contains(I18n.t("Buffering…")), "Rebuffering restores the visible status")
+	video._buffering_started_ms = 0
+	while Time.get_ticks_msec() < 1100: OS.delay_msec(50)
+	check(video.loading_caption().contains(" · 0 s"), "A wait nobody has polled yet starts at 0, not at the app's age: " + video.loading_caption())
 	video.picker_error = Video.CHECKING_ACCESS
 	check(video.loading_caption() == I18n.t(Video.CHECKING_ACCESS), "A document access check shows as loading progress")
 	menu.state_provider = func(): return {"has_video": true, "error": "", "loading_caption": video.loading_caption()}

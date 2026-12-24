@@ -43,19 +43,15 @@ func _action(menu: Node3D, target: int) -> Dictionary:
 		if button.target == target: return button
 	return {}
 
-func _model_layout(menu: Node3D, variant: String, as_scene := true) -> void:
+func _model_layout(menu: Node3D, variant: String) -> void:
 	var view: Rect2 = _action(menu, DecorView.AS_VIEW).get("rect", Rect2())
 	var place: Rect2 = _action(menu, DecorView.AS_PROP).get("rect", Rect2())
 	var enter: Rect2 = _action(menu, DecorView.AS_SCENE).get("rect", Rect2())
 	_check(view.get_area() > 1.8 * maxf(place.get_area(), enter.get_area()) and view.size.x > maxf(place.size.x, enter.size.x),
 		variant + ": the viewer has the largest, full-width card")
-	if as_scene:
-		_check(view.position.y >= maxf(place.end.y, enter.end.y) and place.get_center().x < 0.0
-			and enter.get_center().x > 0.0 and place.end.x <= enter.position.x,
-			variant + ": place and enter sit below the viewer, left and right")
-	else:
-		_check(view.position.y >= place.end.y and is_zero_approx(place.get_center().x) and not _has(menu, DecorView.AS_SCENE),
-			variant + ": only the centred placement action sits below the viewer")
+	_check(view.position.y >= maxf(place.end.y, enter.end.y) and place.get_center().x < 0.0
+		and enter.get_center().x > 0.0 and place.end.x <= enter.position.x,
+		variant + ": place and enter sit below the viewer, left and right")
 	# The camera is at the origin looking straight ahead. Test the actual ray targets,
 	# including the two sides of the large card, not just the captions or rectangles.
 	for fraction in [0.15, 0.5, 0.85]:
@@ -269,7 +265,7 @@ func _run() -> void:
 	var castle := {"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200}
 	menu.ask_model(castle)
 	_check(menu.modal == "model_file" and _enabled(menu, DecorView.AS_SCENE) and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "A model file can be viewed, be the scene or be a thing in it")
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.refresh()
 		_model_layout(menu, language)
@@ -296,10 +292,25 @@ func _run() -> void:
 	_check(_enabled(menu, DecorView.AS_VIEW) and _enabled(menu, DecorView.AS_PROP), "A title without an extension uses the file URI")
 	_press_model(menu, DecorView.AS_VIEW, "model_view")
 	menu.ask_model({"uri": "file:///models/scan.splat", "title": "scan.splat", "bytes": 1280})
-	_check(_has(menu, DecorView.AS_SCENE) == GAUSSIAN_SCENES and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "Gaussian files support viewing and placement")
-	_model_layout(menu, "Gaussian", GAUSSIAN_SCENES)
-	await save_frame(viewport, camera, menu, output.path_join("gaussian-file-zh.png"))
+	_check(_enabled(menu, DecorView.AS_SCENE) == GAUSSIAN_SCENES and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "Gaussian files support viewing and placement")
+	for language in I18n.ids():
+		I18n.use(language)
+		menu.refresh()
+		_model_layout(menu, "Gaussian " + language)
+		var labels: String = menu.text_snapshot()
+		for text: String in ["Rotate, zoom and measure without changing scenes", "Move and resize it as a decoration", "Replaces your current surroundings" if GAUSSIAN_SCENES else "In development"]:
+			_check(labels.contains(I18n.t(text)), "Show the complete Gaussian file hint in " + language + " / " + text)
+		await save_frame(viewport, camera, menu, output.path_join("gaussian-file-%s.png" % language))
+	I18n.use("zh")
+	menu.refresh()
+	if not GAUSSIAN_SCENES: _press_model(menu, DecorView.AS_SCENE, "")
 	_press_model(menu, DecorView.AS_PROP, "model_as_prop")
+	if GAUSSIAN_SCENES:
+		for extension: String in ["ply", "splat", "sog", "spz"]:
+			var title := "scan." + extension.to_upper()
+			menu.ask_model({"uri": "file:///models/" + title, "title": title, "bytes": 1280})
+			_check(_enabled(menu, DecorView.AS_SCENE), title + " can be entered directly")
+			_press_model(menu, DecorView.AS_SCENE, "model_as_scene")
 	menu.ask_model({"uri": "file:///models/world.unity3d", "title": "world.unity3d", "bytes": 1200})
 	_check(_enabled(menu, DecorView.AS_SCENE) and not _has(menu, DecorView.AS_PROP) and not _has(menu, DecorView.AS_VIEW), "A Unity bundle only shows the scene action")
 	await save_frame(viewport, camera, menu, output.path_join("model-file-unity.png"))

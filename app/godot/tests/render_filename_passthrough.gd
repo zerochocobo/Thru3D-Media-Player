@@ -11,7 +11,7 @@ func run() -> void:
 	var menu := Menu.new(); camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.section = Menu.Section.SETTINGS; menu.tab = Menu.VIDEO_TAB
 	menu.settings_page = "alpha"
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language)
 		for enabled in [true, false]:
 			menu.settings_provider = func(): return {"alpha_auto_from_filename": enabled}

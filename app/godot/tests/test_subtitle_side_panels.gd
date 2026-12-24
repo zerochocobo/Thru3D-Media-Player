@@ -120,7 +120,7 @@ func check_appearance() -> void:
 
 func run() -> void:
 	check_appearance()
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		for mode in 4:
 			var cinema := mode % 2 == 1
@@ -234,7 +234,7 @@ func run() -> void:
 	var changes: Array = []
 	library.setting_changed.connect(func(key, value): changes.append([key, value]))
 	library.visible = true; library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB; library.refresh()
-	check(library.rows.filter(func(row): return row.has("settings_page")).map(func(row): return row.settings_page) == ["output", "depth", "alpha", "subtitles", "placement", "listening"]
+	check(library.rows.filter(func(row): return row.has("settings_page")).map(func(row): return row.settings_page) == ["matching", "output", "depth", "alpha", "subtitles", "placement", "listening"]
 		and library.rows.back().get("voice_manager", false), "Subtitle pages stand beside the other video pages")
 	for page in ["listening", "subtitles", "placement", "listening"]:
 		library.close_settings_page(); library._choose(library.rows.filter(func(row): return row.get("settings_page") == page)[0])

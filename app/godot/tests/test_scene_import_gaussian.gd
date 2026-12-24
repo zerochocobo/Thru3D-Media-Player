@@ -17,6 +17,9 @@ class Picker extends RefCounted:
 		return 23
 
 func _initialize() -> void:
+	if not preload("res://tests/test_gaussian_viewer.gd").load_test_renderer():
+		quit(1)
+		return
 	_run.call_deferred()
 
 func _check(ok: bool, label: String) -> void:
@@ -122,6 +125,92 @@ func _disabled(store: String, path: String) -> void:
 		and FileAccess.get_sha256(original) == hash, "Saving an ordinary model preserves the previous scan, entry and summary")
 	app.free()
 
+func _small_scan(store: String) -> void:
+	# A centred object seen from the inside still has points directly ahead.
+	# Reopen an existing card that was hidden while scene entry was disabled.
+	var sources := store.path_join("sources")
+	DirAccess.make_dir_recursive_absolute(sources)
+	var temp := sources.path_join("object.splat")
+	var data := FileAccess.open(temp, FileAccess.WRITE)
+	for x in [-.09, .09]:
+		for y in [-.12, .12]:
+			for z in [-.14, .14]:
+				for value: float in [x, y, z, .06, .06, .06]:
+					data.store_float(value)
+				data.store_buffer(PackedByteArray([20, 190, 40, 255, 255, 128, 128, 128]))
+	data.close()
+	var id := FileAccess.get_sha256(temp).left(32)
+	var file := id + ".splat"
+	var source := sources.path_join(file)
+	_check(DirAccess.rename_absolute(temp, source) == OK, "Fixture has a private scene source")
+	var lib := Library.new()
+	lib.directory = store
+	lib.entries[id] = {"name": "Small.splat", "title": "Small", "file": file, "added": 3,
+		"bytes": FileAccess.get_size(source), "summary": {"high": {"splats": 8, "floor_spawn": false}}}
+	_check(lib.save_catalog(), "Write the original object catalog")
+	var thumb := lib.thumbnail_path(id)
+	DirAccess.make_dir_recursive_absolute(thumb.get_base_dir())
+	var placeholder := Image.create(12, 12, false, Image.FORMAT_RGB8)
+	_check(placeholder.save_jpg(thumb) == OK, "Start with an old thumbnail")
+	lib.free()
+	var config := ConfigFile.new()
+	config.set_value("scene_import", "active", id)
+	config.save(store.path_join("settings.cfg"))
+	var app := _player(store)
+	var c := app.scene_import as Controller
+	await process_frame
+	await _wait(c)
+	_check(c.is_gaussian() and c.active_id == id and c.library.entries.size() == 1, "Reopen the previously hidden card")
+	if not c.is_gaussian():
+		app.free()
+		return
+	var rows: Array = c.library.rows()
+	_check(rows[0].summary.high.get("outside_spawn", false) and c._spawn.origin.is_equal_approx(Vector3(0, 0, .49))
+		and not c.can_walk(), "Small centred scans start in front of the object")
+	var collection := preload("res://scripts/scene_collection.gd").new()
+	collection.restore({"favorites": ["scene:" + id], "tags": {"tag": {"name": "Home", "members": ["scene:" + id]}}})
+	collection.persist = func(): return true
+	collection.sync_scenes(c.library.catalog_entries())
+	_check(collection.favorites == ["scene:" + id] and collection.tags.tag.members == ["scene:" + id],
+		"Reactivated scene keeps its existing favorite and tag")
+	if DisplayServer.get_name() != "headless":
+		var deadline := Time.get_ticks_msec() + 8000
+		while c._shots == 0 and Time.get_ticks_msec() < deadline: await process_frame
+		_check(c._shots == 1 and c.thumbnail(id).get_width() > 12, "Replace the old interior view once")
+	var chosen := Transform3D(Basis(Vector3.UP, -.2), Vector3(.08, .04, .62))
+	_check(c.library.set_entry(id, chosen), "Save a personal entry")
+	app.free()
+	await process_frame
+	app = _player(store)
+	c = app.scene_import as Controller
+	await process_frame
+	await _wait(c)
+	_check(c.is_gaussian() and c._spawn.is_equal_approx(chosen) and c._shots == 0,
+		"Saved entries override framing and do not replace the card")
+	app.free()
+	await process_frame
+
+func _other_formats(c: Controller, dir: String) -> void:
+	var writer := preload("res://tests/test_gaussian_viewer.gd").new()
+	for ext in ["ply", "sog", "spz"]:
+		var file: String = dir.path_join("fixture." + ext)
+		match ext:
+			"ply": writer._camera_fixture(file, "sharp")
+			"sog": _check(writer._sog_fixture(file), "Create SOG scene")
+			"spz": writer._spz_fixture(file, 4)
+		c.add(file, file.get_file(), FileAccess.get_size(file))
+		await _wait(c)
+		var expected := FileAccess.get_sha256(file).left(32)
+		_check(c.is_gaussian() and c.active_id == expected and c.movable(), "Enter " + ext + " through My scenes")
+		if c.is_gaussian():
+			_check(c.diagnostic().splats == (512 if ext == "ply" else 2), "Report source point count for " + ext)
+			if ext == "ply": _check(c._spawn.origin.is_zero_approx(), "Keep the camera origin in a two-layer PLY")
+			c.deactivate()
+			c.remove([expected])
+			await process_frame
+		_check(FileAccess.file_exists(file) and not c.is_gaussian(), "Exit without editing the " + ext + " source")
+	writer.free()
+
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	var store := output.path_join("library-%d" % OS.get_process_id())
@@ -160,6 +249,10 @@ func _run() -> void:
 	_check(test_point.is_equal_approx(app.xr_camera.global_transform * Vector3(0, 1, -2)), "Preserve camera axes and metric positions")
 	_check(c._gaussian._pending.is_empty() and c._screen_task < 0 and not c.screen_pinned(), "Release decoded buffers and skip the wall probe")
 	await _card(c)
+	if not OS.get_environment("THRU_GAUSSIAN_EXTENSION").is_empty():
+		_check(c._gaussian.shared_model().get("resident") == 651, "The real scene retains the native cloud")
+		if DisplayServer.get_name() != "headless":
+			_check(c._gaussian.drawn_count() > 0, "Current eyes receive a visible native order")
 	c.set_stance("walk")
 	_check(c.motion.mode == "fly" and not c.pointer_press("left", Vector3.ZERO, Vector3.DOWN) and c.motion.ray_hit(Vector3.ZERO, Vector3.DOWN).is_empty(), "Never teleport to splats")
 	var start := c._root.global_transform
@@ -217,7 +310,9 @@ func _run() -> void:
 	_check(not c.movable() and not c.is_gaussian() and c.motion.mode == "fixed" and c._root == null, "Exit releases motion and visual")
 	c.remove(c.library.entries.keys())
 	_check(c.library.entries.is_empty(), "Remove imported scans without touching the original")
+	await _other_formats(c, store)
 	app.free()
+	await _small_scan(store.path_join("reopen"))
 	var broken := FileAccess.open(path, FileAccess.WRITE)
 	broken.store_8(42)
 	broken.close()

@@ -31,7 +31,7 @@ func _check_115_labels(menu: Menu, platform: Platform) -> void:
 	var name := "我的 115 ".repeat(15)
 	platform.answer([{"id": "/one", "provider": "115_open", "title": name, "container": true},
 		{"id": "/two", "provider": "115_client", "title": name, "container": true}])
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language)
 		var expected := [menu.I18n.t("Authorization login"), menu.I18n.t("Client login")]
 		if language == "zh": check(expected == ["授权登录", "客户端登录"], "115 Chinese login labels")
@@ -85,7 +85,7 @@ func _run() -> void:
 	check(menu.rows[0].get("hover_tip") == Menu.AccountPanel.QUARK_SPEED_NOTICE, "Bound Quark account explains its speed policy even after rename")
 	var original_language: String = menu.I18n.language
 	var original_view: String = menu.view_mode
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language)
 		var notice: String = menu.I18n.t(Menu.AccountPanel.QUARK_SPEED_NOTICE)
 		for view in ["grid", "list"]:

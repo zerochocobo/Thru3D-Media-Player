@@ -194,7 +194,7 @@ func _check_detail_text(menu: Node, page: String, language: String) -> void:
 		check(titles.size() == 1 and titles[0].text.count("\n") <= 1, "Long film title takes at most two lines: " + language)
 		if titles.size() == 1 and metadata.size() == 1:
 			var title: Label3D = titles[0]; var meta: Label3D = metadata[0]
-			check(title.get_aabb().size.x <= b.gallery.detail_page.RIGHT - b.gallery.detail_page.TEXT_LEFT + 0.005, "Larger title stays within its column: " + language)
+			check(title.get_aabb().size.x <= b.gallery.detail_page.edge_right() - b.gallery.detail_page.text_left() + 0.005, "Larger title stays within its column: " + language)
 			check(title.position.y + title.get_aabb().position.y > meta.position.y + meta.get_aabb().end.y + 0.005,
 				"Two-line film title clears the metadata: " + language)
 	if page in ["overview", "overview_end"]:
@@ -291,7 +291,7 @@ func _run() -> void:
 	var latest := [{"library": libraries[0], "items": latest_movies}, {"library": libraries[1], "items": latest_series}]
 	# QUEST_SERVER_PREVIEW_ONLY="zh:detail,detail_images" renders just those (a quick look while iterating).
 	var only := OS.get_environment("QUEST_SERVER_PREVIEW_ONLY")
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		if not only.is_empty() and language != only.get_slice(":", 0): continue
 		preload("res://scripts/i18n.gd").use(language)
 		for page in ["servers", "server_settings", "home_settings", "home", "home_drag", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "episode_groups", "episode_jump", "episode_pad", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:

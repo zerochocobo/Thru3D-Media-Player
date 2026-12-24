@@ -166,7 +166,7 @@ func run() -> void:
 	host.save_error = ""
 	pick("browser_mode", "default"); pick("playback_mode", "default")
 	check(menu.rows.all(func(item): return not str(item.get("proxy_field", "")).ends_with("_host") and not str(item.get("proxy_field", "")).ends_with("_port")) and host.config.playback_mode == "default" and host.config.browser_mode == "default", "Both proxies can be disabled")
-	for lang in ["zh", "zh_Hant", "ja"]:
+	for lang in I18n.translated_ids():
 		I18n.use(lang)
 		menu.refresh()
 		check(restart_title() == I18n.t("Restart to apply") and restart_title() != "Restart to apply", lang + " localized restart notice")

@@ -61,6 +61,7 @@ func translation_key_save(value: String) -> bool:
 
 const Cloud := preload("res://pcvr/cloud.gd")
 const OpenFailure := preload("res://pcvr/open_failure.gd")
+const Recording := preload("res://pcvr/recording.gd")
 var _cloud := Cloud.new()
 var _saved := {}
 var _hidden := {}
@@ -153,6 +154,8 @@ func set_playback_privacy(mode: String,_legacy: bool) -> void:
 	_network_history = mode=="all"
 	pc_web.record_history = _network_history
 	if not _network_history:
+		_page_turns.clear()
+		if is_instance_valid(_reader): _reader._place = {}
 		_report_state.clear()
 		_reports.clear()
 		for id in _saved:
@@ -163,6 +166,7 @@ func clear_playback_private_data() -> bool:
 	_reports.clear()
 	_moves.clear()
 	_shares.clear()
+	share_stamps.clear()
 	_local_files.clear()
 	_objects.clear()
 	_targets.clear()
@@ -263,6 +267,7 @@ func media_cloud_search_resolve(path: String, token: String) -> int:
 func _search(path: String, q: Dictionary) -> int:
 	var id := path.get_slice("/",1)
 	var a: Dictionary = _saved.get(id,{})
+	if a.get("kind")=="cloud" and a.get("provider")=="webdav" and (path=="/"+id or path.begins_with("/"+id+"/")): return _search_dav(a,path,q)
 	if not a.has("mount") or not path.begins_with("/"+id): return 0
 	if q.has("scope") and q.scope not in Cloud.scopes(a.provider): return 0
 	_serial += 1
@@ -270,6 +275,33 @@ func _search(path: String, q: Dictionary) -> int:
 	q.remote = "/" if path == "/"+id else path.trim_prefix("/"+id)
 	_cloud.send(_serial,"searchresolve" if q.has("token") else "search",a,q)
 	return _serial
+
+## What was found stays for five minutes, for the later pages and for opening a row.
+var _dav_found := {}
+func _search_dav(a: Dictionary, path: String, q: Dictionary) -> int:
+	q.path = path
+	if not q.has("token") and (q.scope!="current" or q.query.strip_edges().is_empty() or q.kind not in ["all","video","image","folder","subtitle"]): return 0
+	var at: PackedStringArray = str(q.get("token",q.get("cursor",""))).split(":")
+	if at.size()==1 and not q.has("token"): return _dispatch("dav_search",a,q)
+	_serial += 1
+	var answer := {"state":"error","error":"Cloud search failed","source":"cloud_search_resolve" if q.has("token") else "cloud_search"}
+	answer.merge(q)
+	var kept: Dictionary = _dav_found.get(at[0],{})
+	var index := int(at[1]) if at.size()==2 and at[1].is_valid_int() else -1
+	if kept.get("path","")==path and Time.get_ticks_msec()<kept.until and index>=0 and index<kept.found.size():
+		if q.has("token"): answer.merge({"state":"ready","entry":kept.found[index].merged({"cloud_id":"","sort_orders":Cloud.orders("webdav")})},true)
+		elif kept.query==q.query and kept.kind==q.kind: answer = Cloud.dav_search_page(q,kept.found,at[0],index)
+	if answer.state=="ready": answer.erase("error")
+	_deliver.call_deferred(_serial,answer)
+	return _serial
+
+func _dav_searched(q: Dictionary, page: Dictionary) -> Dictionary:
+	if not page.has("found"): return {"state":"error","error":"Cloud search failed","source":"cloud_search"}.merged(q)
+	for key in _dav_found.keys():
+		if Time.get_ticks_msec()>=_dav_found[key].until or _dav_found.size()>=4: _dav_found.erase(key)
+	var key := _id()
+	_dav_found[key] = {"path":q.path,"query":q.query,"kind":q.kind,"found":page.found,"until":Time.get_ticks_msec()+300000}
+	return Cloud.dav_search_page(q,page.found,key,0)
 
 func fetch_caption(uri: String, callback: Callable) -> int:
 	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
@@ -294,7 +326,8 @@ func pdf_open_at(uri: String,identity: String) -> int:
 		return id if _pdfs.start(id,uri,hint if hint is Dictionary else {}) else -1
 	var account: Dictionary = _saved.get(uri.get_slice("/",2),{})
 	if account.get("provider")!="komga": return -1
-	var id := _dispatch("document",account,{"uri":uri,"action":"komga_open"})
+	var hint: Variant = JSON.parse_string(identity) if identity.length()<=16384 else {}
+	var id := _dispatch("document",account,{"uri":uri,"action":"komga_open","history":_network_history,"settings":hint if hint is Dictionary else {}})
 	_documents[str(id)] = {"refs":1,"uri":uri,"count":0}
 	return id
 
@@ -306,11 +339,107 @@ func _book_ready(id: int,result: Dictionary) -> void:
 		archive_ready.emit(id,JSON.stringify({"state":"error","error":"PDF_NETWORK_UNAVAILABLE"}))
 		return
 	_documents[key].count = n
+	_documents[key].profile = str(result.get("profile",""))
+	var at: Variant = result.get("komga_at")
+	result.erase("komga_at")
 	var rows := []
 	for page in n:
 		rows.append({"title":"%05d.png"%(page+1),"kind":"image","uri":"pdfpage://%s/%d"%[key,page],
 			"pdf_page":page,"pdf_pages":n,"book_at":"page/"+str(page)})
-	archive_ready.emit(id,JSON.stringify({"state":"ready","session":key,"source_file":result,"entries":rows}))
+	archive_ready.emit(id,JSON.stringify({"state":"ready","session":key,"source_file":result,"entries":rows}.merged({"komga_at":at} if at is String else {})))
+
+## Reading progress for the server a book came from. It hears of the last of several quick turns, a moment
+## later. Its answer is not awaited, and a refused turn is never sent again: a newer one may have been made elsewhere.
+var _page_turns := {}
+
+func komga_page_turn(session: String,page: int) -> void:
+	var book: Dictionary = _documents.get(session,{})
+	if book.get("expired",false) or page<1 or page>book.get("count",0): return
+	_page_turn(book,str(page),false)
+
+func komga_book_turn(session: int,at: String,end: bool) -> void:
+	if not is_instance_valid(_reader) or session<=0 or session!=_reader.id: return
+	if _reader.document>0: _page_turn(_documents.get(str(_reader.document),{}),at,end)
+	elif _network_history: _reader.turn(at,end)
+
+func _page_turn(book: Dictionary,at: String,end: bool) -> void:
+	if not _network_history or book.get("expired",false) or str(book.get("profile","")).is_empty(): return
+	var row := {"action":"komga_turn","uri":book.uri,"profile":book.profile,"at":at,"end":end,
+		"modified":int(Time.get_unix_time_from_system()*1000.0)}
+	_page_turns[book.uri] = row
+	get_tree().create_timer(1.2).timeout.connect(_send_turn.bind(row))
+
+func _send_turn(row: Dictionary) -> void:
+	if not is_same(_page_turns.get(row.uri),row): return
+	_page_turns.erase(row.uri)
+	var account: Dictionary = _saved.get(str(row.uri).get_slice("/",2),{})
+	if _network_history and account.get("provider")=="komga": _dispatch("turn",account,row)
+
+## What the reader's helper needs to fetch a server's own book file.
+func book_account(uri: String) -> Dictionary:
+	var account: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	return account if account.get("provider")=="komga" and uri.begins_with("medialib://"+str(account.id)+"/book/") else {}
+
+func keeps_history() -> bool: return _network_history
+
+## [route]: also the proxy to use, for a reader that is not told of it another way.
+func book_source(uri: String,callback: Callable,route := false) -> int:
+	if not uri.begins_with("dlna://"): return _photo_source(uri,callback,route)
+	var server: Dictionary = _saved.get(uri.get_slice("/",2),_found.get(uri.get_slice("/",2),{}))
+	return _dispatch("photo",server,{"uri":uri,"location":true,"route":route},callback) if server.get("kind")=="dlna" and not uri.get_slice("/",3).is_empty() else 0
+
+## Where a disc on a share or behind an address can be read in pieces: {"source":{...}} for the callback.
+func disc_source(uri: String,callback: Callable) -> int:
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	if a.get("kind")!="server" or uri.get_slice("://",0)!="medialib": return book_source(uri,callback,true)
+	return _dispatch("photo",a,{"uri":uri,"location":true,"route":true},callback)
+
+func _read_archive(id: int,uri: String,title: String,password: String,remember: Callable) -> bool:
+	if uri.begins_with("file://"): return super._read_archive(id,uri,title,password,remember)
+	var name := Sources.MediaUri.filename(uri)
+	if name.get_extension().to_lower() not in _volume.FORMATS: name = title.get_file()
+	if name.get_extension().to_lower() not in _volume.FORMATS: return false
+	_volume.locate(id,uri)
+	if disc_source(uri,_archive_found.bind(id,uri,name,password,remember))>0: return true
+	_volume.release()
+	return false
+
+func _archive_found(result: Dictionary,id: int,uri: String,name: String,password: String,remember: Callable) -> void:
+	var source: Dictionary = result.get("source",{})
+	source.drive = uri.begins_with("cloud://")
+	_volume.read_source(id,name,source,password,archive_ready.emit,remember)
+
+signal scene_file_imported(id: int,payload: String)
+signal background_audio_imported(id: int,payload: String)
+var _incoming := preload("res://pcvr/incoming.gd").new()
+
+func import_scene_file(uri: String,title: String) -> int: return _incoming.start("scene",uri,title,_incoming_place)
+func import_prop_file(uri: String,title: String) -> int: return import_scene_file(uri,title)
+func scene_file_import_progress(id: int) -> float: return _incoming.progress("scene",id)
+func cancel_scene_file_import(id: int) -> void: _incoming.cancel("scene",id)
+func background_audio_import_progress(id: int) -> float: return _incoming.progress("audio",id)
+func cancel_background_audio_import(id: int) -> void: _incoming.cancel("audio",id)
+
+func import_background_audio(uri: String,title: String) -> int:
+	return _incoming.start("audio",uri,title,_incoming_place,_keep_song)
+
+## The song is checked and named after its content by the code for files of this PC.
+static func _keep_song(copy: String,title: String) -> Dictionary:
+	var importer := preload("res://scripts/background_audio_import.gd").new()
+	var result: Dictionary = importer._copy(copy,title)
+	importer.free()
+	DirAccess.remove_absolute(copy)
+	return result
+
+func _incoming_place(uri: String,callback: Callable) -> int:
+	return disc_source(uri,callback)
+
+func _process(delta: float) -> void:
+	super._process(delta)
+	_incoming.pump()
+
+func _incoming_done(sort: String,id: int,result: Dictionary) -> void:
+	(scene_file_imported if sort=="scene" else background_audio_imported).emit(id,JSON.stringify(result))
 
 func pdf_retain(key: String) -> bool:
 	if _pdfs.has(key): return _pdfs.retain(key)
@@ -329,11 +458,11 @@ func document_page(uri: String,edge: int,callback: Callable) -> bool:
 	return _pdfs.page(uri,callback,edge) if _pdfs.has(uri.get_slice("/",2)) else fetch_photo(uri,callback)>0
 
 ## Where a document can be read in pieces. It goes to the helper alone, never into a row or a log.
-func _photo_source(uri: String,callback: Callable) -> int:
+func _photo_source(uri: String,callback: Callable,route := false) -> int:
 	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
 	if a.get("kind") not in ["cloud","smb"] or uri.get_slice("://",0)!=a.kind: return 0
 	if a.has("mount") and not Sources.safe_path(Sources.MediaUri.decode_path(uri.get_slice("://",1).trim_prefix(str(a.id)+"/"))): return 0
-	return _dispatch("photo",a,{"uri":uri,"location":true},callback)
+	return _dispatch("photo",a,{"uri":uri,"location":true,"route":route},callback)
 
 func fetch_photo(uri: String, callback: Callable) -> int:
 	if uri.begins_with("pdfpage://") and _pdfs.has(uri.get_slice("/",2)): return int(_pdfs.page(uri,callback))
@@ -383,6 +512,7 @@ func _caption_data(a: Dictionary,q: Dictionary) -> Dictionary:
 	return {} if events.is_empty() else {"path":q.uri,"rows":events,"bytes":bytes}
 
 var _shares := {}
+var share_stamps := {} # of every file listed so far, for films ticked in more than one folder
 
 # Only an entry from the current SMB listing can grant read access to a
 # UNC thumbnail. Never interpret the path in an incoming URI as a host.
@@ -416,9 +546,14 @@ func _writable(epoch: int) -> bool:
 
 func _manage_file(action: String,uri: String,q: Dictionary) -> int:
 	var smb := uri.begins_with("smb://")
+	if q.get("folder",false):
+		var folder: Dictionary = _folders.get(uri,{})
+		var owner: Dictionary = _saved.get(uri.get_slice("/",2),{}) if smb else {}
+		if action not in ["delete","delete_status","delete_prepare"] or folder.is_empty() or (smb and owner.get("kind")!="smb"): return 0
+		return _dispatch("delete_file",owner,{"action":action,"uri":uri,"folder":true,"file":folder.duplicate(),"epoch":_write_epoch,"plan":str(q.get("plan",""))})
 	var file: Dictionary = (_shares if smb else _local_files).get(uri,{})
 	if action not in ["delete","delete_status","rename_prepare","rename"] or file.is_empty() or file.get("stamp","").is_empty(): return 0
-	if q.get("folder",false) or q.get("size") != file.size or q.get("modified") != file.modified: return 0
+	if q.get("size") != file.size or q.get("modified") != file.modified: return 0
 	var a: Dictionary = _saved.get(uri.get_slice("/",2),{}) if smb else {}
 	if smb and a.get("kind") != "smb": return 0
 	return _dispatch("delete_file",a,{"action":action,"uri":uri,"file":file.duplicate(),"epoch":_write_epoch,
@@ -429,6 +564,7 @@ func _delete_verified(a: Dictionary, q: Dictionary) -> Dictionary:
 	var client = ClassDB.instantiate("PcvrStorage")
 	var path: String = file.local if a.is_empty() else Sources.smb_root(a,file.local)
 	if path.is_empty(): return {}
+	if q.get("folder",false): return FileOps.folder(client,path,q,_writable.bind(q.epoch)).duplicate()
 	var stamp: String = client.file_stamp(path)
 	if stamp.is_empty(): return {"state":"uncertain","error":"Delete result needs checking"}
 	if q.action == "delete_status": return {"state":"ready","exists":true,"changed":stamp!=file.stamp}
@@ -538,6 +674,7 @@ const UPLOAD := ["115_open","115_client","baidu","aliyun_open","123_open","onedr
 var _editing := false
 var _targets := {}
 var _local_files := {}
+var _folders := {} # of the page on show
 var _moves := {}
 
 func _remember_move(row: Dictionary, file: Dictionary) -> void:
@@ -563,6 +700,12 @@ func media_file_move(raw: String) -> int:
 var _objects := {}
 
 func _deliver(id: int, result: Dictionary) -> void:
+	if result.get("source") in ["local","smb"] and result.get("state")=="ready" and (result.source=="smb" or id==_latest):
+		_folders.clear()
+		for row in result.get("entries",[]):
+			if not row.get("container",false) or not row.has("_stamp"): continue
+			if not row._stamp.is_empty(): _folders[row.delete_uri] = {"local":row.id,"stamp":row._stamp}
+			row.erase("_stamp")
 	if result.get("source") == "local" and result.get("state") == "ready" and id == _latest:
 		_local_files.clear()
 		for row in result.get("entries",[]):
@@ -574,7 +717,8 @@ func _deliver(id: int, result: Dictionary) -> void:
 	if result.get("source") == "smb" and result.get("state") == "ready":
 		_shares.clear()
 		for row in result.get("entries",[]):
-			if row.get("can_delete",false):
+			if row.get("can_delete",false) and not row.container:
+				share_stamps[row.uri] = row._stamp
 				_shares[row.uri] = {"local":row.id,"size":row.size,"modified":row.modified,"stamp":row._stamp,"kind":row.kind}
 				_remember_move(row,_shares[row.uri])
 				row.erase("_stamp")
@@ -667,6 +811,23 @@ func media_file_copy(raw: String) -> int:
 	_cloud.send(_serial,"copy",a,args)
 	return _serial
 
+## Subtitles go to the folder of a drive's film, never over a file that is there. Gives why not, or nothing: then
+## [then] gets "copied", "exists", "moved", "folder", "large", "check" or "failed".
+func save_beside(uri: String,name: String,data: PackedByteArray,then: Callable) -> String:
+	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
+	var prefix := "cloud://"+str(a.get("id",""))+"/"
+	if not _editing: return "export_disabled"
+	if a.get("kind")!="cloud" or not uri.begins_with(prefix): return "export_source"
+	if a.provider not in UPLOAD or _hidden.has(a.id): return "export_drive"
+	if _write_busy(a.id) or data.is_empty() or data.size()>5*1024*1024: return "export_failed"
+	var args := {"action":"beside","unlocked":false,"remote":"/"+Sources.MediaUri.decode_path(uri.trim_prefix(prefix)),"name":name,
+		"size":int(_cloud.known(uri).get("size",0)),"text":Marshalls.raw_to_base64(data)}
+	if a.provider=="webdav": args.merge({"address":a.url,"username":a.username,"password":a.password})
+	_serial += 1
+	_pending[_serial] = {"begin_ms":Time.get_ticks_msec(),"op":"copy","owner":a.id,"args":{"action":"beside","then":then}}
+	_cloud.send(_serial,"copy",a,args)
+	return ""
+
 func _copy_folder(q: Dictionary, item: Dictionary) -> Dictionary:
 	var token := _id()
 	var path := str(q.remote).trim_suffix("/") + "/" + str(item.name)
@@ -674,6 +835,10 @@ func _copy_folder(q: Dictionary, item: Dictionary) -> Dictionary:
 	return {"title":item.name,"path":path,"folder":token,"hidden":item.get("hidden",false)}
 
 func _copy_result(id: int,q: Dictionary,r: Dictionary) -> void:
+	if q.action=="beside":
+		_pending.erase(id)
+		if q.then.is_valid(): q.then.call(str(r.get("result","failed")))
+		return
 	var reply := {"source":"file_copy","state":"error","done":int(r.get("done",0))}
 	if r.has("progress"):
 		reply.state = "copying"
@@ -793,6 +958,8 @@ var _forms := {}
 var _pending := {}
 const MAX_WORKERS := 10
 const MAX_POSTER_WORKERS := 6
+const MAX_MOVING_WORKERS := 3 # An animated cover is large, and goes on loading after its page is left.
+var _moving := {}
 const LOCAL := {"id":"local","kind":"local"}
 var _poster_queue: Array[int] = []
 
@@ -800,6 +967,9 @@ func _ready() -> void:
 	_load_policy()
 	_cloud.response.connect(_cloud_response)
 	_cloud.disconnected.connect(_cloud_lost)
+	_incoming.sweep()
+	preload("res://pcvr/reader.gd").clear_copies()
+	_incoming.finished.connect(_incoming_done)
 	_index.setup(self)
 	_shelf.setup(self)
 	var base := catalog
@@ -853,16 +1023,20 @@ func _store(id: String, value: Dictionary) -> bool:
 	for key in _documents.keys():
 		if str(_documents[key].uri).get_slice("/",2)==id: _documents[key].expired = true
 	_pdfs.expire(id)
+	if is_instance_valid(_reader): _reader.expire(id)
+	if _volume.owner==id: _volume.release()
 	_epochs[id] = _epochs.get(id,0) + 1
 	for uri in _shares.keys():
 		if uri.get_slice("/",2)==id: _shares.erase(uri)
+	for uri in share_stamps.keys():
+		if uri.get_slice("/",2)==id: share_stamps.erase(uri)
 	_invalidate_targets(id)
 	_hidden.erase(id)
 	_reports = _reports.filter(func(row): return row.server_id!=id)
 	for job_id in _pending.keys():
 		if not _pending.has(job_id) or _pending[job_id].owner != id: continue
 		if _pending[job_id].op in ["stream","photo","caption","document"]: _expire_stream(job_id)
-		elif _pending[job_id].op not in ["login","report"]: _pending.erase(job_id)
+		elif _pending[job_id].op not in ["login","report","turn"]: _pending.erase(job_id)
 	return true
 
 func _public(kind: String) -> Array:
@@ -1102,6 +1276,11 @@ func _discard(account: Dictionary) -> void:
 	_cloud.send(_serial,"remove",account,{})
 
 func _cloud_response(id: int, result: Dictionary) -> void:
+	if _asks.has(id):
+		_asks[id].result = result
+		_asks[id].done.post()
+		_asks.erase(id)
+		return
 	if _closing or not _pending.has(id): return
 	var job: Dictionary = _pending[id]
 	var q: Dictionary = job.args
@@ -1189,7 +1368,7 @@ func _reply(result: Dictionary) -> int:
 # Source names and phases are fixed, never supplied by a server. These
 # events survive the numeric-only support export without including a URI,
 # search term, media title, server error text or account identifier.
-const LOG_OPERATIONS := ["form","login","smb_connect","smb","cloud","dlna","server","stream","photo","caption","document","remove","manage","copy","search"]
+const LOG_OPERATIONS := ["form","login","smb_connect","smb","cloud","dlna","server","stream","photo","caption","document","remove","manage","copy","search","dav_search"]
 const LOG_PHASES := ["request","discover","browse","list","search","login","connect","stream","save","delete","rename","upload","latest","details","playback","computers"]
 static func _trace_source(job: Dictionary,result: Dictionary,timeout := false) -> void:
 	var args: Dictionary = job.get("args",{})
@@ -1228,16 +1407,17 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 		if op == "stream": get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
 		_cloud.send(id,"list" if op == "cloud" else op,account,query)
 		return id
-	if op=="server" and query.get("action")=="cover" and _workers.size()>=MAX_POSTER_WORKERS:
+	if op=="server" and query.get("action") in ["cover","cover_animation"] and not _poster_room(query):
 		# Keep only request IDs. Cancellations discard their arguments, and
 		# the account is looked up again when a worker becomes available.
 		_poster_queue.append(id)
 		return id
-	if _workers.size() >= MAX_WORKERS and op!="stream":
+	if _workers.size() >= MAX_WORKERS and op not in ["stream","turn"]:
 		_finish.call_deferred(id,{})
 		return id
 	if op == "stream": get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
 	_workers[id] = worker
+	if query.get("action")=="cover_animation": _moving[id] = true
 	if worker.start(_work.bind(id,op,account.duplicate(true),query)) != OK:
 		_workers.erase(id)
 		_finish.call_deferred(id,{})
@@ -1265,12 +1445,16 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 			result = _server_call(a,q)
 			if q.has("page"): result = {"bytes":Marshalls.base64_to_raw(result.get("page_data",""))}
 		"photo":
-			if q.get("location",false): result.source = {"url":a.loopback} if a.has("loopback") else Sources.resolve(a,q.uri)
+			if q.get("location",false):
+				result.source = {"url":a.loopback} if a.has("loopback") else _server_call(a,q,"stream") if a.get("kind")=="server" else Sources.resolve(a,q.uri)
+				# Asking for the way there can take a while the first time.
+				if q.get("route",false) and result.source.has("url") and not str(q.uri).begins_with("cloud://"):
+					result.source = result.source.merged({"proxy":Host.route(result.source.url)},true)
 			else:
 				result.bytes = _read_remote(a,q,MAX_PICTURE)
 				if q.get("_large",false): result.error = "PHOTO_TOO_LARGE"
 		"login": result = _server_call(a,q,"login")
-		"form": result = _server_call(a,q,"media")
+		"form","turn": result = _server_call(a,q,"media")
 		"smb_connect": result = Sources.smb(a,"",false)
 		"share_path":
 			if q.remote=="/" and not a.host.contains("/"):
@@ -1282,8 +1466,11 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 		"report":
 			var suffix: String = {"start":"","progress":"/Progress","stop":"/Stopped"}[q.event]
 			_server_call(a,{"action":"report","suffix":suffix,"body":q.body},"media")
-		"smb": result = Sources.smb(a,q.path,q.subtitle)
-		"cloud": result = Cloud.dav_page(q,Sources.dav(a,q.path,q.subtitle))
+		"smb": result = _tidy(Sources.smb(a,q.path,q.subtitle))
+		"dav_search":
+			var page := _tidy(Sources.dav(a,q.path,q.kind=="subtitle"))
+			if page.has("entries"): result.found = Cloud.dav_matches(page.entries,q.query.strip_edges(),q.kind)
+		"cloud": result = Cloud.dav_page(q,_tidy(Sources.dav(a,q.path,q.subtitle)))
 		"server":
 			if a.get("kind")=="local": result = _shelf.answer(q)
 			elif q.action!="delete_file" or _writable(q.get("_epoch",-1)): result = _server_call(a,q)
@@ -1294,25 +1481,81 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 			# Retry the same selected source through its media server on open failure.
 			# The external reader receives neither server credentials nor its proxy.
 			var opened := false
-			if not direct.is_empty():
-				opened = q.stream.prepare_source("",direct,"",q.audio,q.gpu,Host.route(direct))
-			if not opened and not resolved.is_empty():
-				opened = q.stream.prepare_source(resolved.get("file",""),resolved.get("url",""),
-					resolved.get("headers",""),q.audio,q.gpu,
-					"" if a.get("kind","") in ["cloud","smb"] or str(q.uri).begins_with("cloud://") else Host.route(resolved.get("url","")))
+			var source := {"file":resolved.get("file",""),"url":resolved.get("url",""),"headers":resolved.get("headers",""),
+				"proxy":"" if a.get("kind","") in ["cloud","smb"] or str(q.uri).begins_with("cloud://") else Host.route(resolved.get("url",""))}
+			var name := _film_name(a,q,resolved)
+			var beside := _beside.bind(a,q,source,name)
+			var names := _names_beside.bind(a,q,source)
+			if not direct.is_empty(): opened = Recording.open(q.stream,{"url":direct,"proxy":Host.route(direct)},name,q.audio,q.gpu,beside,names)
+			if not opened and not resolved.is_empty(): opened = Recording.open(q.stream,source,name,q.audio,q.gpu,beside,names)
 			if opened:
 				if resolved.has("report"): q.stream.set_meta("pcvr_report",resolved.report.merged({"epoch":q.get("epoch",0)}))
 				result.stream = q.stream
 			else:
-				result.failure = q.stream.get_open_failure()
+				result.failure = Recording.failure(q.stream)
 				if resolved.is_empty(): result.failure = q._why
 				elif OpenFailure.unread_disc(result.failure,int(q.stream.get_meta("pcvr_stereo",0))): result.failure.reason = "network_disc"
 				elif result.failure.get("kind")=="format" and resolved.has("file"): result.failure.incomplete = OpenFailure.incomplete(resolved.file)
 	_finish.call_deferred(id,result)
 
+static func _tidy(result: Dictionary) -> Dictionary:
+	if result.has("entries"):
+		result.entries = Recording.leave_out(result.entries)
+		result.total = result.entries.size()
+	return result
+
+## On a worker: the file name a source goes by. Only an Insta360 recording is looked up by it.
+static func _film_name(a: Dictionary, q: Dictionary, resolved: Dictionary) -> String:
+	if not str(resolved.get("name","")).is_empty(): return resolved.name
+	if a.has("loopback") and q.get("dlna",false): return str(resolved.url).get_slice("?",0).get_file().uri_decode()
+	return Sources.MediaUri.decode_path(str(q.uri).get_file()) if str(q.uri).get_slice("://",0) in ["smb","cloud"] else ""
+
+## On a worker: where the source keeps another file of the same folder, or {}.
+func _beside(file: String, a: Dictionary, q: Dictionary, source: Dictionary, name: String) -> Dictionary:
+	if not str(source.file).is_empty(): return Recording.beside_file(source.file,file)
+	if q.has("drive"):
+		var got := _ask_drive(q.drive,str(q.uri).get_base_dir()+"/"+Sources.encoded(file))
+		return {"url":got.url} if str(got.get("url","")).begins_with("http://127.0.0.1:") else {}
+	if a.get("kind")=="server":
+		var found := _server_call(a,{"action":"stream","uri":q.uri,"beside":file},"media")
+		return {"url":found.url,"headers":found.get("headers",""),"proxy":Host.route(found.url)} if not str(found.get("url","")).is_empty() else {}
+	return Recording.beside_url(source,name,file) if q.get("dlna",false) or a.get("kind")=="cloud" else {}
+
+func _names_beside(a: Dictionary, q: Dictionary, source: Dictionary) -> Array:
+	if not str(source.file).is_empty(): return Recording.names_beside(source.file)
+	if q.has("near"): return q.near
+	if a.get("kind")!="cloud": return []
+	var page := Sources.dav(a,"/"+Sources.MediaUri.decode_path(str(q.uri).trim_prefix("cloud://")).get_base_dir(),false)
+	return page.get("entries",[]).filter(func(r): return not r.container).map(func(r): return r.title)
+
+var _asks := {}
+## On a worker. The drives' own process is spoken to from the main thread.
+func _ask_drive(account: Dictionary, uri: String) -> Dictionary:
+	var ask := {"done":Semaphore.new(),"result":{}}
+	_send_ask.call_deferred(account,uri,ask)
+	var until := Time.get_ticks_msec()+12000
+	while not ask.done.try_wait():
+		if _closing or Time.get_ticks_msec()>until: return {}
+		OS.delay_msec(15)
+	return ask.result
+
+func _send_ask(account: Dictionary, uri: String, ask: Dictionary) -> void:
+	if _closing: return
+	_serial += 1
+	_asks[_serial] = ask
+	_cloud.send(_serial,"stream",account,{"uri":uri})
+
+func _poster_room(query: Dictionary) -> bool:
+	return _workers.size()<MAX_POSTER_WORKERS and (query.get("action")!="cover_animation" or _moving.size()<MAX_MOVING_WORKERS)
+
 func _drain_posters() -> void:
-	while not _closing and not _poster_queue.is_empty() and _workers.size()<MAX_POSTER_WORKERS:
-		var id: int = _poster_queue.pop_front()
+	var at := 0
+	while not _closing and at<_poster_queue.size() and _workers.size()<MAX_POSTER_WORKERS:
+		var id: int = _poster_queue[at]
+		if _pending.has(id) and not _poster_room(_pending[id].args):
+			at += 1
+			continue
+		_poster_queue.remove_at(at)
 		if not _pending.has(id): continue
 		var job: Dictionary = _pending[id]
 		var account: Dictionary = _saved.get(job.owner,{}) if job.owner!="local" else LOCAL
@@ -1321,6 +1564,7 @@ func _drain_posters() -> void:
 			continue
 		var worker := Thread.new()
 		_workers[id] = worker
+		if job.args.get("action")=="cover_animation": _moving[id] = true
 		if worker.start(_work.bind(id,job.op,account.duplicate(true),job.args))!=OK:
 			_workers.erase(id)
 			_finish.call_deferred(id,{})
@@ -1329,6 +1573,7 @@ func _finish(id: int, result: Dictionary) -> void:
 	if _workers.has(id):
 		_workers[id].wait_to_finish()
 		_workers.erase(id)
+		_moving.erase(id)
 		_drain_posters()
 	if _closing or not _pending.has(id): return
 	var job: Dictionary = _pending[id]
@@ -1385,6 +1630,10 @@ func _finish(id: int, result: Dictionary) -> void:
 			_cloud.send(id,"copy",_saved[job.owner],q.data.merged({"address":result.address}))
 		else: _copy_result(id,q,result)
 		return
+	if job.op=="dav_search":
+		if _saved.has(job.owner): _deliver(id,_dav_searched(q,result))
+		return
+	if job.op=="turn": return
 	if job.op == "report":
 		_sending = false
 		_flush_reports()
@@ -1427,6 +1676,7 @@ func _finish(id: int, result: Dictionary) -> void:
 		elif result.get("deleted",false):
 			_local_files.erase(q.uri)
 			_shares.erase(q.uri)
+			_folders.erase(q.uri)
 		_mutation_result(id,q,result)
 		_index.changed(str(q.uri),result)
 		return
@@ -1435,6 +1685,10 @@ func _finish(id: int, result: Dictionary) -> void:
 		open_facts = result.get("failure",{})
 		if job.callback.is_valid(): job.callback.call(result.get("stream"))
 		return
+	if job.op=="server" and q.get("action")=="cover_animation" and result.get("state")=="ready":
+		var moving := Marshalls.base64_to_raw(str(result.get("image","")))
+		result.erase("image")
+		if not moving.is_empty(): result.path = _artwork.keep(moving)
 	if job.op == "server" and result.get("image") is Image:
 		cover_ready.emit(id,result.image)
 		return
@@ -1528,7 +1782,7 @@ func media_cloud_remove(id: String) -> int:
 	return media_cloud_accounts()
 
 func media_cloud_cancel(id: int) -> void:
-	if _pending.has(id) and _pending[id].op in ["cloud","search"]:
+	if _pending.has(id) and _pending[id].op in ["cloud","search","dav_search"]:
 		_cloud.cancel(id)
 		_pending.erase(id)
 
@@ -1554,7 +1808,7 @@ func media_server_request(raw: String) -> int:
 		"remove":
 			if _write_busy(id) or _saved.get(id,{}).get("kind") != "server" or not _store(id,{}):
 				response.merge(Sources.ERROR,true)
-		"home","home_latest","detail","browse","cover","favorite","candidates","book_info","book_refresh","komga_stars","episode_group","folder_artwork","preview","preview_backdrops":
+		"home","home_latest","detail","browse","cover","cover_animation","favorite","candidates","book_info","book_refresh","komga_stars","episode_group","folder_artwork","preview","preview_backdrops":
 			return _dispatch("server",_saved.get(id,{}),q)
 		"delete_file":
 			if not _editing or _write_busy(id) or str(q.get("token","")).is_empty(): return _reply(Sources.ERROR)
@@ -1566,11 +1820,21 @@ func media_server_request(raw: String) -> int:
 static func _server_delete(job: Dictionary) -> bool:
 	return job.get("op")=="server" and job.args.get("action")=="delete_file"
 
+## Moving covers. The pictures stay in memory.
+var _artwork := preload("res://pcvr/artwork.gd").new()
+
+func media_artwork_start(path: String,edge: int) -> int: return _artwork.start(path,edge)
+func media_artwork_frame(id: int) -> String: return _artwork.frame(id)
+func media_artwork_pixels(id: int,token: int) -> PackedByteArray: return _artwork.pixels(id,token)
+func media_artwork_upload(_id: int,_token: int,_texture: int) -> bool: return false # frames arrive as pixels here
+func media_artwork_stop(id: int) -> void: _artwork.stop(id)
+
 func media_server_cancel(id: int) -> void:
 	_poster_queue.erase(id)
 	_shelf.cancel(id)
 	if not _server_delete(_pending.get(id,{})): _pending.erase(id)
 
+var steady := true # hold an Insta360 recording still
 ## A reader takes the decoder's place when something else than the picture is wanted from the same address.
 func prepare(uri: String, audio: int, callback: Callable, switching := false, views := 0, reader: RefCounted = null) -> int:
 	if not switching: _active_private.clear()
@@ -1597,7 +1861,12 @@ func prepare(uri: String, audio: int, callback: Callable, switching := false, vi
 	var stream = reader if reader else ClassDB.instantiate("VideoStreamFFmpeg")
 	if not stream.has_method("prepare_source"): return 0
 	if views: stream.set_meta("pcvr_stereo",views)
+	stream.set_meta("pcvr_steady",steady)
 	var args := {"uri":uri,"stream":stream,"audio":audio,"gpu":stream.supports_gpu()}
+	if account.has("mount"):
+		if ticket.is_empty() and Recording.kind(Sources.MediaUri.decode_path(uri.get_file())):
+			args.drive = account.duplicate()
+			args.near = _cloud.names_beside(uri)
 	if account.kind == "server": args.epoch = _epochs.get(account.id,0)
 	if not ticket.is_empty():
 		if account.get("mount") != ticket.mount or _hidden.get(account.id) != "active": return 0
@@ -1614,11 +1883,13 @@ func cancel_prepare(id: int) -> void:
 
 func _exit_tree() -> void:
 	_poster_queue.clear()
+	_artwork.clear()
 	vault.stop()
 	_pdfs.shutdown()
 	_cloud.stop()
 	_index.shutdown()
 	_shelf.shutdown()
+	_incoming.shutdown()
 	super._exit_tree()
 	for session in _idle_services: session.close()
 	_idle_services.clear()

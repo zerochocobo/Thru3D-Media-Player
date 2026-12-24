@@ -107,7 +107,7 @@ func _run() -> void:
 	check(menu.rows.size() == 3 and str(menu.rows[0].title) == "b.jpg", "Files are listed newest first")
 	check(feedback(menu) == "Updating… 4 found" and not button(menu, Menu.REFRESH).enabled, "The header shows an existing update")
 	check(has_button(menu, Pages.SETTINGS_BUTTON) and has_button(menu, Pages.SERVER_MODE), "The list has its folders and media-server buttons")
-	var tools: Array = menu._buttons.filter(func(item): return is_equal_approx(item.rect.get_center().y, 0.445))
+	var tools: Array = menu._buttons.filter(func(item): return is_equal_approx(item.rect.get_center().y, menu._tools_y()))
 	var lefts: Array = tools.map(func(item): return item.rect.position.x)
 	check(not tools.is_empty() and button(menu, Pages.SERVER_MODE).rect.position.x == lefts.min(), "The view switch is the first of the tools on the right")
 	check(menu.file_actions.folder() and menu.browser_content(), "Selection, delete and sorting work as in any folder")
@@ -323,7 +323,9 @@ func _run() -> void:
 	check(has_button(menu, Local.FILES) and has_button(menu, Local.FOLDERS), "The media-server view has the list switch and the folders button")
 	check(button(menu, Local.FILES).rect.position.x < button(menu, Local.FOLDERS).rect.position.x and button(menu, Local.FOLDERS).rect.position.x < button(menu, b.ACTION + 2).rect.position.x,
 		"Both stand left of the search button, the switch first")
-	check(menu._tips.get(Menu.REFRESH) == "Update library" and button(menu, Menu.REFRESH).rect.position.x > button(menu, Local.FOLDERS).rect.end.x, "The local server has the same update tool after Folders")
+	# Adjacent tools in the modern tray share an edge.
+	var gap: float = button(menu, Menu.REFRESH).rect.position.x - button(menu, Local.FOLDERS).rect.end.x
+	check(menu._tips.get(Menu.REFRESH) == "Update library" and (gap > 0 or (menu._modern_page() and is_zero_approx(gap))), "The local server has the same update tool after Folders")
 	click_refresh(menu)
 	scan = request_id(platform, "local_scan")
 	check(scan > home_again and request_id(platform, "home") == home_again, "The local server scans instead of reopening Home")
@@ -367,6 +369,7 @@ func _run() -> void:
 	menu._activate(Menu.BACK)
 	check(menu.section == Menu.Section.MEDIA_SERVER and str(b.server.get("id", "")) == "local", "Back from the folders page returns to the media-server view")
 	platform.answer(request_id(platform, "home"), {"capabilities": Local.server_entry().capabilities, "total": 1, "library_id": "", "local": {"built": 1}, "libraries": [], "recent_opened": []})
+	local_server_order(menu, platform)
 	# The switch to the list, remembered too.
 	menu._activate(Local.FILES)
 	check(menu.section == Menu.Section.LOCAL and menu._local_path() == Pages.ALL and menu.local_library.saved_mode() == "files", "The switch opens the list and remembers it")
@@ -426,6 +429,60 @@ func _run() -> void:
 	print("Local media library checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: print("FAIL: ", failure)
 	quit(1 if not failures.is_empty() else 0)
+
+func local_server_order(menu: Node, platform: LocalPlatform) -> void:
+	var b: RefCounted = menu.server_browser
+	b.display_preferences_path = "user://tests/local_album_views.cfg"
+	b.display_preferences.erase("local")
+	b.choose({"library": {"id": "lib-photos", "collection_type": "photos"}})
+	var album := {"id": "pa-trip", "type": "PhotoAlbum", "title": "Trip", "container": true}
+	platform.answer(request_id(platform, "browse"), {"entries": [album], "total": 1})
+	menu._choose(row(menu, "container_node"))
+	check(platform.requests[request_id(platform, "browse")].get("local_default_order", false) and b.sort_caption() == I18n.t("Default"), "Before a choice the library preserves its own order")
+	platform.answer(request_id(platform, "browse"), {"entries": [], "total": 0})
+	var photo := preload("res://scripts/photo_display.gd").new()
+	photo.history_enabled = false; photo.platform = platform
+	root.add_child(photo); photo.set_layout_mode(photo.Gallery.Layout.WALL)
+	var pictures := range(1, 54).map(func(n): return {"id": "i-%d" % n, "kind": "image", "title": "%d.jpg" % n, "uri": "file:///p/%d.jpg" % n})
+	for direction in ["ASC", "DESC"]:
+		for action in [4, 171, 175 if direction == "ASC" else 176, 11]: menu._activate(b.ACTION + action)
+		var id := request_id(platform, "browse")
+		var request: Dictionary = platform.requests[id]
+		check(request.get("sort") == "title" and request.get("direction") == direction and request.get("parent_id") == album.id and not request.has("local_default_order"), "Apply title order inside the album: " + direction)
+		if direction == "DESC": pictures.reverse()
+		platform.answer(id, {"entries": pictures.slice(0, 48), "total": pictures.size()})
+		check(menu.image_queue() == pictures.slice(0, 48), "Opening a photo uses the visible album order")
+		menu._choose(menu.rows[2])
+		var selected: Dictionary = menu.collections.selected_entry
+		photo.open_image(selected.uri, selected.title, menu.image_queue())
+		photo.start_directory(menu._playback_context.photo_directory)
+		photo.gallery.synchronize()
+		check(photo.index == 2 and photo.local_uri == pictures[2].uri, "The wall opens on the selected picture")
+		for page in [1, 2]:
+			id = request_id(platform, "browse")
+			request = platform.requests[id]
+			check(request.get("page") == page and request.get("parent_id") == album.id and request.get("sort") == "title" and request.get("direction") == direction, "Viewer requests the same album order on page %d" % page)
+			platform.answer(id, {"entries": pictures.slice((page - 1) * 48, page * 48), "total": pictures.size(), "page": page})
+		photo._replace_directory()
+		photo.gallery.synchronize()
+		check(photo.queue_complete and photo.queue.map(func(item): return item.uri) == pictures.map(func(item): return item.uri), "The completed photo queue preserves the whole album order: " + direction)
+		check(photo.index == 2 and photo.local_uri == pictures[2].uri and photo.navigate(1) and photo.local_uri == pictures[3].uri, "Completing the wall keeps the current and next picture")
+		menu.toggle()
+	photo.free()
+	b.back()
+	menu._choose(row(menu, "container_node"))
+	var reopened: Dictionary = platform.requests[request_id(platform, "browse")]
+	check(reopened.get("sort") == "title" and reopened.get("direction") == "DESC", "Reopening the album keeps the last applied order, even when its parent still shows the previous order")
+	b.back(); b.back()
+	for kind in ["MusicAlbum", "Series", "Season", "Folder"]:
+		b.choose({"container_node": {"id": kind, "type": kind, "title": kind, "container": true}})
+		var child: Dictionary = platform.requests[request_id(platform, "browse")]
+		check(child.get("parent_id") == kind and child.get("sort") == "title" and child.get("direction") == "DESC" and not child.has("local_default_order"), "Respect the saved order when opening " + kind)
+		b.back()
+	b.open_latest({"id": "lib-movies", "collection_type": "movies"})
+	var all_movies: Dictionary = platform.requests[request_id(platform, "browse")]
+	check(all_movies.get("sort") == "title" and all_movies.get("direction") == "DESC", "All from Latest opens the local library in the chosen order")
+	b.back()
 
 func cover_slot(menu: Node, id: String) -> Dictionary:
 	for item in menu._buttons:

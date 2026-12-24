@@ -12,9 +12,10 @@ RECORD = ROOT / "third_party/desktop-video"
 OVERLAY = ROOT / "app/pcvr/native/overlay.py"
 STEPS = ("Build-CinemaDesktopVideo.ps1", "Prepare-CinemaDesktopVideo.ps1")
 EXTENSIONS = [OVERLAY.with_name(name) for name in (
-    "pcvr_fill.h", "layered.py", "tracks.py", "gpu.py", "pcvr_gpu.h", "pcvr_gpu.cpp", "pcvr_dolby.h", "network.py", "demux.py", "pcvr_demux.inc", "stereo_hook.py", "stereo_api.h", "pcvr_stereo.h", "pcvr_stereo.cpp", "pcvr_stereo.inc", "opening.py", "picture_gl.py", "pcvr_gles.h", "pcvr_picture.h", "pcvr_picture.cpp", "pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_bitmap.cpp", "pcvr_voice.h", "pcvr_page.h", "pcvr_recycle.h", "pcvr_live.h", "pcvr_music.h", "pcvr_web.inc",
+    "pcvr_fill.h", "pcvr_share.h", "layered.py", "tracks.py", "gpu.py", "pcvr_gpu.h", "pcvr_gpu.cpp", "pcvr_dolby.h", "network.py", "demux.py", "pcvr_demux.inc", "stereo_hook.py", "stereo_api.h", "pcvr_stereo.h", "pcvr_stereo.cpp", "pcvr_stereo.inc", "opening.py", "insv_hook.py", "pcvr_insv.h", "pcvr_insv.cpp", "pcvr_insv.inc", "picture_gl.py", "pcvr_gles.h", "pcvr_picture.h", "pcvr_picture.cpp", "pcvr_key.inc", "pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_bitmap.cpp", "pcvr_voice.h", "pcvr_page.h", "pcvr_focus.h", "pcvr_recycle.h", "pcvr_tree.h", "pcvr_live.h", "pcvr_music.h", "pcvr_feed.h", "pcvr_web.inc",
 )] + [ROOT / "native" / part for part in (
-    "mpv/include/mpv/quest_subtitle.h", "mpv/pgs_bitmap.h", "mpv/pgs_tint.cpp",
+    "mpv/insv/insv_format.h", "mpv/insv/insv_lens.h", "mpv/insv/insv_motion.h",
+    "mpv/include/mpv/quest_subtitle.h", "mpv/pgs_bitmap.h", "mpv/embedded_cover_core.h", "mpv/pgs_tint.cpp",
     "render-bridge/render_bridge.cpp", "render-bridge/ease_fill_shaders.h",
     "xr-layer/frame_interp.cpp", "xr-layer/interp_glsl.h", "xr-layer/layer_copy.h",
     "xr-layer/anime4k.cpp", "xr-layer/anime4k.h", "xr-layer/anime4k_glsl.h",

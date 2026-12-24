@@ -137,7 +137,7 @@ func test_settings() -> void:
 	config.load(path)
 	check(not config.get_value("alpha", "auto_from_filename", true), "Choice persists to disk")
 	check(config.get_value("appearance", "background", "") == "dark" and not config.has_section_key("alpha", "keep_background"), "Background preferences stay intact")
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language); menu.refresh(); menu._set_scroll(float(index))
 		var tip: String = menu.I18n.t(Menu.AUTO_PASSTHROUGH_HINT)
 		check(not tip.is_empty() and (language == "en" or tip != Menu.AUTO_PASSTHROUGH_HINT), "Localized tooltip: " + language)

@@ -1,12 +1,73 @@
 #include "insv_film.h"
 #include "insv_gpu.h"
+#include "insv_motion.h"
 #include "insv_stream.h"
 #include <android/hardware_buffer_jni.h>
 #include <jni.h>
+#include <condition_variable>
+#include <sys/system_properties.h>
+#include <thread>
 #include <unordered_map>
 
 namespace quest::insv {
 namespace {
+// SeamFinder off the drawing thread: some 10 ms for each look at the seam.
+class SeamWorker {
+    SeamFinder finder;
+    std::mutex mutex;
+    std::condition_variable wake, done;
+    std::vector<uint8_t> strips;
+    double seconds = 0;
+    bool fresh = false, given = false, busy = false, ended = false, changed = false;
+    SeamTable table;
+    std::thread thread;
+    void run() {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (true) {
+            wake.wait(lock, [this] { return given || ended; });
+            if (ended) return;
+            std::vector<uint8_t> taken;
+            taken.swap(strips);
+            const double since = seconds;
+            const bool first = fresh;
+            given = false; busy = true;
+            lock.unlock();
+            const auto began = std::chrono::steady_clock::now();
+            const SeamTable found = finder.feed(taken.data(), since, first);
+            find_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count();
+            ++finds;
+            lock.lock();
+            table = found; busy = false; changed = true;
+            done.notify_all();
+        }
+    }
+public:
+    std::atomic<uint64_t> finds{0};
+    std::atomic<int64_t> find_us{0};
+    explicit SeamWorker(double stick) : finder(stick) {}
+    ~SeamWorker() {
+        { std::lock_guard<std::mutex> lock(mutex); ended = true; }
+        wake.notify_all();
+        if (thread.joinable()) thread.join();
+    }
+    void give(std::vector<uint8_t>&& what, double since, bool first) {
+        std::lock_guard<std::mutex> lock(mutex);
+        // Strips nobody got to are dropped; what they stood for is not.
+        fresh = first || (given && fresh); seconds = given ? seconds + since : since;
+        strips = std::move(what); given = true; changed = false;
+        if (!thread.joinable()) thread = std::thread([this] { run(); });
+        wake.notify_all();
+    }
+    // The newest table, if there is one since the last call. `wait`: for the strips given last.
+    bool take(SeamTable* out, bool wait) {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (wait) done.wait_for(lock, std::chrono::milliseconds(200), [this] { return !given && !busy; });
+        if (!changed) return false;
+        *out = table; changed = false;
+        return true;
+    }
+};
+
 class OpenFilm final : public Film {
     Recording file;
     LensNumbers lens[2];
@@ -15,6 +76,12 @@ class OpenFilm final : public Film {
     int half = -1;                       // both lenses in one picture: the side of it the first lens is on
     const bool two_files;
     Stitcher gl;
+    SeamWorker seam;
+    int64_t looked_us = INT64_MIN;       // film time of the strips on their way or used last; drawing thread
+    double looked_since = 0;
+    bool looked_fresh = true;
+    float apart = 0;                     // degrees, the middle one of the last table
+    int64_t meet_us = 0;
     std::atomic<bool> steadied{true}, ended{false};
     std::atomic<uint64_t> drawn{0}, partial{0};
     std::atomic<int64_t> draw_us{0};
@@ -22,7 +89,7 @@ class OpenFilm final : public Film {
 public:
     // `coded`: the first lens's track. `input` holds the second lens as its track `other`; -1: both are in one picture.
     OpenFilm(const AVCodecParameters* coded, std::unique_ptr<Input> input, Recording recording, int other, bool own_file, int64_t start_us,
-             const ReadAhead& ahead) : file(std::move(recording)), two_files(own_file) {
+             const ReadAhead& ahead) : file(std::move(recording)), two_files(own_file), seam(stick_direction(file)) {
         track_width = coded->width; track_height = coded->height;
         if (other >= 0) second = std::make_unique<SecondLens>(std::move(input), other, start_us, ahead);
         // The 5.7K cameras write the first lens on the left; the preview file of one with two tracks has it on the right.
@@ -37,6 +104,30 @@ public:
     bool two_tracks() const { return second != nullptr; }
     bool can_steady() const { return !file.attitude.empty(); }
     const std::string& camera() const { return name; }
+    // Keeps the two pictures meeting at the seam. The strips are some 15 times a second; the table follows a frame or
+    // two behind. After a seek the picture waits for its own, or it would be seen moving into place.
+    void meet(const Stitcher::Source& first, const Stitcher::Source* other, int64_t pts_us) {
+        // Debug: adb shell setprop debug.vrpp.insv.seam 0 cuts both lenses at 90 degrees, as before.
+        char off[PROP_VALUE_MAX]{};
+        if (__system_property_get("debug.vrpp.insv.seam", off) > 0 && off[0] == '0') { gl.align(nullptr); looked_us = INT64_MIN; return; }
+        if (half < 0 && !other) return;
+        SeamTable table;
+        std::vector<uint8_t> strips;
+        if (gl.looked(&strips, false)) seam.give(std::move(strips), looked_since, looked_fresh);
+        const int64_t since = looked_us == INT64_MIN ? -1 : pts_us - looked_us;
+        const bool fresh = since < 0 || since > 1000000;
+        if (fresh || (since >= 60000 && !gl.looking())) {
+            if (!gl.look(lens, first, other, half, fresh)) { gl.align(nullptr); return; }
+            looked_us = pts_us; looked_since = fresh ? 0 : since / 1e6; looked_fresh = fresh;
+            if (fresh && gl.looked(&strips, true)) seam.give(std::move(strips), 0, true);
+        }
+        if (!seam.take(&table, fresh)) return;
+        gl.align(&table);
+        std::array<float, SeamTable::kColumns> all;
+        for (int c = 0; c < SeamTable::kColumns; ++c) all[c] = table.values[c * 4];
+        std::nth_element(all.begin(), all.begin() + all.size() / 2, all.end());
+        apart = all[all.size() / 2];
+    }
     bool draw(AHardwareBuffer* first, int64_t pts_us, int width, int height, unsigned framebuffer, int out_width, int out_height, bool flip) override {
         if (!first || ended) return false;
         const auto began = std::chrono::steady_clock::now();
@@ -48,11 +139,17 @@ public:
             __android_log_print(ANDROID_LOG_WARN, "QuestInsv", "No second lens for %lld us (%s)", static_cast<long long>(pts_us), stale ? "kept the last" : "left out");
         const Stitcher::Source a{first, width, height}, b{other ? other : stale, track_width, track_height};
         const auto matched = std::chrono::steady_clock::now();
+        meet(a, other ? &b : nullptr, pts_us);
+        const auto met = std::chrono::steady_clock::now();
         const bool ok = gl.draw(lens, view, a, b.buffer ? &b : nullptr, half, framebuffer, out_width, out_height, flip);
         const auto done = std::chrono::steady_clock::now();
-        draw_us += std::chrono::duration_cast<std::chrono::microseconds>(done - matched).count();
+        draw_us += std::chrono::duration_cast<std::chrono::microseconds>(done - met).count();
+        meet_us += std::chrono::duration_cast<std::chrono::microseconds>(met - matched).count();
         if (++drawn % 300 == 0) {
-            __android_log_print(ANDROID_LOG_INFO, "QuestInsv", "%dx%d: draw %.2f ms average, %s", out_width, out_height, draw_us.exchange(0) / 300000.0, stats().c_str());
+            const auto finds = seam.finds.exchange(0);
+            __android_log_print(ANDROID_LOG_INFO, "QuestInsv", "%dx%d: draw %.2f ms average, seam %.2f ms, found %llu times in %.1f ms each, %.1f degrees apart, %s", out_width, out_height,
+                draw_us.exchange(0) / 300000.0, std::exchange(meet_us, 0) / 300000.0, static_cast<unsigned long long>(finds),
+                finds ? seam.find_us.exchange(0) / 1000.0 / static_cast<double>(finds) : 0.0, apart, stats().c_str());
         }
         if (drawn == 1) __android_log_print(ANDROID_LOG_INFO, "QuestInsv", "First panorama %dx%d at %lld us, waited %lld ms", out_width, out_height,
             static_cast<long long>(pts_us), static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(matched - began).count()));
@@ -155,6 +252,7 @@ std::string open_film(const Request& ask, DiscProbe& job) {
     ReadAhead ahead;
     if (ask.ahead_mib > 0) {
         ahead.network = true;
+        ahead.shared = !pair;
         ahead.bytes = static_cast<size_t>(ask.ahead_mib) << 20;
         ahead.us = network_ahead_seconds(ask.ahead_mib) * 1000000LL;
     }

@@ -5,6 +5,7 @@ const LIMIT := 48 * 1024 * 1024
 var child := {}
 var thread: Thread
 var started := 0
+var patience := 60000
 # Immutable while the player runs. Saving a new policy only changes next launch.
 static var active_policy := ""
 
@@ -85,8 +86,9 @@ func _open() -> bool:
 	child = OS.execute_with_pipe(program(),[],true)
 	return not child.is_empty()
 
-func begin(packet: Dictionary) -> bool:
+func begin(packet: Dictionary,wait_ms := 60000) -> bool:
 	if thread or not _open(): return false
+	patience = wait_ms
 	thread = Thread.new()
 	started = Time.get_ticks_msec()
 	if thread.start(_exchange.bind(child.stdio,packet))==OK: return true
@@ -97,7 +99,7 @@ func begin(packet: Dictionary) -> bool:
 func poll() -> Variant:
 	if not thread: return {}
 	if thread.is_alive():
-		if Time.get_ticks_msec()-started<60000: return null
+		if Time.get_ticks_msec()-started<patience: return null
 		close()
 		return {}
 	var result: Dictionary = thread.wait_to_finish()
@@ -127,7 +129,7 @@ func transact(packet: Dictionary, storage: Callable) -> Dictionary:
 	return {}
 
 func _exchange(pipe: FileAccess,packet: Dictionary) -> Dictionary:
-	if not active_policy.is_empty() and (packet.get("op","") in ["media","proxy","proxy_for","fetch","move","subtitle_run"] or str(packet.get("op","")).begins_with("web_")):
+	if not active_policy.is_empty() and (packet.get("op","") in ["media","proxy","proxy_for","fetch","move","subtitle_run","book"] or str(packet.get("op","")).begins_with("web_")):
 		if active_policy!="invalid" or packet.op!="proxy":
 			packet = packet.merged({"proxy":active_policy},true)
 	var data := JSON.stringify(packet).to_utf8_buffer()

@@ -170,7 +170,9 @@ func put(label: Label3D, text: String, room: float) -> void:
 	label.text = menu._fit_title(text, "", room / minf(scale, 1.0), menu.TEXT_BODY)
 
 func _put_row(row: Dictionary, text: String, room: float) -> void:
-	put(row.node.get_child(0), text, room)
+	var label: Label3D = row.node.get_child(0)
+	put(label, text, room)
+	if label.text != text: row["whole_caption"] = text
 	row["caption_grown"] = true
 
 ## A caption over a card, naming what its rows have in common.
@@ -209,7 +211,9 @@ func lead_icon(button: Dictionary) -> void:
 	var room: float = button.rect.size.x - 0.070
 	var width: float = menu.text_width(label.text, menu.TEXT_BODY)
 	menu.set_label_size(label, menu.TEXT_BODY)
-	if width > room: label.pixel_size *= room / width; width = room
+	var whole := label.text
+	if menu._fit_label(label, room): button["whole_caption"] = whole
+	width = minf(width, room)
 	var start := -(width + 0.040) * 0.5
 	button.node.get_child(1).position = Vector3(start + 0.014, 0, 0.004)
 	label.position = Vector3(start + 0.040 + width * 0.5, 0, 0.004)

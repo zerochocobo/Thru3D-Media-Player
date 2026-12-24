@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
+	"strings"
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -175,6 +177,56 @@ func TestPathLookupNamedOtherwiseOpensTheFolderEntryByItsID(t *testing.T) {
 		"refused":   {children: []model.Obj{testObj("77", "film.mp4", false)}, byID: errors.New("playback file moved; refresh the folder")},
 	} {
 		if _, mode, err := playbackTarget(context.Background(), f, f, "/m", "/V/film.mp4", "", "42"); err == nil || err.Error() != "invalid playback object: other_name" || mode != "exact_path" {
+			t.Fatalf("%s: mode=%s err=%v", name, mode, err)
+		}
+	}
+}
+
+type besideFolderFixture struct {
+	renamedPathFixture
+	matchError error
+	folderIDs  []string
+}
+
+func (d *besideFolderFixture) PlayerFolder(_ context.Context, _, id string) (model.Obj, error) {
+	d.folderIDs = append(d.folderIDs, id)
+	return testObj(id, "V", true), nil
+}
+
+func (d *besideFolderFixture) PlayerPlaybackTarget(_ context.Context, _, id string) (model.Obj, error) {
+	d.asked = append(d.asked, id)
+	if id == "" {
+		return nil, errors.New("invalid playback object: folder")
+	}
+	if d.byID != nil {
+		return nil, d.byID
+	}
+	return testObj(id, "film.mp4", false), nil
+}
+
+func (d *besideFolderFixture) PlayerMatches(context.Context, model.Obj, string) ([]model.Obj, error) {
+	return d.children, d.matchError
+}
+
+func TestPlaybackFindsTheFileBesideAFolderOfTheSameName(t *testing.T) {
+	file, folder := testObj("77", "film.mp4", false), testObj("78", "film.mp4", true)
+	d := &besideFolderFixture{renamedPathFixture: renamedPathFixture{children: []model.Obj{folder, testObj("80", "film.mp4.part.mp4", false), file}}}
+	obj, mode, err := playbackTarget(context.Background(), d, d, "/m", "/V/film.mp4", "", "42")
+	if err != nil || obj.GetID() != "77" || mode != "folder_child" || fmt.Sprint(d.asked) != "[ 77]" || fmt.Sprint(d.folderIDs) != "[42]" {
+		t.Fatalf("obj=%v mode=%s err=%v asked=%q folders=%v", obj, mode, err, d.asked, d.folderIDs)
+	}
+	for name, c := range map[string]struct {
+		fixture *besideFolderFixture
+		missing bool
+	}{
+		"only the folder": {&besideFolderFixture{renamedPathFixture: renamedPathFixture{children: []model.Obj{folder}}}, true},
+		"nothing":         {&besideFolderFixture{}, true},
+		"two files":       {&besideFolderFixture{renamedPathFixture: renamedPathFixture{children: []model.Obj{file, testObj("79", "film.mp4", false)}}}, false},
+		"search failed":   {&besideFolderFixture{matchError: errors.New("fixture timeout")}, false},
+		"refused":         {&besideFolderFixture{renamedPathFixture: renamedPathFixture{children: []model.Obj{file}, byID: errors.New("moved")}}, false},
+	} {
+		_, mode, err := playbackTarget(context.Background(), c.fixture, c.fixture, "/m", "/V/film.mp4", "", "42")
+		if err == nil || !strings.HasPrefix(err.Error(), "invalid playback object: folder") || errors.Is(err, errs.ObjectNotFound) != c.missing || mode != "exact_path" {
 			t.Fatalf("%s: mode=%s err=%v", name, mode, err)
 		}
 	}

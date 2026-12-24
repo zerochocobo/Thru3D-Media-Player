@@ -35,7 +35,7 @@ func run() -> void:
 	menu.toggle(); menu._activate(11)
 	menu._activate(Menu.PHOTO_STEREO_GROUP)
 	var targets := range(Menu.PHOTO_FILL_BASE, Menu.PHOTO_FILL_BASE + Menu.FILL_MODES.size())
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		var buttons: Array = menu._buttons.filter(func(b): return b.target in targets)
 		check(buttons.size() == 2 and buttons.all(func(b): return b.enabled), "Two effect buttons: " + language)

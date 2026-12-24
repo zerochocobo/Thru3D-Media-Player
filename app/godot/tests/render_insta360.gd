@@ -18,7 +18,7 @@ func _run() -> void:
 		menu.ui_prefs.layout = layout
 		menu.state_provider = func(): return state
 		camera.add_child(menu); menu.position = Vector3(0, -.3, -1.8)
-		for language in ["zh", "zh_Hant", "en", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			if not menu.visible: menu.toggle()
 			menu._activate(Menu.SCREEN_SETTINGS)

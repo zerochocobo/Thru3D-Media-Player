@@ -61,7 +61,7 @@ func run() -> void:
 	check(overlay.visible and overlay.text == I18n.t("Audio track unavailable. Switched tracks."), "A failed audio selection is reported with the menu open even when passive status is off")
 	video._audio_recovery.manual(0); overlay.refresh()
 	check(not overlay.visible, "A new audio choice clears the previous notice")
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.hide(); library.show(); library.refresh()
 		library._set_scroll(library._max_scroll(), false)
 		var index := -1

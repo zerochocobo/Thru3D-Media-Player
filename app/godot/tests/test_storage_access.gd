@@ -130,7 +130,7 @@ func _run() -> void:
 	menu.press_pointer("left_hand",point+Vector3(0,0,1),Vector3(0,0,-1),false)
 	check(menu._local_path().begins_with("usb://") and menu.rows.size() == 2 and not menu._buttons.any(func(b): return b.target == Menu.RETRY_USB), "Ray retry reopens the same USB entry after the system releases it")
 	var saved_language := I18n.language
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.language = language
 		var hint := I18n.t(Menu.USB_BUSY_EJECT)
 		check(hint != Menu.USB_BUSY_EJECT or language == "en", "%s translates the eject guidance" % language)
@@ -211,7 +211,7 @@ func _run() -> void:
 	menu._on_media_list(902, JSON.stringify({"source":"local","state":"ready","path":stale,"live_path":live,
 		"entries":[{"id":live+"/a.mkv","uri":live+"/a.mkv","title":"a.mkv","container":false,"kind":"video"}]})); await settle()
 	check(menu._local_path() == live and menu._local_entries.size() == 1, "A reopened old USB folder continues under the live session")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		check(I18n.t(Menu.USB_RECONNECT) != Menu.USB_RECONNECT, "%s translates the USB reconnect guidance" % language)
 	I18n.use("en")

@@ -26,7 +26,7 @@ def apply(src, patch):
     bool superseded() const { return demux.pending && !demux.indexing; }
     // What the main thread is playing, and how much earlier than the picture its sound is taken.
     std::atomic<double> clock_ms{0.0}, lead_ms{0.0};
-    struct Buffer { double ahead_ms = 0.0; bool dry = false, enough = false, idle = false, ended = false; int error = 0, status = 0; int64_t received = 0; String refusal; };
+    struct Buffer { double ahead_ms = 0.0; bool dry = false, enough = false, idle = false, ended = false, live = false; int error = 0, status = 0; int64_t received = 0; String refusal; };
     Buffer buffered();
     void wake() { demux.data.notify_one(); }
     int http_status() const { return remote ? remote->status() : 0; }
@@ -89,9 +89,17 @@ def apply(src, patch):
     uint64_t read_bytes = decoder->video_file->get_buffer(p_buf, p_buf_size);
     // A drive that was pulled out is not the end of the film.
     return read_bytes != 0 ? read_bytes : decoder->video_file->get_position() < decoder->file_length ? AVERROR(EIO) : AVERROR_EOF;"""),
-        ("    const int context_buffer_size = remote ? 262144 : 4096;", """    distant = remote || !web_playlist.is_empty() || pcvr_on_share(video_file);
+        ("    const int context_buffer_size = remote ? 262144 : 4096;", """    const bool live = remote && remote->live(); // not a source that may be slow
+    distant = (remote && !live) || !web_playlist.is_empty() || pcvr_on_share(video_file);
     if (!remote && video_file.is_valid()) file_length = video_file->get_length();
-    const int context_buffer_size = distant ? 262144 : 65536;"""),
+    const int context_buffer_size = live ? 32768 : distant ? 262144 : 65536;"""),
+        ("    format_context->pb = io_context;", """    format_context->pb = io_context;
+    if (live) {
+        // A menu may show one picture and then wait. Its headers have to do with that.
+        io_context->seekable = 0;
+        format_context->probesize = 4 << 20;
+        format_context->max_analyze_duration = AV_TIME_BASE;
+    }"""),
         ('#include "pcvr_web.inc"\n', """#include "pcvr_web.inc"
 
 extern "C" __declspec(dllimport) unsigned int __stdcall GetDriveTypeW(const wchar_t *);
@@ -157,7 +165,7 @@ private:"""),
         ("void VideoStreamFFmpegPlayback::_update(double p_delta) {\n", """void VideoStreamFFmpegPlayback::publish_cache() {
     const auto state = decoder->buffered();
     if (just_seeked || !playing) holding = false;
-    else if (holding) holding = !state.enough;
+    else if (holding) holding = !state.enough && !(state.live && !available_frames.is_empty());
     else holding = state.dry && available_frames.is_empty();
     const auto now = std::chrono::steady_clock::now();
     if (holding == bool(texture->get_meta("pcvr_holding", false)) && decoder->broken == bool(texture->get_meta("pcvr_undecodable", false)) && now - cache_at < std::chrono::milliseconds(250)) return;

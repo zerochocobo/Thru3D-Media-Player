@@ -23,7 +23,7 @@ func run() -> void:
 	var store := Favorites.new("user://directory-filter-preview"); store.entries.clear(); menu.collections.store=store
 	for spec in [["folder","folder://preview","电影合集"],["video","file:///film.mp4","Mountains.mp4"],["image","file:///photo.jpg","Sea.jpg"]]:
 		store.entries[store.key_for(spec[1])] = {"uri":spec[1],"kind":spec[0],"title":spec[2],"added":1}
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for compact in [false,true]:
 			for mode in ["list","grid"]:

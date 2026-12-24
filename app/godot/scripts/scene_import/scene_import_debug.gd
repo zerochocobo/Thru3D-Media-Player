@@ -29,6 +29,9 @@ func run(host: Node, command: Dictionary) -> void:
 			_prop(label, command)
 		"gaussian_prop":
 			if not _busy: _gaussian_prop(label, command)
+		"gaussian_bench":
+			if not _busy and OS.is_debug_build() and OS.has_feature("gaussian_bench"):
+				_gaussian_bench(label, command)
 		"look":
 			if _root: Unity.set_look(_root, float(command.get("exposure", 1.0)), float(command.get("bake", 1.0)))
 			_report(label, {"look": _root != null})
@@ -231,6 +234,73 @@ func _sorted(visual: MultiMeshInstance3D) -> bool:
 		if visual.multimesh and visual.multimesh.visible_instance_count != 0: return true
 		await get_tree().process_frame
 	return false
+
+## Only the dedicated diagnostic package can call this. Avoid writing a
+## scene-library entry, a destination, an anchor or a background preference.
+func _gaussian_bench(label: String, command: Dictionary) -> void:
+	_busy = true
+	var bench := preload("res://scripts/scene_import/gaussian_bench.gd").new()
+	if not _host._head_tracked() or not _host._input_focused():
+		_busy = false
+		_report(label, {"error": "No active tracked XR view"})
+		return
+	var started := Time.get_ticks_msec()
+	var placed := bool(command.get("placed", false))
+	var active_scene := bool(command.get("active_scene", false))
+	var scenes: Node = _host.get("scene_import")
+	if active_scene and (placed or command.has("file") or is_instance_valid(_root)
+			or not is_instance_valid(scenes) or not scenes.is_gaussian()
+			or not scenes._gaussian.is_visible_in_tree()):
+		_busy = false
+		_report(label, {"error": "Open a Gaussian scene without a test overlay"})
+		return
+	if placed and (command.has("file") or is_instance_valid(_root) or not _host.get("scene_decor")):
+		_busy = false
+		_report(label, {"error": "Use the active decoration library without a test overlay"})
+		return
+	if command.has("file"):
+		_clear()
+		var result: Dictionary
+		if command.has("copies"):
+			result = await bench.load_props(_host, command)
+		else:
+			result = await bench.load_scene(self, command)
+		if result.has("error"):
+			_busy = false
+			_report(label, result)
+			return
+		_root = result.root
+		_root.transform = _host.xr_camera.global_transform
+		if not _root.is_inside_tree(): _host.add_child(_root)
+	var target: Node3D = _host.scene_decor.props if placed else _root
+	if active_scene: target = scenes._root
+	if not is_instance_valid(target) or (not target.has_node("Splats") and not target is Props):
+		_busy = false
+		_report(label, {"error": "No Gaussian scene"})
+		return
+	var setup_ms := Time.get_ticks_msec() - started
+	# Live library samples must never apply the fixture pose or budget.
+	var report: Dictionary = await bench.measure(target, _host.xr_camera, command, _host, placed or active_scene)
+	if placed or active_scene: report["scenery_menu"] = _host.scenery_menu.visible
+	if active_scene and not report.has("error"):
+		if not is_instance_valid(target) or scenes._root != target or not scenes.is_gaussian() or not scenes._gaussian.is_visible_in_tree():
+			_busy = false
+			_report(label, {"error": "Scene changed during measurement"})
+			return
+		report["active_scene"] = true
+		report["movement"] = scenes.motion.mode
+		report["scene_size"] = scenes.size()
+		report["decor_drawn"] = _host.scene_decor.props.drawn_splats() if _host.get("scene_decor") else 0
+	report["setup_ms"] = setup_ms
+	report["tracked"] = report.get("tracked", true) and _host._head_tracked() and _host._input_focused()
+	report["background"] = _host.background.choice
+	report["menu"] = _host.recent_menu.visible
+	# Closing a video retains its URI for playback history.
+	report["video"] = _host.video.has_active_presentation()
+	report["fraction"] = _host.display.render_fraction()
+	report["memory"] = _memory()
+	_busy = false
+	_report(label, report)
 
 func _clear() -> void:
 	if _root:

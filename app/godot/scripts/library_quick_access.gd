@@ -118,5 +118,5 @@ func _open(row: Dictionary) -> void:
 	menu.media_browse_intent = 0; menu.media_filter = 0
 	menu.refresh()
 	var index: int = menu._recent_all_rows.find_custom(func(item): return str(item.get("uri", "")) == str(row.get("uri", "")))
-	if index >= 0: menu._recent_page = index / menu.RECENT_PAGE_SIZE; menu.refresh()
+	if index >= 0: menu._recent_page = index / menu._recent_page_size(); menu.refresh()
 	menu._choose(row)

@@ -100,7 +100,10 @@ func changed(uri: String,result: Dictionary) -> void:
 		return
 	var moves := {}
 	for move in result.get("moves",[]): moves[str(move.get("old_uri",""))] = move
-	if result.get("deleted",false): moves[uri] = {}
+	if result.get("deleted",false):
+		moves[uri] = {}
+		for row in entries:
+			if str(row.uri).begins_with(preload("res://pcvr/files.gd").below(uri)): moves[row.uri] = {}
 	if moves.is_empty() or not entries.any(func(row): return moves.has(row.uri)): return
 	var next := []
 	var told := []

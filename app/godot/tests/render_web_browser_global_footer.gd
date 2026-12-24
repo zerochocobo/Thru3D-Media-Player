@@ -33,7 +33,7 @@ func run() -> void:
 	footer.device_status.clock_provider = func(): return {"hour":21,"minute":36}
 	footer.device_status.status_provider = func(): return {"level":87,"charging":false,"clock24":true}
 	footer.device_status.refresh(true)
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for theme in ["default","pearl"]:
 			Palette.use(theme)

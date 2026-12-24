@@ -83,7 +83,7 @@ func _run() -> void:
 	video.media.playback.details.merge({"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_output_channels": 2})
 	video.media.playback.details.audio_tracks[0].title = "Long track name ".repeat(20)
 	video.media.playback.details.audio_tracks[1].merge({"channels": 4, "layout_supported": false})
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh_values()
 		var text: String = button(menu, choice(menu, 1)).node.get_child(0).text
 		check(text.begins_with(I18n.t("English")) and text.ends_with("7.1 → " + I18n.t("Stereo audio")) and menu.text_width(text, menu.TEXT_BODY) <= 0.78,

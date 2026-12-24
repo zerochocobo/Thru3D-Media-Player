@@ -47,6 +47,56 @@ func _shaders_follow_lock() -> void:
 		var code := FileAccess.get_file_as_string(path)
 		check(code.contains("uniform float focus_scale") and code.contains("VERTEX = VERTEX * focus_scale + focus_centre"), "Shader follows the lock distance: " + path)
 
+## Opening AI passthrough may replace the decoder even when both pictures use a layer.
+func _alpha_reopens(video: Video, head: Camera3D) -> void:
+	var host := preload("res://tests/test_player_menu.gd").Host.new()
+	host.revision_id = 8
+	video.platform = host
+	var layer := Fixtures.HeldLayer.new(null)
+	layer.bound = true
+	layer._flip = true
+	layer._types.equirect = true
+	video.video_layer = layer
+	video.set_space_lock(true)
+	for mask in [true, false]:
+		var route := "layer mask" if mask else "eye buffer"
+		layer.alpha_blend = mask
+		video._layer_alpha_allowed = mask
+		head.position += Vector3(0.1, 0.05, 0.0)
+		var name := "locked_%d_180_LR.mp4" % int(mask)
+		check(video.open_local("file:///" + name, name) and video.geometry == 1 and video._layer_requested, "Open VR180 on a layer for " + route)
+		video._apply_geometry()
+		var anchor := head.global_position
+		check(video.space_lock.anchor == anchor, "Changing movies captures the new head position")
+		video._layer_session = true
+		video.media.frame_counter = 1
+		video._waiting_first = false
+		video.turn_view(0.17, -0.09)
+		head.position += Vector3(0.12, -0.06, 0.04)
+		head.rotate_y(-0.25)
+		video._center_on_view()
+		var before := video.panel.global_transform
+		host.calls.clear()
+		video.set_alpha(true)
+		check(host.calls.any(func(call): return call[0] == "open") and video.alpha_requested and video._layer_requested == mask, "AI reopens on " + route)
+		check(video.space_lock.anchor == anchor and video.panel.global_transform.is_equal_approx(before), "AI keeps the locked VR180 pose on " + route)
+		video._layer_session = video._layer_requested
+		head.position.x += 0.08
+		host.calls.clear()
+		video.set_alpha(false)
+		video._waiting_first = false
+		video.media.frame_counter = 1
+		video._thumb_after_ms = -1 # The player waits for cover capture before returning to a layer.
+		video._update_layer()
+		video._center_on_view()
+		check(not video.alpha_requested and video._layer_requested and (mask or host.calls.any(func(call): return call[0] == "open")),
+			"Disabling AI returns to the original layer from " + route)
+		check(video.space_lock.anchor == anchor and video.panel.global_transform.is_equal_approx(before), "Returning from " + route + " keeps the locked VR180 pose")
+		video._reopen_after_context_loss(video.local_uri, name, 0, true)
+		check(video.space_lock.anchor == anchor and video.panel.global_transform.is_equal_approx(before), "Graphics recovery keeps the locked pose")
+		video.reset_view()
+		check(video.space_lock.anchor == head.global_position, "Manual recenter still moves the lock after " + route)
+
 func _run() -> void:
 	_lock_unit()
 	_shaders_follow_lock()
@@ -194,6 +244,7 @@ func _run() -> void:
 	check(main._immersive_adjustment_sample().is_empty(), "Unlocked with gauges off, nothing shows")
 	main.settings.set_value("ui", "immersive_adjustment_gauges", true)
 
+	_alpha_reopens(video, head)
 	main.free()
 	for failure in failures: push_error(failure)
 	print("space lock: %d checks, %d failures" % [checks, failures.size()])

@@ -449,7 +449,9 @@ func note_summary(id: String, tier: String, info: Dictionary) -> void:
 	if stats.has("splats"):
 		entries[id].summary[tier]["splats"] = stats.splats
 		entries[id].summary[tier]["drawn"] = stats.drawn
-		entries[id].summary[tier]["floor_spawn"] = info.get("layout", {}).get("source") == "floor"
+		var spawn: String = info.get("layout", {}).get("source", "")
+		entries[id].summary[tier]["floor_spawn"] = spawn == "floor"
+		entries[id].summary[tier]["outside_spawn"] = spawn == "outside"
 	save_catalog()
 
 func rename(id: String, title: String) -> bool:

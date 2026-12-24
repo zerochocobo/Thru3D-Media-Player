@@ -11,6 +11,7 @@ import network
 import demux
 import stereo_hook
 import opening
+import insv_hook
 import picture_gl
 
 
@@ -189,6 +190,7 @@ def main(src):
     demux.apply(src, patch)
     stereo_hook.apply(src, patch)
     opening.apply(src, patch)
+    insv_hook.apply(src, patch)
     picture_gl.apply(src, patch)
 
 

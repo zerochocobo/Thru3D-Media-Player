@@ -41,7 +41,7 @@ func run() -> void:
 	menu.position = Vector3(0, -0.45, -1.4); menu.set_layout_viewer(camera.global_transform); menu.toggle()
 	var library := Library.new(); origin.add_child(library); library.catalog = Catalog.new(); library.set_process(false)
 	menu.expanded_library = library; library.reparent(menu, false)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for mode in ["bar", "settings", "settings-alpha", "screen", "playback-buttons", "compact", "expanded", "error"]:
 			library.visible = false; menu._reset_navigation(); state.erase("error")

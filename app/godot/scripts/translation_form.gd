@@ -267,7 +267,7 @@ func _send(kind: String, key: String) -> void:
 		_request.set_http_proxy(proxy[0], int(proxy[1])); _request.set_https_proxy(proxy[0], int(proxy[1]))
 	else:
 		_request.set_http_proxy("", -1); _request.set_https_proxy("", -1)
-	var target: String = {"zh": "zh-Hans", "zh_Hant": "zh-Hant", "ja": "ja"}.get(I18n.language, "ja")
+	var target: String = {"zh": "zh-Hans", "en": "ja"}.get(I18n.language, I18n.language.replace("_", "-"))
 	var error := _request.request(url, Protocol.headers(key), HTTPClient.METHOD_GET) if kind == "models" else \
 		_request.request(url, Protocol.headers(key), HTTPClient.METHOD_POST, Protocol.request_body(config, [{"text": "Good morning.", "source": "en", "target": target}], [], _plain, {}, _thinks))
 	if error != OK:

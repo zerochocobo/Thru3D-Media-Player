@@ -100,7 +100,7 @@ func _run() -> void:
 	check(video._opening_deadline_ms == 75000 and video._buffering_deadline_ms == 85000 and video._output_deadline_ms == 94000,
 		"Opening and buffering waits skip the sleep too")
 	video._opening_deadline_ms = 0; video._output_deadline_ms = 0; video._buffering_deadline_ms = 0
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		for message in Errors.MESSAGES.values(): check(I18n.t(message) != message, "Localized failure: " + language)
 	for report in [{"message": "MPV playback: loading failed"}, {"message": "MPV playback: unrecognized file format"}, {"message": "timeout"}, {}]:
@@ -120,7 +120,7 @@ func _run() -> void:
 		"AI details localize the actual stage and preserve the driver status")
 	for mpv_code in Errors.MPV_REASONS:
 		check(Errors.message({"mpv_code": mpv_code}) == Errors.REASONS[Errors.MPV_REASONS[mpv_code]], "Numeric native errors survive without text heuristics")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		for text in Errors.REASONS.values(): check(I18n.t(text) != text, "Localized structured error: " + language)
 	I18n.use("zh")
@@ -168,7 +168,7 @@ func _run() -> void:
 	video.media.playback = {}; video._poll_loading(33000); video.media.playback = {"server_busy": true}; video._poll_loading(34000)
 	check(video._opening_deadline_ms == 32000 + video.OPEN_TIMEOUT_MS, "The extra minute is given once")
 	video._opening_deadline_ms = 0; video._waiting_first = false; video._loading_status = {}; video.media.playback = {}
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		check(Errors.message({"reason": "server_busy"}) == Errors.REASONS.server_busy and (language == "en") == (I18n.t(Errors.REASONS.server_busy) == Errors.REASONS.server_busy), "The busy server text is translated: " + language)
 	I18n.use("zh")
@@ -270,7 +270,7 @@ func _run() -> void:
 	check(Errors.report_category(sender_local) == "files_network", "A sender-loopback playlist files under reaching the media")
 	var no_audio := {"code": "MPV_AUDIO_UNAVAILABLE", "stage": "audio"}
 	check(Errors.report_category(no_audio) == "audio_subtitles" and Errors.message(no_audio) == "This audio track can't be played.", "Required audio failure stays separate from device output failure")
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		check(_translated(locale, Errors.REASONS.sender_local_address), "The sender-loopback message is translated: " + locale)
 		check(_translated(locale, Errors.STAGES.audio) and _translated(locale, "Audio track unavailable. Switched tracks."), "Audio stage and recovery are translated: " + locale)
 	check(Main.source_scheme("smb://user:pass@nas/a.mkv") == "smb" and Main.source_scheme("/storage/emulated/0/a.mkv") == "file"
@@ -589,23 +589,23 @@ func _run() -> void:
 	var incomplete := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "media_incomplete", "stage": "parsing", "mpv_code": -17})
 	check(Errors.message(incomplete) == Errors.REASONS.media_incomplete, "An MP4 without its index is named incomplete: " + Errors.message(incomplete))
 	check(Errors.report_category(incomplete) == Errors.report_category({"reason": "disc_incomplete"}), "An incomplete file is filed with reaching the media")
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		check(I18n.translations[locale].has(Errors.REASONS.media_incomplete), "The incomplete-file message is translated: " + locale)
 	# a full disk is named, not reported as a missing file.
 	var full := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": "storage_full", "stage": "resolving"})
 	check(Errors.message(full) == Errors.REASONS.storage_full, "A full disk is named: " + Errors.message(full))
 	check(Errors.report_category(full) == "files_network", "A full disk files under reaching the media")
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		check(I18n.translations[locale].has(Errors.REASONS.storage_full), "The full-disk message is translated: " + locale)
 	# the system refusing a local file is named, with the way to allow it.
 	var refused := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "file_access_denied", "stage": "opening", "mpv_code": -13})
 	check(Errors.message(refused) == Errors.REASONS.file_access_denied and Errors.report_category(refused) == "files_network", "A refused local file is named: " + Errors.message(refused))
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		check(I18n.translations[locale].has(Errors.REASONS.file_access_denied), "The refused-file message is translated: " + locale)
 	# An old USB address with no readable drive behind it says where to open the drive.
 	var usb := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": "usb_reopen", "stage": "resolving"})
 	check(Errors.message(usb) == Errors.REASONS.usb_reopen and Errors.report_category(usb) == "files_network", "A USB drive to reopen is named: " + Errors.message(usb))
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		check(I18n.translations[locale].has(Errors.REASONS.usb_reopen), "The USB message is translated: " + locale)
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
 		"Hardware errors with audio errors name damaged data")
@@ -691,7 +691,7 @@ func _run() -> void:
 	var errors := FileAccess.get_file_as_string(Log.path).trim_prefix(before)
 	check(errors.count("yvr_log_upload_failed") == 3 and errors.contains("dns") and errors.contains("http_413")
 		and errors.contains("other") and not errors.contains("secret"), "Only bounded YVR upload failure categories reach the log")
-	for locale in ["zh", "zh_Hant", "ja"]:
+	for locale in I18n.translated_ids():
 		for message in ["Cannot resolve the upload server", "Upload timed out", "Secure upload connection failed",
 				"Cannot connect to the upload server", "Log too large. Save it instead.", "Log format rejected",
 				"Upload server response invalid", "Could not upload. Save the log instead.", "Upload server error"]:
@@ -704,5 +704,4 @@ func _run() -> void:
 		quit(1)
 
 func _translated(locale: String, text: String) -> bool:
-	var table = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/translations.json"))
-	return table is Dictionary and table.get(locale, {}) is Dictionary and not str(table[locale].get(text, "")).is_empty()
+	return not str(preload("res://scripts/i18n.gd").texts(locale).get(text, "")).is_empty()

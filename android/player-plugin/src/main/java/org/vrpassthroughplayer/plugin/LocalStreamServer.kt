@@ -142,7 +142,7 @@ internal class LocalStreamServer : Closeable {
     fun enableInterleaveCache(url: String): Boolean = enableInterleaveCache(url, emptyList())
     /** Two readers a second or so apart in one film: MPV's and the one of an Insta360 recording's second lens. */
     fun sharePairedReads(url: String): Boolean = token(url)?.let {
-        (sources[it] as? AdaptiveInterleaveSource)?.enable(windowBytes = PAIRED_WINDOW_BYTES, readAhead = true)
+        (sources[it] as? AdaptiveInterleaveSource)?.enable(windowBytes = PAIRED_WINDOW_BYTES, readAhead = true, paired = true)
     } ?: false
     fun enableInterleaveCache(url: String, audioChunks: List<AudioReadSpan>): Boolean = token(url)?.let {
         (sources[it] as? AdaptiveInterleaveSource)?.enable(audioChunks)

@@ -65,7 +65,7 @@ func _run() -> void:
 	await snapshot("bar-hover-zh", false)
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 	menu._activate(Menu.PHOTO_ADJUST)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		await snapshot("adjustments-" + language)
 	for strength in [0.0, 3.0]:
@@ -78,7 +78,7 @@ func _run() -> void:
 		if menu._adjust_rows.has(453) != (layout == 2): failures.append("Feather appears only for photographic layouts")
 	state.layout = 0
 	state.native_stereo = true; state.spatial_metadata = {"horizontal_fov_degrees":90.0}; state.spatial_fov_available = true
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		await snapshot("spatial-photo-" + language)
 		var button: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.SPATIAL_FOV)[0]
@@ -101,7 +101,7 @@ func _run() -> void:
 	if menu._buttons.any(func(b): return b.target in [Menu.PHOTO_PLUS, Menu.PHOTO_MINUS]): failures.append("Live zoom controls remain on the photo bar")
 	menu.dismiss(); menu.toggle(); menu._activate(11)
 	menu._activate(Menu.PHOTO_BROWSE_GROUP)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for count in [1, 2]:
 			state["cache_each"] = count; menu.refresh()

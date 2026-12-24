@@ -82,6 +82,16 @@ func stop() -> void:
 	_waiting.clear()
 	_close()
 
+## Names of the files listed so far in the folder of [uri]. A drive's folder is known a page at a time.
+func known(uri: String) -> Dictionary: return _hints.get(uri,{})
+
+func names_beside(uri: String) -> Array:
+	var folder := uri.get_base_dir()+"/"
+	var names := []
+	for known: String in _hints:
+		if known.begins_with(folder) and not known.substr(folder.length()).contains("/"): names.append(Sources.MediaUri.decode_path(known.get_file()))
+	return names
+
 func web_input(id: int,command: Dictionary) -> void:
 	if _waiting.has(id): _write({"op":"web_input","job":id}.merged(command))
 
@@ -127,6 +137,7 @@ func _send_job(id: int, data: Dictionary) -> void:
 	if not _start() or not _write(data): _received.call_deferred(id,{"error":"Cloud connection failed"})
 
 static func scopes(provider: String) -> Array:
+	if provider=="webdav": return ["current"]
 	if provider not in PROVIDERS: return []
 	if provider in ["onedrive","baidu"]: return ["current","tree","all"]
 	if provider in ["115_open","115_client"]: return ["current","all"]
@@ -161,6 +172,24 @@ static func search_page(q: Dictionary,result: Dictionary) -> Dictionary:
 	if resolve and not response.has("entry"): return response.merged(error,true)
 	return response
 
+## A WebDAV server has no search. The names of one folder are looked through here, 48 to a page.
+static func dav_matches(rows: Array,query: String,kind: String) -> Array:
+	var found := rows.filter(func(row):
+		return str(row.title).containsn(query) and (kind in ["all","folder"] if row.container else kind in ["all","subtitle",row.kind]))
+	found.sort_custom(func(a,b):
+		return a.container if a.container!=b.container else str(a.title).naturalnocasecmp_to(str(b.title))<0)
+	return found
+
+static func dav_search_page(q: Dictionary,found: Array,key: String,offset: int) -> Dictionary:
+	var end := mini(offset+48,found.size())
+	var rows := []
+	for i in range(offset,end):
+		var row: Dictionary = found[i].duplicate()
+		row.merge({"search_token":key+":"+str(i),"search_path":q.path,"relative_path":str(row.id).trim_prefix("/"+str(row.id).get_slice("/",1))})
+		rows.append(row)
+	return {"state":"ready","source":"cloud_search","path":q.path,"scope":q.scope,"kind":q.kind,"cursor":q.cursor,"query":q.query,
+		"entries":rows,"next_cursor":key+":"+str(end) if end<found.size() else "","limited":false,"search_scopes":scopes("webdav")}
+
 static func orders(provider: String) -> Array:
 	if provider=="webdav": return ["source","name_asc","name_desc","modified_desc","modified_asc"]
 	if provider in ["123_open","thunder","guangya","pikpak"]: return ["source"]
@@ -192,6 +221,7 @@ func page(q: Dictionary, result: Dictionary) -> Dictionary:
 			if _hints.size() >= 4096: _hints.erase(_hints.keys()[0])
 			_hints[uri] = {"object_id":row.cloud_id,"size":row.size,"modified":row.modified,"folder_id":q.folder_id}
 		rows.append(row)
+	rows = preload("res://pcvr/recording.gd").leave_out(rows) # within the page
 	return {"state":"ready","entries":rows,"total":int(result.total),"offset":int(result.offset),
 		"page_size":int(result.page_size),"next_offset":int(result.next_offset),"raw_count":items.size(),"order":q.order,
 		"sort_orders":q.orders,"order_fallback":q.fallback,"raw_ids":identities}
@@ -208,6 +238,7 @@ static func dav_page(q: Dictionary, result: Dictionary) -> Dictionary:
 			return cmp>0 if q.order=="name_desc" else cmp<0)
 	var end := mini(all.size(),q.offset+q.page_size)
 	result.entries = all.slice(q.offset,end)
+	result.search_scopes = scopes("webdav")
 	result.merge({"offset":q.offset,"raw_count":result.entries.size(),"page_size":q.page_size,
 		"next_offset":end if end < all.size() else -1,"order":q.order,"sort_orders":orders("webdav"),"order_fallback":q.fallback,
 		"raw_ids":result.entries.map(func(row): return row.id)})

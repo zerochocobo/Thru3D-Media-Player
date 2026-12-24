@@ -181,18 +181,24 @@ func run() -> void:
 	for uri in [LOCAL, NETWORK]:
 		main.favorites.toggle(uri, "Favorite", "video")
 		main.favorites.private_remember(uri, "recent", video.recent_files.lookup(uri))
+	check(main.favorites.remember_video_progress(video.recent_files.list_recent()) and main.favorites.video_progress(LOCAL).get("position_ms") == 12345,
+		"An unlocked protected collection can keep a resume position")
 	seed_settings(main)
 	main._on_setting_changed("privacy_clear", "all")
 	await wait_for_thumbnail_clear()
 	check(main.favorites.private_lookup(NETWORK, "recent").is_empty(), "History clear removes legacy encrypted history")
+	check(main.favorites.video_progress(LOCAL).is_empty() and main.favorites.video_progress(NETWORK).is_empty(),
+		"Privacy settings can erase favorite progress without removing favorites")
 	for index in stores(main).size():
 		var memory: RefCounted = stores(main)[index]
 		check(memory.lookup(NETWORK) == values(main)[index], "History clear preserves protected setting store %d" % index)
 	seed_history(main)
+	main.favorites.remember_video_progress(video.recent_files.list_recent())
 	for uri in [LOCAL, NETWORK]: main.favorites.private_remember(uri, "recent", video.recent_files.lookup(uri))
 	main._on_setting_changed("file_settings_clear", "network")
 	check(main.favorites.contains(LOCAL) and main.favorites.contains(NETWORK)
 		and main.favorites.private_lookup(NETWORK, "recent").position_ms == 12345, "Clearing encrypted settings preserves favorite membership and legacy history")
+	check(main.favorites.video_progress(NETWORK).get("position_ms") == 12345, "A per-file settings reset leaves favorite progress alone")
 	for memory in stores(main):
 		check(memory.lookup(NETWORK).is_empty() and not memory.lookup(LOCAL).is_empty(), "Network clear scopes encrypted preferences by source")
 	# A legacy setting remains accessible only after unlock unless superseded.
@@ -203,6 +209,7 @@ func run() -> void:
 	main.favorites.lock_changed.connect(main._on_favorites_lock_changed)
 	main.favorites.changed.connect(main._on_favorites_changed)
 	main.favorites.lock()
+	check(main.favorites.video_progress(NETWORK).is_empty(), "A locked favorite cannot provide a resume fallback")
 	check(video.mode_memory.lookup(NETWORK).is_empty(), "Locked legacy values are never exposed")
 	check(menu.collections.modal.is_empty() and not Thumbnails.clearing() and Thumbnails.has(LOCAL), "A lock does not wipe ordinary thumbnails")
 	seed_settings(main); check_settings(main)
@@ -221,10 +228,17 @@ func run() -> void:
 	check(fresh(video.mode_memory).lookup(NETWORK).is_empty() and main.favorites.private_lookup(NETWORK, field) == values(main)[0], "Reset while locked cannot resurrect a legacy preference or alter ciphertext")
 	var restarted := fresh(video.recent_files)
 	check(restarted.import_legacy(main.favorites) and restarted.lookup(NETWORK).is_empty() and main.favorites.contains(NETWORK), "Unlock cannot restore cleared network history")
+	check(restarted.resume_position(NETWORK) == 0 and main.favorites.video_progress(NETWORK).is_empty()
+		and main.favorites.video_progress(LOCAL).get("position_ms") == 12345, "A network-only erase while locked applies at the next unlock, even after restart")
+	before = main.favorites.entries.duplicate(true)
 	main.favorites.lock()
 	main._clear_file_settings(false); main._clear_private_history(false); await wait_for_thumbnail_clear()
 	check_settings(main, true, true)
 	check(main.favorites.locked and menu.collections.modal.is_empty() and fresh(video.recent_files).entries.is_empty(), "Clear all also works with the collection locked")
+	main.favorites.entries = before; main.favorites.locked = false
+	restarted = fresh(video.recent_files)
+	check(restarted.import_legacy(main.favorites) and restarted.resume_position(LOCAL) == 0 and main.favorites.contains(LOCAL),
+		"An all-history privacy clear while locked also erases local favorite progress on unlock")
 	Privacy.vault = null; Privacy.configure(Privacy.ALL); Privacy.configure_file_settings(Privacy.ALL)
 	menu.free(); video.free(); photo.free(); main.atmosphere.free(); main.book.free(); main.free()
 	Thumbnails.finish()

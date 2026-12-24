@@ -89,7 +89,7 @@ func run() -> void:
 	if not output.is_empty():
 		DirAccess.make_dir_recursive_absolute(output)
 		menu.cancel_pointer("right_hand"); menu.cancel_pointer("left_hand")
-		for language in ["zh", "zh_Hant", "ja", "en"]:
+		for language in preload("res://scripts/i18n.gd").ids():
 			menu.I18n.use(language)
 			for value in [500, 10000, 20000]:
 				main._on_setting_changed(Reports.INTERVAL_KEY, value)

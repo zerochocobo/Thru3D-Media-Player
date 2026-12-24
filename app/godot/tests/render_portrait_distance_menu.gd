@@ -18,7 +18,7 @@ func run() -> void:
 	menu.section = 1; menu.visible = true
 	for stereo in [false,true]:
 		state.stereo = stereo; state.portrait_requested = not stereo
-		for language in ["zh","zh_Hant","en","ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			for expanded in [false,true]:
 				menu._alpha_expanded = expanded; menu.refresh()
@@ -46,7 +46,7 @@ func run() -> void:
 	photo.state_provider = func(): return photo_state
 	photo.section = 1; photo.visible = true
 	photo._activate(PhotoMenu.PHOTO_PICTURE_GROUP)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for enabled in [false, true]:
 			photo_state.alpha_keep_background = enabled; photo.refresh()

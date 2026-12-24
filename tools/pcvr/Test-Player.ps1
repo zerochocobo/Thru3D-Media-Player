@@ -96,6 +96,25 @@ try {
         throw "Scene and prop import failed. See $sceneLog"
     }
 } finally { $env:APPDATA = $oldProfile }
+# The room behind cut-outs, in the images a runtime is really handed: once without and once with a camera of its own.
+$standIn = & python -B (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'tests/pcvr/openxr_stand_in.py') (Join-Path $Stage 'xr-stand-in') | Select-Object -Last 1
+if ($LASTEXITCODE) { throw 'Stand-in OpenXR runtime build failed' }
+$oldXr = @($env:APPDATA,$env:XR_RUNTIME_JSON,$env:THRU3D_XR_LOG,$env:THRU3D_XR_BLEND)
+try {
+    foreach ($blend in @('opaque','alpha')) {
+        $roomLog = Join-Path $OutputDirectory "test_room_xr-$blend.log"
+        $env:APPDATA = Join-Path $Stage ('room-profile-' + [Guid]::NewGuid().ToString('N'))
+        $env:XR_RUNTIME_JSON = $standIn
+        $env:THRU3D_XR_LOG = Join-Path $Stage ('xr-stand-in/' + $blend + '-' + [Guid]::NewGuid().ToString('N') + '.txt')
+        $env:THRU3D_XR_BLEND = $blend
+        & $Engine --path $project --xr-mode on --audio-driver Dummy --position -2400,-1200 --quit-after 3000 --script res://pcvr_tests/test_room_xr.gd *> $roomLog
+        # The engine itself reports leaks when it closes OpenXR, so only this case's own errors count.
+        if ($LASTEXITCODE -or (Select-String -LiteralPath $roomLog -Pattern 'ERROR: PCVR_TEST|SCRIPT ERROR') -or
+            -not (Select-String -LiteralPath $roomLog -Pattern '^PCVR_TEST checks=[1-9][0-9]* failed=false$')) {
+            throw "Room passthrough ($blend) failed. See $roomLog"
+        }
+    }
+} finally { $env:APPDATA,$env:XR_RUNTIME_JSON,$env:THRU3D_XR_LOG,$env:THRU3D_XR_BLEND = $oldXr }
 & python -B (Join-Path $PSScriptRoot 'vault.py') (Join-Path $Stage 'inference')
 if ($LASTEXITCODE) { throw 'PCVR favorites build failed' }
 $vaultLog = Join-Path $OutputDirectory 'test_vault.log'
@@ -155,11 +174,13 @@ try {
         # The player remembers layout, tracks and delay per film. The second round
         # opens the same clips, so it starts without the first round's choices.
         if ($decoder -eq 'software') { $env:APPDATA = Join-Path $Stage ('software-profile-' + [Guid]::NewGuid().ToString('N')) }
-        $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
-        if ($decoder -eq 'auto') { $cases += @('test_audit','test_log_upload','test_pages','test_depth_pair','test_photo','test_picture','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_web_capture','test_web_faults','test_return') }
-        if ($decoder -eq 'auto') { $cases += 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic' }
+        $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_autofocus','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
+        if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
+        if ($decoder -eq 'auto') { $cases += 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo' }
         if ($decoder -eq 'auto') { $cases += 'test_voices' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
+        # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
+        if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_MENU) { $cases += 'test_disc_menu' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_VIEWS) { $cases += 'test_two_views' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DISC3D) { $cases += 'test_disc_views' }
         if ($env:THRU3D_PCVR_TEST_ONLY) {
@@ -167,21 +188,21 @@ try {
             Write-Output "PCVR ONLY $($cases -join ', ') ($decoder)"
         }
         foreach ($test in $cases) {
-            if ($decoder -eq 'software' -and $test -in @('test_panorama','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote')) { continue }
+            if ($decoder -eq 'software' -and $test -in @('test_panorama','test_autofocus','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote')) { continue }
             if ($test -eq 'test_rooms' -and -not (Test-Path -LiteralPath "$project/pcvr/decoder/rooms.gdextension")) { throw "Missing Debug room support" }
             $log = Join-Path $OutputDirectory "$test-$decoder.log"
             $options = @('--path',$project,'--xr-mode','off','--audio-driver','Dummy','--position','-2400,-1200',
                          '--max-fps','60','--quit-after','2400','--script',"res://pcvr_tests/$test.gd",'--',$sample)
             # The web cases wait for real browser processes to hang, die and return.
             if ($test -like 'test_web*' -or $test -in @('test_picture','test_shelf')) { $options[11] = '12000' }
-            if ($test -in @('test_library','test_recycle','test_subtitles','test_pdf','test_volume','test_return')) { $options[11] = '6000' }
+            if ($test -in @('test_library','test_recycle','test_subtitles','test_pdf','test_volume','test_return','test_books','test_autofocus','test_covers','test_room')) { $options[11] = '6000' }
             # A voice is made, used, renamed and deleted, then every way out is tried.
             if ($test -eq 'test_voices') { $options[11] = '40000' }
             # Every page and bubble goes through the real models.
             if ($test -eq 'test_comic') { $options[11] = '30000' }
             if ($test -eq 'test_photo') { $options[11] = '9000' }
-            if ($test -in 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic') { $options[11] = '9000' }
-            if ($test -eq 'test_seek_depth') {
+            if ($test -in 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo') { $options[11] = '9000' }
+            if ($test -in 'test_seek_depth','test_depth_start') {
                 $options[11] = '9000'
                 $options[-1] = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
             }
@@ -192,6 +213,15 @@ try {
             if ($test -eq 'test_disc_views') {
                 $options[11] = '20000'
                 $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DISC3D -ErrorAction Stop).Path
+            }
+            # Without a folder of Insta360 originals only the rules and the order of opening are checked.
+            if ($test -eq 'test_recording' -and $env:THRU3D_PCVR_TEST_INSV) {
+                $options[11] = '9000'
+                $options = $options[0..($options.Count-2)] + @(Get-ChildItem -LiteralPath $env:THRU3D_PCVR_TEST_INSV -Directory | ForEach-Object FullName)
+            }
+            if ($test -eq 'test_disc_menu') {
+                $options[11] = '30000'
+                $options = $options[0..($options.Count-2)] + $env:THRU3D_PCVR_TEST_MENU.Split('|')
             }
             if ($test -eq 'test_dvd') {
                 $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path
@@ -215,6 +245,7 @@ try {
                 'test_seek_depth' {'PCVR_SEEK checks=\d+ failures=0'}
                 'test_web_capture' {'PCVR_CAPTURE checks=\d+ failures=0'}
                 'test_web_faults' {'PCVR_FAULTS checks=\d+ failures=0'}
+                'test_recording' {'PCVR_RECORDING checks=\d+ failures=0'}
                 'test_return' {'PCVR_RETURN checks=\d+ failures=0'}
                 'test_depth_pair' {'PCVR_PAIR passed'}
                 'test_picture' {'PCVR_PICTURE_OK'}

@@ -21,7 +21,7 @@ func run() -> void:
 	world.environment=environment; view.add_child(world)
 	var camera:=Camera3D.new(); camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=1.3; camera.position=Vector3(0,.25,2); view.add_child(camera); camera.current=true
-	for lang in ["en","zh","zh_Hant","ja"]:
+	for lang in I18n.ids():
 		I18n.use(lang)
 		for entry in [["converted-spatial",false,true],["converted-stereo",false,false],["apple-spatial",true,true],["apple-static",true,false]]:
 			var state:=Fixture.state(entry[1],entry[2])

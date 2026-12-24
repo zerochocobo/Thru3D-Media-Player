@@ -1,5 +1,9 @@
 add_library(quest_video_layer SHARED video_layer.cpp layer_extensions.cpp layer_copy.cpp frame_interp.cpp browser_layer.cpp anime4k.cpp chroma_layer.cpp)
 target_sources(quest_video_layer PRIVATE pico_camera.cpp scan_refine.cpp scan_refine_jni.cpp)
+set(gaussian_sources ../gaussian/gd_binding.cpp ../gaussian/decode.cpp
+    ../gaussian/hierarchy.cpp ../gaussian/visibility.cpp)
+target_sources(quest_video_layer PRIVATE ${gaussian_sources})
+set_source_files_properties(${gaussian_sources} PROPERTIES COMPILE_OPTIONS "-O3")
 # Load the trainer on first scan. A missing vendor compute driver must not
 # prevent startup, video playback or the rest of the toolbox.
 if(VRPP_SCAN_ROOT)

@@ -5,18 +5,47 @@ const CHANGED := {"state":"error","error":"File changed; refresh the folder"}
 const COLLISION := {"state":"error","error":"A file with that name already exists"}
 const UNKNOWN := {"state":"uncertain","error":"Delete result needs checking"}
 
+## A film that was just closed is let go of a moment later. "failed" means that nothing was touched.
+static func _settled(attempt: Callable) -> String:
+	var until := Time.get_ticks_msec()+2000
+	while true:
+		var result := str(attempt.call())
+		if result!="failed" or Time.get_ticks_msec()>=until: return result
+		OS.delay_msec(150)
+	return "failed"
+
 static func remove(client: Object, path: String, stamp: String, smb: bool, writable: Callable) -> Dictionary:
 	if not writable.call(): return CHANGED
 	if smb:
 		if not client.delete_share_file(path,stamp): return UNKNOWN
 	else:
 		# Restore from the Recycle Bin brings the file back under its own name.
-		match str(client.recycle_file(path,stamp)):
+		match _settled(func(): return client.recycle_file(path,stamp)):
 			"": pass
 			"changed": return CHANGED
 			"uncertain": return UNKNOWN
+			"unavailable": return {"state":"error","error":"The Recycle Bin cannot hold this. Delete it in Windows"}
 			_: return {"state":"error","error":"File deletion failed"}
 	return {"state":"ready","deleted":true}
+
+## Everything in a folder, or nothing. What it holds is counted for the question, and again before it goes.
+static func folder(client: Object, path: String, q: Dictionary, writable: Callable) -> Dictionary:
+	var stamp: String = client.folder_stamp(path)
+	if q.action=="delete_status":
+		var above := DirAccess.open(path.get_base_dir())
+		if stamp.is_empty() and above and not above.dir_exists(path): return {"state":"ready","exists":false}
+		return {"state":"ready","exists":true,"changed":stamp!=q.file.stamp} if not stamp.is_empty() else UNKNOWN
+	if not writable.call() or stamp!=q.file.stamp: return CHANGED
+	if q.action=="delete_prepare":
+		var plan: Dictionary = client.folder_plan(path,stamp,preload("res://scripts/library_move.gd").BIN)
+		return {"state":"error","error":plan.error} if plan.has("error") else plan.merged({"state":"ready","preview":true})
+	match _settled(func(): return client.delete_folder(path,stamp,q.plan)):
+		"": return {"state":"ready","deleted":true}
+		"changed": return {"state":"error","error":"Folder changed; check its contents again"}
+		"uncertain": return UNKNOWN
+		"partial": return {"state":"uncertain","partial":true,"error":"Some contents were deleted; check the folder"}
+		"unavailable": return {"state":"error","error":"The Recycle Bin cannot hold this. Delete it in Windows"}
+	return {"state":"error","error":"File deletion failed"}
 
 static func valid_stem(name: String) -> bool:
 	if not Sources.valid_part(name) or name.begins_with(".") or name.length()>160 or name.to_utf8_buffer().size()>200: return false

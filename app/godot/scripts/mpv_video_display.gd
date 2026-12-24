@@ -102,6 +102,15 @@ var _point_source := preload("res://scripts/timeline_point_source.gd").new()
 var bookmark_last_added: Dictionary = {}
 var bookmark_loop := preload("res://scripts/bookmark_loop.gd").new(self)
 const Naming := preload("res://scripts/media_naming.gd")
+const LayoutMatch := preload("res://scripts/video_layout_match.gd")
+signal layout_match_changed
+var match_filename := true
+var match_frames := true
+var match_ratio := false
+var _layout_match: LayoutMatch
+var _match_signature := ""
+var _match_status := ""
+var _match_excluded := false
 const AUTOMATIC_PROFILE := "320x320"
 const PROFILES := ["320x320", "384x216", "512x288", "384x384", "512x512", "256x144", "256x256"]
 
@@ -932,7 +941,7 @@ func _maybe_capture_thumbnail() -> void:
 
 ## A layer session's picture is only on the decoder surface: the platform copies its last buffer
 ## once, cropped like Thumbnails.capture (left eye, crop_for). Returns [Image or null, failure].
-func _layer_thumbnail(pair: Dictionary) -> Array:
+func _layer_thumbnail(pair: Dictionary, whole := false) -> Array:
 	var stereo := bool(pair.get("stereo_sbs", false))
 	var tb := stereo and bool(pair.get("top_bottom", false))
 	var crop := Thumbnails.crop_for(geometry, Vector2(float(pair.width) * (0.5 if stereo and not tb else 1.0), float(pair.height) * (0.5 if tb else 1.0)))
@@ -941,9 +950,10 @@ func _layer_thumbnail(pair: Dictionary) -> Array:
 		crop.y *= 0.5; crop.w *= 0.5
 	elif stereo:
 		crop.x *= 0.5; crop.z *= 0.5
-	var size := Thumbnails.SIZE
+	if whole: crop = Vector4(0, 0, 1, 1)
+	var size := _layout_sample_size() if whole else Thumbnails.SIZE
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
-		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y, false)
+		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y, whole)
 	if request <= 0: return [null, "not_requested"]
 	var deadline := Time.get_ticks_msec() + 1500
 	while Time.get_ticks_msec() < deadline:
@@ -1174,12 +1184,21 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_stream_projection = StreamProjection.read(platform, uri)
 	_stream_mesh = StreamProjection.mesh(_stream_projection)
 	_capture_layout_pending = restore_mode
-	var saved := mode_memory.lookup(uri)
+	var saved := _matching_memory(mode_memory.lookup(uri))
+	# Play (Beta) can resolve another video or quality at the same page URL.
+	# Only reuse deliberate choices and legacy records whose origin is unknown.
+	if _web_handoff and saved.has("auto_match"): saved = {}
+	var web_fullscreen := bool(metadata.get("web_fullscreen", false))
+	if not pip.reopening:
+		_match_excluded = not restore_mode or not _stream_projection.is_empty() or uri.begins_with("airplayvideo://")
+		_match_signature = _matching_key() if restore_mode and saved.is_empty() else str(saved.get("auto_match", ""))
 	_capture_preference_exists = not saved.is_empty()
 	# Alpha-packed and Alpha-wanted files say so in their names (PTMediaServer / DeoVR markers).
 	_layout_basename = basename if not basename.is_empty() else (title if not title.is_empty() else MediaUri.filename(uri))
+	if web_fullscreen: _layout_basename = "" # Page titles can describe a different video.
 	_insta360_named = Naming.insta360(uri) or Naming.insta360(_layout_basename)
-	var stated := Naming.from_metadata(_layout_basename, metadata)
+	var stated := Naming.from_metadata(_layout_basename, metadata, match_filename)
+	if stated.get("server_stereo", false): _match_excluded = true
 	if uri.begins_with("medialib://"): stated.erase("alpha")
 	# A transient transport marker is not a recognized video format.
 	var unmarked := stated.is_empty()
@@ -1213,14 +1232,14 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 				frame_sequential = true
 				stereo_sbs = true; top_bottom = false; stereo_half = false
 				swap_eyes = bool(stated.get("swap", false))
-		elif not mode_lock.is_empty() and not stated.has("geometry") and not stated.has("stereo"):
+		elif not web_fullscreen and not mode_lock.is_empty() and not stated.has("geometry") and not stated.has("stereo"):
 			geometry = int(mode_lock.geometry)
 			stereo_sbs = int(mode_lock.layout) != 0
 			top_bottom = int(mode_lock.layout) in [2, 4]
 			stereo_half = int(mode_lock.layout) in [3, 4]
 			fisheye_fov = int(mode_lock.fisheye_fov)
 			swap_eyes = false
-		elif reuse_last_mode and not last_mode.is_empty() and unmarked:
+		elif not web_fullscreen and reuse_last_mode and not last_mode.is_empty() and unmarked:
 			geometry = int(last_mode.geometry)
 			stereo_sbs = int(last_mode.layout) != 0
 			top_bottom = int(last_mode.layout) in [2, 4]
@@ -1246,28 +1265,15 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		auto_depth = depth_requested
 	if not _stream_projection.is_empty():
 		_layout_pending = null
-		if not restore_mode or saved.is_empty() or StreamProjection.changed_eyes(uri, _stream_projection, saved):
+		if web_fullscreen or not restore_mode or saved.is_empty() or StreamProjection.changed_eyes(uri, _stream_projection, saved):
 			geometry = int(_stream_projection.geometry)
 			stereo_sbs = StreamProjection.stereo(_stream_projection)
 			top_bottom = int(_stream_projection.stereo_mode) == 1
 			swap_eyes = int(_stream_projection.stereo_mode) == 4
 			stereo_half = false; depth_requested = false; auto_depth = false; _default_depth_pending = false
 			frame_sequential = false
+	if web_fullscreen: _capture_layout_pending = false
 	# Manual Alpha is never restored from memory; filename opt-in follows the opening policy.
-	if metadata.get("web_fullscreen", false):
-		# A fullscreen request follows the resolved video format, never a title guess,
-		# the previous video's lock or remembered conversion settings.
-		_layout_pending = null; _capture_layout_pending = false
-		_depth_manual = false
-		geometry = int(_stream_projection.get("geometry", Geometry.Geometry.FLAT))
-		stereo_sbs = StreamProjection.stereo(_stream_projection)
-		top_bottom = int(_stream_projection.get("stereo_mode", 0)) == 1
-		swap_eyes = int(_stream_projection.get("stereo_mode", 0)) == 4
-		stereo_half = false; depth_requested = false; auto_depth = false
-		frame_sequential = false
-		# A normal flat web video follows the global default after its actual projection is resolved.
-		if restore_mode:
-			_default_depth_pending = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
 	alpha_requested = (alpha or (restore_mode and _auto_passthrough_on_open and bool(stated.get("alpha", false)))) and not packed_file
 	_cancel_embedded_cover()
 	_cover_checked = false
@@ -1417,7 +1423,10 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_apply_subtitle_delay()
 	bitmap_subtitles.clear(material)
 	if _subtitle_surface: _subtitle_surface.visible = false
-	reset_view(false) # Face the new video ahead while keeping its own saved adjustments.
+	# An internal decoder change (e.g. AI passthrough) must not recapture the
+	# space lock at the viewer's current head position.
+	if not (pip.reopening and space_locked_view() and geometry == _applied_geometry):
+		reset_view(false) # Face the new video ahead while keeping its own saved adjustments.
 	_audio_pending = id > 0
 	if id <= 0:
 		picker_error = OpenRefusal.message(uri)
@@ -1460,16 +1469,20 @@ func park() -> void:
 	_update_layer()
 	platform.close_mpv_video(media.session_id)
 
-func unpark(position_ms: int, playing: bool) -> void:
+## [depth]: 2D to 3D as it was switched meanwhile, or null.
+func unpark(position_ms: int, playing: bool, depth: Variant = null) -> void:
 	if not parked: return
+	var layer := _layer_session or _layer_requested
+	if depth != null and depth != depth_requested and set_depth(depth): layer = not depth_requested
 	parked = false
 	exact_start = true
-	_reopen_at(position_ms, _layer_session or _layer_requested, "unpark", false)
+	_reopen_at(position_ms, layer, "unpark", false)
 	exact_start = false
 	requested_play = playing
 	changed.emit()
 
 func close_video() -> void:
+	if not pip.reopening: _clear_layout_match()
 	parked = false
 	danmaku.close()
 	network.finish()
@@ -1667,7 +1680,7 @@ func discard_file_settings() -> void:
 func _record_history(force: bool = false) -> void:
 	# Browser handoffs need their live page/session to reopen. Keep per-file settings independent.
 	if _web_handoff: return
-	if recent_files.suppressed.has(ModeMemory.key_for(local_uri)): return
+	if recent_files.suppressed.has(ModeMemory.key_for(local_uri)) and (not force or not _history_started): return
 	# An extra title of a Blu-ray disc keeps the main title's resume position.
 	if not history_enabled or not _remember_file or disc.extra() or not media.accepts(media.session_id) or media.last_pair.is_empty() \
 		or not media.last_pair.get("source_pts_verified", false) or not panel.visible:
@@ -2248,6 +2261,12 @@ func toggle_clone_voice() -> bool:
 		return false
 	prefer_clone_voice = not active
 	return true
+
+## Whether the cut-out is on the headset. Beside a compositor-layer video the mask is a layer of its own and
+## the frames Godot claims carry no Alpha, so alpha_enabled stays false there for the whole playback.
+var _mask_layer_shown := false
+func alpha_shown() -> bool:
+	return alpha_enabled or (alpha_requested and video_layer_shown and _mask_layer_shown)
 
 func alpha_ready() -> bool:
 	return alpha_enabled and not media.last_pair.is_empty() and media.last_pair.get("inference_ran", false)
@@ -3336,6 +3355,7 @@ func current_lock() -> Dictionary:
 ## Locks the current mode, or unlocks when it is the locked one.
 func toggle_mode_lock() -> void:
 	if is_spatial_video() or frame_sequential: return # pairing belongs to the file, not to the files after it
+	_layout_match = null
 	if reuse_last_mode: set_reuse_last_mode(false)
 	var current := current_lock()
 	mode_lock = {} if mode_lock == current else current
@@ -3354,6 +3374,9 @@ func load_mode_lock(value: Variant) -> void:
 		"fisheye_fov": int(value.fisheye_fov)}
 
 func load_last_mode_preferences(settings: ConfigFile) -> void:
+	match_filename = bool(settings.get_value("video", "match_filename", true))
+	match_frames = bool(settings.get_value("video", "match_frames", true))
+	match_ratio = bool(settings.get_value("video", "match_ratio", false))
 	black_bars.automatic = settings.get_value("video", "black_bars", "off") == "auto"
 	reuse_last_mode = bool(settings.get_value("video", "reuse_last_mode", false))
 	last_mode = LastMode.clean(settings.get_value("video", "last_mode", {}))
@@ -3369,7 +3392,7 @@ func set_reuse_last_mode(enabled: bool) -> void:
 	changed.emit()
 
 func _remember_last_mode() -> void:
-	if not reuse_last_mode or not _remember_file or not media.accepts(media.session_id) or media.frame_counter == 0 \
+	if _layout_match != null or not reuse_last_mode or not _remember_file or not media.accepts(media.session_id) or media.frame_counter == 0 \
 		or _layout_pending != null or cast_token > 0 or is_spatial_video() or frame_sequential: return
 	var current := current_lock()
 	current.swap_eyes = swap_eyes
@@ -3728,7 +3751,7 @@ func _apply_stereo_view() -> void:
 			target.set_shader_parameter("stereo_offset", stereo_offset_uv() if stereo_sbs else Vector2.ZERO)
 			target.set_shader_parameter("video_geometry", geometry)
 
-## The file name left the projection or the layout open: the frame's shape decides (once).
+## Resolve metadata once. Ambiguous dimensions may start a bounded picture check.
 func _complete_layout() -> void:
 	if _restore_capture_layout(): return
 	_complete_source_layout()
@@ -3741,6 +3764,8 @@ func _restore_capture_layout() -> bool:
 	var exported: Variant = JSON.parse_string(str(media.playback.get("details", {}).get("capture_mode", "")))
 	var capture_mode: Dictionary = preload("res://scripts/capture_mode.gd").clean(exported, true)
 	if not capture_mode.is_empty() and not _capture_preference_exists and not _mode_user_changed:
+		_layout_match = null
+		_match_excluded = true
 		geometry = int(capture_mode.geometry)
 		stereo_sbs = bool(capture_mode.stereo_sbs)
 		top_bottom = bool(capture_mode.top_bottom)
@@ -3759,6 +3784,7 @@ func _complete_source_layout() -> void:
 	if bool(media.format.get("spatial_video", false)): _spatial_video = true
 	if is_spatial_video():
 		_accept_spatial_metadata(media.format)
+		_layout_match = null
 		_layout_pending = null
 		_default_depth_pending = false
 		var revise := not stereo_sbs or top_bottom or depth_requested
@@ -3783,6 +3809,10 @@ func _complete_source_layout() -> void:
 		var previous_tb := top_bottom
 		reuse_decision = _resolve_layout(width, height)
 		revise = previous_stereo != stereo_sbs or previous_tb != top_bottom
+	if _layout_match != null:
+		if revise: _request_revision(-1, "", false, true)
+		_apply_geometry()
+		return # Defer default 2D conversion until the picture check finishes.
 	_resolve_default_depth(width, height)
 	var wanted := auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested
 	revise = revise or depth_requested != wanted
@@ -3830,14 +3860,166 @@ func _resolve_layout(width: int, height: int) -> String:
 			reuse_decision = "applied"
 			stated = LastMode.naming(previous)
 		if external_unknown: stated.external_unknown = true
-	var chosen := Naming.complete(stated, width, height, media.format, _layout_basename)
+	var shape := LayoutMatch.candidate(stated, width, height, media.format)
+	var chosen := Naming.complete(stated, width, height, media.format, _layout_basename if match_filename else "",
+		match_ratio and shape != LayoutMatch.Shape.OTHER)
 	_layout_pending = null
+	if shape != LayoutMatch.Shape.OTHER and match_frames and not _match_excluded and not _mode_user_changed \
+			and not alpha_requested and not chroma.wanted():
+		var hint := match_ratio and match_filename and shape == LayoutMatch.Shape.TWO \
+			and Naming.vr_series_hint(_layout_basename, width, height)
+		_start_layout_match(shape, chosen, false, hint)
+		_layout_match.extended_review = match_filename and Naming.vr_series_number(_layout_basename)
+		chosen = LayoutMatch.layout(LayoutMatch.Result.VR180_SBS if hint else LayoutMatch.Result.FLAT)
+	_set_layout_choice(chosen)
+	return reuse_decision
+
+func _set_layout_choice(chosen: Dictionary) -> void:
 	swap_eyes = chosen.swap
 	stereo_half = chosen.stereo_half
 	geometry = int(chosen.geometry)
 	stereo_sbs = chosen.stereo
 	top_bottom = stereo_sbs and bool(chosen.top_bottom)
-	return reuse_decision
+
+## Unmarked legacy records may be manual. Only invalidate choices we know
+## came from automatic matching with different preferences.
+func _matching_key() -> String:
+	return "3:%d%d%d" % [int(match_filename), int(match_frames), int(match_ratio)]
+
+func _matching_memory(saved: Dictionary) -> Dictionary:
+	return {} if saved.has("auto_match") and saved.auto_match != _matching_key() else saved
+
+func _clear_layout_match() -> void:
+	_layout_match = null
+	_match_signature = ""
+	_match_excluded = false
+	_match_status = ""
+
+func _retry_shape() -> int:
+	if _match_excluded or not media.accepts(media.session_id) or media.last_pair.is_empty() \
+			or is_spatial_video() or frame_sequential or cast_token != 0 or not _stream_projection.is_empty() \
+			or _multiview_uri == local_uri or local_uri.is_empty() or disc.menu_session or alpha_requested \
+			or chroma.wanted() or _binding.warped or vr_passthrough.active() or not mode_lock.is_empty():
+		return LayoutMatch.Shape.OTHER
+	return LayoutMatch.candidate({},
+		int(media.format.get("width", 0)), int(media.format.get("height", 0)), media.format)
+
+func layout_match_settings() -> Dictionary:
+	return {"match_filename": match_filename, "match_frames": match_frames, "match_ratio": match_ratio}
+
+func layout_match_control() -> String:
+	if _layout_match != null and _layout_match.review_at < 0: return "Checking video frames"
+	if _retry_shape() == LayoutMatch.Shape.OTHER: return ""
+	return "No clear match" if _match_status == "No clear match" else "Recheck current video"
+
+func retry_layout_match() -> void:
+	var shape := _retry_shape()
+	if shape != LayoutMatch.Shape.OTHER and (_layout_match == null or _layout_match.review_at >= 0):
+		_start_layout_match(shape, {}, true)
+
+func _start_layout_match(shape: int, fallback: Dictionary, manual: bool, series_hint := false) -> void:
+	_layout_match = LayoutMatch.new()
+	_layout_match.shape = shape
+	_layout_match.fallback = fallback
+	_layout_match.manual = manual
+	_layout_match.series_hint = series_hint
+	_match_status = ""
+	layout_match_changed.emit()
+
+## Read the full source, never the left-eye crop used for library covers.
+func _layout_sample_size() -> Vector2i:
+	return LayoutMatch.DETAIL_SIZE if _layout_match != null and _layout_match.wants_detail() else LayoutMatch.SIZE
+
+func _layout_match_image(pair: Dictionary) -> Image:
+	if _binding.layer:
+		if not PlatformMethods.supports(platform, "request_mpv_layer_thumbnail"): return null
+		_layer_thumbnail_busy = true
+		var copied := await _layer_thumbnail(pair, true)
+		_layer_thumbnail_busy = false
+		return copied[0]
+	if _binding.material == null or _binding.warped or not platform.pin_mpv_pair(int(pair.session_id), int(pair.slot_token)): return null
+	var binding := Binding.new()
+	var image: Image
+	if binding.bind(ShaderMaterial.new(), pair):
+		_thumbnail_busy = true
+		var scale: Array = pair.get("color_uv_scale", [1.0, 1.0])
+		image = await Thumbnails.capture(self, binding.color_texture(), str(binding.ticket.get("color_target", "")) == "external",
+			false, Vector4(0, 0, 1, 1), Vector2(float(scale[0]), float(scale[1])), false, _layout_sample_size())
+		binding.unbind()
+		_thumbnail_busy = false
+	platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
+	return image
+
+func _tick_layout_match() -> void:
+	var probe := _layout_match
+	if probe == null or probe.busy: return
+	if (not probe.manual and _mode_user_changed) or is_spatial_video() or frame_sequential \
+			or cast_token != 0 or disc.menu_session or _multiview_uri == local_uri or _binding.warped \
+			or alpha_requested or chroma.wanted() or not mode_lock.is_empty() or not _stream_projection.is_empty():
+		_layout_match = null
+		layout_match_changed.emit()
+		return
+	if _waiting_first or not _pending_revision.is_empty() or media.last_pair.is_empty() or _pixel_busy or _thumbnail_busy \
+			or _layer_thumbnail_busy or media.state not in ["playing", "paused", "ended"]: return
+	var pts := int(media.last_pair.get("pts_us", 0))
+	if _binding.layer: pts = maxi(pts, control.observed_position_ms * 1000)
+	if Time.get_ticks_msec() < probe.next_ms or pts == probe.last_pts: return
+	var waiting := probe.review_at >= 0
+	if not probe.ready(pts, not requested_play or media.state != "playing"): return
+	if waiting: layout_match_changed.emit()
+	probe.last_pts = pts
+	probe.busy = true
+	var session := media.session_id
+	var image := await _layout_match_image(media.last_pair.duplicate(true))
+	if probe != _layout_match: return
+	var output := [LayoutMatch.Result.UNKNOWN]
+	if image != null and session == media.session_id:
+		var detail := image.get_size() == LayoutMatch.DETAIL_SIZE
+		if detail: probe.details += 1
+		var reviewing := probe.reviews > 0
+		var task := WorkerThreadPool.add_task(func():
+			output[0] = LayoutMatch.classify_detail(image, reviewing) if detail else LayoutMatch.classify(image, probe.shape))
+		while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
+		WorkerThreadPool.wait_for_task_completion(task)
+	probe.busy = false
+	if probe != _layout_match or session != media.session_id or _waiting_first or not media.accepts(session) \
+			or (not probe.manual and _mode_user_changed): return
+	var paused := not requested_play or media.state == "ended"
+	var result := probe.vote(output[0], paused)
+	if result != LayoutMatch.Result.UNKNOWN or media.state == "ended" or probe.expired(paused):
+		if probe.defer_result(result, paused):
+			# While waiting, play normally and keep the manual recheck available.
+			# Do not persist a title card as the film's layout.
+			if not probe.series_hint or probe.saw_flat:
+				_apply_match_choice(LayoutMatch.layout(LayoutMatch.Result.FLAT), false)
+			layout_match_changed.emit()
+			return
+		_finish_layout_match(probe, probe.confirmed(result))
+
+func _finish_layout_match(probe: LayoutMatch, result: int) -> void:
+	if probe == null or probe != _layout_match: return
+	_layout_match = null
+	var known := result != LayoutMatch.Result.UNKNOWN
+	var chosen := LayoutMatch.layout(result) if known else probe.unresolved_layout()
+	_match_status = "" if known else "No clear match"
+	Log.record("video_layout_match", {"result": LayoutMatch.Result.keys()[result], "samples": probe.samples,
+		"detail_samples": probe.details, "review": probe.reviews, "retry": probe.manual})
+	if not chosen.is_empty():
+		if probe.manual:
+			_mode_user_changed = false
+			_match_signature = _matching_key()
+		_apply_match_choice(chosen, known)
+	layout_match_changed.emit()
+
+func _apply_match_choice(chosen: Dictionary, remember: bool) -> void:
+	var before := [stereo_sbs, top_bottom, depth_requested]
+	_set_layout_choice(chosen)
+	_resolve_default_depth(int(media.format.width), int(media.format.height))
+	depth_requested = auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested
+	_apply_geometry()
+	if remember: _remember_mode(false)
+	if before != [stereo_sbs, top_bottom, depth_requested]: _request_revision(-1, "", false, true)
+	changed.emit()
 
 func _clear_incompatible_packed_mask() -> void:
 	if packed_file and not packed_mask_available():
@@ -3912,9 +4094,11 @@ func _restore_usb_mode(identity: String) -> void:
 	_restore_usb_chroma(identity)
 	var early := mode_memory.lookup(local_uri)
 	if not mode_memory.register_usb_identity(local_uri, identity) or not _remember_file: return
-	var saved := mode_memory.lookup(local_uri)
-	if saved.is_empty(): saved = early # Migrate a reachable pre-fix record.
+	var saved := _matching_memory(mode_memory.lookup(local_uri))
+	if saved.is_empty(): saved = _matching_memory(early) # Migrate a reachable pre-fix record.
 	if not saved.is_empty() and not _mode_user_changed and not _stereo_view_dirty:
+		_layout_match = null
+		_match_signature = str(saved.get("auto_match", ""))
 		var backend := [stereo_sbs, top_bottom, depth_requested]
 		_restore_saved_mode(saved)
 		if chroma.wanted():
@@ -3958,6 +4142,13 @@ func _restore_usb_chroma(identity: String) -> void:
 	changed.emit()
 
 func _remember_mode(user_change: bool = true) -> void:
+	if user_change:
+		if _layout_match != null: layout_match_changed.emit()
+		_layout_match = null
+		_match_signature = ""
+		_match_status = ""
+	elif _layout_match != null:
+		return # A transient frame must never become the next open's per-file choice.
 	if chroma.wanted() and (alpha_requested or depth_requested): _drop_chroma_after_mode_rollback()
 	if not _remember_file or not media.accepts(media.session_id):
 		return
@@ -3982,6 +4173,7 @@ func _remember_mode(user_change: bool = true) -> void:
 		"alpha_requested": false, "profile": profile, "depth_requested": saved_depth,
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
 		"packed_mask": saved_packed}
+	if not _match_signature.is_empty() and not _mode_user_changed: mode.auto_match = _match_signature
 	if stereo_size != 0: mode.stereo_size = stereo_size
 	if StreamProjection.youtube_vr180(local_uri, _stream_projection):
 		mode.web_mesh_stereo = StreamProjection.stereo(_stream_projection)
@@ -4635,7 +4827,9 @@ func loading_caption() -> String:
 	# Scrub steps of a held stick each wait for a frame; they are not a loading state.
 	if (not _waiting_first or _scrub_hold) and not buffering: return ""
 	var status: Dictionary = _loading_status.duplicate()
-	status.elapsed_ms = Time.get_ticks_msec() - (_buffering_started_ms if buffering and not _waiting_first else _loading_started_ms)
+	var since := _loading_started_ms
+	if buffering and not _waiting_first: since = _buffering_started_ms if _buffering_started_ms > 0 else Time.get_ticks_msec() # 0 until the next poll
+	status.elapsed_ms = Time.get_ticks_msec() - since
 	if buffering and not _waiting_first: status.phase = "buffering"
 	elif _waiting_first and status.get("phase", "") == "reading" and not buffering and not str(media.playback.get("details", {}).get("codec", "")).is_empty():
 		status.phase = "preparing"
@@ -5659,7 +5853,8 @@ func _process_frame(_delta: float) -> void:
 	check_upscale_load()
 	danmaku.tick(self, _delta)
 	mode_transition.finish_frame()
-	_maybe_capture_thumbnail()
+	if _layout_match != null: _tick_layout_match()
+	if _layout_match == null or _layout_match.samples >= 5 or _layout_match.review_at >= 0: _maybe_capture_thumbnail()
 	_maybe_record_facts()
 	bookmark_loop.tick()
 	_process_playback_end()
@@ -6488,7 +6683,7 @@ func _copy_width_cap() -> int:
 ## Masks the matting model finishes a second while AI portrait passthrough plays on the mask layer (the
 ## bridge's smoothed time between two masks); 0 when it is off, has not made two yet, or runs in the eye buffers.
 func alpha_mask_fps() -> float:
-	if not alpha_enabled: return 0.0
+	if not alpha_shown(): return 0.0
 	var copy: Variant = media.playback.get("layer_copy", media.playback.get("layer_fanout"))
 	var interval := float(copy.get("mask_interval_ms", 0.0)) if copy is Dictionary else 0.0
 	return 1000.0 / interval if is_finite(interval) and interval > 1.0 else 0.0
@@ -6507,7 +6702,7 @@ func shown_picture() -> Dictionary:
 			size = source # the decoder's own surface
 	elif _frame_picture or _fisheye_picture or _chroma_picture:
 		size = _frame_picture_size; upscaled = _picture_upscaled
-	elif _depth_picture:
+	elif _depth_picture and not _binding.ticket.is_empty(): # none while the film is parked
 		# 2D->3D: one eye of the stereo pair, as the source is one picture.
 		size = Vector2i(_depth_picture_size.x / 2, _depth_picture_size.y)
 		upscaled = _depth_picture_size != Binding.warp_size(_binding.ticket)
@@ -7162,6 +7357,7 @@ func _update_layer() -> void:
 	if not shown:
 		_subtitle_on_layer = false; _flat_subtitle_on_layer = false
 	video_layer_shown = shown
+	_mask_layer_shown = masked
 	if shown and _layer_session:
 		_sync_copy_focus()
 		_sync_copy_picture()

@@ -1,6 +1,5 @@
 package org.vrpassthroughplayer.plugin
 
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -11,16 +10,11 @@ import java.io.File
  * Both readers reopen /proc/self/fd independently. No named file contains subtitle data. */
 internal object NativeSubtitleFile {
     fun open(cacheDir: File, bytes: ByteArray): SubtitleTextSources.Descriptor {
-        val write = if (Build.VERSION.SDK_INT >= 30) {
-            runCatching { Os.memfd_create("subtitles", OsConstants.MFD_CLOEXEC) }.getOrNull()
-        } else null
-        val fd = write ?: run {
-            val file = File.createTempFile("track-", ".tmp", cacheDir)
-            val opened = try { Os.open(file.path, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0) }
-                catch (e: Exception) { file.delete(); throw e }
-            if (!file.delete()) { Os.close(opened); error("Cannot unlink subtitle file") }
-            opened
-        }
+        // Not a memfd: SELinux lets an app create one but not open it again (EACCES on a Quest 3).
+        val file = File.createTempFile("track-", ".tmp", cacheDir)
+        val fd = try { Os.open(file.path, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0) }
+            catch (e: Exception) { file.delete(); throw e }
+        if (!file.delete()) { Os.close(fd); error("Cannot unlink subtitle file") }
         try {
             var offset = 0
             while (offset < bytes.size) {

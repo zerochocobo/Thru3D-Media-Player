@@ -59,7 +59,7 @@ func run() -> void:
 	menu.setting_changed.connect(func(key, value):
 		changes.append([key, value])
 		if key == "file_editing": menu.file_actions.set_enabled(bool(value)))
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		Menu.I18n.use(language)
 		for compact in [false, true]:
 			for view in ["list", "grid"]:

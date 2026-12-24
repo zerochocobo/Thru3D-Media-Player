@@ -37,14 +37,13 @@ class WebBrowserLoadErrorTest {
     }
 
     @Test fun everyLabelIsTranslatedAndMatchesTheToolbar() {
-        // The catalog has unrelated duplicate keys that org.json rejects: read each language's lines.
-        val text = File(root, "app/godot/i18n/translations.json").readText()
-        val sections = listOf("zh", "zh_Hant", "ja").associateWith { language ->
-            text.replace("\r\n", "\n").substringAfter("\n  \"$language\": {").substringBefore("\n  }") }
+        // Every language there is: org.json also rejects a text that is listed twice.
+        val texts = File(root, "app/godot/i18n/ui").listFiles()!!.associate { it.nameWithoutExtension to JSONObject(it.readText()) }
+        assertTrue(texts.keys.containsAll(listOf("zh", "zh_Hant", "ja")))
         val labels = WebBrowserLoadError.labels.values + listOf("Unable to load page", "Retry", "Page stopped") +
             listOf(404, 401, 403, 429, 418, 500).map(WebBrowserLoadError::httpLabel)
-        for (language in listOf("zh", "zh_Hant", "ja")) for (label in labels)
-            assertTrue("$language: $label", Regex("\n    " + Regex.escape(JSONObject.quote(label)) + ": \"[^\"]+\"").containsMatchIn(sections.getValue(language)))
+        for ((language, table) in texts) for (label in labels)
+            assertTrue("$language: $label", table.optString(label).isNotEmpty())
         // web_browser_panel.gd keeps the same reason keys for the address bar.
         val panel = File(root, "app/godot/scripts/web_browser_panel.gd").readText()
         val godot = Regex("\"([a-z]+)\": \"([^\"]+)\"").findAll(panel.substringAfter("const LOAD_ERRORS := {").substringBefore("}"))

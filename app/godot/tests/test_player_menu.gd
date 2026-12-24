@@ -107,8 +107,18 @@ func _check_device_status() -> void:
 	var status := {"level": 85, "charging": false, "clock24": true}
 	var pill := preload("res://scripts/device_status.gd").new()
 	pill.status_provider = func() -> Dictionary: return status
-	pill.clock_provider = func() -> Dictionary: return {"hour": 13, "minute": 5}
+	var samples: Array[int] = []
+	pill.clock_provider = func() -> Dictionary:
+		samples.append(1)
+		return {"hour": 13, "minute": 5}
 	root.add_child(pill)
+	var initial := samples.size()
+	pill._polled_ms = Time.get_ticks_msec()
+	for frame in 5: pill._process(.014)
+	check(samples.size() == initial, "Status pill: no sampling between polls")
+	pill._polled_ms -= pill.POLL_MS
+	pill._process(.014)
+	check(samples.size() == initial + 1, "Status pill: sample the clock at the next battery poll")
 	check(pill.text_snapshot() == "85%   13:05" and pill._battery.visible and not pill._bolt.visible, "Status pill: battery and 24 h clock")
 	status["level"] = 19
 	pill.refresh(true)
@@ -148,7 +158,7 @@ func _check_device_status() -> void:
 	pill.refresh(true)
 	check(pill.text_snapshot() == "13:05" and not pill._battery.visible and not pill._bolt.visible, "Status pill: clock only without a battery source")
 	var brand_nodes := pill.get_child_count()
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		I18n.use(language)
 		for level in [100, 9, -1]:
 			status.merge({"level": level, "charging": level == 100, "clock24": false}, true)
@@ -258,6 +268,11 @@ func _run() -> void:
 	var portrait_revisions := host.calls.filter(func(call): return call[0] == "revise").size()
 	check(main._menu_state().portrait_requested and not main._menu_state().portrait_auto and main._menu_state().depth_strength == 1.0,
 		"Mono Alpha requests default relief while retaining screen distance")
+	menu.refresh_values()
+	check(menu._matte_busy.visible, "The passthrough icon turns while a flat film's cut-out is prepared")
+	video.alpha_enabled = true; menu.refresh_values()
+	check(main._menu_state().portrait_requested and not menu._matte_busy.visible, "The icon stops turning once the flat film is cut out")
+	video.alpha_enabled = false
 	check(double_click(menu,112) and video.portrait.strength == 1.0, "Rapid portrait 3D clicks never toggle relief")
 	if not menu._depth_open: click(menu,112)
 	check(click(menu,Menu.DEPTH_OFF) and is_zero_approx(video.portrait.strength) and video.alpha_requested and not video.depth_requested,

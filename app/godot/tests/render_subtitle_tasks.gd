@@ -15,7 +15,7 @@ func run() -> void:
 	var defaults := {"subtitle_tasks": queue, "listening_source": "ja", "listening_target": "zh-Hans", "subtitle_task_mode": "translated", "subtitle_task_policy": "playback"}
 	var menu := Library.new(); camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.section = menu.Section.SETTINGS; menu.tab = menu.VIDEO_TAB; menu.settings_provider = func(): return {"subtitle_defaults": defaults}
-	for language in ["zh", "en", "ja", "zh_Hant"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.subtitle_queue_open = false; menu.settings_page = "listening"; menu.scroll = 0; menu.refresh()
 		await shot(viewport, output.path_join(language + "-defaults.png"))
 		menu.subtitle_queue_open = true; menu.scroll = 0; menu.refresh()
@@ -26,7 +26,7 @@ func run() -> void:
 		"listening_source": "ja", "listening_target": "zh-Hans", "subtitle_task_mode": "translated", "subtitle_task_supported": true}
 	player.state_provider = func(): return state
 	player.toggle(); player._subtitle_open = true; player._set_subtitle_detail("listening")
-	for language in ["zh", "en", "ja", "zh_Hant"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for kind in ["start", "progress", "complete", "outdated"]:
 			state.subtitle_task = queue.jobs[0] if kind == "progress" else {}

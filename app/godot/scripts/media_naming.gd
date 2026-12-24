@@ -89,10 +89,10 @@ static func from_name(file_name: String) -> Dictionary:
 			and not result.get("top_bottom", false)
 	return result
 
-## The marker's lens, snapped to the choices the player offers.
-static func from_metadata(file_name: String, metadata: Dictionary) -> Dictionary:
-	var stated := from_name(file_name)
-	var name := file_name.get_file().get_basename()
+## File formats and server metadata remain available with filename matching off.
+static func from_metadata(file_name: String, metadata: Dictionary, match_filename := true) -> Dictionary:
+	var stated := from_name(file_name) if match_filename or insta360(file_name) else {}
+	var name := file_name.get_file().get_basename() if match_filename else ""
 	var explicit_axis := _has(name, _SBS.replace("|3d|", "|")) or _has(name, _RL) or _has(name, _TB) or _has(name, _BT) or _has(name, _MONO)
 	# A webpage title can name a 3D game without describing the video's packing.
 	# Keep explicit layout markers and the actual stream/container metadata.
@@ -123,11 +123,22 @@ static func _lens_fov(name: String) -> int:
 static func vr180_shape(width: int, height: int) -> bool:
 	return height > 0 and width == height * 2
 
-## Fills missing layout details from metadata and frame size. An exact 2:1 video defaults
-## to VR180 SBS, including external opens, only when neither its projection nor stereo layout is stated.
+## A numbered VR series and a resolution token can resolve a black opening.
+## This is only a provisional hint for a matching decoded size, never a forced tag.
+static func vr_series_hint(file_name: String, width: int, height: int) -> bool:
+	if width < 3840 or not vr180_shape(width, height): return false
+	var name := file_name.get_file().replace("@", "_")
+	return _has(name, "[4-8]k") and _has(name, "(?:[a-z]{2,4}vr|vr[a-z]{2,4})[-_ ]?[0-9]{3,6}")
+
+## A longer series prefix only allows an extra check. Never assign a mode from it.
+static func vr_series_number(file_name: String) -> bool:
+	return _has(file_name.get_file().replace("@", "_"), "(?:[a-z]{2,6}vr|vr[a-z]{2,6})[-_ ]?[0-9]{3,6}")
+
+## Fills missing details and supplies the legacy aspect-ratio fallback. The video
+## controller resolves ambiguous sources separately (see VideoLayoutMatch).
 ## 3.2:1 and wider is a flat full-SBS film; a large square frame (2880 px and up) is 360
 ## top-bottom; stated top-bottom: square is 360.
-static func complete(stated: Dictionary, width: int, height: int, format: Dictionary = {}, file_name: String = "") -> Dictionary:
+static func complete(stated: Dictionary, width: int, height: int, format: Dictionary = {}, file_name: String = "", infer_unmarked := true) -> Dictionary:
 	stated = stated.duplicate()
 	# Generic "3D" says nothing about the packing axis. Container metadata fills that gap;
 	# an explicit filename convention (or a saved user choice, applied by the owner) wins.
@@ -142,11 +153,16 @@ static func complete(stated: Dictionary, width: int, height: int, format: Dictio
 		stated.swap = mode in ["sbsr", "sbs2r", "abr", "ab2r", "right_left", "bottom_top"]
 		# MPV uses sbs2/ab2 for container SBS/TB generally; the "2" is not proof
 		# of half-resolution packing. Compression is a separate user/name/shape choice.
+	# A source can be unsuitable for frame analysis (e.g. non-square pixels).
+	# That alone must not re-enable guesses based on its coded dimensions.
+	if not infer_unmarked and not stated.has("stereo") and not stated.has("geometry") and not stated.has("alpha"):
+		stated.stereo = false
 	var aspect := float(width) / maxf(1.0, float(height))
 	var shape_inference := not bool(stated.get("external_unknown", false))
 	var square := shape_inference and absf(aspect - 1.0) <= 0.04
 	var geometry := int(stated.get("geometry", -1))
-	var stacked := bool(stated.get("top_bottom", false)) or (not stated.has("stereo") and square and width >= 2880 		and geometry != Geometry.Geometry.FISHEYE)
+	var stacked := bool(stated.get("top_bottom", false)) or (not stated.has("stereo") and square and width >= 2880 \
+		and geometry in [-1, Geometry.Geometry.EQUIRECT_360])
 	if geometry < 0:
 		if stacked and square and not stated.get("server_stereo", false):
 			geometry = Geometry.Geometry.EQUIRECT_360
@@ -161,6 +177,8 @@ static func complete(stated: Dictionary, width: int, height: int, format: Dictio
 		stereo = true
 	elif stated.has("stereo"):
 		stereo = stated.stereo
+	elif geometry == Geometry.Geometry.HALF_EQUIRECT and square:
+		stereo = false # A named 180° square contains one eye unless its layout says otherwise.
 	elif geometry == Geometry.Geometry.FLAT:
 		stereo = shape_inference and aspect >= 3.2
 	elif geometry == Geometry.Geometry.FISHEYE:

@@ -9,7 +9,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 
 class InterleaveReadCacheTest {
-    private class Origin : StreamSource {
+    private class Origin(private val bytesPerMs: Int = 0) : StreamSource {
+        private var free = System.nanoTime()
+        /** One connection line for everybody. */
+        private fun pay(bytes: Int) {
+            if (bytesPerMs == 0) return
+            val due = synchronized(this) { free = maxOf(free, System.nanoTime()) + bytes * 1_000_000L / bytesPerMs; free }
+            while (System.nanoTime() < due) Thread.onSpinWait()
+        }
         override val size = 8L * 1024 * 1024 * 1024
         val opens = AtomicInteger(); val closes = AtomicInteger(); val reads = AtomicInteger()
         @Volatile var closed = false
@@ -18,7 +25,7 @@ class InterleaveReadCacheTest {
             return object : StreamSource.Reader {
                 var done = false
                 override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
-                    check(!closed && !done); reads.incrementAndGet()
+                    check(!closed && !done); reads.incrementAndGet(); pay(length)
                     for (i in 0 until length) buffer[i] = ((offset + i) % 251).toByte()
                     return length
                 }
@@ -35,6 +42,40 @@ class InterleaveReadCacheTest {
             assertTrue(n > 0)
             for (i in 0 until n) assertEquals(((at + i) % 251).toByte(), buffer[i])
             at += n
+        }
+    }
+    /** A film of two tracks in turns of 100 KB. One reader takes a track with a new client for every piece, as MPV's
+     * does; the other takes the other track, [pause] ms behind for every piece, and starts [late] ms after it. */
+    private fun twoTracks(paired: Boolean, pieces: Int = 120, pause: Long = 1, late: Long = 0): Pair<Double, Long> {
+        val origin = Origin(100_000); val piece = 100_000L
+        InterleaveReadCache(origin, 1024 * 1024, paired = paired).use { cache ->
+            val pool = Executors.newFixedThreadPool(2)
+            val front = pool.submit { for (i in 0 until pieces) cache.open().use { verify(it, i * 2 * piece, piece.toInt()) } }
+            val behind = pool.submit { Thread.sleep(late); for (i in 0 until pieces) cache.open().use { verify(it, (i * 2 + 1) * piece, piece.toInt()) }.also { Thread.sleep(pause) } }
+            front.get(30, TimeUnit.SECONDS); behind.get(30, TimeUnit.SECONDS); pool.shutdown()
+            val stats = cache.stats()
+            return stats.getValue("upstream_bytes") / (pieces * 2.0 * piece) to stats.getValue("reader_opens")
+        }
+    }
+    @Test fun twoReadersOfOneFilmFetchItOnce() {
+        val (times, opens) = twoTracks(paired = true)
+        assertTrue("fetched $times times", times < 1.06); assertTrue("$opens connections", opens <= 2)
+        assertTrue("apart they fetch every piece on their own", twoTracks(paired = false).second > 100)
+    }
+    @Test fun theReaderInFrontLetsOneThatStartedLateCatchUp() {
+        // By then the front is past what the window keeps: about a quarter of the film is fetched again, not all of it.
+        val (times, _) = twoTracks(paired = true, late = 60, pause = 0)
+        assertTrue("fetched $times times", times < 1.4)
+    }
+    @Test fun nobodyWaitsForAReaderThatHasStopped() {
+        val origin = Origin()
+        InterleaveReadCache(origin, 1024 * 1024, paired = true).use { cache ->
+            cache.open().use { stopped ->
+                verify(stopped, 0, 64 * 1024)
+                val began = System.nanoTime()
+                cache.open().use { verify(it, 0, 6_000_000) }
+                assertTrue(System.nanoTime() - began < 2_000_000_000L)
+            }
         }
     }
     @Test fun ordinarySourcesDelegateWithoutCacheOrPersistentReaders() {

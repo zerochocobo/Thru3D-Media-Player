@@ -281,6 +281,9 @@ func active() -> bool:""")
         if text.count("video.platform") != 3:
             raise ValueError("Review subtitle search transport")
         text = text.replace("video.platform", "video.pc_subtitle_service()")
+    if name == "scripts/environments/cinema_desktop_files.gd":
+        # Insta360 originals and the camera's previews of them. Every PC list takes its film names from here.
+        text = change(text, '"rm", "f4v", "asf"]', '"rm", "f4v", "asf", "insv", "lrv"]')
     if name == "scripts/environments/cinema_desktop_video.gd":
         # PC inherits the production per-file implementation past the demo stub.
         text = change(text, "func _remember_mode(_user_change: bool = true) -> void:\n\tpass\n", "")
@@ -329,11 +332,12 @@ func active() -> bool:""")
 	if name.contains("microsoft basic render") or name.contains("radeon(tm) graphics") or (name.contains("intel") and (name.contains("iris") or name.contains("hd graphics"))):
 		return GpuTier.ADRENO_BELOW_700
 	var number := adreno_number(adapter)""")
-    if name == "scripts/ray_menu.gd":
-        text = change(text, '"Passthrough unavailable on this headset right now"', '"Unavailable on Windows"')
     if name == "scripts/bookmark_menu.gd":
         text = change(text,'\t_draw_seek_options()\n','')
     if name == "scripts/player_menu.gd":
+        # Windows blends no masks between frames, so the row would do nothing.
+        text = change(text, '\trows.append([func(y: float) -> void: _field_row("Cut-out interpolation"',
+                      '\tif _cast_allowed("alpha_mask_blend"): rows.append([func(y: float) -> void: _field_row("Cut-out interpolation"')
         for effect in ("INTERPOLATION", "ANIME4K"):
             prefix = "const PICTURE_" + effect + "_BLOCKERS := {"
             text = change(text, prefix, prefix + '\n\t"windows": "Unavailable on Windows",')
@@ -348,10 +352,11 @@ func active() -> bool:""")
             text, count = re.subn(r'^const ' + key + r' := ".*"$', 'const ' + key + ' := "' + label + '"', text, flags=re.M)
             if count != 1:
                 raise ValueError("Expected one backend label: " + key)
-    if name == "scripts/background_library.gd":
-        text = change(text, 'func allowed(mode: String, id: String) -> bool:', 'func allowed(mode: String, id: String) -> bool:\n\tif id == "passthrough": return false')
-    if name == "scripts/scenery_menu.gd":
-        text = change(text, ',["passthrough","Passthrough"]', '')
+    if name == "scripts/vr_passthrough_view.gd":
+        # A paused film's texture stays as it is here: there is no decoder slot to hold on to.
+        text = change(text, 'and not video._binding.ticket.is_empty()', 'and (video.has_method("pc_eye_light") or not video._binding.ticket.is_empty())')
+        text = change(text, 'if not Methods.supports(video.platform, method): return false', 'if not video.has_method("pc_eye_light") and not Methods.supports(video.platform, method): return false')
+        text = change(text, '\telse:\n\t\tvideo._freeze_sequence += 1', '\telif video.has_method("pc_eye_light"): _show()\n\telse:\n\t\tvideo._freeze_sequence += 1')
     if name == "scripts/controls_page.gd":
         text = change(text, 'var tabs := [0, 1, MAPPING]', 'mode = 0\n\tvar tabs := [0]')
     if name == "scripts/chinese_input.gd":
@@ -495,7 +500,8 @@ func active() -> bool:""")
         text = change(text, 'if not single.is_empty(): result[current] = single',
                       'if not single.is_empty(): return {}')
     if name == "scripts/i18n.gd":
-        text = change(text, 'return parsed', 'return preload("res://pcvr/locale.gd").merge(parsed)')
+        text = change(text, 'return {} if id == "en" else _read("ui/%s.json" % id)',
+                      'return preload("res://pcvr/locale.gd").merge(id, {} if id == "en" else _read("ui/%s.json" % id))')
     if name == "scripts/translation_settings.gd":
         text = change(text, """step.call("3. Copy the file into the headset's Download folder, then import")""",
                       """step.call("3. Copy the file to Downloads, then import it")""")
@@ -571,6 +577,11 @@ static func owned(path: String, verify := false) -> bool:
         part = change(part, "var key := str(timing_id)", 'var timing_id := int(media.playback.get("details", {}).get("audio_track_id", audio_track_id))\n\tvar key := str(timing_id)')
         part = change(part, "if _remember_file else 0.0", "if _can_save_timing(local_uri) else 0.0")
         text = text[:a] + 'func _can_save_timing(_uri: String) -> bool:\n\treturn _remember_file\n\n' + part + text[b:]
+        # The headset copies its compositor layer. Here the picture itself is measured, whatever shows it.
+        text = change(text, '_layer_session and layer_rotation == 0 \\\n\t\tand not media.last_pair.is_empty() and PlatformMethods.supports(platform, "request_mpv_stereo_focus"):',
+                      'call("pc_focus_frame")!=Vector2i.ZERO:')
+        text = change(text, "frame = Vector2i(int(media.last_pair.width), int(media.last_pair.height))", 'frame = call("pc_focus_frame")')
+        text = change(text, "autofocus.tick(platform, ", 'autofocus.tick(get("pc_focus"), ')
         text = change(text, "if not _remember_file: return true\n\treturn audio_timing.remember_track",
                       "if not _can_save_timing(uri): return true\n\treturn audio_timing.remember_track")
     if name == "scripts/frame_step.gd":
@@ -728,6 +739,10 @@ static func owned(path: String, verify := false) -> bool:
                       'var bytes := pc_bytes if not pc_bytes.is_empty() else FileAccess.get_file_as_bytes(path)')
         text = change(text, 'if orientation >= 5 and orientation <= 8 and int(header.width)',
                       'if pc_bytes.is_empty() and orientation >= 5 and orientation <= 8 and int(header.width)')
+    if name in ("scripts/main.gd", "scripts/library_file_actions.gd", "scripts/quick_media_move.gd"):
+        # What a deleted folder held is told by how its address begins.
+        text, found = re.subn(r'\buri\.trim_suffix\("/"\) \+ "/"', 'preload("res://pcvr/files.gd").below(uri)', text)
+        if not found: raise ValueError(name + ": folder contents")
     if name == "scripts/quick_media_move.gd":
         text = change(text, 'uri.get_base_dir().get_file().to_lower()', '_pc_folder(uri).get_file().to_lower()')
         text = change(text, 'entry.row.uri.get_base_dir() == uri.get_base_dir()', '_pc_folder(entry.row.uri) == _pc_folder(uri)')
@@ -745,8 +760,10 @@ static func _pc_folder(uri: String) -> String:
     if name == "scripts/library_file_actions.gd":
         text = change(text, 'menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request")',
                       'menu.settings_provider.is_valid() and menu.settings_provider.call().get("subtitle_defaults", {}).get("subtitle_task_supported", false)')
-        text = change(text, 'uri.get_slice("://", 0) in ["file", "smb", "cloud", "medialib", "dlna"]',
-                      'uri.begins_with("file://")')
+        # Files of this PC go to its own Recycle Bin.
+        text = change(text, '\tmenu._label(menu.I18n.t(effect), Vector3(0.13, -0.01, 0.004), 18)',
+                      '\tif items.all(func(item): return str(item.get("uri", "")).begins_with("file://")): effect = "Moves to the Recycle Bin"\n'
+                      '\tmenu._label(menu.I18n.t(effect), Vector3(0.13, -0.01, 0.004), 18)')
     if name == "scripts/subtitle_tasks.gd":
         # The desktop queue owns the cues. Keep the common batch, prompt, cooldown and cache logic.
         text = change(text, "JSON.parse_string(video.platform.subtitle_translation_work())",

@@ -16,9 +16,30 @@ class PhotoMemoryTest {
         assertTrue(budget(4096,512,480).output<budget(4096,512,100).output)
         assertEquals(0L,budget(4096,512,500).output)
     }
+    @Test fun aFullEightKPanoramaFitsAHeadsetWithA256MiBHeap() {
+        // Quest 3, 2026-12-24: 7757 MiB in all, 3069 MiB available, heapgrowthlimit 256 MiB.
+        val quest=PhotoMemory.evaluate(7757*m,3069*m,216*m,false,256*m,20*m)
+        assertTrue(quest.output/4<8192L*4096)
+        assertEquals(8192L*4096,quest.picture/4)
+        // A 16K source is halved to exactly that, with nothing left to gain from a scaled decode.
+        assertNull(PhotoMemory.fit(16384,8192,2,quest.picture/4,8192,quest.native))
+        // A full Java heap no longer refuses a Bitmap, but still refuses a Java array.
+        val full=PhotoMemory.evaluate(7757*m,3069*m,216*m,false,256*m,250*m)
+        assertEquals(0L,full.output); assertEquals(8192L*4096,full.picture/4)
+    }
+    @Test fun aPictureNeverExceedsWhatTheHandOffAcceptsAndStillFollowsMemory() {
+        val roomy=PhotoMemory.evaluate(16384*m,12288*m,216*m,false,512*m,20*m)
+        assertEquals(RawPhoto.MAX_PIXELS*4,roomy.picture)
+        // 8192×8192 stays within the edge but not the pixel limit: scaled to fit, not passed on and refused.
+        val square=PhotoMemory.fit(8192,8192,2,roomy.picture/4,8192,roomy.native)!!
+        assertTrue(square.width.toLong()*square.height<=RawPhoto.MAX_PIXELS); assertEquals(5792,square.width)
+        // Quest 2 under pressure keeps the small budget its logs show.
+        val tight=PhotoMemory.evaluate(5700*m,700*m,216*m,false,256*m,20*m)
+        assertTrue(tight.picture/4<12*m); assertEquals(tight.native/6,tight.picture)
+    }
     @Test fun pressureAndExhaustedHeadroomDoNotBecomeUnsignedAllowances() {
-        assertEquals(PhotoMemory.Budget(0,0),budget(low=true))
-        assertEquals(PhotoMemory.Budget(0,0),budget(0))
+        assertEquals(PhotoMemory.Budget(0,0,0),budget(low=true))
+        assertEquals(PhotoMemory.Budget(0,0,0),budget(0))
         assertEquals(0L,budget(heap=128,used=256).output)
     }
     @Test fun aPictureOverTheBudgetIsScaledToItsLargestFitNotHalvedAgain() {

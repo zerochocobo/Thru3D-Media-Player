@@ -2,6 +2,7 @@ extends "res://scripts/ray_menu.gd"
 ## One modal ray surface for every mode. The parent menu stays intact while hidden.
 signal close_requested
 signal command(operation: String, value: Variant)
+const PollTimer := preload("res://scripts/frame_section_timer.gd")
 const Fields := preload("res://scripts/choice_fields.gd")
 const SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
 static var SELECTED: Color:
@@ -110,6 +111,8 @@ const ENTRY_HEIGHT := .075
 var reveal_import_mode := ""
 var library: Node
 var state_provider: Callable
+var decor_poll: Callable
+var _decor_key := 0
 var mode := "global"
 var view := "scene"
 var page := 0
@@ -127,7 +130,8 @@ var _cards: Array = []
 var _state := {}
 var _scroll := 0.0
 var _drag := {}
-var _signature := ""
+var _signature := 0
+var _decor_load: Label3D
 var _poll := 0.0
 var _top := .71
 var _bottom := -.71
@@ -412,13 +416,52 @@ func _process(delta: float) -> void:
 	if _poll<.25: return
 	_poll=0
 	if modal == "drawing": DecorView.update_compass(self)
+	var started := PollTimer.start()
+	# A steady decoration page only needs live counts, progress and
+	# invalidations. Leave gallery, cinema, mood lighting, thumbnails and
+	# room details alone until the page or an actual item changes.
+	if mode == "global" and view == "decor" and modal.is_empty() and decor_poll.is_valid():
+		var current: Dictionary = decor_poll.call()
+		if current.has("scene_decor") and _decor_activity(current) == _decor_key:
+			if is_instance_valid(_decor_load): DecorView.update_load(self, current.scene_decor)
+			PollTimer.stop("scenery.poll", started)
+			return
 	var latest: Dictionary = state_provider.call(mode)
-	var key := str(latest)
-	if key != _signature: refresh()
+	var key := _page_key(latest)
+	PollTimer.stop("scenery.poll", started)
+	if key != _signature:
+		_apply_snapshot(latest, key)
+	elif is_instance_valid(_decor_load):
+		DecorView.update_load(self, latest.get("scene_decor", {}))
+
+func _decor_activity(snapshot: Dictionary) -> int:
+	var decor: Dictionary = snapshot.get("scene_decor", {}).duplicate()
+	decor.erase("rows") # card_revision, place and shots cover this list.
+	return _page_key({"scene_locked": snapshot.get("scene_locked", false),
+		"photo_active": snapshot.get("photo_active", false), "scene_decor": decor})
+
+# The value next to the placement count tracks the current view. It may
+# change on every head turn. Leave card nodes, hover and selection alone.
+func _page_key(snapshot: Dictionary) -> int:
+	var data: Variant = snapshot.get("scene_decor")
+	if not data is Dictionary or not data.get("load") is Dictionary or not data.load.has("splats"):
+		return hash(snapshot)
+	var page_state := snapshot.duplicate()
+	var decor: Dictionary = data.duplicate()
+	var cost: Dictionary = data.load.duplicate()
+	cost.erase("splats")
+	decor.load = cost
+	page_state.scene_decor = decor
+	return hash(page_state)
 
 func refresh() -> void:
 	if not is_instance_valid(library): return
-	_state = state_provider.call(mode) if state_provider.is_valid() else {}
+	var latest: Dictionary = state_provider.call(mode) if state_provider.is_valid() else {}
+	_apply_snapshot(latest, _page_key(latest))
+
+func _apply_snapshot(latest: Dictionary, key: int) -> void:
+	if not is_instance_valid(library): return
+	_state = latest
 	# A thing that could not be placed is said on the page it was asked from, over whatever else is up.
 	var noticed: Variant = _state.get("scene_decor",{}).get("notice",{}) if _state.get("scene_decor") is Dictionary else {}
 	if noticed is Dictionary and not noticed.is_empty() and modal!="decor_notice": choices.reset(); view="decor"; modal="decor_notice"
@@ -434,10 +477,12 @@ func refresh() -> void:
 		choices.reset(); view="scene"
 	if view=="seats" and not _state.get("cinema_seats", false): view="scene"
 	if view!="seats": seat_map=null
-	_signature = str(_state)
+	_signature = key
+	if view == "decor": _decor_key = _decor_activity(latest)
 	_draw(); _apply_screen_lock(); arrange_surfaces(); composition_changed.emit()
 
 func _draw() -> void:
+	_decor_load = null
 	_new_on_page.clear()
 	_clear_layout(); choices.begin(mode + view + modal)
 	collection_view.stars.clear()

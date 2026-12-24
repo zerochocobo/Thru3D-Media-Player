@@ -114,8 +114,9 @@ func reconcile() -> void:
 
 func draw_list_row(slot: int, row: Dictionary, centre: Vector2, parent: Node3D) -> void:
 	var compact: bool = menu.compact
-	var width := 0.71 if compact else 0.90
+	var width: float = 0.71 if compact else 0.90 + menu._row_reach() * 2.0
 	var body := Vector2(-0.05 if compact else 0.10, centre.y)
+	width += menu._row_lead(); body.x -= menu._row_lead() * 0.5
 	if row.get("kind") == "folder" or (row.get("kind") in ["archive", "pdf"] and not row.has("reading")):
 		var extra := 0.10 if compact else 0.12
 		width += extra; body.x += extra * 0.5
@@ -296,7 +297,7 @@ func _set_account_source(row: Dictionary, accounts: Dictionary) -> void:
 	row.source_provider = profile.provider
 	row.source_label = brand
 	# Native account setup also uses the Simplified Chinese brand as a default account name.
-	if profile.name not in ["", brand, key, menu.I18n.translations.get("zh", {}).get(key, key)]:
+	if profile.name not in ["", brand, key, menu.I18n.texts("zh").get(key, key)]:
 		row.source_label += " · " + str(profile.name)
 
 func home_rows() -> Array[Dictionary]:
@@ -317,6 +318,7 @@ func home_rows() -> Array[Dictionary]:
 		var row: Dictionary = entry.duplicate(true)
 		# Playback queues and the quick list need the media, never the encrypted fields.
 		row.erase("private")
+		row.erase("resume")
 		if home_tab == 1: row.from_favorites = true
 		_set_account_source(row, accounts)
 		row.kind = str(entry.get("kind", "image" if menu.ImageInfo.is_image(str(entry.get("uri", "")), str(entry.get("title", ""))) else "video"))
@@ -332,6 +334,8 @@ func home_rows() -> Array[Dictionary]:
 		row.detail = ""; row.position_ms = int(entry.get("position_ms", 0)); row.duration_ms = int(entry.get("duration_ms", -1))
 		if home_tab == 1 and menu.catalog:
 			var recent: Dictionary = menu.catalog.lookup(str(row.uri))
+			if recent.is_empty() and row.kind == "video" and menu.catalog.has_method("favorite_progress"):
+				recent = menu.catalog.favorite_progress(str(row.uri), store)
 			row.position_ms = int(recent.get("position_ms", 0)); row.duration_ms = int(recent.get("duration_ms", -1))
 		rows.append(row)
 	return rows
@@ -352,7 +356,7 @@ func guide_available() -> bool:
 func draw_header() -> void:
 	if menu.section == menu.Section.RECENT:
 		for i in (HOME_TITLES.size() if guide_available() else 2):
-			menu._button(HOME_TAB + i, menu.I18n.t(HOME_TITLES[i]), Vector2(-0.4 + i * 0.24, menu._header_y()), Vector2(0.226, 0.07))
+			menu._button(HOME_TAB + i, menu.I18n.t(HOME_TITLES[i]), Vector2(menu._home_tabs_x() + i * 0.24, menu._header_y()), Vector2(0.226, 0.07))
 			menu._lit(home_tab == i)
 			menu._tab_face(home_tab == i)
 		if store and store.protected and not store.locked:
@@ -386,12 +390,9 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 	var folder: bool = row.get("kind") == "folder" or (row.get("kind") in ["archive", "pdf"] and not row.has("reading"))
 	if grid:
 		var tile: Array = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE + slot)
-		# Compact grids pre-draw a third row. Its source badge must hide with
-		# the tile or it floats over the pagination buttons below the clipping edge.
-		if menu.compact and not tile.is_empty():
-			_source_chip(row, Vector2.ZERO, tile.back().node)
-		else:
-			_source_chip(row, centre, parent)
+		# A grid draws one line more than it shows. The source badge belongs to its tile and hides with
+		# it, or it stands over the filters and keys below the list.
+		if not tile.is_empty(): _source_chip(row, Vector2.ZERO, tile.back().node)
 		if row.has("source_label"): menu._tips[menu.ROW_BASE + slot] = str(row.title) + "\n" + str(row.source_label)
 		# A card under the ray as it is redrawn keeps its actions at once.
 		if _hovered_rows().has(menu.ROW_BASE + slot):
@@ -403,9 +404,9 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 		_pending_actions[menu.ROW_BASE + slot] = {"tile": tile.back().node if not tile.is_empty() else null,
 			"parent": parent, "args": [slot, row, centre, folder, location, parent]}
 	else:
-		_row_button(SELECT_ROW, slot, Vector2(-0.48 if menu.compact else -0.405, centre.y), "check" if selection.has(str(row.uri)) else "checkbox", "Select", true, parent)
-		if not folder: _row_button(DIRECTORY_ROW, slot, Vector2(0.37 if menu.compact else 0.65, centre.y), "folder", "Open location", not location.is_empty(), parent)
-		_row_button(REMOVE_ROW, slot, Vector2(0.46 if menu.compact else 0.745, centre.y), "star_filled" if home_tab == 1 else "trash", "Remove favorite" if home_tab == 1 else "Remove from recent", true, parent)
+		_row_button(SELECT_ROW, slot, Vector2(-0.48 if menu.compact else -0.405 - menu._row_reach() - menu._row_lead(), centre.y), "check" if selection.has(str(row.uri)) else "checkbox", "Select", true, parent)
+		if not folder: _row_button(DIRECTORY_ROW, slot, Vector2(0.37 if menu.compact else 0.65 + menu._row_reach(), centre.y), "folder", "Open location", not location.is_empty(), parent)
+		_row_button(REMOVE_ROW, slot, Vector2(0.46 if menu.compact else 0.745 + menu._row_reach(), centre.y), "star_filled" if home_tab == 1 else "trash", "Remove favorite" if home_tab == 1 else "Remove from recent", true, parent)
 
 ## Keep the provider name readable over both bright and dark thumbnails.
 func _source_chip(row: Dictionary, centre: Vector2, parent: Node3D) -> void:
@@ -545,15 +546,7 @@ func action(id: int) -> bool:
 	if modal == "item":
 		if id == OPEN_LOCATION: var item := target.duplicate(true); modal = ""; open_location(item)
 		elif id == REMOVE:
-			var catalog: RefCounted = store if home_tab == 1 else menu.catalog
-			var success: bool = catalog.remove(str(target.uri)) if home_tab == 1 else catalog.forget(str(target.uri))
-			if success and home_tab == 0: success = catalog.purge_keys([])
-			if success and home_tab == 0:
-				menu._cancel_covers()
-				menu.Thumbnails.forget(str(target.uri))
-			if success: modal = ""
-			else: menu.status = "Favorites save failed"
-			menu.refresh()
+			_remove_rows([target])
 		return true
 	if modal == "password":
 		if store.busy: return true
@@ -598,6 +591,13 @@ func _toggle_card_favorite(row: Dictionary) -> void:
 	menu.refresh()
 
 func _remove_rows(items: Array, clear_all: bool = false) -> void:
+	if home_tab == 0 and store and not store.locked:
+		# Rows may have been built before the last playback checkpoint.
+		var saved := []
+		for row in items:
+			if store.contains(str(row.uri)): saved.append(menu.catalog.lookup(str(row.uri)))
+		if not store.remember_video_progress(saved):
+			menu.status = "Favorites save failed"; menu.refresh(); return
 	if clear_all and home_tab == 0 and not menu.clear_browse_history(false):
 		menu.status = "Privacy cleanup failed"; menu.refresh(); return
 	var success := false

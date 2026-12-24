@@ -118,6 +118,43 @@ func run() -> void:
 	menu.local_library.open()
 	check(await until(func(): return names().size()==2 and "改名后.mp4" in names()),"List shows both changes "+str(names()))
 
+	# A folder goes the same way, from the page that shows it, with all it holds.
+	var season := folder.path_join("第一季 [folder]")
+	DirAccess.make_dir_recursive_absolute(season.path_join("extras"))
+	DirAccess.copy_absolute(samples.path_join("synthetic-audio.mp4"),season.path_join("e1.mp4"))
+	DirAccess.copy_absolute(samples.path_join("synthetic-audio.mp4"),season.path_join("extras/e2.mp4"))
+	index.checked = -Index.CHECK_MS
+	menu.local_library.open()
+	check(await until(func(): return index.entries.size()==4),"The library knows the season")
+	var video: Node = app.video
+	var opened := [false]
+	await until(func():
+		opened[0] = opened[0] or video.open_library(files.video_uri(season.path_join("extras/e2.mp4")),"e2.mp4",{},true)
+		return opened[0])
+	check(await until(func(): return video.local_uri.contains("e2.mp4") and video._frame_ready,20000),"One of them plays: %s"%[[opened,video.local_uri,video._frame_ready]])
+	app._show_recent_menu()
+	menu._activate(menu.NAV_BASE+menu.Section.LOCAL)
+	menu._local_stack.append({"id":folder,"title":"Library","container":true})
+	menu._load_section()
+	check(await until(func(): return menu.rows.any(func(r): return r.title==season.get_file())),"The folder is listed "+str(menu.rows.map(func(r): return r.title)))
+	var actions = menu.file_actions
+	actions.set_enabled(true)
+	actions.editing = true
+	var holder: Dictionary = menu.rows.filter(func(r): return r.title==season.get_file())[0]
+	check(actions.delete_supported(holder) and not holder.has("_stamp") and not holder.can_rename,"It can be deleted, not renamed")
+	actions.toggle(holder)
+	actions.action(actions.DELETE_FILE)
+	check(await until(func(): return actions.plan_ready),"Its contents are counted: %s"%[menu.status])
+	var said: Array = menu.find_children("*","Label3D",true,false).map(func(label): return label.text)
+	check(said.any(func(t): return t.contains("2") and t.contains("1")) and menu.I18n.t("Moves to the Recycle Bin") in said and menu.I18n.t("Playback will stop before deletion") in said,"The question says what will happen: %s"%[said.slice(-14)])
+	actions.action(actions.CONFIRM)
+	check(await until(func(): return not DirAccess.dir_exists_absolute(season) and actions.pending==0),"It goes: %s"%[[menu.status,actions.failed,actions.uncertain,video.local_uri]])
+	check(video.local_uri.is_empty() and not menu.rows.any(func(r): return r.title==season.get_file()),"What played is closed and the row is gone")
+	check(index.entries.size()==2,"The library forgets both films")
+	menu._local_stack.clear()
+	menu.local_library.open()
+	await until(func(): return names().size()==2)
+
 	# A row whose file is gone says so instead of opening the player.
 	DirAccess.remove_absolute(folder.path_join("Movie one.mp4"))
 	check(files.media_local_library_gone(movie[0].uri) and not files.media_local_library_gone(files.video_uri(folder.path_join("sub/改名后.mp4"))),"Missing file is recognized")
@@ -212,7 +249,7 @@ func run() -> void:
 	print("PCVR_LIBRARY list_us=",listed," longest_frame_us=",longest)
 	print("PCVR_LIBRARY setup_us=",blocked," events=",events.size())
 	# The deleted copy went to the real Recycle Bin. Take back only that one.
-	var script := "$bin=(New-Object -ComObject Shell.Application).Namespace(10);@($bin.Items()|?{$_.ExtendedProperty('System.Recycle.DeletedFrom') -eq '%s'})|%%{$i=[IO.Path]::GetDirectoryName($_.Path)+'\\$I'+[IO.Path]::GetFileName($_.Path).Substring(2);Remove-Item -LiteralPath $_.Path -Force;Remove-Item -LiteralPath $i -Force}"%folder.replace("/","\\")
+	var script := "$bin=(New-Object -ComObject Shell.Application).Namespace(10);@($bin.Items()|?{$_.ExtendedProperty('System.Recycle.DeletedFrom') -eq '%s'})|%%{$i=[IO.Path]::GetDirectoryName($_.Path)+'\\$I'+[IO.Path]::GetFileName($_.Path).Substring(2);Remove-Item -LiteralPath $_.Path -Recurse -Force;Remove-Item -LiteralPath $i -Force}"%folder.replace("/","\\")
 	OS.execute("powershell.exe",["-NoProfile","-EncodedCommand",Marshalls.raw_to_base64(script.to_utf16_buffer())])
 	app.queue_free()
 	await process_frame

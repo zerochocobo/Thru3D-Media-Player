@@ -118,6 +118,8 @@ func star_button(target: int, item: Dictionary, center: Vector2, parent: Node3D 
 	menu._button(target,"",center,Vector2(0.066,0.062),true,"star_filled" if selected else "star",false,parent)
 	var button: Dictionary = menu._buttons.back()
 	button.node.position.z += 0.021
+	# Beside its cover rather than on it, the star still hides with a line out of view.
+	if target >= STAR_ROW and target < STAR_ROW + 100: button["list_row"] = menu.ROW_BASE + target - STAR_ROW
 	menu._tips[target] = I18n.t("Remove favorite" if selected else "Favorite")
 
 func action(target: int) -> bool:

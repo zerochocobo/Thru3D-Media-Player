@@ -69,6 +69,7 @@ func setup(owner: Node, target: Node3D, first_run := false) -> void:
 	library.directory=ProjectSettings.globalize_path(app.settings_path.get_base_dir().path_join("background_library")).simplify_path()
 	add_child(library); library.load_catalog()
 	menu.library=library; menu.state_provider=snapshot
+	menu.decor_poll = _decor_poll
 	_load_builtin_notices(first_run)
 	menu.command.connect(_command); menu.close_requested.connect(close)
 	library.changed.connect(func():
@@ -319,12 +320,14 @@ func current_image_state(source: Dictionary) -> Dictionary:
 		result.background_notice = "Background set"
 	return result
 
+func _decor_poll() -> Dictionary:
+	if not is_instance_valid(app.get("scene_decor")): return {}
+	return {"scene_locked": _scene_locked(), "photo_active": app.photo_active,
+		"scene_decor": app.scene_decor.snapshot(false)}
+
 func snapshot(mode: String) -> Dictionary:
 	var background: Node=_background(mode)
-	var state: Dictionary=app._library_settings()
-	# Not shown here, and they move with playback (position, transcription progress): every change
-	# redraws the whole menu, which stutters and flickers its buttons while a video plays.
-	state.erase("voice_manager"); state.erase("subtitle_defaults")
+	var state: Dictionary = app._scenery_settings()
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
 	state["photo_active"] = app.photo_active
 	if mode == "global" and not app.photo_active and app.has_method("_free_screen_scene"):

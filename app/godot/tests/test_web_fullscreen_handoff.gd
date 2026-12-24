@@ -3,6 +3,7 @@ const Menu := preload("res://scripts/library_menu.gd")
 const Fixture := preload("res://tests/test_web_browser_panel.gd")
 const Main := preload("res://scripts/main.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
+const Match := preload("res://scripts/video_layout_match.gd")
 const ModeFixture := preload("res://tests/test_file_mode_memory.gd")
 
 class Platform extends Fixture.Platform:
@@ -294,21 +295,54 @@ func format_checks() -> void:
 	var host := ProjectionHost.new(); var player := Video.new(); root.add_child(player); player.set_process(false)
 	player.platform = host; player.history_enabled = false
 	var directory := ProjectSettings.globalize_path("res://../../build/output/web-fullscreen-20261028/modes")
-	player.mode_memory.directory = directory; player.mode_memory.entries.clear()
+	player.mode_memory = Video.ModeMemory.new(directory.path_join(str(Time.get_ticks_usec())))
 	var uri := "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-	player.mode_memory.remember(uri, {"geometry": 1, "stereo_sbs": true, "depth_requested": true})
 	player.mode_lock = {"geometry": 3, "layout": 1, "fisheye_fov": 180}
 	check(player.open_library(uri, "Misleading VR180 SBS title", {"web_handoff": true, "web_fullscreen": true, "start_ms": 43250}), "Fullscreen dispatch uses the normal native open")
-	check(player.geometry == 0 and not player.stereo_sbs and not player.depth_requested and player._layout_pending == null,
-		"A flat stream overrides remembered/locked VR modes and title guesses")
+	check(player.geometry == 0 and not player.stereo_sbs and not player.depth_requested and player._layout_pending is Dictionary,
+		"An unmarked fullscreen stream waits for the decoder and ignores the lock and page title")
 	check(host.calls.back()[1] == 43250, "Format selection preserves the requested browser progress")
+	player.media.format = {"width": 3840, "height": 3840}
+	player._complete_layout()
+	check(player._layout_match != null and player._layout_match.shape == Match.Shape.SQUARE, "A transferred square video needs picture detection")
+	player._finish_layout_match(player._layout_match, Match.Result.VR180_MONO)
+	check(player.geometry == 1 and not player.stereo_sbs and player.mode_memory.lookup(uri).has("auto_match"), "Square handoff can be mono VR180")
+	player.mode_lock = {}
+	player.open_library(uri, "Video", {"web_handoff": true, "start_ms": 8500})
+	player.media.format = {"width": 3840, "height": 1920}
+	player._complete_layout()
+	check(player._layout_match != null and player._layout_match.shape == Match.Shape.TWO and host.calls.back()[1] == 8500,
+		"Play Beta re-evaluates a different stream on the same page at the browser position")
+	player._finish_layout_match(player._layout_match, Match.Result.FLAT)
+	check(player.geometry == 0 and not player.stereo_sbs, "A regular 2:1 web stream stays flat")
+	player.set_projection(2)
+	player.open_library(uri, "Video", {"web_handoff": true})
+	player.media.format = {"width": 3840, "height": 1920}
+	player._complete_layout()
+	check(player.geometry == 2 and player._layout_match == null, "A manual choice on a stable page still wins")
 	for captured_uri in ["webvideo://capture/opaque-fixture", "http://server.test:8096/web#thru3d-video=21"]:
 		check(player.open_library(captured_uri, "Captured video", {"web_handoff": true, "start_ms": 27000}), "Captured identities use the existing native open")
 		check(host.calls.back()[1] == 27000, "HTTP server and opaque capture identities preserve webpage progress")
+		player.media.format = {"width": 3840, "height": 1920}
+		player._complete_layout()
+		check(player._layout_match != null, "Play Beta probes both opaque capture and server sources")
+		player._finish_layout_match(player._layout_match, Match.Result.VR180_SBS)
+		check(player.geometry == 1 and player.stereo_sbs and not player.top_bottom, "A captured SBS pair can select VR180")
+	player.match_frames = false
+	player.match_ratio = false
+	player.open_library("webvideo://capture/disabled", "Video", {"web_handoff": true})
+	player.media.format = {"width": 3840, "height": 3840}
+	player._complete_layout()
+	check(player.geometry == 0 and not player.stereo_sbs and player._layout_match == null, "Play Beta respects the picture detection switch")
+	player.match_frames = true
+	player.match_ratio = true
 	for format in [[1, 2, false], [3, 1, true], [3, 0, false]]:
 		host.projection = {"version": 1, "kind": "equirectangular", "geometry": format[0], "stereo_mode": format[1],
 			"bounds": [0, 0, 0, 0], "pose": [0, 0, 0]}
 		player.open_library(uri, "Video", {"web_handoff": true, "web_fullscreen": true})
+		player.media.format = {"width": 3840, "height": 3840}
+		player._complete_layout()
+		check(player._layout_match == null and player._match_excluded, "An authored web projection prevents picture guesses")
 		check(player.geometry == format[0] and player.stereo_sbs == (format[1] != 0) and player.top_bottom == format[2],
 			"Source metadata selects VR180/360 and mono/LR/TB correctly: " + str(format))
 	player.close_video()

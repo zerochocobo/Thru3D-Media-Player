@@ -150,7 +150,8 @@ func _run() -> void:
 	for tracker in trackers:
 		tracker.set_pose("aim", tracker.get_pose("aim").transform, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 	for _frame in 100:
-		main._process(1.0 / 72.0)
+		# Exercise both real trackers without ticking unrelated video services on a detached Main.
+		main._process_stick_input(main._stick(main.left_controller), main._stick(main.right_controller), 1.0 / 72.0)
 	check(menu.page == 0 and menu.focus_index == 0 and menu._hover.left_hand == 1 and menu._hover.right_hand == 1, "Held real tracker axes never navigate menu; both rays hover independently")
 	trackers[0].set_input("ax_button", true)
 	check(menu.visible and selected.size() == 2, "A/X cannot select menu focus")

@@ -13,7 +13,7 @@ func _run() -> void:
 	var state := {"has_video": true, "geometry": 0, "stereo": false, "title": "Travel journal", "reuse_last_mode": false}
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.set_process(false); menu.visible = true; menu.position.y = -0.45; menu._mode_open = true
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for projection in [0, 2]:
 			viewport.size = Vector2i(1600, 1100); camera.keep_aspect = Camera3D.KEEP_HEIGHT; camera.fov = 60; menu.position.y = -0.45

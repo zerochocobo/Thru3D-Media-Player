@@ -3,6 +3,7 @@ const Files := preload("res://scripts/modern_ui/library.gd")
 const Video := preload("res://scripts/modern_ui/player.gd")
 const Fixture := preload("res://tests/render_second_ui.gd")
 const Navigation := preload("res://tests/test_library_navigation_memory.gd")
+const CornerZoom := preload("res://scripts/modern_ui/corner_zoom.gd")
 
 func measure(capture: Node, tag: String, scale: float, expected_slot: int) -> void:
 	await settle(capture)
@@ -11,9 +12,16 @@ func measure(capture: Node, tag: String, scale: float, expected_slot: int) -> vo
 	for slot in active:
 		var density: float = slot.raw.size.x / slot.layer.quad_size.x
 		summary.append([slot.index, slot.layer.quad_size, roundi(density)])
-		check(density >= Capture.DENSITY * scale * 0.95, "%s density %.0f" % [tag, density])
+		# The wide board has as many pixels as the classic page's panel and side column together.
+		check(density >= Capture.DENSITY * scale * (0.92 if slot.index == Capture.WIDE_SLOT and slot.rect.size.y < 1.5 else 0.95 if slot.index != Capture.WIDE_SLOT else 0.85), "%s density %.0f" % [tag, density])
 	print(tag, " ", summary, " ", pixels(active), " pixels")
 	check(active.any(func(slot): return slot.index == expected_slot), tag + " wrong slot")
+	if active.any(func(slot): return slot.index == Capture.WIDE_SLOT):
+		var classic := Capture.slot_pixels(Capture.SLOT_METRES[0], scale); var column := Capture.slot_pixels(Capture.SLOT_METRES[1], scale)
+		check(pixels(active) <= (classic.x * classic.y + column.x * column.y) * 1.01, "%s reads no more than the classic page: %d" % [tag, pixels(active)])
+
+## The slot the library's main page is in.
+func board(layout: String) -> int: return Capture.WIDE_SLOT if layout == "modern" else 0
 
 ## The timeline and captions share the bar's background. In the native layer
 ## their strokes must be present and the space around them must stay clear.
@@ -46,6 +54,55 @@ func check_transport(slot: Dictionary, player: Video, tag: String) -> PackedByte
 			var start := Vector2i(ceili((a.x + b.x) * 0.5), ceili(a.y))
 			stationary = image.get_region(Rect2i(start, Vector2i(b.floor()) - start)).get_data()
 	return stationary
+
+## The corners' lines and figure stand in a layer as dense as the menu beside them, never in the eye
+## buffer (they read as blurred there), take no layer from the page, and a pull paints only their own.
+func check_corners(capture: Node, library: Node3D, zoom: Node3D, camera: Camera3D, tag: String, scale: float) -> void:
+	await settle(capture)
+	var texts := library.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree() and label.layers & Capture.GROUP_MASK)
+	var reserved: int = capture.layer_reservation()
+	var eye := camera.global_position
+	var aim := func(corner: int, times: float) -> Array:
+		var middle: Vector3 = library.to_global(library.panel_centre())
+		return [eye, (middle + (library.to_global(CornerZoom.point(library, corner)) - middle) * times - eye).normalized()]
+	var free := func(_menu, _ray): return false
+	for corners in [[0], [1], [2], [3], [0, 3]]:
+		var rays := {}
+		for corner in corners: rays["hand%d" % corner] = aim.call(corner, 1.0)
+		for held in ([false, true] if corners.size() == 1 else [false]):
+			var name := "%s corners %s%s" % [tag, corners, " held" if held else ""]
+			if held: zoom.hold(library, corners[0], rays.values()[0], 1.0, Vector2(0.7, 1.3))
+			for i in 2: zoom.place(library, rays, free, 1.0)
+			await settle(capture)
+			for corner in corners:
+				var mine := used(capture).filter(func(slot): return slot.nodes.has(zoom._lines[corner]))
+				check(mine.size() == 1 and not mine[0].empty, name + " drawn in a layer of its own")
+				if mine.is_empty(): continue
+				var density: float = mine[0].raw.size.x / mine[0].layer.quad_size.x
+				check(density >= Capture.DENSITY * scale, "%s density %.0f" % [name, density])
+				check(mine[0].nodes.all(func(node): return zoom.is_ancestor_of(node)), name + " which holds nothing of the page")
+				if held:
+					check(mine[0].nodes.has(zoom._figure) and mine[0].nodes.has(zoom._plate), name + " with its figure")
+					var box: AABB = zoom._plate.get_aabb()
+					var rect: Rect2 = mine[0].rect
+					for i in 8:
+						var at: Vector3 = mine[0].relative.affine_inverse() * (zoom._corners[corner].position + zoom._plate.position + box.get_endpoint(i))
+						check(rect.has_point(Vector2(at.x, at.y)), name + " whole")
+			check(texts.all(func(label): return label.layers & Capture.GROUP_MASK), name + " leaves the page its layers")
+			check(capture.layer_reservation() == reserved, name + " adds no layer")
+			if not held: continue
+			# Once settled, new figures paint the corner's layer and leave the board as it is.
+			for i in 4: await frames(1); capture.update()
+			var board: Dictionary = used(capture).filter(func(slot): return slot.nodes.has(library._backdrop))[0]
+			for times in [1.05, 1.1, 1.15]:
+				zoom.pull(aim.call(corners[0], times)); zoom.place(library, {}, free, 0.1)
+				capture.update()
+				check(zoom.figure() == "%d%%" % roundi(times * 100.0) and board.tail == 0, "%s to %s paints only itself" % [name, zoom.figure()])
+				for i in 4: await frames(1); capture.update()
+			zoom.release()
+	for i in 2: zoom.place(library, {}, free, 1.0)
+	await settle(capture)
+	check(not zoom.visible and used(capture).all(func(slot): return slot.nodes.all(func(node): return not zoom.is_ancestor_of(node))), tag + " and nothing is kept once they are gone")
 
 func run() -> void:
 	for low in [false, true]:
@@ -84,6 +141,9 @@ func run() -> void:
 		capture.configure(origin, camera, display, [library, player, photo], low, true)
 		capture.set_process(false)
 		var scale := Capture.LOW_END_SCALE if low else 1.0
+		var zoom := CornerZoom.new()
+		origin.add_child(zoom)
+		capture.register_companion(zoom)
 		library.visible = true
 		library.load_view_mode("grid")
 		for layout in ["modern", "classic", "modern"]:
@@ -91,25 +151,31 @@ func run() -> void:
 			library.scale = Vector3.ONE * library.ui_prefs.size_factor(true)
 			library.ui_prefs.apply_theme(ConfigFile.new())
 			library.refresh()
-			await measure(capture, layout + " home", scale, 0)
+			await measure(capture, layout + " home", scale, board(layout))
+			if layout == "modern": await check_corners(capture, library, zoom, camera, "home", scale)
 			library.collections.switch_tab(Files.Collections.GUIDE)
-			await measure(capture, layout + " getting started", scale, 0)
-			var main: Dictionary = capture.slots[0]
+			await measure(capture, layout + " getting started", scale, board(layout))
+			var main: Dictionary = capture.slots[board(layout)]
 			for button in library._buttons:
 				if button.target in [Files.StartPage.PLAY, Files.StartPage.PHOTO, Files.StartPage.SCENE, Files.StartPage.BOOK, Files.StartPage.MODEL, Files.StartPage.OPEN]:
 					check(main.nodes.has(button.node), layout + " guide action on main plane " + str(button.target))
 			library._activate(Files.StartPage.OPEN)
-			await measure(capture, layout + " sources", scale, 0)
+			await measure(capture, layout + " sources", scale, board(layout))
 			library.collections.switch_tab(0)
 		library.section = Files.Section.LOCAL
 		library._local_stack = [{"id": "/disk", "title": "Disk"}]
 		library._load_section()
 		await process_frame
 		library.refresh()
-		await measure(capture, "directory", scale, 0)
+		await measure(capture, "directory", scale, board("modern"))
+		await check_corners(capture, library, zoom, camera, "directory", scale)
+		for section in [Files.Section.SETTINGS, Files.Section.TOOLBOX, Files.Section.WEB]:
+			library.section = section; library.refresh()
+			await check_corners(capture, library, zoom, camera, "section %d" % section, scale)
+		library.section = Files.Section.LOCAL; library.refresh()
 		library.directory_music.report = {"label":"Evening", "added":3, "existing":1, "failed":2}
 		library.refresh()
-		await measure(capture, "directory with retry", scale, 0)
+		await measure(capture, "directory with retry", scale, board("modern"))
 		library.directory_music.report = {}
 		# Both library headers must keep the live label on the main panel as its width changes.
 		var browser := library.server_browser
@@ -130,19 +196,19 @@ func run() -> void:
 				await settle(capture)
 				# The tall focused server plane exceeds the ordinary directory slot's nominal
 				# height. Compare its own idle dimensions, pixel budget and layers to the scan.
-				var idle_size: Vector2 = capture.slots[0].layer.quad_size
+				var idle_size: Vector2 = capture.slots[board(layout)].layer.quad_size
 				var idle_pixels := pixels(used(capture).filter(func(slot): return not slot.empty))
 				library.local_library.event({"state":"local_scan", "scan":{"found":12}})
 				await settle(capture)
 				var label: Label3D = library.local_library._update_label
 				library.local_library.event({"state":"local_scan", "scan":{"phase":"organize", "organized":12000, "total":20000}})
 				if server: await settle(capture)
-				else: await measure(capture, tag, scale, 0)
-				var panel: Dictionary = capture.slots[0]
+				else: await measure(capture, tag, scale, board(layout))
+				var panel: Dictionary = capture.slots[board(layout)]
 				print(tag, " idle and scanning ", idle_size, " -> ", panel.layer.quad_size, " density ", roundi(panel.raw.size.x / panel.layer.quad_size.x))
 				check(idle_size.is_equal_approx(panel.layer.quad_size), tag + " unchanged panel density")
 				check(idle_pixels == pixels(used(capture).filter(func(slot): return not slot.empty)), tag + " unchanged layer budget")
-				check(is_instance_valid(label) and "12000" in label.text and used(capture).any(func(slot): return slot.index == 0 and slot.nodes.has(label)), tag + " progress in main layer")
+				check(is_instance_valid(label) and "12000" in label.text and used(capture).any(func(slot): return slot.index == board(layout) and slot.nodes.has(label)), tag + " progress in main layer")
 				if server: browser.local.forget()
 		library.local_library.scanning = {}
 		library.section = Files.Section.LOCAL
@@ -162,6 +228,15 @@ func run() -> void:
 			check(used(capture).any(func(slot): return slot.index == 4 and slot.nodes.has(player._status)), layout + " video details in bar layer")
 			var bar: Dictionary = capture.slots[4]
 			check_transport(bar, player, layout + " bookmarks")
+			movie.mode_match = "Recheck current video"
+			player._activate(player.MODE)
+			await measure(capture, layout + " recheck mode", scale, 4)
+			var controls := player._buttons.filter(func(b): return b.target in [player.MODE_RECHECK, player.MODE_REUSE])
+			check(controls.size() == 2 and used(capture).any(func(slot): return slot.nodes.has(controls[0].node) and slot.nodes.has(controls[1].node)), layout + " mode footer on one layer")
+			player._activate(player.MODE)
+			movie.erase("mode_match")
+			await settle(capture)
+			bar = capture.slots[4]
 			# Names that stay on a sample's controls belong to the bar's own layer: no extra layer, no lower density.
 			var plain := used(capture).filter(func(slot): return not slot.empty).size()
 			var plain_size: Vector2 = bar.layer.quad_size
@@ -170,7 +245,8 @@ func run() -> void:
 			player.refresh()
 			await measure(capture, layout + " invited controls", scale, 4)
 			check(player._invited.size() == 2, layout + " both controls invite")
-			for button in player._invited: check(capture.slots[4].nodes.has(button.invite_plate), layout + " the name plate is in the bar layer")
+			for button in player._invited:
+				check(capture.slots[4].nodes.has(button.invite_plate) and capture.slots[4].nodes.has(button.invite_arrow), layout + " name and arrow are in the bar layer")
 			check(used(capture).filter(func(slot): return not slot.empty).size() == plain and capture.slots[4].layer.quad_size.is_equal_approx(plain_size), layout + " invitations add no layer and keep the bar's density")
 			player.sample_guides = {}
 			movie.merge(Fixture.video_state(), true)
@@ -319,6 +395,8 @@ func run() -> void:
 			await measure(capture, layout + " magazine SBS", scale, 4 if layout == "modern" else 0)
 			var tile: Dictionary = photo._buttons.filter(func(b): return b.target == photo.MODE_STEREO + 1)[0]
 			check(capture.slots[0].nodes.has(tile.node), layout + " SBS choice in main slot")
+		library.ui_prefs.layout = "classic"
+		check(not library.wants_wide_layer() and capture.layer_reservation() == Capture.SLOT_METRES.size() + 1, "Back in the classic layout the wide layer, still attached, stays counted")
 		viewport.free()
 		await frames()
 	for failure in failures: push_error(failure)

@@ -25,7 +25,7 @@ func run() -> void:
 	menu.favorite_provider = func(): return {"enabled": true, "selected": false}
 	camera.add_child(menu); menu.position = Vector3(0, -0.25, -1.55)
 	var overlay := Overlay.new(); camera.add_child(overlay)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for stage in ["hover", "recording", "paused-hidden", "saved-hidden", "exporting-hidden", "cancelling-hidden", "exists-hidden", "exists-long-hidden"]:
 			menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)

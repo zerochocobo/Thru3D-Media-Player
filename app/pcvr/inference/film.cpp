@@ -1,7 +1,8 @@
 // Offline transcriber and single-frame thumbnail helper. The main inference process never handles movie
-// paths. One verified disk handle and one selected stream per job. No AVFormat URLs,
+// paths. One verified disk handle, or one address the player found, and one selected stream per job. No AVFormat URLs,
 // secondary opens, playlists, temporary PCM or progress logs.
 #define PCVR_FILM
+#include "../pdf/source.h" // before the names the worker shares with Windows headers
 #include "worker.cpp"
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -9,6 +10,7 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+#include "insv/insv_format.h"
 
 static void put(Bytes& out,uint32_t data) {
     for (unsigned i=0;i<4;i++) out.push_back(uint8_t(data>>(8*i)));
@@ -16,6 +18,8 @@ static void put(Bytes& out,uint32_t data) {
 
 class Movie {
     HANDLE file = INVALID_HANDLE_VALUE;
+    std::unique_ptr<Web> web; // a drive or a media server
+    int64_t place = 0;
     AVIOContext *io = nullptr;
     AVFormatContext *fmt = nullptr;
     AVCodecContext *codec = nullptr;
@@ -46,6 +50,20 @@ class Movie {
             owner->cursor+=count;
             return int(count);
         }
+        if (owner->web) {
+            auto &from=*owner->web;
+            const int64_t left=from.size-owner->place;
+            if (left<=0) return AVERROR_EOF;
+            const auto count=uint32_t(std::min<int64_t>(size,left));
+            // The reader gives up after three quick tries. A film takes long enough for a server to come back.
+            for (DWORD pause=1000;!from.read(owner->place,dst,count);pause*=2) {
+                if (pause>8000) return AVERROR(EIO);
+                Sleep(pause);
+                from.failed=false;
+            }
+            owner->place+=count;
+            return int(count);
+        }
         if (owner->previewBytes==0) return AVERROR_EOF;
         if (owner->previewBytes>0) size=std::min(size,owner->previewBytes);
         if (!ReadFile(owner->file,dst,DWORD(size),&n,nullptr)) return AVERROR(EIO);
@@ -63,6 +81,14 @@ class Movie {
             if (delta < -base || delta > length-base) return -1;
             owner->cursor=size_t(base+delta);
             return int64_t(owner->cursor);
+        }
+        if (owner->web) {
+            const int64_t length=owner->web->size;
+            if (origin & AVSEEK_SIZE) return length;
+            origin &= ~AVSEEK_FORCE;
+            const int64_t base=origin==SEEK_SET?0:origin==SEEK_CUR?owner->place:origin==SEEK_END?length:-1;
+            if (base<0 || delta < -base || delta > length-base) return -1;
+            return owner->place=base+delta;
         }
         HANDLE input=owner->file;
         LARGE_INTEGER pos{},result{};
@@ -95,6 +121,26 @@ class Movie {
         }
     }
 public:
+    // "address\0headers\0proxy", as the player would open it.
+    void open_web(const Bytes& data, int track) {
+        std::wstring part[3];
+        const char *at=reinterpret_cast<const char*>(data.data()), *end=at+data.size();
+        for (auto &text:part) {
+            const char *stop=std::find(at,end,'\0');
+            const int length=int(stop-at), wide=length?MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,at,length,nullptr,0):0;
+            require(!length || wide>0);
+            text.resize(size_t(wide));
+            if (wide) MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,at,length,text.data(),wide);
+            at=stop==end?end:stop+1;
+        }
+        require(!part[0].empty() && at==end);
+        try { web=std::make_unique<Web>(part[0],part[1],part[2]); }
+        catch (const Failure&) { require(false); }
+        decode_open(track,false,false);
+        // An indexed file is then read where its sound is, and nowhere else.
+        for (unsigned i=0;i<fmt->nb_streams;++i) if (int(i)!=stream) fmt->streams[i]->discard=AVDISCARD_ALL;
+    }
+
     void open(const Bytes& data, int track, bool preview=false, bool remux=false, bool share=false) {
         if (preview) previewBytes=8*1024*1024;
         require(data.size()>56 && data.size()<=32768);
@@ -104,9 +150,9 @@ public:
         auto path=fs::u8path(raw);
         auto s=path.native();
         if (share) {
-            // Only explicit thumbnail jobs from a listed share may read a UNC
-            // path. Do not widen the input contract for movies or transcription.
-            require(preview && s.rfind(L"//",0)==0 && s.find_first_of(L"\\:*?\"<>|")==std::wstring::npos);
+            // Only a thumbnail or a subtitle job for a file of a listed share may
+            // read a UNC path. Clips and pictures are taken from this PC's files.
+            require(!remux && s.rfind(L"//",0)==0 && s.find_first_of(L"\\:*?\"<>|")==std::wstring::npos);
             size_t start=2, parts=0;
             while (start<s.size()) {
                 size_t end=s.find(L'/',start);
@@ -251,20 +297,72 @@ public:
         emit();
     }
 
+    // Insta360 originals: the panorama the camera stitched for its own gallery, kept behind the film. The first
+    // frame of such a film is one lens's circle, or both side by side. See native/mpv/insv/insv_cover.h.
+    bool recording_cover() {
+        const auto *film=fmt->streams[stream]->codecpar;
+        if (!strstr(fmt->iformat->name,"mp4") || film->height<320 || (film->width!=film->height && film->width!=2*film->height) ||
+            (film->codec_id!=AV_CODEC_ID_HEVC && film->codec_id!=AV_CODEC_ID_H264)) return false;
+        const int64_t size=avio_size(io), place=avio_tell(io);
+        const int left=previewBytes;
+        previewBytes=std::max(left,131072);
+        auto at=[this,size](int64_t from,void *to,size_t bytes) {
+            return from>=0 && int64_t(bytes)<=size-from && avio_seek(io,from,SEEK_SET)==from && avio_read(io,static_cast<uint8_t*>(to),int(bytes))==int(bytes);
+        };
+        quest::insv::Recording camera;
+        std::string why;
+        auto none=[this,place,left] { previewBytes=left; avio_seek(io,place,SEEK_SET); av_frame_unref(frame); return false; };
+        char mark[32]{};
+        if (size<=78 || !at(size-32,mark,32) || memcmp(mark,"8db42d694ccc418790edff439fe026bf",32)) return none();
+        // Looking for the streams of two large tracks has used most of a preview's reading by now.
+        previewBytes=8*1024*1024;
+        if (size<=0 || !quest::insv::parse(size,at,&camera,&why,false)) return none();
+        const int64_t bytes=camera.thumbnail_bytes;
+        if (bytes<64 || bytes>3<<20) return none();
+        Bytes data(size_t(bytes)+AV_INPUT_BUFFER_PADDING_SIZE);
+        if (!at(camera.thumbnail_at,data.data(),size_t(bytes))) return none();
+        auto number=[&data](size_t from) { uint32_t n; memcpy(&n,&data[from],4); return n; };
+        if (number(0)==1) { // X5, X6: a 40-byte head, then NV12
+            const int64_t w=number(16), h=number(20);
+            if (w<64 || h<32 || w>4096 || h>2048 || w%2 || h%2 || 40+w*h*3/2>bytes) return none();
+            frame->format=AV_PIX_FMT_NV12; frame->width=int(w); frame->height=int(h);
+            if (av_frame_get_buffer(frame,0)<0) return none();
+            for (int plane=0;plane<2;++plane) for (int row=0;row<h>>plane;++row)
+                memcpy(frame->data[plane]+row*frame->linesize[plane],&data[size_t(40+(plane*h+row)*w)],size_t(w));
+            return true;
+        }
+        // ONE X, ONE RS: one H.264 picture.
+        const auto *h264=avcodec_find_decoder(AV_CODEC_ID_H264);
+        auto *one=h264?avcodec_alloc_context3(h264):nullptr;
+        if (!one) return none();
+        one->thread_count=1;
+        one->max_pixels=4096*2048;
+        packet->data=data.data(); packet->size=int(bytes);
+        const bool got=avcodec_open2(one,h264,nullptr)>=0 && avcodec_send_packet(one,packet)>=0 &&
+            avcodec_send_packet(one,nullptr)>=0 && avcodec_receive_frame(one,frame)>=0;
+        packet->data=nullptr; packet->size=0;
+        avcodec_free_context(&one);
+        return got || none();
+    }
+
     AVFormatContext* take_input() { auto input=fmt; fmt=nullptr; return input; }
     Bytes preview() {
         // Decode one keyframe. The shared Godot thumbnail cache owns aspect,
         // backdrop, file naming, persistence and invalidation.
         AVStream *video=fmt->streams[stream];
-        if (duration>4 && video->time_base.num>0 && video->time_base.den>0 && std::abs(origin)<1e8) {
+        const bool recording=recording_cover();
+        if (!recording && duration>4 && video->time_base.num>0 && video->time_base.den>0 && std::abs(origin)<1e8) {
             int64_t at=int64_t((origin+std::min(duration*0.1,30.0))/av_q2d(video->time_base));
             if (av_seek_frame(fmt,stream,at,AVSEEK_FLAG_BACKWARD)>=0) avcodec_flush_buffers(codec);
         }
-        require(get_frame() && frame->width>0 && frame->height>0);
+        require((recording || get_frame()) && frame->width>0 && frame->height>0);
         double scale=std::min(1.0,510.0/std::max(frame->width,frame->height));
         int w=std::max(1,int(frame->width*scale+0.5)), h=std::max(1,int(frame->height*scale+0.5));
         Bytes result;
-        put(result,frame->width); put(result,frame->height); put(result,w); put(result,h);
+        // A list names the panorama's size, not one lens's or the cover's.
+        const auto *film=video->codecpar;
+        put(result,!recording?frame->width:film->width==film->height?2*film->width:film->width);
+        put(result,recording?film->height:frame->height); put(result,w); put(result,h);
         result.resize(16+4*w*h+AV_INPUT_BUFFER_PADDING_SIZE);
         auto scaler=sws_getContext(frame->width,frame->height,AVPixelFormat(frame->format),w,h,
                                    AV_PIX_FMT_RGBA,SWS_BILINEAR,nullptr,nullptr,nullptr);
@@ -393,7 +491,8 @@ int wmain(int argc,wchar_t **argv) {
                 break;
             }
             if (!asr) {
-                movie.open(body,header[1]>>8);
+                if (header[1]&4) movie.open_web(body,header[1]>>8);
+                else movie.open(body,header[1]>>8,false,false,(header[1]&2)!=0);
                 if (sense) asr=std::make_unique<Sense>(lang);
                 else asr=std::make_unique<Speech>(lang);
             } else require(body.empty());

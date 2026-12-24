@@ -21,7 +21,7 @@ func run() -> void:
 	image.fill_rect(Rect2i(25,25,350,180),Color(0.23,0.4,0.6)); image.fill_rect(Rect2i(25,225,165,350),Color(0.75,0.48,0.3)); image.fill_rect(Rect2i(210,225,165,350),Color(0.3,0.55,0.4))
 	window.show_image(ImageTexture.create_from_image(image)); window.set_size(Vector2(0.48,0.72))
 	window.pdf_document={"session":"preview","page":8,"pages":123}; window.position.y=.12
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in I18n.ids():
 		I18n.use(language); window.refresh(); await frames()
 		viewport.get_texture().get_image().save_png(output.path_join("pip-%s.png"%language))
 		check(window._buttons.size()==5,"PDF toolbar has only close, mode, replace and page arrows")
@@ -39,7 +39,7 @@ func run() -> void:
 	library.archives.target={"uri":"file:///comic.pdf","title":"comic.pdf"}; library.archives.session="preview"
 	for i in 12: library.archives.entries.append({"title":"%05d.png"%(i+1),"kind":"image","uri":"pdfpage://preview/%d"%i,"pdf_page":i,"pdf_pages":12})
 	camera.position=Vector3(0.10,0,1.1); camera.fov=52
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in I18n.ids():
 		I18n.use(language); library.refresh(); await frames()
 		var pixels := viewport.get_texture().get_image()
 		pixels.save_png(output.path_join("directory-%s.png"%language))
@@ -58,7 +58,7 @@ func run() -> void:
 		var location: Dictionary=library.archives.favorite_location(); location.path=folder
 		var key := preload("res://scripts/media_location.gd").folder_uri(location)
 		library.collections.store.toggle(key,"Manga.cbz / "+folder,"folder",location)
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for compact in [false,true]:
 			library.set_compact(compact); library.refresh(); await frames()

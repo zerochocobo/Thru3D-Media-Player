@@ -30,9 +30,9 @@ static func remote_disc(uri: String, title: String) -> bool:
 func wanted(video: Node, uri: String, title: String, metadata: Dictionary, restore: bool) -> int:
 	if remote_disc(uri,title): return TITLE if _flat.has(uri) else DISC
 	if _flat.has(uri): return FLAT
-	var saved: Dictionary = video.mode_memory.lookup(uri) if restore and video.ModeMemory.Privacy.settings_allowed(uri) else {}
+	var saved: Dictionary = video._matching_memory(video.mode_memory.lookup(uri)) if restore and video.ModeMemory.Privacy.settings_allowed(uri) else {}
 	if saved.has("frame_sequential"): return LEFT if saved.frame_sequential else FLAT
-	if saved.is_empty() and Naming.from_metadata(title if not title.is_empty() else uri.get_file().uri_decode(),metadata).get("frame_sequential",false): return LEFT
+	if saved.is_empty() and Naming.from_metadata(title if not title.is_empty() else uri.get_file().uri_decode(),metadata,video.match_filename).get("frame_sequential",false): return LEFT
 	return AUTO
 
 func ask(stream: Object, views: int, playlist := -1) -> void:
@@ -48,7 +48,8 @@ func disc(video: Node, reader: Object, request: Dictionary) -> bool:
 	var views := DISC if stereo and int(request.get("views",AUTO))!=FLAT and not _flat.has(request.uri) else TITLE
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 	ask(stream,views,title[1])
-	video._opening = video.sources._dispatch("stream",reader.image,{"uri":request.uri,"stream":stream,
+	video._opening = video.sources.prepare(request.uri,request.get("audio",-1),_disc_ready.bind(video,reader,request,views),false,views,stream) \
+		if reader.image.has("network") else video.sources._dispatch("stream",reader.image,{"uri":request.uri,"stream":stream,
 		"audio":request.get("audio",-1),"gpu":stream.supports_gpu()},_disc_ready.bind(video,reader,request,views))
 	video._began("reading_disc")
 	return video._opening>0
@@ -58,7 +59,10 @@ func _disc_ready(stream: VideoStream, video: Node, reader: Object, request: Dict
 		request.views = views
 		video._network_ready(stream,request)
 		return
-	_plain[[request.uri,int(reader.report.playlist)]] = true
+	# A server that did not answer this time says nothing about the title.
+	var why: Dictionary = video.sources.open_facts
+	if why.get("kind","") not in ["timeout","source","read"] and int(why.get("status",0))<400 and not int(why.get("fault",0)):
+		_plain[[request.uri,int(reader.report.playlist)]] = true
 	video._opening = 0
 	request.erase("views")
 	video._dvd_stream(reader,request)

@@ -2,12 +2,14 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <mpv/client.h>
+#include <dlfcn.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include "audio_output_policy.h"
+#include "pgs_bitmap.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 namespace {
@@ -21,7 +23,11 @@ struct WindowPlayer {
     int redraws = 0; // still owed to a paused picture after a size change
     bool loaded = false, ended = false, failed = false;
     std::string error;
+    quest::PgsImage caption; // of a picture subtitle
+    int caption_track = 0, caption_version = 0, caption_read = 0;
 };
+using PgsRead = int (*)(mpv_handle*, int, int, double, quest_mpv_pgs_callback, void*);
+using TextPump = int (*)(mpv_handle*);
 void check(int value, const char* what) {
     if (value < 0) throw std::runtime_error(std::string(what) + ": " + mpv_error_string(value));
 }
@@ -46,6 +52,61 @@ std::string quote(const std::string& text) {
         out += c < 0x20 ? ' ' : static_cast<char>(c);
     }
     return out + '"';
+}
+// Track titles, subtitles and paths hold any character, which JNI's modified UTF-8 strings do not.
+jbyteArray bytes(JNIEnv* env, const void* data, size_t size) {
+    auto* out = env->NewByteArray(static_cast<jsize>(size));
+    if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(size), static_cast<const jbyte*>(data));
+    return out;
+}
+jbyteArray bytes(JNIEnv* env, const std::string& text) { return bytes(env, text.data(), text.size()); }
+std::string text(JNIEnv* env, jbyteArray data) {
+    std::string out(data ? env->GetArrayLength(data) : 0, '\0');
+    if (!out.empty()) env->GetByteArrayRegion(data, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
+    return out;
+}
+struct Track { int64_t id = 0; bool external = false; std::string title, language, codec, file; };
+std::vector<Track> subtitles(mpv_handle* core) {
+    std::vector<Track> found;
+    mpv_node root{};
+    if (mpv_get_property(core, "track-list", MPV_FORMAT_NODE, &root) < 0) return found;
+    for (int i = 0; root.format == MPV_FORMAT_NODE_ARRAY && i < root.u.list->num; ++i) {
+        const auto& row = root.u.list->values[i];
+        if (row.format != MPV_FORMAT_NODE_MAP) continue;
+        Track track;
+        std::string type;
+        for (int n = 0; n < row.u.list->num; ++n) {
+            const auto& value = row.u.list->values[n];
+            const std::string key = row.u.list->keys[n];
+            if (key == "id" && value.format == MPV_FORMAT_INT64) track.id = value.u.int64;
+            else if (key == "external" && value.format == MPV_FORMAT_FLAG) track.external = value.u.flag;
+            else if (value.format != MPV_FORMAT_STRING) continue;
+            else if (key == "type") type = value.u.string;
+            else if (key == "title") track.title = value.u.string;
+            else if (key == "lang") track.language = value.u.string;
+            else if (key == "codec") track.codec = value.u.string;
+            else if (key == "external-filename") track.file = value.u.string;
+        }
+        if (type == "sub" && track.id > 0) found.push_back(std::move(track));
+    }
+    mpv_free_node_contents(&root);
+    return found;
+}
+void clear_caption(WindowPlayer& player) {
+    if (!player.caption.rgba.empty()) { player.caption = {}; ++player.caption_version; }
+    player.caption_track = 0;
+}
+void on_caption(void* opaque, const quest_mpv_pgs_frame* frame) noexcept {
+    auto& player = *static_cast<WindowPlayer*>(opaque);
+    try {
+        if (frame->num_parts == 0) clear_caption(player);
+        else if (frame->changed || player.caption_track != frame->track_id || player.caption.rgba.empty() ||
+                 player.caption.canvas_width != frame->canvas_width || player.caption.canvas_height != frame->canvas_height) {
+            player.caption = quest::compose_pgs(*frame);
+            ++player.caption_version;
+        }
+        player.caption_track = frame->track_id;
+    } catch (...) { clear_caption(player); }
 }
 // Side-by-side and top-bottom composition double the buffer behind an unchanged view, and Android
 // reports only the view's size. The producer's own size is the one mpv has to fill.
@@ -97,7 +158,8 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_open(JNIEnv* env, jclass,
         option("vd-lavc-o", "priority=0"); option("framedrop", "decoder+vo");
         option("ao", "aaudio"); option("audio-pitch-correction", "yes");
         quest::audio::stereo_output(option);
-        option("osd-level", "0"); option("sid", "no"); option("sub-auto", "no");
+        // The window draws the subtitles over the picture: burnt in, a 3D frame would show each eye half of them.
+        option("osd-level", "0"); option("sid", "no"); option("sub-auto", "no"); option("sub-visibility", "no");
         option("cache", "auto"); option("demuxer-max-bytes", "64MiB");
         check(mpv_initialize(core), "initialize");
         return reinterpret_cast<jlong>(player.release());
@@ -125,22 +187,20 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_surface(JNIEnv* env, jcla
 }
 // After the first surface: a null output offers no hardware decoder, so the file would start in software.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_load(JNIEnv* env, jclass, jlong handle, jstring path, jdouble start, jint audio) {
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_load(JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble start, jint audio) {
     auto* player = from(handle);
-    const char* raw = player && path ? env->GetStringUTFChars(path, nullptr) : nullptr;
-    if (!raw) return false;
+    const auto file = text(env, path);
+    if (!player || file.empty()) return false;
     // One film per player, so its opening position and audio track can stay set. An absolute start is exact.
     if (std::isfinite(start) && start > 0) mpv_set_property_string(player->core, "start", std::to_string(start).c_str());
     if (audio > 0) mpv_set_property_string(player->core, "aid", std::to_string(audio).c_str());
-    const char* command[] = {"loadfile", raw, nullptr};
-    const int result = mpv_command(player->core, command);
-    env->ReleaseStringUTFChars(path, raw);
-    return result >= 0;
+    const char* command[] = {"loadfile", file.c_str(), nullptr};
+    return mpv_command(player->core, command) >= 0;
 }
-extern "C" JNIEXPORT jstring JNICALL
+extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclass, jlong handle) {
     auto* player = from(handle);
-    if (!player) return env->NewStringUTF("{\"state\":\"failed\"}");
+    if (!player) return bytes(env, "{\"state\":\"failed\"}");
     auto* core = player->core;
     for (int i = 0; i < 64; ++i) {
         const auto* event = mpv_wait_event(core, 0);
@@ -165,6 +225,11 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclas
     const int height = static_cast<int>(number(core, "video-out-params/dh"));
     const char* state = player->failed ? "failed" : !player->loaded ? "loading" : player->ended ? "ended" :
         flag(core, "pause") ? "paused" : "playing";
+    std::string tracks;
+    for (const auto& track : subtitles(core))
+        tracks += (tracks.empty() ? "{\"id\":" : ",{\"id\":") + std::to_string(track.id) + ",\"external\":" + (track.external ? "true" : "false") +
+            ",\"title\":" + quote(track.title) + ",\"language\":" + quote(track.language) + ",\"codec\":" + quote(track.codec) +
+            ",\"file\":" + quote(track.file) + "}";
     const std::string json = std::string("{\"state\":\"") + state + "\",\"position\":" + std::to_string(number(core, "time-pos")) +
         ",\"duration\":" + std::to_string(number(core, "duration")) +
         ",\"buffering\":" + (flag(core, "paused-for-cache") || flag(core, "seeking") ? "true" : "false") +
@@ -175,8 +240,8 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclas
         ",\"dropped\":" + std::to_string(static_cast<int64_t>(number(core, "frame-drop-count"))) +
         ",\"decoder_dropped\":" + std::to_string(static_cast<int64_t>(number(core, "decoder-frame-drop-count"))) +
         ",\"buffer_width\":" + std::to_string(player->width) + ",\"buffer_height\":" + std::to_string(player->height) +
-        ",\"error\":" + quote(player->error) + "}";
-    return env->NewStringUTF(json.c_str());
+        ",\"subtitles\":[" + tracks + "],\"error\":" + quote(player->error) + "}";
+    return bytes(env, json);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_play(JNIEnv*, jclass, jlong handle, jboolean playing) {
@@ -194,6 +259,65 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_seek(JNIEnv*, jclass, jlo
     const char* flags = mode == 0 ? "absolute+keyframes" : mode == 1 ? "absolute+exact" : "relative+exact";
     const char* command[] = {"seek", value.c_str(), flags, nullptr};
     mpv_command_async(player->core, 0, command);
+}
+// The converted 3D picture reaches the window this much later than mpv believes.
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_audioDelay(JNIEnv*, jclass, jlong handle, jdouble seconds) {
+    auto* player = from(handle);
+    if (player && std::isfinite(seconds)) mpv_set_property(player->core, "audio-delay", MPV_FORMAT_DOUBLE, &seconds);
+}
+// What the window wants now, width << 32 | height: a stereo view gets a buffer of twice the size.
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_surfaceSize(JNIEnv* env, jclass, jobject surface, jboolean reset) {
+    auto* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    if (!window) return 0;
+    if (reset) ANativeWindow_setBuffersGeometry(window, 0, 0, 0); // as mpv does: whatever the window wants
+    const int width = ANativeWindow_getWidth(window), height = ANativeWindow_getHeight(window);
+    ANativeWindow_release(window);
+    return width > 0 && height > 0 ? static_cast<jlong>(width) << 32 | height : 0;
+}
+// A subtitle file beside the video, once the video is open. It is not selected by this.
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_addSubtitle(JNIEnv* env, jclass, jlong handle, jbyteArray location, jbyteArray title) {
+    auto* player = from(handle);
+    if (!player) return;
+    const auto file = text(env, location), name = text(env, title);
+    const char* command[] = {"sub-add", file.c_str(), "auto", name.c_str(), nullptr};
+    const int result = mpv_command(player->core, command);
+    if (result < 0) __android_log_print(ANDROID_LOG_WARN, "Thru3DWindow", "subtitle file not added: %s", mpv_error_string(result));
+}
+// track 0: none.
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_subtitle(JNIEnv*, jclass, jlong handle, jint track, jdouble delay) {
+    auto* player = from(handle);
+    if (!player) return;
+    if (std::isfinite(delay)) mpv_set_property(player->core, "sub-delay", MPV_FORMAT_DOUBLE, &delay);
+    mpv_set_property_string(player->core, "sid", track > 0 ? std::to_string(track).c_str() : "no");
+    clear_caption(*player);
+}
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_captionText(JNIEnv* env, jclass, jlong handle) {
+    auto* player = from(handle);
+    if (!player) return nullptr;
+    // While paused only this reads the lines of a track that was just selected.
+    static const auto pump = reinterpret_cast<TextPump>(dlsym(RTLD_DEFAULT, "mpv_quest_pump_text_queue"));
+    if (pump) pump(player->core);
+    return bytes(env, property(player->core, "sub-text"));
+}
+// A picture subtitle drawn for a picture of this size. place: x, y, width, height. Null while nothing
+// changed, empty once it is gone, otherwise premultiplied RGBA.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_captionPicture(JNIEnv* env, jclass, jlong handle, jint width, jint height, jintArray place) {
+    auto* player = from(handle);
+    static const auto read = reinterpret_cast<PgsRead>(dlsym(RTLD_DEFAULT, "mpv_quest_get_pgs"));
+    if (!player || !read || width < 1 || height < 1 || width > 4096 || height > 4096) return nullptr;
+    if (read(player->core, width, height, number(player->core, "time-pos"), on_caption, player) < 0) clear_caption(*player);
+    if (player->caption_read == player->caption_version) return nullptr;
+    player->caption_read = player->caption_version;
+    const auto& image = player->caption;
+    const jint box[] = {image.x, image.y, image.width, image.height};
+    env->SetIntArrayRegion(place, 0, 4, box);
+    return bytes(env, image.rgba.data(), image.rgba.size());
 }
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_close(JNIEnv* env, jclass, jlong handle) {

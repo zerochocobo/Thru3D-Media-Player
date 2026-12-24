@@ -30,7 +30,7 @@ func _run() -> void:
 	library.settings_provider = func(): return {}
 	library.toggle(); library.section = Library.Section.SETTINGS; library.tab = Library.CONTROLS_TAB
 	library.position = Vector3(0, 0, -1.8); library.visible = false
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.visible = true; library.visible = false
 		for stereo in [true, false]:
 			state.stereo = stereo; menu._expanded_screen_group = Menu.VR_VIEW_GROUP; menu.refresh()

@@ -37,12 +37,45 @@ func plates(menu: Node3D, name: String) -> void:
 		var half: float = plate.mesh.size.x * 0.5
 		check(x - half >= before, name + ": the plates do not overlap")
 		check(absf(x - menu._backdrop.position.x) + half <= edge.x + 0.001, name + ": the plate stays on the bar")
-		check(absf(plate.position.x) <= half + button.rect.size.x * 0.5, name + ": the plate still touches its own button")
+		var arrow: MeshInstance3D = button.invite_arrow
+		check(is_zero_approx(plate.position.x + arrow.position.x), name + ": arrow points at its own button centre")
+		check(absf(arrow.position.x) + arrow.mesh.size.x * 0.5 <= half, name + ": the arrow starts under its own caption")
+		check(plate.position.y + arrow.position.y - arrow.mesh.size.y * 0.5 > button.rect.size.y * 0.5, name + ": arrow clears the button")
+		for decoration in [plate, arrow]:
+			var hit: Dictionary = menu.ray_hit(decoration.to_global(Vector3(0, 0, 0.4)), -decoration.global_basis.z)
+			check(hit.is_empty(), name + ": reading the invitation does not aim at a control")
 		var face := Rect2(Vector2(x, button.node.position.y + plate.position.y) - plate.mesh.size * 0.5, plate.mesh.size)
 		for other in menu._buttons:
 			if other == button or other.node.get_parent() != menu or not other.node.visible: continue
 			check(not face.intersects(other.rect), "%s: the plate leaves button %d free" % [name, other.target])
 		before = x + half
+
+func gaze(menu: Node3D, name: String) -> void:
+	menu.head_pointers["right_hand"] = true
+	menu.eye_pointers["right_hand"] = true
+	for button in menu._invited:
+		var node: Node3D = button.node
+		var origin := node.to_global(Vector3(0, 0, 0.4))
+		menu.update_pointer("right_hand", origin, -node.global_basis.z, true)
+		check(menu._hover.right_hand == button.target, name + ": gaze hits the original button")
+		for other in menu._invited:
+			var color: Color = other.node.material_override.get_shader_parameter("surface_color")
+			check((color != other.base_color) == (other.target == button.target), name + ": only the gazed button lights up")
+		if name.ends_with("-zh"): await grab("%s-hover-%d" % [name, button.target])
+		menu.update_pointer("right_hand", origin, -node.global_basis.z, false)
+		check(node.material_override.get_shader_parameter("surface_color") == button.base_color, name + ": looking away restores the original face")
+	check(menu.inviting(), name + ": looking does not consume an invitation")
+	if menu._invited.is_empty(): return
+	# Exercise both choices on the portrait, including the shared completion after a single press.
+	var chosen: Node3D = menu._invited[0 if name.ends_with("-zh") else -1].node
+	var start := chosen.to_global(Vector3(0, 0, 0.4))
+	var direction := -chosen.global_basis.z
+	menu.update_pointer("right_hand", start, direction, true)
+	menu.press_pointer("right_hand", start, direction, true)
+	menu.release_pointer("right_hand", start, direction, true)
+	check(not menu.inviting() and menu.sample_guides.is_empty(), name + ": using either effect ends the sample's guidance")
+	menu.refresh()
+	check(not menu.inviting(), name + ": no invitation after redraw")
 
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
@@ -54,23 +87,24 @@ func run() -> void:
 		"depth_enabled": false, "alpha_available": true, "depth_available": true}, true)
 	var portrait := Render.photo_state().merged({"title": "窗边人像", "source_uri": "file:///portrait.jpg", "geometry": 0, "layout": 0, "count": 2, "index": 0}, true)
 	for layout in ["classic", "modern"]:
-		for sample in [["video-3d", Player, film, ["depth"]], ["video-passthrough", Player, film, ["alpha"]], ["photo-both", PhotoHost, portrait, ["alpha", "depth"]]]:
-			for language in ["zh", "zh_Hant", "en", "ja"]:
+		for sample in [["video-3d", Player, film, "pottery-studio"], ["video-passthrough", Player, film, "studio-portrait"],
+				["photo-both", PhotoHost, portrait, "window-portrait"], ["photo-3d", PhotoHost, portrait, "greenhouse-after-rain"]]:
+			for language in I18n.ids():
 				I18n.use(language)
 				var menu: Node3D = sample[1].new()
 				menu.ui_prefs.layout = layout
 				menu.ui_prefs.apply_theme(ConfigFile.new())
-				var id: String = {"video-3d": "pottery-studio", "video-passthrough": "studio-portrait", "photo-both": "window-portrait"}[sample[0]]
-				var state: Dictionary = sample[2].merged({"title": samples.entries(language, false).filter(func(item): return item.experience_id == id)[0].title}, true)
+				var entry: Dictionary = samples.entries(language, false).filter(func(item): return item.experience_id == sample[3])[0]
+				var state: Dictionary = sample[2].merged({"title": entry.title, "source_uri": entry.uri}, true)
 				menu.state_provider = func(): return state.duplicate()
-				menu.sample_guides = {sample[2].source_uri: sample[3]}
+				menu.sample_guides = {entry.uri: Experience.GUIDES[entry.experience_id]}
 				view.add_child(menu); menu.set_process(false); menu.position.z = -2.2
 				menu.visible = true; menu.refresh()
 				var name := "%s-%s-%s" % [layout, sample[0], language]
-				check(menu._invited.size() == sample[3].size(), name + ": %d invited" % menu._invited.size())
+				check(menu._invited.size() == (2 if sample[0] == "photo-both" else 1), name + ": %d invited" % menu._invited.size())
 				plates(menu, name)
-				menu._invite_lit = true; menu._update_highlights()
 				await grab(name)
+				await gaze(menu, name)
 				menu.free()
 	await settings()
 	I18n.use("zh")
@@ -93,7 +127,7 @@ func settings() -> void:
 		library.ui_prefs.layout = layout
 		library.scale = Vector3.ONE * library.ui_prefs.size_factor(true)
 		library.ui_prefs.apply_theme(ConfigFile.new())
-		for language in ["zh", "zh_Hant", "en", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			library.refresh()
 			var row: int = library.rows.find_custom(func(item): return item.get("key") == "depth_sweep")

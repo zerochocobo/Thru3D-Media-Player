@@ -91,7 +91,7 @@ int VideoDecoder::read_packet(AVPacket *packet) {
             const int result = av_read_frame(contexts[i], held[i]);
             if (result == AVERROR_EOF) ended[i] = true;
             else if (result < 0) return result;
-            else if (i && held[i]->stream_index != audio_stream->index) av_packet_unref(held[i]);
+            else if (i && held[i]->stream_index != (lens_stream ? lens_stream : audio_stream)->index) av_packet_unref(held[i]);
         }
         at[i] = INFINITY;
         if (ended[i]) continue;
@@ -108,8 +108,9 @@ int VideoDecoder::read_packet(AVPacket *packet) {
 void VideoDecoder::seek_side(double target_ms) {
     if (!side) return;
     for (int i = 0; i < 2; ++i) { av_packet_unref(held[i]); ended[i] = false; }
-    const int64_t start = audio_stream->start_time == AV_NOPTS_VALUE ? 0 : audio_stream->start_time;
-    if (av_seek_frame(side, audio_stream->index, int64_t(target_ms / 1000.0 / audio_time_base_in_seconds) + start, AVSEEK_FLAG_BACKWARD) < 0)
+    const AVStream *beside = lens_stream ? lens_stream : audio_stream;
+    const int64_t start = beside->start_time == AV_NOPTS_VALUE ? 0 : beside->start_time;
+    if (av_seek_frame(side, beside->index, int64_t(target_ms / 1000.0 / av_q2d(beside->time_base)) + start, AVSEEK_FLAG_BACKWARD) < 0)
         ended[1] = side->duration != AV_NOPTS_VALUE && target_ms * 1000.0 >= side->duration; // past a shorter audio track
 }
 

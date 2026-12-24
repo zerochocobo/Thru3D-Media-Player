@@ -49,8 +49,9 @@ func _media_page() -> bool:
 func _sources_shown() -> bool: return ui_prefs.modern() or super()
 ## The sources stay above a media page too, so it has no key for them and starts at its left edge.
 func _sources_key() -> bool: return not _modern_page()
-func _media_back_x() -> float: return MEDIA_LEFT + 0.045 if _modern_page() else super()
-func _media_span() -> Vector2: return Vector2(MEDIA_LEFT, MEDIA_RIGHT - MEDIA_LEFT) if _modern_page() else super()
+func _media_back_x() -> float: return MEDIA_LEFT + 0.045 - Chrome.WIDE if _modern_page() else super()
+func _media_reach() -> float: return Chrome.WIDE if _modern_page() and not playback_expanded else super()
+func _media_span() -> Vector2: return Vector2(MEDIA_LEFT - Chrome.WIDE, MEDIA_RIGHT - MEDIA_LEFT + Chrome.WIDE * 2.0) if _modern_page() else super()
 const MEDIA_LEFT := -0.50
 const MEDIA_RIGHT := 0.86
 
@@ -84,7 +85,7 @@ func _process(delta: float) -> void:
 func _set_backdrop(size: Vector2, centre: Vector2 = Vector2.ZERO) -> void:
 	if _modern_page() and _media_page() and is_equal_approx(size.x, 1.68):
 		# Same left margin as the ordinary board; the wider right one holds the page's scroll bar.
-		super(Vector2(1.57, size.y), Vector2(0.185, centre.y))
+		super(Vector2(1.57 + Chrome.WIDE * 2.0, size.y), Vector2(0.185, centre.y))
 		return
 	if _normal_library() and size.y < 0.7 and (account_panel.active() or not _editor.is_empty()):
 		# Over the system keyboard a form is cut off close under its last keys.
@@ -96,7 +97,7 @@ func _set_backdrop(size: Vector2, centre: Vector2 = Vector2.ZERO) -> void:
 	var bottom := centre.y - size.y * 0.5
 	# The picker's taller classic board only made room for its Close key, which is in the footer here.
 	if bottom < -0.555: bottom = Chrome.BOARD_BOTTOM
-	super(Vector2(size.x, Chrome.BOARD_TOP - bottom), Vector2(centre.x, (Chrome.BOARD_TOP + bottom) * 0.5))
+	super(Vector2(_right() - _left() + Chrome.MARGINS, Chrome.BOARD_TOP - bottom), Vector2(centre.x, (Chrome.BOARD_TOP + bottom) * 0.5))
 	# Shared footer row: the status card 0.025 above the music key's line, as on every other page.
 	if bottom == Chrome.BOARD_BOTTOM: _place_device_status(Vector2(centre.x, Chrome.FOOTER_Y + 0.025))
 
@@ -117,13 +118,35 @@ func _place_device_status(centre: Vector2) -> void:
 func _footer_row_y(y: float) -> float:
 	return Chrome.FOOTER_Y if _normal_library() and y > -0.70 and y < -0.60 else super(y)
 
-func _title_x() -> float: return Chrome.LEFT if _normal_library() else super()
-func _back_x() -> float: return Chrome.LEFT + 0.045 if _normal_library() else super()
-func _tools_right() -> float: return (Chrome.RIGHT if _normal_library() else MEDIA_RIGHT) - Chrome.TRAY_PAD if _modern_page() else super()
+## What is filled in stands on the ordinary board, everything else on the wide one. Over a playing
+## film it stays the ordinary one: it is a list beside the picture, not the page being looked at.
+func _wide() -> bool:
+	return _normal_library() and not playback_expanded and (archives.browsing or not (account_panel.active() or not _editor.is_empty() \
+		or (section == Section.TOOLBOX and translation_settings.opened)))
+## The wide board is captured at the density of the classic page's two (menu_composition.gd).
+func wants_wide_layer() -> bool: return ui_prefs.modern()
+func _spread() -> float: return Chrome.WIDE if _wide() else 0.0
+func _left() -> float: return Chrome.LEFT - _spread()
+func _right() -> float: return Chrome.RIGHT + _spread()
+## Settings keep their tabs in a column down the left end, and everything of a tab right of it.
+func _settings_aside() -> bool: return _wide() and section == Section.SETTINGS and not archives.browsing
+func _content_left() -> float: return Chrome.LEFT if _settings_aside() else _left()
+
+func _grid_columns() -> int: return 6 if _wide() else super()
+func _grid_left() -> float: return _left() + TILE_SIZE.x * 0.5 if _wide() else super()
+## One size for the pages of recent files, whichever board shows them.
+func _recent_page_size() -> int: return 6 * GRID_LINES if ui_prefs.modern() else super()
+
+func _title_x() -> float: return _content_left() if _normal_library() else super()
+func _home_tabs_x() -> float: return _left() + 0.11 if _normal_library() else super()
+func _back_x() -> float: return _content_left() + 0.045 if _normal_library() else super()
+func _tools_right() -> float: return (_right() if _normal_library() else MEDIA_RIGHT + Chrome.WIDE) - Chrome.TRAY_PAD if _modern_page() else super()
 func _tools_y() -> float: return 0.435 if _normal_library() else super()
-func _filter_right() -> float: return Chrome.RIGHT - Chrome.TRAY_PAD if _normal_library() else super()
-func _row_x() -> float: return (Chrome.LEFT + Chrome.RIGHT) * 0.5 if _normal_library() else super()
-func _row_width() -> float: return Chrome.RIGHT - Chrome.LEFT if _normal_library() else super()
+func _filter_right() -> float: return _right() - Chrome.TRAY_PAD if _normal_library() else super()
+func _row_x() -> float: return (_content_left() + _right()) * 0.5 if _normal_library() else super()
+func _row_reach() -> float: return _spread()
+func _row_lead() -> float: return 0.07 if _normal_library() else super()
+func _row_width() -> float: return _right() - _content_left() if _normal_library() else super()
 func _card_color() -> Color: return super() if UiTheme.light() or not _normal_library() else _card_tone()
 func _settings_row_height() -> float: return SETTINGS_PITCH - Chrome.ROW_SEAM if _normal_library() else super()
 func _shape_settings_row(button: Dictionary, index: int) -> void:
@@ -131,37 +154,65 @@ func _shape_settings_row(button: Dictionary, index: int) -> void:
 	var top: bool = index == 0 or rows[index - 1].get("section", false)
 	var bottom: bool = index == rows.size() - 1 or rows[index + 1].get("section", false)
 	Chrome.card_row(button, top, bottom)
-func _footer_left() -> float: return Chrome.LEFT if _normal_library() else super()
+func _footer_left() -> float: return _left() if _normal_library() else super()
 func _pager_slots() -> Vector3:
-	return Vector3(Chrome.LEFT + 0.045, Chrome.LEFT + 0.15, Chrome.LEFT + 0.255) if _normal_library() else super()
+	return Vector3(_left() + 0.045, _left() + 0.15, _left() + 0.255) if _normal_library() else super()
 func _pager_needed(pages: int) -> bool: return pages > 1 if _normal_library() else super(pages)
-func _folder_header_inset() -> float: return super() + (Chrome.LEFT + 0.565 if _normal_library() else 0.0)
-func _title_action(x: float) -> Vector2: return super(x) - Vector2(0.845 - Chrome.RIGHT if _normal_library() else 0.0, 0)
+func _folder_header_inset() -> float: return super() + (_left() + 0.565 if _normal_library() else 0.0)
+func _title_action(x: float) -> Vector2: return super(x) - Vector2(0.845 - _right() if _normal_library() else 0.0, 0)
+func _cover_span() -> Vector2: return Vector2(_left(), _right() - _left()) if _normal_library() else super()
+
+func _controls_aside() -> float: return Chrome.WIDE * 0.5 if _settings_aside() else super()
+func _draw_controls() -> void:
+	var aside := _controls_aside()
+	var first := _buttons.size()
+	var before := get_children()
+	super()
+	if aside == 0.0: return
+	for node in get_children():
+		if node is Node3D and node not in before: node.position.x += aside
+	for button in _buttons.slice(first): button.rect.position.x += aside
+
+## The tabs stand beside the rows, so the line above the rows names the tab.
+const SETTING_ICONS := {GENERAL_TAB: "settings", DISPLAY_TAB: "desktop", VIDEO_TAB: "video", CONTROLS_TAB: "gamepad", NETWORK_TAB: "globe", ABOUT_TAB: "info"}
+func _draw_settings_tabs() -> void:
+	var first := _buttons.size()
+	super()
+	if not _settings_aside(): return
+	for button in _buttons.slice(first):
+		var caption: Label3D = button.node.get_child(0)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		caption.position.x = -button.rect.size.x * 0.5 + 0.086
+		_icon(SETTING_ICONS[button.target - TAB_BASE], Vector3(-button.rect.size.x * 0.5 + 0.048, 0, 0.004), 0.036, button.foreground, button.node)
+	if settings_page.is_empty() and not subtitle_queue_open: Chrome.title(self, I18n.t(SETTING_TABS[tab]), _content_left())
+
 func _draw_header_rule() -> void:
 	if not _normal_library(): super()
 
 func _settings_tab(position: int, count: int) -> Rect2:
 	if not _normal_library(): return super(position, count)
+	if _settings_aside():
+		return Rect2(_left(), 0.46 - position * 0.092 - 0.038, Chrome.LEFT - 0.045 - _left(), 0.076)
 	# The USB stop key keeps the end of this line while a drive is connected.
 	var pitch := (Chrome.RIGHT - Chrome.LEFT - (0.0 if _external_volumes().is_empty() else 0.09)) / count
 	return Rect2(Chrome.LEFT + position * pitch + 0.004, 0.427, pitch - 0.008, 0.066)
 
 func _session_action(slot: int) -> Rect2:
 	if not _normal_library(): return super(slot)
-	return Rect2(Chrome.RIGHT - (0.65 if slot == 0 else 0.315), _foot_y() - 0.033, 0.315, 0.066)
+	return Rect2(_right() - (0.65 if slot == 0 else 0.315), _foot_y() - 0.033, 0.315, 0.066)
 
 func _sub_title(text: String) -> void:
 	if not _normal_library(): super(text); return
-	Chrome.title(self, text, Chrome.LEFT + 0.11)
+	Chrome.title(self, text, _content_left() + 0.11)
 
 func _draw_page_title(text: String) -> bool:
 	if not _normal_library(): return super(text)
-	Chrome.title(self, text, Chrome.LEFT)
+	Chrome.title(self, text, _content_left())
 	return true
 
 func _form_title(text: String, y: float) -> void:
 	if not _normal_library(): super(text, y); return
-	Chrome.title(self, text, Chrome.LEFT + (0.11 if account_panel.active() else 0.0), y)
+	Chrome.title(self, text, _left() + (0.11 if account_panel.active() else 0.0), y)
 
 func _style_action(button: Dictionary, captions: Array = []) -> void:
 	if _modern_page(): Chrome.action(self, button, captions)
@@ -203,7 +254,7 @@ func _draw_account_form() -> void:
 
 ## The end of a picker sits where other pages have their file types: leave, then the one main action.
 func _finish_picking(leave: Array, done: Array) -> void:
-	var right := Chrome.RIGHT
+	var right := _right()
 	if not done.is_empty():
 		var wide := text_width(done[1], TEXT_BODY) + 0.10
 		_button(done[0], done[1], Vector2(right - wide * 0.5, _foot_y()), Vector2(wide, 0.066), not audio_selection.is_empty(), "", true)
@@ -223,11 +274,11 @@ func _draw_picker_actions() -> void:
 ## What the copies will take is one more line of the same board, under the choice itself.
 func _draw_audio_import_actions() -> void:
 	if not _normal_library(): super(); return
-	_set_backdrop(Vector2(1.46, Chrome.BOARD_TOP - Chrome.BOARD_BOTTOM + 0.055), Vector2(0.13, (Chrome.BOARD_TOP + Chrome.BOARD_BOTTOM - 0.055) * 0.5))
+	_set_backdrop(Vector2(_right() - _left() + Chrome.MARGINS, Chrome.BOARD_TOP - Chrome.BOARD_BOTTOM + 0.055), Vector2(0.13, (Chrome.BOARD_TOP + Chrome.BOARD_BOTTOM - 0.055) * 0.5))
 	set_meta("menu_capture_region", "modern-import")
 	_finish_picking([AUDIO_IMPORT_CANCEL, I18n.t("Cancel")], [AUDIO_IMPORT_DONE, I18n.t("Add audio") + " (%d)" % audio_selection.size()])
 	_audio_storage_labels = AudioStorageView.draw(self, background_audio_provider.call() if background_audio_provider.is_valid() else {},
-		Vector2((Chrome.LEFT + Chrome.RIGHT) * 0.5, -0.603), Chrome.RIGHT - Chrome.LEFT, true, true, TEXT_AUX)
+		Vector2((Chrome.LEFT + Chrome.RIGHT) * 0.5, -0.603), _row_width(), true, true, TEXT_AUX)
 	_place_device_status(Vector2(0.13, Chrome.FOOTER_Y - 0.03))
 
 func _loading_place() -> Vector2:
@@ -240,9 +291,10 @@ func source_icon(source: int) -> String:
 	return "home" if source == Section.RECENT else "nearby" if source == Section.DLNA else super(source)
 
 func _tool_card_place() -> Vector3:
-	return Vector3((Chrome.LEFT + Chrome.RIGHT) * 0.5, 0.438, 0.414) if _normal_library() else super()
+	var pitch := (_row_width() + 0.024) / 3.0
+	return Vector3(_row_x(), pitch, pitch - 0.024) if _normal_library() else super()
 
-func _scrollbar_x() -> float: return 0.822 if _normal_library() else super()
+func _scrollbar_x() -> float: return _right() + 0.042 if _normal_library() else super()
 func _foot_y() -> float: return -0.527 if _normal_library() else super()
 
 ## Only the thumb shows; the strip around it still takes the ray.
@@ -257,6 +309,10 @@ func _pack_tools(tools: Array[Dictionary], gap: float) -> void:
 	if not _modern_page() or tools.is_empty(): super(tools, gap); return
 	super(tools, 0.0)
 	Chrome.tray(self, tools)
+
+## The guide has no folder tools for the USB stop key to join: it ends the line of tabs alone.
+func _draw_storage_stop(centre: Vector2) -> void:
+	super(Vector2(_right() - 0.0375, centre.y) if _normal_library() and _start_page() else centre)
 
 func _align_folder_tools() -> void:
 	super()
@@ -292,7 +348,7 @@ func _group_filters(filters: Array) -> void:
 
 func _align_end(buttons: Array[Dictionary]) -> void:
 	if not _modern_page() or buttons.is_empty(): return
-	var right := Chrome.RIGHT if _normal_library() else MEDIA_RIGHT
+	var right := _right() if _normal_library() else MEDIA_RIGHT + Chrome.WIDE
 	var end: float = buttons.reduce(func(edge, button): return maxf(edge, button.rect.end.x), -INF)
 	for button in buttons: Chrome.move(button, button.rect.get_center() + Vector2(right - end, 0))
 
@@ -393,7 +449,7 @@ func _draw_row(i: int) -> void:
 	var index := _buttons.size()
 	super._draw_row(i)
 	if _grid() or not _normal_library(): return
-	for button in _buttons.slice(index): Chrome.fill_row(button)
+	Chrome.fill_rows(_buttons.slice(index), _row_x(), _row_width())
 
 func _file_grid_top() -> float:
 	if _feature_page(): return GRID_TOP - GRID_PITCH.y + 0.006

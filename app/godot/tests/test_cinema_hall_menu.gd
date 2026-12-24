@@ -107,7 +107,7 @@ func _run() -> void:
 	for option in [2, 0, 1]:
 		tap(menu,Map.DECOR+option)
 		check(commands.back() == ["cinema_decor", option] and menu.seat_map.decor == option, "Select posters %d" % option)
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		I18n.use(language)
 		menu.refresh()
 		_check_fit(menu)

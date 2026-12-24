@@ -196,7 +196,7 @@ func grip_menu_checks() -> void:
 	photo.set_screen_rotation(0)
 	main.settings.set_value("ui", "grip_rotation", true)
 	menu.section = 1; menu.visible = true; menu.refresh()
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		var title := I18n.t(Menu.GRIP_ROTATION_TITLE)
 		check((language == "en" or title != Menu.GRIP_ROTATION_TITLE) and menu.text_snapshot().contains(title), "Wrist control is localized in " + language)
@@ -322,7 +322,7 @@ func run() -> void:
 	main.recent_menu=preload("res://scripts/library_menu.gd").new(); main.recent_menu.visible=false
 	main._update_screen_rotation_control(); check(not control.visible, "No permanent photo rotation button")
 	geometry_checks(); await input_checks(); grip_menu_checks(); layer_checks(); layout_checks()
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); group_checks()
 	menu.free(); control.free(); photo.free(); camera.free(); main.video.free(); main.recent_menu.free(); main.free()
 	for failure in failures: push_error(failure)

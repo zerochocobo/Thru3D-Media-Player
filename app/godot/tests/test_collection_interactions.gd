@@ -9,6 +9,7 @@ class PlaybackMain extends "res://scripts/main.gd":
 	func _show_player_menu() -> void: pass
 class Viewer extends Node3D:
 	var platform: Object
+	var sample_guides := {}
 	var cast_token := 0
 	var cast_navigation := {}
 	var cast_state := {}

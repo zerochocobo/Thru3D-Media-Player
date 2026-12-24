@@ -48,7 +48,12 @@ func run() -> void:
 	photo.set_pc_cpu(not fallback)
 	photo.set_depth_mode("fast")
 	var ok: bool = photo.open_image(images[0].uri,images[0].title,images) and await ready_at(photo,0,false)
-	if ok: ok = photo.set_depth(true)
+	if ok: ok = photo.set_depth_by_hand(true)
+	if ok:
+		var end := Time.get_ticks_msec()+30000
+		while not photo.depth_enabled and Time.get_ticks_msec()<end: await process_frame
+		ok = photo.depth_enabled and photo.slideshow.fading and photo.slideshow.effect=="sweep"
+		print("PCVR_TEST first 3D sweeps in ",ok)
 	if ok and fallback:
 		var end := Time.get_ticks_msec()+30000
 		while not photo.depth_enabled and Time.get_ticks_msec()<end: await process_frame

@@ -25,7 +25,8 @@ internal class CloudDirectorySearch(private val now: () -> Long = { System.nanoT
                 if (page.nextOffset < 0) break
                 require(page.nextOffset > next); next = page.nextOffset
             }
-            val matches = files.filter { it.name.contains(query, ignoreCase = true) &&
+            val left = MediaKinds.macCompanions(files.filter { !it.folder }.map { it.name })
+            val matches = files.filter { it.name.contains(query, ignoreCase = true) && (it.folder || it.name !in left) &&
                 if (it.folder) kind in setOf("all", "folder") else if (kind == "subtitle") SidecarSubtitles.supportedFile(it.name)
                 else MediaKinds.listedFileName(it.name) && (kind == "all" || MediaKinds.fileNameKind(it.name) == kind) }
                 .sortedWith(CloudSortedPages.comparator("name_asc"))

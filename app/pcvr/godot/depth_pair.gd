@@ -9,6 +9,7 @@ var unavailable := false
 var revision := 0
 var serial := 0
 var drawn := -1
+var made := {} # The limited map that came with the raw one, and the settings it was made for.
 
 func clear() -> void:
 	if driver: driver.release_pair()
@@ -22,6 +23,23 @@ func invalidate() -> void:
 	unavailable = false
 	drawn = -1
 	limited.clear()
+	made = {}
+
+# Preparing a map takes 4 ms, a third of a headset frame. The thread that waits for the model
+# does it with the settings in use. Only a setting that has just changed makes the player do it.
+func ahead() -> Callable:
+	return _limit.bind(driver,_shape(last,output!=null)) if driver and not last.is_empty() else Callable()
+
+static func _limit(data: PackedByteArray,from: Object,params: Dictionary) -> Dictionary:
+	return {"limited":from.limit_depth(data,params),"settings":params}
+
+static func _shape(params: Dictionary,curved: bool) -> Dictionary:
+	var kept := {"curved":curved}
+	for name in ["size","eye","model","rect","trim","turns","fade","foreground","shift","plane"]: kept[name] = params[name]
+	return kept
+
+func _prepared(params: Dictionary,curved: bool) -> bool:
+	return made.get("settings",{})==_shape(params,curved) and not made.limited.is_empty()
 
 func options(texture: Texture2D,shift: float,plane: float,turns: int,rect: Vector4,layered: bool,cap: int) -> Dictionary:
 	var size := Vector2i(texture.get_size())
@@ -44,8 +62,10 @@ func render(texture: Texture2D,raw: PackedByteArray,params: Dictionary,frame: in
 		var size: Vector2i = params.eye * Vector2i(2,1)
 		if not output or Vector2i(output.get_size())!=size:
 			output = ImageTexture.create_from_image(Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8))
+		var curved := _prepared(params,true)
 		if output and driver.layered_pair(RenderingServer.texture_get_native_handle(texture.get_rid()),
-				RenderingServer.texture_get_native_handle(output.get_rid()),raw,params):
+				RenderingServer.texture_get_native_handle(output.get_rid()),
+				made.limited if curved else raw,params.merged({"curved":curved})):
 			limited = PackedByteArray()
 			serial += 1
 			return true
@@ -53,7 +73,8 @@ func render(texture: Texture2D,raw: PackedByteArray,params: Dictionary,frame: in
 		push_warning("Layered fill unavailable on this renderer, using edge stretch")
 	output = null
 	if refresh or limited.is_empty():
-		if driver: limited = driver.limit_depth(raw,params)
+		if _prepared(params,false): limited = made.limited
+		elif driver: limited = driver.limit_depth(raw,params)
 		if limited.is_empty(): limited = raw
 		return true
 	return false

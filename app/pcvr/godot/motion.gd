@@ -22,6 +22,8 @@ var _deadline := 0
 var _eof := false
 var _ended := false
 var _error := ""
+var edge := Codec.MOTION_EDGE
+var smaller := true # with the smaller copies a texture seen from afar needs
 
 func _init(owner: Node) -> void:
 	photo = weakref(owner)
@@ -34,6 +36,9 @@ func _start(request: int) -> bool:
 	_source = owner._metadata.get("pc_motion")
 	if not _source: return false
 	id = request
+	return _launch()
+
+func _launch() -> bool:
 	_codec = Codec.new()
 	_gate = Semaphore.new()
 	_thread = Thread.new()
@@ -76,7 +81,7 @@ func _run(codec: RefCounted, source: Codec.Source, gate: Semaphore) -> void:
 			if over: return
 			if idle: break
 			if not opened:
-				if not codec.open(Codec.read(source.path,source.bytes),Codec.MOTION_EDGE): _fail(codec.failure); break
+				if not codec.open(Codec.read(source.path,source.bytes),edge): _fail(codec.failure); break
 				opened = true
 				plays = codec.info.plays
 			var image: Image = codec.next()
@@ -89,7 +94,7 @@ func _run(codec: RefCounted, source: Codec.Source, gate: Semaphore) -> void:
 					turn += 1
 					image = codec.next()
 			if not image: _fail(codec.failure); break
-			image.generate_mipmaps()
+			if smaller: image.generate_mipmaps()
 			frame += 1
 			_lock.lock()
 			_ready.append({"token":frame,"image":image,"duration":maxi(codec.duration,1000),"pts":pts,"loop":turn})

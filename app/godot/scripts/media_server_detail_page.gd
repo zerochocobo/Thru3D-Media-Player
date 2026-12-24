@@ -7,11 +7,13 @@ extends "res://scripts/media_server_home.gd"
 const DETAIL_ARROWS := 38000 # + row * 2 (+1 next)
 const HEADER_HEIGHT := 0.40
 const POSTER := Vector2(0.26, 0.39)
-const TEXT_LEFT := LEFT + POSTER.x + 0.045
 const CHIP_HEIGHT := 0.052
 const CHIP_LIMIT := 24
 
 var row_starts := {}
+
+## Right of the poster.
+func text_left() -> float: return edge_left() + POSTER.x + 0.045
 
 func _init(owner: RefCounted) -> void:
 	super(owner); top_edge = 0.555
@@ -89,7 +91,7 @@ func _text(node: Node3D, text: String, position: Vector2, size: int) -> Label3D:
 func _draw_header(top: float) -> float:
 	var menu: Node = browser.menu; var detail: Dictionary = browser.detail
 	var node := _section("header", top, HEADER_HEIGHT + SECTION_GAP)
-	var poster: MeshInstance3D = menu._quad(POSTER, Vector3(LEFT + POSTER.x / 2, -POSTER.y / 2, 0.005), menu.TILE, 12)
+	var poster: MeshInstance3D = menu._quad(POSTER, Vector3(edge_left() + POSTER.x / 2, -POSTER.y / 2, 0.005), menu.TILE, 12)
 	node.add_child(poster)
 	var poster_node: Dictionary = browser.display_node(detail, "poster")
 	var texture: Texture2D = browser.image_texture(poster_node)
@@ -98,13 +100,13 @@ func _draw_header(top: float) -> float:
 		poster.material_override = material; browser._fit_picture(poster, texture, POSTER)
 		poster.position.y = -poster.mesh.size.y / 2
 		gallery.bind_poster(poster_node, poster, texture)
-	else: menu._icon("image", Vector3(LEFT + POSTER.x / 2, -POSTER.y / 2, 0.008), 0.08, menu.MUTED, node)
-	var width := RIGHT - TEXT_LEFT
+	else: menu._icon("image", Vector3(edge_left() + POSTER.x / 2, -POSTER.y / 2, 0.008), 0.08, menu.MUTED, node)
+	var width := edge_right() - text_left()
 	var y := 0.0
 	# Bold runs wider than the regular font the wrap measures with.
 	var title_lines: Array[String] = browser.wrapped_lines(str(detail.get("title", "")), width * 0.9, gallery.DETAIL_TITLE_SIZE)
 	if title_lines.size() > 2: title_lines = title_lines.slice(0, 2); title_lines[1] = menu._fit_title(title_lines[1] + "…", "", width, gallery.DETAIL_TITLE_SIZE)
-	var title := _text(node, "\n".join(title_lines), Vector2(TEXT_LEFT, y), gallery.DETAIL_TITLE_SIZE); title.font = menu.ui_bold_font()
+	var title := _text(node, "\n".join(title_lines), Vector2(text_left(), y), gallery.DETAIL_TITLE_SIZE); title.font = menu.ui_bold_font()
 	y -= _line_height(gallery.DETAIL_TITLE_SIZE) * title_lines.size() + 0.012
 	var playback: Dictionary = gallery.playback_node(); var meta: Array[String] = []
 	if int(detail.get("year", 0)) > 0: meta.append(str(int(detail.year)))
@@ -115,11 +117,11 @@ func _draw_header(top: float) -> float:
 		var resolution := "8K" if pixels_wide >= 7680 else ("6K" if pixels_wide >= 6000 else ("4K" if pixels_wide >= 3840 else ""))
 		meta.append((resolution + " · " if not resolution.is_empty() else "") + "%d × %d" % [pixels_wide, pixels_high])
 	if not meta.is_empty():
-		_text(node, " · ".join(meta), Vector2(TEXT_LEFT, y), 16).modulate = menu.MUTED
+		_text(node, " · ".join(meta), Vector2(text_left(), y), 16).modulate = menu.MUTED
 		y -= _line_height(16) + 0.014
 	if gallery.versions().size() > 1:
 		var version_label := I18n.t("Version") + ": " + str(playback.get("version_name", ""))
-		menu._button(browser.ACTION + 59, menu._fit_title(version_label, "", 0.46, 17) + " ▾", Vector2(TEXT_LEFT + 0.25, y - 0.028), Vector2(0.50, 0.056), not browser.busy, "", false, node)
+		menu._button(browser.ACTION + 59, menu._fit_title(version_label, "", 0.46, 17) + " ▾", Vector2(text_left() + 0.25, y - 0.028), Vector2(0.50, 0.056), not browser.busy, "", false, node)
 		menu._tips[browser.ACTION + 59] = version_label + "\n" + str(playback.get("basename", ""))
 		menu._buttons.back().node.get_child(0).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		y -= 0.07
@@ -131,13 +133,13 @@ func _draw_header(top: float) -> float:
 	if line_count > 0 and not lines.is_empty():
 		var shown: Array[String] = lines.slice(0, line_count)
 		if lines.size() > line_count: shown[-1] = menu._fit_title(shown[-1] + "…", "", width - 0.18, 18)
-		_text(node, "\n".join(shown), Vector2(TEXT_LEFT, y), 18)
+		_text(node, "\n".join(shown), Vector2(text_left(), y), 18)
 		if lines.size() > line_count:
-			menu._button(browser.ACTION + 56, I18n.t("More"), Vector2(RIGHT - 0.07, y - _line_height(18) * (line_count - 0.5)), Vector2(0.14, 0.05), true, "", false, node)
+			menu._button(browser.ACTION + 56, I18n.t("More"), Vector2(edge_right() - 0.07, y - _line_height(18) * (line_count - 0.5)), Vector2(0.14, 0.05), true, "", false, node)
 			menu._style_action(menu._buttons.back())
 	var play_label := I18n.t("Continue watching" if int(playback.get("position_ms", 0)) > 0 else "Play / resume")
 	if gallery.parts().size() > 1: play_label += " · " + str(playback.get("part_label", ""))
-	var x := TEXT_LEFT
+	var x := text_left()
 	menu._button(browser.ACTION + 30, play_label, Vector2(x + 0.17, actions_y), Vector2(0.34, 0.075), not browser.busy, "play", false, node)
 	menu._style_action(menu._buttons.back())
 	# The plate becomes one hollow outline over the artwork, as before; no extra surface or capture.
@@ -173,18 +175,18 @@ func _draw_header(top: float) -> float:
 func _draw_tags(top: float) -> float:
 	var menu: Node = browser.menu
 	var values: Array = gallery.tags().slice(0, CHIP_LIMIT)
-	var x := LEFT; var line := 0
+	var x := edge_left(); var line := 0
 	var places: Array = []
 	for i in values.size():
 		var name := str(values[i].item.name)
 		var chip_width := clampf(menu.text_width(name, 17) + 0.05, 0.10, 0.40)
-		if x + chip_width > RIGHT + 0.001 and x > LEFT:
-			line += 1; x = LEFT
+		if x + chip_width > edge_right() + 0.001 and x > edge_left():
+			line += 1; x = edge_left()
 		if line >= 3: break
 		places.append([i, name, x, chip_width, line]); x += chip_width + 0.014
 	var height := HEADER + (line + 1) * (CHIP_HEIGHT + 0.014) + SECTION_GAP
 	var node := _section("tags", top, height)
-	var heading: Label3D = menu._label(I18n.t("Tags"), Vector3(LEFT, -0.026, 0.007), HEADING_SIZE, node)
+	var heading: Label3D = menu._label(I18n.t("Tags"), Vector3(edge_left(), -0.026, 0.007), HEADING_SIZE, node)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; heading.font = menu.ui_bold_font()
 	for place in places:
 		var row: int = place[4]

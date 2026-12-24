@@ -167,7 +167,7 @@ func fixture(language: String, low_end: bool) -> void:
 	world.free()
 
 func run() -> void:
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		for low_end in [false, true]: fixture(language, low_end)
 	for failure in failures: push_error(failure)
 	print("Screen group composition: %d checks, %d failures" % [checks, failures.size()])

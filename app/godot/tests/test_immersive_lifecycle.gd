@@ -39,12 +39,14 @@ func _run() -> void:
 		main.video.turn_view(0.2,-0.1); main.video.zoom_view(0.3)
 		await main._recenter()
 		check(aligned(main.video) and main.video.view_yaw == 0 and main.video.view_pitch == 0 and main.video.view_zoom == 0,"Application recenter removes old offsets "+name)
-	# Exact unmarked 2:1 enters VR180 SBS when the first frame supplies its dimensions.
+	# Simulate a positive detection on the first decoded pair.
 	main.video.open_local("file:///alignment/unnamed.mp4","unnamed.mp4")
 	main.video.media.format = {"width":8192,"height":4096,"pixel_aspect":1.0}
 	head.rotation = Vector3(-0.17,0.9,0)
 	main.video._complete_layout()
-	check(main.video.geometry == 1 and main.video.stereo_sbs,"First exact 2:1 frame defaults to VR180 SBS")
+	check(main.video.geometry == 0 and main.video._layout_match != null, "2:1 starts flat while detection is pending")
+	main.video._finish_layout_match(main.video._layout_match, main.video.LayoutMatch.Result.VR180_SBS)
+	check(main.video.geometry == 1 and main.video.stereo_sbs,"Confirmed VR180 SBS takes effect")
 	check(aligned(main.video),"Automatic VR180 transition aligns current gaze")
 	main.video.set_projection(0); head.rotate_y(0.2); main.video.set_projection(1)
 	check(aligned(main.video),"Explicit VR180 transition aligns current gaze")

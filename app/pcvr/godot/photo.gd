@@ -169,6 +169,11 @@ func set_depth(enabled: bool) -> bool:
 	changed.emit()
 	return true
 
+## A picture prepared ahead answers inside set_depth(), before the shared code has noted that it is to sweep in.
+func set_depth_by_hand(enabled: bool) -> bool:
+	_sweep_request = _display_request if depth_sweep and enabled and not depth_requested and not animation.available() and not _depth_at_hand() else 0
+	return super(enabled)
+
 func set_depth_strength(value: float) -> bool:
 	if is_finite(value) and panorama_depth():
 		panorama_strength = DepthStrength.clamp_value(value,DepthStrength.PHOTO_MAX)
@@ -183,7 +188,7 @@ func set_depth_strength(value: float) -> bool:
 	if strength<=0.0: return set_depth(false)
 	depth_strength = strength
 	render_cache.cancel()
-	if not depth_requested: return set_depth(true)
+	if not depth_requested: return set_depth_by_hand(true)
 	_apply_geometry()
 	changed.emit()
 	return true
@@ -270,7 +275,10 @@ func _pc_accept_depth(data: PackedByteArray,size: Vector2i,rect: Vector4,cpu: bo
 	_pc_depth.pair.revision += 1
 	_pc_raw_id = _display_request
 	_pc_cancel()
+	var sweeping := _sweep_request==_display_request and slideshow.begin("sweep",true)
+	_sweep_request = 0
 	_pc_render()
+	if sweeping: _show_sweep(depth_enabled)
 	if not _pc_quality and _conversion_mode()=="progressive":
 		_pc_refine_at = Time.get_ticks_msec()+REFINE_DWELL_MS
 	changed.emit()

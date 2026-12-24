@@ -41,7 +41,7 @@ var record_history := false:
 		if value!=record_history and active: close()
 		record_history = value
 var frame: ImageTexture
-var _page: Image # what frame shows, so a thumbnail needs no readback
+var _page: Image # what frame shows, or null while the picture has only been on the graphics card
 var frame_number := 0
 var capture_stats := {}
 var _frame_probe: Callable
@@ -55,6 +55,7 @@ class FrameLoop:
 	var stopping := false
 	var sleeping := false
 	var upload: Object # mapped GL buffers, created and freed on the main thread
+	var shared := false # pictures can also come without leaving the graphics card
 
 	# Call with the mutex held. A reply that nobody will show must return its buffer.
 	static func forget(page: Variant,buffers: Object) -> void:
@@ -93,7 +94,7 @@ var _captures := {}
 func bookmark(crop: Variant = null) -> void:
 	var id := edit({"action":"toggle_bookmark","url":state.get("url",""),"title":state.get("title","")})
 	if id<=0 or not frame or state.get("loading",true) or not focused or hidden or paused or _captures.size()>=2: return
-	var image: Image = _page.duplicate()
+	var image := page_image()
 	if not image or image.is_empty(): return
 	if crop is Array:
 		if crop.size()!=4: return
@@ -140,6 +141,15 @@ func bookmark_image(token: String) -> Image:
 	var jpg := Image.new()
 	if jpg.load_jpg_from_buffer(Marshalls.base64_to_raw(data))!=OK: return null
 	return jpg
+
+# The picture on show, or a part of it. Off the graphics card this waits for the card.
+func page_image(area := Rect2i()) -> Image:
+	if not frame: return null
+	if not area.has_area(): area = Rect2i(Vector2i.ZERO,Vector2i(frame.get_size()))
+	if _page: return _page.get_region(area)
+	if not _stream or not _stream.shared: return null
+	var pixels: PackedByteArray = _stream.upload.page_pixels(RenderingServer.texture_get_native_handle(frame.get_rid()),area)
+	return Image.create_from_data(area.size.x,area.size.y,false,Image.FORMAT_RGBA8,pixels) if not pixels.is_empty() else null
 
 func accepts_input() -> bool:
 	var menu: Node = menu_ref.get_ref() if menu_ref else null
@@ -282,9 +292,13 @@ class WindowReader:
 	var generation := 0
 	var stopping := false
 	var active := false
+	var pages: Object # takes pictures on the graphics card, once a page has been verified by its pixels
+	var sharing := false # not part of the job: a picture already taken as pixels is still the newest
 
 	func _run() -> void:
 		if not driver: driver = ClassDB.instantiate("PcvrStorage")
+		var told := false
+		if pages: driver.browser_share(pages,false)
 		while true:
 			wake.wait()
 			mutex.lock()
@@ -300,7 +314,11 @@ class WindowReader:
 			while true:
 				mutex.lock()
 				began = maxi(1,Time.get_ticks_msec())
+				var share := sharing
 				mutex.unlock()
+				if pages and share!=told:
+					told = share
+					driver.browser_share(pages,told)
 				var pixels: PackedByteArray = driver.browser_pixels(job.window,job.pid,job.w,job.h,job.tag)
 				mutex.lock()
 				began = 0
@@ -312,14 +330,14 @@ class WindowReader:
 					break
 				mutex.unlock()
 				OS.delay_msec(3)
-		driver.browser_pixels(0,0,0,0,0)
+		driver.browser_pixels(0,-1,0,0,0)
 
 	func _post(job: Dictionary) -> void:
 		var notify := request.is_empty()
 		request = job
 		if notify: wake.post()
 
-	func pull(hwnd: int,pid: int,w: int,h: int,tag: int,tab: int,nav: int) -> PackedByteArray:
+	func pull(hwnd: int,pid: int,w: int,h: int,tag: int,tab: int,nav: int,shared := false) -> PackedByteArray:
 		if not thread:
 			thread = Thread.new()
 			if thread.start(_run)!=OK:
@@ -329,6 +347,7 @@ class WindowReader:
 		var result := answer
 		answer = {}
 		var job := {"window":hwnd,"pid":pid,"w":w,"h":h,"tag":tag,"tab":tab,"nav":nav,"generation":generation}
+		sharing = shared
 		active = true
 		if request.is_empty() and (not busy or job!=held): _post(job)
 		held = job
@@ -342,13 +361,14 @@ class WindowReader:
 		mutex.unlock()
 		return late
 
-	func reset() -> void:
+	# A browser put away for a film also gives back its graphics memory.
+	func reset(away := false) -> void:
 		mutex.lock()
-		if active:
+		if active or (away and thread):
 			active = false
 			generation += 1
 			answer = {}
-			_post({"window":0,"pid":0,"w":0,"h":0,"tag":0,"generation":generation})
+			_post({"window":0,"pid":-1 if away else 0,"w":0,"h":0,"tag":0,"generation":generation})
 		mutex.unlock()
 
 	func stop() -> void:
@@ -374,17 +394,18 @@ class Capture:
 	var pending := {}
 	var reason := "init"
 
-	func _init(pid: int) -> void:
+	func _init(pid: int,pages: Object = null) -> void:
 		child_pid = pid
 		if OS.get_environment("THRU3D_PCVR_WEB_CAPTURE")!="jpeg" and ClassDB.class_exists("PcvrStorage"):
 			if ClassDB.class_has_method("PcvrStorage","browser_pixels"):
 				driver = WindowReader.new()
+				driver.pages = pages
 
 	func stop() -> void:
 		if driver: driver.stop()
 
-	func reset() -> void:
-		if driver: driver.reset()
+	func reset(away := false) -> void:
+		if driver: driver.reset(away)
 		epoch = -1
 		reference = null
 		pending = {}
@@ -400,8 +421,10 @@ class Capture:
 		if not reply.get("success",false) or not reply.has("state"): return
 		if snapshot.hwnd!=reply.window or snapshot.epoch!=reply.surface or reply.state.loading: return
 		if snapshot.tab!=reply.state.tab_id or snapshot.nav!=reply.state.navigation: return
-		if snapshot.image.get_size()!=Vector2i(reply.pixel_width,reply.pixel_height): return
+		if snapshot.size!=Vector2i(reply.pixel_width,reply.pixel_height): return
 		reply.image = snapshot.image
+		reply.ticket = snapshot.ticket
+		reply.page_size = snapshot.size
 		reply.decode_us = 0
 		count+=1
 
@@ -430,7 +453,7 @@ class Capture:
 			epoch = tag
 		elif reference and reply.has("image") and reply.image.get_size()==Vector2i(w,h):
 			reference = reply.image
-		var pixels := driver.pull(hwnd,child_pid,w,h,tag,reply.state.tab_id,reply.state.navigation)
+		var pixels := driver.pull(hwnd,child_pid,w,h,tag,reply.state.tab_id,reply.state.navigation,driver.pages!=null and reference==null)
 		var now := Time.get_ticks_msec()
 		# A cold DWM session may take seconds to start. JPEG keeps
 		# flowing until the first verified frame. A verified static page
@@ -439,7 +462,8 @@ class Capture:
 			last = now
 			return
 		if pixels.is_empty() and (not reference or now-last<4000): return
-		if pixels.size()!=w*h*4:
+		var ticket := pixels.decode_s64(2) if pixels.size()==10 else 0
+		if ticket==0 and pixels.size()!=w*h*4:
 			reason = "timeout" if pixels.is_empty() else "unsupported-"+str(pixels[0])
 			if pixels.size()==9: reason += "-%dx%d"%[pixels.decode_s32(1),pixels.decode_s32(5)]
 			disabled = tag
@@ -448,7 +472,7 @@ class Capture:
 			retry_at = 0 if refused==3 else now+(5000 if tag==retried and refused!=4 else 1500)
 			reset()
 			return
-		var image := Image.create_from_data(w,h,false,Image.FORMAT_RGBA8,pixels)
+		var image := Image.create_from_data(w,h,false,Image.FORMAT_RGBA8,pixels) if ticket==0 else null
 		if reference:
 			# Some compositors supply a solid black/white placeholder for an
 			# occluded window. Do not replace a valid WebView frame with it.
@@ -467,11 +491,11 @@ class Capture:
 				return
 			reference = null
 		last = now
-		pending = {"image":image,"hwnd":hwnd,"epoch":tag,"tab":reply.state.tab_id,"nav":reply.state.navigation}
+		pending = {"image":image,"ticket":ticket,"size":Vector2i(w,h),"hwnd":hwnd,"epoch":tag,"tab":reply.state.tab_id,"nav":reply.state.navigation}
 		reason = "window"
 
 func _receive_frames(pipe: FileAccess, stream: FrameLoop,pid: int) -> void:
-	var capture := Capture.new(pid)
+	var capture := Capture.new(pid,stream.upload if stream.shared else null)
 	var decoder: Object = ClassDB.instantiate("PcvrStorage") if ClassDB.class_exists("PcvrStorage") else null
 	var packet := {}
 	var idle := false
@@ -496,7 +520,7 @@ func _receive_frames(pipe: FileAccess, stream: FrameLoop,pid: int) -> void:
 		# Keep streaming until a real, matching window frame has arrived.
 		packet.capture = capture.covers()
 		var reply := _exchange_frame(pipe,packet,decoder)
-		if idle: capture.reset()
+		if idle: capture.reset(true)
 		else: capture.accept(reply)
 		reply.window_frames = capture.count
 		reply.capture_reason = capture.reason
@@ -505,7 +529,7 @@ func _receive_frames(pipe: FileAccess, stream: FrameLoop,pid: int) -> void:
 		var done: bool = not reply.has("state") or not reply.get("success",false)
 		var pixels := reply.has("image")
 		reply.exchange_us = Time.get_ticks_usec()-begin_us
-		if pixels and stream.upload and reply.image.get_format()==Image.FORMAT_RGBA8:
+		if pixels and stream.upload and reply.image and reply.image.get_format()==Image.FORMAT_RGBA8:
 			reply.slot = stream.upload.page_stage(reply.image.get_data(),reply.image.get_width(),reply.image.get_height())
 		stream.mutex.lock()
 		var prior: Variant = stream.reply
@@ -518,6 +542,8 @@ func _receive_frames(pipe: FileAccess, stream: FrameLoop,pid: int) -> void:
 			reply.image = prior.image
 			reply.decode_us = prior.decode_us
 			reply.slot = prior.get("slot",-1)
+			reply.ticket = prior.get("ticket",0)
+			reply.page_size = prior.get("page_size",Vector2i.ZERO)
 		else: FrameLoop.forget(prior,stream.upload)
 		stream.reply = reply
 		stream.mutex.unlock()
@@ -533,6 +559,7 @@ func _request_frames() -> bool:
 		_stream = FrameLoop.new()
 		if OS.get_environment("THRU3D_PCVR_WEB_UPLOAD")!="direct" and ClassDB.class_has_method("PcvrStorage","page_prepare"):
 			_stream.upload = ClassDB.instantiate("PcvrStorage")
+			_stream.shared = OS.get_environment("THRU3D_PCVR_WEB_UPLOAD")!="mapped" and _stream.upload.has_method("page_join") and _stream.upload.page_join()
 		thread = Thread.new()
 		started = Time.get_ticks_msec()
 		if thread.start(_receive_frames.bind(child.stdio,_stream,child.pid))!=OK:
@@ -669,6 +696,16 @@ func _show(image: Image,slot: int) -> bool:
 	frame.update(image)
 	return false
 
+# The picture is in a texture both sides know. One copy on the graphics card puts it on the page.
+func _show_shared(ticket: int,size: Vector2i) -> bool:
+	var shown := frame
+	if not shown or Vector2i(shown.get_size())!=size or shown.get_format()!=Image.FORMAT_RGBA8:
+		shown = ImageTexture.create_from_image(Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8))
+	if not _stream or not _stream.upload.page_show(RenderingServer.texture_get_native_handle(shown.get_rid()),ticket,size.x,size.y): return false
+	frame = shown
+	_page = null
+	return true
+
 func pump() -> void:
 	_retire()
 	_store_tick()
@@ -676,6 +713,7 @@ func pump() -> void:
 	if not active or _policy.is_empty() or _policy.offline: return
 	var now := Time.get_ticks_msec()
 	if thread:
+		if _stream.shared: _stream.upload.page_collect()
 		_stream.mutex.lock()
 		var reply: Variant = _stream.reply
 		_stream.reply = null
@@ -720,13 +758,14 @@ func pump() -> void:
 		elif reply.has("image") and not paused and focused:
 			capture_stats = {"arrived":reply.arrived,"delivered":reply.delivered,"previews":reply.previews,
 				"decode_us":reply.decode_us,"exchange_us":reply.exchange_us,"window":reply.window_frames,"surface":reply.capture_epoch,"reason":reply.capture_reason,"size":reply.get("client",[])}
-			frame_number += 1
 			var image: Image = reply.image
-			if OS.has_feature("editor") and _frame_probe.is_valid(): _frame_probe.call(image)
 			var before_upload := Time.get_ticks_usec()
-			capture_stats.mapped = _show(image,int(reply.get("slot",-1)))
+			capture_stats.shared = image==null
+			capture_stats.mapped = _show(image,int(reply.get("slot",-1))) if image else _show_shared(int(reply.get("ticket",0)),reply.page_size)
+			if image or capture_stats.mapped: frame_number += 1 # else a newer one is about to come
 			reply.slot = -1
 			capture_stats.upload_us = Time.get_ticks_usec()-before_upload
+			if OS.has_feature("editor") and _frame_probe.is_valid(): _frame_probe.call()
 		if _stream: FrameLoop.forget(reply,_stream.upload)
 	if thread and commands.is_empty() and next!=0: return
 	next = 1

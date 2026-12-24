@@ -28,7 +28,7 @@ func run() -> void:
 	menu.toggle(); menu.position = Vector3(0, -0.40, -1.67); menu._activate(110)
 	menu._set_subtitle_detail("search")
 	menu.search_panel.choice = {"title":"The Martian","type":"movie","year":2015}
-	for locale in ["zh","zh_Hant","en","ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		data.revision += 1; data.completed = "search"
 		menu.refresh()

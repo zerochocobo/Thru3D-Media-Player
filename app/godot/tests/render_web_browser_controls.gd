@@ -23,7 +23,7 @@ func run() -> void:
 	var host: Node3D=browser.windows[1]; host.reparent(view)
 	host.global_transform=Transform3D(Basis.IDENTITY,Vector3(-.13,0,-1.65)); host.set_process(false)
 	var footer: Node3D=host.effect_controls
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for enabled in [false,true]:
 			host.depth.auto_3d_hidden=enabled; host.depth_settings=true; host.settings_tab=host.DEPTH_GROUP; host.refresh()

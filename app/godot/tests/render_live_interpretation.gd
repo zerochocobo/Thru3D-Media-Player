@@ -19,7 +19,7 @@ func run() -> void:
 	var baseline := state.duplicate(true)
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine"]:
 			state.clear(); state.merge(baseline.duplicate(true))

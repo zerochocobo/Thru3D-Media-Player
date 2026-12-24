@@ -7,16 +7,21 @@ import kotlin.math.sqrt
 /** Current headroom, not a fixed source megapixel or device-model allowance. */
 internal object PhotoMemory {
     const val MIB = 1024L * 1024
-    data class Budget(val native: Long, val output: Long)
+    /** [picture] bounds a decoded Bitmap: its pixels live in native memory (minSdk 29), so the Java heap has
+     * no say. Counting it kept every headset with a 256 MiB heap under 31.5 MP, short of an 8192×4096
+     * panorama. [output] stays for the decoders that return the whole picture as a Java array. */
+    data class Budget(val native: Long, val output: Long, val picture: Long)
     @Volatile private var app: Context? = null
     fun attach(context: Context) { app = context.applicationContext }
     fun evaluate(total: Long, available: Long, threshold: Long, low: Boolean,
                  heapMax: Long, heapUsed: Long): Budget {
-        if(total<=0 || heapMax<=0)return Budget(0,0)
+        if(total<=0 || heapMax<=0)return Budget(0,0,0)
         val reserve = maxOf(128*MIB, threshold.coerceAtLeast(0), total.coerceAtLeast(0)/20)
         val native = if(low) 0 else (available-reserve).coerceAtLeast(0)/3*2
         val heap = (heapMax-heapUsed-16*MIB).coerceAtLeast(0)
-        return Budget(native, minOf(native/6, heap/2, 8192L*8192*4))
+        // Six times the pixels: the decode, its mipmapped image, the layer copy and the texture.
+        // No larger than the hand-off file and the viewer accept.
+        return Budget(native, minOf(native/6, heap/2, 8192L*8192*4), minOf(native/6, RawPhoto.MAX_PIXELS*4))
     }
     data class Fit(val sample: Int, val width: Int, val height: Int)
     /** halving until a picture fits the budget can keep a quarter of what the budget allows

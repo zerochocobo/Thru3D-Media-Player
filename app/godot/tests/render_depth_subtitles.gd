@@ -202,7 +202,7 @@ func run() -> void:
 	check(not menu.text_snapshot().contains(I18n.t("Below-screen subtitles")), "Main CC panel remains compact with appearance closed")
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
 	menu._activate(Menu.SUBTITLE_PLACEMENT)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); state.subtitle_below_screen = false; menu.refresh()
 		check(menu.text_snapshot().contains(I18n.t("Below-screen subtitles")) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_PLACEMENT,
 			"Opt-in is in subtitle placement: " + language)

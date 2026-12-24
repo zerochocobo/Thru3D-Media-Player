@@ -20,6 +20,22 @@ var failed := false
 ## folder's files laid out as one.
 var image := {}
 var _folder: RefCounted
+## Where an image is that no path reaches: {"url","headers","proxy"}. The child asks for its pieces over the pipe.
+var origin: Object
+var _address := {}
+var failure := {} # why it could not be read
+var _shared := false # the child reads it from a share by itself
+var left := false # its menu broke, and the film was asked for instead
+## A connection that drops is tried again for this long. The film pauses meanwhile and says why.
+const LOST_MS := 300000
+## The disc's own menu instead of a title. Its bytes go to the decoder as they are made, a little ahead of
+## what is shown, so a press is answered soon.
+const MENU_AHEAD_MS := 500
+const MENU_OPENING_MS := 1500 # the headers and the first pictures
+var feed: Object
+var menu_clock := -1 # what is shown, from the player
+var _menu_state := ""
+var _menu_plane := PackedByteArray()
 var selection := preload("res://scripts/disc_titles.gd").new()
 var _title := -1
 
@@ -27,42 +43,132 @@ func set_mpv_disc_title(playlist: int) -> void:
 	_title = playlist
 
 func mpv_disc_titles(_session: int) -> String:
-	return JSON.stringify({"menu":report.menu,"titles":report.titles,"playlist":report.playlist})
+	return JSON.stringify({"menu":report.menu,"titles":report.titles,"playlist":report.playlist,"mvc":report.get("stereo",false)})
 
-func start(path: String,playlist: int,request: Dictionary) -> bool:
-	if path.substr(1,2)!=":/": return false
-	if path.get_file().to_upper()=="BDMV" and FileAccess.file_exists(path.path_join("index.bdmv")):
+func mpv_disc_menu_state() -> String:
+	gate.lock()
+	var state := _menu_state
+	gate.unlock()
+	return state
+
+## Only the plane of the newest state is kept.
+func mpv_disc_menu_overlay(_version: int) -> PackedByteArray:
+	gate.lock()
+	var plane := _menu_plane
+	gate.unlock()
+	return plane
+
+func mpv_disc_menu_input(kind: int, x: int, y: int) -> int:
+	if not feed or stopping or failed: return 0
+	gate.lock()
+	inbox.append(kind<<26|clampi(x,0,8191)<<13|clampi(y,0,8191))
+	gate.unlock()
+	return 1
+
+## [address]: see origin; the path is then only its name.
+func start(path: String,playlist: int,request: Dictionary,address := {}) -> bool:
+	_address = address
+	if not _address.is_empty(): path = "?"
+	elif path.substr(1,2)!=":/" and not (path.begins_with("//") and path.get_slice_count("/")>4): return false
+	elif path.get_file().to_upper()=="BDMV" and FileAccess.file_exists(path.path_join("index.bdmv")):
 		path = path.get_base_dir()
 	elif not FileAccess.file_exists(path): return false
 	elif path.get_file().to_upper()=="VIDEO_TS.IFO":
 		path = path.get_base_dir()
 	elif path.get_extension().to_lower()!="iso": return false
-	var exe := preload("res://pcvr/services.gd").program().get_base_dir().path_join("Thru3D-DVD.exe")
+	var exe := program()
 	if not FileAccess.file_exists(exe): return false
 	child = OS.execute_with_pipe(exe,[],true)
 	if child.is_empty(): return false
 	source = request.uri
-	if path.get_extension().to_lower()=="iso": image = {"path":path}
+	if not _address.is_empty(): image = {"network":true}
+	elif path.get_extension().to_lower()=="iso": image = {"path":path}
 	selection.request(source,playlist)
 	selection.before_open(self,source,false)
+	if selection.menu_session: feed = ClassDB.instantiate("PcvrFeed")
 	opening = request
 	expires = Time.get_ticks_msec()+15000
+	_shared = path.begins_with("//")
+	if not _address.is_empty(): origin = ClassDB.instantiate("PcvrSource")
+	if origin or _shared: expires += 30000
 	if thread.start(_worker.bind(child.stdio,path,_title))==OK: return true
 	stop()
 	return false
 
-static func _call(pipe: FileAccess,data: PackedByteArray,limit: int) -> PackedByteArray:
+func _call(pipe: FileAccess,data: PackedByteArray,limit: int) -> PackedByteArray:
 	if not pipe.store_buffer(data): return PackedByteArray()
 	var header := pipe.get_buffer(4)
 	if header.size()!=4: return PackedByteArray()
 	var n := header.decode_u32(0)
+	while n==0xfffffffe and origin:
+		var ask := pipe.get_buffer(12)
+		if ask.size()!=12: return PackedByteArray()
+		var piece := _piece(ask.decode_s64(4),ask.decode_u32(0))
+		var answer := PackedByteArray()
+		answer.resize(4)
+		answer.encode_u32(0,piece.size())
+		answer.append_array(piece)
+		if not pipe.store_buffer(answer): return PackedByteArray()
+		header = pipe.get_buffer(4)
+		if header.size()!=4: return PackedByteArray()
+		n = header.decode_u32(0)
 	if n==0 or n>limit: return PackedByteArray()
 	var body := pipe.get_buffer(n)
 	return body if body.size()==n else PackedByteArray()
 
+func _piece(offset: int,length: int) -> PackedByteArray:
+	var until := Time.get_ticks_msec()+LOST_MS
+	while true:
+		var piece: PackedByteArray = origin.read(offset,length)
+		if not piece.is_empty():
+			expires = maxi(expires,Time.get_ticks_msec()+30000)
+			return piece
+		failure = origin.failure()
+		var status := int(failure.get("status",0))
+		var busy: bool = status in [408,429] or failure.get("refusal","")=="cdn_connections_limited"
+		if (report.is_empty() or (status>=400 and status<500)) and not busy or Time.get_ticks_msec()>until or not _rest(): break
+	return PackedByteArray()
+
+## A second between two tries. False when no one waits any more.
+func _rest() -> bool:
+	for step in 20:
+		if stopping: return false
+		OS.delay_msec(50)
+	return not stopping
+
+## A share that drops ends the child: its open file went with it. Another one opens the same title.
+func _again(first: PackedByteArray,meta: PackedByteArray) -> FileAccess:
+	var until := Time.get_ticks_msec()+LOST_MS
+	while Time.get_ticks_msec()<until and _rest():
+		var next := OS.execute_with_pipe(program(),[],true)
+		if next.is_empty(): return null
+		gate.lock()
+		var over := stopping
+		var last := child
+		if not over: child = next
+		gate.unlock()
+		for old: Dictionary in ([next] if over else [last]):
+			if OS.is_process_running(old.pid): OS.kill(old.pid)
+		if over: return null
+		var told := _call(next.stdio,first,256*1024)
+		if not told.is_empty(): return next.stdio if told==meta else null
+	return null
+
+static func program() -> String:
+	return preload("res://pcvr/services.gd").program().get_base_dir().path_join("Thru3D-DVD.exe")
+
 func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	var first := PackedByteArray()
 	first.resize(8)
+	if origin:
+		if not origin.open(_address.get("url",""),_address.get("headers",""),_address.get("proxy","")):
+			failure = origin.failure()
+			failure.kind = "source"
+			gate.lock()
+			outbox.append([0,PackedByteArray()])
+			gate.unlock()
+			return
+		path = "?%d" % origin.size()
 	var raw := path.to_utf8_buffer()
 	first.encode_u32(0,raw.size())
 	first.encode_s32(4,playlist)
@@ -79,6 +185,9 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	outbox.append([0,meta])
 	gate.unlock()
 	if not meta.size(): return
+	if feed:
+		_serve_menu(pipe)
+		return
 	while true:
 		signal_work.wait()
 		gate.lock()
@@ -93,22 +202,83 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 		query.encode_s64(0,job[1])
 		query.encode_u32(8,job[2])
 		var data := _call(pipe,query,job[2])
+		for attempt in 3:
+			if not data.is_empty() or not _shared: break
+			pipe = _again(first,meta)
+			if pipe==null: break
+			data = _call(pipe,query,job[2])
 		gate.lock()
 		outbox.append([job[0],data])
 		gate.unlock()
 		if data.is_empty(): return
 
+func _ask_menu(pipe: FileAccess, what: int, arg: int) -> PackedByteArray:
+	var query := PackedByteArray()
+	query.resize(12)
+	query.encode_s64(0,what)
+	query.encode_u32(8,arg)
+	return _call(pipe,query,16*1024*1024)
+
+func _serve_menu(pipe: FileAccess) -> void:
+	var end := 0 # of what the decoder has
+	var waits := false
+	var resting := true
+	var version := -1
+	while true:
+		gate.lock()
+		var over := stopping
+		var pressed := inbox
+		inbox = []
+		var ahead := end-menu_clock if menu_clock>=0 else end-MENU_OPENING_MS+MENU_AHEAD_MS
+		gate.unlock()
+		if over: return
+		for press: int in pressed: _ask_menu(pipe,3,press)
+		if waits or ahead<MENU_AHEAD_MS or not pressed.is_empty():
+			var data := _ask_menu(pipe,0,0)
+			if data.size()<16: break
+			waits = data.decode_s64(0)==2
+			end = data.decode_s64(8)
+			if data.size()>16:
+				feed.push(data,16)
+				resting = false
+			if waits and not resting:
+				feed.pause()
+				resting = true
+			if data.decode_s64(0)==0:
+				feed.finish()
+				break
+			if data.size()==16: OS.delay_msec(15)
+		else: OS.delay_msec(10)
+		var state := _ask_menu(pipe,1,0)
+		if state.is_empty(): break
+		var text := state.get_string_from_utf8()
+		var told = JSON.parse_string(text)
+		if not told is Dictionary: break
+		var plane := _menu_plane
+		if int(told.version)!=version:
+			version = int(told.version)
+			plane = _ask_menu(pipe,2,version) if told.get("buttons",false) else PackedByteArray()
+		gate.lock()
+		_menu_state = text
+		_menu_plane = plane
+		gate.unlock()
+	gate.lock()
+	failed = not stopping
+	gate.unlock()
+
 func read(stream: int, offset: int, length: int, on_data: Callable, on_end: Callable) -> int:
 	if stream!=token or failed or stopping or _requests.size()>=96 or length<=0 or length>Share.Proxy.PIECE: return 0
 	var id := _next_id
 	_next_id += 1
-	if _requests.is_empty(): expires = Time.get_ticks_msec()+15000
+	if _requests.is_empty(): expires = Time.get_ticks_msec()+_patience()
 	_requests[id] = [offset,on_data,on_end]
 	gate.lock()
 	inbox.append([id,offset,length])
 	gate.unlock()
 	signal_work.post()
 	return id
+
+func _patience() -> int: return LOST_MS+60000 if origin or _shared else 15000
 
 func cancel(id: int) -> void:
 	if not _requests.erase(id): return
@@ -137,6 +307,7 @@ func poll() -> void:
 				failed = true
 				break
 			report = value
+			if feed: continue
 			token = Crypto.new().generate_random_bytes(8).decode_s64(0)&0x7fffffffffffffff
 			proxy = Share.Proxy.new(self)
 			if proxy.port<=0 or token<=0:
@@ -147,7 +318,7 @@ func poll() -> void:
 			var request: Array = _requests[item[0]]
 			_requests.erase(item[0])
 			received += data.size()
-			expires = Time.get_ticks_msec()+15000
+			expires = Time.get_ticks_msec()+_patience()
 			request[1].call(request[0],data)
 			request[2].call(true)
 	if proxy and not failed: proxy.poll()
@@ -163,6 +334,8 @@ func stop() -> void:
 	gate.lock()
 	stopping = true
 	gate.unlock()
+	if feed: feed.close()
+	if origin: origin.close()
 	signal_work.post()
 	if not child.is_empty() and thread.is_alive() and OS.is_process_running(child.pid): OS.kill(child.pid)
 	if _folder and OS.is_process_running(_folder.child.get("pid",0)): OS.kill(_folder.child.pid)

@@ -6,6 +6,7 @@ extends Node
 ## crash during a visit is undone at the next start (recover).
 
 const Files := preload("res://scripts/co_watch/scene_files.gd")
+const Picture := preload("res://scripts/scene_import/scene_picture.gd")
 const VERSION := 1
 const JOURNAL := "user://co_watch/visit.json"
 const BUILTIN: Array[String] = ["cinema", "private_beach", "magic_cottage", "christmas_cabin", "belfast", "morning", "night", "dark", "passthrough"]
@@ -106,8 +107,16 @@ static func gather(app: Node, allow_saving := false) -> Dictionary:
 	var place := str(decor.place) if decor else ""
 	if not place.is_empty():
 		var rows: Array = []
-		for row in decor.library.placed(place):
+		var placed: Array = decor.library.placed(place)
+		# Room transfers send entire files. A reversible crop must not reveal
+		# excluded pixels, even through an earlier copy of the same original.
+		var cropped := {}
+		for row in placed:
+			if row.has("picture") and Picture.config(row.picture).crop != Picture.FULL:
+				cropped[str(row.item)] = true
+		for row in placed:
 			var id := str(row.get("item", ""))
+			if cropped.has(id): continue
 			var item: Dictionary = decor.library.items.get(id, {})
 			var path: String = decor.library.source_path(id)
 			if item.is_empty() or path.get_extension().to_lower() not in ITEM_TYPES or not FileAccess.file_exists(path):
@@ -119,6 +128,10 @@ static func gather(app: Node, allow_saving := false) -> Dictionary:
 						record[key] = item[key]
 				result.items[id] = record
 			var kept := {"item": id, "at": row.at}
+			# A guest cannot run private-library inference on a temporary room file.
+			if row.has("picture"):
+				var effects := Picture.config(row.picture)
+				if effects.feather > 0.0: kept["picture"] = {"feather": effects.feather}
 			if row.has("animation"):
 				kept["animation"] = row.animation
 			var pose := str(row.get("pose", ""))
@@ -378,6 +391,8 @@ func visit(list: Dictionary, local: Dictionary) -> bool:
 			var rows: Array = []
 			for row in list.decor.rows:
 				var kept := {"item": str(row.item), "at": row.at}
+				if row.has("picture"):
+					kept["picture"] = {"feather": Picture.config(row.picture).feather}
 				if row.has("animation"):
 					kept["animation"] = row.animation
 				if row.has("pose"):

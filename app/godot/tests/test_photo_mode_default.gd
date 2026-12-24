@@ -168,7 +168,7 @@ func run() -> void:
 	menu.setting_requested.connect(main._on_photo_adjustment)
 	root.add_child(menu); menu.set_process(false); menu.visible = true; menu._mode_open = true
 	var video_menu := VideoMenu.new(); root.add_child(video_menu); video_menu.set_process(false); video_menu.visible = true; video_menu._mode_open = true
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for projection in range(4):
 			photo.set_projection(projection); menu.refresh()

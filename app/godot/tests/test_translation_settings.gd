@@ -183,7 +183,7 @@ func _run() -> void:
 	check(home.detail(kept) == "The video is no longer where it was" and home._tone(kept) == UiTheme.color("danger") and menu.text_width(home.detail(kept), menu.TEXT_AUX) <= home.BAR_WIDTH, "a failed save is said whole, in the card's width")
 	check(menu._tips[home.CARD + 4 + 1] == ask + "\n" + home.detail(kept), "and again under the button that was pressed")
 	for code: String in home.TaskRows.SAVE_ERRORS:
-		for language in ["zh", "zh_Hant", "ja", "en"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			kept.save_error = code
 			check(menu.text_width(home.detail(kept), menu.TEXT_AUX) <= home.BAR_WIDTH, "%s fits the card in %s" % [code, language])
@@ -196,7 +196,7 @@ func _run() -> void:
 	for row: Dictionary in home.Live.BASE_LANGS + home.Live.PACK_LANGS + home.Live.EXTRA_LANGS:
 		for target: Dictionary in home.target_choices():
 			states.append({"state": "complete", "language": row.value, "target": target.value, "saved": "a.srt"})
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var cut := states.filter(func(job): return menu.text_width(home.detail(job), home.line_size(home.detail(job))) > home.BAR_WIDTH)
 		check(cut.is_empty(), "no state line is cut off in %s: %s" % [language, cut.map(func(job): return home.detail(job))])

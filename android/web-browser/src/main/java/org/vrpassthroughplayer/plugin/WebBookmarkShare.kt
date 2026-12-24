@@ -29,6 +29,8 @@ internal class WebBookmarkShare(
     private val onStop: () -> Unit = {}
 ) : AutoCloseable {
     companion object {
+        /** The packaged file behind a language's page address; null for anything else. */
+        fun texts(path: String): String? = path.removePrefix("/").takeIf { Regex("ui/[A-Za-z]{2,3}(_[A-Za-z]{2,4})?\\.json").matches(it) }
         private fun wifiAddress(): InetAddress = NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback }
             .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
@@ -56,7 +58,7 @@ internal class WebBookmarkShare(
             socket = ServerSocket().apply { reuseAddress = true }
             socket.bind(InetSocketAddress(ip, port), 8)
             // Fail before opening access if packaging is incomplete.
-            for (path in listOf("bookmark-remote/index.html", "bookmark-remote/app.js", "bookmark-remote/style.css", "translations.json")) asset(path)
+            for (path in listOf("bookmark-remote/index.html", "bookmark-remote/app.js", "bookmark-remote/style.css", "languages.json")) asset(path)
             val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ"
             val code = if (requireCode) (1..4).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("") else ""
             val token = ByteArray(32).also(random::nextBytes).joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -132,10 +134,11 @@ internal class WebBookmarkShare(
                     "/" -> "bookmark-remote/index.html" to "text/html"
                     "/app.js" -> "bookmark-remote/app.js" to "text/javascript"
                     "/style.css" -> "bookmark-remote/style.css" to "text/css"
-                    "/translations.json" -> "translations.json" to "application/json"
-                    else -> null
+                    "/languages.json" -> "languages.json" to "application/json"
+                    else -> texts(path)?.let { it to "application/json" }
                 }
-                if (entry == null) reply(client, 404) else reply(client, 200, asset(entry.first), entry.second)
+                val body = entry?.let { runCatching { asset(it.first) }.getOrNull() }
+                if (body == null) reply(client, 404) else reply(client, 200, body, entry.second)
                 return
             }
             if (first[0] != "POST" || path !in setOf("/pair", "/api")) { reply(client, 404); return }

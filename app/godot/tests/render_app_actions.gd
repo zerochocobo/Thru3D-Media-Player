@@ -17,7 +17,7 @@ func run() -> void:
 	menu.device_status.status_provider = func(): return {"level": 73, "clock24": true}
 	menu.device_status.clock_provider = func(): return {"hour": 21, "minute": 30}
 	Usage.start(Time.get_ticks_msec() - 83 * 60000)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for theme in ["default", "pearl"]:
 			Palette.use(theme)

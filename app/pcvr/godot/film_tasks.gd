@@ -1,6 +1,7 @@
 extends "res://scripts/subtitle_tasks.gd"
 ## A single bounded file reader. The common translation queue still owns batching and retries.
 const Worker := preload("res://pcvr/inference.gd")
+const Sources := preload("res://pcvr/sources.gd")
 const INDEX := "user://pcvr-film-jobs.json"
 const MAX_CUES := 40000
 var worker := Worker.new()
@@ -20,10 +21,50 @@ var storage: Object
 func supported() -> bool:
 	return ClassDB.class_exists("PcvrStorage") and FileAccess.file_exists(Worker.program().get_base_dir().path_join("Thru3D-Film.exe"))
 
+## The shared folder a file is in, and its place there. {} for anything not in a saved one.
+func _share(uri: String) -> Dictionary:
+	if not uri.begins_with("smb://") or not is_instance_valid(video.sources): return {}
+	var account: Dictionary = video.sources._saved.get(uri.get_slice("/",2),{})
+	var relative := uri.trim_prefix("smb://"+uri.get_slice("/",2)+"/")
+	if account.get("kind")!="smb" or not Sources.valid_host(str(account.host).get_slice("/",0)) \
+			or not Sources.safe_path(account.host) or not Sources.safe_path(relative): return {}
+	return {"account":account,"relative":relative}
+
+## A film of a drive, a media server or a DLNA server: read through the address the player would open.
+static func _remote(uri: String) -> bool:
+	return uri.get_slice("://",0) in ["cloud","medialib","dlna"] and uri.contains("://") and not uri.begins_with("cloud://hidden115-")
+
+static func _away(uri: String) -> bool: return uri.begins_with("smb://") or _remote(uri)
+
+## Stands where the decoder would, and keeps the address it is handed. On a worker.
+class Address extends RefCounted:
+	var file := ""
+	var body := PackedByteArray()
+	func supports_gpu() -> bool: return false
+	func get_open_failure() -> Dictionary: return {}
+	func prepare_source(path: String,url: String,headers: String,_audio: int,_gpu: bool,proxy: String) -> bool:
+		file = path
+		if not file.is_empty(): return true
+		# A server may name an address only it can reach. The next one is its own.
+		if not url.begins_with("http://127.0.0.1:"):
+			var said: Dictionary = ClassDB.instantiate("PcvrStorage").request(url,headers,"GET","",proxy,1)
+			if not said.has("body") and not said.has("too_large") and int(said.get("code",0))/100!=3: return false
+		body = PackedByteArray()
+		for text in [url,headers,proxy]:
+			if not body.is_empty(): body.append(0)
+			body.append_array(text.to_utf8_buffer())
+		return true
+
 func _path(uri: String) -> String:
-	if not uri.begins_with("file://") or not Privacy.is_local(uri): return ""
-	var path: String = video._local_path(uri).replace("\\","/")
-	if path.length()<4 or path.substr(1,2)!=":/" or path.substr(2).contains(":") or path.contains("/../"): return ""
+	var path := ""
+	if uri.begins_with("smb://"):
+		var share := _share(uri)
+		if share.is_empty(): return ""
+		path = "//"+share.account.host+"/"+share.relative
+	else:
+		if not uri.begins_with("file://") or not Privacy.is_local(uri): return ""
+		path = video._local_path(uri).replace("\\","/")
+		if path.length()<4 or path.substr(1,2)!=":/" or path.substr(2).contains(":") or path.contains("/../"): return ""
 	if path.get_extension().to_lower() not in preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS: return ""
 	return path
 
@@ -39,6 +80,7 @@ func load_settings(config: ConfigFile) -> void:
 		if jobs.size()>=64: break
 		if not job is Dictionary or not _valid(job): continue
 		if job.state not in ["complete","cancelled","error"]: job.state = "paused"
+		job.erase("saving") # The player was closed in the middle of it.
 		if job.state=="complete" and not FileAccess.file_exists(_cache(job)):
 			job.state = "error"
 			job.reason = "cache_write_error"
@@ -47,12 +89,37 @@ func load_settings(config: ConfigFile) -> void:
 func _valid(job: Dictionary) -> bool:
 	for key in ["media","uri","id","stamp","title","backend","language","target","state"]:
 		if not job.get(key) is String: return false
-	return Privacy.persist_allowed(job.uri) and not _path(job.uri).is_empty() and job.media==Memory.key_for(job.uri) and \
+	# The saved shares are not read yet when the queue is restored.
+	return Privacy.persist_allowed(job.uri) and (_away(job.uri) or not _path(job.uri).is_empty()) and job.media==Memory.key_for(job.uri) and \
 		job.get("persistent")==true and job.backend in ["moonshine","sensevoice"] and _model(job) in Worker.MODES and \
 		job.language in ["en","ja","zh","ko","yue","ar","de","es"] and job.id==_id(job)
 
 func shutdown() -> void:
 	_release()
+	for at in _errands: at.thread.wait_to_finish()
+	_errands.clear()
+
+## A server that is gone keeps whoever asks it waiting, so the main thread never does.
+var _errands := []
+var _address: Address
+var _ticket := 0
+var _asking := 0 # the instance whose shared folder has not answered yet
+func _errand(work: Callable, then: Callable) -> void:
+	var thread := Thread.new()
+	if thread.start(work)==OK: _errands.append({"thread":thread,"then":then})
+	else: then.call(null)
+
+func _run_errands() -> void:
+	for at in _errands.duplicate():
+		if at.thread.is_alive(): continue
+		_errands.erase(at)
+		at.then.call(at.thread.wait_to_finish())
+
+static func _reach(share: Dictionary, stamp: String) -> String:
+	var path := Sources.smb_root(share.account,share.relative)
+	if path.is_empty(): return "source_unavailable"
+	var now: String = ClassDB.instantiate("PcvrStorage").file_stamp(path)
+	return "" if now==stamp else "source_unavailable" if now.is_empty() else "source_changed"
 
 # Only explicit "clear all file settings" reaches this routine. Removing a job
 # alone deliberately keeps the generated data for a subsequent enqueue.
@@ -65,11 +132,26 @@ func clear_local_cache() -> bool:
 	notice = ""
 	var folder := DirAccess.open(ProjectSettings.globalize_path("user://").simplify_path())
 	if not folder: return false
-	var cache_name := RegEx.create_from_string("^pcvr-film-(jobs|[a-f0-9]{64})\\.json(\\.part)?$")
+	var cache_name := RegEx.create_from_string("^pcvr-film-(jobs|(net-)?[a-f0-9]{64})\\.json(\\.part)?$")
 	var ok := true
 	for name in folder.get_files():
 		if not cache_name.search(name): continue
 		if folder.is_link(name) or folder.remove(name)!=OK: ok = false
+	return ok
+
+## Clearing what is known about network films only.
+func clear_network_cache() -> bool:
+	if _away(current.get("uri","")): _release()
+	for job in jobs.duplicate():
+		if not _away(job.uri): continue
+		transient.erase(job.id)
+		jobs.erase(job)
+	_save_jobs()
+	var folder := DirAccess.open(ProjectSettings.globalize_path("user://").simplify_path())
+	if not folder: return false
+	var ok := true
+	for name in folder.get_files():
+		if name.begins_with("pcvr-film-net-") and (folder.is_link(name) or folder.remove(name)!=OK): ok = false
 	return ok
 
 func _id(job: Dictionary) -> String:
@@ -79,7 +161,7 @@ func _model(job: Dictionary) -> String:
 	return ("sense-" if job.backend=="sensevoice" else "")+str(job.language)
 
 func _cache(job: Dictionary) -> String:
-	return "user://pcvr-film-"+_id(job)+".json"
+	return "user://pcvr-film-"+("net-" if _away(job.uri) else "")+_id(job)+".json"
 
 func _read(path: String, limit: int) -> Variant:
 	if not FileAccess.file_exists(path): return null
@@ -125,6 +207,8 @@ func _find(id: String) -> Dictionary:
 	return {}
 
 func _same(job: Dictionary) -> bool:
+	# Asked before the job began, and again by the reader, which keeps the file from being written to.
+	if _remote(job.uri) or job.id==active_id and job.uri.begins_with("smb://"): return true
 	if not storage: storage = ClassDB.instantiate("PcvrStorage")
 	var path := _path(job.uri)
 	return not path.is_empty() and not job.stamp.is_empty() and storage.file_stamp(path)==job.stamp
@@ -133,14 +217,18 @@ func _enqueue(value: Dictionary) -> bool:
 	var live: bool = value.operation=="enqueue"
 	var uri := str(video.local_uri if live else value.get("uri",""))
 	var path := _path(uri)
-	if path.is_empty() or jobs.size()>=64: return false
+	var remote := _remote(uri)
+	if path.is_empty() and not remote or jobs.size()>=64: return false
 	if not storage: storage = ClassDB.instantiate("PcvrStorage")
-	var stamp: String = storage.file_stamp(path)
+	# A file of a share was looked at when its folder was listed. One that is playing answers at once.
+	var stamp: String = str(video.sources.share_stamps.get(uri,"")) if uri.begins_with("smb://") else ""
+	if remote: stamp = "net"
+	elif stamp.is_empty() and (live or not uri.begins_with("smb://")): stamp = storage.file_stamp(path)
 	if stamp.is_empty(): return false
 	var track := maxi(0,int(video.media.playback.details.get("audio_track_id",0))) if live else 0
 	var job := {"uri":uri,"media":Memory.key_for(uri),"title":str(value.title).left(256),"track":track,
 		"stamp":stamp,"language":value.language,"target":value.target,"backend":value.backend,"state":"queued",
-		"persistent":Privacy.persist_allowed(uri),"progress":0,"savable":true}
+		"persistent":Privacy.persist_allowed(uri),"progress":0,"savable":not remote or uri.begins_with("cloud://")}
 	if _model(job) not in Worker.MODES: return false
 	job.id = _id(job)
 	if not _find(job.id).is_empty(): return true
@@ -148,6 +236,10 @@ func _enqueue(value: Dictionary) -> bool:
 	return true
 
 func _release() -> void:
+	_asking = 0
+	if _ticket>0 and is_instance_valid(video.sources): video.sources.cancel_prepare(_ticket)
+	_ticket = 0
+	_address = null
 	worker.stop()
 	translator.reset(true)
 	_sent.clear()
@@ -204,7 +296,7 @@ func command(value: Dictionary) -> bool:
 						job.saved = ""
 						job.save_error = ""
 					if job.id==active_id:
-						job.state = "translating" if worker.mode.is_empty() else "listening"
+						job.state = "translating" if worker.mode.is_empty() and _asking==0 else "listening"
 					else: job.state = "queued"
 					job.reason = ""
 				"save":
@@ -227,8 +319,33 @@ func _begin(job: Dictionary) -> void:
 	current = job
 	active_id = job.id
 	instance += 1
-	if not _same(job):
-		_finish("source_changed")
+	if not _away(job.uri):
+		_listen("" if _same(job) else "source_changed",job,instance)
+		return
+	job.state = "listening"
+	job.progress = 0
+	_asking = instance
+	if _remote(job.uri):
+		_address = Address.new()
+		if is_instance_valid(video.sources): _ticket = video.sources.prepare(job.uri,0,_found.bind(job,instance),true,0,_address)
+		if _ticket<=0: _finish("source_unavailable")
+		return
+	var share := _share(job.uri)
+	if share.is_empty(): _finish("source_unavailable")
+	else: _errand(_reach.bind(share,job.stamp),_listen.bind(job,instance))
+
+func _found(there: Variant, job: Dictionary, asked: int) -> void:
+	if asked==instance and job.id==active_id: _ticket = 0
+	_listen("" if there!=null else "source_unavailable",job,asked)
+
+func _listen(refused: Variant, job: Dictionary, asked: int) -> void:
+	if asked!=instance or job.id!=active_id: return
+	_asking = 0
+	if job.state=="paused":
+		_release()
+		return
+	if refused!="":
+		_finish("source_unavailable" if refused==null else refused)
 		return
 	cues = _load_cues(job)
 	if not cues.is_empty():
@@ -236,8 +353,15 @@ func _begin(job: Dictionary) -> void:
 		return
 	job.state = "listening"
 	job.progress = 0
-	if not worker.send(_model(job),(str(job.stamp)+_path(job.uri)).to_utf8_buffer(),int(job.track)<<8,0):
-		_finish("source_unavailable")
+	var body := (str(job.stamp)+_path(job.uri)).to_utf8_buffer()
+	var kind := 2 if job.uri.begins_with("smb://") else 0
+	if _address and _address.file.is_empty():
+		body = _address.body
+		kind = 4
+	elif _address: # a media server on this PC's own files
+		if not storage: storage = ClassDB.instantiate("PcvrStorage")
+		body = (str(storage.file_stamp(_address.file))+_address.file).to_utf8_buffer()
+	if not worker.send(_model(job),body,(int(job.track)<<8)|kind,0): _finish("source_unavailable")
 
 func _receive(data: PackedByteArray) -> bool:
 	if data.size()<4: return false
@@ -328,6 +452,7 @@ func _translation_step() -> void:
 		_translate()
 
 func tick() -> void:
+	_run_errands()
 	if not attaching.is_empty(): _attach()
 	if report.paused or jobs.is_empty() or not storage and not supported(): return
 	if not current.is_empty() and current.state=="paused":
@@ -358,7 +483,7 @@ func tick() -> void:
 	var result := worker.poll()
 	if result.is_empty(): return
 	if not result.has("data") or not _receive(result.data):
-		_finish("source_incomplete")
+		_finish("source_unavailable" if current.progress==0 and cues.is_empty() else "source_incomplete")
 	elif current.progress==100: _transcribed()
 	elif not worker.send(_model(current),PackedByteArray(),0,0): _finish("source_unavailable")
 
@@ -378,40 +503,102 @@ func _attach() -> void:
 	if rows.is_empty(): return
 	video._accept_caption({"path":ProjectSettings.globalize_path("user://pcvr-"+job.id+".srt"),"rows":rows},false)
 
+## What to say about saving at once. A shared folder answers later, through _saved_files().
 func _export(job: Dictionary) -> String:
+	var drive: bool = job.uri.begins_with("cloud://")
+	if _remote(job.uri) and not drive: return "export_source"
 	if not is_instance_valid(video.sources) or not video.sources._editing: return "export_disabled"
-	if not _same(job): return "export_changed"
+	var shared: bool = job.uri.begins_with("smb://")
+	if job.get("saving",false): return ""
+	if not shared and not drive and not _same(job): return "export_changed"
 	var rows := _load_cues(job)
 	if rows.is_empty(): return "export_source"
-	var names := PackedStringArray()
-	var path := _path(job.uri)
+	var texts := []
 	for lang in [job.language,job.target]:
 		if lang.is_empty(): continue
 		var data := _srt(rows,lang==job.target).to_utf8_buffer()
 		if data.is_empty(): return "export_source"
-		var previous: Variant = job.get("exports",{}).get(lang,"")
-		var stamp := str(previous.get("stamp","") if previous is Dictionary else previous)
+		texts.append([lang,data])
+	var known: Dictionary = job.get("exports",{}).duplicate(true)
+	if drive:
+		job.saving = true
+		_to_drive(job,texts,known,PackedStringArray())
+		return job.get("save_error","")
+	var path := _path(job.uri)
+	if not shared:
+		_saved_files(_write_files(path,job.stamp,job.target,texts,known),job)
+		return job.save_error
+	var share := _share(job.uri)
+	if share.is_empty(): return "export_source"
+	job.saving = true
+	_errand(func() -> Dictionary:
+		var refused := _reach(share,job.stamp)
+		return {"error":"export_changed" if refused=="source_changed" else "export_folder"} if not refused.is_empty() \
+			else _write_files(path,job.stamp,job.target,texts,known),_saved_files.bind(job))
+	return ""
+
+const DRIVE_SAYS := {"exists":"export_exists","moved":"export_changed","folder":"export_folder","large":"export_large","check":"export_check"}
+
+## One after another. A drive never replaces a file: new text whose name is taken gets one with the time in it, the
+## language last, where other players look for it.
+func _to_drive(job: Dictionary,texts: Array,known: Dictionary,names: PackedStringArray,dated := false) -> void:
+	if texts.is_empty():
+		_saved_files({"names":names,"exports":known},job)
+		return
+	var lang: String = texts[0][0]
+	var data: PackedByteArray = texts[0][1]
+	var sha := data_sha(data)
+	var before: Dictionary = known.get(lang,{})
+	var same: bool = before.get("sha","")==sha
+	var stem := Sources.MediaUri.decode_path(job.uri).get_file().get_basename()
+	var name: String = stem+"."+lang+".srt"
+	if same: name = before.name
+	elif dated: name = stem+"."+Time.get_datetime_string_from_system().replace("-","").replace(":","").replace("T","-")+"."+lang+".srt"
+	var refused := "export_source" if not RegEx.create_from_string("^[a-zA-Z0-9-]{1,20}$").search(lang) else str(video.sources.save_beside(job.uri,name,data,func(result: String):
+		if result=="exists" and not same and not dated: _to_drive(job,texts,known,names,true)
+		elif result=="copied" or (result=="exists" and same):
+			known[lang] = {"name":name,"sha":sha}
+			names.append(name)
+			_to_drive(job,texts.slice(1),known,names)
+		else: _saved_files({"error":DRIVE_SAYS.get(result,"export_failed"),"exports":known},job)))
+	if not refused.is_empty(): _saved_files({"error":refused,"exports":known},job)
+
+func _saved_files(done: Variant, job: Dictionary) -> void:
+	job.erase("saving")
+	if not done is Dictionary: done = {"error":"export_folder"}
+	job.save_error = str(done.get("error",""))
+	if done.has("exports"): job.exports = done.exports
+	if job.save_error.is_empty(): job.saved = ", ".join(done.names)
+	_save_jobs()
+
+## May run on a worker. Touches nothing but the files beside [path].
+static func _write_files(path: String, stamp: String, target_language: String, texts: Array, exports: Dictionary) -> Dictionary:
+	var names := PackedStringArray()
+	var files: Object = ClassDB.instantiate("PcvrStorage")
+	for row in texts:
+		var lang: String = row[0]
+		var data: PackedByteArray = row[1]
+		var previous: Variant = exports.get(lang,"")
+		var saved := str(previous.get("stamp","") if previous is Dictionary else previous)
 		var suffix := str(previous.get("suffix",lang) if previous is Dictionary else lang)
-		if not RegEx.create_from_string("^[a-zA-Z0-9-]{1,20}$").search(suffix): return "export_source"
+		if not RegEx.create_from_string("^[a-zA-Z0-9-]{1,20}$").search(suffix): return {"error":"export_source","exports":exports}
 		var target: String = path.get_basename()+"."+suffix+".srt"
-		if not stamp.is_empty() and FileAccess.file_exists(target):
-			var known: String = storage.file_stamp(target)
-			if known==stamp and FileAccess.get_sha256(target)==data_sha(data):
+		if not saved.is_empty() and FileAccess.file_exists(target):
+			var known: String = files.file_stamp(target)
+			if known==saved and FileAccess.get_sha256(target)==data_sha(data):
 				names.append(target.get_file())
 				continue
-			if lang==job.target and known==stamp:
+			if lang==target_language and known==saved:
 				var tag := int(Time.get_unix_time_from_system())
 				for attempt in 10:
-					suffix = str(tag+attempt)+"-"+str(lang)
+					suffix = str(tag+attempt)+"-"+lang
 					target = path.get_basename()+"."+suffix+".srt"
 					if not FileAccess.file_exists(target): break
-		var err: String = storage.save_subtitle(path,job.stamp,suffix,data)
-		if not err.is_empty(): return err
-		if not job.has("exports"): job.exports = {}
-		job.exports[lang] = {"stamp":storage.file_stamp(target),"suffix":suffix}
+		var err: String = files.save_subtitle(path,stamp,suffix,data)
+		if not err.is_empty(): return {"error":err,"exports":exports}
+		exports[lang] = {"stamp":files.file_stamp(target),"suffix":suffix}
 		names.append(target.get_file())
-	job.saved = ", ".join(names)
-	return ""
+	return {"names":names,"exports":exports}
 
 static func data_sha(data: PackedByteArray) -> String:
 	var hash := HashingContext.new()

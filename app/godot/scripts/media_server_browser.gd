@@ -311,6 +311,12 @@ func browse(reset: bool = true) -> void:
 		if reset or not query.has("random_seed"): query.random_seed = randi_range(1, 2147483647)
 	else: query.erase("random_seed")
 	query.library_id = "" if query.get("all_libraries", false) else library_id
+	if local.active():
+		# Keep the same choice for subsequent pages and for the captured playback queue.
+		query.erase("local_default_order")
+		if not _display_settings().has("sort") and query.sort == "created_at" and query.direction == "DESC" \
+				and str(query.get("q", "")).is_empty() and (query.library_id == "lib-folders" or not str(query.get("parent_id", "")).is_empty()):
+			query.local_default_order = true
 	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false; total_open = false
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
@@ -746,7 +752,7 @@ func load_display_preferences() -> void:
 		if value is Dictionary: display_preferences = value
 
 func columns() -> int:
-	return [5, 4, 3][scene_size()] if media_content() and grid() else menu.COLS
+	return ([5, 4, 3] if menu._media_reach() == 0.0 else [7, 6, 5])[scene_size()] if media_content() and grid() else menu._grid_columns()
 
 func tile_size() -> Vector2:
 	var width: float = (menu._media_span().y - (columns() - 1) * 0.025) / columns()
@@ -805,6 +811,7 @@ func available_sorts() -> Array:
 	return result
 
 func sort_caption(short: bool = false) -> String:
+	if local.active() and query.get("local_default_order", false): return I18n.t("Default")
 	var sort := str(query.get("sort", "created_at"))
 	var name := I18n.t(SORT_NAMES[maxi(0, SORTS.find(sort))])
 	if short: name = menu._fit_title(name, "", 0.28, 17)
@@ -1044,6 +1051,8 @@ func choose(row: Dictionary) -> void:
 	menu.refresh()
 
 func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
+	# A series or folder has no address of its own: the player would be handed nothing to open.
+	if node.get("container", false) and str(node.get("uri", "")).is_empty(): open_container(node, ""); return
 	if node.get("kind") == "audio":
 		# A song plays in the background music player, as one chosen in a folder does; the menu stays.
 		if local.gone(node): return
@@ -1133,6 +1142,9 @@ func _open_whole() -> void:
 ## fnOS folders hold the numbered parts of one title more often than new arrivals, so they open by name until
 ## the user picks an order. The page left behind had its own default, which must not stay.
 func _folder_order() -> void:
+	# Back restores the parent's old query. Read the latest preference on entering a
+	# local child without moving the list the user left behind.
+	if local.active() and _display_settings().has("sort"): query.erase("sort"); query.erase("direction")
 	if server.get("provider", "") == "fnos" and not _display_settings().has("sort"): query.erase("sort"); query.erase("direction")
 
 func _fnos_folder() -> bool:
@@ -1724,6 +1736,7 @@ func open_latest(library: Dictionary) -> void:
 		return
 	_remember(); library_id = str(library.get("id", "")); actor_name = ""; labels.clear(); folder_path.clear()
 	query = {"page": 1, "q": "", "mode": "library", "collection_type": str(library.get("collection_type", "")), "sort": "created_at", "direction": "DESC"}
+	if local.active(): _folder_order()
 	browse(); menu.refresh()
 
 ## A series or folder from a home row opens inside its library.
@@ -1798,19 +1811,21 @@ func wrapped_lines(value: String, width: float, size: int) -> Array[String]:
 func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 	menu._button(target, "", center, Vector2(menu._media_span().y, 0.112), true, "", false, menu._list)
 	var card: MeshInstance3D = menu._buttons.back().node
+	var reach: float = menu._media_reach()
 	if shelf.active():
-		shelf.stars.star_button(shelf.stars.STAR_ROW+target-menu.ROW_BASE,cover_node(row),center+Vector2(0.64,0),menu._list)
-	gallery._picture(display_node(row.get("scene", row.get("container_node", {})), "list"), Vector2(-0.62, 0), Vector2(0.085, 0.098), card)
+		shelf.stars.star_button(shelf.stars.STAR_ROW+target-menu.ROW_BASE,cover_node(row),center+Vector2(0.64+reach,0),menu._list)
+	gallery._picture(display_node(row.get("scene", row.get("container_node", {})), "list"), Vector2(-0.62 - reach, 0), Vector2(0.085, 0.098), card)
 	var name := str(row.get("title", "")).strip_edges()
 	if name.is_empty(): name = filename(row)
-	var lines := wrapped_lines(name, 1.19, 20)
-	if lines.size() > 2: lines[1] = menu._fit_title(lines[1] + "…", "", 1.19, 20)
-	var title: Label3D = menu._label("\n".join(lines.slice(0, 2)), Vector3(-0.555, 0.044, 0.007), 20, card)
+	var room := 1.19 + reach * 2.0
+	var lines := wrapped_lines(name, room, 20)
+	if lines.size() > 2: lines[1] = menu._fit_title(lines[1] + "…", "", room, 20)
+	var title: Label3D = menu._label("\n".join(lines.slice(0, 2)), Vector3(-0.555 - reach, 0.044, 0.007), 20, card)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	var info: Dictionary = shelf.info(cover_node(row)) if shelf.active() else menu.Presentation.info(row, menu.catalog)
-	var meta: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", 1.18, 14), Vector3(-0.555, -0.039, 0.007), 14, card)
+	var meta: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", 1.18 + reach * 2.0, 14), Vector3(-0.555 - reach, -0.039, 0.007), 14, card)
 	meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; meta.modulate = menu.MUTED
-	menu._progress_on(card, float(info.ratio), Vector2(0.04, -0.052), 1.22)
+	menu._progress_on(card, float(info.ratio), Vector2(0.04, -0.052), 1.22 + reach * 2.0)
 	if lines.size() > 2:
 		var original := filename(row)
 		menu._tips[target] = name + ("\n" + original if not original.is_empty() and original != name else "")
@@ -1865,7 +1880,7 @@ func draw() -> void:
 		for i in tabs.size():
 			var name: String = {"home": "Home", "all": "All", "folders": "Folders"}.get(tabs[i], FILTER_NAMES.get(tabs[i], tabs[i]))
 			if shelf.active(): name = shelf.TABS.get(tabs[i],name)
-			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
+			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 - (menu._media_reach() if focused() else 0.0) + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
 			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (shelf.selected_tab() if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "all"))) or (view == "facets" and tabs[i] == kind))
 		if not tabs.is_empty(): menu._style_tabs(menu._buttons.slice(-tabs.size()), true)
 		if view not in ["detail", "overview"] or not capabilities.get("artwork", false): _draw_context()
@@ -1877,25 +1892,25 @@ func draw() -> void:
 	if view == "scenes":
 		if media_content():
 			for i in 3:
-				menu._button(ACTION + 160 + i, "", Vector2(0.33 + i * 0.1, 0.365), Vector2(0.085, 0.065), true, (["book","image","list"] if shelf.active() else ["poster", "image", "list"])[i]); menu._lit(scene_view() == ["poster", "thumb", "list"][i]); menu._tips[ACTION + 160 + i] = I18n.t(["Books" if shelf.active() else "Poster view", "Thumbnail view", "List view"][i])
+				menu._button(ACTION + 160 + i, "", Vector2(0.33 + menu._media_reach() + i * 0.1, 0.365), Vector2(0.085, 0.065), true, (["book","image","list"] if shelf.active() else ["poster", "image", "list"])[i]); menu._lit(scene_view() == ["poster", "thumb", "list"][i]); menu._tips[ACTION + 160 + i] = I18n.t(["Books" if shelf.active() else "Poster view", "Thumbnail view", "List view"][i])
 				if scene_view() == ["poster", "thumb", "list"][i]:
 					var node: MeshInstance3D = menu._buttons.back().node
 					node.material_override.set_shader_parameter("surface_color", menu.SELECTED)
 					if not menu._modern_finish(): node.add_child(menu._quad(Vector2(0.028, 0.003), Vector3(0, -0.025, 0.006), menu.ACCENT, 14))
 			menu._group_filters(menu._buttons.slice(-3))
-			menu._button(ACTION + 163, I18n.t(["Small", "Medium", "Large"][scene_size()]), Vector2(0.655, 0.365), Vector2(0.14, 0.065), scene_view() != "list")
+			menu._button(ACTION + 163, I18n.t(["Small", "Medium", "Large"][scene_size()]), Vector2(0.655 + menu._media_reach(), 0.365), Vector2(0.14, 0.065), scene_view() != "list")
 			menu._tips[ACTION + 163] = I18n.t("Poster size")
 			menu._style_action(menu._buttons.back())
 		else: menu.draw_view_modes(0.245, 0.44)
-		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._style_action(menu._buttons.back()); menu._tips[ACTION + 3] = I18n.t("Filters")
+		menu._button(ACTION + 3, "", Vector2(0.81 + menu._media_reach() if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._style_action(menu._buttons.back()); menu._tips[ACTION + 3] = I18n.t("Filters")
 		if shelf.active() and shelf.stars.listed():
 			for i in 2:
-				menu._button(ACTION+85+i,I18n.t(["Book series","Individual books"][i]),Vector2(-0.27+i*0.34,0.365),Vector2(0.32,0.065))
+				menu._button(ACTION+85+i,I18n.t(["Book series","Individual books"][i]),Vector2(-0.27-menu._media_reach()+i*0.34,0.365),Vector2(0.32,0.065))
 				menu._lit(query.starred == ["series","books"][i])
 		elif shelf.active() and query.get("sample",false):
-			menu._button(ACTION+91,I18n.t("Random batch"),Vector2(0.045,0.365),Vector2(0.37,0.065),not busy)
+			menu._button(ACTION+91,I18n.t("Random batch"),Vector2(0.045+menu._media_reach(),0.365),Vector2(0.37,0.065),not busy)
 		else:
-			menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
+			menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 + menu._media_reach() if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
 			if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 			menu._style_action(menu._buttons.back())
 			menu._tips[ACTION + 4] = I18n.t("Sort") + " · " + sort_caption()
@@ -2083,7 +2098,7 @@ func _draw_context() -> void:
 	var modern: bool = menu._modern_finish()
 	var size: int = menu.TEXT_AUX if modern else 15
 	var left: float = -0.48 if not modern else menu._media_span().x if focused() else menu._footer_left()
-	var label: Label3D = menu._label(menu._fit_title(context, "", 0.30 if media_content() else (0.84 if view == "scenes" else 1.0), size), Vector3(left, 0.365 if media_content() else (0.395 if focused() else 0.245), 0.004), size); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu.MUTED
+	var label: Label3D = menu._label(menu._fit_title(context, "", 0.30 + menu._media_reach() * 2.0 if media_content() else (0.84 if view == "scenes" else 1.0), size), Vector3(left, 0.365 if media_content() else (0.395 if focused() else 0.245), 0.004), size); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu.MUTED
 
 func _draw_home() -> void:
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list); menu._bar_thumb = null

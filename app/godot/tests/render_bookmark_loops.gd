@@ -23,7 +23,7 @@ func run() -> void:
 	var state := {"has_video": true, "playing": true, "title": "Sample.mp4", "duration_ms": 7200000, "position_ms": 1200000,
 		"bookmark_scope": "render", "bookmarks": markers, "bookmark_ready": true, "bookmark_seekable": true,
 		"bookmark_revision": 1, "bookmark_loops": segments, "bookmark_loop": segments[0], "bookmark_loop_active": true}
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var menu := Menu.new(); menu.state_provider = func(): return state
 		camera.add_child(menu); menu.toggle(); menu.set_process(false)

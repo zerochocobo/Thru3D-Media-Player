@@ -3,7 +3,7 @@
 // recording is there, so nothing lags: the gyroscope alone gives the turning, and gravity, averaged over many
 // seconds before and after, says which way is up. The rate read while the camera stands still is the gyroscope's
 // own error; without taking it off, a ONE RS on a tripod turned 19 degrees in 42 s (0.03 with it).
-// Mountings were measured by turning a camera's own panoramas: research/insv/mounting.py.
+// Mounting angles were measured by rotating panoramas from each camera.
 #include "insv_format.h"
 #include <array>
 
@@ -25,6 +25,18 @@ inline const Mount* sensor_mount(const Recording& file) {
     const int quarter = (static_cast<int>(std::nearbyint(file.lens[0].angles[2] / 90)) % 4 + 4) % 4;
     for (const auto& one : known) if (file.camera == one.camera && quarter == one.quarter) return &one.mount;
     return nullptr;
+}
+
+// Which way the stick goes, degrees round the seam from the first picture's right by way of its bottom. It leaves the
+// camera along the sensor's first axis on every one measured (X6, X5, ONE RS, ONE X). Without a known mounting, as
+// the measured cameras with the same turn of the picture have it.
+inline double stick_direction(const Recording& file) {
+    if (const Mount* mount = sensor_mount(file)) {
+        if (std::abs((*mount)[0]) == 1) return (*mount)[0] > 0 ? 0 : 180;
+        if (std::abs((*mount)[1]) == 1) return (*mount)[1] > 0 ? 90 : 270;
+    }
+    const int quarter = (static_cast<int>(std::nearbyint(file.lens[0].angles[2] / 90)) % 4 + 4) % 4;
+    return quarter == 1 ? 90 : quarter == 2 ? 270 : quarter == 3 ? 270 : 180;
 }
 
 class Motion {

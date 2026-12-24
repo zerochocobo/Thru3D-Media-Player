@@ -24,7 +24,7 @@ func run() -> void:
 	check(app.photo.cache_each == 1, "New users default to one photo on each side")
 	menu.toggle(); menu._activate(11)
 	menu._activate(Menu.PHOTO_BROWSE_GROUP)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		var buttons: Array = menu._buttons.filter(func(b): return b.target in [Menu.PHOTO_CACHE_ONE, Menu.PHOTO_CACHE_TWO])
 		check(buttons.size() == 2 and buttons.all(func(b): return b.enabled), "Two direct buttons are present: " + language)

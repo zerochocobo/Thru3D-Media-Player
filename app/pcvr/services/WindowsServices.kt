@@ -42,7 +42,7 @@ private class Session {
         "web_events","web_resolve","web_status","web_cancel","web_open","web_opened","web_release" ->
             (web ?: WindowsWeb().also { web=it }).dispatch(q)
         "air_start","air_poll","air_stop" -> receiver.dispatch(q)
-        "subtitle_run","subtitle_poll","subtitle_cancel","subtitle_storage" ->
+        "subtitle_run","subtitle_poll","subtitle_uploaded","subtitle_cancel","subtitle_storage" ->
             (subtitles ?: WindowsSubtitles().also { subtitles=it }).dispatch(q)
         "library" -> (library ?: WindowsLibrary().also { library=it }).dispatch(q)
         "disc_image" -> (disc ?: WindowsDisc().also { disc=it }).dispatch(q)

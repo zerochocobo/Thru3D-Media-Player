@@ -340,7 +340,8 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	var refresh_card := false
 	if _gaussian and chosen == null:
 		var previous_summary: Dictionary = library.entries[id].summary.get(tier(), {})
-		refresh_card = bool(previous_summary.get("floor_spawn", false)) != _spawn_grounded
+		refresh_card = (bool(previous_summary.get("floor_spawn", false)) != _spawn_grounded
+			or bool(previous_summary.get("outside_spawn", false)) != (_layout.source == "outside"))
 	if not result.get("cached", false): library.note_summary(id, tier(), info)
 	app._update_background()
 	# A room's scene is not the viewer's: no card picture for it.
@@ -910,7 +911,7 @@ func _log_view() -> void:
 func _process(delta: float) -> void:
 	_take_downloads()
 	_log_view()
-	if _pending_thumbnail and _shown and _gaussian and _gaussian.multimesh and _gaussian.multimesh.visible_instance_count != 0:
+	if _pending_thumbnail and _shown and _gaussian and _gaussian.multimesh:
 		_pending_thumbnail = false
 		_capture_thumbnail(active_id, true)
 	if _shown: _fade(delta)
@@ -1012,17 +1013,16 @@ func thumbnail(id: String) -> Texture2D:
 ## (`retake`) when the viewer moves the entry point.
 func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	if DisplayServer.get_name() == "headless" or (not retake and FileAccess.file_exists(library.thumbnail_path(id))): return
-	# The raster waits for its first asynchronous depth sort before drawing.
-	# A scene opened behind a menu can also be hidden until the menu closes.
-	if _gaussian and (not _shown or _gaussian.multimesh.visible_instance_count == 0):
-		_pending_thumbnail = true
+	if not _shown:
+		if _gaussian: _pending_thumbnail = true
 		return
-	if not _shown: return
 	var scene := _root
-	for node in scene.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers |= THUMBNAIL_LAYER
-	var viewport := SubViewport.new()
+	var separate := _gaussian != null and not _gaussian.shared_model().is_empty()
+	var seen: Array = [] if separate else scene.find_children("*", "VisualInstance3D", true, false)
+	for node in seen: (node as VisualInstance3D).layers |= THUMBNAIL_LAYER
+	var viewport := preload("res://scripts/scene_import/scene_thumbnail.gd").new()
 	viewport.size = THUMBNAIL_SIZE
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.own_world_3d = separate
 	var camera := Camera3D.new()
 	camera.cull_mask = THUMBNAIL_LAYER
 	camera.fov = 80.0
@@ -1043,20 +1043,19 @@ func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	surroundings.ambient_light_color = Color.WHITE
 	camera.environment = surroundings
 	viewport.add_child(camera)
-	app.add_child(viewport)
+	add_child(viewport)
 	var eyes := EYE_HEIGHT
 	if _gaussian and not _spawn_grounded: eyes = 0.0
 	elif _spawn_grounded or library.entry(id) is Transform3D: eyes = eye_height(POSTURES[library.entry_pose(id) % POSTURES.size()])
 	# The scene may be raised for the viewer's posture; the picture is taken from the entry point itself.
 	camera.global_transform = _out(_spawn * Transform3D(Basis.IDENTITY, Vector3(0, eyes / size(), 0)))
 	camera.current = true
-	for frame in 3: await get_tree().process_frame
-	await RenderingServer.frame_post_draw
-	var image := viewport.get_texture().get_image()
-	viewport.queue_free()
-	if is_instance_valid(scene):
-		for node in scene.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
-	if image == null or image.is_empty() or not is_instance_valid(scene) or scene != _root: return
+	viewport.capture(_scene_card_ready.bind(id, weakref(scene), seen), _gaussian)
+
+func _scene_card_ready(image: Image, id: String, target: WeakRef, seen: Array) -> void:
+	for node in seen:
+		if is_instance_valid(node): (node as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
+	if image == null or image.is_empty() or not _root or target.get_ref() != _root: return
 	DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return
 	_thumbnails.erase(id)

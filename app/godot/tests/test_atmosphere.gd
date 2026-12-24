@@ -26,7 +26,7 @@ func _run() -> void:
 		check(Icons.PATHS.has(row.icon), "Theme icon exists", row.icon)
 		check(FileAccess.file_exists(Catalog.sound_path(row)) or ResourceLoader.exists(Catalog.sound_path(row)), "Theme recording exists", row.sound)
 		check(not row.layers.is_empty(), "Theme has particles", row.id)
-		for language in ["zh", "zh_Hant", "ja"]:
+		for language in I18n.translated_ids():
 			I18n.use(language)
 			check(I18n.t(row.label) != row.label, "%s translates %s" % [language, row.label])
 		for layer in row.layers:

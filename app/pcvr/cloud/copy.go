@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"golang.org/x/sys/windows"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,6 +67,9 @@ func transfer(ctx context.Context, p, driver, mount string, q obj) obj {
 		return nil
 	}
 	remote, folder := str(q, "remote"), str(q, "folder")
+	if str(q, "action") == "beside" {
+		folder = "beside" // looked up below
+	}
 	if !validPath(remote) || (remote == "/") != (folder == "") || ctx.Err() != nil {
 		return nil
 	}
@@ -80,6 +85,12 @@ func transfer(ctx context.Context, p, driver, mount string, q obj) obj {
 		}
 	}
 	action := str(q, "action")
+	if action == "beside" {
+		if owner != "" {
+			return nil
+		}
+		return beside(ctx, p, driver, mount, remote, q)
+	}
 	if action == "folders" {
 		offset := number(q, "offset")
 		if offset < 0 || offset > 2147483000 {
@@ -128,6 +139,85 @@ func transfer(ctx context.Context, p, driver, mount string, q obj) obj {
 		}
 	}
 	return obj{"done": len(files), "result": "copied"}
+}
+
+// Exactly one entry of this name in a folder, by a fresh listing.
+func only(ctx context.Context, p, mount, dir, folder, name string, isFolder bool) (obj, string) {
+	var found obj
+	size := int64(200)
+	if direct(p) {
+		size = 1000
+	}
+	for off, pages := int64(0), 0; off >= 0; pages++ {
+		if pages == 200 {
+			return nil, "large"
+		}
+		page := list(ctx, p, mount, dir, obj{"folder_id": folder, "offset": off, "page_size": size, "refresh": off == 0})
+		if page == nil {
+			return nil, "failed"
+		}
+		for _, item := range page["items"].([]obj) {
+			if str(item, "name") != name || (item["folder"] == true) != isFolder {
+				continue
+			}
+			if found != nil {
+				return nil, "moved"
+			}
+			found = item
+		}
+		off = number(page, "next_offset")
+	}
+	if found == nil {
+		return nil, "moved"
+	}
+	return found, ""
+}
+
+// Subtitles go into the folder of their film. Where that is comes from the drive now, not from a page listed
+// earlier, and the film has to be the one that was played. A name that is taken is never written over.
+func beside(ctx context.Context, p, driver, mount, film string, q obj) obj {
+	if film == "/" {
+		return nil
+	}
+	dir, folder := path.Dir(film), ""
+	if dir != "/" {
+		item, why := only(ctx, p, mount, path.Dir(dir), "", path.Base(dir), true)
+		if item == nil {
+			return obj{"result": why}
+		}
+		if folder = str(item, "id"); folder == "" {
+			return obj{"result": "folder"}
+		}
+	}
+	item, why := only(ctx, p, mount, dir, folder, path.Base(film), false)
+	if item == nil {
+		return obj{"result": why}
+	}
+	if n := number(q, "size"); n > 0 && n != number(item, "size") {
+		return obj{"result": "moved"}
+	}
+	text, e := base64.StdEncoding.DecodeString(str(q, "text"))
+	if e != nil || len(text) == 0 {
+		return nil
+	}
+	temp, e := os.MkdirTemp("", "thru3d-sub-")
+	if e != nil {
+		return nil
+	}
+	defer os.RemoveAll(temp)
+	if temp, e = filepath.EvalSymlinks(temp); e != nil {
+		return nil
+	}
+	local := filepath.Join(temp, "subtitle") // a drive takes names that Windows does not
+	if os.WriteFile(local, text, 0600) != nil {
+		return nil
+	}
+	info, e := os.Stat(local)
+	if e != nil {
+		return nil
+	}
+	return upload(ctx, obj{"mount": mount, "driver": driver, "path": dir, "folderID": folder, "owner": "", "name": str(q, "name"),
+		"size": info.Size(), "modified": info.ModTime().UnixMilli()}, local, nil)
 }
 
 func fileStamp(h windows.Handle) string {

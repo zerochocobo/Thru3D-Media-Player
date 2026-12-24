@@ -10,7 +10,7 @@ func _run() -> void:
 	var viewport := SubViewport.new(); viewport.size = Vector2i(1400, 1000); viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
 	var camera := Camera3D.new(); camera.fov = 65; viewport.add_child(camera)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		var menu := Menu.new(); camera.add_child(menu)
 		var platform := CloudTest.Platform.new(); menu.attach_platform(platform); menu.toggle()

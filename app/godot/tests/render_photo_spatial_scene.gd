@@ -121,7 +121,7 @@ func run() -> void:
 	photo.queue_free(); await process_frame
 	camera.position=Vector3(0,.26,1.2); camera.fov=60
 	viewport.size=Vector2i(1200,900)
-	for lang in ["en","zh","zh_Hant","ja"]:
+	for lang in preload("res://scripts/i18n.gd").ids():
 		Fixture.I18n.use(lang)
 		var menu:=Fixture.Menu.new(); viewport.add_child(menu)
 		menu.state_provider=func():return {"has_image":true,"geometry":0,"spatial_available":true,"spatial_requested":true,"spatial_ready":true,"count":1,"index":0}

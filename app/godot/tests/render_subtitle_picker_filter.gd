@@ -20,7 +20,7 @@ func run() -> void:
 	var camera := Camera3D.new(); camera.fov = 70; camera.position.y = 0.30; viewport.add_child(camera)
 	var host := Fixture.Host.new()
 	var browser := Library.new(); browser.platform = host; camera.add_child(browser); browser.set_process(false)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for mode in ["local", "empty", "cloud"]:
 			browser.visible = true

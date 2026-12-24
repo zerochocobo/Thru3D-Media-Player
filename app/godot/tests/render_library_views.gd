@@ -29,7 +29,7 @@ func run() -> void:
 		"cloud://drive/live": {"uri": "cloud://drive/live", "title": "Live concert — part two.mp4", "position_ms": 985000, "duration_ms": -1},
 		"file:///photo.jpg": {"uri": "file:///photo.jpg", "title": "京都 · 秋日の散歩.jpg", "kind": "image", "position_ms": 0, "duration_ms": -1}}
 	var raw := entries()
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for source_name in ["local", "smb", "dlna", "cloud", "server", "search", "recent"]:
 			menu.cloud_search.close(); menu.scroll = 0.0

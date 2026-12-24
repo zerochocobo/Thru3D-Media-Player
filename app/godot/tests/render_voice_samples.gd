@@ -16,7 +16,7 @@ func _run() -> void:
 	var sample: RefCounted = menu.voice_manager.sample
 	var layouts := 0
 	var failures := 0
-	for lang in ["zh", "zh_Hant", "ja", "en"]:
+	for lang in I18n.ids():
 		I18n.use(lang)
 		# Render the actual picker entered by Add voice, using synthetic local rows.
 		menu.position.z = -1.75

@@ -65,7 +65,7 @@ func _run() -> void:
 	check(not library.rows.filter(func(row): return row.get("key") == "video_auto_3d")[0].value, "Open library refreshes after the playback choice")
 	stored.load(main.settings_path)
 	check(not video.Auto3D.load_enabled(stored), "Disabled choice persists for startup")
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh(); library.refresh()
 		var labels := menu.find_children("*", "Label3D", true, false)
 		check(labels.any(func(label): return label.text == I18n.t(video.Auto3D.TITLE)), "Playback label is localized: " + language)

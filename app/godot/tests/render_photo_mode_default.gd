@@ -19,7 +19,7 @@ func run() -> void:
 		menu.state_provider = func(): return state
 		camera.add_child(menu); menu.set_process(false); menu.visible = true
 		menu.position.y = -.49; menu._mode_open = true
-		for language in ["zh","zh_Hant","ja","en"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			for projection in [0,2]:
 				for enabled in [false,true]:

@@ -34,7 +34,7 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -0.35; menu.toggle(); menu.set_process(false); menu._subtitle_open = true
 	var host := Test.Host.new()
 	var browser := Library.new(); browser.platform = host; camera.add_child(browser); browser.set_process(false); browser.visible = false
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.visible = true; browser.visible = false
 		state.subtitle_options = []; state.subtitle_track = 0; state.subtitle_browse_available = false
 		menu.refresh(); var before := panel_height(menu)

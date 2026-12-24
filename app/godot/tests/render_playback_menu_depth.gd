@@ -31,7 +31,7 @@ func run() -> void:
 	library.settings_provider = func(): return display_settings
 	library.setting_changed.connect(func(key, value): display_settings[key] = value)
 	library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.visible = true
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		display_settings.clear(); library.scroll = 0
 		library.settings_page = ""
 		I18n.use(language); library.refresh()

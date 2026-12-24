@@ -124,7 +124,11 @@ func receive(host, data: Dictionary) -> void:
 	worker = Thread.new()
 	var options := {}
 	if _detail: options = {"platform": host.platform, "path": host.portrait_model.file_path()}
-	if worker.start(build.bind(source, data.image, data.rect, _mask_path, Vector3(0,0,3), size, budget, options), Thread.PRIORITY_LOW) != OK:
+	var create := build.bind(source, data.image, data.rect, _mask_path, Vector3(0,0,3), size, budget, options)
+	var low := budget <= 120000
+	var job := func() -> Dictionary:
+		return preload("res://scripts/model_viewer/gaussian_native.gd").generated(create.call(), low)
+	if worker.start(job, Thread.PRIORITY_LOW) != OK:
 		worker = null
 		_fail(host, "worker")
 

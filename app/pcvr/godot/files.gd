@@ -5,11 +5,21 @@ const MUSIC := preload("res://scripts/background_audio_catalog.gd").EXTENSIONS
 const IMAGE_EXTENSIONS := preload("res://scripts/image_info.gd").EXTENSIONS
 const Scenes := preload("res://scripts/scene_import/scene_import_library.gd")
 const Props := preload("res://scripts/scene_import/scene_props_library.gd")
+const DecorStereo := preload("res://pcvr/decor_stereo.gd")
 const TEXT := preload("res://pcvr/captions.gd")
 const PAGE := 1000
 const PAGE_PREFIX := "pcvr-page://"
 var _latest := 0
 var _guard := Mutex.new()
+
+func photo_cache_usage() -> String:
+	return DecorStereo.usage()
+
+func clear_photo_cache() -> void:
+	DecorStereo.clear_cache()
+
+func clear_photo_preview_cache() -> void:
+	DecorStereo.clear_cache()
 
 # Optional shortcuts only. Windows resolves mounted SMB paths with the
 # current user's session. Do not probe servers or request/store passwords.
@@ -30,6 +40,10 @@ static func shortcuts(value: String) -> Array:
 			"removable": false, "can_delete": false, "can_rename": false})
 		if result.size() >= 32: break
 	return result
+
+## How the address of everything in a folder begins. Windows paths are encoded whole.
+static func below(uri: String) -> String:
+	return uri+"%2F" if uri.begins_with("file://") else uri.trim_suffix("/")+"/"
 
 static func media_kind(name: String) -> String:
 	var ext := name.get_extension().to_lower()
@@ -126,6 +140,7 @@ func _folder(id: int, key: String, subtitle: bool) -> void:
 			name = dir.get_next()
 		dir.list_dir_end()
 		if not _obsolete(id):
+			if not subtitle: rows = preload("res://pcvr/recording.gd").leave_out(rows)
 			rows.sort_custom(func(a, b):
 				if a.container != b.container: return a.container
 				return str(a.title).naturalnocasecmp_to(str(b.title)) < 0)
@@ -133,6 +148,10 @@ func _folder(id: int, key: String, subtitle: bool) -> void:
 			var storage = ClassDB.instantiate("PcvrStorage") if ClassDB.class_exists("PcvrStorage") else null
 			for row in result.entries:
 				if _obsolete(id): break
+				if row.container and storage and not subtitle:
+					row.delete_uri = video_uri(row.id)
+					row._stamp = storage.folder_stamp(row.id)
+					row.can_delete = not row._stamp.is_empty()
 				if not row.container:
 					row.size = maxi(0, FileAccess.get_size(row.id))
 					row.modified = FileAccess.get_modified_time(row.id) * 1000

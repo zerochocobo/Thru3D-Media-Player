@@ -82,6 +82,93 @@ const AHEAD_MS := 180.0
 var held := false
 var stale_at := 0
 
+# A graphics card takes seconds to get a model ready, and a minute when the computer is busy. The processor
+# stands in from the third second, so the effect does not wait for it.
+const STANDIN_MS := 3000
+# Switching the effect off and on, or the next film, finds the model still loaded.
+const REST_MS := 180000
+const SEEN := "user://pcvr-models.cfg"
+var standin: RefCounted
+var settled := false # something has been shown since the effect was switched on
+var _standin_failed := false
+var _told := 0
+var _rest_until := 0
+
+func _live() -> RefCounted: return standin if standin else worker
+
+static func _graphics() -> String:
+	return RenderingServer.get_video_adapter_name()+" "+RenderingServer.get_video_adapter_api_version()
+
+## The driver keeps what it compiled. Only the first start on this card and driver takes long.
+static func seen(model: String) -> bool:
+	var file := ConfigFile.new()
+	return file.load(SEEN)==OK and str(file.get_value("ready",model,""))==_graphics()
+
+func _dismiss() -> void:
+	if standin: standin.stop()
+	standin = null
+	worker.patient = false
+	_run = 0.0
+
+func _answer() -> Dictionary:
+	var result: Dictionary = worker.poll()
+	var pid := int(worker.child.get("pid",0))
+	if worker.verified and pid!=_told:
+		_told = pid
+		preload("res://scripts/diagnostic_log.gd").record("pcvr_model_ready",{"model":worker.mode,"backend":str(worker.backend).to_lower(),
+			"wait_ms":Time.get_ticks_msec()-worker.started,"stand_in":standin!=null})
+		if worker.backend=="DirectML" and not seen(worker.mode):
+			var file := ConfigFile.new()
+			file.load(SEEN)
+			file.set_value("ready",worker.mode,_graphics())
+			file.save(SEEN)
+	if not standin:
+		if mask_only or _standin_failed or worker.verified or worker.cpu or not worker.busy() \
+				or Time.get_ticks_msec()-worker.submitted<STANDIN_MS: return result
+		standin = Inference.new()
+		standin.force_cpu = true
+		worker.patient = true
+		last = -1
+		return {}
+	if worker.verified: # What it just answered is about a picture of seconds ago.
+		_dismiss()
+		last = -1
+		return {}
+	if worker.cpu:
+		var given_up := worker
+		worker = standin
+		standin = null
+		worker.take_over()
+		given_up.stop()
+		return worker.poll()
+	result = standin.poll()
+	if result.has("error"):
+		_dismiss()
+		worker.patient = false
+		_standin_failed = true
+		return {}
+	return result
+
+## Every frame. Without the effect the model stays loaded for a while, then its process goes.
+func rest(wanted: bool) -> void:
+	if wanted or worker.child.is_empty():
+		_rest_until = 0
+		if not wanted and not worker.mode.is_empty(): worker.stop() # The graphics card gets another try next time.
+		return
+	var now := Time.get_ticks_msec()
+	if _rest_until==0: _rest_until = now+REST_MS
+	if worker.busy(): worker.poll()
+	elif now>=_rest_until: worker.stop()
+
+func stop() -> void:
+	_dismiss()
+	worker.stop()
+
+# The processor's answers come later than a graphics card's. A relief from a second ago beats none.
+# An outline that old no longer fits the person.
+func _late() -> int: return 400 if _live().backend!="CPU" else 1200 if active=="depth" else 600
+func _stale() -> int: return 500 if _live().backend!="CPU" else _late()+800
+
 func _forget_ahead() -> void:
 	ready.clear()
 	_asked = 0
@@ -98,12 +185,12 @@ func _ask_ahead(owner: Node, size: Vector2i, now: int) -> bool:
 	if not owner.requested_play or shown<0 or held or _run>AHEAD_MS or now<_plain_until or not _source.get_meta("pcvr_gpu",false) or _source.get_meta("pcvr_dolby",false):
 		_forget_ahead()
 		return false
-	if _asked==0 and now>=(maxi(next,worker.submitted+int(_run)) if _taken() else next)-ASK_MS:
+	if _asked==0 and now>=(maxi(next,_live().submitted+int(_run)) if _taken() else next)-ASK_MS:
 		_asked = now
 		_source.set_meta("pcvr_want_%d"%int(mask_only),Vector4i(size.x*(2 if layout>0 else 1),size.y,layout,roundi(lead)))
 	return true
 
-func _taken() -> bool: return worker.busy() if _run>PAIR_MS else worker.full()
+func _taken() -> bool: return _live().busy() if _run>PAIR_MS else _live().full()
 
 func hold(owner: Node) -> void:
 	_forget_ahead()
@@ -119,6 +206,7 @@ func hold(owner: Node) -> void:
 	held = true
 	if target: target.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	worker.invalidate()
+	if standin: standin.invalidate()
 
 func cancel_sample() -> void:
 	_forget_ahead()
@@ -148,8 +236,11 @@ func reset_matte(owner: Node) -> void:
 		owner.material.set_shader_parameter("pc_warped_matte",false)
 	owner.alpha_enabled = false
 
+var sweep := preload("res://pcvr/depth_sweep_view.gd").new()
+
 func clear(owner: Node, release := false) -> void:
 	cancel_sample()
+	sweep.end()
 	if mask_worker:
 		mask_worker.clear(owner,true)
 		mask_worker = null
@@ -174,9 +265,13 @@ func clear(owner: Node, release := false) -> void:
 		if is_instance_valid(target): target.queue_free()
 		target = null
 		sampler = null
-		worker.stop()
 		active = ""
-	else: worker.invalidate()
+		settled = false
+		_standin_failed = false
+		_dismiss()
+		if mask_only: worker.stop()
+	worker.invalidate()
+	if standin: standin.invalidate()
 
 func _sampled(token: int, pts: int) -> void:
 	if token != generation: return
@@ -191,7 +286,8 @@ func _sampled(token: int, pts: int) -> void:
 
 func _send(data: PackedByteArray, pts: int) -> void:
 	var step := clampi(roundi(float(pts-last)/16.667),1,60) if last>=0 else 1
-	if not worker.send(active,data,(step<<8) | (2 if layout>0 else 0) | depth_flags,pts,true):
+	_live().after = pair.ahead() if active=="depth" else Callable()
+	if not _live().send(active,data,(step<<8) | (2 if layout>0 else 0) | depth_flags,pts,true):
 		failed = true
 	last = pts
 
@@ -210,6 +306,7 @@ func _depth_frame(owner: Node, pts: int, size: Vector2i) -> void:
 	params.trim = owner.BlackBars.turned(owner.BlackBars.mirrored(owner._trim,owner.active_mirror()),
 		int(owner.media.last_pair.get("rotation_degrees",0)))
 	if not pair.render(owner._desktop_texture,raw,params,pts): return
+	if not owner.depth_enabled: sweep.begin(owner)
 	var warped := pair.output!=null
 	owner.material.set_shader_parameter("pc_warped_matte",warped and matte!=null)
 	if matte: owner.material.set_shader_parameter("alpha_texture",pair.output if warped else matte)
@@ -250,20 +347,22 @@ func tick(owner: Node, pts: int) -> void:
 		mask_worker.matte_size = matte_size
 		mask_worker.tick(owner,pts)
 	worker.force_cpu = depth_cpu if depth else matte_cpu
+	if not worker.keeps(wanted): stop()
 	var size := Vector2i(512,288) if depth else Vector2i.ONE*matte_size
-	var result := worker.poll()
+	var result := _answer()
 	if result.has("data"): _run = lerpf(_run,minf(result.took,400.0),0.2)
 	if not depth and _side!=matte_size:
 		_side = matte_size
 		last = -1 # A paused picture gets its new mask too.
 		result = {}
-		worker.invalidate()
+		_live().invalidate()
 		_forget_ahead()
 	if result.has("data") and not fallback_shown and worker.backend=="CPU" and not worker.force_cpu:
 		fallback_shown = true
 		owner.pc_model_message("Using CPU")
 	if failed or result.has("error") or (result.has("data") and result.data.size()!=2*size.x*size.y):
 		clear(owner,true)
+		stop()
 		if depth:
 			owner.depth_requested = false
 			owner.auto_depth = false
@@ -285,9 +384,10 @@ func tick(owner: Node, pts: int) -> void:
 	# A picture lasts longer than a refresh: what belongs to one that is due within half of it is due as well.
 	while not ready.is_empty() and int(ready[0].pts)<=pts+4: result = ready.pop_front()
 	if result.has("data"):
-		if absi(pts-int(result.pts)) <= (400 if owner.requested_play else 40):
+		if absi(pts-int(result.pts)) <= (_late() if owner.requested_play else 40):
 			if depth:
 				raw = result.data
+				pair.made = result
 				pair.revision += 1
 				_depth_frame(owner,pts,size)
 			else:
@@ -302,14 +402,15 @@ func tick(owner: Node, pts: int) -> void:
 			completed += 1
 			var first := shown < 0
 			shown = result.pts
+			settled = true
 			held = false
 			stale_at = 0
 			if first: owner.changed.emit()
 		else:
-			worker.invalidate()
+			_live().invalidate()
 			last = -1
 	var now := Time.get_ticks_msec()
-	if held or (shown>=0 and pts-shown>500):
+	if held or (shown>=0 and pts-shown>_stale()):
 		if stale_at==0: stale_at = now
 		if now-stale_at>HOLD_MS:
 			clear(owner)
@@ -318,7 +419,7 @@ func tick(owner: Node, pts: int) -> void:
 	else: stale_at = 0
 	if depth and not held: _depth_frame(owner,pts,size)
 	var ahead := _ask_ahead(owner,size,now)
-	if (_taken() if ahead else worker.busy()) or scheduled or now<next or (pts==last and not ahead): return
+	if (_taken() if ahead else _live().busy()) or scheduled or now<next or (pts==last and not ahead): return
 	var copy: Dictionary = _source.get_meta("pcvr_ahead_%d"%int(mask_only),{}) if ahead else {}
 	if ahead and copy.is_empty() and now-_asked<100: return
 	if ahead and copy.is_empty() and pts==last: # The film ended or waits for data, and this picture has been asked about.
@@ -332,7 +433,7 @@ func tick(owner: Node, pts: int) -> void:
 		_forget_ahead() # asked for before the size or the layout changed
 		return
 	_asked = 0
-	var gap := maxi(80 if worker.backend == "CPU" else 0,33 if depth else matte_interval)
+	var gap := maxi(80 if _live().backend == "CPU" else 0,33 if depth else matte_interval)
 	next = maxi(next+gap,now+gap/2) # On average: a wait rounded up to the next refresh is made up for.
 	if not copy.is_empty():
 		_plain_ms = 1000

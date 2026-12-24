@@ -69,6 +69,7 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	patch.viewport.get_texture().get_image().save_png(output.path_join("horizontal.png"))
 	check(patch.label.visible and not patch.vertical_text.visible, "Direction switch replaces same cue immediately")
+	await _check_long_horizontal(patch, caption, material, output)
 	# Recolor the same cue without waiting for a new subtitle event in either orientation.
 	caption.text = "田田\nABC"
 	for vertical in [false, true]:
@@ -110,6 +111,34 @@ func _run() -> void:
 	for failure in failures: push_error(failure)
 	print("Vertical subtitle render checks=", checks, " failures=", failures.size())
 	quit(0 if failures.is_empty() else 1)
+
+func _check_long_horizontal(patch: Patch, caption: Label3D, material: ShaderMaterial, output: String) -> void:
+	for sample in [
+		["large", "田".repeat(63), 2.0, false],
+		["bilingual", "田".repeat(128) + "\n" + "A long subtitle with several words. ".repeat(10), 1.0, true],
+		["multiline", "田田\n".repeat(10), 2.0, true],
+	]:
+		var first: Image
+		for last in ["田", "十"]:
+			caption.text = sample[1] + last
+			patch.update_patch(caption, material, Basis(), 5, false, sample[2], Style.DEFAULT,
+				Transform3D.IDENTITY, Vector3.ZERO, 1.0, sample[3])
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var image := patch.viewport.get_texture().get_image()
+			if not first:
+				first = image
+				image.save_png(output.path_join("horizontal_%s.png" % sample[0]))
+				check(patch.label.text == caption.text and patch.label.get_line_count() == patch.label.get_visible_line_count(),
+					"All horizontal lines visible: " + sample[0])
+				check(Rect2(Vector2.ZERO, Vector2(patch.viewport.size)).encloses(patch.label.get_global_rect()),
+					"Wrapped label fits the projection: " + sample[0])
+			else:
+				check(first.get_data() != image.get_data(), "Last glyph changes the rendered pixels: " + sample[0])
+	caption.text = "田田"
+	patch.update_patch(caption, material, Basis(), 5, false, 2.0)
+	check(patch.label.scale == Vector2.ONE and patch.label.get_theme_font_size("font_size") == 80,
+		"Next short cue restores the requested size")
 
 func close_color(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) < 0.04 and absf(a.g - b.g) < 0.04 and absf(a.b - b.b) < 0.04

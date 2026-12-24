@@ -6,6 +6,77 @@ func check(value: bool,message: String) -> void:
 	checks+=1
 	if not value: failures.append(message); printerr(message)
 func _initialize() -> void: _run.call_deferred()
+
+func check_decor_poll(main: Node) -> void:
+	var menu: Node = main.scenery_menu
+	var provider: Callable = menu.state_provider
+	var poll: Callable = menu.decor_poll
+	var sample: Dictionary = main.scenery.snapshot("global")
+	var live: Dictionary = poll.call()
+	check(live.size() == 3 and live.scene_decor.rows.is_empty() and menu._decor_activity(live) == menu._decor_activity(sample),
+		"Decoration polling omits the catalog and unrelated state while retaining the page key")
+	var full: Dictionary = main._library_settings()
+	var expected: Dictionary = main._scenery_settings()
+	for key in expected:
+		check(full.get(key) == expected[key] and sample.get(key) == expected[key], "Scene setting is shared: " + str(key))
+	check(full.has("refresh_rates") and full.has("voice_manager") and not sample.has("refresh_rates")
+		and not sample.has("alpha_cold"), "Scene polling does not enumerate unrelated display modes or models")
+	var reads := [0]
+	menu.state_provider = func(_mode: String) -> Dictionary:
+		reads[0] += 1
+		return sample.duplicate(true)
+	var polls := [0]
+	menu.decor_poll = func() -> Dictionary:
+		polls[0] += 1
+		var costs: Dictionary = sample.scene_decor.duplicate(true)
+		costs.rows = []
+		return {"scene_decor": costs, "scene_locked": sample.scene_locked, "photo_active": sample.photo_active}
+	# Exercise the real layout, including the case with no visible splats.
+	sample.scene_decor = {"available": true, "rows": [], "out": 2, "load": {"total": 0, "splats": 100000}}
+	menu.open("global")
+	menu.show_decor()
+	var label: Label3D = menu._decor_load
+	var first: Node3D = menu._buttons[0].node
+	var old_text := label.text
+	var changes := [0]
+	var changed := func(nodes: Array) -> void:
+		if nodes.has(label): changes[0] += 1
+	menu.composition_nodes_changed.connect(changed)
+	for count in [140000, 140001, 0]:
+		sample.scene_decor.load.splats = count
+		var before := int(reads[0])
+		menu._process(.26)
+		check(int(reads[0]) == before and menu._decor_load == label and menu._buttons[0].node == first,
+			"Only the splat count changes on a head turn")
+		check(int(menu._state.scene_decor.load.splats) == count, "Drawn count follows the view")
+		if count == 140000: check(label.text != old_text, "The new count reaches the existing label")
+	check(changes[0] == 2 and polls[0] == 3, "Only formatted count changes repaint a text node")
+	menu.composition_nodes_changed.disconnect(changed)
+	sample.scene_decor.out = 3
+	var previous := int(reads[0])
+	menu._process(.26)
+	check(int(reads[0]) == previous + 1 and menu._state.scene_decor.out == 3 and menu._decor_load != label,
+		"A changed placement still refreshes the page from a single snapshot")
+	for update in [{"card_revision": 1}, {"shots": 1}, {"busy": true, "progress": .25},
+			{"progress": .6}, {"busy": false, "progress": .0}]:
+		sample.scene_decor.merge(update, true)
+		previous = reads[0]
+		menu._process(.26)
+		check(reads[0] == previous + 1, "A change to cards, thumbnails or progress refreshes the list")
+	sample.scene_locked = not sample.scene_locked
+	menu._process(.26)
+	check(menu._state.scene_locked == sample.scene_locked, "Changing the shared room lock updates the controls")
+	sample.scene_decor.notice = {"text": "Too many models out at once"}
+	menu._process(.26)
+	check(menu.modal == "decor_notice", "A notice still opens on a steady decoration page")
+	previous = polls[0]
+	sample.scene_decor.notice.clear()
+	menu._process(.26)
+	check(menu.modal.is_empty() and previous == polls[0], "A modal refreshes the full state")
+	menu.dismiss()
+	menu.state_provider = provider
+	menu.decor_poll = poll
+
 func wait_for(controller: Node) -> void:
 	var deadline:=Time.get_ticks_msec()+20000
 	while (controller.library.busy or not controller._pending.is_empty() or not controller._delete.is_empty()) and Time.get_ticks_msec()<deadline: await process_frame
@@ -295,6 +366,7 @@ func _run() -> void:
 	check(main.scenery_menu.builtin_page == 1 and not scenery.show_builtin_notice(main.video_menu),
 		"After acknowledgement the current scene opens on its own page again")
 	main.scenery_menu.dismiss()
+	check_decor_poll(main)
 	var source:=directory.path_join("pano.png")
 	var image:=Image.create(128,64,false,Image.FORMAT_RGB8); image.fill(Color(.2,.3,.5)); image.save_png(source)
 	scenery.library.import_source({"path":source,"geometry":3},"Test panorama")

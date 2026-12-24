@@ -20,11 +20,12 @@ import org.codelibs.jcifs.smb.context.BaseContext
 /** A computer name can stand for several addresses: IPv6 ones, virtual adapters, stale records. JCIFS tries
  * them one after another, a whole connect timeout each (TRUYX4PC: eight dead ones, 40 s, long after the menu
  * gave up at 25 s, and every refresh began again at the first). Knock on all of them together and hand JCIFS
- * only those that answered. An IP address, or a name with one address, goes through untouched.
+ * only those that answered. An IP address, or a name with one address, goes through untouched, except the
+ * address of a server that [home] follows when it moves.
  *
  * Log lines carry counts, address kinds and times, never a name or an address. */
 internal class SmbNames(private val base: NameServiceClient, server: String, private val timeoutMs: Int,
-    private val preview: Boolean = false,
+    private val preview: Boolean = false, private val home: SmbHome? = null,
     private val connect: (Socket, InetAddress, Int, Int) -> Unit = { socket, address, port, ms -> socket.connect(InetSocketAddress(address, port), ms) },
 ) : NameServiceClient by base {
     /** The saved server's own name led nowhere: not found, or none of its addresses answered. */
@@ -38,6 +39,7 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
     @Volatile private var chosen: Chosen? = null
 
     override fun getAllByName(name: String, possibleNTDomainOrWorkgroup: Boolean): Array<Address> {
+        if (home?.owns(name) == true) home.address(preview).let { if (it != name) return base.getAllByName(it, possibleNTDomainOrWorkgroup) }
         chosen?.takeIf { it.name == name && elapsed(it.at) < KEEP_MS }?.let { return it.addresses.copyOf() }
         val own = name.equals(host, true)
         val started = System.nanoTime()
@@ -134,7 +136,8 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
         private const val KEEP_MS = 30_000L
         private val lastGood = ConcurrentHashMap<String, String>()
 
-        fun context(configuration: Configuration, server: String, preview: Boolean): BaseContext = NamedContext(configuration, server, preview)
+        fun context(configuration: Configuration, server: String, preview: Boolean, home: SmbHome? = null): BaseContext =
+            NamedContext(configuration, server, preview, home)
 
         private fun elapsed(since: Long) = (System.nanoTime() - since) / 1_000_000
 
@@ -164,9 +167,9 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
     }
 
     /** JCIFS asks its context for the name service on every new connection. */
-    private class NamedContext(configuration: Configuration, server: String, preview: Boolean) : BaseContext(configuration) {
+    private class NamedContext(configuration: Configuration, server: String, preview: Boolean, home: SmbHome?) : BaseContext(configuration) {
         // Null while BaseContext's own constructor runs.
-        private val names: NameServiceClient? = SmbNames(super.getNameServiceClient(), server, configuration.connTimeout, preview)
+        private val names: NameServiceClient? = SmbNames(super.getNameServiceClient(), server, configuration.connTimeout, preview, home)
         override fun getNameServiceClient(): NameServiceClient? = names ?: super.getNameServiceClient()
     }
 }

@@ -75,7 +75,7 @@ func _run() -> void:
 	panel.tick(0.3); panel.tick(0.3)
 	check(platform.frame_calls == 0, "Gecko never enters the old JPEG polling path")
 	check(menu._backdrop.material_override.get_shader_parameter("surface_color").a == 0.0, "Login leaves the native webpage visible through its chrome")
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language); menu.refresh()
 		var buttons: Array = menu._buttons.filter(func(b): return b.target != Accounts.WEB)
 		for i in buttons.size():

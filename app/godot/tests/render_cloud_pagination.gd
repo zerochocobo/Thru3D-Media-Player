@@ -29,7 +29,7 @@ func _run() -> void:
 	platform.respond(1)
 	menu._choose(menu.rows[0])
 	platform.respond(2, 10001)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for state in ["first", "middle", "error", "last"]:
 			menu._cloud_page = 0 if state == "first" else (208 if state == "last" else 100)

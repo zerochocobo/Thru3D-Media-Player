@@ -66,7 +66,7 @@ func run() -> void:
 	video.listening.set_option("listening_enabled", false); menu.refresh_values()
 	check(not menu._status.visible, "Closing listening in its menu immediately clears preparation feedback")
 	video.platform = previous_platform; video.media.playback = {}; menu.dismiss()
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for uri in ["smb://fixture/Share/movie.mp4", "http://127.0.0.1/dlna/movie", "cloud://fixture/movie.mp4", "medialib://fixture/movie"]:
 			video.local_uri = uri
@@ -76,7 +76,7 @@ func run() -> void:
 			check(overlay.text.contains("2.3 MB/s") and not fps.visible, "Real transfer rate remains visible with FPS disabled")
 			video.media.playback = {}; video.changed.emit()
 			check(not overlay.visible and overlay.text.is_empty() and not menu.visible, "Recovery clears feedback and preserves hidden controls")
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		video.media.playback = {"narration": {"startup_hold": true}}
 		video.changed.emit()

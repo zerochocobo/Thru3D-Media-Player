@@ -30,7 +30,7 @@ func _initialize() -> void:
 	check(Narration.display_status({"state":"speaking","timeline_indexing":true})=="subtitle_loading","Whole-track extraction remains visible while speech plays")
 	check(Narration.progress_percent({"state":"speaking","timeline_indexing":true,"timeline_index_fraction":.57})==50,"Subtitle index reports covered timeline progress")
 	check(Narration.progress_percent({"state":"ready","startup_hold":true,"buffer_goal_seconds":16,"buffered_seconds":99}) == 100, "Progress is bounded")
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for stage in ["verifying", "model_loading", "preparing", "preview_buffering", "subtitle_loading", "ready", "speaking"]:
 			var label := Narration.status_label(stage)

@@ -1,4 +1,5 @@
 #include "pcvr_io.h"
+#include "pcvr_feed.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
@@ -46,6 +47,7 @@ using std::wstring;
 
 #include "pcvr_fill.h"
 #include "pcvr_page.h"
+#include "pcvr_focus.h"
 
 void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("bitmap_file","path"),&PcvrStorage::bitmap_file);
@@ -55,7 +57,19 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("page_stage","pixels","width","height"),&PcvrStorage::page_stage);
     ClassDB::bind_method(D_METHOD("page_drop","slot"),&PcvrStorage::page_drop);
     ClassDB::bind_method(D_METHOD("page_present","texture","slot","width","height"),&PcvrStorage::page_present);
+    ClassDB::bind_method(D_METHOD("page_join"),&PcvrStorage::page_join);
+    ClassDB::bind_method(D_METHOD("browser_share","shown","now"),&PcvrStorage::browser_share);
+    ClassDB::bind_method(D_METHOD("page_show","texture","ticket","width","height"),&PcvrStorage::page_show);
+    ClassDB::bind_method(D_METHOD("page_collect"),&PcvrStorage::page_collect);
+    ClassDB::bind_method(D_METHOD("page_held"),&PcvrStorage::page_held);
+    ClassDB::bind_method(D_METHOD("page_pixels","texture","area"),&PcvrStorage::page_pixels);
+    ClassDB::bind_method(D_METHOD("read_begin","texture","area"),&PcvrStorage::read_begin);
+    ClassDB::bind_method(D_METHOD("read_take"),&PcvrStorage::read_take);
+    ClassDB::bind_method(D_METHOD("match_eyes","pixels","width","height"),&PcvrStorage::match_eyes);
     ClassDB::bind_method(D_METHOD("recycle_file","path","expected"),&PcvrStorage::recycle_file);
+    ClassDB::bind_method(D_METHOD("folder_stamp","path"),&PcvrStorage::folder_stamp);
+    ClassDB::bind_method(D_METHOD("folder_plan","path","expected","bin"),&PcvrStorage::folder_plan);
+    ClassDB::bind_method(D_METHOD("delete_folder","path","expected","plan"),&PcvrStorage::delete_folder);
     ClassDB::bind_method(D_METHOD("limit_depth", "raw", "params"), &PcvrStorage::limit_depth);
     ClassDB::bind_method(D_METHOD("layered_pair", "src", "dest", "raw", "params"), &PcvrStorage::layered_pair);
     ClassDB::bind_method(D_METHOD("release_pair"), &PcvrStorage::release_pair);
@@ -276,7 +290,11 @@ String PcvrStorage::file_stamp(String path) {
     return stamp;
 }
 
-// Keep the movie open during export. Only a new sibling SRT can be created.
+static bool same_path(const wstring &a, const wstring &b);
+static wstring expanded_path(String path);
+
+// Keep the movie open during export. Only a new sibling SRT can be created,
+// on this PC or in the shared folder the caller named.
 String PcvrStorage::save_subtitle(String path, String stamp, String language, PackedByteArray data) {
     auto lang = wide(language);
     if (lang.empty() || lang.size() > 20 || lang.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != wstring::npos ||
@@ -288,8 +306,9 @@ String PcvrStorage::save_subtitle(String path, String stamp, String language, Pa
     auto full = canonical_path(movie);
     size_t dot = full.find_last_of(L'.');
     String result = "export_changed";
-    if (file_identity(movie) == stamp && full.size() > 7 && full[5] == L':' &&
-            GetDriveTypeW(full.substr(4, 3).c_str()) != DRIVE_REMOTE &&
+    if (file_identity(movie) == stamp && full.size() > 7 &&
+            (path.begins_with("//") ? same_path(full, expanded_path(path)) :
+                full[5] == L':' && GetDriveTypeW(full.substr(4, 3).c_str()) != DRIVE_REMOTE) &&
             dot != wstring::npos && dot > full.find_last_of(L'\\')) {
         auto target = full.substr(0, dot + 1) + lang + L".srt";
         HANDLE out = CreateFileW(target.c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
@@ -378,6 +397,7 @@ bool PcvrStorage::move_file(String path, String expected, String directory, Stri
     return moved;
 }
 
+#include "pcvr_tree.h"
 #include "pcvr_recycle.h"
 
 // A confirmed single SMB file, never a directory, local path or wildcard.
@@ -464,10 +484,13 @@ struct PcvrReader::Impl {
     bool endless = false;
     bool page = false;
     String refusal; // the cloud core's own word for a refused read
+    std::shared_ptr<PcvrFeed::State> feed;
     // The reader may be told to stop while it waits inside WinHTTP. Closing the
     // request from outside is the documented way to end a synchronous call.
     std::mutex handles;
     std::atomic<int> halted{0};
+    static constexpr int OPENING_BUSY_MS = 15000; // the player gives an address 25 s
+    std::chrono::steady_clock::time_point busy_since{};
 
     void drop() {
         std::lock_guard<std::mutex> guard(handles);
@@ -475,6 +498,10 @@ struct PcvrReader::Impl {
     }
 
     Impl(String url, String fields, String proxy) {
+        if (url.begins_with(PcvrFeed::SCHEME)) {
+            feed = PcvrFeed::find(url);
+            return;
+        }
         const auto route = wide(proxy); // Already selected for this URL by shared ProxyPolicy.
         if (!route.empty() && (route.size()>300 || route.find_first_of(L";/@= \t\r\n")!=wstring::npos)) return;
         session.reset(WinHttpOpen(L"Thru3D PCVR", route.empty() ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
@@ -555,10 +582,29 @@ struct PcvrReader::Impl {
     }
 
     bool range() {
-        if (ask()) return true;
+        if (patiently()) return true;
         // The place it was sent to may be an expired link. Ask for a new one.
         if (halted || here == first) return false;
-        return go(first, first_headers) && ask();
+        return go(first, first_headers) && patiently();
+    }
+
+    // A drive that counts the films just left for some seconds more refuses until it forgets them.
+    // Six growing waits for any read, then a steady pace while the film has not opened yet.
+    bool patiently() {
+        for (int tries = 0;; ++tries) {
+            if (ask()) return true;
+            if ((code != 403 && code != 429 && code != 503) || refusal != String("cdn_connections_limited")) return false;
+            const bool opening = length < 0 && !endless;
+            const auto now = std::chrono::steady_clock::now();
+            if (busy_since == std::chrono::steady_clock::time_point{}) busy_since = now;
+            const int pause = tries < 6 ? 250 * (tries + 1) : opening ? 2000 : 0;
+            if (!pause || (opening && now - busy_since > std::chrono::milliseconds(OPENING_BUSY_MS - pause))) return false;
+            drop();
+            for (int waited = 0; waited < pause; waited += 50) {
+                if (halted) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
     }
 
     bool skip(int64_t count) {
@@ -612,8 +658,14 @@ struct PcvrReader::Impl {
 PcvrReader::PcvrReader(String url, String headers, String proxy) : state(new Impl(url, headers, proxy)) {}
 PcvrReader::~PcvrReader() = default;
 
+bool PcvrReader::live() const { return state->feed && state->feed->live(); }
+bool PcvrReader::waiting() const { return state->feed && state->feed->waiting(); }
+void PcvrReader::go_on() { if (state->feed) state->feed->go_on(); }
+void PcvrReader::settle() { if (state->feed) state->feed->settle(); }
+
 int PcvrReader::read(uint8_t *buffer, int count) {
     auto &s = *state;
+    if (s.feed) return s.feed->read(buffer, count);
     if (s.length >= 0 && s.cursor >= s.length) return AVERROR_EOF;
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!s.request.ptr && !s.range()) {
@@ -635,6 +687,7 @@ int PcvrReader::read(uint8_t *buffer, int count) {
 }
 
 void PcvrReader::interrupt(bool for_good) {
+    if (for_good && state->feed) state->feed->end(true);
     if (for_good) state->halted = 2;
     else if (!state->halted) state->halted = 1;
     state->drop();
@@ -652,6 +705,7 @@ void PcvrReader::resume() {
 int64_t PcvrReader::seek(int64_t offset, int whence) {
     auto &s = *state;
     whence &= ~AVSEEK_FORCE;
+    if (s.feed) return AVERROR(ENOSYS);
     if (s.length < 0 && !s.endless && !s.range()) {
         s.drop();
         return AVERROR(EIO);
@@ -751,4 +805,86 @@ Dictionary PcvrStorage::detect_encoding(PackedByteArray sample) {
     }
     close(detector);
     return out;
+}
+
+void PcvrSource::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("open", "url", "headers", "proxy"), &PcvrSource::open);
+    ClassDB::bind_method(D_METHOD("size"), &PcvrSource::size);
+    ClassDB::bind_method(D_METHOD("read", "offset", "count"), &PcvrSource::read);
+    ClassDB::bind_method(D_METHOD("failure"), &PcvrSource::failure);
+    ClassDB::bind_method(D_METHOD("close"), &PcvrSource::close);
+}
+
+bool PcvrSource::open(String url, String headers, String proxy) {
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        if (closed) return false;
+        reader.reset(new PcvrReader(url, headers, proxy));
+    }
+    length = reader->seek(0, AVSEEK_SIZE);
+    return length > 0;
+}
+
+const PcvrSource::Block *PcvrSource::block(int64_t at) {
+    Block *oldest = nullptr;
+    for (auto &b : blocks) {
+        if (b.at == at) { b.used = ++turn; return &b; }
+        if (!oldest || b.used < oldest->used) oldest = &b;
+    }
+    const int64_t count = std::min<int64_t>(BLOCK, length - at);
+    PackedByteArray data;
+    data.resize(count);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        for (int waited = 0; waited < 300 * attempt; waited += 50) {
+            {
+                std::lock_guard<std::mutex> lock(gate);
+                if (closed) return nullptr;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        int64_t have = 0;
+        if (reader->seek(at, SEEK_SET) != at) have = -1;
+        while (have >= 0 && have < count) {
+            const int got = reader->read(data.ptrw() + have, int(count - have));
+            if (got == AVERROR_EXIT) return nullptr;
+            if (got <= 0) break;
+            have += got;
+        }
+        if (have == count) {
+            if (blocks.size() < KEPT) { blocks.emplace_back(); oldest = &blocks.back(); }
+            *oldest = { at, ++turn, data };
+            return oldest;
+        }
+        const int status = reader->status();
+        if (status >= 400 && status < 500 && status != 408 && status != 429) break;
+    }
+    return nullptr;
+}
+
+PackedByteArray PcvrSource::read(int64_t offset, int64_t count) {
+    PackedByteArray result;
+    if (!reader || offset < 0 || count <= 0 || count > 4 * 1024 * 1024 || offset > length - count) return result;
+    result.resize(count);
+    for (int64_t done = 0; done < count;) {
+        const int64_t at = (offset + done) / BLOCK * BLOCK;
+        const Block *b = block(at);
+        if (!b) return PackedByteArray();
+        const int64_t from = offset + done - at, n = std::min(count - done, b->data.size() - from);
+        memcpy(result.ptrw() + done, b->data.ptr() + from, n);
+        done += n;
+    }
+    return result;
+}
+
+Dictionary PcvrSource::failure() const {
+    Dictionary told;
+    if (reader && reader->status() >= 400) { told["status"] = reader->status(); told["refusal"] = reader->refusal(); }
+    if (reader && reader->fault()) told["fault"] = reader->fault();
+    return told;
+}
+
+void PcvrSource::close() {
+    std::lock_guard<std::mutex> lock(gate);
+    closed = true;
+    if (reader) reader->interrupt(true);
 }

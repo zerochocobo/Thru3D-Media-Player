@@ -3,7 +3,9 @@ package cloudcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/gin-gonic/gin"
 	"path"
@@ -265,13 +267,17 @@ func stat115(c *gin.Context) {
 // The provider's path lookup can answer with a name spelled unlike the one the
 // folder page listed. The page's own entry then names the file: find it in its
 // folder by that exact name and open it by the ID found there. The first error
-// stands when the folder has no such single file.
+// stands when the folder has no such single file. It can also answer with a
+// folder of that name; then the file beside it is meant, or there is none.
 func playbackTarget(ctx context.Context, s any, reader cloudPlaybackReader, mount, remote, id, folderID string) (model.Obj, string, error) {
 	if id != "" {
 		obj, err := reader.PlayerPlaybackTarget(ctx, remote, id)
 		return obj, "object_id", err
 	}
 	obj, err := reader.PlayerPlaybackTarget(ctx, remote, "")
+	if err != nil && strings.HasSuffix(err.Error(), "invalid playback object: folder") {
+		return besideFolder(ctx, s, reader, mount, remote, folderID, err)
+	}
 	if err == nil || !strings.HasSuffix(err.Error(), "invalid playback object: other_name") {
 		return obj, "exact_path", err
 	}
@@ -285,6 +291,50 @@ func playbackTarget(ctx context.Context, s any, reader cloudPlaybackReader, moun
 	}
 	if obj, e = reader.PlayerPlaybackTarget(ctx, remote, listed.GetID()); e != nil {
 		return nil, "exact_path", err
+	}
+	return obj, "folder_child", nil
+}
+
+type cloudNameMatches interface {
+	cloudPageDriver
+	PlayerMatches(context.Context, model.Obj, string) ([]model.Obj, error)
+}
+
+// besideFolder finds the one file called what the provider took for a folder ([refused]).
+func besideFolder(ctx context.Context, s any, reader cloudPlaybackReader, mount, remote, folderID string, refused error) (model.Obj, string, error) {
+	native, ok := s.(cloudNameMatches)
+	if !ok {
+		return nil, "exact_path", refused
+	}
+	parent := path.Dir(remote)
+	if cached, exists := cachedFolder(mount + parent); folderID == "" && exists && time.Now().Before(cached.expires) {
+		folderID = cached.object.GetID()
+	}
+	folder, err := native.PlayerFolder(ctx, parent, folderID)
+	if err != nil || folder == nil || !folder.IsDir() {
+		return nil, "exact_path", refused
+	}
+	rows, err := native.PlayerMatches(ctx, folder, path.Base(remote))
+	if err != nil {
+		return nil, "exact_path", refused
+	}
+	id, files := "", 0
+	for _, row := range rows {
+		if row.GetName() == path.Base(remote) && !row.IsDir() {
+			id = row.GetID()
+			files++
+		}
+	}
+	if files == 0 {
+		// Nothing of that name to play: say it is missing, not that the drive failed.
+		return nil, "exact_path", fmt.Errorf("%w: %w", refused, errs.ObjectNotFound)
+	}
+	if files > 1 || !cloudID.MatchString(id) {
+		return nil, "exact_path", refused
+	}
+	obj, err := reader.PlayerPlaybackTarget(ctx, remote, id)
+	if err != nil {
+		return nil, "exact_path", refused
 	}
 	return obj, "folder_child", nil
 }

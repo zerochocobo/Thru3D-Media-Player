@@ -91,7 +91,7 @@ func run() -> void:
 	check(host.depth.enabled and not host.toolbar_shown,"Fullscreen follows the same auto 3D policy")
 	platform.browser.fullscreen=false; poll(); host._depth_changed("auto_3d_hidden",false)
 	check(host.depth.enabled and not peer.depth.auto_3d_hidden,"Disabling the default affects future hides without turning off current 3D")
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language); host.depth_settings=true; host.settings_tab=host.DEPTH_GROUP; host.refresh()
 		var switches: Array=host.depth_choices.targets.values().filter(func(item): return item.key=="auto_3d_hidden")
 		check(switches.size()==1 and switches[0].value==true,"Browser settings use one shared sliding switch in "+language)

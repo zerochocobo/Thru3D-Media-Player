@@ -8,6 +8,7 @@ import zipfile
 from isolation import ROOT, safe, git
 from package import listing, check
 import companions
+import gaussian
 import rooms
 
 
@@ -38,7 +39,7 @@ def validate(build, inputs, names):
                 "LICENSE-ffmpeg.txt", "LICENSE-EIRTeam-gdextension.txt", "LICENSE-godot-cpp.txt"}
     deps = json.loads((ROOT / "third_party/desktop-video/manifest.json").read_text())
     expected.update(entry["name"] for entry in deps["files"])
-    expected.add(companions.stereo.DLL)
+    expected.update((companions.stereo.DLL, gaussian.DLL))
     if inputs["build"]=="Debug":
         expected.update((rooms.DLL, rooms.NOTICE))
     expected.update(companions.web_video.FOLDER + "/" + name for name in companions.web_video.names())

@@ -151,7 +151,7 @@ internal object PhotoDepthInput {
         return output
     }
 
-    private fun encodeInput(bitmap: Bitmap, width: Int, height: Int): Input {
+    internal fun encodeInput(bitmap: Bitmap, width: Int, height: Int): Input {
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels,0,width,0,0,width,height)
         val rgb = ByteBuffer.allocateDirect(width * height * 12).order(ByteOrder.LITTLE_ENDIAN)

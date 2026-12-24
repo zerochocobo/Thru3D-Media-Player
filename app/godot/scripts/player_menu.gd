@@ -125,6 +125,7 @@ const MODE_PROJECTION := 130
 const MODE_STEREO := 140
 const MODE_LENS := 150
 const MODE_FS3D := MODE_STEREO + 7
+const MODE_RECHECK := 157
 ## The video's own Alpha mask: a separate switch beside the projection choices.
 const MODE_PACKED := 158
 const MODE_REUSE := 159
@@ -1040,7 +1041,6 @@ func _process(_delta: float) -> void:
 	FrameTimer.stop("menu.player_process", _ft)
 
 func _process_menu() -> void:
-	tick_invites()
 	_apply_held_choice()
 	_repeat_nudge()
 	_sync_adjust_clear()
@@ -1579,7 +1579,7 @@ func _draw_danmaku() -> void:
 		var title: String = ["360° surround", "Vertical rain"][index]
 		_button(DANMAKU_MODE + index, I18n.t(title), Vector2(x + (index - 0.5) * 0.279, top - 0.115),
 			Vector2(0.264, 0.053), true, "", state.mode == index)
-	_danmaku_row_title("Danmaku density", x, top - 0.184)
+	_danmaku_row_title("Danmaku density", x, top - 0.184, -0.041)
 	for index in range(3):
 		var title: String = ["Low", "Medium", "High"][index]
 		_button(DANMAKU_DENSITY + index, I18n.t(title), Vector2(x + 0.006 + index * 0.105, top - 0.184),
@@ -1589,7 +1589,7 @@ func _draw_danmaku() -> void:
 		Vector2(0.13, 0.05), true, "", state.cover_screen)
 	var y := top - 0.322
 	if outside and state.mode == 0:
-		_danmaku_row_title("Placement", x, y)
+		_danmaku_row_title("Placement", x, y, -0.073)
 		choices.field(null, {"key": "danmaku_ring_position", "value": state.get("ring_position", "around"),
 			"dropdown": true, "width": 0.59, "choices": [
 				{"label": "Around the picture", "value": "around"},
@@ -1660,9 +1660,11 @@ func _draw_danmaku_page(state: Dictionary, enabled: bool, outside: bool) -> void
 	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
 	choices.finish()
 
-func _danmaku_row_title(title: String, x: float, y: float) -> void:
+## [to]: where the row's control begins.
+func _danmaku_row_title(title: String, x: float, y: float, to: float = 0.137) -> void:
 	var label := _label(I18n.t(title), Vector3(x - 0.264, y, 0.004), TEXT_BODY)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_fit_label(label, to + 0.264 - 0.01)
 
 func danmaku_exclusions() -> Array[Dictionary]:
 	var areas: Array[Dictionary] = [{"pose": global_transform, "rect": _bar_bounds()}]
@@ -3131,19 +3133,28 @@ func _draw_chroma_panel(top_right: Vector2) -> void:
 func _draw_reuse_mode(y: float) -> void:
 	var on := bool(_state.get("reuse_last_mode", false))
 	_decoration(Vector2(1.08, 0.001), Vector2(0, y + 0.042), Color(MUTED, 0.25))
-	_button(MODE_REUSE, "", Vector2(0, y), Vector2(1.08, 0.066))
+	var recheck := str(_state.get("mode_match", ""))
+	var inset := 0.0
+	if not recheck.is_empty():
+		inset = 0.14
+		var label := "Checking…" if recheck == "Checking video frames" else "Retry detection" if recheck == "No clear match" else "Recheck"
+		_button(MODE_RECHECK, _fit_title(I18n.t(label), "", 0.23, TEXT_BODY), Vector2(-0.41, y),
+			Vector2(0.26, 0.06), recheck != "Checking video frames")
+		_tips[MODE_RECHECK] = I18n.t("Check the current frames again. A clear match replaces this video's saved mode.")
+	# Keep the original switch and caption anchors. Only the hit area on the left changes.
+	_button(MODE_REUSE, "", Vector2(inset, y), Vector2(1.08 - 2.0 * inset, 0.066))
 	var button: Dictionary = _buttons.back()
 	button.base_color = Color(TILE, 0.0)
 	var caption: Label3D = button.node.get_child(0)
-	caption.text = _fit_title(I18n.t(_reuse_mode_title()), "", 0.9, TEXT_BODY)
+	caption.text = _fit_title(I18n.t(_reuse_mode_title()), "", 0.9 - 2.0 * inset, TEXT_BODY)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	caption.position.x = 0.39 # Fixed gap before the switch; longer translations extend left.
+	caption.position.x = 0.39 - inset
 	set_label_size(caption, TEXT_BODY)
 	if cards.on():
-		choices._switch_pill(button.node, 0.465, on)
+		choices._switch_pill(button.node, 0.465 - inset, on)
 		_tips[MODE_REUSE] = I18n.t(_reuse_mode_hint())
 		return
-	var rail := _quad(Vector2(0.09, 0.038), Vector3(0.465, 0, 0.004), SELECTED if on else TILE, 13)
+	var rail := _quad(Vector2(0.09, 0.038), Vector3(0.465 - inset, 0, 0.004), SELECTED if on else TILE, 13)
 	rail.material_override.set_shader_parameter("corner_radius", 0.019)
 	button.node.add_child(rail)
 	var knob := _quad(Vector2(0.028, 0.028), Vector3(0.024 if on else -0.024, 0, 0.002), ACCENT if on else MUTED, 14)
@@ -4037,7 +4048,7 @@ func _activate(target: int) -> void:
 		_toggle_depth_slider()
 		return
 	_close_depth_slider()
-	if target not in [MODE, MODE_PACKED, MODE_REUSE, MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL] \
+	if target not in [MODE, MODE_PACKED, MODE_REUSE, MODE_RECHECK, MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL] \
 		and (target < MODE_PROJECTION or target >= MODE_LENS + LENS_FOVS.size()):
 		_mode_open = false
 	if target != 109:
@@ -4050,6 +4061,9 @@ func _activate(target: int) -> void:
 	elif target == MODE:
 		_mode_open = not _mode_open
 		refresh()
+	elif target == MODE_RECHECK:
+		if _state.get("mode_match", "") in ["Recheck current video", "No clear match"]:
+			action_requested.emit("match_retry")
 	elif target == MODE_REUSE:
 		if not _supports_reuse_last_mode(): return
 		setting_requested.emit("reuse_last_mode", not bool(_state.get("reuse_last_mode", false)))
@@ -4182,8 +4196,7 @@ func _update_highlights() -> void:
 	if _depth_busy:
 		_depth_busy.visible = _depth_preparing()
 	if is_instance_valid(_matte_busy):
-		_matte_busy.visible = (_state.get("alpha_requested", false) and not _state.get("alpha_enabled", false) and str(_state.get("error", "")).is_empty()) \
-			or (_state.get("portrait_requested", false) and not _state.get("portrait_enabled", false) and str(_state.get("portrait_error", "")).is_empty())
+		_matte_busy.visible = _matte_preparing()
 	if _narration_busy: _narration_busy.visible = _narration_preparing() or _listening_preparing()
 	_update_subtitle_status()
 	for button in _buttons:
@@ -4202,13 +4215,12 @@ func _state_ink(button: Dictionary, ink: Color) -> void:
 	icon.material_override.albedo_color = _ink_over(button, ink)
 
 ## A caption set to [size], scaled down just enough to keep the usual padding when a translation
-## runs longer than its button (Japanese "Reset page").
+## runs longer than its button (Japanese "Reset page"); see _fit_label for how far.
 func _fit_caption(button: Dictionary, size: int) -> void:
 	var caption: Label3D = button.node.get_child(0)
 	set_label_size(caption, size)
-	var room: float = button.rect.size.x - 0.025
-	var width := text_width(caption.text, size)
-	if width > room: caption.pixel_size *= room / width
+	var whole := caption.text
+	if _fit_label(caption, button.rect.size.x - 0.025): button["whole_caption"] = whole
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.has("card_row") and not button.enabled: return button.base_color
@@ -4242,6 +4254,10 @@ func _listening_status_text() -> String:
 
 func _depth_preparing() -> bool:
 	return _enabled("depth") and _state.get("depth_requested", false) 		and not _state.get("depth_enabled", false) and str(_state.get("depth_error", "")).is_empty()
+
+## A video's portrait_requested only says a flat picture is being cut out; alpha_enabled says it shows.
+func _matte_preparing() -> bool:
+	return _state.get("alpha_requested", false) and not _state.get("alpha_enabled", false) and str(_state.get("error", "")).is_empty()
 
 ## Rotating arc over a round icon; animated by the shader clock, so it costs no per-frame script.
 func _busy_ring(parent: Node3D, diameter: float) -> MeshInstance3D:
@@ -5024,6 +5040,9 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 	elif key in ["portrait_distance", "portrait_scale"] or title == "Stereo horizontal alignment":
 		heading.width = minf(0.34, room if card else 1.0) / heading.pixel_size
 		heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	elif g.value_x < g.left:
+		# The value stands between the name and the slider.
+		_fit_label(heading, g.value_x - g.title_x - text_width("100%", g.value_size) - 0.006)
 	if noted:
 		var name_width := heading.font.get_string_size(heading.text, HORIZONTAL_ALIGNMENT_LEFT, -1, heading.font_size).x * heading.pixel_size
 		_eye_buffer_note(target, Vector2(g.title_x + name_width + 0.026, y), null, 0.034)

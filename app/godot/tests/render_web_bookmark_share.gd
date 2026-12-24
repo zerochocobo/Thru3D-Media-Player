@@ -13,7 +13,7 @@ func run() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.WEB)
 	menu.set_process(false); menu.web_browser.saved_poll = Time.get_ticks_msec() + 60000; menu.web_browser.list_mode = "bookmarks"
 	var failures := 0
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for mode in ["list", "start", "direct", "code", "confirm"]:
 			menu.web_browser.library.modal = "" if mode == "list" else "wifi_confirm" if mode == "confirm" else "wifi"

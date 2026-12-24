@@ -143,7 +143,20 @@ func _serve(host: Host, job: Dictionary) -> Dictionary:
 			return {}
 		var reply := host.send({"op":"subtitle_poll","id":packet.id,"wait":150})
 		if reply.get("result") is Dictionary: return reply.result
+		if reply.has("upload"):
+			var answer := [""]
+			var film: String = packet.uri
+			var bytes := Marshalls.base64_to_raw(reply.upload)
+			_upload.call_deferred(film,reply.name,bytes,answer)
+			while answer[0].is_empty() and _current(job): OS.delay_msec(30)
+			host.send({"op":"subtitle_uploaded","id":packet.id,"result":answer[0]})
 	return {"error":"unavailable"}
+
+func _upload(film: String,name: String,bytes: PackedByteArray,answer: Array) -> void:
+	var refused := "export_failed"
+	if is_instance_valid(video) and is_instance_valid(video.sources):
+		refused = video.sources.save_beside(film,name,bytes,func(result: String): answer[0] = result)
+	if not refused.is_empty(): answer[0] = refused
 
 ## Where the playing film lives. Discs, media servers and DLNA have no folder to write to.
 func _target() -> Dictionary:
@@ -156,7 +169,7 @@ func _target() -> Dictionary:
 		var remote := uri.trim_prefix("smb://"+uri.get_slice("/",2)+"/")
 		if account.get("kind")!="smb" or not Remote.safe_path(remote): return {}
 		return {"account":account.duplicate(),"path":remote,"size":size}
-	if uri.begins_with("cloud://"): return {"refused":"export_drive"}
+	if uri.begins_with("cloud://"): return {"drive":Remote.MediaUri.decode_path(uri).get_file()}
 	var local: String = video._local_path(uri)
 	if not uri.begins_with("file://") or not local.is_absolute_path(): return {}
 	var program := OS.get_executable_path().get_base_dir().to_lower()+"/"

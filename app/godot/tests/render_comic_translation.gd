@@ -11,7 +11,7 @@ func run() -> void:
 	var viewport := SubViewport.new(); viewport.size = Vector2i(1400,1200); viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
 	var camera := Camera3D.new(); camera.position.z = 1.1; camera.fov = 47; viewport.add_child(camera)
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		var menu := preload("res://scripts/photo_menu.gd").new()
 		var state := {"comic_supported":true,"has_image":true,"translation_enabled":true,"translation_target":"zh-Hans","translation_source":"auto","translation_state":"ready","translation_count":8,"translation_total":8,"title":"Comic","count":24,"index":3}

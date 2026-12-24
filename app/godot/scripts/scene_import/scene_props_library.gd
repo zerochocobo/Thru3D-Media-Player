@@ -6,6 +6,7 @@ signal changed
 ## A picked file is now here; `fresh` is false when it was here already.
 signal added(id: String, fresh: bool)
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
+const Picture := preload("res://scripts/scene_import/scene_picture.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const MODELS := ["glb", "fbx"]
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
@@ -22,6 +23,9 @@ const MAX_VIEWED_BYTES := 1024 * 1024 * 1024
 var directory := "user://scene_props"
 var platform: Object
 var items := {}
+# Invalidate the open card list on local edits and temporary room
+# overrides. Re-read after an unsuccessful save too, after any rollback.
+var card_revision := 0
 ## place -> [{item, at: [x, y, z, qx, qy, qz, qw, scale]}], in the place's own space.
 var places := {}
 var busy := false
@@ -65,11 +69,13 @@ var _own_items: Dictionary = {}
 var _own_places: Dictionary = {}
 
 func visit(id: String, item: Dictionary, path: String) -> void:
+	card_revision += 1
 	if not _own_items.has(id): _own_items[id] = items[id].duplicate(true) if items.has(id) else null
 	items[id] = item
 	visiting[id] = path
 
 func visit_place(place: String, rows: Array) -> void:
+	card_revision += 1
 	if not _own_places.has(place): _own_places[place] = places[place].duplicate(true) if places.has(place) else null
 	places[place] = rows
 
@@ -94,6 +100,7 @@ static func _copy_in(from: String, to: String) -> bool:
 	return FileAccess.file_exists(to) or DirAccess.copy_absolute(from, ProjectSettings.globalize_path(to)) == OK
 
 func end_visit() -> void:
+	card_revision += 1
 	for id in _own_items:
 		if _own_items[id] == null: items.erase(id)
 		else: items[id] = _own_items[id]
@@ -124,6 +131,7 @@ static func _numbers(value: Variant, count: int) -> bool:
 	return value is Array and value.size() == count and value.all(func(number: Variant) -> bool: return (number is float or number is int) and is_finite(number))
 
 func load_catalog() -> void:
+	card_revision += 1
 	items.clear()
 	places.clear()
 	var parser := JSON.new()
@@ -159,6 +167,9 @@ func load_catalog() -> void:
 		for row in kept[place]:
 			if rows.size() < MAX_PLACED and row is Dictionary and items.has(str(row.get("item", ""))) and _numbers(row.get("at"), 8) and float(row.at[7]) > 0.0:
 				var placement := {"item": str(row.item), "at": row.at}
+				if items[placement.item].kind == "image" and row.has("picture"):
+					var picture := Picture.pack(Picture.config(row.picture))
+					if not picture.is_empty(): placement["picture"] = picture
 				var animation := animation_config(row.get("animation"))
 				if _pose_ref(row.get("pose")): placement["pose"] = row.pose
 				elif not animation.is_empty(): placement["animation"] = animation
@@ -166,6 +177,7 @@ func load_catalog() -> void:
 		if not rows.is_empty(): places[str(place)] = rows
 
 func save_catalog() -> bool:
+	card_revision += 1
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
@@ -191,13 +203,17 @@ func note_splats(id: String, splats: int) -> void:
 
 ## My items, newest first, each with how many of it stand in `place`. Models only viewed are not among them.
 func rows(place: String = "") -> Array:
+	var counts := {}
+	for row in placed(place):
+		var id := str(row.item)
+		counts[id] = int(counts.get(id, 0)) + 1
 	var result: Array = []
 	for id in items:
 		if not items[id].get("kept", true): continue
 		var item: Dictionary = items[id].duplicate()
 		item["id"] = id
 		item["thumb"] = FileAccess.file_exists(thumbnail_path(id))
-		item["placed"] = placed(place).filter(func(row: Dictionary) -> bool: return str(row.item) == id).size()
+		item["placed"] = int(counts.get(id, 0))
 		result.append(item)
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.added) > int(b.added) or (int(a.added) == int(b.added) and str(a.id) > str(b.id)))
 	return result

@@ -171,7 +171,7 @@ func run() -> void:
 		check(requests.size() == before + 1, "Legacy settings second press confirms once")
 		menu.app_actions.failed(); release(menu)
 	# Actual render widths in all supported languages and both light/dark palettes.
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for theme in ["default", "pearl"]:
 			Palette.use(theme); menu.refresh(); menu.app_actions.now_provider = func(): return now

@@ -1165,6 +1165,9 @@ func _photo_status() -> String:
 func _depth_preparing() -> bool:
 	return _state.get("has_image", false) and _state.get("depth_requested", false) and not _state.get("depth_enabled", false) 		and str(_state.get("depth_error", "")).is_empty()
 
+func _matte_preparing() -> bool:
+	return _state.get("portrait_requested", false) and not _state.get("portrait_enabled", false) and str(_state.get("portrait_error", "")).is_empty()
+
 func _update_highlights() -> void:
 	if _tips.has(PHOTO_INSPECT): _tips[PHOTO_INSPECT] = _inspect_tip()
 	super._update_highlights()

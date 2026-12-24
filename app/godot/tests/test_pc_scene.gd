@@ -61,6 +61,7 @@ func run() -> void:
 	main.display = RoomDisplay.new()
 	main.settings_path = ProjectSettings.globalize_path("res://../../build/pc-stream/test-scene-%d.cfg" % Time.get_ticks_usec())
 	var config := ConfigFile.new()
+	if OS.get_cmdline_user_args().has("modern"): config.set_value("ui","layout","modern")
 	config.set_value("appearance","background","wireframe")
 	config.set_value("video","ambient_light",true)
 	assert(config.save(main.settings_path)==OK)
@@ -286,6 +287,43 @@ func _ime_key(code: Key, character := 0) -> void:
 	event.pressed = false
 	root.push_input(event)
 
+func _check_keyboard_beam(main: Main, screen: Node3D, popup: Node3D) -> void:
+	var pose := screen.global_transform
+	var curve: float = screen.curve
+	var keyboard_pose := popup.global_transform
+	var origin := Vector3(.12,.05,-.1)
+	popup.global_position = Vector3(0,-2,-1)
+	for degrees in [0.0,75.0]:
+		screen.curve = degrees
+		screen.resize()
+		for distance in [1.8,8.0]:
+			screen.global_transform = Transform3D(Basis(Vector3.UP,.1),Vector3(0,0,-distance))
+			for hand in ["right_hand","left_hand"]:
+				var uv := Vector2(.84 if hand == "right_hand" else .16,.32)
+				var target := screen.to_global(screen.position_at(uv))
+				main.aim = [origin,(target-origin).normalized()]
+				main._update_menu_pointer(hand)
+				var pointer: Dictionary = popup._pointers[hand]
+				var line: MeshInstance3D = pointer.line
+				var end := line.to_global(line.material_override.get_shader_parameter("ray_end"))
+				assert(line.visible and pointer.dot.visible and popup._hover[hand]==popup.NONE)
+				assert(end.distance_to(target)<.01 and pointer.dot.global_position.distance_to(target)<.01,
+					"Keyboard beam ends at %s instead of streamed screen %s" % [end,target])
+	# A foreground key wins, and leaving both surfaces restores the usual idle ray.
+	popup.global_position = Vector3(0,0,-1)
+	var key: Node3D = popup._buttons.filter(func(b): return b.target == popup.KEY+22).front().node
+	main.aim = [origin,(key.global_position-origin).normalized()]
+	main._update_menu_pointer("right_hand")
+	assert(popup._hover.right_hand==popup.KEY+22 and popup._pointers.right_hand.dot.global_position.distance_to(key.global_position)<.02)
+	main.aim = [origin,Vector3.UP]
+	main._update_menu_pointer("right_hand")
+	assert(absf(popup._pointers.right_hand.dot.global_position.distance_to(origin)-popup.MAX_RAY_METRES)<.01)
+	main.aim = null
+	popup.global_transform = keyboard_pose
+	screen.global_transform = pose
+	screen.curve = curve
+	screen.resize()
+
 func _check_keyboard(main: Main, pc) -> void:
 	var old_language: String = pc.I18n.language
 	var old_quest := Chinese.quest
@@ -299,6 +337,7 @@ func _check_keyboard(main: Main, pc) -> void:
 	_press(main,pc,66)
 	var popup := Chinese.popup
 	assert(popup.visible and not popup.key_layout.pinyin and not pc.entry.active())
+	_check_keyboard_beam(main,pc.screen,popup)
 	sent.clear()
 	_press(main,popup,popup.key_layout.MAC)
 	assert(popup.key_layout.mac and sent.is_empty())

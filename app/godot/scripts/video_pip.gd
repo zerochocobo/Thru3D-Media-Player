@@ -325,21 +325,10 @@ func _resize_to(origin: Vector3, direction: Vector3) -> void:
 			# side stays put in both window space and texture space.
 			var rect: Rect2 = resize.image_rect
 			var full: float = size[axis] / rect.size[axis]
-			var leading := edge in [0, 2]
-			var fixed: float = rect.end[axis] if leading else rect.position[axis]
-			var limit: float = fixed if leading else 1.0 - fixed
-			# Rect2 stores floats. 1 - 0.8f is just below 0.2f, including when
-			# reopening the opposite edge of an already minimum-width image.
-			var maximum := maxf(PipWindow.MIN_IMAGE_SPAN, minf(limit, PipWindow.MAX_SIZE / full))
-			var span := clampf(rect.size[axis] + travel / full, PipWindow.MIN_IMAGE_SPAN, maximum)
-			if is_equal_approx(span, 1.0):
-				span = 1.0
-				rect.position[axis] = 0.0
-			elif leading: rect.position[axis] = maxf(0.0, fixed - span)
-			rect.size[axis] = span
+			rect = PipWindow.Handles.trim(rect, edge, travel, full, PipWindow.MAX_SIZE)
 			if rect == window.image_rect: return
 			window.image_rect = rect
-			next[axis] = full * span
+			next[axis] = full * rect.size[axis]
 		else:
 			next[axis] = clampf(size[axis] + travel, 0.18, PipWindow.MAX_SIZE)
 			if next == window.size: return

@@ -62,9 +62,9 @@ func _run() -> void:
 	before=events.size(); tap(menu,target(menu,"cinema_interaction","watch")); tap(menu,menu.CURRENT)
 	check(events.size()==before,"Loading cannot dispatch disabled actions")
 	state.cinema_ready=true; state.status=""
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
-		var title: String = {"zh":"影院","zh_Hant":"影院","ja":"シアター","en":"Cinema"}[language]
+		var title: String = {"zh":"影院","zh_Hant":"影院","ja":"シアター"}.get(language,I18n.t("Cinema"))
 		check(menu._selected_title()==title and menu._builtin_title("cinema")==title,"Cinema scene and settings title "+language)
 		_adjust_buttons(menu,state,language)
 		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start","Reflected screen light","This scene uses reflected screen light.","Off","Low","Medium","High"]:
@@ -198,7 +198,7 @@ func _seat_chart(menu: Node3D, state: Dictionary) -> void:
 		tap(menu,map.ALL)
 	check(data.seats.all(func(s): return found.has(s.id)),"Every authored chair is accessible")
 	tap(menu,map.AREA+4)
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		for id in [map.ALL, map.CONFIRM]:
 			var b := button(menu,id)

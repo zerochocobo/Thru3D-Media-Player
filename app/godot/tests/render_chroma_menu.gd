@@ -36,7 +36,7 @@ func _run() -> void:
 	var cases := [
 		["flat_off", 0, false, "green"], ["vr180_off", 1, false, "green"],
 		["vr180_on", 1, true, "green"], ["flat_on_blue", 0, true, "blue"]]
-	for lang in ["en", "zh", "zh_Hant", "ja"]:
+	for lang in I18n.ids():
 		I18n.use(lang)
 		for item in cases:
 			if lang != "zh" and item[0] != "vr180_on": continue

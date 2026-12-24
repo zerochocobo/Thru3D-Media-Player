@@ -5,12 +5,14 @@ extends Node3D
 ## smaller budget. This node sits at the origin of the place being decorated, so each thing's
 ## own transform is its place there. See docs/design/SCENE_DECOR_CN.md.
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
+const Picture := preload("res://scripts/scene_import/scene_picture.gd")
 const DoodleEffects := preload("res://scripts/toolbox/doodle_effects.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const PropBudget := preload("res://scripts/scene_import/gaussian_prop_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
-const GAUSSIAN_FULL := "Too many Gaussian splats in this scene. Put a Gaussian model away first."
+const GAUSSIAN_FULL := GaussianFile.PROP_FULL
 const CACHE := "user://scene_props/cache"
 ## A render layer of their own, so the two lamps below light props and nothing else.
 const LAYER := 1 << 5
@@ -133,6 +135,7 @@ var _picture_task := -1
 ## joined; changing scenes repeatedly must not pile up SPZ/SOG decompression buffers.
 var _gaussian_thread: Thread
 var _gaussian_load := {}
+var _gaussian_budget: PropBudget
 ## Tests stand in for the controllers through these: (hand) -> Transform3D or null, (hand) -> [origin, direction] or null.
 var pose_source := Callable()
 var ray_source := Callable()
@@ -183,7 +186,24 @@ func setup(owner: Node) -> void:
 var limit_override := {}
 
 func limits(tier: String) -> Dictionary:
-	return limit_override if not limit_override.is_empty() else LIMITS.get(tier, LIMITS[Budget.LOW])
+	if not limit_override.is_empty(): return limit_override
+	var baseline: Dictionary = LIMITS.get(tier, LIMITS[Budget.LOW])
+	if not GaussianFile.Native.available(): return baseline
+	# Imported data, placements and the current stereo view have different
+	# costs. Each source has a reserve for a partial close-up. Four full-size
+	# sources fit, and copies share the same immutable data and spatial index.
+	var cap := 120_000 if tier == Budget.LOW else 300_000
+	return baseline.merged({"splats": cap, "total_splats": cap * int(baseline.count),
+		"resident_splats": 4 * GaussianFile.Native.PROP_RESERVE * cap,
+		"visible_splats": 2 * cap, "stream_bytes": GaussianFile.MAX_BYTES}, true)
+
+func gaussian_file_limit(path: String, tier: String) -> int:
+	var settings := limits(tier)
+	# The native PLY and SPLAT readers stream bounded record batches.
+	# SPZ and SOG can inflate large buffers, so retain their file gate.
+	if path.get_extension().to_lower() in ["ply", "splat"] and settings.has("stream_bytes"):
+		return int(settings.stream_bytes)
+	return int(settings.file_bytes)
 
 func triangles() -> int:
 	var total := 0
@@ -193,9 +213,36 @@ func triangles() -> int:
 func count(kind: String) -> int:
 	return items.filter(func(item: Dictionary) -> bool: return str(item.kind) == kind).size()
 
+## Per-placement reservations used by admission, independent of head pose.
 func splats() -> int:
 	var total := 0
 	for item in items: total += int(item.get("drawn", 0))
+	return total
+
+## The decoration page reports a snapshot of submitted splats. A group
+## of shared copies may reserve far more than one frame can actually draw.
+func drawn_splats() -> int:
+	if not _gaussian_budget: return splats()
+	var total := 0
+	for item in items:
+		if not item.has("gaussian"): continue
+		var visual: Node3D = item.gaussian
+		if not visual.is_visible_in_tree(): continue
+		total += visual.drawn_count() if visual is GaussianRaster else int(item.drawn)
+	return total
+
+## A library id names content. A repeated item costs another small order
+## texture, accounted for by the placement cap. No cache outlives the props.
+func resident_splats() -> int:
+	var total := 0
+	var seen := {}
+	for item in items:
+		if not item.has("gaussian"): continue
+		var key := str(item.get("source_key", ""))
+		if not key.is_empty():
+			if seen.has(key): continue
+			seen[key] = true
+		total += int(item.resident)
 	return total
 
 ## Reads `path` in the background. With `local` it goes where it stood (this node's space);
@@ -207,7 +254,7 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 	if kind == "model" and Unity.is_bundle(path): error = "Unity scene bundles cannot be placed"
 	elif kind in ["model", "gaussian"] and count("model") + count("gaussian") >= int(limits(tier).count): error = "Too many models out at once"
 	elif kind == "gaussian" and splats() >= int(limits(tier).total_splats): error = GAUSSIAN_FULL
-	elif kind == "gaussian" and FileAccess.get_size(path) > int(limits(tier).file_bytes): error = "File is too large to place"
+	elif kind == "gaussian" and FileAccess.get_size(path) > gaussian_file_limit(path, tier): error = "File is too large to place"
 	elif kind == "image" and count("image") >= int(limits(tier).images): error = "Too many pictures out at once"
 	if not error.is_empty():
 		changed.emit()
@@ -221,9 +268,29 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 		options["generation"] = generation
 		options["title"] = path.get_file().get_basename()
 		_gaussian_load = options
-		var budget := int(limits(tier).splats)
+		var settings := limits(tier)
+		var budget := int(settings.splats)
+		if settings.has("resident_splats") and not id.is_empty():
+			var key := "%s/%s/%d/%s" % [tier, id, budget, path]
+			options.source_key = key
+			for item in items:
+				if item.get("source_key", "") == key:
+					var shared := (item.gaussian as GaussianRaster).shared_model()
+					if not shared.is_empty():
+						options.reuse = shared
+						return
+		# Check copies first. If the pool is already full, decoding another
+		# source just to reject it would cause our largest temporary spike.
+		var remaining := int(settings.resident_splats) - resident_splats() if settings.has("resident_splats") else -1
+		if settings.has("resident_splats") and remaining <= 0:
+			_gaussian_load = {}
+			busy = false
+			error = GAUSSIAN_FULL
+			changed.emit()
+			return
 		_gaussian_thread = Thread.new()
-		var decode := func() -> Dictionary: return GaussianFile.new().read(path, budget)
+		var decode := func() -> Dictionary:
+			return GaussianFile.new().read_for_display(path, tier == Budget.LOW, budget, false, remaining)
 		if _gaussian_thread.start(decode, Thread.PRIORITY_LOW) != OK:
 			_gaussian_thread = null
 			_gaussian_load = {}
@@ -233,6 +300,12 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 		return
 	if kind == "image":
 		var edge := int(limits(tier).image_size)
+		# A second print can have a different crop, but owns the same source pixels.
+		for item in items:
+			if item.kind == "image" and item.source_path == path and item.id == id:
+				busy = false
+				_hang_picture(item.surface.albedo_texture, item.transparent, path, options)
+				return
 		_picture_task = WorkerThreadPool.add_task(func() -> void:
 			var image := Image.load_from_file(path)
 			if image != null and not image.is_empty():
@@ -319,10 +392,14 @@ func _gaussian_head() -> Transform3D:
 	return head if head is Transform3D else Transform3D.IDENTITY
 
 func _poll_gaussian() -> void:
-	if _gaussian_thread.is_alive(): return
-	var result: Dictionary = _gaussian_thread.wait_to_finish()
-	_gaussian_thread = null
 	var options := _gaussian_load
+	var result: Dictionary
+	if _gaussian_thread:
+		if _gaussian_thread.is_alive(): return
+		result = _gaussian_thread.wait_to_finish()
+		_gaussian_thread = null
+	else:
+		result = options.reuse
 	_gaussian_load = {}
 	busy = false
 	if int(options.generation) != _generation: return
@@ -330,13 +407,21 @@ func _poll_gaussian() -> void:
 		error = str(result.error)
 		changed.emit()
 		return
-	var drawn := (result.points as PackedVector3Array).size()
-	if splats() + drawn > int(limits(str(options.tier)).total_splats):
+	var drawn := int(result.drawn)
+	var settings := limits(str(options.tier))
+	var extra := 0 if options.has("reuse") else int(result.get("resident", drawn))
+	if splats() + drawn > int(settings.total_splats) or (settings.has("resident_splats") and resident_splats() + extra > int(settings.resident_splats)):
 		error = GAUSSIAN_FULL
 		changed.emit()
 		return
 	var visual := GaussianRaster.new()
 	visual.prepare(result, _gaussian_head)
+	if result.has("cloud") and settings.has("visible_splats"):
+		if not _gaussian_budget:
+			_gaussian_budget = PropBudget.new()
+			_gaussian_budget.setup(int(settings.visible_splats))
+		_gaussian_budget.attach(visual)
+		result["source_key"] = options.get("source_key", "")
 	result["drawn"] = drawn
 	result["title"] = options.title
 	show_gaussian(visual, result.bounds, options.head, str(options.id), result, options.local)
@@ -353,8 +438,10 @@ func show_gaussian(visual: Node3D, bounds: AABB, head: Transform3D, id: String, 
 	var extent := bounds.size
 	_arrive(holder, {"kind": "gaussian", "longest": maxf(extent.x, maxf(extent.y, extent.z)),
 		"radius": extent.length() * 0.5, "extent": extent, "triangles": 0, "batches": 1,
-		"title": str(info.get("title", "")), "cached": false, "gaussian": visual,
-		"texture_bytes": int(info.drawn) * 68,
+		"title": str(info.get("title", "")), "cached": info.has("shapes"), "gaussian": visual,
+		"source_key": info.get("source_key", ""),
+		"texture_bytes": int(info.get("texture_bytes", int(info.drawn) * 68)),
+		"resident": int(info.get("resident", info.drawn)),
 		"splats": info.count, "sampled": info.sampled, "drawn": info.drawn},
 		{"head": head, "id": id, "local": local}, ARRIVAL_SIZE)
 
@@ -368,13 +455,17 @@ func _pictured(image: Image, path: String, options: Dictionary, generation: int)
 		error = "Picture could not be read"
 		changed.emit()
 		return
-	var size := Vector2(image.get_width(), image.get_height()) / float(maxi(image.get_width(), image.get_height()))
+	_hang_picture(ImageTexture.create_from_image(image), image.detect_alpha() != Image.ALPHA_NONE, path, options)
+
+func _hang_picture(texture: Texture2D, transparent: bool, path: String, options: Dictionary) -> void:
+	var size := texture.get_size() / float(maxi(texture.get_width(), texture.get_height()))
 	var surface := StandardMaterial3D.new()
 	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
-	surface.albedo_texture = ImageTexture.create_from_image(image)
+	surface.albedo_texture = texture
+	surface.texture_repeat = false
 	surface.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	if image.detect_alpha() != Image.ALPHA_NONE: surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if transparent: surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	surface.albedo_color = Color(_dim, _dim, _dim)
 	var quad := QuadMesh.new()
 	quad.size = size
@@ -385,7 +476,9 @@ func _pictured(image: Image, path: String, options: Dictionary, generation: int)
 	var holder := Node3D.new()
 	holder.add_child(picture)
 	_arrive(holder, {"kind": "image", "title": path.get_file().get_basename(), "longest": 1.0, "radius": size.length() * 0.5, "extent": Vector3(size.x, size.y, 0.02),
-		"triangles": 2, "batches": 1, "texture_bytes": image.get_width() * image.get_height() * 4 * 4 / 3, "cached": false, "surface": surface}, options, ARRIVAL_PICTURE)
+		"triangles": 2, "batches": 1, "texture_bytes": texture.get_width() * texture.get_height() * 4 * 4 / 3, "cached": false, "surface": surface,
+		"source_path": path, "transparent": transparent, "picture_quad": quad, "full_size": size,
+		"picture": Picture.DEFAULT.duplicate(), "stereo_supported": false, "stereo_status": "off"}, options, ARRIVAL_PICTURE)
 
 func _arrive(holder: Node3D, item: Dictionary, options: Dictionary, arrival: float) -> void:
 	holder.name = "Prop%d" % get_child_count()
@@ -415,6 +508,10 @@ func clear() -> void:
 		WorkerThreadPool.wait_for_task_completion(_picture_task)
 		_picture_task = -1
 	busy = _gaussian_thread != null
+	if not busy: _gaussian_load = {}
+	if _gaussian_budget:
+		_gaussian_budget.clear()
+		_gaussian_budget = null
 	_holds.clear()
 	_pair.clear()
 	_hover.clear()
@@ -434,6 +531,9 @@ func remove(item: Dictionary) -> void:
 	_pair.clear()
 	if selected == item: selected = {}
 	items.erase(item)
+	if _gaussian_budget and item.has("gaussian"):
+		_gaussian_budget.detach(item.gaussian)
+		if count("gaussian") == 0: _gaussian_budget = null
 	(item.node as Node).queue_free()
 	_light()
 	arranged.emit()
@@ -451,6 +551,11 @@ func layout(pack: Callable, exclude_instance: int = 0) -> Array:
 		if str(item.id).is_empty(): continue
 		if exclude_instance != 0 and item.node.get_instance_id() == exclude_instance: continue
 		var row := {"item": str(item.id), "at": pack.call((item.node as Node3D).transform)}
+		if item.has("picture"):
+			var before: Dictionary = item.get("picture_before", {})
+			if not before.is_empty(): row.at = pack.call(before.local)
+			var config := Picture.pack(before.get("picture", item.picture))
+			if not config.is_empty(): row["picture"] = config
 		var animation: Dictionary = item.get("animation", {})
 		if item.has("pose"): row["pose"] = item.pose
 		elif not animation.is_empty(): row["animation"] = animation.duplicate()
@@ -659,7 +764,10 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> void:
 		var grip: Variant = _pose(hand)
 		if absf(stick.x) > 0.3:
 			var now := float(hold.item.longest) * offset.basis.get_scale().x
-			offset.basis = offset.basis.scaled(Vector3.ONE * (clampf(now * pow(2.0, stick.x * SIZE_RATE * delta), SIZE_RANGE.x, SIZE_RANGE.y) / now))
+			var factor := clampf(now * pow(2.0, stick.x * SIZE_RATE * delta), SIZE_RANGE.x, SIZE_RANGE.y) / now
+			if hold.item.has("zoom_anchor"):
+				offset.origin += (offset.basis * (hold.item.zoom_anchor as Vector3)) * (1.0 - factor)
+			offset.basis = offset.basis * factor
 		if absf(stick.y) > 0.3 and grip is Transform3D:
 			# About the level line across the viewer's sight of it: forward tips its top away.
 			var hands_basis := (grip as Transform3D).basis.orthonormalized()
@@ -683,7 +791,8 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> void:
 	hold.offset = offset
 
 func _process(_delta: float) -> void:
-	if _gaussian_thread: _poll_gaussian()
+	if not _gaussian_load.is_empty(): _poll_gaussian()
+	if _gaussian_budget: _gaussian_budget.tick(get_viewport())
 	follow()
 	_point()
 
@@ -706,7 +815,13 @@ func follow() -> void:
 			(item.node as Node3D).global_transform = Transform3D(start.basis * factor, pivot + (start.origin - pivot) * factor + _slide(middle - (_pair.middle as Vector3)))
 			return
 		var turn := Basis(Quaternion(_pair.along as Vector3, across.normalized()))
-		(item.node as Node3D).global_transform = Transform3D(turn * start.basis * factor, middle + turn * (start.origin - (_pair.middle as Vector3)) * factor)
+		var relative := start.origin - (_pair.middle as Vector3)
+		# A camera grid scales about its near sheet, while rotation and
+		# translation still follow the actual two-hand grip.
+		if item.has("zoom_anchor"):
+			relative += (start.basis * (item.zoom_anchor as Vector3)) * (1.0 - factor)
+		else: relative *= factor
+		(item.node as Node3D).global_transform = Transform3D(turn * start.basis * factor, middle + turn * relative)
 		return
 	for hand in _holds:
 		var hold: Dictionary = _holds[hand]
@@ -726,10 +841,17 @@ func follow() -> void:
 
 ## Shows which prop a grip would take, and lets the hand feel it come under. Public so a test can step it.
 func _point() -> void:
+	# Most of the time these are scenery. Release a previous hover once,
+	# without polling a hand or touching the material on each idle frame.
+	if not active or not visible:
+		if not _hover.is_empty(): _hover.clear()
+		if _halo.visible: _halo.visible = false
+		if _hint.visible: _hint.visible = false
+		return
 	var shown := {}
 	var by: String = HANDS[1]
 	var tint := HALO
-	if active and visible and _holds.is_empty() and not controller_grips_only:
+	if _holds.is_empty() and not controller_grips_only:
 		for hand in HANDS:
 			var item := pick(hand)
 			if _hover.get(hand, {}) != item:
@@ -741,20 +863,21 @@ func _point() -> void:
 				if _bare(hand): tint = HALO_BARE
 	elif not _hover.is_empty(): _hover.clear()
 	# Held by a bare hand: the box stays, warm, where a controller would have felt the take.
-	if active and visible and shown.is_empty():
+	if shown.is_empty():
 		for hand in _holds:
 			if _holds[hand].bare:
 				shown = _holds[hand].item
 				tint = HALO_HELD
 				break
-	((_halo.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = tint
 	_halo.visible = marks and not shown.is_empty()
 	if _halo.visible:
+		var material := (_halo.mesh as BoxMesh).material as StandardMaterial3D
+		if material.albedo_color != tint: material.albedo_color = tint
 		var node: Node3D = shown.node
 		_halo.global_transform = Transform3D(node.global_basis * Basis.from_scale((shown.extent as Vector3) * 1.04 + Vector3.ONE * 0.001), node.global_position)
 	# The plate speaks of sticks and A/X: nothing for a bare hand.
-	if active and visible and not _holds.is_empty(): _show_hint({} if _holds.values()[0].bare else _holds.values()[0].item, _holds.keys()[0])
-	else: _show_hint({} if not marks or _bare(by) else shown, by)
+	if not _holds.is_empty(): _show_hint({} if _holds.values()[0].bare else _holds.values()[0].item, _holds.keys()[0])
+	else: _show_hint({} if shown.is_empty() or not marks or _bare(by) else shown, by)
 
 ## The prop the hint stands over right now; empty when it shows nothing. For tests and the debug report.
 func hinted() -> Dictionary:
@@ -816,7 +939,7 @@ func set_dim(level: float) -> void:
 	if is_equal_approx(level, _dim): return
 	_dim = clampf(level, 0.0, 1.0)
 	for item in items:
-		if item.has("surface"): (item.surface as StandardMaterial3D).albedo_color = Color(_dim, _dim, _dim)
+		if item.has("picture"): Picture.dim(item, Color(_dim, _dim, _dim))
 		if item.has("gaussian") and item.gaussian.has_method("set_dim"): item.gaussian.set_dim(_dim)
 		if item.has("drawing_effects"): DoodleEffects.set_dim(item.drawing_effects, _dim)
 		for source: BaseMaterial3D in item.get("drawing_lights", {}):
@@ -885,9 +1008,11 @@ func snapshot() -> Dictionary:
 		var node: Node3D = item.node
 		rows.append({"id": item.id, "kind": item.kind, "title": item.title, "size": size_of(item), "triangles": item.triangles, "batches": item.batches,
 			"texture_bytes": item.texture_bytes, "cached": item.cached, "position": [node.global_position.x, node.global_position.y, node.global_position.z]})
-	return {"props": rows, "triangles": triangles(), "busy": busy, "error": error, "active": active, "held": _holds.keys(), "stick_mode": stick_mode, "hinted": str(hinted().get("id", "")), "key": _key.light_energy, "fill": _fill.light_energy if _fill.visible else 0.0}
+	return {"props": rows, "triangles": triangles(), "resident_splats": resident_splats(),
+		"reserved_splats": splats(), "drawn_splats": drawn_splats(), "busy": busy, "error": error, "active": active, "held": _holds.keys(), "stick_mode": stick_mode, "hinted": str(hinted().get("id", "")), "key": _key.light_energy, "fill": _fill.light_energy if _fill.visible else 0.0}
 
 func _exit_tree() -> void:
+	if _gaussian_budget: _gaussian_budget.controller.stop()
 	if _gaussian_thread:
 		_gaussian_thread.wait_to_finish()
 		_gaussian_thread = null

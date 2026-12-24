@@ -18,7 +18,7 @@ func run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	menu.setting_requested.connect(func(key, value): state[key] = value)
 	camera.add_child(menu); menu.set_process(false); menu.position.y = -0.45; menu.toggle(); menu.section = 1
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for mode in MODES:
 			menu.refresh()

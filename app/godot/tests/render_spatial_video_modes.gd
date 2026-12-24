@@ -32,7 +32,7 @@ func _run() -> void:
 	menu.position = Vector3(0, -0.12, -1.4)
 	menu.toggle()
 	menu._mode_open = true
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.refresh()
 		await RenderingServer.frame_post_draw

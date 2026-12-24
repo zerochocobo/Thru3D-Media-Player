@@ -10,6 +10,8 @@ using System.Threading;
 internal static class PlayerJob {
     const int ExtendedLimitInformation = 9, BasicAccountingInformation = 1;
     const uint KillOnClose = 0x2000, ExtendedStartup = 0x80000, NoWindow = 0x08000000;
+    // A headset frame is due every 11 ms, however busy the PC is. Helpers started by the engine stay normal.
+    const uint HighPriority = 0x80;
     const int JobList = 0x2000D;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -82,7 +84,8 @@ internal static class PlayerJob {
             if (!UpdateProcThreadAttribute(startup.Attributes, 0, new IntPtr(JobList), value,
                     new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
             Child child;
-            if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartup | NoWindow,
+            if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, false,
+                    ExtendedStartup | NoWindow | HighPriority,
                     IntPtr.Zero, folder, ref startup, out child)) throw new Win32Exception();
             return child;
         } finally {

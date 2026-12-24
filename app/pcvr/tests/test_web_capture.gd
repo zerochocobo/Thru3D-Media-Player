@@ -23,9 +23,21 @@ class FakeDriver extends RefCounted:
 	var empty := 0
 	var refuse := 0
 	var calls := 0
+	var limit := -1 # pictures this page paints before it comes to rest
+	var given := 0
+	var sharing := false
+	func browser_share(_pages: Object,now: bool) -> void: sharing = now
 	func browser_pixels(window: int,_pid: int,w: int,h: int,_tag: int) -> PackedByteArray:
 		if window==0: return PackedByteArray()
 		calls += 1
+		if limit>=0:
+			OS.delay_msec(2)
+			if given>=limit: return PackedByteArray()
+			given += 1
+			var numbered := PackedByteArray()
+			numbered.resize(w*h*4)
+			numbered.fill(100+given)
+			return numbered
 		if hold>0:
 			OS.delay_msec(hold)
 			hold = 0
@@ -62,7 +74,9 @@ func reader_rules() -> void:
 	reader.reset()
 	start = Time.get_ticks_msec()
 	reader.pull(5,6,4,4,2,1,2)
-	while not reader.stalled() and Time.get_ticks_msec()-start<3500: OS.delay_msec(5)
+	while not reader.stalled() and Time.get_ticks_msec()-start<3500:
+		OS.delay_msec(5)
+		reader.pull(5,6,4,4,2,1,2) # as the page does; one poll alone can meet the reset still waiting
 	check(reader.stalled(),"A hung compositor is reported")
 	var poll := Time.get_ticks_msec()
 	var early := reader.pull(5,6,4,4,2,1,2)
@@ -75,6 +89,30 @@ func reader_rules() -> void:
 	check(got.size()==64 and not reader.stalled(),"Window frames return after a hang")
 	reader.stop()
 	check(reader.thread==null,"Reader thread joined")
+
+# From the first verified picture on they stay on the graphics card. The one taken in between
+# may be the last of a page at rest, and it has to arrive.
+func switch_rules() -> void:
+	var lost := 0
+	for turn in 40:
+		var fake := FakeDriver.new()
+		fake.limit = 2+turn%3
+		var capture := Web.Capture.new(6,RefCounted.new())
+		if not capture.driver: return
+		capture.driver.driver = fake
+		var jpeg := Image.create(4,4,false,Image.FORMAT_RGBA8)
+		jpeg.fill(Color8(101,101,101,101))
+		var seen := -1
+		var start := Time.get_ticks_msec()
+		while Time.get_ticks_msec()-start<60:
+			var reply := {"success":true,"surface":3,"window":5,"pixel_width":4,"pixel_height":4,"state":{"loading":false,"tab_id":1,"navigation":2}}
+			if capture.covers()<0: reply.image = jpeg
+			capture.accept(reply)
+			if reply.has("ticket"): seen = reply.image.get_pixel(0,0).r8
+			if turn%2: OS.delay_usec(300*(turn%7))
+		if seen!=100+fake.limit or not fake.sharing: lost += 1
+		capture.stop()
+	check(lost==0,"The last picture survives the move to the graphics card, lost %d"%lost)
 
 # A hang after the first verified frame must bring JPEG previews back, with
 # the ordinary control replies passing through the whole time.
@@ -150,6 +188,11 @@ func _process(_dt: float) -> bool:
 <div style="position:fixed;bottom:0;width:80vw;height:10vh" onclick="still=true;document.title='Still';setTimeout(()=>{still=false;document.title='Moving';update()},5200)"></div>
 <script>let still=false;function update(){if(still)return;document.getElementById('tick').style.background='hsl('+((performance.now()/8)%360)+',90%,50%)';requestAnimationFrame(update)}update()</script>"""
 		if request.begins_with("GET /second "): page = page.replace("Moving","Second")
+		if request.begins_with("GET /rest"):
+			# Paints for a moment, ends in green and never again.
+			var name := request.get_slice(" ",1).trim_prefix("/")
+			page = """<!doctype html><title>%s</title><style>body{margin:0;background:#1273d1}</style><div style="position:fixed;right:0;bottom:0;width:4vw;height:4vh" id="tick"></div>
+<script>const t=document.getElementById('tick').style;function update(){if(performance.now()>%d){t.background='#0a0';return}t.background='hsl('+(300+performance.now()/12%%60)+',90%%,50%%)';requestAnimationFrame(update)}update()</script>"""%[name,name.trim_prefix("rest").to_int()]
 		peer.put_data(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"%[page.length(),page]).to_utf8_buffer())
 		peer.disconnect_from_host()
 		peers.erase(peer)
@@ -162,12 +205,15 @@ func until(rule: Callable,limit: int) -> int:
 		await process_frame
 	return -1
 
-func probe(image: Image) -> void:
-	var now := image.get_pixel(image.get_width()*98/100,image.get_height()*98/100).to_rgba32()
+func probe() -> void:
+	uploads.append(int(web.capture_stats.get("upload_us",0)))
+	var now := pixel(Vector2(0.98,0.98)).to_rgba32()
 	if tick>=0 and tick!=now: changes += 1
 	tick = now
-	# The texture is updated right after this probe.
-	(func(): uploads.append(int(web.capture_stats.get("upload_us",0)))).call_deferred()
+
+func pixel(at: Vector2) -> Color:
+	var one: Image = web.page_image(Rect2i(Vector2i(at*web.frame.get_size()),Vector2i.ONE))
+	return one.get_pixel(0,0) if one else Color.TRANSPARENT
 
 # Draw the page texture and compare it with the pixels it was given.
 func shows_page() -> bool:
@@ -179,7 +225,7 @@ func shows_page() -> bool:
 	view.add_child(rect)
 	root.add_child(view)
 	for i in 4: await process_frame
-	var expected: Image = web._page
+	var expected: Image = web.page_image()
 	var drawn := view.get_texture().get_image()
 	var good: bool = drawn.get_size()==expected.get_size()
 	for spot in [Vector2(0.02,0.03),Vector2(0.98,0.02),Vector2(0.5,0.5),Vector2(0.03,0.97),Vector2(0.98,0.98),Vector2(0.95,0.985)]:
@@ -216,6 +262,7 @@ func window_after(count: int,limit := 12000) -> int:
 func run() -> void:
 	if OS.get_environment("CAPTURE_LIVE_ONLY")!="1":
 		reader_rules()
+		switch_rules()
 		fallback_rules()
 	check(http.listen(0,"127.0.0.1")==OK,"Loopback HTTP")
 	web = Web.new()
@@ -230,6 +277,13 @@ func run() -> void:
 	var active := await rate(2.0)
 	uploads.sort()
 	if OS.get_environment("THRU3D_PCVR_WEB_UPLOAD")!="direct": check(web.capture_stats.get("mapped",false),"Pages upload without a main thread copy")
+	check(web.capture_stats.get("shared",false)==(OS.get_environment("THRU3D_PCVR_WEB_UPLOAD").is_empty()),"Pages stay on the graphics card")
+	# The page is one blue but for a coloured tick at the lower right.
+	var blue := Color8(0x12,0x73,0xd1)
+	for at in [Vector2(0.02,0.02),Vector2(0.98,0.02),Vector2(0.5,0.5),Vector2(0.02,0.98)]:
+		var seen := pixel(at)
+		check(absf(seen.r-blue.r)<0.02 and absf(seen.g-blue.g)<0.02 and absf(seen.b-blue.b)<0.02 and seen.a==1.0,"Colours and rows of the page %s %s"%[at,seen])
+	check(pixel(Vector2(0.98,0.98))!=pixel(Vector2(0.5,0.5)),"The tick is at the bottom")
 	print("PCVR_CAPTURE first_ms=",first," window_ms=",cold," fps=",active," upload_us median=",uploads[uploads.size()/2]," p95=",uploads[uploads.size()*95/100]," ",web.capture_stats)
 	for op in ["move","down","up"]: web.enqueue({"action":"pointer","command":op,"x":0.35,"y":0.95,"scroll":0.0})
 	check(await until(func(): return web.state.get("title")=="Still",4000)>=0,"Static page")
@@ -256,6 +310,30 @@ func run() -> void:
 	print("PCVR_CAPTURE navigation_window_ms=",again," gap_ms=",longest," ",web.capture_stats)
 	check(again>=0 and longest<1500,"Window capture after navigation")
 	print("PCVR_CAPTURE second_fps=",await rate(2.0))
+	var stale := []
+	for stop in [150,300,450,600,900]:
+		web.action("navigate",url+"rest%d"%stop)
+		check(await until(func(): return web.state.get("title")=="rest%d"%stop and web.frame!=null and windows()>0,6000)>=0,"Page %d opens"%stop)
+		if await until(func(): return pixel(Vector2(0.98,0.98)).is_equal_approx(Color8(0,0xaa,0)),2500)<0: stale.append([stop,pixel(Vector2(0.98,0.98)),web.capture_stats])
+	check(stale.is_empty(),"A page at rest shows its last picture %s"%str(stale))
+	web.action("navigate",url+"second")
+	check(await until(func(): return web.state.get("title")=="Second" and web.frame!=null,6000)>=0,"Moving page again")
+	web.action("hibernate")
+	await create_timer(0.8).timeout
+	if web._stream.shared: check(web._stream.upload.page_held()==0,"A browser put away holds no graphics memory")
+	web.action("resume")
+	var woken := await window_after(windows())
+	var awake := await rate(1.0)
+	print("PCVR_CAPTURE woken_ms=",woken," fps=",awake," ",web.capture_stats)
+	check(woken>=0 and awake>20.0 and web.capture_stats.get("shared",false)==web._stream.shared,"Window capture after the browser was put away")
+	if web._stream.shared:
+		# OpenGL refuses a picture: the page goes on by way of its pixels.
+		web._stream.upload.page_show(0,1,1,1)
+		var lost := await until(func(): return web.capture_stats.get("shared")==false and web.capture_stats.get("reason")=="window",9000)
+		var plain := await rate(2.0)
+		print("PCVR_CAPTURE without sharing after ms=",lost," fps=",plain," ",web.capture_stats)
+		check(lost>=0 and plain>10.0 and not web.capture_stats.shared and pixel(Vector2(0.5,0.5)).b>0.7,"The page survives a refused picture")
+		check(web._stream.upload.page_held()==0,"What cannot be used is given back")
 	var closing := Time.get_ticks_msec()
 	web.shutdown()
 	print("PCVR_CAPTURE shutdown_ms=",Time.get_ticks_msec()-closing)

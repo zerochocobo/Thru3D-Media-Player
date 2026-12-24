@@ -148,7 +148,7 @@ func run() -> void:
 	check(video.dual_subtitles.snapshot().dual_subtitles_enabled and video.dual_subtitles.state.requested_track == 2, "Leaving live captions retains the selected subtitle pair")
 	check(video.set_subtitle_track(4) and not video.dual_subtitles.enabled, "Selecting PGS returns safely to the original single-bitmap workflow")
 	check(video.set_subtitle_track(1) and video.dual_subtitles.set_enabled(true), "Return to an optional text pair")
-	for locale in ["en", "zh", "zh_Hant", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale); menu.refresh()
 		check(menu._buttons.any(func(b): return b.target == Menu.SUBTITLE_DUAL), "Dual control remains available in " + locale)
 	I18n.use("en")

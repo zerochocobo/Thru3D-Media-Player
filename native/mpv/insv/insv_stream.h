@@ -7,6 +7,7 @@
 #include "insv_input.h"
 #include "insv_lens.h"
 #include "nal_units.h"
+#include "read_reach.h"
 #include <android/log.h>
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
@@ -22,16 +23,13 @@ extern "C" {
 
 namespace quest::insv {
 
-// How far the second lens's file is read ahead of its decoder: enough to ride out what MPV's own cache does.
-struct ReadAhead { int64_t us = 1000000; size_t bytes = 48 << 20; bool network = false; };
-
 class SecondLens {
     using Clock = std::chrono::steady_clock;
     static constexpr int64_t kSame = 1500;  // microseconds: one presentation time, rounded twice
     static constexpr size_t kReady = 3;     // decoded pictures waiting, beside the one on show
     struct Picture { int64_t pts; AImage* image; };
     std::unique_ptr<Input> input;
-    ReadAhead ahead;
+    Reach reach;
     AVStream* stream = nullptr;
     const char* mime = "video/hevc";
     std::vector<uint8_t> parameters;        // sent again before every keyframe: a flush may drop them
@@ -45,11 +43,11 @@ class SecondLens {
     std::deque<AVPacket*> packets;          // read and not yet decoded, in file order
     size_t packet_bytes = 0;
     int64_t loaded = INT64_MIN;             // the latest time among everything read since the last seek
-    int64_t leash = INT64_MAX;              // one file for both lenses: MPV's own reader is about here
     int64_t place = 0;                      // where the film is: the last seek, then each picture shown
     uint64_t turn = 0;                      // counts the seeks; the loader follows the newest
     bool loaded_all = false, begun = false;
     bool hungry = false;                    // the film is held until enough has arrived
+    Clock::time_point hungry_since{};
     Clock::time_point bare_since{};         // nothing read and nothing decoded is left since
     std::deque<Picture> ready;
     Picture held{INT64_MIN, nullptr};
@@ -71,6 +69,7 @@ class SecondLens {
     void drop_packets() { for (auto*& packet : packets) av_packet_free(&packet); packets.clear(); packet_bytes = 0; }
     void request(int64_t pts) {
         target = skip = place = pts;
+        reach.moved();
         drained = false;
         fed = decoded = INT64_MIN;
         bare_since = given = {};
@@ -92,10 +91,7 @@ class SecondLens {
         changed.notify_all();
     }
     bool wants_more() const {
-        if (loaded_all || packet_bytes >= ahead.bytes) return false;
-        // MPV has not started reading before the first picture: running ahead of it would fetch the film twice.
-        const int64_t least = std::min<int64_t>(ahead.us, 2000000);
-        return loaded == INT64_MIN || (loaded - place < (begun ? ahead.us : least) && (loaded < leash || loaded - place < least));
+        return !loaded_all && reach.more(loaded, place, packet_bytes, begun);
     }
     void fail(const char* cause) {
         if (!broken.exchange(true)) __android_log_print(ANDROID_LOG_WARN, "QuestInsv", "Second lens stopped: %s", cause);
@@ -219,7 +215,7 @@ public:
     std::atomic<uint64_t> matched{0}, missed{0};
     std::atomic<int64_t> longest_wait_ms{0};
     // `source` is positioned anywhere; `index` is the second lens's stream.
-    SecondLens(std::unique_ptr<Input> source, int index, int64_t start_us, ReadAhead reach) : input(std::move(source)), ahead(reach) {
+    SecondLens(std::unique_ptr<Input> source, int index, int64_t start_us, const ReadAhead& ahead) : input(std::move(source)), reach(ahead) {
         stream = input->format->streams[index];
         for (unsigned i = 0; i < input->format->nb_streams; ++i)
             input->format->streams[i]->discard = static_cast<int>(i) == index ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
@@ -293,7 +289,7 @@ public:
         const bool following = asked != INT64_MIN && pts >= asked - kSame && pts - asked < 150000;
         asked = pts;
         const auto before = hints;
-        const auto deadline = began + std::chrono::milliseconds(following ? 60 : ahead.network ? 8000 : 2500);
+        const auto deadline = began + std::chrono::milliseconds(following ? 60 : reach.ahead.network ? 8000 : 2500);
         while (true) {
             if (held.image && std::llabs(held.pts - pts) <= kSame) break;
             bool freed = false;
@@ -350,13 +346,14 @@ public:
     // Whether the film should wait: over a network this lens may fall behind while MPV still has its own to play.
     bool short_of_data() {
         std::lock_guard<std::mutex> lock(mutex);
-        if (!ahead.network || broken || stopping || !begun || loaded_all) return hungry = false;
+        if (!reach.ahead.network || broken || stopping || !begun || loaded_all) return hungry = false;
         if (hungry) {
-            if (packet_bytes >= ahead.bytes || (loaded != INT64_MIN && loaded - place >= std::min<int64_t>(ahead.us, 2000000))) hungry = false;
+            const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - hungry_since).count();
+            if (reach.enough(loaded, place, packet_bytes, begun, waited)) hungry = false;
         } else if (packets.empty() && ready.empty()) {
             const auto now = Clock::now();
             if (bare_since == Clock::time_point{}) bare_since = now;
-            else if (now - bare_since > std::chrono::milliseconds(200)) hungry = true;
+            else if (now - bare_since > std::chrono::milliseconds(200)) { hungry = true; hungry_since = now; }
         } else bare_since = {};
         return hungry;
     }
@@ -365,7 +362,7 @@ public:
     void beside(int64_t us) {
         std::lock_guard<std::mutex> lock(mutex);
         const bool wanted = wants_more();
-        leash = us + 500000;
+        reach.beside(us);
         if (!wanted && wants_more()) changed.notify_all();
     }
     int64_t ahead_ms() {

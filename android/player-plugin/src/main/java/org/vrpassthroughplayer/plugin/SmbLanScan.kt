@@ -86,8 +86,18 @@ internal object SmbLanScan {
     }
 
     /** NBSTAT query for the wildcard name "*" (RFC 1002 4.2.17). */
-    fun nodeStatusRequest(id: Int): ByteArray {
-        val name = ByteArray(16).also { it[0] = '*'.code.toByte() }
+    fun nodeStatusRequest(id: Int): ByteArray = question(id, ByteArray(16).also { it[0] = '*'.code.toByte() }, 0x21)
+
+    /** Broadcast question for the address of the file server called [computer] (RFC 1002 4.2.12). */
+    fun nameRequest(id: Int, computer: String): ByteArray =
+        question(id, (computer.uppercase().take(15).padEnd(15) + ' ').toByteArray(Charsets.ISO_8859_1), 0x20)
+            .also { it[2] = 0x01; it[3] = 0x10 } // Recursion desired, broadcast.
+
+    /** Addresses in a reply to one of [ids]: two bytes of flags before each. */
+    fun nameAnswers(reply: ByteArray, ids: IntRange): List<java.net.InetAddress> = SmbLocate.records(reply, ids, type = 0x20)
+        .flatMap { data -> (0 until data.size / 6).map { java.net.InetAddress.getByAddress(data.copyOfRange(it * 6 + 2, it * 6 + 6)) } }
+
+    private fun question(id: Int, name: ByteArray, type: Int): ByteArray {
         val packet = ByteArray(12 + 34 + 4)
         packet[0] = (id shr 8).toByte(); packet[1] = id.toByte()
         packet[5] = 1 // QDCOUNT
@@ -97,8 +107,8 @@ internal object SmbLanScan {
             packet[13 + i * 2] = ('A'.code + (b shr 4)).toByte()
             packet[14 + i * 2] = ('A'.code + (b and 0x0f)).toByte()
         }
-        // packet[45] = 0 ends the name; QTYPE NBSTAT 0x0021, QCLASS IN 0x0001.
-        packet[47] = 0x21; packet[49] = 0x01
+        // packet[45] = 0 ends the name; QTYPE NBSTAT 0x0021 or NB 0x0020, QCLASS IN 0x0001.
+        packet[47] = type.toByte(); packet[49] = 0x01
         return packet
     }
 

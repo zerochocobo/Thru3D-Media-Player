@@ -1,5 +1,7 @@
-"""Exercise the compiled x64 launcher in fresh directories, including forced exit."""
+"""Exercise the compiled x64 launcher in fresh directories: forced exit, and the choice of the OpenXR runtime."""
 import _winapi
+import ctypes
+import os
 import shutil
 import subprocess
 import sys
@@ -49,8 +51,11 @@ class Instance:
                         time.sleep(.02)
                         continue
                     # Wait on the original kernel object even if the PID is reused.
-                    rights = 0x100000 | (1 if role == "engine" else 0)
+                    rights = 0x101000 | (1 if role == "engine" else 0)
                     self.handles[role] = _winapi.OpenProcess(rights, False, pid)
+                    level = ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(self.handles[role]))
+                    if level != (0x80 if role == "engine" else 0x20):
+                        raise RuntimeError("Unexpected priority of the %s: %#x" % (role, level))
                     break
             data = root / "user_data"
             assert (root / "player_settings.cfg").read_bytes() == b"settings"
@@ -98,6 +103,74 @@ class Instance:
             _winapi.CloseHandle(handle)
 
 
+def runtimes(folder, launcher):
+    """Which OpenXR runtime each start of the player is given, and when it is started again."""
+    fixture = folder / "runtime-fixture.exe"
+    subprocess.run([CSC, "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001",
+                    "/out:" + str(fixture), ROOT / "tools/pcvr/tests/RuntimeFixture.cs"], check=True)
+    if b"vrserver.exe" in subprocess.run(["tasklist", "/fi", "imagename eq vrserver.exe"], capture_output=True, check=True).stdout:
+        print("PCVR_RUNTIME skipped: SteamVR is open on this PC")
+        return
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        print("PCVR_RUNTIME skipped: administrator rights, the OpenXR loader ignores the choice")
+        return
+    steam = folder / "Steam VR" / "steamxr_win64.json"
+    server = steam.parent / "bin/win64/vrserver.exe"
+    server.parent.mkdir(parents=True)
+    steam.write_text('{"runtime":{"name":"SteamVR"}}')
+    shutil.copyfile(fixture, server)
+    other = folder / "其他" / "other.json"
+    other.parent.mkdir()
+    other.write_text('{"runtime":{"name":"Other"}}')
+
+    def play(name, plan, code, standard, again=False):
+        root = folder / ("runtime " + name)
+        (root / "runtime").mkdir(parents=True)
+        shutil.copyfile(launcher, root / LAUNCHER)
+        shutil.copyfile(fixture, root / "runtime/Thru3D-Engine.exe")
+        (root / "runtime/Thru3D-Engine.pck").touch()
+        (root / "plan.txt").write_text("\n".join(plan))
+        (root / "user_data").mkdir()
+        mark = root / "user_data/pcvr-waiting"
+        mark.touch()  # left by a player that was killed
+        env = {k: v for k, v in os.environ.items() if not k.startswith("THRU3D_PCVR_")}
+        env["XR_RUNTIME_JSON"] = str(standard)
+        process = subprocess.Popen([root / LAUNCHER, "--", "--test"], env=env, cwd=folder)
+        try:
+            if again:
+                end = time.monotonic() + 8
+                while not (root / "runs.txt").exists() or not mark.exists():
+                    if time.monotonic() > end:
+                        raise RuntimeError("The message did not appear")
+                    time.sleep(.02)
+                assert subprocess.run([root / LAUNCHER], cwd=folder, timeout=8).returncode == 0
+            result = process.wait(timeout=20)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        lines = (root / "runs.txt").read_text(encoding="utf-8").splitlines()
+        if result != code or any(line.split("|")[3] != "-- --test" for line in lines):
+            raise RuntimeError("%s: exit %s, %s" % (name, result, lines))
+        return [line.split("|")[:3] for line in lines]
+
+    default, chosen = [str(other)] * 2, [str(steam)] * 2
+    assert play("closed", ["2"], 2, other) == [[*default, ""]]
+    # Without an open SteamVR the player would not ask for it. It must not loop if it did.
+    assert play("again", ["wait", "0"], 0, other, True) == [[*default, ""]] * 2
+    process = subprocess.Popen([server])
+    try:
+        assert play("switch", ["20", "0"], 0, other) == [[*default, "switch"], [*chosen, "used"]]
+        # Every try starts with the PC's own choice, in case that headset is there by now.
+        assert play("retry", ["20", "21", "20", "2"], 2, other) == [[*default, "switch"], [*chosen, "used"]] * 2
+        assert play("fine", ["0"], 0, other) == [[*default, "switch"]]
+        assert play("steam", ["21", "2"], 2, steam) == [[*chosen, ""]] * 2
+        assert play("stuck", ["20", "20"], 20, other) == [[*default, "switch"], [*chosen, "used"]]
+    finally:
+        process.kill()
+        process.wait(timeout=5)
+    print("PCVR_RUNTIME_OK")
+
+
 def run(launcher):
     folder = safe(ROOT / "build/pcvr" / ("launcher-" + uuid.uuid4().hex[:12]))
     folder.mkdir(parents=True)
@@ -116,6 +189,7 @@ def run(launcher):
         other.stop("graceful")
     finally:
         other.close()
+    runtimes(folder, launcher)
 
 
 if __name__ == "__main__":

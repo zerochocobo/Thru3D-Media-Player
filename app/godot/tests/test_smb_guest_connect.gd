@@ -73,6 +73,14 @@ func run() -> void:
 	menu.dismiss(); menu.toggle()
 	reply(menu, old, {"state": "error", "server_id": "guest", "path": "Public", "auth_required": true, "error": "Access denied"})
 	check(menu._editor.is_empty() and menu.status == "Access denied", "An in-flight directory can finish after hiding without reopening the login")
+	menu._smb_servers = [{"id": "guest", "name": found.name, "host": "192.168.0.101", "user": "", "has_password": false}]
+	menu._smb_server = ""; menu._smb_path = ""; menu.status = ""
+	menu._choose({"smb_server": "guest"})
+	reply(menu, platform.next, {"state": "ready", "server_id": "guest", "path": "", "entries": [{"id": "Movies", "title": "Movies", "container": true}],
+		"servers": [{"id": "guest", "name": found.name, "host": "192.168.0.106", "user": "", "has_password": false}]})
+	menu._activate(Menu.EDIT)
+	check(menu._smb_entries.size() == 1 and menu._editor.get("host") == "192.168.0.106" and menu._editor.get("id") == "guest", "A server found at a new address is edited with that address")
+	menu._editor_input(Menu.CANCEL)
 	menu._smb_servers = [saved]; menu._smb_server = ""; menu._smb_path = ""
 	var probes := platform.connects.size()
 	menu._choose({"smb_found": {"name": found.name, "host": "NAS"}})

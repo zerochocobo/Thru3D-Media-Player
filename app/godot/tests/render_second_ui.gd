@@ -177,6 +177,9 @@ func start() -> void:
 				await pages(palette + "-" + layout)
 			library.section = Library.Section.SETTINGS
 			library.tab = Library.VIDEO_TAB
+			library.settings_page = "matching"
+			library.refresh()
+			await grab(palette + "-" + layout + "-matching")
 			library.settings_page = "listening"
 			var previous := library.settings_provider
 			library.settings_provider = func(): return {"subtitle_defaults": listening_state()}
@@ -246,6 +249,13 @@ func player(palette: String) -> void:
 		p.refresh()
 		p.device_status.refresh(true)
 		await grab(palette + "-" + layout + "-video")
+		state.mode_match = "Recheck current video"
+		camera.fov = 46
+		p._activate(p.MODE)
+		await grab(palette + "-" + layout + "-mode-match")
+		p._activate(p.MODE)
+		camera.fov = 39
+		state.erase("mode_match")
 		p._activate(109)
 		await grab(palette + "-" + layout + "-volume")
 		p.navigate_back()

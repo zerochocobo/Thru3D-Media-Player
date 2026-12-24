@@ -7,6 +7,11 @@ import shutil
 
 def apply(src, patch):
     shutil.copyfile(Path(__file__).with_name("pcvr_bitmap.cpp"), src / "pcvr_bitmap.cpp")
+    # The headset's choice among a film's attached pictures, without the reader around it.
+    shared = Path(__file__).with_name("embedded_cover_core.h").read_text(encoding="utf-8")
+    first, last = shared.index("struct CoverView"), shared.index("// Container headers only")
+    (src / "pcvr_cover.h").write_text("#pragma once\n#include <algorithm>\n#include <cctype>\n#include <cstring>\n#include <string>\n"
+        "namespace quest::capture {\n" + shared[first:last] + "}\n", encoding="utf-8", newline="\n")
     (src / "pcvr_compose.inc").write_text(COMPOSE, encoding="utf8")
     # Use the very same premultiplied compositor as the player. Only the two
     # POD structs are needed, not mpv's client API or its shared library.
@@ -27,6 +32,7 @@ def apply(src, patch):
          """texture = ImageTexture::create_from_image(Image::create(size.x, size.y, false, Image::FORMAT_RGBA8));
     texture->set_meta("pcvr_fps", decoder->source_fps());
     texture->set_meta("pcvr_layout", decoder->capture_layout);
+    if (!decoder->cover.is_empty()) texture->set_meta("pcvr_cover", decoder->cover);
     texture->set_meta("pcvr_tracks", decoder->tracks);
     texture->set_meta("pcvr_audio", decoder->selected_audio);"""),
         ("if (!just_seeked) playback_position", """decoder->publish_cues(texture);
@@ -34,10 +40,11 @@ def apply(src, patch):
     if (!just_seeked) playback_position"""),
     ])
     patch(src, "video_decoder.h", [
-        ("#include <thread>", "#include <thread>\n#include <mutex>\n#include <deque>\n#include <string>\n#include <memory>\n#include <map>\n#include \"pgs_bitmap.h\""),
+        ("#include <thread>", "#include <thread>\n#include <mutex>\n#include <deque>\n#include <string>\n#include <memory>\n#include <map>\n#include \"pgs_bitmap.h\"\n#include \"pcvr_cover.h\""),
         ("VideoDecoder(Ref<FileAccess> p_file);", """VideoDecoder(Ref<FileAccess> p_file, int audio);
     Array tracks;
     String capture_layout;
+    PackedByteArray cover; // the picture packed with the film
     double source_fps() const {
         if (!video_stream) return 0;
         AVRational rate = video_stream->avg_frame_rate;
@@ -92,6 +99,13 @@ TRACKS = r"""
         AVStream *s = format_context->streams[i];
         const auto *params = s->codecpar;
         const bool audio = params->codec_type == AVMEDIA_TYPE_AUDIO;
+        if (cover.is_empty() && i == 0) {
+            const auto picture = quest::capture::find_embedded_cover(*format_context, 8 * 1024 * 1024);
+            if (picture.data) {
+                cover.resize(picture.size);
+                memcpy(cover.ptrw(), picture.data, picture.size);
+            }
+        }
         if (audio) {
             if (!avcodec_find_decoder(params->codec_id)) continue;
             if (preferred_audio == int(i + 1)) audio_stream_index = i;
@@ -106,6 +120,7 @@ TRACKS = r"""
         Dictionary track;
         track["id"] = int(i + 1);
         track["stream_index"] = int(i);
+        track["source_id"] = int(s->id); // its name inside a transport or program stream
         track["type"] = audio ? "audio" : "sub";
         track["codec"] = avcodec_get_name(params->codec_id);
         for (const char *field : {"title", "language"}) {

@@ -16,6 +16,13 @@ var cache := {}
 var _serial := 0
 var document := 0 # A PDF or a server's pages, already set in type.
 var _tinted := false
+var _place := {} # A turn the book's helper has not taken yet.
+var _told_ms := -60000 # It took one, and may still be waiting to pass it on.
+var _leaving := []
+var _server := "" # The account the book came from.
+var _copy := "" # The mark on the private copy of a book from elsewhere.
+const COPIES := "user://reading-copies"
+const FETCH_MS := 600000
 
 class Sheet extends Node2D:
 	var font: Font = SystemFont.new()
@@ -97,7 +104,7 @@ class Sheet extends Node2D:
 func start(uri: String, style: String) -> int:
 	stop()
 	if preload("res://scripts/pdf_pages.gd").named(uri): return _start_document(uri,style)
-	if not uri.begins_with("file://"): return -1
+	if not uri.begins_with("file://"): return _start_remote(uri,style)
 	var path := URI.decode_path(uri.trim_prefix("file://"))
 	if path.begins_with("/") and path.substr(2,2)==":/": path = path.substr(1)
 	if not path.is_absolute_path() or path.contains("://") or path.begins_with("//") or path.contains("\\"): return -1
@@ -106,6 +113,107 @@ func start(uri: String, style: String) -> int:
 	_begin(settings)
 	_layout.call_deferred(id)
 	return id
+
+## A book of a share, a drive or a server. The helper brings it over and answers as for a file.
+func _start_remote(uri: String,style: String) -> int:
+	var settings: Variant = JSON.parse_string(style)
+	var platform := get_parent()
+	if not settings is Dictionary: return -1
+	_copy = Crypto.new().generate_random_bytes(8).hex_encode()
+	if uri.begins_with("medialib://"):
+		var account: Dictionary = platform.book_account(uri)
+		var asked := {}
+		for name in ["at","komga_saved","komga_web","komga_back"]: asked[name] = settings.get(name)
+		if account.is_empty() or not service.begin({"op":"book","folder":ProjectSettings.globalize_path(COPIES),"mark":_copy,"account":account,"uri":uri,"history":platform.keeps_history(),"settings":asked},FETCH_MS): return -1
+		_begin(settings)
+		_server = str(account.id)
+		_layout.call_deferred(id)
+		return id
+	_begin(settings)
+	if platform.book_source(uri,_found.bind(id,URI.filename(uri)))<=0:
+		stop()
+		return -1
+	return id
+
+func _found(reply: Dictionary,key: int,name: String) -> void:
+	if key!=id: return
+	var source: Dictionary = reply.get("source",{})
+	var request := {"op":"book","folder":ProjectSettings.globalize_path(COPIES),"mark":_copy,"name":name}
+	for part in ["file","url","headers"]:
+		if source.has(part): request[part] = source[part]
+	if source.is_empty() or not service.begin(request,FETCH_MS): _failed(key,"BOOK_UNAVAILABLE")
+	else: _layout(key)
+
+func _failed(key: int,error: String) -> void:
+	stop()
+	get_parent().book_ready.emit(key,JSON.stringify({"state":"error","error":error}))
+
+## A place on the page now shown, for the server of the open book.
+func turn(at: String,end: bool) -> void:
+	if _server.is_empty(): return
+	var waiting := not _place.is_empty()
+	_place = {"op":"book_turn","at":at,"end":end}
+	if not waiting: _tell(id)
+
+func _tell(key: int) -> void:
+	while key==id and service.thread: await get_tree().process_frame
+	if key!=id or _place.is_empty(): return
+	var said := _place
+	_place = {}
+	if service.begin(said):
+		_told_ms = Time.get_ticks_msec()
+		await _receive(key)
+
+## The account is gone: nothing more is told to its server.
+func expire(account: String) -> void:
+	if account!=_server: return
+	_server = ""
+	_place = {}
+	_told_ms = -60000
+
+## The last turn of a book that was closed still goes to its server. Its copy goes with it.
+static func _part(helper: RefCounted,tell: bool,place: Dictionary,mark: String) -> void:
+	if tell:
+		if helper.thread: helper.thread.wait_to_finish()
+		helper.thread = null
+		if not place.is_empty(): helper.send(place)
+		helper.send({"op":"book_finish"})
+	helper.close()
+	for attempt in 40: # The helper removes it when it ends by itself, and holds it until then.
+		if clear_copies(mark): return
+		OS.delay_msec(50)
+
+## True when none is left. Without a mark, all that an earlier run could not remove.
+static func clear_copies(mark := "") -> bool:
+	var left := false
+	if not DirAccess.dir_exists_absolute(COPIES): return true
+	for name in DirAccess.get_files_at(COPIES):
+		if name.begins_with(mark) and DirAccess.remove_absolute(COPIES.path_join(name))!=OK and FileAccess.file_exists(COPIES.path_join(name)): left = true
+	return not left
+
+func _leave() -> void:
+	_leaving = _leaving.filter(func(row):
+		if row.thread.is_alive(): return true
+		row.thread.wait_to_finish()
+		return false)
+	var tell := is_inside_tree() and not _server.is_empty() and not (_place.is_empty() and Time.get_ticks_msec()-_told_ms>15000)
+	if _copy.is_empty(): service.close()
+	elif not is_inside_tree(): _part(service,false,{},_copy) # The player ends. No one would wait for a thread.
+	else:
+		var row := {"service":service,"thread":Thread.new()}
+		if row.thread.start(_part.bind(service,tell,_place,_copy))==OK: _leaving.append(row)
+		else: service.close()
+		service = preload("res://pcvr/services.gd").new()
+	_copy = ""
+	_place = {}
+	_told_ms = -60000
+	_server = ""
+
+func _exit_tree() -> void:
+	for row in _leaving:
+		if row.thread.is_alive() and OS.is_process_running(row.service.child.get("pid",0)): OS.kill(row.service.child.pid)
+		row.thread.wait_to_finish()
+	_leaving.clear()
 
 func _begin(settings: Dictionary) -> void:
 	_serial += 1
@@ -124,7 +232,7 @@ func _start_document(uri: String,style: String) -> int:
 	if not settings is Dictionary: return -1
 	var platform := get_parent()
 	if not platform.archive_ready.is_connected(_document_ready): platform.archive_ready.connect(_document_ready)
-	document = platform.pdf_open_at(uri,JSON.stringify({"reading_cover":settings.get("reading_cover",false)}))
+	document = platform.pdf_open_at(uri,JSON.stringify({"reading_cover":settings.get("reading_cover",false),"at":settings.get("at",""),"komga_saved":settings.get("komga_saved",-1.0)}))
 	if document<=0:
 		document = 0
 		return -1
@@ -154,6 +262,7 @@ func _document_ready(number: int,payload: String) -> void:
 	info.merge({"state":"ready","pages":pages.size(),"contents":[],"at":places,"chapter":chapter,"chapters":[""],
 		"fixed":true,"aspect":0.75})
 	if data.has("cover_jpg"): info.cover_jpg = data.cover_jpg
+	if data.has("komga_at"): info.komga_at = data.komga_at
 	get_parent().book_ready.emit.call_deferred(key,JSON.stringify(info))
 	info.erase("cover_jpg")
 
@@ -178,7 +287,7 @@ func stop() -> void:
 	id = 0
 	if document>0 and is_instance_valid(get_parent()): get_parent().pdf_close(str(document))
 	document = 0
-	service.close()
+	_leave()
 	if is_instance_valid(target): target.queue_free()
 	target = null
 	pages.clear()
@@ -197,6 +306,10 @@ func _receive(key: int) -> Dictionary:
 func _layout(key: int) -> void:
 	var data: Dictionary = await _receive(key)
 	if key!=id: return
+	if data.has("error"):
+		_failed(key,str(data.error))
+		return
+	var only := int(data.get("komga_chapter",-1)) # A server that hands out one chapter at a time.
 	var sections: Array = data.get("chapters",[])
 	var look := paper.look
 	var width := roundi(1020*clampf(float(look.measure),0.5,1.0))
@@ -207,6 +320,7 @@ func _layout(key: int) -> void:
 	var next_tick := Time.get_ticks_usec()+3000
 	var valid := true
 	for index in sections.size():
+		if only>=0 and index!=only: continue
 		if not service.begin({"op":"chapter","index":index}):
 			valid = false
 			break
@@ -268,7 +382,27 @@ func _layout(key: int) -> void:
 	info = data
 	info.merge({"state":"ready","pages":pages.size(),"at":places,"chapter":chapter,"aspect":0.75})
 	for item in info.get("contents",[]): item.page = clampi(int(item.get("page",0)),0,pages.size()-1)
+	if look.get("reading_cover",false) and service.begin({"op":"book_cover"}):
+		var reply: Dictionary = await _receive(key)
+		if key!=id: return
+		var jpg: String = await cover(get_tree(),Marshalls.base64_to_raw(str(reply.get("bytes",""))))
+		if key!=id: return
+		if not jpg.is_empty(): info.cover_jpg = jpg
 	get_parent().book_ready.emit(key,JSON.stringify(info))
+	info.erase("cover_jpg")
+
+## A picture as the small JPEG that recent cards keep, or "".
+static func cover(tree: SceneTree,bytes: PackedByteArray) -> String:
+	if bytes.is_empty(): return ""
+	var made := {}
+	var task := WorkerThreadPool.add_task(_encode_cover.bind(bytes,made),false,"Reading cover")
+	while not WorkerThreadPool.is_task_completed(task): await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	return str(made.get("jpg",""))
+
+static func _encode_cover(bytes: PackedByteArray,made: Dictionary) -> void:
+	var decoded := preload("res://pcvr/sources.gd")._cover(bytes,384)
+	if decoded.has("image"): made.jpg = Marshalls.raw_to_base64(decoded.image.save_jpg_to_buffer(0.86))
 
 func paragraphs(page: int) -> Array:
 	var blocks := []

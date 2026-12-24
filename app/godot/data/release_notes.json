@@ -2,6 +2,261 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.9",
+      "date": "2026-12-24",
+      "title": {
+        "zh": "宽屏主菜单、视频模式自动匹配与影石拼接",
+        "zh_Hant": "寬螢幕主選單、影片模式自動匹配與 Insta360 拼接",
+        "en": "Wider menus, automatic video mode matching and Insta360 stitching",
+        "ja": "ワイドメニュー、動画モードの自動判定とInsta360の映像合成"
+      },
+      "items": [
+        {
+          "id": "interface-es-ko-de",
+          "text": {
+            "zh": "新增西班牙语、韩语、德语界面，可跟随系统，更新记录为英文。",
+            "zh_Hant": "新增西班牙文、韓文、德文介面，可隨系統語言切換。使用這三種語言時，更新記錄以英文顯示。",
+            "en": "The interface now supports Spanish, Korean and German and can follow your system language. Release notes appear in English for these three languages.",
+            "ja": "表示言語にスペイン語、韓国語、ドイツ語を追加しました。システム言語に合わせて切り替えられます。この3言語では更新履歴は英語で表示されます。"
+          }
+        },
+        {
+          "id": "modern-wide-menu",
+          "text": {
+            "zh": "现代版（Beta）主菜单加宽，文件卡片每页从 12 张增至 18 张，来源栏放大，设置分类左移。",
+            "zh_Hant": "現代版（Beta 版）主選單改為寬螢幕配置，檔案卡片每頁由 12 張增至 18 張。頂部來源列和圖示同步放大，設定分類移至左側。",
+            "en": "The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.",
+            "ja": "モダンUI（ベータ版）のメインメニューをワイド化し、1ページのファイルカードを12枚から18枚に増やしました。上部のソースバーとアイコンを大きくし、設定のカテゴリーを左側に移しました。"
+          }
+        },
+        {
+          "id": "modern-menu-resize",
+          "text": {
+            "zh": "现代版主菜单可拖动四角缩放至 70%–130%，重启保留。角标和倍率更清晰。",
+            "zh_Hant": "拖曳現代版主選單任一角可縮放至 70%–130%，重新啟動後保留。角落標記和百分比更清晰。",
+            "en": "Drag any corner of the Modern main menu to resize it from 70% to 130%. The size persists after restart. Corner handles and percentages are easier to see.",
+            "ja": "モダンUIのメインメニューは四隅のいずれかをドラッグして70～130%に拡大・縮小でき、再起動後もサイズを維持します。四隅のハンドルと倍率表示も見やすくしました。"
+          }
+        },
+        {
+          "id": "video-mode-auto-matching",
+          "text": {
+            "zh": "新增「设置 → 视频 → 自动匹配模式」。文件名和画面检测默认开，宽高比判断默认关，手动选择优先。",
+            "zh_Hant": "新增「設定 → 影片 → 自動匹配模式」。預設開啟檔名匹配與畫面特徵偵測，依長寬比推斷預設關閉。手動選擇的模式優先。",
+            "en": "Under Settings → Video → Automatic mode matching, filename matching and frame analysis are on by default. The aspect ratio fallback is off by default. Manual choices take priority.",
+            "ja": "「設定 → 動画 → モードの自動判定」を追加しました。初期設定ではファイル名と映像の特徴による判定はオン、縦横比による判定はオフです。手動で選んだモードが優先されます。"
+          }
+        },
+        {
+          "id": "video-layout-redetect",
+          "text": {
+            "zh": "片头难辨时自动复查，2:1 视频比对左右眼。无法判定时按平面播放，可在「模式」重新检测。",
+            "zh_Hant": "若片頭難以辨識，播放時會再次檢查畫面。2:1 影片會以更清晰的畫面比對左右眼，仍無法確定時預設以平面播放。也可在「模式」中點選「重新偵測」。",
+            "en": "If the opening is inconclusive, the player checks again during playback. For 2:1 videos it compares the two views at higher resolution. Unclear results default to flat playback. You can also select Recheck in Mode.",
+            "ja": "冒頭で判定が難しい場合は再生中にもう一度確認します。2:1 の動画では高解像度の映像で左右の視差を調べ、判定できない場合は既定で平面表示にします。「モード」の「再判定」からも確認できます。"
+          }
+        },
+        {
+          "id": "insta360-seam-alignment",
+          "text": {
+            "zh": "改善影石 .insv 拼接，减少近景缺失和两侧亮度、色彩差异。紧贴相机的手和自拍杆附近仍可能错位。",
+            "zh_Hant": "改善 Insta360 .insv 拼接，減少近景缺失和鏡頭間的亮度、色彩差異。緊貼相機的手和自拍桿附近仍可能錯位。",
+            "en": "Improved Insta360 .insv stitching to reduce missing detail at close range and match brightness and color across lenses. Hands very close to the camera and areas near the selfie stick may still be misaligned.",
+            "ja": "Insta360の.insv映像のつなぎ目で近くの被写体が欠ける現象や、レンズ間の明るさと色の差を軽減しました。カメラに近い手や自撮り棒の周辺ではずれが残る場合があります。"
+          }
+        },
+        {
+          "id": "insta360-network-buffering",
+          "text": {
+            "zh": "影石双镜头单文件联网播放减少重复下载和缓冲。",
+            "zh_Hant": "減少 Insta360 原始影片透過網路播放時的緩衝：雙鏡頭合在同一個檔案的原始影片不再重複下載相同資料。",
+            "en": "Less buffering when Insta360 originals play over a network. Files that hold both lenses no longer download the same data twice.",
+            "ja": "Insta360の原本をネットワーク経由で再生する際のバッファリングを減らしました。両レンズの映像を1つに収めたファイルで、同じデータを二重にダウンロードしなくなりました。"
+          }
+        },
+        {
+          "id": "photo-full-8k",
+          "text": {
+            "zh": "JPEG、PNG、WebP、HEIC 图片最高支持 8K（8192×4096），内存不足时缩小。",
+            "zh_Hant": "JPEG、PNG、WebP、HEIC 圖片最高支援完整 8K（8192×4096），記憶體不足時會自動縮小。",
+            "en": "View JPEG, PNG, WebP and HEIC images at up to full 8K (8192×4096). Images are scaled down when memory is low.",
+            "ja": "JPEG、PNG、WebP、HEIC画像を最大8K（8192×4096）で表示できます。メモリーが不足している場合は自動的に縮小します。"
+          }
+        },
+        {
+          "id": "scene-picture-editing",
+          "text": {
+            "zh": "用手柄裁剪装饰图片、柔化边缘，不改原图。场景内有裁剪副本的图不共享。",
+            "zh_Hant": "在裝飾模式下用控制器選取圖片，可裁切四邊、柔化邊緣，每份獨立儲存，不會修改原圖。同一場景中只要有一份經過裁切，連線時就不會分享這張圖片。",
+            "en": "Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.",
+            "ja": "装飾モードでコントローラーを使って画像を選ぶと、四辺の切り抜きや縁のぼかしができます。原本を変更せず、配置ごとに保存します。同じシーンで一つでも切り抜くと、その画像はオンラインで共有されません。"
+          }
+        },
+        {
+          "id": "scene-picture-stereo",
+          "text": {
+            "zh": "场景照片转 3D 强度 10%–200%（默认 60%），随场景保存。透明图片除外。",
+            "zh_Hant": "場景相片可轉為 3D，立體強度可調至 10%–200%（預設 60%），並隨場景儲存。含透明像素的圖片暫不支援。",
+            "en": "Convert scene photos to 3D and set the depth from 10% to 200% (default 60%). Settings are saved with the scene. Photos with transparent pixels are not supported.",
+            "ja": "シーンに飾った写真を3Dに変換し、立体感を10～200%（初期値60%）に調整してシーンごとに保存できます。透明な部分がある画像は対象外です。"
+          }
+        },
+        {
+          "id": "favorite-resume",
+          "text": {
+            "zh": "清理最近播放后，单独收藏的影片仍可续播。",
+            "zh_Hant": "清空「最近播放」、刪除記錄或舊記錄自動移除後，仍可從收藏中續播個別收藏的影片。只收藏資料夾不會保留其中影片的進度。",
+            "en": "Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.",
+            "ja": "「最近再生した項目」を消去したり、古い履歴が自動で削除されたりしても、個別にお気に入りに登録した動画は続きから再生できます。フォルダーのみの登録は対象外です。"
+          }
+        },
+        {
+          "id": "sample-effect-hints",
+          "text": {
+            "zh": "体验内容改用静态箭头和名称引导 2D 转 3D、AI 人像透视。",
+            "zh_Hant": "內建體驗內容改用名稱和靜態箭頭提示 2D 轉 3D、AI 人像透視，避免按鈕閃爍干擾眼動操作。",
+            "en": "Built-in samples now use labels and static arrows for 2D-to-3D and AI person passthrough so flashing buttons no longer distract from gaze controls.",
+            "ja": "内蔵サンプルでは2Dから3Dへの変換とAI人物パススルーを名称と固定矢印で案内し、ボタンの点滅が視線操作を妨げないようにしました。"
+          }
+        },
+        {
+          "id": "gaussian-viewer-coverage",
+          "text": {
+            "zh": "高斯模型单独查看时细节更清晰，减少 SHARP 双层 PLY 斜纹和缝隙。摆件限额不变。",
+            "zh_Hant": "單獨檢視高斯模型時保留視野內更多細節，減少 SHARP 雙層 PLY 的斜紋和縫隙。場景擺飾的點數限制不變。",
+            "en": "The standalone Gaussian splat viewer preserves more visible detail and reduces diagonal streaks and gaps in dual-layer SHARP PLY models. Point limits for scene decorations are unchanged.",
+            "ja": "ガウシアンスプラットのモデルを単独で表示するときに視野内の細部をより鮮明に保ち、SHARPの2層PLYモデルの斜めの縞や隙間を軽減しました。シーンに飾る場合の点数制限は従来どおりです。"
+          }
+        },
+        {
+          "id": "playback-report-pacing",
+          "text": {
+            "zh": "减少播放时写诊断日志引起的卡顿。",
+            "zh_Hant": "減少連續播放時重複寫入診斷資訊造成的週期性卡頓。",
+            "en": "Reduced periodic stutters caused by repeated writes of diagnostic data during playback.",
+            "ja": "再生中に診断情報を繰り返し書き込むことで生じる周期的なカクつきを軽減しました。"
+          }
+        },
+        {
+          "id": "local-library-sort",
+          "text": {
+            "zh": "修复本地相册、专辑、剧集和文件夹排序失效，标题数字按数值排序。",
+            "zh_Hant": "修正本機媒體庫中相簿、專輯、影集和資料夾排序未生效或重新進入後順序錯亂的問題。標題中的數字依數值排序。",
+            "en": "Fixed local library sort options being ignored or lost when reopening photo albums, music albums, series and folders. Numbers in titles now sort numerically.",
+            "ja": "ローカルライブラリの写真・音楽アルバム、シリーズ、フォルダーで、並べ替えが反映されない、または開き直すと順序が変わる問題を修正しました。タイトル内の数字は数値順に並びます。"
+          }
+        },
+        {
+          "id": "vr-person-room-occlusion",
+          "text": {
+            "zh": "修复魔法阁楼、圣诞小屋中 VR 视频开启 AI 人像透视后人物被墙遮挡。",
+            "zh_Hant": "修正在魔法閣樓和聖誕小屋中播放 VR180、360° 或魚眼影片時，開啟 AI 人像透視並保留場景後人物被牆壁遮住的問題。",
+            "en": "Fixed walls hiding people in the Wizard's Attic and Christmas Cabin when using AI person passthrough with the scene visible in VR180, 360° or fisheye videos.",
+            "ja": "「魔法使いの屋根裏」と「クリスマスの山小屋」でVR180・360°・魚眼動画を再生し、背景を残してAI人物パススルーを有効にした際に、人物が壁に隠れる問題を修正しました。"
+          }
+        },
+        {
+          "id": "vr180-space-lock",
+          "text": {
+            "zh": "修复空间锁下切换 AI 人像透视导致 VR180 画面移位。",
+            "zh_Hant": "修正開啟空間鎖後，切換 AI 人像透視可能導致 VR180 畫面上下或左右偏移的問題。",
+            "en": "Fixed VR180 videos shifting vertically or horizontally when toggling AI person passthrough with space lock enabled.",
+            "ja": "空間ロック中にAI人物パススルーを切り替えると、VR180の映像が上下左右にずれることがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "portrait-loading-ring",
+          "text": {
+            "zh": "修复 AI 人像透视生效后按钮仍转圈。",
+            "zh_Hant": "修正 AI 人像透視生效後按鈕仍轉圈的問題。",
+            "en": "Fixed the loading spinner staying on after AI person passthrough was active.",
+            "ja": "AI人物パススルーが有効になっても読み込み表示が消えない問題を修正しました。"
+          }
+        },
+        {
+          "id": "network-buffering-timer",
+          "text": {
+            "zh": "修复网络视频缓冲计时短暂显示错误。",
+            "zh_Hant": "修正網路影片開始緩衝時短暫顯示錯誤等待時間的問題。",
+            "en": "Fixed an incorrect wait time briefly appearing when network buffering starts.",
+            "ja": "ネットワーク再生でバッファリング開始時に誤った待ち時間が一瞬表示される問題を修正しました。"
+          }
+        },
+        {
+          "id": "smb-address-recovery",
+          "text": {
+            "zh": "已命名的 SMB 服务器原 IPv4 地址失联时，尝试按名称找回，核对并读取成功后更新地址。",
+            "zh_Hant": "已命名的 SMB 伺服器無法以原 IPv4 位址連線時，會嘗試依名稱尋找，核對並成功讀取後更新位址。",
+            "en": "If a named SMB server is unreachable at its saved IPv4 address, the player tries to find it by name. It updates the address only after verifying the computer name and successfully reading from the server.",
+            "ja": "名前付きのSMBサーバーに保存済みのIPv4アドレスで接続できない場合、名前で再検索します。コンピューター名が一致し、読み取りに成功した場合のみアドレスを更新します。"
+          }
+        },
+        {
+          "id": "emby-carousel-navigation",
+          "text": {
+            "zh": "修复 Emby 首页轮播图打不开剧集和文件夹。",
+            "zh_Hant": "修正 Emby 首頁輪播圖中的影集和資料夾無法開啟的問題。",
+            "en": "Fixed series and folders failing to open from the Emby home carousel.",
+            "ja": "Embyホームのカルーセルからシリーズやフォルダーを開けない問題を修正しました。"
+          }
+        },
+        {
+          "id": "webdav-recent-auth",
+          "text": {
+            "zh": "修复从最近播放打开部分 WebDAV 视频时的认证错误。",
+            "zh_Hant": "修正從「最近播放」開啟部分 WebDAV 影片時驗證失敗的問題。",
+            "en": "Fixed authentication failures when opening some WebDAV videos from Recently Played.",
+            "ja": "再生履歴から一部のWebDAV動画を開くと認証に失敗する問題を修正しました。"
+          }
+        },
+        {
+          "id": "115-folder-collision",
+          "text": {
+            "zh": "改善 115 网盘存在同名文件夹时的影片识别。",
+            "zh_Hant": "改善 115 網盤存在同名資料夾時的影片辨識。",
+            "en": "Improved video detection on 115 Cloud Drive when a folder has the same name as the video.",
+            "ja": "115クラウドドライブで動画と同名のフォルダーがある場合の動画識別を改善しました。"
+          }
+        },
+        {
+          "id": "mac-companion-files",
+          "text": {
+            "zh": "SMB、WebDAV、网盘有原文件时，隐藏对应的 macOS「._」辅助文件。",
+            "zh_Hant": "SMB、WebDAV 和網盤辨識到原始檔案時，隱藏對應的 macOS「._」輔助檔案。",
+            "en": "SMB, WebDAV and cloud drives now hide macOS “._” companion files when the matching originals are found.",
+            "ja": "SMB、WebDAV、クラウドドライブで元のファイルが見つかった場合、対応するmacOSの「._」補助ファイルを非表示にします。"
+          }
+        },
+        {
+          "id": "vr-subtitle-fit",
+          "text": {
+            "zh": "VR 横排长字幕自动缩小防截断，下一句恢复字号。",
+            "zh_Hant": "修正 VR 橫排文字字幕長句末尾遭截斷的問題。字幕放不下時自動縮小，下一句依設定字級重新排版。",
+            "en": "Fixed long horizontal text subtitles getting cut off in VR. Lines shrink to fit when needed, and the next subtitle starts at your chosen font size.",
+            "ja": "VRの横書きテキスト字幕で長い文の末尾が切れる問題を修正しました。収まらない場合だけ縮小し、次の字幕は設定した文字サイズで再度レイアウトします。"
+          }
+        },
+        {
+          "id": "stream-keyboard-ray",
+          "text": {
+            "zh": "修复电脑串流打开虚拟键盘后手柄射线穿屏。",
+            "zh_Hant": "修正電腦串流開啟虛擬鍵盤後，控制器射線穿過桌面畫面的問題。",
+            "en": "Fixed controller rays passing through the streamed desktop while the virtual keyboard was open.",
+            "ja": "PCストリーミング中に仮想キーボードを開くと、コントローラーのレーザーがデスクトップ画面を突き抜ける問題を修正しました。"
+          }
+        },
+        {
+          "id": "list-badge-clipping",
+          "text": {
+            "zh": "修复两版界面滚动后来源图标或 Komga 星标遮挡底栏。",
+            "zh_Hant": "修正經典版和現代版中，卡片捲出清單後來源圖示或 Komga 書架星號仍遮住底部工具列的問題。",
+            "en": "Fixed source icons and Komga bookshelf stars overlapping the bottom bar after their cards scrolled out of view in both Classic and Modern layouts.",
+            "ja": "クラシックとモダンの両方で、カードがスクロールして画面外に出た後もソースアイコンやKomgaの本棚の星印が下部バーに重なる問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.8",
       "date": "2026-12-23",
       "title": {

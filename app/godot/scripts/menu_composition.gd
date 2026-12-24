@@ -23,13 +23,20 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 ## and the short playback/photo control bar (a square slot read 2.4x its area for it).
 ## Sizes in metres at the capture density below; a larger plane is captured less densely.
 const SLOT_METRES := [Vector2(1.56, 1.36), Vector2(0.5, 1.2), Vector2(0.93, 0.93), Vector2(0.93, 0.93), Vector2(1.2, 0.66)]
+## The modern library's wide board (2.2 x 1.5 m) has no side column: its own slot reads what the
+## classic page's panel and column read together, 4.8 MP, for 1200 px/m. In the panel's slot it had
+## 940, softer than the text confirmed on the headset. Its viewports stay tiny, and it is no provider,
+## until a menu that says `wants_wide_layer` first needs it: the classic layout never pays for it.
+const WIDE_SLOT := 5
+const WIDE_METRES := Vector2(1.99, 1.36)
+const WIDE_FROM := 1.9
 ## Use all five already-reserved providers: attached library, side column, transport,
 ## dropdown and its hover tip must stay sharp together. Godot render bits end at 19.
 ## A plane's bit follows its slot for the current page; band bits sit below this range.
 const MAX_GROUPS := 5
 const GROUP_BIT := 20 - MAX_GROUPS
 const GROUP_MASK := ((1 << MAX_GROUPS) - 1) << GROUP_BIT
-const SLOT_PREFERENCE := {"panel": [0, 2, 3, 4, 1], "tall": [1, 0, 2, 3, 4], "popup": [2, 3, 0, 4, 1], "bar": [4, 0, 2, 3, 1]}
+const SLOT_PREFERENCE := {"panel": [0, 2, 3, 4, 1], "tall": [1, 0, 2, 3, 4], "popup": [2, 3, 0, 4, 1], "bar": [4, 0, 2, 3, 1], "wide": [WIDE_SLOT, 0, 2, 3, 4, 1]}
 ## Capture pixels per metre: about 1.4x the display density of Quest 3 at the menu's distance,
 ## confirmed legible on the headset (2026-10-16). 1.7x (1650 px/m) cost the compositor 50% more
 ## reads for text the panel barely resolves.
@@ -145,7 +152,12 @@ func layer_reservation() -> int:
 	var browser_layers := 0
 	for menu in menus:
 		if is_instance_valid(menu) and menu.get_meta("menu_browser_layer", false): browser_layers += 1
-	return SLOT_METRES.size() + bands.size() + browser_layers
+	# Once used, the wide board's layer stays for the session, parked or not.
+	var wide := menus.any(_wants_wide) or slots.any(func(slot): return slot.index == WIDE_SLOT and slot.layer.layer_viewport != null)
+	return SLOT_METRES.size() + int(wide) + bands.size() + browser_layers
+
+static func _wants_wide(menu: Variant) -> bool:
+	return is_instance_valid(menu) and menu.has_method("wants_wide_layer") and menu.wants_wide_layer()
 
 func configure(target_origin: Node3D, target_camera: Camera3D, target_display: RefCounted,
 		target_menus: Array, is_low_end: bool, host_capture: bool = false) -> void:
@@ -168,6 +180,9 @@ func configure(target_origin: Node3D, target_camera: Camera3D, target_display: R
 	eye_camera.cull_mask &= ~GROUP_MASK
 	for index in SLOT_METRES.size():
 		slots.append(_make_slot(index))
+	var wide := _make_capture(Vector2i(16, 16), 0, "Menu%d" % WIDE_SLOT, HOLE_PRIORITY, false)
+	wide.index = WIDE_SLOT
+	slots.append(wide)
 	if debug_bands:
 		for kind in BAND_POOLS:
 			var pool: Dictionary = BAND_POOLS[kind]
@@ -586,7 +601,11 @@ func _sign_nodes(nodes: Array, inverse: Transform3D, values: Array, poses: Dicti
 
 func _root_pose() -> Transform3D:
 	var pose := active.global_transform
+	# A menu the user can grow and shrink (modern_ui/corner_zoom.gd) is captured in its own metres: only
+	# its quads change size, and a pull repaints nothing.
+	var size := pose.basis.get_scale().x if active.has_meta("menu_capture_own_scale") else 1.0
 	pose.basis = pose.basis.orthonormalized()
+	if not is_equal_approx(size, 1.0): pose.basis = pose.basis.scaled(Vector3.ONE * size)
 	return pose
 
 ## Groups visible menu geometry by plane. Each group keeps its slot (and swapchain size)
@@ -652,7 +671,7 @@ func _collect() -> void:
 	# Each plane on the page has its own render bit, whichever slot captures it.
 	for position in mini(groups.size(), MAX_GROUPS):
 		var group: Dictionary = groups[position]
-		var kind := _kind(group, inverse)
+		var kind := _kind(group, inverse, _wants_wide(active))
 		if debug_bands and BAND_POOLS.has(kind) and not banded.has(kind):
 			_assign_bands(kind, group); continue
 		for index in SLOT_PREFERENCE[kind]:
@@ -687,7 +706,7 @@ func _visible_peers() -> Array:
 		if menu!=active and not active.is_ancestor_of(menu) and menu.is_visible_in_tree() and menu.has_method("composition_root") and menu.composition_root()==active: peers.append(menu)
 	return peers
 
-static func _kind(group: Dictionary, root_inverse: Transform3D) -> String:
+static func _kind(group: Dictionary, root_inverse: Transform3D, wide := false) -> String:
 	if group.popup: return "popup"
 	var frame_inverse := Basis(group.basis).inverse()
 	var lo := Vector2(INF, INF); var hi := Vector2(-INF, -INF)
@@ -701,6 +720,7 @@ static func _kind(group: Dictionary, root_inverse: Transform3D) -> String:
 			lo = lo.min(Vector2(point.x, point.y)); hi = hi.max(Vector2(point.x, point.y))
 	if not lo.is_finite(): return "panel"
 	var size := hi - lo
+	if wide and size.x > WIDE_FROM: return "wide"
 	# Only a column narrow enough for the side-column slot is "tall": a full-width panel grown tall
 	# (playback settings with every group open, 1.2 m wide) squeezed into that 0.5 m slot halved
 	# its capture density and blurred its text; the panel slot keeps it denser.
@@ -732,7 +752,12 @@ func _assign(slot: Dictionary, group: Dictionary, root: Transform3D, bit: int) -
 	slot["tooltip"] = group.tooltip
 	slot["tight_bounds"] = group.tight
 	slot.camera.cull_mask = bit
-	if slot.layer.layer_viewport == null: slot.layer.layer_viewport = slot.submit
+	if slot.layer.layer_viewport == null:
+		if slot.index == WIDE_SLOT:
+			# Before its first swapchain, and never again: see the rules above.
+			var pixels := slot_pixels(WIDE_METRES, _scale())
+			slot.raw.size = pixels; slot.submit.size = pixels; slot.copy.size = Vector2(pixels)
+		slot.layer.layer_viewport = slot.submit
 	var plane := (float(group.first) + float(group.last)) * 0.5
 	var basis: Basis = group.basis
 	var local_normal: Vector3 = basis.z
@@ -865,6 +890,8 @@ func _gather(node: Node, items: Array[Dictionary], inverse: Transform3D, popup: 
 	priority = int(node.get_meta("menu_capture_priority",priority))
 	tooltip = tooltip or node.get_meta("menu_tooltip", false)
 	if node.has_meta("menu_pointer") or node.has_meta("menu_eye_buffer"): return
+	# Seldom shown, and it says when it does: hidden, it holds no plane another could have.
+	if node.has_meta("menu_capture_shown_only") and not node.is_visible_in_tree(): return
 	if node is CanvasItem or node is Viewport: return
 	# A folded attached browser is a separate menu, not a hidden row of the transport.
 	# Drop its whole subtree so its old plane and capture cannot outlive selection/dismissal.
@@ -927,6 +954,10 @@ func _place(slot: Dictionary, root: Transform3D) -> void:
 	if size.x / size.y < pixels.x / pixels.y: size.x = size.y * pixels.x / pixels.y
 	else: size.y = size.x * pixels.y / pixels.x
 	var pose: Transform3D = root * slot.relative * Transform3D(Basis.IDENTITY, Vector3(rect.get_center().x, rect.get_center().y, 0))
+	var scale := root.basis.get_scale().x
+	if not is_equal_approx(scale, 1.0):
+		pose.basis = pose.basis.orthonormalized()
+		size *= scale
 	var camera: Camera3D = slot.camera
 	camera.size = size.y
 	camera.global_transform = pose * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.25))

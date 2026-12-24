@@ -119,7 +119,7 @@ func run() -> void:
 		{"id": "/mount1/模型/rabbit.SPZ", "uri": remote, "title": "rabbit.SPZ", "container": false, "kind": "scene", "size": 512}}))
 	check(models == [[remote, "rabbit.SPZ", 512]], "Resolved cloud model keeps the real URI and opens the model viewer")
 	check(menu._cloud_path() == "/mount1/模型" and platform.requests.back().action == "browse", "Load the folder containing the model after search")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").translated_ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for key in Search.SCOPE_NAMES + Search.KIND_NAMES + ["Search files", "Cloud search failed", "No matching files", "Too many results. Refine your search"]:
 			check(I18nText(key) != key, "Search translation exists: " + language + "/" + key)

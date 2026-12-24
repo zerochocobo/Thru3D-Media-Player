@@ -190,7 +190,7 @@ func _find() -> void:
 		titles = [{"id": identifier, "title": query, "type": "movie"}, {"id": identifier, "title": query, "type": "tv"}]
 		_show("titles")
 	elif query.length() >= 2:
-		send({"action": "titles", "query": query, "locale": {"zh": "zh-CN", "zh_Hant": "zh-TW", "ja": "ja-JP"}.get(I18n.language, "en-US")})
+		send({"action": "titles", "query": query, "locale": str(I18n.info().get("tag", "en-US"))})
 	else: error = "Enter a title or ID"
 
 func _search(more := false) -> void:
@@ -276,7 +276,9 @@ func activate(target: int) -> bool:
 	return true
 
 func _button(id: int, text: String, x: float, y: float, width: float, enabled := true) -> void:
-	menu._button(id, menu._fit_title(text, "", width - 0.028, menu.TEXT_BODY), Vector2(x, y), Vector2(width, 0.056), enabled)
+	# A name that is whole in smaller letters is left to the menu to write so.
+	if menu.text_width(text, menu.LEAST_CAPTION) > width - 0.028: text = menu._fit_title(text, "", width - 0.028, menu.TEXT_BODY)
+	menu._button(id, text, Vector2(x, y), Vector2(width, 0.056), enabled)
 	menu._tips[id] = text
 
 func _caption(text: String, y: float) -> Label3D:
@@ -296,7 +298,8 @@ func _page_button(target: int, x: float, y: float, enabled: bool) -> void:
 		_button(target, tip, x, y, 0.214, enabled)
 		var button: Dictionary = menu._buttons.back()
 		var caption: Label3D = button.node.get_child(0)
-		caption.text = menu._fit_title(tip, "", 0.154, menu.TEXT_BODY)
+		caption.text = tip
+		menu._fit_label(caption, 0.154)
 		caption.position.x = -0.020 if next else 0.020
 		menu._icon(icon, Vector3(0.079 if next else -0.079, 0, 0.005), 0.046, menu.ACCENT if enabled else menu.MUTED, button.node)
 	else:

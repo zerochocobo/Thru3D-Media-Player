@@ -25,11 +25,12 @@ double VideoDecoder::origin_ms() const {
 }
 
 void VideoDecoder::Demux::clear() {
-    for (auto *queue : {&video, &audio, &pictures}) {
+    for (auto *queue : {&video, &audio, &pictures, &lens}) {
         for (auto &item : *queue) av_packet_free(&item.data);
         queue->clear();
     }
     bytes = 0;
+    over[0] = over[1] = false;
     head = audio_head = -INFINITY;
 }
 
@@ -39,7 +40,7 @@ bool VideoDecoder::_demux_full() const {
     const double ahead = demux.head - now;
     const double goal = (distant ? DEMUX_REMOTE_MS : DEMUX_LOCAL_MS) + lead;
     if (demux.bytes >= DEMUX_MOST_BYTES) return true;
-    if (demux.video.empty()) return false;
+    if (demux.video.empty() || (lens_stream && demux.lens.empty() && !ended[1])) return false;
     // Sound that sits further along the file, or that has to be early.
     if (has_audio && ahead < lead + 12000.0 && demux.audio_head - now < lead + 1500.0) return false;
     return ahead >= goal || demux.bytes >= (distant ? DEMUX_REMOTE_BYTES : DEMUX_LOCAL_BYTES);
@@ -47,7 +48,10 @@ bool VideoDecoder::_demux_full() const {
 
 // The demuxer never learns of a short outage. It would hand on half a packet and go
 // on with the next one. Opening a file keeps its own quick answer.
-int VideoDecoder::patient(PcvrReader *reader, uint8_t *buffer, int size) {
+int VideoDecoder::patient(PcvrReader *reader, uint8_t *buffer, int size, bool beside) {
+    // The file of a recording's second lens has a handle of its own.
+    Ref<FileAccess> &source = beside ? lens_file : video_file;
+    const uint64_t length = beside ? lens_length : file_length;
     // Counted from the first failure, not from a read that itself waited or slept.
     std::chrono::steady_clock::time_point begun, asked;
     for (int failures = 0;; ++failures) {
@@ -56,11 +60,11 @@ int VideoDecoder::patient(PcvrReader *reader, uint8_t *buffer, int size) {
             const int got = reader->read(buffer, size);
             if (got > 0 || got == AVERROR_EOF || got == AVERROR_EXIT) return got;
         } else {
-            place = video_file->get_position();
-            const uint64_t got = video_file->get_buffer(buffer, size);
+            place = source->get_position();
+            const uint64_t got = source->get_buffer(buffer, size);
             if (got) return int(got);
             // A lost handle no longer knows the length. The one from the start does.
-            if (uint64_t(place) >= std::max(file_length, video_file->get_length())) return AVERROR_EOF;
+            if (uint64_t(place) >= std::max(length, source->get_length())) return AVERROR_EOF;
         }
         if (stopping()) return AVERROR_EXIT;
         if (!demux_thread.joinable()) return AVERROR(EIO);
@@ -86,10 +90,10 @@ int VideoDecoder::patient(PcvrReader *reader, uint8_t *buffer, int size) {
         }
         if (reader) continue;
         // The handle of a lost share stays lost.
-        Ref<FileAccess> again = FileAccess::open(video_file->get_path_absolute(), FileAccess::READ);
+        Ref<FileAccess> again = FileAccess::open(source->get_path_absolute(), FileAccess::READ);
         if (again.is_valid() && again->get_length() > uint64_t(std::max<int64_t>(place, 0))) {
             again->seek(std::max<int64_t>(place, 0));
-            video_file = again;
+            source = again;
         }
     }
 }
@@ -107,8 +111,10 @@ bool VideoDecoder::_demux_seek(double target) {
         cues.clear();
         cues_dirty = true;
     }
+    if (remote && remote->live()) return true; // it only goes on, and asking would drop what was read
     // A failed read leaves both flags set. Seeking inside the buffer would keep them.
     if (format_context->pb) { format_context->pb->error = 0; format_context->pb->eof_reached = 0; }
+    if (side_io) { side_io->error = 0; side_io->eof_reached = 0; }
     int result = -1;
     bool found = true;
     // Use the VTS address of the preceding navigation pack. MPEG-PS may
@@ -151,18 +157,30 @@ void VideoDecoder::_demux_run() {
             demux.failed = !found;
             continue;
         }
+        const bool live = remote && remote->live();
+        if (demux.eof && live && remote->waiting()) { // a menu goes on after a still picture
+            remote->go_on();
+            demux.eof = false;
+            format_context->pb->error = 0;
+            format_context->pb->eof_reached = 0;
+        }
         if (demux.eof || demux.error || _demux_full()) {
+            if (lens_stream && !demux.error) {
+                demux.over[0] |= demux.video.empty();
+                demux.over[1] |= demux.lens.empty();
+            }
             demux.idle = true;
-            demux.room.wait_for(guard, std::chrono::milliseconds(200));
+            demux.room.wait_for(guard, std::chrono::milliseconds(live ? 10 : 200));
             continue;
         }
         demux.idle = false;
         demux.reading = true;
         guard.unlock();
         const int result = read_packet(packet);
+        const bool lens = result >= 0 && is_lens(packet);
         const bool sound = result >= 0 && has_audio && is_audio(packet), picture = result >= 0 && packet->stream_index == video_stream->index;
         bool graphic = false;
-        if (result >= 0 && !sound && !picture && !is_audio(packet)) {
+        if (result >= 0 && !sound && !picture && !lens && !is_audio(packet)) {
             const auto codec = format_context->streams[packet->stream_index]->codecpar->codec_id;
             graphic = codec == AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec == AV_CODEC_ID_DVD_SUBTITLE || codec == AV_CODEC_ID_DVB_SUBTITLE;
             if (!graphic) receive_cue(packet);
@@ -182,19 +200,18 @@ void VideoDecoder::_demux_run() {
         if (result >= 0) {
             failures = 0;
             demux.received += packet->size;
-            if (sound || picture || graphic) {
+            if (sound || picture || graphic || lens) {
                 AVPacket *own = av_packet_alloc();
                 av_packet_move_ref(own, packet);
-                const AVRational base = sound ? audio_stream->time_base : format_context->streams[own->stream_index]->time_base;
-                const double at = pcvr_packet_ms(own, base, origin_ms());
                 // The table of streams may grow while the decoder looks at it. Its entries stay.
-                const AVStream *source = sound ? audio_stream : format_context->streams[own->stream_index];
+                const AVStream *source = sound ? audio_stream : lens ? lens_stream : format_context->streams[own->stream_index];
+                const double at = pcvr_packet_ms(own, source->time_base, origin_ms());
                 demux.bytes += own->size;
-                auto &queue = sound ? demux.audio : picture ? demux.video : demux.pictures;
+                auto &queue = sound ? demux.audio : lens ? demux.lens : picture ? demux.video : demux.pictures;
                 queue.push_back({own, demux.failed ? -1 : demux.epoch, at, source});
                 double &head = sound ? demux.audio_head : demux.head;
                 // Stamps far below the last ones start over: files joined end to end.
-                if (!graphic && std::isfinite(at)) head = at < head - 5000.0 ? at : std::max(head, at);
+                if (!graphic && !lens && std::isfinite(at)) head = at < head - 5000.0 ? at : std::max(head, at);
                 // Subtitle pictures nobody takes must not hold the reader up.
                 while (demux.pictures.size() > 4096) {
                     demux.bytes -= demux.pictures.front().data->size;
@@ -332,14 +349,28 @@ bool VideoDecoder::_decode_step(AVFrame *frame) {
         skipped_at = now;
         av_packet_free(&held_video);
         avcodec_flush_buffers(video_codec_context);
+        if (film) {
+            double at = 0;
+            {
+                std::lock_guard<std::mutex> guard(demux.lock);
+                if (!demux.video.empty()) at = demux.video.front().at;
+            }
+            _skip_lens(at);
+        }
     }
     if (slow && behind > 250.0) video_codec_context->skip_frame = AVDISCARD_NONREF;
     else if (behind < 50.0) video_codec_context->skip_frame = AVDISCARD_DEFAULT;
+    worked |= _feed_lens(frame);
     if (!held_video) {
         int64_t label = active_seek_id;
         held_video = _demux_take(demux.video, INFINITY, &label);
         if (held_video) active_seek_id = label;
+        if (held_video && drained && remote && remote->live()) {
+            _flush_video();
+            drained = false;
+        }
     }
+    if (held_video && lens_stream && _ran_out(1)) av_packet_free(&held_video); // half a sphere is no picture
     if (held_video) {
         decoder_state = DecoderState::RUNNING;
         const int result = _send_packet(video_codec_context, frame, held_video);
@@ -351,19 +382,24 @@ bool VideoDecoder::_decode_step(AVFrame *frame) {
                 silent_packets = 0;
                 _try_disable_hw_decoding(AVERROR_EXTERNAL);
             }
-        }
+        } else if (lens_stream) return worked; // full until the other lens has caught up
         return true;
     }
     bool ended;
     {
         std::lock_guard<std::mutex> guard(demux.lock);
-        ended = demux.eof && demux.video.empty() && !demux.pending;
+        ended = (demux.eof || demux.over[0]) && demux.video.empty() && !demux.pending;
     }
     if (!ended) return worked;
     if (!drained) {
         drained = true;
         _send_packet(video_codec_context, frame, nullptr);
         return true;
+    }
+    if (remote && remote->live()) return worked; // the viewer has not chosen yet
+    if (lens_stream) {
+        _read_decoded_frames(frame);
+        if (!_ran_out(0) && !_ran_out(1)) return worked;
     }
     bool silent;
     {
@@ -433,11 +469,19 @@ VideoDecoder::Buffer VideoDecoder::buffered() {
     value.status = http_status();
     value.refusal = demux.refusal;
     value.ahead_ms = std::isfinite(demux.head) ? std::max(0.0, demux.head - clock_ms.load()) : 0.0;
-    value.dry = !shown && demux.video.empty() && !demux.eof;
+    const bool one_eyed = lens_stream && demux.lens.empty() && !demux.over[1];
+    value.dry = !shown && (demux.video.empty() || one_eyed) && !demux.eof;
     // A file without usable stamps counts its packets instead.
     const double fps = source_fps();
     if (!std::isfinite(demux.head) && fps > 0) value.ahead_ms = demux.video.size() * 1000.0 / fps;
     const double wanted = distant ? 1500.0 : 250.0;
-    value.enough = demux.eof || value.ahead_ms >= wanted || demux.bytes >= (distant ? DEMUX_REMOTE_BYTES : DEMUX_LOCAL_BYTES);
+    value.live = remote && remote->live();
+    if (value.live) {
+        // A picture stands under sound, or alone. The clock goes on while there is either.
+        value.dry = !shown && demux.video.empty() && !(has_audio && demux.audio_head > clock_ms.load() + 50.0);
+        value.enough = !value.dry;
+        return value;
+    }
+    value.enough = demux.eof || (!one_eyed && value.ahead_ms >= wanted) || demux.bytes >= (distant ? DEMUX_REMOTE_BYTES : DEMUX_LOCAL_BYTES);
     return value;
 }

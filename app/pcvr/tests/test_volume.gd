@@ -3,6 +3,20 @@ class Harness extends "res://pcvr/main.gd":
 	func _is_desktop_preview() -> bool: return true
 	func _input_focused() -> bool: return true
 
+## The book as a cloud drive serves it: byte ranges over HTTP.
+const Share := preload("res://scripts/co_watch/media_share.gd")
+class Served extends Share.Client:
+	var file: FileAccess
+	var bytes := 0
+	func read(_stream: int, offset: int, length: int, on_data: Callable, on_end: Callable) -> int:
+		file.seek(offset)
+		var data := file.get_buffer(length)
+		bytes += data.size()
+		on_data.call(offset,data)
+		on_end.call(true)
+		return 1
+	func cancel(_id: int) -> void: pass
+
 var failed := false
 var checks := 0
 func _initialize() -> void:
@@ -22,6 +36,12 @@ func spread(photo: Node,both: bool) -> bool:
 		var image: Image = photo._texture.get_image()
 		return image.get_pixel(60,180).b>0.9 and image.get_pixel(image.get_width()-60,180).r>0.9 if both else image.get_pixel(60,180).b>0.9
 	return false
+
+## The helper lists pages as they are stored. The panel puts them in order.
+func page_named(title: String,answer: Dictionary) -> String:
+	for row in answer.get("entries",[]):
+		if row.title==title: return row.uri
+	return ""
 
 func run() -> void:
 	var file := ProjectSettings.globalize_path("user://漫画 + 1.cbz")
@@ -120,6 +140,57 @@ func run() -> void:
 			files.archive_close("")
 			check(not files.fetch_photo(old_uri,func(_response): pass),"Old session cannot fetch data")
 			check(not FileAccess.file_exists(file.get_base_dir().path_join("2.png")),"No files extracted")
+	if not failed: # A comic opened at a later page still gets its first page as the card's picture.
+		var told := {}
+		var hear := func(id: int,text: String): told[id] = JSON.parse_string(text)
+		files.archive_ready.connect(hear)
+		var opened: int = files.archive_open(uri,"","",false)
+		end = Time.get_ticks_msec()+30000
+		while Time.get_ticks_msec()<end and not told.has(opened): await process_frame
+		end = Time.get_ticks_msec()+15000
+		var cover: int = files.archive_cover(page_named("2.png",told.get(opened,{})))
+		while Time.get_ticks_msec()<end and not told.has(cover): await process_frame
+		var picture := Image.new()
+		check(cover>0 and picture.load_jpg_from_buffer(Marshalls.base64_to_raw(told.get(cover,{}).get("cover_jpg","")))==OK \
+			and picture.get_size()==Vector2i(258,360) and picture.get_pixel(60,180).b>0.9,"Cover of a comic: %d %d %s"%[opened,cover,str(told).left(300)])
+		files.archive_close("")
+		var served := Served.new()
+		served.file = FileAccess.open(file,FileAccess.READ)
+		var proxy := Share.Proxy.new(served)
+		proxy.sizes[7] = served.file.get_length()
+		process_frame.connect(proxy.poll)
+		files._saved["dav"] = {"id":"dav","kind":"cloud","name":"Drive","provider":"webdav","url":"http://127.0.0.1:%d/7"%proxy.port,"username":"demo","password":"demo"}
+		var places := {"drive":"cloud://dav/"+"漫画 + 1.cbz".uri_encode()}
+		if DirAccess.dir_exists_absolute("//127.0.0.1/"+file.substr(0,1)+"$/"):
+			files._saved["nas"] = {"id":"nas","kind":"smb","name":"Share","host":"127.0.0.1/"+file.substr(0,1)+"$","user":"","password":""}
+			places.share = "smb://nas/"+file.substr(3)
+		for kind in places:
+			opened = files.archive_open(places[kind],"漫画 + 1.cbz","",false)
+			check(opened>0,"Accepted from a "+kind)
+			end = Time.get_ticks_msec()+20000
+			while Time.get_ticks_msec()<end and not told.has(opened): await process_frame
+			var answer: Dictionary = told.get(opened,{})
+			var listed: Array = answer.get("entries",[])
+			check(listed.size()==2 and not page_named("2.png",answer).is_empty(),"Listed from a %s %s"%[kind,answer.get("error","")])
+			if listed.size()!=2: continue
+			var got := {}
+			check(files.fetch_photo(page_named("10.png",answer),func(reply): got.reply = reply)>0,"Page asked of a "+kind)
+			while Time.get_ticks_msec()<end and not got.has("reply"): await process_frame
+			var page := Image.new()
+			var bytes: Variant = got.get("reply",{}).get("bytes")
+			check(bytes is PackedByteArray and page.load_png_from_buffer(bytes)==OK and page.get_width()==266,"Page read from a "+kind)
+			print("PCVR_BOOK from=",kind," read=",served.bytes)
+			files.archive_close("")
+		# Closed while the place is still being asked for: nothing opens later.
+		opened = files.archive_open(places.drive,"漫画 + 1.cbz","",false)
+		files.archive_close("")
+		for frame in 90: await process_frame
+		check(not told.has(opened) and files._volume.child.is_empty(),"Closed before it opened")
+		opened = files.archive_open("cloud://gone/a.cbz","a.cbz","",false)
+		while Time.get_ticks_msec()<end and opened>0 and not told.has(opened): await process_frame
+		check(opened<0 or told[opened].get("state")=="error","No such drive")
+		files.archive_ready.disconnect(hear)
+		files.archive_close("")
 	app.queue_free()
 	await process_frame
 	await process_frame

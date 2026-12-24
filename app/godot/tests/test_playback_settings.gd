@@ -110,7 +110,7 @@ func _run() -> void:
 	var grip_row: Rect2 = button(menu, Menu.GRIP_ROTATION_ON).rect
 	check(not menu._buttons.any(func(row): return row.target == Menu.GRIP_ROTATION_OFF), "Wrist rotation defaults off")
 	check(grip_row.end.y < button(menu, Menu.ROTATION_PRESET).rect.position.y and grip_row.position.y > button(menu, Menu.MIRROR_RESET).rect.end.y, "Wrist rotation sits between the presets and flip controls")
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		Menu.I18n.use(language); menu.refresh()
 		var title := Menu.I18n.t(Menu.GRIP_ROTATION_TITLE)
 		check(menu.text_snapshot().contains(title) and menu.text_width(title, Menu.TEXT_BODY) < button(menu, Menu.GRIP_ROTATION_ON).rect.size.x - 0.14, "Wrist title clears the switch in " + language)

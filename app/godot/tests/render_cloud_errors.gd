@@ -22,7 +22,7 @@ func _run() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.CLOUD); platform.respond(1)
 	menu._choose(menu.rows[0]); platform.respond(2)
 	var long_reason := "list115.list\n115 code: 430004, message: 文件夹不存在或无权限。 " + "服务器返回的完整错误信息在这里显示，可滚动查看。".repeat(12) + " END"
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for compact in [false, true]:
 			menu.set_compact(compact); menu.status = "Cloud connection failed"

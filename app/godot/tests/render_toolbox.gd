@@ -30,7 +30,7 @@ func _render() -> void:
 	var errors := 0
 	for theme in ["default", "pearl"]:
 		Palette.use(theme)
-		for language in ["zh", "zh_Hant", "en", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			menu.refresh()
 			await process_frame

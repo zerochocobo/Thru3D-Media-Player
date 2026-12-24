@@ -206,6 +206,7 @@ const SETTING_PAGES := {
 	"privacy": [GENERAL_TAB, "Privacy settings"], "storage": [GENERAL_TAB, "Storage and cache"],
 	"report": [GENERAL_TAB, "Report a problem"],
 	"interface": [DISPLAY_TAB, "Interface and control bar"], "rendering": [DISPLAY_TAB, "Rendering and performance"],
+	"matching": [VIDEO_TAB, "Automatic mode matching"],
 	"output": [VIDEO_TAB, "Picture quality and performance"], "depth": [VIDEO_TAB, "2D to 3D"],
 	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
 	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
@@ -219,8 +220,6 @@ var _settings_place := {}          # where Settings was last left, for this run
 ## VR subtitle distances (metres); the text keeps its angular size at any distance.
 const SubtitleDepth := preload("res://scripts/subtitle_depth.gd")
 const SubtitleStyle := preload("res://scripts/subtitle_style.gd")
-## Language rows in About: each language named in itself.
-const LANGUAGE_NAMES := I18n.NAMES
 const VISIBLE_ROWS := 7
 ## A settings page up to this many rows draws every row once; scrolling then only moves them.
 ## Redrawing the page at each line cost Quest 3 60-75 ms frames (2026-11-12).
@@ -514,8 +513,8 @@ func show_playback_files(restore_playback: bool = false, cursor: Dictionary = {}
 		return
 	if section == Section.RECENT:
 		var index := _current_file_index(_recent_all_rows)
-		if index >= 0 and _recent_page != index / RECENT_PAGE_SIZE:
-			_recent_page = index / RECENT_PAGE_SIZE
+		if index >= 0 and _recent_page != index / _recent_page_size():
+			_recent_page = index / _recent_page_size()
 			_position_to_restore = {}
 			refresh()
 	# Only move the viewport when navigation has carried the current item off screen.
@@ -1004,7 +1003,7 @@ func _in_list(point: Vector3) -> bool:
 		var span := _bar_span()
 		return not rows.is_empty() and absf(point.x) < 0.56 and point.y < span.x + 0.01 and point.y > span.x - span.y - 0.02
 	if controls_page.active() and controls_page.modal(): return false
-	if controls_page.active() and controls_page.mode == 1 and point.x > -0.04: return false
+	if controls_page.active() and controls_page.mode == 1 and point.x - _controls_aside() > -0.04: return false
 	var span := _bar_span()
 	return file_actions.modal.is_empty() and _editor.is_empty() and not rows.is_empty() and point.x > -0.56 and point.x < 0.86 \
 		and point.y < span.x + 0.01 and point.y > span.x - span.y - 0.02
@@ -1618,15 +1617,22 @@ func _media_page() -> bool: return section == Section.MEDIA_SERVER and not archi
 func _sources_shown() -> bool: return server_browser.sources_open if _media_page() else true
 func _sources_key() -> bool: return true
 func _media_back_x() -> float: return -0.40
+## How much further out a media page's edges are than on the usual board, each of them.
+func _media_reach() -> float: return 0.0
 ## Left end and width of a media page's covers.
 func _media_span() -> Vector2: return Vector2(-0.53, 1.38)
 func _title_x() -> float: return -0.42
+func _home_tabs_x() -> float: return -0.4
 func _back_x() -> float: return -0.52
 func _tools_right() -> float: return 0.845
 func _tools_y() -> float: return 0.445
 func _filter_right() -> float: return 0.789
 ## Middle of a list row, and the left end of the row under the list.
 func _row_x() -> float: return 0.17
+## How much further out a list row's ends are than on the usual board, each of them.
+func _row_reach() -> float: return 0.0
+## How much further left a recent file's box and row start.
+func _row_lead() -> float: return 0.0
 func _footer_left() -> float: return -0.45
 ## Previous, count and next of the pager.
 func _pager_slots() -> Vector3: return Vector3(-0.45, -0.27, -0.09)
@@ -1653,6 +1659,11 @@ func _draw_account_form() -> void: account_panel.draw()
 func _loading_place() -> Vector2: return Vector2(-0.43 if cloud_accounts.has_hidden_switch() else 0.13, 0.444)
 ## Middle of the toolbox, its column step and card width.
 func _tool_card_place() -> Vector3: return Vector3(0.13, 0.46, 0.434)
+## Left end and width of a picture across the page.
+func _cover_span() -> Vector2: return Vector2(-0.51, 1.29)
+## The buttons of the controllers are laid out as one drawing; a wider page moves it whole.
+func _controls_aside() -> float: return 0.0
+func _draw_controls() -> void: controls_page.draw()
 func _group_filters(_filters: Array) -> void: pass
 func _scrollbar_x() -> float: return 0.835
 func _style_scrollbar(_button: Dictionary) -> void: pass
@@ -1665,6 +1676,17 @@ func _draw_empty() -> Label3D:
 func _draw_header_rule() -> void: _decoration(Vector2(1.28, 0.002), Vector2(0.19, 0.405), UiTheme.color("divider"))
 ## Actions on the title's own row, at the pages that have no path.
 func _title_action(x: float) -> Vector2: return Vector2(x, 0.46)
+
+## Whether the settings tabs stand beside the rows, where they stay on the pages under a tab too.
+func _settings_aside() -> bool: return false
+func _draw_settings_tabs() -> void:
+	for position in SETTING_ORDER.size():
+		var i: int = SETTING_ORDER[position]
+		var place := _settings_tab(position, SETTING_ORDER.size())
+		_button(TAB_BASE + i, I18n.t(SETTING_TABS[i]), place.get_center(), place.size)
+		set_label_size(_buttons.back().node.get_child(0), 18)
+		_lit(i == tab)
+		_tab_face(i == tab)
 
 ## Centre and size of settings tab [position] of [count].
 func _settings_tab(position: int, count: int) -> Rect2:
@@ -1683,10 +1705,15 @@ func _action_position(x: float) -> Vector2:
 		return Vector2(x - 0.22, _header_y() if section == Section.RECENT else _tools_y())
 	return Vector2(x, 0.46)
 
+## A wider board has room for more columns, and its first one stands further out.
+func _grid_columns() -> int: return COLS
+func _grid_left() -> float: return -0.36
+func _recent_page_size() -> int: return RECENT_PAGE_SIZE
+
 func _cols() -> int:
-	if archives.browsing: return (3 if compact else COLS) if _grid() else 1
+	if archives.browsing: return (3 if compact else _grid_columns()) if _grid() else 1
 	if not compact and section == Section.MEDIA_SERVER and server_browser.media_content(): return server_browser.columns() if _grid() else 1
-	return (3 if compact else COLS) if _grid() else 1
+	return (3 if compact else _grid_columns()) if _grid() else 1
 
 ## Visible lines (tile rows or list rows); [scroll] counts lines.
 func _lines() -> int:
@@ -2230,7 +2257,7 @@ func _bar_color() -> Color: return MUTED
 func _draw_scrollbar() -> void:
 	var top := _bar_span().x
 	var height := _bar_span().y
-	var bar_x := 0.925 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else _scrollbar_x()
+	var bar_x := 0.925 + _media_reach() if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else _scrollbar_x()
 	_button(SCROLLBAR, "", Vector2(bar_x, top - height * 0.5), Vector2(0.04, height))
 	_style_scrollbar(_buttons.back())
 	var thumb := height * float(_lines()) / _line_count()
@@ -2239,7 +2266,7 @@ func _draw_scrollbar() -> void:
 
 ## Where row [index] sits in a recycled list, from the list's origin.
 func _row_offset(index: int) -> Vector2:
-	if _grid(): return Vector2((index % COLS) * GRID_PITCH.x, -(index / COLS) * GRID_PITCH.y)
+	if _grid(): return Vector2((index % _grid_columns()) * GRID_PITCH.x, -(index / _grid_columns()) * GRID_PITCH.y)
 	return Vector2(0, -index * _pitch())
 
 ## The recent-files pager changes its count and arrows in place; false when it is not drawn.
@@ -2556,6 +2583,8 @@ func _on_media_list(id: int, payload: String) -> void:
 		refresh()
 		return
 	if kind == "smb_browse":
+		# The server was found at another address; editing it must not bring the old one back.
+		if result.has("servers"): _smb_servers = result.servers
 		if str(result.get("server_id", "")) != _smb_server or str(result.get("path", "")) != _smb_path: return
 		if state != "ready" and bool(result.get("auth_required", false)) and id == _smb_auth_request and visible and _editor.is_empty():
 			var saved: Array = _smb_servers.filter(func(server): return str(server.id) == _smb_server)
@@ -2949,6 +2978,7 @@ func _rebuild_rows() -> void:
 				rows.append({"title": I18n.t("Seek step"), "key": SeekStep.KEY,
 					"value": SeekStep.normalize(settings.get(SeekStep.KEY, SeekStep.DEFAULT)),
 					"slider": true, "span": Vector3(SeekStep.MIN, SeekStep.MAX, 1), "unit": " s", "decimals": 0, "reset_value": float(SeekStep.DEFAULT)})
+				rows.append(_page_link("matching"))
 				rows.append(_page_link("output"))
 				rows.append(_page_link("depth"))
 				rows.append(_page_link("alpha"))
@@ -2959,7 +2989,7 @@ func _rebuild_rows() -> void:
 					rows.append({"title": I18n.t("Subtitle narration"), "detail": I18n.t("My cloned voices"), "icon": "next", "voice_manager": true})
 			elif tab == GENERAL_TAB:
 				var languages: Array = []
-				for value in I18n.CHOICES: languages.append({"value": value, "label": LANGUAGE_NAMES[value]})
+				for value in I18n.choices(): languages.append({"value": value, "label": I18n.choice_name(value)})
 				rows.append(_choice_row("Language", "language", I18n.choice, languages))
 				if not _keyboard_settings_rows().is_empty(): rows.append(_page_link("input"))
 				rows.append(_page_link("files"))
@@ -3032,7 +3062,7 @@ func _rebuild_rows() -> void:
 		_recent_all_rows.assign(rows)
 		_recent_count = rows.size()
 		_recent_page = clampi(_recent_page, 0, _recent_page_count() - 1)
-		rows.assign(_recent_all_rows.slice(_recent_page * RECENT_PAGE_SIZE, (_recent_page + 1) * RECENT_PAGE_SIZE))
+		rows.assign(_recent_all_rows.slice(_recent_page * _recent_page_size(), (_recent_page + 1) * _recent_page_size()))
 	collections.reconcile()
 	focus_index = clampi(focus_index, 0, maxi(0, rows.size() - 1))
 	collections.reveal(rows)
@@ -3077,8 +3107,9 @@ func _enter_experience() -> void:
 		experience_seen_version = Experience.GUIDE_VERSION
 		experience_opened.emit(experience_seen_version)
 
-## A sample keeps inviting to its effect, however it is opened, until the effect was used once.
+## Recents and favourites can open the very same private files without entering the experience.
 func sample_guides(uri: String) -> Dictionary:
+	if not experience_open() and not _start_page(): return {}
 	return experience.guides(uri, experience_tried)
 
 func sample_tried(uri: String) -> void:
@@ -4670,6 +4701,7 @@ func _draw() -> void:
 		return
 	# Keep the global stop alongside the upper actions, clear of Home's undo and Settings tabs.
 	if not archives.browsing and not subtitle_picker_mode: _draw_storage_stop(_action_position(0.36) if not archives.browsing and section == Section.RECENT else _title_action(0.80) if section == Section.SETTINGS else _action_position(0.47))
+	if _settings_aside(): _draw_settings_tabs()
 	# Right header: sub-tabs at the top level, otherwise a clickable path with back.
 	var crumbs := _crumbs()
 	var cloud_managing: bool = not archives.browsing and section == Section.CLOUD and not cloud_accounts.mode.is_empty()
@@ -4689,16 +4721,9 @@ func _draw() -> void:
 		_tips[BACK] = I18n.t("Back")
 		_sub_title(I18n.t(SETTING_PAGES[settings_page][1]))
 	elif crumbs.is_empty():
-		var tabs: Array = SETTING_TABS if section == Section.SETTINGS else []
-		for position in (SETTING_ORDER.size() if not tabs.is_empty() else 0):
-			var i: int = SETTING_ORDER[position]
-			var place := _settings_tab(position, SETTING_ORDER.size())
-			_button(TAB_BASE + i, I18n.t(tabs[i]), place.get_center(), place.size)
-			set_label_size(_buttons.back().node.get_child(0), 18)
-			_lit(i == tab)
-			_tab_face(i == tab)
+		if section == Section.SETTINGS and not _settings_aside(): _draw_settings_tabs()
 		if controls_page.active():
-			controls_page.draw()
+			_draw_controls()
 			return
 		if section in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD, Section.WEB]:
 			var title := _label(web_browser.library.title() if web_browser.library.active() else I18n.t(NAV[section]), Vector3(_title_x(), _header_y(), 0.004), 24)
@@ -5005,15 +5030,15 @@ func _draw_row(i: int) -> void:
 	var row_top: float = (0.17 if subtitle_filter.directory_mode else 0.22) if subtitle_filter.active() else 0.045 if (cloud_search.active and not archives.browsing) else (server_browser.list_top() if (section == Section.MEDIA_SERVER and not archives.browsing) and not account_panel.active() else LIST_TOP)
 	if _grid():
 		if section == Section.WEB:
-			web_browser.library.tile(ROW_BASE + k, row, Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, GRID_TOP - web_browser.library.PREVIEW_SIZE.y * 0.5 - (place / COLS) * _pitch()))
+			web_browser.library.tile(ROW_BASE + k, row, Vector2(_grid_left() + (place % _grid_columns()) * GRID_PITCH.x, GRID_TOP - web_browser.library.PREVIEW_SIZE.y * 0.5 - (place / _grid_columns()) * _pitch()))
 		elif (section == Section.MEDIA_SERVER and not archives.browsing):
 			var cols := _cols()
 			var size: Vector2 = server_browser.tile_size() if server_browser.media_content() else TILE_SIZE
 			var step: float = size.x + 0.025 if server_browser.media_content() else GRID_PITCH.x
-			var left: float = _media_span().x + size.x / 2 if server_browser.media_content() else -0.36
+			var left: float = _media_span().x + size.x / 2 if server_browser.media_content() else _grid_left()
 			server_browser.tile(ROW_BASE + k, row, Vector2(left + (place % cols) * step, server_browser.list_top() - size.y / 2 - (place / cols) * _pitch()))
 		else:
-			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else _file_grid_top()) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
+			var center := Vector2(_grid_left() + (place % _grid_columns()) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else _file_grid_top()) - TILE_SIZE.y * 0.5 - (place / _grid_columns()) * GRID_PITCH.y)
 			_tile(ROW_BASE + k, row, center)
 			if row.has("hidden_action"):
 				if row.get("hidden_item", false): _icon("hidden_item", Vector3(0.097, 0.093, 0.008), 0.059, ACCENT, _buttons.back().node)
@@ -5361,6 +5386,7 @@ func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 		"report": return _diagnostic_rows(settings.get("diagnostic_log", {}))
 		"interface": return _display_interface_rows(settings)
 		"rendering": return _display_rendering_rows(settings)
+		"matching": return _video_matching_rows(settings.get("video_matching", {}))
 		"output": return _video_output_rows(settings)
 		"depth": return _video_depth_rows(settings)
 		"alpha": return _video_alpha_rows(settings)
@@ -5737,6 +5763,18 @@ func _alpha_keep_background_row(settings: Dictionary) -> Dictionary:
 	return _choice_row("Keep background during passthrough", "alpha_keep_background", bool(settings.get("alpha_keep_background", false)),
 		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}])
 
+func _video_matching_rows(options: Dictionary) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for item in [
+		["match_filename", "Match by filename", true, "Read projection and 3D tags such as 180, 360, SBS and TB when opening videos."],
+		["match_frames", "Detect from video frames", true, "Check a few frames on this device when the video layout is unclear."],
+		["match_ratio", "Fall back to aspect ratio", false, "If detection is inconclusive, assume 2:1 is VR180 SBS and large square video is 360° top-bottom. Otherwise use flat 2D."]]:
+		var row := _choice_row(item[1], item[0], bool(options.get(item[0], item[2])),
+			[{"value": false, "label": "Off"}, {"value": true, "label": "On"}])
+		row.info = item[3]
+		entries.append(row)
+	return entries
+
 func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var auto_passthrough_row := _choice_row("Auto passthrough from filename", "alpha_auto_from_filename", bool(settings.get("alpha_auto_from_filename", true)),
@@ -6102,7 +6140,7 @@ func _filtered_history() -> Array:
 	return collections.home_rows().filter(func(row): return row.has("uri") and _visible_media_row(row))
 
 func _recent_page_count() -> int:
-	return maxi(1, ceili(float(_recent_count) / RECENT_PAGE_SIZE))
+	return maxi(1, ceili(float(_recent_count) / _recent_page_size()))
 
 func _turn_recent_page(step: int) -> void:
 	_recent_page = clampi(_recent_page + step, 0, _recent_page_count() - 1)
@@ -6125,9 +6163,11 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	var info := Presentation.info(row, catalog, section == Section.RECENT)
 	var managing := not archives.browsing and file_actions.list_management()
 	var status_text := str(info.status)
+	var room := _row_reach() * 2.0
 	var title_width := (0.76 if not status_text.is_empty() else 1.0) - (0.11 if managing else 0.0)
 	if directory_music.song(row): title_width = minf(title_width, 0.87)
 	if audio_import_mode: title_width = minf(title_width, 0.90)
+	title_width += room
 	var body := centre + Vector2(0.055 if managing else 0.0, 0)
 	_button(target, _fit_title(str(row.title), "", title_width, 22), body, Vector2(1.13 if managing else 1.24, 0.098), bool(row.get("enabled", true)), "", false, _list)
 	var selected := bool(row.get("experience_guide", false)) or file_actions.is_selected(row) or (str(row.get("uri", "")) == collections.reveal_uri and not collections.reveal_uri.is_empty())
@@ -6142,7 +6182,7 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	var glyph := _icon(str(row.get("icon", "video")), Vector3(-0.51 if managing else -0.565, 0, 0.004), 0.045, FOLDER if info.folder else _buttons.back().foreground, node)
 	if row.has("library_cover") or row.has("experience_thumbnail") or row.has("folder_thumb_scope") or row.get("kind") in ["video", "image"]:
 		_list_thumbnail(_buttons.back(), row, glyph)
-	var subtitle_width := (0.76 if float(info.ratio) >= 0 else 1.02) - (0.11 if managing else 0.0)
+	var subtitle_width := (0.76 if float(info.ratio) >= 0 else 1.02) - (0.11 if managing else 0.0) + room
 	var subtitle := _label(_fit_title(str(info.subtitle), "", subtitle_width, 16), Vector3(text_x, -0.025, 0.004), 16, node)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; subtitle.modulate = MUTED
 	if not status_text.is_empty():
@@ -6164,7 +6204,7 @@ func _list_thumbnail(button: Dictionary, row: Dictionary, glyph: MeshInstance3D)
 	_fill_thumbnail(_picture(row, false, button), button)
 
 func _row_button(target: int, title: String, detail: String, icon: String, centre: Vector2, selected: bool, two_lines: bool = false, editing_url: bool = false) -> void:
-	_button(target, _fit_title(title, "", 0.9, TEXT_BODY), centre, Vector2(1.24, 0.098), true, "", false, _list)
+	_button(target, _fit_title(title, "", 0.9 + _row_reach() * 2.0, TEXT_BODY), centre, Vector2(1.24, 0.098), true, "", false, _list)
 	_lit(selected)
 	var node: MeshInstance3D = _buttons.back().node
 	var label: Label3D = node.get_child(0)
@@ -6174,7 +6214,7 @@ func _row_button(target: int, title: String, detail: String, icon: String, centr
 	_icon(icon, Vector3(-0.565, 0, 0.004), 0.045, _buttons.back().foreground, node)
 	if editing_url or not detail.is_empty():
 		if two_lines: label.position.y = 0.022
-		var info := _label(_fit_title(detail, "", 1.04, TEXT_AUX) if two_lines else detail,
+		var info := _label(_fit_title(detail, "", 1.04 + _row_reach() * 2.0, TEXT_AUX) if two_lines else detail,
 			Vector3(-0.48, -0.025, 0.004) if two_lines else Vector3(0.58, 0, 0.004), TEXT_AUX, node)
 		if two_lines: _buttons.back().row_detail = info
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if two_lines else HORIZONTAL_ALIGNMENT_RIGHT
@@ -6211,10 +6251,10 @@ func _nav_button(target: int, text: String, icon: String, centre: Vector2, selec
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		status.modulate = MUTED
 		var badge_width := FONT.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, status.font_size).x * status.pixel_size
-		var title_width := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
-		var available := 0.25 - badge_width - 0.012
+		var title_width := label.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
+		var available := 0.243 - badge_width - 0.012
 		if title_width > available:
-			label.pixel_size *= available / title_width
+			if _fit_label(label, available): button["whole_caption"] = text
 			title_width = available
 		status.position.x = label.position.x + title_width + 0.012
 	_icon(icon, Vector3(-0.13, 0, 0.004), 0.05, ACCENT if selected else button.foreground, node)

@@ -85,7 +85,7 @@ func _render() -> void:
 		push_error("PC stream failed the empty / foreground mask check")
 		quit(1)
 		return
-	for language in ["zh","en","ja","zh_Hant"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		Desktop.I18n.use(language)
 		pc.screen.hide()
 		pc.screen.preview(Rect2())

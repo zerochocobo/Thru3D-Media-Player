@@ -20,6 +20,17 @@ class CloudPlaybackPagesTest {
         for (complete in listOf(false, true))
             assertThrows(IllegalArgumentException::class.java) { cache.replace("other", "identity", "/movies", tooMany, complete) }
     }
+    @Test fun aFolderOfTheSameNameDoesNotHideTheFilmsId() {
+        val cache = CloudPlaybackPages(); val path = "/movies/film.mp4"
+        val film = CloudFile("film.mp4", false, 100, path, objectId = "77"); val folder = CloudFile("film.mp4", true, 0, path, objectId = "78")
+        fun id(files: List<CloudFile>): String? {
+            cache.replace("account", "identity", "/movies", files)
+            return cache.forVideo("account", "identity", path).files.singleOrNull { it.id == path && !it.folder }?.objectId
+        }
+        assertEquals("77", id(listOf(folder, film)))
+        assertNull(id(listOf(folder)))
+        assertNull("Two films of one name stay ambiguous", id(listOf(film, CloudFile("film.mp4", false, 90, path, objectId = "79"))))
+    }
     @Test fun aListedFolderGivesItsOwnObjectId() {
         // A BDMV folder is opened from its film folder's page; drives that list by ID need BDMV's own ID.
         val cache = CloudPlaybackPages()

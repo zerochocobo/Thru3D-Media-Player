@@ -1,0 +1,11 @@
+{
+  "languages": [
+    {"id": "zh", "name": "简体中文", "tag": "zh-CN", "code": "zh", "shared_widths": true, "fonts": ["Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC"]},
+    {"id": "zh_Hant", "name": "繁體中文", "tag": "zh-TW", "code": "zh", "script": "hant", "regions": ["tw", "hk", "mo"], "shared_widths": true, "fonts": ["Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC"]},
+    {"id": "ja", "name": "日本語", "tag": "ja-JP", "code": "ja", "shared_widths": true, "fonts": ["Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", "Meiryo", "Hiragino Sans"]},
+    {"id": "es", "name": "Español", "tag": "es-ES", "code": "es", "fonts": ["Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC"]},
+    {"id": "ko", "name": "한국어", "tag": "ko-KR", "code": "ko", "fonts": ["Noto Sans CJK KR", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo"]},
+    {"id": "de", "name": "Deutsch", "tag": "de-DE", "code": "de", "fonts": ["Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC"]},
+    {"id": "en", "name": "English", "tag": "en-US", "code": "en", "shared_widths": true, "fonts": ["Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC"]}
+  ]
+}

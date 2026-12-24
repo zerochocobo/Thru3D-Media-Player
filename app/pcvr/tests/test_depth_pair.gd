@@ -42,6 +42,18 @@ func run() -> void:
 		if abs(starts[0]-starts[1])<2 or (starts[0]>starts[1])!=(angle in [0,3]):
 			quit(2)
 			return
+		# Prepared on another thread, both eyes come out the same.
+		var curve := pair.ahead()
+		var side := Thread.new()
+		side.start(func(): return curve.call(map.get_data()))
+		pair.made = side.wait_to_finish()
+		params = params.duplicate()
+		params.revision += 1
+		if not pair._prepared(params,true) or pair.made.limited==map.get_data() or not pair.render(tex,map.get_data(),params,1) or pair.output.get_image().get_data()!=result.get_data():
+			push_error("PCVR_PAIR prepared eyes differ")
+			quit(9)
+			return
+		pair.made = {}
 		params=params.duplicate()
 		params.matte=RenderingServer.texture_get_native_handle(matte.get_rid())
 		if not pair.render(tex,map.get_data(),params,2) or not pair.output:
@@ -62,6 +74,30 @@ func run() -> void:
 		if not pair.render(tex,map.get_data(),params,1) or pair.output or pair.limited==map.get_data():
 			quit(3)
 			return
+		# The same map, limited by the thread that waits for the model.
+		var alone := pair.limited
+		var prepare := pair.ahead()
+		var thread := Thread.new()
+		thread.start(func(): return prepare.call(map.get_data()))
+		pair.made = thread.wait_to_finish()
+		if pair.made.get("limited")!=alone:
+			push_error("PCVR_PAIR prepared map differs")
+			quit(6)
+			return
+		pair.made.limited = pic.get_data().slice(0,alone.size()) # marked, to see which one is taken
+		params = params.duplicate()
+		params.revision += 1
+		if not pair.render(tex,map.get_data(),params,1) or pair.limited!=pair.made.limited:
+			push_error("PCVR_PAIR prepared map not used")
+			quit(7)
+			return
+		params = params.duplicate()
+		params.shift = 0.02
+		if not pair.render(tex,map.get_data(),params,1) or pair.limited==pair.made.limited or pair.limited==alone:
+			push_error("PCVR_PAIR old settings kept")
+			quit(8)
+			return
+		pair.made = {}
 	pair.clear()
 	print("PCVR_PAIR passed")
 	quit(0)

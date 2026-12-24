@@ -52,7 +52,7 @@ func _run() -> void:
 	I18n.language = saved_language
 	for hint in Quality.SCALE_HINTS + [Quality.SCALE_SIZE_HINT, "Dynamic resolution", Quality.DYNAMIC_RESOLUTION_INFO,
 			"Fixed foveated rendering", Quality.SCENE_FOVEATION_INFO]:
-		for language in ["zh", "zh_Hant", "ja"]:
+		for language in I18n.translated_ids():
 			check(I18n.translations.get(language, {}).has(hint), "Render scale hint translated (%s): %s" % [language, hint])
 	check(Quality.eye_buffer_base(null) == Vector2i.ZERO, "No XR session: no per-eye size")
 	check(Quality.output_width(Quality.AUTO_OUTPUT, true) == 4096 and Quality.render_scale(Quality.AUTO, true) == 1.0, "Other headsets keep their auto output and scale")

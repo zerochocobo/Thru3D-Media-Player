@@ -32,7 +32,7 @@ func run() -> void:
 	menu.state_provider=func():return state.duplicate()
 	menu.visible=true
 	menu._expanded_photo_group = Menu.PHOTO_BROWSE_GROUP
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language);menu.section=0;state.autoplay_enabled=true;menu.refresh()
 		await capture("bar-"+language+"-on")
 		if language=="zh":

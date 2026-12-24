@@ -14,6 +14,14 @@ static func occupied(items: Array, except: Node3D = null) -> Dictionary:
 			if item.node.position.distance_to(FRAMES[key] + MOUNT) < .003: result[key] = true
 	return result
 
+## Keep a framed print centered in its mat after trimming or restoring it.
+static func refit(item: Dictionary, previous: Transform3D, items: Array) -> void:
+	for centre in FRAMES.values():
+		if previous.origin.distance_to(centre + MOUNT) < .003:
+			item.node.transform = previous
+			hang(item, items)
+			return
+
 static func hang(item: Dictionary, items: Array) -> void:
 	if item.get("kind") != "image": return
 	var picture: Node3D = item.node

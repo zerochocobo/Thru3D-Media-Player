@@ -254,7 +254,7 @@ func run() -> void:
 	main.view_follow.set_enabled(true); main.hall = true; main._update_view_follow(); main.eye.origin.x += .3; main._update_view_follow()
 	check(a.global_transform.is_equal_approx(before), "Physical cinema scene remains anchored")
 	# Language/theme redraw uses common footer and preserves ownership.
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for theme in ["default","pearl"]:
 			Palette.use(theme); footer._refresh_theme(); footer.refresh(); reveal(footer)

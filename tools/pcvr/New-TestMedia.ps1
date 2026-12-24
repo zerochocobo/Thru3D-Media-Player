@@ -18,9 +18,28 @@ if ($LASTEXITCODE) { throw 'Image sample generation failed' }
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=red:size=1918x1080:rate=24,drawbox=x=0:y=1056:w=1918:h=24:color=blue:t=fill' `
     -t 1 -c:v libx264 -pix_fmt yuv420p (Join-Path $samples 'pcvr-stride.mp4')
 if ($LASTEXITCODE) { throw 'Stride sample generation failed' }
+# A film that carries its own cover, and a server's moving one.
+$cover = Join-Path $samples 'cover.png'
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=0x20a040:size=320x180' -frames:v 1 $cover
+if ($LASTEXITCODE) { throw 'Cover generation failed' }
+& ffmpeg -hide_banner -loglevel error -n -i $video -map 0:v -map 0:a -c copy -attach $cover -metadata:s:t mimetype=image/png -metadata:s:t filename=cover.png (Join-Path $samples 'pcvr-cover.mkv')
+if ($LASTEXITCODE) { throw 'Covered film generation failed' }
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=320x180:rate=10' -t 1 -c:v libwebp_anim -loop 0 -quality 60 (Join-Path $samples 'pcvr-moving.webp')
+if ($LASTEXITCODE) { throw 'Moving cover generation failed' }
 # Larger than the AVIO buffer, with a second keyframe well beyond it.
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=1280x720:rate=24' -t 6 -c:v libx264 -preset ultrafast -g 24 -movflags +faststart (Join-Path $samples 'pcvr-range.mp4')
 if ($LASTEXITCODE) { throw 'Range sample generation failed' }
+# Two eyes of a 180 degree film: the right eye's picture of one flat noise lies 32 of 2048 pixels further left, 2.8 degrees.
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=gray:size=260x128:rate=24,noise=alls=100:all_seed=7,format=gray,scale=2080:1024:flags=bicubic,split[a][b];[a]crop=2048:1024:0:0[l];[b]crop=2048:1024:32:0[r];[l][r]hstack,format=yuv420p' `
+    -t 6 -c:v libx264 -preset ultrafast -crf 23 -g 24 (Join-Path $samples 'pcvr-focus_180_LR.mp4')
+if ($LASTEXITCODE) { throw 'Stereo sample generation failed' }
+# A disc menu that is one picture, then another.
+$feed = Join-Path $samples 'feed'
+New-Item -ItemType Directory -Path $feed | Out-Null
+foreach ($entry in @(@('red','0'),@('blue','1'))) {
+    & ffmpeg -hide_banner -loglevel error -n -f lavfi -i "color=$($entry[0]):s=720x480:r=30000/1001" -frames:v 1 -c:v mpeg2video -b:v 2M -output_ts_offset $entry[1] -f vob (Join-Path $feed ($entry[0]+'.vob'))
+    if ($LASTEXITCODE) { throw 'Menu sample generation failed' }
+}
 # What the web page adapters publish: files with separate sound, playlists, and one without an end.
 $web = Join-Path $samples 'web-stream'
 New-Item -ItemType Directory -Path $web | Out-Null

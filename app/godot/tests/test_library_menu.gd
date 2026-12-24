@@ -386,7 +386,7 @@ func _run() -> void:
 		var found: Array = menu.rows.filter(func(row): return row.get("key", "") == key)
 		return found[0] if found.size() == 1 else {}
 	check(menu.tab == Menu.VIDEO_TAB and menu.rows.filter(func(row): return row.has("settings_page"))
-		.map(func(row): return row.settings_page) == ["output", "depth", "alpha", "subtitles", "placement", "listening"],
+		.map(func(row): return row.settings_page) == ["matching", "output", "depth", "alpha", "subtitles", "placement", "listening"],
 		"Legacy subtitle tab opens the video settings")
 	menu.open_settings_page("depth")
 	check(video_row.call("depth_render").get("value") == "stretch"
@@ -585,7 +585,8 @@ func _run() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
 	menu._activate(Menu.TAB_BASE + Menu.GENERAL_TAB)
 	check(menu.rows.any(func(row): return row.has("settings_page")) and menu.rows[0].title == "语言" and menu.rows[0].value == "zh"
-		and menu.rows[0].choices.map(func(option): return option.label) == ["System", "简体中文", "繁體中文", "日本語", "English"],
+		and menu.rows[0].choices.map(func(option): return option.label) == ["System"] + I18n.languages.map(func(entry): return entry.name)
+		and ["简体中文", "繁體中文", "日本語", "English"].all(func(name): return menu.rows[0].choices.any(func(option): return option.label == name)),
 		"General groups all languages in one dropdown, each named in itself")
 	check(menu.rows.any(func(row): return row.get("settings_page") == "previews" and row.title == "预读取文件预览图"),
 		"Simplified Chinese names the feature as file preview prefetch")

@@ -27,7 +27,6 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	return super.configure(target_viewport, target_environment, interface, desktop_preview)
 
 func on_wrong_package() -> bool: return false
-func supports_passthrough() -> bool: return false
 func apply_performance_levels() -> void: pass
 func _apply_refresh() -> void: pass
 func check_refresh() -> void: pass

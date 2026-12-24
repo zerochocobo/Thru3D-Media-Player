@@ -11,6 +11,18 @@ func check(ok: bool,label: String) -> void:
 	failures += 1
 	push_error("PCVR_RECYCLE "+label)
 
+## Another program has the file open from here on, until it is ended.
+func hold(path: String) -> int:
+	var told := ProjectSettings.globalize_path("user://held-%d"%Time.get_ticks_usec())
+	var name := "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s'))"
+	var pid := OS.create_process("powershell.exe",["-NoProfile","-Command",("$f=[IO.File]::Open("+name+",'Open','Read','Read');[IO.File]::WriteAllText("+name+",'');Start-Sleep 60") \
+		%[Marshalls.utf8_to_base64(path),Marshalls.utf8_to_base64(told)]])
+	var until := Time.get_ticks_msec()+30000
+	while Time.get_ticks_msec()<until and not FileAccess.file_exists(told): OS.delay_msec(50)
+	check(FileAccess.file_exists(told),"Held by another program")
+	DirAccess.remove_absolute(told)
+	return pid
+
 func powershell(script: String) -> String:
 	# Engine pipes use the system code page, so pass both directions as base64.
 	var whole := "$ProgressPreference='SilentlyContinue';$r=(&{"+script+"}) -join \"`n\";[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($r))"
@@ -23,6 +35,80 @@ func make(path: String,text := "Thru3D recycle test") -> void:
 	var file := FileAccess.open(path,FileAccess.WRITE)
 	file.store_string(text)
 	file.close()
+
+func tree(path: String) -> void:
+	DirAccess.make_dir_recursive_absolute(path.path_join("第二季/deep"))
+	make(path.path_join("one.mkv"))
+	make(path.path_join("notes.txt"),"kept in mind")
+	make(path.path_join("第二季/two.mkv"))
+	make(path.path_join("第二季/deep/three.srt"))
+	DirAccess.make_dir_recursive_absolute(path.path_join(".thru3d_deleted"))
+	make(path.path_join(".thru3d_deleted/old.mkv"))
+
+func ask(client: Object,path: String,action: String,stamp: String,plan := "",allowed := func(): return true) -> Dictionary:
+	return Ops.folder(client,path,{"action":action,"file":{"stamp":stamp},"plan":plan},allowed)
+
+func folders(client: Object,base: String,allowed: Callable) -> void:
+	var share := "//localhost/"+base.left(1)+"$"+base.substr(2)
+	var shared := DirAccess.dir_exists_absolute(share)
+	print("PCVR_RECYCLE share=",shared)
+	var name := "剧集 [folder]"
+	var real := base.path_join(name)
+	for root in [base,share] if shared else [base]:
+		var here: String = root.path_join(name)
+		var side := "share: " if root==share else "disk: "
+		tree(real)
+		var stamp: String = client.folder_stamp(here)
+		check(not stamp.is_empty(),side+"A folder can be named")
+		check(ask(client,here,"delete_status",stamp).get("exists",false),side+"It is there")
+		var plan := ask(client,here,"delete_prepare",stamp)
+		check(plan.get("preview",false) and plan.files==5 and plan.folders==3 and plan.recycled==1,side+"What it holds is counted: %s"%[plan])
+		check(ask(client,here,"delete",stamp,plan.plan,func(): return false).get("state")=="error" and DirAccess.dir_exists_absolute(real),side+"No write permission")
+		check(ask(client,here,"delete",stamp,"0".repeat(64)).get("state")=="error" and FileAccess.file_exists(real.path_join("one.mkv")),side+"Nothing goes without the count that was shown")
+		make(real.path_join("第二季/new.mkv"))
+		check(ask(client,here,"delete",stamp,plan.plan).get("state")=="error" and FileAccess.file_exists(real.path_join("第二季/new.mkv")),side+"A file that came later saves the folder")
+		plan = ask(client,here,"delete_prepare",stamp)
+		check(plan.files==6,side+"Counted again")
+		DirAccess.rename_absolute(real,real+" old")
+		DirAccess.make_dir_absolute(real)
+		check(ask(client,here,"delete",stamp,plan.plan).get("state")=="error" and DirAccess.dir_exists_absolute(real),side+"Another folder of that name is kept")
+		DirAccess.remove_absolute(real)
+		DirAccess.rename_absolute(real+" old",real)
+		var used := real.path_join("第二季/two.mkv")
+		var lock := hold(used)
+		var began := Time.get_ticks_msec()
+		var refused := ask(client,here,"delete",stamp,plan.plan)
+		check(refused.get("state")!="ready" and FileAccess.file_exists(used),side+"A folder with a file in use: %s"%[refused])
+		if root==base: check(ask(client,here,"delete_prepare",stamp).get("files",0)==6,side+"All of it is still there")
+		check(Time.get_ticks_msec()-began<3000,side+"No hidden Windows question about it")
+		OS.kill(lock)
+		OS.delay_msec(300)
+		if root!=base:
+			FileAccess.set_read_only_attribute(used,true)
+			check(ask(client,here,"delete_prepare",stamp).get("state")=="error" and ask(client,here,"delete",stamp,plan.plan).get("state")=="error" \
+				and FileAccess.file_exists(real.path_join("one.mkv")),side+"Nothing goes when something is read-only")
+			FileAccess.set_read_only_attribute(used,false)
+		tree(real)
+		stamp = client.folder_stamp(here)
+		plan = ask(client,here,"delete_prepare",stamp)
+		var link := real.path_join("link")
+		OS.execute("cmd.exe",["/c","mklink","/J",link.replace("/","\\"),base.replace("/","\\")])
+		check(DirAccess.dir_exists_absolute(link) and ask(client,here,"delete_prepare",stamp).get("state")=="error" and ask(client,here,"delete",stamp,plan.plan).get("state")=="error",side+"A folder with a link in it is left alone")
+		check(client.folder_stamp(here.path_join("link"))=="",side+"So is a link")
+		OS.execute("cmd.exe",["/c","rmdir",link.replace("/","\\")])
+		check(DirAccess.dir_exists_absolute(base),side+"What the link led to is untouched")
+		check(ask(client,here,"delete",stamp,plan.plan).get("deleted",false) and not DirAccess.dir_exists_absolute(real),side+"The folder goes")
+		check(ask(client,here,"delete_status",stamp)=={"state":"ready","exists":false},side+"And is known to be gone")
+	# Only this test's own folder, by where it came from.
+	var native := base.replace("/","\\")
+	var binned := powershell("$bin=(New-Object -ComObject Shell.Application).Namespace(10);@($bin.Items()|?{$_.IsFolder -and $_.ExtendedProperty('System.Recycle.DeletedFrom') -eq '%s'})|%%{[IO.Path]::GetFileName($bin.GetDetailsOf($_,0))+'|'+@(Get-ChildItem -LiteralPath $_.Path -Recurse -Force -File).Count;$i=[IO.Path]::GetDirectoryName($_.Path)+'\\$I'+[IO.Path]::GetFileName($_.Path).Substring(2);Remove-Item -LiteralPath $_.Path -Recurse -Force;Remove-Item -LiteralPath $i -Force}"%native)
+	check(binned==name+"|6","The whole folder can be restored from the Recycle Bin: "+binned)
+	var windows := OS.get_environment("SystemRoot").replace("\\","/")
+	var home := OS.get_environment("USERPROFILE").replace("\\","/")
+	for kept in [windows,windows+"/Media",OS.get_environment("ProgramFiles").replace("\\","/"),home,home.get_base_dir(),home+"/Desktop",home+"/Videos",
+			home+"/AppData",home+"/AppData/Roaming",OS.get_executable_path().get_base_dir(),windows.left(3),windows.left(2),"//localhost/C$","//localhost/C$/Windows",
+			base+"/../x",base+"/","relative"]:
+		check(client.folder_stamp(kept)=="","Never offered: "+kept.replace(home,"~"))
 
 func _initialize() -> void:
 	var client: Object = ClassDB.instantiate("PcvrStorage")
@@ -44,12 +130,13 @@ func _initialize() -> void:
 	var held := folder.path_join("open.mp4")
 	make(held)
 	var stamp: String = client.file_stamp(held)
-	var lock := OS.create_process("powershell.exe",["-NoProfile","-Command","$f=[IO.File]::Open('%s','Open','Read','Read');Start-Sleep 6"%held])
-	OS.delay_msec(2500)
+	var lock := hold(held)
 	var began := Time.get_ticks_msec()
 	check(Ops.remove(client,held,stamp,false,allowed).get("state")=="error" and FileAccess.file_exists(held),"A file in use is kept")
 	check(Time.get_ticks_msec()-began<3000,"No hidden Windows question")
 	OS.kill(lock)
+
+	folders(client,folder,allowed)
 
 	# Larger than the bin of this drive. Windows would erase it at once.
 	var huge := folder.path_join("huge.mkv")

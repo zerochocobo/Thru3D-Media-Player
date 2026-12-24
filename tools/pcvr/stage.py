@@ -326,7 +326,7 @@ def stage(run, mode, revision, renderer, imports=None, build="Debug"):
                                    "app/pcvr/vault", "app/pcvr/services", "app/pcvr/airplay", *airplay.INPUTS, "app/pcvr/remote", *remote.INPUTS, vault.APACHE, *vault.SHARED, *services.SHARED,
                                    "app/pcvr/portable", "app/pcvr/cloud", "app/pcvr/windows", "cloud/openlist", "third_party/fidelityfx-fsr", "third_party/unity-scene",
                                    "app/pcvr/inference", "third_party/moonshine", "native/unity-scene", "native/xr-layer/picture_glsl.h", "native/mpv/original_frame_core.h", "native/mpv/original_clip_core.h", "native/mpv/json_quote.h", "native/rvm/depth_stabilizer.cpp",
-                                   "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "third_party/bluray/source-lock.json", "native/mpv/patches/libudfread-metadata-file-entry.patch", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
+                                   "native/rvm/depth_stabilizer.h", "native/mpv/include/mpv/quest_subtitle.h", "third_party/bluray/source-lock.json", "native/mpv/patches/libudfread-metadata-file-entry.patch", "native/mpv/insv", "native/mpv/pgs_bitmap.h", "native/mpv/pgs_tint.cpp", "native/render-bridge/render_bridge.cpp", "native/render-bridge/ease_fill_shaders.h", "native/rvm/near_edge_fade.h", "native/rvm/near_foreground.h", "native/rvm/photo_rotation.h", "native/rvm/photo_depth.h", "native/rvm/photo_depth.cpp",
               "native/narration/sense_voice.h", "native/narration/voice_vad.h", "native/narration/speech_segmenter.h",
               "native/narration/ort_environment.h", "native/narration/moss_runtime.h", "native/narration/narration_jni.cpp",
               "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204", *voices.INPUTS,
@@ -370,6 +370,9 @@ def stage(run, mode, revision, renderer, imports=None, build="Debug"):
     dlls = runtime(project, mode in ("Test", "Player"))
     (project / ".godot").mkdir()
     rooms.stage(project, mode in ("Test","Player") and build=="Debug", dlls)
+    if mode in ("Test", "Player"):
+        import gaussian
+        gaussian.stage(project, dlls, revision)
     manifest = {dest: file_hash(project / dest) for dest in files.values()}
     manifest["pcvr/picture_glsl.gd"] = file_hash(project / "pcvr/picture_glsl.gd")
     if imports:

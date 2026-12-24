@@ -66,8 +66,9 @@ internal class CloudPlaybackPages {
             return Selection()
         }
         if (page.directory != path.substringBeforeLast('/').ifEmpty { "/" }) return Selection()
-        val video = page.selection.files.filter { it.name == path.substringAfterLast('/') }
-        if (video.size != 1 || video.single().folder) return Selection()
+        // A folder may stand beside the film under the same name (115 allows it). It is no second candidate: without the
+        // film's own ID the provider would be asked for the path, and may answer with the folder.
+        if (page.selection.files.count { it.name == path.substringAfterLast('/') && !it.folder } != 1) return Selection()
         // Keep the visible page until navigation/refresh/account change. Reads verify
         // object IDs afresh; an arbitrary TTL must not turn a single page into search.
         return page.selection

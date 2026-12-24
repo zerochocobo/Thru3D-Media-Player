@@ -31,7 +31,7 @@ func run() -> void:
 	var camera := Camera3D.new(); camera.fov = 75
 	viewport.add_child(camera)
 	var evidence := []
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var menu := Menu.new(); viewport.add_child(menu); menu.visible = true
 		var font := menu.ui_font()

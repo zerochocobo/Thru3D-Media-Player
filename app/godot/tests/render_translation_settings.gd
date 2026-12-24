@@ -59,7 +59,7 @@ func _render() -> void:
 		{"id": "f", "title": "网盘里的电影.mkv", "state": "complete", "savable": true, "save_error": "export_check", "uri": "cloud://x/f.mkv", "language": "ja", "target": "zh-Hans"}]}}
 	var filled: Dictionary = state.subtitle_tasks
 	menu.settings_provider = func(): return {"subtitle_defaults": state}
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.translation_settings.open()
 		var form: RefCounted = menu.translation_settings.form

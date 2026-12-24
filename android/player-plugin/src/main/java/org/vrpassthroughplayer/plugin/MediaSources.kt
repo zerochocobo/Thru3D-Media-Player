@@ -194,8 +194,11 @@ internal class MediaSources(
         fun reply(result: JSONObject) = result.put("source", "smb").put("server_id", serverId).put("path", path).toString()
         smbBrowseRequests.submit(id, serverId, {
             reply(smbListed(if (path.isEmpty()) "root" else "folder") {
+                val address = smb.host(serverId)
                 JSONObject().put("entries", smb.browse(serverId, path, subtitlesOnly)).put("state", "ready")
                     .put("freshness", "fresh").put("complete", !subtitlesOnly)
+                    // Found at another address: the menu's copy would put the old one back when edited.
+                    .apply { if (smb.host(serverId) != address) put("servers", smb.serversJson()) }
             })
         }, { reply(smbSilent()) })
         return id

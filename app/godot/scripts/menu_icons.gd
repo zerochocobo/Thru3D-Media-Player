@@ -231,6 +231,7 @@ const PATHS := {
 	"scroll_more": '<path d="M6 5L12 11 18 5M6 13L12 19 18 13"/>',
 	"arrow_up": '<path d="M6 15L12 9 18 15"/>',
 	"arrow_down": '<path d="M6 9L12 15 18 9"/>',
+	"invite_pointer": '<path d="M0 0H24L12 24Z" fill="white" stroke="none"/>',
 	"photo_autoplay": '<path d="M7 4H19A2 2 0 0 1 21 6V16"/><rect x="3" y="8" width="14" height="12" rx="2"/><path d="M8 11L13 14 8 17Z" fill="white" stroke="none"/>',
 	"gamepad": '<path d="M7 7H17Q22 7 22 13V15Q22 19 19 19Q17 19 15.5 16H8.5Q7 19 5 19Q2 19 2 15V13Q2 7 7 7Z"/><path d="M6.5 10V14M4.5 12H8.5"/><circle cx="16" cy="11" r="0.9" fill="white"/><circle cx="18.5" cy="13.5" r="0.9" fill="white"/>',
 	"mouse": '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3V10M6.5 10H17.5"/>',

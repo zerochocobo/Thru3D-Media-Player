@@ -44,7 +44,7 @@ internal object HeifPhotoDecoder {
                 }
             } }
             val eyes = if (info.stereo) 2 else 1
-            val pixels=PhotoMemory.snapshot().output/4
+            val pixels=PhotoMemory.snapshot().picture/4
             require(pixels>0) { "PHOTO_OUT_OF_MEMORY" }
             val scale = minOf(1.0, MAX_EDGE.toDouble() / info.packedWidth, MAX_EDGE.toDouble() / info.height,
                 sqrt(pixels.toDouble() / info.width / info.height / eyes))

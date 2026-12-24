@@ -15,7 +15,7 @@ func run() -> void:
 	var menu := Menu.new(); camera.add_child(menu); menu.state_provider = func(): return state
 	var library := Library.new(); camera.add_child(library)
 	var bridge := Bridge.new(); library.attach_platform(bridge); library.section = Library.Section.DLNA
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for page in ["entry", "request", "vod", "live", "return"]:
 			state = Caps.apply({"has_video": true, "title": "Phone video", "duration_ms": 120000, "position_ms": 43000, "geometry": 0, "playing": true, "playback_state": "playing", "volume": 65}, {"seek": page != "live", "effects": page != "live"})

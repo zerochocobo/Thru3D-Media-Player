@@ -37,7 +37,7 @@ func run() -> void:
 	var camera := Camera3D.new(); camera.fov = 60; viewport.add_child(camera)
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.position.y = -0.30; menu.toggle(); menu._volume_open = true
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for level in [-100, 0, 44, 100]:
 			state.audio_whisper = int(level > 0); state.file_volume_step = level; menu.refresh()
@@ -63,7 +63,7 @@ func run() -> void:
 	menu.depth_strength_requested.connect(func(value): state.depth_strength = value; state.depth_requested = value > 0)
 	menu.action_requested.connect(func(action):
 		if action == "depth": state.depth_requested = false)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for strength in [0.5, 1.0, 1.5, 2.0, 0.0]:
 			state.depth_strength = strength; state.depth_requested = strength > 0

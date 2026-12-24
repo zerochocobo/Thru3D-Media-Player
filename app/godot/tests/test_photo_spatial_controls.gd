@@ -83,7 +83,7 @@ func run() -> void:
 		elif action=="depth": current.depth_requested=not current.depth_requested)
 	menu.depth_strength_requested.connect(func(value):strengths.append(value); current.depth_strength=value; current.depth_requested=value>0)
 	menu.depth_strength_committed.connect(func():commits.append(true))
-	for lang in ["en","zh","zh_Hant","ja"]:
+	for lang in preload("res://scripts/i18n.gd").ids():
 		Fixture.I18n.use(lang)
 		for native in [false,true]:
 			for spatial in [false,true]:

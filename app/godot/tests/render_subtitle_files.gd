@@ -20,7 +20,7 @@ func run() -> void:
 		"subtitle_track": 1, "subtitle_options": [{"id": 1, "codec": "subrip", "title": "movie.srt", "source_file": "movie.srt"}],
 		"subtitle_files_available": true, "subtitle_files_state": "ready", "subtitle_files": ["movie.srt", filename, "Movie.Theatrical.Cut.zh-CN.srt", "Movie.Directors.Cut.en.srt", "Movie.Version.4.ass"]}
 	menu.state_provider = func(): return state
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.dismiss(); menu.toggle(); menu._activate(110)
 		menu._activate(Menu.SUBTITLE_FILES)
 		check(menu._subtitle_files_open and menu._subtitle_file_ids.size() == 3, "Three bounded candidate rows: " + language)

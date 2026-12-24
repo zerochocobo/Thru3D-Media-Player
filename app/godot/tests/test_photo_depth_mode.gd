@@ -39,7 +39,7 @@ func run() -> void:
 	menu._activate(Menu.PHOTO_STEREO_GROUP)
 	var targets := range(Menu.PHOTO_DEPTH_MODE_BASE, Menu.PHOTO_DEPTH_MODE_BASE + 3)
 	var smart_target := Menu.PHOTO_DEPTH_MODE_BASE + 3
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		var buttons: Array = menu._buttons.filter(func(b): return b.target in targets)
 		check(menu._buttons.all(func(b): return b.target != smart_target), "Only Space Pro offers Smart: " + language)
@@ -72,7 +72,7 @@ func run() -> void:
 		restored.restore_view_settings(saved)
 		check(restored.depth_mode == mode, "An explicit choice survives upgrade: " + mode)
 	app.photo._space_pro = true
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); menu.refresh()
 		var options: Array = menu._buttons.filter(func(b): return b.target in targets or b.target == smart_target)
 		check(options.size() == 4 and options[0].target == smart_target and options[3].target == targets.back(), "Smart comes first on Space Pro: " + language)

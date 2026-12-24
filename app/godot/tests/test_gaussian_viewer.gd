@@ -6,7 +6,17 @@ const Library := preload("res://scripts/scene_import/scene_props_library.gd")
 var output := ProjectSettings.globalize_path("res://../../build/output/gaussian-viewer")
 var failures := 0
 
+static func load_test_renderer() -> bool:
+	var extension := OS.get_environment("THRU_GAUSSIAN_EXTENSION")
+	if extension.is_empty() or Loader.Native.available(): return true
+	if GDExtensionManager.load_extension(extension) == OK and Loader.Native.available(): return true
+	push_error("Cannot load Gaussian native test library")
+	return false
+
 func _initialize() -> void:
+	if not load_test_renderer():
+		quit(1)
+		return
 	_run.call_deferred()
 
 func _check(value: bool, what: String) -> void:
@@ -32,7 +42,7 @@ func _sog_fixture(path: String) -> bool:
 		"high.webp": [0, 0, 0, 255, 255, 255, 255, 255],
 		"scale.webp": [0, 0, 0, 255, 0, 0, 0, 255],
 		"quat.webp": [128, 128, 128, 255, 128, 128, 128, 255],
-		"color.webp": [0, 0, 0, 204, 0, 0, 0, 204]}
+		"color.webp": [0, 0, 0, 204, 0, 0, 0, 255]}
 	for name in pixels:
 		var image := Image.create_from_data(2, 1, false, Image.FORMAT_RGBA8, PackedByteArray(pixels[name]))
 		zip.start_file(name)
@@ -108,8 +118,100 @@ func _splat_fixture(path: String) -> void:
 			file.store_float(value)
 		file.store_buffer(PackedByteArray([210, 30, 20, 240, 255, 128, 128, 128]))
 
+func _camera_fixture(path: String, mode: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_check(false, "write camera fixture")
+		return
+	file.store_string("ply\nformat binary_little_endian 1.0\nelement vertex 512\n")
+	for property in Loader.PLY_FIELDS:
+		file.store_string("property float %s\n" % property)
+	if mode != "ordinary":
+		file.store_string("element extrinsic 16\nproperty float extrinsic\nelement intrinsic 9\nproperty float intrinsic\n")
+		file.store_string("element image_size 2\nproperty uint image_size\nelement frame 2\nproperty int frame\n")
+		file.store_string("element disparity 2\nproperty float disparity\n")
+	file.store_string("end_header\n")
+	for z: float in [1.0, 2.0]:
+		for y in 16:
+			for x in 16:
+				var sigma := log(z / 64.0)
+				for value: float in [(x - 7.5) * z / 32.0, (y - 7.5) * z / 16.0, z, sigma, sigma, sigma,
+					1, 0, 0, 0, 4, 0, 0, 0]:
+					file.store_float(value)
+	if mode == "ordinary" or mode == "truncated": return
+	for i in 16: file.store_float(float(i % 5 == 0))
+	for value: float in [0 if mode == "bad_focal" else 100, 0, 25, 0, 100, 50, 0, 0, 1]:
+		file.store_float(value)
+	for value: int in [50, 100, 1, 511 if mode == "bad_count" else 512]:
+		file.store_32(value)
+	file.store_float(0.5)
+	file.store_float(1.0)
+
+func _test_camera_sampling() -> void:
+	var path := output.path_join("grid.ply")
+	_camera_fixture(path, "ordinary")
+	var ordinary := Loader.new().read(path, 65)
+	var full := Loader.new().read(path, 512)
+	if ordinary.has("error") or full.has("error"):
+		_check(false, "read camera fixture")
+		return
+	_check(not ordinary.get("sharp_sampled", false) and ordinary.points.size() == 65, "grid size alone does not identify SHARP")
+	for mode in ["truncated", "bad_focal", "bad_count"]:
+		_camera_fixture(path, mode)
+		var fallback := Loader.new().read(path, 65)
+		_check(fallback.has("image") and fallback.image.get_data() == ordinary.image.get_data(), "ignore invalid camera metadata: " + mode)
+	_camera_fixture(path, "sharp")
+	var original := Loader.new().read(path, 512)
+	_check(original.has("image") and not original.get("sharp_sampled", false) and original.image.get_data() == full.image.get_data(),
+		"full resolution retains trained covariances")
+	var reduced := Loader.new().read(path, 65)
+	var points: PackedVector3Array = reduced.get("points", PackedVector3Array())
+	_check(reduced.get("sharp_sampled", false) and reduced.count == 512 and points.size() == 64,
+		"sample both camera layers within an odd budget")
+	if points.size() != 64: return
+	var staggered := true
+	for i in 32:
+		var a := points[i]
+		var b := points[32 + i]
+		staggered = staggered and a.z == 1.0 and b.z == 2.0 and (b * 0.5 - a).is_equal_approx(Vector3(0.0625, 0.0625, 0))
+	_check(staggered, "both depth layers cover complementary locations")
+	var near_cov: Color = reduced.image.get_pixel(1, 0)
+	var far_cov: Color = reduced.image.get_pixel(32 * 4 + 1, 0)
+	_check(near_cov.r > 0.05 ** 2 and near_cov.a > 0.05 ** 2 and is_equal_approx(far_cov.r, 4 * near_cov.r),
+		"widen sparse footprints in both axes at equal angular size")
+	if DisplayServer.get_name() != "headless":
+		await _check_grid_coverage(reduced)
+
+func _check_grid_coverage(model: Dictionary, kernel := -1, support := 2.4) -> void:
+	var transparent := root.transparent_bg
+	root.transparent_bg = true
+	var camera := Camera3D.new()
+	camera.fov = 24.0
+	root.add_child(camera)
+	var raster := preload("res://scripts/model_viewer/gaussian_raster.gd").new()
+	raster.basis = Basis(Vector3.RIGHT, PI)
+	raster.prepare(model, func() -> Transform3D: return camera.global_transform)
+	root.add_child(raster)
+	if kernel >= 0: raster.configure_kernel(kernel, support)
+	var start := Time.get_ticks_msec()
+	while raster.multimesh.visible_instance_count == 0 and Time.get_ticks_msec() - start < 5000:
+		await create_timer(0.02).timeout
+	for i in 3: await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	var centre := image.get_size() / 2
+	var radius := mini(centre.x, centre.y) / 2
+	var minimum := 1.0
+	for y in range(centre.y - radius, centre.y + radius, 3):
+		for x in range(centre.x - radius, centre.x + radius, 3):
+			minimum = minf(minimum, image.get_pixel(x, y).a)
+	_check(minimum > 0.65, "zoomed grid has no gaps (kernel %d, minimum alpha %.3f)" % [kernel, minimum])
+	raster.free()
+	camera.free()
+	root.transparent_bg = transparent
+
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
+	await _test_camera_sampling()
 	var sample := output.path_join("fixture.ply")
 	var invalid := output.path_join("invalid.ply")
 	var header := "ply\nformat binary_little_endian 1.0\nelement vertex 2\n"
@@ -208,7 +310,12 @@ func _run() -> void:
 			while raster.multimesh.visible_instance_count == 0 and Time.get_ticks_msec() - started < 45000:
 				await create_timer(0.02).timeout
 			var ordered: PackedFloat32Array = raster._job.front_bytes().to_float32_array()
-			_check(ordered.size() >= int(item.drawn) and ordered[0] != ordered[1], "render receives distinct sorted indices")
+			var actual := int(raster.drawn_count())
+			_check(actual > 0 and actual <= int(item.drawn) and ordered.size() >= actual and ordered[0] != ordered[1],
+				"render receives distinct sorted indices within its visible budget")
+			if Loader.Native.available():
+				_check(raster.render_metrics().native and raster.multimesh.visible_instance_count == ceili(actual / 128.0),
+					"only visible batches reach the native renderer")
 			for frame in 4:
 				await RenderingServer.frame_post_draw
 			var image := root.get_texture().get_image()

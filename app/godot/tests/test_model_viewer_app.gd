@@ -191,7 +191,7 @@ func _run() -> void:
 	for target in [DecorView.AS_VIEW, DecorView.AS_PROP]:
 		check(menu._buttons.any(func(item: Dictionary) -> bool: return item.target == target), "Gaussian destination %d" % target)
 	if not preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES:
-		check(not menu._buttons.any(func(item: Dictionary) -> bool: return item.target == DecorView.AS_SCENE), "No Gaussian scene action")
+		check(menu._buttons.any(func(item: Dictionary) -> bool: return item.target == DecorView.AS_SCENE and not item.enabled), "Gaussian scene action is disabled")
 		menu._activate(DecorView.AS_SCENE)
 		check(menu.visible and menu.modal == "model_file" and not viewer.active, "Stale scene action ignored")
 	menu._activate(DecorView.AS_VIEW)

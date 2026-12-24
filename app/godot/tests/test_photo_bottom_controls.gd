@@ -493,7 +493,7 @@ func magazine_checks() -> void:
 	app.photo.select_image(5); await settle()
 	aim(app.photo.panel.global_position); reveal()
 	check(not button(Controls.NEXT_IMAGE).enabled and not button(1).enabled, "Last magazine page disables both forward operations")
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); controls.sync(); aim(app.photo.panel.global_position); reveal()
 		for item in controls._buttons:
 			var origin: Vector3 = item.node.to_global(Vector3(0, 0, 1))

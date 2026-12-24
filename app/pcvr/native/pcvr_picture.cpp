@@ -155,3 +155,5 @@ void PcvrPicture::anime4k_release() {
 }
 
 Vector3 PcvrPicture::gpu_ms() { return Vector3(motion_clock.ms, between_clock.ms, network_clock.ms); }
+
+#include "pcvr_key.inc"

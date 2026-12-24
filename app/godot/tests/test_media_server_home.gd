@@ -144,6 +144,20 @@ func _run() -> void:
 	b.gallery.action(Home.LATEST_ALL)
 	browse = request_id(b, "browse")
 	check(browse > 0 and platform.requests[browse].sort == "created_at" and platform.requests[browse].direction == "DESC" and b.library_id == "lib0", "All opens the library sorted newest first")
+	# A series in the banner: its button and the banner itself open its episodes; there is nothing to play in it.
+	var show := item("show", true, true); show.erase("uri")
+	for target in [Home.HERO_PLAY, Home.HERO_OPEN]:
+		b.back(); b.open_home(); platform.answer(request_id(b, "home"), {"capabilities": {"home_layout": "libraries", "artwork": true, "navigation": [], "home_latest": true}, "libraries": libraries})
+		platform.answer(request_id(b, "home_latest"), {"latest": [{"library": libraries[0], "items": []}, {"library": libraries[1], "items": [show]}]})
+		check(b.gallery.home_page.slides().size() == 1 and b.gallery.home_page.hero.play.node.get_child(0).text == preload("res://scripts/i18n.gd").t("Open"), "The banner's button says Open for a series")
+		b.gallery.action(target)
+		browse = request_id(b, "browse")
+		check(browse > 0 and platform.requests[browse].mode == "folders" and platform.requests[browse].parent_id == "show" and b.library_id == "lib1", "The banner opens a series as a folder in its library")
+	# Whatever else asks to play a series without an address opens it instead.
+	var sent: Array = []; menu.chosen.connect(func(uri, _title): sent.append(uri))
+	b._play(show, -1)
+	browse = request_id(b, "browse")
+	check(sent.is_empty() and browse > 0 and platform.requests[browse].parent_id == "show", "Playing a series without an address opens it")
 	# A server without the newest-items request (Plex) keeps libraries and history only.
 	b.open_home(); platform.answer(request_id(b, "home"), {"capabilities": {"home_layout": "libraries", "artwork": true, "navigation": []}, "libraries": libraries})
 	check(request_id(b, "home_latest") < 0 and b.gallery.home_page.slides().is_empty(), "Servers without newest rows ask nothing and show no banner")

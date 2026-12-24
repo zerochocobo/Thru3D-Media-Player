@@ -92,6 +92,8 @@ func run() -> void:
 		check(capture.slots.map(func(slot): return slot.raw.size) == fixed_sizes,
 			"Subtitle edits preserve fixed capture density: " + str(style.value))
 	state.subtitle_stereo = true
+	# Each group is a page: back from the colours first.
+	player._activate(Player.SUBTITLE_COLORS)
 	player._activate(Player.SUBTITLE_PLACEMENT)
 	for geometry in [0, 1]:
 		state.geometry = geometry

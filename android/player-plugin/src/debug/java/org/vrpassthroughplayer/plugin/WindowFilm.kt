@@ -8,10 +8,12 @@ import java.io.File
 internal data class WindowFilm(
     val uri: String, val name: String, val positionMs: Long, val durationMs: Long = 0, val playing: Boolean = false,
     val layout: WindowLayout? = null, val half: Boolean? = null, val audio: Int = 0, val remember: Boolean = true,
-    val open: Boolean = true,
+    val open: Boolean = true, val subtitle: WindowSubtitleChoice? = null, // null: whoever opens it decides
+    val depth: Boolean? = null, // 2D to 3D, the same
 ) {
     fun json(): String = JSONObject().put("uri", uri).put("name", name).put("position_ms", positionMs).put("duration_ms", durationMs)
-        .put("playing", playing).put("remember", remember).put("open", open).toString()
+        .put("playing", playing).put("remember", remember).put("open", open)
+        .apply { subtitle?.let { put("subtitle", it.json()) }; depth?.let { put("depth", it) } }.toString()
 
     /** One film, read once. The immersive app may still have to start before it can read this. */
     fun leave(directory: File, now: Long) {
@@ -30,7 +32,8 @@ internal data class WindowFilm(
             WindowFilm(film.getString("uri").also { require(it.startsWith("file://")) }, film.getString("name"),
                 film.optLong("position_ms").coerceAtLeast(0), film.optLong("duration_ms").coerceAtLeast(0), film.optBoolean("playing"),
                 WindowLayout.entries.getOrNull(film.optInt("layout", -1)), if (film.has("half")) film.getBoolean("half") else null,
-                film.optInt("audio").coerceAtLeast(0), film.optBoolean("remember", true), film.optBoolean("open", true))
+                film.optInt("audio").coerceAtLeast(0), film.optBoolean("remember", true), film.optBoolean("open", true),
+                WindowSubtitleChoice.parse(film.optJSONObject("subtitle")), if (film.has("depth")) film.getBoolean("depth") else null)
         }.getOrNull()
 
         /** Empty without one. A switch that never arrived must not start a film much later. */

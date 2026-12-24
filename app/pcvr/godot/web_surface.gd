@@ -144,6 +144,7 @@ func _effect(kind: String, enabled: bool, web: Object, cpu: bool) -> bool:
 	if is_depth:
 		if not pixels.is_empty():
 			_web_raw = pixels
+			_web_pair.made = result
 			_web_pair.revision += 1
 		var params := _web_pair.options(web.frame,_shift,_plane,0,Vector4(0,0,1,1),_layered,4096)
 		if _packed_mask and _layered:
@@ -171,6 +172,7 @@ func _effect(kind: String, enabled: bool, web: Object, cpu: bool) -> bool:
 			_maps[kind] = ImageTexture.create_from_image(map)
 			page.set_shader_parameter("pc_depth" if is_depth else "pc_mask",_maps[kind])
 			page.set_shader_parameter("stereo" if is_depth else "matte",true)
+	if is_depth: job.pair = _web_pair # whose settings the next map is prepared for
 	if not job.worker.busy() and not job.scheduled and job.last!=web.frame_number:
 		job.sample_texture(self,web.frame,dim,0,web.frame_number)
 	return true

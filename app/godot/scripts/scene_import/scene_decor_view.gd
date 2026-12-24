@@ -85,6 +85,20 @@ static func warn(menu: Node, text: String, y: float) -> void:
 	menu._icon("info", Vector3(menu.LEFT + 0.022, y, 0.009), 0.03, danger.lerp(menu.UiTheme.color("label"), 0.5)).material_override.render_priority = 14
 	menu._left(text, Vector2(menu.LEFT + 0.05, y), menu.TEXT_BODY, 1.26, menu.UiTheme.color("label"))
 
+static func _placed_text(decor: Dictionary) -> String:
+	var line := load_text(decor.get("load", {}))
+	return I18n.t("%d placed here") % int(decor.get("out", 0)) + (" · " + line if not line.is_empty() else "")
+
+static func update_load(menu: Node, latest: Dictionary) -> void:
+	var current := state(menu)
+	var drawn: Dictionary = latest.get("load", {})
+	if current.get("load", {}).get("splats", 0) == drawn.get("splats", 0): return
+	current.load = drawn
+	var text: String = menu._fit_title(_placed_text(current), "", 0.84, menu.TEXT_BODY)
+	if menu._decor_load.text == text: return
+	menu._decor_load.text = text
+	menu.composition_nodes_changed.emit([menu._decor_load])
+
 static func draw(menu: Node) -> void:
 	var decor := state(menu)
 	var available: bool = decor.get("available", false)
@@ -92,8 +106,7 @@ static func draw(menu: Node) -> void:
 	var top: float = menu._top
 	var y := top - 0.235
 	if available:
-		var load_line := load_text(drawn)
-		menu._left(I18n.t("%d placed here") % int(decor.get("out", 0)) + (" · " + load_line if not load_line.is_empty() else ""), Vector2(menu.LEFT, y), menu.TEXT_BODY, 0.84, menu.MUTED)
+		menu._decor_load = menu._left(_placed_text(decor), Vector2(menu.LEFT, y), menu.TEXT_BODY, 0.84, menu.MUTED)
 		if int(drawn.get("over", 0)) > 0:
 			warn(menu, over_text(drawn), y - 0.068)
 			top -= WARNING
@@ -339,7 +352,10 @@ static func draw_model_file(menu: Node) -> void:
 	var decor := state(menu)
 	var scenes: Dictionary = menu._scene_state()
 	var file: Dictionary = menu.model_file
-	var as_scene := SceneLibrary.supported(str(file.get("title", "")), str(file.get("uri", "")))
+	var title := str(file.get("title", ""))
+	var uri := str(file.get("uri", ""))
+	var as_scene := SceneLibrary.supported(title, uri)
+	var developing := not SceneLibrary.GAUSSIAN_SCENES and SceneLibrary.is_gaussian(title, uri)
 	var locked := bool(menu._state.get("scene_locked", false))
 	var enter: bool = not locked and is_instance_valid(menu.scene_import) and not scenes.get("busy", false) and str(scenes.get("pending", "")).is_empty()
 	var enter_hint := "Scene locked while in a room" if locked else "Loading…" if not enter else "Replaces your current surroundings"
@@ -353,8 +369,15 @@ static func draw_model_file(menu: Node) -> void:
 	if locked: place_hint = "Scene locked while in a room"
 	elif not decor.get("available", false): place_hint = "Decoration is not available in this scene"
 	elif decor.get("busy", false): place_hint = "Loading…"
-	_secondary_choice(menu, AS_PROP, -.3425 if as_scene else 0.0, "Place in this scene", place_hint, Art.PLACE, place)
-	if as_scene: _secondary_choice(menu, AS_SCENE, .3425, "Enter as a scene", enter_hint, Art.ENTER, enter)
+	_secondary_choice(menu, AS_PROP, -.3425 if as_scene or developing else 0.0, "Place in this scene", place_hint, Art.PLACE, place)
+	if as_scene or developing:
+		_secondary_choice(menu, AS_SCENE, .3425, "Enter as a scene", "In development" if developing else enter_hint, Art.ENTER, as_scene and enter)
+
+static func _choice_hint(menu: Node, target: int, node: MeshInstance3D, hint: String, point: Vector2, width: float, ink: Color) -> void:
+	# Give the common one-line fitter the full translation before ellipsis.
+	var text := I18n.t(hint)
+	var label: Label3D = menu._left(text, point, 19, INF, ink, node)
+	if menu._fit_label(label, width): menu._tips[target] = text
 
 static func _main_choice(menu: Node, target: int, title: String, hint: String, enabled: bool) -> void:
 	menu._button(target, "", Vector2(0, menu._top - .328), Vector2(1.34, .30), enabled, "", true)
@@ -367,7 +390,7 @@ static func _main_choice(menu: Node, target: int, title: String, hint: String, e
 	Art.draw(menu, node, Art.VIEW if target == AS_VIEW else Art.ENTER, Vector2(-.405, 0), size, enabled)
 	var x := -.125
 	menu._left(I18n.t(title), Vector2(x, .045), 36, .60, ink, node).font = menu.ui_bold_font()
-	menu._left(I18n.t(hint), Vector2(x, -.032), 19, .60, Color(ink, .92), node)
+	_choice_hint(menu, target, node, hint, Vector2(x, -.032), .60, Color(ink, .92))
 	if enabled:
 		var circle: MeshInstance3D = menu._quad(Vector2.ONE * .095, Vector3(.554, 0, .005), ink, 12)
 		circle.material_override.set_shader_parameter("corner_radius", .0475)
@@ -385,7 +408,7 @@ static func _secondary_choice(menu: Node, target: int, x: float, title: String, 
 	var ink: Color = button.foreground if enabled else menu.MUTED
 	menu._left(I18n.t(title), Vector2(-.122, .028), 23, .37, ink, node).font = menu.ui_bold_font()
 	var secondary: Color = menu.MUTED.lerp(ink, .25) if enabled else menu.MUTED
-	menu._left(I18n.t(hint), Vector2(-.122, -.031), 19, .423, secondary, node)
+	_choice_hint(menu, target, node, hint, Vector2(-.122, -.031), .423, secondary)
 	if enabled: menu._icon("next", Vector3(.278, .024, .008), .038, menu.MUTED, node)
 
 static func draw_delete(menu: Node) -> void:

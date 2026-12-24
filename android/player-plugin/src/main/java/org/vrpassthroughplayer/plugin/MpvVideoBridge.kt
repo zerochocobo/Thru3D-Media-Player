@@ -583,6 +583,8 @@ internal class MpvVideoBridge(
         // 2D->3D shows every frame with the latest depth map; only Alpha needs one result per frame.
         else if (session.alpha && !session.layerAlpha) alphaRateLimit else 0
     private fun active(session: Session) = !stopped && !session.disposed.get() && gate.accepts(session.id)
+    /** Decor pictures may wait. Don't queue their still inference ahead of a playing depth video. */
+    fun playingDepth(): Boolean = sessions.values.any { it.depth && it.host.playing && !it.host.closing && active(it) }
     private fun event(name: String, session: Session, json: JSONObject) {
         json.put("session_id", session.id).put("logical_session_id", session.scope.logicalSessionId)
             .put("generation", session.scope.generation).put("backend", "Android_libmpv")

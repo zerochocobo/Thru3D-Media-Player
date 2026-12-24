@@ -15,7 +15,7 @@ func _run() -> void:
 	root.add_child(viewport)
 	var camera := Camera3D.new()
 	camera.fov = 56; viewport.add_child(camera)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var library := Library.new()
 		library.section = Library.Section.SETTINGS; library.tab = Library.VIDEO_TAB

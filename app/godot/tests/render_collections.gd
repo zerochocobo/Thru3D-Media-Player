@@ -35,7 +35,7 @@ func run() -> void:
 	var photo := Photo.new(); camera.add_child(photo); photo.position = player.position
 	photo.state_provider = func():return {"has_image":true,"depth_available":true,"layout":0,"count":8,"index":1,"gallery_focus":-1,"title":"京都 · 秋日散步.jpg"}
 	photo.favorite_provider = func():return {"enabled":true,"selected":false,"locked":false}
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for scene in ["recent-grid","recent-hover","favorites-list","favorites-hover","favorites-recover","favorites-selection","favorites-folder-list","favorites-folder-hover","favorites-locked-list","favorites-locked-grid","folder-toolbar","privacy-collapsed","privacy-open","privacy","privacy-memory","privacy-clear","pin","pin-confirm","pin-busy","video","video-depth","photo","photo-depth"]:
 			menu.collections.modal = ""; menu.visible = true; player.visible = false; photo.visible = false

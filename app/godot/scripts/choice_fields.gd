@@ -218,25 +218,26 @@ func shares(row: Dictionary, title: String, width: float) -> bool:
 		if same(row.value, option.value): chosen = _option_label(option)
 	return name + menu.text_width(chosen, menu.TEXT_BODY) * 0.84 <= width - 0.171
 
-## How wide a name is in the language it is longest in, so a setting is the same control in all of them.
+## How wide a name is in the language it is longest in, of those sharing their widths (I18n.width_ids).
 static var _names := {}
 func _longest_name(text: String) -> float:
 	var known: String = menu.I18n.language + text
 	if not _names.has(known):
-		var source: Variant = menu.I18n.translations.get(menu.I18n.language, {}).find_key(text)
+		var source: Variant = menu.I18n.texts(menu.I18n.language).find_key(text)
 		_names[known] = _widest([{"label": text if source == null else source}])
 	return _names[known]
 
-## The longest label in any language, so a setting is the same control in all of them.
+## The longest label in any language that shares its widths with the one on show, so a setting is the
+## same control in all of those; a language on its own never widens theirs.
 static var _widths := {}
 func _widest(options: Array) -> float:
-	var key := "|".join(options.map(func(option): return str(option.label)))
+	var languages: Array = menu.I18n.width_ids()
+	var key := str(languages[0]) + "|" + "|".join(options.map(func(option): return str(option.label)))
 	if not _widths.has(key):
 		var widest := 0.0
 		for option in options:
-			widest = maxf(widest, menu.text_width(str(option.label), menu.TEXT_BODY))
-			if not option.get("literal", false):
-				for language in menu.I18n.translations: widest = maxf(widest, menu.text_width(str(menu.I18n.translations[language].get(option.label, option.label)), menu.TEXT_BODY))
+			if option.get("literal", false): widest = maxf(widest, menu.text_width(str(option.label), menu.TEXT_BODY)); continue
+			for language in languages: widest = maxf(widest, menu.text_width(str(menu.I18n.texts(language).get(option.label, option.label)), menu.TEXT_BODY))
 		_widths[key] = widest
 	return _widths[key]
 

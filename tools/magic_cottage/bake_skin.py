@@ -99,7 +99,7 @@ def publish(names, godot, project):
             continue
         other = json.loads((HERE / "skins" / (each + ".json")).read_text(encoding="utf-8"))
         entry = {"view": other["view"], "targets": other.get("targets", ["Jug", "Plant"]),
-                 "titles": {"en": names["en"], "zh": names["zh-CN"], "zh_Hant": names["zh-TW"], "ja": names["ja"]}}
+                 "titles": {{"zh-CN": "zh", "zh-TW": "zh_Hant"}.get(tag, tag): title for tag, title in names.items()}}
         lines.append(chr(9) + "%s: %s," % (json.dumps(each), json.dumps(entry, ensure_ascii=False)))
     lines.append("}")
     (project / "environments/magic_cottage/skins/catalog.gd").write_text(chr(10).join(lines) + chr(10), encoding="utf-8")

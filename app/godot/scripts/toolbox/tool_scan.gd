@@ -1297,7 +1297,7 @@ func finalize_scan(crop: Variant, platform: Object, quality: int = Quality.FULL)
 		var trained := preload("res://scripts/model_viewer/gaussian_file.gd").new().from_scan(data)
 		if trained.is_empty(): return {}
 		trained.fit_stats = {"optimized":true,"fit_version":3,"quality":quality,"final":trained.points.size(),"ms":Time.get_ticks_msec()-started}
-		return trained
+		return preload("res://scripts/model_viewer/gaussian_native.gd").generated(trained)
 	var model := finish(MAX_VOXELS,crop,true)
 	var views := _photos.views.size()
 	var high_res := 0
@@ -1315,7 +1315,7 @@ func finalize_scan(crop: Variant, platform: Object, quality: int = Quality.FULL)
 	if not model.is_empty():
 		model.fit_stats = {"views":views,"detail_views":high_res,"optimized":fit,"fit_version":2 if fit else 0,
 			"initial":initial,"final":model.points.size(),"ms":Time.get_ticks_msec()-started}
-	return model
+	return preload("res://scripts/model_viewer/gaussian_native.gd").generated(model)
 
 func cancel_fit() -> void:
 	_photos.cancel.post()

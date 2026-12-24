@@ -3,6 +3,22 @@ extends RefCounted
 ## path or display policy changes, or on a seek, so undisturbed playback can be told from the rest:
 ## clean windows have menu "", seeks 0 and mixed false. Drop counts are increments within the window.
 
+# The large capability snapshot runs on the main thread. Keep ordinary
+# playback progress in these ten-second windows. Only refresh the full
+# snapshot on a transition or after thirty seconds of unchanged playback.
+const STEADY_REPORT_MS := 30000
+
+static func playing_state(video: Variant, background: String) -> Array:
+	if not video or video.media.state != "playing": return []
+	# Keep only scalar fields. A new session or a seek deserves a report,
+	# a new frame number or playback timestamp does not.
+	return [video.media.session_id, video.control.sequence, video.server_playback.seek_serial,
+		video.requested_play, video.playback_speed, video.video_layer_shown, video.alpha_requested,
+		video.depth_requested, video.geometry, video.stereo_sbs, video.stereo_half, video.viewing_eye, background]
+
+static func report_due(previous: Array, current: Array, age_ms: int) -> bool:
+	return current.is_empty() or current != previous or age_ms >= STEADY_REPORT_MS
+
 const WINDOW_MS := 10000
 ## Changes inside a shorter window join it and mark it mixed: held seeks must not flood the log.
 const MIN_WINDOW_MS := 2000

@@ -197,7 +197,7 @@ def compile_worker(work, out):
     libs = ("avformat-60", "avcodec-60", "avutil-58", "swresample-4", "swscale-7")
     subprocess.run([*cc, *speech[:3], "/I"+str(ffmpeg), "/I"+str(ROOT/"native/mpv"), str(SOURCE/"film.cpp"),
                     *[str(obj) for obj in work.glob("*.obj") if obj.name!="worker.obj"],
-                    "/Fe:" + str(out / "Thru3D-Film.exe"), "/link", "/DYNAMICBASE", "/NXCOMPAT",
+                    "/Fe:" + str(out / "Thru3D-Film.exe"), "/link", "/DYNAMICBASE", "/NXCOMPAT", "winhttp.lib", "shlwapi.lib",
                     *[str(safe(lib/(name+".lib"))) for name in libs]], env=env, cwd=work, check=True)
     # In a test stage the player extension's DLLs live under res://pcvr/decoder.
     # A real portable build already places these files beside the launcher.

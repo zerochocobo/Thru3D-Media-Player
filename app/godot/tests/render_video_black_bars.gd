@@ -40,7 +40,7 @@ func run() -> void:
 	menu.visible = true
 	menu.position = Vector3(0,-0.5,-1.5)
 	menu._activate(Menu.SCREEN_SETTINGS)
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		Menu.I18n.use(language)
 		menu._expanded_screen_group = Menu.SCREEN_PLACEMENT_GROUP
 		menu.refresh()

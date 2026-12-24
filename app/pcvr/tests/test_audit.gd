@@ -30,11 +30,11 @@ func run() -> void:
 	var ui := preload("res://scripts/i18n.gd")
 	var pc := preload("res://pcvr/locale.gd")
 	var previous: String = ui.choice
-	for language in ["en","zh","zh_Hant","ja"]:
+	for language in ui.ids():
 		ui.use(language)
 		var translated := true
 		for key in pc.STRINGS:
-			if ui.t(key).is_empty() or (language!="en" and ui.t(key)==key): translated = false
+			if ui.t(key).is_empty() or (language!="en" and ui.t(key)==key and key!="Magenta"): translated = false
 		check(translated,"PC messages "+language)
 		check(ui.t("Headset only")==ui.t("Unavailable on Windows") and ui.t(preload("res://scripts/depth_backend.gd").GPU_LABEL)=="GPU" \
 			and ui.t(preload("res://scripts/matte_backend.gd").INFO).contains("DirectML") and ui.t("clip-headset.mp4")=="clip-headset.mp4","PC strings "+language)

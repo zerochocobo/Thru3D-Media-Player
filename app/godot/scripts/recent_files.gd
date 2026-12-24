@@ -11,6 +11,7 @@ var undo := {}
 var legacy_pending := true
 var skip_legacy_network := false
 var legacy_ignored := {}
+var pending_favorite_clear := ""
 var _checkpoint_key := ""
 var _open_order := 0
 
@@ -23,6 +24,7 @@ func load_saved() -> void:
 	legacy_pending = bool(bank.get("legacy_pending", true))
 	skip_legacy_network = bool(bank.get("skip_legacy_network", false))
 	legacy_ignored = bank.get("legacy_ignored", {}).duplicate()
+	pending_favorite_clear = bank.get("pending_favorite_clear", "")
 	_checkpoint_key = ""
 	_load_checkpoint()
 
@@ -30,6 +32,7 @@ func _payload(serial: int) -> Dictionary:
 	var value := super(serial)
 	value.legacy_pending = legacy_pending; value.legacy_ignored = legacy_ignored.keys()
 	if skip_legacy_network: value.skip_legacy_network = true
+	if not pending_favorite_clear.is_empty(): value.pending_favorite_clear = pending_favorite_clear
 	return value
 
 func _bank_path(bank: int) -> String:
@@ -93,7 +96,9 @@ func _read_bank(path: String) -> Dictionary:
 	for key in ignored_keys:
 		if not key is String or key.length() != 64 or not key.is_valid_hex_number(false): return {}
 		ignored[key] = true
-	return {"sequence": int(serial), "entries": result, "legacy_pending": payload.get("legacy_pending", true),
+	var pending: Variant = payload.get("pending_favorite_clear", "")
+	if pending not in ["", "network", "all"]: return {}
+	return {"sequence": int(serial), "entries": result, "pending_favorite_clear": pending, "legacy_pending": payload.get("legacy_pending", true),
 		"skip_legacy_network": payload.get("skip_legacy_network", false), "legacy_ignored": ignored}
 
 func lookup(uri: String) -> Dictionary:
@@ -134,11 +139,14 @@ func _trim(keep := "", check_bytes := false) -> void:
 	candidates.reverse()
 	reserved.reverse()
 	candidates.append_array(reserved)
+	var evicted := []
 	for key in candidates:
 		if excess <= 0 and over <= 0: break
 		if over > 0: over -= JSON.stringify({key: entries[key]}).to_utf8_buffer().size() - 1
+		if entries[key].get("kind", "video") == "video": evicted.append(entries[key])
 		entries.erase(key)
 		excess -= 1
+	if not evicted.is_empty() and Privacy.vault: Privacy.vault.remember_video_progress(evicted)
 
 func opened(uri: String, title: String, persisted: bool, kind: String = "video") -> bool:
 	suppressed.erase(key_for(uri))
@@ -147,6 +155,7 @@ func opened(uri: String, title: String, persisted: bool, kind: String = "video")
 	if key.is_empty():
 		return false
 	var old := lookup(uri)
+	if old.is_empty() and kind == "video": old = favorite_progress(uri)
 	_open_order += 1
 	entries[key] = {"uri": uri, "title": title.replace("\n", " ").replace("\r", " ").replace("\t", " ").left(256),
 		"order": _open_order,
@@ -219,15 +228,17 @@ func set_cover(uri: String, cover: String) -> bool:
 	dirty = true
 	return true
 
+static func _resume_ms(position: int, duration: int, ended: bool = false) -> int:
+	if ended or (duration >= 0 and position >= maxi(0, duration - 2000)): return 0
+	return mini(position, 2147483647)
+
 func progress(uri: String, position_ms: int, duration_ms: int, ended: bool = false) -> bool:
 	if suppressed.has(key_for(uri)) or not Privacy.record_allowed(uri): return false
 	var key := key_for(uri)
 	if not entries.has(key) or position_ms < 0 or duration_ms < -1:
 		return false
-	var position := mini(position_ms, 2147483647)
 	var duration := mini(duration_ms, 2147483647)
-	if ended or (duration >= 0 and position >= maxi(0, duration - 2000)):
-		position = 0
+	var position := _resume_ms(position_ms, duration, ended)
 	var value: Dictionary = entries[key]
 	if value.position_ms == position and value.duration_ms == duration:
 		return true
@@ -240,9 +251,19 @@ func progress(uri: String, position_ms: int, duration_ms: int, ended: bool = fal
 ## explicit saves and history edits still use the original two catalog banks.
 func save_progress(uri: String, position: int, duration: int, ended: bool, force: bool) -> bool:
 	var key := key_for(uri)
+	# Closing a movie after removing it from Recent must not put it back on the timeline.
+	# A privacy clear removes the favorite fallback too, so no subsequent frame can revive it.
+	if force and suppressed.has(key) and Privacy.record_allowed(uri) and not favorite_progress(uri).is_empty():
+		if position < 0 or duration < -1: return false
+		duration = mini(duration, 2147483647)
+		return Privacy.vault.remember_video_progress([{"uri": uri, "position_ms": _resume_ms(position, duration, ended), "duration_ms": duration}])
 	var incremental := not force and not dirty and not read_only and sequence > 0 \
 		and (_checkpoint_key.is_empty() or _checkpoint_key == key)
 	if not progress(uri, position, duration, ended): return save()
+	# After a restart the vault starts locked. Save at playback boundaries while we still
+	# have access, never rewriting a protected collection on every five-second heartbeat.
+	if force and Privacy.vault and Privacy.vault.protected:
+		Privacy.vault.remember_video_progress([entries[key]])
 	if incremental and dirty and _write_checkpoint(key):
 		_checkpoint_key = key
 		dirty = false
@@ -331,13 +352,18 @@ func set_reading(uri: String, mode: String, page := 0, pages := 0, spread := fal
 	if entries[key].get("reading",{}) != reading:
 		entries[key].reading = reading; dirty = true
 
+## Keep lookup() strictly about the timeline. Many callers use its presence to decide
+## whether a file has a history entry, a document grant, a thumbnail or a saved location.
+func favorite_progress(uri: String, store: RefCounted = Privacy.vault) -> Dictionary:
+	if not store or pending_favorite_clear == "all" or (pending_favorite_clear == "network" and not Privacy.is_local(uri)): return {}
+	return store.video_progress(uri)
+
 func resume_position(uri: String) -> int:
 	var value := lookup(uri)
+	if value.is_empty(): value = favorite_progress(uri)
 	if value.is_empty():
 		return 0
-	var position := int(value.position_ms)
-	var duration := int(value.duration_ms)
-	return position if duration < 0 or position < maxi(0, duration - 2000) else 0
+	return _resume_ms(int(value.position_ms), int(value.duration_ms))
 
 ## Where reading stopped, as "chapter/block/character". It follows the history policy: it exists only
 ## on an entry that policy allowed.
@@ -379,6 +405,12 @@ func can_undo() -> bool: return not undo.is_empty() and Time.get_ticks_msec() < 
 ## save the independent banks first, and retain deletion markers across interrupted upgrades.
 func import_legacy(vault: RefCounted) -> bool:
 	if not vault or vault.locked: return true
+	# A privacy-settings clear while locked cannot edit the encrypted store until unlock.
+	if not pending_favorite_clear.is_empty():
+		if not vault.clear_video_progress(pending_favorite_clear == "network"): return false
+		pending_favorite_clear = ""
+		dirty = true
+		if not purge_keys([]): return false
 	var cleanup: Array[String] = []
 	var proposed := entries.duplicate(true)
 	var remaining := false

@@ -65,7 +65,7 @@ func run() -> void:
 	for key in values:
 		var span := Grade.limits(key); values[key] = Grade.clean(key, lerpf(span.x, span.y, 0.25))
 	state.grade_values = values; state.color_grade = {"preset": "Custom"}
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language); make_menu()
 		menu._open_picture_controls(); menu._picture_advanced = true
 		for page in 3:

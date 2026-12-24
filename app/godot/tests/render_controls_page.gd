@@ -27,7 +27,7 @@ func run() -> void:
 	menu.settings_provider = func(): return {"version": "0.6.1"}
 	menu.toggle(); menu.section = Menu.Section.SETTINGS
 	var page: Page = menu.controls_page
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.tab = Menu.VIDEO_TAB; menu.refresh()
 		check(menu.rows.any(func(row): return row.get("settings_page", "") == "subtitles"), "Video opens the subtitle page: " + language)

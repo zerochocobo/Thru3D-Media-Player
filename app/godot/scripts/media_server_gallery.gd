@@ -80,7 +80,15 @@ func chapter_picture(chapter: Dictionary) -> Dictionary:
 func chapter_eye() -> Dictionary:
 	var node := playback_node()
 	var name := str(node.get("basename", ""))
-	var layout: Dictionary = Naming.complete(Naming.from_metadata(name, node), int(node.get("width", 0)), int(node.get("height", 0)), {}, name)
+	# Chapter cards have no picture check. Only crop an unmarked still if the
+	# user chose size inference alone. Otherwise a flat 2:1 film loses half its picture.
+	var settings: Dictionary = browser.menu.settings_provider.call() if browser.menu.settings_provider.is_valid() else {}
+	var options: Dictionary = settings.get("video_matching", {})
+	var names := bool(options.get("match_filename", true))
+	var stated := Naming.from_metadata(name, node, names)
+	var ratio_only: bool = options.get("match_ratio", false) and not options.get("match_frames", true)
+	var layout: Dictionary = Naming.complete(stated, int(node.get("width", 0)), int(node.get("height", 0)), {},
+		name if names else "", ratio_only)
 	if not layout.stereo: return {}
 	return {"top_bottom": layout.top_bottom, "second": layout.swap, "half": layout.stereo_half}
 

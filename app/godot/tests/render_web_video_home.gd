@@ -18,7 +18,7 @@ func _run() -> void:
 		viewport.size=Vector2i(1600,900);camera.fov=28;menu.position=Vector3(-.13,.24,-1.55)
 	var platform := Test.Platform.new(); menu.attach_platform(platform); menu.toggle()
 	menu._activate(Menu.NAV_BASE + Menu.Section.WEB)
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
 		for expanded in [false, true]:
 			menu.web_video.home.expanded = expanded; menu.refresh()

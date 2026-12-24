@@ -50,6 +50,8 @@ func jumps(label: String) -> void:
 
 # The model starts before its picture is due, so what it made is not a tenth of a second late.
 func follows(label: String) -> void:
+	# The processor may be standing in while the graphics card gets ready. This is about what stays.
+	check(await until(func(): return v.vision.worker.verified and v.vision.standin==null,30000)>=0,label+" model ready")
 	await create_timer(1.5).timeout
 	var ages: Array[int] = []
 	var until_ms := Time.get_ticks_msec()+2500

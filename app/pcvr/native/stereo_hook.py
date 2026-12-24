@@ -55,7 +55,7 @@ def apply(src, patch):
          "    int stream_index = stereo ? stereo->video() : av_find_best_stream(format_context, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);"),
         # The same film through another route can number its tracks differently: -10 is its first sound track.
         ("            if (preferred_audio == int(i + 1)) audio_stream_index = i;",
-         "            if (preferred_audio == int(i + 1) || preferred_audio == -10 - sound_tracks++) audio_stream_index = i;"),
+         "            if (preferred_audio == int(i + 1) || preferred_audio == -10 - sound_tracks++ || preferred_audio == -1000 - s->id) audio_stream_index = i;"),
         ("    for (unsigned i = 0; i < format_context->nb_streams; ++i) {\n        AVStream *s = format_context->streams[i];\n        const auto *params = s->codecpar;\n        const bool audio =",
          "    int sound_tracks = 0;\n    for (unsigned i = 0; i < format_context->nb_streams; ++i) {\n        AVStream *s = format_context->streams[i];\n        const auto *params = s->codecpar;\n        const bool audio ="),
         ("    Vector<AvailableDecoderInfo> available_video_decoders = get_available_video_decoders(format_context->iformat, codec_params.codec_id, target_hw_decoders);",

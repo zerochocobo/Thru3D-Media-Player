@@ -27,7 +27,7 @@ float frame_interp::pair_draw(GLuint image, jlong before_id, jlong after_id, flo
 
 def apply(src, patch):
     here = Path(__file__).parent
-    for name in ("pcvr_gles.h", "pcvr_picture.h", "pcvr_picture.cpp"):
+    for name in ("pcvr_gles.h", "pcvr_picture.h", "pcvr_picture.cpp", "pcvr_key.inc"):
         shutil.copyfile(here / name, src / name)
 
     def shared(name):
@@ -58,5 +58,12 @@ def apply(src, patch):
     (src / "pcvr_anime4k.inc").write_text(shared("anime4k.h") + networks, encoding="utf8")
     patch(src, "register_types.cpp", [
         ('#include "pcvr_io.h"', '#include "pcvr_io.h"\n#include "pcvr_picture.h"'),
-        ("GDREGISTER_CLASS(PcvrStorage);", "GDREGISTER_CLASS(PcvrStorage);\n    GDREGISTER_CLASS(PcvrPicture);"),
+        ("GDREGISTER_CLASS(PcvrStorage);", "GDREGISTER_CLASS(PcvrStorage);\n    GDREGISTER_CLASS(PcvrPicture);\n    GDREGISTER_CLASS(PcvrKey);"),
+        # The hook on the eye buffers has to be there before the engine starts OpenXR.
+        ("    if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {\n        return;\n    }\n    // print_codecs();",
+         "    if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {\n        GDREGISTER_CLASS(PcvrEyes);\n        PcvrEyes::start();\n    }\n"
+         "    if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {\n        return;\n    }\n    // print_codecs();"),
+        ("    pcvr_close_all();\n", "    pcvr_close_all();\n    PcvrEyes::finish();\n"),
+        ("set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_SERVERS)",
+         "set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_CORE)"),
     ])

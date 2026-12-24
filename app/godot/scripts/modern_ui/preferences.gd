@@ -23,6 +23,10 @@ const ACTIONS := {
 	"video.pip": ["pip", "Picture in picture"],
 	"video.disc": ["disc", "Disc titles"],
 }
+## How large the main menu stands, from pulling one of its corners (corner_zoom.gd). At the largest the
+## wide board is 69 degrees across from two metres and its text still has a Quest 3's own density.
+const ZOOM_KEY := "library_zoom"
+const ZOOM_LIMITS := Vector2(0.7, 1.3)
 signal toolbar_changed
 signal layout_changed
 var layout := CLASSIC:
@@ -32,13 +36,14 @@ var layout := CLASSIC:
 		layout = effective
 		layout_changed.emit()
 var toolbar: Array = DEFAULT_BAR.duplicate()
+var library_zoom := 1.0
 
 func modern() -> bool:
 	return layout == MODERN
 
 func size_factor(library: bool) -> float:
 	if not modern(): return 1.0
-	return 0.90 if library else 0.86
+	return library_zoom if library else 0.86
 
 ## Scale around the panel centre, preserving the user's distance and the
 ## playback depth multiplier. Never feed a previously scaled pose in as new.
@@ -73,8 +78,13 @@ func restore_layout(config: ConfigFile) -> void:
 	var saved: Variant = config.get_value("ui", "layout", initial)
 	layout = saved if saved is String else CLASSIC
 
+static func zoom_of(value: Variant) -> float:
+	if not (value is float or value is int) or not is_finite(float(value)): return 1.0
+	return clampf(float(value), ZOOM_LIMITS.x, ZOOM_LIMITS.y)
+
 func restore(config: ConfigFile) -> void:
 	restore_layout(config)
+	library_zoom = zoom_of(config.get_value("ui", ZOOM_KEY, 1.0))
 	var saved: Variant = config.get_value("ui", "player_toolbar", {})
 	toolbar = DEFAULT_BAR.duplicate()
 	if saved is Dictionary and saved.get("version") in [1, 2, BAR_VERSION]:

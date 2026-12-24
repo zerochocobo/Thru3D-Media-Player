@@ -854,7 +854,7 @@ func video_details() -> void:
 	var previous := I18n.language
 	for layout in ["classic", "modern"]:
 		menu.ui_prefs.layout = layout
-		for language in ["zh", "zh_Hant", "en", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			var state := Demo.video_state()
 			state.bookmark_seekable = true
@@ -1034,7 +1034,7 @@ func files() -> void:
 	menu.section = Library.Section.RECENT
 	menu.load_view_mode("grid")
 	menu.ui_prefs.layout = "modern"
-	for language in ["zh","zh_Hant","ja","en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		menu.refresh()
 		for item in menu.NAV_ORDER:
@@ -1079,11 +1079,20 @@ func files() -> void:
 			var position := menu.scroll
 			var cols := menu._cols()
 			var before := visible_actions(menu)
+			var classic_actions := before.duplicate(true)
 			var names := menu.rows.map(func(row): return row.title)
 			menu.ui_prefs.layout = "modern"
 			menu.refresh()
-			check(not menu._side.visible and menu._cols() == cols, "source navigation %d" % source)
-			check(before == visible_actions(menu, true), "source %d %s ID/availability" % [source, view])
+			# The wide board holds one more tile a row: the same position shows other files, the same tools.
+			var wide_grid: bool = menu._wide() and cols == Library.COLS
+			check(not menu._side.visible and menu._cols() == (6 if wide_grid else cols), "source navigation %d %s: %d of %d columns" % [source, view, menu._cols(), cols])
+			var after := visible_actions(menu, true)
+			var files := func(actions: Dictionary) -> Array: return actions.keys().filter(func(id): return id >= menu.ROW_BASE and id < menu.ROW_BASE + menu.rows.size())
+			if wide_grid:
+				check(files.call(after).size() >= files.call(before).size(), "source %d shows no fewer files" % source)
+				for id in files.call(before): before.erase(id)
+				for id in files.call(after): after.erase(id)
+			check(before == after, "source %d %s ID/availability" % [source, view])
 			check(is_equal_approx(position, menu.scroll) and names == menu.rows.map(func(row): return row.title), "directory retained")
 			menu.directory_music.report = {"label":"Evening", "added":3, "existing":1, "failed":2}
 			menu.refresh()
@@ -1104,7 +1113,7 @@ func files() -> void:
 			menu.directory_music.report = {}
 			menu.ui_prefs.layout = "classic"
 			menu.refresh()
-			check(menu._side.visible and before == visible_actions(menu), "roundtrip %s" % view)
+			check(menu._side.visible and classic_actions == visible_actions(menu), "roundtrip %s" % view)
 	menu.free()
 
 class PickerPlatform extends Navigation.Platform:
@@ -1179,7 +1188,7 @@ func library_pages() -> void:
 					check(actions == offered, what + ": same actions, %s against %s" % [offered.keys().filter(func(id): return not actions.has(id)), actions.keys().filter(func(id): return not offered.has(id))])
 					page_places(menu, what)
 				menu.free()
-				if platform is Node: platform.free()
+				if not platform is RefCounted: platform.free()
 	I18n.use("en")
 
 ## The same way through a picker and a media page in the modern layout, by ray.
@@ -1323,6 +1332,7 @@ func integration() -> void:
 		depth_poses[key] = main.PlaybackMenuDepth.place(base, Transform3D.IDENTITY, mode)
 		main.interface_move.placements[key] = depth_poses[key]
 	menu.visible = true
+	main.ui_prefs.library_zoom = 1.1
 	menu.section = Library.Section.SETTINGS
 	menu._activate(Library.TAB_BASE + Library.DISPLAY_TAB)
 	for layout in ["modern", "classic", "modern"]:
@@ -1330,7 +1340,7 @@ func integration() -> void:
 		await process_frame
 		await process_frame
 		check(menu.ui_prefs.layout == layout and player.ui_prefs.layout == layout, "settings switch " + layout)
-		check(is_equal_approx(menu.global_basis.x.length(), 0.90 if layout == "modern" else 1.0), "library scale on switch")
+		check(is_equal_approx(menu.global_basis.x.length(), 1.1 if layout == "modern" else 1.0), "library scale on switch")
 		for key in depth_poses:
 			var original: Transform3D = depth_poses[key]
 			var moved: Transform3D = main.interface_move.placements[key]

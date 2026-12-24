@@ -143,7 +143,7 @@ func run() -> void:
 	photo._on_spatial_depth(1,JSON.stringify({"state":"error","scene_token":token}))
 	check(not photo.spatial_requested,"Late response cannot reactivate the scene")
 	photo.close_image(); photo.queue_free(); await process_frame
-	for lang in ["en","zh","zh_Hant","ja"]:
+	for lang in I18n.ids():
 		I18n.use(lang)
 		var menu:=Menu.new(); root.add_child(menu)
 		menu.state_provider=func(): return {"has_image":true,"geometry":0,"spatial_available":true,"count":1}

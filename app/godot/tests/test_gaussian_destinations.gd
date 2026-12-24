@@ -13,7 +13,11 @@ var scenes: Node
 var checks := 0
 var failures: Array[String] = []
 
-func _initialize() -> void: _run.call_deferred()
+func _initialize() -> void:
+	if not preload("res://tests/test_gaussian_viewer.gd").load_test_renderer():
+		quit(1)
+		return
+	_run.call_deferred()
 
 func check(ok: bool, label: String) -> bool:
 	checks += 1
@@ -55,6 +59,47 @@ func _placed(data: PackedByteArray, label: String) -> void:
 	check(not shared.paths.has(source) and not shared.manifest.items.has(item.id)
 			and shared.manifest.get("decor", {}).get("rows", []).is_empty(), label + " stays out of shared room files and layouts")
 
+func _furnish(id: String) -> void:
+	var place := "scene:" + id
+	var previous: Array = decor.library.placed("dark").duplicate(true)
+	if not check(previous.size() == 1, "The previous background has its own saved item"): return
+	var asset: String = previous[0].item
+	for count in [1, 2]:
+		if not check(decor.put(asset), "Put a Gaussian decoration in a Gaussian room"): return
+		var arrived := await _until(func() -> bool:
+			return decor.props.items.size() == count and decor.library.placed(place).size() == count)
+		if not check(arrived, "Room placement finishes and persists"): return
+	var first: Node3D = decor.props.items[0].node
+	var second: Node3D = decor.props.items[1].node
+	# Give the two copies distinct local coordinates and persist the drag.
+	second.position.x += .35
+	decor.props.arranged.emit()
+	decor.set_decorating(false)
+	await process_frame
+	var spot := second.transform
+	var local := first.transform
+	if preload("res://scripts/model_viewer/gaussian_native.gd").available():
+		var model: Dictionary = decor.props.items[0].gaussian.shared_model()
+		check(model.cloud == decor.props.items[1].gaussian.shared_model().cloud
+			and model.cloud != scenes._gaussian.shared_model().cloud, "Share the two copies, keeping the room separate")
+	check(scenes.set_size(1.6), "Resize the furnished scan")
+	await process_frame
+	await process_frame
+	check(decor.props.global_transform.is_equal_approx(scenes.space())
+		and first.transform.is_equal_approx(local) and second.transform.is_equal_approx(spot),
+		"Room scaling preserves the two local transforms")
+	check(decor.library.placed("dark") == previous, "Editing the room leaves the previous background alone")
+	check(not Room.room_allowed(main) and not Room.gather(main).manifest.has("scene"),
+		"Adding decorations does not expose a Gaussian room to sharing")
+	if not check(scenes.exit_scene(), "Leave the furnished scan"): return
+	if not check(await _until(func() -> bool: return decor.place == "dark" and decor.props.items.size() == 1),
+			"Only the original item returns after leaving the room"): return
+	scenes.activate(id)
+	if not check(await _until(func() -> bool: return scenes.active_id == id and decor.place == place and decor.props.items.size() == 2),
+			"Reopening the scan restores its own two copies"): return
+	check(is_equal_approx(scenes.size(), 1.6) and decor.props.items[0].node.transform.is_equal_approx(local)
+		and decor.props.items[1].node.transform.is_equal_approx(spot), "Reopen at the edited scale without moving the props")
+
 func _entered(data: PackedByteArray, label: String, walkable: bool = false) -> void:
 	var ready := await _until(func() -> bool: return not scenes.active_id.is_empty() and scenes.movable())
 	if not check(ready, label + " opens a scene"): return
@@ -78,6 +123,9 @@ func _entered(data: PackedByteArray, label: String, walkable: bool = false) -> v
 	var shared := Room.gather(main)
 	check(not shared.paths.has(source) and not shared.manifest.has("scene"), label + " stays out of shared room files")
 	check(decor.props.items.is_empty(), label + " excludes decorations from the dark background")
+	if walkable:
+		await _furnish(id)
+		menu.refresh()
 	if not check(_enabled(menu, menu.EXIT_SCENE), label + " offers a direct way out"): return
 	menu._activate(menu.EXIT_SCENE)
 	check(scenes.active_id.is_empty() and scenes.library.entries.has(id) and FileAccess.file_exists(source),
@@ -106,6 +154,42 @@ func _blocked(label: String) -> void:
 	check(viewer.active and viewer._photo_save == null and not decor._entering and scenes.pending_id.is_empty()
 		and scenes.active_id.is_empty() and scenes.library.entries.is_empty(), label + " rejects stale scene commands without saving")
 
+func _zoom() -> void:
+	var bar: Node3D = viewer.bar
+	var model: Node3D = viewer.item().node
+	var original := model.global_transform
+	var preset: String = viewer.scale_mode
+	var previous: int = viewer._shown_count
+	model.global_basis = original.basis.scaled(Vector3.ONE * 1.2)
+	viewer._process(.014)
+	check(viewer.scale_mode.is_empty() and not bar._state.has("shelf"), "Free zoom clears the preset without loading shelf cards")
+	var plate: Label3D = bar._splat_readout
+	var button := (bar._buttons[0].node as Node).get_instance_id()
+	var before := plate.text
+	model.global_basis = original.basis.scaled(Vector3.ONE * 1.6)
+	viewer._process(.014)
+	check(is_instance_valid(plate) and plate == bar._splat_readout and plate.text != before
+		and bar._buttons[0].node.get_instance_id() == button, "Continuous zoom updates the measurement in place")
+	viewer._shown_count = 321
+	viewer._count_at = Time.get_ticks_msec() + 750
+	viewer._process(.014)
+	check(is_instance_valid(plate) and plate.text.contains("321") and not plate.text.contains("0K /")
+		and bar._buttons[0].node.get_instance_id() == button, "A change in the visible count preserves the buttons and small counts")
+	var caption: String = bar._splat_line([2.013, 2.619, 2.181], 1.6, 120000, 1179648)
+	check(not caption.contains("…") and caption.contains("120K") and caption.contains("1180K")
+		and bar.text_width(caption, bar.TEXT_AUX) <= 0.5, "Zoomed SHARP measurements and counts fit before the star")
+	var mixed: String = bar._splat_line([.075, .35, 2.181], 1.0, 0, 1179648)
+	check(mixed.contains("75 mm") and mixed.contains("35 cm") and mixed.contains("2.18 m"), "Mixed units are explicit")
+	model.global_transform = original
+	viewer.scale_mode = preset
+	viewer._shown_count = previous
+	viewer._process(.014)
+	bar._activate(bar.SHELF)
+	check(bar.view == "shelf" and bar._state.has("shelf") and bar._splat_readout == null, "Shelf requests the cards on demand")
+	bar._activate(bar.SHELF_BACK)
+	check(bar.view == "bar" and bar._splat_readout != null and _enabled(bar, bar.GAUSSIAN_PLACE)
+		and _enabled(bar, bar.GAUSSIAN_ENTER) == SCENES, "Return from the shelf to both available destinations")
+
 func _generated(model: Dictionary, data: PackedByteArray) -> void:
 	for command in COMMANDS:
 		main._toolbox_completed({"generated": model, "title": "Scan.splat"})
@@ -114,6 +198,7 @@ func _generated(model: Dictionary, data: PackedByteArray) -> void:
 				and viewer._photo_cpu_core != null, "Toolbox opens its in-memory scan"): return
 		check(_enabled(viewer.bar, viewer.bar.GAUSSIAN_PLACE) and _enabled(viewer.bar, viewer.bar.GAUSSIAN_ENTER) == SCENES,
 			"Only supported destinations are available before exporting a file")
+		if command == "gaussian_place": _zoom()
 		if not SCENES: _blocked("Generated scan")
 		viewer.command(command, null)
 		if command == "gaussian_place": await _placed(data, "Generated decoration")
@@ -172,6 +257,48 @@ func _file(path: String, data: PackedByteArray) -> void:
 			DecorView.AS_PROP: await _placed(data, "File decoration")
 			DecorView.AS_SCENE: await _entered(data, "File scene")
 
+func _camera_view(path: String) -> void:
+	var fixture := preload("res://tests/test_gaussian_viewer.gd").new()
+	fixture._camera_fixture(path, "sharp")
+	fixture.free()
+	var menu: Node3D = main.scenery_menu
+	if menu.visible: menu.dismiss()
+	main.recent_menu.model_file_chosen.emit(path, path.get_file(), FileAccess.get_size(path))
+	menu._activate(DecorView.AS_VIEW)
+	var ready := await _until(func() -> bool: return viewer.active and not viewer.item().is_empty())
+	if not check(ready, "Open a two-layer camera grid through View model"): return
+	var entry: Dictionary = viewer.item()
+	var node: Node3D = entry.node
+	var eye: Vector3 = viewer._head().origin
+	if not check(entry.has("zoom_anchor") and entry.gaussian.global_position.is_equal_approx(eye), "The original camera coincides with the viewer at 1:1"):
+		viewer.close()
+		return
+	var pivot := node.to_global(entry.zoom_anchor)
+	var wrists := {"right_hand": pivot + Vector3.RIGHT * .2, "left_hand": pivot - Vector3.RIGHT * .2}
+	viewer.props.pose_source = func(hand: String) -> Variant: return Transform3D(Basis.IDENTITY, wrists[hand])
+	check(viewer.props.press("left_hand") and viewer.props.press("right_hand"), "Both grips take the camera grid")
+	wrists.right_hand += Vector3.RIGHT * .12
+	wrists.left_hand -= Vector3.RIGHT * .12
+	viewer.props.follow()
+	check(is_equal_approx(node.global_basis.get_scale().x, 1.6) and node.to_global(entry.zoom_anchor).is_equal_approx(pivot),
+		"1.6x magnifies around the near surface, not the bounding-box centre")
+	viewer.props.release("left_hand")
+	var mode: String = viewer.props.stick_mode
+	viewer.props.stick_mode = "shape"
+	viewer.props.sticks(Vector2.ZERO, Vector2.RIGHT, .1)
+	viewer.props.follow()
+	check(node.global_basis.get_scale().x > 1.6 and node.to_global(entry.zoom_anchor).is_equal_approx(pivot),
+		"One-handed enlargement keeps the same foreground pivot")
+	viewer.props.stick_mode = mode
+	viewer.props.release("right_hand")
+	viewer.props.pose_source = Callable()
+	viewer.command("size", "hand")
+	check(not entry.has("zoom_anchor"), "Hand-size pose does not override physical manipulation")
+	viewer.command("size", "real")
+	check(entry.gaussian.global_position.is_equal_approx(eye), "Real size returns to the source camera")
+	viewer.close()
+	_normal("Closing the camera grid")
+
 func _run() -> void:
 	var directory := ProjectSettings.globalize_path("res://../../build/gaussian-destinations/run-") + str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(directory)
@@ -216,6 +343,7 @@ func _run() -> void:
 			else:
 				_blocked("Scanned ramp")
 				viewer.close()
+	await _camera_view(directory.path_join("Portrait.ply"))
 	main.queue_free()
 	await process_frame
 	print("Gaussian destinations: ", checks, " checks, ", failures.size(), " failures")

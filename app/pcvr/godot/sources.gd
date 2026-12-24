@@ -2,6 +2,7 @@ extends RefCounted
 ## PC transport for the same library_menu, account_panel and media_server_browser contracts.
 ## Never put resolved URLs, service responses, headers or passwords in public rows.
 const Shared := preload("res://pcvr/services.gd")
+const DiscTitles := preload("res://scripts/disc_titles.gd")
 const MediaUri := preload("res://scripts/media_uri.gd")
 const Videos := preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS
 const Images := preload("res://pcvr/files.gd").IMAGE_EXTENSIONS
@@ -164,7 +165,14 @@ static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 	while not name.is_empty():
 		var relative := name if path.is_empty() else path + "/" + name
 		var row := directory_entry(relative,name,folder.current_is_dir(),"smb://" + a.id + "/" + relative,0,subtitle)
+		if row.is_empty() and not subtitle and DiscTitles.folder_index(name):
+			row = {"id":relative,"title":name,"container":false,"kind":"video","uri":"smb://"+a.id+"/"+relative}
 		if not row.is_empty():
+			if row.container and not subtitle:
+				if name.to_upper()=="BDMV" and FileAccess.file_exists(root.path_join(name).path_join("index.bdmv")): row.disc_uri = "smb://"+a.id+"/"+relative
+				row.delete_uri = "smb://" + a.id + "/" + relative
+				row._stamp = storage.folder_stamp(root.path_join(name))
+				row.can_delete = not row._stamp.is_empty()
 			if not row.container:
 				var file := root.path_join(name)
 				row.size = maxi(0,FileAccess.get_size(file))
@@ -173,6 +181,10 @@ static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 					row._stamp = storage.file_stamp(file)
 					row.can_delete = not row._stamp.is_empty()
 					row.can_rename = row.can_delete
+				if DiscTitles.folder_index(name) and not subtitle:
+					row.title = DiscTitles.folder_title(row.uri,name)
+					row.can_delete = false
+					row.can_rename = false
 			rows.append(row)
 		if rows.size() > 10000:
 			folder.list_dir_end()

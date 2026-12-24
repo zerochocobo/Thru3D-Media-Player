@@ -18,6 +18,7 @@ target_include_directories(quest_mpv PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include"
 target_compile_options(quest_mpv PRIVATE -Wall -Wextra -Werror)
 set_source_files_properties(pip_screenshot.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
 set_source_files_properties(pip_clip.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
+set_source_files_properties(insv/insv_film.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math") # finds the seam while playing
 # Pixel processing stays optimized in ordinary Debug builds as well.
 set_source_files_properties(pgs_tint.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 target_link_libraries(quest_mpv PRIVATE mpv_candidate avcodec_candidate avformat_candidate avutil_candidate swscale_candidate JPEG::JPEG log android EGL GLESv3 dl nativewindow mediandk jnigraphics z)

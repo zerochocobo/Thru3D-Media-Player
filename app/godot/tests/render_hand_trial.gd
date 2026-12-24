@@ -27,7 +27,7 @@ func run() -> void:
 	menu.toggle(); menu.section = Menu.Section.SETTINGS; menu.tab = Menu.CONTROLS_TAB
 	var page: Page = menu.controls_page
 	page.mode = 1
-	for language in ["zh", "en", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for state in [Trial.COMPATIBLE, Trial.TRIAL, Trial.UNAVAILABLE]:
 			var trial := Trial.new()

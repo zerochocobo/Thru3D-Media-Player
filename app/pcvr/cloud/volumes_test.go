@@ -5,9 +5,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	core "github.com/OpenListTeam/OpenList/v4/cloudcore"
 )
@@ -46,7 +51,7 @@ func TestVolumeRejectsOversizeBeforePublishing(t *testing.T) {
 
 func TestVolume(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"../x.cbz", "https://invalid/x.cbz", "C:/bad.cbz:stream", "//server/share/file.cbz"} {
+	for _, name := range []string{"../x.cbz", "https://invalid/x.cbz", "C:/bad.cbz:stream", "//./pipe/file.cbz", "//?/C:/file.cbz"} {
 		if f, _ := openVolume(name); f != nil {
 			f.Close()
 			t.Fatal("Non-local or invalid name accepted")
@@ -99,5 +104,94 @@ func TestVolume(t *testing.T) {
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
 		t.Fatal("Unexpected extracted files")
+	}
+}
+
+// A comic of a drive: ranges with the account's header, which another host never sees.
+func TestVolumeAddress(t *testing.T) {
+	var payload bytes.Buffer
+	book := zip.NewWriter(&payload)
+	pages := [][]byte{bytes.Repeat([]byte("one"), 70000), bytes.Repeat([]byte("two"), 90000)}
+	for i, page := range pages {
+		entry, err := book.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%d.png", i+1), Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = entry.Write(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if book.Close() != nil {
+		t.Fatal("Write fixture")
+	}
+	var whole, busy, hang atomic.Int32
+	busy.Store(2)
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Account") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("Account sent to another host")
+		}
+		if r.Header.Get("User-Agent") != "Reader/1" {
+			t.Error("Another program than the link was made for")
+		}
+		if r.Header.Get("Range") == "" {
+			whole.Add(1)
+		}
+		switch busy.Add(-1) {
+		case 1:
+			w.WriteHeader(503)
+			return
+		case 0: // The drive still counts the last film.
+			w.Header().Set("X-Thru3D-Upstream-Reason", "cdn_connections_limited")
+			w.WriteHeader(403)
+			return
+		}
+		if hang.Add(-1) == 0 {
+			var from, to int
+			fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &from, &to)
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, payload.Len()))
+			w.Header().Set("Content-Length", fmt.Sprint(to-from+1))
+			w.WriteHeader(206)
+			w.Write(payload.Bytes()[from : from+1])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		http.ServeContent(w, r, "", time.Unix(1700000000, 0), bytes.NewReader(payload.Bytes()))
+	}))
+	defer files.Close()
+	asked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Header.Get("X-Account") != "me":
+			w.WriteHeader(403)
+		case r.URL.Path == "/plain":
+			w.Write(payload.Bytes()) // It does not know ranges.
+		default:
+			http.Redirect(w, r, files.URL, 302)
+		}
+	}))
+	defer asked.Close()
+	var comic core.WindowsPages
+	index := comic.OpenAddress(asked.URL+"/a", "X-Account: me\r\nAuthorization: Basic eA==\r\nUser-Agent: Reader/1", "", false, "漫画.cbz", "", "session")
+	if index["state"] != "ready" {
+		t.Fatal(index)
+	}
+	hang.Store(1) // One answer stops half way. It is given up and asked for again.
+	for i, page := range pages {
+		if got, msg := comic.Read(i); msg != "" || !bytes.Equal(got, page) {
+			t.Fatal("Page mismatch", i, msg)
+		}
+	}
+	if whole.Load() != 0 {
+		t.Fatal("Read without a range")
+	}
+	for address, want := range map[string]string{asked.URL + "/plain": "Source does not support archive range reading", "file:///C:/a.cbz": "Source does not support archive range reading"} {
+		var other core.WindowsPages
+		if got := other.OpenAddress(address, "X-Account: me", "", false, "a.cbz", "", "session"); got["error"] != want {
+			t.Fatal(address, got)
+		}
+	}
+	var refused core.WindowsPages
+	if got := refused.OpenAddress(asked.URL+"/a", "", "", false, "a.cbz", "", "session"); got["state"] != "error" {
+		t.Fatal(got)
 	}
 }

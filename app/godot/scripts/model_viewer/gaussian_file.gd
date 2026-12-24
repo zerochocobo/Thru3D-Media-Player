@@ -1,12 +1,14 @@
 extends RefCounted
-## Static 3DGS assets. The worker packs the six covariance terms, position,
-## opacity and DC colour directly into the rasterizer's four texels per splat.
+## Static 3DGS assets. Both render paths share file and container validation.
+## The editable CPU format is also the fallback without the native extension.
+const Native := preload("res://scripts/model_viewer/gaussian_native.gd")
 const WIDTH := 2048
 const MAX_BYTES := 128 * 1024 * 1024
 const EXTENSIONS := ["splat", "ply", "spz", "sog"]
 const MAX_COUNT := 8_000_000
 const MAX_ATLAS_PIXELS := 4096 * 2048
 const BAD := "Could not read Gaussian splats"
+const PROP_FULL := "Too many Gaussian splats in this scene. Put a Gaussian model away first."
 const UNSUPPORTED := "Unsupported Gaussian splat format"
 const SH_DC := 0.28209479177387814
 const SPZ_MAGIC := 0x5053474e
@@ -18,6 +20,9 @@ const CHUNK_FIELDS := ["min_x", "min_y", "min_z", "max_x", "max_y", "max_z",
 const CHUNK_COLORS := ["min_r", "min_g", "min_b", "max_r", "max_g", "max_b"]
 const PLY_FIELDS := ["x", "y", "z", "scale_0", "scale_1", "scale_2",
 	"rot_0", "rot_1", "rot_2", "rot_3", "opacity", "f_dc_0", "f_dc_1", "f_dc_2"]
+const SHARP_TABLES := ["element extrinsic 16", "property float extrinsic",
+	"element intrinsic 9", "property float intrinsic", "element image_size 2", "property uint image_size",
+	"element frame 2", "property int frame", "element disparity 2", "property float disparity"]
 const PLY_WIDTHS := {"float": 4, "float32": 4, "double": 8, "float64": 8,
 	"char": 1, "uchar": 1, "int8": 1, "uint8": 1, "short": 2, "ushort": 2,
 	"int16": 2, "uint16": 2, "int": 4, "uint": 4, "int32": 4, "uint32": 4}
@@ -26,6 +31,7 @@ var _vertices := PackedVector3Array()
 var _texels := PackedFloat32Array()
 var _bounds := AABB()
 var _used := 0
+var _native: Native
 
 static func budget(low_gpu: bool) -> int:
 	if OS.get_name() != "Android": return 1_200_000
@@ -43,6 +49,25 @@ static func source_id(path: String, digest: String = "") -> String:
 	if FileAccess.get_size(path) > MAX_BYTES: return ""
 	if digest.is_empty(): digest = FileAccess.get_sha256(path)
 	return digest.to_lower().left(32) if digest.length() == 64 and digest.is_valid_hex_number() else ""
+
+func read_for_viewer(path: String, low_gpu: bool) -> Dictionary:
+	if Native.available(): return read_for_display(path, low_gpu)
+	# The compatibility path decimates on import and cannot restore points later.
+	var result := read(path, 1_200_000)
+	if not result.has("error"): result["drawn"] = (result.points as PackedVector3Array).size()
+	return result
+
+func read_for_display(path: String, low_gpu: bool, prop_limit := 0, ground := false, remaining := -1) -> Dictionary:
+	if Native.available():
+		_native = Native.new()
+		_native.configure(low_gpu, prop_limit, ground)
+		_native.remaining = remaining
+	var result := read(path, prop_limit if prop_limit > 0 else budget(low_gpu))
+	if _native and _native.over_capacity: result = {"error": PROP_FULL}
+	_native = null
+	if not result.has("error") and not result.has("drawn"):
+		result["drawn"] = (result.points as PackedVector3Array).size()
+	return result
 
 func read(path: String, budget: int) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -79,6 +104,8 @@ func from_scan(data: PackedByteArray) -> Dictionary:
 func _finish_read(result: Dictionary) -> Dictionary:
 	if result.has("error"):
 		return result
+	if _native:
+		return _native.finish(result)
 	if _used == 0:
 		return {"error": "Model has nothing to show"}
 	# Give a single splat or a planar asset a usable grab box.
@@ -94,7 +121,8 @@ func _reserve(count: int) -> void:
 	_vertices.resize(count)
 	_texels.resize(ceili(float(count * 4) / WIDTH) * WIDTH * 4)
 
-func _add(position: Vector3, log_scale: Vector3, rotation: Quaternion, opacity: float, rgb: Vector3) -> void:
+func _add(position: Vector3, log_scale: Vector3, rotation: Quaternion, opacity: float, rgb: Vector3,
+		image_variance: float = 0.0) -> void:
 	if not position.is_finite() or not log_scale.is_finite() or not rotation.is_finite() or not rgb.is_finite() or not is_finite(opacity):
 		return
 	if opacity <= 0.00392 or position.abs().length_squared() > 1.0e12 or rotation.length_squared() < 1e-8:
@@ -102,6 +130,10 @@ func _add(position: Vector3, log_scale: Vector3, rotation: Quaternion, opacity: 
 	var scale := Vector3(exp(clampf(log_scale.x, -18, 8)), exp(clampf(log_scale.y, -18, 8)), exp(clampf(log_scale.z, -18, 8)))
 	var axes := Basis(rotation.normalized()).scaled_local(scale)
 	var covariance := axes * axes.transposed()
+	if image_variance > 0.0:
+		var extra := image_variance * position.z * position.z
+		covariance.x.x += extra
+		covariance.y.y += extra
 	if _used == 0:
 		_bounds = AABB(position, Vector3.ZERO)
 	else:
@@ -153,11 +185,35 @@ func _ply(file: FileAccess, budget: int) -> Dictionary:
 	if offsets.is_empty():
 		return {"error": UNSUPPORTED}
 	var take := mini(count, budget)
+	var grid := Vector2i.ZERO
+	var side := roundi(sqrt(count * 0.5))
+	var camera := Vector2.ZERO
+	if 2 * side * side == count:
+		camera = _sharp_span(header, file, data_start + count * stride, count)
+	if _native:
+		if not _native.records(file, data_start, count, stride, offsets, PackedByteArray(), 0, camera):
+			return {"error": BAD}
+		return {"count": count}
+	var log_growth := Vector3.ZERO
+	var variance := 0.0
+	if take < count and take >= 2 and camera != Vector2.ZERO:
+		# Equal area per sample in the source camera. Never repeat a row or column.
+		var per_layer := take / 2
+		var columns := clampi(roundi(sqrt(per_layer * camera.x / camera.y)),
+			ceili(float(per_layer) / side), mini(side, per_layer))
+		grid = Vector2i(columns, per_layer / columns)
+		take = 2 * grid.x * grid.y
+		# Grow the trained ellipsoid by the cube root of the reduction.
+		# Cover fine detail with an additional image-plane footprint at its
+		# own depth. Scaling every axis by the full grid pitch blurs edges.
+		log_growth = Vector3.ONE * (log(float(count) / take) / 3.0)
+		variance = 0.4 * camera.x * camera.y * (1.0 / take - 1.0 / count)
 	_reserve(take)
 	var chunk := PackedByteArray()
 	var chunk_start := 0
 	for i in take:
-		var offset := _pick(i, take, count) * stride
+		var index := _sharp_pick(i, grid, side) if grid.x > 0 else _pick(i, take, count)
+		var offset := index * stride
 		if offset + stride > chunk_start + chunk.size():
 			chunk_start = offset
 			file.seek(data_start + offset)
@@ -166,11 +222,50 @@ func _ply(file: FileAccess, budget: int) -> Dictionary:
 		if at + stride > chunk.size():
 			return {"error": BAD}
 		_add(Vector3(chunk.decode_float(at + offsets[0]), chunk.decode_float(at + offsets[1]), chunk.decode_float(at + offsets[2])),
-			Vector3(chunk.decode_float(at + offsets[3]), chunk.decode_float(at + offsets[4]), chunk.decode_float(at + offsets[5])),
+			Vector3(chunk.decode_float(at + offsets[3]), chunk.decode_float(at + offsets[4]), chunk.decode_float(at + offsets[5])) + log_growth,
 			Quaternion(chunk.decode_float(at + offsets[7]), chunk.decode_float(at + offsets[8]), chunk.decode_float(at + offsets[9]), chunk.decode_float(at + offsets[6])),
 			1.0 / (1.0 + exp(-chunk.decode_float(at + offsets[10]))),
-			Vector3.ONE * 0.5 + Vector3(chunk.decode_float(at + offsets[11]), chunk.decode_float(at + offsets[12]), chunk.decode_float(at + offsets[13])) * SH_DC)
-	return {"count": count, "sampled": take < count}
+			Vector3.ONE * 0.5 + Vector3(chunk.decode_float(at + offsets[11]), chunk.decode_float(at + offsets[12]), chunk.decode_float(at + offsets[13])) * SH_DC,
+			variance)
+	return {"count": count, "sampled": take < count, "sharp_sampled": grid.x > 0, "sharp_camera": camera != Vector2.ZERO}
+
+## SHARP writes two consecutive square grids. Offset the second by half
+## a cell along each axis to keep both depth layers without repeating a stripe.
+static func _sharp_pick(i: int, grid: Vector2i, side: int) -> int:
+	var layer := int(i >= grid.x * grid.y)
+	var phase := 0.25 + layer * 0.5
+	var x := int((i % grid.x + phase) * side / grid.x)
+	var y := int(((i / grid.x) % grid.y + phase) * side / grid.y)
+	return (layer * side + y) * side + x
+
+## Angular width and height at unit depth, only for a single camera-space frame.
+## Optional or damaged metadata must not prevent ordinary PLY loading.
+static func _sharp_span(header: PackedStringArray, file: FileAccess, start: int, count: int) -> Vector2:
+	const BYTES := (16 + 9 + 2 + 2 + 2) * 4
+	if file.get_length() - start < BYTES:
+		return Vector2.ZERO
+	var matched := 0
+	for line in header:
+		var words := line.replace("\t", " ").split(" ", false)
+		if words.is_empty() or words[0] not in ["element", "property"]: continue
+		if words.size() != 3: return Vector2.ZERO
+		if matched == 0 and (words[0] == "property" or words[1] == "vertex"): continue
+		if " ".join(words) != SHARP_TABLES[matched]: return Vector2.ZERO
+		matched += 1
+		if matched == SHARP_TABLES.size(): break
+	if matched != SHARP_TABLES.size(): return Vector2.ZERO
+	file.seek(start)
+	var meta := file.get_buffer(BYTES)
+	if meta.size() != BYTES or meta.decode_u32(108) != 1 or meta.decode_u32(112) != count:
+		return Vector2.ZERO
+	for i in 16:
+		if meta.decode_float(4 * i) != float(i % 5 == 0): return Vector2.ZERO
+	var focal := Vector2(meta.decode_float(64), meta.decode_float(80))
+	if not focal.is_finite() or focal.x <= 0 or focal.y <= 0: return Vector2.ZERO
+	var span := Vector2(meta.decode_u32(100), meta.decode_u32(104)) / focal
+	if not span.is_finite() or span.x <= 0 or span.y <= 0 or maxf(span.x, span.y) > 8.0:
+		return Vector2.ZERO
+	return span
 
 ## Only the fixed-width tables leading up to the vertex data are needed.
 ## Ordinary Gaussian PLY files may have additional elements after vertices.
@@ -221,6 +316,12 @@ func _compressed_ply(file: FileAccess, start: int, chunks: Dictionary, vertices:
 	if table.size() != table_bytes:
 		return {"error": BAD}
 	start += table_bytes
+	if _native:
+		mapping.append_array(ranges)
+		mapping.append_array(colors)
+		if not _native.records(file, start, count, stride, mapping, table, int(chunks.stride)):
+			return {"error": BAD}
+		return {"count": count}
 	var take := mini(count, budget)
 	_reserve(take)
 	var chunk := PackedByteArray()
@@ -279,6 +380,9 @@ func _splat(file: FileAccess, budget: int) -> Dictionary:
 	if length % STRIDE != 0:
 		return {"error": BAD}
 	var count := int(float(length) / STRIDE)
+	if _native:
+		if not _native.records(file, 0, count, STRIDE): return {"error": BAD}
+		return {"count": count}
 	var take := mini(count, budget)
 	_reserve(take)
 	var block := PackedByteArray()
@@ -329,6 +433,7 @@ func _spz(file: FileAccess, budget: int) -> Dictionary:
 	var fractional := int(header[13])
 	if count < 1 or count > MAX_COUNT or degree >= SPZ_SH_DIM.size() or fractional > 30:
 		return {"error": BAD}
+	if _native and not _native.fits_pool(count): return {"error": PROP_FULL}
 	var point_bytes := 6 if version == 1 else 9
 	var rotation_bytes := 3 if version < 3 else 4
 	var widths := [point_bytes, 1, 3, 3, rotation_bytes]
@@ -349,6 +454,11 @@ func _spz(file: FileAccess, budget: int) -> Dictionary:
 		if streams.is_empty():
 			return {"error": BAD}
 		offsets.resize(5)
+	if _native:
+		if not _native.begin(count) or not _native.cloud.call(&"add_spz", version, fractional,
+				streams[0], streams[1], streams[2], streams[3], streams[4], offsets.to_byte_array()):
+			return {"error": BAD}
+		return {"count": count, "spz": true}
 	var coordinates: PackedByteArray = streams[0]
 	var alphas: PackedByteArray = streams[1]
 	var colors: PackedByteArray = streams[2]
@@ -446,6 +556,9 @@ func _sog(file: FileAccess, path: String, budget: int) -> Dictionary:
 	if not _numbers([count_value], 1) or count_value < 1 or count_value > MAX_COUNT or count_value != floorf(count_value):
 		return {"error": BAD}
 	var count := int(count_value)
+	if _native and not _native.fits_pool(count):
+		zip.close()
+		return {"error": PROP_FULL}
 	var images: Array[PackedByteArray] = []
 	var dims := Vector2i.ZERO
 	for key in ["means", "scales", "quats", "sh0"]:
@@ -478,6 +591,12 @@ func _sog(file: FileAccess, path: String, budget: int) -> Dictionary:
 	var color_book: Variant = metadata.sh0.get("codebook")
 	if count > dims.x * dims.y or not _numbers(lo, 3) or not _numbers(hi, 3) or not _numbers(scale_book, 256) or not _numbers(color_book, 256):
 		return {"error": BAD}
+	if _native:
+		var info := PackedFloat32Array(lo + hi + scale_book + color_book)
+		if not _native.begin(count) or not _native.cloud.call(&"add_sog", int(version), info.to_byte_array(),
+				images[0], images[1], images[2], images[3], images[4]):
+			return {"error": BAD}
+		return {"count": count, "sog3": int(version) == 3}
 	var take := mini(count, budget)
 	_reserve(take)
 	var lower: PackedByteArray = images[0]

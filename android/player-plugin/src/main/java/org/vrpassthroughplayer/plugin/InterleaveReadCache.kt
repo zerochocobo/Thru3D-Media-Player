@@ -27,7 +27,10 @@ internal class InterleaveReadCache(private val source: StreamSource,
     private val upstreams: Int = 0,
     private val readAheadBytes: Int = 64 * 1024,
     private val windowCount: Int = 2,
-    private val readAheadBudgetMs: Long = 100) : StreamSource {
+    private val readAheadBudgetMs: Long = 100,
+    /** Two readers take one track each from the same file and need all of it: what one skips is read for the other,
+     * and the one in front waits for the one behind. Apart for good, they would fetch the film twice. */
+    private val paired: Boolean = false) : StreamSource {
     override val size get() = source.size
     @Volatile private var closed = false
     private val lock = ReentrantLock(true)
@@ -51,6 +54,10 @@ internal class InterleaveReadCache(private val source: StreamSource,
     @Volatile private var upstreamBytes = 0L
     private val cachedBytes = AtomicLong()
     @Volatile private var opens = 0L
+    /** [paired]: where a reader is, and when it last got something. One that skips ahead comes back as a new reader. */
+    private class Place(var owner: Any?) { var next = -1L; var at = 0L }
+    private val places = ArrayList<Place>()
+    private var impatientUntil = 0L
     private var audioSpans = audioChunks
     @Volatile private var audioPackets = audioChunks.takeIf { it.isNotEmpty() }?.let { Mp4AudioPacketCache(it) }
     private val audioCachedBytes = AtomicLong()
@@ -103,6 +110,27 @@ internal class InterleaveReadCache(private val source: StreamSource,
             override fun counters()=mapOf("packet_bytes" to packetHits,"window_bytes" to windowHits,"misses" to misses)
             private var logicalNext = -1L
             private fun cancelled() = closed || done || Thread.currentThread().isInterrupted
+            private var place: Place? = null
+            /** Caller holds the gate. */
+            private fun arrived(from: Long, next: Long) {
+                if (!paired || audioOnly) return
+                val now = System.nanoTime()
+                val mine = place ?: (places.filter { it.owner == null && it.next <= from && from - it.next <= maxForwardGapBytes }.maxByOrNull { it.next }
+                    ?: Place(null).also { places.removeAll { old -> now - old.at > PLACE_ALIVE_NS && old.owner == null }; places.add(it) }).also { it.owner = this; place = it }
+                mine.next = next; mine.at = now
+            }
+            /** Caller holds the gate. The front of the film's readers waits while the other one is on its way: it must
+             * not be left behind for what is about to be dropped, nor race it for a slow connection. */
+            private fun waitsForOther(offset: Long, since: Long): Boolean {
+                val now = System.nanoTime()
+                if (!paired || audioOnly || now < impatientUntil) return false
+                // What is about to be read replaces the oldest of the window it extends.
+                val front = windows.firstOrNull { offset == it.end || (it.end < offset && offset - it.end <= maxForwardGapBytes) } ?: return false
+                val dropped = maxOf(front.start, offset + front.io.size - windowBytes)
+                val behind = places.any { it !== place && now - it.at < PLACE_ALIVE_NS && it.next < dropped && dropped - it.next <= PAIRED_REACH_BYTES }
+                if (behind && now - since > PAIRED_PATIENCE_NS) { impatientUntil = now + PAIRED_PATIENCE_NS; return false }
+                return behind
+            }
             override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
                 val demand = Demand(this)
                 while (true) {
@@ -132,15 +160,22 @@ internal class InterleaveReadCache(private val source: StreamSource,
                     Thread.currentThread().interrupt(); throw IOException("Request cancelled")
                 }
                 try {
+                    val since = System.nanoTime()
                     while (true) {
                         if (cancelled()) throw IOException("Request cancelled")
-                        hit(offset, buffer, length)?.let { return it }
+                        hit(offset, buffer, length)?.let { arrived(offset, offset + it); return it }
+                        if (waitsForOther(offset, since)) {
+                            try { ioDone.await(5, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt(); throw IOException("Request cancelled")
+                            }
+                            continue
+                        }
                         // The gate is never held across origin IO, so cached
                         // bytes stay available while other windows fill.
                         val window = claim(offset)
                         if (window != null) {
                             window.owner = demand
-                            try { return miss(window, offset, buffer, length, demand) }
+                            try { return miss(window, offset, buffer, length, demand).also { arrived(offset, offset + it) } }
                             finally { window.owner = null; ioDone.signalAll() }
                         }
                         // Every usable origin is busy. Preempt only a stalled read.
@@ -220,7 +255,10 @@ internal class InterleaveReadCache(private val source: StreamSource,
             }
             // This HTTP client may disappear after one audio packet. The shared
             // windows belong to the media lease, not to that transient client.
-            override fun close() { done = true; flights.filter { it.demand.owner === this }.forEach { yieldFlight(it) } }
+            override fun close() {
+                done = true; flights.filter { it.demand.owner === this }.forEach { yieldFlight(it) }
+                if (paired) lock.withLock { place?.owner = null }
+            }
         }
     }
 
@@ -228,7 +266,7 @@ internal class InterleaveReadCache(private val source: StreamSource,
      * an origin slot available, or null while every usable origin is busy. */
     private fun claim(offset: Long): Window? {
         var window = windows.firstOrNull { offset == it.end }
-        if (window == null && (audioPackets != null || limited)) {
+        if (window == null && (audioPackets != null || limited || paired)) {
             // MOV can skip tiny AAC between video packets, or video
             // between tiny AAC packets. Both readers retain their
             // connections by consuming a bounded forward gap. Every
@@ -329,6 +367,10 @@ internal class InterleaveReadCache(private val source: StreamSource,
         // 115 responses through the loopback proxy can take ~0.5 s to start.
         private const val RESPONSE_GRACE_NS = 750_000_000L
         private const val BODY_GRACE_NS = 300_000_000L
+        // A reader with enough for now stops reading; nobody waits for that one.
+        private const val PLACE_ALIVE_NS = 400_000_000L
+        private const val PAIRED_PATIENCE_NS = 3_000_000_000L
+        private const val PAIRED_REACH_BYTES = 64L * 1024 * 1024
         private val cancellations = ScheduledThreadPoolExecutor(1) { task ->
             Thread(task, "SharedReadBudget").apply { isDaemon = true }
         }.apply { removeOnCancelPolicy = true }
@@ -354,11 +396,11 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     private var continuedReads = 0L
     /** [windowBytes]: how far apart two readers may be and still share what is fetched. [readAhead]: do not let the
      * cache's small reads wait out a round trip each, where the source answers one request at a time. */
-    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList(), windowBytes: Int = WINDOW_BYTES, readAhead: Boolean = false): Boolean {
+    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList(), windowBytes: Int = WINDOW_BYTES, readAhead: Boolean = false, paired: Boolean = false): Boolean {
         if (closed) return false
         if (cache == null) {
             releaseParked()
-            cache = InterleaveReadCache(if (readAhead && source.requestPerRead) ReadAheadSource(source) else source, windowBytes, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks)
+            cache = InterleaveReadCache(if (readAhead && source.requestPerRead) ReadAheadSource(source) else source, windowBytes, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks, paired = paired)
         }
         return true
     }

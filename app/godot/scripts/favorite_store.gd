@@ -1,6 +1,7 @@
 extends RefCounted
 signal changed
 signal lock_changed
+signal locking
 const Memory := preload("res://scripts/file_mode_memory.gd")
 const Location := preload("res://scripts/media_location.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
@@ -74,7 +75,7 @@ func list_records() -> Array:
 
 func _serialize(proposed: Dictionary) -> String: return JSON.stringify({"version": 1, "entries": proposed})
 
-func _save(proposed: Dictionary) -> bool:
+func _save(proposed: Dictionary, notify := true) -> bool:
 	last_error = "Favorites save failed"
 	if locked or busy or read_only: return false
 	var text := _serialize(proposed)
@@ -83,8 +84,48 @@ func _save(proposed: Dictionary) -> bool:
 		if not platform or not platform.favorites_vault_save(_secure(), text): return false
 	elif not _write_plain(text): return false
 	entries = proposed
-	revision += 1; last_error = ""; changed.emit()
+	last_error = ""
+	if notify:
+		revision += 1; changed.emit()
 	return true
+
+## Retain just the two numbers on the favorite itself, inside the vault when protected.
+## A history edit can cover hundreds of rows. Commit once without rebuilding the menu mid-edit.
+func remember_video_progress(records: Array) -> bool:
+	if locked: return true
+	var proposed := {}
+	for item in records:
+		if item.is_empty() or item.get("kind", "video") != "video": continue
+		var key := key_for(str(item.uri))
+		var favorite: Dictionary = entries.get(key, {})
+		if favorite.get("kind") != "video" or not favorite.get("favorite", true): continue
+		var resume := {"position_ms": int(item.get("position_ms", 0)), "duration_ms": int(item.get("duration_ms", -1))}
+		if favorite.get("resume") == resume: continue
+		if proposed.is_empty(): proposed = entries.duplicate(true)
+		proposed[key].resume = resume
+	return proposed.is_empty() or _save(proposed, false)
+
+func video_progress(uri: String) -> Dictionary:
+	if locked: return {}
+	var record: Dictionary = entries.get(key_for(uri), {})
+	var resume: Variant = record.get("resume")
+	if not resume is Dictionary or record.get("kind") != "video" or not record.get("favorite", true): return {}
+	for field in ["position_ms", "duration_ms"]:
+		var number: Variant = resume.get(field)
+		if not (number is int or number is float) or not is_finite(number) or number < -1 or number > 2147483647 or floorf(number) != number: return {}
+	if resume.position_ms < 0: return {}
+	return {"position_ms": int(resume.position_ms), "duration_ms": int(resume.duration_ms)}
+
+func clear_video_progress(network_only: bool) -> bool:
+	if locked: return false
+	var proposed := {}
+	for key in entries:
+		var record: Dictionary = entries[key]
+		if not record.has("resume") or (network_only and Memory.Privacy.is_local(record.uri)): continue
+		if proposed.is_empty(): proposed = entries.duplicate(true)
+		proposed[key].erase("resume")
+	undo.clear()
+	return proposed.is_empty() or _save(proposed, false)
 
 func _write_plain(text: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(directory) != OK: return false
@@ -144,7 +185,7 @@ func remove_many(uris: Array) -> bool:
 		var old := lookup(str(uri)); removed.append(old)
 		proposed.erase(key_for(str(uri)))
 		if not old.get("private", {}).is_empty():
-			var retained := old.duplicate(true); retained.favorite = false; proposed[key_for(str(uri))] = retained
+			var retained := old.duplicate(true); retained.favorite = false; retained.erase("resume"); proposed[key_for(str(uri))] = retained
 	if removed.is_empty(): return false
 	if not _save(proposed): return false
 	undo = {"entries": removed, "until": Time.get_ticks_msec() + 8000}
@@ -166,6 +207,9 @@ func restore_favorite(entry: Dictionary) -> bool:
 	if record.is_empty(): record = {"private": {}}
 	for field in ["uri", "title", "kind", "location", "added"]:
 		if entry.has(field): record[field] = entry[field]
+	if can_undo():
+		for old in undo.entries:
+			if old.uri == uri and old.has("resume"): record.resume = old.resume.duplicate()
 	record.favorite = true
 	var proposed := entries.duplicate(true); proposed[key] = record
 	if not _save(proposed): return false
@@ -211,6 +255,7 @@ func clear_recent_records(uris: Array) -> bool:
 
 func lock() -> void:
 	if not protected or locked or busy: return
+	locking.emit()
 	entries.clear(); undo.clear(); locked = true; away_since = -1
 	if platform: platform.favorites_vault_lock()
 	revision += 1; lock_changed.emit(); changed.emit()

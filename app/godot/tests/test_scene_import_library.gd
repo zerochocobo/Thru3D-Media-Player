@@ -186,7 +186,7 @@ func _run() -> void:
 		"A scene takes a new name, and never an empty one")
 	if DisplayServer.get_name() != "headless":
 		for frame in 8: await process_frame
-		_check(FileAccess.file_exists(controller.library.thumbnail_path(plaza)) and controller.thumbnail(plaza) != null and controller.snapshot().rows[0].thumb,
+		_check(FileAccess.file_exists(controller.library.thumbnail_path(plaza)) and controller.thumbnail(plaza) != null and controller.snapshot().rows.any(func(row): return row.id == plaza and row.thumb),
 			"The first showing leaves a picture for the scene's card")
 	var state: Dictionary = controller.snapshot()
 	_check(state.active == plaza and state.rows.size() == 2 and not state.busy, "The menu state reports the scene in use")

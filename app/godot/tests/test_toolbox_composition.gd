@@ -133,7 +133,7 @@ func _pixel(slot, image: Image, point: Vector3) -> Color:
 	return image.get_pixelv(Vector2i(uv * Vector2(image.get_size())))
 
 func _ruler(layers: Layers) -> void:
-	for locale in ["zh","zh_Hant","ja","en"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		panel.begin("ruler", device, HEAD)
 		panel.tick(HEAD, {HAND: Vector3(0,-.3,-.55)})

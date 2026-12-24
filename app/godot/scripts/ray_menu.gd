@@ -108,12 +108,7 @@ static var _title_cache := {}
 static func _make_font(weight: int = 400) -> Font:
 	var font := SystemFont.new()
 	font.font_weight = weight
-	var names := ["Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC"]
-	if I18n.language == "zh_Hant":
-		names = ["Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC"]
-	elif I18n.language == "ja":
-		names = ["Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", "Meiryo", "Hiragino Sans"]
-	font.font_names = PackedStringArray(names + ["sans-serif"])
+	font.font_names = PackedStringArray(I18n.info().get("fonts", []) + ["sans-serif"])
 	font.generate_mipmaps = true
 	# Keep the engine's shared font untouched. Missing CJK/Latin characters must use the same
 	# sampling policy as the chosen system font, including Android's theme/system fallback.
@@ -861,6 +856,8 @@ func _grow_captions() -> void:
 	_captions_queued = false
 	var changed: Array[Node] = []
 	for button in _buttons:
+		if not button.has("caption_held"): _hold_caption(button, changed)
+	for button in _buttons:
 		if button.has("caption_grown"): continue
 		button["caption_grown"] = true
 		var node: Node3D = button.node
@@ -890,6 +887,42 @@ func _grow_captions() -> void:
 	if _modern_finish(): cards.reach()
 
 const CAPTION_STEPS := [CAPTION_GROW, 1.10, 1.07, 1.04]
+## The smallest a text is set to fit its control, as a TEXT_ size. Past it the text is cut.
+const LEAST_CAPTION := 12
+
+## Sets a one-line text within [room], smaller at first and then cut. Returns whether it was cut:
+## its button then takes the whole as "whole_caption", for the tooltip.
+func _fit_label(label: Label3D, room: float) -> bool:
+	var width := label.font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
+	if width <= room or room <= 0.0: return false
+	var least := minf(1.0, LEAST_CAPTION * TEXT_RASTER_SCALE * TEXT_PIXEL_SIZE / (label.font_size * label.pixel_size))
+	label.pixel_size *= maxf(least, room / width)
+	if room / width >= least: return false
+	# Bold runs a little wider than the font _fit_title measures.
+	label.text = _fit_title(label.text, "", room * (0.94 if label.font == ui_bold_font() else 1.0), roundi(label.font_size * label.pixel_size / (TEXT_RASTER_SCALE * TEXT_PIXEL_SIZE)))
+	return true
+
+## Keeps a button's name inside it however long a language makes it. What else stands on the button
+## is laid out by the button's owner.
+func _hold_caption(button: Dictionary, changed: Array[Node]) -> void:
+	button["caption_held"] = true
+	var node: Node3D = button.node
+	if not is_instance_valid(node) or not node is MeshInstance3D or not node.mesh is QuadMesh: return
+	var half: float = node.mesh.size.x * 0.5
+	var name: Label3D = node.get_child(0) if node.get_child_count() > 0 and node.get_child(0) is Label3D else null
+	# A name under its tile runs past the tile's sides.
+	if name != null and not name.text.is_empty() and not name.text.contains("\n") and name.autowrap_mode == TextServer.AUTOWRAP_OFF \
+			and absf(name.position.y) <= node.mesh.size.y * 0.5:
+		var box := _caption_box(name, 1.0)
+		if box.position.x < -half or box.end.x > half:
+			var room: float = half - name.position.x if name.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT \
+				else half + name.position.x if name.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT else (half - absf(name.position.x)) * 2.0 - 0.0125
+			var whole: String = name.text
+			if _fit_label(name, room - 0.0125): button["whole_caption"] = whole
+			changed.append(node)
+	if not button.has("whole_caption"): return
+	var tip := str(_tips.get(button.target, ""))
+	if not tip.contains(button.whole_caption): _tips[button.target] = button.whole_caption + ("" if tip.is_empty() else "\n" + tip)
 
 ## {"marks": [...]} when [caption] set [grow] times larger stays inside its control and clear of
 ## everything it did not already touch; empty when it does not fit. A small mark set just after a
@@ -1547,7 +1580,6 @@ func _update_highlights() -> void:
 		if not button.enabled: color = UiTheme.color("primary_disabled") if button.get("hover_disabled", false) and primary else Color(UiTheme.color("disabled"), button.base_color.a)
 		elif hovered: color = button.get("hover_color", UiTheme.color("primary_hover") if primary else UiTheme.color("hover"))
 		color = _surface_color(button, color)
-		if button.has("invite_plate") and button.enabled and not hovered: color = Color(TILE.lerp(ACCENT, 0.5) if _invite_lit else TILE, 1.0)
 		var filled: bool = button.node.material_override.get_shader_parameter("surface_color") != color
 		if filled:
 			button.node.material_override.set_shader_parameter("surface_color", color)
@@ -1608,6 +1640,9 @@ func _update_tooltip() -> void:
 	var hovered_targets: Array = []
 	var now := Time.get_ticks_msec()
 	for hand in _hover:
+		if _hover[hand] == NONE:
+			_tip_dwell.erase(hand)
+			continue
 		if pointer_held.is_valid() and pointer_held.call(hand): continue
 		if bool(head_pointers.get(hand, false)):
 			if _tip_covers.get(hand, false): _tip_dwell.erase(hand); continue
@@ -1619,7 +1654,10 @@ func _update_tooltip() -> void:
 			if not showing and now - int(dwell.since) < TOOLTIP_GAZE_DWELL_MS: continue
 		else: _tip_dwell.erase(hand)
 		hovered_targets.append(_hover[hand])
-	for button in _buttons:
+	# Idle hands need no search through the decoration cards. A gaze tip
+	# can still be crossing the gap between its button and its text.
+	if hovered_targets.is_empty() and _tooltip_owner.is_empty(): return
+	for button in _buttons if not hovered_targets.is_empty() else []:
 		if not hovered_targets.has(button.target) or not (button.enabled or button.get("hover_disabled", false)): continue
 		if not button.node.is_visible_in_tree() or button.get("tip_muted", false): continue
 		var candidate := tooltip_text(_tips.get(button.target))
@@ -1661,36 +1699,36 @@ func _update_tooltip() -> void:
 	if changed: composition_layout_changed.emit()
 
 ## A caption plate (hover tips, invitations) sized to its wrapped text.
-func _set_plate_text(plate: MeshInstance3D, tip: String) -> void:
+func _set_plate_text(plate: MeshInstance3D, tip: String, compact := false) -> void:
 	var label: Label3D = plate.get_child(0)
 	label.text = tip; label.font = ui_font()
-	var width := minf(text_width(tip, TEXT_BODY) + 0.006, 0.86)
+	var size := TEXT_AUX if compact else TEXT_BODY
+	set_label_size(label, size)
+	var width := minf(text_width(tip, size) + 0.006, 0.86)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.width = width / label.pixel_size
 	var measured := ui_font().get_multiline_string_size(tip, HORIZONTAL_ALIGNMENT_CENTER, label.width, label.font_size, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
-	plate.mesh.size = Vector2(width + 0.04, maxf(0.046, measured.y * label.pixel_size + 0.02))
+	plate.mesh.size = Vector2(width + (0.016 if compact else 0.04), maxf(0.046, measured.y * label.pixel_size + 0.02))
 	plate.material_override.set_shader_parameter("surface_size", plate.mesh.size)
 
-## A control the viewer is invited to try (the sample content, user 2026-12-23): it keeps an accent ring, its
-## face brightens on a slow beat and its name stands above it without a hover, until it is used. A page
-## draws the control as usual and passes it here on each redraw; [method tick_invites] keeps the beat.
-const INVITE_BEAT_MS := 600
-const INVITE_GAP := 0.012
+## A sample points out the effect above the control. Leave the button face entirely to gaze and ray feedback.
+const INVITE_GAP := 0.008
+const INVITE_ARROW := Vector2(0.020, 0.011)
 var _invited: Array[Dictionary] = []
-var _invite_lit := true
 
 func _invite(button: Dictionary, caption: String) -> void:
-	var size: Vector2 = button.rect.size
 	# Below the popups' priority: it stays, so it belongs to the menu's own layer instead of costing one more.
 	var plate := _quad(Vector2(0.2, 0.05), Vector3(0, 0, 0.01), UiTheme.color("tooltip"), 16)
-	_label("", Vector3(0, 0, 0.002), TEXT_BODY, plate).render_priority = 17
-	_set_plate_text(plate, caption)
-	plate.position.y = (size.y + plate.mesh.size.y) * 0.5 + 0.017
+	_label(caption, Vector3(0, 0, 0.002), TEXT_BODY, plate).render_priority = 17
 	button.node.add_child(plate)
-	button.node.material_override.set_shader_parameter("marker_outline", Color(ACCENT, 0.9))
+	var arrow := _icon("invite_pointer", Vector3(0, 0, 0.002), INVITE_ARROW.x, UiTheme.ink_on(ACCENT, PANEL, 3.0), plate)
+	arrow.mesh.size = INVITE_ARROW
+	arrow.material_override.render_priority = 17
+	arrow.material_override.texture_repeat = false
 	# Its name already stands there.
 	button["tip_muted"] = true
 	button["invite_plate"] = plate
+	button["invite_arrow"] = arrow
 	_invited.append(button)
 
 func inviting() -> bool:
@@ -1706,7 +1744,12 @@ func _spread_invites() -> void:
 	var middle := 0.0
 	var overlapping := false
 	for i in row.size():
-		var width: float = row[i].invite_plate.mesh.size.x
+		# Use the smaller caption size for a pair, keeping both arrows clear of the watch button.
+		var tag: MeshInstance3D = row[i].invite_plate
+		_set_plate_text(tag, tag.get_child(0).text, row.size() > 1)
+		tag.position.y = (row[i].rect.size.y + tag.mesh.size.y) * 0.5 + 0.017
+		row[i].invite_arrow.position.y = -(tag.mesh.size.y + INVITE_ARROW.y) * 0.5
+		var width: float = tag.mesh.size.x
 		total += width + INVITE_GAP
 		middle += row[i].node.position.x / row.size()
 		if i > 0 and row[i].node.position.x - row[i - 1].node.position.x < (width + row[i - 1].invite_plate.mesh.size.x) * 0.5 + INVITE_GAP: overlapping = true
@@ -1729,14 +1772,9 @@ func _spread_invites() -> void:
 		elif at.x < row.front().node.position.x: left = maxf(left, at.x + half.x + 0.004)
 	var shift := minf(0.0, right - (centres.back() + row.back().invite_plate.mesh.size.x * 0.5))
 	if shift == 0.0: shift = maxf(0.0, left - (centres.front() - row.front().invite_plate.mesh.size.x * 0.5))
-	for i in row.size(): row[i].invite_plate.position.x = centres[i] + shift - row[i].node.position.x
-
-func tick_invites() -> void:
-	if _invited.is_empty(): return
-	var lit := Time.get_ticks_msec() / INVITE_BEAT_MS % 2 == 0
-	if lit == _invite_lit: return
-	_invite_lit = lit
-	_update_highlights()
+	for i in row.size():
+		row[i].invite_plate.position.x = centres[i] + shift - row[i].node.position.x
+		row[i].invite_arrow.position.x = -row[i].invite_plate.position.x
 
 ## Dynamic filenames and optional metadata can bypass _round/_glyph's empty-string guard.
 ## Decide in the shared renderer so no menu can draw an empty background or stale caption.

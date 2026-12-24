@@ -53,7 +53,7 @@ func run() -> void:
 	var platform := Platform.new();menu.attach_platform(platform);menu.toggle()
 	menu._activate(Menu.NAV_BASE+Menu.Section.WEB)
 	var browser: RefCounted = menu.web_browser
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language);menu.web_video.address="https://existing.test/";menu.refresh()
 		row(menu,[Home.BASE,Home.PASTE,Home.BASE+1])
 	check(platform.reads==0,"Rendering localized homepage never reads the clipboard")
@@ -77,7 +77,7 @@ func run() -> void:
 		var host: Node3D = browser.windows[id];host.set_process(false)
 		for mode in ["floating","cinema"]:
 			host.set_mode(mode)
-			for language in ["zh","zh_Hant","en","ja"]:
+			for language in I18n.ids():
 				I18n.use(language);host.refresh()
 				row(host,[Browser.BASE+3,Browser.PASTE,Browser.BASE+4,Browser.BASE+7])
 				check(host._tips[Browser.PASTE]==I18n.t("Paste"),"Paste tooltip follows the UI language")

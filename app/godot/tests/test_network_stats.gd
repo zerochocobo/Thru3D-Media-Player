@@ -280,7 +280,7 @@ func run() -> void:
 	check(Page.video_page(odd).size() == 4, "Odd values only leave rows out")
 	I18n.use("zh")
 	check(Stats.text({"read": 0.0, "buffered": 20.0, "idle": true}, "read") == "缓冲已满，暂停读取" and Stats.link_text({"transport": "ethernet"}) == "有线网络", "Simplified Chinese")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		for key in ["Network", "Read speed", "Fastest so far", "Buffered", "Paused, buffer full", "Wired", "receive %d Mbps", "Test internet speed", preload("res://scripts/library_menu.gd").SPEED_TEST_TIP]:
 			check(I18n.t(key) != key, "%s: %s" % [language, key.left(24)])
@@ -304,7 +304,7 @@ func run() -> void:
 	stats = Stats.new()
 	stats.begin("file:///sdcard/a.mp4", {})
 	check(stats.shortfall().is_empty(), "A file on the headset has no source to blame")
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		I18n.use(language)
 		for key in ["The cloud drive is sending only about %s; this video needs about %s.", "Data is arriving at only about %s; this video needs about %s."]:
 			check(I18n.t(key) != key and I18n.t(key).count("%s") == 2, "%s: %s" % [language, key.left(24)])

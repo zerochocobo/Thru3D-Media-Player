@@ -38,25 +38,44 @@ const BookmarkTools = (() => {
         (at > 0 && Number.isFinite(date.getTime()) ? `\n${labels.visited}: ${date.toISOString()}` : '');
     }).join('\n\n');
   }
-  return {normalize, prepare, lines, html, feedback};
+  // The same rules as i18n.gd: an explicit script takes precedence over the country.
+  function resolve(languages, locale) {
+    const parts = String(locale || '').replace(/-/g, '_').toLowerCase().split('_');
+    const found = languages.filter(entry => entry.code === parts[0]);
+    if (!found.length) return 'en';
+    const plain = found.find(entry => !entry.script) || found[0];
+    const written = found.find(entry => entry.script && parts.includes(entry.script));
+    if (written) return written.id;
+    if (parts.slice(1).some(part => part.length === 4)) return plain.id;
+    return (found.find(entry => (entry.regions || []).some(region => parts.includes(region))) || plain).id;
+  }
+  return {normalize, prepare, lines, html, feedback, resolve};
 })();
 if (typeof module !== 'undefined') module.exports = BookmarkTools;
 
 if (typeof document !== 'undefined') (async () => {
   const $ = id => document.getElementById(id);
   const storage = {get(key) { try { return sessionStorage.getItem(key); } catch (_) { return null; } }, set(key, value) { try { sessionStorage.setItem(key, value); } catch (_) {} }};
-  const resolve = value => /^ja/i.test(value) ? 'ja' : /^zh/i.test(value) ? (/hant|tw|hk|mo/i.test(value) ? 'zh_Hant' : 'zh') : 'en';
-  let language = storage.get('bookmark-language') || resolve(navigator.language);
+  let language = 'en', languages = [];
   let catalog = {}, token = storage.get('bookmark-token') || '', bookmarks = [], history = [], revision = '', historyRevision = '', mode = 'bookmarks', selection = new Set();
   let previous = '', editRevision = '', importRevision = '', deleteRevision = '', deleteMode = 'bookmarks', clearingHistory = false, importItems = [], deleting = [], busy = false, refreshing = false, epoch = 0, toastTimer;
-  const t = key => catalog[language]?.[key] || key;
+  const t = key => catalog[key] || key;
+  const tag = () => languages.find(entry => entry.id === language)?.tag || 'en';
+  const fetchJson = async path => { const response = await fetch(path, {cache:'no-store'}); if (!response.ok) throw new Error(path); return response.json(); };
+  // Texts are read for the language on show only; English is what the keys already say.
+  async function speak(id) {
+    language = id;
+    let texts = {};
+    if (id !== 'en') try { texts = await fetchJson(`/ui/${id}.json`); } catch (_) {}
+    if (language === id) catalog = texts;
+  }
   const format = (key, ...args) => { let n = 0; return t(key).replace(/%d/g, () => args[n++]); };
   const errorKeys = {invalid_address:'Invalid address', bookmark_exists:'Bookmark already exists', bookmark_missing:'Bookmark no longer exists', bookmark_limit:'Bookmark limit reached', conflict:'Bookmarks changed. Refresh and try again.', history_conflict:'History changed. Review and try again.', storage_failed:'Unable to save changes', expired:'Sharing has ended. Reopen it in your headset.', unauthorized:'Enter the code shown in your headset', rate:'Too many attempts. Wait one minute.', offline:'Connection lost. Check Wi-Fi or reopen sharing.', file:'Choose an HTML, JSON or text bookmark file', empty:'No new bookmarks', large:'Up to 1,000 bookmarks at a time'};
   function message(error) { return t(errorKeys[error.message] || 'Unable to save changes'); }
   function setMessage(id, key) { $(id).dataset.t = key; $(id).textContent = t(key); }
   function toast(text) { clearTimeout(toastTimer); $('toast').textContent = text; $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, 6000); }
   function localize() {
-    document.documentElement.lang = language === 'zh_Hant' ? 'zh-Hant' : language === 'zh' ? 'zh-Hans' : language;
+    document.documentElement.lang = tag();
     document.title = `Thru3D · ${t('Browser library')}`; $('language').value = language;
     document.querySelectorAll('[data-t]').forEach(el => el.textContent = t(el.dataset.t));
     document.querySelectorAll('[data-placeholder]').forEach(el => { el.placeholder = t(el.dataset.placeholder); el.setAttribute('aria-label', el.placeholder); });
@@ -126,7 +145,7 @@ if (typeof document !== 'undefined') (async () => {
   function visitTime(item) {
     const at = Number(item.at), date = new Date(at);
     if (!(at > 0) || !Number.isFinite(date.getTime())) return '';
-    return new Intl.DateTimeFormat(language === 'zh_Hant' ? 'zh-TW' : language, {dateStyle:'medium',timeStyle:'short'}).format(date);
+    return new Intl.DateTimeFormat(tag(), {dateStyle:'medium',timeStyle:'short'}).format(date);
   }
   function render() {
     const visits = mode === 'history', list = entries();
@@ -221,7 +240,7 @@ if (typeof document !== 'undefined') (async () => {
   }
   $('tab-bookmarks').addEventListener('click', () => switchMode('bookmarks'));
   $('tab-history').addEventListener('click', () => switchMode('history'));
-  $('language').addEventListener('change', () => { language = $('language').value; storage.set('bookmark-language', language); $('toast').hidden = true; localize(); });
+  $('language').addEventListener('change', async () => { storage.set('bookmark-language', $('language').value); $('toast').hidden = true; await speak($('language').value); localize(); });
   $('pair-form').addEventListener('submit', async event => {
     event.preventDefault(); const button = event.currentTarget.querySelector('button'); button.disabled = true;
     try { const result = await request('/pair', {code:$('code').value.trim()}, false); token = result.token; storage.set('bookmark-token', token); await refresh(true); }
@@ -278,7 +297,10 @@ if (typeof document !== 'undefined') (async () => {
     const url = URL.createObjectURL(new Blob([BookmarkTools.html(bookmarks)], {type:'text/html;charset=utf-8'}));
     const a = document.createElement('a'); a.href = url; a.download = 'Thru3D-bookmarks.html'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  try { const response = await fetch('/translations.json', {cache:'no-store'}); catalog = await response.json(); } catch (_) {}
+  try { languages = (await fetchJson('/languages.json')).languages; } catch (_) { languages = [{id:'en', name:'English', tag:'en-US', code:'en'}]; }
+  for (const entry of languages) { const option = document.createElement('option'); option.value = entry.id; option.textContent = entry.name; $('language').append(option); }
+  const saved = storage.get('bookmark-language');
+  await speak(languages.some(entry => entry.id === saved) ? saved : BookmarkTools.resolve(languages, navigator.language));
   localize(); if (token) await refresh(true); if (!token) await connect();
   setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]')) refresh(); }, 3000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

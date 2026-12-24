@@ -135,3 +135,32 @@ func TestPlayerWebDAVCancellationClosesTheNetworkRequest(t *testing.T) {
 		t.Fatal("DAV server still has an open request")
 	}
 }
+
+func TestPlayerWebDAVLeavesOutOnlyPairedMacFiles(t *testing.T) {
+	playerDAVCache = map[playerDAVKey]*playerDAVSnapshot{}
+	defer func() { playerDAVCache = map[playerDAVKey]*playerDAVSnapshot{} }()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(207)
+		fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`)
+		for _, name := range []string{"._Film.mkv", "._Lone.mkv", "Film.mkv"} {
+			fmt.Fprintf(w, `<d:response><d:href>/%s</d:href><d:propstat><d:prop><d:getcontentlength>4096</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`, name)
+		}
+		fmt.Fprint(w, `</d:multistatus>`)
+	}))
+	defer server.Close()
+	d := &WebDav{}
+	d.Address = server.URL
+	d.RootFolderPath = "/"
+	if err := d.setClient(); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := d.PlayerFolder(context.Background(), "/", "")
+	// One entry a page: the pair is found although its halves would be pages apart.
+	first, next, total, err := d.PlayerPageSized(context.Background(), dir, "", "name_asc", 1)
+	if err != nil || len(first) != 1 || first[0].GetName() != "._Lone.mkv" || total != 2 {
+		t.Fatal(first, total, err)
+	}
+	if last, _, _, err := d.PlayerPageSized(context.Background(), dir, next, "name_asc", 1); err != nil || len(last) != 1 || last[0].GetName() != "Film.mkv" {
+		t.Fatal(last, err)
+	}
+}

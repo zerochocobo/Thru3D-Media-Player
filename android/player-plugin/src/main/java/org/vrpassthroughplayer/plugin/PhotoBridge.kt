@@ -306,7 +306,7 @@ internal class PhotoBridge(
                 val previewEdge = 8192
                 if (regionSource) metadata.put("region_source", source.path)
                 val memory=PhotoMemory.snapshot()
-                val pixelBudget=memory.output/4
+                val pixelBudget=memory.picture/4
                 require(pixelBudget>0) { "PHOTO_OUT_OF_MEMORY" }
                 var sample = 1
                 while (bounds.outWidth / sample > previewEdge || bounds.outHeight / sample > previewEdge ||

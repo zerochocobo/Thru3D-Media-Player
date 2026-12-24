@@ -26,7 +26,7 @@ func run() -> void:
 		"subtitle_size": 100.0, "subtitle_style": "white_black", "subtitle_line": 0}
 	menu.state_provider = func(): return state
 	menu.toggle(); menu.position = Vector3(0, -0.40, -1.85); menu._activate(110)
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for mode in ["collapsed", "narration", "narration-off", "narration-unavailable", "language", "appearance", "appearance-offset", "appearance-immersive", "appearance-pgs", "appearance-pgs-yellow", "listening", "listening-off", "listening-empty", "listening-original", "listening-translated", "files"]:
 			state.subtitle_options[0].codec = "hdmv_pgs_subtitle" if mode.begins_with("appearance-pgs") else "subrip"
@@ -63,7 +63,7 @@ func run() -> void:
 	library.visible = true; library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB
 	library.position = Vector3(0, 0, -1.75)
 	library.settings_provider = func(): return {"voice_manager": {"narration_clone_supported": true}, "subtitle_defaults": {"listening_source": "ja", "listening_target": "zh-Hans"}}
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for group in ["", "listening", "subtitles", "placement"]:
 			library.settings_page = group; library.scroll = 0; library.refresh()

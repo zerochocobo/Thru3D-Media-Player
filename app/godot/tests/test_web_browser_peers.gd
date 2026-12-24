@@ -40,7 +40,7 @@ func run() -> void:
 	var peer_tip: String = browser.windows[1]._tips[address]
 	var old_choice := I18n.choice
 	var messages := {"tab_limit": "Maximum 4 tabs", "tabs_busy": "Close a tab first", "tabs_memory": "Not enough memory"}
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for code in messages:
 			platform.browser.operation_error = code

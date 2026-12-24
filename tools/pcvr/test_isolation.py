@@ -101,7 +101,7 @@ class BoundaryTests(unittest.TestCase):
         records = json.loads((ROOT / "third_party/desktop-video/manifest.json").read_text())
         names = {item["name"] for item in records["files"]}
         names.update(portable.companions.EXPECTED)
-        names.add(portable.companions.stereo.DLL)
+        names.update((portable.companions.stereo.DLL, portable.gaussian.DLL))
         names.update("web-video/" + name for name in portable.companions.web_video.names())
         names.update({"Thru3D-Engine.exe", "Thru3D-Engine.pck", "README.txt", "LICENSE",
                       "LICENSE-ffmpeg.txt", "LICENSE-godot-cpp.txt", "LICENSE-EIRTeam-gdextension.txt"})

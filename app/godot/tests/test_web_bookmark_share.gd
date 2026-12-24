@@ -28,7 +28,7 @@ func run() -> void:
 	platform.library.share = {"active": true, "url": "http://192.168.1.8:8791", "code": "", "requires_code": false, "seconds": 1800}
 	platform.library.operation = {"id": 1, "state": "saved"}; browser.saved_poll = 0; browser.tick()
 	check(panel.modal == "wifi" and panel.pending == 0, "Start acknowledgement retains connection panel")
-	for lang in ["zh", "zh_Hant", "ja", "en"]:
+	for lang in I18n.ids():
 		I18n.use(lang); menu.refresh()
 		check(menu.text_snapshot().contains("http://192.168.1.8:8791"), "Root address visible: " + lang)
 		check(not menu.text_snapshot().contains(I18n.t("Pairing code") + "  "), "No pairing code for direct connection: " + lang)

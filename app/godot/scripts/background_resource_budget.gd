@@ -32,6 +32,9 @@ var _native_gpu := 0.0
 var _native_gpu_at := 0
 var _native_status := 0.0
 var _native_updates := 0
+# EXT_disjoint_timer_query allows one active elapsed-time query per context.
+# Photos and all visible Gaussian nodes read the same measurement.
+static var _timer_owner: WeakRef
 var gpu_source := "unavailable"
 var reason := "starting"
 ## frame_budget with frames delivered on time and CPU inside its reserve: only the GPU's 30% reserve
@@ -68,9 +71,9 @@ func tick(owner: Node, delta: float, enabled: bool) -> void:
 		gpu_source = "godot"; _stop_native()
 	else:
 		gpu = 0.0
-		_start_native(owner.platform)
-		if _native_gpu > 0 and now - _native_gpu_at < 250000:
-			gpu = _native_gpu; gpu_source = "gles_timer"
+		gpu = native_gpu_ms(owner.platform, now)
+		if gpu > 0:
+			gpu_source = "gles_timer"
 		else: gpu_source = "unavailable"
 	observe(times.x, gpu, elapsed * 1000.0,
 		1000.0 / rate, elapsed)
@@ -89,9 +92,19 @@ func refresh_rate() -> float:
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	return xr.display_refresh_rate if xr and xr.is_initialized() else 90.0
 
+func native_gpu_ms(platform: Object, now: int) -> float:
+	var observer: Variant = _timer_owner.get_ref() if _timer_owner else null
+	if observer == null:
+		_start_native(platform)
+		observer = self
+	if observer._native_platform != platform or now - observer._native_gpu_at >= 250000:
+		return 0.0
+	return observer._native_gpu
+
 func _start_native(platform: Object) -> void:
 	if _native_platform == platform or not Methods.supports(platform, "background_gpu_timing"): return
 	_stop_native(); _native_platform = platform
+	_timer_owner = weakref(self)
 	RenderingServer.frame_pre_draw.connect(_frame_begin)
 	RenderingServer.frame_post_draw.connect(_frame_end)
 
@@ -117,6 +130,7 @@ func _accept_native(value: float, generation: int) -> void:
 
 func _stop_native() -> void:
 	if _native_platform == null: return
+	if _timer_owner and _timer_owner.get_ref() == self: _timer_owner = null
 	if RenderingServer.frame_pre_draw.is_connected(_frame_begin): RenderingServer.frame_pre_draw.disconnect(_frame_begin)
 	if RenderingServer.frame_post_draw.is_connected(_frame_end): RenderingServer.frame_post_draw.disconnect(_frame_end)
 	var platform := _native_platform

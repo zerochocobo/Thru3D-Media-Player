@@ -75,6 +75,7 @@ var editor := TextInput.new(self)
 var pose_draft := ""
 var _time: Label3D
 var _last_position := -1.0
+var _splat_readout: Label3D
 
 func _ready() -> void:
 	super()
@@ -107,6 +108,7 @@ func _draw() -> void:
 	_speed_target = -1
 	_joint_sliders.clear()
 	_time = null
+	_splat_readout = null
 	_clear_layout()
 	var extra := TRANSPORT_HEIGHT if view == "bar" and not _state.get("animation", {}).is_empty() else 0.0
 	var bottom := -(SHELF_HEIGHT if view == "shelf" else BAR_HEIGHT) * 0.5 - extra
@@ -168,6 +170,41 @@ func _segments(base: int, options: Array, chosen: String, left: float, y: float,
 		_tips[base + index] = I18n.t("Maximum" if maximum else str(option[2]))
 	return left + width * options.size()
 
+func _measurements(size: Array, scale: float, common_unit: bool = false) -> String:
+	var facts: Array = []
+	if size.size() == 3:
+		var lengths := PackedStringArray([_length(float(size[0]) * scale), _length(float(size[1]) * scale), _length(float(size[2]) * scale)])
+		var unit := lengths[2].get_slice(" ", 1)
+		if common_unit and lengths[0].ends_with(" " + unit) and lengths[1].ends_with(" " + unit):
+			for i in 2: lengths[i] = lengths[i].get_slice(" ", 0)
+		facts.append(" × ".join(lengths))
+	if not is_equal_approx(scale, 1.0): facts.append(_ratio(scale))
+	return " · ".join(facts)
+
+static func _splat_count(points: int) -> String:
+	return "%.0fK" % (float(points) / 1000.0) if points >= 1000 else str(points)
+
+## Keep the two counts clear of the favourite / save button, even in a narrow translation.
+func _splat_line(size: Array, scale: float, drawn: int, total: int) -> String:
+	var line := _measurements(size, scale, true)
+	var count := _splat_count(total)
+	if drawn > 0: count = _splat_count(drawn) + " / " + count
+	var suffix := ("" if line.is_empty() else " · ") + I18n.t("%s splats") % count
+	if text_width(line + suffix, TEXT_AUX) > 0.5:
+		line = line.replace(" × ", "×")
+		suffix = suffix.replace(" / ", "/")
+	return _fit_title(line, suffix, 0.5, TEXT_AUX)
+
+## Resizing and camera culling change the readout, not the pointer targets.
+func update_gaussian_measurements(scale_now: float, drawn: int) -> void:
+	if not is_instance_valid(_splat_readout) or (is_equal_approx(float(_state.scale), scale_now) and int(_state.drawn) == drawn): return
+	_state.scale = scale_now
+	_state.drawn = drawn
+	var text := _splat_line(_state.size, scale_now, drawn, int(_state.splats))
+	if text == _splat_readout.text: return
+	_splat_readout.text = text
+	composition_nodes_changed.emit([_splat_readout])
+
 func _draw_bar(extra: float) -> void:
 	_set_backdrop(Vector2(WIDTH, BAR_HEIGHT + extra), Vector2(0, -extra / 2))
 	var top := BAR_HEIGHT * 0.5
@@ -177,28 +214,26 @@ func _draw_bar(extra: float) -> void:
 	# Name, then the dimensions on display, the ratio to the asset and how heavy it is.
 	_left(str(_state.get("title", "")), Vector2(left, top - 0.045), TEXT_TITLE, 0.42 if has_joints else 0.46, label)
 	var size: Array = _state.get("size", [])
-	var facts: Array = []
 	var scale := float(_state.get("scale", 1.0))
-	if size.size() == 3: facts.append("%s × %s × %s" % [_length(float(size[0]) * scale), _length(float(size[1]) * scale), _length(float(size[2]) * scale)])
-	if not is_equal_approx(scale, 1.0): facts.append(_ratio(scale))
-	var line := " · ".join(PackedStringArray(facts))
+	var total := int(_state.get("splats", 0))
 	# While it is copied in or read, or when it could not be, that is what the line says.
 	var status := str(_state.get("status", ""))
+	var line := ""
 	if not status.is_empty():
 		line = I18n.t(status)
 		if float(_state.get("progress", -1.0)) > 0.0: line += " %d%%" % roundi(float(_state.progress) * 100.0)
-	_left(line, Vector2(left, top - 0.092), TEXT_AUX, 0.5, MUTED)
+	elif total > 0:
+		line = _splat_line(size, scale, int(_state.get("drawn", 0)), total)
+	else:
+		line = _measurements(size, scale)
+	var readout := _left(line, Vector2(left, top - 0.092), TEXT_AUX, 0.5, MUTED)
+	if total > 0 and status.is_empty(): _splat_readout = readout
 	if status.is_empty() and int(_state.get("triangles", 0)) > 0:
 		# Over what this headset draws smoothly, the count says so by its colour.
 		var heavy: bool = _state.get("heavy", false)
 		var count := (" · " if not line.is_empty() else "") + I18n.t("%s triangles") % _count(int(_state.triangles))
 		_left(count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.2, UiTheme.color("warning") if heavy else MUTED)
 	var gaussian := bool(_state.get("gaussian", false))
-	if status.is_empty() and int(_state.get("splats", 0)) > 0:
-		var count := "%.0fK" % (float(_state.splats) / 1000.0) if int(_state.splats) >= 1000 else str(_state.splats)
-		if int(_state.get("drawn", 0)) > 0:
-			count = "%.0fK / %s" % [float(_state.drawn) / 1000.0, count]
-		_left(" · " + I18n.t("%s splats") % count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.3, MUTED)
 	var kept: bool = _state.get("kept", false)
 	if has_joints:
 		_round(JOINT_EDIT, "joints", Vector2(WIDTH * 0.5 - 0.035 - PITCH * 2 - ROUND * 0.5, top - 0.065), ROUND,

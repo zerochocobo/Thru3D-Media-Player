@@ -5,6 +5,9 @@ const MediaUri := preload("res://scripts/media_uri.gd")
 const FORMATS := ["zip","cbz","rar","cbr","7z"]
 var session := ""
 var opening := 0
+var wanted := 0 # An archive whose place is still being asked for,
+var owner := "" # and the account it belongs to.
+var _patience := 60000
 var _waiting := []
 var _active: Callable
 var _event: Callable
@@ -22,11 +25,30 @@ func read_book(id: int,uri: String,password: String,event: Callable,remember: Ca
 	var path := MediaUri.decode_path(uri.trim_prefix("file://"))
 	if path.substr(1,2)!=":/" or path.get_extension().to_lower() not in FORMATS: return false
 	release()
-	if not begin({"op":"open","file":path,"password":password}): return false
+	return _start(id,{"op":"open","file":path,"password":password},event,remember)
+
+func _start(id: int,packet: Dictionary,event: Callable,remember: Callable) -> bool:
+	if not begin(packet,_patience): return false
 	opening = id
 	_event = event
 	_remember = remember
 	return true
+
+## An archive of a share, a drive or a server: first where it is, then the same as for a file.
+func locate(id: int,uri: String) -> void:
+	release()
+	wanted = id
+	owner = uri.get_slice("/",2)
+
+func read_source(id: int,name: String,source: Dictionary,password: String,event: Callable,remember: Callable) -> void:
+	if id!=wanted: return
+	wanted = 0
+	var packet := {"op":"open","password":password,"title":name}
+	for part in [["file","file"],["url","address"],["headers","headers"],["proxy","proxy"],["drive","drive"]]:
+		if source.has(part[0]): packet[part[1]] = source[part[0]]
+	_patience = 600000
+	if (packet.has("file") or packet.has("address")) and _start(id,packet,event,remember): return
+	event.call(id,JSON.stringify({"state":"error","error":"Archive could not be opened"}))
 
 func request(uri: String,callback: Callable) -> bool:
 	if session.is_empty() or not uri.begins_with("comic://"+session+"/"): return false
@@ -61,13 +83,16 @@ func pump() -> void:
 	if not _waiting.is_empty() and not thread:
 		var next: Array = _waiting.pop_front()
 		_active = next[1]
-		if child.is_empty() or not begin({"op":"page","session":session,"index":next[0]}):
+		if child.is_empty() or not begin({"op":"page","session":session,"index":next[0]},_patience):
 			if _active.is_valid(): _active.call({})
 			_active = Callable()
 
 func release() -> void:
 	close()
 	opening = 0
+	wanted = 0
+	owner = ""
+	_patience = 60000
 	session = ""
 	_active = Callable()
 	_event = Callable()

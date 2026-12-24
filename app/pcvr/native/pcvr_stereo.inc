@@ -31,6 +31,9 @@ bool VideoDecoder::open_stereo() {
 void VideoDecoder::_flush_video() {
     if (stereo) stereo->flush();
     else avcodec_flush_buffers(video_codec_context);
+    if (!lens_context) return;
+    avcodec_flush_buffers(lens_context);
+    _clear_lenses();
 }
 
 // This PC cannot keep up with both eyes: pictures come late for most of the time that passes, however

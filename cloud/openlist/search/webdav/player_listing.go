@@ -106,8 +106,19 @@ func (d *WebDav) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, ord
 		if len(files) > 20000 {
 			return nil, "", 0, errors.New("WebDAV directory exceeds metadata cache limit")
 		}
+		// macOS leaves "._Film.mkv" beside "Film.mkv". Only here is the whole folder known: a page may hold one
+		// without the other, and a lone one stays, as nothing says it is not somebody's film.
+		names := make(map[string]bool, len(files))
+		for _, file := range files {
+			if !file.IsDir() {
+				names[file.Name()] = true
+			}
+		}
 		objects := make([]model.Obj, 0, len(files))
 		for _, file := range files {
+			if main, companion := strings.CutPrefix(file.Name(), "._"); companion && !file.IsDir() && names[main] {
+				continue
+			}
 			full := path.Join(dir.GetPath(), file.Name())
 			objects = append(objects, &model.Object{ID: full, Path: full, Name: file.Name(), Size: file.Size(), Modified: file.ModTime(), IsFolder: file.IsDir()})
 		}

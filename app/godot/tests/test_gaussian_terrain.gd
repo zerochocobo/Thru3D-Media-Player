@@ -14,6 +14,9 @@ var checks := 0
 var failures := 0
 
 func _initialize() -> void:
+	if not preload("res://tests/test_gaussian_viewer.gd").load_test_renderer():
+		quit(1)
+		return
 	_run.call_deferred()
 
 func _check(ok: bool, label: String) -> void:

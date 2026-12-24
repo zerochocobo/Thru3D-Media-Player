@@ -17,7 +17,7 @@ func _run() -> void:
 	var platform := preload("res://tests/test_library_file_actions.gd").Platform.new()
 	var menu := Menu.new(); camera.add_child(menu); menu.attach_platform(platform); menu.set_process(false)
 	var normal_only := OS.get_environment("FILE_MANAGEMENT_NORMAL_ONLY") == "1"
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language)
 		for view in ["off", "grid_off", "off_hint", "grid_off_hint", "list", "single", "multi", "grid_edit", "grid_multi", "compact_off", "compact_grid_off", "compact_off_hint", "compact_grid_off_hint", "compact", "compact_selected", "compact_confirm", "rename", "rename_preview", "folder_rename", "settings", "settings_hint", "settings_entry"]:
 			if normal_only and view not in ["off", "compact_off"]: continue

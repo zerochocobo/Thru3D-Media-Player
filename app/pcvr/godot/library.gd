@@ -57,7 +57,7 @@ func mask_passwords() -> void:
 		if visible: refresh()
 
 func _picker_sections() -> Array:
-	if subtitle_picker_mode and platform and platform.has_method("fetch_caption"): return super._picker_sections()
+	if film_picker_mode or subtitle_picker_mode and platform and platform.has_method("fetch_caption"): return super._picker_sections()
 	return [Section.LOCAL]
 
 func _experience_browse_mode() -> bool:
@@ -85,6 +85,18 @@ func _rebuild_rows() -> void:
 		var captioned := func(i: int) -> bool: return not rows[i].get("section",false) or (i+1<rows.size() and not rows[i+1].get("section",false))
 		rows.assign(range(rows.size()).filter(captioned).map(func(i): return rows[i]))
 		focus_index = clampi(focus_index,0,maxi(0,rows.size()-1))
+
+# The colour the streaming app shows the room through, beside the choice between room and scene.
+func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
+	var entries := super._video_alpha_rows(settings)
+	const KeyRoom := preload("res://pcvr/key_room.gd")
+	if not settings.has(KeyRoom.SETTING): return entries
+	var row := _choice_row("Room passthrough color",KeyRoom.SETTING,settings[KeyRoom.SETTING],
+		KeyRoom.COLORS.keys().map(func(id): return {"value":id,"label":KeyRoom.LABELS[id]}))
+	row.info = KeyRoom.HELP
+	var after := entries.find_custom(func(entry): return entry.get("key")=="alpha_keep_background")
+	entries.insert(after+1,row)
+	return entries
 
 # A saved report is already on this computer, so there is nothing to share on
 # Wi-Fi, and there is no Android crash report to copy to Download.

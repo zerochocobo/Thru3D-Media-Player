@@ -394,7 +394,7 @@ func _run() -> void:
 		camera.look_at(Vector3(0,-.29,-1))
 		camera.fov = 30
 		for modern in [false,true]:
-			for locale in ["zh","en","zh_Hant","ja"]:
+			for locale in I18n.ids():
 				I18n.use(locale)
 				var model := Recorder.new()
 				panel.modern = modern

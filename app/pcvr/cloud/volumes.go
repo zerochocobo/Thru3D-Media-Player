@@ -16,17 +16,11 @@ import (
 
 // Separate process for one selected book. No cloud accounts, HTTP server or
 // filesystem extraction. Only page numbers for the current session are accepted.
+// A book is a file, on this PC or a share, or an address the player was given for it.
 func openVolume(name string) (*os.File, int64) {
 	name = filepath.FromSlash(name)
-	if len(name) < 6 || !filepath.IsAbs(name) || name[1] != ':' || strings.Contains(name[2:], ":") || filepath.Clean(name) != name {
-		return nil, 0
-	}
-	root, err := windows.UTF16PtrFromString(name[:3])
-	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
-		return nil, 0
-	}
-	real, err := filepath.EvalSymlinks(name)
-	if err != nil || !strings.EqualFold(name, real) {
+	share := strings.HasPrefix(name, `\\`) && len(name) > 2 && name[2] != '.' && name[2] != '?'
+	if len(name) < 6 || !filepath.IsAbs(name) || (name[1] != ':' && !share) || strings.Contains(name[2:], ":") || filepath.Clean(name) != name {
 		return nil, 0
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
@@ -61,8 +55,10 @@ func readVolume(in io.Reader, out io.Writer) {
 		}
 		raw := make([]byte, n)
 		var msg struct {
-			Op, File, Session, Password string
-			Index                       *int
+			Op, File, Session, Password       string
+			Address, Headers, Proxy, Title    string
+			Drive                             bool
+			Index                             *int
 		}
 		if _, err := io.ReadFull(in, raw); err != nil || json.Unmarshal(raw, &msg) != nil {
 			return
@@ -79,6 +75,10 @@ func readVolume(in io.Reader, out io.Writer) {
 				return
 			}
 			id = hex.EncodeToString(buf)
+			if msg.Address != "" {
+				result = book.OpenAddress(msg.Address, msg.Headers, msg.Proxy, msg.Drive, msg.Title, msg.Password, id)
+				break
+			}
 			f, size := openVolume(msg.File)
 			if f == nil {
 				return

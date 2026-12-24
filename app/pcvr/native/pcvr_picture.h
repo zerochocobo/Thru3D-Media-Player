@@ -23,3 +23,50 @@ public:
     // Smoothed GPU milliseconds: a frame's motion, a picture in between, a frame's networks.
     godot::Vector3 gpu_ms();
 };
+
+// The engine's class of the same name, which this binding is too old to have; only the one call used here.
+namespace godot {
+class OpenXRExtensionWrapper : public Object {
+    GDEXTENSION_CLASS(OpenXRExtensionWrapper, Object)
+public:
+    virtual void _on_post_draw_viewport(const RID&) {}
+protected:
+    template <typename T, typename B>
+    static void register_virtuals() {
+        Object::register_virtuals<T, B>();
+        if constexpr (!std::is_same_v<decltype(&B::_on_post_draw_viewport), decltype(&T::_on_post_draw_viewport)>) {
+            BIND_VIRTUAL_METHOD(T, _on_post_draw_viewport);
+        }
+    }
+};
+}
+
+// Called when both eyes are drawn and not yet handed to the runtime.
+class PcvrEyes : public godot::OpenXRExtensionWrapper {
+    GDCLASS(PcvrEyes, godot::OpenXRExtensionWrapper);
+protected:
+    static void _bind_methods() {}
+public:
+    static void start();
+    static void finish();
+    void _on_post_draw_viewport(const godot::RID& viewport) override;
+};
+
+// Paints what the eye buffers leave clear in the colour the streaming app shows the room through.
+class PcvrKey : public godot::RefCounted {
+    GDCLASS(PcvrKey, godot::RefCounted);
+    unsigned int program = 0, scratch = 0, buffers[2] = {};
+    int color = -1;
+    godot::Vector2i size;
+    void release();
+protected:
+    static void _bind_methods();
+public:
+    ~PcvrKey();
+    bool supported();
+    // [views] 2: an array texture with a layer for each eye.
+    bool fill(int64_t texture, int views, godot::Color color);
+    double gpu_ms();
+    // What to call each frame before the eye buffers are handed over. An empty call for nothing.
+    void set_before_submit(const godot::Callable& call);
+};

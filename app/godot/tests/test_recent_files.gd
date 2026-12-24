@@ -224,6 +224,7 @@ func _run() -> void:
 	video._on_selected(JSON.stringify({"state": "error", "picker_request": video._picker_request, "error": "LOCAL_DOCUMENT_TIMEOUT"}))
 	check(video.local_uri == a and video._picker_request == 0 and video.picker_error == "LOCAL_DOCUMENT_TIMEOUT", "Timed-out picker clears ticket and retains source")
 	web_handoff_history_checks(video, host)
+	favorite_resume_checks(video, host)
 	video.queue_free()
 	menu.queue_free()
 	await process_frame
@@ -240,6 +241,34 @@ func displayed_frame(video: Node, position_ms: int) -> void:
 	video.media.last_pair = {"session_id": video.media.session_id, "generation": 2, "pts_us": position_ms * 1000, "source_pts_verified": true}
 	video.control.duration_ms = 60000
 	video.panel.visible = true
+
+func favorite_resume_checks(video: Node, host: RefCounted) -> void:
+	video.close_video()
+	var uri := "smb://saved/Series/a.mp4"
+	var favorites := preload("res://scripts/favorite_store.gd").new(directory.path_join("favorites"))
+	Memory.Privacy.vault = favorites
+	favorites.toggle(uri, "A", "video")
+	var recent := Catalog.new(directory.path_join("overflow"))
+	recent.opened(uri, "A", false); recent.progress(uri, 27123, 60000)
+	for i in Catalog.RECENT_LIMIT: recent.opened("file:///preview/%d.mp4" % i, "Preview", false)
+	check(recent.lookup(uri).is_empty() and recent.resume_position(uri) == 27123, "The recent limit cannot evict a favorite's position")
+	recent.clear_all(); recent.purge_keys([])
+	video.recent_files = recent
+	check(video.open_library(uri, "A", {"from_favorites":true}) and host.calls.back() == ["open", uri, 27123],
+		"Opening a favorite passes the saved millisecond to the player after history is gone")
+	displayed_frame(video, 41234); video.checkpoint_playback()
+	check(recent.lookup(uri).get("position_ms") == 41234 and recent.resume_position(uri) == 41234, "New playback supersedes the favorite fallback")
+	favorites.remember_video_progress(recent.list_recent())
+	recent.clear_all(); recent.purge_keys([])
+	displayed_frame(video, 45234); video.close_video()
+	check(recent.list_recent().is_empty() and recent.resume_position(uri) == 45234, "Clearing during playback keeps the final position without putting the film back in Recent")
+	check(video.open_library(uri, "A", {}, true) and host.calls.back() == ["open", uri, 0], "Explicit play from start still wins")
+	video.close_video()
+	video.history_enabled = false
+	check(video.open_library(uri, "A") and host.calls.back() == ["open", uri, 0], "Disabling history disables resume from favorites")
+	video.close_video()
+	check(favorites.remove(uri) and recent.resume_position(uri) == 0, "Unfavoriting after a clear drops the fallback")
+	Memory.Privacy.vault = null
 
 func web_handoff_history_checks(video: Node, host: RefCounted) -> void:
 	var direct := "https://media.example.test/video.mp4"

@@ -13,7 +13,7 @@ static var timeout_seconds := 45.0
 # DiagnosticLogs.redact does on the headset.
 const PAGE := ["site","page"]
 
-const MEDIA := "mp4|mkv|mov|avi|wmv|ts|m2ts|mts|iso|webm|flv|rmvb|m4v|m3u8|mpd|jpe?g|png|hei[cf]|webp|gif|avifs?|bmp|tiff?|pdf|cb[zr]|zip|rar|7z|epub|srt|ass|ssa|vtt|sup|aac|mp3|m4a|flac|wav|ogg|opus|mka|ac3|eac3|dts"
+const MEDIA := "mp4|mkv|mov|avi|wmv|ts|m2ts|mts|iso|webm|flv|rmvb|m4v|insv|lrv|m3u8|mpd|jpe?g|png|hei[cf]|webp|gif|avifs?|bmp|tiff?|pdf|cb[zr]|zip|rar|7z|epub|srt|ass|ssa|vtt|sup|aac|mp3|m4a|flac|wav|ogg|opus|mka|ac3|eac3|dts"
 static func mask(text: String) -> String:
 	text = RegEx.create_from_string("(?i)([/\\\\]|^)[^/\\\\\\n\"'<>]{1,200}\\.(%s)\\b"%MEDIA).sub(text,"$1***.$2",true)
 	return RegEx.create_from_string("[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").sub(text,"***",true)

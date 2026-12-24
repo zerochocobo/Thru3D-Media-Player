@@ -79,9 +79,9 @@ func _run() -> void:
 	strip.offset = 0.5; page._place_strip("chapters", false)
 	var inside := true
 	for slot in strip.cards:
-		var middle: float = page.LEFT + (strip.pitch - page.GAP) / 2 + (slot.index - 0.5) * strip.pitch
+		var middle: float = page.edge_left() + (strip.pitch - page.GAP) / 2 + (slot.index - 0.5) * strip.pitch
 		var half: float = (strip.pitch - page.GAP) / 2
-		if slot.node.visible and (middle - half < page.LEFT - page.EDGE_SLACK - 0.001 or middle + half > page.RIGHT + page.EDGE_SLACK + 0.001): inside = false
+		if slot.node.visible and (middle - half < page.edge_left() - page.EDGE_SLACK - 0.001 or middle + half > page.edge_right() + page.EDGE_SLACK + 0.001): inside = false
 	check(inside and strip.cards.filter(func(slot): return slot.node.visible).size() == 3, "half-way through a slide only the cards wholly inside the row show")
 	strip.offset = float(strip.target); page._place_strip("chapters", false)
 	check(_shown(menu, Gallery.CHAPTER, 100) == [1, 2, 3, 4], "at rest the row is full again")
@@ -91,6 +91,16 @@ func _run() -> void:
 	var key: String = b._request_image_key(b._image_request(b.gallery.chapter_picture(markers[0])))
 	b.textures[key] = ImageTexture.create_from_image(still)
 	b.gallery.chapter_start = 0; b.detail.width = 4096; b.detail.height = 2048; menu.refresh()
+	check(b.gallery.chapter_eye().is_empty(), "An unmarked 2:1 chapter keeps the whole picture by default")
+	menu.settings_provider = func(): return {"video_matching":{"match_ratio":true,"match_frames":true}}
+	check(b.gallery.chapter_eye().is_empty(), "With frame checks enabled the chapter card cannot assume VR from dimensions")
+	menu.settings_provider = func(): return {"video_matching":{"match_ratio":true,"match_frames":false}}
+	check(not b.gallery.chapter_eye().is_empty(), "Size-only matching also applies to chapter thumbnails")
+	b.detail.basename = "Film_180_SBS.mp4"
+	menu.settings_provider = func(): return {"video_matching":{"match_filename":false}}
+	check(b.gallery.chapter_eye().is_empty(), "Filename preference applies to chapter pictures")
+	menu.settings_provider = Callable()
+	menu.refresh()
 	var shown: Texture2D = _buttons(menu, Gallery.CHAPTER, 1)[0].hover_picture.material_override.get_shader_parameter("picture")
 	check(shown.get_size() == Vector2(160, 160) and shown.get_image().get_pixel(80, 80).is_equal_approx(Color.RED), "2:1 VR chapter still is cropped to the left eye")
 	# A chapter image that is an animated original plays on its card, the same eye as its still.
@@ -105,7 +115,7 @@ func _run() -> void:
 		and track._native_handle == 0 and moving.surface.material_override.get_shader_parameter("picture") == track.texture, "its moving frames are cut to the left eye too")
 	track.close(menu); menu.platform = real
 	check(moving.surface.material_override.get_shader_parameter("picture") == shown, "and the still returns when it stops")
-	b.detail.width = 1920; b.detail.height = 1080; menu.refresh()
+	b.detail.basename = "Film.mp4"; b.detail.width = 1920; b.detail.height = 1080; menu.refresh()
 	shown = _buttons(menu, Gallery.CHAPTER, 1)[0].hover_picture.material_override.get_shader_parameter("picture")
 	check(shown.get_size() == Vector2(320, 160), "a flat film keeps the whole still")
 	b.detail.basename = "Film.HSBS.mkv"; menu.refresh()

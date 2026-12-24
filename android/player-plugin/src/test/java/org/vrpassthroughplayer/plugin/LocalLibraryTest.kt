@@ -343,6 +343,31 @@ class LocalLibraryTest {
         assertEquals(8, index.items().size)
     }
 
+    @Test fun photoAlbumUsesTheChosenOrderBeforePagingAndWhenReopening() {
+        val numbers = 1..(LocalLibraryIndex.PAGE + 5)
+        val pictures = numbers.map { n ->
+            // Modification order disagrees with both title directions.
+            LocalItem("/Pictures/Trip/$n.jpg", "/Pictures", (n * 17L) % numbers.last, 1, 100, "image")
+        }
+        val index = LocalLibraryIndex(LocalLibraryData.EMPTY.copy(items = pictures))
+        val albums = JSONObject().put("library_id", "lib-photos")
+        val album = index.browse(albums).getJSONArray("entries").getJSONObject(0)
+        val query = JSONObject().put("library_id", "lib-photos").put("mode", "folders").put("parent_id", album.getString("id"))
+        fun read(sort: String, direction: String): List<String> {
+            query.put("sort", sort).put("direction", direction)
+            return (1..2).flatMap { titles(index.browse(query.put("page", it))) }
+        }
+        val ascending = numbers.map { "$it.jpg" }
+        val newest = pictures.sortedByDescending { it.modified }.map { it.basename }
+        assertEquals(newest, read("created_at", "DESC"))
+        assertEquals(ascending, read("title", "ASC"))
+        assertEquals(ascending.reversed(), read("title", "DESC"))
+        assertEquals(ascending, read("title", "ASC"))
+        assertEquals(newest.reversed(), read("created_at", "ASC"))
+        assertEquals(album.getJSONObject("cover_image").getString("id"),
+            index.browse(albums).getJSONArray("entries").getJSONObject(0).getJSONObject("cover_image").getString("id"))
+    }
+
     @Test fun browseMoviesSeriesSeasonsAndFolders() {
         val index = index()
         val movies = index.browse(JSONObject().put("library_id", "lib-movies").put("sort", "title").put("direction", "ASC"))
@@ -364,6 +389,83 @@ class LocalLibraryTest {
         val movieFolder = index.browse(JSONObject().put("parent_id", top[1].getString("id"))).getJSONArray("entries").objects()
         assertTrue("folder view lists sub-folders first", movieFolder.first().getBoolean("container"))
         assertTrue(movieFolder.any { it.optString("basename") == "Heat (1995).mp4" })
+    }
+
+    @Test fun localServerOrdersEveryLibraryAndNestedListByTitle() {
+        sample()
+        for (n in listOf(10, 2, 1)) {
+            file("Music/Album $n/$n.mp3")
+            file("Music/Tracks/$n.mp3")
+            file("Books/$n.epub")
+            file("Pictures/Album $n/$n.jpg")
+            file("Misc/$n.mp4")
+            file("Misc/$n VR_180_LR.mp4")
+        }
+        val index = LocalLibraryIndex(scan())
+        fun list(library: String, parent: String = ""): List<JSONObject> {
+            val query = JSONObject().put("library_id", "lib-$library").put("parent_id", parent).put("sort", "title")
+            fun read(direction: String) = index.browse(query.put("direction", direction)).getJSONArray("entries").objects()
+            val up = read("ASC")
+            assertTrue("Fixture needs multiple entries in $library/$parent", up.size >= 2)
+            val down = read("DESC")
+            assertEquals("$library/$parent", up.reversed().map { it.getString("title") }, down.map { it.getString("title") })
+            return up
+        }
+        for (key in listOf("movies", "other", "vr", "books", "photos")) list(key)
+        val music = list("music")
+        val songs = list("music", music.single { it.getString("title") == "Tracks" }.getString("id"))
+        assertEquals(listOf("1", "2", "10"), songs.map { it.getString("title") })
+        val shows = list("tvshows")
+        val seasons = list("tvshows", shows.first().getString("id"))
+        list("tvshows", seasons.first().getString("id"))
+        list("tvshows", shows.last().getString("id"))
+        val rootId = index.browse(JSONObject().put("library_id", "lib-folders")).getJSONArray("entries").getJSONObject(0).getString("id")
+        val folders = list("folders", rootId)
+        val mixed = JSONObject().put("parent_id", folders.single { it.getString("title") == "Movies" }.getString("id")).put("sort", "title").put("direction", "DESC")
+        // The existing title key ignores a leading English article.
+        assertEquals(listOf("Split (2001)", "The Matrix (1999)", "Heat", "Alien"), titles(index.browse(mixed)))
+    }
+
+    @Test fun explicitOrderOverridesDefaultTrackOrderAndSortsFolderRootsByTheirContents() {
+        val files = listOf("10" to 100L, "2" to 300L, "1" to 200L)
+        val data = LocalLibraryData.EMPTY.copy(
+            items = files.map { (name, added) -> LocalItem("/Music/$name.mp3", "/Music", 0, 1, added, "audio") },
+            locations = files.map { (name, _) -> LocalLocation("/$name") },
+            entries = files.map { (name, added) -> LocalEntry(name, "video", "/$name/film.mp4", "/$name", "/$name", 0, 1, added, "Film", "movie") })
+        val index = LocalLibraryIndex(data)
+        val album = index.browse(JSONObject().put("library_id", "lib-music")).getJSONArray("entries").getJSONObject(0)
+        val tracks = JSONObject().put("parent_id", album.getString("id")).put("sort", "created_at").put("direction", "DESC")
+        assertEquals(listOf("1", "2", "10"), titles(index.browse(tracks.put("local_default_order", true))))
+        tracks.remove("local_default_order")
+        assertEquals(listOf("2", "1", "10"), titles(index.browse(tracks)))
+        val roots = JSONObject().put("library_id", "lib-folders").put("sort", "title")
+        assertEquals(listOf("1", "2", "10"), titles(index.browse(roots.put("direction", "ASC"))))
+        assertEquals(listOf("10", "2", "1"), titles(index.browse(roots.put("direction", "DESC"))))
+        assertEquals(listOf("2", "1", "10"), titles(index.browse(roots.put("sort", "created_at"))))
+    }
+
+    @Test fun videoFolderSortsBeforeSlicingAndKeepsRandomPagesStable() {
+        val files = (1..(LocalLibraryIndex.PAGE + 5)).map { n ->
+            LocalEntry("v-$n", "video", "/Movies/$n.mp4", "/Movies", "/Movies", 0, 1, 10, "Film $n", "movie",
+                year = 2000 + n, rating = 10.0 - n / 10.0)
+        }
+        val index = LocalLibraryIndex(LocalLibraryData.EMPTY.copy(entries = files))
+        val query = JSONObject().put("parent_id", LocalLibraryIds.of("d", "/Movies")).put("direction", "DESC")
+        fun pages(sort: String): List<String> {
+            query.put("sort", sort)
+            return (1..2).flatMap { titles(index.browse(query.put("page", it))) }
+        }
+        val names = files.map { it.title }
+        assertEquals(names.reversed(), pages("title"))
+        assertEquals(names.reversed(), pages("date"))
+        assertEquals(names, pages("rating100"))
+        query.put("random_seed", 7)
+        val random = pages("random")
+        assertNotEquals(names, random)
+        assertEquals(names.toSet(), random.toSet())
+        assertEquals(random, pages("random"))
+        query.put("q", "Film 1")
+        assertEquals(names.filter { it.startsWith("Film 1") }.reversed(), pages("title"))
     }
 
     @Test fun searchFiltersSortAndPage() {

@@ -75,7 +75,7 @@ func run() -> void:
 	check(platform.values.size() == applied and not main.settings.get_value("casting", KEY), "A non-boolean event cannot enable access control")
 	var output := OS.get_environment("VRPP_AIRPLAY_SETTINGS_PREVIEW")
 	if not output.is_empty(): DirAccess.make_dir_recursive_absolute(output)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		menu.I18n.use(language)
 		for value in [true, false]:
 			main._on_setting_changed(KEY, value); menu.refresh(); menu._set_scroll(maxi(0, index - 3))

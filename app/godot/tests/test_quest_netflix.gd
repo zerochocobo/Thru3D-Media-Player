@@ -69,7 +69,7 @@ func _run() -> void:
 	var channel: Variant = ProjectSettings.get_setting(Sites.Channel.KEY)
 	ProjectSettings.set_setting(Sites.Channel.KEY, "pico_cn_store")
 	n.configure(app, false, true)
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		check(not Sites.ordered_indexes(locale).has(site), "Mainland PICO omits Netflix in " + locale)
 	ProjectSettings.set_setting(Sites.Channel.KEY, "standard")
 	n.configure(app, false, true)
@@ -147,7 +147,7 @@ func _run() -> void:
 	check(platform.browser.url == Netflix.URL and platform.launches == 4, "Saved Netflix bookmark uses the embedded browser")
 	n.configure(app, false)
 	check(not n.matches(Netflix.URL), "Reconfiguration clears cached Quest eligibility")
-	for locale in ["zh","zh_Hant","ja"]:
+	for locale in I18n.translated_ids():
 		I18n.use(locale)
 		check(I18n.t(Netflix.TIP) != Netflix.TIP, "Translated external hint in "+locale)
 		check(I18n.t(Netflix.DRM_TIP) != Netflix.DRM_TIP, "Translated PICO restriction in "+locale)

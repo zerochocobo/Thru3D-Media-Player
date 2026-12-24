@@ -139,7 +139,7 @@ static func model_hint(id: String) -> String:
 	for option in languages(id):
 		if id == BUILTIN and Packs.catalog.has(option.value): optional.append(I18n.t(option.label))
 		else: names.append(I18n.t(option.label))
-	var separator := ", " if I18n.language == "en" else "、"
+	var separator := "、" if I18n.language in ["zh", "zh_Hant", "ja"] else ", "
 	if id == SENSE: return "SenseVoice · 240 MB\n" + separator.join(names)
 	return "Moonshine\n" + I18n.t("Built-in") + " · " + separator.join(names) + "\n" + I18n.t("Download") + " · " + separator.join(optional)
 

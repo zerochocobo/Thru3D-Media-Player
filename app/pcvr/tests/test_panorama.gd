@@ -14,7 +14,49 @@ func check(ok: bool, label: String) -> void:
 		failed = true
 		push_error("PCVR_TEST "+label)
 
+## A speaker that takes its time, as Windows does.
+class Speaker extends RefCounted:
+	var percent := 40.0
+	var muted := false
+	var asked := []
+	func speaker(value: float) -> Dictionary:
+		var heard := {"available":true,"writable":true,"percent":percent,"muted":muted}
+		OS.delay_msec(60)
+		asked.append(value)
+		if value<0: return heard
+		if value>0: percent = value
+		muted = value==0
+		return {"available":true,"writable":true,"percent":percent,"muted":muted}
+
+func check_volume() -> void:
+	var device: RefCounted = load("res://pcvr/device.gd").new()
+	var slow := Speaker.new()
+	device.storage = slow
+	device._state = slow.speaker(-1)
+	device.device_ok = true
+	device.user_control = true
+	var worst := 0
+	var levels := []
+	for step in 45:
+		var before := Time.get_ticks_usec()
+		if step in [4,5,6,7]: check(device.set_system_media_volume(50.0+step,true)>0,"Volume accepted")
+		var state: Dictionary = JSON.parse_string(device.system_media_volume())
+		worst = maxi(worst,Time.get_ticks_usec()-before)
+		levels.append(state.percent)
+		if step==30: slow.percent = 23.0 # turned down outside the player
+		await create_timer(0.02).timeout
+	check(worst<20000,"The player does not wait for the speaker %d us"%worst)
+	check(levels.slice(7,30).all(func(v): return v==57.0),"An older reading does not undo a newer level "+str(levels))
+	check(57.0 in slow.asked and slow.asked.size()<12,"The last level is set, and few questions asked "+str(slow.asked))
+	check(levels[-1]==23.0,"A change from outside is noticed")
+	check(device.set_system_media_volume(0,true)>0 and JSON.parse_string(device.system_media_volume()).muted,"Muted at once")
+	await create_timer(0.15).timeout
+	device.system_media_volume()
+	await create_timer(0.15).timeout
+	check(slow.muted and slow.percent==23.0,"Muting keeps the level")
+
 func run() -> void:
+	await check_volume()
 	var app := Harness.new()
 	app.settings_path = "user://pcvr-region-tests.cfg"
 	root.add_child(app)

@@ -78,7 +78,9 @@ func _ready() -> void:
 	refresh(true)
 
 func _process(_delta: float) -> void:
-	if is_visible_in_tree():
+	# The clock shows minutes. Read it with the battery instead of formatting
+	# both every XR frame. Explicit refreshes and theme changes stay immediate.
+	if is_visible_in_tree() and Time.get_ticks_msec() - _polled_ms >= POLL_MS:
 		refresh()
 
 ## Polls the battery once a second; redraws on clock, level or power-state changes.
@@ -156,7 +158,7 @@ func clock_text() -> String:
 		return "%02d:%02d" % [hour, minute]
 	var half := I18n.t("AM" if hour < 12 else "PM")
 	var twelve := 12 if hour % 12 == 0 else hour % 12
-	return "%s %d:%02d" % [half, twelve, minute] if I18n.language == "zh" else "%d:%02d %s" % [twelve, minute, half]
+	return "%s %d:%02d" % [half, twelve, minute] if I18n.language in ["zh", "ko"] else "%d:%02d %s" % [twelve, minute, half]
 
 func text_snapshot() -> String:
 	return _label.text

@@ -18,7 +18,7 @@ func _run() -> void:
 		"bookmarks": [], "bookmark_revision": 1, "audio_track_id": 1, "audio_tracks": 2}
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.toggle()
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for view in ["empty-bar", "bookmarked-bar", "audio", "dubbing", "long-titles", "silent"]:
 			menu._reset_navigation()

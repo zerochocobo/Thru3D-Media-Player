@@ -234,7 +234,9 @@ func _run() -> void:
 	before = video.mode_memory.sequence
 	video.set_alpha(false)
 	check(video.mode_memory.sequence == before, "Rejected source cannot overwrite its remembered settings")
-	# A file without a remembered mode: explicit markers win, exact unmarked 2:1 defaults to VR180 SBS.
+	# Exercise the opt-in aspect fallback without any pixel input from the fake player.
+	video.match_frames = false
+	video.match_ratio = true
 	host.next_id = 7
 	var turned := "file:///v/turned_flat.mp4"
 	check(video.open_local(turned, "turned_flat.mp4") and video.screen_rotation == 0, "Old and new files start upright")

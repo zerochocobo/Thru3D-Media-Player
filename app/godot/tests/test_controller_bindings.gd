@@ -120,7 +120,7 @@ func run() -> void:
 		page.layer = "single"
 		check(Bindings.HANDS.all(func(hand): return page.slot(hand, "grip_click").has("scope") and not page.slot(hand, "grip_click").has("locked")), "Both grips show movement and open only its range")
 	page_menu.free()
-	for language in ["zh", "zh_Hant", "ja"]:
+	for language in I18n.translated_ids():
 		var catalog: Dictionary = preload("res://scripts/i18n.gd").translations[language]
 		for item in bindings.definitions(): check(catalog.has(item.title), "Translated action: " + language + "/" + item.title)
 		for item in preload("res://scripts/controls_page.gd").GESTURES:

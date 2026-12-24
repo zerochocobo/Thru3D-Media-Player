@@ -16,7 +16,7 @@ object WebBookmarkPreview {
         library.recordHistory = false
         library.visit("https://session.example/clip", "Session-only visit", 1793162400000)
         val server = WebBookmarkShare({ path ->
-            File(root, if (path == "translations.json") "app/godot/i18n/translations.json" else "android/web-browser/src/main/assets/$path").readBytes()
+            File(root, (if (path.startsWith("bookmark-remote/")) "android/web-browser/src/main/assets/" else "app/godot/i18n/") + path).readBytes()
         }, { request, alive -> synchronized(library) { if (alive()) library.remote(request) else JSONObject().put("error", "expired") } },
             { InetAddress.getByName("127.0.0.1") }, args.getOrNull(1)?.toInt() ?: 18791)
         check(server.start(args.contains("--secure")).isEmpty())

@@ -87,7 +87,7 @@ func run() -> void:
 	menu.transform = Menu.LayoutPrefs.resized(menu.transform, menu.panel_centre(), menu.ui_prefs.size_factor(false))
 	menu.set_layout_viewer(camera.global_transform)
 	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for cinema in [false, true]:
 			state.screen_cinema = cinema; menu.refresh()

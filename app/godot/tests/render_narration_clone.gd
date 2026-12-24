@@ -25,7 +25,7 @@ func _run() -> void:
 		state.narration_personal_voices.append({"id": "custom:%08d-1234-1234-1234-123456789abc" % (index + 3), "name": "自定义音色 %d" % (index + 3)})
 	var personal_voices: Array = state.narration_personal_voices.duplicate(true)
 	camera.add_child(menu); menu.position.y = -0.35; menu.toggle(); menu.set_process(false); menu._subtitle_open = true
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for view in ["settings", "preset", "custom-on", "preset-choices", "preset-choices-last", "preset-playing", "custom-playing", "custom-loading", "custom-finished", "language-choices", "language-choices-last", "language-long", "empty-custom", "hidden", "appearance", "many-tracks", "subtitle-loading", "external-files", "candidates", "single-unnamed-audio", "audio-tracks", "audio-tracks-open", "library", "library-loading", "naming", "saving", "encoding", "model-loading", "error", "hover"]:
 			var settings_view: bool = view in ["settings", "preset", "custom-on", "preset-choices", "preset-choices-last", "preset-playing", "custom-playing", "custom-loading", "custom-finished", "language-choices", "language-choices-last", "language-long", "empty-custom", "hidden", "appearance", "many-tracks", "subtitle-loading", "external-files"]
@@ -86,7 +86,7 @@ func _run() -> void:
 	global_state.narration_clone_state.state = "ready"; global_state.narration_clone_state.error = ""
 	var manager := Library.new(); manager.settings_provider = func(): return {"voice_manager": global_state}
 	camera.add_child(manager); manager.position.y = -0.10; manager.set_process(false); manager.visible = true; manager.section = manager.Section.SETTINGS; manager.voice_manager.opened = true; manager.voice_manager.library = true; manager.voice_manager.source = global_state.source_uri
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language); manager._cache_usage = Vector2i.ZERO; manager.voice_manager.opened = false
 		manager._activate(Library.TAB_BASE + Library.VIDEO_TAB)
 		manager.scroll = manager._max_scroll(); manager.refresh()

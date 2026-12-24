@@ -9,6 +9,7 @@ uniform highp sampler2D order_data : filter_nearest, repeat_disable;
 uniform int order_width = 1;
 uniform int point_count = 0;
 uniform float scene_brightness = 1.0;
+uniform float tail_floor = 0.0;
 uniform mat4 splat_transform;
 const int SPLATS_PER_INSTANCE = 128;
 const float quad_extent = 3.0;
@@ -109,15 +110,11 @@ void vertex() {
 			}
 			vec2 e2 = vec2(-e1.y, e1.x);
 
-			// Clip the quad exactly where the Gaussian tail falls below
-			// alpha_cutoff: opacity*exp(-t^2/2) < cutoff <=> t > sqrt(2 ln(opacity/cutoff)).
-			// fragment() discards that region anyway, so low-opacity splats get
-			// proportionally smaller quads (less overdraw from faint floaters)
-			// with zero visible truncation. (A pow(opacity, 0.2)-style shrink is
-			// NOT safe here: unlike Compute's 16px-tile coverage rounding, the
-			// quad edge is exact, and mid-opacity splats would show hard clipped
-			// borders well above the discard threshold.)
-			float cutoff = max(alpha_cutoff, 1e-6);
+			// The optional SHARP roll-off subtracts a small tail and preserves
+			// peak opacity. Solve for the same discard threshold as fragment()
+			// so a smaller quad never cuts a hard edge into the footprint.
+			opacity /= 1.0 - tail_floor;
+			float cutoff = alpha_cutoff + opacity * tail_floor;
 			float ext = min(quad_extent, sqrt(2.0 * log(max(opacity, cutoff) / cutoff)));
 			float r1 = ext * sqrt(lambda1);
 			float r2 = ext * sqrt(lambda2);
@@ -145,7 +142,7 @@ void vertex() {
 
 void fragment() {
 	float power = -0.5 * dot(v_t, v_t);
-	float a = v_color.a * exp(power);
+	float a = v_color.a * (exp(power) - tail_floor);
 	if (a < alpha_cutoff) {
 		discard;
 	}

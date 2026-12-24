@@ -24,7 +24,7 @@ func run() -> void:
 	camera.add_child(status); status.set_process(false)
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.set_process(false)
-	for language in ["en", "zh", "zh_Hant", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		var caption := Loading.caption({"remote": true, "phase": "buffering", "elapsed_ms": 12000, "bytes_per_second": 2300000})
 		state = {"has_video": true, "title": "Movie.mkv", "loading_caption": caption}

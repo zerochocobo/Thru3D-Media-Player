@@ -233,7 +233,7 @@ func _ui(video: Node3D) -> void:
 	video.local_uri = "file:///aspect_ui.mp4"; video.media.begin(8); video._remember_file = true
 	video.geometry = 0; video.stereo_sbs = true; video.media.format = {"width":3840,"height":1080,"pixel_aspect":1.0}
 	video._apply_geometry(); video.panel.visible = true
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in preload("res://scripts/i18n.gd").ids():
 		Menu.I18n.use(language)
 		for cinema in [false,true]:
 			main.fixed_cinema = cinema; main._sync_cinema_screen()

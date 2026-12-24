@@ -35,7 +35,7 @@ func _run() -> void:
 		var state: Dictionary = audio.snapshot(); state.merge({"has_image": true, "count": 12, "index": 0, "title": "Mountain panorama.jpg"}); return state
 	var video := Video.new(); camera.add_child(video); video.position = Vector3(0, 0, -2.4); video.state_provider = func():
 		var state: Dictionary = audio.snapshot(); state.merge({"has_video": true, "playing": true, "playback_state": "playing", "source_uri": "tutorial.mp4", "title": "Tutorial.mp4", "audio_available": true, "volume": 67, "duration_ms": 600000, "position_ms": 123456}); return state
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for view in ["mini", "volume", "sequence", "single", "shuffle", "empty", "long-title", "lists", "tracks", "environment", "all", "queue", "custom", "add", "track-actions", "delete", "name", "importing", "home", "photo", "import-browser", "organize", "add-source", "playlist-actions", "delete-playlist", "choose-list", "empty-playlist", "custom-source", "deleted-source", "library-source", "paged-playlists", "long-source", "environment-end", "ambience-source", "home-hover", "home-hover-empty", "photo-hover", "photo-hover-paused", "import-preview", "import-preview-loading", "import-preview-stream", "import-preview-drag", "mini-video-on", "lists-video-on", "video-off", "video-on", "video-hover", "video-hover-paused", "settings-mini-off", "settings-mini-on", "settings-full-off", "settings-full-on"]:
 			menu.dismiss(); home.dismiss(); photo.dismiss(); video.dismiss(); audio.importer.busy = false

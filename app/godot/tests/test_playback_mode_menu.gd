@@ -35,7 +35,7 @@ func run() -> void:
 		if layout != "local": menu.set_layout_viewer(head)
 		menu.set_cinema_world_anchor(layout == "cinema"); menu.toggle()
 		check(menu._buttons.all(func(b): return b.target < Player.PLAYBACK_MODE_BUTTON or b.target >= Player.PLAYBACK_MODE_BUTTON + Player.PLAYBACK_MODES.size()), "Transport has no playback mode buttons")
-		for language in ["zh", "zh_Hant", "en", "ja"]:
+		for language in I18n.ids():
 			I18n.use(language)
 			for stereo in [false, true]:
 				state.stereo = stereo

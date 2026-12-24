@@ -162,7 +162,7 @@ func _run() -> void:
 	menu._activate(Menu.ROW_BASE)
 	menu._activate(Menu.FILTER_BASE + 1)
 	menu._choose(menu.rows.front())
-	check(opens.size() == 1 and opens[0][0] == video_uri and menu.sample_guides(video_uri).get(video_uri) == ["depth"], "A sample invites to its effect on any visit until it was used")
+	check(opens.size() == 1 and opens[0][0] == video_uri and menu.sample_guides(video_uri).get(video_uri) == ["depth"], "The experience folder introduces a sample's untried effect")
 	check(menu.sample_guides("file:///sdcard/Movies/own.mp4").is_empty(), "The viewer's own files get no invitation")
 	menu.show_playback_files(true)
 	check(menu.experience_open() and menu.media_filter == 1 and menu.rows.size() == 2, "Playback return keeps the experience folder and video filter")
@@ -194,15 +194,18 @@ func _run() -> void:
 	controls._sample_control(104, "alpha", Vector2.ZERO, 0.075, true, "", "Passthrough")
 	var invited: Dictionary = controls._buttons.back()
 	check(controls.inviting() and invited.invite_plate.get_child(0).text == "Passthrough" and invited.invite_plate.visible, "An available effect shows its name without a hover")
-	var faces := {}
-	for lit in [true, false]:
-		controls._invite_lit = lit; controls._update_highlights()
-		faces[invited.node.material_override.get_shader_parameter("surface_color")] = true
-	check(faces.size() == 2, "The invited control brightens on the beat")
+	controls._update_highlights()
+	var surface: ShaderMaterial = invited.node.material_override
+	var outline: Variant = surface.get_shader_parameter("marker_outline")
+	check(surface.get_shader_parameter("surface_color") == invited.base_color and (outline == null or outline.a == 0), "The invitation leaves the button's fill and outline alone")
 	controls._consume_sample_control(11)
 	check(controls.inviting(), "Another control does not end the invitation")
 	controls._consume_sample_control(104)
 	check(not controls.inviting() and menu.experience_tried == ["studio-portrait"] and menu.sample_guides(portrait.uri).size() == 3, "Using the effect ends its invitation for good")
+	menu.section = Menu.Section.RECENT
+	for tab in [0, 1]:
+		menu.collections.home_tab = tab
+		check(menu.sample_guides(video_uri).is_empty(), "Recents and favourites open the same untried file without guidance: %d" % tab)
 	controls._clear_layout()
 	for on in ["depth_requested", "alpha_requested", "portrait_requested"]:
 		controls._clear_layout()

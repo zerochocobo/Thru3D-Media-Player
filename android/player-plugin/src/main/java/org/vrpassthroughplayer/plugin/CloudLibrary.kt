@@ -219,13 +219,17 @@ internal object CloudLibrary {
         if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
         val entries = JSONArray()
         val content = data.getJSONArray("content")
-        for (i in 0 until content.length()) {
-            searchEntry(content.getJSONObject(i), path, kind)?.let { entries.put(it) }
-        }
+        val rows = (0 until content.length()).map(content::getJSONObject)
+        val left = searchCompanions(rows)
+        for (row in rows) if (row !in left) searchEntry(row, path, kind)?.let { entries.put(it) }
         JSONObject().put("path", path).put("query", query.trim()).put("scope", scope).put("kind", kind)
             .put("cursor", cursor).put("next_cursor", data.optString("next_cursor")).put("limited", data.optBoolean("limited"))
             .put("entries", entries).put("search_scopes", searchScopes(account.getString("provider")))
     }
+    /** The macOS companions among search results, each beside its own file in the same folder. */
+    internal fun searchCompanions(rows: List<JSONObject>): Set<JSONObject> = rows.filter { !it.getBoolean("is_dir") }
+        .groupBy { it.optString("path").substringBeforeLast('/', "") }.values
+        .flatMapTo(HashSet()) { files -> MediaKinds.macCompanions(files.map { it.getString("name") }).let { left -> files.filter { it.getString("name") in left } } }
     internal fun searchEntry(item: JSONObject, path: String, kind: String): JSONObject? {
         val name = item.getString("name")
         if (item.getBoolean("is_dir") && name.startsWith('.') ||
@@ -306,9 +310,10 @@ internal object CloudLibrary {
                 if (!subtitlesOnly) playbackPages.replace(id, identity(account), remote, page.files,
                     offset == 0 && page.nextOffset < 0 && skippedRows == 0, folderId)
             }
-            val previews = InsvPreflight.hidden(page.files.map { it.name }) // within the page
+            // Within the page: what belongs to a file on another page stays in sight.
+            val left = page.files.filter { !it.folder }.map { it.name }.let { InsvPreflight.hidden(it) + MediaKinds.macCompanions(it) }
             for (file in page.files) {
-                if (file.name in previews) continue
+                if (!file.folder && file.name in left) continue
                 directoryEntry(path, file, client, subtitlesOnly)?.let { entries.put(it) }
             }
         }

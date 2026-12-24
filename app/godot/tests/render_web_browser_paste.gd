@@ -20,7 +20,7 @@ func run() -> void:
 	var menu:=Menu.new();view.add_child(menu);menu.set_process(false);menu.position=Vector3(-.13,0,-1.65)
 	var platform:=Fixture.Platform.new();menu.attach_platform(platform);menu.toggle();menu._activate(Menu.NAV_BASE+Menu.Section.WEB)
 	menu.web_video.address="https://www.bilibili.com/video/BV1xx411c7mD/?"+"tracking=123456789&".repeat(8)
-	for language in ["zh","zh_Hant","en","ja"]:
+	for language in I18n.ids():
 		I18n.use(language);menu.refresh();await capture("home-"+language)
 	var browser: RefCounted=menu.web_browser
 	browser.open("https://www.bilibili.com/video/BV1xx411c7mD/");browser.next_poll=0;browser.tick()
@@ -30,7 +30,7 @@ func run() -> void:
 		host.set_mode(mode)
 		# Keep the actual chrome close and front-facing for typography inspection.
 		host.global_transform=Transform3D(Basis.IDENTITY,Vector3(-.13,-.15,-1.65))
-		for language in ["zh","zh_Hant","en","ja"]:
+		for language in I18n.ids():
 			I18n.use(language);host.refresh();await capture(mode+"-"+language)
 	host.set_mode("floating");host.global_transform=Transform3D(Basis.IDENTITY,Vector3(-.13,-.15,-1.65))
 	platform.clipboard="https://example.test/"+"long-path/".repeat(30)

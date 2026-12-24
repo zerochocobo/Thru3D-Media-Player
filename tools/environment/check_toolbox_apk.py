@@ -22,7 +22,7 @@ def check(apk: Path) -> None:
             "mesh", "effects", "glb", "store", "space", "output",
         )
     ]
-    expected = {"scripts/toolbox/tool_panorama_map.gdshader", "i18n/translations.json"}
+    expected = {"scripts/toolbox/tool_panorama_map.gdshader", "i18n/languages.json", "i18n/ui/zh.json"}
     for name in scripts:
         expected.update((name + ".gdc", name + ".gd.remap"))
     with ZipFile(apk) as package:

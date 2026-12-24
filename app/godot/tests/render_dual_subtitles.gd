@@ -49,7 +49,7 @@ func run() -> void:
 		"subtitle_size": 100.0, "secondary_subtitle_delay": 0.7}
 	menu.state_provider = func(): return state
 	menu.toggle(); menu.position = Vector3(0, -0.40, -1.85); menu._activate(110)
-	for locale in ["zh", "zh_Hant", "en", "ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		for mode in ["single", "dual", "sync", "narration"]:
 			state.dual_subtitles_enabled = mode != "single"; state.subtitle_edit_secondary = mode != "single"

@@ -18,10 +18,21 @@ test('feedback uses exact page URLs and explicit fields, without login data or i
   assert.ok(text.includes('https://example.com/watch?v=abc&list=def')); assert.ok(text.includes('2026-10-28'));
   assert.ok(!text.includes('secret') && !text.includes('injected'));
 });
-test('page uses the shared four-language catalog without missing UI strings', () => {
+const i18n = 'app/godot/i18n/';
+const languages = JSON.parse(fs.readFileSync(i18n+'languages.json','utf8')).languages;
+test('page picks the same language as the headset', () => {
+  const cases = {'en-US':'en','ja-JP':'ja','zh-CN':'zh','zh-SG':'zh','zh-TW':'zh_Hant','zh-HK':'zh_Hant','zh-MO':'zh_Hant','zh-Hant-CN':'zh_Hant','zh-Hans-TW':'zh','es-MX':'es','es-419':'es','ko-KR':'ko','de-AT':'de','sv-SE':'en','':'en'};
+  for (const [locale, expected] of Object.entries(cases)) assert.equal(tools.resolve(languages, locale), expected, locale);
+  for (const entry of languages) assert.equal(tools.resolve(languages, entry.tag), entry.id);
+});
+test('page uses the shared texts of every language without missing UI strings', () => {
   const root = 'android/web-browser/src/main/assets/bookmark-remote/';
   const html = fs.readFileSync(root+'index.html','utf8'), js = fs.readFileSync(root+'app.js','utf8');
-  const catalog = JSON.parse(fs.readFileSync('app/godot/i18n/translations.json','utf8'));
   const keys = [...html.matchAll(/data-(?:t|placeholder)="([^"]+)"/g), ...js.matchAll(/\bt\('([^']+)'\)/g), ...js.matchAll(/\bformat\('([^']+)'/g)].map(m=>m[1]);
-  for (const lang of ['zh','zh_Hant','ja']) for (const key of keys) assert.ok(catalog[lang][key], `${lang}: ${key}`);
+  assert.ok(keys.length > 40);
+  for (const {id} of languages) {
+    if (id === 'en') continue;
+    const texts = JSON.parse(fs.readFileSync(`${i18n}ui/${id}.json`,'utf8'));
+    for (const key of keys) assert.ok(texts[key], `${id}: ${key}`);
+  }
 });

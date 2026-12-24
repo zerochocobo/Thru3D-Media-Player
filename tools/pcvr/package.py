@@ -36,6 +36,8 @@ def listing(path, expected_notes=None):
 
 def check(names, mode):
     required = {"project.binary", "pcvr/decoder/player.gdextension", ".godot/extension_list.cfg"}
+    if mode in ("Test", "Player"):
+        required.add("pcvr/decoder/gaussian.gdextension")
     if mode in ("Player", "Test"):
         required.update({"data/release_notes.json", "pcvr/main.tscn.remap", "pcvr/start.gdc", "pcvr/portable.gdc", "pcvr/main.gdc", "pcvr/video.gdc", "pcvr/airplay.gdc", "pcvr/remote.gdc",
                          "pcvr/display.gdc", "pcvr/library.gdc", "pcvr/captions.gdc", "pcvr/files.gdc",

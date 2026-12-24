@@ -25,6 +25,8 @@ public:
     // From what the ordinary demuxer already knows. Reads nothing.
     static bool candidate(const AVFormatContext *context);
     static std::unique_ptr<PcvrStereo> open(const Source &source, int request, int playlist, std::string &reason);
+    // Reads nothing: only for upload().
+    static std::unique_ptr<PcvrStereo> uploading() { return std::unique_ptr<PcvrStereo>(new PcvrStereo); }
     ~PcvrStereo();
 
     AVFormatContext *context(); // owned by the caller, closed before this object

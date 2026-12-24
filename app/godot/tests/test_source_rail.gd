@@ -8,6 +8,8 @@ const Demo := preload("res://tests/render_second_ui.gd")
 const Navigation := preload("res://tests/test_library_navigation_memory.gd")
 const Colors := preload("res://scripts/ui_theme.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Chrome := preload("res://scripts/modern_ui/library_chrome.gd")
+const WIDE_BOARD := Chrome.RIGHT - Chrome.LEFT + Chrome.WIDE * 2.0 + Chrome.MARGINS
 const STEP := 0.02
 var checks := 0
 var failures: Array[String] = []
@@ -19,6 +21,9 @@ class Receiver extends Navigation.Platform:
 class Menu extends Library:
 	var news := ""
 	func _reminder_version() -> String: return news
+	## The board a form stands on.
+	var narrow := false
+	func _wide() -> bool: return not narrow and super()
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -81,6 +86,9 @@ func layouts(menu: Menu, tag: String) -> void:
 		var centre := area.get_center()
 		check(hit(menu, centre) == entry.button.target, tag + " takes the ray at rest")
 	check(right <= span.end.x + 0.0001, tag + " ends inside the capsule")
+	# PICO's 56 dp for the eyes, of the 1280 dp its window is across.
+	var least := WIDE_BOARD * 56.0 / 1280.0
+	check(menu.rail._items.all(func(entry): return minf(entry.button.rect.size.x, entry.button.rect.size.y) >= least), tag + " has targets the eyes can hold")
 	var pictures := {}
 	for entry in menu.rail._items: pictures[entry.glyph.material_override.albedo_texture] = true
 	check(pictures.size() == menu.rail._items.size(), tag + " tells every item apart by its icon alone")
@@ -88,7 +96,7 @@ func layouts(menu: Menu, tag: String) -> void:
 func run() -> void:
 	var platform := Receiver.new()
 	var menu := make(platform)
-	for language in ["zh", "zh_Hant", "ja", "en"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for news in ["", "0.20.8"]:
 			menu.news = news
@@ -96,6 +104,18 @@ func run() -> void:
 			layouts(menu, "%s %s" % [language, news])
 			check(not item(menu, Cast.TOGGLE).is_empty(), language + " keeps the cast switch")
 			check(item(menu, Library.WHATS_NEW).is_empty() == news.is_empty(), language + " keeps the update notice")
+			var places: Array = menu.rail._items.map(func(entry): return entry.button.node.global_position)
+			menu.narrow = true
+			menu.refresh()
+			check(board(menu).size.x < WIDE_BOARD - 0.5 and board(menu).size.x >= box(menu).size.x, "%s %s stays within a form's board" % [language, news])
+			check(places == menu.rail._items.map(func(entry): return entry.button.node.global_position), "%s %s keeps every icon where it was on a form's board" % [language, news])
+			menu.narrow = false
+			# The page's own name is bold, and in German the longest of them.
+			menu.section = Library.Section.SETTINGS
+			menu.refresh()
+			for entry in menu.rail._items: check(not entry.caption.text.ends_with("…"), "%s %s names the page whole: %s" % [language, news, entry.caption.text])
+			menu.section = Library.Section.RECENT
+			menu.refresh()
 	behaviour(menu)
 	folder(menu)
 	choosing(menu)
@@ -140,6 +160,8 @@ func behaviour(menu: Menu) -> void:
 	var opened := box(menu)
 	check(is_equal_approx(opened.end.y, closed.end.y) and is_equal_approx(opened.size.x, closed.size.x), "the top edge and the width stay")
 	check(is_equal_approx(opened.size.y, Rail.TALL), "it grows downwards")
+	var shade: MeshInstance3D = menu.rail._shade
+	check(shade.visible and board(menu).grow(0.0001).encloses(Rect2(Vector2(shade.position.x, shade.position.y) - shade.mesh.size * 0.5, shade.mesh.size)), "open, its shadow falls on the panel and nowhere else")
 	check(absf(local.glyph.global_position.y - icon_y) < 0.0001 and is_equal_approx(local.button.rect.get_center().x, at.x), "icons stay where they were")
 	check(menu.rail._items.all(func(entry): return entry.caption.visible and entry.caption.modulate.a == 1.0), "every item is named")
 	check(hit(menu, name_at) == Library.NAV_BASE + Library.Section.LOCAL, "the name takes the ray too")
@@ -155,6 +177,7 @@ func behaviour(menu: Menu) -> void:
 	check(menu.rail.progress == 1.0, "a short absence keeps it open")
 	rest(menu, Vector2(0.13, 0.0), 0.14 + Rail.MOVE)
 	check(menu.rail.progress == 0.0 and is_equal_approx(box(menu).size.y, Rail.REST), "it closes once left")
+	check(not menu.rail._shade.visible, "at rest it throws none")
 	check(hit(menu, name_at) != Library.NAV_BASE + Library.Section.LOCAL, "its names are gone for the ray as well")
 	menu._drag = {"hand": "left_hand", "target": 0}
 	rest(menu, at, 0.6)

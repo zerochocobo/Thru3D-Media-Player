@@ -54,7 +54,7 @@ func _run() -> void:
 	state.erase("depth_available")
 	menu._activate(Menu.PHOTO_COLOR)
 	grade.select("Warm")
-	for language in ["zh", "zh_Hant", "en", "ja"]:
+	for language in I18n.ids():
 		I18n.use(language)
 		for page in 3:
 			menu._grade_page = page

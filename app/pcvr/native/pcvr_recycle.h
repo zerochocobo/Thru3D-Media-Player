@@ -1,14 +1,15 @@
-// Send one verified file to the Recycle Bin under its own name. The shell only
+// Send one verified file or folder to the Recycle Bin under its own name. The shell only
 // takes a path, so keep a handle open and compare the object before and after.
 namespace {
 class RecycleSink final : public IFileOperationProgressSink {
     LONG refs=1;
     const wstring path;
     const String expected;
+    const bool folder;
 public:
     HRESULT item=E_FAIL;
     bool changed=false,permanent=false,erased=false;
-    RecycleSink(wstring p,String stamp):path(std::move(p)),expected(std::move(stamp)) {}
+    RecycleSink(wstring p,String stamp,bool whole):path(std::move(p)),expected(std::move(stamp)),folder(whole) {}
     IFACEMETHODIMP QueryInterface(REFIID id,void **out) override {
         if(!out)return E_POINTER;
         if(id==IID_IUnknown || id==__uuidof(IFileOperationProgressSink)){*out=this;AddRef();return S_OK;}
@@ -24,11 +25,7 @@ public:
     IFACEMETHODIMP PreDeleteItem(DWORD flags,IShellItem*) override {
         // Windows would erase the file on a volume without a Recycle Bin.
         if(!(flags&TSF_DELETE_RECYCLE_IF_POSSIBLE)){permanent=true;return E_ABORT;}
-        HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        const bool same=h!=INVALID_HANDLE_VALUE && file_identity(h)==expected;
-        if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);
-        if(!same){changed=true;return E_ABORT;}
+        if(identified(path,folder)!=expected){changed=true;return E_ABORT;}
         return S_OK;
     }
     IFACEMETHODIMP PostDeleteItem(DWORD,IShellItem*,HRESULT result,IShellItem *binned) override {
@@ -55,10 +52,9 @@ public:
 
 // Windows silently erases files above the bin's quota, or on volumes where the
 // user turned the bin off. Refuse those instead.
-bool bin_accepts(const wstring &path,HANDLE file) {
+bool bin_accepts(const wstring &path,uint64_t size) {
     wchar_t root[MAX_PATH]={},volume[64]={};
-    LARGE_INTEGER size={};
-    if(!GetFileSizeEx(file,&size) || !GetVolumePathNameW(path.c_str(),root,MAX_PATH) ||
+    if(!GetVolumePathNameW(path.c_str(),root,MAX_PATH) ||
        !GetVolumeNameForVolumeMountPointW(root,volume,64))return false;
     wstring id=volume;
     const auto open=id.find(L'{'),close=id.find(L'}');
@@ -81,10 +77,10 @@ bool bin_accepts(const wstring &path,HANDLE file) {
         if(!GetDiskFreeSpaceExW(root,nullptr,&total,nullptr))return false;
         megabytes=DWORD(std::min<uint64_t>(total.QuadPart/20/1048576,0xFFFFFFFFu));
     }
-    return uint64_t(size.QuadPart)<uint64_t(megabytes)*1048576;
+    return size<uint64_t(megabytes)*1048576;
 }
 
-String recycle(const wstring &path,const String &expected) {
+String recycle(const wstring &path,const String &expected,bool folder) {
     struct Room { HRESULT ok=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
         ~Room(){ if(SUCCEEDED(ok))CoUninitialize(); } } room;
     ComPtr<IFileOperation> op;
@@ -94,7 +90,7 @@ String recycle(const wstring &path,const String &expected) {
        FAILED(op->SetOperationFlags(FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_SILENT|FOF_NOERRORUI|FOF_NO_CONNECTED_ELEMENTS|
             FOFX_RECYCLEONDELETE|FOFX_EARLYFAILURE)))return "unavailable";
     ComPtr<RecycleSink> sink;
-    sink.Attach(new RecycleSink(path,expected));
+    sink.Attach(new RecycleSink(path,expected,folder));
     if(FAILED(op->DeleteItem(item.Get(),sink.Get())))return "unavailable";
     const HRESULT result=op->PerformOperations();
     if(sink->permanent)return "unavailable";
@@ -103,6 +99,17 @@ String recycle(const wstring &path,const String &expected) {
     BOOL aborted=FALSE;
     op->GetAnyOperationsAborted(&aborted);
     return SUCCEEDED(result) && !aborted && SUCCEEDED(sink->item) ? "" : "failed";
+}
+
+// The object behind the handle has to have moved when the shell says so, and only then.
+String recycle_held(HANDLE held,const wstring &name,const String &expected,bool folder) {
+    const auto before=canonical_path(held);
+    String result;
+    // The shell needs its own single-threaded apartment and message pump.
+    std::thread worker([&]{ result=recycle(name,expected,folder); });
+    worker.join();
+    const bool moved=!same_path(canonical_path(held),before);
+    return result.is_empty()==moved ? result : String("uncertain");
 }
 }
 
@@ -115,17 +122,37 @@ String PcvrStorage::recycle_file(String path,String expected) {
         nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if(held==INVALID_HANDLE_VALUE)return "changed";
     String result="changed";
-    const auto before=canonical_path(held);
-    const bool same=file_identity(held)==expected && same_path(before,expanded_path(path));
-    if(same && !bin_accepts(name,held))result="unavailable";
-    else if(same) {
-        // The shell needs its own single-threaded apartment and message pump.
-        std::thread worker([&]{ result=recycle(name,expected); });
-        worker.join();
-        const bool moved=!same_path(canonical_path(held),before);
-        if(result.is_empty() && !moved)result="uncertain";
-        else if(!result.is_empty() && moved)result="uncertain";
-    }
+    LARGE_INTEGER size={};
+    if(file_identity(held)==expected && same_path(canonical_path(held),expanded_path(path)))
+        result=GetFileSizeEx(held,&size) && bin_accepts(name,size.QuadPart) ? recycle_held(held,name,expected,false) : String("unavailable");
     CloseHandle(held);
     return result;
+}
+
+// The same answers, and "partial": some of a share's folder is gone.
+String PcvrStorage::delete_folder(String path,String expected,String plan) {
+    if(expected.is_empty() || plan.length()!=64 || folder_stamp(path)!=expected)return "changed";
+    const auto full=expanded_path(path);
+    Tree tree;
+    list_tree(full,{},0,tree);
+    if(tree.error || tree_plan(tree)!=plan)return "changed";
+    if(!path.begins_with("//")) {
+        const auto name=wide(path.replace("/","\\"));
+        // The shell erases what it cannot name in the bin.
+        if(!bin_accepts(name,tree.bytes) || name.size()+tree.longest>=248)return "unavailable";
+        HANDLE held=open_folder(full);
+        if(held==INVALID_HANDLE_VALUE)return "changed";
+        const String result=folder_identity(held)==expected ? recycle_held(held,name,expected,true) : String("changed");
+        CloseHandle(held);
+        return result;
+    }
+    if(tree.locked)return "failed";
+    // Listed from the top down, so the other way round everything goes before the folder it is in.
+    size_t gone=0;
+    for(auto entry=tree.entries.rbegin();entry!=tree.entries.rend();++entry,++gone)
+        if(!remove_entry(full+entry->path,*entry))return gone ? "partial" : "failed";
+    if(identified(full,true)!=expected || !remove_entry(full,{{},true,0,0}))return gone ? "partial" : "failed";
+    HANDLE left=open_folder(full);
+    if(left!=INVALID_HANDLE_VALUE)CloseHandle(left);
+    return left==INVALID_HANDLE_VALUE ? "" : "uncertain";
 }

@@ -229,7 +229,7 @@ func _run() -> void:
 	check(panel.presented(), "Simple controller can reach tools again without a stick")
 	panel.dismiss()
 
-	for locale in ["zh","zh_Hant","en","ja"]:
+	for locale in I18n.ids():
 		I18n.use(locale)
 		for theme in ["default","pearl"]:
 			Palette.use(theme)

@@ -4,6 +4,61 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.9 — 2026-12-24
+
+### Standalone headsets
+
+- The interface now supports Spanish, Korean and German and can follow your system language. Release notes appear in English for these three languages.
+- The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.
+- Drag any corner of the Modern main menu to resize it from 70% to 130%. The size persists after restart. Corner handles and percentages are easier to see.
+- Under Settings → Video → Automatic mode matching, filename matching and frame analysis are on by default. The aspect ratio fallback is off by default. Manual choices take priority.
+- If the opening is inconclusive, the player checks again during playback. For 2:1 videos it compares the two views at higher resolution. Unclear results default to flat playback. You can also select Recheck in Mode.
+- Improved Insta360 .insv stitching to reduce missing detail at close range and match brightness and color across lenses. Hands very close to the camera and areas near the selfie stick may still be misaligned.
+- Less buffering when Insta360 originals play over a network. Files that hold both lenses no longer download the same data twice.
+- View JPEG, PNG, WebP and HEIC images at up to full 8K (8192×4096). Images are scaled down when memory is low.
+- Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.
+- Convert scene photos to 3D and set the depth from 10% to 200% (default 60%). Settings are saved with the scene. Photos with transparent pixels are not supported.
+- Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.
+- Built-in samples now use labels and static arrows for 2D-to-3D and AI person passthrough so flashing buttons no longer distract from gaze controls.
+- The standalone Gaussian splat viewer preserves more visible detail and reduces diagonal streaks and gaps in dual-layer SHARP PLY models. Point limits for scene decorations are unchanged.
+- Reduced periodic stutters caused by repeated writes of diagnostic data during playback.
+- Fixed local library sort options being ignored or lost when reopening photo albums, music albums, series and folders. Numbers in titles now sort numerically.
+- Fixed walls hiding people in the Wizard's Attic and Christmas Cabin when using AI person passthrough with the scene visible in VR180, 360° or fisheye videos.
+- Fixed VR180 videos shifting vertically or horizontally when toggling AI person passthrough with space lock enabled.
+- Fixed the loading spinner staying on after AI person passthrough was active.
+- Fixed an incorrect wait time briefly appearing when network buffering starts.
+- If a named SMB server is unreachable at its saved IPv4 address, the player tries to find it by name. It updates the address only after verifying the computer name and successfully reading from the server.
+- Fixed series and folders failing to open from the Emby home carousel.
+- Fixed authentication failures when opening some WebDAV videos from Recently Played.
+- Improved video detection on 115 Cloud Drive when a folder has the same name as the video.
+- SMB, WebDAV and cloud drives now hide macOS “._” companion files when the matching originals are found.
+- Fixed long horizontal text subtitles getting cut off in VR. Lines shrink to fit when needed, and the next subtitle starts at your chosen font size.
+- Fixed controller rays passing through the streamed desktop while the virtual keyboard was open.
+- Fixed source icons and Komga bookshelf stars overlapping the bottom bar after their cards scrolled out of view in both Classic and Modern layouts.
+
+### Windows PCVR beta
+
+These notes cover the [Windows source snapshot](docs/PCVR.md). The 0.20.9 preview predates the fallback to SteamVR and the CPU start for 3D conversion. The source also includes direct playback of Insta360 originals introduced in the Windows 0.20.8 beta.
+
+- Play DVD and Blu-ray ISO images from shared (SMB) folders, cloud drives and media servers, and choose their titles. Unencrypted DVD and Blu-ray discs now offer Disc menu, with buttons you can click with the ray. Menus of 3D Blu-ray discs and BD-J menus are not supported.
+- Portrait passthrough can now show your real room: turn off Keep background during passthrough. Temporary passthrough, window passthrough and the Passthrough background work too. First turn on chroma key in your streaming app (Key Content in SteamVR with Steam Link 2.1 or later on the headset, RGB Chroma Key in ALVR, or VR passthrough in Virtual Desktop). The default key color is green.
+- Fixed AI passthrough in VR videos with the scene kept: people were missing in the Wizard's Attic and Christmas Cabin, and the video background stayed in the giant-screen cinema.
+- Added automatic stereo focus for 3D VR videos. It aligns the two eyes for the part you are looking at, so close subjects are easier to view.
+- 2D to 3D and portrait passthrough now show that the model is being prepared. If the graphics card takes long, the CPU starts first and the card takes over when it is ready. Turning the effect off and on, or opening the next video, no longer means waiting again.
+- Read e-books and comic archives from shared folders, cloud drives and media servers. Reading progress for EPUB, PDF and comics is synced with Komga. Books and comics show their covers in Recent.
+- 3D models, scenes, pictures and music in shared folders, on cloud drives and on media servers can be added directly to My items, scenes and background music.
+- Media servers can show animated covers. Turn on Auto-play animated covers in the media server settings. Videos on this PC use the cover stored in the file when there is one.
+- Whole folders can be deleted on this PC and in shared folders. The number of files is shown first. Folders on this PC go to the Recycle Bin, while those in shared folders are deleted permanently.
+- Subtitles made by Subtitle translation for films on cloud drives can now be saved beside the film too.
+- The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.
+- Drag any corner of the Modern main menu to resize it from 70% to 130%. The size is saved when you let go and restored on restart.
+- New automatic video mode settings separately control filename matching, frame analysis, and aspect-ratio inference. Re-detect during playback while preserving manual choices.
+- Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.
+- Turn photos in your scene into 3D, adjust the depth and save the settings with the scene. Photos with transparent pixels are not supported for 3D conversion.
+- Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.
+- The Gaussian splat viewer preserves more detail when moving around or zooming in on SHARP models, with fewer diagonal streaks and gaps on some dual-layer PLY files.
+- If the PC's default VR software cannot reach the headset while SteamVR is open, the player now switches to SteamVR by itself. If there is still no headset, a page says why and lets you retry instead of closing.
+
 ## 0.20.8 — 2026-12-23
 
 ### Standalone headsets

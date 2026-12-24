@@ -17,7 +17,9 @@ PROGRAM = "Thru3D-DVD.exe"
 NOTICE = "DVD-Dependencies.zip"
 LOCK = "third_party/dvd/source-lock.json"
 CORE = "native/mpv/mvc/ffmpeg_dvd_nav.c"
+BD_CORE = "native/mpv/mvc/ffmpeg_bd_mvc.c"
 MAIN = "app/pcvr/native/dvd.c"
+MENU = "app/pcvr/native/disc_menu.h"
 
 
 def section(text, start, end):
@@ -34,15 +36,84 @@ def header():
 #define AVERROR_EXIT -2
 #define AVERROR_STREAM_NOT_FOUND -3
 #define ff_check_interrupt(p) 0
-""" + section(src, "#define DVD_MAX_TITLES", "struct ThruDvd {") + """
-typedef struct ThruDvd {
-    dvd_reader_t *reader;
-    ifo_handle_t *vmg;
-    dvdnav_t *nav;
-    DvdTitle titles[DVD_MAX_TITLES];
-    int has_menu, count, selected;
-} ThruDvd;
-""" + section(src, "static int has_menu_entries", "    DvdTitle *t = &d->titles[d->selected];") + "return 0;\n}\n"
+typedef struct {void *interrupt_callback;} AVFormatContext;
+typedef struct {int unused;} DvdIO, AVIOContext, AVPacket;
+typedef struct ThruDvd ThruDvd;
+#define pthread_mutex_t int
+#define PTHREAD_MUTEX_INITIALIZER 0
+""" + section(src, "#define DVD_MAX_TITLES", "static void quiet_dvdread") + section(src, "static int has_menu_entries", "    DvdTitle *t = &d->titles[d->selected];") + "return 0;\n}\n"
+
+
+def menus():
+    """The headset's menu navigation as it is. It runs on one thread here, and gives up its turn after a moment."""
+    dvd = safe(ROOT/CORE).read_text(encoding="utf8")
+    bd = safe(ROOT/BD_CORE).read_text(encoding="utf8")
+    clip = "static const BLURAY_CLIP_INFO *reference_clip(const BLURAY_TITLE_INFO *title)\n"
+    shared = section(bd, "#define MENU_PLANE_MAX", "static int menu_header(")
+    if shared.count("static int menu_read(") != 1:
+        raise ValueError("Review the Blu-ray menu reader")
+    return """
+#include <inttypes.h>
+#include <errno.h>
+#include <windows.h>
+#include <libbluray/keys.h>
+#include <libbluray/overlay.h>
+#define AVERROR(e) (-1000-(e))
+#define AVERROR_EOF -4
+#define AV_LOG_VERBOSE 0
+#define AV_LOG_WARNING 0
+#define av_log(...) ((void)0)
+#define pthread_mutex_lock(m) ((void)0)
+#define pthread_mutex_unlock(m) ((void)0)
+#define FFMIN(a,b) ((a)<(b)?(a):(b))
+#define FFMAX(a,b) ((a)>(b)?(a):(b))
+#define av_clip(v,a,b) ((v)<(a)?(a):(v)>(b)?(b):(v))
+#define av_clip_uint8(v) av_clip(v,0,255)
+#define AV_RB16(p) ((unsigned)((const uint8_t*)(p))[0]<<8|((const uint8_t*)(p))[1])
+#define AV_RB24(p) (AV_RB16(p)<<8|((const uint8_t*)(p))[2])
+#define av_malloc malloc
+#define av_mallocz(n) calloc(1,n)
+#define av_calloc calloc
+#define av_realloc realloc
+#define av_free free
+#define av_freep(p) (free(*(void**)(p)),*(void**)(p)=NULL)
+#define av_usleep(us) Sleep(5)
+static int64_t av_gettime_relative(void) {
+    LARGE_INTEGER now,rate;
+    QueryPerformanceCounter(&now);QueryPerformanceFrequency(&rate);
+    return (int64_t)((double)now.QuadPart*1000000.0/(double)rate.QuadPart);
+}
+static int64_t menu_turn_ends;
+static void menu_deadline(void) {menu_turn_ends=av_gettime_relative()+15000;}
+#undef ff_check_interrupt
+#define ff_check_interrupt(p) (av_gettime_relative()>menu_turn_ends)
+""" + section(dvd, "static int nibble(", "static void title_track_choices(") + """
+/* The tracks of a title are told apart by their ids in the stream. */
+static void title_track_choices(ThruDvd *d,int title,int *audio,int *subtitle) {
+    static const int first[8]={0x80,-1,0x1c0,0x1c0,0xa0,-1,0x88,-1};
+    *audio=-1;*subtitle=-2;
+    const int physical=dvdnav_get_active_audio_stream(d->nav),spu=dvdnav_get_active_spu_stream(d->nav);
+    const int logical=physical<0?-1:dvdnav_get_audio_logical_stream(d->nav,physical);
+    audio_attr_t attr={0};
+    if(logical>=0 && dvdnav_get_audio_attr(d->nav,logical,&attr)==DVDNAV_STATUS_OK && first[attr.audio_format&7]>=0)
+        *audio=first[attr.audio_format&7]+physical;
+    if(spu>=0 && !(spu&0x80))*subtitle=0x20+(spu&31);
+}
+""" + section(dvd, "static void menu_location(", "static void menu_transport_close(") + \
+        dvd[dvd.index("int thru_dvd_menu_state("):] + """
+typedef struct BdMvc {
+    AVFormatContext *outer;
+    BLURAY *disc;
+    BLURAY_TITLE_INFO *menu_title;
+    uint8_t *replay;
+    int replay_size, replay_pos, replay_overflow;
+    int menu_probing, menu_started, menu_called, menu_bdj, menu_restarts, menu_top_reached;
+    uint32_t menu_last_still;
+    int64_t still_until, menu_probe_started;
+} BdMvc;
+""" + section(bd, clip+"{", "static const BLURAY_CLIP_INFO *mvc_reference(const BLURAY_TITLE_INFO *title)\n{") + \
+        shared.replace("static int menu_read(", "static int bd_menu_read(") + \
+        section(bd, "/* Private application API for the playing menu session. */", "/* The inner MPEG-TS demuxer associates")
 
 
 def generate(root, work, name, version):
@@ -115,6 +186,8 @@ def build(out):
     paths = [work,work/"dvdread",work/"dvdnav",libraries["dvdread"]/"src",libraries["dvdnav"]/"src",
              libraries["dvdnav"]/"msvc/include",libraries["dvdread"]/"msvc/include"]
     (work/"scan.h").write_text(header(),encoding="utf8")
+    (work/"disc_shared.h").write_text(menus(),encoding="utf8")
+    shutil.copyfile(safe(ROOT/MENU),work/"disc_menu.h")
     objects = [str(p) for name in libraries for p in (work/name).glob("*.obj")]
     includes,libs,bd_sources = bluray.build(work,env)
     paths.extend(includes)

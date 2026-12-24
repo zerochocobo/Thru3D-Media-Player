@@ -137,6 +137,13 @@ func _exit_tree() -> void:
 	if Pinyin.loader != null: Pinyin.load_lexicon()
 	close(false)
 
+# A projected desktop can be beyond the ordinary idle beam's five metres.
+# Reach the picture without extending the keyboard's own picking distance.
+func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool, hit: bool) -> void:
+	if valid and not hit and key_layout and miss_points.get(hand) is Vector3:
+		endpoint = miss_points[hand]
+	super(hand, origin, endpoint, valid, hit)
+
 func has_pointer_capture() -> bool: return not _repeat_hand.is_empty() or not title_move.capture.is_empty()
 
 func composition_root() -> Node3D: return self
