@@ -84,7 +84,7 @@ func _run() -> void:
 	root.add_child(props)
 	props.setup(null)
 	props.add(file, Budget.HIGH, head)
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.items.size() == 1, "The model arrives (%s)" % props.error)
 	if props.items.is_empty(): return _finish()
 	var item: Dictionary = props.items[0]

@@ -16,7 +16,8 @@ var validate := Callable()
 var kind := ""
 
 static func eligible(item: Dictionary) -> bool:
-	return item.get("kind") in ["video","image"] and str(item.get("uri","")).get_slice("://",0) in ["file","smb"] and str(item.get("uri","")).contains("://")
+	return item.get("kind") in ["video","image"] and str(item.get("uri","")).get_slice("://",0) in ["file","smb"] and str(item.get("uri","")).contains("://") \
+		and str(item.uri).get_extension().to_lower()!="strm"
 
 static func _picture(file: String) -> Dictionary:
 	if FileAccess.get_size(file)>64*1024*1024: return {}

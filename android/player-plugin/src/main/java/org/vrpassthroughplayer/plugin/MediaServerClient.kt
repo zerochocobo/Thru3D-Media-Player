@@ -26,6 +26,9 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail, serverMessage)
     fun withMessage(message: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, serverDetail, message)
 }
+/** A user may play only so many films at once on this server, and it counts that many now. */
+internal fun tooManyStreams(error: MediaServerFailure): Boolean =
+    error.code == NO_ORIGINAL && error.serverDetail.startsWith("error=RateLimitExceeded ")
 /** What a 403 said in words a person can read: a short plain-text body, or the message of a small JSON one.
  * A web page (a proxy's block page) or anything long says nothing to show. One line, at most 160 characters. */
 internal fun refusalMessage(type: String, body: String): String {

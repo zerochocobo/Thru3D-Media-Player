@@ -156,6 +156,21 @@ func _immersive_layers(origin: XROrigin3D) -> void:
 			video.subtitle_eye = eye
 			var extras: Array = video._subtitle_layer_extras(origin)
 			check(extras.size() == 1 and extras[0].values[1] == eye, "VR subtitle layer follows the physical eye despite swapped views")
+		video.subtitle_eye = 0
+		video.subtitle_size = 2.0
+		var reference := PackedFloat32Array()
+		for cue in ["短句", "自动换行".repeat(20), "短句", "第一行\n".repeat(9) + "末行", "短句"]:
+			video.caption.text = cue
+			video._place_caption()
+			video._subtitle_layer_version = video.projected_subtitles.version
+			var layers: Array = video._subtitle_layer_extras(origin)
+			video._sync_subtitle_surface()
+			check(layers.size() == 1 and layers[0].values[1] == 0 and video.caption.layers == 0
+				and not video._subtitle_surface.visible, "One shared VR quad without a second eye-buffer caption")
+			if layers.size() != 1: continue
+			if reference.is_empty(): reference = layers[0].values
+			check(layers[0].values == reference, "Changing line count preserves the entire OpenXR quad including pose and size")
+	video.subtitle_eye = 2
 	video.viewing_eye = 1
 	check(video.effective_subtitle_eye() == 0 and video.subtitle_eye == 2, "Duplicating a movie view restores binocular text without erasing the preference")
 	video.free()

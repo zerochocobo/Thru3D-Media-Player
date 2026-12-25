@@ -99,4 +99,29 @@ class WebBrowserDownloadsTest {
         assertFalse(downloads.start("https://a.test/extra.bin", emptyMap(), blocked()))
         gate.countDown(); downloads.close()
     }
+
+    @Test fun privateDownloadsLeaveTheListWithTheirWindowAndTheFilesStay() {
+        val folder = Files.createTempDirectory("downloads").toFile()
+        val gate = CountDownLatch(1)
+        val done = CountDownLatch(3)
+        lateinit var downloads: WebBrowserDownloads
+        downloads = WebBrowserDownloads(FolderSink(folder)) {}
+        fun save(name: String, incognito: Boolean, wait: Boolean = false) = downloads.start("https://site.test/$name", emptyMap(), object : InputStream() {
+            private var sent = 0
+            override fun read(): Int { if (wait) gate.await(5, TimeUnit.SECONDS); return if (sent++ == 0) 65 else -1 }
+            override fun close() = done.countDown()
+        }, incognito = incognito)
+        fun until(check: () -> Boolean) { val end = System.nanoTime() + 5_000_000_000L; while (!check() && System.nanoTime() < end) Thread.sleep(5); assertTrue(check()) }
+        fun listed() = downloads.snapshot().let { list -> (0 until list.length()).map { list.getJSONObject(it) } }
+        assertTrue(save("open.bin", false)); assertTrue(save("secret.bin", true))
+        until { downloads.running() == 0 }
+        assertTrue(save("slow.bin", true, wait = true))
+        assertEquals(listOf(true, true, false), listed().map { it.getBoolean("private") })
+        downloads.forgetPrivate()
+        assertEquals(listOf("open.bin"), listed().map { it.getString("name") })
+        gate.countDown(); until { downloads.running() == 0 }
+        assertEquals(listOf("open.bin"), listed().map { it.getString("name") })
+        assertEquals(setOf("open.bin", "secret.bin", "slow.bin"), folder.list()!!.toSet())
+        downloads.close()
+    }
 }

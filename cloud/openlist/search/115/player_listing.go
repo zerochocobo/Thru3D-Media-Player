@@ -446,7 +446,7 @@ func (d *Player115) PlayerPlaybackTarget(ctx context.Context, p, id string) (mod
 		return a == b || norm.NFC.String(html.UnescapeString(a)) == norm.NFC.String(html.UnescapeString(b))
 	}
 	if !equal(parent, path.Dir(p)) || !equal(f.Name, path.Base(p)) {
-		return nil, errors.New("cloud file changed")
+		return nil, fmt.Errorf("cloud file changed: %w", errs.ObjectNotFound)
 	}
 	f.Name = path.Base(p)
 	return f, ctx.Err()

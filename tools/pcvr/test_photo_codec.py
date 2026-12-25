@@ -12,7 +12,7 @@ import zlib
 import photo_codec
 from isolation import ROOT, safe
 
-OPEN, NEXT, RESET, FIT, HEIF = 1, 2, 3, 4, 5
+OPEN, NEXT, RESET, FIT, HEIF, PACK = 1, 2, 3, 4, 5, 6
 # One 64x64 HEVC picture each, made with x265: red, green, blue, yellow. They share their settings.
 HVCC = base64.b64decode("AQQIAAAAn6gAAAAAHvAA/P34+AAADwOgAAEAF0ABDAH//wQIAAADAJ+oAAADAAAeugJAoQABACpCAQEECAAAAwCfqAAAAwAAHqAggQWW6kky"
                         "vAW4EBAwIAAAAwAgAAADACGiAAEAB0QBwXKwIkA=")
@@ -66,10 +66,10 @@ def gif(width, height, frames, delay, loops):
     return out + b";"
 
 
-def png(width, height, rows, extra=b""):
+def png(width, height, rows, extra=b"", alpha=False):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + extra
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0)) + extra
             + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
 
 
@@ -215,6 +215,43 @@ def check_large(program):
         assert code == 1 and struct.unpack("<ii", body[:8]) == (1500, 1000)
 
 
+def texel(data, width, x, y):
+    """One pixel of a BC7 level that only uses mode 6."""
+    block = int.from_bytes(data[(y // 4 * ((width + 3) // 4) + x // 4) * 16:][:16], "little")
+    assert block & 127 == 64
+    at = y % 4 * 4 + x % 4
+    place = block >> 65 & 7 if at == 0 else block >> (64 + at * 4) & 15
+    weight = (0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64)[place]
+    ends = [[(block >> (7 + c * 14 + e * 7) & 127) * 2 + (block >> (63 + e) & 1) for c in range(4)] for e in (0, 1)]
+    return tuple((a * (64 - weight) + b * weight + 32) >> 6 for a, b in zip(*ends))
+
+
+def check_pack(program):
+    """As a graphics card keeps it: every level is there, and shows the picture."""
+    width, height = 1027, 514
+    color = lambda x, y: (x * 255 // width, y * 255 // height, 255 if x // 64 % 2 else 30)
+    rows = b"".join(b"\0" + b"".join(bytes(color(x, y)) for x in range(width)) for y in range(height))
+    with Codec(program) as codec:
+        code, body = codec.call(PACK, struct.pack("<II", 16384, 1 << 28) + png(width, height, rows))
+        assert code == 1 and struct.unpack("<iii", body[:12]) == (width, height, 11)
+        at, w, h, scale = 16, width, height, 1
+        for level in range(11):
+            data = body[at:at + (w + 3) // 4 * ((h + 3) // 4) * 16]
+            for x, y in [(1, 1), (w // 2, h // 3), (w - 1, h - 1)] if level < 4 else [(0, 0)]:
+                r, g, b, a = texel(data, w, x, y)
+                want = color(min(x * scale + scale // 2, width - 1), min(y * scale + scale // 2, height - 1))
+                assert a == 255 and (level > 3 or abs(r - want[0]) < 9 and abs(g - want[1]) < 9 and abs(b - want[2]) < 60), (level, x, y, (r, g, b), want)
+            at += len(data)
+            w, h, scale = max(1, w // 2), max(1, h // 2), scale * 2
+        assert at == len(body)
+        code, body = codec.call(PACK, struct.pack("<II", 512, 1 << 28) + png(width, height, rows))
+        assert code == 1 and struct.unpack("<iii", body[:12]) == (512, 256, 10)
+        assert codec.call(PACK, struct.pack("<II", 16384, 1 << 28) + b"not a picture at all")[0] == 3
+        clear = bytearray(png(64, 64, (b"\0" + b"\x40\x50\x60\xff" * 64) * 63 + b"\0" + b"\x40\x50\x60\xff" * 63 + b"\x40\x50\x60\x80", alpha=True))
+        assert codec.call(PACK, struct.pack("<II", 16384, 1 << 28) + clear)[0] == 3 # the room shows through it
+        assert codec.call(PACK, struct.pack("<II", 16384, (1 << 28) + 4) + png(width, height, rows))[0] == 3
+
+
 def check_samples(program, folder):
     kinds = {"AVIF": 1, "WEBP": 2, "GIF": 3, "APNG": 4, "RAW": 5}
     known = folder / "samples-20261011.json"
@@ -263,7 +300,7 @@ if __name__ == "__main__":
             photo_codec.build(Path(temporary))
             ffmpeg_runtime.install(Path(temporary), set(ffmpeg_runtime.FILES))
             program = Path(temporary) / photo_codec.PROGRAM
-        for case in (check_moving, check_damage, check_large, check_heif):
+        for case in (check_moving, check_damage, check_large, check_pack, check_heif):
             case(program)
             print("PASS", case.__name__)
         if args.samples:

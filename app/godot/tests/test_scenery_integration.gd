@@ -323,7 +323,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory)
 	var config:=ConfigFile.new(); config.set_value("appearance","background","dark"); config.set_value("ui","language","zh")
 	var modern := OS.get_cmdline_user_args().has("modern")
-	if modern: config.set_value("ui","layout","modern")
+	config.set_value("ui", "layout", "modern" if modern else "classic")
 	var settings_path:=directory.path_join("settings.cfg"); config.save(settings_path)
 	var main:=Main.new(); main.settings_path=settings_path; root.add_child(main)
 	await process_frame

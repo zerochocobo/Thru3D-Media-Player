@@ -324,7 +324,7 @@ func run() -> void:
 			app._on_menu_action(layouts[i])
 			check(video.stereo_layout() == i and video.material.get_shader_parameter("top_bottom") == (i in [2,4])
 				and video.material.get_shader_parameter("stereo_sbs") == (i != 0), layouts[i])
-		check(video.seek_absolute(1700) and video.seek_absolute(600), "seek requests")
+		check(video.seek_absolute(1700,"exact") and video.seek_absolute(600,"exact"), "seek requests")
 		limit = Time.get_ticks_msec() + 4000
 		while video.control.in_flight and Time.get_ticks_msec() < limit:
 			await process_frame
@@ -440,7 +440,7 @@ func run() -> void:
 		check(isolated._has_desktop_video() and isolated.layout_snapshot().decoded_pts_ms >= 450, "resume first frame")
 		check(isolated.stereo_sbs and isolated.geometry == 1, "automatic VR180 SBS naming")
 		if isolated._has_desktop_video():
-			check(isolated.seek_absolute(3900), "near end seek")
+			check(isolated.seek_absolute(3900,"exact"), "near end seek")
 			limit = Time.get_ticks_msec() + 3500
 			while not isolated.playback_end_ready() and Time.get_ticks_msec() < limit:
 				await process_frame

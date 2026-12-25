@@ -120,7 +120,7 @@ func run() -> void:
 			inject(receiver,source,wide,42,70+i*33)
 			await process_frame
 		check(app.video.media.frame_counter>0 and app.video.media.format.width==320,"Presented frames and rotation in main player")
-		check(not app.video.seek_absolute(200) and not app.video.set_playback_speed(2.0),"Live seek and speed unavailable")
+		check(not app.video.seek_absolute(200,"exact") and not app.video.set_playback_speed(2.0),"Live seek and speed unavailable")
 		check(app.video.set_audio_options(1,65.0,true) and app.video._desktop_player.volume_db<=-79,"Shared player mute")
 		check(app.video.set_audio_options(1,100.0,false),"Shared player unmute")
 		var live: RefCounted = app.video.listening

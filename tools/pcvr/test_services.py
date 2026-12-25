@@ -3,14 +3,28 @@ import base64
 import json
 from pathlib import Path
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
 import tempfile
+import threading
 import struct
 import subprocess
 import sys
 import unittest
+from urllib.request import Request, urlopen
 
+from disc_server import damaged_image
 import services
+
+
+def clip(units, video, kind):
+    """A Blu-ray stream of [units] groups of packets, numbered so that every one is different."""
+    def packet(pid, serial, start=False, payload=b""):
+        return bytes(4) + bytes([0x47, 64 * start | pid >> 8, pid & 255, 16 | serial & 15]) + (payload or serial.to_bytes(3, "big")).ljust(184, b"\xff")
+    tracks = b"".join(bytes([k, 0xe0 | pid >> 8, pid & 255, 0xf0, 0]) for k, pid in [(kind, video)] + [(0x83, 0x1100)] * (kind == 0x1b))
+    table = bytes([0, 2, 0xb0, 13 + len(tracks), 0, 1, 1, 0, 0, 0xf0, 1, 0xf0, 0]) + tracks + bytes(4)
+    head = [packet(0, 0, True, bytes([0, 0, 0xb0, 13, 0, 1, 1, 0, 0, 0, 1, 0xe1, 0, 0, 0, 0, 0])), packet(0x100, 0, True, table)]
+    return b"".join(head + [packet(video, i) for i in range(2, units * 32)])
 
 
 class DestinationTest(unittest.TestCase):
@@ -209,6 +223,74 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(self.ask("publish",state=dict(token=token,state="PLAYING",position_ms=500))["success"])
         self.ask("finish", token=token)
         self.assertFalse(self.ask("listen", enabled=False)["enabled"])
+
+    def film(self, **where):
+        told = self.ask("disc_image", recover=True, **where)
+        if "url" not in told: return None
+        def read(first=0, last=""):
+            with urlopen(Request(told["url"], headers={"Range": f"bytes={first}-{last}"}), timeout=20) as answer: return answer.read()
+        data = read()
+        self.assertEqual(told["size"], len(data))
+        self.assertTrue(data[len(data) // 3:len(data) // 3 + 5000] == read(len(data) // 3, len(data) // 3 + 4999))
+        return told["stereo"], data
+
+    def test_damaged_disc(self):
+        main, other = clip(90, 0x1011, 0x1b), clip(60, 0x1012, 0x20)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "film.iso")
+            def disc(data):
+                self.ask("disc_image", recover=True, path=str(Path(folder, "none.iso"))) # lets go of the last one
+                path.write_bytes(data)
+                return self.film(path=str(path))
+            for start in (True, False):
+                self.assertTrue((False, main) == disc(damaged_image(main, start=start)))
+                stereo, both = disc(damaged_image(main, other, start=start))
+                self.assertTrue(stereo)
+                self.assertEqual(0, len(both) % 6144)
+                self.assertTrue(all(both[i] == 0x47 for i in range(4, len(both), 192)))
+                # Every numbered packet of both eyes, each eye's in its order.
+                for pid, own in ((0x1011, main), (0x1012, other)):
+                    numbers = lambda data: [data[i + 8:i + 11] for i in range(0, len(data), 192) if (data[i + 5] & 31) << 8 | data[i + 6] == pid]
+                    self.assertTrue(numbers(own) == numbers(both))
+            # With its navigation in place, nothing here stands in for the disc.
+            whole = bytearray(damaged_image(main))
+            for i, name in enumerate((b"INDX0200", b"MOBJ0200", b"MPLS0200", b"HDMV0200")): whole[(688 + i) * 2048:(688 + i) * 2048 + 8] = name
+            self.assertIsNone(disc(bytes(whole)))
+            self.assertIsNone(disc(bytes(3 << 20)))
+            # An encrypted one, of whose units only the first 16 bytes can be read.
+            locked = bytes(v if i % 6144 < 16 else v ^ i * 37 & 255 for i, v in enumerate(main))
+            self.assertIsNone(disc(damaged_image(locked)))
+            self.ask("disc_image", recover=True, path=str(Path(folder, "none.iso")))
+
+    def test_damaged_disc_on_a_server(self):
+        main = clip(90, 0x1011, 0x1b)
+        image = damaged_image(main, start=False)
+        seen = []
+        class Files(BaseHTTPRequestHandler):
+            def log_message(self, *_args): pass
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("X-Login")))
+                first, last = (int(v) if v else len(image) - 1 for v in self.headers["Range"][6:].split("-"))
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {first}-{last}/{len(image)}")
+                self.send_header("Content-Length", str(last - first + 1))
+                self.end_headers()
+                # Every third answer breaks off.
+                try: self.wfile.write(image[first:last + 1][:9000 if len(seen) % 3 == 0 else None])
+                except OSError: pass
+                self.close_connection = True
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Files)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        where = dict(size=len(image), headers="X-Login: fixture\r\n")
+        self.assertTrue((False, main) == self.film(url=f"http://127.0.0.1:{port}/film.iso", **where))
+        self.assertEqual({("/film.iso", "fixture")}, set(seen))
+        seen.clear()
+        # Through the player's proxy: no one else knows this name.
+        self.assertTrue((False, main) == self.film(url="http://disc.invalid/film.iso", route=f"127.0.0.1:{port}", **where))
+        self.assertEqual({("http://disc.invalid/film.iso", "fixture")}, set(seen))
 
     def test_token_owner(self):
         a = dict(provider="emby", id="a"*32, username="demo", host="127.0.0.1", port="1")

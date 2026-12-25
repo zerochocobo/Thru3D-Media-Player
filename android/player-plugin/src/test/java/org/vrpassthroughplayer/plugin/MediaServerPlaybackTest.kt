@@ -151,6 +151,38 @@ class MediaServerPlaybackTest {
         }
     }
 
+    @Test fun aReopenWaitsUntilTheServerHasHeardOfTheStop() {
+        val stopReached = CountDownLatch(1); val answer = CountDownLatch(1)
+        val sent = CopyOnWriteArrayList<String>()
+        MediaServerPlaybackReporter({ true }, send = { _, p, _ ->
+            if (p.endsWith("Stopped")) { stopReached.countDown(); answer.await(5, TimeUnit.SECONDS) }
+            sent += p
+        }).use { reporter ->
+            assertTrue("Nothing to wait for before the first film", reporter.awaitStopped("server", 0))
+            reporter.observe("1", account(), context, state()); reporter.awaitIdle()
+            assertTrue("A film still playing is not waited for", reporter.awaitStopped("server", 0))
+            reporter.stop("1")
+            assertTrue(stopReached.await(5, TimeUnit.SECONDS))
+            assertTrue("Another server has nothing to say about it", reporter.awaitStopped("elsewhere", 0))
+            assertFalse("A slow server is waited for only so long", reporter.awaitStopped("server", 30))
+            val waited = java.util.concurrent.FutureTask { reporter.awaitStopped("server", 5000) }
+            Thread(waited).apply { isDaemon = true }.start()
+            answer.countDown()
+            assertTrue(waited.get(5, TimeUnit.SECONDS))
+            assertEquals("Sessions/Playing/Stopped", sent.last())
+        }
+    }
+
+    @Test fun aStopTheServerDidNotTakeStillEndsTheWait() {
+        MediaServerPlaybackReporter({ true }, send = { _, p, _ ->
+            if (p.endsWith("Stopped")) throw MediaServerFailure("Server unavailable")
+        }).use { reporter ->
+            reporter.observe("1", account(), context, state()); reporter.awaitIdle()
+            reporter.stop("1")
+            assertTrue(reporter.awaitStopped("server", 5000))
+        }
+    }
+
     @Test fun transportFailuresDoNotRetryStartsOrBlockStateAndPauseUsesLastClock() {
         val sent = CopyOnWriteArrayList<Sent>()
         MediaServerPlaybackReporter({ true }, send = { a, p, b ->

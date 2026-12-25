@@ -3,8 +3,8 @@ extends RefCounted
 ## The key samples the file's content, so the same model from another share reuses the entry.
 ## 2: Unity surfaces read the screen light from global uniforms. 3: no imported lights on any tier.
 ## 6: a scene's own lights kept, rescaled. 7: Unity surfaces work out realtime lights.
-## 8: fewer lights per tier.
-const VERSION := 8
+## 8: fewer lights per tier. 9: glTF and FBX surfaces keep metal, gloss, normals, glass and bakes (scene_surface.gd).
+const VERSION := 9
 const ROOT := "user://scene_import"
 const META := "scene_import"
 const SAMPLE_BYTES := 1024 * 1024

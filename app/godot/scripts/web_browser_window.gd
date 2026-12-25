@@ -32,7 +32,7 @@ const WEB := 986020
 const RESIZE := 986031
 const RESIZE_RIGHT := 986032
 const RESIZE_BOTTOM := 986033
-const PROJECTION_RESIZE := 986037
+const PROJECTION_RESIZE := 986043
 const Corners := preload("res://scripts/projection_corners.gd")
 var projection_scale := 1.0
 var _corners := Corners.new()
@@ -1009,6 +1009,8 @@ func _draw_depth_settings() -> void:
 	page_fields.append(["Offer to save passwords", {"key": "web_login_offer", "value": bool(browser.data.get("login_offer", true)), "switch": true,
 		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
 		"hint": "After you sign in, ask whether to save the password. Saved passwords fill in on your next visit."}])
+	if browser.sites.available():
+		page_fields.append(["Website data", {"key": "web_site_data", "hint": "Cookies, sign-ins and stored files of each website"}])
 	const PAD := 0.05
 	const TITLE_H := 0.10
 	const TABS_H := 0.10
@@ -1060,7 +1062,11 @@ func _draw_depth_settings() -> void:
 			_button(browser.prompts.MANAGE, I18n.t("Saved · %d") % saved, Vector2(control_x + 0.11, y), Vector2(0.22, 0.055))
 			_tips[browser.prompts.MANAGE] = I18n.t("Saved passwords")
 			_buttons.back().node.position.z += 0.038; _depth_overlay_priority(_buttons.back().node)
-		_settings_field(row, control_x, y, control_w)
+		if row.key == "web_site_data":
+			_button(browser.sites.OPEN, I18n.t("Manage"), Vector2(control_x + control_w - 0.11, y), Vector2(0.22, 0.055))
+			_tips[browser.sites.OPEN] = I18n.t(row.hint)
+			_buttons.back().node.position.z += 0.038; _depth_overlay_priority(_buttons.back().node)
+		else: _settings_field(row, control_x, y, control_w)
 		y -= SETTINGS_PITCH
 		if row.key == "web_clarity" and pending > 0.0:
 			var note := _label(I18n.t("Restart to apply"), Vector3(control_x + control_w, y + SETTINGS_PITCH / 2 - 0.004, 0.04), 14)
@@ -1262,7 +1268,7 @@ func draw_frame_panels() -> void:
 		# The flat side and bottom strips cannot follow a bent page: it goes without them.
 		if bent and bounds != header: continue
 		var centre: Vector2 = bounds.get_center()
-		var panel := _quad(bounds.size, Vector3(centre.x, centre.y, 0), PANEL, 10)
+		var panel := _quad(bounds.size, Vector3(centre.x, centre.y, 0), UiTheme.private_tint(PANEL) if browser.is_private(window_id) else PANEL, 10)
 		panel.material_override.set_shader_parameter("corner_radius", 0.004)
 		add_child(panel); _decorations.append(panel); _pointer_panels.append(panel)
 		if bounds == header:

@@ -2,6 +2,7 @@ extends Node3D
 ## Dedicated account slot; same provider and acknowledged Surface lifetime as the browser.
 const AppTeardown := preload("res://scripts/app_teardown.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
+const LayerLook := preload("res://scripts/layer_picture_look.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
 const BrowserSurface := preload("res://scripts/web_browser_surface.gd")
 const ATTACH_TIMEOUT_MS := 3000
@@ -21,6 +22,8 @@ var retry_at := 0
 var status := ""
 var _keyboard_mode := -1
 var _keyboard_seen := 0
+var _look := LayerLook.new("signin")
+var _look_source := LayerLook.Page.new(self)
 
 func configure(menu: Node) -> void: target = weakref(menu)
 static func pixel_size(info: Dictionary) -> Vector2i:
@@ -73,10 +76,10 @@ func _process(_delta: float) -> void:
 	var desired := pixel_size(info)
 	var next_id := str(info.surface_id)
 	var recreate: bool = int(info.get("generation", 0)) == generation and info.get("needs_surface", false)
-	if layer and (identity != next_id or pixels != desired or recreate or (Layer.api and layer.session != Layer.api.get_session())):
+	var page := Page.needed(5)
+	if layer and (identity != next_id or pixels != desired or recreate or (layer is Page) != page or (layer is Layer and layer.stale()) or (Layer.api and layer.session != Layer.api.get_session())):
 		if not _release(): return
 	if not layer:
-		var page := Page.needed()
 		layer = Page.new() if page else Layer.new(); pixels = desired; identity = next_id
 		if not layer.create(5, pixels):
 			layer = null; status = "surface_unavailable"; retry_at = Time.get_ticks_msec() + 1000; return
@@ -110,6 +113,7 @@ func _present(menu: Node3D, panel: RefCounted) -> void:
 	# OpenXR takes an orthonormal pose and explicit metres, unlike the local hit quad.
 	var size := rect.size * Vector2(global_basis.x.length(), global_basis.y.length())
 	hole.visible = layer.present(global_transform, size, panel.web_focus)
+	if not layer is Page: _look.tick(Time.get_ticks_msec(), layer.get_instance_id(), hole.visible, _look_source)
 
 ## Generic OpenXR runtimes (QIYU) may not show the system IME in VR: as in the browser
 ## (web_browser_panel.gd), the player's keyboard types into the focused login field.

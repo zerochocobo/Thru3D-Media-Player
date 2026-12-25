@@ -22,6 +22,10 @@ var eye := 0.0
 var quality := 1.25
 var focus := false
 var full_detail := false
+var distance_lod := false
+var balanced := false
+var _last_balanced := false
+var _last_distance := false
 var _last_focus := false
 var _task := -1
 var _front := PackedByteArray()
@@ -100,7 +104,7 @@ func update(viewport: Viewport, head: Transform3D, model: Transform3D, budget: i
 	_lens(viewport)
 	var relative := head.orthonormalized().inverse() * model
 	var lens := Vector4(tangents.x, tangents.y, eye, focal)
-	if _last_focus == focus and _last_budget == budget and is_equal_approx(quality, _last_quality) and _last_lens.is_equal_approx(lens):
+	if _last_distance == distance_lod and _last_balanced == balanced and _last_focus == focus and _last_budget == budget and is_equal_approx(quality, _last_quality) and _last_lens.is_equal_approx(lens):
 		var centre := relative * _centre
 		var delta := clampf(centre.length() * .012, .005, .04)
 		var old := _last.basis
@@ -113,6 +117,8 @@ func update(viewport: Viewport, head: Transform3D, model: Transform3D, budget: i
 	_last_budget = budget
 	_last_quality = quality
 	_last_focus = focus
+	_last_distance = distance_lod
+	_last_balanced = balanced
 	var row := relative.basis.transposed()
 	var pos := relative.origin
 	var params := PackedFloat32Array([row.x.x,row.x.y,row.x.z, row.y.x,row.y.y,row.y.z,
@@ -122,14 +128,15 @@ func update(viewport: Viewport, head: Transform3D, model: Transform3D, budget: i
 		params[16] = 100.0
 		params.append(2.0)
 	elif focus: params.append(1.0)
-	_task = WorkerThreadPool.add_task(_run.bind(params.to_byte_array(), budget), false, "Gaussian visibility")
+	_task = WorkerThreadPool.add_task(_run.bind(params.to_byte_array(), budget, full_detail and distance_lod, balanced), false, "Gaussian visibility")
 
-func _run(params: PackedByteArray, budget: int) -> void:
+func _run(params: PackedByteArray, budget: int, distance_policy := false, intermediate := false) -> void:
 	var start := Time.get_ticks_usec()
 	# The depth bins and sort scratch belong to the shared cloud. Only
 	# workers ever wait here. Each copy owns its returned order.
 	_selection_lock.lock()
-	_back = cloud.call(&"select_visible", params, budget)
+	var method := &"viewer_balanced" if intermediate else &"viewer_distance"
+	_back = cloud.call(method if distance_policy else &"select_visible", params, budget)
 	_stats = cloud.call(&"metrics").to_float32_array()
 	_selection_lock.unlock()
 	# The current GPU order can survive an invisible interval. Compare on

@@ -152,6 +152,10 @@ func _ready() -> void:
 	var menu: Node = target.get_ref()
 	if menu: menu.set_meta("menu_browser_layer", true)
 
+const LayerLook := preload("res://scripts/layer_picture_look.gd")
+var _look := LayerLook.new("page")
+var _look_source := LayerLook.Page.new(self)
+
 ## Where the depth model ran when the layer's effect started (web_browser_panel.gd depth_backend): the
 ## effect keeps its model, so a changed setting makes a new layer.
 var _layer_backend := ""
@@ -174,7 +178,9 @@ func _create_layer() -> void:
 	var enhance := menu != null and _processed_2d(menu, convert)
 	_layer_edge_limit = effect_edge_limit(menu.browser.low_end, menu.depth.enabled, _package_kind) if convert else 0
 	if not layer.create(window_id, pixels, convert, crop, _layer_edge_limit, matte, enhance):
-		if convert and menu:
+		# The copied way was refused just now: the next attempt draws the page in the eye buffers.
+		if not page and layer.copied and Page.needed(): pass
+		elif convert and menu:
 			menu.depth.enabled = false; menu.depth.matte = false; menu.depth.error = "3D unavailable"; menu.refresh(); menu.browser.effects_changed.emit()
 		elif enhance: menu.picture_failed = true
 		status = "surface_unavailable"; layer = null; return
@@ -295,7 +301,7 @@ func _process(_delta: float) -> void:
 	var enhance := _processed_2d(menu, conversion)
 	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or resize_pair or (conversion and layer.source_crop != menu.focus_crop())
 			or (conversion and menu.depth.enabled and _layer_backend != menu.browser.depth_backend)
-			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu)):
+			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu) or (layer is Layer and layer.stale())):
 		if attached:
 			if not _release_for_transition(): status="surface_switch_pending";return
 		if not layer.destroy(true): status = "surface_switch_pending"; return
@@ -385,6 +391,7 @@ func _process(_delta: float) -> void:
 		_quad = layout.size
 		_shape_hole(layout.size, shape)
 		hole.visible = ready
+		if not layer is Page: _look.tick(Time.get_ticks_msec(), layer.get_instance_id(), ready, _look_source)
 	else:
 		layer.hide(); hole.visible = false
 
@@ -393,7 +400,7 @@ func _process(_delta: float) -> void:
 func _trail_layer(menu: Node3D) -> void:
 	if Time.get_ticks_msec() < _trail_at: return
 	_trail_at = Time.get_ticks_msec() + 500
-	var path := "none" if not layer else ("eye" if layer is Page else "xr")
+	var path := "none" if not layer else ("eye" if layer is Page else "copy" if layer.copied else "xr")
 	var submitted := false
 	if layer is Page: submitted = hole.visible
 	elif layer and Layer.provider: submitted = Layer.provider.entries.has(window_id)

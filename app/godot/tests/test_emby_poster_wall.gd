@@ -68,6 +68,8 @@ func _run() -> void:
 	var start := card_ray(menu, Gallery.LIBRARY); var moved := card_ray(menu, Gallery.LIBRARY, -0.26)
 	check(menu.press_pointer("left_hand", start[0], start[1], true), "library ray press captured")
 	menu.update_pointer("left_hand", moved[0], moved[1], true)
+	# As in test_emby_home_history, hold the ray still past the 80 ms fling window.
+	b.gallery.home_page.capture.at = Time.get_ticks_msec() - 100
 	menu.release_pointer("left_hand", moved[0], moved[1], true)
 	check(b.gallery.library_start == 1 and b.pending.is_empty(), "horizontal drag scrolls without opening the released card")
 	b.gallery.action(Gallery.LIBRARY + 4)

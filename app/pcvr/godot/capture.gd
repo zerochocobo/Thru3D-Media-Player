@@ -50,6 +50,8 @@ func original_capture_request(json: String) -> int:
 	var picture: bool = req.kind=="screenshot"
 	if live:
 		if int(req.session_id)!=owner.media.session_id: return 0
+		# The recorder reads the film alone, not the sound beside it.
+		if int(owner.media.playback.details.get("audio_track_id",0))>=preload("res://pcvr/sidecars.gd").SOUND: return 0
 		req.audio_index = int(owner.media.playback.details.get("audio_track_id",0))-1
 	seq += 1
 	var job := {"request":req,"picture":picture,"path":path,"stamp":stamp,"live":live,

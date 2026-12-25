@@ -146,6 +146,10 @@ func read_comments(path: String,session: int) -> void:
 	if path.is_empty() or path.begins_with("//"): return
 	if _xml.begin({"op":"sidecar","path":path}): _segment_session = session
 
+func take_comments(bytes: PackedByteArray,session: int) -> void:
+	close_comments()
+	if not bytes.is_empty() and _xml.begin({"op":"sidecar","bytes":Marshalls.raw_to_base64(bytes)}): _segment_session = session
+
 func comments_ready(session: int) -> bool:
 	if not _xml.thread: return false
 	var result: Variant = _xml.poll()
@@ -444,6 +448,8 @@ func local_thumbnail_abandon(id: int) -> void: _thumbnails.cancel(id)
 func local_thumbnail_cancel(id: int) -> void: _thumbnails.cancel(id)
 
 var pc_web := preload("res://pcvr/web.gd").new()
+var pc_windows := preload("res://pcvr/web_windows.gd").new(self)
+var _web_page: RefCounted # the window whose video goes to the player
 # Only the short-lived handle is exposed to common history, UI and logs.
 var _web_ticket := ""
 var _web_stream := ""
@@ -454,14 +460,17 @@ var _web_sequence := 0
 var _web_extra := {}
 var _web_projection := {}
 var _site_pause := 0 # the page the adapters hold, by its pause token
+var _site_page: RefCounted
 
 func web_video_resolve_beta(address: String) -> int:
-	return web_video_resolve_selected(address,"") if pc_web.sites.live(pc_web.state) else _web_video_file(address)
+	var web: RefCounted = pc_windows.current()
+	return web_video_resolve_selected(address,"") if web.sites.live(web.state) else _web_video_file(address)
 
 func web_video_resolve_selected(address: String,selection: String) -> int:
 	_web_sequence += 1
 	_web_result = {}
-	pc_web.sites.resolve(_web_sequence,address,selection)
+	_web_page = pc_windows.current()
+	_web_page.sites.resolve(_web_sequence,address,selection)
 	return _web_sequence
 
 func web_video_projection(uri: String) -> String:
@@ -470,23 +479,27 @@ func web_video_projection(uri: String) -> String:
 ## An address to a file plays as it is. Any other goes to the extractor for that page.
 func web_video_resolve(address: String) -> int:
 	address = address.strip_edges()
-	var shown: bool = pc_web.active and address==pc_web.state.get("url")
-	if (shown and pc_web.plain and not pc_web.state.get("native_supported",false)) or _web_file(address): return _web_video_file(address)
+	var web: RefCounted = pc_windows.current()
+	var shown: bool = web.active and address==web.state.get("url")
+	if (shown and web.plain and not web.state.get("native_supported",false)) or _web_file(address): return _web_video_file(address)
 	_web_sequence += 1
 	_web_result = {}
-	pc_web.sites.resolve_page(_web_sequence,address,pc_web.enqueue if pc_web.active else Callable())
+	_web_page = web
+	web.sites.resolve_page(_web_sequence,address,web.enqueue if web.active else Callable())
 	return _web_sequence
 
 static func _web_file(address: String) -> bool:
 	return address.get_slice("?",0).get_slice("#",0).get_extension().to_lower() in VIDEO_EXTENSIONS
 
 func _web_video_file(address: String) -> int:
-	pc_web.sites.cancel()
+	var web: RefCounted = pc_windows.current()
+	_web_page = web
+	web.sites.cancel()
 	_web_sequence += 1
 	_web_result = {"id":_web_sequence,"state":"error","error_code":"browser_playback_required"}
-	var page: bool = pc_web.active and address==pc_web.state.get("url") and pc_web.plain
+	var page: bool = web.active and address==web.state.get("url") and web.plain
 	if not page and not _web_file(address): return _web_sequence
-	var stream := pc_web.media if page else address
+	var stream: String = web.media if page else address
 	if stream.length()>8192 or stream.contains("\r") or stream.contains("\n") or stream.contains("\\"): return _web_sequence
 	if not stream.begins_with("https://") and not stream.begins_with("http://"): return _web_sequence
 	if stream.get_slice("/",2).is_empty() or stream.get_slice("/",2).contains("@"): return _web_sequence
@@ -494,15 +507,15 @@ func _web_video_file(address: String) -> int:
 	_web_stream = stream
 	_web_extra = {}
 	_web_projection = {}
-	var origin: String = pc_web.media_referer if page else ""
+	var origin: String = web.media_referer if page else ""
 	_web_headers = ""
 	if not origin.is_empty() and address.begins_with(origin) and not origin.contains("\r") and not origin.contains("\n"):
 		_web_headers = "Referer: "+origin+"\r\n"
-	_web_result = {"id":_web_sequence,"state":"ready","uri":_web_ticket,"title":pc_web.state.get("title","Web video") if page else "Web video"}
+	_web_result = {"id":_web_sequence,"state":"ready","uri":_web_ticket,"title":web.state.get("title","Web video") if page else "Web video"}
 	return _web_sequence
 
 func web_video_status() -> String:
-	var chosen: Dictionary = pc_web.sites.resolved
+	var chosen: Dictionary = _web_page.sites.resolved if _web_page else {}
 	if not chosen.is_empty():
 		if not chosen.has("stream"): return JSON.stringify(chosen)
 		_web_ticket = "webvideo://capture/"+Crypto.new().generate_random_bytes(16).hex_encode()
@@ -514,11 +527,11 @@ func web_video_status() -> String:
 		_web_result = chosen.merged({"uri":_web_ticket},true)
 		_web_result.erase("stream")
 		_web_result.erase("projection")
-		pc_web.sites.resolved = {}
+		_web_page.sites.resolved = {}
 	return JSON.stringify(_web_result)
 
 func web_video_cancel() -> void:
-	pc_web.sites.cancel()
+	if _web_page: _web_page.sites.cancel()
 	_web_result = {}
 	_web_ticket = ""
 	_web_stream = ""
@@ -532,58 +545,71 @@ func web_browser_library_edit(request: String) -> int:
 	return pc_web.edit(command) if command is Dictionary else -1
 
 func web_browser_status() -> String:
-	return JSON.stringify(pc_web.state)
+	return JSON.stringify(pc_windows.state())
 
 func pc_web_frame() -> Texture2D:
 	return pc_web.frame
 
 func web_browser_navigate(url: String) -> void:
-	pc_web.action("navigate",url)
+	pc_windows.navigate(url)
 
 func web_browser_action(command: String) -> void:
-	pc_web.action(command)
+	pc_windows.action(command)
 
 func web_browser_command(request: String) -> void:
 	var command = JSON.parse_string(request)
-	if command is Dictionary and command.get("action")=="close":
+	if not command is Dictionary or pc_windows.command(command): return
+	var web: RefCounted = pc_windows.target(command)
+	if not web: return
+	if command.has("window"): command.window = 1 # every host knows its own window only
+	if command.get("action")=="close":
 		command.action = "close_tab"
-	if command is Dictionary and _site_command(command): return
-	if command is Dictionary and command.get("action") in ["prompt","pause_tab","resume_tab","select","close_tab","pick_mode","element_action","copy_selection","locate_video"]:
-		pc_web.enqueue(command)
-	if command is Dictionary and command.get("action")=="bookmark":
-		pc_web.bookmark(command.get("crop"))
-	if command is Dictionary and command.get("action","") in ["close_window","new","reload","back","forward"]:
-		pc_web.action(command.action)
+	if command.get("action") in ["site_data","clear_site","clear_sites"]:
+		command.visited = pc_web.visited()
+		# Every window is a browser of its own over the same store: each clears, and reloads its pages.
+		for page in pc_windows.every():
+			if page==web or command.action!="site_data": page.enqueue(command)
+		return
+	if _site_command(command,web): return
+	if command.get("action") in ["prompt","pause_tab","resume_tab","select","close_tab","pick_mode","element_action","copy_selection","locate_video"]:
+		web.enqueue(command)
+	if command.get("action")=="bookmark":
+		web.bookmark(command.get("crop"))
+	if command.get("action","") in ["new","reload","back","forward"]:
+		web.action(command.action)
 
 ## Pausing, returning and the in-page button belong to the adapters on a site they serve.
-func _site_command(command: Dictionary) -> bool:
+func _site_command(command: Dictionary,web: RefCounted) -> bool:
 	var op := str(command.get("action",""))
 	match op:
 		"page_beta_visibility":
-			pc_web.sites.act(command)
+			web.sites.act(command)
 			return true
 		"pause_tab":
-			_site_pause = int(command.get("pause_token",0)) if pc_web.sites.live(pc_web.state) else 0
+			_site_pause = int(command.get("pause_token",0)) if web.sites.live(web.state) else 0
+			_site_page = web
 		"retain_page":
-			if command.get("hide",false): pc_web.action("hibernate")
-		"resume_retained_page": pc_web.action("resume")
+			if command.get("hide",false): pc_windows.action("hibernate")
+		"resume_retained_page": pc_windows.action("resume")
 	if op not in ["pause_tab","resume_tab","retain_page","release_retained_page","resume_retained_page"] and not op.begins_with("restore_"): return false
 	if not _site_pause or int(command.get("pause_token",0))!=_site_pause: return false
-	return pc_web.sites.act(command)
+	return _site_page.sites.act(command)
 
 func web_browser_input(command: String,text: String) -> void:
-	if command=="custom" and pc_web.accepts_input():
+	var web: RefCounted = pc_windows.current()
+	if command=="custom" and web.accepts_input():
 		var packet = JSON.parse_string(text)
 		if packet is Dictionary:
 			packet.action = "custom"
-			pc_web.enqueue(packet)
-	elif command in ["show","close"]: pc_web.action(command)
+			web.enqueue(packet)
+	elif command in ["show","close"]: web.action(command)
 
 func web_browser_window_pointer(window: int, command: String,x: float,y: float,scroll: float) -> void:
-	if window==1: web_browser_pointer(command,x,y,scroll)
+	if command in ["down","select_down","context"]: pc_windows.focus_window(window)
+	if window==pc_windows.focused: web_browser_pointer(command,x,y,scroll)
 
 func web_browser_pointer(command: String,x: float,y: float,scroll: float) -> void:
-	pc_web.enqueue({"action":"pointer","command":command,"x":x,"y":y,"scroll":scroll})
+	pc_windows.current().enqueue({"action":"pointer","command":command,"x":x,"y":y,"scroll":scroll})
 
 
 signal archive_ready(id: int,payload: String)
@@ -620,20 +646,22 @@ func archive_passwords(operation: String,value: String) -> String:
 func _process(_delta: float) -> void:
 	if not _preview._retired.is_empty(): _preview.collect()
 	_volume.pump()
-	pc_web.pump()
+	pc_windows.pump()
 
 func _input(event: InputEvent) -> void:
-	if not pc_web.accepts_input() or not pc_web.state.get("keyboard_visible",false) or not event is InputEventKey or not event.pressed: return
+	if not event is InputEventKey or not event.pressed: return
+	var web: RefCounted = pc_windows.current()
+	if not web.accepts_input() or not web.state.get("keyboard_visible",false): return
 	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed: return
 	var op := "enter" if event.keycode==KEY_ENTER else "backspace" if event.keycode==KEY_BACKSPACE else "insert"
 	if event.unicode<32 and op=="insert": return
-	pc_web.enqueue({"action":"custom","command":op,"text":String.chr(event.unicode) if op=="insert" else "",
-		"navigation":pc_web.state.navigation,"epoch":pc_web.state.keyboard_epoch})
+	web.enqueue({"action":"custom","command":op,"text":String.chr(event.unicode) if op=="insert" else "",
+		"navigation":web.state.navigation,"epoch":web.state.keyboard_epoch})
 	get_viewport().set_input_as_handled()
 
 func _exit_tree() -> void:
 	_volume.shutdown()
-	pc_web.shutdown()
+	pc_windows.shutdown()
 	comic_reader_clear()
 	_proxy_host.close()
 	_thumbnails.shutdown()

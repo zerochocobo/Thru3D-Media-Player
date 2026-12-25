@@ -38,7 +38,7 @@ func _run() -> void:
 	config.set_value("appearance", "cinema_seat", "N11")
 	config.set_value("ui", "language", "en")
 	var modern := OS.get_cmdline_user_args().has("modern")
-	if modern: config.set_value("ui", "layout", "modern")
+	config.set_value("ui", "layout", "modern" if modern else "classic")
 	config.save(output.path_join("settings.cfg"))
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(1280, 800)
@@ -319,7 +319,7 @@ func _photo_close_routes() -> void:
 	while main.cinema_environment.loading and Time.get_ticks_msec() < deadline:
 		await create_timer(.01).timeout
 	check(main._cinema_scene_active(), "Photo close fixture has a loaded cinema")
-	for route in ["comic", "comic_no_browser", "photo", "delete", "forget", "eject"]:
+	for route in ["comic", "comic_no_browser", "photo", "delete", "forget", "eject", "photo_splat"]:
 		_close_menus()
 		var comic: bool = route.begins_with("comic")
 		var uri := "comic://close-regression/0" if comic else "file:///storage/close-regression/page.png"
@@ -333,6 +333,7 @@ func _photo_close_routes() -> void:
 			"delete": main._prepare_file_delete(uri)
 			"forget": main._forget_deleted_file(uri)
 			"eject": main._release_storage_readers({"id": "/storage/close-regression", "removable": true})
+			"photo_splat": await _photo_splat_from_seat()
 			_: main._close_current_media(route != "comic_no_browser")
 		# Do not repair state from the test: the production close route must restore
 		# scenery immediately after close_image's synchronous changed callback.
@@ -345,6 +346,37 @@ func _photo_close_routes() -> void:
 		await process_frame
 		check(main._cinema_scene_active(), "Cinema stays restored on the next frame: " + route)
 	main.background.select("dark")
+
+func _photo_splat_from_seat() -> void:
+	# Both photo conversions hand the viewer an in-memory model on the same frame.
+	var colour := Image.create(64, 96, false, Image.FORMAT_RGB8)
+	colour.fill(Color.WHITE)
+	var depth := Image.create(64, 96, false, Image.FORMAT_RF)
+	depth.fill(Color(.5, 0, 0))
+	var model := preload("res://scripts/photo_portrait_splat.gd").build(colour, depth,
+		Vector4(0, 0, 1, 1), "", Vector3(0, 0, 3), Vector2(4.0 / 3.0, 2), 4096)
+	var seated: Transform3D = main._head_pose()
+	main.photo.splat_created.emit(model)
+	var viewer: Node3D = main.model_viewer
+	check(viewer.active and not main._cinema_scene_active(), "Photo conversion leaves the hall")
+	var head: Transform3D = main._head_pose()
+	check(seated.origin.y - head.origin.y > 1.0, "The selected seat is well above the tracking space", [seated.origin, head.origin])
+	var ahead: Vector3 = viewer._level(-head.basis.z)
+	var hand: Vector3 = head.origin + ahead * viewer.HAND_AHEAD + Vector3.DOWN * viewer.HAND_DROP
+	var node: Node3D = viewer.item().node
+	check(node.global_position.is_equal_approx(hand), "Photo model opens within reach after leaving the seat", [node.global_position, hand])
+	var floor_y: float = head.origin.y - main.scene_import.eye_height("stand")
+	await process_frame
+	check(viewer.space.floor_grid.visible and is_equal_approx(viewer.space.floor_grid.global_position.y, floor_y),
+		"The grid uses the restored eye height", [viewer.space.floor_grid.global_position.y, floor_y])
+	check(viewer.space.plate.visible and viewer.space.plate.global_position.y < hand.y
+		and viewer.space.plate.global_position.y > floor_y, "The hand-size base plate sits under the model")
+	viewer.command("size", "real")
+	await process_frame
+	check(is_equal_approx(viewer.space.measured().base, floor_y) and not viewer.space.plate.visible,
+		"1:1 stands on the restored floor", [viewer.space.measured().base, floor_y])
+	viewer.close()
+	check(main.xr_camera.global_transform.is_equal_approx(seated), "Closing the photo model restores the seat")
 
 func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	_close_menus(); main._cinema_request_interaction("move"); _neutral()

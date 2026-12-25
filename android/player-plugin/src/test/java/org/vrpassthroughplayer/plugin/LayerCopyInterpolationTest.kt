@@ -10,6 +10,31 @@ class LayerCopyInterpolationTest {
     private val display = 1_000_000_000L
     private val grid = display - lead
 
+    @Test fun outputIsLimitedByDisplayTimeWithoutChangingTheRefreshPeriod() {
+        for (hz in listOf(50, 60, 72, 80, 90, 120, 144)) {
+            val cadence = LayerCopy.OutputCadence()
+            val shown = (0 until hz * 10).filter { i ->
+                val jitter = if (i % 3 == 2) -200_000L else 0L
+                cadence.due(grid + i * 1_000_000_000L / hz + jitter, true)
+            }
+            assertEquals("$hz Hz", minOf(hz, 60) * 10, shown.size)
+            assertEquals(true, shown.zipWithNext().all { (a, b) -> b - a in maxOf(1, hz / 60)..((hz + 59) / 60) })
+            repeat(hz) { assertEquals(true, cadence.due(grid + 10_000_000_000L + it * 1_000_000_000L / hz, false)) }
+        }
+    }
+
+    @Test fun aNewLimitStartsImmediatelyAndMissedSlotsAreNeverReplayed() {
+        val cadence = LayerCopy.OutputCadence()
+        assertEquals(true, cadence.due(grid, true))
+        assertEquals(false, cadence.due(grid + 8_000_000L, true))
+        assertEquals(true, cadence.due(grid + 1_000_000_000L, true))
+        assertEquals(false, cadence.due(grid + 1_008_000_000L, true))
+        assertEquals(true, cadence.due(grid + 1_009_000_000L, false))
+        assertEquals(true, cadence.due(grid + 1_010_000_000L, true))
+        cadence.reset()
+        assertEquals(true, cadence.due(grid + 1_011_000_000L, true))
+    }
+
     @Test fun successfulSubmissionsCountEachVideoMomentOnce() {
         val frames = LayerCopy.OutputFrames()
         frames.submitted(5)

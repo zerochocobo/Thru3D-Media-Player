@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -48,7 +49,11 @@ func TestMain(m *testing.M) {
 	}
 	serve(os.Stdin, os.Stdout, func(ctx context.Context, q obj) obj {
 		if str(q, "op") == "login" && str(q, "provider") == "baidu" {
-			return create(ctx, "baidu", "WebDav", obj{"address": dav.URL, "root_folder_path": "/", "vendor": "other", "password": "fixture-token"})
+			address, user := dav.URL, ""
+			if outside := os.Getenv("PCVR_FIXTURE_DAV"); outside != "" { // tools/pcvr/disc_server.py
+				address, user = outside, "viewer"
+			}
+			return create(ctx, "baidu", "WebDav", obj{"address": address, "root_folder_path": "/", "vendor": "other", "username": user, "password": "fixture-token"})
 		}
 		return handle(ctx, q)
 	})
@@ -279,6 +284,18 @@ func TestCloudcore(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(media, filepath.FromSlash(f))); string(b) != "1\n" {
 			t.Error("beside contents", f)
 		}
+	}
+	found, _ := companions(ctx, "webdav", mount, "/电影/A film.mp4", nil)["items"].([]obj)
+	names := []string{}
+	for _, row := range found {
+		names = append(names, str(row, "name"))
+	}
+	sort.Strings(names)
+	if strings.Join(names, "|") != "A film.en.srt|A film.mp4" || number(found[0], "size") < 1 {
+		t.Error("the folder of a film", names)
+	}
+	if companions(ctx, "webdav", mount, "/none/A film.mp4", nil) != nil || companions(ctx, "webdav", mount, "/", nil) != nil {
+		t.Error("no such folder")
 	}
 	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "thru3d-sub-*")); len(left) != 0 {
 		t.Error("left behind", left)

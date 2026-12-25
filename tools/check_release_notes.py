@@ -9,6 +9,11 @@ import sys
 import zipfile
 
 
+def player_locales():
+    manifest = Path(__file__).resolve().parents[1] / 'app/godot/i18n/languages.json'
+    return tuple(item['id'] for item in json.loads(manifest.read_bytes())['languages'])
+
+
 def version_key(version):
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', version):
         raise ValueError(f'Invalid version {version!r}')
@@ -25,6 +30,8 @@ def has_text(value):
 def check_copy(row, language):
     if not has_text(row['title'].get(language)):
         raise ValueError(f'{row["version"]} missing {language} title')
+    if 'filteredTitle' in row and not has_text(row['filteredTitle'].get(language)):
+        raise ValueError(f'{row["version"]} missing {language} filtered title')
     if 'items' in row:
         if not isinstance(row['items'], list):
             raise ValueError(f'{row["version"]} invalid items')
@@ -84,9 +91,10 @@ def check(snapshot, version, debug=False, archive=None, channel='standard'):
             raise ValueError('China store release notes contain YouTube references')
         if packed != {'schema': 1, 'entries': packaged}:
             raise ValueError(f'Packaged release notes differ from source capped at {version} for {channel}')
+    locales = player_locales()
     for row in included:
         date.fromisoformat(row['date'])
-        for lang in ('en', 'zh', 'zh_Hant', 'ja'):
+        for lang in locales:
             try:
                 check_copy(row, lang)
             except ValueError as error:

@@ -16,6 +16,10 @@ ACTION = "com.wapok.thru3d.DEBUG_PLAYER_MPV"
 FIXTURES = ("room.splat", "dense.splat", "double.ply", "varied.ply", "large.ply")
 
 
+class InactiveXR(RuntimeError):
+    """The timed interval was interrupted. Never reuse any of its frames."""
+
+
 class Device:
     def __init__(self, serial):
         self.prefix = ["adb", "-s", serial]
@@ -34,10 +38,10 @@ class Device:
             path = OUTPUT / name
             self.upload_file(path)
 
-    def upload_file(self, path):
+    def upload_file(self, path, name=None):
         # Some Windows adb builds treat 0x1a as EOF on stdin. Let the
         # device shell open the pushed file before switching to the app UID.
-        name = path.name
+        name = name or path.name
         if not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-z0-9]+", name):
             raise ValueError("Invalid fixture name")
         temp = "/data/local/tmp/gs-" + uuid.uuid4().hex
@@ -49,6 +53,18 @@ class Device:
                 raise RuntimeError("Incomplete test file " + name)
         finally:
             self.shell("rm", "-f", temp)
+
+    @contextmanager
+    def inspection_copy(self, path):
+        """Use only in an active diagnostic session. Never replace a user's model."""
+        if path.suffix.lower() != ".ply" or not path.is_file() or not 0 < path.stat().st_size <= 128 << 20:
+            raise ValueError("Expected a viewer PLY within the file limit")
+        name = "gs_" + uuid.uuid4().hex + ".ply"
+        try:
+            self.upload_file(path, name)
+            yield name
+        finally:
+            self.shell("run-as", PACKAGE, "rm", "-f", "files/" + name)
 
     def command(self, operation, **params):
         out = self.shell("am", "broadcast", "-n", RECEIVER, "-a", ACTION,
@@ -77,7 +93,7 @@ class Device:
         raise RuntimeError("No response from the isolated benchmark app")
 
     @contextmanager
-    def session(self, awake=False, full_resolution=False):
+    def session(self, awake=False, full_resolution=False, ignore_hands=False):
         active = self.shell("dumpsys", "activity", "activities")
         top = [line for line in active.splitlines() if "topResumedActivity=" in line]
         if not any(PACKAGE + "/" in line for line in top):
@@ -87,7 +103,7 @@ class Device:
             if (not awake or top or PACKAGE + "/" not in paused
                     or "mWakefulness=Asleep" not in self.shell("dumpsys", "power")):
                 raise RuntimeError("Start the isolated Gaussian app and wait for its menu first")
-        changed = False
+        restore = {}
         try:
             if awake:
                 self.shell("am", "broadcast", "-a", "com.oculus.vrpowermanager.prox_close")
@@ -107,14 +123,20 @@ class Device:
                 time.sleep(.5)
             else:
                 raise RuntimeError("No tracked XR session")
+            options = {}
             if full_resolution:
-                changed = True
-                self.command("perf_tune", quiet=True, render_fraction=1.)
+                options["render_fraction"] = 1.
+                restore["render_fraction"] = -1.
+            if ignore_hands:
+                options["ignore_hands"] = True
+                restore["ignore_hands"] = False
+            if options:
+                self.command("perf_tune", quiet=True, **options)
             yield
         finally:
             try:
-                if changed:
-                    self.command("perf_tune", quiet=True, render_fraction=-1.)
+                if restore:
+                    self.command("perf_tune", quiet=True, **restore)
             finally:
                 if awake:
                     self.shell("am", "broadcast", "-a", "com.oculus.vrpowermanager.automation_disable")
@@ -149,13 +171,39 @@ class Device:
         record = self.scene("gaussian_bench", **params)
         if record.get("error"):
             raise RuntimeError(record["error"])
+        if params.get("inspection"):
+            if record.get("video"):
+                raise RuntimeError("Unexpected video playback during inspection")
+            count = record.get("drawn", 0)
+            eligible = record.get("candidates")
+            if params["inspection"] in ("flow", "half", "q75"):
+                limit = record.get("point_limit", 0)
+                if eligible is None or not 0 < limit <= record["resident"] or count != min(eligible, limit):
+                    raise RuntimeError("Invalid viewer point limit")
+                eligible = count
+            if params["inspection"] in ("distance", "balanced") and params.get("pose") in ("distant", "middle", "large_far"):
+                if eligible is None or count > eligible or count * 2 < eligible:
+                    raise RuntimeError("Invalid distance selection")
+                eligible = record.get("eligible")
+            if (record.get("variant") != params["inspection"] or not record.get("order_sha")
+                    or count <= 0 or eligible != count or record.get("changes") != 0
+                    or not record.get("points") or any(x != count for x in record["points"])):
+                raise RuntimeError("Missing or incomplete frozen inspection")
+            if params.get("capture") and not all(record.get("pixels", {}).get(eye) for eye in ("left", "right")):
+                raise RuntimeError("Missing stereo readback")
         # Startup can reopen the library after the hide command. This is
         # independent of the scene menu deliberately opened by mixed.py.
         if require_hidden and record.get("menu") is not False:
             raise RuntimeError("The main menu was not hidden during the requested test")
         if not record.get("tracked", False) or (record["gpu"] and record["gpu"][0] < .05 and record["points"][-1]):
-            raise RuntimeError("Inactive XR rendering, discard this sample")
+            raise InactiveXR("Inactive XR rendering, discard this sample")
         pid = self.shell("pidof", PACKAGE).split()[0]
+        if params.get("inspection"):
+            errors = self.run("logcat", "-d", "--pid=" + pid, "-v", "epoch", "-s", "godot")
+            for line in errors.splitlines():
+                if (re.match(r"\d+\.", line) and float(line.split()[0]) >= start and
+                        re.search(r"SHADER ERROR|SCRIPT ERROR|[Ss]hader.*(?:failed|error)", line)):
+                    raise RuntimeError("Shader or script failed during inspection")
         raw = self.run("logcat", "-d", "--pid=" + pid, "-v", "epoch", "-s", "VrApi")
         lines = [line for line in map(str.strip, raw.splitlines()) if re.match(r"\d+\.", line) and
                  float(line.split()[0]) >= start and "FPS=" in line]
@@ -257,6 +305,9 @@ def main():
                                       "compare", "approach", "placed", "active", "all", "one", "clear", "upload"))
     ap.add_argument("--seconds", type=float, default=8)
     ap.add_argument("--file", choices=FIXTURES)
+    ap.add_argument("--inspection", choices=("original", "specialized", "stream", "wide", "pairs", "fused", "storage", "flat", "sprite", "compactpoint", "compactquad"))
+    ap.add_argument("--pose", choices=("open", "hand", "max"))
+    ap.add_argument("--capture", action="store_true", default=None, help="Hash two fixed on-device renders before timing")
     ap.add_argument("--budget", type=int, default=0)
     ap.add_argument("--baseline", type=int, default=0)
     ap.add_argument("--copies", type=int)
@@ -282,6 +333,10 @@ def main():
     args = ap.parse_args()
     if not re.fullmatch("[A-Za-z0-9_-]+", args.tag):
         ap.error("Use an alphanumeric tag")
+    if args.inspection or args.pose or args.capture:
+        if (args.suite != "one" or not args.inspection or not args.file or args.copies or args.baseline or
+                args.kernel is not None or args.budget or args.radius or args.quality or args.walk or args.sweep or args.dolly):
+            ap.error("Inspection requires a single file and a frozen unmodified viewer pose")
     dev = Device(args.serial)
     if args.suite == "upload":
         dev.upload()

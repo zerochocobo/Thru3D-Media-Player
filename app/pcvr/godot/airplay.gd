@@ -93,7 +93,7 @@ func _process(_delta: float) -> void:
 func _kill_stalled() -> void:
 	_lock.lock()
 	if _pid>0 and OS.is_process_running(_pid):
-		OS.kill(_pid)
+		preload("res://pcvr/children.gd").end(_pid)
 		_heartbeat = 0
 	_lock.unlock()
 
@@ -207,6 +207,7 @@ func attach_window(token: int) -> Texture2D:
 	if not _foreground or _resuming or token!=epoch or not texture or player: return null
 	if not is_instance_valid(_pip):
 		_pip = VideoStreamPlayer.new()
+		_pip.bus = preload("res://pcvr/ears.gd").bus()
 		_pip.visible = false
 		_pip.expand = true
 		add_child(_pip)

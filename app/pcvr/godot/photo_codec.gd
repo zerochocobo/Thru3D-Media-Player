@@ -6,6 +6,7 @@ const MOTION_EDGE := 2048 # like the headset: moving pictures are uploaded frame
 const MAX_BYTES := 512*1024*1024
 const MAX_AREA := 8192*8192
 const MAX_EDGE := 16384
+const PACK_AREA := 16384*16384
 ## Where a moving picture is read again when it plays.
 class Source extends RefCounted:
 	var path := ""
@@ -16,7 +17,7 @@ class Source extends RefCounted:
 
 const HEIF_BRANDS := ["heic","heix","hevc","hevx","heim","heis"]
 
-enum { OPEN = 1, NEXT, RESET, FIT, HEIF }
+enum { OPEN = 1, NEXT, RESET, FIT, HEIF, PACK }
 var info := {}
 var failure := ""
 var duration := 0
@@ -34,7 +35,7 @@ static func available() -> bool:
 func close() -> void:
 	_life.lock()
 	_closed = true
-	if not _child.is_empty() and OS.is_process_running(int(_child.pid)): OS.kill(int(_child.pid))
+	if not _child.is_empty() and OS.is_process_running(int(_child.pid)): preload("res://pcvr/children.gd").end(int(_child.pid))
 	_child = {}
 	_life.unlock()
 
@@ -42,7 +43,7 @@ func close() -> void:
 static func _take(pipe: FileAccess, size: int) -> PackedByteArray:
 	var all := PackedByteArray()
 	while all.size()<size:
-		var part := pipe.get_buffer(size-all.size())
+		var part := pipe.get_buffer(mini(size-all.size(),1<<20))
 		if part.is_empty(): break
 		all.append_array(part)
 	return all
@@ -50,7 +51,7 @@ static func _take(pipe: FileAccess, size: int) -> PackedByteArray:
 func _call(op: int, params: Array, data: PackedByteArray) -> PackedByteArray:
 	failure = "PHOTO_DECODE_FAILED"
 	_life.lock()
-	if not _closed and _child.is_empty(): _child = OS.execute_with_pipe(program(),PackedStringArray(),true)
+	if not _closed and _child.is_empty(): _child = preload("res://pcvr/children.gd").start(program(),PackedStringArray())
 	var pipe: FileAccess = _child.get("stdio")
 	_life.unlock()
 	if not pipe: return PackedByteArray()
@@ -61,7 +62,7 @@ func _call(op: int, params: Array, data: PackedByteArray) -> PackedByteArray:
 	for i in params.size(): head.encode_u32(8+i*4,int(params[i]))
 	if not pipe.store_buffer(head) or (not data.is_empty() and not pipe.store_buffer(data)): return PackedByteArray()
 	var reply := _take(pipe,8)
-	if reply.size()!=8 or reply.decode_u32(0)>16+MAX_AREA*4: return PackedByteArray()
+	if reply.size()!=8 or reply.decode_u32(0)>16+(PACK_AREA/2*3 if op==PACK else MAX_AREA*4): return PackedByteArray()
 	if reply.decode_u32(4)!=1:
 		if reply.decode_u32(4)==2: failure = "PHOTO_OUT_OF_MEMORY"
 		return PackedByteArray()
@@ -187,6 +188,15 @@ static func oversize(header: Dictionary) -> bool:
 	var size := Vector2i(int(header.width),int(header.height))
 	if available(): return maxi(size.x,size.y)>MAX_EDGE or size.x*size.y>MAX_AREA
 	return maxi(size.x,size.y)>8192 or size.x*size.y>32*1024*1024
+
+## The size a still gets within an edge and an area (fit() in photo/main.cpp).
+static func fitted(size: Vector2i, edge: int, area: int) -> Vector2i:
+	if size.x<1 or size.y<1: return Vector2i.ZERO
+	return Vector2i(Vector2(size)*minf(1.0,minf(float(edge)/maxi(size.x,size.y),sqrt(float(area)/size.x/size.y))))
+
+## A still as BC7 with all smaller levels: width, height, levels and one more number, then the blocks.
+func pack(data: PackedByteArray, area: int) -> PackedByteArray:
+	return _call(PACK,[MAX_EDGE,area],data)
 
 ## A still beyond what one texture should hold, shrunk while it is decoded.
 static func fit(path: String, data: PackedByteArray, edge := MAX_EDGE) -> Image:

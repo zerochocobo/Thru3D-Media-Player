@@ -7,6 +7,8 @@ const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Timing := preload("res://scripts/background_resource_budget.gd")
 const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Raster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const Probe := preload("res://scripts/scene_import/gaussian_probe.gd")
+var _inspection := {}
 
 func load_props(host: Node, command: Dictionary) -> Dictionary:
 	var filename := str(command.file)
@@ -55,9 +57,15 @@ func load_scene(owner: Node, command: Dictionary) -> Dictionary:
 	var path := ProjectSettings.globalize_path("user://" + filename)
 	var cap := clampi(int(command.get("baseline", 0)), 0, 1_200_000)
 	var low := bool(command.get("low", false))
+	var inspect := command.has("inspection")
+	if inspect and (cap > 0 or not command.inspection in Probe.MODES or
+			not command.get("pose", "open") in ["open", "hand", "max", "distant", "middle", "large_far", "close"]):
+		return {"error": "Invalid inspection"}
 	var worker := Thread.new()
 	var build := func() -> Dictionary:
 		var model: Dictionary
+		if inspect:
+			return Source.new().read_for_viewer(path, low)
 		if cap > 0:
 			model = Source.new().read(path, cap)
 			if not model.has("error"): model["drawn"] = model.points.size()
@@ -68,7 +76,152 @@ func load_scene(owner: Node, command: Dictionary) -> Dictionary:
 		return Scene.build(model, path, Budget.LOW if low else Budget.HIGH, 1.0)
 	if worker.start(build, Thread.PRIORITY_LOW) != OK: return {"error": "Cannot start import"}
 	while worker.is_alive(): await owner.get_tree().process_frame
-	return worker.wait_to_finish()
+	var result: Dictionary = worker.wait_to_finish()
+	if not inspect or result.has("error"): return result
+	if not result.has("cloud"): return {"error": "Native viewer unavailable"}
+	_inspection = result
+	var node := Node3D.new()
+	var visual := Raster.new()
+	visual.name = "Splats"
+	var fixed_head := func() -> Transform3D: return Transform3D.IDENTITY
+	if command.inspection in ["live", "distance", "balanced", "flow", "half", "q75"]:
+		visual.prepare_viewer(result, fixed_head)
+		if command.inspection in ["distance", "balanced"] and not result.cloud.has_method(&"viewer_distance"):
+			visual.free()
+			node.free()
+			_inspection = {}
+			return {"error": "No automatic viewer distance policy"}
+	else: visual.prepare_viewer(result, fixed_head, false)
+	visual.set_viewer_limit(int(result.resident))
+	node.add_child(visual)
+	return {"root": node}
+
+func _freeze(root: Node3D, visual: Raster, command: Dictionary, pose: Transform3D) -> Dictionary:
+	# Sort in a reproducible coordinate system, independent of tracking
+	# jitter between runs. XR still draws both eyes with the live matrices.
+	root.global_transform = Transform3D.IDENTITY
+	var bounds: AABB = _inspection.bounds
+	var longest := bounds.size[bounds.size.max_axis_index()]
+	var basis := Basis(Vector3.RIGHT, Vector3.DOWN, Vector3.FORWARD) if _inspection.get("camera_frame", true) else Basis.IDENTITY
+	var scale := 1.0
+	var offset := Vector3.ZERO
+	match command.get("pose", "open"):
+		"distant": offset.z = -5.0
+		"middle": offset.z = -3.0
+		"close":
+			# Move up to the upper centre of the SHARP sample. Keep the
+			# actual XR optics so the frustum can never artificially narrow.
+			offset = Vector3(.018, -.125, .49)
+		"large_far":
+			scale = 4.0
+			offset.z = -6.0
+		"hand":
+			scale = 0.3 / longest
+			offset = Vector3(0, -0.35, -0.55) - basis * bounds.get_center() * scale
+		"max":
+			scale = minf(10.0, 8.0 / longest)
+			offset.z = bounds.position.z * scale - maxf(bounds.position.z, .45)
+	visual.transform = Transform3D(basis * scale, offset)
+	var reference := {}
+	var before := {"collect": true}
+	var calibration := {}
+	if command.inspection == "flow":
+		# The fixed origin is for the two offscreen readbacks only. Let the
+		# controller see the real XR workload at the same pose used for timing.
+		var fixed_head := visual.head_provider
+		root.global_transform = pose
+		visual.head_provider = func() -> Transform3D: return pose
+		# Only the historical flow experiment enables feedback. A reset in the
+		# normal viewer stays at its fixed default, even with GPU headroom.
+		visual.set_viewer_limit(0)
+		visual._budget.start_viewer(visual.point_limit(), true)
+		if not visual._budget.adaptive: return {"error": "Viewer feedback unavailable"}
+		calibration["start"] = visual.point_limit()
+		await visual.get_tree().create_timer(7.0).timeout
+		if not is_instance_valid(visual): return {"error": "Lost viewer"}
+		calibration["limit"] = visual.point_limit()
+		calibration["frame_ms"] = visual._budget.frame_ms
+		calibration["gpu_ms"] = visual._budget.gpu_ms
+		calibration["changes"] = visual._budget.changes
+		if calibration.frame_ms <= 0: return {"error": "No viewer calibration frames"}
+		visual.set_viewer_limit(int(_inspection.resident))
+		visual._budget.changes = 0
+		# Finish any selection with the real-world pose before taking the
+		# canonical full reference. Rebuild even if feedback reached full.
+		if not await _settle_viewer(visual): return {"error": "Unsettled viewer calibration"}
+		visual.head_provider = fixed_head
+		root.global_transform = Transform3D.IDENTITY
+		visual._visibility._last_budget = -1
+	if command.inspection in ["distance", "balanced", "flow", "half", "q75"]:
+		if not command.get("capture", false): return {"error": "Distance test requires stereo preflight"}
+		if not await _settle_viewer(visual): return {"error": "Unsettled full reference"}
+		reference = Probe.apply(visual, _inspection, "live")
+		if reference.has("error"): return reference
+		reference["pixels"] = await Probe.capture(visual, before)
+		if reference.pixels.has("error"): return reference.pixels
+		if command.inspection in ["distance", "balanced"]:
+			visual._visibility.distance_lod = true
+			visual._visibility.balanced = command.inspection == "balanced"
+		elif command.inspection == "flow":
+			visual.set_viewer_limit(int(calibration.limit))
+		else:
+			var fraction := .5 if command.inspection == "half" else .75
+			visual.set_viewer_limit(roundi(_inspection.resident * fraction))
+	if not await _settle_viewer(visual): return {"error": "Viewer never settled"}
+	var report := await _measure_frozen(visual, command, scale, reference, before)
+	if not calibration.is_empty(): report["calibration"] = calibration
+	return report
+
+static func _settle_viewer(visual: Raster) -> bool:
+	var settled := 0
+	for i in 180:
+		await RenderingServer.frame_post_draw
+		if not is_instance_valid(visual): return false
+		settled = 0 if visual._job.is_running() or not visual.drawn_count() else settled + 1
+		if settled >= 2: break
+	return settled >= 2
+
+func _measure_frozen(visual: Raster, command: Dictionary, scale: float, reference: Dictionary, before: Dictionary) -> Dictionary:
+	visual.set_process(false)
+	var result := Probe.apply(visual, _inspection, command.inspection)
+	_inspection = {}
+	if result.has("error"): return result
+	if command.get("capture", false):
+		var after := {"collect": not reference.is_empty()}
+		var pixels := await Probe.capture(visual, after)
+		if pixels.has("error"): return pixels
+		result["pixels"] = pixels
+		if not reference.is_empty():
+			result["reference"] = reference
+			result["difference"] = {}
+			for side in ["left","right"]:
+				result.difference[side] = Probe.difference(before[side], after[side])
+	if command.inspection in Probe.COST_ONLY or command.inspection in Probe.TILED:
+		if not result.has("pixels"): return {"error": "Cost probes require stereo preflight"}
+		Probe.begin_timing(visual, command.inspection)
+	result["scale"] = scale
+	result["msaa"] = visual.get_viewport().msaa_3d
+	result["eye_size"] = str(XRServer.primary_interface.get_render_target_size())
+	return result
+
+## Check the predicted XR views separately from the two fixed captures.
+## The shader still makes the final decision for each actual eye matrix.
+static func _tile_pose_valid(camera: Node3D, pose: Transform3D, model: Transform3D) -> bool:
+	var xr := XRServer.primary_interface
+	if not xr or xr.get_view_count() != 2: return false
+	var origin: Transform3D = camera.get_parent().global_transform
+	var size := xr.get_render_target_size()
+	var bound := model.basis.x.length() * .019
+	for eye in 2:
+		var view := xr.get_transform_for_view(eye, origin)
+		var projection := xr.get_projection_for_view(eye, 1.0, .05, 100.0)
+		var focal := .5 * minf(size.x * absf(projection.x.x), size.y * absf(projection.y.y))
+		var mv := view.affine_inverse() * pose * model
+		var change := (mv.origin - model.origin).abs()
+		if focal < 256 or change.x >= .055 or change.y >= .020 or change.z >= .020: return false
+		for axis in 3:
+			if mv.basis[axis].distance_to(model.basis[axis]) >= bound: return false
+	return true
 
 static func _summary(data: PackedFloat32Array) -> Array:
 	if data.is_empty(): return []
@@ -88,7 +241,13 @@ func measure(root: Node3D, camera: Node3D, command: Dictionary, host: Node, plac
 	var raster := rasters[0]
 	var pool = root._gaussian_budget if root is Props else null
 	var pose := root.global_transform
-	if not placed:
+	var experiment := {}
+	if not _inspection.is_empty():
+		pose = camera.global_transform
+		experiment = await _freeze(root, raster, command, pose)
+		if experiment.has("error"): return experiment
+		root.global_transform = pose
+	elif not placed:
 		var cap := int(command.get("budget", 0))
 		var radius := clampf(float(command.get("radius", 2.4)), .5, 3.5)
 		if pool:
@@ -113,6 +272,8 @@ func measure(root: Node3D, camera: Node3D, command: Dictionary, host: Node, plac
 	var walk := float(command.get("walk", 0.0))
 	var dolly := float(command.get("dolly", 0.0))
 	var tracked := true
+	var tiled: bool = command.get("inspection", "") in Probe.TILED
+	var outside_pose := 0
 	var next_check := warmup
 	var history := []
 	var controller = pool.controller if pool else raster._budget
@@ -146,6 +307,11 @@ func measure(root: Node3D, camera: Node3D, command: Dictionary, host: Node, plac
 			root.global_transform = pose * Transform3D(Basis(Vector3.UP, sweep * sin(t)), delta_pos)
 		var gpu_ms := timer.native_gpu_ms(platform, now) if platform else 0.0
 		if elapsed >= warmup:
+			if tiled and not _tile_pose_valid(camera, pose, raster.transform): outside_pose += 1
+			if not experiment.is_empty() and (not host._bench_ignore_hands or host.recent_menu.visible
+					or host.video.has_active_presentation() or host.photo_active):
+				timer.stop_measurement()
+				return {"error": "Unexpected input, menu or media during inspection"}
 			if elapsed >= next_check:
 				tracked = tracked and host._head_tracked() and host._input_focused()
 				min_fraction = minf(min_fraction, host.display.render_fraction())
@@ -175,6 +341,8 @@ func measure(root: Node3D, camera: Node3D, command: Dictionary, host: Node, plac
 	timer.stop_measurement()
 	if not is_instance_valid(root): return {"error": "Scene cleared"}
 	var stats := raster.render_metrics()
+	stats.merge(experiment)
+	if tiled: stats["outside_pose"] = outside_pose
 	if root is Props:
 		stats["resident_total"] = root.resident_splats()
 		stats["reserved_splats"] = root.splats()

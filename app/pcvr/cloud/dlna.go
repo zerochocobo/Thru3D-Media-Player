@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -313,16 +314,163 @@ func discover(ctx context.Context) obj {
 }
 
 type didlItem struct {
-	ID        string `xml:"id,attr"`
-	Title     string `xml:"title"`
-	Class     string `xml:"class"`
-	Resources []struct {
-		URL        string `xml:",chardata"`
-		Size       int64  `xml:"size,attr"`
-		Type       string `xml:"protocolInfo,attr"`
-		Duration   string `xml:"duration,attr"`
-		Resolution string `xml:"resolution,attr"`
-	} `xml:"res"`
+	ID         string         `xml:"id,attr"`
+	Children   string         `xml:"childCount,attr"`
+	Title      string         `xml:"title"`
+	Class      string         `xml:"class"`
+	Art        []string       `xml:"albumArtURI"`
+	Resources  []didlResource `xml:"res"`
+	CaptionsEx []didlCaption  `xml:"CaptionInfoEx"`
+	Captions   []didlCaption  `xml:"CaptionInfo"`
+}
+
+type didlResource struct {
+	URL        string `xml:",chardata"`
+	Size       int64  `xml:"size,attr"`
+	Type       string `xml:"protocolInfo,attr"`
+	Duration   string `xml:"duration,attr"`
+	Resolution string `xml:"resolution,attr"`
+	Language   string `xml:"lang,attr"`
+	Beside     string `xml:"subtitleFileUri,attr"`
+	BesideType string `xml:"subtitleFileType,attr"`
+}
+
+func (res didlResource) size() (w, h int) {
+	if n, _ := fmt.Sscanf(res.Resolution, "%dx%d", &w, &h); n != 2 || w < 1 || h < 1 || w > 65536 || h > 65536 {
+		return 0, 0
+	}
+	return
+}
+
+// The name the server's own address gives the file.
+func (res didlResource) file() string {
+	u, e := url.Parse(strings.TrimSpace(res.URL))
+	if e != nil || strings.HasSuffix(u.Path, "/") {
+		return ""
+	}
+	return path.Base("/" + u.Path)
+}
+
+func extension(name string) string { return strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")) }
+
+// The picture that stands for a folder, a film or a song. A folder and a picture take a small one only.
+func (r didlItem) cover(base *url.URL, small bool) string {
+	for _, art := range r.Art {
+		if u := resourceEndpoint(base, strings.TrimSpace(art)); u != nil && strings.TrimSpace(art) != "" {
+			return u.String()
+		}
+	}
+	for _, res := range r.Resources {
+		if !strings.Contains(strings.ToLower(res.Type), ":image/") {
+			continue
+		}
+		w, h := res.size()
+		_, profile, _ := strings.Cut(res.Type, "DLNA.ORG_PN=")
+		thumb := strings.HasSuffix(strings.Split(profile, ";")[0], "_TN") || w > 0 && w <= 512 && h <= 512
+		if u := resourceEndpoint(base, strings.TrimSpace(res.URL)); u != nil && (thumb || !small) {
+			return u.String()
+		}
+	}
+	return ""
+}
+
+// Which of an item's addresses is the file itself. "file": its name tells what it is.
+func (r didlItem) choose(base *url.URL, documents map[string]bool) (chosen didlResource, address *url.URL, kind string) {
+	area := -1
+	for _, want := range []string{"video", "audio", "image"} {
+		if strings.Contains(r.Class, "imageItem") && want != "image" || strings.Contains(r.Class, "audioItem") && want != "audio" {
+			continue
+		}
+		for _, res := range r.Resources {
+			u := resourceEndpoint(base, strings.TrimSpace(res.URL))
+			proto := strings.ToLower(res.Type)
+			generic := proto == "" || strings.Contains(proto, ":application/octet-stream:") || strings.Contains(proto, ":*:*:")
+			fits := strings.Contains(proto, ":"+want+"/") && (want != "image" || strings.Contains(r.Class, "imageItem"))
+			if u == nil || !fits && !(generic && strings.Contains(r.Class, want+"Item")) {
+				continue
+			}
+			w, h := res.size()
+			if address == nil || want == "image" && w*h > area {
+				chosen, address, kind, area = res, u, want, w*h
+			}
+		}
+		if address != nil {
+			return
+		}
+	}
+	if strings.Contains(r.Class, "imageItem") || strings.Contains(r.Class, "audioItem") || strings.Contains(r.Class, "videoItem") {
+		return
+	}
+	for _, res := range r.Resources {
+		if u := resourceEndpoint(base, strings.TrimSpace(res.URL)); u != nil && (documents[extension(res.file())] || documents[extension(r.Title)]) {
+			return res, u, "file"
+		}
+	}
+	return
+}
+
+type didlCaption struct {
+	URL  string `xml:",chardata"`
+	Type string `xml:"type,attr"`
+}
+
+func subtitleType(value string) string {
+	switch strings.TrimSpace(strings.Split(strings.ToLower(value), ";")[0]) {
+	case "srt", "application/x-subrip", "application/srt", "text/srt", "text/x-srt":
+		return "srt"
+	case "ass", "application/x-ass", "text/x-ass":
+		return "ass"
+	case "ssa", "application/x-ssa", "text/x-ssa":
+		return "ssa"
+	case "vtt", "text/vtt":
+		return "vtt"
+	}
+	return ""
+}
+
+// What a server offers as subtitles of one film (DlnaClient.subtitles).
+func captions(base *url.URL, r didlItem) []obj {
+	found := []obj{}
+	seen := map[string]bool{}
+	add := func(raw, kind, language string) {
+		u := resourceEndpoint(base, strings.TrimSpace(raw))
+		if u == nil || len(found) >= 8 {
+			return
+		}
+		name := path.Base(u.Path)
+		ext := subtitleType(kind)
+		if ext == "" {
+			ext = subtitleType(strings.TrimPrefix(path.Ext(name), "."))
+		}
+		key := strings.ReplaceAll(u.String(), "mime=text/srt", "")
+		if ext == "" || seen[strings.TrimRight(key, "?&")] {
+			return
+		}
+		seen[strings.TrimRight(key, "?&")] = true
+		title := strings.ToUpper(ext)
+		if language != "" {
+			title = language + " · " + title
+		} else if len(name) > 1 {
+			title = name
+		}
+		found = append(found, obj{"url": u.String(), "extension": ext, "title": title, "language": language})
+	}
+	for _, res := range r.Resources {
+		mime := ""
+		if parts := strings.Split(res.Type, ":"); len(parts) > 2 {
+			mime = strings.ToLower(parts[2])
+		}
+		if subtitleType(mime) != "" || mime == "text/plain" || mime == "application/octet-stream" {
+			add(res.URL, mime, res.Language)
+		}
+	}
+	for _, c := range append(append([]didlCaption{}, r.CaptionsEx...), r.Captions...) {
+		add(c.URL, c.Type, "")
+	}
+	for _, res := range r.Resources {
+		add(res.Beside, res.BesideType, "")
+	}
+	return found
 }
 
 // Some MediaServers publish their other adapter in DIDL. Use the
@@ -353,7 +501,7 @@ func resourceTime(value string) int64 {
 	return int64(h*3600+m*60)*1000 + int64(s*1000+.5)
 }
 
-func browseDLNA(ctx context.Context, base *url.URL, service, id string, single bool) obj {
+func browseDLNA(ctx context.Context, base *url.URL, service, id string, single bool, documents map[string]bool, limit int, find string) obj {
 	if id == "" || len(id) > 4096 || !strings.HasPrefix(service, directoryService) {
 		return nil
 	}
@@ -368,8 +516,12 @@ func browseDLNA(ctx context.Context, base *url.URL, service, id string, single b
 	}
 	rows := []obj{}
 	seen := map[string]bool{}
+	page := 128
+	if limit > 0 {
+		page = limit
+	}
 	for offset := 0; offset < 10000; {
-		body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Browse xmlns:u="%s"><ObjectID>%s</ObjectID><BrowseFlag>%s</BrowseFlag><Filter>*</Filter><StartingIndex>%d</StartingIndex><RequestedCount>128</RequestedCount><SortCriteria/></u:Browse></s:Body></s:Envelope>`, service, escaped.String(), flag, offset)
+		body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Browse xmlns:u="%s"><ObjectID>%s</ObjectID><BrowseFlag>%s</BrowseFlag><Filter>*</Filter><StartingIndex>%d</StartingIndex><RequestedCount>%d</RequestedCount><SortCriteria/></u:Browse></s:Body></s:Envelope>`, service, escaped.String(), flag, offset, page)
 		var soap struct {
 			Value struct {
 				Result string
@@ -393,53 +545,46 @@ func browseDLNA(ctx context.Context, base *url.URL, service, id string, single b
 			}
 			seen[r.ID] = true
 			if i < len(doc.Folders) {
-				rows = append(rows, obj{"id": r.ID, "title": r.Title, "container": true})
-				continue
-			}
-			sort.SliceStable(r.Resources, func(i, j int) bool {
-				return strings.Contains(strings.ToLower(r.Resources[i].Type), ":video/") && !strings.Contains(strings.ToLower(r.Resources[j].Type), ":video/")
-			})
-			for _, res := range r.Resources {
-				u := resourceEndpoint(base, res.URL)
-				proto := strings.ToLower(res.Type)
-				generic := proto == "" || strings.Contains(proto, ":application/octet-stream:") || strings.Contains(proto, ":*:*:")
-				if u == nil {
-					continue
+				row := obj{"id": r.ID, "title": r.Title, "container": true}
+				if n, e := strconv.Atoi(r.Children); e == nil {
+					row["child_count"] = n
 				}
-				kind := ""
-				for _, candidate := range []string{"video", "audio", "image"} {
-					if strings.Contains(r.Class, candidate+"Item") && (generic || strings.Contains(proto, ":"+candidate+"/")) {
-						kind = candidate
-						break
-					}
-				}
-				if kind == "" && strings.Contains(proto, ":video/") && !strings.Contains(r.Class, "imageItem") && !strings.Contains(r.Class, "audioItem") {
-					kind = "video"
-				}
-				if kind == "" {
-					continue
-				}
-				if single && r.ID == id {
-					return obj{"url": u.String(), "kind": kind}
-				}
-				row := obj{"id": r.ID, "title": r.Title, "container": false, "size": res.Size, "kind": kind}
-				if d := resourceTime(res.Duration); d > 0 {
-					row["duration_ms"] = d
-				}
-				var w, h int
-				if n, _ := fmt.Sscanf(res.Resolution, "%dx%d", &w, &h); n == 2 && w > 0 && h > 0 && w <= 65536 && h <= 65536 {
-					row["width"] = w
-					row["height"] = h
+				if art := r.cover(base, true); art != "" {
+					row["cover"] = art
 				}
 				rows = append(rows, row)
-				break
+				continue
 			}
+			res, u, kind := r.choose(base, documents)
+			if u == nil {
+				continue
+			}
+			if single && r.ID == id || find != "" && r.ID == find {
+				return obj{"url": u.String(), "kind": kind, "captions": captions(base, r)}
+			}
+			row := obj{"id": r.ID, "title": r.Title, "container": false, "size": res.Size, "kind": kind, "file": res.file()}
+			if parts := strings.Split(strings.ToLower(res.Type), ":"); kind == "audio" && len(parts) > 2 {
+				row["mime"] = strings.TrimSpace(strings.Split(parts[2], ";")[0])
+			}
+			if d := resourceTime(res.Duration); d > 0 {
+				row["duration_ms"] = d
+			}
+			if w, h := res.size(); w > 0 {
+				row["width"] = w
+				row["height"] = h
+			}
+			if art := r.cover(base, kind == "image"); kind == "image" && art != "" && art != u.String() {
+				row["thumbnail_uri"] = art
+			} else if kind != "image" && art != "" {
+				row["cover"] = art
+			}
+			rows = append(rows, row)
 		}
 		if single {
 			return nil
 		}
 		offset += count
-		if count == 0 || offset >= soap.Value.Total {
+		if count == 0 || offset >= soap.Value.Total || limit > 0 {
 			break
 		}
 	}
@@ -470,7 +615,24 @@ func dlna(ctx context.Context, q obj) obj {
 	case "browse", "stream":
 		endpoint := mediaEndpoint(nil, str(q, "control_url"))
 		if endpoint != nil {
-			return browseDLNA(ctx, endpoint, str(q, "service_type"), str(q, "object_id"), q["action"] == "stream")
+			documents := map[string]bool{}
+			if list, ok := q["documents"].([]any); ok {
+				for _, ext := range list {
+					documents[fmt.Sprint(ext)] = true
+				}
+			}
+			service, id, parent := str(q, "service_type"), str(q, "object_id"), str(q, "parent_id")
+			if q["action"] != "stream" {
+				return browseDLNA(ctx, endpoint, service, id, false, documents, int(number(q, "limit")), "")
+			}
+			found := browseDLNA(ctx, endpoint, service, id, true, documents, 0, "")
+			if found == nil && parent != "" && parent != id {
+				// Some servers tell a file's address only in the list of its folder.
+				if found = browseDLNA(ctx, endpoint, service, parent, false, documents, 0, id); found["url"] == nil {
+					return nil
+				}
+			}
+			return found
 		}
 	}
 	return nil

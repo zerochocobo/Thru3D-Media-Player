@@ -143,7 +143,24 @@ Tile leaf(const std::vector<Point>& points, const std::vector<Color>& colors, in
     // A tile of tiny hair strands needs more samples than a blurry
     // background made of large overlapping ellipsoids. Keep a base quota.
     const float priority=camera_area>0 ? detail/std::sqrt(1.f+.035f*overlap/n) : 1.f;
-    return {centre,span*.5f,radius,area,detail,start,n,surface,priority};
+    bool smooth=false;
+    if (camera_area>0 && n>=120) {
+        // Chroma edges can have almost constant luminance. Check all
+        // channels before allowing an area to use a coarser prefix.
+        int sum[3]{},squared[3]{},anchors=0;
+        for (int j=start;j<stop;j++) {
+            auto c=colors[j];
+            int rgb[3]={c.r,c.g,c.b};
+            for (int k=0;k<3;k++) {
+                sum[k]+=rgb[k];
+                squared[k]+=rgb[k]*rgb[k];
+            }
+            if (j-start<n/2 && c.a>=128) ++anchors;
+        }
+        smooth=anchors>=n/4;
+        for(int k=0;k<3;k++) smooth&=squared[k]*n-sum[k]*sum[k]<=12*12*n*n;
+    }
+    return {centre,span*.5f,radius,area,detail,start,n,surface,priority,smooth};
 }
 
 // A large ellipse can be redundant inside a dense patch but essential

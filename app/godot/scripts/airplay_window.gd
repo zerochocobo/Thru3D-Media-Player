@@ -4,6 +4,7 @@ const Windows := preload("res://scripts/video_pip.gd")
 const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
+const LayerRoute := preload("res://scripts/layer_route.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const LocalMediaLibrary := preload("res://scripts/local_media_library.gd")
@@ -97,7 +98,8 @@ func tick() -> void:
 		elif host.video.media.frame_counter > 0: _player_opening = false
 		return
 	if epoch > 0 and active != epoch and not _clear(): return
-	if _display_attached and (not data.get("foreground", true) or (data.get("suspended", false) and Time.get_ticks_msec() - _attached_at > 500)):
+	# The viewer sent everything to the eye buffers: hand the mirror over as for a sleep, then attach the other way.
+	if _display_attached and (layer and LayerRoute.eye_buffer or not data.get("foreground", true) or (data.get("suspended", false) and Time.get_ticks_msec() - _attached_at > 500)):
 		_display_stopping = true
 		if not _park_display(): return
 	if not _presenting or not data.get("foreground", true): return

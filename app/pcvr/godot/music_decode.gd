@@ -9,7 +9,7 @@ static func load_track(path: String,limit: int) -> AudioStream:
 	var length := source.get_length()
 	var exe := preload("res://pcvr/inference.gd").program().get_base_dir().path_join("Thru3D-Film.exe")
 	if not FileAccess.file_exists(exe): return null
-	var child := OS.execute_with_pipe(exe,["music"],true)
+	var child := preload("res://pcvr/children.gd").start(exe,["music"])
 	if child.is_empty(): return null
 	var pipe: FileAccess = child.stdio
 	var header := PackedByteArray()

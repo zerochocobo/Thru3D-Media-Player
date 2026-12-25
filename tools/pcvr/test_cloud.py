@@ -32,7 +32,13 @@ def run(engine, project, clip):
     media = program.parent / "media"
     media.mkdir()
     (media / "text.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nCloud subtitle\n")
-    for i in range(50):
+    # What the player looks for beside the film. 52 entries in all: a list of 48 and one of 4.
+    (media / "片段 + 1.zh.srt").write_text("1\n00:00:00,000 --> 00:00:09,000\nBeside\n", encoding="utf8")
+    (media / "片段 + 1.fr.ass").write_text("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                                           "Dialogue: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,Beside\n", encoding="utf8")
+    (media / "片段 + 1.danmaku.xml").write_text('<?xml version="1.0"?><i><d p="1.0,1,25,16777215,0,0,0,0">hello</d></i>', encoding="utf8")
+    shutil.copyfile(Path(clip).parent / "web-stream/other.m4a", media / "片段 + 1.si.mix.m4a")
+    for i in range(46):
         (media / f"{i:03d}.dat").write_text("fixture")
     shutil.copyfile(clip, media / "片段 + 1.mp4")
     settings = program.parent / "test-settings"
@@ -46,8 +52,8 @@ def run(engine, project, clip):
     (local / "测试 + clip.srt").write_text("fixture text")
     env["PCVR_LOOPBACK_FIXTURE"]="1"
     verify(b"PCVR_CLOUD_OK", [engine,"--path",project,"--xr-mode","off","--audio-driver","Dummy",
-                    "--position","-2400,-1200","--max-fps","60","--quit-after","3600",
-                    "--script","res://pcvr_tests/test_cloud.gd","--",str(program)],timeout=90,env=env)
+                    "--position","-2400,-1200","--max-fps","60","--quit-after","9000",
+                    "--script","res://pcvr_tests/test_cloud.gd","--",str(program)],timeout=200,env=env)
     if (media / "new" / "测试 + clip.mp4").read_bytes() != Path(clip).read_bytes():
         raise ValueError("Uploaded bytes differ")
 

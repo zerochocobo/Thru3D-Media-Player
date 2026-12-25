@@ -20,6 +20,7 @@ const PICTURE_SLOT := 0
 const SUBTITLE_SLOT := 1
 const MAGNIFIER_SLOT := 2
 const PIP_SLOT := 3
+const DETAIL_SLOT := 4 # to 7: the parts of a photo larger than one picture (photo_detail.gd)
 ## Five persistent menu slots, passthrough and projection. Never let content consume their budget.
 var reserved_layers := 7
 var runtime_layers := 0
@@ -29,6 +30,10 @@ const OPAQUE := 0
 const SOURCE_ALPHA := 1
 ## Overlays (subtitles, magnifier) above the video, still beneath the menu layers and eye buffers.
 const OVERLAY_ORDER := -30
+const DETAIL_ORDER := -31 # above the picture they sharpen
+## Pixels a part keeps back where the next one joins it. The compositor filters across a swapchain's edge
+## into black, blended or not: a dark hairline on Quest 3. The picture beneath shows through this gap instead.
+const DETAIL_JOIN := 2.0
 const PIP_ORDER := -29 # Three adjacent mask/video pairs: -29/-28, -27/-26, -25/-24.
 ## XR_FB_composition_layer_alpha_blend (values[27] bits 2 and 3): a mask layer beneath the video writes
 ## destination colour x (1 - m) and destination alpha m; the video above adds its colour x m.
@@ -66,6 +71,7 @@ var _types := {} # Geometry -> natively supported
 ## Apply the workaround across the YVR SDK family. Photos share this provider and retain _types.
 ## yvr_trial is the viewer's way back to the layer.
 const YvrVrLayer := preload("res://scripts/yvr_vr_layer.gd")
+const LayerRoute := preload("res://scripts/layer_route.gd")
 var yvr_trial := YvrVrLayer.new()
 var immersive_video_eye_buffer := PlatformMethods.yvr_openxr():
 	get: return immersive_video_eye_buffer and not yvr_trial.on()
@@ -98,6 +104,11 @@ var _sent_count := -1
 var _owner: Object
 ## Size of the dynamic picture swapchain (2D->3D pairs): it is recreated, and its layers dropped, on change.
 var picture_size := Vector2.ZERO
+
+## The next show()'s picture at its own resolution (photo_detail.gd layout); empty shows the slot alone.
+var detail := {}
+## Whether the last show() used it.
+var detail_shown := false
 
 func _init(target_platform: Object) -> void:
 	platform = target_platform
@@ -201,9 +212,13 @@ func refresh_period_ns() -> int:
 func frame_timed() -> bool:
 	return predicted_display_ns() > 0 and refresh_period_ns() > 0
 
-## Normal playback can use layers on this runtime (session bound, swapchain functions present).
-func available() -> bool:
+## This runtime has the layers (session bound, swapchain functions present).
+func offered() -> bool:
 	return bound and _flip
+
+## Normal playback can use them: the viewer may have sent everything to the eye buffers.
+func available() -> bool:
+	return offered() and not LayerRoute.eye_buffer
 
 func capacity() -> int:
 	return mini(MAX_LAYERS, maxi(0, runtime_layers - reserved_layers)) if runtime_layers > 0 else 6
@@ -350,6 +365,8 @@ func hide(owner: Object = null) -> void:
 ## processed: colour, sharpening, logical eyes and alignment are already baked into the picture.
 func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Vector2(SURFACE_SIZE, SURFACE_SIZE), stereo: int = -1,
 		inset := Vector2.ZERO, pano := Vector4(0, 0, 1, 1), blend := OPAQUE, extras: Array = [], processed := false) -> bool:
+	var parts := detail
+	detail = {}; detail_shown = false
 	if not surface.cylinder_layer_compatible(): return false
 	var values := layer_values(surface, origin, source, size, stereo, inset, pano, blend, processed)
 	if values.is_empty() or values.size() / STRIDE > capacity(): return false
@@ -364,6 +381,21 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 		extras.push_front({"values": window_mask, "order": MASK_ORDER})
 	var orders := PackedInt32Array()
 	for i in values.size() / STRIDE: orders.append(ORDER)
+	if not parts.is_empty() and not window_mask_applied and values[0] == 2.0:
+		var whole := Vector2(Vector2i(int(parts.across), int(parts.down)) * parts.part)
+		var sharp := detail_layers(layer_values(surface, origin, source, whole, stereo, inset, pano, blend, processed), parts)
+		# Every eye in one piece needs nothing beneath it. Otherwise the picture itself closes the joins.
+		var single := sharp.size() == values.size()
+		var under := PackedFloat32Array() if single else values
+		if not sharp.is_empty() and (under.size() + sharp.size()) / STRIDE + extras.size() <= capacity():
+			var all := under + sharp
+			var all_orders := PackedInt32Array() if single else orders.duplicate()
+			for i in sharp.size() / STRIDE: all_orders.append(DETAIL_ORDER)
+			for extra in extras:
+				all.append_array(extra.values); all_orders.append(int(extra.order))
+			_owner = surface
+			detail_shown = _apply(all.size() / STRIDE, all, all_orders)
+			if detail_shown: return true
 	# Callers reserve complete eye pairs before preparing them. Reject an overfull
 	# transaction rather than silently submitting one eye or dropping a subtitle.
 	if values.size() / STRIDE + extras.size() > capacity(): return false
@@ -372,6 +404,35 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 		orders.append(int(extra.order))
 	_owner = surface
 	return _apply(values.size() / STRIDE, values, orders)
+
+## [values] (equirect layers over a picture of the parts' joint size) as one layer per part each eye sees.
+static func detail_layers(values: PackedFloat32Array, parts: Dictionary) -> PackedFloat32Array:
+	var part := Vector2(parts.part)
+	var result := PackedFloat32Array()
+	for start in range(0, values.size(), STRIDE):
+		var view := Rect2(values[start + 9], values[start + 10], values[start + 11], values[start + 12])
+		var turn := Basis(Quaternion(values[start + 5], values[start + 6], values[start + 7], values[start + 8]))
+		var across := values[start + 14]; var upper := values[start + 15]; var height := upper - values[start + 16]
+		for row in int(parts.down):
+			for column in int(parts.across):
+				var cell := Rect2(Vector2(column, row) * part, part)
+				var seen := view.intersection(cell)
+				if seen.size.x < 1.0 or seen.size.y < 1.0: continue
+				seen = seen.grow_individual(-DETAIL_JOIN if seen.position.x > view.position.x else 0.0, -DETAIL_JOIN if seen.position.y > view.position.y else 0.0,
+					-DETAIL_JOIN if seen.end.x < view.end.x else 0.0, -DETAIL_JOIN if seen.end.y < view.end.y else 0.0)
+				# The window of the eye's picture this part holds, as fractions from its top left.
+				var from := (seen.position - view.position) / view.size
+				var to := (seen.end - view.position) / view.size
+				var layer := values.slice(start, start + STRIDE)
+				var quat := (turn * Basis(Vector3.UP, -((from.x + to.x) * 0.5 - 0.5) * across)).get_rotation_quaternion()
+				layer[5] = quat.x; layer[6] = quat.y; layer[7] = quat.z; layer[8] = quat.w
+				layer[9] = seen.position.x - cell.position.x; layer[10] = seen.position.y - cell.position.y
+				layer[11] = seen.size.x; layer[12] = seen.size.y
+				layer[14] = across * (to.x - from.x)
+				layer[15] = upper - from.y * height; layer[16] = upper - to.y * height
+				layer[26] = DETAIL_SLOT + row * int(parts.across) + column
+				result.append_array(layer)
+	return result
 
 func show_overlays(owner: Object, extras: Array) -> bool:
 	if extras.is_empty() or extras.size() > capacity(): return false

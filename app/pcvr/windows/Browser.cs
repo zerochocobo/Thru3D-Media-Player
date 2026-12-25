@@ -20,6 +20,31 @@ sealed class VRBrowser : Form {
     const int TabLimit=12;
     int nextId, current;
     bool paused, dragging, picking, privateSession;
+    // A private window's pages share one profile with those of the other private windows and with nothing else.
+    // WebView2 keeps it in memory and forgets it when the last page of it closes, in whichever process.
+    const string PrivateProfile="Thru3D-Private";
+    bool incognito;
+    bool unkept; // the history is off: ordinary pages leave nothing either
+    CoreWebView2ControllerOptions Own() {
+        var options=environment.CreateCoreWebView2ControllerOptions();
+        if(incognito)options.ProfileName=PrivateProfile;
+        options.IsInPrivateModeEnabled=privateSession;
+        return options;
+    }
+    // Never shown and never sent anywhere.
+    async Task<WebView2> Blank(CoreWebView2ControllerOptions options) {
+        var blank=new WebView2{Visible=false,Size=new Size(8,8)};
+        Controls.Add(blank);
+        try {await blank.EnsureCoreWebView2Async(environment,options);}
+        catch {Discard(blank);throw;}
+        return blank;
+    }
+    void Discard(WebView2 old) {
+        Controls.Remove(old);
+        try {old.Dispose();}
+        catch(InvalidOperationException) {}
+        catch(System.Runtime.InteropServices.COMException) {}
+    }
     double anchorX, anchorY, lastY;
     DateTime lastGesture, navigationGesture;
     string downloadNavigation="", pausedStream="";
@@ -266,8 +291,12 @@ sealed class VRBrowser : Form {
     }
     // Dispose of the tab's controller too. A hung renderer ignores Reload.
     async Task Rebuild(int id,string address) {
-        Drop(id);
-        await OpenTab(id,address);
+        // The only private page would take the sign-in with it. Another stands in for that moment.
+        var other=incognito?await Blank(Own()):null;
+        try {
+            Drop(id);
+            await OpenTab(id,address);
+        } finally {if(other!=null)Discard(other);}
     }
     void Drop(int id) {
         WebView2 old;
@@ -276,10 +305,7 @@ sealed class VRBrowser : Form {
         if(live!=null && id==current){latest=null;live=null;}
         tabs.Remove(id);frames.Remove(id);navigating.Remove(id);uncommitted.Remove(id);hung.Remove(id);dead.Remove(id);empty.Remove(id);openers.Remove(id);
         if(current==id){current=0;view=null;}
-        Controls.Remove(old);
-        try {old.Dispose();}
-        catch(InvalidOperationException) {}
-        catch(System.Runtime.InteropServices.COMException) {}
+        Discard(old);
     }
     async Task Restart() {
         if((DateTime.UtcNow-restartedAt).TotalMinutes>2)restarts=0;
@@ -290,6 +316,7 @@ sealed class VRBrowser : Form {
         foreach(var waiting in reopen)rows.Add(waiting);
         reopen.Clear();
         latest=null;live=null;
+        LeaveStore();
         foreach(int id in tabs.Keys.ToArray())Drop(id);
         browserLost=false;
         environment=await CoreWebView2Environment.CreateAsync(null,profile,options);
@@ -478,22 +505,66 @@ sealed class VRBrowser : Form {
 
     CoreWebView2EnvironmentOptions options;
     SiteBridge sites;
+    SiteData siteData;
+    // The website data page is about the ordinary windows. A private one asks their profile through a page of its own.
+    Task<WebView2> store;
+    async Task<CoreWebView2> Store() {
+        if(!incognito)return web;
+        if(store==null || store.IsFaulted) {
+            var options=environment.CreateCoreWebView2ControllerOptions();
+            options.IsInPrivateModeEnabled=unkept;
+            store=Blank(options);
+        }
+        return (await store).CoreWebView2;
+    }
+    async void LeaveStore() {
+        var old=store;store=null;
+        if(old==null)return;
+        try {Discard(await old);}
+        catch(InvalidOperationException) {}
+        catch(System.Runtime.InteropServices.COMException) {}
+    }
+    // Runs beside the other commands: a long list may take a moment.
+    async void Websites(string action,Map item) {
+        var visited=((System.Collections.IEnumerable)(item.ContainsKey("visited")?item["visited"]:new object[0])).Cast<object>().Select(Convert.ToString)
+            .Concat(tabs.Values.Where(t=>!incognito).Select(t=>t.CoreWebView2.Source)).Where(u=>u!="about:blank" && Page(u)).Select(u=>new Uri(u).GetLeftPart(UriPartial.Authority)).Distinct().ToList();
+        string site=action=="clear_site"?Field(item,"site"):null;
+        bool cleared=false;
+        if(action=="site_data")await siteData.Show(Convert.ToBoolean(item["open"]),visited);
+        else if(site!="")cleared=await siteData.Clear(site,visited);
+        if(incognito){if(siteData.State.Count==0)LeaveStore();return;}
+        if(!cleared)return;
+        // A page left standing would go on as signed in.
+        foreach(var tab in tabs.ToArray()) {
+            string address=tab.Value.CoreWebView2.Source;
+            if(address=="about:blank" || !Page(address) || hung.Contains(tab.Key) || tab.Key==current && pauseToken>0)continue;
+            if(site==null || SiteData.Site(new Uri(address).Host)==site)tab.Value.CoreWebView2.Reload();
+        }
+    }
     static string Adapter(string name) {
         using(var stream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
         using(var reader=new StreamReader(stream,System.Text.Encoding.UTF8))return reader.ReadToEnd();
     }
-    SiteBridge Bridge() {return new SiteBridge(Adapter("web-background.js"),Adapter("web-content.js"),privateSession);}
+    SiteBridge Bridge() {return new SiteBridge(Adapter("web-background.js"),Adapter("web-content.js"),privateSession,incognito?PrivateProfile:"");}
     async void Run(object sender,EventArgs args) {
         try {
             var initial=await Task.Run(()=>Receive());
             var setup=json.Deserialize<Map>(System.Text.Encoding.UTF8.GetString(initial));
-            privateSession=!setup.ContainsKey("private") || Convert.ToBoolean(setup["private"]);
+            unkept=!setup.ContainsKey("private") || Convert.ToBoolean(setup["private"]);
+            incognito=setup.ContainsKey("incognito") && Convert.ToBoolean(setup["incognito"]);
+            privateSession=unkept || incognito;
+            // Another window of the player's browser is another process over the same profile. Its tabs have
+            // numbers of their own, and its surface does not lie over the others'.
+            if(setup.ContainsKey("first"))nextId=downloadId=Convert.ToInt32(setup["first"]);
+            if(setup.ContainsKey("slot"))Location=new Point(Location.X,Location.Y+2000*Convert.ToInt32(setup["slot"]));
             var settings=Route(setup);
             settings.AdditionalBrowserArguments=(settings.AdditionalBrowserArguments??"")+" --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
             options=settings;
             sites=Bridge();
+            siteData=new SiteData(Store,unkept);
             environment=await CoreWebView2Environment.CreateAsync(null,profile,settings);
             await NewTab("about:blank");
+            if(incognito && Convert.ToBoolean(setup["fresh"]))await web.Profile.ClearBrowsingDataAsync();
             while(!IsDisposed) {
                 var data=initial??await Task.Run(()=>Receive());
                 initial=null;
@@ -570,11 +641,11 @@ sealed class VRBrowser : Form {
         Reply(new {success=true,arrived,delivered,previews,surface=surfaceEpoch,window=nativeReady?Handle.ToInt64():0,
             client=new[]{ClientSize.Width,ClientSize.Height},pixel_width=view.Width,pixel_height=view.Height,bytes=frame==null?0:frame.Length,media=streamUrl,referer=MediaReferer(),sites=sites.Take(),session=TakeSession(),state=new {active=true,viewport_width=logicalWidth,viewport_height=logicalHeight,
             video_locate=videoLocate??new Map(),videos=video==null?new Map[0]:new[]{video},pc_media=video!=null && streamUrl!="",
-            pause_token=pauseToken,pause_confirmed=pauseToken>0 && (video==null?nothingPlays:!Convert.ToBoolean(video["playing"])),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,http_status=httpStatus,
+            pause_token=pauseToken,pause_confirmed=pauseToken>0 && (video==null?nothingPlays:!Convert.ToBoolean(video["playing"])),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,page_notice=siteData.Notice,site_data=siteData.State,http_status=httpStatus,
             focused_window=1,tab_id=current,navigation=nav,prompt=prompt??new Map(),element=element??new Map(),max_windows=1,downloads=downloads,editing=keyboard,can_back=web.CanGoBack,can_forward=web.CanGoForward,
             keyboard_visible=keyboard,keyboard_epoch=epoch, start_page=url=="about:blank",
-            tab_list=tabs.Select(p=>new {id=p.Key,window=1,title=(p.Value.CoreWebView2.DocumentTitle??"").Substring(0,Math.Min(200,(p.Value.CoreWebView2.DocumentTitle??"").Length)),
-                url=Page(p.Value.CoreWebView2.Source)?p.Value.CoreWebView2.Source:"about:blank",active=p.Key==current}).Concat(reopen.Select(p=>new {id=p.Key,window=1,title="",url=p.Value,active=false})).ToArray()}},frame);
+            @private=incognito,tab_list=tabs.Select(p=>new {id=p.Key,window=1,@private=incognito,title=(p.Value.CoreWebView2.DocumentTitle??"").Substring(0,Math.Min(200,(p.Value.CoreWebView2.DocumentTitle??"").Length)),
+                url=Page(p.Value.CoreWebView2.Source)?p.Value.CoreWebView2.Source:"about:blank",active=p.Key==current}).Concat(reopen.Select(p=>new {id=p.Key,window=1,@private=incognito,title="",url=p.Value,active=false})).ToArray()}},frame);
     }
     // The sign-in of one site, for the page the user just asked to open in the player.
     // Goes to the parent once, over its pipe. Only the paired domains of WebVideoSessionScope.
@@ -629,9 +700,7 @@ sealed class VRBrowser : Form {
         addresses[id]=address;empty.Add(id);
         var next=new WebView2{Size=ClientSize};
         Controls.Add(next);
-        var options=environment.CreateCoreWebView2ControllerOptions();
-        options.IsInPrivateModeEnabled=privateSession;
-        await next.EnsureCoreWebView2Async(environment,options);
+        await next.EnsureCoreWebView2Async(environment,Own());
         var target=next.CoreWebView2;
         target.Settings.AreDevToolsEnabled=false;
         target.Settings.AreHostObjectsAllowed=false;
@@ -818,7 +887,7 @@ sealed class VRBrowser : Form {
         args.Handled=true;
         var op=args.DownloadOperation;
         var name=Path.GetFileName(args.ResultFilePath);
-        var item=new Map{{"id",++downloadId},{"state","failed"},{"name",name}};
+        var item=new Map{{"id",++downloadId},{"state","failed"},{"name",name},{"private",incognito}};
         if(downloads.Count>=64)downloads.RemoveAt(0);
         downloads.Add(item);
         // Only a recent user gesture may start a media download. Retain the
@@ -850,30 +919,50 @@ sealed class VRBrowser : Form {
             if(owner!=0 && op.State!=CoreWebView2DownloadState.InProgress)savedTabs.Add(owner);};
     }
     // Sliders, maps, progress bars and swipe strips follow the pointer itself.
-    // Everything else scrolls, along the direction the drag started in.
+    // Everything else scrolls, along the direction the drag started in. Where nothing
+    // can scroll, a hand that slipped while the trigger closed still means a click.
     bool grabbed, sideways;
     double lastX;
-    async Task<bool> Grabs(double x,double y,bool across) {
-        return "true"==await ReadDocument("(()=>{const [x,y,across]="+json.Serialize(new object[]{x,y,across})+@";
+    string dragKind="";
+    const double SlipPixels=64;
+    async Task<string> DragKind(double x,double y,bool across) {
+        return (await ReadDocument("(()=>{const [x,y,across]="+json.Serialize(new object[]{x,y,across})+@";
           let node=document.elementFromPoint(innerWidth*x,innerHeight*y),view=window,left=innerWidth*x,top=innerHeight*y;
           for(let i=0;i<6&&node&&node.tagName==='IFRAME';i++){
             let inner=null;try{inner=node.contentDocument}catch(e){}
-            if(!inner)return false;
+            if(!inner)return 'scroll';
             const r=node.getBoundingClientRect();left-=r.left+node.clientLeft;top-=r.top+node.clientTop;
             view=inner.defaultView;node=inner.elementFromPoint(left,top);
           }
-          if(!node)return false;
+          if(!node)return 'scroll';
+          const rolls=(n,s)=>across?n.scrollWidth>n.clientWidth+1&&/auto|scroll/.test(s.overflowX):n.scrollHeight>n.clientHeight+1&&/auto|scroll/.test(s.overflowY);
           const plain=view.getComputedStyle(view.document.documentElement).cursor,body=view.document.body?view.getComputedStyle(view.document.body).cursor:plain;
-          if(node.tagName==='CANVAS')return true;
+          if(node.tagName==='CANVAS')return 'grab';
           for(let n=node,i=0;n&&n!==view.document.body&&n!==view.document.documentElement&&i<14;n=n.parentElement,i++){
             const s=view.getComputedStyle(n),r=n.getBoundingClientRect(),name=(typeof n.className==='string'?n.className:'')+' '+n.id;
-            if(n.matches('input[type=range],[role=slider],[role=scrollbar]')||s.touchAction==='none')return true;
-            if(s.cursor!==plain&&s.cursor!==body&&/grab|move|resize|url\(/.test(s.cursor))return true;
-            if(r.height<=48&&r.width>=120&&/progress|slider|seek|scrub|timeline/i.test(name))return true;
-            if(across&&n.scrollWidth>n.clientWidth+1&&/auto|scroll/.test(s.overflowX))return false;
-            if(across&&/swiper|carousel|slick|slider/i.test(name))return true;
+            if(n.matches('input[type=range],[role=slider],[role=scrollbar]')||s.touchAction==='none')return 'grab';
+            if(s.cursor!==plain&&s.cursor!==body&&/grab|move|resize|url\(/.test(s.cursor))return 'grab';
+            if(r.height<=48&&r.width>=120&&/progress|slider|seek|scrub|timeline/i.test(name))return 'grab';
+            if(rolls(n,s))return 'scroll';
+            // A strip named after a slider may lie in an ordinary scrolling box.
+            if(across&&/swiper|carousel|slick|slider/i.test(name)){
+              const box=n.parentElement;
+              return box&&rolls(box,view.getComputedStyle(box))?'scroll':'grab';
+            }
           }
-          return false;})()");
+          for(let n=node;n;n=n.parentElement)if(rolls(n,view.getComputedStyle(n)))return 'scroll';
+          for(let w=view;;w=w.parent){
+            const page=w.document.scrollingElement,fixed=[w.document.documentElement,w.document.body].some(e=>{
+              if(!e)return false;
+              const s=w.getComputedStyle(e);return (across?s.overflowX:s.overflowY)==='hidden'});
+            if(page&&!fixed&&(across?page.scrollWidth>page.clientWidth+1:page.scrollHeight>page.clientHeight+1))return 'scroll';
+            if(w===window)return 'still';
+          }})()")).Trim('"');
+    }
+    async Task<bool> SameTarget(double x,double y) {
+        return "true"==await ReadDocument("(()=>{const [a,b,x,y]="+json.Serialize(new object[]{anchorX,anchorY,x,y})+@";
+          const at=(x,y)=>document.elementFromPoint(innerWidth*x,innerHeight*y)?.closest('a,button,label,summary,input,select,textarea,iframe,[role],[onclick],[tabindex]');
+          const first=at(a,b);return !!first&&first===at(x,y);})()");
     }
     // Sign-in forms often live in a frame of another site. The top document
     // only sees the frame, so ask the frame itself.
@@ -928,17 +1017,28 @@ sealed class VRBrowser : Form {
             if(!lifetime.IsCompleted)pressed=held;
             return;
         }
-        if(op=="down"){pressed=true;dragging=grabbed=sideways=false;anchorX=lastX=x;anchorY=lastY=y;return;}
+        if(op=="down"){pressed=true;dragging=grabbed=sideways=false;dragKind="";anchorX=lastX=x;anchorY=lastY=y;return;}
         if(op=="cancel"){
             if(grabbed)await Mouse(origin,json,"cancel",true,x,y,0,logicalWidth,logicalHeight,lifetime);
             pressed=dragging=grabbed=false;return;
         }
         if(pressed){
             double across=Math.Abs(anchorX-x)*logicalWidth,down=Math.Abs(anchorY-y)*logicalHeight;
-            if(!dragging && (down>7 || across>7)){
-                dragging=true;sideways=across>down;
-                grabbed=await Grabs(anchorX,anchorY,sideways);
+            if(!dragging && dragKind=="" && (down>7 || across>7)){
+                sideways=across>down;
+                dragKind=await DragKind(anchorX,anchorY,sideways);
                 if(lifetime.IsCompleted)return;
+            }
+            if(dragKind=="still" && !dragging && down<=SlipPixels && across<=SlipPixels){
+                if(op!="up")return;
+                bool same=await SameTarget(x,y);
+                if(lifetime.IsCompleted)return;
+                if(!same){pressed=false;return;}
+                x=anchorX;y=anchorY;
+            }
+            else if(!dragging && dragKind!=""){
+                dragging=true;
+                grabbed=dragKind=="grab";
                 if(grabbed){
                     // Dragging a picture must not start a desktop drag and drop.
                     try {await origin.CallDevToolsProtocolMethodAsync("Input.setInterceptDrags","{\"enabled\":true}");}
@@ -987,6 +1087,7 @@ sealed class VRBrowser : Form {
                 if(hung.Contains(current))await Rebuild(current,text);
                 else web.Navigate(text);
                 break;
+            case "site_data":case "clear_site":case "clear_sites":Websites(action,item);break;
             case "back":if(web.CanGoBack)web.GoBack();break;
             case "forward":if(web.CanGoForward)web.GoForward();break;
             case "reload":
@@ -994,7 +1095,11 @@ sealed class VRBrowser : Form {
                 else web.Reload();
                 break;
             case "stop":web.Stop();break;
-            case "new":await NewTab("about:blank");break;
+            case "new":
+                var address=text.Length>0 && Page(text)?text:"about:blank";
+                if(!item.ContainsKey("show") || Convert.ToBoolean(item["show"]))await NewTab(address);
+                else if(tabs.Count+reopen.Count<TabLimit)await OpenTab(++nextId,address,false);
+                break;
             case "select":ActivateTab(Convert.ToInt32(item["tab"]));break;
             case "close_tab":
                 int id=Convert.ToInt32(item["tab"]);

@@ -12,12 +12,17 @@ class Preview extends RefCounted:
 	var running := false
 	func active() -> bool: return running
 
+class Skip extends RefCounted:
+	var ending := 1 << 40
+	func over(position_ms: int) -> bool: return position_ms >= ending
+
 class VideoState extends Node:
 	var local_uri := "medialib://server/scene/film?source=version-b"
 	var platform := Platform.new()
 	var media := preload("res://scripts/mpv_media_state.gd").new()
 	var control := preload("res://scripts/playback_control.gd").new()
 	var vr_passthrough := Preview.new()
+	var skip_range := Skip.new()
 	var _waiting_first := false
 	var _recover := false
 	var _pending_revision := {}
@@ -50,6 +55,12 @@ func _run() -> void:
 	check(video.platform.calls.size() == 1 and video.platform.calls.back().position_ms == 120000, "uses confirmed source PTS in milliseconds")
 	check(video.platform.calls.back().audio == 3 and video.platform.calls.back().subtitle == -1, "MPV track ID maps through FFmpeg stream_index and disabled subtitle is explicit")
 	check(video.platform.calls.back().volume == 75 and video.platform.calls.back().can_seek, "includes actual playback controls")
+	video.control.duration_ms = 2700000; video.skip_range.ending = 120000
+	reports.poll(video, true)
+	check(video.platform.calls.back().position_ms == 2700000, "an episode in its skipped ending is reported as seen to the end")
+	video.skip_range.ending = 1 << 40; reports.poll(video, true)
+	check(video.platform.calls.back().position_ms == 120000, "elsewhere the confirmed position stands")
+	video.control.duration_ms = 0; video.platform.calls.resize(1)
 	video.control.seek_absolute(900000); reports.seek_serial += 1
 	reports.poll(video, true)
 	check(video.platform.calls.size() == 1, "queued seek target is never uploaded")

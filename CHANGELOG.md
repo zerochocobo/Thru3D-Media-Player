@@ -4,6 +4,84 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.10 — 2026-12-25
+
+### Standalone headsets
+
+- Modern is now the default layout. If you chose Classic before, it stays. Switch at any time in Settings → Display → Interface layout.
+- In the Modern layout, the playback bar can hold buttons for seeking, single frames, mute, the next audio track or subtitles and more. The image bar can be arranged too. Open More → Edit playback bar.
+- Unavailable custom buttons stay in place and dim. A dot shows when Picture Quality mode is on in either layout.
+- View stereo 180° and 360° photos and mono 180° photos at up to 16K (JPEG, PNG, WebP, TIFF). Keep a photo open to load full detail. The preview stays if memory or storage is low.
+- Hold grip + trigger and push the stick up to play at 1.5×, 2× (default) or 3×. Release to restore your previous speed. Custom buttons you already set stay as they are, and the shortcut can be changed.
+- Set intro and outro skips of 0–5 minutes each in playback settings. Off by default, saved by folder or season and marked on the timeline. Resuming and opening bookmarks bypass intro skipping.
+- The Gaussian splat viewer starts and resets at 100,000 points. Smaller models display in full. Drag the slider to see the point count and frame rate live. A warning appears if the frame rate stays low after raising the limit.
+- Private windows leave no browsing history. Closing the last one clears private cookies and sign-ins. Delete individual history entries, clear all history or remove data for a single site.
+- Install and manage Firefox extensions from the browser toolbar. Review permissions before installing. Some desktop extensions may be incompatible.
+- Perspective correction under Picture Quality → Plugins straightens lines ahead when zooming out of full-width side-by-side VR180 videos. Edges may still curve. It defaults off and is saved per video. Turning it on enables Picture Quality mode. Conflicts with denoising, super-resolution upscaling or frame interpolation are explained when those options are disabled.
+- Frame interpolation remains off by default. When enabled, it defaults to 60 fps. Turn off the cap to match the headset refresh rate. Saved per video.
+- If pages or videos appear black, try Compatibility under Settings → Video → Quality and performance. It aims to keep web pages sharp. Videos and photos may look softer and GPU load may increase. Frame interpolation and Anime4K are unavailable.
+- Emby now favors the more recent resume position across devices. Browse recognized series by season with episodes in numerical order.
+- When an Emby server ignores sorting, the player tries to sort the full list locally. Large or incomplete lists keep the server order.
+- Improved playback recovery after enabling 2D-to-3D or changing display modes on Emby servers with stream limits.
+- Fixed some subtitles in VR videos suddenly changing size or line breaks, which reduces lines appearing doubled.
+- Subtitle translation resumes when you return to the app unless you paused it manually. Pause All no longer blocks new jobs. If a video cannot be added, the app explains why.
+- Fixed failures saving subtitles beside previously played videos on 115. If search fails, the player checks the original folder when possible.
+- Improved metallic reflections and lighting on imported models to reduce overly bright or dark areas. Color textures retain more detail when texture memory is limited.
+- The Gaussian splat viewer avoids redundant work when moving without turning, preserving image detail.
+- Fixed models and the puzzle board appearing far away when the model viewer or a puzzle was opened in the cinema or on the beach. Closing them returns you to your seat.
+- Improved network playback of older MPEG-4 MKV files up to 1080p on Android 10 headsets. Fixed premature stall detection after switching to software decoding.
+- Reduced frame dropping on some hardware-decoded videos when the picture lags behind the audio. Slow decoding can still cause sync issues.
+- Fixed Copy not working for selected text in the browser.
+- Fixed the exit confirmation becoming unresponsive while casting content of unknown duration.
+- The full offline update history is now available in all seven interface languages, including Spanish, Korean and German.
+
+### Windows PCVR beta
+
+- The Windows PCVR beta is now available. Connect your headset via OpenXR to watch VR videos and 3D movies and view spatial photos on your PC.
+- A streamed PC desktop can be turned into 3D, have its people cut out, or both at once. Only the cropped part is processed.
+- The web browser has private windows: they write no history and keep their sign-ins and cookies apart from the ordinary ones. These are cleared when the last private window closes.
+- Settings now offer Video time positioning: Speed jumps to a nearby keyframe and shows the picture sooner, Precise goes to the very moment chosen. Speed is the default, and bookmarks can have their own choice.
+- The current viewing mode, such as 180° or 3D, can be locked for the films and pictures opened after it. Files that state their format in the name, and files with a mode of their own, keep it.
+- Modern is now the default layout. If you chose Classic before, it stays. Switch at any time in Settings → Display → Interface layout.
+- In the Modern layout, the playback bar can hold buttons for seeking, single frames, mute, the next audio track or subtitles and more. The image bar can be arranged too. Open More → Edit playback bar.
+- Hold grip + trigger and push the stick up to play at 1.5×, 2× (default) or 3×. Release to restore your previous speed. Custom buttons you already set stay as they are, and the shortcut can be changed.
+- Set intro and outro skips of 0–5 minutes each in playback settings. Off by default, saved by folder or season and marked on the timeline. Resuming and opening bookmarks bypass intro skipping.
+- Improved metallic reflections, textures and lighting on imported models. Models with baked lighting are less likely to appear too bright or dark.
+- The Gaussian splat viewer now has a slider for the number of points and shows the frame rate. It starts with every point; lower it if your graphics card cannot keep up.
+- Unencrypted Blu-ray images whose beginning or navigation files are damaged, but whose film is intact, now play the main film.
+- Fixed jumps in TS and M2TS films landing later than chosen, and showing no picture near the end.
+- Fixed some subtitles in VR videos suddenly changing size or line breaks, which reduces lines appearing doubled.
+- In Subtitle translation, films added after Pause all now start as usual. A film that cannot be read says why, for example when it was moved, needs a new sign-in or its cloud drive did not respond.
+- Fixed models and the puzzle board appearing far away when the model viewer or a puzzle was opened in the cinema or on the beach. Closing them returns you to your seat.
+- Perspective correction, a new picture quality plugin, straightens lines such as door frames and rooflines in front of you when you zoom out in VR180. Lines near the edges may still curve. It is off by default, turns on the picture quality mode with it, and works together with denoise, super resolution and frame interpolation.
+- Frame interpolation now goes up to 60 fps by default, which is easier on the graphics card. Turn off “Limit to 60 fps” to follow the headset’s refresh rate.
+- Fixed 5.1 and 7.1 videos sounding louder in one ear, with voices coming only from the right. Both ears are also equal when the Windows output is set to 5.1 or 7.1, and live captions no longer hear the sound more than once there. Some videos with uncompressed audio are no longer silent.
+- 2D to 3D and portrait passthrough now show that the model is being prepared. If the graphics card takes long, the CPU starts first and the card takes over when it is ready. Turning the effect off and on, or opening the next video, no longer means waiting again.
+- Fixed Add scene seeming to return to the previous page. Scenes, panoramas, items to place, background music and picture-in-picture images are now chosen inside the headset. Scenes, items and music can also come from shared folders and cloud drives.
+- Downloading the speech recognition model now shows when it is connecting and how much has arrived. If one address cannot be reached, the next is tried sooner.
+- The seam between the two lenses of Insta360 panoramas looks more natural: people and objects close by no longer lose a slice, and both sides match in brightness.
+- Portrait passthrough on web pages now uses the matting model and processor chosen in Settings. If the graphics card takes long to prepare, the CPU starts first.
+- If the PC's default VR software cannot reach the headset while SteamVR is open, the player now switches to SteamVR by itself. If there is still no headset, a page says why and lets you retry instead of closing.
+- DVD (VIDEO_TS) and Blu-ray (BDMV) folders on cloud drives and WebDAV now play as discs, with title selection and 3D Blu-ray. Encrypted discs are not supported.
+- A shared (SMB) folder's server is found again automatically after its IP address changes, so you no longer need to add it again.
+- When speech models, scenes or fonts cannot be downloaded directly, the player now tries again through the playback proxy or the Windows system proxy.
+- The web browser can now have up to four windows open at once. Tabs can be moved to another window, and windows can be merged.
+- VR pictures are now shown at their full size, up to 16384×16384. Fixed 8K side-by-side pictures on this PC showing at half their resolution.
+- Dolby Vision Profile 7 films now use their FEL enhancement layer, in MKV, MP4, TS and UHD Blu-ray. This needs hardware decoding. The info page shows the Dolby Vision type and whether the enhancement layer is applied. Profile 20 spatial films no longer look green when played in 2D.
+- With AI portrait passthrough on, the 3D button and 3D strength now work on flat films, so the person cut out has depth.
+- Added Play Beta for Youku, iQIYI, CCTV and Tencent Sports (clips, live matches and replays) in the browser. The button appears once the adverts before the video are over.
+- Fixed some web videos playing only sound for several seconds, with the picture frozen, after opening or seeking.
+- Open source licenses now lists the components this Windows version really uses. Fixed most license texts not opening.
+- Fixed pictures in shared folders and cloud drives reporting that they cannot be shown and needing a second press to turn. The next picture is now loaded ahead. Pictures on media servers can now be opened.
+- On web pages that do not scroll, such as Emby's user selection, a button is now clicked even if your hand slips a little while pulling the trigger.
+- Subtitle and XML comment files next to a video now load automatically, also for videos in shared folders, cloud drives, media servers and DLNA. M4A dubs named like the video can be chosen as audio tracks.
+- For videos from a media server, pointing at the timeline now shows the picture and chapter at that point, if the server has made preview images.
+- The photo wall now shows pictures from shared folders, cloud drives and media servers. Turning through pictures on a cloud drive or media server no longer stops at the first page.
+- Play songs directly from the folders of shared drives, cloud drives and DLNA servers.
+- DLNA lists now show covers and can open books, comics and 3D models. Folders use one of their pictures as a cover.
+- Open .strm files. WebDAV videos with question marks, quotes and similar characters in their names are now listed.
+- Delete single entries of the browsing history. A new Website data page clears cookies and sign-ins for one website or for all of them.
+
 ## 0.20.9 — 2026-12-24
 
 ### Standalone headsets

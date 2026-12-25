@@ -5,24 +5,63 @@ const UiTheme := preload("res://scripts/ui_theme.gd")
 const LIGHT := "pearl"
 const LayoutKey := "ui_layout"
 const EditKey := "edit_player_toolbar"
+const PhotoEditKey := "edit_photo_toolbar"
 const CLASSIC := "classic"
 const MODERN := "modern"
 const LEGACY_BAR := ["video.volume", "video.subtitles", "video.previous", "video.next", "video.depth", "video.mode"]
 const DEFAULT_BAR := ["video.music", "video.bookmarks", "video.favorite", "video.recenter", "video.picture", "video.screenshot", "video.record", "video.pip"]
 const BAR_VERSION := 3
-## Only upper-row shortcuts are movable. Core transport commands stay on the host.
+## Only upper-row shortcuts are movable. Core transport commands stay on the host. This is the order
+## of More and of the editor, whose lines are GROUPS.
 const ACTIONS := {
-	"video.music": ["music", "Music"],
+	"video.skip_back": ["back", "Seek backward"],
+	"video.skip_forward": ["forward", "Seek forward"],
+	"video.frame_back": ["frame_back", "Previous frame"],
+	"video.frame_forward": ["frame_forward", "Next frame"],
 	"video.bookmarks": ["bookmark", "Bookmarks"],
 	"video.favorite": ["star", "Favorites"],
-	"video.recenter": ["recenter", "Recenter"],
+	"video.disc": ["disc", "Disc titles"],
+	"video.music": ["music", "Music"],
+	"video.mute": ["mute", "Mute"],
+	"video.audio_next": ["audio_next", "Next audio track"],
+	"video.subtitle_next": ["subtitle_next", "Next subtitle track"],
+	"video.narration": ["subtitle_voice", "Subtitle narration"],
+	"video.danmaku": ["danmaku", "Danmaku"],
 	"video.picture": ["adjust", "Picture quality & color"],
+	"video.grade_next": ["grade_next", "Next color preset"],
+	"video.mirror": ["flip_horizontal", "Flip horizontally"],
+	"video.rotate": ["photo_rotate", "Rotate clockwise"],
+	"video.eyes": ["eyes", "Swap eyes"],
+	"video.reset_view": ["reset", "Reset picture"],
+	"video.recenter": ["recenter", "Recenter"],
+	"video.recenter_head": ["recenter_head", "Recenter to head pose"],
+	"video.turn_180": ["turn_around", "Turn 180° (360°)"],
+	"video.space_lock": ["pin", "Space lock"],
+	"video.pip": ["pip", "Picture in picture"],
 	"video.screenshot": ["camera", "Take screenshot"],
 	"video.record": ["record", "Record video"],
-	"video.danmaku": ["danmaku", "Danmaku"],
-	"video.pip": ["pip", "Picture in picture"],
-	"video.disc": ["disc", "Disc titles"],
 }
+const GROUPS := [["Playback", 7], ["Audio and subtitles", 6], ["Picture", 6], ["View and capture", 7]]
+## The image bar has the same eight places. The first two are the photo layout's: its icon and name, or
+## its icon and the button for the next group or the way back. The other six are the user's.
+const DEFAULT_PHOTO_BAR := ["photo.music", "photo.puzzle", "photo.recenter", "photo.favorite", "photo.rotate_right", "photo.save"]
+const PHOTO_BAR_VERSION := 1
+const PHOTO_ACTIONS := {
+	"photo.music": ["music", "Music"],
+	"photo.puzzle": ["puzzle", "Puzzle mode"],
+	"photo.favorite": ["star", "Favorites"],
+	"photo.save": ["download", "Save to Pictures"],
+	"photo.color": ["grade_next", "Color & brightness"],
+	"photo.rotate_left": ["photo_rotate_left", "Rotate counterclockwise"],
+	"photo.rotate_right": ["photo_rotate", "Rotate clockwise"],
+	"photo.mirror": ["flip_horizontal", "Flip horizontally"],
+	"photo.eyes": ["eyes", "Swap eyes"],
+	"photo.reset_view": ["reset", "Reset picture"],
+	"photo.recenter": ["recenter", "Recenter"],
+	"photo.turn_180": ["turn_around", "Turn 180° (360°)"],
+	"photo.background": ["panorama", "Set as background"],
+}
+const PHOTO_GROUPS := [["Images", 4], ["Picture", 6], ["View", 3]]
 ## How large the main menu stands, from pulling one of its corners (corner_zoom.gd). At the largest the
 ## wide board is 69 degrees across from two metres and its text still has a Quest 3's own density.
 const ZOOM_KEY := "library_zoom"
@@ -36,6 +75,7 @@ var layout := CLASSIC:
 		layout = effective
 		layout_changed.emit()
 var toolbar: Array = DEFAULT_BAR.duplicate()
+var photo_toolbar: Array = DEFAULT_PHOTO_BAR.duplicate()
 var library_zoom := 1.0
 
 func modern() -> bool:
@@ -66,17 +106,24 @@ func order_choices(row: Dictionary) -> Dictionary:
 		row.choices.reverse()
 	return row
 
-static func normalize(keys: Variant) -> Array:
-	if not keys is Array or keys.size() != DEFAULT_BAR.size(): return DEFAULT_BAR.duplicate()
+## Icon and name of an action of either bar.
+static func action(key: String) -> Array:
+	return ACTIONS.get(key, PHOTO_ACTIONS.get(key, []))
+
+static func normalize(keys: Variant, photo := false) -> Array:
+	var usual := DEFAULT_PHOTO_BAR if photo else DEFAULT_BAR
+	var known := PHOTO_ACTIONS if photo else ACTIONS
+	if not keys is Array or keys.size() != usual.size(): return usual.duplicate()
 	var result := []
 	for key in keys:
-		result.append(key if key is String and ACTIONS.has(key) and not result.has(key) else "")
+		result.append(key if key is String and known.has(key) and not result.has(key) else "")
 	return result
 
+## Modern unless the user picked Classic (2026-12-25). The key is only written when a layout is
+## chosen in Settings, so a profile without one never made that choice.
 func restore_layout(config: ConfigFile) -> void:
-	var initial := MODERN if OS.has_feature("second_ui_test") else CLASSIC
-	var saved: Variant = config.get_value("ui", "layout", initial)
-	layout = saved if saved is String else CLASSIC
+	var saved: Variant = config.get_value("ui", "layout", MODERN)
+	layout = CLASSIC if saved is String and saved == CLASSIC else MODERN
 
 static func zoom_of(value: Variant) -> float:
 	if not (value is float or value is int) or not is_finite(float(value)): return 1.0
@@ -85,6 +132,8 @@ static func zoom_of(value: Variant) -> float:
 func restore(config: ConfigFile) -> void:
 	restore_layout(config)
 	library_zoom = zoom_of(config.get_value("ui", ZOOM_KEY, 1.0))
+	var photo: Variant = config.get_value("ui", "photo_toolbar", {})
+	photo_toolbar = normalize(photo.get("slots") if photo is Dictionary and photo.get("version") == PHOTO_BAR_VERSION else null, true)
 	var saved: Variant = config.get_value("ui", "player_toolbar", {})
 	toolbar = DEFAULT_BAR.duplicate()
 	if saved is Dictionary and saved.get("version") in [1, 2, BAR_VERSION]:
@@ -97,16 +146,18 @@ func restore(config: ConfigFile) -> void:
 
 func store_toolbar(config: ConfigFile) -> void:
 	config.set_value("ui", "player_toolbar", {"version": BAR_VERSION, "slots": toolbar.duplicate()})
+	config.set_value("ui", "photo_toolbar", {"version": PHOTO_BAR_VERSION, "slots": photo_toolbar.duplicate()})
 
-func apply_toolbar(keys: Array) -> void:
+func apply_toolbar(keys: Array, photo := false) -> void:
 	if not modern(): return
-	toolbar = normalize(keys)
+	if photo: photo_toolbar = normalize(keys, true)
+	else: toolbar = normalize(keys)
 	toolbar_changed.emit()
 
-## Every build offers both; the modern one is a beta the user turns on (2026-12-23).
+## Every build offers both.
 func row() -> Dictionary:
 	return {"title": I18n.t("Interface layout"), "key": LayoutKey, "value": layout,
-		"choices": [{"value": CLASSIC, "label": "Classic layout"}, {"value": MODERN, "label": "Modern (Beta)"}]}
+		"choices": [{"value": CLASSIC, "label": "Classic layout"}, {"value": MODERN, "label": "Modern layout"}]}
 
 func diagnostics(host: Node3D) -> Dictionary:
 	var shown := "none"
@@ -115,4 +166,4 @@ func diagnostics(host: Node3D) -> Dictionary:
 		page = str(host.get_meta("ui_page", "shared"))
 		shown = str(host.get_meta("ui_rendered", CLASSIC))
 	return {"selected": layout, "rendered": shown, "page": page, "toolbar_version": BAR_VERSION,
-		"custom_toolbar": toolbar != DEFAULT_BAR}
+		"custom_toolbar": toolbar != DEFAULT_BAR, "custom_photo_toolbar": photo_toolbar != DEFAULT_PHOTO_BAR}

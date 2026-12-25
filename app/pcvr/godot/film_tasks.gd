@@ -2,6 +2,7 @@ extends "res://scripts/subtitle_tasks.gd"
 ## A single bounded file reader. The common translation queue still owns batching and retries.
 const Worker := preload("res://pcvr/inference.gd")
 const Sources := preload("res://pcvr/sources.gd")
+const OpenFailure := preload("res://pcvr/open_failure.gd")
 const INDEX := "user://pcvr-film-jobs.json"
 const MAX_CUES := 40000
 var worker := Worker.new()
@@ -40,15 +41,18 @@ static func _away(uri: String) -> bool: return uri.begins_with("smb://") or _rem
 class Address extends RefCounted:
 	var file := ""
 	var body := PackedByteArray()
+	var _failure := {}
 	func supports_gpu() -> bool: return false
-	func get_open_failure() -> Dictionary: return {}
+	func get_open_failure() -> Dictionary: return _failure
 	func prepare_source(path: String,url: String,headers: String,_audio: int,_gpu: bool,proxy: String) -> bool:
 		file = path
 		if not file.is_empty(): return true
 		# A server may name an address only it can reach. The next one is its own.
 		if not url.begins_with("http://127.0.0.1:"):
 			var said: Dictionary = ClassDB.instantiate("PcvrStorage").request(url,headers,"GET","",proxy,1)
-			if not said.has("body") and not said.has("too_large") and int(said.get("code",0))/100!=3: return false
+			if not said.has("body") and not said.has("too_large") and int(said.get("code",0))/100!=3:
+				_failure = {"kind":"source","status":int(said.get("code",0))}
+				return false
 		body = PackedByteArray()
 		for text in [url,headers,proxy]:
 			if not body.is_empty(): body.append(0)
@@ -79,7 +83,7 @@ func load_settings(config: ConfigFile) -> void:
 	for job in stored:
 		if jobs.size()>=64: break
 		if not job is Dictionary or not _valid(job): continue
-		if job.state not in ["complete","cancelled","error"]: job.state = "paused"
+		if job.state not in ["complete","cancelled","error"]: _pause(job)
 		job.erase("saving") # The player was closed in the middle of it.
 		if job.state=="complete" and not FileAccess.file_exists(_cache(job)):
 			job.state = "error"
@@ -116,10 +120,18 @@ func _run_errands() -> void:
 		at.then.call(at.thread.wait_to_finish())
 
 static func _reach(share: Dictionary, stamp: String) -> String:
-	var path := Sources.smb_root(share.account,share.relative)
-	if path.is_empty(): return "source_unavailable"
+	var told := {}
+	var path := Sources.smb_root(share.account,share.relative,told)
+	if path.is_empty(): return "access_denied" if told.get("auth_required",false) else "source_unavailable"
 	var now: String = ClassDB.instantiate("PcvrStorage").file_stamp(path)
-	return "" if now==stamp else "source_unavailable" if now.is_empty() else "source_changed"
+	if not now.is_empty(): return "" if now==stamp else "source_changed"
+	return "not_found" if DirAccess.dir_exists_absolute(path.get_base_dir()) and not FileAccess.file_exists(path) else "source_unavailable"
+
+## Why a film could not be opened, where the page has words for it.
+func _refusal(uri: String) -> String:
+	var said: String = OpenFailure.report(video.sources.open_facts,OpenFailure.source_of(uri)).reason
+	if said=="server_timeout": said = "network_timeout"
+	return said if said in MOVED or ADD_ERRORS.has(said) else "source_unavailable"
 
 # Only explicit "clear all file settings" reaches this routine. Removing a job
 # alone deliberately keeps the generated data for a subsequent enqueue.
@@ -213,27 +225,29 @@ func _same(job: Dictionary) -> bool:
 	var path := _path(job.uri)
 	return not path.is_empty() and not job.stamp.is_empty() and storage.file_stamp(path)==job.stamp
 
-func _enqueue(value: Dictionary) -> bool:
+## Why it cannot be added, or nothing.
+func _enqueue(value: Dictionary) -> String:
 	var live: bool = value.operation=="enqueue"
 	var uri := str(video.local_uri if live else value.get("uri",""))
 	var path := _path(uri)
 	var remote := _remote(uri)
-	if path.is_empty() and not remote or jobs.size()>=64: return false
+	if jobs.size()>=64: return "queue_full"
+	if path.is_empty() and not remote: return "source_unavailable"
 	if not storage: storage = ClassDB.instantiate("PcvrStorage")
 	# A file of a share was looked at when its folder was listed. One that is playing answers at once.
 	var stamp: String = str(video.sources.share_stamps.get(uri,"")) if uri.begins_with("smb://") else ""
 	if remote: stamp = "net"
 	elif stamp.is_empty() and (live or not uri.begins_with("smb://")): stamp = storage.file_stamp(path)
-	if stamp.is_empty(): return false
+	if stamp.is_empty(): return "source_unavailable"
 	var track := maxi(0,int(video.media.playback.details.get("audio_track_id",0))) if live else 0
+	if track>=preload("res://pcvr/sidecars.gd").SOUND: track = 0 # a file beside the film: listen to the film's own
 	var job := {"uri":uri,"media":Memory.key_for(uri),"title":str(value.title).left(256),"track":track,
 		"stamp":stamp,"language":value.language,"target":value.target,"backend":value.backend,"state":"queued",
 		"persistent":Privacy.persist_allowed(uri),"progress":0,"savable":not remote or uri.begins_with("cloud://")}
-	if _model(job) not in Worker.MODES: return false
+	if _model(job) not in Worker.MODES: return "source_unavailable"
 	job.id = _id(job)
-	if not _find(job.id).is_empty(): return true
-	jobs.append(job)
-	return true
+	if _find(job.id).is_empty(): jobs.append(job)
+	return ""
 
 func _release() -> void:
 	_asking = 0
@@ -255,6 +269,8 @@ func _finish(reason := "") -> void:
 	current.state = "complete" if reason.is_empty() else "error"
 	current.reason = reason
 	if reason.is_empty(): current.progress = 100
+	# A drive may still list a folder that was moved away. The picker then starts at the drive.
+	elif reason in MOVED and current.uri.begins_with("cloud://"): report.add_error = reason
 	_release()
 	_save_jobs()
 
@@ -265,12 +281,18 @@ func command(value: Dictionary) -> bool:
 	notice = ""
 	match op:
 		"enqueue", "enqueue_uri":
-			if not _enqueue(value):
+			var refused := _enqueue(value)
+			if not refused.is_empty():
 				notice = I18n.t("Unable to add subtitle task")
-				report.add_error = "source_unavailable"
+				report.add_error = refused
 				return false
 			report.erase("add_error")
-		"pause_all", "resume_all": report.paused = op=="pause_all"
+		# Each film is paused by itself, so that its card says so and one added later still runs.
+		"pause_all":
+			for item in _unfinished(): _pause(item)
+		"resume_all":
+			for item in jobs:
+				if item.state in ["paused","error"]: _resume(item)
 		"clear_done":
 			for item in jobs.duplicate():
 				if item.state in ["complete","cancelled"]:
@@ -284,7 +306,8 @@ func command(value: Dictionary) -> bool:
 					if op=="remove":
 						transient.erase(job.id)
 						jobs.erase(job)
-					else: job.state = "paused" if op=="pause" else "cancelled"
+					elif op=="pause": _pause(job)
+					else: job.state = "cancelled"
 					if job.id==active_id and op!="pause": _release()
 				"first":
 					jobs.erase(job)
@@ -295,10 +318,7 @@ func command(value: Dictionary) -> bool:
 						job.redo = true
 						job.saved = ""
 						job.save_error = ""
-					if job.id==active_id:
-						job.state = "translating" if worker.mode.is_empty() and _asking==0 else "listening"
-					else: job.state = "queued"
-					job.reason = ""
+					_resume(job)
 				"save":
 					if job.state!="complete": return false
 					job.saved = ""
@@ -312,8 +332,24 @@ func command(value: Dictionary) -> bool:
 					if job.id==active_id: _finish("translation_error")
 					return true
 				_: return false
+	_note_paused()
 	_save_jobs()
 	return true
+
+func _unfinished() -> Array: return jobs.filter(func(job): return job.state not in ["complete","cancelled","error"])
+
+func _note_paused() -> void:
+	var left := _unfinished()
+	report.paused = not left.is_empty() and left.all(func(job): return job.state=="paused")
+
+func _pause(job: Dictionary) -> void:
+	job.state = "paused"
+	job.reason = "" # such as waiting for the player
+
+func _resume(job: Dictionary) -> void:
+	job.state = "queued" if job.id!=active_id else "translating" if worker.mode.is_empty() and _asking==0 else "listening"
+	if job.get("reason","")==report.get("add_error",""): report.erase("add_error")
+	job.reason = ""
 
 func _begin(job: Dictionary) -> void:
 	current = job
@@ -336,7 +372,7 @@ func _begin(job: Dictionary) -> void:
 
 func _found(there: Variant, job: Dictionary, asked: int) -> void:
 	if asked==instance and job.id==active_id: _ticket = 0
-	_listen("" if there!=null else "source_unavailable",job,asked)
+	_listen("" if there!=null else _refusal(job.uri),job,asked)
 
 func _listen(refused: Variant, job: Dictionary, asked: int) -> void:
 	if asked!=instance or job.id!=active_id: return
@@ -454,7 +490,8 @@ func _translation_step() -> void:
 func tick() -> void:
 	_run_errands()
 	if not attaching.is_empty(): _attach()
-	if report.paused or jobs.is_empty() or not storage and not supported(): return
+	_note_paused()
+	if jobs.is_empty() or not storage and not supported(): return
 	if not current.is_empty() and current.state=="paused":
 		if not jobs.any(func(job): return job.state=="queued"): return
 		_release()
@@ -533,7 +570,7 @@ func _export(job: Dictionary) -> String:
 	job.saving = true
 	_errand(func() -> Dictionary:
 		var refused := _reach(share,job.stamp)
-		return {"error":"export_changed" if refused=="source_changed" else "export_folder"} if not refused.is_empty() \
+		return {"error":{"source_changed":"export_changed","not_found":"export_changed","access_denied":"export_denied"}.get(refused,"export_folder")} if not refused.is_empty() \
 			else _write_files(path,job.stamp,job.target,texts,known),_saved_files.bind(job))
 	return ""
 

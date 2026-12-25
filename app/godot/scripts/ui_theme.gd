@@ -207,6 +207,10 @@ static func _from_scheme(scheme: Dictionary) -> Dictionary:
 	result.outline = Color(scheme.muted if scheme.muted is Color else Color(str(scheme.muted)), ORIGINAL.outline.a)
 	return result
 
+## A private browser window's surfaces: the theme's own, tinted, so its texts and icons still read on them.
+static func private_tint(surface: Color) -> Color:
+	return Color(surface.lerp(Color("5a24b8"), 0.30), surface.a)
+
 static func color(role: String) -> Color:
 	assert(_colors.has(role), "Unknown UI theme role: " + role)
 	return _colors.get(role, Color.MAGENTA)

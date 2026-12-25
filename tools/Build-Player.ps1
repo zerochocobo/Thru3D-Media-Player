@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian','com.wapok.thru3d.zoomtest')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -98,12 +98,14 @@ $drawingTest = $DebugApplicationId -eq 'com.wapok.thru3d.drawing'
 $secondUiTest = $DebugApplicationId -eq 'com.wapok.thru3d.secondui'
 $hybridTest = $DebugApplicationId -eq 'com.wapok.thru3d.hybrid'
 $gaussianTest = $DebugApplicationId -eq 'com.wapok.thru3d.gaussian'
-if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest) {
+$zoomTest = $DebugApplicationId -eq 'com.wapok.thru3d.zoomtest'
+if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
     $applicationName = if ($secondUiTest) { 'Thru3D UI Test' } elseif ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($pcTest) { 'Thru3D PC Test' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
     if ($hybridTest) { $applicationName = 'Thru3D Hybrid' }
     if ($gaussianTest) { $applicationName = 'Thru3D Gaussian Test' }
+    if ($zoomTest) { $applicationName = 'Thru3D Zoom Test' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
@@ -195,6 +197,9 @@ if ($hybridTest -and -not $customApkName) {
 if ($gaussianTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-gaussian-debug-${releaseStamp}.apk"
 }
+if ($zoomTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-zoom-debug-${releaseStamp}.apk"
+}
 if ($secondUiTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-second-ui-debug-${releaseStamp}.apk"
 }
@@ -236,15 +241,11 @@ if ($AndroidVersionCode -gt 0) {
 if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
     $packagePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('package/unique_name="com.wapok.thru3d"', 'package/unique_name="' + $applicationId + '"')
-    if ($secondUiTest) {
-        $packagePresets = $packagePresets.Replace('custom_features="quest"', 'custom_features="quest,second_ui_test"')
-        if (-not $packagePresets.Contains('quest,second_ui_test')) { throw 'Quest UI test feature missing.' }
-    }
     if ($gaussianTest) {
         $packagePresets = $packagePresets.Replace('custom_features="quest"', 'custom_features="quest,gaussian_bench"')
         if (-not $packagePresets.Contains('quest,gaussian_bench')) { throw 'Quest Gaussian test feature missing.' }
     }
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))

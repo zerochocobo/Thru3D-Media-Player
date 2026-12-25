@@ -17,8 +17,9 @@ struct PcvrGpu {
     PcvrGpu() = default;
     PcvrGpu(const PcvrGpu &) = delete;
     static bool supported();
-    static void warm_dolby();
+    static void warm_dolby(), warm_fel();
     bool matrix709 = false;
+    bool fel = false, fel_refused = false; // the last picture has both of its layers
     const char *sync_mode() const;
     const char *present(AVFrame *source, uint64_t texture);
 };

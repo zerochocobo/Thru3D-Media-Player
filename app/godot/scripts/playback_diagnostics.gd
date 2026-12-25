@@ -170,6 +170,10 @@ func _finish(now_ms: int) -> Dictionary:
 		event["rvm_ms"] = snappedf(float(_latest.get("rvm_ms", 0.0)), 0.1)
 	event["container_fps"] = _latest.get("container_fps", "")
 	event["avsync"] = _latest.get("avsync", "")
+	# "codec / mediacodec" or "codec / no" (software), and whether late pictures were skipped or shown
+	# (AXN2FPZT fell behind its sound, and nothing told which decoder was too slow).
+	event["decoder"] = _latest.get("decoder", "")
+	event["framedrop"] = _latest.get("framedrop", "")
 	event["cache_ticks"] = _cache_ticks
 	event["seeks"] = _seeks
 	event["since_seek_ms"] = _since_seek_ms

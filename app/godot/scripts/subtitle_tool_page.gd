@@ -179,7 +179,7 @@ func _draw_add(state: Dictionary, jobs: Array, adding: int) -> void:
 	var failed := str(state.get("subtitle_tasks", {}).get("add_error", ""))
 	var text := ""
 	if adding == 0 and not failed.is_empty():
-		text = I18n.t({"model_missing": "Download speech model", "queue_full": "The subtitle queue is full"}.get(failed, "Unable to read audio from the source"))
+		text = Tasks.add_error_text(failed)
 	elif not jobs.is_empty():
 		var running := jobs.filter(func(job): return job.get("state", "") in ["listening", "translating"]).size()
 		text = I18n.t("%d films · %d running") % [jobs.size(), running] if running > 0 else I18n.t("%d films") % jobs.size()

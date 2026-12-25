@@ -80,7 +80,7 @@ func _page_report() -> Dictionary:
 	var browser: Variant = _browser()
 	if browser == null:
 		return {}
-	var url := str(browser.data.get("url", ""))
+	var url := str(browser.data.get("url", "")) if not browser.data.get("private", false) else ""
 	return {"active": browser.active(), "opened": browser.opened, "site": url.get_slice("//", 1).get_slice("/", 0),
 		"scheme": url.get_slice(":", 0), "public": _public(url)}
 
@@ -131,7 +131,7 @@ func _describe() -> Array:
 	var browser: Variant = _browser()
 	if browser != null and browser.active():
 		var url := str(browser.data.get("url", ""))
-		if _public(url):
+		if _public(url) and not browser.data.get("private", false):
 			return [{"kind": "web", "id": "web:" + url, "url": url}, {}]
 	var photo: Node = app.get("photo")
 	if app.get("photo_active") and photo != null and str(photo.local_uri).begins_with("file://"):

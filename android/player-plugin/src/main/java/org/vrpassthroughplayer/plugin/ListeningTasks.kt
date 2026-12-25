@@ -48,7 +48,6 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     @Volatile private var activeInput: ListeningInput?=null
     @Volatile private var cancelled=false
     private var running: Job?=null
-    private var allPaused=false
     private var policy="playback"
     private var loaded=false
     private var revision=0L
@@ -114,7 +113,13 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                     .put("playlist",-1).put("disc",false).put("origin",details.optDouble("start",0.0)))
                 val identity=try{model(spec.backend,spec.language)}catch(_: Exception){failed="model_missing";""}
                 if(failed.isEmpty() && !enqueue(spec.copy(model=identity)))failed="queue_full"
-            }catch(_: Throwable){if(failed.isEmpty())failed="source_unavailable"}
+            }catch(e: Throwable){
+                // The player's own reason for the same failure: a film moved away since is not one without sound.
+                if(failed.isEmpty()){
+                    failed=PlaybackFailure.from(e).reason.takeIf{it!="unknown"} ?: "source_unavailable"
+                    runCatching{android.util.Log.w("SubtitleQueue","add stage=${if(resolved.isEmpty())"resolve" else "read"} reason=$failed type=${e.javaClass.simpleName}")}
+                }
+            }
             finally{if(resolved.isNotEmpty())runCatching{release(resolved)}}
             synchronized(lock){adding--;if(failed.isNotEmpty())addError=failed;revision++}
         }}.onFailure{synchronized(lock){adding--;revision++}}.isSuccess
@@ -134,8 +139,9 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                 return@synchronized true
             }
             "translation_error"->{if(job==null)return@synchronized false;job.state="error";job.reason="translation_error";if(running===job)cancelActive()}
-            "pause_all"->{allPaused=true;cancelActive()}
-            "resume_all"->{allPaused=false;jobs.values.filter{it.state!="complete"&&it.state!="cancelled"}.forEach{it.manual=false;it.reason="";it.cache?.retry();if(it.state!="listening")it.state="queued"}}
+            // Each film is paused by itself, so that its card says so and one added or resumed later still runs.
+            "pause_all"->{unfinished().forEach{it.manual=true;it.state="paused"};cancelActive()}
+            "resume_all"->{jobs.values.filter{it.state!="complete"&&it.state!="cancelled"}.forEach{it.manual=false;it.reason="";it.cache?.retry();if(it.state!="listening")it.state="queued"}}
             "clear_done"->{jobs.entries.removeAll{it.value.state in setOf("complete","cancelled")}}
             "pause"->{if(job==null)return@synchronized false;job.manual=true;job.state="paused";if(running===job)cancelActive()}
             "resume","retry"->{if(job==null)return@synchronized false;job.manual=false;job.reason="";job.failures=0;job.cache?.retry();job.state="queued"}
@@ -152,8 +158,9 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             else->return@synchronized false
         };changed();true
     }
+    private fun unfinished()=jobs.values.filter{it.state !in setOf("complete","cancelled","error")}
     private fun delegated(job: Job)=ListeningTaskPolicy.delegated(job.spec,foreground)
-    private fun blocked(job: Job)=ListeningTaskPolicy.blocked(job.spec,foreground,active,allPaused,job.manual,policy)
+    private fun blocked(job: Job)=ListeningTaskPolicy.blocked(job.spec,foreground,active,job.manual,policy)
     private fun resourcePressure(): Boolean {
         val app=context() ?: return true
         val memory=ActivityManager.MemoryInfo();(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
@@ -172,7 +179,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         renew()
         // Loading existing text does not need a media connection. In particular,
         // a queued film may translate its cached originals while another film plays.
-        if(active&&!allPaused&&!resourcePressure()&&jobs.values.none{it.loading}){
+        if(active&&!resourcePressure()&&jobs.values.none{it.loading}){
             jobs.values.firstOrNull{it.cache==null&&!it.manual&&it.state !in setOf("complete","cancelled","error")}?.let{job->
                 job.loading=true
                 io.execute{
@@ -275,7 +282,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             activeInput=null;runCatching{descriptor?.close()};if(resolved.isNotEmpty())runCatching{release(resolved)}
             if(job.cache?.revoked!=true)job.cache?.flush(true)
             synchronized(lock){
-                if(job.state=="listening"){job.state=if(job.manual)"paused" else "queued";job.reason=blocked(job)}
+                if(job.state=="listening"){job.state=if(job.manual)"paused" else "queued";job.reason=blocked(job).takeIf{it!="paused"}.orEmpty()}
                 running=null;ListeningWorkGate.delegatedMedia="";changed()
             }
         }
@@ -319,7 +326,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     }
     /** Returns bounded finalized original lines; callers never enqueue the entire film at once. */
     fun translationWork(): String=synchronized(lock){
-        if(!active || allPaused || closed)return@synchronized "{}"
+        if(!active || closed)return@synchronized "{}"
         for(job in jobs.values){
             if(job.manual || job.state in setOf("cancelled","complete","error") || job.spec.target.isEmpty())continue
             val cache=job.cache ?: continue
@@ -345,10 +352,10 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         };return true
     }
     fun status(): String=synchronized(lock){
-        JSONObject().put("revision",revision).put("paused",allPaused).put("loaded",loaded).put("adding",adding).put("add_error",addError).put("jobs",JSONArray(jobs.values.map{job->
+        JSONObject().put("revision",revision).put("paused",unfinished().let{it.isNotEmpty()&&it.all{job->job.manual}}).put("loaded",loaded).put("adding",adding).put("add_error",addError).put("jobs",JSONArray(jobs.values.map{job->
             val cache=job.cache;val original=cache?.complete(job.spec.duration)==true
             JSONObject().put("id",job.id).put("media",job.spec.media).put("title",job.spec.title).put("backend",job.spec.backend).put("language",job.spec.language).put("target",job.spec.target)
-                .put("track",job.spec.track).put("playlist",job.spec.playlist).put("state",job.state).put("reason",if(job.state !in setOf("complete","cancelled","error")&&(!active||allPaused||job.manual))"paused" else if(job.state in setOf("queued","listening"))blocked(job).ifEmpty{job.reason} else job.reason)
+                .put("track",job.spec.track).put("playlist",job.spec.playlist).put("state",job.state).put("reason",if(job.state !in setOf("complete","cancelled","error")&&(!active||job.manual))"paused" else if(job.state in setOf("queued","listening"))blocked(job).ifEmpty{job.reason} else job.reason)
                 .put("phase",job.phase).put("progress",ListeningPolicy.percent(cache?.coveredSeconds(job.spec.duration) ?: 0.0,job.spec.duration).coerceAtMost(if(original)100 else 99))
                 .put("original_complete",original).put("translated",cache?.translated(job.spec.target) ?: 0).put("total",cache?.count() ?: 0)
                 .put("speed",job.speed).put("persistent",job.spec.persist)
@@ -360,7 +367,8 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         })).toString()
     }
     private fun cancelActive(){cancelled=true;val value=engine;if(value>0)runCatching{ListeningNative.cancel(value)};val reader=activeInput;if(reader!=null)runCatching{io.execute{runCatching{reader.close()}}}}
-    fun foreground(value: Boolean)=synchronized(lock){active=value;if(!value){allPaused=true;cancelActive()};revision++}
+    /** Asleep or behind another app nothing runs; on return each film goes on as it was left. */
+    fun foreground(value: Boolean)=synchronized(lock){active=value;if(!value)cancelActive();revision++}
     fun clear(networkOnly: Boolean)=synchronized(lock){if(running?.let{!networkOnly||it.spec.network}==true)cancelActive();jobs.entries.removeAll{!networkOnly||it.value.spec.network};changed()}
     override fun close(){synchronized(lock){closed=true;cancelActive()};CloudAccountChanges.unsubscribe(accountChanged);clock.shutdownNow();prober.shutdownNow();worker.execute{io.execute{save()};io.shutdown()};worker.shutdown()}
 }

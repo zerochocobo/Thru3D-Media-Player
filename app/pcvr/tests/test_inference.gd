@@ -178,7 +178,7 @@ func run() -> void:
 		v.pause_playback()
 		check(depth_pid>0 and v.vision.worker.child.get("pid",0)==depth_pid,"Mask toggle keeps the same depth worker")
 		check(v.set_depth_strength(1.2),"Depth control")
-		check(v.seek_absolute(250),"Seek while model active")
+		check(v.seek_absolute(250,"exact"),"Seek while model active")
 		# The old picture and its own depth stay up briefly, marked as old.
 		check(v.vision.held and v.vision.last==-1,"Old map is only held")
 		check(await wait_until(func(): return v.depth_ready() and not v.vision.held),"Restore after seek")
@@ -335,6 +335,9 @@ class Drive extends RefCounted:
 	var overwritten := 0
 	func _answer(peer: StreamPeerTCP,request: String) -> void:
 		if _dav(peer,request): return
+		if not files.has(request.get_slice(" ",1).uri_decode()):
+			_reply(peer,"404 Not Found")
+			return
 		asked += 1
 		var range := RegEx.create_from_string("(?i)range: bytes=(\\d+)-(\\d*)").search(request)
 		var from := int(range.get_string(1)) if range else 0
@@ -382,15 +385,51 @@ func check_drive(app: Node, tasks: RefCounted, sample: String) -> void:
 	job.exports = {}
 	check(await save.call()=="export_changed","The film is no longer there: "+job.save_error)
 	v.sources.media_file_management_enabled(false)
+	# Gone from where it was listed. Its card says so, and the picker starts at the drive again.
+	v.sources._saved.moved = v.sources._saved.drive.merged({"id":"moved","url":"http://localhost:%d/dav"%port},true)
+	check(tasks.enqueue_file("cloud://moved/Films/Moved.mp4","Moved"),"Enqueue one that was moved")
+	var moved: Dictionary = tasks.jobs.back()
+	check(await wait_until(func(): return moved.state=="error",30000) and moved.reason=="not_found" and tasks.report.get("add_error")=="not_found","Moved film "+moved.state+" "+str(moved.get("reason","")))
+	check(app.recent_menu.film_picker_mode==false and app.recent_menu._film_moved(),"The picker is told")
+	var words: String = preload("res://scripts/subtitle_tasks.gd").caption(moved)
+	check(words==preload("res://scripts/i18n.gd").t("The video is no longer where it was"),"Its card says why: "+words)
 	drive.end()
 	v.sources._saved.gone = v.sources._saved.drive.merged({"id":"gone","url":"http://127.0.0.1:9/dav"},true)
 	check(tasks.enqueue_file("cloud://gone/film.mp4","Gone"),"Enqueue one out of reach")
 	var lost: Dictionary = tasks.jobs.back()
 	check(await wait_until(func(): return lost.state=="error",30000) and lost.reason=="source_unavailable","Says so when the drive is gone "+lost.state+" "+str(lost.get("reason","")))
-	for row in [job,lost]: tasks.command({"operation":"remove","id":row.id})
+	check(not tasks.report.has("add_error"),"Adding another clears it")
+	for row in [job,lost,moved]: tasks.command({"operation":"remove","id":row.id})
 	app._clear_file_settings(true)
 	check(not FileAccess.file_exists(tasks._cache(job)),"Cleared with the network ones")
-	for id in ["drive","gone"]: v.sources._saved.erase(id)
+	for id in ["drive","gone","moved"]: v.sources._saved.erase(id)
+
+## "Pause all" pauses the films that are there. One added afterwards still runs.
+func check_pause(tasks: RefCounted, sample: String) -> void:
+	var made := []
+	for i in 2:
+		var copy := ProjectSettings.globalize_path("user://pcvr-pause-test-%d-%d.mp4"%[Time.get_ticks_usec(),i])
+		check(DirAccess.copy_absolute(sample,copy)==OK,"Prepare pause fixture")
+		check(tasks.enqueue_file("file://"+copy.uri_encode(),"Pause %d"%i),"Enqueue %d"%i)
+		made.append(tasks.jobs.back())
+		if i==1: break
+		check(await wait_until(func(): return made[0].state!="queued",5000),"First one begins")
+		made[0].reason = "playback_priority"
+		tasks.command({"operation":"pause_all"})
+		check(made[0].state=="paused" and made[0].reason=="" and tasks.report.paused,"Each film is paused by itself "+str([made[0].state,made[0].reason]))
+	check(not tasks.report.paused,"Not all of them any more")
+	check(await wait_until(func(): return made[1].state in ["complete","error"],20000) and made[1].state=="complete" and made[0].state=="paused","The later one runs, the first waits "+str(made.map(func(job): return job.state)))
+	check(await wait_until(func(): return tasks.report.paused,1000),"What is left is paused")
+	tasks.command({"operation":"resume_all"})
+	check(await wait_until(func(): return made[0].state in ["complete","error"],20000) and made[0].state=="complete" and not tasks.report.paused,"Resume all "+made[0].state)
+	var count: int = tasks.jobs.size()
+	while tasks.jobs.size()<64: tasks.jobs.append(made[0])
+	check(not tasks.enqueue_file("file://"+sample.uri_encode(),"Full") and tasks.report.add_error=="queue_full","A full queue says so")
+	tasks.jobs.resize(count)
+	tasks.report.erase("add_error")
+	for job in made:
+		tasks.command({"operation":"remove","id":job.id})
+		DirAccess.remove_absolute(job.uri.trim_prefix("file://").uri_decode())
 
 func check_film(app: Node, args: PackedStringArray) -> void:
 	var library: Node = app.recent_menu
@@ -466,6 +505,7 @@ func check_film(app: Node, args: PackedStringArray) -> void:
 			check(picked.save_error=="" and picked.saved==revised,"Same retranslation stored once")
 			v.sources.media_file_management_enabled(false)
 			tasks.command({"operation":"remove","id":picked.id})
+		await check_pause(tasks,args[0])
 		await check_share(app,tasks,args[0])
 		await check_drive(app,tasks,args[0])
 		await check_translation(v,tasks,job,rows)

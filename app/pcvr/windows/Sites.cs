@@ -34,6 +34,7 @@ sealed class SiteBridge {
     readonly string token="t"+Guid.NewGuid().ToString("N");
     readonly string content;
     readonly bool incognito;
+    readonly string profile; // that of a private window, or empty
     readonly HashSet<int> ready=new HashSet<int>();
     readonly Dictionary<int,CoreWebView2> preparing=new Dictionary<int,CoreWebView2>();
     readonly Dictionary<int,string> held=new Dictionary<int,string>();
@@ -45,8 +46,8 @@ sealed class SiteBridge {
     int failures;
     public Action<string> Log=s=>{};
     readonly string background;
-    public SiteBridge(string adapters,string script,bool privately) {
-        background=adapters;incognito=privately;
+    public SiteBridge(string adapters,string script,bool privately,string own) {
+        background=adapters;incognito=privately;profile=own;
         content=script.Replace("THRU3D_TOKEN","\""+token+"\"").Replace("THRU3D_SITES",json.Serialize(Hosts));
     }
 
@@ -70,6 +71,7 @@ sealed class SiteBridge {
         var view=this.view=new WebView2{Visible=false,Size=new System.Drawing.Size(8,8)};
         owner.Controls.Add(view);
         var options=environment.CreateCoreWebView2ControllerOptions();
+        if(profile!="")options.ProfileName=profile;
         options.IsInPrivateModeEnabled=true;
         await view.EnsureCoreWebView2Async(environment,options);
         var web=view.CoreWebView2;
@@ -109,6 +111,7 @@ sealed class SiteBridge {
     async Task Receive(Map m) {
         if(m.ContainsKey("log")){Log(Text(m,"log"));return;}
         if(m.ContainsKey("native")) {
+            m["private"]=profile!="";
             // A hidden player polls rarely. Only the newest report of a page matters.
             if(Text(m,"kind")=="media")outbox.RemoveAll(o=>Text((Map)o,"kind")=="media" && Text((Map)o,"port")==Text(m,"port"));
             outbox.Add(m);

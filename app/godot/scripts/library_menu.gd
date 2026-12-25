@@ -155,6 +155,7 @@ const PlaybackMenuDepth := preload("res://scripts/playback_menu_depth.gd")
 const ScreenAdjustmentGrid := preload("res://scripts/screen_adjustment_grid.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const SpeedHold := preload("res://scripts/speed_hold.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
@@ -722,7 +723,13 @@ func begin_film_picker() -> void:
 	translation_settings.leave()
 	voice_picker_mode = true; film_picker_mode = true; voice_manager.opened = false
 	_open_picker_location(FILM_PICKER_SCOPE)
+	# The last pick was gone from its folder: start from the drive, not from that folder again.
+	if section == Section.CLOUD and _film_moved(): _cloud_stack.resize(mini(_cloud_stack.size(), 1))
 	_start_file_picker()
+
+func _film_moved() -> bool:
+	var report: Dictionary = settings_provider.call().get("subtitle_defaults", {}).get("subtitle_tasks", {}) if settings_provider.is_valid() else {}
+	return str(report.get("add_error", "")) in preload("res://scripts/subtitle_tasks.gd").MOVED
 
 ## Back on the subtitle page, with the ticked films or with none when cancelled.
 func finish_film_picker(films: Array = []) -> void:
@@ -2978,6 +2985,10 @@ func _rebuild_rows() -> void:
 				rows.append({"title": I18n.t("Seek step"), "key": SeekStep.KEY,
 					"value": SeekStep.normalize(settings.get(SeekStep.KEY, SeekStep.DEFAULT)),
 					"slider": true, "span": Vector3(SeekStep.MIN, SeekStep.MAX, 1), "unit": " s", "decimals": 0, "reset_value": float(SeekStep.DEFAULT)})
+				var hold_row := _choice_row("Hold to speed up", SpeedHold.KEY, SpeedHold.normalize(settings.get(SpeedHold.KEY, SpeedHold.DEFAULT)),
+					SpeedHold.RATES.map(func(rate): return {"value": rate, "label": SpeedHold.label(rate)}))
+				hold_row.info = "Grip + trigger + stick up by default. Change it in Controls > Controllers"
+				rows.append(hold_row)
 				rows.append(_page_link("matching"))
 				rows.append(_page_link("output"))
 				rows.append(_page_link("depth"))
@@ -3813,7 +3824,7 @@ func _choose(row: Dictionary) -> void:
 	if section == Section.CLOUD and cloud_accounts.choose(row): return
 	if section == Section.MEDIA_SERVER:
 		if compact and row.has("scene") and not server_browser.shelf.active():
-			server_browser._play(row.scene, int(row.scene.get("position_ms", -1)))
+			server_browser.play_card(row.scene)
 			return
 		server_browser.choose(row)
 		return
@@ -5714,6 +5725,11 @@ func _video_output_rows(settings: Dictionary) -> Array[Dictionary]:
 			"Not supported by this headset" if settings.get("yvr_vr_layer_refused", false) else "")
 		sphere_row.info = "Shows 180° and 360° video at the headset's own resolution."
 		entries.append(sphere_row)
+	if settings.get("layer_route_supported", false) or int(settings.get("layer_route", 0)) != 0: # LayerRoute
+		var route_row := _choice_row("Web and video display", "layer_route", int(settings.get("layer_route", 0)),
+			[{"value": 0, "label": "Standard"}, {"value": 1, "label": "Compatible"}])
+		route_row.info = "Choose Compatible if web pages and videos stay black while menus still show. Videos and photos are then less sharp and use more of the headset's GPU."
+		entries.append(route_row)
 	var memories: Array = []
 	for option in [[Quality.MEMORY_AUTO, "Auto"], [Quality.MEMORY_STANDARD, "Standard"], [Quality.MEMORY_SAVER, "Saver"]]:
 		memories.append({"value": option[0], "label": option[1], "hint": Quality.MEMORY_HINTS[option[0]]})

@@ -5,6 +5,8 @@
 #undef NDEBUG
 #endif
 #include "cloud.h"
+#include "coverage.h"
+#include "draw_tiles.h"
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -180,6 +182,21 @@ void test_grid_focus() {
     assert(c.select(inspect) && c.stats().selected==n);
     verify(c,inspect);
     for (int i=0;i<n;++i) assert(c.order()[i]>=1.f && c.order()[i]<1.25f);
+    // Force a fresh sort on a separate cloud. Include changed masks with
+    // equal selected counts, rotations, changes of scale and visibility gaps.
+    for (float x:{0.f,.001f,.1f,.73f,-.73f,5.f,5.f,0.f}) {
+        for (float angle:{0.f,.071f}) {
+            auto pose=inspect;
+            pose.offset.x=x;
+            pose.z.x=angle;
+            for (float scale:{1.f,1.f,1.6f}) {
+                pose.z.z=scale;
+                assert(prop.select(Front) && prop.select(pose) && c.select(pose));
+                assert(prop.stats().selected==c.stats().selected);
+                assert(std::equal(c.order().begin(),c.order().begin()+c.stats().selected,prop.order().begin()));
+            }
+        }
+    }
     inspect.offset.x=1.f;
     assert(c.select(inspect) && c.stats().selected==c.stats().candidates);
     assert(c.stats().selected>0 && c.stats().selected<n);
@@ -215,7 +232,169 @@ void test_grid_focus() {
     }
 }
 
+void test_viewer_pair() {
+    Shape s{};
+    ViewerPair pair{};
+    s.h[0]=0x3c00; s.h[4]=0x3800;
+    s.h[1]=0xc000; s.h[5]=0xb400;
+    s.h[2]=1; s.h[6]=2;
+    for (uint32_t i=0;i<65536;++i) {
+        s.h[3]=s.h[8]=s.h[11]=uint16_t(i%0x7c00);
+        s.h[7]=uint16_t(i); s.h[9]=uint16_t(~i); s.h[10]=uint16_t(i^0x8000u);
+        const Color color{uint8_t(i),uint8_t(i>>8),uint8_t(~i),uint8_t(i)};
+        assert(viewer_pair(s,color,pair));
+        assert(pair.centre.x==16.5f && pair.centre.y==-32.25f && pair.centre.z==18*0x1p-24f);
+        for (uint32_t bits : {pair.ab,pair.ed,pair.gf,pair.rgb,pair.alpha}) {
+            const uint32_t exponent=(bits>>23)&255;
+            assert(exponent>0 && exponent<255);
+        }
+        assert((pair.ab>>16)-128==s.h[3] && uint16_t(pair.ab)==s.h[7]);
+        assert((pair.ed>>16)-128==s.h[8] && uint16_t(pair.ed)==s.h[9]);
+        assert((pair.gf>>16)-128==s.h[11] && uint16_t(pair.gf)==s.h[10]);
+        assert(uint8_t(pair.rgb)==color.r && uint8_t(pair.rgb>>8)==color.g &&
+               uint8_t(pair.rgb>>16)==color.b && uint8_t(pair.alpha)==color.a);
+    }
+    s.h[8]=0x7c00;
+    assert(!viewer_pair(s,{},pair));
+}
+
+void test_draw_tiles() {
+    using namespace draw_tiles;
+    Scheduler job;
+    // Bridge two otherwise independent fragments. Neither endpoint may
+    // cross the bridge, even if a different schedule is more coherent.
+    for (int j=0;j<Packet;j++) {
+        const int x=(j*13)%Side, y=(j*7)%Side;
+        job.bounds[j]={x,y,std::min(x+j%4,Side-1),std::min(y+j%3,Side-1)};
+    }
+    job.bounds[58]={0,0,Side-1,Side-1};
+    for (bool spread:{false,true}) {
+        assert(job.arrange(Packet,spread));
+        std::array<int,Packet> ranks{};
+        for (int j=0;j<Packet;j++) ranks[job.permutation[j]]=j;
+        for (int i=0;i<Packet;i++) {
+            auto a=job.bounds[i];
+            for (int j=0;j<i;j++) {
+                auto b=job.bounds[j];
+                if (a.x0<=b.x1 && b.x0<=a.x1 && a.y0<=b.y1 && b.y0<=a.y1)
+                    assert(ranks[j]<ranks[i]);
+            }
+        }
+        assert(job.permutation[58]==58);
+    }
+    const int n=Packet+3;
+    float m[]={1,0,0,0,1,0,0,0,1,0,0,0};
+    std::vector<Point> pts(n);
+    std::vector<uint32_t> order(n),out(n);
+    for (int i=0;i<n;i++) {
+        pts[i]={{i%2 ? -.7f:.7f,0,1},.002f};
+        order[i]=OrderBase+i;
+    }
+    auto run=[&](){return schedule(pts,bytes(order),n,m,false,reinterpret_cast<uint8_t*>(out.data()));};
+    assert(run() && out!=order);
+    assert(out[Packet]==order[Packet] && out[Packet+1]==order[Packet+2]);
+    std::sort(out.begin(),out.end());
+    assert(out==order);
+    m[1]=.5f;
+    assert(!run());
+    m[1]=0;
+    order.back()=OrderBase+n;
+    assert(!run());
+}
+
+void test_distance() {
+    std::vector<Record> rows;
+    const int side=32;
+    for (int sheet=0;sheet<2;sheet++) for (int y=0;y<side;y++) for (int x=0;x<side;x++) {
+        const float z=(x<16 ? 1.f:6.f)+.01f*sheet;
+        rows.push_back({(x-16)*.001f*z,(y-16)*.001f*z,z,0,0,0,4,-7,-7,-7,1,0,0,0});
+    }
+    for (bool grid:{true,false}) {
+        Cloud c;
+        assert(c.begin(int(rows.size()),MaxResident,grid ? .032f:0.f,grid ? .032f:0.f));
+        assert(c.ply(bytes(rows),56,Fields,14) && c.seal());
+        auto v=Front;
+        v.full_detail=true;
+        v.focal=300;
+        assert(c.select(v));
+        const auto original=c.order();
+        v.distance_lod=true;
+        for (bool balanced:{true,false}) {
+            v.balanced=balanced;
+            assert(c.select(v));
+            verify(c,v);
+            const int per_sheet=grid ? (balanced ? 384:256) : 512;
+            assert(c.stats().candidates==2048 && c.stats().selected==1024+2*per_sheet);
+            int near_count=0,far_sheet[2]{},cursor=0;
+            for (int i=0;i<c.stats().selected;i++) {
+                const auto sample=c.order()[i];
+                const float z=c.centres()[index(sample)].p.z;
+                if (z<3) { assert(word(sample)<MaxResident); near_count++; }
+                else ++far_sheet[z>6.005f];
+                while (cursor<2048 && index(original[cursor])!=index(sample)) cursor++;
+                assert(cursor++<2048);
+            }
+            assert(near_count==1024 && far_sheet[0]==per_sheet && far_sheet[1]==per_sheet);
+        }
+        const auto distant=c.order();
+        assert(c.select(v) && c.order()==distant);
+        v.focal=1300;
+        assert(c.select(v) && c.order()==original);
+        v.focal=300;
+        assert(c.select(v) && c.order()==distant);
+        v.distance_lod=false;
+        assert(c.select(v) && c.order()==original);
+        v.distance_lod=true;
+        v.offset.z=-3.1f;
+        assert(c.select(v) && c.stats().selected==c.stats().candidates && c.stats().selected==1024);
+    }
+}
+
+void test_protected_grid() {
+    // Two colours with equal luminance, a partially empty tile, a large
+    // ellipse and a broad depth edge must each disqualify a distant leaf.
+    for (int variant=0;variant<4;variant++) {
+        Cloud c;
+        std::vector<Record> rows;
+        for (int i=0;i<Block;++i) {
+            float z=variant==3 && i==1 ? 2.f : 6.f;
+            float r=variant==2 && i==5 ? -2.f:-7.f;
+            float chroma=variant==0 ? (i%2 ? 1.f:-1.f):0.f;
+            float opacity=variant==1 && i<16 ? -10.f:4.f;
+            rows.push_back({.001f*(i%8),.001f*((i/8)%8),z,chroma,0,-chroma,opacity,r,r,r,1,0,0,0});
+        }
+        assert(c.begin(Block,Block,.008f,.008f) && c.ply(bytes(rows),56,Fields,14) && c.seal());
+        auto v=Front;
+        v.focal=300; v.full_detail=true;
+        assert(c.select(v));
+        const auto original=c.order();
+        v.distance_lod=true;
+        assert(c.select(v) && c.order()==original && c.stats().selected==c.size());
+    }
+}
+
 void test() {
+    test_protected_grid();
+    test_distance();
+    test_draw_tiles();
+    {
+        coverage::Bins bins(16);
+        bins.add(16,16,16,0,16);
+        assert(bins.bbox==4 && bins.quads==4 && bins.triangles==6);
+        bins.add(-30,100,1,0,1);
+        assert(bins.quads==4 && bins.triangles==6);
+        assert(bins.short_diagonal==6);
+        coverage::Bins slanted(16);
+        slanted.add(16,32,16,-16,16);
+        assert(slanted.quads==6 && slanted.triangles==10 && slanted.short_diagonal==6);
+        coverage::Blend blend;
+        for (int j=0;j<64;++j) blend.add({10,30,70,255},j==35 ? 1. : .01,j);
+        assert(blend.hidden==32 && blend.pixel[1]==30 && blend.pixel[3]==255);
+        coverage::Blend clear;
+        for (int j=0;j<64;++j) assert(clear.add({0,0,0,0},0.,j));
+        assert(!clear.hidden);
+    }
+    test_viewer_pair();
     test_grid_focus();
     test_ordinary_lod();
     test_source_bounds();
@@ -366,7 +545,53 @@ void test() {
 }
 using Clock=std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {return std::chrono::duration<double,std::milli>(Clock::now()-start).count();}
-void bench(const char* path) {
+// Full viewer -> retreat -> approach. Use the unfiltered sort as an
+// independent oracle at every pose, even when a tile leaves the frustum.
+void distance_sweep(Cloud& c) {
+    auto v=Front;
+    v.full_detail=true;
+    v.focal=1000;
+    v.eye=.065f;
+    v.tan_x=v.tan_y=1.25f;
+    std::vector<int> counts;
+    std::vector<double> times;
+    std::vector<float> initial;
+    for (int i=0;i<=48;i++) {
+        v.offset.z=std::min(i,48-i)*.25f;
+        v.distance_lod=false;
+        assert(c.select(v));
+        assert(c.stats().selected==c.size());
+        const auto all=c.order();
+        if (!i) initial=all;
+        else assert(all==initial);
+        v.distance_lod=true;
+        const auto start=Clock::now();
+        assert(c.select(v));
+        times.push_back(elapsed(start));
+        const int n=c.stats().selected;
+        if (i==0 || i==48) assert(n==c.size() && c.order()==initial);
+        if (i>0 && i<=24) assert(n<=counts.back());
+        if (i>24) assert(n==counts[48-i]);
+        counts.push_back(n);
+        int cursor=0;
+        for (int j=0;j<c.size();++j) {
+            const int id=index(all[j]);
+            const auto& point=c.centres()[id];
+            const bool protected_point=point.p.z+v.offset.z-3*point.radius-v.eye<=3;
+            bool found=cursor<n && index(c.order()[cursor])==id;
+            if (protected_point) assert(found && c.order()[cursor]==all[j]);
+            cursor+=found;
+        }
+        assert(cursor==n);
+    }
+    assert(counts[24]<counts[0]);
+    std::sort(times.begin(),times.end());
+    std::cout<<"distance_poses="<<counts.size()<<" full="<<counts[0]<<" at_3="<<counts[12]
+             <<" at_5="<<counts[20]<<" at_6="<<counts[24]<<" return="<<counts.back()
+             <<" p50_ms="<<times[24]<<" p95_ms="<<times[46]<<std::endl;
+}
+
+void bench(const char* path,const std::string& mode) {
     std::ifstream file(path,std::ios::binary);
     assert(file);
     std::string line;
@@ -389,6 +614,32 @@ void bench(const char* path) {
     assert(c.seal());
     std::cout<<"read_ms="<<decode<<" arrange_ms="<<elapsed(start)<<" source="<<n
              <<" valid="<<c.size()<<" tiles="<<c.tiles().size()<<std::endl;
+    if (mode=="--distance") return distance_sweep(c);
+    if (mode=="--coverage") {
+        const auto bounds=c.bounds();
+        const float longest=(bounds.hi-bounds.lo).max_axis();
+        const float hand=.3f/longest,large=std::min(10.f,8.f/longest);
+        coverage::measure(c,Front,"open",1,{});
+        coverage::measure(c,Front,"hand",hand,Vec3{0,.35f,.55f}-(bounds.lo+bounds.hi)*(.5f*hand));
+        coverage::measure(c,Front,"max",large,{0,0,std::max(bounds.lo.z,.45f)-bounds.lo.z*large});
+        return;
+    }
+    for (bool rotation:{false,true}) {
+        auto view=Front;
+        view.full_detail=true;
+        std::vector<double> times;
+        for (int i=0;i<=40;i++) {
+            view.offset.x=.015f*std::sin(float(i));
+            if (rotation) view.z.x=i*.001f;
+            start=Clock::now();
+            assert(c.select(view));
+            if (i>0) times.push_back(elapsed(start));
+            assert(c.stats().candidates==c.stats().selected);
+        }
+        std::sort(times.begin(),times.end());
+        std::cout<<"full "<<(rotation ? "turn" : "pan")<<" selected="<<c.stats().selected
+                 <<" p50_ms="<<times[20]<<" p95_ms="<<times[38]<<std::endl;
+    }
     for (float tangent:{1.f,.27f,.18f}) for (int budget:{120000,240000,300000,600000,1200000}) {
         View view=Front;
         view.focus=c.ranked_grid();
@@ -413,5 +664,5 @@ void bench(const char* path) {
 int main(int argc,char** argv) {
     test();
     std::cout<<"cloud tests passed"<<std::endl;
-    if (argc>1) bench(argv[1]);
+    if (argc>1) bench(argv[1],argc>2 ? argv[2] : "");
 }

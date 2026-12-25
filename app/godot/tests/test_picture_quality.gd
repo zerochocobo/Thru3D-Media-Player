@@ -12,6 +12,9 @@ func check(value: bool, message: String) -> void:
 func _initialize() -> void: call_deferred("_run")
 
 func _run() -> void:
+	_perspective_probe()
+	for layout in [Menu, preload("res://scripts/modern_ui/player.gd")]:
+		_perspective_controls(layout.new())
 	_alpha_blockers()
 	_sharp_display()
 	var grade := Grade.new()
@@ -264,13 +267,15 @@ func _picture_memory() -> void:
 	video.set_reuse_last_picture(true)
 	open_clip.call(a)
 	presented.call()
-	video.preview_picture("picture_quality", true)
+	video.preview_picture("picture_perspective", true)
+	check(video.picture_quality and video.picture_perspective, "Opting into perspective starts picture quality in the same edit")
 	video.preview_picture("picture_upscale", 2)
 	video.preview_picture("picture_sharpness", 100.0)
 	video.preview_picture("grade_preset", "Warm")
 	check(video.picture_memory.lookup(a).is_empty(), "Live preview does not write the file's configuration")
 	video.commit_picture()
 	var saved_a := video.picture_memory.lookup(a)
+	check(saved_a.get("picture_perspective", false), "Perspective follows the file's picture settings")
 	check(video.picture_source == "file" and saved_a.color_grade.preset == "Warm", "Commit stores the chosen settings for A")
 	open_clip.call(b)
 	check(video.picture_source == "last" and video.picture_snapshot() == saved_a, "B inherits the full configuration")
@@ -291,6 +296,7 @@ func _picture_memory() -> void:
 	open_clip.call(a)
 	check(video.picture_source == "file" and video.picture_sharpness == 1.0, "A's saved setting wins over inheritance")
 	video.clear_current_picture()
+	check(not video.picture_perspective, "Clearing this video's settings turns correction off")
 	check(video.picture_source == "default" and video.picture_memory.lookup(a).is_empty() and not video.picture_quality,
 		"Clearing A returns it to default without reusing the previous appearance")
 	open_clip.call(b, false)
@@ -429,6 +435,8 @@ func _anime4k() -> void:
 	var older := memory.clean({"picture_quality": true, "picture_sharpness": 0.5, "picture_upscale": 0, "picture_denoise": 0,
 		"color_grade": Grade.new().snapshot()})
 	check(not older.picture_anime4k and older.picture_anime4k_mode == 1 and older.picture_anime4k_tier == 1, "A look saved before the plugins tab reads as Anime4K off, A at M")
+	check(not older.picture_perspective, "Old files default to perspective correction off")
+	check(memory.clean(older.merged({"picture_perspective": "false"}, true)).is_empty(), "Invalid switches do not turn correction on")
 	var chosen := memory.edited(memory.edited(older, "picture_anime4k", true), "picture_anime4k_mode", 2)
 	check(chosen.picture_anime4k and chosen.picture_anime4k_mode == 2 and memory.edited(chosen, "picture_anime4k_tier", 9).picture_anime4k_tier == 3, "Switch, mode and level are kept and clamped")
 	check(memory.clean(chosen) == chosen, "The chosen look round-trips")
@@ -461,6 +469,167 @@ func _anime4k() -> void:
 	video.media.format = {"width": 720, "height": 480}
 	video.picture_anime4k_mode = Video.Anime4k.A
 	check(video.anime4k_tiers()[1] and not video.anime4k_tiers()[3], "Quest 2 on a DVD: A at M, not VL")
+	video.free()
+
+class CopyHost extends RefCounted:
+	var last := PackedFloat32Array()
+	func set_layer_copy_picture(values: PackedFloat32Array) -> void: last = values
+	func set_layer_picture_quality(_enabled: bool) -> void: pass
+
+func _perspective_controls(menu: Node3D) -> void:
+	I18n.use("zh")
+	var main := Main.new()
+	var video := Video.new()
+	main.video = video
+	main.player_menu = menu
+	video.platform = CopyHost.new()
+	video.video_layer = Video.VideoLayer.new(null)
+	video.video_layer.bound = true
+	video.video_layer._flip = true
+	video.video_layer.picture_quality = true
+	video._layer_session = true
+	video.geometry = Video.Geometry.Geometry.HALF_EQUIRECT
+	video.stereo_sbs = true
+	video.media.begin(1)
+	video._open_picture("file:///picture-test/wall.mp4", false)
+	menu.state_provider = func():
+		return video.picture_snapshot().merged({"has_video": true, "geometry": 1, "stereo": true,
+			"picture_open_id": video.picture_open_id, "picture_quality_supported": true,
+			"picture_quality_available": video.picture_quality_available(),
+			"picture_perspective_blocker": video.picture_perspective_blocker()})
+	var events := []
+	menu.setting_requested.connect(func(key, value): events.append([key, value]))
+	menu.setting_requested.connect(main._on_player_setting)
+	root.add_child(menu)
+	menu.toggle()
+	menu._open_picture_controls()
+	var switches := func() -> Array:
+		return menu._buttons.filter(func(b): return menu.choices.targets.get(b.target, {}).get("key") == "picture_perspective")
+	check(switches.call().is_empty(), "Perspective is on the plugins tab only")
+	menu._activate(Menu.PICTURE_PLUGIN_TAB)
+	var press := func() -> void:
+		var origin: Vector3 = switches.call().front().node.global_position + menu.global_basis.z * 0.2
+		menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
+		menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
+	var button: Dictionary = switches.call().front()
+	check(button.enabled and "画质模式" in menu._tips[button.target] and not video.picture_quality, "Explains that opting in will start quality mode")
+	check(button.enabled and "透视校正" in menu.text_snapshot() and "门框" in menu._tips[button.target] and "边缘" in menu._tips[button.target], "VR180 tooltip explains the straight lines and the limits")
+	var ray: Vector3 = button.node.global_position + menu.global_basis.z * 0.2
+	menu.update_pointer("right_hand", ray, -menu.global_basis.z, true)
+	check(is_instance_valid(menu._tooltip) and menu._tooltip.visible and "拉远" in menu._tooltip.get_child(0).text, "Hovering the switch shows what correction does")
+	press.call()
+	check(events == [["picture_perspective", true]] and video._picture_committed.picture_quality and video._picture_committed.picture_perspective, "One press commits both switches")
+	menu._activate(Menu.PICTURE_QUALITY_TAB)
+	check(menu._adjust_rows[Menu.PICTURE_SHARPNESS].button.enabled, "Sharpening remains independent of correction")
+	var conflicts := ["picture_denoise", "picture_upscale", "picture_interpolation"]
+	var choices := func(key: String) -> Array:
+		return menu._buttons.filter(func(b): return menu.choices.targets.get(b.target, {}).get("key") == key)
+	events.clear()
+	for key in conflicts:
+		var options: Array = choices.call(key)
+		check(not options.is_empty(), "A visible control explains " + key)
+		for option in options:
+			check(not option.enabled and option.hover_disabled and "插件" in menu._tips[option.target] and "透视校正" in menu._tips[option.target], "Explains how to unlock " + key)
+			var origin: Vector3 = option.node.global_position + menu.global_basis.z * 0.2
+			menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
+			menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
+		main._on_player_setting(key, true if key == "picture_interpolation" else 1)
+	check(events.is_empty() and menu.choices.opened.is_empty(), "Disabled choices cannot open or submit")
+	check(video.picture_denoise == 0 and video.picture_upscale == 0 and not video.picture_interpolation, "Stale choices cannot override active correction")
+	menu._open_picture_controls()
+	check(menu._picture_tab == 2, "A saved VR180 plugin reopens on plugins")
+	main._on_player_setting("picture_quality", false)
+	video._apply_picture(video._picture_committed)
+	check(not video.picture_quality and video.picture_perspective, "Restoring a dormant preference respects a manual switch to direct playback")
+	video.picture_denoise = 2
+	menu.refresh_values()
+	button = switches.call().front()
+	check(not button.enabled and button.hover_disabled and "降噪" in menu._tips[button.target], "Denoising explains the conflict even with quality off")
+	events.clear()
+	press.call()
+	menu._activate(button.target)
+	check(events.is_empty() and not video.picture_quality, "A disabled row cannot be activated by a ray or a menu command")
+	video.picture_denoise = 0
+	menu.refresh_values()
+	press.call()
+	check(video.picture_quality and video.picture_perspective, "One press reactivates a dormant preference")
+	press.call()
+	check(video.picture_quality and not video.picture_perspective, "Turning off correction leaves quality mode on")
+	menu._activate(Menu.PICTURE_QUALITY_TAB)
+	for key in conflicts:
+		check(choices.call(key).any(func(b): return b.enabled), "Switching off correction releases " + key)
+	menu._activate(Menu.PICTURE_PLUGIN_TAB)
+	video.picture_denoise = 2
+	main._on_player_setting("picture_perspective", true)
+	check(not video.picture_perspective, "A new conflict before commit cancels the edit")
+	video.picture_denoise = 0
+	video.picture_perspective = true
+	video.stereo_half = true
+	menu.refresh_values()
+	check(switches.call().is_empty(), "An ineligible video has no correction row")
+	menu._open_picture_controls()
+	check(menu._picture_tab == 0, "A hidden preference does not open plugins")
+	menu.free()
+	video.free()
+	main.free()
+
+func _perspective_probe() -> void:
+	var video := Video.new()
+	var host := CopyHost.new()
+	video.platform = host
+	video.geometry = Video.Geometry.Geometry.HALF_EQUIRECT
+	video.stereo_sbs = true
+	video.view_zoom = .5
+	video.picture_quality = true
+	video._layer_session = true
+	video._quality_requested = true
+	video.video_layer = Video.VideoLayer.new(null)
+	video.video_layer.copy_cadence = true
+	video._sync_copy_picture()
+	var normal := video._picture_values()
+	check(host.last == normal, "VR180 zoom defaults to correction off")
+	video.picture_perspective = true
+	video._sync_copy_picture()
+	var enabled := normal + PackedFloat32Array([.5])
+	check(host.last == enabled, "Correction follows the current VR180 zoom")
+	for property in ["top_bottom", "stereo_half", "frame_sequential", "picture_interpolation", "alpha_requested", "depth_requested"]:
+		video.set(property, true)
+		video._sync_copy_picture()
+		check(host.last == video._picture_values(), "No perspective grid with " + property)
+		video.set(property, false)
+		video._sync_copy_picture()
+		check(host.last == enabled, "Grid restored after " + property)
+	video.space_lock.enabled = true
+	video._sync_copy_picture()
+	check(host.last == normal and video.picture_perspective_blocker() == "lock", "Space lock suspends correction")
+	video.space_lock.enabled = false
+	video.view_vertical = .1
+	check(video.picture_perspective_blocker() == "offset", "A shift pauses perspective correction")
+	video.view_vertical = 0
+	video.media.playback["layer_copy"] = {"quality": true, "enlarged": true}
+	check(video.picture_perspective_blocker() == "upscale", "The fixed size grid waits for super resolution")
+	video.media.playback.clear()
+	video._quality_requested = false
+	video.picture_upscale = Video.Upscale.MAXIMUM
+	video.media.format = {"width": 4096, "height": 2048}
+	check(video.picture_perspective_blocker() == "upscale", "An enlargement is checked before starting the copy")
+	video.media.format = {"width": 8192, "height": 4096}
+	check(video.picture_perspective_blocker() == "", "An unused upscale setting does not block native 8K")
+	video.output_cap = 4096
+	check(video.picture_perspective_blocker() == "mode", "Reduced output is checked before starting the copy")
+	video.output_cap = 0
+	video.picture_upscale = Video.Upscale.OFF
+	video._quality_requested = true
+	for shape in [Video.Geometry.Geometry.FLAT, Video.Geometry.Geometry.FISHEYE, Video.Geometry.Geometry.EQUIRECT_360]:
+		video.geometry = shape
+		check(video.picture_perspective_blocker() == "hidden", "No correction on geometry %s" % shape)
+	video.geometry = Video.Geometry.Geometry.HALF_EQUIRECT
+	video.view_zoom = -.2
+	video._sync_copy_picture()
+	check(host.last == normal, "Zooming in does not warp the image")
+	video.view_zoom = 0
+	video._sync_copy_picture()
+	check(host.last == normal, "Zero zoom restores the ordinary copy")
 	video.free()
 
 ## Each setting that keeps Alpha off the layer has its own explanation on the switch.

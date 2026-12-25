@@ -133,6 +133,9 @@ func _check_yvr(origin: XROrigin3D) -> void:
 	for stereo in [false, true]:
 		video.stereo_sbs = stereo
 		check(video._layer_wanted(), "Flat YVR video keeps the decoder surface, including SBS")
+	# This fixture supplies dimensions only. Resolve them without waiting for a decoded image to analyse.
+	video.match_frames = false
+	video.match_ratio = true
 	check(video.open_local("file:///unmarked.mp4", "unmarked.mp4") and host.layers == [false, true], "Provisional flat playback uses the layer after VR")
 	video.media.state = "playing"; video.media.frame_counter = 1; video._layer_session = true
 	video._update_layer()
@@ -218,12 +221,24 @@ func _check_converted(origin: XROrigin3D) -> void:
 	check(host.delay > 67.0 and host.delay < 68.0, "Audio follows the converted picture hold")
 	video.video_layer_shown = true
 	check(video.interpolation_sample(200).get("between", 0) > 0, "The HUD counts converted frames without decoder-copy statistics")
+	var first := host.phases.size()
+	var token := 4
+	for refresh in range(1, 73):
+		layers.now += layers.refresh_period_ns()
+		var next := 4 + refresh * 25 / 72
+		if token != next:
+			token = next
+			video._binding.ticket = _frame(token)
+			video._binding.ticket.pts_us = (token - 1) * 40000
+		check(video._show_frame_picture(origin, []), "The converted layer stays visible at 72 Hz")
+	check(host.phases.size() - first == 60 and host.pushes.size() == 29,
+		"25 converted frames produce 60 pictures in one second, got %d" % [host.phases.size() - first])
 	layers.now += 200000000
-	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 44, "A paused video settles on the latest converted frame")
-	video._binding.ticket = _frame(5)
-	video._binding.ticket.pts_us = 160000
+	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 40 + token, "A paused video settles on the latest converted frame")
+	video._binding.ticket = _frame(token + 1)
+	video._binding.ticket.pts_us = token * 40000
 	host.refuse = true
-	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 45, "Failure falls back to the converted source frame")
+	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 41 + token, "Failure falls back to the converted source frame")
 	check(video.picture_interpolation_blocker() == "load" and host.delay == 0.0, "Failure clears audio delay and reports a stop")
 	video.retry_interpolation()
 	check(video.picture_interpolation_blocker() == "", "A stopped conversion can retry")

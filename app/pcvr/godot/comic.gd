@@ -212,7 +212,7 @@ func release() -> void:
 
 func _end() -> void:
 	var pid := int(_child.get("pid",0))
-	if pid>0 and OS.is_process_running(pid): OS.kill(pid)
+	if pid>0 and OS.is_process_running(pid): preload("res://pcvr/children.gd").end(pid)
 	if _task: _task.wait_to_finish()
 	_task = null
 	_job = {}
@@ -221,7 +221,7 @@ func _end() -> void:
 ## An empty job only starts the process, which loads its models while the page is still being drawn.
 func _recognise(job: Dictionary) -> void:
 	if _child.is_empty():
-		_child = OS.execute_with_pipe(program(),[],true)
+		_child = preload("res://pcvr/children.gd").start(program(),[])
 		if _child.is_empty():
 			_failed(job)
 			return
@@ -304,7 +304,7 @@ func _process(_delta: float) -> void:
 			if Time.get_ticks_msec()-_started<PAGE_MS:
 				_give_way()
 				return
-			OS.kill(int(_child.pid))
+			preload("res://pcvr/children.gd").end(int(_child.pid))
 		var result: Dictionary = _task.wait_to_finish()
 		_task = null
 		var job := _job

@@ -49,7 +49,10 @@ func poll(video: Node, force: bool = false) -> void:
 		token = str(Time.get_ticks_usec()); ended = false
 	var details: Dictionary = video.media.playback.get("details", {})
 	var finished: bool = video.media.state == "ended" and not video.loop_enabled and video.playback_end_ready()
-	var state := {"action": "state", "token": token, "uri": uri, "position_ms": int(pair.pts_us) / 1000,
+	var position := int(pair.pts_us) / 1000
+	# In an ending that is skipped the episode has been seen; the server would offer to resume it there.
+	if video.skip_range.over(position): position = video.control.duration_ms
+	var state := {"action": "state", "token": token, "uri": uri, "position_ms": position,
 		"paused": not video.requested_play or str(details.get("paused", "no")) == "yes",
 		"can_seek": details.get("seekable", "no") == "yes", "muted": video.audio_muted,
 		"volume": roundi(video.audio_volume), "speed": video.playback_speed, "seek": seek_serial,

@@ -89,7 +89,7 @@ func _located(reply: Dictionary,key: String,document: Document) -> void:
 		if source.has(name): request[name] = source[name]
 	_reap()
 	var helper := Helper.new()
-	helper.child = OS.execute_with_pipe(program(),[],true)
+	helper.child = preload("res://pcvr/children.gd").start(program(),[])
 	if helper.child.is_empty():
 		_opened(key,document,{"error":"PDF_UNAVAILABLE"})
 		return
@@ -343,7 +343,7 @@ func _stop(document: Document) -> void:
 	document.given = []
 	document.lock.unlock()
 	if helper:
-		if OS.is_process_running(helper.child.get("pid",0)): OS.kill(helper.child.pid)
+		if OS.is_process_running(helper.child.get("pid",0)): preload("res://pcvr/children.gd").end(helper.child.pid)
 		helper.wake.post()
 		_retired.append(helper)
 	_reap()

@@ -22,6 +22,30 @@ func wait_state(service: Node,phase: String) -> bool:
 		await process_frame
 	return service._status.state==phase
 
+## 3D, the cut-out and both, on the chosen half of the desktop.
+func effects(remote: Node,screen: Node3D,picture: Dictionary) -> void:
+	for want in [[1,false],[0,true],[1,true]]:
+		check(screen.set_mode(want[0],want[1]),"Effect begins %s"%[want])
+		var node: Node3D = screen.depth.node
+		check(screen.material_override!=node.page or want[1],"The plain picture stays until 3D is there")
+		var end := Time.get_ticks_msec()+17000
+		while not (screen.switched and screen.material_override==node.page and node.complete(want[0]==1)) and Time.get_ticks_msec()<end:
+			remote.frame_number += 1 # the same picture again, as from a still desktop
+			check(screen.present()=="","No failure %s"%[want])
+			await process_frame
+		var page: ShaderMaterial = node.page
+		print("PCVR_REMOTE ",want," ",Time.get_ticks_msec()-end+17000," ms ",screen.depth.effect_state," ",screen.depth.effect_info," ",node.picture.frame.get_size())
+		check(screen.depth.effect_state=="ready" and screen.material_override==page and screen.visible,"Effect shown %s"%[want])
+		check((page.get_shader_parameter("stereo")==true)==(want[0]==1) and (page.get_shader_parameter("matte")==true)==want[1],"Drawn as asked %s"%[want])
+		check(node.picture.frame.get_size()==Vector2(picture.picture.width/2,picture.picture.height),"Only the chosen half")
+		check(screen.set_mode(0) and screen.depth==null and screen.present()=="" and screen.material_override.get_shader_parameter("page")==remote.texture,"Plain picture again")
+		await process_frame
+		await process_frame
+		check(not is_instance_valid(node),"Producer gone")
+	screen.set_sbs(screen.SBS.FULL,false)
+	check(not screen.set_mode(1),"A 3D desktop is not made 3D again")
+	screen.set_sbs(screen.SBS.OFF,false)
+
 func run() -> void:
 	var app := Harness.new()
 	app.settings_path = "user://pcvr-remote-test.cfg"
@@ -84,7 +108,7 @@ func run() -> void:
 		check(screen.material_override.get_shader_parameter("page")==remote.texture,"Shared page shader")
 		check(screen.material_override.get_shader_parameter("crop")==Vector4(.25,0,.5,1),"Picture crop")
 		check(screen.hit([Vector3.ZERO,Vector3.FORWARD]).is_equal_approx(Vector2(.5,.5)),"Center ray hits cropped screen")
-		check(not screen.set_mode(1) and not screen.set_mode(0,true),"No false Android depth/matte success")
+		await effects(remote,screen,result)
 		await process_frame
 		remote._status.state = "playing"
 		remote.pc_input(old,1,1,1,"")

@@ -6,7 +6,8 @@ from unittest.mock import patch
 import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "gaussian"))
-from device import Device, PACKAGE, cases
+from device import Device, InactiveXR, PACKAGE, cases
+from inspect_viewer import gpu_context, gpu_samples, measure, verify
 from report import assess
 from mixed import Library, SCAN
 
@@ -42,6 +43,154 @@ class FakeDevice(Device):
 
 
 class Bench(unittest.TestCase):
+    def test_inactive_retry_restarts_and_never_takes_focus(self):
+        dev = FakeDevice()
+        args = dict(pose="open", inspection="wide", seconds=30)
+        with patch.object(dev, "profile", side_effect=[InactiveXR(), {"drawn": 7}]) as profile:
+            self.assertEqual(measure(dev, 1, **args), dict(drawn=7, discarded_intervals=1))
+            self.assertEqual(profile.call_args_list[0], profile.call_args_list[1])
+        dev.active = False
+        with patch.object(dev, "profile", side_effect=InactiveXR()) as profile:
+            with self.assertRaisesRegex(InactiveXR, "foreground"):
+                measure(dev, 1, **args)
+            self.assertEqual(profile.call_count, 1)
+        with patch.object(dev, "profile", side_effect=RuntimeError("shader")) as profile:
+            with self.assertRaisesRegex(RuntimeError, "shader"):
+                measure(dev, 1, **args)
+            self.assertEqual(profile.call_count, 1)
+
+    def test_stereo_comparison_requires_order_resolution_and_pixels(self):
+        baseline = dict(order_sha="order", drawn=7, resident=8, scale=1., msaa=2, eye_size="1280", hz=72,
+                        pixels=dict(left="a", right="b"), fraction=1, min_fraction=1)
+        verify(baseline, baseline.copy())
+        for key in baseline:
+            with self.assertRaises(RuntimeError):
+                verify(baseline, dict(baseline, **{key: None}))
+        for bad in (dict(msaa=0), dict(hz=90), dict(pixels={"left": "a", "right": "a"})):
+            row = dict(baseline, **bad)
+            with self.assertRaises(RuntimeError):
+                verify(row, row)
+
+    def test_app_samples_never_borrow_warmup(self):
+        runtime = dict(frames=[18, 19, 18], log=[f"FPS=18,App={n}ms" for n in (6, 47, 48, 49)])
+        self.assertEqual(gpu_samples(runtime, 5), [47, 48, 49])
+        runtime["log"][-1] = "FPS=18"
+        with self.assertRaisesRegex(RuntimeError, "Incomplete App"):
+            gpu_samples(runtime, 5)
+
+    def test_timed_gpu_context_distinguishes_frequency_changes_and_missing_values(self):
+        rows = [f"FPS=17,Fov=0,1920/{mhz}MHz,Mem=2736MHz,PLS=0,Temp=43.0C/0.0C" for mhz in (300, 640, 545)]
+        runtime = dict(frames=[17, 17], log=rows)
+        self.assertEqual(gpu_context(runtime), dict(mhz="545/640", pls="0", temp="43", fov="0"))
+        rows[-1] = "FPS=17"
+        self.assertEqual(gpu_context(runtime), dict(mhz="?", pls="?", temp="?", fov="?"))
+
+    def test_cost_probes_cannot_be_viewer_results(self):
+        base = dict(variant="original", order_sha="order", drawn=7, resident=8, scale=1., msaa=2,
+                    eye_size="1280", hz=72, pixels=dict(left="a", right="b"), fraction=1, min_fraction=1)
+        for mode in ("projection", "blend", "nostore"):
+            probe = dict(base, variant=mode, cost_only=True)
+            verify(base, probe)
+            with self.assertRaisesRegex(RuntimeError, "baseline"):
+                verify(probe, probe)
+            with self.assertRaisesRegex(RuntimeError, "cost-only"):
+                verify(base, dict(probe, cost_only=False))
+            with self.assertRaisesRegex(RuntimeError, "cost-only"):
+                verify(base, dict(probe, variant="pairs"))
+            with self.assertRaisesRegex(RuntimeError, "pixels"):
+                verify(base, dict(probe, pixels=dict(left="x", right="y")))
+
+    def test_disjoint_tiles_require_new_schedule_but_same_source_and_renders(self):
+        base = dict(variant="original", order_sha="input", drawn=7, resident=8, scale=1., msaa=2,
+                    eye_size="1280", hz=72, pixels=dict(left="a", right="b"), fraction=1, min_fraction=1)
+        for mode in ("grouped", "spread"):
+            test = dict(base, variant=mode, batch_size=2048, scheduled_sha="actual", outside_pose=0)
+            verify(base, test)
+            for bad in (dict(batch_size=128), dict(outside_pose=1), dict(order_sha="other"), dict(scheduled_sha="input"),
+                        dict(scheduled_sha=""), dict(pixels=dict(left="a", right="c"))):
+                with self.assertRaises(RuntimeError):
+                    verify(base, dict(test, **bad))
+
+    def test_slider_only_allows_differences_if_the_visible_set_exceeds_the_limit(self):
+        full = dict(variant="original", order_sha="full", resident=12, drawn=10, scale=1., msaa=2,
+                    eye_size="1280", hz=72, fraction=1, min_fraction=1, case=dict(pose="close"),
+                    pixels=dict(left="a", right="b"))
+        diff = dict(covered=100)
+        for mode, limit in (("half", 6), ("q75", 9), ("flow", 8)):
+            reduced = dict(full, variant=mode, batch_size=2048, order_sha="prefix", candidates=10,
+                           drawn=limit, point_limit=limit, reference=full, difference=dict(left=diff, right=diff))
+            if mode == "flow":
+                with self.assertRaisesRegex(RuntimeError, "calibration"):
+                    verify(full, reduced)
+                reduced["calibration"] = dict(start=3, limit=limit, frame_ms=27)
+                for bad in (dict(start=0), dict(limit=limit-1), dict(frame_ms=0)):
+                    with self.assertRaisesRegex(RuntimeError, "calibration"):
+                        verify(full, dict(reduced, calibration={**reduced["calibration"], **bad}))
+            verify(full, reduced)
+            for invalid in (dict(drawn=limit - 1), dict(drawn=limit + 1), dict(point_limit=limit - 1),
+                            dict(order_sha="full"), dict(case=dict(pose="open"))):
+                with self.assertRaises(RuntimeError):
+                    verify(full, dict(reduced, **invalid))
+        under = dict(full, drawn=5)
+        ready = dict(under, batch_size=2048, variant="half", point_limit=6, reference=under, candidates=5)
+        verify(under, ready)
+        with self.assertRaisesRegex(RuntimeError, "pixels"):
+            verify(under, dict(ready, pixels=dict(left="changed", right="b")))
+
+    def test_distance_never_relaxes_near_or_accepts_changed_reference(self):
+        base = dict(variant="original", order_sha="full", drawn=10, resident=10, scale=1., msaa=2,
+                    eye_size="1280", hz=72, pixels=dict(left="a", right="b"), fraction=1, min_fraction=1,
+                    case=dict(pose="distant"))
+        diff = dict(holes=0, rmse=.5, covered=100)
+        far = dict(base, variant="distance", candidates=10, drawn=7, batch_size=2048, order_sha="far",
+                   pixels=dict(left="c", right="d"), reference=base, difference=dict(left=diff, right=diff))
+        verify(base, far)
+        verify(base, dict(far, variant="balanced", drawn=8))
+        with self.assertRaisesRegex(RuntimeError, "density"):
+            verify(base, dict(far, variant="balanced"))
+        for invalid in (dict(case=dict(pose="open")), dict(drawn=4), dict(reference={}), dict(candidates=9),
+                        dict(difference=dict(left=diff)), dict(difference=dict(left=dict(diff, holes=1), right=diff)),
+                        dict(difference=dict(left=diff, right=dict(diff, rmse=3)))):
+            with self.assertRaises(RuntimeError):
+                verify(base, dict(far, **invalid))
+        with self.assertRaisesRegex(RuntimeError, "pixels"):
+            verify(base, dict(far, drawn=10, order_sha="full"))
+
+    def test_inspection_checks_both_eyes_and_all_points(self):
+        dev = FakeDevice()
+        dev.record.update(variant="stream", drawn=120000, candidates=120000, changes=0,
+                          order_sha="test", pixels={"left": "left"})
+        with self.assertRaisesRegex(RuntimeError, "stereo"):
+            dev.profile(inspection="stream", capture=True)
+        dev.record["pixels"]["right"] = "right"
+        self.assertEqual(dev.profile(inspection="stream", capture=True)["drawn"], 120000)
+        dev.record["video"] = True
+        with self.assertRaisesRegex(RuntimeError, "Unexpected video"):
+            dev.profile(inspection="stream", capture=True)
+        dev.record["video"] = False
+        run = dev.run
+        with patch.object(dev, "run", side_effect=lambda *a, **kw:
+                          "51.0 SHADER ERROR" if a[-1] == "godot" else run(*a, **kw)):
+            with self.assertRaisesRegex(RuntimeError, "Shader or script"):
+                dev.profile(inspection="stream", capture=True)
+        dev.record["candidates"] += 1
+        with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            dev.profile(inspection="stream")
+
+    def test_private_copy_uses_disposable_name_and_cleans_up(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "original.ply"
+            path.write_bytes(b"ply")
+            dev = FakeDevice()
+            with patch.object(dev, "upload_file") as upload:
+                with self.assertRaisesRegex(RuntimeError, "aborted"), dev.inspection_copy(path) as name:
+                    self.assertNotEqual(name, path.name)
+                    raise RuntimeError("aborted")
+                upload.assert_called_once_with(path, name)
+                self.assertEqual(dev.actions[-1], "files/" + name)
+                self.assertEqual(path.read_bytes(), b"ply")
+
     def test_video_requires_progress_in_both_views(self):
         for view in ("placed", "active_scene"):
             dev = FakeDevice()
@@ -98,6 +247,15 @@ class Bench(unittest.TestCase):
             raise RuntimeError("aborted")
         self.assertEqual(dev.actions[1][1]["render_fraction"], 1)
         self.assertEqual(dev.actions[2][1]["render_fraction"], -1)
+        self.assertNotIn("ignore_hands", dev.actions[1][1])
+        self.assertTrue(dev.actions[-1].endswith("automation_disable"))
+
+    def test_inspection_restores_gestures_on_abort(self):
+        dev = FakeDevice()
+        with self.assertRaisesRegex(RuntimeError, "aborted"), dev.session(True, True, ignore_hands=True):
+            raise RuntimeError("aborted")
+        self.assertTrue(dev.actions[1][1]["ignore_hands"])
+        self.assertFalse(dev.actions[2][1]["ignore_hands"])
         self.assertTrue(dev.actions[-1].endswith("automation_disable"))
 
     def test_filter(self):

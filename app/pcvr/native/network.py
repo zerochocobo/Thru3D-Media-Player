@@ -6,11 +6,11 @@ import layered
 
 def apply(src, patch):
     layered.apply(src)
-    for name in ("pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_voice.h", "pcvr_recycle.h", "pcvr_tree.h", "pcvr_live.h", "pcvr_music.h", "pcvr_feed.h", "pcvr_web.inc"):
+    for name in ("pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_voice.h", "pcvr_recycle.h", "pcvr_tree.h", "pcvr_live.h", "pcvr_music.h", "pcvr_ears.h", "pcvr_feed.h", "pcvr_web.inc"):
         shutil.copyfile(Path(__file__).with_name(name), src / name)
     patch(src, "register_types.cpp", [
-        ('#include "register_types.h"', '#include "register_types.h"\n#include "pcvr_io.h"\n#include "pcvr_live.h"\n#include "pcvr_music.h"\n#include "pcvr_feed.h"'),
-        ("GDREGISTER_CLASS(VideoStreamFFmpeg);", "GDREGISTER_CLASS(PcvrMusicPlayback);\n    GDREGISTER_CLASS(PcvrMusicStream);\n    GDREGISTER_CLASS(PcvrStorage);\n    GDREGISTER_CLASS(PcvrFeed);\n    GDREGISTER_CLASS(PcvrSource);\n    GDREGISTER_CLASS(PcvrLivePlayback);\n    GDREGISTER_CLASS(PcvrLiveStream);\n    GDREGISTER_CLASS(VideoStreamFFmpeg);"),
+        ('#include "register_types.h"', '#include "register_types.h"\n#include "pcvr_io.h"\n#include "pcvr_live.h"\n#include "pcvr_music.h"\n#include "pcvr_ears.h"\n#include "pcvr_feed.h"'),
+        ("GDREGISTER_CLASS(VideoStreamFFmpeg);", "GDREGISTER_CLASS(PcvrEarsPart);\n    GDREGISTER_CLASS(PcvrEars);\n    GDREGISTER_CLASS(PcvrMusicPlayback);\n    GDREGISTER_CLASS(PcvrMusicStream);\n    GDREGISTER_CLASS(PcvrStorage);\n    GDREGISTER_CLASS(PcvrFeed);\n    GDREGISTER_CLASS(PcvrSource);\n    GDREGISTER_CLASS(PcvrLivePlayback);\n    GDREGISTER_CLASS(PcvrLiveStream);\n    GDREGISTER_CLASS(VideoStreamFFmpeg);"),
     ])
     patch(src, "video_decoder.h", [
         ("double get_duration() const;", """double get_duration() const;
@@ -112,7 +112,15 @@ def web(src, patch):
     bool ended[2] = {false, false};
     static constexpr int SIDE_AUDIO = 1 << 20; // never an index of the main file
     AVDictionary *web_options(AVFormatContext *context);
+    bool playlist = false;                // finished, and on one clock throughout
+    std::vector<double> parts;            // where each part begins, in ms. Empty for a list of lists.
+    int64_t part_first = AV_NOPTS_VALUE;  // the clock of the first packet, which FFmpeg counts the parts from
+    const AVStream *part_stream = nullptr; // its stream
+    void read_parts(const String &url);
+    bool part_seek(double target_ms, double back_ms);
+    void note_part(const AVPacket *packet);
     bool open_side();
+    bool side_sound_ready();
     int read_packet(AVPacket *packet);
     void seek_side(double target_ms);
     void close_side();
@@ -134,6 +142,7 @@ def web(src, patch):
         web_root = pcvr_web_loopback(web_playlist);
         name = web_playlist.utf8();
         options = web_options(format_context);
+        read_parts(web_playlist);
     }
     int open_input_res = avformat_open_input(&format_context, name.get_data(), nullptr, &options);
     av_dict_free(&options);"""),
@@ -145,7 +154,7 @@ def web(src, patch):
 
 Error""", """        audio_time_base_in_seconds = audio_stream->time_base.num / (double)audio_stream->time_base.den;
     }
-    if (!web_audio.is_empty()) {
+    if ((!web_audio.is_empty() || !sound_file.is_empty()) && !film) {
         if (web_audio_playlist) web_root = pcvr_web_loopback(web_audio);
         // Never play a chosen pair without its sound.
         if (!open_side()) video_stream = audio_stream = nullptr;

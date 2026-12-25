@@ -30,7 +30,7 @@ static func _request(pipe: FileAccess,op: String,pin: String,payload: String) ->
 func _start(location: String) -> bool:
 	if not _matches(location) or task or not FileAccess.file_exists(program): return false
 	if child.is_empty():
-		child = OS.execute_with_pipe(program,[],true)
+		child = preload("res://pcvr/children.gd").start(program,[])
 		if child.is_empty(): return false
 		path = location
 	return location==path
@@ -67,7 +67,7 @@ func sync(op: String,location: String,pin: String,payload: String) -> String:
 
 func stop() -> void:
 	if task:
-		if task.is_alive() and OS.is_process_running(child.pid): OS.kill(child.pid)
+		if task.is_alive() and OS.is_process_running(child.pid): preload("res://pcvr/children.gd").end(child.pid)
 		task.wait_to_finish()
 		task = null
 	# Pipe EOF ends the server. This also drops the key when the player crashes.

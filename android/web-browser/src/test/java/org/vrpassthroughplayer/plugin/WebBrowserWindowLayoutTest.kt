@@ -54,4 +54,17 @@ class WebBrowserWindowLayoutTest {
         assertEquals(mapOf(1 to 10, 2 to 20, 4 to 11), movedLast.selected)
         assertEquals(4, movedLast.tabs.first { it.id == 30 }.window)
     }
+
+    @Test fun privateAndOrdinaryTabsNeverShareAWindow() {
+        val tabs = listOf(WebBrowserWindowLayout.Tab(1, 1), WebBrowserWindowLayout.Tab(2, 2, incognito = true),
+            WebBrowserWindowLayout.Tab(3, 2, incognito = true))
+        val layout = WebBrowserWindowLayout(tabs, mapOf(1 to 1, 2 to 3), 2)
+        assertEquals(layout, layout.move(setOf(2), 1))
+        assertEquals(layout, layout.move(setOf(2, 3), 1))
+        assertEquals(layout, layout.move(setOf(1), 2))
+        // A window of its own is fine, and the tab stays private in it.
+        val apart = layout.move(setOf(2), 3)
+        assertEquals(listOf(1 to false, 3 to true, 2 to true), apart.tabs.map { it.id to it.incognito })
+        assertEquals(mapOf(1 to 1, 2 to 3, 3 to 2), apart.selected)
+    }
 }

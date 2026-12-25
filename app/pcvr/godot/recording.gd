@@ -54,8 +54,19 @@ static func hidden(names: Array) -> Dictionary:
 		if small and (whole if small.get_string(3).to_lower()=="insv" else recorded).has(small.get_string(1)+"/"+small.get_string(2)): out[name] = true
 	return out
 
+## macOS keeps what a share cannot store about "Film.mkv" in a "._Film.mkv" beside it, which opens as
+## nothing. Without "Film.mkv" in the list it stays in sight.
+static func companions(names: Array) -> Dictionary:
+	var listed := {}
+	var out := {}
+	for name in names: listed[name] = true
+	for name in names: if str(name).begins_with("._") and listed.has(str(name).substr(2)): out[name] = true
+	return out
+
 static func leave_out(rows: Array) -> Array:
-	var gone := hidden(rows.filter(func(r): return not r.get("container",false)).map(func(r): return r.title))
+	var names := rows.filter(func(r): return not r.get("container",false)).map(func(r): return r.title)
+	var gone := hidden(names)
+	gone.merge(companions(names))
 	return rows if gone.is_empty() else rows.filter(func(r): return r.get("container",false) or not gone.has(r.title))
 
 ## On a worker. Opens [source] ({"file"} or {"url","headers","proxy"}) called [name]. beside(file name) says where

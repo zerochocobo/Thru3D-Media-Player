@@ -107,3 +107,15 @@ Scene and [portrait model](MODELS.md) hosts and the diagnostic upload address ar
 ## 0.19.19 cinema and attic resources
 
 Prepare the [cinema halls](EXPERIMENTAL_CINEMA.md) before Godot import. Supply the generated GLBs, manifests and lighting maps under the corresponding hall directories in app/godot/environments/, the shared grille texture in cinema_materials/ and the covers in app/godot/backgrounds/previews/halls/. The 66 attic clips include 15 additions for this release. Neither the generated scenes nor the audio recordings are bundled here.
+
+## Lighting for imported GLB and FBX models
+
+Generate the neutral studio light locally before running the shared project. From the repository root in PowerShell, use Python with NumPy and the Godot executable on your PATH.
+
+```powershell
+python tools/scene_import/build_studio_light.py build/scene_import/studio
+New-Item -ItemType Directory -Force app/godot/environments/model_light | Out-Null
+godot --headless --path app/godot --xr-mode off --script "$PWD/tools/scene_import/pack_studio_light.gd" -- "$PWD/build/scene_import/studio"
+```
+
+The packer writes `app/godot/environments/model_light/studio.res`. Keep this generated resource in your local build copy.

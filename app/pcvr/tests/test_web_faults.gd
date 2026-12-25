@@ -28,6 +28,11 @@ const DRAG := """<!doctype html><title>Drag</title><style>body{margin:0;height:4
 <script>let at=null,moves=0;map.onmousedown=e=>{at=e.clientX;moves=0;e.preventDefault()};onmousemove=e=>{if(at!==null&&e.buttons)moves++};onmouseup=e=>{if(at!==null)document.title='Map '+Math.round(e.clientX-at)+' '+moves;at=null};
 onscroll=()=>document.title='Down '+Math.round(scrollY)</script>"""
 
+# Nothing scrolls up or down here. The strip has a slider's name and is an ordinary scrolling box.
+const SLIP := """<!doctype html><title>Slip</title><style>body{margin:0;height:100vh;overflow:hidden}button{width:40vw;height:40vh}#row{overflow-x:auto}.scrollSlider{width:300vw;height:20vh;background:linear-gradient(90deg,red,blue)}</style>
+<button onclick="document.title='One '+ ++n">One</button><button onclick="document.title='Two'">Two</button>
+<div id=row onscroll="document.title='Row '+Math.round(this.scrollLeft)"><div class=scrollSlider></div></div><p style="height:90vh"></p><script>let n=0</script>"""
+
 const FRAMES := """<!doctype html><title>Frames</title><style>body{margin:0}iframe{display:block;border:0;width:100vw;height:50vh}</style>
 <iframe src="http://localhost:%d/inner"></iframe><p style="height:30vh">Plain</p><script>onmessage=e=>document.title='Typed '+e.data</script>"""
 const INNER := """<!doctype html><style>body{margin:0}input{display:block;width:100vw;height:25vh}</style><input oninput="parent.postMessage(this.value,'*')"><p>Plain</p>"""
@@ -62,7 +67,7 @@ func _process(_dt: float) -> bool:
 			kind = "image/png\r\nContent-Disposition: attachment; filename="+path.get_file()
 			body = Image.create(16,16,false,Image.FORMAT_RGB8).save_png_to_buffer()
 		else:
-			body = {"/drag":DRAG,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
+			body = {"/drag":DRAG,"/slip":SLIP,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
 		peer.put_data(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\nContent-Length: %d\r\n\r\n"%[kind,body.size()]).to_utf8_buffer())
 		peer.put_data(body)
 		peer.disconnect_from_host()
@@ -217,6 +222,21 @@ func run() -> void:
 	await drag(0.5,0.9,0.5,0.65)
 	await create_timer(0.5).timeout
 	check(str(web.state.title).begins_with("Down ") and int(str(web.state.title).trim_prefix("Down "))>120,"Vertical drag scrolls the page "+str(web.state.title))
+
+	# A hand slips while the trigger closes. That is still a click where nothing could have scrolled.
+	open("slip")
+	check(await titled("Slip")>=0,"Slip page")
+	await drag(0.2,0.2,0.21,0.24)
+	check(await titled("One 1",3000)>=0,"A small slip still clicks "+str(web.state.title))
+	await drag(0.2,0.1,0.2,0.35)
+	await create_timer(0.5).timeout
+	check(web.state.title=="One 1","A long drag does not "+str(web.state.title))
+	await drag(0.395,0.2,0.43,0.2)
+	await create_timer(0.5).timeout
+	check(web.state.title=="One 1","Nor one that ends on another button "+str(web.state.title))
+	await drag(0.7,0.5,0.3,0.5)
+	await create_timer(0.5).timeout
+	check(str(web.state.title).begins_with("Row ") and int(str(web.state.title).trim_prefix("Row "))>300,"A scrolling box named after a slider scrolls "+str(web.state.title))
 
 	open("frames")
 	check(await titled("Frames")>=0 and await until(func(): return not web.state.loading,4000)>=0,"Cross-site frame page")

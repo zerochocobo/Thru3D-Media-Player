@@ -134,4 +134,19 @@ class DiagnosticLogsTest {
         val line = "W QuestVideoLayer: picture slot 2 image wait timed out (1 times) FPS=72/72 MPV_RVM_FAILED"
         assertEquals(line, DiagnosticLogs.redact(line))
     }
+
+    @Test fun geckosOwnLinesNeverNameAPage() {
+        val lines = listOf(
+            "D GeckoSession: handleMessage GeckoView:PageStart uri=https://private.example.test/watch/7",
+            "D GeckoSession: handleMessage GeckoView:LocationChange uri=https://private.example.test/watch/7",
+            """W Isolated Web Content: [JavaScript Warning: "Quirks at https://private.example.test/" {file: "https://private.example.test/watch/7" line: 0}]""",
+            """E GeckoConsole: [JavaScript Error: "x is null" {file: "https://cdn.private.example.test/a.js" line: 9}]""")
+        val masked = DiagnosticLogs.redact(lines.joinToString("\n"))
+        assertFalse(masked, masked.contains("private.example"))
+        assertEquals(4, masked.lines().size)
+        // The browser's own scripts and its log stay as they are.
+        for (line in listOf("""E GeckoConsole: [JavaScript Error: "Error: No impl" {file: "chrome://geckoview/content/geckoview.js" line: 412}]""",
+            """E GeckoConsole: [JavaScript Error: "port closed" {file: "moz-extension://1-2/background.js" line: 4}]""",
+            "I Thru3DWeb: web.load start tab=1 nav=2 host=https://video.example.test")) assertEquals(line, DiagnosticLogs.redact(line))
+    }
 }

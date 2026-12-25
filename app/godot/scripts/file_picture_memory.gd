@@ -17,6 +17,8 @@ func _valid_value(value: Variant) -> bool:
 		if not (value.get(key) is int or value.get(key) is float) or not is_finite(float(value[key])): return false
 	# Absent in what versions before frame interpolation saved: off.
 	if value.has("picture_interpolation") and not value.picture_interpolation is bool: return false
+	if value.has("picture_interpolation_limit") and not value.picture_interpolation_limit is bool: return false
+	if value.has("picture_perspective") and not value.picture_perspective is bool: return false
 	# Absent before the plugins tab: Anime4K off, mode A, at its default tier. Its first test build kept the
 	# mode in picture_anime4k (0 off, 1 to 3 the mode): read as on in that mode.
 	if value.has("picture_anime4k") and not (value.picture_anime4k is bool or value.picture_anime4k is int or value.picture_anime4k is float): return false
@@ -37,6 +39,8 @@ func _normalize_value(value: Dictionary) -> Dictionary:
 		"picture_upscale": clampi(int(value.picture_upscale), 0, 2),
 		"picture_denoise": clampi(int(value.picture_denoise), 0, 3),
 		"picture_interpolation": bool(value.get("picture_interpolation", false)),
+		"picture_interpolation_limit": bool(value.get("picture_interpolation_limit", true)),
+		"picture_perspective": bool(value.get("picture_perspective", false)),
 		"picture_anime4k": bool(value.get("picture_anime4k", false)),
 		"picture_anime4k_mode": clampi(int(value.get("picture_anime4k_mode", _first_build_mode(value))), 1, 3),
 		"picture_anime4k_tier": clampi(int(value.get("picture_anime4k_tier", ANIME4K_TIER_DEFAULT)), 0, 3),
@@ -65,14 +69,19 @@ func load_defaults(settings: ConfigFile) -> Dictionary:
 		"picture_denoise": int(settings.get_value("video", "picture_denoise", 0)), "color_grade": grade.snapshot()})
 
 static func is_adjustment(key: String) -> bool:
-	return key in ["picture_sharpness", "picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation",
+	return key in ["picture_sharpness", "picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective",
 		"picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier", "picture_mono", "picture_mono_style", "picture_mono_grain",
 		"grade_preset", "grade_reset", "grade_reset_page"] or Grade.DEFAULTS.has(key)
 
 func edited(picture: Dictionary, key: String, value: Variant) -> Dictionary:
 	var result := picture.duplicate(true)
 	match key:
-		"picture_quality", "picture_interpolation", "picture_anime4k", "picture_mono": result[key] = bool(value)
+		"picture_perspective":
+			# Only a deliberate opt-in starts the copy. Loading a saved plugin
+			# preference must respect a later manual switch back to direct playback.
+			result.picture_perspective = bool(value)
+			if result.picture_perspective: result.picture_quality = true
+		"picture_quality", "picture_interpolation", "picture_interpolation_limit", "picture_anime4k", "picture_mono": result[key] = bool(value)
 		"picture_sharpness":
 			if not is_finite(float(value)): return picture
 			result[key] = float(value) / 100.0

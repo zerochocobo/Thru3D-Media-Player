@@ -23,7 +23,7 @@ func run() -> void:
 	var settings := ConfigFile.new()
 	settings.set_value("appearance","background","dark")
 	var modern := OS.get_cmdline_user_args().has("modern")
-	if modern: settings.set_value("ui","layout","modern")
+	settings.set_value("ui", "layout", "modern" if modern else "classic")
 	settings.set_value("video","ambient_light",true)
 	settings.set_value("video","ambient_soft_edge",true)
 	settings.set_value("video","ambient_range",65.0)

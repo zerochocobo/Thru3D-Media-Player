@@ -22,6 +22,7 @@ class Transport:
 	func display_position_ms() -> int: return observed_position_ms
 
 class Film extends Node:
+	const SeekPolicy := preload("res://scripts/seek_policy.gd")
 	signal changed
 	signal playback_failed
 	var _desktop_texture := ImageTexture.create_from_image(Image.create(2,2,false,Image.FORMAT_RGB8))
@@ -34,7 +35,7 @@ class Film extends Node:
 	var _buffering_started_ms := 0
 	var _dvd: RefCounted
 	var asked := []
-	func seek_absolute(position: int) -> bool:
+	func seek_absolute(position: int,_mode := "") -> bool:
 		asked.append(position)
 		return true
 	func pause_playback() -> void: requested_play = false

@@ -4,6 +4,7 @@ extends "res://tests/test_gaussian_viewer.gd"
 const SceneProps := preload("res://scripts/scene_import/scene_props.gd")
 const FrameBudget := preload("res://scripts/model_viewer/gaussian_frame_budget.gd")
 const NativeRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const Probe := preload("res://scripts/scene_import/gaussian_probe.gd")
 const BenchScene := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const Tier := preload("res://scripts/scene_import/scene_import_budget.gd")
 var checks := 0
@@ -334,14 +335,86 @@ func _card(raster: NativeRaster, cancel: bool) -> void:
 	await process_frame
 	_check(not is_instance_valid(shot) and raster.drawn_count() == 0, "release the card without disturbing the live view")
 
+func _exercise_viewer_budget() -> void:
+	var budget := FrameBudget.new()
+	budget.setup(400000, 1200000)
+	budget.viewer_minimum = 300000
+	budget.start_viewer(400000, true)
+	budget.adaptive = true # Exercise the mobile timing windows on desktop.
+	for i in 90: budget.observe_viewer(14, 12, budget.limit, budget.maximum)
+	_check(budget.limit > 400000, "automatic increases available points on a fast chip")
+	for i in 150: budget.observe_viewer(52, 45, budget.limit, budget.maximum)
+	_check(budget.limit == budget.viewer_minimum, "a slow GPU stops at this device's starting budget")
+	budget.start_viewer(870000, false)
+	for i in 120: budget.observe_viewer(55, 52, budget.limit, budget.maximum)
+	_check(budget.limit == 870000 and budget.radius == FrameBudget.FULL_RADIUS, "manual override is independent of frame rate")
+
+func _viewer_boundaries(camera: Camera3D) -> void:
+	var path := output.path_join("viewer-limits.splat")
+	var bytes := PackedByteArray()
+	bytes.resize(300_000 * 32)
+	var tail := PackedFloat32Array([.85, .0005, .0005, .0005]).to_byte_array()
+	tail.append_array(PackedByteArray([210, 30, 20, 240, 255, 128, 128, 128]))
+	for i in 300_000:
+		bytes.encode_float(32 * i, (i % 600 - 300) * .001)
+		bytes.encode_float(32 * i + 4, (i / 600 - 250) * .001)
+		for j in tail.size(): bytes[32 * i + 8 + j] = tail[j]
+	for count in [99_999, 100_000, 100_001, 300_000]:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_buffer(bytes.slice(0, count * 32))
+		file.close()
+		var model := Loader.new().read_for_viewer(path, count == 100_001)
+		_check(model.get("resident") == count, "native fixture " + str(count))
+		if model.get("resident") != count: continue
+		var view := NativeRaster.new()
+		view.basis = Basis(Vector3.RIGHT, PI)
+		view.prepare_viewer(model, func() -> Transform3D: return camera.global_transform)
+		root.add_child(view)
+		await _settle(view)
+		var initial := mini(count, 100_000)
+		_check((view.viewer_limit >= 0) == (count >= 100_000) and view.drawn_count() == initial and
+			not view._budget.adaptive, "opening cap and slider boundary " + str(count))
+		if count >= 100_000:
+			view.set_viewer_limit(99_999)
+			_check(view.point_limit() == 100_000 and view.default_point_limit() == 100_000, "reject below minimum")
+			view.set_viewer_limit(count)
+			await _settle(view)
+			_check(view.drawn_count() == count and view.default_point_limit() == 100_000, "full endpoint " + str(count))
+			view.set_viewer_limit(0)
+			for i in 240: view._budget.observe_viewer(14, 8, 100_000, count)
+			await _settle(view)
+			_check(view.drawn_count() == 100_000 and not view._budget.adaptive, "reset stays at 100k with headroom")
+		view.free()
+
 func _inspection(grid: Dictionary) -> void:
+	_exercise_viewer_budget()
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	camera.current = true
 	var raster := NativeRaster.new()
 	raster.basis = Basis(Vector3.RIGHT, PI)
 	var display := grid.duplicate()
+	var small := NativeRaster.new()
+	var tiny := display.duplicate()
+	small.prepare_viewer(tiny, func() -> Transform3D: return camera.global_transform)
+	small.set_viewer_limit(1)
+	_check(small.viewer_limit < 0 and small._budget.limit == tiny.resident and not small._budget.adaptive, "small model stays full")
+	small.free()
+	await _viewer_boundaries(camera)
+	# Scale the threshold down only for the original small order/coverage fixture.
+	raster.viewer_minimum = grid.start_budget
 	raster.prepare_viewer(display, func() -> Transform3D: return camera.global_transform)
+	_check(raster.viewer_limit == 0 and raster.point_limit() == grid.start_budget, "eligible viewer starts at its minimum")
+	var other := NativeRaster.new()
+	other.viewer_minimum = grid.start_budget
+	other.prepare_viewer(grid.duplicate(), func() -> Transform3D: return camera.global_transform)
+	other.set_viewer_limit(grid.resident)
+	_check(other.point_limit() == grid.resident and raster.point_limit() == grid.start_budget,
+		"manual settings are independent across models")
+	other.set_viewer_limit(0)
+	_check(other.viewer_limit == 0 and other.point_limit() == grid.start_budget, "reset restores the active model")
+	other.free()
+	raster.set_viewer_limit(display.resident)
 	root.add_child(raster)
 	await _settle(raster)
 	var stats := raster.render_metrics()
@@ -350,9 +423,96 @@ func _inspection(grid: Dictionary) -> void:
 	_check(stats.drawn > grid.drawn and stats.drawn == stats.candidates and
 		raster.material_override.get_shader_parameter("point_count") == stats.drawn, "inspection submits all visible centres")
 	_check(grid.drawn == 64 and grid.start_budget == 64, "inspection leaves decoration limits alone")
+	var original_bytes := raster._visibility.front_bytes()
+	var normal := Probe.apply(raster, display, "original")
+	_check(raster.batch_size() == 128 and Probe.apply(raster, display, "live").has("error"),
+		"small models stay on the original path and cannot pass as live wide runs")
+	var expected := await Probe.capture(raster)
+	_check(not expected.has("error") and expected.left != expected.right, "fixed cameras see distinct views")
+	for mode in ["specialized", "stream", "wide", "pairs", "fused", "projection", "blend", "nostore", "unorm", "grouped", "spread"]:
+		var test := Probe.apply(raster, display, mode)
+		_check(not test.has("error") and test.order_sha == normal.order_sha, mode + " preserves source ID order")
+		var batch := Probe.WIDE if mode in ["wide", "fused", "nostore", "unorm", "grouped", "spread"] else NativeRaster.Batch.SPLATS_PER_INSTANCE
+		_check(raster.multimesh.visible_instance_count == ceili(float(stats.drawn) / batch), mode + " covers last batch")
+		if mode == "fused": _check(test.pack_us == 0, "reuse static texture across views")
+		var rendered := await Probe.capture(raster)
+		_check(rendered == expected, mode + " preserves both RGBA images")
+		if mode in Probe.COST_ONLY:
+			_check(test.get("cost_only", false), "label diagnostic frames")
+			Probe.begin_timing(raster, mode)
+			var altered := await Probe.capture(raster)
+			if mode in ["projection", "nostore"]:
+				_check(altered.get("error", "") == "No rendered inspection pixels", mode + " has no color writes")
+			else:
+				_check(not altered.has("error") and altered != expected, "constant alpha only during cost probe")
+		if mode in Probe.TILED:
+			_check(test.has("scheduled_sha"), mode + " records the submitted order separately")
+			raster.material_override.set_shader_parameter("tile_reference", Transform3D(Basis.IDENTITY, Vector3(5,0,0)))
+			var outside := await Probe.capture(raster)
+			_check(outside.get("error", "") == "No rendered inspection pixels", "reject fallback during preflight")
+			Probe.begin_timing(raster, mode)
+			_check(await Probe.capture(raster) == expected, "restore original order outside the certified pose")
+	var invalid := PackedByteArray([255, 255, 255, 255])
+	var color_bytes: PackedByteArray = display.color_image.get_data()
+	_check(display.cloud.call(&"viewer_schedule", invalid, 1, invalid, 0).is_empty(), "reject malformed schedule")
+	_check(display.cloud.call(&"viewer_pairs", invalid, color_bytes).is_empty(), "reject short paired atlas")
+	_check(display.cloud.call(&"viewer_gather", color_bytes, invalid, 1, 4).is_empty(), "reject malformed draw indices")
+	_check(display.cloud.call(&"viewer_gather", color_bytes, invalid, 2, 4).is_empty(), "reject short draw indices")
+	_check(display.cloud.call(&"viewer_gather", invalid, raster._visibility.front_bytes(), 1, 4).is_empty(), "reject short atlas")
+	Probe.apply(raster, display, "original")
+	# Use a partial final batch, force a point-kernel switch, then exercise
+	# the viewer's own selection binding without substituting a material.
+	raster._wide_viewer = true
+	raster.configure_kernel(NativeRaster.Kernel.POINTS, 2.4)
+	_check(raster.batch_size() == 128 and raster.multimesh.visible_instance_count == ceili(float(stats.drawn) / 128),
+		"point kernel always uses its original mesh width")
+	raster.configure_kernel(NativeRaster.Kernel.EXACT, 2.4)
+	var live := Probe.apply(raster, display, "live")
+	_check(live.get("batch_size", 0) == 2048 and live.order_sha == normal.order_sha, "live viewer binds the last batch")
+	_check(await Probe.capture(raster) == expected, "live material preserves both eyes")
+	var old_updates := raster._visibility.updates
+	raster._visibility.distance_lod = true
+	raster._visibility.balanced = true
+	await _settle(raster)
+	var mid := Probe.apply(raster, display, "balanced")
+	_check(raster._visibility.updates > old_updates and mid.get("order_sha", "") == normal.order_sha,
+		"balanced preserves all nearby points")
+	old_updates = raster._visibility.updates
+	raster._visibility.balanced = false
+	await _settle(raster)
+	var near := Probe.apply(raster, display, "distance")
+	_check(raster._visibility.updates > old_updates and near.get("order_sha", "") == normal.order_sha,
+		"switching to distance policy reselects and retains every nearby point")
+	_check(await Probe.capture(raster) == expected, "near stereo unchanged with distance policy")
+	var raw := PackedByteArray()
+	raw.resize(1280 * 1280 * 4)
+	raw[3] = 255
+	var faded := raw.duplicate()
+	faded[3] = 0
+	var difference := Probe.difference(raw, faded)
+	_check(difference.holes == 1 and difference.changed == 1 and difference.peak == 255,
+		"distance preflight catches a missing opaque pixel")
+	for percent in [50, 75, 25, 85]:
+		var target := roundi(display.resident * percent * .01)
+		raster.set_viewer_limit(target)
+		await _settle(raster)
+		_check(raster.drawn_count() == mini(target, stats.candidates) and not raster._budget.adaptive and
+			raster.material_override.get_shader_parameter("tail_floor") == 0.0, "slider total applies at " + str(percent))
+	raster.set_viewer_limit(0)
+	_check(raster.viewer_limit == 0 and raster.point_limit() == grid.start_budget, "restore fixed default")
+	raster.set_viewer_limit(display.resident)
+	raster.set_viewer_limit(display.resident + 1)
+	await _settle(raster)
+	_check(not raster._visibility.distance_lod and raster.viewer_limit == display.resident and
+		raster._visibility.front_bytes() == original_bytes, "fine and invalid selections preserve every visible point and its order")
+	_check(await Probe.capture(raster) == expected, "slider maximum restores both eyes exactly")
 	camera.rotate_y(PI)
 	await _settle(raster)
-	_check(raster.drawn_count() == 0, "inspection still culls outside both eyes")
+	_check(raster.drawn_count() == 0 and raster.multimesh.visible_instance_count == 0, "inspection still culls outside both eyes")
+	camera.rotate_y(-PI)
+	await _settle(raster)
+	_check(raster.multimesh.visible_instance_count == 1 and raster.drawn_count() == stats.drawn,
+		"turning back restores the partial batch and every visible splat")
 	raster.free()
 	camera.free()
 

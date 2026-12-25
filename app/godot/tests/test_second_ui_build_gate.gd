@@ -1,5 +1,5 @@
 extends Node
-## Both engines start in the classic layout and offer the modern one as a beta, with the same settings file.
+## Both engines start in the modern layout and keep Classic for whoever chose it, with the same settings file.
 const Main := preload("res://scripts/main.gd")
 const Prefs := preload("res://scripts/modern_ui/preferences.gd")
 const Library := preload("res://scripts/modern_ui/library.gd")
@@ -26,9 +26,49 @@ func _display(menu: Node3D, modern: bool) -> void:
 	check(menu.rows.any(func(row): return row.get("key") == ThemeColors.KEY), "Display still offers the shared palette")
 	var layouts: Array = menu.rows.filter(func(row): return row.get("key") == Prefs.LayoutKey)
 	check(layouts.size() == 1 and layouts[0].value == (Prefs.MODERN if modern else Prefs.CLASSIC), "Display offers the layout and shows the current one")
-	check(layouts.size() == 1 and layouts[0].choices.any(func(item): return item.value == Prefs.MODERN and "Beta" in str(item.label)), "The modern choice says it is a beta")
-	check(menu.rows.any(func(row): return row.get("setting") == [Prefs.EditKey, true]) == modern, "Editor row only in modern layout")
+	check(layouts.size() == 1 and layouts[0].choices.map(func(item): return item.value) == [Prefs.CLASSIC, Prefs.MODERN]
+		and layouts[0].choices.all(func(item): return "beta" not in str(item.label).to_lower()), "Both layouts are offered by plain names")
+	for key in [Prefs.EditKey, Prefs.PhotoEditKey]:
+		check(menu.rows.any(func(row): return row.get("setting") == [key, true]) == modern, "Editor row only in modern layout: " + key)
 	check(menu.choices.targets.values().any(func(item): return item.get("key") == Prefs.LayoutKey), "The layout can be pressed")
+
+## Starts the application on a settings file and returns it once drawn.
+func _start(path: String) -> Node3D:
+	var main := Main.new()
+	main.settings_path = path
+	get_tree().root.add_child(main)
+	main.set_process(false)
+	main.video.set_process(false)
+	main.photo.set_process(false)
+	main.report_timer.stop()
+	await get_tree().process_frame
+	return main
+
+func _stop(main: Node3D) -> void:
+	main.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+## Who starts in which layout: a first launch, an update from before, and an update after each choice.
+func _defaults(output: String) -> void:
+	for case: Array in [["first launch", null, true], ["never chose a layout", {}, true], ["chose Classic", {"layout": Prefs.CLASSIC}, false],
+			["chose Modern", {"layout": Prefs.MODERN}, true], ["never chose, has a palette", {ThemeColors.KEY: ThemeColors.DEFAULT}, true]]:
+		var path := output.path_join("default.cfg")
+		DirAccess.remove_absolute(path)
+		if case[1] != null:
+			var old := ConfigFile.new()
+			old.set_value("ui", "language", "en"); old.set_value("appearance", "background", "dark")
+			for key: String in case[1]: old.set_value("ui", key, case[1][key])
+			check(old.save(path) == OK, "Prepare profile: " + case[0])
+		var main := await _start(path)
+		check(main.ui_prefs.modern() == case[2], "Starting layout: " + case[0])
+		check(main.recent_menu._modern_page() == case[2], "Library drawn to match: " + case[0])
+		main.settings.save(path)
+		var disk := ConfigFile.new()
+		var chosen: bool = case[1] is Dictionary and case[1].has("layout")
+		check(disk.load(path) == OK and disk.has_section_key("ui", "layout") == chosen, "Starting up never records a layout by itself: " + case[0])
+		if case[1] is Dictionary and case[1].has(ThemeColors.KEY): check(ThemeColors.current == case[1][ThemeColors.KEY], "The chosen palette stays: " + case[0])
+		await _stop(main)
 
 func _run() -> void:
 	var debug := OS.is_debug_build()
@@ -42,12 +82,15 @@ func _run() -> void:
 	var config := ConfigFile.new()
 	var prefs := Prefs.new()
 	prefs.restore(config)
-	check(not prefs.modern(), "Ordinary clean install starts in Classic")
-	prefs.layout = Prefs.MODERN
-	check(prefs.modern(), "Either build can turn the modern layout on")
-	config.set_value("ui", "layout", 1)
+	check(prefs.modern(), "A profile without a choice starts in Modern")
+	config.set_value("ui", "layout", Prefs.CLASSIC)
 	prefs.restore_layout(config)
-	check(not prefs.modern(), "An invalid preference falls back to Classic")
+	check(not prefs.modern(), "Whoever chose Classic keeps it")
+	for broken: Variant in [1, "", "other", null]:
+		config.set_value("ui", "layout", broken)
+		prefs.restore_layout(config)
+		check(prefs.modern(), "An invalid preference falls back to the default")
+	await _defaults(output)
 	var saved := {"version":3, "slots":["video.danmaku", "", "", "", "", "", "", "video.music"]}
 	config.set_value("ui", "layout", Prefs.MODERN)
 	config.set_value("ui", "player_toolbar", saved)
@@ -56,14 +99,7 @@ func _run() -> void:
 	config.set_value("appearance", "background", "dark")
 	check(config.save(path) == OK, "Prepare an existing modern profile")
 
-	var main := Main.new()
-	main.settings_path = path
-	get_tree().root.add_child(main)
-	main.set_process(false)
-	main.video.set_process(false)
-	main.photo.set_process(false)
-	main.report_timer.stop()
-	await get_tree().process_frame
+	var main := await _start(path)
 	var menu: Node3D = main.recent_menu
 	var player: Node3D = main.video_menu
 	check(main.ui_prefs.modern() and main.ui_prefs.toolbar == saved.slots, "Startup returns to the chosen layout and toolbar")
@@ -102,9 +138,7 @@ func _run() -> void:
 	var disk := ConfigFile.new()
 	check(disk.load(path) == OK and disk.get_value("ui", "layout") == Prefs.MODERN, "Stored modern choice is retained on disk")
 	check(disk.get_value("ui", "player_toolbar") == saved, "Stored toolbar retained on disk")
-	main.queue_free()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await _stop(main)
 	var result := {"actual_debug_build":debug, "checks":checks, "passed":failures.is_empty(), "failures":failures}
 	var file := FileAccess.open(output.path_join("summary.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify(result, "\t"))

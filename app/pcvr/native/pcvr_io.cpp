@@ -63,6 +63,10 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("page_collect"),&PcvrStorage::page_collect);
     ClassDB::bind_method(D_METHOD("page_held"),&PcvrStorage::page_held);
     ClassDB::bind_method(D_METHOD("page_pixels","texture","area"),&PcvrStorage::page_pixels);
+    ClassDB::bind_method(D_METHOD("photo_room"),&PcvrStorage::photo_room);
+    ClassDB::bind_method(D_METHOD("photo_begin"),&PcvrStorage::photo_begin);
+    ClassDB::bind_method(D_METHOD("photo_stop"),&PcvrStorage::photo_stop);
+    ClassDB::bind_method(D_METHOD("photo_fill","texture","width","height","levels","data","from"),&PcvrStorage::photo_fill);
     ClassDB::bind_method(D_METHOD("read_begin","texture","area"),&PcvrStorage::read_begin);
     ClassDB::bind_method(D_METHOD("read_take"),&PcvrStorage::read_take);
     ClassDB::bind_method(D_METHOD("match_eyes","pixels","width","height"),&PcvrStorage::match_eyes);
@@ -79,6 +83,7 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("voice_opus","input","encode"), &PcvrStorage::voice_opus);
     ClassDB::bind_method(D_METHOD("speaker","requested_percent"), &PcvrStorage::speaker);
     ClassDB::bind_method(D_METHOD("power_status"), &PcvrStorage::power_status);
+    ClassDB::bind_static_method("PcvrStorage", D_METHOD("system_proxy","host"), &PcvrStorage::system_proxy);
     ClassDB::bind_method(D_METHOD("decode_photo","bytes"),&PcvrStorage::decode_photo);
     ClassDB::bind_method(D_METHOD("panorama","path","dimensions","area","preview"), &PcvrStorage::panorama);
     ClassDB::bind_method(D_METHOD("file_stamp", "path"), &PcvrStorage::file_stamp);
@@ -121,6 +126,43 @@ struct Apartment {
 }
 using Microsoft::WRL::ComPtr;
 #include "pcvr_voice.h"
+
+// What Windows' own proxy setting says for an https address on [host]: "name:port", or empty for none.
+// Looking for a proxy nobody set takes seconds on most networks, so only a set one counts.
+String PcvrStorage::system_proxy(String host) {
+    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG user{};
+    if (!WinHttpGetIEProxyConfigForCurrentUser(&user)) return "";
+    wstring list = user.lpszProxy ? user.lpszProxy : L"", past = user.lpszProxyBypass ? user.lpszProxyBypass : L"";
+    const wstring script = user.lpszAutoConfigUrl ? user.lpszAutoConfigUrl : L"";
+    for (auto text : {user.lpszProxy, user.lpszProxyBypass, user.lpszAutoConfigUrl}) if (text) GlobalFree(text);
+    if (!script.empty()) {
+        HINTERNET session = WinHttpOpen(L"Thru3D PCVR", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+        WINHTTP_AUTOPROXY_OPTIONS options{};
+        options.dwFlags = WINHTTP_AUTOPROXY_CONFIG_URL;
+        options.lpszAutoConfigUrl = script.c_str();
+        WINHTTP_PROXY_INFO info{};
+        if (session && WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000)
+                && WinHttpGetProxyForUrl(session, wide("https://" + host + "/").c_str(), &options, &info)) {
+            list = info.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY && info.lpszProxy ? info.lpszProxy : L"";
+            past.clear();
+            if (info.lpszProxy) GlobalFree(info.lpszProxy);
+            if (info.lpszProxyBypass) GlobalFree(info.lpszProxyBypass);
+        }
+        if (session) WinHttpCloseHandle(session);
+    }
+    const auto text = [](const wstring &value) { return String::utf16(reinterpret_cast<const char16_t *>(value.c_str())); };
+    for (const String &rule : text(past).replace(" ", ";").split(";", false))
+        if (host.matchn(rule)) return "";
+    String any;
+    for (const String &entry : text(list).replace(" ", ";").split(";", false)) {
+        const auto kind = entry.contains("=") ? entry.get_slice("=", 0).to_lower() : String();
+        String address = entry.get_slice("=", entry.get_slice_count("=") - 1).trim_prefix("http://").trim_suffix("/");
+        if (!address.contains(":") || address.contains("/") || address.contains("@")) continue;
+        if (kind == "https") return address;
+        if (any.is_empty() && (kind.is_empty() || kind == "http")) any = address;
+    }
+    return any;
+}
 
 Dictionary PcvrStorage::power_status() {
     Dictionary status;
@@ -731,7 +773,11 @@ Dictionary PcvrStorage::request(String url, String headers, String method, Strin
     if (method != "GET" && method != "POST" && method != "PROPFIND" && !unstar) return result;
     PcvrReader::Impl http(url, headers, proxy);
     auto bytes = body.utf8();
-    if (!http.send(wide(method).c_str(), L"", bytes.get_data(), bytes.length())) return result;
+    for (int hops = 0;; ++hops) {
+        if (!http.send(wide(method).c_str(), L"", bytes.get_data(), bytes.length())) return result;
+        const auto code = http.code;
+        if (method != "GET" || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) || hops == 5 || !http.follow()) break;
+    }
     result["code"] = int(http.code);
     if (http.code / 100 != 2) return result;
     PackedByteArray output;

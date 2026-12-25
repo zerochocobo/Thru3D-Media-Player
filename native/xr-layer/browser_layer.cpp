@@ -1,12 +1,20 @@
 // Browser quads use the same Android Surface swapchain path as video_layer.cpp.
 // A real subImage crop keeps Gecko's viewport/session intact and cannot leak into peer holes.
+//
+// A headset that shows those Surface swapchains black still shows the menus, whose layers have ordinary
+// swapchains (VBMYDGBM, 6MUAQACJ, 2026-12-25). For it a page can have an ordinary swapchain too: the page is
+// drawn into a SurfaceTexture and each frame copied here (createImage, copyImage), as sharp as before.
 #include <jni.h>
 #include <array>
 #include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
 #define XR_USE_PLATFORM_ANDROID
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "layer_layout.h"
+#include "browser_copy.h"
 
 namespace {
 // A flat page, or one bent round a cylinder (left/right) or over a sphere by longitude and latitude.
@@ -22,6 +30,18 @@ struct Shape {
 template <class F> void each(Shape& shape, F apply) {
     if (shape.type == 1) apply(shape.cylinder); else if (shape.type == 2) apply(shape.equirect); else apply(shape.quad);
 }
+/** An ordinary swapchain's images and the calls that fill them. */
+struct Images {
+    std::vector<uint32_t> textures; // GL names; empty for a Surface swapchain
+    PFN_xrAcquireSwapchainImage acquire = nullptr;
+    PFN_xrWaitSwapchainImage wait = nullptr;
+    PFN_xrReleaseSwapchainImage release = nullptr;
+    int waiting = -1; // acquired, its wait timed out: waited on again
+    uint64_t copies = 0, timeouts = 0;
+};
+// XrSwapchainImageOpenGLESKHR, whose header would bring EGL into the desktop test.
+struct GlImage { XrStructureType type; void* next; uint32_t image; };
+constexpr int64_t kSrgb8Alpha8 = 0x8C43; // GL_SRGB8_ALPHA8
 struct BrowserLayer {
     XrSession session = XR_NULL_HANDLE;
     XrSwapchain swapchain = XR_NULL_HANDLE;
@@ -31,7 +51,11 @@ struct BrowserLayer {
     Shape whole;
     std::array<Shape, 2> eyes{};
     XrCompositionLayerImageLayoutFB layout{};
+    Images images;
 };
+// Copies run on the render thread: today Godot's frame thread too, but nothing here relies on it.
+std::recursive_mutex layers_mutex;
+using Lock = std::lock_guard<std::recursive_mutex>;
 // Accessed only on Godot's frame thread, like VideoLayer's provider addresses.
 // Four browser slots, login, two alternating AirPlay producers, PC desktop and PC stereo pair.
 std::array<BrowserLayer, 9> layers;
@@ -41,13 +65,12 @@ void release(JNIEnv* env, BrowserLayer& layer, bool destroy) {
     if (layer.surface) env->DeleteGlobalRef(layer.surface);
     layer = {};
 }
-
-
 }
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_create(JNIEnv* env, jclass, jint id,
         jlong instance, jlong session, jlong get_proc, jint width, jint height) {
+    Lock lock(layers_mutex);
     auto* layer = slot(id);
     if (!layer || !instance || !session || !get_proc || width < 16 || height < 16) return nullptr;
     if (id == 9) {
@@ -82,8 +105,87 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_create(JNIEnv* env, jc
     return surface;
 }
 
+// An ordinary swapchain for a page or the sign-in page; copyImage fills it.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_createImage(JNIEnv* env, jclass, jint id,
+        jlong instance, jlong session, jlong get_proc, jint width, jint height) {
+    Lock lock(layers_mutex);
+    auto* layer = slot(id);
+    if (!layer || id > 5 || !instance || !session || !get_proc || width < 16 || height < 16 || width > 4096 || height > 4096) return JNI_FALSE;
+    auto xr_session = reinterpret_cast<XrSession>(static_cast<uintptr_t>(session));
+    if (layer->swapchain && layer->session != xr_session) release(env, *layer, false);
+    if (layer->swapchain) return JNI_FALSE;
+    auto get = reinterpret_cast<PFN_xrGetInstanceProcAddr>(static_cast<uintptr_t>(get_proc));
+    auto find = [&](const char* name) {
+        PFN_xrVoidFunction found = nullptr;
+        return XR_FAILED(get(reinterpret_cast<XrInstance>(static_cast<uintptr_t>(instance)), name, &found)) ? nullptr : found;
+    };
+    const auto create = reinterpret_cast<PFN_xrCreateSwapchain>(find("xrCreateSwapchain"));
+    const auto enumerate = reinterpret_cast<PFN_xrEnumerateSwapchainImages>(find("xrEnumerateSwapchainImages"));
+    const auto destroy = reinterpret_cast<PFN_xrDestroySwapchain>(find("xrDestroySwapchain"));
+    Images images;
+    images.acquire = reinterpret_cast<PFN_xrAcquireSwapchainImage>(find("xrAcquireSwapchainImage"));
+    images.wait = reinterpret_cast<PFN_xrWaitSwapchainImage>(find("xrWaitSwapchainImage"));
+    images.release = reinterpret_cast<PFN_xrReleaseSwapchainImage>(find("xrReleaseSwapchainImage"));
+    if (!create || !enumerate || !destroy || !images.acquire || !images.wait || !images.release) return JNI_FALSE;
+    XrSwapchainCreateInfo info{};
+    info.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
+    info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    info.format = kSrgb8Alpha8; // as the pictures of video_layer.cpp
+    info.sampleCount = 1; info.faceCount = 1; info.arraySize = 1; info.mipCount = 1;
+    info.width = static_cast<uint32_t>(width); info.height = static_cast<uint32_t>(height);
+    XrSwapchain swapchain = XR_NULL_HANDLE;
+    XrResult result = create(xr_session, &info, &swapchain);
+    uint32_t count = 0;
+    if (XR_SUCCEEDED(result) && swapchain) result = enumerate(swapchain, 0, &count, nullptr);
+    std::vector<GlImage> found(count, GlImage{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR, nullptr, 0});
+    if (XR_SUCCEEDED(result) && count) result = enumerate(swapchain, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(found.data()));
+    if (XR_FAILED(result) || !swapchain || !count) {
+        quest::browser_copy_warning("swapchain failed: " + std::to_string(result));
+        if (swapchain) destroy(swapchain);
+        return JNI_FALSE;
+    }
+    for (const auto& image : found) images.textures.push_back(image.image);
+    layer->session = xr_session; layer->swapchain = swapchain; layer->destroy = destroy;
+    layer->width = width; layer->height = height; layer->images = std::move(images);
+    return JNI_TRUE;
+}
+
+// Render thread, right after updateTexImage: the latched page into the next image. False: ask again.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_copyImage(JNIEnv* env, jclass, jint id, jint texture, jfloatArray transform) {
+    Lock lock(layers_mutex);
+    auto* layer = slot(id);
+    if (!layer || !layer->swapchain || layer->images.textures.empty() || texture <= 0 || !transform || env->GetArrayLength(transform) != 16) return JNI_FALSE;
+    std::array<float, 16> matrix{}; env->GetFloatArrayRegion(transform, 0, 16, matrix.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    auto& images = layer->images;
+    auto index = static_cast<uint32_t>(images.waiting);
+    if (images.waiting < 0) {
+        XrSwapchainImageAcquireInfo acquire{}; acquire.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO;
+        if (XR_FAILED(images.acquire(layer->swapchain, &acquire, &index))) return JNI_FALSE;
+    }
+    XrSwapchainImageReleaseInfo release_info{}; release_info.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO;
+    // Bounded, as in video_layer.cpp: a runtime that keeps the image must not stop every frame.
+    XrSwapchainImageWaitInfo wait{}; wait.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO; wait.timeout = 50'000'000;
+    const XrResult waited = images.wait(layer->swapchain, &wait);
+    if (waited == XR_TIMEOUT_EXPIRED) {
+        images.waiting = static_cast<int>(index);
+        if (images.timeouts++ % 100 == 0)
+            quest::browser_copy_warning("image wait timed out, " + std::to_string(images.timeouts) + " times");
+        return JNI_FALSE;
+    }
+    images.waiting = -1;
+    const bool drawn = XR_SUCCEEDED(waited) && index < images.textures.size() &&
+        quest::copy_browser_page(static_cast<uint32_t>(texture), images.textures[index], layer->width, layer->height, matrix.data());
+    if (XR_FAILED(images.release(layer->swapchain, &release_info)) || !drawn) return JNI_FALSE;
+    ++images.copies;
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_destroy(JNIEnv* env, jclass, jint id) {
+    Lock lock(layers_mutex);
     if (auto* layer = slot(id)) release(env, *layer, true);
 }
 
@@ -109,10 +211,13 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_producerSize(JNIEnv*, 
 // Optional field 16: the page producer writes straight-alpha screen coverage, for passthrough.
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jclass, jint id, jlong space, jfloatArray values) {
+    Lock lock(layers_mutex);
     auto* layer = slot(id);
     const auto count = values ? env->GetArrayLength(values) : 0;
     // Optional field 17 is the eye order of an already packed desktop.
     if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17 && !(count == 18 && id == 8))) return 0;
+    // A swapchain without a released image fails the whole frame at xrEndFrame, menus included.
+    if (!layer->images.textures.empty() && !layer->images.copies) return 0;
     std::array<float, 18> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
     if (env->ExceptionCheck()) return 0;
     for (auto f : v) if (!std::isfinite(f)) return 0;

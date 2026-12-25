@@ -11,6 +11,7 @@ import zipfile
 import cloud
 import comic
 import inference
+import licenses
 import pdf
 import photo_codec
 import rooms
@@ -42,7 +43,7 @@ NOTICES = {"FFmpeg-Runtime-NOTICE.txt": "tools/pcvr/FFmpeg-Runtime-NOTICE.txt",
            "OpenList-GO-LICENSE.txt": "third_party/openlist/GO_LICENSE"}
 PROGRAMS = {stereo.NOTICE, remote.DLL, remote.NOTICE, airplay.DLL, airplay.NOTICE, dvd.PROGRAM, dvd.NOTICE, "Thru3D-PCVR.exe", "Thru3D-Login.exe", "Thru3D-Cloud.exe", services.PROGRAM, vault.PROGRAM, vault.NOTICE, pdf.PROGRAM}
 EXPECTED = set(FILES) | set(NOTICES) | PROGRAMS | {"OpenList-Dependencies.zip"} | inference.EXPECTED | comic.EXPECTED
-EXPECTED |= photo_codec.EXPECTED
+EXPECTED |= photo_codec.EXPECTED | {licenses.NOTICE}
 
 
 LAUNCHER = "Thru3D-PCVR.exe"
@@ -58,7 +59,7 @@ def host(dest):
     for source, name in [("Login.cs", "Thru3D-Login.exe"), ("Launcher.cs", LAUNCHER)]:
         extra = ["/reference:" + str(dest / lib) for lib in FILES if lib.startswith("Microsoft.")] if source == "Login.cs" else []
         extra += ["/resource:%s,%s" % (path, path.name) for path in adapters] if source == "Login.cs" else []
-        parts = ("Browser.cs", "Sites.cs") if source == "Login.cs" else ("PlayerJob.cs", "XrRuntime.cs")
+        parts = ("Browser.cs", "Sites.cs", "SiteData.cs") if source == "Login.cs" else ("PlayerJob.cs", "XrRuntime.cs")
         subprocess.run([str(CSC), "/nologo", "/optimize+", "/target:winexe", "/platform:x64", "/codepage:65001",
                         "/reference:System.Web.Extensions.dll", *extra, "/out:" + str(dest / name),
                         str(SOURCES / source), *(str(SOURCES / part) for part in parts)], cwd=dest, check=True)
@@ -107,6 +108,7 @@ def build(package, head, mode):
     shutil.copyfile(tree.parent / "Thru3D-Cloud.exe", scratch / "Thru3D-Cloud.exe")
     for name, src in NOTICES.items():
         shutil.copyfile(safe(ROOT / src), scratch / name)
+    licenses.build(scratch, licenses.reader(head))
     base = "third_party/openlist/dependencies"
     archive = git("archive", "--format=zip", head, "--", base)
     with zipfile.ZipFile(io.BytesIO(archive)) as pinned, zipfile.ZipFile(
@@ -135,5 +137,6 @@ if __name__ == "__main__":
         comic.build(dest)
         web_video.install(dest)
         photo_codec.build(dest)
+        licenses.build(dest, licenses.reader())
     else:
         build(Path(sys.argv[1]), sys.argv[2],sys.argv[3])

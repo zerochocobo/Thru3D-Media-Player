@@ -18,6 +18,7 @@ var _shown := false
 var _player: VideoStreamPlayer
 var _stream: VideoStream
 var texture: Texture2D
+var frame_number := 0
 var discovery := true
 
 class Pipe extends "res://pcvr/services.gd":
@@ -56,6 +57,15 @@ class Page extends RefCounted:
 
 func pc_page() -> RefCounted:
 	return Page.new(self)
+
+## 3D and the cut-out for the shared screen (pc_screen.gd).
+func pc_effect(screen: Node3D) -> RefCounted:
+	if not preload("res://pcvr/inference.gd").available(): return null
+	var node := preload("res://pcvr/remote_effect.gd").new()
+	node.source = self
+	node.screen = screen
+	add_child(node)
+	return node.Producer.new(node)
 
 func _clear() -> void:
 	if is_instance_valid(_player):
@@ -120,8 +130,10 @@ func _present(data: Dictionary) -> void:
 	texture = _stream.present(data.picture,data.audio)
 	if texture and not data.picture.is_empty():
 		_shown = true
+		frame_number += 1
 		if not is_instance_valid(_player):
 			_player = VideoStreamPlayer.new()
+			_player.bus = preload("res://pcvr/ears.gd").bus()
 			_player.visible = false
 			_player.expand = true
 			add_child(_player)

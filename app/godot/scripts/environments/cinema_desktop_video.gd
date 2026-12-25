@@ -105,7 +105,7 @@ func toggle_play() -> void:
 		return
 	if media.state == "ended":
 		requested_play = true
-		seek_absolute(0)
+		_start_over()
 		return
 	requested_play = not requested_play
 	_desktop_player.paused = not requested_play
@@ -158,6 +158,7 @@ func seek_relative(delta_ms: int) -> bool:
 
 
 func playback_end_ready() -> bool:
+	if skip_range.finished(): return true
 	return _desktop_completed and media.state == "ended" and requested_play and not control.pending and control.in_flight == 0
 
 
@@ -382,6 +383,7 @@ func _on_desktop_finished(player: VideoStreamPlayer) -> void:
 	if player != _desktop_player or not _has_desktop_video():
 		return
 	if loop_enabled and requested_play:
+		skip_range.replay()
 		player.play()
 		_desktop_completed = false
 		control.reject()

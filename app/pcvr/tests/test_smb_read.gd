@@ -48,7 +48,7 @@ func run() -> void:
 	var target := int(player.control.duration_ms * 0.31)
 	var surface: Texture2D = player._desktop_texture
 	start = Time.get_ticks_msec()
-	if not player.seek_absolute(target):
+	if not player.seek_absolute(target,"exact"):
 		quit(6)
 		return
 	while player.control.in_flight and Time.get_ticks_msec() - start < 12000: await process_frame

@@ -42,7 +42,7 @@ func run() -> void:
 		print("PCVR_DVD titles=",video.disc.titles.size()," chapters=",chosen.chapters,
 			" size=",video._dvd.report.size," duration=",video.control.duration_ms," expected=",chosen.duration_ms," pts=",video._drawn_pts)
 		check(not video.select_disc_title(9999),"Invalid title refused")
-		check(video.control.duration_ms>0 and video.seek_absolute(target),"Disc duration enables seeking")
+		check(video.control.duration_ms>0 and video.seek_absolute(target,"exact"),"Disc duration enables seeking")
 		deadline = Time.get_ticks_msec()+10000
 		while Time.get_ticks_msec()<deadline and (video.control.in_flight!=0 or video._drawn_pts<maxi(0,target-1000)): await process_frame
 		print("PCVR_DVD target=",target," pts=",video._drawn_pts)

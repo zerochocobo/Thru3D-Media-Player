@@ -33,7 +33,6 @@ internal object SubtitleExport {
     export = edit(export, "LinkOption.NOFOLLOW_LINKS).fileKey()", "LinkOption.NOFOLLOW_LINKS).creationTime()")
     export = edit(export, "        e is SmbFileCopy.Unconfirmed -> \"export_check\"\n", "")
     export = edit(export, " || SmbClientPolicy.needsCredentials(e)", "")
-    export = edit(export, '                CloudRequestTrail.record("subtitle_export stage=staging_changed")\n', "")
     copy = prefix + "internal object LocalFileCopy {\n" + \
         part("LocalFileCopy", "        fun validFolderName(", "        fun message(") + "}\n"
     paths = prefix + "internal object CloudPaths {\n" + part("CloudPaths", "    fun validName(", "\n}") + "\n}\n"

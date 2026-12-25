@@ -26,8 +26,10 @@ func _run() -> void:
 	_memory()
 	_blockers()
 	_pair_blockers()
+	_output_cadence()
 	_timeline()
-	_menu()
+	_menu(Menu.new())
+	_menu(preload("res://scripts/modern_ui/player.gd").new())
 	print("picture interpolation tests: %d failures" % failures.size())
 	for failure in failures: print("  " + failure)
 	quit(1 if not failures.is_empty() else 0)
@@ -83,6 +85,16 @@ func _memory() -> void:
 	check(memory._normalize_value(before).picture_interpolation == false, "and leaves interpolation off")
 	var edited := memory.edited(memory._normalize_value(before), "picture_interpolation", 1)
 	check(edited.picture_interpolation == true and memory._valid_value(edited), "The choice is saved as a switch")
+	check(edited.picture_interpolation_limit and memory.load_defaults(ConfigFile.new()).picture_interpolation_limit,
+		"New and pre-limit pictures both default to 60 fps")
+	edited.erase("picture_interpolation_limit")
+	check(memory.clean(edited).picture_interpolation_limit and memory.clean(edited).picture_interpolation, "Keep an older film's enabled switch")
+	edited = memory.edited(edited, "picture_interpolation_limit", false)
+	edited = memory.edited(edited, "picture_interpolation", false)
+	check(not memory.clean(edited).picture_interpolation_limit and Video.PictureMemory.is_adjustment("picture_interpolation_limit"),
+		"Turning off interpolation leaves the separate per-video limit choice alone")
+	edited.picture_interpolation_limit = "no"
+	check(memory.clean(edited).is_empty(), "Malformed limits are rejected")
 	before["picture_interpolation"] = "yes"
 	check(not memory._valid_value(before), "A value that is no switch is refused")
 	check(memory.load_defaults(ConfigFile.new()).picture_interpolation == false, "A new video starts without it")
@@ -98,12 +110,19 @@ func _blockers() -> void:
 	check(video.picture_interpolation_blocker() == "", "A runtime whose latches are guessed (PICO) gets it as a Beta")
 	video.video_layer.copy_cadence = false
 	video.video_layer.cadence_supported = true
+	video.media.begin(1)
 	video.media.playback = {"details": {"container_fps": "23.976"}}
 	check(video.picture_interpolation_blocker() == "", "A film on the decoder's surface can be interpolated")
 	video.picture_quality = true; video.picture_interpolation = true
 	check(not video.picture_interpolating(), "It runs only in a session opened with the layer copy")
 	video._quality_requested = true
 	check(video.picture_interpolating() and video._picture_values()[19] == 1.0, "and is then asked of the copy")
+	var epoch := video._output_epoch()
+	video.preview_picture("picture_interpolation_limit", false)
+	check(video.picture_interpolating() and video._picture_values()[19] == 2.0 and not video.picture_snapshot().picture_interpolation_limit,
+		"Without a limit the copy draws on every refresh")
+	check(epoch != video._output_epoch(), "Changing the limit starts a fresh FPS measurement")
+	video.preview_picture("picture_interpolation_limit", true)
 	video.media.playback = {"details": {"container_fps": "59.94"}}
 	check(video.picture_interpolation_blocker() == "fps" and video._picture_values()[19] == 0.0, "60 fps video is left as it is")
 	video.media.playback = {"details": {"container_fps": "29.97"}}
@@ -198,6 +217,27 @@ func _pair_blockers() -> void:
 	video.geometry = Video.Geometry.Geometry.FISHEYE
 	check(video.picture_interpolation_blocker() == "mode", "2D to 3D is of flat pictures")
 	video.free()
+
+func _output_cadence() -> void:
+	var start := 500_000_000_000_000
+	for hz: int in [50, 60, 72, 80, 90, 120, 144]:
+		var timeline := PairInterpolation.new()
+		var count := 0
+		var last := -1
+		var even := true
+		for i in hz * 10:
+			var display := start + i * 1_000_000_000 / hz + (-200_000 if i % 3 == 2 else 0)
+			timeline.paced(display, 1_000_000_000 / hz)
+			if not timeline.output_due(display, true): continue
+			if last >= 0: even = even and i - last >= maxi(1, hz / 60) and i - last <= (hz + 59) / 60
+			last = i
+			count += 1
+		check(even and count == mini(60, hz) * 10 and not timeline.overloaded and timeline.missed_total == 0,
+			"%d Hz: %d evenly spaced pictures in ten seconds without false overload" % [hz, count])
+		check(timeline.output_due(start, false) and timeline.output_due(start + 1, true), "A new limit starts immediately")
+		check(not timeline.output_due(start + 8_000_000, true), "Keep the picture within a slot")
+		timeline.clear()
+		check(timeline.output_due(start + 9_000_000, true), "The first picture after a reset is immediate")
 
 func _timeline() -> void:
 	var period := 13_888_889
@@ -320,9 +360,8 @@ func _timeline() -> void:
 		depth.depth_counts(maps, taken)
 	check(depth.overloaded and depth.depth_starved and depth.depth_share < 0.7, "Maps for two frames in three, two windows running, stop the pictures in between")
 
-func _menu() -> void:
+func _menu(menu: Menu) -> void:
 	I18n.use("en")
-	var menu := Menu.new()
 	var state := {"has_video": true, "layer_available": true, "grade_on_layer": true,
 		"picture_quality_supported": true, "picture_quality_available": true, "picture_quality": true, "picture_sharpness": 50.0,
 		"grade_curves_locked": false, "grade_values": Grade.DEFAULTS.duplicate(), "color_grade": {"preset": "Custom"},
@@ -337,8 +376,20 @@ func _menu() -> void:
 		return menu._buttons.filter(func(button): var target: Dictionary = menu.choices.targets.get(button.target, {}); return target.get("key", "") == "picture_interpolation" and int(target.get("value", -1)) == value)[0]
 	check("Frame interpolation" in menu.text_snapshot(), "The picture quality page has the row")
 	check(option.call(1).enabled, "On is on offer for a video that can take it")
+	var limits := func() -> Array: return menu._buttons.filter(func(button): return menu.choices.targets.get(button.target, {}).get("key", "") == "picture_interpolation_limit")
+	check(limits.call().is_empty(), "The limit appears with interpolation")
 	state.picture_interpolation = true
 	menu.refresh_values()
+	check(limits.call().size() == 1 and "Limit to 60 fps" in menu.text_snapshot(), "One limit switch")
+	var limit: Dictionary = limits.call()[0]
+	check(limit.enabled and menu._picture_panel_bounds.encloses(limit.rect) and not limit.rect.intersects(option.call(0).rect), "The limit has its own target")
+	var ray: Vector3 = limit.node.global_position + menu.global_basis.z * 0.2
+	menu.press_pointer("right_hand", ray, -menu.global_basis.z, true)
+	menu.release_pointer("right_hand", ray, -menu.global_basis.z, true)
+	check(asked == [["picture_interpolation_limit", false]], "One ray click lifts only the default 60 fps limit")
+	state.picture_interpolation_limit = false
+	menu.refresh_values()
+	check(menu.choices.targets[limits.call()[0].target].value == true, "The refreshed switch offers the limit again")
 	var label := menu._interpolation_label
 	check(is_instance_valid(label) and label.text == "Waiting for frame interpolation…", "The active row reserves one status line")
 	state.interpolation_caption = "Interpolation · Source 24 → Output 71 FPS"
@@ -366,7 +417,7 @@ func _menu() -> void:
 	check(not shown.call().enabled and menu._tips[shown.call().target] == Menu.PICTURE_LOCKED_HINT, "The row waits for the mode")
 	for language in I18n.translated_ids():
 		I18n.use(language)
-		for text in ["Frame interpolation (Beta)", Menu.PICTURE_INTERPOLATION_HINT, Menu.PICTURE_INTERPOLATION_STOPPED] + Menu.PICTURE_INTERPOLATION_BLOCKERS.values():
+		for text in ["Frame interpolation (Beta)", "Limit to 60 fps", Menu.PICTURE_INTERPOLATION_LIMIT_HINT, Menu.PICTURE_INTERPOLATION_HINT, Menu.PICTURE_INTERPOLATION_STOPPED] + Menu.PICTURE_INTERPOLATION_BLOCKERS.values():
 			check(I18n.t(text) != text, "%s has a translation for: %s" % [language, text.left(40)])
 	I18n.use("en")
 	menu.queue_free()

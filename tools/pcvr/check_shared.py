@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from isolation import ROOT, PROJECT, git
-from flat import portable_script, web_page_shader
+from flat import coordinates_shader, portable_script, web_page_shader
 
 
 def rewritten():
@@ -33,12 +33,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     scripts = rewritten()
     # Both streamed desktops and WebView2 depend on this additional staging rewrite.
-    page = "shaders/web_browser_page.gdshader"
-    try:
-        web_page_shader((ROOT / PROJECT / page).read_text(encoding="utf-8-sig"))
-    except (ValueError, LookupError) as error:
-        print("BROKEN", page, "|", error)
-        sys.exit(1)
+    for page, rewrite in (("shaders/web_browser_page.gdshader", web_page_shader),
+                          ("shaders/video_coordinates.gdshaderinc", coordinates_shader)):
+        try:
+            rewrite((ROOT / PROJECT / page).read_text(encoding="utf-8-sig"))
+        except (ValueError, LookupError) as error:
+            print("BROKEN", page, "|", error)
+            sys.exit(1)
     if args.list:
         print("\n".join(scripts))
     failed = {name: reason for name, reason in scripts.items() if reason}

@@ -1,7 +1,7 @@
 extends SceneTree
 ## Picture quality mode under 2D to 3D: the bridge's stereo pair is drawn into the picture layer denoised,
 ## enlarged and sharpened eye by eye instead of copied, and the eye buffers' draw stays out of its way.
-## With frame interpolation the native side keeps each pair, and every refresh draws the picture for its moment.
+## With frame interpolation the native side keeps each pair, including on refreshes that reuse a picture.
 const Video := preload("res://scripts/mpv_video_display.gd")
 const VideoLayer := preload("res://scripts/video_layer.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
@@ -111,6 +111,7 @@ func _interpolation(video: Video, host: Host, origin: XROrigin3D) -> void:
 	video.media.playback = {"details": {"container_fps": "23.976"}}
 	video._binding.ticket = _film(10, 0)
 	video.picture_interpolation = true
+	video.picture_interpolation_limit = false # the original every-refresh path
 	check(video.picture_interpolation_blocker() == "runtime" and not video.picture_interpolating(), "Without display times the pairs show as they come")
 	video._show_depth_picture(origin, [])
 	check(host.pushed.is_empty() and host.enhanced[-1].texture == 90, "and the pair is drawn as ever")
@@ -189,6 +190,24 @@ func _interpolation(video: Video, host: Host, origin: XROrigin3D) -> void:
 		video._show_depth_picture(origin, [])
 	check(video._pair_drawn.y == intermediate_before, "A successful draw that fell back to the nearest source is no intermediate picture")
 	host.nearest_only = false
+	# At 72 Hz the two eyes advance together 60 times, while the timeline takes all 24 source pairs.
+	# Changing the limit in place keeps the same queue and audio delay.
+	var delays := host.delays.size()
+	for limited in [true, false]:
+		video.picture_interpolation_limit = limited
+		var first_draw := host.between.size()
+		var first_output: int = video._pair_drawn.x
+		var first_push := host.pushed.size()
+		for refresh in 72:
+			layers.display += layers.period
+			if refresh % 3 == 2:
+				video._binding.ticket = _film(token, token - 10)
+				token += 1
+			check(video._show_depth_picture(origin, []), "The layer stays visible on repeated refreshes")
+		var expected := 60 if limited else 72
+		check(host.between.size() - first_draw == expected and video._pair_drawn.x - first_output == expected,
+			"Expected %d stereo pictures at 72 Hz, drew %d" % [expected, host.between.size() - first_draw])
+		check(host.pushed.size() - first_push == 24 and host.delays.size() == delays, "Source and audio are unchanged")
 	plain = host.enhanced.size()
 	var kept_pairs := host.pushed.size()
 	# A pause: the picture runs on to the newest pair, which is then drawn the plain way (the bridge redraws that one in place).

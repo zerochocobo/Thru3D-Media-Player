@@ -1,6 +1,7 @@
 #pragma once
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -15,6 +16,8 @@ class PcvrStorage : public godot::RefCounted {
     std::shared_ptr<Canvas> canvas; // the capture thread's graphics device
     struct Page;
     std::shared_ptr<Page> page;
+    struct Upload;
+    std::shared_ptr<Upload> upload;
     struct Share;
     std::shared_ptr<Share> share; // the capture thread's way into another object's page
     bool sharing=false;
@@ -36,6 +39,11 @@ public:
     void page_collect();
     int page_held(); // textures shared with the browser
     godot::PackedByteArray page_pixels(int64_t texture,godot::Rect2i area);
+    int photo_room();
+    std::atomic<bool> upload_ended{false};
+    bool photo_begin();
+    void photo_stop();
+    bool photo_fill(int64_t texture,int w,int h,int levels,godot::PackedByteArray data,int64_t from);
     bool read_begin(int64_t texture,godot::Rect2i area);
     godot::PackedByteArray read_take();
     godot::PackedFloat32Array match_eyes(godot::PackedByteArray pixels,int width,int height);
@@ -55,6 +63,7 @@ public:
     godot::PackedByteArray voice_read();
     godot::PackedByteArray voice_opus(godot::PackedByteArray input,bool encode);
     godot::Dictionary power_status();
+    static godot::String system_proxy(godot::String host);
     godot::PackedByteArray panorama(godot::String path, godot::Vector2i dimensions, godot::Rect2i area, int preview);
     godot::PackedByteArray protect(godot::PackedByteArray value, bool encrypt);
     int connect_share(godot::String root, godot::String user, godot::String password);

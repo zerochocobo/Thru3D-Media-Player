@@ -2,6 +2,7 @@ extends "res://tests/test_gaussian_viewer.gd"
 ## Drive the real desktop GL path. File arguments come from tools/gaussian/quality.py.
 ## Keep all source-specific images in the run's build directory.
 const Raster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const Probe := preload("res://scripts/scene_import/gaussian_probe.gd")
 const ANGLES := {"front": 66, "zoom": 30, "side": 37, "far": 37}
 const POSITIONS := {"front": Vector3.ZERO, "zoom": Vector3.ZERO,
 	"side": Vector3(0.12, 0, 0.08), "far": Vector3(0, 0, 1.1)}
@@ -38,6 +39,8 @@ func _run() -> void:
 	root.add_child(cam)
 	cam.current = true
 	root.transparent_bg = true
+	if OS.get_environment("THRU_GAUSSIAN_MSAA4") == "1":
+		root.msaa_3d = Viewport.MSAA_4X
 	RenderingServer.set_default_clear_color(Color(0, 0, 0, 0))
 	if OS.get_environment("THRU_GAUSSIAN_PROFILE") == "1":
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
@@ -50,7 +53,9 @@ func _run() -> void:
 func _render(cam: Camera3D, path: String, spec: String) -> bool:
 	var native := spec != "reference"
 	var mode := spec.get_slice("_", 0)
-	var fixed := native and mode != "full"
+	if mode == "repeat": mode = "original"
+	var inspection := mode == "full" or mode in Probe.MODES
+	var fixed := native and not inspection
 	var limit := int(spec.get_slice("_", 1)) if fixed else 1200000
 	var placement := int(spec.get_slice("_", 3)) if fixed else 0
 	var loader := Loader.new()
@@ -67,11 +72,19 @@ func _render(cam: Camera3D, path: String, spec: String) -> bool:
 	var visual := Raster.new()
 	if data.get("camera_frame", true): visual.basis = Basis(Vector3.RIGHT, Vector3.DOWN, Vector3.FORWARD)
 	var head_pose := func() -> Transform3D: return cam.global_transform
-	if mode == "full": visual.prepare_viewer(data, head_pose)
+	if inspection:
+		visual.prepare_viewer(data, head_pose, mode in ["live", "distance", "balanced", "half", "q75"])
+		var share := .5 if mode == "half" else .75 if mode == "q75" else 1.0
+		visual.set_viewer_limit(roundi(data.resident * share))
+		visual._visibility.distance_lod = mode in ["distance", "balanced"]
+		visual._visibility.balanced = mode == "balanced"
 	else: visual.prepare(data, head_pose)
-	if native and OS.get_environment("THRU_GAUSSIAN_DETAIL") == "1":
+	var presets := OS.get_environment("THRU_GAUSSIAN_PRESETS") == "1"
+	if native and (presets or OS.get_environment("THRU_GAUSSIAN_DETAIL") == "1"):
 		var stereo := StereoSelection.new()
 		stereo.full_detail = visual._visibility.full_detail
+		stereo.distance_lod = visual._visibility.distance_lod
+		stereo.balanced = visual._visibility.balanced
 		stereo.setup(visual.shared_model())
 		visual._visibility = stereo
 		visual._job = stereo
@@ -86,8 +99,28 @@ func _render(cam: Camera3D, path: String, spec: String) -> bool:
 	if OS.get_environment("THRU_GAUSSIAN_PLACED") == "1":
 		views.append_array(["placed", "enlarged", "left", "right", "aim_left", "aim_right", "eye_left", "eye_right"])
 	if OS.get_environment("THRU_GAUSSIAN_DETAIL") == "1": views = DETAIL.duplicate()
+	if presets: views = ["hand", "open", "max"]
+	if OS.get_environment("THRU_GAUSSIAN_DISTANCE") == "1": views = ["distant", "middle", "large_far", "open", "hand", "max"]
 	for view in views:
-		if view in DETAIL:
+		if presets:
+			cam.transform = Transform3D.IDENTITY
+			cam.fov = 86
+			var longest := _reference_bounds.size[_reference_bounds.size.max_axis_index()]
+			var scale := 1.0
+			var offset := Vector3.ZERO
+			if view == "distant": offset.z = -5.0
+			elif view == "middle": offset.z = -3.0
+			elif view == "large_far":
+				scale = 4.0
+				offset.z = -6.0
+			elif view == "hand":
+				scale = .3 / longest
+				offset = Vector3(0, -.35, -.55) - source_axes * _reference_bounds.get_center() * scale
+			elif view == "max":
+				scale = minf(10., 8. / longest)
+				offset.z = _reference_bounds.position.z * scale - maxf(_reference_bounds.position.z, .45)
+			visual.transform = Transform3D(source_axes * scale, offset)
+		elif view in DETAIL:
 			visual.transform = Transform3D(source_axes, Vector3.ZERO)
 			# Inspect the upper centre of a camera grid, including a parallel
 			# stereo pair near the surface and a view across the same edges.
@@ -160,6 +193,14 @@ func _render(cam: Camera3D, path: String, spec: String) -> bool:
 			if kernel != visual._kernel:
 				visual.configure_kernel(kernel, state.radius)
 				for i in 3: await RenderingServer.frame_post_draw
+		var experiment := {}
+		if mode in Probe.MODES:
+			experiment = Probe.apply(visual, data, mode)
+			if experiment.has("error"):
+				push_error(experiment.error)
+				ok = false
+				break
+			for i in 3: await RenderingServer.frame_post_draw
 		var image := root.get_texture().get_image()
 		if image.save_png(output.path_join("%s_%s.png" % [spec, view])) != OK:
 			push_error("Could not save the quality test image")
@@ -167,6 +208,7 @@ func _render(cam: Camera3D, path: String, spec: String) -> bool:
 			break
 		print("%s %s resident %d drawn %d" % [spec, view, visual._resident, visual.drawn_count()])
 		if native and OS.get_environment("THRU_GAUSSIAN_PROFILE") == "1":
+			Probe.begin_timing(visual, mode)
 			var gpu := PackedFloat32Array()
 			var times := PackedFloat32Array()
 			var last := Time.get_ticks_usec()
@@ -180,7 +222,10 @@ func _render(cam: Camera3D, path: String, spec: String) -> bool:
 			gpu.sort()
 			times.sort()
 			var metrics := visual.render_metrics()
+			metrics.merge(experiment)
+			metrics["msaa"] = root.msaa_3d
 			metrics.merge({"gpu_median_ms": gpu[16], "gpu_p95_ms": gpu[30], "wall_median_ms": times[16], "wall_p95_ms": times[30]})
 			print("PROFILE ", spec, " ", view, " ", JSON.stringify(metrics))
+		Probe.reset_batch(visual)
 	visual.free()
 	return ok

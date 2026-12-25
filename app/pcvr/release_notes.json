@@ -2,49 +2,244 @@
   "schema": 1,
   "entries": [
     {
-      "version": "0.20.9",
-      "date": "2026-12-24",
+      "version": "0.20.10",
+      "date": "2026-12-25",
       "title": {
-        "zh": "光盘菜单、网络光盘与自动对焦",
-        "zh_Hant": "光碟選單、網路光碟與自動對焦",
-        "en": "Disc menus, network discs and automatic focus",
-        "ja": "ディスクメニュー、ネットワーク上のディスク、自動フォーカス"
+        "zh": "Windows PCVR 测试版正式上线",
+        "zh_Hant": "Windows PCVR 測試版正式上線",
+        "en": "Windows PCVR beta is now available",
+        "ja": "Windows PCVR ベータ版を公開",
+        "es": "Ya está disponible la beta de PCVR para Windows",
+        "ko": "Windows PCVR 베타 버전 출시",
+        "de": "Windows PCVR jetzt als Beta verfügbar"
       },
       "items": [
         {
-          "id": "pcvr-discs",
+          "id": "pcvr-beta-launch",
           "text": {
-            "zh": "可播放共享文件夹（SMB）、网盘和媒体服务器里的 DVD 与蓝光 ISO，并可选择标题。未加密的 DVD 和蓝光光盘新增「光盘菜单」，用射线点选菜单按钮。3D 蓝光和 BD-J 菜单不支持。",
-            "zh_Hant": "可播放共用資料夾（SMB）、網盤和媒體伺服器裡的 DVD 與藍光 ISO，並可選擇標題。未加密的 DVD 和藍光光碟新增「光碟選單」，用射線點選選單按鈕。3D 藍光和 BD-J 選單不支援。",
-            "en": "Play DVD and Blu-ray ISO images from shared (SMB) folders, cloud drives and media servers, and choose their titles. Unencrypted DVD and Blu-ray discs now offer Disc menu, with buttons you can click with the ray. Menus of 3D Blu-ray discs and BD-J menus are not supported.",
-            "ja": "共有フォルダー（SMB）、クラウドドライブ、メディアサーバーにある DVD とブルーレイの ISO を再生し、タイトルを選べます。暗号化されていない DVD とブルーレイでは「ディスクメニュー」を使え、レイでボタンを選択できます。3D ブルーレイのメニューと BD-J メニューには対応していません。"
+            "zh": "Windows PCVR 测试版正式上线。通过 OpenXR 连接头显，可在电脑上播放 VR 视频、观看 3D 电影和浏览空间照片。",
+            "zh_Hant": "Windows PCVR 測試版正式上線。透過 OpenXR 連接頭戴裝置，即可在電腦上播放 VR 影片、觀賞 3D 電影與瀏覽空間照片。",
+            "en": "The Windows PCVR beta is now available. Connect your headset via OpenXR to watch VR videos and 3D movies and view spatial photos on your PC.",
+            "ja": "Windows PCVR ベータ版を公開しました。OpenXR でヘッドセットを接続すると、PC で VR 動画や 3D 映画、空間写真を楽しめます。",
+            "es": "Ya está disponible la beta de PCVR para Windows. Conecta el visor a través de OpenXR para ver videos de realidad virtual, películas en 3D y fotos espaciales en tu PC.",
+            "ko": "Windows PCVR 베타 버전이 출시되었습니다. OpenXR로 헤드셋을 연결하면 PC에서 VR 동영상, 3D 영화와 공간 사진을 감상할 수 있습니다.",
+            "de": "Die Windows-PCVR-Beta ist jetzt verfügbar. Verbinde dein Headset über OpenXR, um VR-Videos, 3D-Filme und räumliche Fotos auf deinem PC anzusehen."
           }
         },
         {
-          "id": "pcvr-room",
+          "id": "pcvr-stream-3d",
           "text": {
-            "zh": "人像透视可以透出真实房间：关闭「透视时保留背景」即可，临时透视、窗口透视和「透视」背景也能使用。需先在串流软件中打开抠像（SteamVR 的「色键内容」，头显里的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），颜色默认为绿色。",
-            "zh_Hant": "人像透視可以透出真實房間：關閉「透視時保留背景」即可，臨時透視、視窗透視和「透視」背景也能使用。需先在串流軟體中開啟去背（SteamVR 的「色鍵內容」，頭顯裡的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），顏色預設為綠色。",
-            "en": "Portrait passthrough can now show your real room: turn off Keep background during passthrough. Temporary passthrough, window passthrough and the Passthrough background work too. First turn on chroma key in your streaming app (Key Content in SteamVR with Steam Link 2.1 or later on the headset, RGB Chroma Key in ALVR, or VR passthrough in Virtual Desktop). The default key color is green.",
-            "ja": "人物パススルーで現実の部屋を表示できるようになりました。「パススルー中も背景を保持」をオフにしてください。一時パススルー、ウィンドウパススルー、背景の「パススルー」も使えます。先にストリーミングアプリ側でクロマキーをオンにしてください（SteamVR の「キーコンテンツ」（ヘッドセット側の Steam Link 2.1 以降が必要）、ALVR の RGB Chroma Key、Virtual Desktop の VR passthrough）。キーカラーの初期設定は緑です。"
+            "zh": "电脑串流的画面可以转成 3D，也可以抠出人物，两项能同时打开。只对裁剪出来的部分处理。",
+            "zh_Hant": "電腦串流的畫面可以轉成 3D，也可以摳出人物，兩項能同時開啟。只對裁剪出來的部分處理。",
+            "en": "A streamed PC desktop can be turned into 3D, have its people cut out, or both at once. Only the cropped part is processed.",
+            "ja": "ストリーミング中の PC 画面を 3D に変換したり、人物だけを切り抜いたりできます。同時に使うこともできます。処理するのは切り抜いた範囲だけです。",
+            "es": "El escritorio de un PC en streaming se puede convertir a 3D, recortar a las personas o hacer ambas cosas a la vez. Solo se procesa la zona recortada de la pantalla.",
+            "ko": "PC 스트리밍 화면을 3D로 변환하거나 인물만 분리할 수 있으며, 두 기능을 함께 켤 수도 있습니다. 잘라낸 영역만 처리합니다.",
+            "de": "Ein gestreamter PC-Desktop lässt sich in 3D umwandeln, Personen lassen sich freistellen, auch beides zugleich. Verarbeitet wird nur der zugeschnittene Bereich."
           }
         },
         {
-          "id": "pcvr-person-in-scene",
+          "id": "pcvr-private-windows",
           "text": {
-            "zh": "修复 VR 影片保留场景背景使用人像透视时，人物在魔法阁楼、圣诞小屋里不显示，在巨幕影院里背景没有抠掉的问题。",
-            "zh_Hant": "修正 VR 影片保留場景背景使用人像透視時，人物在魔法閣樓、聖誕小屋裡不顯示，在巨幕影院裡背景沒有去除的問題。",
-            "en": "Fixed AI passthrough in VR videos with the scene kept: people were missing in the Wizard's Attic and Christmas Cabin, and the video background stayed in the giant-screen cinema.",
-            "ja": "VR動画でシーンの背景を残して人物パススルーを使うと、魔法使いの屋根裏とクリスマスの山小屋で人物が表示されず、巨大スクリーンシアターで動画の背景が残る問題を修正しました。"
+            "zh": "网页浏览器新增隐私窗口：不写浏览历史，登录和 Cookie 与普通窗口分开。最后一个隐私窗口关闭后，其中的登录和 Cookie 会清除。",
+            "zh_Hant": "網頁瀏覽器新增隱私視窗：不寫瀏覽歷史，登入和 Cookie 與普通視窗分開。最後一個隱私視窗關閉後，其中的登入和 Cookie 會清除。",
+            "en": "The web browser has private windows: they write no history and keep their sign-ins and cookies apart from the ordinary ones. These are cleared when the last private window closes.",
+            "ja": "ウェブブラウザーにプライベートウィンドウを追加しました。閲覧履歴を残さず、ログインと Cookie を通常のウィンドウと分けます。最後のプライベートウィンドウを閉じると、それらは消去されます。",
+            "es": "El navegador web incluye ventanas privadas: no guardan historial y mantienen sus cookies e inicios de sesión separados de las ventanas normales. Al cerrar la última ventana privada, se borran.",
+            "ko": "웹 브라우저에 비공개 창을 추가했습니다. 방문 기록을 남기지 않으며 로그인과 쿠키를 일반 창과 따로 보관합니다. 마지막 비공개 창을 닫으면 모두 삭제됩니다.",
+            "de": "Der Webbrowser hat jetzt private Fenster: Sie speichern keinen Verlauf und trennen Anmeldungen und Cookies von den normalen Fenstern. Beim Schließen des letzten privaten Fensters werden diese gelöscht."
           }
         },
         {
-          "id": "pcvr-autofocus",
+          "id": "pcvr-seek-mode",
           "text": {
-            "zh": "VR 3D 影片新增自动对焦，按正在看的位置调整左右眼对齐，看近处更轻松。",
-            "zh_Hant": "VR 3D 影片新增自動對焦，按正在看的位置調整左右眼對齊，看近處更輕鬆。",
-            "en": "Added automatic stereo focus for 3D VR videos. It aligns the two eyes for the part you are looking at, so close subjects are easier to view.",
-            "ja": "3D の VR 動画に自動フォーカスを追加しました。見ている位置に合わせて左右の目の像を調整し、近くの被写体を見やすくします。"
+            "zh": "设置新增「视频时间定位」：「速度」直接跳到附近的关键帧，画面出来更快；「精确」跳到所选的那一刻。默认为「速度」，书签可以单独选择。",
+            "zh_Hant": "設定新增「影片時間定位」：「速度」直接跳到附近的關鍵幀，畫面出來更快；「精確」跳到所選的那一刻。預設為「速度」，書籤可以單獨選擇。",
+            "en": "Settings now offer Video time positioning: Speed jumps to a nearby keyframe and shows the picture sooner, Precise goes to the very moment chosen. Speed is the default, and bookmarks can have their own choice.",
+            "ja": "設定に「動画の時間指定」を追加しました。「速度」は近くのキーフレームへ移動して映像を早く表示し、「正確」は選んだ時点ちょうどへ移動します。初期設定は「速度」で、ブックマークは個別に選べます。",
+            "es": "Nuevo ajuste «Posicionamiento en el video»: «Velocidad» salta a un fotograma clave cercano y muestra la imagen antes; «Preciso» va al momento exacto elegido. «Velocidad» es el valor predeterminado y los marcadores pueden tener su propia opción.",
+            "ko": "설정에 \"동영상 시간 이동 방식\"을 추가했습니다. \"속도\"는 가까운 키프레임으로 이동해 화면이 더 빨리 나오고, \"정확\"은 선택한 순간으로 이동합니다. 기본값은 \"속도\"이며 북마크는 따로 선택할 수 있습니다.",
+            "de": "Neue Einstellung „Zeitpositionierung im Video“: „Tempo“ springt zu einem nahen Keyframe und zeigt das Bild schneller, „Genau“ springt exakt zur gewählten Stelle. Standard ist „Tempo“, für Lesezeichen lässt sich die Art getrennt wählen."
+          }
+        },
+        {
+          "id": "pcvr-fixed-mode",
+          "text": {
+            "zh": "可以把当前的 180°、3D 等播放模式固定下来，之后打开的影片和图片都按它显示。名字里写明格式的文件，以及单独选过模式的文件，仍按自己的来。",
+            "zh_Hant": "可以把目前的 180°、3D 等播放模式固定下來，之後開啟的影片和圖片都按它顯示。名稱裡寫明格式的檔案，以及單獨選過模式的檔案，仍按自己的來。",
+            "en": "The current viewing mode, such as 180° or 3D, can be locked for the films and pictures opened after it. Files that state their format in the name, and files with a mode of their own, keep it.",
+            "ja": "現在の 180° や 3D などの表示モードを固定し、次に開く動画や画像にも適用できます。ファイル名に形式が書かれているものと、個別にモードを選んだものは、そのままです。",
+            "es": "El modo de visualización actual, como 180° o 3D, se puede fijar para los videos e imágenes que abras después. Los archivos que indican su formato en el nombre o tienen un modo propio lo conservan.",
+            "ko": "180°, 3D 같은 현재 보기 모드를 고정해 이후에 여는 동영상과 이미지에도 적용할 수 있습니다. 이름에 형식이 표시된 파일과 모드를 따로 선택한 파일은 자체 설정을 유지합니다.",
+            "de": "Der aktuelle Anzeigemodus, etwa 180° oder 3D, lässt sich für alle danach geöffneten Videos und Bilder festlegen. Dateien mit Formatangabe im Namen oder eigenem Modus behalten ihren."
+          }
+        },
+        {
+          "id": "pcvr-modern-default",
+          "text": {
+            "zh": "默认界面改为现代版。以前选过经典版的保持不变，也可以在「设置 → 显示 → 界面布局」中随时切换。",
+            "zh_Hant": "預設介面改為現代版。以前選過經典版的保持不變，也可以在「設定 → 顯示 → 介面配置」中隨時切換。",
+            "en": "Modern is now the default layout. If you chose Classic before, it stays. Switch at any time in Settings → Display → Interface layout.",
+            "ja": "初期設定の画面レイアウトが「モダン」になりました。以前に「クラシック」を選んだ場合はそのままです。「設定 → 表示 → 画面レイアウト」でいつでも切り替えられます。",
+            "es": "El diseño Moderno es ahora el predeterminado. Si antes elegiste Clásico, se mantiene. Cámbialo cuando quieras en «Ajustes → Pantalla → Diseño de la interfaz».",
+            "ko": "기본 레이아웃이 모던으로 바뀌었습니다. 이전에 클래식을 선택했다면 그대로 유지됩니다. \"설정 → 디스플레이 → 인터페이스 레이아웃\"에서 언제든지 바꿀 수 있습니다.",
+            "de": "„Modern“ ist jetzt das Standardlayout. Wer bereits „Klassisch“ gewählt hat, behält es. Jederzeit umschaltbar unter „Einstellungen → Anzeige → Oberflächenlayout“."
+          }
+        },
+        {
+          "id": "pcvr-modern-bar",
+          "text": {
+            "zh": "现代版的播放栏可以加入快进快退、逐帧、静音、切换音轨和字幕等按钮，图片栏也可以自己挑选和排列。点「更多 → 编辑播放栏」设置。",
+            "zh_Hant": "現代版的播放列可以加入快進快退、逐格、靜音、切換音軌和字幕等按鈕，圖片列也可以自行挑選和排列。點「更多 → 編輯播放列」設定。",
+            "en": "In the Modern layout, the playback bar can hold buttons for seeking, single frames, mute, the next audio track or subtitles and more. The image bar can be arranged too. Open More → Edit playback bar.",
+            "ja": "「モダン」レイアウトで、再生バーに早送り・早戻し、コマ送り、ミュート、音声や字幕の切り替えなどのボタンを追加できます。画像バーも自由に並べ替えられます。「もっと見る → 再生バーを編集」で設定します。",
+            "es": "En el diseño Moderno, la barra de reproducción admite botones para avanzar y retroceder, ir fotograma a fotograma, silenciar, cambiar de audio o de subtítulos y más. La barra de imagen también se puede ordenar. Abre «Más → Editar barra de reproducción».",
+            "ko": "모던 레이아웃의 재생 바에 앞뒤 이동, 프레임 이동, 음소거, 오디오 트랙과 자막 전환 등의 버튼을 넣을 수 있습니다. 이미지 바도 원하는 대로 배치할 수 있습니다. \"더 보기 → 재생 바 편집\"에서 설정하세요.",
+            "de": "Im Layout „Modern“ nimmt die Wiedergabeleiste Tasten für Vor- und Zurückspringen, Einzelbilder, Stummschalten, Tonspur- und Untertitelwechsel und mehr auf. Auch die Bildleiste lässt sich anordnen. Öffne „Mehr → Wiedergabeleiste bearbeiten“."
+          }
+        },
+        {
+          "id": "pcvr-speed-hold",
+          "text": {
+            "zh": "新增「长按倍速播放」：按住握持键＋扳机键并上推摇杆，以 1.5×、2×（默认）或 3× 播放，松开恢复原速。已有的自定义按键保持不变，按键可更改。",
+            "zh_Hant": "新增「長按倍速播放」：按住握持鍵＋扳機鍵並上推搖桿，以 1.5×、2×（預設）或 3× 播放，放開恢復原速。已有的自訂按鍵保持不變，按鍵可更改。",
+            "en": "Hold grip + trigger and push the stick up to play at 1.5×, 2× (default) or 3×. Release to restore your previous speed. Custom buttons you already set stay as they are, and the shortcut can be changed.",
+            "ja": "グリップ＋トリガーを押しながらスティックを上に倒すと、その間だけ1.5倍、2倍（初期値）、3倍で再生できます。離すと元の速度に戻ります。設定済みのボタン割り当てはそのままで、このボタンも変更できます。",
+            "es": "Mantén agarre + gatillo y empuja el joystick hacia arriba para reproducir a 1,5×, 2× (predeterminado) o 3×. Al soltar, vuelves a la velocidad anterior. Tus botones personalizados no cambian y este atajo se puede cambiar.",
+            "ko": "그립 + 트리거를 누른 채 스틱을 위로 밀면 그동안 1.5배, 2배(기본값), 3배로 재생합니다. 놓으면 원래 속도로 돌아갑니다. 이미 지정한 버튼은 그대로 유지되며, 이 단축키도 바꿀 수 있습니다.",
+            "de": "Halte Grip + Trigger und drücke den Stick nach oben, um mit 1,5×, 2× (Standard) oder 3× abzuspielen. Beim Loslassen gilt wieder das vorherige Tempo. Deine eigenen Tastenbelegungen bleiben erhalten, und das Kürzel lässt sich ändern."
+          }
+        },
+        {
+          "id": "pcvr-skip-intro-outro",
+          "text": {
+            "zh": "播放设置新增「跳过片头片尾」，默认关。可分别设置 0–5 分钟，按文件夹或剧季记忆，进度条标出起止位置。续播和书签不跳片头。",
+            "zh_Hant": "播放設定新增「跳過片頭片尾」，預設關閉。可分別設定 0–5 分鐘，依資料夾或季度記憶，進度列會標示起訖位置。續播和書籤不跳片頭。",
+            "en": "Set intro and outro skips of 0–5 minutes each in playback settings. Off by default, saved by folder or season and marked on the timeline. Resuming and opening bookmarks bypass intro skipping.",
+            "ja": "再生設定で冒頭と末尾をそれぞれ0～5分スキップできます。初期設定はオフ。フォルダーやシーズンごとに記憶し、再生バーに範囲を表示します。続きやブックマークからの再生では冒頭を飛ばしません。",
+            "es": "Configura saltos de 0 a 5 minutos para el inicio y el final. Se guardan por carpeta o temporada y se marcan en la barra de progreso. Desactivados por defecto. Al reanudar o abrir un marcador no se salta el inicio.",
+            "ko": "재생 설정에서 오프닝과 엔딩을 각각 0~5분 건너뛸 수 있습니다. 기본값은 꺼짐이며 폴더나 시즌별로 저장하고 재생 막대에 표시합니다. 이어보기와 북마크 재생 시에는 오프닝을 건너뛰지 않습니다.",
+            "de": "Unter Wiedergabe kannst du für Vor- und Abspann jeweils 0–5 Minuten überspringen. Standardmäßig aus, pro Ordner oder Staffel gespeichert und in der Zeitleiste markiert. Beim Fortsetzen oder Öffnen eines Lesezeichens wird der Vorspann nicht übersprungen."
+          }
+        },
+        {
+          "id": "pcvr-model-materials",
+          "text": {
+            "zh": "改善导入模型的金属反光、纹理和灯光，减少预烘焙模型过亮或发黑。",
+            "zh_Hant": "改善匯入模型的金屬反光、材質紋理與燈光，減少預先烘焙光照的模型過亮或發黑。",
+            "en": "Improved metallic reflections, textures and lighting on imported models. Models with baked lighting are less likely to appear too bright or dark.",
+            "ja": "読み込んだモデルの金属の反射、質感、照明を改善し、ベイク済みのモデルが明るすぎたり暗すぎたりする現象を軽減しました。",
+            "es": "Mejoras en reflejos metálicos, texturas e iluminación de modelos importados. Los modelos con iluminación precalculada se ven menos sobreexpuestos u oscuros.",
+            "ko": "가져온 모델의 금속 반사, 질감, 조명을 개선했습니다. 조명이 미리 적용된 모델이 지나치게 밝거나 어둡게 보이는 현상을 줄였습니다.",
+            "de": "Metallreflexionen, Texturen und Beleuchtung importierter Modelle wurden verbessert. Modelle mit vorberechneter Beleuchtung erscheinen seltener zu hell oder zu dunkel."
+          }
+        },
+        {
+          "id": "pcvr-splat-slider",
+          "text": {
+            "zh": "高斯模型查看器新增点数滑块，并显示帧率。默认显示全部点，显卡跟不上时可以调低。",
+            "zh_Hant": "高斯模型檢視器新增點數滑桿，並顯示影格率。預設顯示全部點，顯示卡跟不上時可以調低。",
+            "en": "The Gaussian splat viewer now has a slider for the number of points and shows the frame rate. It starts with every point; lower it if your graphics card cannot keep up.",
+            "ja": "ガウシアンモデルのビューアーに点の数を変えるスライダーとFPS表示を追加しました。初めはすべての点を表示します。グラフィックボードの処理が追いつかないときは減らせます。",
+            "es": "El visor de modelos gaussianos incluye un control para el número de puntos y muestra los FPS. Empieza con todos los puntos; redúcelos si la tarjeta gráfica no da abasto.",
+            "ko": "가우시안 모델 뷰어에 점 개수 슬라이더와 FPS 표시를 추가했습니다. 처음에는 모든 점을 표시하며, 그래픽 카드가 따라가지 못하면 줄일 수 있습니다.",
+            "de": "Der Betrachter für Gauß-Modelle hat jetzt einen Regler für die Punktzahl und zeigt die FPS an. Anfangs sind alle Punkte zu sehen; verringere sie, wenn die Grafikkarte nicht mitkommt."
+          }
+        },
+        {
+          "id": "pcvr-damaged-bluray",
+          "text": {
+            "zh": "开头或导航文件损坏、但影片内容完整的未加密蓝光镜像，可以直接播放正片。",
+            "zh_Hant": "開頭或導覽檔案損壞、但影片內容完整的未加密藍光映像，可以直接播放正片。",
+            "en": "Unencrypted Blu-ray images whose beginning or navigation files are damaged, but whose film is intact, now play the main film.",
+            "ja": "先頭やナビゲーションファイルが壊れていても、本編が無事な暗号化されていないブルーレイイメージは、本編をそのまま再生できます。",
+            "es": "Las imágenes de Blu-ray sin cifrar con el inicio o los archivos de navegación dañados, pero con la película intacta, ahora reproducen la película principal.",
+            "ko": "시작 부분이나 탐색 파일이 손상되었어도 영화 내용이 온전한 암호화되지 않은 블루레이 이미지는 이제 본편을 바로 재생합니다.",
+            "de": "Unverschlüsselte Blu-ray-Abbilder, deren Anfang oder Navigationsdateien beschädigt sind, spielen jetzt den Hauptfilm ab, sofern dieser intakt ist."
+          }
+        },
+        {
+          "id": "pcvr-ts-seek",
+          "text": {
+            "zh": "修复 TS、M2TS 影片跳转后落点偏后，靠近片尾时没有画面的问题。",
+            "zh_Hant": "修復 TS、M2TS 影片跳轉後落點偏後，靠近片尾時沒有畫面的問題。",
+            "en": "Fixed jumps in TS and M2TS films landing later than chosen, and showing no picture near the end.",
+            "ja": "TS・M2TS の動画で、移動先が選んだ位置より後ろになる問題と、終わり近くで映像が出ない問題を修正しました。",
+            "es": "Corregido: en los videos TS y M2TS, los saltos caían más tarde de lo elegido y cerca del final no se veía imagen.",
+            "ko": "TS, M2TS 동영상에서 선택한 위치보다 뒤로 이동하거나 끝부분에서 화면이 나오지 않던 문제를 수정했습니다.",
+            "de": "Behoben: In TS- und M2TS-Videos landeten Sprünge später als gewählt, und kurz vor dem Ende erschien kein Bild."
+          }
+        },
+        {
+          "id": "pcvr-vr-subtitles",
+          "text": {
+            "zh": "修复 VR 影片中部分字幕的字号和换行突然变化，减少整句重影。",
+            "zh_Hant": "修復 VR 影片中部分字幕的字級和換行突然變化，減少整句重影。",
+            "en": "Fixed some subtitles in VR videos suddenly changing size or line breaks, which reduces lines appearing doubled.",
+            "ja": "VR 映像で一部の字幕の大きさや改行が急に変わる問題を修正し、字幕が二重に見える現象を減らしました。",
+            "es": "Corregido: algunos subtítulos de los videos VR cambiaban de repente de tamaño o de salto de línea. Así se ven menos líneas dobles.",
+            "ko": "VR 동영상에서 일부 자막의 크기나 줄바꿈이 갑자기 바뀌던 문제를 수정해, 자막이 겹쳐 보이는 현상을 줄였습니다.",
+            "de": "Behoben: In VR-Videos änderten manche Untertitel plötzlich Größe oder Zeilenumbruch. Dadurch erscheinen Zeilen seltener doppelt."
+          }
+        },
+        {
+          "id": "pcvr-subtitle-queue",
+          "text": {
+            "zh": "「字幕翻译」点过「全部暂停」后，新添加的影片会照常开始。影片读不了时写明原因，例如已不在原来的位置、需要重新登录或网盘没有回应。",
+            "zh_Hant": "「字幕翻譯」點過「全部暫停」後，新加入的影片會照常開始。影片讀不了時寫明原因，例如已不在原來的位置、需要重新登入或雲端硬碟沒有回應。",
+            "en": "In Subtitle translation, films added after Pause all now start as usual. A film that cannot be read says why, for example when it was moved, needs a new sign-in or its cloud drive did not respond.",
+            "ja": "「字幕翻訳」で「すべて一時停止」を押した後に追加した動画も、通常どおり始まります。動画を読み込めないときは、移動された、再ログインが必要、クラウドドライブが応答しないなどの理由を表示します。",
+            "es": "En «Traducción de subtítulos», las películas añadidas después de «Pausar todo» empiezan con normalidad. Si una película no se puede leer, se indica el motivo: se movió, hay que volver a iniciar sesión o la nube no respondió.",
+            "ko": "\"자막 번역\"에서 \"모두 일시 중지\"를 누른 뒤 추가한 영화도 정상적으로 시작됩니다. 영화를 읽을 수 없으면 위치가 바뀜, 다시 로그인 필요, 클라우드 응답 없음 등 이유를 표시합니다.",
+            "de": "In der „Untertitelübersetzung“ starten Filme, die nach „Alle pausieren“ hinzugefügt werden, wie gewohnt. Lässt sich ein Film nicht lesen, steht der Grund dabei, etwa verschoben, neue Anmeldung nötig oder keine Antwort der Cloud."
+          }
+        },
+        {
+          "id": "pcvr-viewer-place",
+          "text": {
+            "zh": "修复在影院、沙滩里打开模型查看或拼图时，模型和面板落到远处的问题。退出后回到原来的座位。",
+            "zh_Hant": "修正在影院、沙灘裡開啟模型檢視或拼圖時，模型和面板落到遠處的問題。退出後回到原來的座位。",
+            "en": "Fixed models and the puzzle board appearing far away when the model viewer or a puzzle was opened in the cinema or on the beach. Closing them returns you to your seat.",
+            "ja": "シネマやビーチでモデルビューアーやパズルを開くと、モデルやパネルが遠くに表示される問題を修正しました。閉じると元の席に戻ります。",
+            "es": "Corregido: al abrir el visor de modelos o un rompecabezas en el cine o en la playa, el modelo y el panel aparecían muy lejos. Al cerrarlos vuelves a tu asiento.",
+            "ko": "영화관이나 해변에서 모델 뷰어나 퍼즐을 열면 모델과 패널이 멀리 나타나던 문제를 수정했습니다. 닫으면 원래 자리로 돌아갑니다.",
+            "de": "Behoben: Beim Öffnen des Modellbetrachters oder eines Puzzles im Kino oder am Strand erschienen Modell und Tafel weit entfernt. Nach dem Schließen sitzt du wieder auf deinem Platz."
+          }
+        },
+        {
+          "id": "pcvr-perspective",
+          "text": {
+            "zh": "画质插件新增「透视校正」：拉远 VR180 影片时，把正前方的门框、屋檐等直线拉直，靠近边缘的线条可能仍有弯曲。默认关闭，打开时会同时打开画质模式，可与降噪、超级分辨率和补帧一起使用。",
+            "zh_Hant": "畫質外掛新增「透視校正」：拉遠 VR180 影片時，把正前方的門框、屋簷等直線拉直，靠近邊緣的線條可能仍有彎曲。預設關閉，開啟時會一併開啟畫質模式，可與降噪、超級解析度和補幀一起使用。",
+            "en": "Perspective correction, a new picture quality plugin, straightens lines such as door frames and rooflines in front of you when you zoom out in VR180. Lines near the edges may still curve. It is off by default, turns on the picture quality mode with it, and works together with denoise, super resolution and frame interpolation.",
+            "ja": "画質プラグインに「遠近補正」を追加しました。VR180 映像を引いて見るとき、正面のドア枠や軒先などの直線をまっすぐにします。端に近い線は曲がって見えることがあります。初期設定はオフで、オンにすると画質モードも同時にオンになります。ノイズ除去、超解像、フレーム補間と一緒に使えます。",
+            "es": "Nuevo complemento de calidad de imagen «Corrección de perspectiva»: al alejar un video VR180, endereza las líneas que tienes delante, como marcos de puertas y tejados. Cerca de los bordes pueden seguir algo curvas. Viene desactivado, activa también el modo de calidad de imagen y se puede combinar con la reducción de ruido, la superresolución y la interpolación.",
+            "ko": "화질 플러그인에 \"원근 보정\"을 추가했습니다. VR180 동영상을 멀리 볼 때 정면의 문틀이나 처마 같은 직선을 곧게 폅니다. 가장자리에 가까운 선은 여전히 휘어 보일 수 있습니다. 기본값은 꺼짐이며, 켜면 화질 모드도 함께 켜집니다. 노이즈 제거, 초해상도, 프레임 보간과 함께 사용할 수 있습니다.",
+            "de": "Neues Bildqualitäts-Plugin „Perspektivkorrektur“: Beim Herauszoomen in VR180-Videos werden Linien vor dir begradigt, etwa Türrahmen und Dachkanten. Nahe den Rändern können sie gebogen bleiben. Standardmäßig aus, schaltet auch den Bildqualitätsmodus ein und lässt sich mit Entrauschen, Super Resolution und Zwischenbildberechnung kombinieren."
+          }
+        },
+        {
+          "id": "pcvr-interpolation-60",
+          "text": {
+            "zh": "「补帧」默认最高补到 60 帧，减轻显卡负担。关闭「限制为 60 帧」后，按头显刷新率补帧。",
+            "zh_Hant": "「補幀」預設最高補到 60 幀，減輕顯示卡負擔。關閉「限制為 60 幀」後，依頭顯更新率補幀。",
+            "en": "Frame interpolation now goes up to 60 fps by default, which is easier on the graphics card. Turn off “Limit to 60 fps” to follow the headset’s refresh rate.",
+            "ja": "「フレーム補間」は既定で最大 60 fps までとし、グラフィックカードの負荷を抑えます。「60 fps に制限」をオフにすると、ヘッドセットのリフレッシュレートに合わせて補間します。",
+            "es": "La interpolación de fotogramas llega ahora hasta 60 fps de forma predeterminada y exige menos a la tarjeta gráfica. Desactiva «Limitar a 60 fps» para seguir la frecuencia de actualización del visor.",
+            "ko": "프레임 보간은 이제 기본적으로 최대 60fps까지 적용되어 그래픽 카드의 부담을 줄입니다. \"60fps로 제한\"을 끄면 헤드셋의 주사율에 맞춥니다.",
+            "de": "Die Zwischenbildberechnung geht jetzt standardmäßig bis 60 fps und entlastet so die Grafikkarte. Schalte „Auf 60 fps begrenzen“ aus, um der Bildwiederholrate des Headsets zu folgen."
+          }
+        },
+        {
+          "id": "pcvr-surround-sound",
+          "text": {
+            "zh": "修复 5.1、7.1 声道影片左右耳音量不一样、对白只从右耳出来的问题。Windows 的输出设成 5.1 或 7.1 时，左右也一样大了，实时听译不再收到重复的声音。部分无压缩音轨的影片不再没有声音。",
+            "zh_Hant": "修正 5.1、7.1 聲道影片左右耳音量不一樣、對白只從右耳出來的問題。Windows 的輸出設成 5.1 或 7.1 時，左右也一樣大了，即時聽譯不再收到重複的聲音。部分無壓縮音軌的影片不再沒有聲音。",
+            "en": "Fixed 5.1 and 7.1 videos sounding louder in one ear, with voices coming only from the right. Both ears are also equal when the Windows output is set to 5.1 or 7.1, and live captions no longer hear the sound more than once there. Some videos with uncompressed audio are no longer silent.",
+            "ja": "5.1ch・7.1ch の動画で左右の音量が違い、セリフが右耳からしか聞こえない問題を修正しました。Windows の出力が 5.1ch・7.1ch の場合も左右が同じ音量になり、リアルタイム字幕に音声が重複して入らなくなりました。非圧縮音声の一部の動画で音が出ない問題も修正しました。",
+            "es": "Corregido: en los videos 5.1 y 7.1 un oído sonaba más fuerte y las voces solo salían por la derecha. Ambos lados suenan igual también con la salida de Windows en 5.1 o 7.1, y los subtítulos en vivo ya no reciben el sonido repetido. Algunos videos con audio sin comprimir ya no se quedan sin sonido.",
+            "ko": "5.1, 7.1채널 동영상에서 한쪽 귀가 더 크게 들리고 대사가 오른쪽에서만 나오던 문제를 수정했습니다. Windows 출력을 5.1이나 7.1로 설정해도 양쪽 크기가 같으며, 실시간 자막에 소리가 중복으로 들어가지 않습니다. 소리가 나지 않던 일부 비압축 오디오 동영상도 정상 재생됩니다.",
+            "de": "Behoben: 5.1- und 7.1-Videos klangen auf einem Ohr lauter, Stimmen kamen nur von rechts. Auch bei einer Windows-Ausgabe in 5.1 oder 7.1 sind beide Seiten gleich laut, und Live-Untertitel erhalten den Ton nicht mehr mehrfach. Einige Videos mit unkomprimiertem Ton bleiben nicht mehr stumm."
           }
         },
         {
@@ -53,115 +248,58 @@
             "zh": "打开 2D 转 3D 或人像透视时显示准备进度。显卡准备较慢时先用 CPU 出画面，准备好后自动换回。关闭后再开或换下一部片不用重新等待。",
             "zh_Hant": "開啟 2D 轉 3D 或人像透視時顯示準備進度。顯示卡準備較慢時先用 CPU 出畫面，準備好後自動換回。關閉後再開或換下一部片不用重新等待。",
             "en": "2D to 3D and portrait passthrough now show that the model is being prepared. If the graphics card takes long, the CPU starts first and the card takes over when it is ready. Turning the effect off and on, or opening the next video, no longer means waiting again.",
-            "ja": "2D から 3D への変換と人物パススルーをオンにすると、準備中の表示が出ます。グラフィックカードの準備に時間がかかるときは先に CPU で表示し、準備ができると自動で切り替わります。オフにしてから再びオンにするときや次の動画では、待ち直す必要がありません。"
+            "ja": "2D から 3D への変換と人物パススルーをオンにすると、準備中の表示が出ます。グラフィックカードの準備に時間がかかるときは先に CPU で表示し、準備ができると自動で切り替わります。オフにしてから再びオンにするときや次の動画では、待ち直す必要がありません。",
+            "es": "2D a 3D y el passthrough de personas muestran ahora que se está preparando el modelo. Si la tarjeta gráfica tarda, empieza la CPU y la tarjeta toma el relevo cuando está lista. Apagar y encender el efecto o abrir el siguiente video ya no obliga a esperar otra vez.",
+            "ko": "2D→3D 변환과 인물 패스스루를 켜면 모델 준비 상태를 표시합니다. 그래픽 카드 준비가 오래 걸리면 CPU로 먼저 시작하고 준비되면 자동으로 바꿉니다. 효과를 껐다 켜거나 다음 동영상을 열어도 다시 기다리지 않습니다.",
+            "de": "2D zu 3D und Personen-Passthrough zeigen jetzt an, dass das Modell vorbereitet wird. Braucht die Grafikkarte lange, beginnt die CPU, und die Karte übernimmt, sobald sie bereit ist. Beim Aus- und Einschalten oder beim nächsten Video musst du nicht erneut warten."
           }
         },
         {
-          "id": "pcvr-books-network",
+          "id": "pcvr-pick-in-headset",
           "text": {
-            "zh": "可阅读共享文件夹、网盘和媒体服务器里的电子书与漫画压缩包。Komga 的 EPUB、PDF 和漫画会同步阅读进度。最近播放中的书籍和漫画显示封面。",
-            "zh_Hant": "可閱讀共用資料夾、網盤和媒體伺服器裡的電子書與漫畫壓縮檔。Komga 的 EPUB、PDF 和漫畫會同步閱讀進度。最近播放中的書籍和漫畫顯示封面。",
-            "en": "Read e-books and comic archives from shared folders, cloud drives and media servers. Reading progress for EPUB, PDF and comics is synced with Komga. Books and comics show their covers in Recent.",
-            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーの電子書籍とコミックの圧縮ファイルを読めます。Komga の EPUB、PDF、コミックは読書の進み具合を同期します。最近再生した書籍とコミックには表紙を表示します。"
+            "zh": "修复点添加场景后像是回到原来页面的问题。场景、全景图、装饰物品、背景音乐和画中画图片现在都在头显里选择，场景、物品和音乐还可以从共享文件夹和网盘选。",
+            "zh_Hant": "修正點選新增場景後像是回到原來頁面的問題。場景、全景圖、裝飾物品、背景音樂和子母畫面圖片現在都在頭顯裡選擇，場景、物品和音樂還可以從共用資料夾和雲端硬碟選。",
+            "en": "Fixed Add scene seeming to return to the previous page. Scenes, panoramas, items to place, background music and picture-in-picture images are now chosen inside the headset. Scenes, items and music can also come from shared folders and cloud drives.",
+            "ja": "シーンを追加しようとすると元の画面に戻ったように見える問題を修正しました。シーン、パノラマ、飾るアイテム、BGM、ピクチャーインピクチャーの画像をヘッドセット内で選べます。シーン、アイテム、音楽は共有フォルダーとクラウドドライブからも選べます。",
+            "es": "Corregido: «Añadir escena» parecía volver a la página anterior. Las escenas, panorámicas, objetos, música de fondo e las imágenes de imagen en imagen se eligen ahora dentro del visor. Las escenas, los objetos y la música también pueden venir de carpetas compartidas y de la nube.",
+            "ko": "\"공간 추가\"를 누르면 이전 페이지로 돌아간 것처럼 보이던 문제를 수정했습니다. 공간, 파노라마, 장식 물건, 배경 음악, PIP 이미지를 이제 헤드셋 안에서 선택합니다. 공간, 물건, 음악은 공유 폴더와 클라우드에서도 가져올 수 있습니다.",
+            "de": "Behoben: „Szene hinzufügen“ schien zur vorherigen Seite zurückzuspringen. Szenen, Panoramen, Objekte, Hintergrundmusik und Bild-in-Bild-Bilder wählst du jetzt im Headset aus. Szenen, Objekte und Musik können auch aus Netzwerkordnern und der Cloud kommen."
           }
         },
         {
-          "id": "pcvr-network-import",
+          "id": "pcvr-model-download",
           "text": {
-            "zh": "共享文件夹、网盘和媒体服务器里的 3D 模型、场景、图片和音乐，可以直接加入「我的物品」、场景和背景音乐。",
-            "zh_Hant": "共用資料夾、網盤和媒體伺服器裡的 3D 模型、場景、圖片和音樂，可以直接加入「我的物品」、場景和背景音樂。",
-            "en": "3D models, scenes, pictures and music in shared folders, on cloud drives and on media servers can be added directly to My items, scenes and background music.",
-            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーにある 3D モデル、シーン、画像、音楽を、「マイアイテム」やシーン、BGM に直接追加できます。"
+            "zh": "下载语音识别模型时显示正在连接和已下载的大小。某个下载地址连不上时，会更快改用下一个。",
+            "zh_Hant": "下載語音辨識模型時顯示正在連線和已下載的大小。某個下載位址連不上時，會更快改用下一個。",
+            "en": "Downloading the speech recognition model now shows when it is connecting and how much has arrived. If one address cannot be reached, the next is tried sooner.",
+            "ja": "音声認識モデルのダウンロード中に、接続中の表示と受信済みの容量が出ます。つながらないアドレスがあるときは、より早く次に切り替えます。",
+            "es": "La descarga del modelo de reconocimiento de voz muestra ahora cuándo se está conectando y cuánto se ha descargado. Si una dirección no responde, se prueba antes la siguiente.",
+            "ko": "음성 인식 모델을 내려받을 때 연결 중인지, 얼마나 받았는지 표시합니다. 연결되지 않는 주소가 있으면 더 빨리 다음 주소로 넘어갑니다.",
+            "de": "Beim Herunterladen des Spracherkennungsmodells siehst du jetzt, ob gerade verbunden wird und wie viel geladen ist. Ist eine Adresse nicht erreichbar, wird schneller die nächste versucht."
           }
         },
         {
-          "id": "pcvr-covers",
+          "id": "pcvr-insta360-seam",
           "text": {
-            "zh": "媒体服务器可显示动态封面，在媒体服务器设置中开启「自动播放动态封面」。本机影片优先使用文件自带的封面。",
-            "zh_Hant": "媒體伺服器可顯示動態封面，在媒體伺服器設定中開啟「自動播放動態封面」。本機影片優先使用檔案內嵌的封面。",
-            "en": "Media servers can show animated covers. Turn on Auto-play animated covers in the media server settings. Videos on this PC use the cover stored in the file when there is one.",
-            "ja": "メディアサーバーの動くカバー画像を表示できます。メディアサーバーの設定で「動くカバー画像を自動再生」をオンにしてください。PC 内の動画は、ファイルに埋め込まれたカバー画像を優先して使います。"
+            "zh": "影石全景视频两个镜头的接缝更自然：近处的人和物不再缺一块，两边亮度一致。",
+            "zh_Hant": "影石全景影片兩個鏡頭的接縫更自然：近處的人和物不再缺一塊，兩邊亮度一致。",
+            "en": "The seam between the two lenses of Insta360 panoramas looks more natural: people and objects close by no longer lose a slice, and both sides match in brightness.",
+            "ja": "Insta360 のパノラマ動画で、2つのレンズのつなぎ目がより自然になりました。近くの人や物が欠けにくくなり、左右の明るさもそろいます。",
+            "es": "La unión entre las dos lentes de los videos panorámicos de Insta360 es más natural: las personas y los objetos cercanos ya no aparecen cortados y ambos lados tienen el mismo brillo.",
+            "ko": "Insta360 파노라마 동영상에서 두 렌즈가 만나는 부분이 더 자연스러워졌습니다. 가까운 사람과 물체가 잘려 보이지 않으며 양쪽 밝기도 맞춥니다.",
+            "de": "Die Naht zwischen den beiden Objektiven von Insta360-Panoramavideos wirkt natürlicher: Nahen Personen und Gegenständen fehlt kein Stück mehr, und beide Seiten sind gleich hell."
           }
         },
         {
-          "id": "pcvr-folder-delete",
+          "id": "pcvr-web-cutout",
           "text": {
-            "zh": "可删除本机和共享文件夹里的整个文件夹。删除前会列出文件数量，本机的移到回收站，共享文件夹里的直接删除。",
-            "zh_Hant": "可刪除本機和共用資料夾裡的整個資料夾。刪除前會列出檔案數量，本機的移到資源回收筒，共用資料夾裡的直接刪除。",
-            "en": "Whole folders can be deleted on this PC and in shared folders. The number of files is shown first. Folders on this PC go to the Recycle Bin, while those in shared folders are deleted permanently.",
-            "ja": "PC 内と共有フォルダー内のフォルダーを丸ごと削除できます。削除前にファイル数を表示します。PC 内のフォルダーはごみ箱に移動し、共有フォルダー内のフォルダーは完全に削除します。"
-          }
-        },
-        {
-          "id": "pcvr-drive-subtitles",
-          "text": {
-            "zh": "字幕翻译为网盘影片生成的字幕也能存到影片旁边。",
-            "zh_Hant": "字幕翻譯為網盤影片產生的字幕也能存到影片旁邊。",
-            "en": "Subtitles made by Subtitle translation for films on cloud drives can now be saved beside the film too.",
-            "ja": "字幕翻訳でクラウドドライブの動画向けに作成した字幕も、動画と同じ場所に保存できるようになりました。"
-          }
-        },
-        {
-          "id": "modern-wide-menu",
-          "text": {
-            "zh": "现代版（Beta 版）主菜单改为宽屏，文件卡片每页由 12 张增至 18 张。顶部来源栏和图标同步放大，设置分类移至左侧。",
-            "zh_Hant": "現代版（Beta 版）主選單改為寬螢幕配置，檔案卡片每頁由 12 張增至 18 張。頂部來源列和圖示同步放大，設定分類移至左側。",
-            "en": "The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.",
-            "ja": "モダンUI（ベータ版）のメインメニューをワイド化し、1ページのファイルカードを12枚から18枚に増やしました。上部のソースバーとアイコンを大きくし、設定のカテゴリーを左側に移しました。"
-          }
-        },
-        {
-          "id": "modern-menu-resize",
-          "text": {
-            "zh": "拖动现代版主菜单的任一角，可将菜单缩放至 70%–130%。松开后自动保存，重启后仍生效。",
-            "zh_Hant": "拖曳現代版主選單的任一角，可將選單縮放至 70%–130%。放開後自動儲存，重新啟動後仍生效。",
-            "en": "Drag any corner of the Modern main menu to resize it from 70% to 130%. The size is saved when you let go and restored on restart.",
-            "ja": "モダンUIのメインメニューは四隅のどこからでもドラッグして70～130%に拡大・縮小できます。手を離すとサイズが保存され、再起動後も維持されます。"
-          }
-        },
-        {
-          "id": "video-mode-auto-matching",
-          "text": {
-            "zh": "新增视频模式自动匹配设置，可分别控制文件名匹配、画面特征检测和宽高比推断；播放中可重新检测，保留手动选择。",
-            "zh_Hant": "新增影片模式自動匹配設定，可分別控制檔名匹配、畫面特徵偵測和長寬比推斷；播放時可重新偵測，保留手動選擇。",
-            "en": "New automatic video mode settings separately control filename matching, frame analysis, and aspect-ratio inference. Re-detect during playback while preserving manual choices.",
-            "ja": "動画モードの自動判定設定を追加しました。ファイル名・映像の特徴・縦横比による判定を個別に設定でき、手動選択を保持しながら再生中に再検出できます。"
-          }
-        },
-        {
-          "id": "scene-picture-editing",
-          "text": {
-            "zh": "在装饰模式下用手柄选中图片，可裁剪四边、柔化边缘，每份独立保存，不改原图。同一场景中只要有一份被裁剪，联机时就不共享这张图片。",
-            "zh_Hant": "在裝飾模式下用控制器選取圖片，可裁切四邊、柔化邊緣，每份獨立儲存，不會修改原圖。同一場景中只要有一份經過裁切，連線時就不會分享這張圖片。",
-            "en": "Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.",
-            "ja": "装飾モードでコントローラーを使って画像を選ぶと、四辺の切り抜きや縁のぼかしができます。原本を変更せず、配置ごとに保存します。同じシーンで一つでも切り抜くと、その画像はオンラインで共有されません。"
-          }
-        },
-        {
-          "id": "scene-picture-stereo",
-          "text": {
-            "zh": "场景中的照片可开启 2D 转 3D，调节立体强度并随场景保存。含透明像素的图片暂不支持转 3D。",
-            "zh_Hant": "場景中的相片可開啟 2D 轉 3D，調整立體強度並隨場景儲存。含透明像素的圖片暫不支援轉換。",
-            "en": "Turn photos in your scene into 3D, adjust the depth and save the settings with the scene. Photos with transparent pixels are not supported for 3D conversion.",
-            "ja": "シーンに飾った写真を3Dに変換し、立体感の強さをシーンごとに保存できます。透明な部分がある画像は3D変換に未対応です。"
-          }
-        },
-        {
-          "id": "favorite-resume",
-          "text": {
-            "zh": "清空「最近播放」、删除记录或旧记录自动移除后，单独收藏的影片仍可从收藏中续播。仅收藏文件夹不保留其中影片的进度。",
-            "zh_Hant": "清空「最近播放」、刪除記錄或舊記錄自動移除後，仍可從收藏中續播個別收藏的影片。只收藏資料夾不會保留其中影片的進度。",
-            "en": "Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.",
-            "ja": "「最近再生した項目」を消去したり、古い履歴が自動で削除されたりしても、個別にお気に入りに登録した動画は続きから再生できます。フォルダーのみの登録は対象外です。"
-          }
-        },
-        {
-          "id": "gaussian-viewer-coverage",
-          "text": {
-            "zh": "改善高斯模型查看器中 SHARP 模型移动和放大时的细节，减少部分双层 PLY 模型的斜纹和缝隙。",
-            "zh_Hant": "改善高斯模型檢視器中 SHARP 模型移動和放大時的細節，減少部分雙層 PLY 模型的斜紋和縫隙。",
-            "en": "The Gaussian splat viewer preserves more detail when moving around or zooming in on SHARP models, with fewer diagonal streaks and gaps on some dual-layer PLY files.",
-            "ja": "ガウシアンスプラットビューアーで視点を移動したり拡大したりした際にSHARPモデルの細部を保ちやすくし、一部の2層PLYモデルで斜めの縞や隙間を軽減しました。"
+            "zh": "网页的人像透视改用设置里选的抠图模型和推理位置，显卡准备较慢时先用 CPU 出画面。",
+            "zh_Hant": "網頁的人像透視改用設定裡選的去背模型和推理位置，顯示卡準備較慢時先用 CPU 出畫面。",
+            "en": "Portrait passthrough on web pages now uses the matting model and processor chosen in Settings. If the graphics card takes long to prepare, the CPU starts first.",
+            "ja": "ウェブページの人物パススルーが、設定で選んだ切り抜きモデルと処理先を使うようになりました。グラフィックカードの準備に時間がかかるときは先に CPU で表示します。",
+            "es": "El passthrough de personas en páginas web usa ahora el modelo de recorte y el procesador elegidos en los ajustes. Si la tarjeta gráfica tarda en prepararse, empieza la CPU.",
+            "ko": "웹페이지의 인물 패스스루가 이제 설정에서 선택한 인물 분리 모델과 처리 장치를 사용합니다. 그래픽 카드 준비가 오래 걸리면 CPU로 먼저 시작합니다.",
+            "de": "Das Personen-Passthrough auf Webseiten nutzt jetzt das in den Einstellungen gewählte Freistellungsmodell und den dort gewählten Prozessor. Braucht die Grafikkarte lange, beginnt die CPU."
           }
         },
         {
@@ -170,7 +308,445 @@
             "zh": "电脑默认的 VR 软件连不上头显、而 SteamVR 已打开时，自动改用 SteamVR。仍连不上时提示页会说明原因，并可重试，不再自动退出。",
             "zh_Hant": "電腦預設的 VR 軟體連不上頭顯、而 SteamVR 已開啟時，自動改用 SteamVR。仍連不上時提示頁會說明原因，並可重試，不再自動結束。",
             "en": "If the PC's default VR software cannot reach the headset while SteamVR is open, the player now switches to SteamVR by itself. If there is still no headset, a page says why and lets you retry instead of closing.",
-            "ja": "PC の既定の VR ソフトがヘッドセットに接続できず、SteamVR が起動しているときは、自動で SteamVR に切り替わります。それでも接続できない場合は、原因を表示した画面から再試行でき、自動で終了しなくなりました。"
+            "ja": "PC の既定の VR ソフトがヘッドセットに接続できず、SteamVR が起動しているときは、自動で SteamVR に切り替わります。それでも接続できない場合は、原因を表示した画面から再試行でき、自動で終了しなくなりました。",
+            "es": "Si el software de RV predeterminado del PC no encuentra el visor y SteamVR está abierto, el reproductor cambia solo a SteamVR. Si aun así no hay visor, una página explica el motivo y permite reintentar en lugar de cerrarse.",
+            "ko": "PC의 기본 VR 소프트웨어가 헤드셋에 연결하지 못하고 SteamVR이 열려 있으면 자동으로 SteamVR로 전환합니다. 그래도 연결되지 않으면 앱을 종료하지 않고 이유를 알려 주며 다시 시도할 수 있습니다.",
+            "de": "Erreicht die Standard-VR-Software des PCs das Headset nicht, während SteamVR läuft, wechselt der Player von selbst zu SteamVR. Wird weiterhin kein Headset gefunden, nennt eine Seite den Grund und lässt dich es erneut versuchen, statt sich zu beenden."
+          }
+        },
+        {
+          "id": "pcvr-disc-folders",
+          "text": {
+            "zh": "网盘和 WebDAV 里的 DVD（VIDEO_TS）与蓝光（BDMV）文件夹可以直接当光盘播放，包括标题选择和 3D 蓝光。不支持加密光盘。",
+            "zh_Hant": "雲端硬碟和 WebDAV 裡的 DVD（VIDEO_TS）與藍光（BDMV）資料夾可以直接當光碟播放，包括標題選擇和 3D 藍光。不支援加密光碟。",
+            "en": "DVD (VIDEO_TS) and Blu-ray (BDMV) folders on cloud drives and WebDAV now play as discs, with title selection and 3D Blu-ray. Encrypted discs are not supported.",
+            "ja": "クラウドドライブと WebDAV にある DVD（VIDEO_TS）とブルーレイ（BDMV）のフォルダーを、ディスクとしてそのまま再生できます。タイトル選択と 3D ブルーレイにも対応します。暗号化されたディスクには対応していません。",
+            "es": "Las carpetas de DVD (VIDEO_TS) y Blu-ray (BDMV) en la nube y WebDAV se reproducen ahora como discos, con selección de títulos y Blu-ray 3D. No se admiten discos cifrados.",
+            "ko": "클라우드와 WebDAV의 DVD(VIDEO_TS), 블루레이(BDMV) 폴더를 디스크처럼 재생할 수 있습니다. 타이틀 선택과 3D 블루레이를 지원하며, 암호화된 디스크는 지원하지 않습니다.",
+            "de": "DVD-Ordner (VIDEO_TS) und Blu-ray-Ordner (BDMV) in der Cloud und auf WebDAV werden jetzt wie Discs abgespielt, mit Titelauswahl und 3D-Blu-ray. Verschlüsselte Discs werden nicht unterstützt."
+          }
+        },
+        {
+          "id": "pcvr-share-moved",
+          "text": {
+            "zh": "共享文件夹（SMB）的服务器换了 IP 地址后会自动找回，不用重新添加。",
+            "zh_Hant": "共用資料夾（SMB）的伺服器換了 IP 位址後會自動找回，不必重新新增。",
+            "en": "A shared (SMB) folder's server is found again automatically after its IP address changes, so you no longer need to add it again.",
+            "ja": "共有フォルダー（SMB）のサーバーの IP アドレスが変わっても自動的に見つけ直すため、追加し直す必要がなくなりました。",
+            "es": "Si cambia la dirección IP del servidor de una carpeta compartida (SMB), el reproductor lo vuelve a encontrar solo. Ya no hace falta añadirlo de nuevo.",
+            "ko": "공유 폴더(SMB) 서버의 IP 주소가 바뀌어도 자동으로 다시 찾으므로 다시 추가할 필요가 없습니다.",
+            "de": "Ändert sich die IP-Adresse des Servers einer Netzwerkfreigabe (SMB), wird er automatisch wiedergefunden. Du musst ihn nicht neu hinzufügen."
+          }
+        },
+        {
+          "id": "pcvr-download-proxy",
+          "text": {
+            "zh": "下载语音模型、场景和字体连不上时，会改用播放代理或 Windows 系统代理再试。",
+            "zh_Hant": "下載語音模型、場景和字型連不上時，會改用播放代理或 Windows 系統代理再試。",
+            "en": "When speech models, scenes or fonts cannot be downloaded directly, the player now tries again through the playback proxy or the Windows system proxy.",
+            "ja": "音声モデル、シーン、フォントを直接ダウンロードできないときは、再生用プロキシまたは Windows のシステムプロキシ経由で再試行します。",
+            "es": "Si no se pueden descargar directamente modelos de voz, escenas o fuentes, el reproductor lo intenta de nuevo con el proxy de reproducción o el proxy del sistema de Windows.",
+            "ko": "음성 모델, 공간, 글꼴을 바로 내려받을 수 없으면 재생 프록시나 Windows 시스템 프록시로 다시 시도합니다.",
+            "de": "Lassen sich Sprachmodelle, Szenen oder Schriften nicht direkt herunterladen, versucht es der Player erneut über den Wiedergabe-Proxy oder den Windows-Systemproxy."
+          }
+        },
+        {
+          "id": "pcvr-web-windows",
+          "text": {
+            "zh": "网页浏览器可以同时打开最多 4 个窗口，标签可以移到别的窗口，窗口也可以合并。",
+            "zh_Hant": "網頁瀏覽器可以同時開啟最多 4 個視窗，分頁可以移到別的視窗，視窗也可以合併。",
+            "en": "The web browser can now have up to four windows open at once. Tabs can be moved to another window, and windows can be merged.",
+            "ja": "ウェブブラウザーで最大 4 つのウィンドウを同時に開けるようになりました。タブを別のウィンドウへ移したり、ウィンドウをまとめたりできます。",
+            "es": "El navegador web puede tener hasta cuatro ventanas abiertas a la vez. Las pestañas se pueden mover a otra ventana y las ventanas se pueden combinar.",
+            "ko": "웹 브라우저에서 창을 최대 4개까지 동시에 열 수 있습니다. 탭을 다른 창으로 옮기거나 창을 합칠 수 있습니다.",
+            "de": "Im Webbrowser können bis zu vier Fenster gleichzeitig geöffnet sein. Tabs lassen sich in ein anderes Fenster verschieben und Fenster zusammenführen."
+          }
+        },
+        {
+          "id": "pcvr-photo-full",
+          "text": {
+            "zh": "VR 图片按原尺寸显示，最大 16384×16384。修复本机的 8K 左右双目图片只显示一半清晰度的问题。",
+            "zh_Hant": "VR 圖片按原尺寸顯示，最大 16384×16384。修正本機的 8K 左右雙眼圖片只顯示一半清晰度的問題。",
+            "en": "VR pictures are now shown at their full size, up to 16384×16384. Fixed 8K side-by-side pictures on this PC showing at half their resolution.",
+            "ja": "VR 画像を最大 16384×16384 の元のサイズで表示します。この PC にある 8K のサイドバイサイド画像が半分の解像度で表示される問題を修正しました。",
+            "es": "Las imágenes VR se muestran a tamaño completo, hasta 16384×16384. Corregido: las imágenes 8K con los dos ojos lado a lado guardadas en este PC se veían a la mitad de su resolución.",
+            "ko": "VR 이미지를 원본 크기로 표시합니다(최대 16384×16384). 이 PC에 저장된 8K 좌우 3D 이미지가 절반 해상도로 표시되던 문제를 수정했습니다.",
+            "de": "VR-Bilder werden jetzt in voller Größe angezeigt, bis 16384×16384. Behoben: Auf diesem PC gespeicherte 8K-Bilder im Side-by-Side-Format erschienen nur in halber Auflösung."
+          }
+        },
+        {
+          "id": "pcvr-dolby-layers",
+          "text": {
+            "zh": "杜比视界 Profile 7 影片会用上 FEL 增强层，支持 MKV、MP4、TS 和 UHD 蓝光，需要显卡硬件解码。信息页显示杜比视界类型和增强层状态。Profile 20 空间影片转成 2D 播放时颜色不再偏绿。",
+            "zh_Hant": "杜比視界 Profile 7 影片會用上 FEL 增強層，支援 MKV、MP4、TS 和 UHD 藍光，需要顯示卡硬體解碼。資訊頁顯示杜比視界類型和增強層狀態。Profile 20 空間影片轉成 2D 播放時顏色不再偏綠。",
+            "en": "Dolby Vision Profile 7 films now use their FEL enhancement layer, in MKV, MP4, TS and UHD Blu-ray. This needs hardware decoding. The info page shows the Dolby Vision type and whether the enhancement layer is applied. Profile 20 spatial films no longer look green when played in 2D.",
+            "ja": "Dolby Vision Profile 7 の動画で FEL エンハンスメントレイヤーを使用します。MKV、MP4、TS、UHD Blu-ray に対応し、ハードウェアデコードが必要です。情報ページに Dolby Vision の種類とエンハンスメントレイヤーの状態を表示します。Profile 20 の空間ビデオを 2D で再生したときに緑がかる問題を修正しました。",
+            "es": "Las películas Dolby Vision Profile 7 aprovechan ahora la capa de mejora FEL en MKV, MP4, TS y Blu-ray UHD, con decodificación por hardware. La página de información muestra el tipo de Dolby Vision y si se aplica esa capa. Los videos espaciales Profile 20 ya no se ven verdes en 2D.",
+            "ko": "Dolby Vision Profile 7 영화에 FEL 향상 레이어를 적용합니다. MKV, MP4, TS, UHD 블루레이를 지원하며 하드웨어 디코딩이 필요합니다. 정보 페이지에 Dolby Vision 유형과 향상 레이어 적용 여부를 표시합니다. Profile 20 공간 동영상을 2D로 재생할 때 녹색으로 보이던 문제도 수정했습니다.",
+            "de": "Filme mit Dolby Vision Profile 7 nutzen jetzt die FEL-Erweiterungsebene, in MKV, MP4, TS und auf UHD-Blu-ray. Dafür ist Hardware-Decodierung nötig. Die Infoseite zeigt den Dolby-Vision-Typ und ob die Ebene genutzt wird. Räumliche Videos mit Profile 20 sehen in 2D nicht mehr grün aus."
+          }
+        },
+        {
+          "id": "pcvr-cutout-3d",
+          "text": {
+            "zh": "平面影片打开 AI 人像透视后，3D 按钮和 3D 强度可以使用，抠出的人物有立体感。",
+            "zh_Hant": "平面影片開啟 AI 人像透視後，3D 按鈕和 3D 強度可以使用，摳出的人物有立體感。",
+            "en": "With AI portrait passthrough on, the 3D button and 3D strength now work on flat films, so the person cut out has depth.",
+            "ja": "平面動画で AI 人物パススルーを使用中も、3D ボタンと 3D の強さが使えます。切り抜いた人物が立体的に見えます。",
+            "es": "Con el passthrough de personas con IA activado, el botón 3D y la intensidad 3D funcionan ahora en los videos planos, y la persona recortada tiene profundidad.",
+            "ko": "AI 인물 패스스루를 켠 상태에서도 평면 동영상에 3D 버튼과 3D 강도를 사용할 수 있어, 분리된 인물이 입체적으로 보입니다.",
+            "de": "Bei eingeschaltetem KI-Personen-Passthrough funktionieren die 3D-Taste und die 3D-Stärke jetzt auch bei flachen Videos. Die freigestellte Person wirkt räumlich."
+          }
+        },
+        {
+          "id": "pcvr-web-sites",
+          "text": {
+            "zh": "网页新增优酷、爱奇艺、央视和腾讯体育的「播放 Beta」，腾讯体育支持短片、比赛直播和回放。片前广告放完后，按钮会自动出现。",
+            "zh_Hant": "網頁新增優酷、愛奇藝、央視和騰訊體育的「播放 Beta」，騰訊體育支援短片、比賽直播和重播。片前廣告播完後，按鈕會自動出現。",
+            "en": "Added Play Beta for Youku, iQIYI, CCTV and Tencent Sports (clips, live matches and replays) in the browser. The button appears once the adverts before the video are over.",
+            "ja": "ウェブブラウザーの「再生（Beta）」が Youku、iQIYI、CCTV、Tencent Sports（ショート動画、試合のライブとリプレイ）に対応しました。本編前の広告が終わるとボタンが表示されます。",
+            "es": "El navegador añade «Reproducir (Beta)» para Youku, iQIYI, CCTV y Tencent Sports (clips, partidos en directo y repeticiones). El botón aparece cuando terminan los anuncios previos al video.",
+            "ko": "브라우저의 \"재생(베타)\"이 Youku, iQIYI, CCTV, Tencent Sports(짧은 영상, 경기 생중계, 다시보기)를 지원합니다. 동영상 앞 광고가 끝나면 버튼이 자동으로 나타납니다.",
+            "de": "„Abspielen (Beta)“ im Browser unterstützt jetzt Youku, iQIYI, CCTV und Tencent Sports (Clips, Live-Spiele und Wiederholungen). Die Taste erscheint, sobald die Werbung vor dem Video vorbei ist."
+          }
+        },
+        {
+          "id": "pcvr-web-start",
+          "text": {
+            "zh": "修复部分网页视频打开或跳转后，声音先播放、画面停住几秒的问题。",
+            "zh_Hant": "修復部分網頁影片開啟或跳轉後，聲音先播放、畫面停住幾秒的問題。",
+            "en": "Fixed some web videos playing only sound for several seconds, with the picture frozen, after opening or seeking.",
+            "ja": "一部のウェブ動画で、開いた直後やシーク後に音声だけが先に流れ、映像が数秒止まる問題を修正しました。",
+            "es": "Corregido: tras abrir algunos videos web o saltar en ellos, solo se oía el sonido y la imagen quedaba congelada varios segundos.",
+            "ko": "일부 웹 동영상을 열거나 이동한 뒤 몇 초 동안 화면이 멈추고 소리만 나오던 문제를 수정했습니다.",
+            "de": "Behoben: Nach dem Öffnen oder Springen lief bei manchen Webvideos mehrere Sekunden nur der Ton, während das Bild stehen blieb."
+          }
+        },
+        {
+          "id": "pcvr-licenses",
+          "text": {
+            "zh": "“开源许可”改为列出 Windows 版实际使用的组件，并修复多数许可正文打不开的问题。",
+            "zh_Hant": "「開源授權」改為列出 Windows 版實際使用的元件，並修正多數授權正文無法開啟的問題。",
+            "en": "Open source licenses now lists the components this Windows version really uses. Fixed most license texts not opening.",
+            "ja": "「オープンソースライセンス」に Windows 版が実際に使用しているコンポーネントを表示します。多くのライセンス本文が開けない問題を修正しました。",
+            "es": "«Licencias de código abierto» muestra ahora los componentes que usa realmente esta versión para Windows. Corregido: la mayoría de los textos de licencia no se abrían.",
+            "ko": "\"오픈 소스 라이선스\"에 이 Windows 버전이 실제로 사용하는 구성 요소를 표시합니다. 대부분의 라이선스 본문이 열리지 않던 문제도 수정했습니다.",
+            "de": "„Open-Source-Lizenzen“ listet jetzt die Komponenten auf, die diese Windows-Version tatsächlich nutzt. Behoben: Die meisten Lizenztexte ließen sich nicht öffnen."
+          }
+        },
+        {
+          "id": "pcvr-picture-turn",
+          "text": {
+            "zh": "修复切换共享文件夹、网盘里的图片时提示无法显示、要按两次才换图的问题，下一张图片会提前加载。媒体服务器里的图片现在可以打开。",
+            "zh_Hant": "修正切換共用資料夾、雲端硬碟裡的圖片時提示無法顯示、要按兩次才換圖的問題，下一張圖片會提前載入。媒體伺服器裡的圖片現在可以開啟。",
+            "en": "Fixed pictures in shared folders and cloud drives reporting that they cannot be shown and needing a second press to turn. The next picture is now loaded ahead. Pictures on media servers can now be opened.",
+            "ja": "共有フォルダーやクラウドドライブの画像を切り替えるときに表示できないと出て、2回押す必要があった問題を修正しました。次の画像は先に読み込みます。メディアサーバーの画像も開けるようになりました。",
+            "es": "Corregido: al pasar de imagen en carpetas compartidas y en la nube aparecía un error y había que pulsar dos veces. La siguiente imagen se carga por adelantado. También se pueden abrir las imágenes de los servidores multimedia.",
+            "ko": "공유 폴더나 클라우드의 이미지를 넘길 때 표시할 수 없다는 메시지가 나오고 두 번 눌러야 하던 문제를 수정했습니다. 다음 이미지를 미리 불러오며, 미디어 서버의 이미지도 열 수 있습니다.",
+            "de": "Behoben: Beim Blättern durch Bilder in Netzwerkordnern und in der Cloud erschien eine Fehlermeldung, und es war ein zweiter Druck nötig. Das nächste Bild wird jetzt im Voraus geladen. Auch Bilder auf Medienservern lassen sich öffnen."
+          }
+        },
+        {
+          "id": "pcvr-web-click",
+          "text": {
+            "zh": "在不能滚动的网页上按扳机时，手稍微滑动也能点中按钮，例如 Emby 选择用户的页面。",
+            "zh_Hant": "在不能捲動的網頁上按扳機時，手稍微滑動也能點中按鈕，例如 Emby 選擇使用者的頁面。",
+            "en": "On web pages that do not scroll, such as Emby's user selection, a button is now clicked even if your hand slips a little while pulling the trigger.",
+            "ja": "Emby のユーザー選択のようにスクロールしないページでは、トリガーを引くときに手が少しずれてもボタンを押せるようになりました。",
+            "es": "En las páginas web que no se desplazan, como la selección de usuario de Emby, el botón se pulsa aunque la mano se mueva un poco al apretar el gatillo.",
+            "ko": "Emby의 사용자 선택처럼 스크롤되지 않는 웹페이지에서는 트리거를 당길 때 손이 조금 움직여도 버튼이 눌립니다.",
+            "de": "Auf Webseiten ohne Bildlauf, etwa bei der Benutzerauswahl von Emby, wird eine Taste jetzt auch dann ausgelöst, wenn deine Hand beim Ziehen des Triggers etwas verrutscht."
+          }
+        },
+        {
+          "id": "pcvr-beside",
+          "text": {
+            "zh": "影片旁边的字幕和 XML 弹幕会自动加载，共享文件夹、网盘、媒体服务器和 DLNA 里的影片也可以。同一文件夹里与影片同名的 M4A 配音可以在音轨里选择。",
+            "zh_Hant": "影片旁邊的字幕和 XML 彈幕會自動載入，共用資料夾、雲端硬碟、媒體伺服器和 DLNA 裡的影片也可以。同一資料夾裡與影片同名的 M4A 配音可以在音軌裡選擇。",
+            "en": "Subtitle and XML comment files next to a video now load automatically, also for videos in shared folders, cloud drives, media servers and DLNA. M4A dubs named like the video can be chosen as audio tracks.",
+            "ja": "動画と同じ場所にある字幕と XML コメントを自動で読み込みます。共有フォルダー、クラウドドライブ、メディアサーバー、DLNA の動画にも対応します。動画と同じ名前の M4A 音声は音声トラックとして選べます。",
+            "es": "Los subtítulos y los comentarios XML guardados junto a un video se cargan solos, también en carpetas compartidas, la nube, servidores multimedia y DLNA. Los doblajes M4A con el mismo nombre que el video se pueden elegir como pista de audio.",
+            "ko": "동영상 옆에 있는 자막과 XML 탄막 파일을 자동으로 불러옵니다. 공유 폴더, 클라우드, 미디어 서버, DLNA의 동영상도 지원합니다. 같은 폴더에 있는 동영상과 이름이 같은 M4A 더빙은 오디오 트랙에서 선택할 수 있습니다.",
+            "de": "Untertitel und XML-Danmaku neben einem Video werden automatisch geladen, auch in Netzwerkordnern, in der Cloud, auf Medienservern und über DLNA. M4A-Synchronfassungen mit demselben Namen wie das Video lassen sich als Tonspur wählen."
+          }
+        },
+        {
+          "id": "pcvr-timeline",
+          "text": {
+            "zh": "播放媒体服务器里的影片时，指向进度条会显示该处的画面和章节（服务器需已生成预览图）。",
+            "zh_Hant": "播放媒體伺服器裡的影片時，指向進度列會顯示該處的畫面和章節（伺服器需已產生預覽圖）。",
+            "en": "For videos from a media server, pointing at the timeline now shows the picture and chapter at that point, if the server has made preview images.",
+            "ja": "メディアサーバーの動画では、シークバーを指すとその位置の画像とチャプターを表示します（サーバー側でプレビュー画像の生成が必要です）。",
+            "es": "En los videos de un servidor multimedia, al apuntar a la barra de progreso se ven la imagen y el capítulo de ese punto, si el servidor ha generado las vistas previas.",
+            "ko": "미디어 서버의 동영상을 볼 때 재생 막대를 가리키면 그 지점의 화면과 챕터를 표시합니다. 서버에 미리보기 이미지가 만들어져 있어야 합니다.",
+            "de": "Bei Videos von einem Medienserver zeigt die Zeitleiste jetzt Bild und Kapitel an der Stelle, auf die du zeigst, sofern der Server Vorschaubilder erzeugt hat."
+          }
+        },
+        {
+          "id": "pcvr-remote-pictures",
+          "text": {
+            "zh": "照片墙可以显示共享文件夹、网盘和媒体服务器里的图片。翻看网盘和媒体服务器里的图片时，不再停在第一页。",
+            "zh_Hant": "照片牆可以顯示共用資料夾、雲端硬碟和媒體伺服器裡的圖片。翻看雲端硬碟和媒體伺服器裡的圖片時，不再停在第一頁。",
+            "en": "The photo wall now shows pictures from shared folders, cloud drives and media servers. Turning through pictures on a cloud drive or media server no longer stops at the first page.",
+            "ja": "フォトウォールに共有フォルダー、クラウドドライブ、メディアサーバーの画像を表示できます。クラウドドライブやメディアサーバーの画像をめくるとき、最初のページで止まらなくなりました。",
+            "es": "El muro de fotos muestra también imágenes de carpetas compartidas, la nube y servidores multimedia. Al pasar imágenes en la nube o en un servidor multimedia ya no se detiene en la primera página.",
+            "ko": "사진 벽에 공유 폴더, 클라우드, 미디어 서버의 이미지를 표시할 수 있습니다. 클라우드나 미디어 서버의 이미지를 넘길 때 첫 페이지에서 멈추지 않습니다.",
+            "de": "Die Fotowand zeigt jetzt auch Bilder aus Netzwerkordnern, der Cloud und von Medienservern. Beim Blättern in der Cloud oder auf einem Medienserver ist nicht mehr nach der ersten Seite Schluss."
+          }
+        },
+        {
+          "id": "pcvr-songs",
+          "text": {
+            "zh": "可以在共享文件夹、网盘和 DLNA 的目录里直接点歌播放。",
+            "zh_Hant": "可以在共用資料夾、雲端硬碟和 DLNA 的目錄裡直接點歌播放。",
+            "en": "Play songs directly from the folders of shared drives, cloud drives and DLNA servers.",
+            "ja": "共有フォルダー、クラウドドライブ、DLNA のフォルダーから曲を直接再生できます。",
+            "es": "Reproduce canciones directamente desde las carpetas de recursos compartidos, la nube y servidores DLNA.",
+            "ko": "공유 폴더, 클라우드, DLNA의 폴더에서 바로 노래를 골라 재생할 수 있습니다.",
+            "de": "Songs lassen sich direkt aus Netzwerkordnern, der Cloud und von DLNA-Servern abspielen."
+          }
+        },
+        {
+          "id": "pcvr-dlna-lists",
+          "text": {
+            "zh": "DLNA 列表显示封面，也能打开里面的电子书、漫画和 3D 模型。文件夹显示其中一张图片作封面。",
+            "zh_Hant": "DLNA 列表顯示封面，也能開啟裡面的電子書、漫畫和 3D 模型。資料夾顯示其中一張圖片作封面。",
+            "en": "DLNA lists now show covers and can open books, comics and 3D models. Folders use one of their pictures as a cover.",
+            "ja": "DLNA の一覧にカバーを表示し、電子書籍、コミック、3D モデルも開けます。フォルダーには中の画像をカバーとして表示します。",
+            "es": "Las listas DLNA muestran portadas y permiten abrir libros, cómics y modelos 3D. Las carpetas usan una de sus imágenes como portada.",
+            "ko": "DLNA 목록에 표지를 표시하고 책, 만화, 3D 모델도 열 수 있습니다. 폴더는 안에 있는 이미지 하나를 표지로 사용합니다.",
+            "de": "DLNA-Listen zeigen jetzt Cover und öffnen auch Bücher, Comics und 3D-Modelle. Ordner verwenden eines ihrer Bilder als Cover."
+          }
+        },
+        {
+          "id": "pcvr-strm",
+          "text": {
+            "zh": "可以打开 .strm 文件。名字里带问号、引号等特殊字符的 WebDAV 影片也会列出。",
+            "zh_Hant": "可以開啟 .strm 檔案。名字裡帶問號、引號等特殊字元的 WebDAV 影片也會列出。",
+            "en": "Open .strm files. WebDAV videos with question marks, quotes and similar characters in their names are now listed.",
+            "ja": ".strm ファイルを開けます。名前に疑問符や引用符などを含む WebDAV の動画も一覧に表示されます。",
+            "es": "Se pueden abrir archivos .strm. También aparecen los videos de WebDAV con signos de interrogación, comillas y caracteres similares en el nombre.",
+            "ko": ".strm 파일을 열 수 있습니다. 이름에 물음표나 따옴표 같은 특수 문자가 있는 WebDAV 동영상도 목록에 표시됩니다.",
+            "de": ".strm-Dateien lassen sich öffnen. WebDAV-Videos mit Fragezeichen, Anführungszeichen und ähnlichen Zeichen im Namen werden jetzt ebenfalls aufgelistet."
+          }
+        },
+        {
+          "id": "pcvr-web-data",
+          "text": {
+            "zh": "网页的浏览历史可以逐条删除。新增“网站数据”页，可以按网站清除 Cookie 和登录状态，也可以全部清除。",
+            "zh_Hant": "網頁的瀏覽歷史可以逐條刪除。新增「網站資料」頁，可以按網站清除 Cookie 和登入狀態，也可以全部清除。",
+            "en": "Delete single entries of the browsing history. A new Website data page clears cookies and sign-ins for one website or for all of them.",
+            "ja": "ブラウザーの履歴を 1 件ずつ削除できます。新しい「サイトデータ」ページで、サイトごとまたはすべての Cookie とログイン状態を消去できます。",
+            "es": "Se pueden borrar entradas sueltas del historial de navegación. La nueva página «Datos de sitios web» borra las cookies y los inicios de sesión de un sitio o de todos.",
+            "ko": "방문 기록을 하나씩 삭제할 수 있습니다. 새 \"웹사이트 데이터\" 페이지에서 사이트별로 또는 한꺼번에 쿠키와 로그인 상태를 지울 수 있습니다.",
+            "de": "Einzelne Einträge des Browserverlaufs lassen sich löschen. Auf der neuen Seite „Websitedaten“ löschst du Cookies und Anmeldungen einer Website oder aller Websites."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.9",
+      "date": "2026-12-24",
+      "title": {
+        "zh": "光盘菜单、网络光盘与自动对焦",
+        "zh_Hant": "光碟選單、網路光碟與自動對焦",
+        "en": "Disc menus, network discs and automatic focus",
+        "ja": "ディスクメニュー、ネットワーク上のディスク、自動フォーカス",
+        "es": "Menús de disco, discos en red y enfoque automático",
+        "ko": "디스크 메뉴, 네트워크 디스크 및 자동 초점",
+        "de": "Disc-Menüs, Netzwerk-Discs und Autofokus"
+      },
+      "items": [
+        {
+          "id": "pcvr-discs",
+          "text": {
+            "zh": "可播放共享文件夹（SMB）、网盘和媒体服务器里的 DVD 与蓝光 ISO，并可选择标题。未加密的 DVD 和蓝光光盘新增「光盘菜单」，用射线点选菜单按钮。3D 蓝光和 BD-J 菜单不支持。",
+            "zh_Hant": "可播放共用資料夾（SMB）、雲端硬碟和媒體伺服器裡的 DVD 與藍光 ISO，並可選擇標題。未加密的 DVD 和藍光光碟新增「光碟選單」，用射線點選選單按鈕。3D 藍光和 BD-J 選單不支援。",
+            "en": "Play DVD and Blu-ray ISO images from shared (SMB) folders, cloud drives and media servers, and choose their titles. Unencrypted DVD and Blu-ray discs now offer Disc menu, with buttons you can click with the ray. Menus of 3D Blu-ray discs and BD-J menus are not supported.",
+            "ja": "共有フォルダー（SMB）、クラウドドライブ、メディアサーバーにある DVD とブルーレイの ISO を再生し、タイトルを選べます。暗号化されていない DVD とブルーレイでは「ディスクメニュー」を使え、レイでボタンを選択できます。3D ブルーレイのメニューと BD-J メニューには対応していません。",
+            "es": "Reproduce imágenes ISO de DVD y Blu-ray desde carpetas compartidas (SMB), la nube y servidores multimedia, y elige sus títulos. Los DVD y Blu-ray sin cifrar ofrecen ahora «Menú del disco», con botones que se pulsan con el puntero. No se admiten los menús de Blu-ray 3D ni los BD-J.",
+            "ko": "공유 폴더(SMB), 클라우드, 미디어 서버에 있는 DVD와 블루레이 ISO를 재생하고 타이틀을 선택할 수 있습니다. 암호화되지 않은 DVD와 블루레이에 \"디스크 메뉴\"를 추가해 포인터로 메뉴 버튼을 누를 수 있습니다. 3D 블루레이 메뉴와 BD-J 메뉴는 지원하지 않습니다.",
+            "de": "DVD- und Blu-ray-ISOs aus Netzwerkordnern (SMB), der Cloud und von Medienservern lassen sich abspielen, mit Titelauswahl. Unverschlüsselte DVDs und Blu-rays bieten jetzt ein Disc-Menü, dessen Tasten du mit dem Zeigestrahl auswählst. Menüs von 3D-Blu-rays und BD-J-Menüs werden nicht unterstützt."
+          }
+        },
+        {
+          "id": "pcvr-room",
+          "text": {
+            "zh": "人像透视可以透出真实房间：关闭「透视时保留背景」即可，临时透视、窗口透视和「透视」背景也能使用。需先在串流软件中打开抠像（SteamVR 的「色键内容」，头显里的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），颜色默认为绿色。",
+            "zh_Hant": "人像透視可以透出真實房間：關閉「透視時保留背景」即可，臨時透視、視窗透視和「透視」背景也能使用。需先在串流軟體中開啟去背（SteamVR 的「色鍵內容」，頭顯裡的 Steam Link 需 2.1 以上、ALVR 的 RGB Chroma Key 或 Virtual Desktop 的 VR passthrough），顏色預設為綠色。",
+            "en": "Portrait passthrough can now show your real room: turn off Keep background during passthrough. Temporary passthrough, window passthrough and the Passthrough background work too. First turn on chroma key in your streaming app (Key Content in SteamVR with Steam Link 2.1 or later on the headset, RGB Chroma Key in ALVR, or VR passthrough in Virtual Desktop). The default key color is green.",
+            "ja": "人物パススルーで現実の部屋を表示できるようになりました。「パススルー中も背景を保持」をオフにしてください。一時パススルー、ウィンドウパススルー、背景の「パススルー」も使えます。先にストリーミングアプリ側でクロマキーをオンにしてください（SteamVR の「キーコンテンツ」（ヘッドセット側の Steam Link 2.1 以降が必要）、ALVR の RGB Chroma Key、Virtual Desktop の VR passthrough）。キーカラーの初期設定は緑です。",
+            "es": "El passthrough de personas puede mostrar tu habitación real: desactiva la opción de conservar el fondo durante el passthrough. También funcionan el passthrough temporal, el de ventana y el fondo Passthrough. Activa antes el chroma key en tu aplicación de streaming (el contenido por clave de color de SteamVR con Steam Link 2.1 o posterior en el visor, «RGB Chroma Key» en ALVR o «VR passthrough» en Virtual Desktop). El color predeterminado es el verde.",
+            "ko": "인물 패스스루로 실제 방을 볼 수 있습니다. 패스스루 중 배경 유지 옵션을 끄면 됩니다. 임시 패스스루, 창 패스스루, 패스스루 배경도 사용할 수 있습니다. 먼저 스트리밍 앱에서 크로마키를 켜세요(SteamVR의 크로마키 콘텐츠 - 헤드셋의 Steam Link 2.1 이상 필요, ALVR의 \"RGB Chroma Key\", Virtual Desktop의 \"VR passthrough\"). 기본 색은 녹색입니다.",
+            "de": "Das Personen-Passthrough kann jetzt deinen echten Raum zeigen: Schalte dafür aus, dass der Hintergrund beim Passthrough erhalten bleibt. Temporäres Passthrough, Fenster-Passthrough und der Passthrough-Hintergrund funktionieren ebenfalls. Aktiviere vorher Chroma Key in deiner Streaming-App (in SteamVR mit Steam Link ab 2.1 auf dem Headset, „RGB Chroma Key“ in ALVR oder „VR passthrough“ in Virtual Desktop). Die Standardfarbe ist Grün."
+          }
+        },
+        {
+          "id": "pcvr-person-in-scene",
+          "text": {
+            "zh": "修复 VR 影片保留场景背景使用人像透视时，人物在魔法阁楼、圣诞小屋里不显示，在巨幕影院里背景没有抠掉的问题。",
+            "zh_Hant": "修正 VR 影片保留場景背景使用人像透視時，人物在魔法閣樓、聖誕小屋裡不顯示，在巨幕影院裡背景沒有去除的問題。",
+            "en": "Fixed AI passthrough in VR videos with the scene kept: people were missing in the Wizard's Attic and Christmas Cabin, and the video background stayed in the giant-screen cinema.",
+            "ja": "VR動画でシーンの背景を残して人物パススルーを使うと、魔法使いの屋根裏とクリスマスの山小屋で人物が表示されず、巨大スクリーンシアターで動画の背景が残る問題を修正しました。",
+            "es": "Corregido el passthrough con IA en videos VR al conservar la escena: las personas no aparecían en el ático del mago ni en la cabaña navideña, y en el cine de pantalla gigante no se recortaba el fondo del video.",
+            "ko": "VR 동영상에서 공간 배경을 유지한 채 AI 인물 패스스루를 켤 때의 문제를 수정했습니다. 마법사의 다락방과 크리스마스 오두막에서 인물이 보이지 않고, 대형 영화관에서 동영상 배경이 지워지지 않았습니다.",
+            "de": "Behoben: Beim KI-Passthrough in VR-Videos mit beibehaltener Szene fehlten die Personen auf dem Zauberer-Dachboden und in der Weihnachtshütte, und im Riesenleinwand-Kino blieb der Videohintergrund stehen."
+          }
+        },
+        {
+          "id": "pcvr-autofocus",
+          "text": {
+            "zh": "VR 3D 影片新增自动对焦，按正在看的位置调整左右眼对齐，看近处更轻松。",
+            "zh_Hant": "VR 3D 影片新增自動對焦，按正在看的位置調整左右眼對齊，看近處更輕鬆。",
+            "en": "Added automatic stereo focus for 3D VR videos. It aligns the two eyes for the part you are looking at, so close subjects are easier to view.",
+            "ja": "3D の VR 動画に自動フォーカスを追加しました。見ている位置に合わせて左右の目の像を調整し、近くの被写体を見やすくします。",
+            "es": "Enfoque estereoscópico automático para videos VR 3D: alinea ambos ojos en la zona que miras, así lo cercano se ve con más comodidad.",
+            "ko": "VR 3D 동영상에 자동 초점을 추가했습니다. 보고 있는 위치에 맞춰 양쪽 눈의 화면을 정렬해 가까운 대상도 편하게 볼 수 있습니다.",
+            "de": "Automatischer Stereofokus für 3D-VR-Videos: Er richtet beide Augen auf die Stelle aus, die du ansiehst. So lassen sich nahe Motive angenehmer betrachten."
+          }
+        },
+        {
+          "id": "pcvr-books-network",
+          "text": {
+            "zh": "可阅读共享文件夹、网盘和媒体服务器里的电子书与漫画压缩包。Komga 的 EPUB、PDF 和漫画会同步阅读进度。最近播放中的书籍和漫画显示封面。",
+            "zh_Hant": "可閱讀共用資料夾、雲端硬碟和媒體伺服器裡的電子書與漫畫壓縮檔。Komga 的 EPUB、PDF 和漫畫會同步閱讀進度。最近播放中的書籍和漫畫顯示封面。",
+            "en": "Read e-books and comic archives from shared folders, cloud drives and media servers. Reading progress for EPUB, PDF and comics is synced with Komga. Books and comics show their covers in Recent.",
+            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーの電子書籍とコミックの圧縮ファイルを読めます。Komga の EPUB、PDF、コミックは読書の進み具合を同期します。最近再生した書籍とコミックには表紙を表示します。",
+            "es": "Lee libros electrónicos y cómics comprimidos desde carpetas compartidas, la nube y servidores multimedia. El progreso de EPUB, PDF y cómics se sincroniza con Komga. Los libros y cómics muestran su portada en los elementos recientes.",
+            "ko": "공유 폴더, 클라우드, 미디어 서버의 전자책과 만화 압축 파일을 읽을 수 있습니다. EPUB, PDF, 만화의 읽은 위치는 Komga와 동기화됩니다. 최근 항목에 책과 만화의 표지를 표시합니다.",
+            "de": "E-Books und Comic-Archive lassen sich aus Netzwerkordnern, der Cloud und von Medienservern lesen. Der Lesefortschritt von EPUB, PDF und Comics wird mit Komga synchronisiert. Unter den zuletzt geöffneten Medien erscheinen Bücher und Comics mit Cover."
+          }
+        },
+        {
+          "id": "pcvr-network-import",
+          "text": {
+            "zh": "共享文件夹、网盘和媒体服务器里的 3D 模型、场景、图片和音乐，可以直接加入「我的物品」、场景和背景音乐。",
+            "zh_Hant": "共用資料夾、雲端硬碟和媒體伺服器裡的 3D 模型、場景、圖片和音樂，可以直接加入「我的物品」、場景和背景音樂。",
+            "en": "3D models, scenes, pictures and music in shared folders, on cloud drives and on media servers can be added directly to My items, scenes and background music.",
+            "ja": "共有フォルダー、クラウドドライブ、メディアサーバーにある 3D モデル、シーン、画像、音楽を、「マイアイテム」やシーン、BGM に直接追加できます。",
+            "es": "Los modelos 3D, escenas, imágenes y música de carpetas compartidas, la nube y servidores multimedia se pueden añadir directamente a «Mis objetos», las escenas y la música de fondo.",
+            "ko": "공유 폴더, 클라우드, 미디어 서버의 3D 모델, 공간, 이미지, 음악을 \"내 물건\", 공간, 배경 음악에 바로 추가할 수 있습니다.",
+            "de": "3D-Modelle, Szenen, Bilder und Musik aus Netzwerkordnern, der Cloud und von Medienservern lassen sich direkt zu „Meine Objekte“, den Szenen und der Hintergrundmusik hinzufügen."
+          }
+        },
+        {
+          "id": "pcvr-covers",
+          "text": {
+            "zh": "媒体服务器可显示动态封面，在媒体服务器设置中开启「自动播放动态封面」。本机影片优先使用文件自带的封面。",
+            "zh_Hant": "媒體伺服器可顯示動態封面，在媒體伺服器設定中開啟「自動播放動態封面」。本機影片優先使用檔案內嵌的封面。",
+            "en": "Media servers can show animated covers. Turn on Auto-play animated covers in the media server settings. Videos on this PC use the cover stored in the file when there is one.",
+            "ja": "メディアサーバーの動くカバー画像を表示できます。メディアサーバーの設定で「動くカバー画像を自動再生」をオンにしてください。PC 内の動画は、ファイルに埋め込まれたカバー画像を優先して使います。",
+            "es": "Los servidores multimedia pueden mostrar portadas animadas; actívalo en los ajustes del servidor. Los videos de este PC usan la portada incluida en el archivo, si la hay.",
+            "ko": "미디어 서버의 움직이는 표지를 표시할 수 있습니다. 미디어 서버 설정에서 자동 재생을 켜세요. 이 PC의 동영상은 파일에 포함된 표지를 우선 사용합니다.",
+            "de": "Medienserver können animierte Cover zeigen. Schalte dies in den Einstellungen des Medienservers ein. Videos auf diesem PC verwenden das in der Datei gespeicherte Cover, falls vorhanden."
+          }
+        },
+        {
+          "id": "pcvr-folder-delete",
+          "text": {
+            "zh": "可删除本机和共享文件夹里的整个文件夹。删除前会列出文件数量，本机的移到回收站，共享文件夹里的直接删除。",
+            "zh_Hant": "可刪除本機和共用資料夾裡的整個資料夾。刪除前會列出檔案數量，本機的移到資源回收筒，共用資料夾裡的直接刪除。",
+            "en": "Whole folders can be deleted on this PC and in shared folders. The number of files is shown first. Folders on this PC go to the Recycle Bin, while those in shared folders are deleted permanently.",
+            "ja": "PC 内と共有フォルダー内のフォルダーを丸ごと削除できます。削除前にファイル数を表示します。PC 内のフォルダーはごみ箱に移動し、共有フォルダー内のフォルダーは完全に削除します。",
+            "es": "Se pueden eliminar carpetas enteras en este PC y en carpetas compartidas. Antes se muestra el número de archivos. Las de este PC van a la Papelera de reciclaje; las de carpetas compartidas se eliminan de forma definitiva.",
+            "ko": "이 PC와 공유 폴더에서 폴더를 통째로 삭제할 수 있습니다. 삭제하기 전에 파일 수를 보여 줍니다. 이 PC의 폴더는 휴지통으로 이동하고, 공유 폴더의 폴더는 바로 삭제됩니다.",
+            "de": "Ganze Ordner lassen sich auf diesem PC und in Netzwerkordnern löschen. Vorher wird die Zahl der Dateien angezeigt. Ordner auf diesem PC landen im Papierkorb, in Netzwerkordnern werden sie endgültig gelöscht."
+          }
+        },
+        {
+          "id": "pcvr-drive-subtitles",
+          "text": {
+            "zh": "字幕翻译为网盘影片生成的字幕也能存到影片旁边。",
+            "zh_Hant": "字幕翻譯為雲端硬碟影片產生的字幕也能存到影片旁邊。",
+            "en": "Subtitles made by Subtitle translation for films on cloud drives can now be saved beside the film too.",
+            "ja": "字幕翻訳でクラウドドライブの動画向けに作成した字幕も、動画と同じ場所に保存できるようになりました。",
+            "es": "Los subtítulos creados con la traducción de subtítulos para videos de la nube también se pueden guardar junto al video.",
+            "ko": "클라우드 동영상용으로 자막 번역에서 만든 자막도 동영상 옆에 저장할 수 있습니다.",
+            "de": "Untertitel, die die Untertitelübersetzung für Videos in der Cloud erstellt, lassen sich jetzt ebenfalls neben dem Video speichern."
+          }
+        },
+        {
+          "id": "modern-wide-menu",
+          "text": {
+            "zh": "现代版（Beta 版）主菜单改为宽屏，文件卡片每页由 12 张增至 18 张。顶部来源栏和图标同步放大，设置分类移至左侧。",
+            "zh_Hant": "現代版（Beta 版）主選單改為寬螢幕配置，檔案卡片每頁由 12 張增至 18 張。頂部來源列和圖示同步放大，設定分類移至左側。",
+            "en": "The wider Modern menu (Beta) now shows 18 file cards per page, up from 12. The source bar and icons are larger, and settings categories are on the left.",
+            "ja": "モダンUI（ベータ版）のメインメニューをワイド化し、1ページのファイルカードを12枚から18枚に増やしました。上部のソースバーとアイコンを大きくし、設定のカテゴリーを左側に移しました。",
+            "es": "El menú principal Moderno (Beta) es ahora panorámico y muestra 18 archivos por página en lugar de 12. La barra de fuentes y los iconos son más grandes, y las categorías de ajustes están a la izquierda.",
+            "ko": "모던(베타) 메인 메뉴가 와이드 화면으로 바뀌어 한 페이지에 파일을 12개 대신 18개 표시합니다. 소스 바와 아이콘이 커졌고 설정 분류는 왼쪽으로 옮겼습니다.",
+            "de": "Das Hauptmenü „Modern (Beta)“ ist jetzt breiter und zeigt 18 statt 12 Dateien pro Seite. Quellenleiste und Symbole sind größer, die Einstellungskategorien stehen links."
+          }
+        },
+        {
+          "id": "modern-menu-resize",
+          "text": {
+            "zh": "拖动现代版主菜单的任一角，可将菜单缩放至 70%–130%。松开后自动保存，重启后仍生效。",
+            "zh_Hant": "拖曳現代版主選單的任一角，可將選單縮放至 70%–130%。放開後自動儲存，重新啟動後仍生效。",
+            "en": "Drag any corner of the Modern main menu to resize it from 70% to 130%. The size is saved when you let go and restored on restart.",
+            "ja": "モダンUIのメインメニューは四隅のどこからでもドラッグして70～130%に拡大・縮小できます。手を離すとサイズが保存され、再起動後も維持されます。",
+            "es": "Arrastra cualquier esquina del menú principal Moderno para ajustar su tamaño entre el 70% y el 130%. Se guarda al soltar y se conserva al reiniciar.",
+            "ko": "모던 메인 메뉴의 모서리를 끌어 크기를 70%~130%로 조절할 수 있습니다. 놓으면 저장되며 다시 시작해도 유지됩니다.",
+            "de": "Ziehe an einer Ecke des modernen Hauptmenüs, um es auf 70 % bis 130 % zu skalieren. Die Größe wird beim Loslassen gespeichert und bleibt nach einem Neustart erhalten."
+          }
+        },
+        {
+          "id": "video-mode-auto-matching",
+          "text": {
+            "zh": "新增视频模式自动匹配设置，可分别控制文件名匹配、画面特征检测和宽高比推断；播放中可重新检测，保留手动选择。",
+            "zh_Hant": "新增影片模式自動匹配設定，可分別控制檔名匹配、畫面特徵偵測和長寬比推斷；播放時可重新偵測，保留手動選擇。",
+            "en": "New automatic video mode settings separately control filename matching, frame analysis, and aspect-ratio inference. Re-detect during playback while preserving manual choices.",
+            "ja": "動画モードの自動判定設定を追加しました。ファイル名・映像の特徴・縦横比による判定を個別に設定でき、手動選択を保持しながら再生中に再検出できます。",
+            "es": "Nuevos ajustes para detectar el modo de video: por nombre de archivo, por análisis de la imagen y por relación de aspecto, cada uno por separado. Se puede volver a detectar durante la reproducción, y lo que elijas a mano se conserva.",
+            "ko": "동영상 모드 자동 인식 설정을 추가했습니다. 파일 이름, 화면 분석, 화면 비율 판단을 각각 켜고 끌 수 있습니다. 재생 중에 다시 인식할 수 있으며 직접 선택한 모드는 유지됩니다.",
+            "de": "Neue Einstellungen für die automatische Erkennung des Videomodus: Dateiname, Bildanalyse und Seitenverhältnis lassen sich einzeln steuern. Während der Wiedergabe kannst du neu erkennen lassen, manuell Gewähltes bleibt erhalten."
+          }
+        },
+        {
+          "id": "scene-picture-editing",
+          "text": {
+            "zh": "在装饰模式下用手柄选中图片，可裁剪四边、柔化边缘，每份独立保存，不改原图。同一场景中只要有一份被裁剪，联机时就不共享这张图片。",
+            "zh_Hant": "在裝飾模式下用控制器選取圖片，可裁切四邊、柔化邊緣，每份獨立儲存，不會修改原圖。同一場景中只要有一份經過裁切，連線時就不會分享這張圖片。",
+            "en": "Select a picture with a controller in decoration mode to crop or soften its edges. Each copy keeps its own edits without changing the original. If any copy is cropped, the picture is excluded from online sharing in that scene.",
+            "ja": "装飾モードでコントローラーを使って画像を選ぶと、四辺の切り抜きや縁のぼかしができます。原本を変更せず、配置ごとに保存します。同じシーンで一つでも切り抜くと、その画像はオンラインで共有されません。",
+            "es": "En el modo de decoración, selecciona una imagen con el mando para recortar o suavizar sus bordes. Cada copia guarda sus propios cambios sin modificar el original. Si alguna copia está recortada, la imagen no se comparte en línea en esa escena.",
+            "ko": "장식 모드에서 컨트롤러로 이미지를 선택해 가장자리를 자르거나 부드럽게 할 수 있습니다. 배치한 이미지마다 따로 저장하며 원본은 바뀌지 않습니다. 하나라도 잘라낸 경우 그 공간에서는 함께 보기에 해당 이미지를 공유하지 않습니다.",
+            "de": "Wähle im Dekorationsmodus ein Bild mit dem Controller aus, um seine Ränder zu beschneiden oder weichzuzeichnen. Jede Kopie behält ihre eigenen Änderungen, das Original bleibt unverändert. Ist eine Kopie beschnitten, wird das Bild in dieser Szene nicht online geteilt."
+          }
+        },
+        {
+          "id": "scene-picture-stereo",
+          "text": {
+            "zh": "场景中的照片可开启 2D 转 3D，调节立体强度并随场景保存。含透明像素的图片暂不支持转 3D。",
+            "zh_Hant": "場景中的相片可開啟 2D 轉 3D，調整立體強度並隨場景儲存。含透明像素的圖片暫不支援轉換。",
+            "en": "Turn photos in your scene into 3D, adjust the depth and save the settings with the scene. Photos with transparent pixels are not supported for 3D conversion.",
+            "ja": "シーンに飾った写真を3Dに変換し、立体感の強さをシーンごとに保存できます。透明な部分がある画像は3D変換に未対応です。",
+            "es": "Las fotos de la escena se pueden convertir a 3D; la intensidad se ajusta y se guarda con la escena. No se admiten imágenes con píxeles transparentes.",
+            "ko": "공간에 놓은 사진을 3D로 변환하고 입체 강도를 조절해 공간과 함께 저장할 수 있습니다. 투명한 픽셀이 있는 이미지는 지원하지 않습니다.",
+            "de": "Fotos in der Szene lassen sich in 3D umwandeln. Die Stärke ist einstellbar und wird mit der Szene gespeichert. Bilder mit transparenten Pixeln werden nicht unterstützt."
+          }
+        },
+        {
+          "id": "favorite-resume",
+          "text": {
+            "zh": "清空「最近播放」、删除记录或旧记录自动移除后，单独收藏的影片仍可从收藏中续播。仅收藏文件夹不保留其中影片的进度。",
+            "zh_Hant": "清空「最近播放」、刪除記錄或舊記錄自動移除後，仍可從收藏中續播個別收藏的影片。只收藏資料夾不會保留其中影片的進度。",
+            "en": "Resume individually favorited videos from Favorites even after their entries are deleted or expire from Recently Played. Favoriting a folder alone does not preserve progress for its videos.",
+            "ja": "「最近再生した項目」を消去したり、古い履歴が自動で削除されたりしても、個別にお気に入りに登録した動画は続きから再生できます。フォルダーのみの登録は対象外です。",
+            "es": "Los videos añadidos a favoritos uno por uno se pueden reanudar desde favoritos aunque se borren o desaparezcan de los recientes. Marcar solo una carpeta no conserva el progreso de sus videos.",
+            "ko": "최근 재생을 비우거나 기록을 삭제해도, 오래된 기록이 자동으로 사라져도, 따로 즐겨찾기한 동영상은 즐겨찾기에서 이어서 볼 수 있습니다. 폴더만 즐겨찾기하면 안에 있는 동영상의 재생 위치는 보관되지 않습니다.",
+            "de": "Einzeln favorisierte Videos lassen sich aus den Favoriten fortsetzen, auch wenn ihr Eintrag im Verlauf gelöscht oder automatisch entfernt wurde. Ein favorisierter Ordner allein bewahrt den Fortschritt seiner Videos nicht."
+          }
+        },
+        {
+          "id": "gaussian-viewer-coverage",
+          "text": {
+            "zh": "改善高斯模型查看器中 SHARP 模型移动和放大时的细节，减少部分双层 PLY 模型的斜纹和缝隙。",
+            "zh_Hant": "改善高斯模型檢視器中 SHARP 模型移動和放大時的細節，減少部分雙層 PLY 模型的斜紋和縫隙。",
+            "en": "The Gaussian splat viewer preserves more detail when moving around or zooming in on SHARP models, with fewer diagonal streaks and gaps on some dual-layer PLY files.",
+            "ja": "ガウシアンスプラットビューアーで視点を移動したり拡大したりした際にSHARPモデルの細部を保ちやすくし、一部の2層PLYモデルで斜めの縞や隙間を軽減しました。",
+            "es": "El visor de modelos gaussianos conserva más detalle al moverse o acercarse en modelos SHARP, con menos rayas diagonales y huecos en algunos archivos PLY de doble capa.",
+            "ko": "가우시안 모델 뷰어에서 SHARP 모델을 옮겨 보거나 확대할 때 세부 묘사가 더 잘 유지되며, 일부 이중 레이어 PLY 모델의 빗금과 틈이 줄었습니다.",
+            "de": "Der Betrachter für Gauß-Modelle zeigt bei SHARP-Modellen mehr Details, wenn du dich bewegst oder heranzoomst. Bei manchen zweischichtigen PLY-Dateien gibt es weniger schräge Streifen und Lücken."
           }
         }
       ]
@@ -182,7 +758,10 @@
         "zh": "影石原片、现代界面、VR 翻转与 3D 蓝光",
         "zh_Hant": "Insta360 原片、現代介面、VR 翻轉與 3D 藍光",
         "en": "Insta360 originals, Modern layout, VR mirroring and 3D Blu-ray",
-        "ja": "Insta360 原本、モダンレイアウト、VR 反転、3D ブルーレイ"
+        "ja": "Insta360 原本、モダンレイアウト、VR 反転、3D ブルーレイ",
+        "es": "Originales de Insta360, interfaz moderna, reflejo en VR y Blu-ray 3D",
+        "ko": "Insta360 원본, 모던 레이아웃, VR 화면 반전 및 3D 블루레이",
+        "de": "Insta360-Originale, modernes Layout, VR-Spiegelung und 3D-Blu-ray"
       },
       "items": [
         {
@@ -191,7 +770,10 @@
             "zh": "可直接播放影石 Insta360 的 .insv 原片，自动拼接成最高 8K 的 360° 全景，支持 X5、X6、ONE X 和 ONE RS 一英寸版。每个镜头单独一个文件的机型，请把两个文件放在同一文件夹。扶正和防抖默认打开，可在设置 → 屏幕中关闭。电脑无法解码两个镜头时，会改放同名的 .lrv 预览。",
             "zh_Hant": "可直接播放 Insta360 的 .insv 原片，自動拼接成最高 8K 的 360° 全景，支援 X5、X6、ONE X 和 ONE RS 一吋版。每個鏡頭單獨一個檔案的機型，請把兩個檔案放在同一資料夾。扶正和防震預設開啟，可在設定 → 螢幕中關閉。電腦無法解碼兩個鏡頭時，會改放同名的 .lrv 預覽。",
             "en": "Play Insta360 .insv originals directly, stitched into 360° panoramas up to 8K, from X5, X6, ONE X and ONE RS 1-Inch. If the camera saves each lens in its own file, keep both files in the same folder. Leveling and stabilization are on by default and can be turned off in Settings > Screen. If the PC cannot decode both lenses, the matching .lrv preview plays instead.",
-            "ja": "Insta360 の .insv 原本を直接再生し、最大 8K の 360° 全景に自動合成します。X5、X6、ONE X、ONE RS 1インチ版に対応します。レンズごとにファイルが分かれる機種は、2 つのファイルを同じフォルダーに置いてください。水平補正と手ブレ補正は既定でオンで、設定 → 画面でオフにできます。PC で両レンズをデコードできないときは、対応する .lrv プレビューを再生します。"
+            "ja": "Insta360 の .insv 原本を直接再生し、最大 8K の 360° 全景に自動合成します。X5、X6、ONE X、ONE RS 1インチ版に対応します。レンズごとにファイルが分かれる機種は、2 つのファイルを同じフォルダーに置いてください。水平補正と手ブレ補正は既定でオンで、設定 → スクリーンでオフにできます。PC で両レンズをデコードできないときは、対応する .lrv プレビューを再生します。",
+            "es": "Reproduce directamente los originales .insv de Insta360, unidos en panorámicas de 360° de hasta 8K, de las X5, X6, ONE X y ONE RS 1-Inch. Si la cámara guarda cada lente en un archivo, deja ambos en la misma carpeta. La nivelación y la estabilización vienen activadas y se desactivan en Ajustes > Pantalla. Si el PC no puede decodificar las dos lentes, se reproduce la vista previa .lrv correspondiente.",
+            "ko": "Insta360의 .insv 원본을 바로 재생합니다. 최대 8K의 360° 파노라마로 자동 합성하며 X5, X6, ONE X, ONE RS 1-Inch를 지원합니다. 렌즈마다 파일이 따로 저장되는 기종은 두 파일을 같은 폴더에 두세요. 수평 보정과 흔들림 보정은 기본으로 켜져 있으며 설정 > 스크린에서 끌 수 있습니다. PC가 두 렌즈를 모두 디코딩하지 못하면 같은 이름의 .lrv 미리보기를 재생합니다.",
+            "de": "Insta360-Originale (.insv) lassen sich direkt abspielen und werden zu 360°-Panoramen mit bis zu 8K zusammengesetzt: X5, X6, ONE X und ONE RS 1-Inch. Speichert die Kamera jedes Objektiv in einer eigenen Datei, lege beide in denselben Ordner. Ausrichtung und Stabilisierung sind standardmäßig an und lassen sich unter Einstellungen > Bildschirm ausschalten. Kann der PC nicht beide Objektive decodieren, läuft die passende .lrv-Vorschau."
           }
         },
         {
@@ -200,7 +782,10 @@
             "zh": "新增「现代（Beta 版）」界面，播放栏的常用按钮可以自己选择和排列。在设置 → 显示 → 界面布局中切换，默认仍是经典版。",
             "zh_Hant": "新增「現代（Beta 版）」介面，播放列的常用按鈕可以自己選擇和排列。在設定 → 顯示 → 介面配置中切換，預設仍是經典版。",
             "en": "Added the Modern (Beta) layout, with playback buttons you can choose and arrange. Switch in Settings > Display > UI layout. Classic stays the default.",
-            "ja": "「モダン（ベータ版）」レイアウトを追加しました。再生バーのボタンを選んで並べ替えできます。設定 → 表示 → UI レイアウトで切り替えます。既定はクラシックのままです。"
+            "ja": "「モダン（ベータ版）」レイアウトを追加しました。再生バーのボタンを選んで並べ替えできます。設定 → 表示 → 画面レイアウトで切り替えます。既定はクラシックのままです。",
+            "es": "Nuevo diseño Moderno (Beta), con botones de reproducción que puedes elegir y ordenar. Se cambia en Ajustes > Pantalla > Diseño de la interfaz. El clásico sigue siendo el predeterminado.",
+            "ko": "모던(베타) 레이아웃을 추가했습니다. 재생 바의 버튼을 직접 고르고 배치할 수 있습니다. 설정 > 화면 > 인터페이스 레이아웃에서 바꿀 수 있으며, 기본값은 클래식입니다.",
+            "de": "Neues Layout „Modern (Beta)“ mit Wiedergabetasten, die du selbst auswählst und anordnest. Umschalten unter Einstellungen > Anzeige > Oberflächenlayout. Standard bleibt das klassische Layout."
           }
         },
         {
@@ -209,7 +794,10 @@
             "zh": "VR 影片可左右或上下翻转，每部影片单独记忆。左右翻转时自动交换两眼画面，也可以设成手柄快捷键。",
             "zh_Hant": "VR 影片可左右或上下翻轉，每部影片單獨記憶。左右翻轉時自動交換兩眼畫面，也可以設成手把快捷鍵。",
             "en": "VR videos can be mirrored horizontally or vertically, remembered per video. Horizontal mirroring swaps the eyes so depth stays correct. Both can be set as controller shortcuts.",
-            "ja": "VR 動画を左右または上下に反転でき、動画ごとに記憶します。左右反転では両目の映像を自動で入れ替えます。コントローラーのショートカットにも設定できます。"
+            "ja": "VR 動画を左右または上下に反転でき、動画ごとに記憶します。左右反転では両目の映像を自動で入れ替えます。コントローラーのショートカットにも設定できます。",
+            "es": "Los videos VR se pueden voltear en horizontal o en vertical, y se recuerda para cada video. Al voltear en horizontal se intercambian los ojos para que la profundidad sea correcta. Ambas acciones se pueden asignar al mando.",
+            "ko": "VR 동영상을 좌우 또는 상하로 뒤집을 수 있으며 동영상마다 기억합니다. 좌우로 뒤집으면 양쪽 눈의 화면을 바꿔 입체감을 유지합니다. 컨트롤러 단축키로도 지정할 수 있습니다.",
+            "de": "VR-Videos lassen sich horizontal oder vertikal spiegeln, gespeichert für jedes Video. Beim horizontalen Spiegeln werden die Augen getauscht, damit die Tiefe stimmt. Beides kann auf Controllertasten gelegt werden."
           }
         },
         {
@@ -218,16 +806,22 @@
             "zh": "3D 蓝光会优先选择立体正片，同一部影片的 2D 版和 3D 版可分别选择。修复部分光盘在开头、跳转和换段时卡住，以及 TrueHD、AC-3 声音异常的问题。",
             "zh_Hant": "3D 藍光會優先選擇立體正片，同一部影片的 2D 版和 3D 版可分別選擇。修正部分光碟在開頭、跳轉和換段時卡住，以及 TrueHD、AC-3 聲音異常的問題。",
             "en": "3D Blu-ray discs now start with the 3D feature, and the 2D and 3D versions of a film can be chosen separately. Fixed some discs stalling at the start, when seeking or between clips, and TrueHD and AC-3 sound faults.",
-            "ja": "3D ブルーレイは立体の本編を優先して再生し、同じ作品の 2D 版と 3D 版を個別に選べます。一部のディスクで再生開始時、シーク時、区間の切り替え時に止まる問題と、TrueHD・AC-3 の音声の不具合を修正しました。"
+            "ja": "3D ブルーレイは立体の本編を優先して再生し、同じ作品の 2D 版と 3D 版を個別に選べます。一部のディスクで再生開始時、シーク時、区間の切り替え時に止まる問題と、TrueHD・AC-3 の音声の不具合を修正しました。",
+            "es": "Los Blu-ray 3D empiezan ahora por la película en 3D, y las versiones 2D y 3D de una misma película se eligen por separado. Corregido: algunos discos se detenían al empezar, al saltar o entre segmentos, y el sonido TrueHD y AC-3 fallaba.",
+            "ko": "3D 블루레이는 3D 본편을 먼저 선택하며, 같은 영화의 2D 버전과 3D 버전을 따로 고를 수 있습니다. 일부 디스크가 시작할 때, 이동할 때, 구간이 바뀔 때 멈추던 문제와 TrueHD, AC-3 소리 문제를 수정했습니다.",
+            "de": "3D-Blu-rays starten jetzt mit dem 3D-Hauptfilm, und die 2D- und 3D-Fassung eines Films lassen sich getrennt wählen. Behoben: Manche Discs blieben am Anfang, beim Springen oder zwischen Abschnitten stehen, und TrueHD- und AC-3-Ton war gestört."
           }
         },
         {
           "id": "pcvr-headset-frame-rate",
           "text": {
             "zh": "头显里更流畅：播放和菜单偶尔掉帧的情况减少，2D 转 3D 和网页视频的帧率明显提高。",
-            "zh_Hant": "頭顯裡更流暢：播放和選單偶爾掉幀的情況減少，2D 轉 3D 和網頁影片的幀率明顯提高。",
+            "zh_Hant": "頭顯裡更流暢：播放和選單偶爾掉幀的情況減少，2D 轉 3D 和網頁影片的影格率明顯提高。",
             "en": "Smoother in the headset: fewer dropped frames during playback and in menus, and clearly higher frame rates for 2D to 3D and web videos.",
-            "ja": "ヘッドセットでの表示がより滑らかになりました。再生中やメニューでのコマ落ちが減り、2D→3D 変換と Web 動画のフレームレートが大きく向上しました。"
+            "ja": "ヘッドセットでの表示がより滑らかになりました。再生中やメニューでのコマ落ちが減り、2D→3D 変換と Web 動画のフレームレートが大きく向上しました。",
+            "es": "Más fluidez en el visor: menos saltos de fotogramas durante la reproducción y en los menús, y una frecuencia claramente mayor en 2D a 3D y en videos web.",
+            "ko": "헤드셋에서 더 부드럽습니다. 재생 중이나 메뉴에서 프레임이 끊기는 일이 줄었고, 2D→3D 변환과 웹 동영상의 프레임 속도가 크게 올랐습니다.",
+            "de": "Flüssiger im Headset: weniger Bildaussetzer bei der Wiedergabe und in den Menüs sowie deutlich höhere Bildraten bei 2D zu 3D und Webvideos."
           }
         },
         {
@@ -236,7 +830,10 @@
             "zh": "手动打开 2D 转 3D 时，立体画面从左向右展开，影片和图片都有效，可在设置中关闭。",
             "zh_Hant": "手動開啟 2D 轉 3D 時，立體畫面由左向右展開，影片和圖片都有效，可在設定中關閉。",
             "en": "When you turn on 2D to 3D yourself, the 3D picture sweeps in from left to right on videos and photos. It can be turned off in Settings.",
-            "ja": "2D→3D を手動でオンにすると、立体の映像が左から右へ広がります。動画と写真の両方で有効で、設定でオフにできます。"
+            "ja": "2D→3D を手動でオンにすると、立体の映像が左から右へ広がります。動画と写真の両方で有効で、設定でオフにできます。",
+            "es": "Al activar tú mismo 2D a 3D, la imagen 3D se despliega de izquierda a derecha, en videos y fotos. Se puede desactivar en los ajustes.",
+            "ko": "2D→3D 변환을 직접 켜면 입체 화면이 왼쪽에서 오른쪽으로 펼쳐집니다. 동영상과 사진 모두 적용되며 설정에서 끌 수 있습니다.",
+            "de": "Wenn du 2D zu 3D selbst einschaltest, breitet sich das 3D-Bild von links nach rechts aus, bei Videos und Fotos. In den Einstellungen abschaltbar."
           }
         },
         {
@@ -245,7 +842,10 @@
             "zh": "设置改为两级，播放、字幕、画质和图片面板改用标签页，更容易找到选项。",
             "zh_Hant": "設定改為兩級，播放、字幕、畫質和圖片面板改用分頁，更容易找到選項。",
             "en": "Settings are now two levels deep, and the playback, subtitle, picture quality and photo panels use tabs, so options are easier to find.",
-            "ja": "設定を 2 階層にし、再生、字幕、画質、写真のパネルをタブ化して、項目を見つけやすくしました。"
+            "ja": "設定を 2 階層にし、再生、字幕、画質、写真のパネルをタブ化して、項目を見つけやすくしました。",
+            "es": "Los ajustes tienen ahora dos niveles, y los paneles de reproducción, subtítulos, calidad de imagen y fotos usan pestañas para encontrar antes cada opción.",
+            "ko": "설정을 두 단계로 정리하고 재생, 자막, 화질, 이미지 패널에 탭을 넣어 옵션을 더 쉽게 찾을 수 있습니다.",
+            "de": "Die Einstellungen haben jetzt zwei Ebenen, und die Bereiche für Wiedergabe, Untertitel, Bildqualität und Fotos nutzen Tabs. So findest du Optionen schneller."
           }
         },
         {
@@ -254,25 +854,34 @@
             "zh": "从网页交给播放器的影片可以单独沿用上次的画质和补帧设置，默认关闭。",
             "zh_Hant": "從網頁交給播放器的影片可以單獨沿用上次的畫質和補幀設定，預設關閉。",
             "en": "Web videos opened in the player can keep the last picture quality and frame interpolation settings, separately from other films. Off by default.",
-            "ja": "Web ページからプレーヤーで開いた動画は、前回の画質とフレーム補間の設定を通常の動画とは別に引き継げます。既定はオフです。"
+            "ja": "Web ページからプレーヤーで開いた動画は、前回の画質とフレーム補間の設定を通常の動画とは別に引き継げます。既定はオフです。",
+            "es": "Los videos web abiertos en el reproductor pueden conservar los últimos ajustes de calidad de imagen e interpolación, aparte de los demás videos. Desactivado por defecto.",
+            "ko": "웹페이지에서 플레이어로 연 동영상은 마지막 화질과 프레임 보간 설정을 다른 동영상과 별도로 이어서 쓸 수 있습니다. 기본값은 꺼짐입니다.",
+            "de": "Im Player geöffnete Webvideos können die letzten Einstellungen für Bildqualität und Zwischenbilder übernehmen, getrennt von anderen Videos. Standardmäßig aus."
           }
         },
         {
           "id": "pcvr-share-subtitles",
           "text": {
             "zh": "字幕翻译可以为共享文件夹（SMB）、网盘和媒体服务器里的影片生成整片字幕，共享文件夹里的还能存到影片旁边。WebDAV 网盘可以按名字搜索当前文件夹。",
-            "zh_Hant": "字幕翻譯可以為共用資料夾（SMB）、網盤和媒體伺服器裡的影片產生整片字幕，共用資料夾裡的還能存到影片旁邊。WebDAV 網盤可以按名稱搜尋目前資料夾。",
+            "zh_Hant": "字幕翻譯可以為共用資料夾（SMB）、雲端硬碟和媒體伺服器裡的影片產生整片字幕，共用資料夾裡的還能存到影片旁邊。WebDAV 雲端硬碟可以按名稱搜尋目前資料夾。",
             "en": "Subtitle translation can now make subtitles for whole films in shared (SMB) folders, on cloud drives and on media servers, and save those of shared folders beside the film. WebDAV drives can be searched by name within the current folder.",
-            "ja": "字幕翻訳で、共有フォルダー（SMB）、クラウドドライブ、メディアサーバー内の動画にも全編の字幕を作成できます。共有フォルダーの字幕は動画と同じ場所に保存できます。WebDAV ドライブは現在のフォルダー内を名前で検索できます。"
+            "ja": "字幕翻訳で、共有フォルダー（SMB）、クラウドドライブ、メディアサーバー内の動画にも全編の字幕を作成できます。共有フォルダーの字幕は動画と同じ場所に保存できます。WebDAV ドライブは現在のフォルダー内を名前で検索できます。",
+            "es": "La traducción de subtítulos puede crear subtítulos completos para videos de carpetas compartidas (SMB), la nube y servidores multimedia, y guardar los de carpetas compartidas junto al video. En WebDAV se puede buscar por nombre en la carpeta actual.",
+            "ko": "자막 번역으로 공유 폴더(SMB), 클라우드, 미디어 서버의 동영상 전체 자막을 만들 수 있으며, 공유 폴더의 자막은 동영상 옆에 저장할 수 있습니다. WebDAV에서는 현재 폴더 안에서 이름으로 검색할 수 있습니다.",
+            "de": "Die Untertitelübersetzung erstellt jetzt vollständige Untertitel für Videos in Netzwerkordnern (SMB), der Cloud und auf Medienservern. Bei Netzwerkordnern lassen sie sich neben dem Video speichern. Auf WebDAV-Laufwerken kannst du im aktuellen Ordner nach Namen suchen."
           }
         },
         {
           "id": "pcvr-drive-fixes",
           "text": {
             "zh": "修复网盘中名字带斜杠的文件不显示的问题。115 网盘连接数受限时会自动等待重试，不再立刻报错。",
-            "zh_Hant": "修正網盤中名稱帶斜線的檔案不顯示的問題。115 網盤連線數受限時會自動等待重試，不再立刻報錯。",
+            "zh_Hant": "修正雲端硬碟中名稱帶斜線的檔案不顯示的問題。115 網盤連線數受限時會自動等待重試，不再立刻報錯。",
             "en": "Fixed files with slashes in their names missing from cloud drives. When 115 limits concurrent connections, the player now waits and tries again instead of reporting an error at once.",
-            "ja": "クラウドドライブで、名前にスラッシュを含むファイルが表示されない問題を修正しました。115 で接続数が制限されたときは、すぐにエラーにせず、待って再試行します。"
+            "ja": "クラウドドライブで、名前にスラッシュを含むファイルが表示されない問題を修正しました。115 で接続数が制限されたときは、すぐにエラーにせず、待って再試行します。",
+            "es": "Corregido: los archivos con barras en el nombre no aparecían en la nube. Cuando 115 limita las conexiones, el reproductor espera y vuelve a intentarlo en lugar de mostrar un error enseguida.",
+            "ko": "클라우드에서 이름에 슬래시가 있는 파일이 보이지 않던 문제를 수정했습니다. 115의 동시 연결 수가 제한되면 바로 오류를 내지 않고 기다렸다가 다시 시도합니다.",
+            "de": "Behoben: Dateien mit Schrägstrichen im Namen fehlten in der Cloud. Begrenzt 115 die Verbindungen, wartet der Player jetzt und versucht es erneut, statt sofort einen Fehler zu melden."
           }
         }
       ]
@@ -284,7 +893,10 @@
         "zh": "3D 影片、网页视频、图片与立体大小",
         "zh_Hant": "3D 影片、網頁影片、圖片與立體大小",
         "en": "3D films, web video, pictures and stereo size",
-        "ja": "3D 動画、Web 動画、画像、立体サイズ"
+        "ja": "3D 動画、Web 動画、画像、立体サイズ",
+        "es": "Películas 3D, videos web, imágenes y tamaño estereoscópico",
+        "ko": "3D 영화, 웹 동영상, 사진 및 입체 크기",
+        "de": "3D-Filme, Webvideos, Bilder und Stereogröße"
       },
       "items": [
         {
@@ -293,7 +905,10 @@
             "zh": "可播放未加密的 3D 蓝光 ISO 和文件夹、索尼 3D 摄像机的 MTS、iPhone 空间视频和 FS3D 影片，自动按左右 3D 显示。电脑跟不上时会改为 2D 继续播放。",
             "zh_Hant": "可播放未加密的 3D 藍光 ISO 和資料夾、Sony 3D 攝影機的 MTS、iPhone 空間影片和 FS3D 影片，自動以左右 3D 顯示。電腦跟不上時會改為 2D 繼續播放。",
             "en": "Play unencrypted 3D Blu-ray images and folders, MTS files from Sony 3D camcorders, iPhone spatial videos and FS3D films in 3D automatically. If the PC cannot keep up, the film continues in 2D.",
-            "ja": "暗号化されていない 3D ブルーレイの ISO とフォルダー、ソニー製 3D ビデオカメラの MTS、iPhone の空間ビデオ、FS3D 動画を自動で 3D 再生できます。PC の処理が追いつかないときは 2D で再生を続けます。"
+            "ja": "暗号化されていない 3D ブルーレイの ISO とフォルダー、ソニー製 3D ビデオカメラの MTS、iPhone の空間ビデオ、FS3D 動画を自動で 3D 再生できます。PC の処理が追いつかないときは 2D で再生を続けます。",
+            "es": "Reproduce en 3D automáticamente imágenes y carpetas de Blu-ray 3D sin cifrar, archivos MTS de videocámaras 3D de Sony, videos espaciales de iPhone y películas FS3D. Si el PC no da abasto, la película sigue en 2D.",
+            "ko": "암호화되지 않은 3D 블루레이 ISO와 폴더, 소니 3D 캠코더의 MTS, iPhone 공간 동영상, FS3D 영화를 자동으로 3D로 재생합니다. PC가 따라가지 못하면 2D로 바꿔 계속 재생합니다.",
+            "de": "Unverschlüsselte 3D-Blu-ray-Abbilder und -Ordner, MTS-Dateien von 3D-Camcordern von Sony, räumliche iPhone-Videos und FS3D-Filme laufen automatisch in 3D. Kommt der PC nicht mit, geht es in 2D weiter."
           }
         },
         {
@@ -302,7 +917,10 @@
             "zh": "网页浏览器新增「播放 Beta」，支持 B 站、TED、TikTok、Instagram 等网站，网页视频开始播放后可交给播放器观看，返回时回到原网页。",
             "zh_Hant": "網頁瀏覽器新增「播放 Beta」，支援 B 站、TED、TikTok、Instagram 等網站，網頁影片開始播放後可交給播放器觀看，返回時回到原網頁。",
             "en": "Added Play Beta to the web browser for sites including Bilibili, TED, TikTok and Instagram. Once a web video is playing, open it in the player, then return to the same page.",
-            "ja": "ウェブブラウザーに「再生 Beta」を追加しました。Bilibili、TED、TikTok、Instagram などで再生中の動画をプレーヤーで開き、戻ると元のページに戻ります。"
+            "ja": "ウェブブラウザーに「再生（Beta）」を追加しました。Bilibili、TED、TikTok、Instagram などで再生中の動画をプレーヤーで開き、戻ると元のページに戻ります。",
+            "es": "El navegador web añade «Reproducir (Beta)» para sitios como Bilibili, TED, TikTok e Instagram. Cuando el video web esté en marcha, ábrelo en el reproductor; al volver, regresas a la misma página.",
+            "ko": "웹 브라우저에 \"재생(베타)\"을 추가했습니다. Bilibili, TED, TikTok, Instagram 등을 지원합니다. 웹 동영상이 재생되기 시작하면 플레이어로 열 수 있고, 돌아가면 원래 페이지로 복귀합니다.",
+            "de": "Der Webbrowser bietet jetzt „Abspielen (Beta)“ für Websites wie Bilibili, TED, TikTok und Instagram. Sobald ein Webvideo läuft, öffnest du es im Player und kehrst danach zur selben Seite zurück."
           }
         },
         {
@@ -311,7 +929,10 @@
             "zh": "YouTube 等网站的视频可点「用内置播放器打开」，也可以在「视频网址」中粘贴地址播放。",
             "zh_Hant": "YouTube 等網站的影片可點「用內建播放器開啟」，也可以在「影片網址」中貼上網址播放。",
             "en": "Videos on YouTube and other sites can be opened in the built-in player from the page, or by pasting their address in Video URL.",
-            "ja": "YouTube などの動画は、ページから内蔵プレーヤーで開けるほか、「動画のURL」にアドレスを貼り付けて再生できます。"
+            "ja": "YouTube などの動画は、ページから内蔵プレーヤーで開けるほか、「動画のURL」にアドレスを貼り付けて再生できます。",
+            "es": "Los videos de YouTube y otros sitios se pueden abrir en el reproductor integrado desde la página o pegando su dirección en la opción de URL del video.",
+            "ko": "YouTube 등의 동영상을 웹페이지에서 내장 플레이어로 열거나, 동영상 URL에 주소를 붙여 넣어 재생할 수 있습니다.",
+            "de": "Videos von YouTube und anderen Websites lassen sich direkt von der Seite im integrierten Player öffnen oder über ihre eingefügte Adresse als Video-URL."
           }
         },
         {
@@ -320,7 +941,10 @@
             "zh": "自动 3D 和 AI 抠像更贴合当前画面，减少人物移动时的拖影。「Alpha 模型尺寸」可在 256 到 512 之间选择。",
             "zh_Hant": "自動 3D 和 AI 去背更貼合目前畫面，減少人物移動時的拖影。「Alpha 模型尺寸」可在 256 到 512 之間選擇。",
             "en": "Automatic 3D and AI matting follow the picture more closely, with less trailing when people move. Alpha model size can be set from 256 to 512.",
-            "ja": "自動 3D と AI 切り抜きが映像により正確に追従し、人物が動いたときの残像を減らしました。「Alpha モデルサイズ」は 256 から 512 まで選べます。"
+            "ja": "自動 3D と AI 切り抜きが映像により正確に追従し、人物が動いたときの残像を減らしました。「Alpha モデルサイズ」は 256 から 512 まで選べます。",
+            "es": "El 3D automático y el recorte con IA siguen mejor la imagen, con menos estela cuando las personas se mueven. El tamaño del modelo de recorte se puede ajustar entre 256 y 512.",
+            "ko": "자동 3D와 AI 인물 분리가 현재 화면을 더 정확히 따라가 사람이 움직일 때 잔상이 줄었습니다. 인물 분리 모델 크기를 256에서 512까지 선택할 수 있습니다.",
+            "de": "Automatisches 3D und die KI-Freistellung folgen dem Bild genauer, mit weniger Nachziehen bei Bewegungen. Die Größe des Freistellungsmodells ist von 256 bis 512 wählbar."
           }
         },
         {
@@ -329,7 +953,10 @@
             "zh": "画质模式新增补帧和 Anime4K。网页也可以使用锐化、降噪和调色。",
             "zh_Hant": "畫質模式新增補幀和 Anime4K。網頁也可以使用銳化、降噪和調色。",
             "en": "Picture quality mode adds frame interpolation and Anime4K. Web pages can also be sharpened, denoised and colour adjusted.",
-            "ja": "画質モードにフレーム補間と Anime4K を追加しました。Web ページでもシャープネス、ノイズ除去、色調整を使えます。"
+            "ja": "画質モードにフレーム補間と Anime4K を追加しました。Web ページでもシャープネス、ノイズ除去、色調整を使えます。",
+            "es": "El modo de calidad de imagen añade interpolación de fotogramas y Anime4K. Las páginas web también admiten nitidez, reducción de ruido y ajustes de color.",
+            "ko": "화질 모드에 프레임 보간과 Anime4K를 추가했습니다. 웹페이지에서도 선명도, 노이즈 제거, 색상 조정을 사용할 수 있습니다.",
+            "de": "Der Bildqualitätsmodus bietet jetzt Zwischenbildberechnung und Anime4K. Auch Webseiten lassen sich schärfen, entrauschen und farblich anpassen."
           }
         },
         {
@@ -338,7 +965,10 @@
             "zh": "可打开 GIF、APNG、动态 WebP、AVIF、RAW 和 HEIC 图片。支持从照片中抠出人像、把 360° 全景图转成 3D、查看空间照片的左右眼画面，以及把照片转成高斯模型。",
             "zh_Hant": "可開啟 GIF、APNG、動態 WebP、AVIF、RAW 和 HEIC 圖片。支援從照片中擷取人像、把 360° 全景圖轉成 3D、檢視空間照片的左右眼畫面，以及把照片轉成高斯模型。",
             "en": "Open GIF, APNG, animated WebP, AVIF, RAW and HEIC pictures. Cut people out of photos, turn 360° panoramas 3D, view both eyes of spatial photos, and turn a photo into a Gaussian model.",
-            "ja": "GIF、APNG、アニメーション WebP、AVIF、RAW、HEIC の画像を開けます。写真からの人物の切り抜き、360° パノラマの 3D 化、空間写真の両眼表示、写真のガウシアンモデル化に対応しました。"
+            "ja": "GIF、APNG、アニメーション WebP、AVIF、RAW、HEIC の画像を開けます。写真からの人物の切り抜き、360° パノラマの 3D 化、空間写真の両眼表示、写真のガウシアンモデル化に対応しました。",
+            "es": "Abre imágenes GIF, APNG, WebP animado, AVIF, RAW y HEIC. Recorta personas en fotos, convierte panorámicas de 360° a 3D, ve ambos ojos de las fotos espaciales y convierte una foto en un modelo gaussiano.",
+            "ko": "GIF, APNG, 움직이는 WebP, AVIF, RAW, HEIC 이미지를 열 수 있습니다. 사진에서 인물을 분리하고, 360° 파노라마를 3D로 변환하고, 공간 사진을 양쪽 눈으로 보고, 사진을 가우시안 모델로 만들 수 있습니다.",
+            "de": "Öffnet GIF, APNG, animiertes WebP, AVIF, RAW und HEIC. Du kannst Personen aus Fotos freistellen, 360°-Panoramen in 3D umwandeln, räumliche Fotos mit beiden Augen ansehen und aus einem Foto ein Gauß-Modell machen."
           }
         },
         {
@@ -347,7 +977,10 @@
             "zh": "可阅读 PDF。漫画支持识别、翻译和朗读气泡中的文字。",
             "zh_Hant": "可閱讀 PDF。漫畫支援辨識、翻譯和朗讀對話框中的文字。",
             "en": "Read PDF files. Text in comic bubbles can be recognised, translated and read aloud.",
-            "ja": "PDF を読めるようになりました。漫画の吹き出しの文字を認識し、翻訳や読み上げができます。"
+            "ja": "PDF を読めるようになりました。漫画の吹き出しの文字を認識し、翻訳や読み上げができます。",
+            "es": "Lee archivos PDF. En los cómics se puede reconocer, traducir y leer en voz alta el texto de los globos.",
+            "ko": "PDF를 읽을 수 있습니다. 만화 말풍선의 글자를 인식해 번역하고 소리 내어 읽을 수 있습니다.",
+            "de": "PDF-Dateien lassen sich lesen. Bei Comics kann der Text in Sprechblasen erkannt, übersetzt und vorgelesen werden."
           }
         },
         {
@@ -356,7 +989,10 @@
             "zh": "可用自己的录音或影片中的片段克隆音色，用来朗读字幕、书籍和漫画。录音和音色只保存在这台电脑。",
             "zh_Hant": "可用自己的錄音或影片中的片段克隆音色，用來朗讀字幕、書籍和漫畫。錄音和音色只儲存在這台電腦。",
             "en": "Clone a voice from your own recording or a clip of a film, and have it read subtitles, books and comics. Recordings and voices stay on this PC.",
-            "ja": "自分の録音や動画の一部から音色を複製し、字幕、本、漫画の読み上げに使えます。録音と音色はこの PC だけに保存されます。"
+            "ja": "自分の録音や動画の一部から音色を複製し、字幕、本、漫画の読み上げに使えます。録音と音色はこの PC だけに保存されます。",
+            "es": "Clona una voz a partir de tu grabación o de un fragmento de un video para que lea subtítulos, libros y cómics. Las grabaciones y las voces se quedan en este PC.",
+            "ko": "직접 녹음한 소리나 동영상의 일부로 음색을 복제해 자막, 책, 만화를 읽게 할 수 있습니다. 녹음과 음색은 이 PC에만 저장됩니다.",
+            "de": "Klone eine Stimme aus deiner eigenen Aufnahme oder einem Videoausschnitt und lass sie Untertitel, Bücher und Comics vorlesen. Aufnahmen und Stimmen bleiben auf diesem PC."
           }
         },
         {
@@ -365,7 +1001,10 @@
             "zh": "可在线搜索字幕，并保存到影片所在的文件夹。",
             "zh_Hant": "可線上搜尋字幕，並儲存到影片所在的資料夾。",
             "en": "Search for subtitles online and save them next to the film.",
-            "ja": "字幕をオンラインで検索し、動画と同じフォルダーに保存できます。"
+            "ja": "字幕をオンラインで検索し、動画と同じフォルダーに保存できます。",
+            "es": "Busca subtítulos en línea y guárdalos junto al video.",
+            "ko": "온라인에서 자막을 검색해 동영상이 있는 폴더에 저장할 수 있습니다.",
+            "de": "Untertitel lassen sich online suchen und neben dem Video speichern."
           }
         },
         {
@@ -374,7 +1013,10 @@
             "zh": "本地媒体库新增媒体服务器模式，识别影片和剧集，用海报浏览。",
             "zh_Hant": "本機媒體庫新增媒體伺服器模式，辨識影片和影集，用海報瀏覽。",
             "en": "The local media library adds a media server view that recognises films and series and shows them as posters.",
-            "ja": "ローカルメディアライブラリにメディアサーバー表示を追加しました。映画とドラマを認識し、ポスターで閲覧できます。"
+            "ja": "ローカルメディアライブラリにメディアサーバー表示を追加しました。映画とドラマを認識し、ポスターで閲覧できます。",
+            "es": "La biblioteca local añade una vista de servidor multimedia que reconoce películas y series y las muestra con sus carátulas.",
+            "ko": "로컬 미디어 라이브러리에 미디어 서버 보기를 추가했습니다. 영화와 시리즈를 인식해 포스터로 보여 줍니다.",
+            "de": "Die lokale Mediathek hat jetzt eine Medienserver-Ansicht, die Filme und Serien erkennt und mit Postern anzeigt."
           }
         },
         {
@@ -383,7 +1025,10 @@
             "zh": "网络影片断线后自动重连，电脑休眠后可接着播放。杜比视界 Profile 5 影片显示正常颜色。影片打不开时会写明原因。",
             "zh_Hant": "網路影片斷線後自動重新連線，電腦休眠後可接著播放。杜比視界 Profile 5 影片顯示正常顏色。影片打不開時會寫明原因。",
             "en": "Network films reconnect after an interruption and continue after the PC sleeps. Dolby Vision Profile 5 films show their proper colours. When a film cannot be opened, the reason is shown.",
-            "ja": "ネットワーク上の動画は切断後に自動で再接続し、PC のスリープ後も続きから再生できます。Dolby Vision Profile 5 の動画を正しい色で表示します。動画を開けないときは理由を表示します。"
+            "ja": "ネットワーク上の動画は切断後に自動で再接続し、PC のスリープ後も続きから再生できます。Dolby Vision Profile 5 の動画を正しい色で表示します。動画を開けないときは理由を表示します。",
+            "es": "Los videos en red se reconectan tras un corte y continúan después de que el PC salga de la suspensión. Las películas Dolby Vision Profile 5 muestran sus colores correctos. Si un video no se puede abrir, se indica el motivo.",
+            "ko": "네트워크 동영상이 끊기면 자동으로 다시 연결하고, PC가 절전 모드에서 깨어난 뒤에도 이어서 재생합니다. Dolby Vision Profile 5 영화의 색이 올바르게 표시됩니다. 동영상을 열 수 없으면 이유를 알려 줍니다.",
+            "de": "Netzwerkvideos verbinden sich nach einer Unterbrechung neu und laufen auch nach dem Ruhezustand des PCs weiter. Filme mit Dolby Vision Profile 5 zeigen die richtigen Farben. Lässt sich ein Video nicht öffnen, wird der Grund genannt."
           }
         },
         {
@@ -392,7 +1037,10 @@
             "zh": "双目 VR180 和鱼眼影片可调整「立体大小」，每部影片单独记忆。默认按住右握持键并左右推摇杆，也可以自定义快捷键。",
             "zh_Hant": "雙目 VR180 和魚眼影片可調整「立體大小」，每部影片單獨記憶。預設按住右握持鍵並左右推搖桿，也可以自訂快捷鍵。",
             "en": "Adjust Stereo size for binocular VR180 and fisheye videos. Each video keeps its own value. Hold the right grip and move the stick left or right, or assign your own shortcut.",
-            "ja": "両眼 VR180 と魚眼動画で「立体サイズ」を調整できます。値は動画ごとに保存されます。既定では右グリップを押しながらスティックを左右に倒します。ショートカットの割り当ても可能です。"
+            "ja": "両眼 VR180 と魚眼動画で「立体サイズ」を調整できます。値は動画ごとに保存されます。既定では右グリップを押しながらスティックを左右に倒します。ショートカットの割り当ても可能です。",
+            "es": "Ajusta el tamaño estereoscópico de los videos VR180 y ojo de pez binoculares; cada video guarda su valor. Mantén el agarre derecho y mueve el joystick a izquierda o derecha, o asigna tu propio atajo.",
+            "ko": "양안 VR180과 어안 동영상의 입체 크기를 조절할 수 있으며 동영상마다 기억합니다. 기본 조작은 오른쪽 그립을 누른 채 스틱을 좌우로 미는 것이며, 단축키를 직접 지정할 수도 있습니다.",
+            "de": "Für binokulare VR180- und Fischaugenvideos lässt sich die Stereogröße einstellen, gespeichert pro Video. Halte den rechten Grip und bewege den Stick nach links oder rechts, oder lege ein eigenes Kürzel fest."
           }
         },
         {
@@ -401,7 +1049,10 @@
             "zh": "本地媒体库首次打开时自动扫描视频、音乐、图片和下载等常用文件夹，再次进入时自动更新，并支持筛选、排序和多选。",
             "zh_Hant": "本機媒體庫首次開啟時自動掃描影片、音樂、圖片和下載等常用資料夾，再次進入時自動更新，並支援篩選、排序和多選。",
             "en": "The local media library scans common folders such as Videos, Music, Pictures and Downloads on first use and updates itself when you return. Filter, sort and select multiple items.",
-            "ja": "ローカルメディアライブラリは、初回にビデオ、ミュージック、ピクチャ、ダウンロードなどのフォルダーを自動でスキャンし、次回以降は自動で更新します。絞り込み、並べ替え、複数選択に対応します。"
+            "ja": "ローカルメディアライブラリは、初回にビデオ、ミュージック、ピクチャ、ダウンロードなどのフォルダーを自動でスキャンし、次回以降は自動で更新します。絞り込み、並べ替え、複数選択に対応します。",
+            "es": "La biblioteca local analiza carpetas habituales como Videos, Música, Imágenes y Descargas la primera vez y se actualiza al volver. Permite filtrar, ordenar y seleccionar varios elementos.",
+            "ko": "로컬 미디어 라이브러리를 처음 열면 동영상, 음악, 사진, 다운로드 같은 폴더를 자동으로 검색하고, 다시 들어올 때마다 업데이트합니다. 필터, 정렬, 여러 항목 선택을 지원합니다.",
+            "de": "Die lokale Mediathek durchsucht beim ersten Öffnen übliche Ordner wie Videos, Musik, Bilder und Downloads und aktualisiert sich bei jeder Rückkehr. Filtern, Sortieren und Mehrfachauswahl sind möglich."
           }
         },
         {
@@ -410,7 +1061,10 @@
             "zh": "在本机删除影片和文件时移到 Windows 回收站。",
             "zh_Hant": "在本機刪除影片和檔案時移至 Windows 資源回收筒。",
             "en": "Files deleted from this PC now go to the Windows Recycle Bin.",
-            "ja": "この PC で削除したファイルは Windows のごみ箱に移動します。"
+            "ja": "この PC で削除したファイルは Windows のごみ箱に移動します。",
+            "es": "Los archivos eliminados en este PC van ahora a la Papelera de reciclaje de Windows.",
+            "ko": "이 PC에서 삭제한 파일은 이제 Windows 휴지통으로 이동합니다.",
+            "de": "Auf diesem PC gelöschte Dateien landen jetzt im Windows-Papierkorb."
           }
         },
         {
@@ -419,7 +1073,10 @@
             "zh": "拖动进度时尽量保持自动 3D 和 AI 抠像，减少画面闪回平面。",
             "zh_Hant": "拖曳進度時盡量保持自動 3D 和 AI 去背，減少畫面閃回平面。",
             "en": "Auto 3D and AI matting are held while you seek, so the picture flashes flat less often.",
-            "ja": "シーク中も自動 3D と AI 切り抜きをできるだけ維持し、映像が一瞬平面に戻る現象を減らしました。"
+            "ja": "シーク中も自動 3D と AI 切り抜きをできるだけ維持し、映像が一瞬平面に戻る現象を減らしました。",
+            "es": "El 3D automático y el recorte con IA se mantienen al desplazarte por el video, así la imagen pasa menos veces a plana.",
+            "ko": "재생 위치를 옮길 때 자동 3D와 AI 인물 분리를 유지해, 화면이 잠깐 평면으로 돌아가는 일이 줄었습니다.",
+            "de": "Automatisches 3D und KI-Freistellung bleiben beim Springen erhalten, sodass das Bild seltener kurz flach wird."
           }
         },
         {
@@ -428,7 +1085,10 @@
             "zh": "设置 → 常规 → 反馈问题可以把诊断日志上传给开发者，得到一个编号用于反馈。播放失败时也可以一键发送。",
             "zh_Hant": "設定 → 一般 → 回報問題可以將診斷日誌上傳給開發者，取得一組編號用於回報。播放失敗時也可以一鍵傳送。",
             "en": "Send the diagnostic log to the developer from Settings → General → Report a problem and get a code to quote. A failed playback offers the same in one tap.",
-            "ja": "設定 → 一般 → 問題を報告から診断ログを開発者に送信し、問い合わせ用のコードを受け取れます。再生に失敗したときもワンタップで送信できます。"
+            "ja": "設定 → 一般 → 問題を報告から診断ログを開発者に送信し、問い合わせ用のコードを受け取れます。再生に失敗したときもワンタップで送信できます。",
+            "es": "En Ajustes puedes enviar el registro de diagnóstico al desarrollador al informar de un problema y recibir un código para citarlo. Si falla una reproducción, también se puede enviar con un solo toque.",
+            "ko": "설정의 문제 신고에서 진단 로그를 개발자에게 보내고 문의할 때 쓸 번호를 받을 수 있습니다. 재생에 실패했을 때도 한 번에 보낼 수 있습니다.",
+            "de": "In den Einstellungen kannst du beim Melden eines Problems das Diagnoseprotokoll an den Entwickler senden und erhältst einen Code dafür. Nach einer fehlgeschlagenen Wiedergabe geht das mit einem Tippen."
           }
         },
         {
@@ -437,7 +1097,10 @@
             "zh": "改善网页稳定性，单个页面卡住或崩溃时不影响播放器和其他页面。网页附件可保存到下载文件夹。",
             "zh_Hant": "改善網頁穩定性，單一頁面卡住或當機時不影響播放器和其他頁面。網頁附件可儲存到下載資料夾。",
             "en": "A page that hangs or crashes no longer affects the player or other pages. Web attachments can be saved to Downloads.",
-            "ja": "ページが応答しなくなったりクラッシュしたりしても、プレーヤーや他のページに影響しなくなりました。Web の添付ファイルをダウンロードフォルダーに保存できます。"
+            "ja": "ページが応答しなくなったりクラッシュしたりしても、プレーヤーや他のページに影響しなくなりました。Web の添付ファイルをダウンロードフォルダーに保存できます。",
+            "es": "Una página que se bloquea o falla ya no afecta al reproductor ni a las demás páginas. Los archivos adjuntos de la web se pueden guardar en Descargas.",
+            "ko": "웹페이지 하나가 멈추거나 비정상 종료되어도 플레이어와 다른 페이지에 영향을 주지 않습니다. 웹 첨부 파일을 다운로드 폴더에 저장할 수 있습니다.",
+            "de": "Eine hängende oder abgestürzte Webseite beeinträchtigt den Player und andere Seiten nicht mehr. Anhänge aus dem Web lassen sich im Download-Ordner speichern."
           }
         },
         {
@@ -446,7 +1109,10 @@
             "zh": "魔法阁楼和圣诞小屋可倾斜视角，方便躺着观影。",
             "zh_Hant": "魔法閣樓和聖誕小屋可傾斜視角，方便躺著觀影。",
             "en": "Tilt the view in the Wizard's Attic and Christmas Cabin for watching while lying down.",
-            "ja": "魔法使いの屋根裏とクリスマスの山小屋で視点を傾けられるようになり、横になって視聴しやすくなりました。"
+            "ja": "魔法使いの屋根裏とクリスマスの山小屋で視点を傾けられるようになり、横になって視聴しやすくなりました。",
+            "es": "En el ático del mago y la cabaña navideña se puede inclinar la vista para ver videos tumbado.",
+            "ko": "마법사의 다락방과 크리스마스 오두막에서 시점을 기울일 수 있어 누워서 보기 편합니다.",
+            "de": "Auf dem Zauberer-Dachboden und in der Weihnachtshütte lässt sich die Ansicht neigen, um im Liegen zu schauen."
           }
         },
         {
@@ -455,7 +1121,10 @@
             "zh": "开启头显跟随后，网页、画中画、投屏小窗和电脑串流画面会随头部移动和倾斜。",
             "zh_Hant": "開啟頭顯跟隨後，網頁、子母畫面、投放小視窗和電腦串流畫面會隨頭部移動和傾斜。",
             "en": "With headset follow on, web pages, picture-in-picture, cast windows and PC streams follow your head as it moves and tilts.",
-            "ja": "ヘッドセット追従を有効にすると、Web、ピクチャー イン ピクチャー、キャストの小窓、PC ストリーミングの画面が頭の動きと傾きに追従します。"
+            "ja": "ヘッドセット追従を有効にすると、Web、ピクチャー イン ピクチャー、キャストの小窓、PC ストリーミングの画面が頭の動きと傾きに追従します。",
+            "es": "Con el seguimiento del visor activado, las páginas web, la imagen en imagen, las ventanas de transmisión y el streaming del PC siguen los movimientos y la inclinación de la cabeza.",
+            "ko": "헤드셋 따라가기를 켜면 웹페이지, PIP, 화면 전송 창, PC 스트리밍 화면이 머리의 움직임과 기울기를 따라갑니다.",
+            "de": "Bei eingeschaltetem Headset-Folgen bewegen und neigen sich Webseiten, Bild-in-Bild, Streaming-Fenster und PC-Streams mit deinem Kopf."
           }
         },
         {
@@ -464,7 +1133,10 @@
             "zh": "可将「添加书签」设为手柄快捷键。电脑串流时，摇杆左右发送方向键，按下发送空格，上下可选滚轮或方向键。",
             "zh_Hant": "可將「新增書籤」設為控制器快捷鍵。電腦串流時，搖桿左右傳送方向鍵，按下傳送空白鍵，上下可選滾輪或方向鍵。",
             "en": "Assign Add bookmark to a controller button. While streaming a PC, move the stick left or right for arrow keys, press it for Space, and choose the wheel or arrow keys for up and down.",
-            "ja": "「ブックマークを追加」をコントローラーに割り当てられます。PC ストリーミングでは、スティックの左右で方向キー、押し込みでスペースを送信し、上下はホイールか方向キーを選べます。"
+            "ja": "「ブックマークを追加」をコントローラーに割り当てられます。PC ストリーミングでは、スティックの左右で方向キー、押し込みでスペースを送信し、上下はホイールか方向キーを選べます。",
+            "es": "Puedes asignar «Añadir marcador» a un botón del mando. En el streaming del PC, mueve el joystick a los lados para las flechas y púlsalo para la barra espaciadora; arriba y abajo pueden ser la rueda o las flechas.",
+            "ko": "북마크 추가를 컨트롤러 버튼에 지정할 수 있습니다. PC 스트리밍 중에는 스틱을 좌우로 밀면 방향키, 누르면 스페이스바가 입력되며, 위아래는 휠이나 방향키 중에서 고를 수 있습니다.",
+            "de": "Das Hinzufügen eines Lesezeichens lässt sich auf eine Controllertaste legen. Beim PC-Streaming sendet der Stick nach links und rechts die Pfeiltasten und beim Drücken die Leertaste. Für oben und unten wählst du Mausrad oder Pfeiltasten."
           }
         },
         {
@@ -473,7 +1145,10 @@
             "zh": "3D 场景中的物体不再遮挡菜单和网页窗口。",
             "zh_Hant": "3D 場景中的物體不再遮擋選單和網頁視窗。",
             "en": "Objects in 3D environments no longer hide menus and web windows.",
-            "ja": "3D シーン内の物体がメニューや Web ウィンドウを隠さなくなりました。"
+            "ja": "3D シーン内の物体がメニューや Web ウィンドウを隠さなくなりました。",
+            "es": "Los objetos de los entornos 3D ya no tapan los menús ni las ventanas web.",
+            "ko": "3D 공간의 물체가 더 이상 메뉴와 웹 창을 가리지 않습니다.",
+            "de": "Objekte in 3D-Umgebungen verdecken Menüs und Webfenster nicht mehr."
           }
         }
       ]
@@ -485,7 +1160,10 @@
         "zh": "Windows PCVR 内测版",
         "zh_Hant": "Windows PCVR 內測版",
         "en": "Windows PCVR preview",
-        "ja": "Windows PCVR テスト版"
+        "ja": "Windows PCVR テスト版",
+        "es": "Versión preliminar de PCVR para Windows",
+        "ko": "Windows PCVR 미리 보기",
+        "de": "PCVR-Vorschau für Windows"
       },
       "items": [
         {
@@ -494,7 +1172,10 @@
             "zh": "影片可用 AI 抠像、绿幕或蓝幕抠像。平面单目影片和照片可开启自动 3D。AI 抠像和深度转换优先用 DirectML，无法启用时改用 CPU，速度取决于电脑配置。",
             "zh_Hant": "影片可使用 AI 去背、綠幕或藍幕去背。平面單眼影片和相片可開啟自動 3D。AI 去背和深度轉換優先使用 DirectML，無法啟用時改用 CPU，速度依電腦配備而異。",
             "en": "Use AI matting or a green or blue screen for videos. Try Auto 3D on flat, mono videos and photos. AI matting and depth use DirectML when available and fall back to the CPU. Speed varies by PC.",
-            "ja": "動画で AI 切り抜きや緑・青のクロマキーを利用できます。平面の 2D 動画と写真は自動 3D に対応します。AI 切り抜きと奥行き変換は DirectML を優先し、使えない場合は CPU で処理します。速度は PC の性能によって異なります。"
+            "ja": "動画で AI 切り抜きや緑・青のクロマキーを利用できます。平面の 2D 動画と写真は自動 3D に対応します。AI 切り抜きと奥行き変換は DirectML を優先し、使えない場合は CPU で処理します。速度は PC の性能によって異なります。",
+            "es": "Recorta personas en videos con IA o con pantalla verde o azul. Prueba el 3D automático en videos y fotos planos sin 3D. El recorte con IA y la profundidad usan DirectML si está disponible y, si no, la CPU. La velocidad depende del PC.",
+            "ko": "동영상에서 AI 인물 분리나 그린스크린, 블루스크린을 사용할 수 있습니다. 평면 단안 동영상과 사진에는 자동 3D를 켤 수 있습니다. AI 인물 분리와 깊이 변환은 DirectML을 우선 사용하고, 사용할 수 없으면 CPU로 처리합니다. 속도는 PC 사양에 따라 다릅니다.",
+            "de": "Personen in Videos lassen sich per KI oder mit Green- oder Bluescreen freistellen. Für flache Mono-Videos und Fotos gibt es automatisches 3D. KI-Freistellung und Tiefe nutzen DirectML, sofern verfügbar, sonst die CPU. Das Tempo hängt vom PC ab."
           }
         },
         {
@@ -503,7 +1184,10 @@
             "zh": "在字幕中开启实时听译。内置 Moonshine 可离线识别普通话、日语和英语。也可以下载 SenseVoice。选择翻译语言后，识别出的文字会发给翻译服务。",
             "zh_Hant": "在字幕中開啟即時聽譯。內建 Moonshine 可離線辨識國語、日語和英語。也可以下載 SenseVoice。選擇翻譯語言後，辨識的文字會傳給翻譯服務。",
             "en": "Enable live captions under Subtitles. The built-in Moonshine model recognizes Mandarin, Japanese and English offline. SenseVoice is an optional download. Choosing a translation language sends recognized text to the translation service.",
-            "ja": "字幕でリアルタイム文字起こしを有効にできます。内蔵の Moonshine は中国語（標準語）、日本語、英語をオフラインで認識します。SenseVoice もダウンロードできます。翻訳言語を選ぶと、認識した文章が翻訳サービスに送信されます。"
+            "ja": "字幕でリアルタイム文字起こしを有効にできます。内蔵の Moonshine は中国語（標準語）、日本語、英語をオフラインで認識します。SenseVoice もダウンロードできます。翻訳言語を選ぶと、認識した文章が翻訳サービスに送信されます。",
+            "es": "Activa los subtítulos en vivo en el panel de subtítulos. El modelo integrado Moonshine reconoce mandarín, japonés e inglés sin conexión; SenseVoice es una descarga opcional. Si eliges un idioma de traducción, el texto reconocido se envía al servicio de traducción.",
+            "ko": "자막에서 실시간 자막을 켤 수 있습니다. 내장된 Moonshine은 중국어(표준어), 일본어, 영어를 오프라인으로 인식하며, SenseVoice를 따로 내려받을 수도 있습니다. 번역 언어를 선택하면 인식된 글이 번역 서비스로 전송됩니다.",
+            "de": "Live-Untertitel schaltest du unter Untertitel ein. Das integrierte Moonshine-Modell erkennt Mandarin, Japanisch und Englisch offline, SenseVoice ist ein optionaler Download. Wählst du eine Übersetzungssprache, wird der erkannte Text an den Übersetzungsdienst gesendet."
           }
         },
         {
@@ -512,7 +1196,10 @@
             "zh": "可同时显示两条文字字幕，分别调整延迟。",
             "zh_Hant": "可同時顯示兩條文字字幕，分別調整延遲。",
             "en": "Show two text subtitle tracks at once and adjust each delay separately.",
-            "ja": "テキスト字幕を 2 つ同時に表示し、それぞれのタイミングを調整できます。"
+            "ja": "テキスト字幕を 2 つ同時に表示し、それぞれのタイミングを調整できます。",
+            "es": "Muestra dos pistas de subtítulos de texto a la vez y ajusta el retraso de cada una.",
+            "ko": "텍스트 자막 두 개를 동시에 표시하고 지연 시간을 각각 조절할 수 있습니다.",
+            "de": "Zwei Textuntertitel lassen sich gleichzeitig anzeigen und einzeln verzögern."
           }
         },
         {
@@ -521,7 +1208,10 @@
             "zh": "连接 OpenXR 头显后，可在本地文件中打开电脑上的影片和照片，也可浏览 Windows 已映射的网络驱动器。",
             "zh_Hant": "連接 OpenXR 頭戴裝置後，可在本機檔案開啟電腦上的影片和相片，也可瀏覽 Windows 已對應的網路磁碟。",
             "en": "Connect your OpenXR headset and open videos and photos from Local files, including drives mapped in Windows.",
-            "ja": "OpenXR ヘッドセットを接続し、ローカルファイルからパソコンの動画や写真を開けます。Windows で割り当てたネットワークドライブも利用できます。"
+            "ja": "OpenXR ヘッドセットを接続し、ローカルファイルからパソコンの動画や写真を開けます。Windows で割り当てたネットワークドライブも利用できます。",
+            "es": "Conecta tu visor OpenXR y abre videos y fotos desde los archivos locales, incluidas las unidades de red asignadas en Windows.",
+            "ko": "OpenXR 헤드셋을 연결하면 로컬 파일에서 PC의 동영상과 사진을 열 수 있습니다. Windows에 연결된 네트워크 드라이브도 볼 수 있습니다.",
+            "de": "Verbinde dein OpenXR-Headset und öffne Videos und Fotos aus den lokalen Dateien, auch von in Windows verbundenen Netzlaufwerken."
           }
         },
         {
@@ -530,7 +1220,10 @@
             "zh": "兼容的显卡可直接传送视频画面，减少播放 8K 影片时的卡顿。改善了部分标为 Main 10 的 8 位 HEVC 影片的硬解兼容性。",
             "zh_Hant": "相容的顯示卡可直接傳送影片畫面，減少播放 8K 影片時的卡頓。改善部分標為 Main 10 的 8 位元 HEVC 影片的硬體解碼相容性。",
             "en": "Compatible GPUs transfer frames directly for smoother 8K playback. Hardware decoding now handles more 8-bit HEVC videos marked Main 10.",
-            "ja": "対応する GPU では映像を直接転送し、8K 動画のコマ落ちを軽減します。Main 10 と表示される一部の 8 ビット HEVC 動画でハードウェアデコードが使えるようになりました。"
+            "ja": "対応する GPU では映像を直接転送し、8K 動画のコマ落ちを軽減します。Main 10 と表示される一部の 8 ビット HEVC 動画でハードウェアデコードが使えるようになりました。",
+            "es": "Las GPU compatibles transfieren los fotogramas directamente para reproducir 8K con más fluidez. La decodificación por hardware admite más videos HEVC de 8 bits marcados como Main 10.",
+            "ko": "호환되는 GPU는 화면을 바로 전달해 8K를 더 부드럽게 재생합니다. Main 10으로 표시된 8비트 HEVC 동영상의 하드웨어 디코딩 호환성도 개선했습니다.",
+            "de": "Kompatible GPUs übertragen Bilder direkt, sodass 8K flüssiger läuft. Die Hardware-Decodierung verarbeitet mehr 8-Bit-HEVC-Videos, die als Main 10 gekennzeichnet sind."
           }
         },
         {
@@ -539,7 +1232,10 @@
             "zh": "可手动添加 SMB 共享，在媒体服务器中连接 Emby 和 Jellyfin，或在网盘中添加 WebDAV，直接浏览和播放影片。",
             "zh_Hant": "可手動新增 SMB 共用資料夾，在媒體伺服器中連接 Emby 和 Jellyfin，或在雲端硬碟中新增 WebDAV，直接瀏覽和播放影片。",
             "en": "Add SMB shares manually, connect to Emby and Jellyfin in Media servers, or add WebDAV in Cloud drives to browse and play videos.",
-            "ja": "SMB 共有を手動で追加できます。メディアサーバーから Emby や Jellyfin に接続したり、クラウドに WebDAV を追加したりして、動画を探して再生できます。"
+            "ja": "SMB 共有を手動で追加できます。メディアサーバーから Emby や Jellyfin に接続したり、クラウドに WebDAV を追加したりして、動画を探して再生できます。",
+            "es": "Añade carpetas SMB a mano, conecta Emby y Jellyfin en los servidores multimedia o añade WebDAV en la nube para explorar y reproducir videos.",
+            "ko": "SMB 공유 폴더를 직접 추가하거나, 미디어 서버에서 Emby와 Jellyfin에 연결하거나, 클라우드에 WebDAV를 추가해 동영상을 찾아 재생할 수 있습니다.",
+            "de": "Füge SMB-Freigaben manuell hinzu, verbinde Emby und Jellyfin unter Medienserver oder richte WebDAV in der Cloud ein, um Videos zu durchsuchen und abzuspielen."
           }
         },
         {
@@ -548,7 +1244,10 @@
             "zh": "网盘新增 115、百度、阿里、夸克、123、OneDrive、迅雷、光鸭和 PikPak。需要网页授权时，请在电脑的登录窗口中完成。",
             "zh_Hant": "雲端硬碟新增 115、百度、阿里、夸克、123、OneDrive、迅雷、光鴨和 PikPak。若需網頁授權，請在電腦的登入視窗中完成。",
             "en": "Cloud drives now include 115, Baidu, Aliyun, Quark, 123, OneDrive, Thunder, Guangya and PikPak. Complete web authorization in the sign-in window on your PC.",
-            "ja": "クラウドに 115、百度、阿里、夸克、123、OneDrive、迅雷、光鴨、PikPak を追加しました。Web 認証は PC のログイン画面で行ってください。"
+            "ja": "クラウドに 115、百度、阿里、夸克、123、OneDrive、迅雷、光鴨、PikPak を追加しました。Web 認証は PC のログイン画面で行ってください。",
+            "es": "La nube incluye ahora 115, Baidu, Aliyun, Quark, 123, OneDrive, Thunder, Guangya y PikPak. Si se necesita autorización web, complétala en la ventana de inicio de sesión del PC.",
+            "ko": "클라우드에 115, Baidu, Aliyun, Quark, 123, OneDrive, Thunder, Guangya, PikPak을 추가했습니다. 웹 인증이 필요하면 PC의 로그인 창에서 완료하세요.",
+            "de": "Zur Cloud gehören jetzt 115, Baidu, Aliyun, Quark, 123, OneDrive, Thunder, Guangya und PikPak. Ist eine Webfreigabe nötig, schließe sie im Anmeldefenster am PC ab."
           }
         },
         {
@@ -557,7 +1256,10 @@
             "zh": "115 客户端支持隐藏空间。开启文件管理后，可将本机影片复制到支持上传的网盘，在 115 中删除或改名。网盘还支持搜索和选择字幕。",
             "zh_Hant": "115 用戶端支援隱藏空間。開啟檔案管理後，可將本機影片複製到支援上傳的雲端硬碟，在 115 中刪除或重新命名。雲端硬碟也支援搜尋和選取字幕。",
             "en": "Use hidden mode with 115 Client. Enable file management to copy videos to supported cloud drives and delete or rename items on 115. You can also search cloud drives and select subtitles.",
-            "ja": "115 クライアントで非表示モードを利用できます。ファイル管理を有効にすると、対応するクラウドに動画をコピーしたり、115 で削除や名前の変更ができます。クラウド検索と字幕の選択にも対応しました。"
+            "ja": "115 クライアントで非表示モードを利用できます。ファイル管理を有効にすると、対応するクラウドに動画をコピーしたり、115 で削除や名前の変更ができます。クラウド検索と字幕の選択にも対応しました。",
+            "es": "El cliente 115 admite el espacio oculto. Con la gestión de archivos activada, puedes copiar videos a las nubes compatibles y eliminar o cambiar el nombre de elementos en 115. También puedes buscar en la nube y elegir subtítulos.",
+            "ko": "115 클라이언트에서 숨김 공간을 사용할 수 있습니다. 파일 관리를 켜면 업로드를 지원하는 클라우드로 동영상을 복사하고 115의 항목을 삭제하거나 이름을 바꿀 수 있습니다. 클라우드 검색과 자막 선택도 지원합니다.",
+            "de": "Der 115-Client unterstützt den verborgenen Bereich. Mit aktivierter Dateiverwaltung kannst du Videos in unterstützte Clouds kopieren und auf 115 Einträge löschen oder umbenennen. Auch Suche und Untertitelauswahl in der Cloud sind möglich."
           }
         },
         {
@@ -566,7 +1268,10 @@
             "zh": "可从 DLNA 服务器浏览和播放影片。Emby 和 Jellyfin 的收藏与播放进度会同步到服务器。",
             "zh_Hant": "可從 DLNA 伺服器瀏覽和播放影片。Emby 和 Jellyfin 的收藏與播放進度會同步到伺服器。",
             "en": "Browse and play videos from DLNA servers. Favorites and playback progress now sync to Emby and Jellyfin.",
-            "ja": "DLNA サーバーの動画を参照、再生できます。お気に入りと再生位置を Emby と Jellyfin に同期します。"
+            "ja": "DLNA サーバーの動画を参照、再生できます。お気に入りと再生位置を Emby と Jellyfin に同期します。",
+            "es": "Explora y reproduce videos de servidores DLNA. Los favoritos y el progreso se sincronizan con Emby y Jellyfin.",
+            "ko": "DLNA 서버의 동영상을 찾아 재생할 수 있습니다. 즐겨찾기와 재생 위치는 Emby, Jellyfin과 동기화됩니다.",
+            "de": "Videos von DLNA-Servern lassen sich durchsuchen und abspielen. Favoriten und Wiedergabefortschritt werden mit Emby und Jellyfin synchronisiert."
           }
         },
         {
@@ -575,7 +1280,10 @@
             "zh": "设置、历史记录、缓存和加密账号保存在 EXE 旁。请把播放器解压到可写目录。旧版数据不会自动迁移。",
             "zh_Hant": "設定、歷程、快取和加密帳號與 EXE 儲存在同一個資料夾。請解壓縮到可寫入的資料夾。舊版資料不會自動移轉。",
             "en": "Settings, history, caches and encrypted accounts are saved beside the EXE. Extract to a writable folder. Previous data is not imported automatically.",
-            "ja": "設定、履歴、キャッシュ、暗号化されたアカウントは EXE と同じ場所に保存されます。書き込み可能なフォルダーに展開してください。旧版のデータは自動移行されません。"
+            "ja": "設定、履歴、キャッシュ、暗号化されたアカウントは EXE と同じ場所に保存されます。書き込み可能なフォルダーに展開してください。旧版のデータは自動移行されません。",
+            "es": "Los ajustes, el historial, la caché y las cuentas cifradas se guardan junto al EXE. Extrae el reproductor en una carpeta con permiso de escritura. Los datos anteriores no se importan solos.",
+            "ko": "설정, 기록, 캐시, 암호화된 계정은 EXE 옆에 저장됩니다. 쓰기가 가능한 폴더에 압축을 푸세요. 이전 버전의 데이터는 자동으로 옮겨지지 않습니다.",
+            "de": "Einstellungen, Verlauf, Caches und verschlüsselte Konten liegen neben der EXE. Entpacke den Player in einen beschreibbaren Ordner. Frühere Daten werden nicht automatisch übernommen."
           }
         },
         {
@@ -584,7 +1292,10 @@
             "zh": "在播放栏切换音轨、调整倍速、添加书签或切换立体格式。开启历史记录后，重新打开影片可继续播放。",
             "zh_Hant": "在播放列切換音軌、調整倍速、新增書籤或切換立體格式。開啟歷史記錄後，重新開啟影片可繼續播放。",
             "en": "Use the player bar to switch audio tracks, change speed, add bookmarks and select a stereo layout. Enable history to resume videos.",
-            "ja": "再生バーで音声の切り替え、速度調整、ブックマークの追加、立体形式の変更ができます。履歴を有効にすると続きから再生できます。"
+            "ja": "再生バーで音声の切り替え、速度調整、ブックマークの追加、立体形式の変更ができます。履歴を有効にすると続きから再生できます。",
+            "es": "Desde la barra de reproducción puedes cambiar la pista de audio y la velocidad, añadir marcadores y elegir el formato 3D. Activa el historial para reanudar los videos.",
+            "ko": "재생 바에서 오디오 트랙과 속도를 바꾸고, 북마크를 추가하고, 입체 형식을 선택할 수 있습니다. 기록을 켜면 동영상을 이어서 볼 수 있습니다.",
+            "de": "In der Wiedergabeleiste wechselst du Tonspur und Tempo, setzt Lesezeichen und wählst das Stereoformat. Mit aktiviertem Verlauf lassen sich Videos fortsetzen."
           }
         },
         {
@@ -593,7 +1304,10 @@
             "zh": "可选内嵌文字字幕，也可加载 UTF-8 格式的 SRT、VTT、ASS 和 SSA 文件。ASS 和 SSA 仅显示文字。",
             "zh_Hant": "可選內嵌文字字幕，也可載入 UTF-8 格式的 SRT、VTT、ASS 和 SSA 檔案。ASS 和 SSA 僅顯示文字。",
             "en": "Select embedded text subtitles or load UTF-8 SRT, VTT, ASS and SSA files. ASS and SSA display as plain text.",
-            "ja": "埋め込みテキスト字幕を選ぶか、UTF-8 の SRT、VTT、ASS、SSA ファイルを読み込めます。ASS と SSA はテキストのみ表示します。"
+            "ja": "埋め込みテキスト字幕を選ぶか、UTF-8 の SRT、VTT、ASS、SSA ファイルを読み込めます。ASS と SSA はテキストのみ表示します。",
+            "es": "Elige subtítulos de texto incrustados o carga archivos SRT, VTT, ASS y SSA en UTF-8. ASS y SSA se muestran como texto sin formato.",
+            "ko": "내장된 텍스트 자막을 선택하거나 UTF-8 형식의 SRT, VTT, ASS, SSA 파일을 불러올 수 있습니다. ASS와 SSA는 글자만 표시합니다.",
+            "de": "Wähle eingebettete Textuntertitel oder lade SRT-, VTT-, ASS- und SSA-Dateien in UTF-8. ASS und SSA werden als reiner Text angezeigt."
           }
         }
       ]

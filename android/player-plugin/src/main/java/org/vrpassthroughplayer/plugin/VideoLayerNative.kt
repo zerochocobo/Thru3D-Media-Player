@@ -19,8 +19,15 @@ internal object VideoLayerNative {
     @JvmStatic external fun setLayers(count: Int, values: FloatArray): Boolean
     /** RGBA picture swapchain (2D->3D pairs, photos) on Godot's render thread: create, acquire,
      * fill (row slices or a GPU copy), then release (optionally mipmapped) before a layer shows it. */
-    /** slot: 0 photos and 2D->3D pairs, 1 subtitles, 2 photo magnifier, 3 video PiP atlas. */
+    /** slot: 0 photos and 2D->3D pairs, 1 subtitles, 2 photo magnifier, 3 video PiP atlas, 4-7 the parts of
+     * a photo larger than one picture ([PhotoDetail]). */
     @JvmStatic external fun createImage(slot: Int, width: Int, height: Int, levels: Int, isStatic: Boolean): Boolean
+    /** Whether the runtime takes ETC2 pictures. */
+    @JvmStatic external fun compressedOffered(): Boolean
+    /** A static ETC2 picture, filled by [uploadCompressed] with its own smaller levels; false where the
+     * runtime does not take the format or the size. */
+    @JvmStatic external fun createCompressedImage(slot: Int, width: Int, height: Int, levels: Int): Boolean
+    @JvmStatic external fun uploadCompressed(slot: Int, level: Int, y: Int, rows: Int, buffer: java.nio.ByteBuffer, offset: Long): Boolean
     @JvmStatic external fun destroyImage(slot: Int)
     @JvmStatic external fun acquireImage(slot: Int): Int
     @JvmStatic external fun uploadRows(slot: Int, y: Int, rows: Int, pixels: ByteArray, channels: Int): Boolean
@@ -92,7 +99,7 @@ internal object VideoLayerNative {
     @JvmStatic external fun blitBuffer(buffer: android.hardware.HardwareBuffer, width: Int, height: Int, bufferWidth: Int, bufferHeight: Int,
                                        outWidth: Int, outHeight: Int, flip: Boolean, quality: Boolean, sharpen: Float,
                                        window: FloatArray?, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float,
-                                       plugin: FloatArray?, frame: Long): Boolean
+                                       plugin: FloatArray?, frame: Long, perspectiveZoom: Float): Boolean
     /** Anime4K could not run on the copy thread's GL (no half-float targets, a program refused). */
     @JvmStatic external fun anime4kRefused(): Boolean
     /** The last [blitBuffer] went without Anime4K while its networks are being linked on another thread. */

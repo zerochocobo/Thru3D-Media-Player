@@ -3,6 +3,7 @@ package _115_open
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"path"
 	"strconv"
@@ -10,9 +11,14 @@ import (
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"golang.org/x/text/unicode/norm"
 )
+
+// Its folder still lists a moved file by ID, so the user can pick it from a place remembered
+// before the move: say it is no longer there, not that the drive failed.
+var errPlaybackMoved = fmt.Errorf("playback file moved; refresh the folder: %w", errs.ObjectNotFound)
 
 // Playback needs one file's identity, size and pick code. A missing timestamp is
 // not a reason to enumerate a directory. Writes keep PlayerVerifyTarget instead.
@@ -61,7 +67,7 @@ func (d *Open115) PlayerPlaybackTarget(ctx context.Context, remote, id string) (
 	if id != "" || len(info.Paths) > 0 {
 		actual, e := d.playerInfoPath(info)
 		if e != nil || !samePlaybackName(actual, remote) {
-			return nil, errors.New("playback file moved; refresh the folder")
+			return nil, errPlaybackMoved
 		}
 	}
 	obj, err := playerLookupObjects(info.FileID, info.FileName, strconv.FormatInt(info.SizeByte, 10), info.FileCategory, info.PickCode, info.UTime)

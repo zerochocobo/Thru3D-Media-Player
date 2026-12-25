@@ -12,7 +12,7 @@ func _run() -> void:
 	config.set_value("appearance","background","dark")
 	config.set_value("ui","language","zh")
 	var modern := OS.get_cmdline_user_args().has("modern")
-	if modern: config.set_value("ui","layout","modern")
+	config.set_value("ui", "layout", "modern" if modern else "classic")
 	config.set_value("magic_cottage","style","scholar_studio")
 	config.save(output.path_join("settings.cfg"))
 	viewport = SubViewport.new()

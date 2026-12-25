@@ -20,7 +20,7 @@ static func rows(report: Dictionary) -> Array[Dictionary]:
 		"setting": ["subtitle_task_command", {"operation": "resume_all" if report.get("paused", false) else "pause_all"}]})
 	if int(report.get("adding", 0)) > 0: result.append({"title": I18n.t("Reading %d films…") % int(report.adding), "icon": "refresh", "enabled": false})
 	elif not str(report.get("add_error", "")).is_empty():
-		result.append({"title": I18n.t({"model_missing": "Download speech model", "queue_full": "The subtitle queue is full"}.get(str(report.add_error), "Unable to read audio from the source")), "icon": "info", "enabled": false})
+		result.append({"title": Tasks.add_error_text(str(report.add_error)), "icon": "info", "enabled": false})
 	for job: Dictionary in report.get("jobs", []):
 		# Direct icon buttons, most frequent action rightmost; names are hover tips.
 		var actions := []

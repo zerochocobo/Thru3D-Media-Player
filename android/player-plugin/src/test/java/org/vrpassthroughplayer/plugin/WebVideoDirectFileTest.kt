@@ -147,4 +147,27 @@ class WebVideoDirectFileTest {
             assertEquals("unsupported_page", failed("https://elsewhere.example.test/view").optString("error_code"))
         }
     }
+
+    @Test fun privatePageIsReadWithItsOwnWindowsCookiesAndNeverTheOrdinaryOnes() {
+        val page = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        val ordinary = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val own = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var secret = true
+        WebVideoResolver({ android.content.ContextWrapper(null) }, { fail("Unexpected transfer") },
+            cookies = { ordinary.add(it); error("Stop here") },
+            browserMedia = { JSONObject().put("blob", true) }, browserPage = { 7 to page },
+            privateCookies = { shown -> if (secret && shown == page) { address -> own.add(address); error("Stop here") } else null }).use { resolver ->
+            fun run(): String {
+                resolver.begin(page)
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (JSONObject(resolver.snapshot()).optString("state") == "resolving" && System.nanoTime() < deadline) Thread.sleep(5)
+                return JSONObject(resolver.snapshot()).optString("error_code")
+            }
+            assertEquals("browser_session_unavailable", run())
+            assertEquals(1, own.size); assertEquals(0, ordinary.size)
+            secret = false
+            assertEquals("browser_session_unavailable", run())
+            assertEquals(1, own.size); assertEquals(1, ordinary.size)
+        }
+    }
 }

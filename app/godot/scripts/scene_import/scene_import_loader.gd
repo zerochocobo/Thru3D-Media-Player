@@ -6,6 +6,8 @@ const Audit := preload("res://scripts/scene_import/scene_import_audit.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
+const FbxNotes := preload("res://scripts/scene_import/scene_import_fbx.gd")
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const MAX_JSON_BYTES := 64 * 1024 * 1024
@@ -17,11 +19,15 @@ const LAMP_LEVEL := 0.5
 const LAMP_REACH := 2.0
 const LAMP_FLOOR := 0.02
 const SUN_LEVEL := 1.0
+## How strongly lamps show in what is glossy: metal has nothing else to answer them with.
+const LAMP_GLOSS := 0.5
 const LIGHT_ENERGY := &"scene_light_energy"
 
 ## Set on Android to the plugin's ETC2 encoder: (rgba mip chain, width, height, alpha) -> encoded
 ## mip chain, empty on failure. Without it decoded textures stay uncompressed (four times larger).
 static var texture_encoder: Callable
+## The same for normal maps: (rgba mip chain, width, height) -> two-channel EAC mip chain.
+static var normal_encoder: Callable
 
 signal finished(result: Dictionary)
 var _task := -1
@@ -50,6 +56,7 @@ func start(path: String, tier: String, options: Dictionary = {}) -> void:
 	# The library card can refresh before the worker receives its first time slice.
 	_report("Loading scene")
 	Unity.ensure_globals()
+	Surface.ensure_globals()
 	# Callables do not keep a RefCounted alive; the task must outlive the caller's variable.
 	_active[get_instance_id()] = self
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
@@ -84,6 +91,7 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 		_report("Reading model")
 		return Gaussian.read(path, tier, float(options.get("scene_size", 1.0)))
 	Unity.ensure_globals()
+	Surface.ensure_globals()
 	var limits: Dictionary = options.get("limits", Budget.limits(tier))
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
 	var use_cache: bool = options.get("use_cache", true)
@@ -102,14 +110,6 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	var root: Node3D = source.root
 	var actions: Dictionary = source.actions
 	var stats := Audit.audit(root)
-	# Decoded images are four times the size of GPU-compressed ones; step the size down until they fit.
-	var edge := int(limits.texture_size)
-	while not unity and int(stats.texture_bytes) > int(limits.texture_bytes) and edge > 256:
-		edge /= 2
-		var shrunk := _shrink_textures(Audit.drawables(root), edge)
-		actions.textures_resized += shrunk.textures_resized
-		stats = Audit.audit(root)
-	actions.texture_size = edge
 	var layout := Layout.resolve(root, stats.bounds, _sidecar(path))
 	if options.get("cull", true) and _over(stats, limits):
 		actions.meshes_culled += _cull(root, (layout.spawn as Transform3D).origin, limits)
@@ -146,79 +146,122 @@ func _read_model(path: String, limits: Dictionary, model_animations: bool = fals
 		return {"error": "Scene is too detailed for this headset"}
 	var actions := {"lights_removed": _strip(root, int(limits.lights), fbx, model_animations), "meshes_culled": 0}
 	var items := Audit.drawables(root)
-	# Kept lights are unshadowed fill: surface detail maps (normal, roughness, metal...) would only add memory.
-	actions.detail_maps_dropped = _drop_detail_maps(items)
+	# The player's own drawings carry their looks in named plain materials (see doodle_effects.gd).
+	var drawing := not fbx and str(Surface._dictionary(state.json, "asset").get("generator", "")).begins_with("Thru3D Drawing")
+	if fbx: _take_notes(state, FbxNotes.surfaces(path))
+	if drawing: _plain(items)
+	else:
+		var lamps := root.find_children("*", "Light3D", true, false)
+		var baked: bool = Surface.prepare(items, {} if fbx else Surface.extras(state), bool(limits.get("normal_maps", true)), not lamps.is_empty())
+		# The lamps a bake was made with can stay in the file. Their light is in the pictures already.
+		for lamp in lamps if baked else ([] as Array[Node]):
+			_detach(lamp)
+			actions.lights_removed += 1
 	_report("Processing textures")
-	actions.merge(_shrink_textures(items, int(limits.texture_size)))
+	actions.merge(_fit_textures(items, limits))
 	actions.textures_compressed = _compress_textures(items)
+	if not drawing: actions.surfaces = Surface.finish(items, not fbx)
 	return {"root": root, "actions": actions}
 
-const DETAIL_SLOTS := [BaseMaterial3D.TEXTURE_NORMAL, BaseMaterial3D.TEXTURE_ROUGHNESS, BaseMaterial3D.TEXTURE_METALLIC,
-	BaseMaterial3D.TEXTURE_AMBIENT_OCCLUSION, BaseMaterial3D.TEXTURE_HEIGHTMAP, BaseMaterial3D.TEXTURE_CLEARCOAT,
-	BaseMaterial3D.TEXTURE_RIM, BaseMaterial3D.TEXTURE_FLOWMAP, BaseMaterial3D.TEXTURE_SUBSURFACE_SCATTERING,
-	BaseMaterial3D.TEXTURE_SUBSURFACE_TRANSMITTANCE, BaseMaterial3D.TEXTURE_BACKLIGHT, BaseMaterial3D.TEXTURE_REFRACTION]
+## Metal and roughness the engine's FBX reader leaves out, by material name.
+static func _take_notes(state: GLTFState, notes: Dictionary) -> void:
+	for material in state.get_materials():
+		if not material is BaseMaterial3D or not notes.has(material.resource_name): continue
+		if material.metallic_texture != null or material.roughness_texture != null: continue
+		material.metallic = notes[material.resource_name].x
+		material.roughness = notes[material.resource_name].y
 
-func _drop_detail_maps(items: Array[Dictionary]) -> int:
-	var dropped := 0
+func _plain(items: Array[Dictionary]) -> void:
 	for material in Audit.materials(items):
 		if not material is BaseMaterial3D: continue
-		material.normal_enabled = false
-		material.ao_enabled = false
-		material.heightmap_enabled = false
-		# The factors assumed their maps (glTF metal defaults to 1): left alone, ambient shows such a surface black.
 		material.metallic = 0.0
 		material.roughness = 1.0
-		for slot in DETAIL_SLOTS:
-			if material.get_texture(slot) != null:
-				material.set_texture(slot, null)
-				dropped += 1
-		if material.emission_enabled:
-			# A surface that lights itself would wash out with the player's ambient on top:
-			# occlusion takes off the ambient it already supplies and leaves the screen's light alone.
-			var own := clampf(material.emission.get_luminance() * material.emission_energy_multiplier, 0.0, 1.0)
-			var shade := Image.create(1, 1, false, Image.FORMAT_R8)
-			shade.set_pixel(0, 0, Color(1.0 - own, 0, 0))
-			material.ao_enabled = true
-			material.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-			material.ao_texture = ImageTexture.create_from_image(shade)
-	return dropped
+		if not material.emission_enabled: continue
+		# A surface that lights itself would wash out with the player's ambient on top:
+		# occlusion takes off the ambient it already supplies and leaves the screen's light alone.
+		var own := clampf(material.emission.get_luminance() * material.emission_energy_multiplier, 0.0, 1.0)
+		var shade := Image.create(1, 1, false, Image.FORMAT_R8)
+		shade.set_pixel(0, 0, Color(1.0 - own, 0, 0))
+		material.ao_enabled = true
+		material.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		material.ao_texture = ImageTexture.create_from_image(shade)
+
+## Every texture once, with how it is used: `detail` only shapes the light, `normal` is stored its
+## own way, `alpha` can show.
+static func _texture_uses(items: Array[Dictionary]) -> Dictionary:
+	var uses := {}
+	for material in Audit.materials(items):
+		if not material is BaseMaterial3D: continue
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var texture: Texture2D = material.get_texture(slot)
+			if texture == null: continue
+			var use: Dictionary = uses.get_or_add(texture, {"detail": true, "normal": true, "alpha": false})
+			if slot not in Surface.DETAIL_SLOTS: use.detail = false
+			if slot != BaseMaterial3D.TEXTURE_NORMAL: use.normal = false
+			if slot == BaseMaterial3D.TEXTURE_ALBEDO and material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: use.alpha = true
+	return uses
+
+static func _replace_textures(items: Array[Dictionary], replaced: Dictionary) -> void:
+	for material in Audit.materials(items):
+		if not material is BaseMaterial3D: continue
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var texture: Texture2D = material.get_texture(slot)
+			if texture != null and replaced.get(texture, texture) != texture: material.set_texture(slot, replaced[texture])
+
+## Sizes the textures so that what will be stored (compressed or not) keeps to the budget. The maps
+## that only shape the light are half the colour's size to begin with and give way first.
+func _fit_textures(items: Array[Dictionary], limits: Dictionary) -> Dictionary:
+	var uses := _texture_uses(items)
+	var edge := int(limits.texture_size)
+	var detail := edge / 2
+	while edge > 256 and _stored_bytes(uses, edge, detail) > int(limits.texture_bytes):
+		# The maps that only shape the light give way first: colours stay as sharp as they can be.
+		if detail > 256: detail /= 2
+		else: edge /= 2
+	var counts := {"textures_resized": 0, "textures_kept_compressed": 0, "texture_size": edge}
+	var replaced := {}
+	for texture in uses: replaced[texture] = _shrunk(texture, detail if uses[texture].detail else edge, counts, uses[texture].normal)
+	_replace_textures(items, replaced)
+	return counts
+
+static func _stored_bytes(uses: Dictionary, edge: int, detail: int) -> int:
+	var total := 0.0
+	for texture: Texture2D in uses:
+		var use: Dictionary = uses[texture]
+		var size := Vector2(texture.get_size())
+		var shrink := minf(1.0, (detail if use.detail else edge) / maxf(size.x, size.y))
+		# Without an encoder they stay in the format they came in, as the audit counts them.
+		if texture_encoder.is_null(): total += Audit.texture_bytes(texture) * shrink * shrink
+		else: total += size.x * size.y * shrink * shrink * (1.0 if use.normal or use.alpha else 0.5) * 4.0 / 3.0
+	return int(total)
 
 ## Decoded textures to ETC2 through the platform encoder, when there is one.
 func _compress_textures(items: Array[Dictionary]) -> int:
 	if texture_encoder.is_null(): return 0
-	# Each distinct texture once, with alpha looked for only where it can show.
-	var alpha := {}
-	for material in Audit.materials(items):
-		if not material is BaseMaterial3D: continue
-		for slot in BaseMaterial3D.TEXTURE_MAX:
-			var texture: Texture2D = material.get_texture(slot)
-			if texture != null: alpha[texture] = alpha.get(texture, false) or slot == BaseMaterial3D.TEXTURE_ALBEDO
+	var uses := _texture_uses(items)
 	var replaced := {}
 	var count := 0
-	for texture in alpha:
-		_report("Compressing textures", float(replaced.size()) / alpha.size())
-		replaced[texture] = _compressed(texture, alpha[texture])
+	for texture in uses:
+		_report("Compressing textures", float(replaced.size()) / uses.size())
+		replaced[texture] = _compressed(texture, uses[texture])
 		if replaced[texture] != texture: count += 1
-	for material in Audit.materials(items):
-		if not material is BaseMaterial3D: continue
-		for slot in BaseMaterial3D.TEXTURE_MAX:
-			var texture: Texture2D = material.get_texture(slot)
-			if texture != null and replaced[texture] != texture: material.set_texture(slot, replaced[texture])
+	_replace_textures(items, replaced)
 	return count
 
-static func _compressed(texture: Texture2D, may_have_alpha: bool) -> Texture2D:
+static func _compressed(texture: Texture2D, use: Dictionary) -> Texture2D:
 	var image := texture.get_image()
 	if image == null or image.is_empty() or image.is_compressed(): return texture
 	var width := image.get_width() - image.get_width() % 4
 	var height := image.get_height() - image.get_height() % 4
 	if width < 4 or height < 4: return texture
-	var alpha := may_have_alpha and image.detect_alpha() != Image.ALPHA_NONE
+	var normal: bool = use.normal and not normal_encoder.is_null()
+	var alpha: bool = use.alpha and image.detect_alpha() != Image.ALPHA_NONE
 	image.convert(Image.FORMAT_RGBA8)
 	if width != image.get_width() or height != image.get_height(): image.resize(width, height, Image.INTERPOLATE_BILINEAR)
-	image.generate_mipmaps()
-	var encoded: Variant = texture_encoder.call(image.get_data(), width, height, alpha)
+	image.generate_mipmaps(use.normal)
+	var encoded: Variant = normal_encoder.call(image.get_data(), width, height) if normal else texture_encoder.call(image.get_data(), width, height, alpha)
 	if not encoded is PackedByteArray or encoded.is_empty(): return texture
-	var packed := Image.create_from_data(width, height, true, Image.FORMAT_ETC2_RGBA8 if alpha else Image.FORMAT_ETC2_RGB8, encoded)
+	var packed := Image.create_from_data(width, height, true, Image.FORMAT_ETC2_RG11 if normal else Image.FORMAT_ETC2_RGBA8 if alpha else Image.FORMAT_ETC2_RGB8, encoded)
 	return ImageTexture.create_from_image(packed) if packed != null and not packed.is_empty() else texture
 
 func _preflight_bundle(path: String, limits: Dictionary) -> String:
@@ -352,7 +395,7 @@ func _level(lights: Array[Light3D]) -> void:
 	for light in lights:
 		light.shadow_enabled = false
 		light.light_indirect_energy = 0.0
-		light.light_specular = 0.0
+		light.light_specular = LAMP_GLOSS
 		if light is DirectionalLight3D:
 			light.light_energy = minf(light.light_energy * scale, SUN_LEVEL)
 		else:
@@ -371,19 +414,7 @@ static func _detach(node: Node) -> void:
 	parent.remove_child(node)
 	node.free()
 
-func _shrink_textures(items: Array[Dictionary], limit: int) -> Dictionary:
-	var replaced := {}
-	var counts := {"textures_resized": 0, "textures_kept_compressed": 0}
-	for material in Audit.materials(items):
-		if not material is BaseMaterial3D: continue
-		for slot in BaseMaterial3D.TEXTURE_MAX:
-			var texture: Texture2D = material.get_texture(slot)
-			if texture == null: continue
-			if not replaced.has(texture): replaced[texture] = _shrunk(texture, limit, counts)
-			if replaced[texture] != texture: material.set_texture(slot, replaced[texture])
-	return counts
-
-static func _shrunk(texture: Texture2D, limit: int, counts: Dictionary) -> Texture2D:
+static func _shrunk(texture: Texture2D, limit: int, counts: Dictionary, normal: bool = false) -> Texture2D:
 	var largest := maxi(texture.get_width(), texture.get_height())
 	var image := texture.get_image()
 	if image == null or image.is_empty(): return texture
@@ -397,7 +428,7 @@ static func _shrunk(texture: Texture2D, limit: int, counts: Dictionary) -> Textu
 		if largest > limit:
 			image.resize(maxi(image.get_width() * limit / largest, 1), maxi(image.get_height() * limit / largest, 1), Image.INTERPOLATE_BILINEAR)
 		counts.textures_resized += 1
-	image.generate_mipmaps()
+	image.generate_mipmaps(normal)
 	return ImageTexture.create_from_image(image)
 
 ## Drops the farthest geometry first until the triangle and batch limits hold.

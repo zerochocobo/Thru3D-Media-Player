@@ -123,11 +123,15 @@ func version_node(base: Dictionary) -> Dictionary:
 		if version.get("default_version", false): return _current_progress(base.merged(version, true))
 	return _current_progress(base.merged(choices[0], true))
 
+func card_progress(node: Dictionary) -> Dictionary:
+	if browser.server.get("provider") != "emby" or node.get("container", false): return node
+	return _current_progress(node)
+
 func _current_progress(node: Dictionary) -> Dictionary:
 	# Retained detail pages can predate the current viewing session. Use the
 	# selected version's latest local record for both its caption and Play action.
 	var local: Dictionary = browser.menu.Presentation.local_record(browser.menu.catalog, str(node.get("uri", "")))
-	return node.merged({"position_ms": int(local.get("position_ms", 0))}, true) if not local.is_empty() else node
+	return node.merged({"position_ms": int(local.get("position_ms", 0))}, true) if browser.menu.Presentation.use_local_progress(node, local) else node
 func part_picture(part: Dictionary) -> Dictionary:
 	return part.merged({"cover_image": part.get("part_image", part.get("cover_image", {}))}, true)
 

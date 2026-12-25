@@ -4,11 +4,13 @@ import json
 import re
 import sys
 import zipfile
+from datetime import date
 
 from isolation import ROOT, safe, git
 from package import listing, check
 import companions
 import gaussian
+import licenses
 import rooms
 
 
@@ -48,6 +50,14 @@ def validate(build, inputs, names):
         raise ValueError("Unexpected portable files " + repr(names ^ expected))
 
 
+def archive_name(build, project, day):
+    """The headset releases' own style: Thru3D-<platform>-<version>-release-<yyyymmdd>."""
+    version = re.search(r'(?m)^config/version="(\d+\.\d+\.\d+)"\s*$', project)
+    if not version:
+        raise ValueError("No version in the pinned project")
+    return f'Thru3D-PCVR-{version[1]}-{build["build"].lower()}-{day:%Y%m%d}'
+
+
 def pack(run):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", run):
         raise ValueError("Invalid run")
@@ -70,8 +80,9 @@ def pack(run):
             actual = (folder / relative).read_bytes().replace(b"\r\n", b"\n")
             if actual != git("show", build["head"] + ":" + source).replace(b"\r\n", b"\n"):
                 raise ValueError("Notice differs from pinned source " + name)
+    licenses.verify(folder / "runtime", licenses.reader(build["head"]))
     hashes = {entry["name"]: entry["sha256"].lower() for entry in build["files"]}
-    title = f'Thru3D-PCVR-Windows-x64-{build["build"]}-{build["head"][:10]}'
+    title = archive_name(build, git("show", build["head"] + ":app/godot/project.godot").decode("utf-8"), date.today())
     archive = safe(out / (title + ".zip"))
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=4) as target:
         for name in sorted(names):

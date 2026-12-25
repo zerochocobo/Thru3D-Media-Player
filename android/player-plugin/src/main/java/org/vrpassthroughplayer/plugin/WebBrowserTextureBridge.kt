@@ -14,13 +14,17 @@ import java.util.concurrent.atomic.AtomicLong
  * Browser pages on runtimes without Android-surface swapchains (the QIYU factory runtime): Gecko
  * draws into a SurfaceTexture behind a Godot ExternalTexture and the page is sampled in the eye
  * buffer. Godot's frame thread calls in; GL work runs on its render thread. Detach Gecko before release.
+ *
+ * A page made by [createForLayer] is not sampled: each frame is copied into an ordinary OpenXR swapchain
+ * (WebBrowserLayerNative.createImage), for headsets that show the Surface swapchains black.
  */
 object WebBrowserTextureBridge {
-    private class Page(val token: Long, val texture: SurfaceTexture, val surface: Surface) {
+    private class Page(val token: Long, val texture: SurfaceTexture, val surface: Surface, val copyFrom: Int) {
         val scheduled = AtomicBoolean(false)
         val matrix = FloatArray(16)
         var frames = 0L
         var closed = false
+        val copying = PageCopyRetry()
     }
     private val pages = ConcurrentHashMap<Int, Page>()
     private val retiring = ConcurrentHashMap.newKeySet<Long>()
@@ -29,14 +33,20 @@ object WebBrowserTextureBridge {
     internal fun install(run: (Runnable) -> Unit) { render = run }
 
     /** Token of the new producer for [id] (four browser windows and the login surface), or 0. */
-    @JvmStatic fun create(id: Int, textureId: Int, width: Int, height: Int): Long {
+    @JvmStatic fun create(id: Int, textureId: Int, width: Int, height: Int): Long = make(id, textureId, width, height, false)
+
+    /** The same, its frames copied into window [id]'s ordinary swapchain. Pages and the login surface only. */
+    @JvmStatic fun createForLayer(id: Int, textureId: Int, width: Int, height: Int): Long =
+        if (id in 1..5) make(id, textureId, width, height, true) else 0
+
+    private fun make(id: Int, textureId: Int, width: Int, height: Int, copied: Boolean): Long {
         val run = render ?: return 0
         // 8 = PC desktop, 9 = its temporary stereo output. Never alias a browser or login.
         if ((id !in 1..5 && id !in 8..9) || textureId <= 0 ||
             !WebBrowserDepthGeometry.validSurfaceSize(id, width, height) || pages.containsKey(id)) return 0
         // No GL here: the consumer first touches the texture when a frame is latched.
         val texture = SurfaceTexture(textureId).apply { setDefaultBufferSize(width, height) }
-        val page = Page(tokens.incrementAndGet(), texture, Surface(texture))
+        val page = Page(tokens.incrementAndGet(), texture, Surface(texture), if (copied) textureId else 0)
         // Latch every frame, shown or not: an unconsumed queue would stall Gecko's compositor.
         texture.setOnFrameAvailableListener({
             if (page.scheduled.compareAndSet(false, true)) run(Runnable {
@@ -46,12 +56,23 @@ object WebBrowserTextureBridge {
                     runCatching {
                         preserveOes { texture.updateTexImage() }
                         texture.getTransformMatrix(page.matrix); page.frames++
+                        copy(id, page)
                     }
                 }
             })
         }, Handler(Looper.getMainLooper()))
         pages[id] = page
         return page.token
+    }
+
+    /** Render thread, holding [page]. A still page sends no further frame: one that found no free image is tried again. */
+    private fun copy(id: Int, page: Page) {
+        if (page.copyFrom == 0 || pages[id] !== page) return
+        val copied = runCatching { WebBrowserLayerNative.copyImage(id, page.copyFrom, page.matrix) }.getOrDefault(false)
+        if (!page.copying.again(copied)) return
+        Handler(Looper.getMainLooper()).postDelayed({
+            render?.invoke(Runnable { synchronized(page) { if (page.copying.due() && !page.closed) copy(id, page) } })
+        }, PageCopyRetry.WAIT_MS)
     }
 
     @JvmStatic fun surface(id: Int, token: Long): Surface? = pages[id]?.takeIf { it.token == token }?.surface

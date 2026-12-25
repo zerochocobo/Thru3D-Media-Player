@@ -87,6 +87,22 @@ uint8_t channel(float v) { return uint8_t(std::clamp(v,0.f,1.f)*255+.5f); }
 float axis(float v) { return std::exp(std::clamp(v,-18.f,8.f)); }
 } // namespace
 
+bool viewer_pair(const Shape& shape,Color color,ViewerPair& out) {
+    const auto& h=shape.h;
+    // Put the non-negative diagonals in the high halves. Bias by one
+    // FP32 exponent so a zero or tiny diagonal never creates a subnormal
+    // texel. Even 0x7bff + 0x80 is below the Inf/NaN range.
+    if (h[3]>0x7bff || h[8]>0x7bff || h[11]>0x7bff) return false;
+    const auto pair=[](uint32_t diagonal,uint32_t off_axis) {
+        return ((diagonal+0x80u)<<16) | off_axis;
+    };
+    const auto centre=[&](int i){return expand(h[i])*16.f+expand(h[i+4]);};
+    out={{centre(0),centre(1),centre(2)},0x3f800000u | color.a,
+         pair(h[3],h[7]),pair(h[8],h[9]),pair(h[11],h[10]),
+         0x3e000000u | uint32_t(color.r) | (uint32_t(color.g)<<8) | (uint32_t(color.b)<<16)};
+    return out.centre.finite();
+}
+
 bool Cloud::begin(int total, int limit, float sx, float sy, bool viewer) {
     if (started || total<1 || total>MaxSource || limit<1 || limit>MaxResident ||
         !std::isfinite(sx) || !std::isfinite(sy)) return false;

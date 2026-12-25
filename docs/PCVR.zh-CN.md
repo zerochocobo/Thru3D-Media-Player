@@ -40,10 +40,10 @@ python -B tools/pcvr/test_isolation.py
 ./tools/Build-PCVR.ps1 -Mode Player -Source Revision -Revision HEAD -BuildType Release
 ```
 
-第一条命令用预览模式检查工程装配。第二条命令还会构建解码器，需要完整依赖。将 `build/output/pcvr/<RunId>/` 下的压缩包完整解压，保留与 `Thru3D-PCVR.exe` 同级的 `runtime/`，启动 OpenXR 后运行播放器。桌面组件需要 Visual C++ x64 运行库和 WebView2。在 0.20.9 源码中，Debug 和 Release 均默认使用经典版，可在“设置 → 显示 → 界面布局”中切换到现代（Beta 版）。
+第一条命令用预览模式检查工程装配。第二条命令还会构建解码器，需要完整依赖。将 `build/output/pcvr/<RunId>/` 下的压缩包完整解压，保留与 `Thru3D-PCVR.exe` 同级的 `runtime/`，启动 OpenXR 后运行播放器。桌面组件需要 Visual C++ x64 运行库和 WebView2。Debug 和 Release 均默认使用现代版，可在“设置 → 显示 → 界面布局”中切换到经典版。
 
 ## 功能范围与隐私
 
-Windows 支持 WebView2、海报浏览、PDF 与漫画、影石原片和网络光盘镜像。部分未加密的 DVD、蓝光可用光盘菜单，暂不支持 BD-J 和 3D 蓝光菜单。要透出真实房间，请先在串流软件中开启色键抠像。空间相机录像和杜比视界 P7 FEL 重建仍仅适用于一体机。建议用可丢弃的媒体测试文件操作。本机删除移到回收站，共享文件夹中的删除可能无法撤销。
+Windows 支持 WebView2、海报浏览、PDF 与漫画、影石原片和网络光盘镜像。部分未加密的 DVD、蓝光可用光盘菜单，暂不支持 BD-J 和 3D 蓝光菜单。要透出真实房间，请先在串流软件中开启色键抠像。Windows 版在显卡硬解时支持杜比视界 Profile 7 FEL，可通过 WebDAV 或网盘播放未加密的 VIDEO_TS 和 BDMV 文件夹。WebView2 支持隐私窗口和按网站清除数据。Firefox 扩展和空间相机录像仅适用于一体机。建议用可丢弃的媒体测试文件操作。本机删除移到回收站，共享文件夹中的删除可能无法撤销。
 
 `user_data/` 保存设置、浏览器数据和缓存，请勿分享。公开源码的场景下载列表和诊断上传地址均为空，Windows 上传客户端在未配置地址时直接返回停用状态。上传测试使用本机回环服务。分享本地诊断文件前请检查内容。

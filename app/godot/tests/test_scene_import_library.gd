@@ -3,6 +3,7 @@ extends SceneTree
 ## against a stand-in for the player (no headset, no plugin).
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const XrFloor := preload("res://scripts/xr_floor.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Controller := preload("res://scripts/scene_import/scene_import_controller.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 var checks := 0
@@ -192,6 +193,11 @@ func _run() -> void:
 	_check(state.active == plaza and state.rows.size() == 2 and not state.busy, "The menu state reports the scene in use")
 	_check(app.display.environment.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR and is_equal_approx(app.display.environment.ambient_light_energy, Controller.AMBIENT),
 		"A glTF scene on show is given ambient light")
+	var surface: ShaderMaterial = controller._surfaces[0] if not controller._surfaces.is_empty() else null
+	_check(surface != null and controller._studio == (Surface.OBJECT if controller._layout.source == "outside" else Surface.ROOM)
+		and is_equal_approx((surface.get_shader_parameter("level") as Vector4).z, 1.0), "Its surfaces stand in the studio light, a room's or an object's as it is looked at")
+	await process_frame
+	_check(is_equal_approx(Surface._scene_turn, controller._root.global_basis.get_euler().y), "The studio is turned with the scene")
 	controller._film.queue_free()
 	var film := Film.new()
 	controller._film = film
@@ -331,6 +337,7 @@ func _run() -> void:
 		await process_frame
 	_check(is_equal_approx(app.display.environment.ambient_light_energy, Controller.AMBIENT * 0.25) and controller.snapshot().play_dim == 0.25
 		and app.settings.get_value("scene_import", "play_dim", 1.0) == 0.25, "A playing film brings the scene down to the brightness chosen for it")
+	_check(is_equal_approx((controller._surfaces[0].get_shader_parameter("level") as Vector4).z, 0.25), "Its surfaces dim with it")
 	app.video.playing = false
 	for frame in 2000:
 		if is_equal_approx(controller._dimmed, 1.0): break

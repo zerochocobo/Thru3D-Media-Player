@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -61,9 +62,24 @@ inline int signed3(int bits) { return bits >= 4 ? bits - 8 : bits; }
 
 // Planar mode: three corner colours (6/7/6 bits) blended across the block. Smooth shading and
 // dark flat areas need it: ETC1's 5-bit base colours show there as patches of shifted hue.
-long encode_planar(const Block& block, uint8_t* out) {
+// `limit` is the error to beat; LONG_MAX back, and nothing written, once that is out of reach.
+long encode_planar(const Block& block, uint8_t* out, long limit) {
     const int bits[3] = {6, 7, 6};
     int corner[3][3];   // [origin, horizontal, vertical][channel], quantised
+    // Most blocks of a photo have edges no plane follows: the least error of any plane, less what rounding
+    // could take off it, tells so without the search below.
+    double least = 0;
+    for (int c = 0; c < 3; c++) {
+        int sum = 0, squares = 0, across = 0, down = 0;
+        for (int i = 0; i < 16; i++) {
+            const int value = block.rgba[i][c];
+            sum += value; squares += value * value;
+            across += (2 * (i >> 2) - 3) * value; down += (2 * (i & 3) - 3) * value;
+        }
+        const double residual = squares - sum * double(sum) / 16 - (across * double(across) + down * double(down)) / 80;
+        if (residual > 16) least += residual - 4 * std::sqrt(residual);
+    }
+    if (least >= double(limit)) return LONG_MAX;
     long total = 0;
     for (int c = 0; c < 3; c++) {
         // Least-squares plane a + b x + d y over the 4x4 grid; the corners sit at x or y = 4.
@@ -97,6 +113,7 @@ long encode_planar(const Block& block, uint8_t* out) {
                     if (error < best) { best = error; corner[0][c] = o; corner[1][c] = h; corner[2][c] = v; }
                 }
         total += best;
+        if (total >= limit) return LONG_MAX;
     }
     const int ro = corner[0][0], go = corner[0][1], bo = corner[0][2];
     const int rh = corner[1][0], gh = corner[1][1], bh = corner[1][2];
@@ -169,13 +186,15 @@ void encode_colour(const Block& block, uint8_t* out) {
         std::memcpy(best, bytes, 8);
     }
     uint8_t planar[8];
-    if (encode_planar(block, planar) < best_error) std::memcpy(best, planar, 8);
+    if (encode_planar(block, planar, best_error) < best_error) std::memcpy(best, planar, 8);
     std::memcpy(out, best, 8);
 }
 
-void encode_alpha(const Block& block, uint8_t* out) {
+// One channel as an EAC block. The 8-bit form (ETC2 RGBA8's alpha) and the unsigned 11-bit one
+// (R11 / RG11) share their bits: the latter decodes to the same value times eight plus four.
+void encode_channel(const Block& block, int channel, uint8_t* out) {
     int low = 255, high = 0;
-    for (const auto& pixel : block.rgba) { low = std::min<int>(low, pixel[3]); high = std::max<int>(high, pixel[3]); }
+    for (const auto& pixel : block.rgba) { low = std::min<int>(low, pixel[channel]); high = std::max<int>(high, pixel[channel]); }
     int best_base = low, best_multiplier = 1, best_table = 13;
     uint8_t best_index[16];
     std::memset(best_index, 4, 16);   // table 13, entry 4 is +0: an exact flat block
@@ -191,7 +210,7 @@ void encode_alpha(const Block& block, uint8_t* out) {
                 for (int p = 0; p < 16 && total < best_error; p++) {
                     long best = LONG_MAX;
                     for (int i = 0; i < 8; i++) {
-                        int difference = clamp255(base + kAlphaTables[table][i] * multiplier) - block.rgba[p][3];
+                        int difference = clamp255(base + kAlphaTables[table][i] * multiplier) - block.rgba[p][channel];
                         if (long(difference) * difference < best) { best = long(difference) * difference; index[p] = uint8_t(i); }
                     }
                     total += best;
@@ -210,7 +229,7 @@ void encode_alpha(const Block& block, uint8_t* out) {
     for (int i = 0; i < 6; i++) out[2 + i] = uint8_t(bits >> (40 - 8 * i));
 }
 
-void encode_rows(const uint8_t* rgba, int width, int height, int alpha, uint8_t* out, int first_row, int last_row) {
+void encode_rows(const uint8_t* rgba, size_t stride, int width, int height, int alpha, uint8_t* out, int first_row, int last_row) {
     int columns = (width + 3) / 4;
     size_t block_bytes = alpha ? 16 : 8;
     for (int by = first_row; by < last_row; by++)
@@ -220,22 +239,57 @@ void encode_rows(const uint8_t* rgba, int width, int height, int alpha, uint8_t*
                 for (int y = 0; y < 4; y++) {
                     // Edge blocks of odd sizes repeat the last row and column.
                     int sx = std::min(bx * 4 + x, width - 1), sy = std::min(by * 4 + y, height - 1);
-                    std::memcpy(block.rgba[x * 4 + y], rgba + (size_t(sy) * size_t(width) + size_t(sx)) * 4, 4);
+                    std::memcpy(block.rgba[x * 4 + y], rgba + size_t(sy) * stride + size_t(sx) * 4, 4);
                 }
             uint8_t* at = out + (size_t(by) * size_t(columns) + size_t(bx)) * block_bytes;
-            if (alpha) { encode_alpha(block, at); at += 8; }
+            if (alpha == THRU3D_ETC2_NORMAL) {
+                encode_channel(block, 0, at);
+                encode_channel(block, 1, at + 8);
+                continue;
+            }
+            if (alpha) { encode_channel(block, 3, at); at += 8; }
             encode_colour(block, at);
         }
 }
 
-void encode_level(const uint8_t* rgba, int width, int height, int alpha, uint8_t* out, int threads) {
+void encode_level(const uint8_t* rgba, size_t stride, int width, int height, int alpha, uint8_t* out, int threads) {
     int rows = (height + 3) / 4;
     int workers = std::max(1, std::min(threads, rows / 8));
-    if (workers == 1) { encode_rows(rgba, width, height, alpha, out, 0, rows); return; }
+    if (workers == 1) { encode_rows(rgba, stride, width, height, alpha, out, 0, rows); return; }
     std::vector<std::thread> pool;
     for (int w = 0; w < workers; w++)
-        pool.emplace_back(encode_rows, rgba, width, height, alpha, out, rows * w / workers, rows * (w + 1) / workers);
+        pool.emplace_back(encode_rows, rgba, stride, width, height, alpha, out, rows * w / workers, rows * (w + 1) / workers);
     for (std::thread& worker : pool) worker.join();
+}
+
+// sRGB code to 16-bit linear light and back to the nearest code.
+struct Light {
+    uint16_t linear[256];
+    uint8_t code[65536];
+    Light() {
+        for (int i = 0; i < 256; i++) {
+            double c = i / 255.0;
+            linear[i] = uint16_t((c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4)) * 65535 + 0.5);
+        }
+        for (int i = 0; i < 65536; i++) {
+            double l = i / 65535.0;
+            code[i] = uint8_t((l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1 / 2.4) - 0.055) * 255 + 0.5);
+        }
+    }
+};
+
+// Half the size: the mean light of each 2x2 pixels. An odd last row or column is left out, as levels round down.
+void halve(const uint8_t* rgba, size_t stride, int width, int height, uint8_t* out) {
+    static const Light light;
+    for (int y = 0; y < height / 2; y++) {
+        const uint8_t* a = rgba + size_t(y) * 2 * stride;
+        const uint8_t* b = a + stride;
+        for (int x = 0; x < width / 2; x++, a += 8, b += 8, out += 4) {
+            for (int c = 0; c < 3; c++)
+                out[c] = light.code[(uint32_t(light.linear[a[c]]) + light.linear[a[c + 4]] + light.linear[b[c]] + light.linear[b[c + 4]] + 2) >> 2];
+            out[3] = 255;
+        }
+    }
 }
 
 bool usable(int width, int height) { return width > 0 && height > 0 && width <= 16384 && height <= 16384; }
@@ -275,7 +329,7 @@ int thru3d_etc2_encode(const uint8_t* rgba, size_t rgba_size, int width, int hei
     if (rgba_size < need_in || out_size < need_out) return 1;
     try {
         for (;;) {
-            encode_level(rgba, width, height, alpha, out, std::max(threads, 1));
+            encode_level(rgba, size_t(width) * 4, width, height, alpha, out, std::max(threads, 1));
             if (!chain || (width == 1 && height == 1)) return 0;
             rgba += size_t(width) * size_t(height) * 4;
             out += thru3d_etc2_level_size(width, height, alpha);
@@ -283,5 +337,48 @@ int thru3d_etc2_encode(const uint8_t* rgba, size_t rgba_size, int width, int hei
         }
     } catch (...) {
         return 1;   // thread creation failed
+    }
+}
+
+int thru3d_etc2_band_levels(int width, int height) {
+    if (!usable(width, height)) return 0;
+    int levels = 1;
+    while (levels < THRU3D_ETC2_BAND_LEVELS && std::min(width, height) >> levels >= 4) levels++;
+    return levels;
+}
+
+size_t thru3d_etc2_levels_size(int width, int height, int levels) {
+    if (levels < 1 || levels > thru3d_etc2_band_levels(width, height)) return 0;
+    size_t total = 0;
+    for (int level = 0; level < levels; level++) total += thru3d_etc2_level_size(width >> level, height >> level, 0);
+    return total;
+}
+
+int thru3d_etc2_encode_band(const uint8_t* rgba, size_t stride, int width, int height, int y, int rows, int levels,
+                            uint8_t* out, size_t out_size, int threads) {
+    const size_t need = thru3d_etc2_levels_size(width, height, levels);
+    if (!rgba || !out || need == 0 || out_size < need || stride < size_t(width) * 4) return 1;
+    if (y < 0 || rows < 1 || rows > height - y || y % THRU3D_ETC2_BAND || (rows % THRU3D_ETC2_BAND && y + rows != height)) return 1;
+    try {
+        std::vector<uint8_t> held, next;
+        for (int level = 0;; level++) {
+            const int w = width >> level, h = height >> level;
+            // The band starts on a whole block at every level, so bands never share one.
+            encode_level(rgba, stride, w, rows, 0, out + thru3d_etc2_level_size(w, std::max(y >> level, 1), 0) * (y ? 1 : 0), std::max(threads, 1));
+            out += thru3d_etc2_level_size(w, h, 0);
+            if (level + 1 == levels || rows / 2 == 0) return 0;
+            next.resize(size_t(w / 2) * size_t(rows / 2) * 4);
+            const int workers = std::max(1, std::min(threads, rows / 32)), lines = rows / 2;
+            std::vector<std::thread> pool;
+            for (int k = 0; k < workers; k++) {
+                const int from = lines * k / workers, count = lines * (k + 1) / workers - from;
+                pool.emplace_back(halve, rgba + size_t(from) * 2 * stride, stride, w, count * 2, next.data() + size_t(from) * size_t(w / 2) * 4);
+            }
+            for (std::thread& worker : pool) worker.join();
+            held.swap(next);
+            rgba = held.data(); stride = size_t(w / 2) * 4; rows /= 2;
+        }
+    } catch (...) {
+        return 1;   // memory or a thread could not be had
     }
 }

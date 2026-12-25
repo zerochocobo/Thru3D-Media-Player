@@ -2,13 +2,16 @@ extends "res://scripts/web_browser_surface.gd"
 ## Same virtual page, crop, curvature, clarity and ray mapping as the headset.
 ## The PC renderer supplies WebView2 frames and separate small depth/matte maps.
 const Vision := preload("res://pcvr/vision.gd")
+## The cut-out model, where it runs, its input and its rate: the same choices as for films (main.gd).
+static var mask := {"model":"matte","cpu":false,"size":320,"interval":25}
 var page := ShaderMaterial.new()
 var _jobs := {}
 var _maps := {}
 var _identity := ""
-var _preview_job: RefCounted
-var _preview_failed := false
-var _depth_frame := -1
+var _stand_ins := {} # what is drawn on the processor while the graphics card prepares, by effect
+var _stand_in_failed := {}
+var _mask_made := {}
+var _newest := {} # the page picture the shown map belongs to, by effect
 var _resize_due := 0
 var _requested := Vector2i.ZERO
 var _picture := preload("res://pcvr/page_picture.gd").new()
@@ -24,12 +27,15 @@ func _ready() -> void:
 	hole.set_meta("menu_eye_buffer",true)
 	add_child(hole)
 
-func _stop_preview() -> void:
-	if not _preview_job: return
-	_preview_job.cancel_sample()
-	_preview_job.worker.stop()
-	if is_instance_valid(_preview_job.target): _preview_job.target.queue_free()
-	_preview_job = null
+func _stop_stand_in(kind: String) -> void:
+	if not _stand_ins.has(kind): return
+	_drop(_stand_ins[kind])
+	_stand_ins.erase(kind)
+
+func _drop(job: RefCounted) -> void:
+	job.cancel_sample()
+	job.worker.stop()
+	if is_instance_valid(job.target): job.target.queue_free()
 
 # The worker returns raw web depth. Limit it after foreground remapping
 # using the actual convergence and disparity, also on a static document.
@@ -44,46 +50,44 @@ var _mask_serial := 0
 var _packed_mask: ImageTexture
 
 func _release_effect(kind: String) -> void:
+	_stop_stand_in(kind)
+	_stand_in_failed.erase(kind)
+	_newest.erase(kind)
 	if kind=="depth":
-		_stop_preview()
-		_preview_failed = false
-		_depth_frame = -1
 		_web_raw.clear()
 		_web_pair.clear()
 		page.set_shader_parameter("pc_desktop",false)
 	else:
 		_packed_mask = null
 	if _jobs.has(kind):
-		var job: RefCounted = _jobs[kind]
-		job.cancel_sample()
-		job.worker.stop()
-		if is_instance_valid(job.target): job.target.queue_free()
+		_drop(_jobs[kind])
 		_jobs.erase(kind)
 	_maps.erase(kind)
 	page.set_shader_parameter("pc_depth" if kind=="depth" else "pc_mask",null)
 	page.set_shader_parameter("stereo" if kind=="depth" else "matte",false)
 
 func _clear_effects() -> void:
-	for kind in _jobs.keys(): _release_effect(kind)
-	_stop_preview()
+	for kind in _jobs.keys()+_stand_ins.keys(): _release_effect(kind)
 
 # A slow first DirectML session should not keep the browser in "preparing".
 # Use a temporary, throttled CPU preview only until the device has a map.
 # The effect owns both processes and drops them on navigation or close.
-func _first_depth(job: RefCounted, web: Object, dim: Vector2i) -> Dictionary:
+func _early(kind: String, job: RefCounted, web: Object, dim: Vector2i) -> Dictionary:
 	var now := Time.get_ticks_msec()
-	if _preview_failed or job.worker.force_cpu or job.worker.cpu or job.worker.verified: return {}
-	if not _preview_job:
+	if _stand_in_failed.has(kind) or job.worker.force_cpu or job.worker.cpu or job.worker.verified: return {}
+	if not _stand_ins.has(kind):
 		if not job.worker.busy() or now-job.worker.submitted<2200: return {}
-		_preview_job = Vision.new()
-		_preview_job.active = "depth"
-		_preview_job.depth_flags = WEB_DEPTH
-		_preview_job.worker.force_cpu = true
-	var aux := _preview_job
+		var fresh := Vision.new()
+		fresh.active = job.active
+		fresh.depth_flags = job.depth_flags
+		fresh.worker.force_cpu = true
+		_stand_ins[kind] = fresh
+		job.worker.patient = true # Something is drawn meanwhile.
+	var aux: RefCounted = _stand_ins[kind]
 	var answer: Dictionary = aux.worker.poll()
 	if aux.failed or answer.has("error"):
-		_stop_preview()
-		_preview_failed = true
+		_stop_stand_in(kind)
+		_stand_in_failed[kind] = true
 		return {}
 	if not aux.scheduled and not aux.worker.busy() and aux.last!=web.frame_number and now>=aux.next:
 		aux.next = now+120
@@ -97,38 +101,35 @@ func _effect(kind: String, enabled: bool, web: Object, cpu: bool) -> bool:
 	var is_depth := kind=="depth"
 	if not _jobs.has(kind):
 		var fresh := Vision.new()
-		fresh.active = kind
+		fresh.active = kind if is_depth else mask.model
 		fresh.depth_flags = WEB_DEPTH if is_depth else 0
 		fresh.worker.force_cpu = cpu
 		_jobs[kind] = fresh
 	var job: RefCounted = _jobs[kind]
-	var dim := Vector2i(512,288) if is_depth else Vector2i(256,256)
+	var dim := Vector2i(512,288) if is_depth else Vector2i.ONE*int(mask.size)
 	var result: Dictionary = job.worker.poll()
 	if job.failed or result.has("error"): return false
 	if result.has("retry"):
 		job.last = -1
-		if is_depth and _preview_job:
+		if _stand_ins.has(kind):
 			# The fallback is already running, so retain it as the sole worker.
-			job.cancel_sample()
-			job.worker.stop()
-			if is_instance_valid(job.target): job.target.queue_free()
-			job = _preview_job
+			_drop(job)
+			job = _stand_ins[kind]
 			_jobs[kind] = job
-			_preview_job = null
-	if is_depth:
-		if job.worker.verified or job.worker.cpu:
-			if _preview_job:
-				_preview_job.worker.poll()
-				if not _preview_job.worker.busy(): _stop_preview()
-		elif result.is_empty():
-			result = _first_depth(job,web,dim)
-	if result.has("data") and is_depth:
-		if result.pts<_depth_frame:
+			_stand_ins.erase(kind)
+	if job.worker.verified or job.worker.cpu:
+		if _stand_ins.has(kind):
+			_stand_ins[kind].worker.poll()
+			if not _stand_ins[kind].worker.busy(): _stop_stand_in(kind)
+	elif result.is_empty():
+		result = _early(kind,job,web,dim)
+	if result.has("data"):
+		if result.pts<int(_newest.get(kind,-1)):
 			# The GPU's first map can be much older than the CPU preview.
 			result = {}
 			job.last = -1
 		else:
-			_depth_frame = result.pts
+			_newest[kind] = result.pts
 	if result.has("data"):
 		if result.data.size()!=2*dim.x*dim.y: return false
 		# The parallel startup preview is not a device fallback. Announce
@@ -173,7 +174,9 @@ func _effect(kind: String, enabled: bool, web: Object, cpu: bool) -> bool:
 			page.set_shader_parameter("pc_depth" if is_depth else "pc_mask",_maps[kind])
 			page.set_shader_parameter("stereo" if is_depth else "matte",true)
 	if is_depth: job.pair = _web_pair # whose settings the next map is prepared for
-	if not job.worker.busy() and not job.scheduled and job.last!=web.frame_number:
+	var now := Time.get_ticks_msec()
+	if not job.worker.busy() and not job.scheduled and job.last!=web.frame_number and now>=job.next:
+		if not is_depth: job.next = now+int(mask.interval)
 		job.sample_texture(self,web.frame,dim,0,web.frame_number)
 	return true
 
@@ -184,8 +187,8 @@ func _process(_delta: float) -> void:
 		return
 	hole.visible = false
 	if not is_instance_valid(platform) or not platform.has_method("pc_web_frame"): return
-	var web: RefCounted = platform.pc_web
-	if not shown or not menu.visible or not menu.browser.active() or not web.focused or web.hidden or web.paused:
+	var web: RefCounted = platform.pc_windows.page(menu.window_id)
+	if not web or not web.active or not shown or not menu.visible or not menu.browser.active() or not web.focused or web.hidden or web.paused:
 		_clear_effects()
 		_picture.clear()
 		page.set_shader_parameter("page",null)
@@ -222,7 +225,10 @@ func _process(_delta: float) -> void:
 	_foreground = depth.Foreground.scale(depth.foreground)
 	_layered = depth.render_mode=="fill"
 	page.set_shader_parameter("pc_parallax",Vector2(_shift*0.5,_plane))
-	if not _effect("rvm",matte,web,false) or not _effect("depth",stereo,web,menu.browser.depth_backend=="cpu"):
+	if _mask_made!=mask:
+		_release_effect("mask") # Chosen anew while the page is open.
+		_mask_made = mask.duplicate()
+	if not _effect("mask",matte,web,mask.cpu) or not _effect("depth",stereo,web,menu.browser.depth_backend=="cpu"):
 		_clear_effects()
 		depth.enabled = false
 		depth.matte = false
@@ -232,9 +238,9 @@ func _process(_delta: float) -> void:
 		menu.refresh()
 		menu.browser.effects_changed.emit()
 	elif stereo or matte:
-		var ready: bool = (not stereo or _maps.has("depth")) and (not matte or _maps.has("rvm"))
+		var ready: bool = (not stereo or _maps.has("depth")) and (not matte or _maps.has("mask"))
 		var phase := "ready" if ready else "preparing"
-		depth.matte_status = "extracting" if matte and not _maps.has("rvm") else ""
+		depth.matte_status = "extracting" if matte and not _maps.has("mask") else ""
 		if depth.state!=phase:
 			depth.state = phase
 			depth.error = ""

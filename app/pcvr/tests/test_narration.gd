@@ -59,7 +59,7 @@ func run() -> void:
 		app._on_player_setting("narration_line",2)
 		check(await wait_for(func(): return speech.state=="line_missing" and video.caption.visible,5),"Missing bilingual line leaves subtitles visible")
 		app._on_player_setting("narration_line",0)
-		check(video.seek_absolute(500) and speech.prepared.is_empty(),"Cancel obsolete speech")
+		check(video.seek_absolute(500,"exact") and speech.prepared.is_empty(),"Cancel obsolete speech")
 		await wait_for(func(): return not video.control.in_flight)
 		app._on_player_setting("narration_enabled",false)
 		await process_frame

@@ -1,4 +1,4 @@
-Thru3D Windows PCVR internal preview
+Thru3D Windows PCVR
 The FFmpegPlayer extension uses five unmodified dynamically linked libraries
 from the BtbN FFmpeg 6.1.3 Windows x64 LGPL shared build. See LICENSE-ffmpeg.txt.
 FFmpeg source https://github.com/FFmpeg/FFmpeg/tree/n6.1.3

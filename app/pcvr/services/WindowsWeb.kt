@@ -132,7 +132,8 @@ internal class WindowsWeb : AutoCloseable {
     private val outbox = ArrayList<JSONObject>()
     private var server: LocalStreamServer? = null
     private val streams = WebVideoStreams { synchronized(this) { server ?: LocalStreamServer().also { server = it } } }
-    /** The page's own sign-in, taken from the browser when the button was pressed. Memory only. */
+    /** The page's own sign-in, taken from its window's browser when the button was pressed: a private window's
+     *  from the private profile, and nothing else stands in for it. Memory only. */
     private var session = JSONArray()
     private val resolver = WebVideoResolver(streams::remember, { synchronized(this) { session } }, { sites.media(it, "") },
         { url, selection -> sites.media(url, selection) }, { sites.page() })
@@ -159,7 +160,7 @@ internal class WindowsWeb : AutoCloseable {
                     }
                     ports.remove(id)?.let { (owner, old) -> sites.disconnect(owner, old) }
                     ports[id] = event.getInt("tab") to port
-                    sites.connect(event.getInt("tab"), port)
+                    sites.connect(event.getInt("tab"), port, event.optBoolean("private"))
                 }
                 "message" -> ports[id]?.let { (owner, port) -> sites.message(owner, port, JSONObject(event.getString("data"))) }
                 "close" -> ports.remove(id)?.let { (owner, port) -> sites.disconnect(owner, port) }

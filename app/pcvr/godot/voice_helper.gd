@@ -32,7 +32,7 @@ func run(packet: Dictionary,wav := PackedByteArray()) -> bool:
 	word = "voice_unavailable"
 	heard = Time.get_ticks_msec()
 	if not FileAccess.file_exists(program()): return false
-	var child := OS.execute_with_pipe(program(),[],true)
+	var child := preload("res://pcvr/children.gd").start(program(),[])
 	if child.is_empty(): return false
 	_lock.lock()
 	_rows.clear()
@@ -43,7 +43,7 @@ func run(packet: Dictionary,wav := PackedByteArray()) -> bool:
 	_lock.lock()
 	_pid = 0
 	_lock.unlock()
-	OS.kill(child.pid)
+	preload("res://pcvr/children.gd").end(child.pid)
 	return word.is_empty()
 
 func _talk(pipe: FileAccess,packet: Dictionary,wav: PackedByteArray) -> String:
@@ -89,7 +89,7 @@ func take() -> Array:
 func stop() -> void:
 	_lock.lock()
 	_stopped = true
-	if _pid: OS.kill(_pid)
+	if _pid: preload("res://pcvr/children.gd").end(_pid)
 	_lock.unlock()
 
 ## A drive that no longer answers can hold the thread for a while after its process was ended.

@@ -50,8 +50,17 @@ bool View::valid() const {
 
 bool Cloud::select(const View& view) {
     if (!sealed || !view.valid()) return false;
+    distant.clear();
     const Frustum frustum(view);
-    active.clear();
+    // Recheck both frusta even for translations. Reuse the exact sorted
+    // prefix only when every contributing leaf mask and the float depth
+    // direction match. A different range can change quantized depth ties.
+    const bool full=view.full_detail && !view.focus && view.budget>=size();
+    bool same=full && previous_full && previous_z.x==view.z.x &&
+        previous_z.y==view.z.y && previous_z.z==view.z.z;
+    previous_full=false;
+    const size_t before=active.size();
+    size_t used=0;
     counters={};
     counters.groups=int(groups.size());
     const float focal=frustum.scale*view.focal/3;
@@ -82,6 +91,17 @@ bool Cloud::select(const View& view) {
             const float area=std::min(t.area*proj*proj,1e10f);
             const float per_point=area/t.count;
             counters.pixels+=area;
+            if (full) {
+                a.max_count=a.visible;
+                counters.candidates+=a.visible;
+                counters.visible+=a.visible;
+                same=same && used<before && active[used].tile==i &&
+                    active[used].mask[0]==a.mask[0] && active[used].mask[1]==a.mask[1];
+                if (used<before) active[used]=a;
+                else active.push_back(a);
+                ++used;
+                continue;
+            }
             const float coverage=std::clamp(per_point*density*(side ? 1.5f : t.detail),1.f/32,1.f);
             a.max_count=view.full_detail ? a.visible :
                 std::min(a.visible,std::max(2,int(std::ceil(a.visible*coverage))));
@@ -93,6 +113,14 @@ bool Cloud::select(const View& view) {
             // areas and silhouette edges at the same image resolution.
             if (side) {
                 a.weight=.94f+.06f*a.weight;
+                // With a fixed viewer total, spend spare capacity on close,
+                // resolved detail first. Keep both sheets and avoid starving
+                // the silhouette when only part of a block is in view.
+                if (view.full_detail) {
+                    const float near_factor=std::clamp(3.f/(1.f+d),.50f,1.45f);
+                    const float edge=t.smooth_grid ? 1.f : 1.22f;
+                    a.weight*=edge*near_factor*std::clamp(centre_weight,.84f,1.16f);
+                }
                 if (view.focus) {
                     // Same smooth angular preference for both eyes. Measure
                     // from the optical axis, independent of the guard band.
@@ -104,11 +132,31 @@ bool Cloud::select(const View& view) {
             counters.candidates+=a.visible;
             counters.visible+=a.max_count;
             total_weight+=double(a.weight)*a.max_count;
-            active.push_back(a);
+            if (used<before) active[used]=a;
+            else active.push_back(a);
+            ++used;
         }
     }
 
+    active.resize(used);
+    if (same && used==before) {
+        counters.selected=counters.visible;
+        previous_full=true;
+        if (view.distance_lod) filter_distant(view);
+        return true;
+    }
     const int target=std::min(view.budget,counters.visible);
+    if (full && target==size() && source==capacity) {
+        // All tiles, no growth. IDs are consecutive in exactly the same
+        // order as the generic path, even across tied depth bins.
+        depths.resize(target);
+        for (int i=0;i<target;i++) depths[i]=points[i].p.dot(view.z);
+        sort(true);
+        previous_full=true;
+        previous_z=view.z;
+        if (view.distance_lod) filter_distant(view);
+        return true;
+    }
     // Redistribute unused shares from saturated near tiles. Normalize once
     // more below so no camera pose can exceed the hard submission budget.
     double k=1;
@@ -130,7 +178,7 @@ bool Cloud::select(const View& view) {
     // the scratch buffers and fill contiguous prefixes without the per-point
     // mask or capacity branches. Only a leaf straddling a frustum plane
     // needs to walk the mask.
-    if (int(depths.capacity())<target) {
+    if (int(depths.capacity())<target || int(ids.capacity())<target) {
         const int n=std::min(size(),(target+65535)&~65535);
         depths.reserve(n);
         ids.reserve(n);
@@ -204,19 +252,95 @@ bool Cloud::select(const View& view) {
         }
     }
     sort();
+    previous_full=full;
+    previous_z=view.z;
+    if (full && view.distance_lod) filter_distant(view);
     return true;
 }
 
-void Cloud::sort() {
+// Work only on unthinned, two-sheet camera grids. Keep the full sort's
+// depth endpoints, quantisation and ties, even for a mixed near/far scene.
+// Never transfer a far leaf's spare quota to a nearer one or vice versa.
+void Cloud::filter_distant(const View& v) {
+    if (!side || !span_x || source!=capacity || !counters.selected) return;
+    const Frustum f(v);
+    const float scale=f.scale/3;
+    // The distance gate is in metres. Pitch is a conservative estimate
+    // of source-ray spacing in pixels, using the larger of the two eyes.
+    // Large magnification and near support each override the other gate.
+    const float spacing=std::max(span_x,span_y)/side*scale*v.focal;
+    bool changed=false;
+    for (const Active& a:active) {
+        const auto& t=groups[a.tile];
+        if (a.visible!=t.count || !t.smooth_grid) continue;
+        const Vec3 centre=f.position(t.centre);
+        const float near=centre.z-f.z.dot(t.half)-t.radius*f.scale-v.eye;
+        if (near<=3.f) continue;
+        const float pitch=(std::abs(t.centre.z)+t.half.z)*spacing/near;
+        if (pitch>=.8f) continue;
+        // A far silhouette can occupy many pixels. Bound the projected
+        // centre span across both eyes, including parallax from depth.
+        const float dz=f.z.dot(t.half), pixels=v.focal/near;
+        const float dx=f.x.dot(t.half)+(std::abs(centre.x)+v.eye)*dz/near;
+        const float dy=f.y.dot(t.half)+(std::abs(centre.y)+v.eye)*dz/near;
+        const float span=2*std::max(dx,dy)*pixels;
+        const float radius=t.radius*scale*pixels;
+        const float fade=std::clamp(std::min({(near-3.f)/2.f,(.8f-pitch)/.45f,
+                                             (5.f-span)/2.f,(1.5f-radius)/.6f}),0.f,1.f);
+        const float removable=v.balanced ? .25f : .5f;
+        const int drop=int(t.count*removable*fade*fade*(3.f-2.f*fade));
+        if (!drop) continue;
+        if (!changed) {
+            changed=true;
+            distance_codes.assign(size(),0);
+        }
+        // The existing camera_key order distributes each prefix across
+        // the 8x8 leaf and both sheets. Reuse the existing grid extent code.
+        const int take=t.count-drop;
+        const float ratio=1.f+1.18f*drop/take;
+        const auto growth=uint8_t((std::cbrt(ratio)-1)*64+.5f);
+        std::fill_n(distance_codes.begin()+t.first,take,growth);
+        std::fill_n(distance_codes.begin()+t.first+take,drop,255);
+    }
+    if (!changed) return;
+    // Keep the complete sorted vector available on a pure translation,
+    // including when the next view moves back into full detail.
+    distant.resize(sorted.size());
+    int out=0;
+    for (int i=0;i<counters.selected;i++) {
+        uint32_t word;
+        std::memcpy(&word,&sorted[i],4);
+        const int id=int(word-OrderBase);
+        const auto growth=distance_codes[id];
+        if (growth!=255) distant[out++]=growth ? encode(id,growth) : sorted[i];
+    }
+    counters.selected=counters.visible=out;
+    const int stride=out>65536 ? 65536 : OrderRow;
+    distant.resize(std::max(OrderRow,(out+stride-1)&~(stride-1)));
+}
+
+void Cloud::sort(bool consecutive) {
     const int n=int(depths.size());
     counters.selected=n;
     const int stride=n>65536 ? 65536 : OrderRow;
     sorted.resize(std::max(OrderRow,(n+stride-1)&~(stride-1)));
     if (!n) return;
+    // Four independent min/max chains avoid a serial FP dependency over
+    // the entire model. Keep the same float endpoints and tie rules.
     float lo=depths[0],hi=lo;
-    for (float d:depths) { lo=std::min(lo,d); hi=std::max(hi,d); }
+    float lows[4]={lo,lo,lo,lo},highs[4]={hi,hi,hi,hi};
+    int i=0;
+    for (;i+3<n;i+=4) {
+        for (int j=0;j<4;++j) {
+            lows[j]=std::min(lows[j],depths[i+j]);
+            highs[j]=std::max(highs[j],depths[i+j]);
+        }
+    }
+    for (int j=0;j<4;++j) { lo=std::min(lo,lows[j]); hi=std::max(hi,highs[j]); }
+    for (;i<n;i++) { lo=std::min(lo,depths[i]); hi=std::max(hi,depths[i]); }
     if (!(hi-lo>1e-25f)) {
-        std::copy(ids.begin(),ids.end(),sorted.begin());
+        if (consecutive) for (int j=0;j<n;j++) sorted[j]=encode(j,0);
+        else std::copy(ids.begin(),ids.end(),sorted.begin());
         return;
     }
     const int count=n<8192 ? 8192 : Buckets;
@@ -230,6 +354,10 @@ void Cloud::sort() {
         bins[i]=start;
         start+=items;
     }
-    for (int i=0;i<n;i++) sorted[bins[key(depths[i])]++]=ids[i];
+    if (consecutive) {
+        for (int j=0;j<n;j++) sorted[bins[key(depths[j])]++]=encode(j,0);
+    } else {
+        for (int j=0;j<n;j++) sorted[bins[key(depths[j])]++]=ids[j];
+    }
 }
 } // namespace thru::gs

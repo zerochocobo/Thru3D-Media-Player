@@ -3,7 +3,7 @@ extends "res://scripts/live_interpretation.gd"
 ## Capture only the active player's own bus, never the microphone or the master mix.
 const Inference := preload("res://pcvr/inference.gd")
 var worker := Inference.new()
-var capture: AudioEffectCapture
+var capture: AudioEffect # ears.gd
 var route := ""
 var sequence := 0
 var attached: VideoStreamPlayer
@@ -34,6 +34,29 @@ func attach_model(folder: String) -> void:
 	video.add_child(packs)
 	_refresh_installation()
 	_refresh_packs()
+
+func model_state() -> Dictionary:
+	var state := super.model_state()
+	if _action=="loading" and model: state.listening_model_note = _download_note()
+	return state
+
+func _download_note() -> String:
+	model._lock.lock()
+	var got: int = model._received+(int(Model.FILES[0].bytes) if model._expected==int(Model.FILES[1].bytes) else 0)
+	model._lock.unlock()
+	return I18n.t("Connecting…") if got<=0 else "%d%% · %.1f MB" % [model.percent(),got/1000000.0]
+
+var _next_note := 0
+var _shown_note := ""
+
+func poll_download() -> bool:
+	var changed := super.poll_download()
+	if changed or _action!="loading" or not model or Time.get_ticks_msec()<_next_note: return changed
+	_next_note = Time.get_ticks_msec()+1000
+	var note := _download_note()
+	if note==_shown_note: return false
+	_shown_note = note
+	return true
 
 func _mode() -> String:
 	return "sense-"+source if backend()==SENSE else source
@@ -105,8 +128,7 @@ func _attach() -> void:
 	attached = video._desktop_player
 	prior_bus = attached.bus
 	AudioServer.set_bus_send(index,prior_bus)
-	capture = AudioEffectCapture.new()
-	capture.buffer_length = 3.0
+	capture = preload("res://pcvr/ears.gd").recorder(3.0)
 	AudioServer.add_bus_effect(index,capture)
 	attached.bus = route
 	language = _mode()
@@ -162,9 +184,9 @@ func tick_audio() -> void:
 		report = _mirror_report({"sequence":sequence,"generation":worker.epoch,"state":"ready","cues":[{"text":text}]})
 	if not worker.busy():
 		var rate := roundi(AudioServer.get_mix_rate())
-		var count := mini(capture.get_frames_available(),mini(rate,96000))
+		var count: int = mini(capture.get_frames_available(),mini(rate,96000))
 		if count >= int(rate*0.32):
-			var frames := capture.get_buffer(count)
+			var frames: PackedVector2Array = capture.get_buffer(count)
 			if not worker.send(language,frames.to_byte_array(),(rate<<8)|4,video._drawn_pts):
 				_failed()
 				return

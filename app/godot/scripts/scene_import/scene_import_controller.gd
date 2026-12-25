@@ -11,6 +11,7 @@ const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
 const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const Motion := preload("res://scripts/scene_import/scene_import_motion.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
@@ -82,6 +83,9 @@ var _film: Node = FilmLight.new()
 var _lamp := SpotLight3D.new()
 var _ambient_saved := {}
 var _lights: Array[Light3D] = []
+## What a glTF or FBX scene is drawn with, and which of the studio's settings lights it.
+var _surfaces: Array[ShaderMaterial] = []
+var _studio := Surface.ROOM
 var _thrown := Color.BLACK
 var _backdrop: ShaderMaterial
 var _loader: RefCounted
@@ -145,7 +149,7 @@ func setup(owner: Node) -> void:
 	_film.eye_buffer_interval_ms = SLOW_SAMPLE_MS
 	add_child(_film)
 	_lamp.shadow_enabled = false
-	_lamp.light_specular = 0.0
+	_lamp.light_specular = Loader.LAMP_GLOSS
 	_lamp.spot_angle = 80.0
 	_lamp.spot_angle_attenuation = 0.6
 	_lamp.visible = false
@@ -302,6 +306,10 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	_source = str(info.get("source", ""))
 	if _source == "gaussian": _gaussian = _root.get_node("Splats") as Gaussian
 	_lights.assign(_root.find_children("*", "Light3D", true, false).filter(func(light: Node) -> bool: return light.has_meta(Loader.LIGHT_ENERGY)))
+	_surfaces = Surface.materials(_root) if _source != "unity" and _gaussian == null else ([] as Array[ShaderMaterial])
+	# A car or a statue opened as a scene is looked at from outside, and shines as it would in a showroom.
+	_studio = Surface.LAMPLIT if not _lights.is_empty() else Surface.OBJECT if _layout.get("source") == "outside" else Surface.ROOM
+	Surface.set_light(_surfaces, _studio, _dimmed)
 	# The viewer's floor position lands on the scene's spawn point, facing what the spawn faces.
 	var origin := (app.xr_origin as Node3D).global_transform
 	var head := (app.xr_camera as Node3D).global_transform
@@ -344,8 +352,8 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 			or bool(previous_summary.get("outside_spawn", false)) != (_layout.source == "outside"))
 	if not result.get("cached", false): library.note_summary(id, tier(), info)
 	app._update_background()
-	# A room's scene is not the viewer's: no card picture for it.
-	if not library.visiting.has(id): _capture_thumbnail(id, refresh_card)
+	# A room's scene is not the viewer's: no card picture for it. One read anew may look different now.
+	if not library.visiting.has(id): _capture_thumbnail(id, refresh_card or not result.get("cached", false))
 	var stats: Dictionary = info.get("stats", {})
 	var actions: Dictionary = info.get("actions", {})
 	var gallery_slug := str(library.entries[id].get("origin", ""))
@@ -452,6 +460,7 @@ func _release() -> void:
 	_pending_thumbnail = false
 	_sky = null
 	_lights.clear()
+	_surfaces.clear()
 	_backdrop = null
 	_layout = {}
 	_source = ""
@@ -829,7 +838,8 @@ func _apply_dim() -> void:
 	if _root == null: return
 	if _gaussian: _gaussian.set_dim(_dimmed)
 	elif _source == "unity": Unity.set_look(_root, _dimmed, bake)
-	elif not _ambient_saved.is_empty(): (app.get("display").environment as Environment).ambient_light_energy = _ambient_level()
+	else: Surface.set_light(_surfaces, _studio, _dimmed)
+	if not _ambient_saved.is_empty(): (app.get("display").environment as Environment).ambient_light_energy = _ambient_level()
 	for light in _lights: light.light_energy = float(light.get_meta(Loader.LIGHT_ENERGY)) * _dimmed
 	if _sky:
 		if _sky_tint is Vector3:
@@ -915,6 +925,7 @@ func _process(delta: float) -> void:
 		_pending_thumbnail = false
 		_capture_thumbnail(active_id, true)
 	if _shown: _fade(delta)
+	Surface.set_turn(_root.global_basis.get_euler().y if _shown and not _surfaces.is_empty() else 0.0)
 	# Walking, a new film, a resize or anything that put the screen elsewhere: back to its place.
 	if screen_pinned() and not _pin_held(app.video): _place_screen()
 	# A scene restored before the headset tracks takes its height once the head is known.

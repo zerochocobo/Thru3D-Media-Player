@@ -126,6 +126,18 @@ static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 			if item.get("uri", "") == uri: return item
 	return {}
 
+static func progress_time_ms(record: Dictionary) -> int:
+	return int(1000.0 * maxf(float(record.get("opened_at", 0)), float(record.get("progress_at", 0))))
+
+## Only Emby supplies server_played_ms. Within one save interval prefer the headset, including
+## an explicit zero after completion. A server item cannot identify which version was watched.
+static func use_local_progress(node: Dictionary, local: Dictionary) -> bool:
+	if local.is_empty(): return false
+	if not node.has("server_played_ms") or node.get("position_unknown", false): return true
+	if node.has("source_id") or node.get("uri", "") != local.get("uri", ""): return true
+	var saved := progress_time_ms(local)
+	return saved <= 0 or int(node.server_played_ms) <= saved + 5000
+
 static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = false) -> Dictionary:
 	if row.has("model_id"):
 		var format := str(row.get("model_format", ""))
@@ -163,7 +175,7 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 	var duration := int(node.get("duration_ms", row.get("duration_ms", -1)))
 	var position_ms := int(node.get("position_ms", row.get("position_ms", 0)))
 	var local := local_record(catalog, uri)
-	if not local.is_empty():
+	if use_local_progress(node, local):
 		position_ms = int(local.get("position_ms", 0))
 		if int(local.get("duration_ms", -1)) > 0: duration = int(local.duration_ms)
 		elif int(node.get("part_count", 1)) > 1: duration = -1

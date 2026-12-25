@@ -3,6 +3,8 @@ extends RefCounted
 ## Godot's built-in quad has no subImage rectangle; this provider crops the existing producer.
 const AppTeardown := preload("res://scripts/app_teardown.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
+const LayerRoute := preload("res://scripts/layer_route.gd")
+const DiagnosticLog := preload("res://scripts/diagnostic_log.gd")
 class Provider extends OpenXRExtensionWrapper:
 	var entries := {}
 	var frame: Array = []
@@ -23,6 +25,14 @@ static var _unflippable := false
 static var bridge: JavaClass
 var id := 0
 var surface: JavaObject
+## "Compatible" (layer_route.gd): the page is drawn into a SurfaceTexture and each frame copied into an
+## ordinary swapchain, the kind the menus' layers have, so it stays as sharp as in the Standard way.
+var copied := false
+static var copy_refused := false # this runtime would not make one: pages go to the eye buffers
+static var textures: JavaClass
+static var _retired: Array = [] # [token, texture]: alive until the render thread let go of it
+var _producer := 0
+var _texture: ExternalTexture
 var session := 0
 var pixels := Vector2i.ZERO
 var flip_mode := -1.0
@@ -103,6 +113,18 @@ static func unflippable() -> bool:
 static func upside_down_runtime(runtime_name: String, system_name: String, image_layout: bool) -> bool:
 	return not image_layout and XrDisplay.wave_runtime(runtime_name, system_name)
 
+## Whether window [window]'s page is copied while the viewer keeps everything off the Surface layers. Mirrors and
+## the PC desktop (6 to 9) are a decoder's own Surface: they take the eye buffers.
+static func copies(window: int) -> bool:
+	return copy_wanted(window, LayerRoute.eye_buffer, copy_refused, QiyuController.sharp) and provider != null and api != null and api.is_running() \
+		and preload("res://scripts/video_layer.gd")._enabled("OpenXRFbCompositionLayerImageLayoutExtension")
+
+static func copy_wanted(window: int, eye_buffer: bool, refused: bool, sharp: bool) -> bool:
+	return eye_buffer and not refused and not sharp and window >= 1 and window <= 5
+
+## The viewer changed the way since this layer was made.
+func stale() -> bool: return copied != LayerRoute.eye_buffer
+
 ## Crop the Gecko raster before limiting the longer edge of each eye. The layer and the eye-buffer
 ## page both take one side-by-side surface, so only the final width is doubled.
 static func pair_pixels(size: Vector2i, crop: Rect2, edge_limit: int, window := 0) -> Vector2i:
@@ -119,12 +141,17 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 	# The sharp QIYU display would not show it, and Wave would show it upside down.
 	# Their pages are web_browser_page.gd's.
 	if QiyuController.sharp or unflippable() or not api or not provider or not api.is_running(): return false
+	copied = LayerRoute.eye_buffer
+	if copied and not copies(window): return false
 	id = window; pixels = size; source_pixels = size; session = api.get_session()
 	stereo = convert; source_crop = crop
 	alpha = matte
 	if stereo: pixels = pair_pixels(size, crop, edge_limit, id)
-	surface = bridge.create(id, api.get_instance(), session, api.get_instance_proc_addr("xrGetInstanceProcAddr"), pixels.x, pixels.y)
-	if JavaClassWrapper.get_exception() or not surface: return false
+	if copied:
+		if not _create_copied(): destroy(); copy_refused = true; DiagnosticLog.trail("layer.route", "page_copy refused"); return false
+	else:
+		surface = bridge.create(id, api.get_instance(), session, api.get_instance_proc_addr("xrGetInstanceProcAddr"), pixels.x, pixels.y)
+		if JavaClassWrapper.get_exception() or not surface: return false
 	if stereo:
 		effects = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserDepthBridge")
 		if not effects or JavaClassWrapper.get_exception(): destroy(); return false
@@ -140,8 +167,21 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	var flip: bool = preload("res://scripts/video_layer.gd")._surface_vertical_flip(str(xr.get_system_info().get("XRRuntimeName", "")), RenderingServer.get_current_rendering_driver_name(), OS.has_feature("pico"))
 	if preload("res://scripts/video_layer.gd")._enabled("OpenXRFbCompositionLayerImageLayoutExtension"):
-		flip_mode = 1.0 if flip else 0.0
+		flip_mode = 1.0 if flip or copied else 0.0 # our own GL pictures are top-first (video_layer.gd)
 	return true
+
+func _create_copied() -> bool:
+	if not textures:
+		textures = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserTextureBridge")
+		if not textures or JavaClassWrapper.get_exception(): textures = null; return false
+	_retired = _retired.filter(func(old: Array) -> bool: return not textures.released(old[0]))
+	var made: bool = bridge.createImage(id, api.get_instance(), session, api.get_instance_proc_addr("xrGetInstanceProcAddr"), pixels.x, pixels.y)
+	if JavaClassWrapper.get_exception() or not made: return false
+	_texture = ExternalTexture.new(); _texture.size = pixels
+	_producer = int(textures.createForLayer(id, _texture.get_external_texture_id(), pixels.x, pixels.y))
+	if JavaClassWrapper.get_exception() or _producer <= 0: _producer = 0; return false
+	surface = textures.surface(id, _producer)
+	return not JavaClassWrapper.get_exception() and surface != null
 
 func hide() -> void:
 	if provider:
@@ -180,7 +220,12 @@ func destroy(asynchronous: bool = false) -> bool:
 		if JavaClassWrapper.get_exception() or not ended: return false
 		quality = false
 	hide()
-	if surface and api and api.get_session() == session:
+	if _producer != 0:
+		textures.release(id, _producer)
+		JavaClassWrapper.get_exception()
+		_retired.append([_producer, _texture])
+	_producer = 0; _texture = null
+	if (surface or copied) and api and api.get_session() == session:
 		bridge.destroy(id)
 		JavaClassWrapper.get_exception()
 	surface = null

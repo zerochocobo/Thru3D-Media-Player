@@ -39,6 +39,14 @@ struct Point { Vec3 p; float radius; };
 struct Color { uint8_t r,g,b,a; };
 struct Shape { uint16_t h[12]; };
 static_assert(sizeof(Vec3)==12 && sizeof(Shape)==24 && sizeof(Color)==4);
+// Two adjacent RGBA32F texels. Keep all input bits of the triangular
+// factor and palette, with the vertex shader's reconstructed centre.
+struct ViewerPair {
+    Vec3 centre;
+    uint32_t alpha, ab, ed, gf, rgb;
+};
+static_assert(sizeof(ViewerPair)==32);
+bool viewer_pair(const Shape& shape,Color color,ViewerPair& out);
 constexpr int MaxSource = 8000000;
 constexpr int MaxResident = 1 << 21;
 // Encode the index and a continuous footprint in a finite, normal RF texel.
@@ -68,6 +76,8 @@ struct View {
     float quality;
     bool focus=false; // Spend the viewer's budget near the shared head direction.
     bool full_detail=false; // Standalone inspection keeps even subpixel samples.
+    bool distance_lod=false; // Optional viewer policy, independent of the frame budget.
+    bool balanced=false; // Retain at least three quarters of each eligible far leaf.
     bool valid() const;
 };
 struct Stats {
@@ -80,6 +90,7 @@ struct Tile {
     int first, count;
     bool surface=false;
     float priority=1.f;
+    bool smooth_grid=false;
 };
 struct Active {
     int tile;
@@ -111,7 +122,7 @@ public:
     bool ranked_grid() const { return !focus_order.empty(); }
     const Bounds& bounds() const { return box; }
     const Stats& stats() const { return counters; }
-    const std::vector<float>& order() const { return sorted; }
+    const std::vector<float>& order() const { return distant.empty() ? sorted : distant; }
     const std::vector<Point>& centres() const { return points; }
     const std::vector<Tile>& tiles() const { return groups; }
     std::vector<Shape> shapes;
@@ -127,14 +138,19 @@ private:
     std::vector<uint8_t> focus_order;
     std::vector<Tile> groups, parents;
     std::vector<Active> active;
+    Vec3 previous_z{};
+    bool previous_full=false;
     std::vector<float> depths, ids, sorted;
     std::vector<uint32_t> bins;
+    std::vector<uint8_t> distance_codes;
+    std::vector<float> distant;
+    void filter_distant(const View& view);
     Stats counters;
     bool accept();
     bool chunk(Bytes data, int stride);
     void add(Vec3 pos, Vec3 scale, Rotation rotation, float opacity, Vec3 rgb, bool keep);
     void store(Vec3 pos, const double cov[6], float opacity, Vec3 rgb, bool keep);
     void arrange();
-    void sort();
+    void sort(bool consecutive=false);
 };
 } // namespace thru::gs

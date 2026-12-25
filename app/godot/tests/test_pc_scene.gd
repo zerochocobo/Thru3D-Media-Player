@@ -61,7 +61,7 @@ func run() -> void:
 	main.display = RoomDisplay.new()
 	main.settings_path = ProjectSettings.globalize_path("res://../../build/pc-stream/test-scene-%d.cfg" % Time.get_ticks_usec())
 	var config := ConfigFile.new()
-	if OS.get_cmdline_user_args().has("modern"): config.set_value("ui","layout","modern")
+	config.set_value("ui", "layout", "modern" if OS.get_cmdline_user_args().has("modern") else "classic")
 	config.set_value("appearance","background","wireframe")
 	config.set_value("video","ambient_light",true)
 	assert(config.save(main.settings_path)==OK)

@@ -39,6 +39,54 @@ var _samples := 0
 var _sum := 0.0
 var _stable := 0
 var _platform: Object
+var _viewer := false
+var viewer_minimum := 1
+var _window_ms := 0.0
+var _window_drawn := 0
+
+# The viewer can spend two refresh intervals. An explicit slider setting
+# bypasses feedback, including all decoration-only footprint adjustments.
+func start_viewer(points: int, automatic: bool) -> void:
+	_viewer = true
+	adaptive = automatic and OS.get_name() == "Android"
+	limit = clampi(points, 1, maximum)
+	_window_ms = 0.0
+	_window_drawn = 0
+	_settle = 5
+	_clear()
+
+func observe_viewer(elapsed: float, gpu: float, drawn: int, eligible: int) -> void:
+	if not adaptive: return
+	if elapsed <= 0 or elapsed > 250 or not is_finite(elapsed) or drawn <= 0 or _settle > 0:
+		_settle = maxi(0, _settle - 1)
+		_window_ms = 0
+		_clear()
+		return
+	frame_ms = elapsed
+	gpu_ms = gpu if is_finite(gpu) and gpu > 0.05 and gpu < 250.0 else 0.0
+	if _frames == 0: _window_drawn = drawn
+	_window_drawn = mini(_window_drawn, drawn)
+	_window_ms += elapsed
+	_frames += 1
+	if gpu_ms > 0:
+		_samples += 1
+		_sum += gpu_ms
+	if _window_ms < 850 or _frames < 8: return
+	var target := target_ms * 2.0
+	var measured := _samples * 2 >= _frames
+	var cost := _sum / maxi(1, _samples) if measured else _window_ms / _frames
+	var next := limit
+	# Do not shrink the budget after looking away or on a CPU-bound frame.
+	if cost > target * 1.09 and _window_drawn >= limit * .92:
+		next = maxi(viewer_minimum, roundi(limit * clampf(target / cost, .75, .92)))
+	elif cost < target * (.84 if measured else .9) and eligible > limit:
+		next = mini(maximum, roundi(limit * clampf(target * .9 / maxf(cost, .01), 1.06, 1.25)))
+	if next != limit:
+		limit = next
+		changes += 1
+		_settle = 5
+	_window_ms = 0.0
+	_clear()
 
 func setup(start: int, cap: int) -> void:
 	forget_view()
@@ -210,7 +258,9 @@ func tick(viewport: Viewport, drawn: int, eligible: int, area: float = 0.0) -> v
 	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(viewport.get_viewport_rid())
 	if (gpu <= 0.0 or gpu > 250.0 or not is_finite(gpu)) and _platform:
 		gpu = _timing.native_gpu_ms(_platform, now)
-	if _last > 0: observe(float(now - _last) * .001, gpu, drawn, eligible, area)
+	if _last > 0:
+		if _viewer: observe_viewer(float(now - _last) * .001, gpu, drawn, eligible)
+		else: observe(float(now - _last) * .001, gpu, drawn, eligible, area)
 	_last = now
 
 func stop() -> void:

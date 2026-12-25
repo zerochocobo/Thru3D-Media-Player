@@ -20,6 +20,7 @@
 #include "layer_copy.h"
 #include "draw_strips.h"
 #include "picture_glsl.h"
+#include "perspective_grid.h"
 
 namespace {
 
@@ -81,7 +82,7 @@ struct CopyPrograms {
     bool ensure_upscale_programs();
     bool blit(JNIEnv* env, GLuint texture, jint width, jint height, jint buffer_width, jint buffer_height,
               jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window,
-              jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame);
+              jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame, float zoom = 0);
     void release();
 };
 CopyPrograms decoder_programs(true), interpolated_programs(false);
@@ -191,8 +192,11 @@ void set_grade(const Grade& at, const jfloat* values) {
 // program that tests every pixel (Quest 3, 8K60: about 1.2 ms a frame).
 const char* const kRectVertex = "#version 300 es\n"
     "uniform bool flip; uniform vec4 rect; out vec2 uv;\n"
-    "void main() { uv = mix(rect.xy, rect.zw, vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)));\n"
-    "  gl_Position = vec4(uv.x * 2.0 - 1.0, (flip ? 1.0 - uv.y : uv.y) * 2.0 - 1.0, 0.0, 1.0); }\n";
+    "layout(location=0) in vec4 grid; out vec2 displayUV;\n"
+    "void main() { bool warp = rect.x < 0.0;\n"
+    "  vec2 p = warp ? grid.xy : mix(rect.xy, rect.zw, vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)));\n"
+    "  displayUV = p; uv = warp ? grid.zw : p;\n"
+    "  gl_Position = vec4(p.x * 2.0 - 1.0, (flip ? 1.0 - p.y : p.y) * 2.0 - 1.0, 0.0, 1.0); }\n";
 
 bool CopyPrograms::ensure_sharp_program() {
     if (sharp_program && part_program) return true;
@@ -219,11 +223,12 @@ bool CopyPrograms::ensure_sharp_program() {
         "uniform samplerExternalOES frame; uniform vec2 scale; uniform vec2 texel; uniform float amount;\n"
         "uniform vec4 window; uniform vec3 eyes; uniform float tint; uniform float boost;\n"
         "in vec2 uv; out vec4 result;\n"
+        "in vec2 displayUV;\n"
         GRADE_GLSL
         "void main() { vec2 at = uv * scale;\n"
         "  vec3 e = texture(frame, at).rgb;\n"
         "  float weight = 1.0;\n"
-        "  if (window.z > 0.0) { vec2 away = fract(uv * eyes.xy) - window.xy;\n"
+        "  if (window.z > 0.0) { vec2 away = fract(displayUV * eyes.xy) - window.xy;\n"
         "    if (eyes.z > 0.5) away.x = fract(away.x + 0.5) - 0.5;\n"
         "    weight = 1.0 - smoothstep(0.7, 1.0, length(away / window.zw)); }\n"
         "  if (weight <= 0.0) { result = vec4(grade(e), 1.0); return; }\n"
@@ -367,6 +372,62 @@ bool ensure_target(GLuint& texture, GLuint& fbo, int& held_width, int& held_heig
     held_width = width; held_height = height;
     return true;
 }
+
+// Copy thread, private EGL context. Scissor in output coordinates so the existing
+// sharp window and its surrounds share exactly the same tessellation.
+struct PerspectiveGrid {
+    GLuint vao = 0, buffers[2]{};
+    float cached = 0;
+
+    bool prepare(float zoom) {
+        if (cached == zoom) return true;
+        if (!vao) {
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(2, buffers);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+            const auto ids = perspective_grid::indices();
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, ids.size() * sizeof(ids[0]), ids.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(perspective_grid::Vertex), nullptr);
+            glBindVertexArray(0);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+        const auto vertices = perspective_grid::vertices(zoom);
+        glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(vertices[0]), vertices.data(), GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        if (glGetError() != GL_NO_ERROR) { release(); return false; }
+        cached = zoom;
+        return true;
+    }
+
+    void draw(GLint location, const Box& box, int w, int h, bool flip) const {
+        using namespace perspective_grid;
+        const int left = std::lround(w * box.u0), right = std::lround(w * box.u1);
+        const int top = std::lround(h * box.v0), bottom = std::lround(h * box.v1);
+        if (right <= left || bottom <= top) return;
+        glUniform4f(location, -1.f, 0.f, 0.f, 0.f);
+        glBindVertexArray(vao);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(left, flip ? h - bottom : top, right - left, bottom - top);
+        const int start = top * cells / h, end = (bottom * cells + h - 1) / h;
+        for (int eye = 0; eye < 2; ++eye) {
+            if ((eye == 0 && left >= w/2) || (eye == 1 && right <= w/2)) continue;
+            const size_t offset = (eye * cells + start) * cells * 6 * sizeof(uint16_t);
+            glDrawElements(GL_TRIANGLES, (end - start) * cells * 6, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offset));
+        }
+        glDisable(GL_SCISSOR_TEST);
+        glBindVertexArray(0);
+    }
+
+    void release() {
+        if (vao) glDeleteVertexArrays(1, &vao);
+        glDeleteBuffers(2, buffers);
+        *this = {};
+    }
+};
+PerspectiveGrid perspective;
 
 void draw_box(GLint location, const Box& box) {
     if (box.u1 <= box.u0 || box.v1 <= box.v0) return;
@@ -546,7 +607,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_setWindowDataSpace(JNIEnv* 
  * frame names the picture, whose networks' result is kept for drawing it again (-1: run them anyway). */
 bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
         jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade,
-        jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame) {
+        jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame, float zoom) {
     if (!texture || width <= 0 || height <= 0 || buffer_width < width || buffer_height < height ||
         out_width <= 0 || out_height <= 0) return false;
     const bool picture = quality == JNI_TRUE;
@@ -563,6 +624,13 @@ bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
     const bool sharp = picture && sharpen >= 0.0f && (sharpen > 0.0f || denoise_tolerance > 0.0f || larger || plugged);
     if (!(picture ? ensure_sharp_program() : ensure_program())) return false;
     while (glGetError() != GL_NO_ERROR) {}
+    const bool warp = zoom > 0 && zoom <= 3 && picture && !plugged && denoise_tolerance == 0 &&
+                      out_width == width && out_height == height && external && perspective.prepare(zoom);
+    const auto draw_output = [&](GLint location, const Box& box, bool sharpened) {
+        if (warp) return perspective.draw(location, box, out_width, out_height, flip == JNI_TRUE);
+        if (sharpened) draw_box_strips(location, box, out_width, out_height, 1);
+        else draw_box(location, box);
+    };
     if (!timer.checked) {
         timer.checked = true;
         const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
@@ -687,8 +755,8 @@ bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
         glUseProgram(part_program);
         glUniform2f(part_scale, sx, sy); glUniform1i(part_flip, flip == JNI_TRUE ? 1 : 0);
         set_grade(part_grade, grading ? graded : nullptr);
-        if (!sharp) draw_box(part_rect, Box{0.0f, 0.0f, 1.0f, 1.0f});
-        for (int index = 0; index < around; ++index) draw_box(part_rect, outer[index]);
+        if (!sharp) draw_output(part_rect, Box{0.0f, 0.0f, 1.0f, 1.0f}, false);
+        for (int index = 0; index < around; ++index) draw_output(part_rect, outer[index], false);
     }
     if (sharp && (enlarge || denoise || plugged)) {
         // The finishing program reads whichever texture the passes ended in.
@@ -715,7 +783,7 @@ bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
         glUniform3f(sharp_eyes, area[4], area[5], area[6]);
         glUniform1f(sharp_tint, area[7]);
         set_grade(sharp_grade, grading ? graded : nullptr);
-        for (int index = 0; index < boxes; ++index) draw_box_strips(sharp_rect, inner[index], out_width, out_height, 1);
+        for (int index = 0; index < boxes; ++index) draw_output(sharp_rect, inner[index], true);
     } else if (!picture) {
         glUseProgram(program);
         glUniform2f(scale_location, sx, sy);
@@ -731,11 +799,11 @@ bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitBuffer(JNIEnv* env, jclass, jobject hardware_buffer, jint width, jint height,
         jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade,
-        jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame) {
+        jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame, jfloat zoom) {
     if (!hardware_buffer) return JNI_FALSE;
     const GLuint input = layer_copy::texture(AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer));
     return decoder_programs.blit(env, input, width, height, buffer_width, buffer_height,
-        out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance, plugin, frame) ? JNI_TRUE : JNI_FALSE;
+        out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance, plugin, frame, zoom) ? JNI_TRUE : JNI_FALSE;
 }
 
 // MV-HEVC hardware decoding (research/mvhevc_probe): the views a decoder image carries, and
@@ -836,6 +904,7 @@ void CopyPrograms::release() {
 /** The copy thread's GL objects, before its context goes. */
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseBlit(JNIEnv*, jclass) {
+    perspective.release();
     frame_interp::release();
     probe_views.release();
     anime4k::destroy(anime4k_state);

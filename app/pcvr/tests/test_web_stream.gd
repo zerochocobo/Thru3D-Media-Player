@@ -116,6 +116,7 @@ func _run() -> void:
 	await _play("progressive","both.mp4",{"playlist":false,"audio":"","audio_playlist":false},8,5)
 	await _play("separate files","video.mp4",{"playlist":false,"audio":"audio.m4a","audio_playlist":false},8,5)
 	await _play("playlist","both.m3u8",{"playlist":true,"audio":"","audio_playlist":false},8,5)
+	for at in [5.0,1.0]: await _play("long parts to %d"%at,"long.m3u8",{"playlist":true,"audio":"","audio_playlist":false},8,at)
 	await _play("separate playlists","video.m3u8",{"playlist":true,"audio":"audio.m3u8","audio_playlist":true},8,5)
 	await _play("live","live.m3u8",{"playlist":true,"audio":"","audio_playlist":false},0)
 	await _play("foreign","foreign.m3u8",{"playlist":true,"audio":"","audio_playlist":false},-1)

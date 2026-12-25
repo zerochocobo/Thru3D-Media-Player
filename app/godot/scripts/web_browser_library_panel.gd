@@ -2,6 +2,7 @@ extends RefCounted
 ## Browser-only library management. URLs identify records; no site data is touched.
 const I18n := preload("res://scripts/i18n.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
+const RawImage := preload("res://scripts/raw_image.gd")
 const BASE := 987000
 enum Action { BACK, MANAGE, ADD, SEARCH, CLEAR, ALL, EDIT, DELETE, CANCEL, CONFIRM, TITLE, URL, SAVE, PASTE, WIFI, START, STOP, SECURE, VIEW }
 const PREVIEW_SIZE := Vector2(0.3, 0.225)
@@ -40,8 +41,12 @@ func preview(entry: Dictionary) -> Texture2D:
 		var cached: Texture2D = _previews[path]
 		_previews.erase(path); _previews[path] = cached
 		return cached
+	# An extension's icon comes as raw pixels; a page's picture is a JPEG.
+	if path.get_extension() == "t3di": return _keep(path, RawImage.read(path, 1024))
 	if not FileAccess.file_exists(path): return null
 	var image := Image.load_from_file(path)
+	return _keep(path, image)
+func _keep(path: String, image: Image) -> Texture2D:
 	if image == null or image.is_empty(): return null
 	image.generate_mipmaps()
 	var texture := ImageTexture.create_from_image(image)

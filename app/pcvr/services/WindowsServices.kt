@@ -45,6 +45,8 @@ private class Session {
         "subtitle_run","subtitle_poll","subtitle_uploaded","subtitle_cancel","subtitle_storage" ->
             (subtitles ?: WindowsSubtitles().also { subtitles=it }).dispatch(q)
         "library" -> (library ?: WindowsLibrary().also { library=it }).dispatch(q)
+        "smb_home" -> WindowsHome.find(q)
+        "smb_name" -> WindowsHome.name(q)
         "disc_image" -> (disc ?: WindowsDisc().also { disc=it }).dispatch(q)
         "film" -> FilmSession().also { film = it }.init(q)
         "commit" -> film.commit(q)

@@ -375,6 +375,12 @@ func run() -> void:
 		photo._layout_eye = photo.to_local(camera.global_position)
 		photo.refresh()
 		await measure(capture, "photo", scale, 4)
+		photo._activate(photo.Transport.MORE)
+		await measure(capture, "photo more", scale, 4)
+		photo._activate(photo.Transport.EDIT)
+		await measure(capture, "photo editor", scale, 0)
+		photo.navigate_back()
+		await measure(capture, "photo again", scale, 4)
 		photo._activate(photo.PHOTO_LAYOUT)
 		await measure(capture, "photo layout", scale, 4)
 		for action in [photo.MODE, photo.PHOTO_GALLERY, photo.PHOTO_DEPTH]:

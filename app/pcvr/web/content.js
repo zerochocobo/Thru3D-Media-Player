@@ -27,6 +27,22 @@ const Thru3DLink = (() => {
   if (!/^https?:$/.test(location.protocol)) return null;
   const above = location.ancestorOrigins, top = new URL(above.length ? above[above.length - 1] : location.origin).hostname;
   if (!THRU3D_SITES.some(site => top === site || top.endsWith('.' + site))) return null;
+  // iQIYI at random gives a browser with AV1 its films as DASH, which its adapter does not read. Without
+  // AV1 it gives the same films in the form that it always gives the headset.
+  if (top === 'iqiyi.com' || top.endsWith('.iqiyi.com')) {
+    const av1 = type => /av01/i.test(String(type));
+    const hide = (owner, name, answer) => {
+      const real = owner?.[name];
+      if (typeof real === 'function') owner[name] = {[name](type) { return av1(type) ? answer : Reflect.apply(real, this, arguments); }}[name];
+    };
+    hide(globalThis.MediaSource, 'isTypeSupported', false);
+    hide(globalThis.ManagedMediaSource, 'isTypeSupported', false);
+    hide(HTMLMediaElement.prototype, 'canPlayType', '');
+    const real = globalThis.MediaCapabilities?.prototype.decodingInfo;
+    if (real) MediaCapabilities.prototype.decodingInfo = function decodingInfo(wanted) {
+      return av1(wanted?.video?.contentType) ? Promise.resolve({supported:false, smooth:false, powerEfficient:false}) : Reflect.apply(real, this, arguments);
+    };
+  }
   const ports = new Map(), stringify = JSON.stringify, parse = JSON.parse;
   let serial = 0;
   const shut = port => {

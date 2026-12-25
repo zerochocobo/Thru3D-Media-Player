@@ -39,7 +39,7 @@ set_source_files_properties(rvm_backend.cpp rvm_channel_mean.cpp rvm_identity_ti
     rvm_mnn_backend.cpp mnn_rvm_graph.cpp depth_runtime_jni.cpp depth_stabilizer.cpp photo_depth.cpp
     ../unity-scene/unity_scene.cpp ../unity-scene/etc2_encoder.cpp ../unity-scene/unity_scene_jni.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
 # MNN registers its OpenCL backend from static initializers; keep every object.
-target_link_libraries(quest_rvm PRIVATE ncnn -Wl,--whole-archive "${MNN_LIB}" -Wl,--no-whole-archive log android dl nativewindow)
+target_link_libraries(quest_rvm PRIVATE ncnn -Wl,--whole-archive "${MNN_LIB}" -Wl,--no-whole-archive log android jnigraphics dl nativewindow)
 target_link_options(quest_rvm PRIVATE "-Wl,-z,max-page-size=16384")
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../render-bridge" "render-bridge")
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../mpv" "mpv")

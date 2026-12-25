@@ -267,18 +267,24 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	var body := {"action": action_name, "server_id": str(server.get("id", "")), "generation": generation}
 	if action_name == "home" and local.active(): body.merge(local.home_extra(), true)
 	body.merge(extra, true)
-	if action_name == "browse" and server.get("provider") == "fnos" and body.get("mode") == "folders" and not folder_path.is_empty():
+	if action_name == "browse" and body.get("mode") == "folders" and not folder_path.is_empty() and (server.get("provider") == "fnos" or _emby_show_folder(body)):
 		var parent: Dictionary = folder_path.back()
 		if parent.get("id") == body.get("parent_id") and parent.get("type") in ["Series", "Season"]:
 			body.parent_type = parent.type
 			body.series_id = parent.get("series_id", "")
-	if not _home_stats.is_empty() and action_name in ["home", "home_latest"]:
+			if server.provider == "emby":
+				if parent.has("season_number"): body.season_number = parent.season_number
+				if int(parent.get("child_count", -1)) > 0: body.parent_count = parent.child_count
+				if body.series_id == "" and parent.type == "Season" and folder_path.size() >= 2 and folder_path[-2].get("type") == "Series":
+					body.series_id = folder_path[-2].id
+	if not _home_stats.is_empty() and action_name in ["home", "home_latest", "home_resume"]:
 		_home_sent[action_name] = Time.get_ticks_usec()
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body
 		if action_name == "browse": _browse_sent[id] = Time.get_ticks_msec()
-		if action_name not in ["cover", "folder_artwork", "home_latest", "episode_group", "book_refresh"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest", "home_resume", "episode_group", "book_refresh"]: busy = true; menu.status = "Loading…"
+	elif action_name == "home_resume": return # An optional row must not replace the library status.
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
@@ -294,7 +300,7 @@ func open_home(entering_server := false) -> void:
 	menu._reset_navigation(); request("home", {"library_id": library_id}); menu.refresh()
 	if not _home_stats.is_empty(): _home_stats.open_ms = (Time.get_ticks_usec() - start) / 1000.0
 
-func browse(reset: bool = true) -> void:
+func browse(reset: bool = true, previous_order: Array = []) -> void:
 	cancel()
 	if shelf.active() and shelf.stars.listed():
 		shelf.stars.fill(); menu.refresh(); return
@@ -323,7 +329,15 @@ func browse(reset: bool = true) -> void:
 		menu.status = ""; menu._reset_navigation(); menu.refresh(); return
 	if server.get("provider") != "emby": textures.clear()
 	failed_covers.clear()
-	menu._reset_navigation(); request("browse", query); menu.refresh()
+	var request_query := query
+	if server.get("provider") == "emby" and query.page == 1 and not _emby_show_folder(query):
+		# This hint is not part of the saved query, navigation or playback queue.
+		# An earlier fallback only asks for another check. Never force local order.
+		if _display_settings().get("verify_sort", false) and _display_settings().get("sort") == query.sort:
+			request_query = query.merged({"verify_sort": true})
+		elif previous_order.size() >= 2:
+			request_query = query.merged({"previous_order": previous_order})
+	menu._reset_navigation(); request("browse", request_query); menu.refresh()
 
 func _append_unique(target: Array, incoming: Array) -> int:
 	var seen := {}
@@ -343,6 +357,10 @@ static func _filtered(expected: Dictionary) -> bool:
 func _whole_folder(expected: Dictionary) -> bool:
 	return expected.get("mode", "") == "folders" and not folder_path.is_empty() and str(expected.get("parent_id", "")) == str(folder_path.back().get("id", "")) \
 		and str(expected.get("q", "")).is_empty() and not _filtered(expected)
+
+func _emby_show_folder(body: Dictionary) -> bool:
+	return server.get("provider") == "emby" and _whole_folder(body) and folder_path.back().get("type") in ["Series", "Season"] \
+		and not _display_settings().has("sort") and body.get("sort", "created_at") == "created_at" and body.get("direction", "DESC") == "DESC"
 
 ## Why a listed picture could not be shown; the 1st, 10th, 100th... of each kind, so a wall of them leaves room for the rest.
 func _record_refused_cover(expected: Dictionary, data: Dictionary) -> void:
@@ -376,6 +394,8 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 	if _whole_folder(expected) and int(folder_path.back().get("child_count", -1)) >= 0: fields.announced = int(folder_path.back().child_count)
 	if data.get("total_open", false): fields.total_open = true # the server gave no usable total
 	if data.get("lean", false): fields.lean = true # the folder timed out and was listed again by name only
+	if data.get("show_order") in ["episodes", "seasons", "folder"]: fields.show_order = data.show_order
+	if data.get("sort_check") in ["server", "local", "incomplete", "no_values", "limit", "failed"]: fields.sort_check = data.sort_check
 	# why rows were skipped, as counts; never an id.
 	if data.get("id_check") is Dictionary:
 		var check := {}
@@ -394,7 +414,7 @@ func receive(id: int, payload: String) -> bool:
 	if not pending.has(id): return false
 	var arrived := Time.get_ticks_usec()
 	var action_name: String = pending[id].action
-	if action_name in ["home", "home_latest"] and server.get("provider") == "emby":
+	if action_name in ["home", "home_latest", "home_resume"] and server.get("provider") == "emby":
 		if _home_sent.has(action_name):
 			_home_stats[action_name + "_wait_ms"] = (arrived - int(_home_sent[action_name])) / 1000.0
 			_home_stats[action_name + "_chars"] = payload.length()
@@ -432,6 +452,16 @@ func _receive_data(id: int, data: Variant) -> bool:
 		return true
 	if expected.action == "book_refresh":
 		if shelf.active() and data.get("state") == "ready": shelf.refreshed(data.get("book",{}))
+		return true
+	if expected.action == "home_resume":
+		if view != "home" or server.get("provider") != "emby": return true
+		if data.get("state") == "ready":
+			var resumed: Array = data.get("resume", [])
+			if not _home_stats.is_empty(): _home_stats.resume_count = resumed.size()
+			if _merge_resume(resumed):
+				entries = home_recent_entries()
+				menu.refresh()
+		elif not _home_stats.is_empty(): _home_stats.resume_status = int(data.get("http_status", 0))
 		return true
 	if expected.action == "browse": _record_browse(expected, data, sent)
 	if expected.action not in ["cover", "folder_artwork", "home_latest"]: busy = false
@@ -506,6 +536,7 @@ func _receive_data(id: int, data: Variant) -> bool:
 			if gallery.home(): _append_unique(entries, home_recent_entries())
 			else: _append_unique(entries, _resume_entries()); _append_unique(entries, home_data.get("recent", []))
 			# Each library's newest items follow on their own, so the libraries show at once.
+			if emby_home() and capabilities.get("home_resume", false): request("home_resume")
 			if gallery.home() and capabilities.get("home_latest", false): request("home_latest")
 			if local.active(): local.home_loaded()
 		"book_info":
@@ -515,6 +546,13 @@ func _receive_data(id: int, data: Variant) -> bool:
 			var incoming: Array = data.get("entries", [])
 			if local.active(): incoming = incoming.map(func(node): return local.localize(node) if node is Dictionary else node)
 			var page := int(expected.get("page", 1))
+			if page == 1 and server.get("provider") == "emby" and data.get("sort_check") in ["server", "local"]:
+				var settings := _display_settings()
+				var verify: bool = data.sort_check == "local"
+				if settings.get("sort") == expected.get("sort") and settings.get("verify_sort", false) != verify:
+					if verify: settings.verify_sort = true
+					else: settings.erase("verify_sort")
+					_save_display_preferences()
 			if expected.get("sort") == "random":
 				var ids := {}
 				if page > 1:
@@ -557,29 +595,26 @@ func _receive_data(id: int, data: Variant) -> bool:
 					menu.status = "Episode unavailable"; menu.refresh(); return true
 				gallery.detail_page.reset()
 			detail = data.get("detail", {}); view = "detail"
+			if server.get("provider") == "emby" and not expected.get("episode_switch", false):
+				_complete_detail(detail)
 			if local.active(): local.localize(detail)
 			gallery.image_start = 0; gallery.actor_start = 0; gallery.selected_image = 0
 			gallery.part_start = 0; gallery.selected_part = 0
 			gallery.selected_versions.clear()
 			gallery.detail_start = 0; gallery.tag_start = 0; gallery.overview_start = 0; gallery.chapter_start = 0
 			var resume_part := false
-			var local_detail: Dictionary = menu.Presentation.local_record(menu.catalog, str(detail.get("uri", "")))
-			if not local_detail.is_empty(): detail.position_ms = int(local_detail.get("position_ms", 0))
-			for part in detail.get("parts", []):
-				var local_part: Dictionary = menu.Presentation.local_record(menu.catalog, str(part.get("uri", "")))
-				if not local_part.is_empty(): part.position_ms = int(local_part.get("position_ms", 0))
+			_detail_progress(detail, expected)
+			for part in detail.get("parts", []): _detail_progress(part, expected)
 			for local in _local_resume():
-				if local.id == detail.get("id"): detail.position_ms = local.position_ms
+				if server.get("provider") != "emby" and local.id == detail.get("id"): detail.position_ms = local.position_ms
 				for index in detail.get("parts", []).size():
 					if local.id == detail.parts[index].get("id"):
-						detail.parts[index].position_ms = local.position_ms
+						if server.get("provider") != "emby": detail.parts[index].position_ms = local.position_ms
 						if not resume_part:
 							gallery.selected_part = index; gallery.part_start = mini((index / 2) * 2, maxi(0, detail.parts.size() - 2)); resume_part = true
-			if expected.has("recent_position_ms"):
-				if str(detail.get("id", "")) == str(expected.scene_id): detail.position_ms = int(expected.recent_position_ms)
+			if expected.has("recent_uri"):
 				for index in detail.get("parts", []).size():
 					if str(detail.parts[index].get("id", "")) == str(expected.scene_id):
-						detail.parts[index].position_ms = int(expected.recent_position_ms)
 						gallery.selected_part = index; gallery.part_start = mini((index / 2) * 2, maxi(0, detail.parts.size() - 2))
 			_restore_version_progress(str(expected.get("recent_uri", "")))
 			episodes.start(previous)
@@ -599,6 +634,65 @@ func _receive_data(id: int, data: Variant) -> bool:
 	if expected.action == "detail" and menu.compact: menu.set_compact(true)
 	menu.refresh()
 	return true
+
+## Some servers omit the parent identifiers or UserData on the individual item.
+## Reuse only a matching row in the current account, never a sibling or another cut.
+func _complete_detail(item: Dictionary) -> void:
+	if item.is_empty() or item.has("parts"): return
+	for row in entries:
+		if item.get("id") != row.get("id") or item.get("uri", "") != row.get("uri"): continue
+		if item.get("type") == "Episode" and row.get("type") == "Episode":
+			for field in ["series_id", "season_id", "season_number", "episode_number"]:
+				if item.has(field) and row.has(field) and item[field] != row[field]: return
+			for field in ["series_id", "season_id", "season_number", "episode_number"]:
+				if not item.has(field) and row.has(field): item[field] = row[field]
+		if item.get("position_unknown", false) and not row.get("position_unknown", false) and row.has("position_ms"):
+			item.position_ms = row.position_ms
+			item.erase("position_unknown")
+			item.erase("server_played_ms")
+			if row.has("server_played_ms"): item.server_played_ms = row.server_played_ms
+		return
+
+func _detail_progress(item: Dictionary, expected: Dictionary) -> void:
+	var uri := str(item.get("uri", ""))
+	var saved: Dictionary = menu.Presentation.local_record(menu.catalog, uri)
+	if item.get("id") == expected.get("scene_id") and expected.has("recent_position_ms"):
+		# A refresh can return a newer value than the one on the clicked card.
+		var stamp := int(expected.get("recent_played_ms", 0))
+		if not item.has("server_played_ms") or item.get("position_unknown", false) or stamp > int(item.server_played_ms):
+			item.position_ms = int(expected.recent_position_ms)
+			if stamp > 0:
+				item.server_played_ms = stamp
+				item.erase("position_unknown")
+	if menu.Presentation.use_local_progress(item, saved): item.position_ms = int(saved.get("position_ms", 0))
+
+## Keep the richer metadata from the ordinary history query. Resume can supply missing items,
+## but an old resume row must never revive a more recently completed title.
+func _merge_resume(resumed: Array) -> bool:
+	var rows: Array = home_data.get("recent_opened", [])
+	var by_id := {}
+	for row in rows: by_id[row.id] = row
+	var changed := false
+	for item in resumed:
+		if not item is Dictionary or item.get("container", false) or not item.has("id"): continue
+		if not by_id.has(item.id):
+			rows.append(item); by_id[item.id] = item; changed = true
+			continue
+		var old: Dictionary = by_id[item.id]
+		var stamp := int(item.get("server_played_ms", 0))
+		if item.get("position_unknown", false): continue
+		var old_stamp := int(old.get("server_played_ms", 0))
+		if not old.get("position_unknown", false):
+			if stamp < old_stamp: continue
+			if stamp == old_stamp and (old.get("watched", false) or int(old.get("position_ms", 0)) > 0): continue
+		old.position_ms = item.position_ms
+		old.watched = item.get("watched", false)
+		old.erase("position_unknown")
+		old.erase("server_played_ms")
+		if stamp > 0: old.server_played_ms = stamp
+		changed = true
+	home_data.recent_opened = rows
+	return changed
 
 func _local_resume() -> Array:
 	var result: Array = []
@@ -622,6 +716,8 @@ func home_recent_entries() -> Array:
 	var prefix := "medialib://" + str(server.get("id", "")) + "/scene/"
 	var remote: Array = home_data.get("recent_opened", home_data.get("resume", []))
 	var metadata := {}
+	var times := {}
+	var seen_local := {}
 	for node in remote:
 		if node is Dictionary and str(node.get("uri", "")).begins_with(prefix): metadata[str(node.get("id", ""))] = node
 	if menu.catalog:
@@ -629,10 +725,35 @@ func home_recent_entries() -> Array:
 			var uri := str(local.get("uri", ""))
 			if not uri.begins_with(prefix) or local.get("kind", "video") == "image": continue
 			var id := uri.trim_prefix(prefix).get_slice("?", 0)
+			if seen_local.has(id): continue
+			seen_local[id] = true
 			var node: Dictionary = metadata.get(id, {}).duplicate(true)
+			if not menu.Presentation.use_local_progress(node, local): continue
 			node.merge(local, true); node.id = id; node.kind = "video"; node.recent_source = "local"
-			_append_unique(result, [node])
-	_append_unique(result, remote.filter(func(node): return node is Dictionary and str(node.get("uri", "")).begins_with(prefix) and not node.get("container", false)))
+			node.erase("position_unknown"); node.erase("server_played_ms")
+			times[id] = menu.Presentation.progress_time_ms(local)
+			result.append(node)
+	var undated: Array = []
+	for node in remote:
+		if not node is Dictionary or not str(node.get("uri", "")).begins_with(prefix) or node.get("container", false): continue
+		var id := str(node.get("id", ""))
+		if times.has(id): continue
+		var stamp := int(node.get("server_played_ms", 0))
+		times[id] = stamp
+		if stamp == 0 and server.get("provider") == "emby":
+			undated.append(node)
+			continue
+		var index := result.size()
+		if stamp > 0:
+			index = 0
+			while index < result.size() and times[result[index].id] >= stamp: index += 1
+		result.insert(index, node)
+	# Even a full local history should leave one strip of space for remote-only
+	# items on a NAS that supplies no dates. Never evict a newer *dated* remote.
+	if not undated.is_empty():
+		if result.size() >= 32 and result.slice(0, 32).all(func(row): return row.get("recent_source") == "local"):
+			result.resize(32 - mini(4, undated.size()))
+		result.append_array(undated)
 	return result.slice(0, 32)
 
 func _restore_version_progress(recent_uri: String) -> void:
@@ -811,7 +932,7 @@ func available_sorts() -> Array:
 	return result
 
 func sort_caption(short: bool = false) -> String:
-	if local.active() and query.get("local_default_order", false): return I18n.t("Default")
+	if (local.active() and query.get("local_default_order", false)) or _emby_show_folder(query): return I18n.t("Default")
 	var sort := str(query.get("sort", "created_at"))
 	var name := I18n.t(SORT_NAMES[maxi(0, SORTS.find(sort))])
 	if short: name = menu._fit_title(name, "", 0.28, 17)
@@ -866,9 +987,12 @@ func _receive_delete(expected: Dictionary, data: Variant) -> void:
 func _apply_sort() -> void:
 	var sort := str(sort_query.get("sort", "created_at")); var direction := str(sort_query.get("direction", "DESC"))
 	sort_query.clear()
+	var previous_order := []
+	if server.get("provider") == "emby" and loaded_page > 0:
+		for item in entries.slice(0, 8): previous_order.append(str(item.id))
 	query.sort = sort; query.direction = direction
 	display_preferences[str(server.id)] = _display_settings().merged({"sort": sort, "direction": direction}, true)
-	_save_display_preferences(); browse()
+	_save_display_preferences(); browse(true, previous_order)
 
 func display_node(node: Dictionary, mode: String = "") -> Dictionary:
 	if mode.is_empty(): mode = tile_mode()
@@ -962,7 +1086,11 @@ func _node_row(item: Dictionary) -> Dictionary:
 	if item.get("kind") == "image": return {"title": str(item.get("title", "")), "detail": "", "icon": "image", "kind": "image", "uri": str(item.get("uri", "")), "scene": item}
 	if item.get("kind") in ["audio", "book", "pdf"]:
 		return {"title": str(item.get("title", "")), "detail": "", "icon": "audio" if item.kind == "audio" else "book", "kind": str(item.kind), "uri": str(item.get("uri", "")), "scene": item}
-	return {"title": str(item.get("title", "Video")), "detail": _time(int(item.get("duration_ms", 0))) if int(item.get("duration_ms", 0)) > 0 else "", "icon": "video", "scene": item}
+	var title := str(item.get("title", "Video"))
+	if view == "scenes" and server.get("provider") == "emby" and item.has("episode_number"):
+		var label := ("S%02d" % int(item.season_number) if item.has("season_number") else "") + "E%02d" % int(item.episode_number)
+		if not title.to_upper().contains(label): title = label + "  " + title
+	return {"title": title, "detail": _time(int(item.get("duration_ms", 0))) if int(item.get("duration_ms", 0)) > 0 else "", "icon": "video", "scene": item}
 
 func _time(ms: int) -> String:
 	var seconds := maxi(0, ms / 1000)
@@ -1013,7 +1141,9 @@ func choose(row: Dictionary) -> void:
 			_play(row.scene, -1); return
 		var args := {"scene_id": str(row.scene.id)}
 		if row.get("recent_opened", false):
-			args.recent_position_ms = int(row.scene.get("position_ms", 0)); args.recent_uri = str(row.scene.get("uri", "")); entries = home_recent_entries()
+			if not row.scene.get("position_unknown", false): args.recent_position_ms = int(row.scene.get("position_ms", 0))
+			if row.scene.has("server_played_ms"): args.recent_played_ms = int(row.scene.server_played_ms)
+			args.recent_uri = str(row.scene.get("uri", "")); entries = home_recent_entries()
 		_remember(); cancel(); detail = {}; view = "detail"; gallery.detail_page.reset(); menu._reset_navigation(); request("detail", args)
 	elif row.has("category"):
 		_remember(); cancel(); kind = str(row.category); exclude = false; view = "candidates"; candidate_q = ""; candidate_page = 1; get_candidates()
@@ -1050,6 +1180,10 @@ func choose(row: Dictionary) -> void:
 	elif row.has("edit_server"): cancel(); menu.account_panel.open("server", true)
 	menu.refresh()
 
+func play_card(item: Dictionary) -> void:
+	var node: Dictionary = gallery.card_progress(item)
+	_play(node, int(node.get("position_ms", -1)))
+
 func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
 	# A series or folder has no address of its own: the player would be handed nothing to open.
 	if node.get("container", false) and str(node.get("uri", "")).is_empty(): open_container(node, ""); return
@@ -1077,6 +1211,7 @@ func _needs_playback_detail(node: Dictionary) -> bool:
 	if episodes.needs_identity(node): return true
 	var uri := str(node.get("uri", ""))
 	if detail.get("parts", []).any(func(part): return part.get("uri", "") == uri or part.get("versions", []).any(func(version): return version.get("uri", "") == uri)): return false
+	if node.get("position_unknown", false) and view != "detail": return true
 	if int(node.get("part_count", 1)) > 1: return true
 	var marker := RegEx.create_from_string(PART_MARKER)
 	return marker.search(str(node.get("basename", ""))) != null or marker.search(str(node.get("title", ""))) != null
@@ -1090,13 +1225,21 @@ func _play_with_parts(loaded: Dictionary) -> void:
 		if str(part.get("id", "")) == str(node.id): chosen = part; break
 	if chosen.is_empty() and not parts.is_empty() and str(loaded.get("id", "")) == str(node.id): chosen = parts[0]
 	if chosen.is_empty():
-		if episodes.needs_identity(node) and loaded.get("id") == node.id:
-			node = loaded.merged(node, true) # retain the opened URI (including version) and local position
+		if loaded.get("id") == node.id:
+			var recover_local: bool = episodes.needs_identity(node)
+			var newer: bool = recover_local and not menu.Presentation.use_local_progress(loaded, node)
+			if loaded.get("uri") == node.get("uri") and (node.get("position_unknown", false) or newer):
+				_complete_detail(loaded)
+				node = gallery.card_progress(loaded)
+				position = int(node.get("position_ms", -1))
+			elif recover_local:
+				node = loaded.merged(node, true) # retain the opened URI (including version) and local position
 		_play(node, position, false); return
 	# The current view stays as it was; only the part list feeds the playback queue.
 	detail = loaded; gallery.selected_versions.clear()
 	var playing: Dictionary = gallery.version_node(chosen)
-	_play(playing, position if position >= 0 else int(playing.get("position_ms", -1)))
+	if node.get("position_unknown", false) or position < 0: position = int(playing.get("position_ms", -1))
+	_play(playing, position, false)
 
 func open_actor(actor: Dictionary) -> void:
 	_remember(); actor_name = str(actor.get("name", "")); labels.clear(); folder_path.clear()

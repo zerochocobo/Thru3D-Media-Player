@@ -11,7 +11,7 @@ import shutil
 import sys
 import tarfile
 from isolation import ROOT, PROJECT, git, tree, check_reference, digest, safe
-from flat import portable_script, web_page_shader, video_pair_shader, chroma_shader
+from flat import portable_script, web_page_shader, video_pair_shader, chroma_shader, coordinates_shader
 
 sys.path.insert(0, str(ROOT / "tools"))
 from check_image_transfers import EXCEPTIONS, violations
@@ -121,6 +121,11 @@ def settings(source, entry, renderer, mode="Player", build="Debug"):
             lines.append("openxr/startup_alert=false")
     if seen != set(replacements) or lines.count("openxr/startup_alert=false") != 1:
         raise ValueError("Review changed Godot configuration")
+    # Many sites answer on IPv4 and IPv6. The engine tries one address after the other and waits for
+    # each this long: at its own 30 seconds a PC whose IPv6 leads nowhere never reaches the next one.
+    if "[network]" in lines:
+        raise ValueError("Review PC network limits")
+    lines.extend(["", "[network]", "limits/tcp/connect_timeout_seconds=5"])
     if mode == "Player":
         if "[debug]" in lines:
             raise ValueError("Review PC logging overrides")
@@ -207,7 +212,7 @@ def materialize(project, files, revision):
             raise ValueError("Conflicting input: " + name)
         seen.add(dest.casefold())
         out = project / dest
-        if out.suffix in (".gd", ".tscn", ".tres", ".godot", ".gdshader", ".cfg"):
+        if out.suffix in (".gd", ".tscn", ".tres", ".godot", ".gdshader", ".gdshaderinc", ".cfg"):
             text = payload.decode("utf-8-sig")
             if name.startswith(PROJECT):
                 check_reference(name, text)
@@ -217,6 +222,8 @@ def materialize(project, files, revision):
                     payload = chroma_shader(text).encode("utf-8")
                 elif dest == "shaders/web_browser_page.gdshader":
                     payload = web_page_shader(text).encode("utf-8")
+                elif dest == "shaders/video_coordinates.gdshaderinc":
+                    payload = coordinates_shader(text.replace("\r\n","\n")).encode("utf-8")
                 if out.suffix == ".gd":
                     original = text.replace("\r\n","\n")
                     text = portable_script(dest, original)
@@ -352,6 +359,8 @@ def stage(run, mode, revision, renderer, imports=None, build="Debug"):
     from picture import shaders
     with (project / "pcvr/picture_glsl.gd").open("x",encoding="utf8") as generated:
         generated.write(shaders(revision))
+    import licenses
+    (project / "i18n/licenses.json").write_bytes(licenses.listing(licenses.reader(revision)))
     cfg = (project / CONFIG).read_text(encoding="utf-8-sig")
     if 'config/distribution_channel="standard"' not in cfg or 'config/name="Thru3D Media Player"' not in cfg:
         raise ValueError("Unexpected channel settings")

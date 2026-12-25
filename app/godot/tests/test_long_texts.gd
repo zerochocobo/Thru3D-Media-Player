@@ -127,7 +127,7 @@ func _run() -> void:
 	var folder := ProjectSettings.globalize_path("user://long-texts")
 	DirAccess.make_dir_recursive_absolute(folder)
 	var config := ConfigFile.new()
-	if modern: config.set_value("ui", "layout", "modern")
+	config.set_value("ui", "layout", "modern" if modern else "classic")
 	config.set_value("appearance", "background", "dark")
 	config.set_value("ui", "language", "en")
 	config.save(folder.path_join("settings.cfg"))

@@ -89,7 +89,9 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             return runtime ?: GeckoRuntime.create(owner.applicationContext,
                 GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).consoleOutput(false)
                     .displayDensityOverride(profile.density).displayDpiOverride(profile.dpi)
-                    .screenSizeOverride(profile.width, profile.height).loginAutofillEnabled(true).build()).also {
+                    .screenSizeOverride(profile.width, profile.height).loginAutofillEnabled(true)
+                    // Mozilla's store installs through navigator.mozAddonManager, which only its own pages get.
+                    .extensionsWebAPIEnabled(true).build()).also {
                     proxyStartup = GeckoProxyStartup(NetworkProxy.browser)
                     runtime = it
                     proxyStartup.start()
@@ -104,8 +106,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     if (!hardwareAv1() || forcedNoAv1(owner)) for (pref in listOf("media.av1.enabled", "media.webrtc.codec.video.av1.enabled"))
                         GeckoPreferenceController.setGeckoPref(pref, false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
                     // Private pages otherwise see only the fonts Gecko lists for the system language, and on
-                    // PICO 4 Ultra Chinese turned into boxes (2026-11-02). Only private sign-in windows are
-                    // private here; without this they get the same fonts and protections as ordinary tabs.
+                    // PICO 4 Ultra Chinese turned into boxes (2026-11-02). Private windows and the private
+                    // sign-in windows get the same fonts and protections as ordinary tabs without this.
                     GeckoPreferenceController.setGeckoPref("privacy.fingerprintingProtection.pbmode", false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
                     // Right clicks only come from pick mode: a page that cancels contextmenu must not
                     // hide what the user asked to save.
@@ -124,7 +126,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             (owner.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
                 File(owner.filesDir, "browser_no_av1").exists()
     }
-    private class Tab(val id: Int, var session: GeckoSession, var window: Int, val opener: Int = 0) {
+    private class Tab(val id: Int, var session: GeckoSession, var window: Int, val opener: Int = 0, val incognito: Boolean = false) {
         var openerLinked = opener != 0
         var awake = true
         var savedState: GeckoSession.SessionState? = null
@@ -218,6 +220,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         var contextArmed = 0L
         /** When the last pick-mode right click was sent; a link it lands on must not load. */
         var pickClickAt = 0L
+        /** An extension's popup: the page under it stays the extensions' active tab. */
+        var extensionPopup = false
+        /** The extension that opened this tab, which may also close it. */
+        var extensionOwner = ""
     }
     private class MediaTrace(val videos: Int, val playing: Int, val ready: Long, val error: Long,
         val activeFrames: Map<Long, WebBrowserVideoFrames>)
@@ -264,6 +270,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private val windowLimit: Int get() = if (viewport().lowEnd) 2 else WebBrowserTabBudget.MAX_TABS
     private var changingLayout = false
     private var layoutRevision = 0L
+    /** A window's tabs are either all private or all ordinary; an empty one takes the kind of its first tab. */
+    private fun incognito(windowId: Int) = tabs.any { it.window == windowId && it.incognito }
     private fun freeWindow(): Int? = (1..windowLimit).firstOrNull { id -> tabs.none { it.window == id } }
     private var focusedWindow = 1
     private var nextTabId = 0
@@ -407,6 +415,14 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         started.get(10, java.util.concurrent.TimeUnit.SECONDS)
         return cookies.snapshot(url)
     }
+    /** Worker-only, asked once as a handoff begins: the private window's own cookies when [url] is the page
+     * shown there, null for an ordinary page. A private page never falls back to the ordinary sign-ins. */
+    fun privateCookiesForExtraction(url: String): ((String) -> JSONArray)? {
+        check(Looper.myLooper() != Looper.getMainLooper())
+        val result = java.util.concurrent.CompletableFuture<Boolean>()
+        ui.post { result.complete(!closed.get() && current()?.let { it.incognito && sameHandoffPage(it.url, url) } == true) }
+        return if (result.get(5, TimeUnit.SECONDS)) { address -> cookies.snapshot(address, incognito = true) } else null
+    }
     fun captureFrame(done: (android.graphics.Bitmap?) -> Unit) {
         if (closed.get()) { done(null); return }
         dispatch {
@@ -461,6 +477,67 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
     fun setHistoryEnabled(enabled: Boolean) = dispatch { recordHistory = enabled; library?.recordHistory = enabled }
     fun clearHistory() = dispatch { store()?.clearHistory(); publishLibrary() }
+
+    /** The website data list while Godot shows it: {state, sites, total}, null when closed. */
+    private var siteData: JSONObject? = null
+    private var siteDataSerial = 0
+    private fun showSiteData(open: Boolean) {
+        siteDataSerial++
+        siteData = null
+        if (open) { ensure(); readSiteData(siteDataSerial) }
+        publish()
+    }
+    /** Keeps the last list on screen while it is read again. */
+    private fun siteDataState(name: String) {
+        siteData = JSONObject().put("state", name).put("sites", siteData?.optJSONArray("sites") ?: JSONArray())
+            .put("total", siteData?.optInt("total") ?: 0)
+        publish()
+    }
+    private fun readSiteData(serial: Int, tries: Int = 0) {
+        if (serial != siteDataSerial) return
+        siteDataState("loading")
+        if (!cookies.isReady()) {
+            // The extension connects a moment after the browser's first page.
+            if (extensionState == "failed" || tries >= 40) siteDataState("failed")
+            else ui.postDelayed({ if (!closed.get()) readSiteData(serial, tries + 1) }, 250)
+            return
+        }
+        val root = activity()?.applicationContext?.let { File(it.filesDir, "mozilla") } ?: return siteDataState("failed")
+        historyWriter.execute {
+            val stored = runCatching { WebBrowserSites.stored(root) }.getOrDefault(JSONArray())
+            ui.post {
+                if (closed.get() || serial != siteDataSerial) return@post
+                cookies.sites(stored) { found ->
+                    if (closed.get() || serial != siteDataSerial) return@sites
+                    if (found == null) { siteDataState("failed"); return@sites }
+                    val history = store()?.snapshot()?.optJSONArray("history") ?: JSONArray()
+                    siteData = JSONObject().put("state", "ready").put("total", found.length())
+                        .put("sites", WebBrowserSites.ordered(found, (0 until history.length()).map { history.getJSONObject(it).optString("url") }))
+                    publish()
+                }
+            }
+        }
+    }
+    /** Signs out of [site] and forgets its data, or every site's when null, then reads the list again. */
+    private fun clearSiteData(site: String?) {
+        if (site != null && !WebBrowserSites.valid(site)) return
+        ensure()
+        val storage = runtime?.storageController ?: return
+        val serial = ++siteDataSerial
+        val shown = siteData != null
+        if (shown) siteDataState("clearing")
+        val done = { failed: Boolean ->
+            if (!closed.get()) {
+                if (failed) notice("site_data_failed")
+                else tabs.filter { it.awake && !it.incognito && WebBrowserAddress.navigable(it.url) && !it.protectedInput &&
+                    !playbackHold.protects(it.id, it.navigation) && (site == null || WebBrowserSites.covers(site, it.url)) }
+                    .forEach { it.session.reload() } // A page left standing would go on as signed in.
+                if (shown && siteDataSerial == serial) readSiteData(serial)
+            }
+        }
+        (if (site == null) storage.clearData(WebBrowserSites.CLEAR) else storage.clearDataFromBaseDomain(site, WebBrowserSites.CLEAR))
+            .accept({ ui.post { done(false) } }, { ui.post { done(true) } })
+    }
 
     private fun store(): WebBrowserLibrary? {
         library?.let { return it }
@@ -649,7 +726,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         if (Looper.myLooper() == Looper.getMainLooper()) runnable.run() else ui.post(runnable)
     }
 
-    private fun ensure(): Tab? {
+    private fun ensure(incognito: Boolean = false): Tab? {
         current()?.let { return it }
         if (tabs.isNotEmpty()) {
             if (!roomForSession(null, TabRequest.NEW_TAB)) return null
@@ -660,9 +737,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         }
         val owner = activity() ?: return null
         val engine = engine(owner)
-        val tab = createTab(focusedWindow)
+        val tab = createTab(focusedWindow, incognito = incognito)
         tabs.add(tab); window().tab = tab.id; layoutRevision++
         tab.session.open(engine)
+        privateTabsChanged()
+        extensions.start(engine)
         if (!proxyStartup.ready) proxyStartup.whenReady { dispatch { resumePendingPages() } }
         engine.webExtensionController.ensureBuiltIn(BrowserExperiment.assets(owner), EXTENSION_ID)
             .accept({ installed ->
@@ -707,15 +786,121 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         publish()
     }
 
-    private fun newSession() = GeckoSession(GeckoSessionSettings.Builder()
+    /** Web addresses, and the own pages (popup, options) of extensions the user added. */
+    private fun navigable(url: String) = WebBrowserAddress.navigable(url) || extensions.owner(url) != null
+    private val extensions: WebBrowserExtensions = WebBrowserExtensions(object : WebBrowserExtensions.Host {
+        override val iconFolder: File? get() = activity()?.applicationContext?.let { File(it.cacheDir, "web-extensions") }
+        override val preferences: android.content.SharedPreferences?
+            get() = activity()?.applicationContext?.getSharedPreferences("web-extensions", android.content.Context.MODE_PRIVATE)
+        override fun changed() { if (!closed.get()) publish() }
+        override fun notice(kind: String) = this@WebBrowser.notice(kind)
+        override fun sessions() = tabs.filter { it.awake }.map { it.session }
+        override fun allowed(url: String) = navigable(url)
+        override fun openPage(url: String) = dispatch { openPage(focusedWindow, url) }
+        override fun popup(name: String): GeckoSession? {
+            if (!active) return null
+            // Its button pressed again while its popup shows replaces that popup.
+            current()?.takeIf { it.extensionPopup }?.let(::closeTab)
+            val page = current()?.takeIf { it.awake && !it.incognito } ?: return null
+            val child = coverTab(page) ?: return null
+            child.extensionPopup = true; child.startPage = false; child.title = name
+            child.session.open(runtime!!)
+            bindDisplay(child); publish()
+            return child.session
+        }
+        override fun newTab(extension: String, url: String, shown: Boolean): GeckoSession? {
+            // Added extensions know nothing of private windows: their pages open beside them or not at all.
+            val page = tabs.firstOrNull { it.id == window(ordinaryWindow(focusedWindow) ?: return null).tab }
+                ?.takeIf { active } ?: return null
+            val child = if (shown) coverTab(page) else {
+                if (!roomForSession(null, TabRequest.NEW_TAB)) return null
+                createTab(page.window, page.id).also { tabs.add(it); layoutRevision++; bindExtension(it) }
+            } ?: return null
+            // It outlives the page it came from; only closing it leads back there.
+            child.openerLinked = false; child.extensionOwner = extension
+            beginNavigation(child, url)
+            if (shown) bindDisplay(child) // Gecko opens the returned session.
+            publish()
+            return child.session
+        }
+        override fun closeTab(extension: String, session: GeckoSession): Boolean {
+            val tab = tabs.firstOrNull { it.awake && it.session === session } ?: return false
+            if (tab.extensionOwner != extension && extensions.owner(tab.url) != extension) return false
+            ui.post { if (!closed.get() && tab in tabs) closeTab(tab) }
+            return true
+        }
+        /** A new tab over [page] in its window, as a page's own popup gets. */
+        private fun coverTab(page: Tab): Tab? {
+            if (!roomForSession(null, TabRequest.POPUP)) return null
+            hideInput(); suspendTab(page); releaseDisplay(window(page.window))
+            return createTab(page.window, page.id).also {
+                tabs.add(it); window(page.window).tab = it.id; layoutRevision++; bindExtension(it)
+            }
+        }
+    })
+    /** [windowId], or when that one is private an ordinary window that is open. */
+    private fun ordinaryWindow(windowId: Int): Int? = if (!incognito(windowId)) windowId
+        else windows.firstOrNull { it.tab != 0 && !incognito(it.id) }?.id
+    /** Opens [url] in the shown start page, or in a tab of its own that closes back to the shown page. */
+    private fun openPage(asked: Int, url: String) {
+        ensure() ?: return
+        val windowId = ordinaryWindow(asked) ?: return
+        val shown = tabs.firstOrNull { it.id == window(windowId).tab }
+        val tab = if (shown != null && shown.awake && shown.startPage) shown else {
+            if (!roomForSession(shown, TabRequest.NEW_TAB)) return
+            createTab(windowId, shown?.id ?: 0).also { fresh ->
+                fresh.openerLinked = false
+                tabs.add(fresh); layoutRevision++; fresh.session.open(runtime!!); bindExtension(fresh)
+                if (!selectTab(fresh)) return
+            }
+        }
+        hideInput(); active = true
+        tab.parkedReturn = null; tab.pendingUrl = null; tab.savedState = null
+        tab.url = url; tab.title = ""
+        beginNavigation(tab, url)
+        bindDisplay(tab); tab.session.setFocused(true); attachInput(tab)
+        loadOrQueue(tab, url)
+        publish()
+    }
+
+    private fun newSession(incognito: Boolean) = GeckoSession(GeckoSessionSettings.Builder()
             // Keep the existing default Gecko profile across app launches. Session close/pause
             // must not clear site data; history preference controls only our URL history.
-            .usePrivateMode(false)
+            // A private window's tabs share Gecko's private profile, which is never written to disk
+            // (no contextId: the handoff reads their cookies by the private store alone).
+            .usePrivateMode(incognito)
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
             .suspendMediaWhenInactive(true).build())
-    private fun createTab(windowId: Int, opener: Int = 0): Tab =
-        Tab(++nextTabId, newSession(), windowId, opener).also(::bindSession)
+    private fun createTab(windowId: Int, opener: Int = 0, incognito: Boolean = incognito(windowId)): Tab =
+        Tab(++nextTabId, newSession(incognito), windowId, opener, incognito).also(::bindSession)
+    /** Gecko forgets private cookies and sign-ins as soon as no private page is loaded at all, and tabs here
+     * sleep with their session closed, or lose it when Android takes their process back. This page
+     * stands by for as long as a private tab exists; closing it after the last one is what forgets them. */
+    private var privateKeeper: GeckoSession? = null
+    private fun privateTabsChanged() {
+        val engine = runtime ?: return
+        if (tabs.none { it.incognito }) {
+            privateKeeper?.close(); privateKeeper = null
+            downloads.forgetPrivate()
+        } else if (privateKeeper == null) {
+            val keeper = newSession(true); privateKeeper = keeper
+            keeper.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onKill(session: GeckoSession) = lost()
+                override fun onCrash(session: GeckoSession) = lost()
+                private fun lost() {
+                    if (closed.get() || privateKeeper !== keeper) return
+                    privateKeeper = null; ui.post { if (!closed.get()) privateTabsChanged() }
+                }
+            }
+            keeper.open(engine); keeper.setActive(false)
+            // A small static page of Gecko's own, shown in the main process: a blank one would hold a page
+            // process of its own, some 50 MB (measured 2026-12-25).
+            keeper.loadUri("about:mozilla")
+        }
+    }
+    /** What the diagnostic log may say about a tab's address. */
+    private fun hostOf(tab: Tab, url: String = tab.url) = if (tab.incognito) "private" else WebBrowserTrail.host(url)
     private fun ownsSession(tab: Tab, session: GeckoSession) = tab.awake && tab.session === session
     private fun bindSession(tab: Tab) {
         val session = tab.session
@@ -804,7 +989,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (request.uri != "about:blank" && !proxyStartup.ready) return GeckoResult.fromValue(AllowOrDeny.DENY)
 
                 val newWindow = request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
-                if (!WebBrowserAddress.navigable(request.uri) || (newWindow && !request.hasUserGesture)) {
+                if (!navigable(request.uri) || (newWindow && !request.hasUserGesture)) {
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
                 // A pick-mode click only opens our element menu; it never follows the link under it.
@@ -841,7 +1026,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 if (!ownsSession(tab, session)) return null
 
-                if (current() !== tab || !WebBrowserAddress.navigable(uri) || !roomForSession(null, TabRequest.POPUP)) return null
+                if (current() !== tab || !navigable(uri) || !roomForSession(null, TabRequest.POPUP)) return null
                 hideInput(); suspendTab(tab); releaseDisplay(window(tab.window))
                 val child = createTab(tab.window, tab.id)
                 beginNavigation(child, uri)
@@ -859,7 +1044,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.error = "page_load_failed"; tab.loading = false
                 tab.errorReason = WebBrowserLoadError.reason(error.code)
                 val detail = "category=${WebBrowserTrail.errorCategory(error.category)} code=0x${Integer.toHexString(error.code)}"
-                WebBrowserTrail.mark("web.load", "error tab=${tab.id} host=${WebBrowserTrail.host(uri.orEmpty())} reason=${tab.errorReason} $detail", force = true)
+                WebBrowserTrail.mark("web.load", "error tab=${tab.id} host=${hostOf(tab, uri.orEmpty())} reason=${tab.errorReason} $detail", force = true)
                 // A halted load (null) leaves the page blank; show the reason there instead. The error page
                 // never bypasses a certificate failure: its only action reloads the same address.
                 val page = runCatching {
@@ -882,7 +1067,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (!ownsSession(tab, session) || !proxyStartup.ready) return
                 // Gecko can report a website's app-launch start before our load
                 // policy rejects it. The live web document has not been replaced.
-                if (!WebBrowserAddress.navigable(url)) return
+                if (!navigable(url)) return
                 if (input?.tab === tab) hideInput()
                 tab.keyboardManual = false
                 if (!tab.awake) return
@@ -906,7 +1091,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.media.clear(); tab.mediaTrace.clear(); tab.sources.clear(); tab.fullScreen = false; tab.editor = null; tab.editing = false; tab.keyboardVisible = false
                 tab.error = ""; tab.progress = 0; tab.httpStatus = 0
                 if (errorPage) { tab.error = "page_load_failed"; tab.errorReason = failedReason; tab.loading = false }
-                tab.render.pageStart(); WebBrowserTrail.mark("web.load", "start tab=${tab.id} nav=${tab.navigation} host=${WebBrowserTrail.host(url)}")
+                tab.render.pageStart(); WebBrowserTrail.mark("web.load", "start tab=${tab.id} nav=${tab.navigation} host=${hostOf(tab, url)}")
                 publish()
 
             }
@@ -919,7 +1104,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (!success) tab.error = "page_load_failed"
                 tab.render.pageStop(SystemClock.uptimeMillis(), success)
                 WebBrowserTrail.mark("web.load", "stop tab=${tab.id} nav=${tab.navigation} ok=${if (success) 1 else 0}")
-                               if (success && tab.error.isEmpty()) { store()?.visit(tab.url, tab.title, System.currentTimeMillis()); publishLibrary()
+                               if (success && tab.error.isEmpty() && !tab.incognito) { store()?.visit(tab.url, tab.title, System.currentTimeMillis()); publishLibrary()
             }
                 publish()
 
@@ -932,7 +1117,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!ownsSession(tab, session)) return
-                tab.title = title.orEmpty().take(512); publish()
+                tab.title = title.orEmpty().ifEmpty { extensions.page(tab.url) }.take(512); publish()
             }
             override fun onCloseRequest(session: GeckoSession) {
                 if (!ownsSession(tab, session)) return
@@ -945,12 +1130,12 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             override fun onCrash(session: GeckoSession) {
                 if (!ownsSession(tab, session)) return
-                WebBrowserTrail.mark("web.process", "crash tab=${tab.id} host=${WebBrowserTrail.host(tab.url)}", force = true)
+                WebBrowserTrail.mark("web.process", "crash tab=${tab.id} host=${hostOf(tab)}", force = true)
                 stoppedTab(tab, "browser_crashed")
             }
             override fun onKill(session: GeckoSession) {
                 if (!ownsSession(tab, session)) return
-                WebBrowserTrail.mark("web.process", "killed tab=${tab.id} host=${WebBrowserTrail.host(tab.url)}", force = true)
+                WebBrowserTrail.mark("web.process", "killed tab=${tab.id} host=${hostOf(tab)}", force = true)
                 stoppedTab(tab, "browser_stopped")
             }
             override fun onFirstComposite(session: GeckoSession) {
@@ -973,8 +1158,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
                 if (!ownsSession(tab, session) || closed.get()) { runCatching { response.body?.close() }; return }
-                val started = downloads.start(response.uri, response.headers, response.body)
-                WebBrowserTrail.mark("web.download", "${if (started) "start" else "refused"} tab=${tab.id} host=${WebBrowserTrail.host(response.uri)}")
+                val started = downloads.start(response.uri, response.headers, response.body, incognito = tab.incognito)
+                WebBrowserTrail.mark("web.download", "${if (started) "start" else "refused"} tab=${tab.id} host=${hostOf(tab, response.uri)}")
                 if (!started) { operationError = "download_busy"; publish() }
             }
             override fun onPaintStatusReset(session: GeckoSession) {
@@ -1010,10 +1195,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
                 val store = logins
                 val login = request.options.firstOrNull()?.value
-                if (ownsSession(tab, session) && store != null && login != null && !login.password.isNullOrEmpty() && store.offer && !store.refused(login.origin)) {
+                if (ownsSession(tab, session) && !tab.incognito && store != null && login != null && !login.password.isNullOrEmpty() && store.offer && !store.refused(login.origin)) {
                     tab.loginOffer = WebBrowserLogins.Offer.from(login.origin, login.formActionOrigin.orEmpty(), login.httpRealm.orEmpty(),
                         login.username.orEmpty(), login.password.orEmpty(), login.guid, store.known(login.guid))
-                    WebBrowserTrail.mark("web.login", "offer tab=${tab.id} host=${WebBrowserTrail.host(login.origin)} named=${!login.username.isNullOrEmpty()}")
+                    WebBrowserTrail.mark("web.login", "offer tab=${tab.id} host=${hostOf(tab, login.origin)} named=${!login.username.isNullOrEmpty()}")
                     publish()
                 }
                 return GeckoResult.fromValue(request.dismiss())
@@ -1056,6 +1241,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
 
     private fun bindExtension(tab: Tab) {
+        extensions.bind(tab.session)
         val installed = extension ?: return
         tab.session.webExtensionController.setMessageDelegate(installed, object : WebExtension.MessageDelegate {
             override fun onConnect(port: WebExtension.Port) {
@@ -1072,7 +1258,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             val status = data.optInt("status")
                             if (status !in 100..599 || data.optString("page").substringBefore('#') != tab.url.substringBefore('#')) return
                             tab.httpStatus = status; tab.httpStatusUrl = tab.url.substringBefore('#')
-                            if (status >= 400) WebBrowserTrail.mark("web.load", "http tab=${tab.id} nav=${tab.navigation} status=$status host=${WebBrowserTrail.host(tab.url)}")
+                            if (status >= 400) WebBrowserTrail.mark("web.load", "http tab=${tab.id} nav=${tab.navigation} status=$status host=${hostOf(tab)}")
                             publish(); return
                         }
                         if (data.optString("type") == "restore_video_result") {
@@ -1111,7 +1297,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                         tab.lastMediaReport = SystemClock.uptimeMillis()
                         traceMedia(tab, port, items)
                         if (DouyinPlaybackLog.enabled && port.sender.isTopLevel && current() === tab &&
-                            DouyinPlaybackLog.document(tab.url) && displayed(tab) && WebBrowserTrail.hosts) {
+                            DouyinPlaybackLog.document(tab.url) && displayed(tab) && WebBrowserTrail.hosts && !tab.incognito) {
                             val slot = window(tab.window)
                             val display = slot.display
                             val nav = tab.navigation
@@ -1712,7 +1898,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             WebBrowserTrail.change("frames:${slot.id}", "web.frames", "w=${slot.id} tab=${tab.id} gen=${slot.generation} $frameState")
             // Smoothness per site: composites, hitches while video decodes and the video's shown/dropped frames.
             tab.render.perf(now)?.let { perf ->
-                val host = WebBrowserTrail.host(tab.url)
+                val host = hostOf(tab)
                 WebBrowserTrail.change("perf:${slot.id}", "web.perf", "w=${slot.id} tab=${tab.id} host=$host size=${slot.width}x${slot.height} " +
                     "videos=${tab.mediaTrace.values.sumOf { it.videos }} $perf", "$host:${slot.width}x${slot.height}:${perf.signature()}")
             }
@@ -1727,7 +1913,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun renderState(slot: Window, tab: Tab, now: Long): String {
         val r = tab.render
         val media = tab.mediaTrace.values
-        return "w=${slot.id} tab=${tab.id} host=${WebBrowserTrail.host(tab.url)} active=${if (active) 1 else 0} " +
+        return "w=${slot.id} tab=${tab.id} host=${hostOf(tab)} active=${if (active) 1 else 0} " +
             "loading=${if (tab.loading) 1 else 0} progress=${tab.progress} stop=${if (r.pageStopAt > 0) (if (r.pageOk) "ok" else "failed") else "none"} " +
             "error=${tab.error.ifEmpty { "none" }} composite=${if (r.composite) 1 else 0} contentful=${if (r.contentfulPaint) 1 else 0} " +
             "surface=${slot.width}x${slot.height} gen=${slot.generation} valid=${if (slot.surface?.isValid == true) 1 else 0} " +
@@ -1929,7 +2115,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // Retired sessions can still have JNI/EventDispatcher work queued in Gecko.
         // Reopening that same Java/native bridge lets old work race the replacement.
         // Keep the tab/state/profile, but give every wake its own session and delegates.
-        tab.session = newSession(); tab.awake = true; bindSession(tab)
+        tab.session = newSession(tab.incognito); tab.awake = true; bindSession(tab)
         tab.session.open(runtime!!); tab.error = ""; operationError = ""; bindExtension(tab)
         if (restore) {
             val pending = tab.pendingUrl
@@ -1969,7 +2155,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
         }
     }
-    private fun layout() = WebBrowserWindowLayout(tabs.map { WebBrowserWindowLayout.Tab(it.id, it.window, it.opener) },
+    private fun layout() = WebBrowserWindowLayout(tabs.map { WebBrowserWindowLayout.Tab(it.id, it.window, it.opener, it.incognito) },
         windows.filter { it.tab != 0 }.associate { it.id to it.tab }, focusedWindow)
 
     private fun applyLayout(plan: WebBrowserWindowLayout): Boolean {
@@ -2021,6 +2207,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 focusWindow(plan.focused)
             }
             layoutRevision++
+            privateTabsChanged()
         } finally { changingLayout = false }
         publish(); return true
     }
@@ -2100,8 +2287,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.element = null
                 val action = request.optString("choice")
                 if (element.navigation == tab.navigation && action in element.actions()) when (action) {
-                    "save_image", "save_video", "save_audio" -> saveAddress(element.source, element.page)
-                    "save_link" -> saveAddress(element.link, element.page)
+                    "save_image", "save_video", "save_audio" -> saveAddress(element.source, element.page, tab.incognito)
+                    "save_link" -> saveAddress(element.link, element.page, tab.incognito)
                     "copy_link" -> copyText(element.link)
                     "copy_source" -> copyText(element.source)
                     "copy_link_text" -> copyText(element.linkText)
@@ -2110,6 +2297,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             "download_cancel" -> downloads.cancel(request.optInt("download"))
             "download_clear" -> downloads.clear()
+            "extensions_store" -> openPage(id, WebBrowserExtensionRules.STORE)
+            "extension_answer", "extension_enable", "extension_remove", "extension_options", "extension_run" -> extensions.command(request)
             "logins_offer" -> { logins?.setOffer(request.optBoolean("on", true)); publish() }
             "logins_remove" -> {
                 val list = request.optJSONArray("guids") ?: JSONArray()
@@ -2243,15 +2432,20 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 }
             }
             "focus" -> focusWindow(id)
-            "new", "new_window" -> {
-                if (runtime == null) { ensure(); return@dispatch }
-                val separate = request.optString("action") == "new_window"
+            "site_data" -> showSiteData(request.optBoolean("open"))
+            "clear_site" -> clearSiteData(request.optString("site"))
+            "clear_sites" -> clearSiteData(null)
+            "new", "new_window", "new_private_window" -> {
+                val incognito = request.optString("action") == "new_private_window"
+                if (runtime == null) { ensure(incognito); active = true; current()?.let(::bindDisplay); return@dispatch }
+                val separate = incognito || request.optString("action") == "new_window"
                 val destination = if (separate) freeWindow() else id
                 if (destination == null) { operationError = "window_limit"; publish(); return@dispatch }
                 val replacing = if (separate) null else tabs.firstOrNull { it.id == window(id).tab }
                 if (!roomForSession(replacing, if (separate) TabRequest.NEW_WINDOW else TabRequest.NEW_TAB)) return@dispatch
-                val tab = createTab(destination); tabs.add(tab); layoutRevision++; tab.session.open(runtime!!); bindExtension(tab)
-                selectTab(tab); tab.session.loadUri("about:blank")
+                val tab = createTab(destination, incognito = if (separate) incognito else incognito(destination))
+                tabs.add(tab); layoutRevision++; tab.session.open(runtime!!); bindExtension(tab)
+                privateTabsChanged(); selectTab(tab); tab.session.loadUri("about:blank")
             }
             "select" -> tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id }?.let(::selectTab)
             "close" -> tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id }?.let(::closeTab)
@@ -2263,8 +2457,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 val destination = when {
                     request.optInt("destination") > 0 -> request.optInt("destination")
                     action == "detach" || action == "move_tab" -> freeWindow()
-                    else -> windows.firstOrNull { it.id != id && it.tab != 0 }?.id
+                    else -> windows.firstOrNull { it.id != id && it.tab != 0 && incognito(it.id) == incognito(id) }?.id
                 }
+                // Private and ordinary tabs never share a window.
+                if (destination != null && tabs.any { it.window == destination && it.incognito != incognito(id) }) return@dispatch
                 if (destination == null || destination !in 1..windowLimit || destination == id ||
                     (action == "merge_window" && window(destination).tab == 0)) {
                     operationError = "window_limit"; publish(); return@dispatch
@@ -2376,19 +2572,20 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
 
     /** Saves a picture, video or link target through the page's own cookies, into the downloads list. */
-    private fun saveAddress(address: String, page: String) {
+    private fun saveAddress(address: String, page: String, incognito: Boolean) {
         WebBrowserPick.dataUri(address)?.let { (mime, bytes) ->
-            if (!downloads.start("", mapOf("content-type" to mime), java.io.ByteArrayInputStream(bytes))) notice("download_busy")
+            if (!downloads.start("", mapOf("content-type" to mime), java.io.ByteArrayInputStream(bytes), incognito = incognito)) notice("download_busy")
             return
         }
         val engine = runtime
         if (engine == null || !proxyStartup.ready || !WebBrowserPick.web(address)) { notice("save_failed"); return }
         val builder = org.mozilla.geckoview.WebRequest.Builder(address)
         if (WebBrowserPick.web(page)) builder.referrer(page)
-        org.mozilla.geckoview.GeckoWebExecutor(engine).fetch(builder.build()).accept({ response ->
+        org.mozilla.geckoview.GeckoWebExecutor(engine).fetch(builder.build(),
+            if (incognito) org.mozilla.geckoview.GeckoWebExecutor.FETCH_FLAGS_PRIVATE else org.mozilla.geckoview.GeckoWebExecutor.FETCH_FLAGS_NONE).accept({ response ->
             ui.post {
                 if (response == null || response.statusCode !in 200..299) { runCatching { response?.body?.close() }; notice("save_failed") }
-                else if (closed.get() || !downloads.start(response.uri, response.headers, response.body)) notice("download_busy")
+                else if (closed.get() || !downloads.start(response.uri, response.headers, response.body, incognito = incognito)) notice("download_busy")
             }
         }, { ui.post { notice("save_failed") } })
     }
@@ -2753,7 +2950,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val videos = JSONArray()
         tab?.media?.values?.flatMap { list -> (0 until list.length()).map { list.getJSONObject(it) } }
             ?.sortedByDescending { it.optBoolean("weibo_selected") }?.take(16)?.forEach(videos::put)
-        return JSONObject().put("direct_selection", WebBrowserDirectFile.selection((0 until videos.length()).map { videos.getJSONObject(it) }))
+        return JSONObject().put("private", tab?.incognito == true).put("direct_selection", WebBrowserDirectFile.selection((0 until videos.length()).map { videos.getJSONObject(it) }))
             .put("legacy_capture_available", tab != null && WebBrowserMediaPolicy.legacyCaptureAvailable(tab.url,
                 WebBrowserMediaPolicy.extractionCandidate(extractionSources(tab))))
             .put("tab_id", tab?.id ?: 0).put("navigation", tab?.navigation ?: 0)
@@ -2787,6 +2984,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("captured_fullscreen_request", tab?.capturedFullscreenRequest ?: 0)
             .put("video_locate", tab?.videoLocate?.takeIf { it.optLong("navigation") == tab.navigation } ?: JSONObject())
             .put("url", tab?.url ?: "about:blank").put("title", tab?.title.orEmpty())
+            .put("extension_page", tab?.let { extensions.page(it.url) }.orEmpty())
             .put("handoff_url", handoffPage(tab?.url ?: "about:blank"))
             .put("bookmark_url", tab?.url?.let(WebBrowserAddress::recordable).orEmpty())
             .put("progress", tab?.progress ?: 0).put("back", tab?.back == true || tab?.fullScreen == true).put("forward", tab?.forward == true)
@@ -2839,6 +3037,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun publish() {
         syncBilibiliDecoder()
         if (changingLayout) return
+        if (active) current()?.let { shown ->
+            // A popup asks about the page under it, not about itself.
+            val page = if (shown.extensionPopup) tabs.firstOrNull { it.id == shown.opener } else shown
+            extensions.activate(page?.takeIf { it.awake }?.session)
+        } else extensions.refuseAll()
         val slots = JSONArray()
         windows.forEach { slot ->
             slots.put(tabState(tabs.firstOrNull { it.id == slot.tab }).put("id", slot.id)
@@ -2848,7 +3051,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val entries = JSONArray()
         tabs.forEach { tab ->
             val openerLinked = linked(tab)
-            entries.put(JSONObject().put("id", tab.id).put("window", tab.window)
+            entries.put(JSONObject().put("id", tab.id).put("window", tab.window).put("private", tab.incognito)
                 .put("title", tab.title).put("url", tab.url).put("sleeping", !tab.awake)
                 .put("protected", tab.protectedInput || openerLinked)
                 .put("opener_linked", openerLinked).put("protected_input", tab.protectedInput))
@@ -2860,9 +3063,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("playing", tabs.any { it.playing || it.media.values.any { list -> (0 until list.length()).any { i -> list.getJSONObject(i).optBoolean("playing") } } })
             .put("focused_window", focusedWindow).put("windows", slots).put("tab_list", entries)
             .put("operation_error", operationError).put("live_tabs", tabs.count { it.awake })
-            .put("max_windows", windowLimit).put("max_live_tabs", windowLimit).put("layout_revision", layoutRevision)
+            .put("private_windows", true).put("max_windows", windowLimit).put("max_live_tabs", windowLimit).put("layout_revision", layoutRevision)
             .put("extension", extensionState).put("tabs", tabs.size).put("downloads", downloads.snapshot())
-            .put("logins", logins?.snapshot() ?: JSONArray()).put("login_offer", logins?.offer ?: true).put("page_notice", pageNotice).toString()
+            .put("logins", logins?.snapshot() ?: JSONArray()).put("login_offer", logins?.offer ?: true).put("page_notice", pageNotice)
+            .put("extensions", extensions.json()).put("site_data", siteData ?: JSONObject()).toString()
     }
 
     /** Only for process exit/restart: Gecko cannot be started again in this process.
@@ -2924,10 +3128,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         downloads.close()
         WebBrowserSurfaceBridge.remove(this)
         val cleanup = Runnable {
-            cookies.close()
+            extensions.close(); cookies.close()
             tabs.forEach(::suspendTab); windows.forEach(::releaseDisplay); hideInput()
             input?.let { (it.parent as? ViewGroup)?.removeView(it) }; input = null
             tabs.forEach { it.session.textInput.setView(null); if (it.awake) it.session.close() }; tabs.clear()
+            privateKeeper?.close(); privateKeeper = null
             windows.forEach { it.surface = null; it.tab = 0 }; active = false; publish()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run() else ui.post(cleanup)

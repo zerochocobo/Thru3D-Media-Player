@@ -8,6 +8,8 @@ import (
 	"path"
 	"strings"
 	"testing"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 )
 
 func TestPlaybackIdentityAndExactPathNeverSearchOrEnumerateMissingTimes(t *testing.T) {
@@ -119,7 +121,7 @@ func TestPlaybackAcceptsTheSameFileUnderAnotherSpellingAndNamesWhatIsWrong(t *te
 	d := listingDriver(func(r *http.Request) (*http.Response, error) {
 		return listingResponse(r, `{"state":true,"data":{"file_id":"9","file_name":"x.mp4",`+good+`,`+parents+`}}`), nil
 	})
-	if _, err := d.PlayerPlaybackTarget(context.Background(), "/other/x.mp4", "9"); err == nil || !strings.Contains(err.Error(), "moved") {
+	if _, err := d.PlayerPlaybackTarget(context.Background(), "/other/x.mp4", "9"); !errors.Is(err, errs.ObjectNotFound) || !strings.Contains(err.Error(), "moved") {
 		t.Fatal(err)
 	}
 }

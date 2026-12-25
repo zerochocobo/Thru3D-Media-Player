@@ -13,6 +13,9 @@ enum Kernel { EXACT, COMPACT, POINTS, GRID, GRID_QUAD }
 const Visibility := preload("res://scripts/model_viewer/gaussian_visibility.gd")
 const BudgetController := preload("res://scripts/model_viewer/gaussian_frame_budget.gd")
 const ORDER_WIDTH := 1024
+const WIDE := 2048
+# The measured benefit is limited to a full million-point viewer on Quest 3.
+const WIDE_MIN_RESIDENT := 1_000_000
 const SORT_COS := 0.9961947 # 5 degrees
 # Older native builds have no density flags. Keep their quad fallback.
 const BROAD_GRID := 6.0
@@ -22,6 +25,10 @@ var _job: RefCounted
 var _visibility: Visibility
 var _budget: BudgetController
 var _resident := 0
+var _wide_viewer := false
+# -1 hides the slider, 0 uses the default, positive values are per-model caps.
+var viewer_limit := -1
+var viewer_minimum := 100_000
 var _shared := {}
 var _managed := false
 var _kernel := Kernel.EXACT
@@ -61,7 +68,8 @@ static func mobile_kernel(model: Dictionary) -> Kernel:
 
 ## Standalone inspection owns a separate draw order. Never propagate this
 ## policy to a thumbnail or decoration that reuses the immutable atlases.
-func prepare_viewer(model: Dictionary, viewer_head: Callable) -> void:
+func prepare_viewer(model: Dictionary, viewer_head: Callable, wide_device: bool = _wide_device()) -> void:
+	_wide_viewer = wide_device and model.has("cloud") and model.get("unthinned", false) and int(model.resident) >= WIDE_MIN_RESIDENT
 	if model.has("cloud"):
 		var resident := int(model.resident)
 		model.texture_bytes += 4 * (resident - int(model.drawn))
@@ -70,7 +78,24 @@ func prepare_viewer(model: Dictionary, viewer_head: Callable) -> void:
 		model.sampled = resident < int(model.count)
 	prepare(model, viewer_head, true)
 
+func default_point_limit() -> int:
+	return viewer_minimum if viewer_limit >= 0 else 0
+
+func point_limit() -> int:
+	return _budget.limit if viewer_limit >= 0 else 0
+
+func set_viewer_limit(value: int) -> void:
+	if viewer_limit < 0 or value < 0 or value > _resident or value == viewer_limit: return
+	if value > 0 and value < viewer_minimum: return
+	viewer_limit = value
+	_budget.stop()
+	_budget.start_viewer(default_point_limit() if value == 0 else value, false)
+	_visibility.balanced = false
+	_visibility.distance_lod = false
+
 func prepare(model: Dictionary, viewer_head: Callable, full_detail := false) -> void:
+	viewer_limit = -1
+	if not full_detail: _wide_viewer = false
 	head_provider = viewer_head
 	_sharp = float(model.get("sharp_area", 0.0)) > 0.0 or model.get("sharp_camera", false)
 	_bound_count = -1
@@ -96,10 +121,14 @@ func prepare(model: Dictionary, viewer_head: Callable, full_detail := false) -> 
 		_budget.setup(int(model.start_budget), int(model.drawn))
 		capacity = int(model.drawn)
 		if full_detail:
-			# Draw the original ellipses with the exponential falloff. Only
-			# the stereo frustum can reduce the resident set while viewing.
+			# All native formats share a resident atlas. Limit the selected
+			# total only, without changing the kernel, scale or resolution.
 			_budget.adaptive = false
 			_visibility.full_detail = true
+			if _resident >= viewer_minimum:
+				_budget.viewer_minimum = viewer_minimum
+				viewer_limit = 0
+				_budget.start_viewer(default_point_limit(), false)
 			_kernel = Kernel.EXACT
 		elif OS.get_name() == "Android":
 			_kernel = mobile_kernel(model)
@@ -138,7 +167,8 @@ func prepare(model: Dictionary, viewer_head: Callable, full_detail := false) -> 
 	material_override = material
 	var instances := MultiMesh.new()
 	instances.transform_format = MultiMesh.TRANSFORM_3D
-	instances.mesh = _points() if _kernel in [Kernel.POINTS, Kernel.GRID] else Batch.build()
+	instances.mesh = _base_mesh()
+	# Retain capacity for the small-batch kernels when switching modes.
 	instances.instance_count = ceili(float(capacity) / Batch.SPLATS_PER_INSTANCE)
 	for index in instances.instance_count:
 		instances.set_instance_transform(index, Transform3D.IDENTITY)
@@ -149,6 +179,38 @@ func prepare(model: Dictionary, viewer_head: Callable, full_detail := false) -> 
 	# Compatibility rendered collapsed splats with the instanced model matrix.
 	# Batches carry no separate transform, so supply the holder transform directly.
 	set_notify_transform(true)
+
+static func _wide_device() -> bool:
+	# Keep Release on the previous path until in-headset motion review.
+	if not OS.is_debug_build() or not OS.has_feature("quest"): return false
+	var id := OS.get_model_name().to_lower().replace(" ", "").replace("-", "").replace("_", "")
+	return id in ["quest3", "oculusquest3", "metaquest3"]
+
+func batch_size() -> int:
+	return WIDE if _wide_viewer and _kernel == Kernel.EXACT else Batch.SPLATS_PER_INSTANCE
+
+func _base_mesh() -> ArrayMesh:
+	if batch_size() == WIDE: return _wide_mesh()
+	return _points() if _kernel in [Kernel.POINTS, Kernel.GRID] else Batch.build()
+
+static func _wide_mesh() -> ArrayMesh:
+	# Preserve the original primitive order. No UV stream is needed with VERTEX_ID.
+	var vertices := PackedVector3Array()
+	vertices.resize(WIDE * 4)
+	var indices := PackedInt32Array()
+	indices.resize(WIDE * 6)
+	const CORNERS := [0, 1, 2, 0, 2, 3]
+	for i in WIDE:
+		for j in 6:
+			indices[i * 6 + j] = i * 4 + CORNERS[j]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.custom_aabb = AABB(Vector3.ONE * -1e6, Vector3.ONE * 2e6)
+	return mesh
 
 static func _points() -> ArrayMesh:
 	var data := []
@@ -162,7 +224,12 @@ static func _points() -> ArrayMesh:
 
 func _bind_kernel(material: ShaderMaterial) -> void:
 	_visibility.focus = _kernel in [Kernel.GRID, Kernel.GRID_QUAD]
-	material.shader = [CompactShader, MobileShader, PointShader, GridShader, GridQuadShader][_kernel]
+	if batch_size() == WIDE:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial;\n#define GS_WIDE %d\n#include \"res://shaders/gaussian_project.gdshaderinc\"\n" % WIDE
+		material.shader = shader
+	else:
+		material.shader = [CompactShader, MobileShader, PointShader, GridShader, GridQuadShader][_kernel]
 	material.set_shader_parameter("shapes", _shared.shapes)
 	material.set_shader_parameter("colors", _shared.colors)
 	material.set_shader_parameter("sharp_area", _shared.sharp_area)
@@ -179,7 +246,7 @@ func configure_kernel(mode: int, radius: float) -> void:
 	var material := material_override as ShaderMaterial
 	if _kernel != mode:
 		_kernel = mode as Kernel
-		multimesh.mesh = _points() if _kernel in [Kernel.POINTS, Kernel.GRID] else Batch.build()
+		multimesh.mesh = _base_mesh()
 		_bind_kernel(material)
 		material.set_shader_parameter("scene_brightness", _brightness)
 		material.set_shader_parameter("order_data", _order_texture)
@@ -236,10 +303,11 @@ func _process(_delta: float) -> void:
 # A shader switch still needs both uniforms, even with a cached order.
 func _bind_selection(material: ShaderMaterial, force: bool = false) -> void:
 	var drawn := _visibility.selected
-	var sampled := _sharp and drawn < _visibility.candidates
+	# A distant leaf must never alter the falloff of nearby points.
+	var sampled := not _visibility.full_detail and _sharp and drawn < _visibility.candidates
 	if force or drawn != _bound_count:
 		material.set_shader_parameter("point_count", drawn)
-		var batches := ceili(float(drawn) / Batch.SPLATS_PER_INSTANCE)
+		var batches := ceili(float(drawn) / batch_size())
 		if multimesh.visible_instance_count != batches:
 			multimesh.visible_instance_count = batches
 	if force or _bound_count < 0 or sampled != _bound_sampled:

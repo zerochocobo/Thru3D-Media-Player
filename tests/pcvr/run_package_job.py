@@ -107,7 +107,7 @@ def fixture(work, source, files):
     (project / "pcvr").mkdir()
     (project / ".godot").mkdir()
     (project / ".godot/global_script_class_cache.cfg").write_text("list=[]\n", encoding="utf8")
-    for item in ("vault.gd", "portable.gd"):
+    for item in ("vault.gd", "portable.gd", "children.gd"):
         shutil.copyfile(ROOT / "app/pcvr/godot" / item, project / "pcvr" / item)
     env = dict(os.environ, APPDATA=str(work), LOCALAPPDATA=str(work))
     subprocess.run(["godot_console.exe", "--headless", "--xr-mode", "off", "--path", project,

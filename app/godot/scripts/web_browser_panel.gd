@@ -79,6 +79,10 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const DiagnosticLog := preload("res://scripts/diagnostic_log.gd")
 const BASE := 986000
 const PASTE := BASE + 27
+## Opens a private window; the mark each private window carries before its tabs.
+const PRIVATE_WINDOW := BASE + 9
+const PRIVATE_MARK := BASE + 10
+const PRIVATE_TIP := "History is not kept. Cookies and sign-ins are cleared when it closes."
 const HISTORY := BASE + 28
 ## Sends the log of the Beta failure the address bar shows (library_menu.request_quick_diagnostic).
 ## BASE + 30..33 are the window's move/resize handles (web_browser_window.gd), which take the press first.
@@ -239,6 +243,8 @@ var library := preload("res://scripts/web_browser_library_panel.gd").new(self)
 var start_page := preload("res://scripts/web_browser_start_page.gd").new(self)
 var netflix := preload("res://scripts/featured_netflix.gd").new()
 var history := preload("res://scripts/web_browser_history_panel.gd").new(self)
+var extensions := preload("res://scripts/web_browser_extensions_panel.gd").new(self)
+var sites := preload("res://scripts/web_browser_sites_panel.gd").new(self)
 var prompts := preload("res://scripts/web_browser_prompt_panel.gd").new(self)
 ## A few seconds in the address bar when a download starts or ends ({text, until}).
 var download_notice := {}
@@ -246,8 +252,11 @@ var _download_seen := {}
 var _download_raw := ""
 const DOWNLOAD_NOTICE_MS := 4000
 
+## The list a window shows: what private windows saved stays among them.
+func downloads() -> Array:
+	return data.get("downloads", []).filter(func(item): return bool(item.get("private", false)) == is_private(focused_window))
 func downloads_running() -> int:
-	return data.get("downloads", []).filter(func(item): return str(item.get("state", "")) == "running").size()
+	return downloads().filter(func(item): return str(item.get("state", "")) == "running").size()
 func _download_states() -> Array:
 	return data.get("downloads", []).map(func(item): return [item.get("id"), item.get("state")])
 ## Notices for downloads that began or finished since the last poll; the open list follows progress.
@@ -272,7 +281,10 @@ func _track_downloads() -> void:
 		refresh_windows()
 	elif history.opened and history.mode == "downloads": refresh_windows()
 const PAGE_NOTICES := {"invalid_address": "Invalid address", "copy_empty": "No text selected", "pick_nothing": "Nothing to save here",
-	"save_failed": "Unable to save the file", "download_busy": "Too many downloads at once"}
+	"save_failed": "Unable to save the file", "download_busy": "Too many downloads at once",
+	"extension_added": "Extension added", "extension_network": "Unable to download the extension", "extension_damaged": "The extension file is damaged",
+	"extension_blocked": "Mozilla has blocked this extension", "extension_incompatible": "This extension does not work in this browser",
+	"extension_failed": "Unable to add or change the extension", "site_data_failed": "Unable to clear website data"}
 ## The native browser's one-off results (copied, nothing selected, cannot save) as an address-bar notice.
 func _track_page_notice() -> void:
 	var value: Variant = data.get("page_notice", {})
@@ -385,6 +397,27 @@ func open(url: String = "", retained: Dictionary = {}) -> void:
 	else: menu.platform.web_browser_action("resume")
 	next_poll = 0; menu.refresh()
 
+## Private windows need the headset's browser (Gecko); the PC's reports none.
+func private_windows() -> bool:
+	return data.get("private_windows", false) and Methods.supports(menu.platform, "web_browser_command")
+func is_private(id: int) -> bool: return bool(window_state(id).get("private", false))
+## The other open windows a tab of window [id] may join: private and ordinary ones never mix.
+func peers(id: int) -> Array:
+	return live_window_ids().filter(func(other): return other != id and is_private(other) == is_private(id))
+## The browser on a private window: the one there is, or a new one beside the ordinary ones.
+func open_private() -> void:
+	if not supported() or not private_windows(): return
+	var there := live_window_ids().filter(is_private)
+	if there.is_empty(): menu.platform.web_browser_command(JSON.stringify({"action": "new_private_window"}))
+	open()
+	if not there.is_empty(): menu.platform.web_browser_command(JSON.stringify({"action": "focus", "window": there[0]}))
+## An address a private page was handed over by leaves the browser home with the last private window.
+var _private_address := ""
+func _forget_private_address() -> void:
+	if _private_address.is_empty() or data.get("tab_list", []).any(func(item): return item.get("private", false)): return
+	if menu.web_video.address == _private_address: menu.web_video.address = ""
+	_private_address = ""
+
 func close(force_release: bool = false) -> void:
 	# Scene selection (including its image picker) temporarily owns the library.
 	# Ordinary menu polling/dismissal must not close or hibernate the original page.
@@ -449,6 +482,7 @@ func tick() -> void:
 		var parsed: Variant = JSON.parse_string(raw)
 		if not parsed is Dictionary: return
 		_status_raw = raw; data = parsed
+		_forget_private_address()
 	if scene_suspended: return
 	_record_webpage_playback()
 	LocalMediaLibrary.set_busy(menu.platform, "web", data.get("videos", []).any(func(item): return item is Dictionary and item.get("playing", false)))
@@ -577,7 +611,7 @@ func tick() -> void:
 	var chrome: Array = data.get("windows", []).map(func(item): return [item.get("id"), item.get("tab_id"), item.get("url"),
 		item.get("title"), item.get("back"), item.get("forward"), item.get("error"), item.get("error_reason"), item.get("http_status"), item.get("editing"), item.get("loading"), item.get("start_page"), item.get("network_capture_available"), item.get("network_capture_enabled"), beta_site_available(item), beta_media_ready(item), item.get("prompt", {}).get("id", 0), item.get("element", {}).get("id", 0), item.get("login_offer", {}).get("id", 0)])
 	var signature := str([draft, data.get("back"), data.get("forward"), data.get("error"), handoff_error, menu.diagnostic_quick,
-		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), _download_states(), data.get("logins", []).size(), data.get("login_offer", true), prompts.logins_window, handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
+		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), _download_states(), data.get("extensions", {}), data.get("site_data", {}), data.get("logins", []).size(), data.get("login_offer", true), prompts.logins_window, handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
 	if signature != _signature and hand.is_empty():
 		# Do not consume changes while the page owns the pointer: release must redraw
 		# even if media readiness and the rest of the native snapshot stay unchanged.
@@ -696,7 +730,7 @@ func douyin_target(current: Dictionary, selection: String = "") -> Dictionary:
 func _record_webpage_playback() -> void:
 	if Time.get_ticks_msec() < _next_media_diagnostic: return
 	var site := "bilibili" if data.get("bilibili_beta_available", false) else "douyin" if data.get("douyin_beta_available", false) else ""
-	if site.is_empty(): return
+	if site.is_empty() or data.get("private", false): return
 	_next_media_diagnostic = Time.get_ticks_msec() + 30000
 	# Playing elements first: a feed preloads several, and the one on show was past the first two.
 	var videos: Array = data.get("videos", []).filter(func(item): return not item.get("playback", {}).is_empty())
@@ -850,6 +884,8 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 		"was_playing": data.get("videos", []).any(func(item): return (selection.is_empty() or str(item.get("selection", "")) == selection) and item.get("playing", false))}
 	handoff_context.position_ms = _playhead()
 	menu.web_video.address = str(data.get("url", ""))
+	handoff_context.private = bool(data.get("private", false))
+	if handoff_context.private: _private_address = menu.web_video.address
 	if not beta and not direct and data.get("spatial_cover", false):
 		if menu.web_video.pending > 0: menu.web_video.close()
 		menu.web_video.result = {}
@@ -1006,7 +1042,7 @@ func _discard_playback_return() -> void:
 func _failure(context: Dictionary, message: String, report: Dictionary) -> Dictionary:
 	_failure_count += 1
 	return context.merged({"message": message, "failure_id": "web:%d" % _failure_count,
-		"report": report.merged(failure_page(str(context.get("origin", "")))).merged({"category": "web", "trigger": "web_beta"})})
+		"report": report.merged({"site": "private"} if context.get("private", false) else failure_page(str(context.get("origin", "")))).merged({"category": "web", "trigger": "web_beta"})})
 
 ## Query keys that name a public video (YouTube v/list, Bilibili p, ...); every other one is left out.
 const FAILURE_PAGE_PARAMS := ["v", "list", "p", "id", "vid", "bvid", "aid", "ep_id", "season_id"]
@@ -1167,6 +1203,7 @@ func _draw_window_body(host: Node) -> void:
 		host._backdrop.visible = true; draw_tabs(host); return
 	var home: bool = start_page.active(host.window_id)
 	if home and on_screen: host._set_backdrop(Vector2(1.46, 1.356), Vector2(0.13, 0.158))
+	if is_private(host.window_id): host._backdrop.material_override.set_shader_parameter("surface_color", UiTheme.private_tint(host.PANEL))
 	host._backdrop.visible = on_screen or home
 	if not on_screen: host.draw_frame_panels()
 	var layout := bar(host, current)
@@ -1192,7 +1229,9 @@ func _draw_window_body(host: Node) -> void:
 	elif status.is_empty(): status = load_status(current)
 	if status.is_empty() and host.window_id == focused_window and Time.get_ticks_msec() < int(download_notice.get("until", 0)):
 		status = str(download_notice.text)
-	var caption: String = status if not status.is_empty() else address if not address.is_empty() else I18n.t("Enter URL")
+	# An extension's own page goes by its name: its address is only a random number.
+	var extension := str(current.get("extension_page", ""))
+	var caption: String = status if not status.is_empty() else extension if not extension.is_empty() else address if not address.is_empty() else I18n.t("Enter URL")
 	# A shown Beta failure keeps a send-log button at the bar's end; the address narrows by one tool.
 	var address_left: float = layout.left + 0.384
 	var address_width: float = layout.address - (0.128 if failure_log else 0.0)
@@ -1214,7 +1253,7 @@ func _draw_window_body(host: Node) -> void:
 	var bookmark_url := str(current.get("bookmark_url", str(current.get("url", "")).split("#", true, 1)[0]))
 	for spec in [[4, after + 0.256, "star_filled" if saved.get("bookmarks", []).any(func(entry): return str(entry.url) == bookmark_url) else "star", "Bookmark"],
 		[7, after + 0.384, "chevron_down", "Tabs"]]:
-		host._button(BASE + int(spec[0]), "", Vector2(spec[1], row), host.TOOL_SIZE, not home if spec[0] == 4 else true, spec[2])
+		host._button(BASE + int(spec[0]), "", Vector2(spec[1], row), host.TOOL_SIZE, not home and extension.is_empty() if spec[0] == 4 else true, spec[2])
 		host._tips[BASE + int(spec[0])] = I18n.t(spec[3])
 	draw_play_button(host, layout)
 	draw_toolbar_tools(host, current, layout)
@@ -1269,6 +1308,8 @@ func toolbar_tools(host: Node, current: Dictionary) -> Array:
 	if not start_page.active(host.window_id):
 		result.append(PICK)
 		if host.picking: result.append(COPY)
+	# The copy button stands in for it while picking, so the bar never needs a slot more.
+	if extensions.available() and not host.picking and not is_private(host.window_id): result.append(extensions.TOOL)
 	if int(current.get("login_offer", {}).get("id", 0)) > 0: result.append(LOGIN_OFFER)
 	if host.can_switch_orientation(): result.append(SWITCH_ORIENTATION)
 	result.append(BASE + 17)
@@ -1282,12 +1323,12 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 	var entries := toolbar_tools(host, current)
 	var shown: Vector2 = host.display_rect().size
 	var portrait := shown.x < shown.y
-	var icons := {PICK: "text_select", COPY: "copy", LOGIN_OFFER: "lock", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
+	var icons := {extensions.TOOL: "puzzle", PICK: "text_select", COPY: "copy", LOGIN_OFFER: "lock", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
 		SWITCH_ORIENTATION: "window_landscape" if portrait else "window_portrait",
 		BASE + 19: "close" if host.selecting else "expand" if host.is_focused() else "region_focus",
 		BASE + 16: "depth", BASE + 17: "settings",
 		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: "move"}
-	var tips := {PICK: "Pick mode", COPY: "Copy selected text", LOGIN_OFFER: "Save password", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
+	var tips := {extensions.TOOL: "Extensions", PICK: "Pick mode", COPY: "Copy selected text", LOGIN_OFFER: "Save password", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
 		SWITCH_ORIENTATION: "Switch to landscape" if portrait else "Switch to portrait",
 		BASE + 19: "Cancel selection" if host.selecting else "Exit focus" if host.is_focused() else "Focus free region",
 		BASE + 16: "2D to 3D effect", BASE + 17: "Settings",
@@ -1374,7 +1415,16 @@ func draw_play_button(host: Node, layout: Dictionary = {}) -> void:
 func draw_tab_strip(host: Node, current: Dictionary, layout: Dictionary = {}) -> void:
 	if layout.is_empty(): layout = bar(host, current)
 	var row: float = layout.tabs_y
-	var strip: float = layout.right - layout.left - 0.256
+	var secret := is_private(host.window_id)
+	# A private window wears its mask before the tabs.
+	var start: float = layout.left + (0.108 if secret else 0.0)
+	var strip: float = layout.right - start - 0.256
+	if secret:
+		host._button(PRIVATE_MARK, "", Vector2(layout.left + 0.05, row), Vector2(0.10, host.TOOL_SIZE.y), true, "private")
+		var mark: Dictionary = host._buttons.back()
+		mark.base_color = UiTheme.private_tint(UiTheme.color("browser_tab_selected"))
+		mark.node.material_override.set_shader_parameter("surface_color", mark.base_color)
+		host._tips[PRIVATE_MARK] = I18n.t("Private window") + "\n" + I18n.t(PRIVATE_TIP)
 	var entries: Array = data.get("tab_list", []).filter(func(item): return int(item.window) == host.window_id)
 	# An initial snapshot may arrive before Gecko's tab list. Keep its title visible.
 	if entries.is_empty(): entries = [current]
@@ -1385,17 +1435,18 @@ func draw_tab_strip(host: Node, current: Dictionary, layout: Dictionary = {}) ->
 		var selected := id == int(current.get("tab_id", data.get("tab_id", 0)))
 		var title := str(item.get("title", ""))
 		if title.is_empty(): title = str(item.get("url", ""))
-		if title.is_empty() or title == "about:blank": title = I18n.t("New tab")
-		var left: float = layout.left + i * (width + 0.008)
+		if title.is_empty() or title == "about:blank": title = I18n.t("Private window" if secret else "New tab")
+		var left: float = start + i * (width + 0.008)
 		var title_width := width - 0.128
 		host._button(BASE + 200 + i, "", Vector2(left + title_width / 2, row), Vector2(title_width, host.TOOL_SIZE.y), id > 0)
 		var tab: Dictionary = host._buttons.back()
 		tab.base_color = UiTheme.color("browser_tab_selected") if selected else UiTheme.color("browser_tab")
+		if secret and selected: tab.base_color = UiTheme.private_tint(tab.base_color)
 		tab.node.position.z = 0.004
 		tab.node.material_override.set_shader_parameter("surface_color", tab.base_color)
 		var label: Label3D = host._label(host._fit_title(title, "", title_width - 0.024, 22), Vector3(-title_width / 2 + 0.012, 0, 0.004), 22, tab.node)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		label.modulate = host.ACCENT if selected else tab.foreground
+		label.modulate = host.ACCENT if selected and not secret else tab.foreground
 		host._tips[BASE + 200 + i] = title + "\n" + str(item.get("url", ""))
 		host._button(BASE + 220 + i, "", Vector2(left + width - 0.06, row), host.TOOL_SIZE, id > 0, "close")
 		var close: Dictionary = host._buttons.back()
@@ -1423,31 +1474,37 @@ func draw_tabs(host: Node) -> void:
 		host._icon("pause" if item.get("sleeping", false) else "globe", Vector3(-0.41, 0, 0.004), 0.045, button.foreground, button.node)
 		var label: Label3D = host._label(host._fit_title(title, "", 0.76, 26), Vector3(-0.35, 0, 0.004), 26, button.node)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = button.foreground
-		host._button(BASE + 210 + i, "", Vector2(0.53, y), Vector2(0.10, 0.08), live_window_ids().size() > 1 or entries.size() > 1, "expand")
+		host._button(BASE + 210 + i, "", Vector2(0.53, y), Vector2(0.10, 0.08), not peers(host.window_id).is_empty() or entries.size() > 1, "expand")
 		host._tips[BASE + 210 + i] = I18n.t("Move tab to…")
 		host._button(BASE + 220 + i, "", Vector2(0.73, y), Vector2(0.10, 0.08), true, "close")
 		host._tips[BASE + 220 + i] = I18n.t("Close tab")
 	var room: bool = data.get("tab_list", []).size() < 4
+	var space: bool = room and live_window_ids().size() < max_windows()
 	host._button(BASE + 14, I18n.t("New tab"), Vector2(-0.34, -0.32), Vector2(0.44, 0.08), room)
-	host._button(BASE + 17, I18n.t("New window"), Vector2(0.13, -0.32), Vector2(0.44, 0.08), room and live_window_ids().size() < max_windows())
-	if live_window_ids().size() > 1:
-		host._button(BASE + 16, I18n.t("Merge into…"), Vector2(0.60, -0.32), Vector2(0.44, 0.08))
+	host._button(BASE + 17, I18n.t("New window"), Vector2(0.13, -0.32), Vector2(0.44, 0.08), space)
+	var merge := Vector2(0.60, -0.32)
+	if private_windows():
+		host._button(PRIVATE_WINDOW, host._fit_title(I18n.t("New private window"), "", 0.41, 22), merge, Vector2(0.44, 0.08), space)
+		host._tips[PRIVATE_WINDOW] = I18n.t("New private window") + "\n" + I18n.t(PRIVATE_TIP)
+		merge = Vector2(0.69, -0.445)
+	if not peers(host.window_id).is_empty():
+		host._button(BASE + 16, I18n.t("Merge into…"), merge, Vector2(0.44 if merge.x < 0.65 else 0.26, 0.08))
 	var current := window_state(host.window_id)
 	if current.get("network_capture_available", false):
 		var enabled: bool = current.get("network_capture_enabled", false)
-		host._button(BASE + 15, I18n.t("Media detection on this site") + " · " + I18n.t("On" if enabled else "Off"), Vector2(0.13, -0.475), Vector2(0.86, 0.07), true, "", enabled)
+		host._button(BASE + 15, I18n.t("Media detection on this site") + " · " + I18n.t("On" if enabled else "Off"), Vector2(0.13 if not private_windows() else -0.01, -0.475 if not private_windows() else -0.445), Vector2(0.86 if not private_windows() else 1.10, 0.07), true, "", enabled)
 		host._tips[BASE + 15] = I18n.t("Replay the video after enabling")
 
 func draw_window_targets(host: Node) -> void:
-	var targets := live_window_ids().filter(func(id): return id != focused_window)
+	var targets := peers(focused_window)
 	var entries: Array = data.get("tab_list", []).filter(func(item): return int(item.window) == focused_window)
-	if window_action.command == "move_tab" and entries.size() > 1 and targets.size() + 1 < max_windows(): targets.push_front(0)
+	if window_action.command == "move_tab" and entries.size() > 1 and live_window_ids().size() < max_windows(): targets.push_front(0)
 	for i in targets.size():
 		var id: int = targets[i]
 		var current := window_state(id) if id > 0 else {}
 		var title := str(current.get("title", ""))
 		if title.is_empty(): title = str(current.get("url", ""))
-		if title.is_empty() or title == "about:blank": title = I18n.t("New window" if id == 0 else "New tab")
+		if title.is_empty() or title == "about:blank": title = I18n.t(("New private window" if is_private(focused_window) else "New window") if id == 0 else "New tab")
 		var count: int = data.get("tab_list", []).filter(func(item): return int(item.window) == id).size()
 		host._button(WINDOW_TARGET + id, "", Vector2(0.13, 0.29 - i * 0.19), Vector2(1.18, 0.15), true)
 		var node: Node3D = host._buttons.back().node
@@ -1457,25 +1514,29 @@ func draw_window_targets(host: Node) -> void:
 		if count > 1: host._label(str(count), Vector3(0.51, 0, 0.004), 20, node)
 		host._tips[WINDOW_TARGET + id] = str(current.get("url", title))
 
+## Opens the history panel on one of its tabs, or closes it.
+func toggle_overlay(tab: String) -> void:
+	cancel(); menu.system_text_input.cancel("web_browser")
+	ChineseInput.close("browser"); _keyboard_target.clear()
+	menu.platform.web_browser_action("blur")
+	if handoff: _cancel_handoff()
+	var was_open: bool = history.opened
+	history.reset()
+	if not was_open: history.open_tab(tab)
+	tabs_open = false; window_action.clear(); saved_poll = 0
+	refresh_windows()
+
 func action(target: int) -> bool:
 	if not Distribution.web_browser_enabled(): return false
 	if library.action(target): return true
 	if prompts.action(target): return true
 	if target == LOGIN_OFFER: prompts.reopen_offer(focused_window); return true
+	if extensions.action(target): return true
+	if sites.action(target): return true
 	if history.action(target): return true
 	if start_page.action(target): return true
 	if active() and target == HISTORY:
-		cancel(); menu.system_text_input.cancel("web_browser")
-		ChineseInput.close("browser"); _keyboard_target.clear()
-		menu.platform.web_browser_action("blur")
-		if handoff: _cancel_handoff()
-		var was_open: bool = history.opened
-		history.reset()
-		if not was_open:
-			if downloads_running() > 0: history.open_downloads()
-			else: history.opened = true
-		tabs_open = false; window_action.clear(); saved_poll = 0
-		refresh_windows(); return true
+		toggle_overlay("downloads" if downloads_running() > 0 else "history"); return true
 	if active() and target == PICK:
 		cancel()
 		if windows.has(focused_window):
@@ -1500,7 +1561,7 @@ func action(target: int) -> bool:
 	if active() and target >= WINDOW_TARGET and target <= WINDOW_TARGET + 4:
 		if window_action.is_empty(): return true
 		var destination := target - WINDOW_TARGET
-		if destination == focused_window or (destination > 0 and destination not in live_window_ids()): return true
+		if destination == focused_window or (destination > 0 and destination not in peers(focused_window)): return true
 		tab_command(str(window_action.command), int(window_action.get("tab", 0)), destination)
 		refresh_windows(); return true
 	if active() and target == KEY_CONTROL + 7:
@@ -1548,10 +1609,12 @@ func action(target: int) -> bool:
 				host.save_layout(); refresh_windows()
 		14: tab_command("new")
 		16:
-			if live_window_ids().size() > 1:
+			if not peers(focused_window).is_empty():
 				window_action = {"command": "merge_window"}; tabs_open = true; refresh_windows()
 		17:
 			if live_window_ids().size() < max_windows() and data.get("tab_list", []).size() < 4: tab_command("new_window")
+		9:
+			if private_windows() and live_window_ids().size() < max_windows() and data.get("tab_list", []).size() < 4: tab_command("new_private_window")
 		15:
 			if not data.get("network_capture_available", false) or not Methods.supports(menu.platform, "web_browser_command"): return true
 			_cancel_handoff()

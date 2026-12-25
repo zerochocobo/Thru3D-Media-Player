@@ -7,6 +7,8 @@ const BASE := 985000
 const PASTE := BASE + 8
 ## Opens the browser with its settings popup shown.
 const SETTINGS := BASE + 9
+## Opens the browser on a private window.
+const PRIVATE := BASE + 10
 const SITE_BASE := BASE + 100
 const COLUMNS := 3
 const ROWS := 5
@@ -72,12 +74,19 @@ func draw() -> bool:
 	var url: String = str(destination.get("url", "about:blank"))
 	var title: String = str(destination.get("title", "")).strip_edges()
 	# One compact row: resume on the left, bookmarks/history/settings as icons aligned with Open.
-	menu._button(BASE + 2, "", Vector2(-0.08, 0.135), Vector2(0.86, 0.10))
+	var secret: bool = menu.web_browser.private_windows()
+	var room := 0.72 if secret else 0.86
+	menu._button(BASE + 2, "", Vector2(-0.51 + room / 2, 0.135), Vector2(room, 0.10))
 	var resume: Node3D = menu._buttons.back().node
-	menu._icon("globe", Vector3(-0.385, 0, 0.006), 0.036, menu.MUTED, resume)
-	var page_name: String = title if not title.is_empty() else (I18n.t("New tab") if url in ["", "about:blank"] else menu.web_browser.library.display_address(url))
-	_caption(menu._fit_title(I18n.t("Continue browsing") + " · " + page_name, "", 0.72, 19), Vector2(-0.34, 0), 19, UiTheme.color("web_resume"), resume).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	menu._tips[BASE + 2] = url if not url.is_empty() else I18n.t("New tab")
+	menu._icon("globe", Vector3(0.045 - room / 2, 0, 0.006), 0.036, menu.MUTED, resume)
+	# A private page left open goes by the name of its window alone.
+	var hidden: bool = destination.get("private", false)
+	var page_name: String = I18n.t("Private window") if hidden else title if not title.is_empty() else (I18n.t("New tab") if url in ["", "about:blank"] else menu.web_browser.library.display_address(url))
+	_caption(menu._fit_title(I18n.t("Continue browsing") + " · " + page_name, "", room - 0.14, 19), Vector2(0.09 - room / 2, 0), 19, UiTheme.color("web_resume"), resume).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	menu._tips[BASE + 2] = I18n.t("Private window") if hidden else url if not url.is_empty() else I18n.t("New tab")
+	if secret:
+		menu._button(PRIVATE, "", Vector2(0.305, 0.135), Vector2(0.12, 0.10), true, "private")
+		menu._tips[PRIVATE] = I18n.t("Private window") + "\n" + I18n.t(menu.web_browser.PRIVATE_TIP)
 	menu._button(BASE + 3, "", Vector2(0.445, 0.135), Vector2(0.12, 0.10), true, "bookmark")
 	menu._tips[BASE + 3] = I18n.t("Bookmarks")
 	menu._button(BASE + 4, "", Vector2(0.585, 0.135), Vector2(0.12, 0.10), true, "history")
@@ -141,6 +150,8 @@ func action(target: int) -> bool:
 			if menu.system_text_input.active("web_home"): menu.system_text_input.set_text("web_home", text)
 			else: _edited(text)
 		return true
+	if target == PRIVATE:
+		menu.web_browser.open_private(); return true
 	if target == SETTINGS:
 		# The settings live on the browser window: open it with the popup up.
 		var browser: RefCounted = menu.web_browser

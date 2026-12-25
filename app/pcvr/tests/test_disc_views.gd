@@ -56,7 +56,7 @@ func run() -> void:
 	print("PCVR_DISC stereo=",video._dvd.report.stereo," titles=",video.disc.titles.size())
 	for target: int in [int(video.control.duration_ms*0.5),int(video.control.duration_ms*0.1),int(video.control.duration_ms*0.93)]:
 		from = Time.get_ticks_msec()
-		check(video.seek_absolute(target) and await until(func(): return video.control.in_flight==0),"Jump")
+		check(video.seek_absolute(target,"exact") and await until(func(): return video.control.in_flight==0),"Jump")
 		print("PCVR_DISC jump to=",target," shown=",video._drawn_pts," ms=",Time.get_ticks_msec()-from)
 		check(absi(video._drawn_pts-target)<1500,"Lands near "+str(target))
 	if not video.requested_play: video.toggle_play()

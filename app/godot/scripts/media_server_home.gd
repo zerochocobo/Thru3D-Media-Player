@@ -259,7 +259,7 @@ func _show_slide(index: int, repaint: bool = true) -> void:
 	if hero.is_empty() or not is_instance_valid(hero.node): return
 	var shown: Array = hero.slides
 	index = posmod(index, shown.size()); hero_index = index
-	var item: Dictionary = shown[index]
+	var item: Dictionary = browser.gallery.card_progress(shown[index])
 	var menu: Node = browser.menu
 	hero.title.text = menu._fit_title(str(item.get("title", "")), "", 0.80, 30)
 	var meta: Array[String] = []
@@ -443,7 +443,7 @@ func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
 			badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			badge.outline_size = 7
 			badge.render_priority = 15
-		var duration := int(item.get("duration_ms", 0)); var position := int(item.get("position_ms", 0))
+		var duration := int(item.get("duration_ms", 0)); var position := int(browser.gallery.card_progress(item).get("position_ms", 0))
 		if kind != "library" and duration > 0 and position > 0:
 			var progress := clampf(float(position) / duration, 0, 1)
 			var bar_y := card_size.y / 2 - image.y + 0.009
@@ -694,7 +694,7 @@ func action(target: int) -> bool:
 		# A newest series is a folder of episodes, with nothing of its own to play: open it as its row's card does.
 		if item.get("container", false): _point("hero"); browser.open_container(item, _library_of(item))
 		elif target == HERO_OPEN: _point("hero"); browser.choose({"scene": item})
-		else: browser._play(item, int(item.get("position_ms", -1)))
+		else: browser.play_card(item)
 		return true
 	if target in [HERO_PREVIOUS, HERO_NEXT] and not hero.is_empty():
 		_show_slide(hero_index + (1 if target == HERO_NEXT else -1)); return true

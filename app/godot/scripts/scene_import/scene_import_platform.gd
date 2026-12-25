@@ -17,6 +17,8 @@ static func configure() -> void:
 			Unity.unpacker = Callable(plugin, "unity_scene_unpack")
 		if Loader.texture_encoder.is_null() and Methods.supports(plugin, "scene_texture_etc2"):
 			Loader.texture_encoder = Callable(plugin, "scene_texture_etc2")
+		if Loader.normal_encoder.is_null() and Methods.supports(plugin, "scene_normal_etc2"):
+			Loader.normal_encoder = Callable(plugin, "scene_normal_etc2")
 	elif Unity.unpacker_executable.is_empty() and not OS.has_feature("template"):
 		# Desktop development runs use the command-line unpacker when it has been built.
 		Unity.unpacker_executable = ProjectSettings.globalize_path(DESKTOP_TOOL)

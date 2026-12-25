@@ -101,7 +101,7 @@ func run() -> void:
 		var goal: int = video.control.duration_ms/2
 		var from := Time.get_ticks_msec()
 		var reads := []
-		video.seek_absolute(goal)
+		video.seek_absolute(goal,"exact")
 		await wait(func():
 			var texture: Texture2D = video._desktop_texture
 			var now := [int(texture.get_meta("pcvr_ahead_ms",0)),int(texture.get_meta("pcvr_received",0))/1000,texture.get_meta("pcvr_read_error",0)]

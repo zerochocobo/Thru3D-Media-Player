@@ -3,8 +3,7 @@ extends RefCounted
 const LAYOUT := ["projection", "projection_0", "projection_1", "projection_2", "projection_3",
 	"stereo", "stereo_view", "stereo_2d", "stereo_sbs", "stereo_tb", "stereo_half_sbs", "stereo_half_tb", "stereo_fs3d",
 	"eyes", "fov_180", "fov_190", "fov_200", "fov_220"]
-const UNAVAILABLE := ["clone_voice", "lock_mode",
-	"seek_mode", "capabilities", "calibration",
+const UNAVAILABLE := ["clone_voice", "capabilities", "calibration",
 	"usb_takeover", "usb_reconnect"]
 
 static func allows(operation: String) -> bool:
@@ -19,7 +18,7 @@ static func allows(operation: String) -> bool:
 # same policy before hit targets are generated in either menu layout.
 const PC_UNAVAILABLE := ["scene_foveation","refresh_cap","supersampling","output_width",
 	"memory_mode","alpha_mask_blend","alpha_precision",
-	"depth_edge_steady","depth_motion","depth_text_protection","seek_mode"]
+	"depth_edge_steady","depth_motion","depth_text_protection"]
 
 static func supports_row(row: Dictionary) -> bool:
 	var request: Array = row.setting if row.get("setting") is Array else []

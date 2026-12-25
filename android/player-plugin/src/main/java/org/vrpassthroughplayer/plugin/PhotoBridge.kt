@@ -445,6 +445,10 @@ internal class PhotoBridge(
         connection?.disconnect()
         return true
     }
+    /** A lease on a displayed still, for [PhotoDetail]; the taker releases it. */
+    fun lease(id: Int): PhotoSource? = synchronized(PhotoCache.lock) {
+        if (closed) null else files[id]?.takeIf { !it.animation && !it.nativeStereo }?.retain()
+    }
     fun adopt(id: Int, file: File, nativeStereo: Boolean = false): Boolean {
         if (closed || !file.isFile) return false
         files[id] = PhotoSource(file, nativeStereo)

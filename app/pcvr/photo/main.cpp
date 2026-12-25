@@ -1,5 +1,6 @@
 // Pictures Windows and Godot cannot open or play by themselves: moving GIF, WebP, APNG and AVIF, camera RAW,
-// HEIC with both eyes of a spatial photo, and stills beyond the texture limit. Uses the headset's own decoders.
+// HEIC with both eyes of a spatial photo, and stills beyond the texture limit, shrunk or packed for the graphics
+// card at their own size. Uses the headset's own decoders.
 // A private process, like the model workers: it never receives names or addresses, and a damaged file cannot
 // take the player down.
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +17,7 @@
 #include <webp/decode.h>
 #include "image_core.h"
 #include "heif.h"
+#include "bc7.h"
 #include "../inference/pipe.h"
 
 namespace thru::pc { void use(const uint8_t* data, size_t size); }
@@ -48,9 +50,10 @@ static Frame webp(const Bytes& data, size_t at, int width, int height) {
     return out;
 }
 
-/** One still, no larger than the asked edge and area. Turning it upright is left to the player. */
-static Frame fit(const Bytes& data, size_t at, uint32_t edge, uint32_t area) {
-    require(edge >= 64 && edge <= 16384 && area >= 4096 && area <= 8192u * 8192u && data.size() > at + 16);
+/** One still, no larger than the asked edge and area. Turning it upright is left to the player.
+ * With [packed], as BC7 with its smaller levels, read a band at a time. Only a WebP has all its pixels at once. */
+static Frame fit(const Bytes& data, size_t at, uint32_t edge, uint32_t area, bool packed = false) {
+    require(edge >= 64 && edge <= 16384 && area >= 4096 && area <= (packed ? 16384u * 16384u : 8192u * 8192u) && data.size() > at + 16);
     auto size = [&](UINT w, UINT h) {
         require(w && h && w <= 65535 && h <= 65535);
         const double ratio = std::min({1., double(edge) / std::max(w, h), std::sqrt(double(area) / w / h)});
@@ -59,7 +62,14 @@ static Frame fit(const Bytes& data, size_t at, uint32_t edge, uint32_t area) {
     int w = 0, h = 0;
     if (WebPGetInfo(data.data() + at, data.size() - at, &w, &h)) {
         auto target = size(w, h);
-        return webp(data, at, target.first, target.second);
+        Frame whole = webp(data, at, target.first, target.second);
+        if (!packed) return whole;
+        Frame out;
+        out.width = whole.width; out.height = whole.height;
+        out.rgba = thru::pc::bc7::picture(out.width, out.height, [&](int y, int rows, uint8_t* to) {
+            std::memcpy(to, whole.rgba.data() + size_t(y) * whole.width * 4, size_t(rows) * whole.width * 4);
+        });
+        return out;
     }
     ComPtr<IWICImagingFactory> factory;
     ok(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
@@ -85,6 +95,13 @@ static Frame fit(const Bytes& data, size_t at, uint32_t edge, uint32_t area) {
     ok(converter->Initialize(source.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
     Frame out;
     out.width = target.first; out.height = target.second;
+    if (packed) {
+        out.rgba = thru::pc::bc7::picture(out.width, out.height, [&](int y, int rows, uint8_t* to) {
+            const WICRect part{0, y, out.width, rows};
+            ok(converter->CopyPixels(&part, out.width * 4, UINT(size_t(out.width) * rows * 4), to));
+        });
+        return out;
+    }
     out.rgba.resize(size_t(out.width) * out.height * 4);
     ok(converter->CopyPixels(nullptr, out.width * 4, UINT(out.rgba.size()), out.rgba.data()));
     return out;
@@ -100,23 +117,23 @@ int wmain() {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     // The player may be waiting on this pipe, or gone. No picture is worth more than this.
     std::thread([] { for (;;) { Sleep(500); const auto limit = deadline.load(); if (limit && GetTickCount64() > limit) TerminateProcess(GetCurrentProcess(), 4); } }).detach();
-    enum { OPEN = 1, NEXT = 2, RESET = 3, FIT = 4, HEIF = 5 };
+    enum { OPEN = 1, NEXT = 2, RESET = 3, FIT = 4, HEIF = 5, PACK = 6 };
     Bytes source;
     std::unique_ptr<thru::image::Decoder> decoder;
     for (;;) {
         uint32_t header[2], reply[2] = {0, 1};
         if (!transfer(input, header, sizeof(header), false)) break;
-        deadline = GetTickCount64() + 60000;
+        deadline = GetTickCount64() + (header[1] == PACK ? 240000 : 60000);
         Bytes body;
         Frame frame;
         int32_t shape[4] = {}, told = 0;
         bool picture = false;
         try {
-            if (header[0] > 512u * 1024 * 1024 + 8 || header[1] < OPEN || header[1] > HEIF) return 3;
+            if (header[0] > 512u * 1024 * 1024 + 8 || header[1] < OPEN || header[1] > PACK) return 3;
             Bytes request(header[0]);
             if (!transfer(input, request.data(), header[0], false)) break;
             uint32_t params[2] = {};
-            if (header[1] == OPEN || header[1] == FIT || header[1] == HEIF) {
+            if (header[1] == OPEN || header[1] == FIT || header[1] == HEIF || header[1] == PACK) {
                 require(request.size() > sizeof(params));
                 std::memcpy(params, request.data(), sizeof(params));
             }
@@ -131,6 +148,13 @@ int wmain() {
                 std::memcpy(body.data(), fields, sizeof(fields));
             } else if (header[1] == FIT) {
                 frame = fit(request, sizeof(params), params[0], params[1]);
+                picture = true;
+            } else if (header[1] == PACK) {
+                // Beside a film or a room this is the least urgent work there is.
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+                frame = fit(request, sizeof(params), params[0], params[1], true);
+                told = thru::pc::bc7::levels(frame.width, frame.height);
                 picture = true;
             } else if (header[1] == HEIF) {
                 const thru::pc::Heif file(request.data() + sizeof(params), request.size() - sizeof(params));

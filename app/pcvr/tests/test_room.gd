@@ -139,7 +139,8 @@ func cut_out(app: Node,room: Node,folder: String) -> void:
 	check(not app.display.applied_passthrough and not room.shown,"The scene comes back with the setting")
 	video.set_alpha(false)
 	# From its start again: a short sample has ended by now.
-	check(video.open_local(clips[0],"Person") and await until(func(): return video.has_active_presentation() and video.requested_play),"Film opens again")
+	var last: int = video._desktop_session # the picture before stays until the new one is there
+	check(video.open_local(clips[0],"Person") and await until(func(): return video._desktop_session!=last and video.has_active_presentation() and video.requested_play),"Film opens again")
 	if video.geometry!=0: video.set_projection(0)
 	for i in 10: await process_frame
 	app.passthrough_window.saved["plane"] = Rect2(-1.0,-0.6,2.0,1.2)
@@ -173,7 +174,8 @@ func cut_out(app: Node,room: Node,folder: String) -> void:
 	var stood: int = video.control.observed_position_ms
 	check(not video._desktop_player.paused and await until(func(): return video.control.observed_position_ms>stood+80,4.0),"And plays on")
 	# Taken away while it is held: nothing of it may stay.
-	check(video.open_local(clips[0],"Person") and await until(func(): return video.has_active_presentation() and video.requested_play),"Film opens once more")
+	last = video._desktop_session # the picture before stays until the new one is there
+	check(video.open_local(clips[0],"Person") and await until(func(): return video._desktop_session!=last and video.has_active_presentation() and video.requested_play),"Film opens once more")
 	if video.geometry==0: video.set_projection(1)
 	for i in 10: await process_frame
 	app._on_session_control("temporary_passthrough")
@@ -309,6 +311,7 @@ func run() -> void:
 		words.queue_free()
 	Room.Words.language = spoken
 	var folder := ProjectSettings.globalize_path("res://../../logs")
+	DirAccess.make_dir_recursive_absolute(folder)
 	both[0].save_png(folder.path_join("room-hint.png"))
 	app._show_recent_menu()
 	for i in 20: await process_frame

@@ -176,7 +176,7 @@ func options(hand: String, input: String) -> Array:
 	if input == "menu_button" or layer not in ["single", "chord"]: return groups
 	for item in bindings.definitions():
 		if Bindings.is_fixed(item.id) or not Bindings.applies(item.scope, context()): continue
-		if chord() and (item.hold or (not item.defaults.is_empty() and item.id not in COMBINATION_BASE_ACTIONS) or item.id in ["flat_volume_up", "flat_volume_down"]): continue
+		if chord() and (item.hold or (item.defaults.any(func(value): return value.modifiers.is_empty()) and item.id not in COMBINATION_BASE_ACTIONS) or item.id in ["flat_volume_up", "flat_volume_down"]): continue
 		if bindings.clean_binding(binding, item.id).is_empty(): continue
 		var here: bool = binding in bindings.bindings(item.id)
 		var exact: bool = item.scope == context()

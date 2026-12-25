@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"golang.org/x/net/webdav"
@@ -367,5 +369,76 @@ func TestUpload115DirectoryVerification(t *testing.T) {
 				t.Fatalf("got %s want %s, puts=%d lists=%d progress=%d", got, want, d.puts, d.lists, progress.percent)
 			}
 		})
+	}
+}
+
+// 115 whose search fails while its folder still reads. Rows are served 200 at a time.
+type listedUpload115 struct {
+	delayedUpload115
+	before  []model.Obj
+	total   int64
+	listErr error
+	reads   int
+}
+
+func (d *listedUpload115) PlayerListPageSized(ctx context.Context, dir model.Obj, offset int64, order string, size int) ([]model.Obj, int64, error) {
+	if d.puts > 0 {
+		return d.delayedUpload115.PlayerListPageSized(ctx, dir, offset, order, size)
+	}
+	d.reads++
+	if dir.GetID() != "7" || order != "name_asc" || size != 200 {
+		panic("unexpected folder read")
+	}
+	if d.listErr != nil {
+		return nil, 0, d.listErr
+	}
+	total := d.total
+	if total == 0 {
+		total = int64(len(d.before))
+	}
+	return d.before[min(offset, int64(len(d.before))):min(offset+200, int64(len(d.before)))], total, nil
+}
+
+func TestUpload115ReadsTheFolderWhenSearchFails(t *testing.T) {
+	f, body := uploadFixture(t)
+	target := uploadTarget{Driver: "115 Open", Name: filepath.Base(f.Name()), Path: "/sub", FolderID: "7", Size: int64(len(body)), Modified: uploadTime(t, f)}
+	rows := func(n int) (out []model.Obj) {
+		for i := 0; i < n; i++ {
+			out = append(out, testObj(fmt.Sprint(100+i), fmt.Sprintf("other%d.srt", i), false))
+		}
+		return
+	}
+	for name, c := range map[string]struct {
+		before  []model.Obj
+		total   int64
+		listErr error
+		want    string
+		reads   int
+	}{
+		"free name":     {rows(250), 0, nil, "copied", 2},
+		"empty folder":  {nil, 0, nil, "copied", 1},
+		"taken name":    {append(rows(210), testObj("99", strings.ToUpper(target.Name), false)), 0, nil, "exists", 2},
+		"too large":     {rows(200), 1001, nil, "failed", 1},
+		"short listing": {rows(200), 300, nil, "failed", 2},
+		"unreadable":    {nil, 0, fmt.Errorf("fixture timeout"), "failed", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			item := &companionObject{Object: model.Object{ID: "42", Name: target.Name, Size: target.Size}, parent: "7"}
+			d := &listedUpload115{delayedUpload115: delayedUpload115{managementFixture: managementFixture{actual: target.Path, queryErr: fmt.Errorf("invalid cloud path lookup response")}, rows: []model.Obj{item}, body: body}, before: c.before, total: c.total, listErr: c.listErr}
+			puts := 0
+			if c.want == "copied" {
+				puts = 1
+			}
+			if got := copyToCloud(context.Background(), d, target, f, nil); got != c.want || d.puts != puts || d.reads != c.reads {
+				t.Fatalf("got %s want %s, puts=%d reads=%d", got, c.want, d.puts, d.reads)
+			}
+		})
+	}
+}
+
+func TestMovedCloudFolderIsMissingNotAFailure(t *testing.T) {
+	d := &managementFixture{actual: "/elsewhere/sub"}
+	if _, err := freshMatchParent(context.Background(), d, "/m", "/sub", "7"); !errors.Is(err, errs.ObjectNotFound) || !strings.Contains(err.Error(), "changed") {
+		t.Fatal(err)
 	}
 }

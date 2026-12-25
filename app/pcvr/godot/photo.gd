@@ -14,6 +14,7 @@ var regions := preload("res://pcvr/panorama.gd").new()
 var motion := preload("res://pcvr/motion.gd").new(self) # photo_animation.gd asks this instead of the plugin
 
 var _pc_pano := preload("res://pcvr/panorama_depth.gd").new(self)
+var full := preload("res://pcvr/photo_full.gd").new()
 var splat := preload("res://pcvr/photo_splat.gd").new(self) # photo_portrait_splat.gd asks this instead of the plugin
 
 func can_photo_splat() -> bool:
@@ -212,9 +213,12 @@ func _process(delta: float) -> void:
 	if _pc_moving_at!=_display_request:
 		_pc_moving_at = _display_request
 		_pc_keep_motion(index)
+		if _pc_kept.has(_display_request): full.keep(_display_request,_pc_kept[_display_request])
+	_pc_forget()
 	_pc_cut_tick()
 	_pc_pano.tick()
 	splat.tick()
+	full.tick(self)
 	if not _pc_id and _pc_next.get("pending",false):
 		_pc_receive_next()
 		# The neighbor owns the worker only. Keep stereo controls on the
@@ -318,6 +322,8 @@ func _pc_release(final := false) -> void:
 	motion.stop()
 	_pc_moving_at = 0
 	_pc_keep_motion(-9)
+	_pc_kept = {}
+	_pc_ahead = {}
 	_pc_pano.clear(final)
 	splat.stop()
 	pc_cpu_notice_until = 0
@@ -336,15 +342,80 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 
 func _exit_tree() -> void:
 	_pc_release(true)
+	full.shutdown()
 	super._exit_tree()
 
+## Where a picture has to be fetched. What was fetched stays with its request as long as the viewer may decode
+## it once more: for a neighbour prepared ahead, and for the way back.
+const REMOTE := ["smb","cloud","comic","pdfpage","dlna","medialib"]
+const AHEAD_BYTES := 64*1024*1024 # one picture
+const KEPT_BYTES := 256*1024*1024 # all of them
 var cast_source: WeakRef
+var directory_source: Object # further pages of the folder; [platform] stays empty here
 var _remote_bytes := PackedByteArray()
+var _pc_kept := {} # request: bytes
+var _pc_ahead := {} # being fetched for a neighbour, by request: {"uri","since"}, and who asked for it meanwhile
+
+func _pc_remote(uri: String) -> bool: return uri.get_slice("://",0) in REMOTE
+
+func _pc_keep(id: int,data: PackedByteArray) -> void:
+	var all := data.size()
+	for other in _pc_kept.values(): all += other.size()
+	if not data.is_empty() and data.size()<=AHEAD_BYTES and all<=KEPT_BYTES: _pc_kept[id] = data
+
+func _pc_forget() -> void:
+	if _pc_kept.is_empty(): return
+	var used := [_request,_display_request,int(_decoding.get("id",0)),int(_next_decode.get("id",0)),int(_prefetch_decode.get("id",0))]
+	for entry in _prefetched.values()+_recent_files.values(): used.append(int(entry.id))
+	for id in _pc_kept.keys(): if id not in used: _pc_kept.erase(id)
+
+## Whether a neighbour that was prepared, or shown before, can be decoded without its source.
+func _pc_usable(entry: Dictionary) -> bool:
+	return not _pc_remote(str(entry.get("info",{}).get("path",""))) or entry.get("result",{}).has("image") or _pc_kept.has(int(entry.id))
+
+func _pc_attach(job: Dictionary) -> void:
+	if not job.has("pc_loader") and _pc_remote(str(job.info.get("path",""))): job.pc_loader = _source_bytes.bind(_pc_kept.get(int(job.id),PackedByteArray()))
+
+func _pc_open_ahead(id: int,uri: String) -> void:
+	var owner := _page_owner()
+	_pc_ahead[id] = {"uri":uri,"since":Time.get_ticks_msec()}
+	if owner and owner.fetch_photo(uri,_pc_ahead_received.bind(id,uri),AHEAD_BYTES)>0: return
+	_pc_ahead.erase(id)
+	_on_ready(id,'{"state":"error"}')
+
+func _pc_ahead_received(reply: Dictionary,id: int,uri: String) -> void:
+	var asked: Dictionary = _pc_ahead.get(id,{})
+	_pc_ahead.erase(id)
+	if asked.has("request"):
+		# Too large to prepare is not too large to open.
+		if reply.get("bytes",PackedByteArray()).is_empty() and asked.request==_request and asked.serial==_serial and loading: _pc_open_remote(asked.request,uri)
+		else: _pc_received(reply,asked.request,asked.serial,uri)
+		return
+	if id!=_prefetch_request: return
+	_pc_keep(id,reply.get("bytes",PackedByteArray()))
+	_on_ready(id,JSON.stringify({"state":"ready","path":_pc_path(uri,reply)} if _pc_kept.has(id) else {"state":"error"}))
+
+## A server's address ends in a number. Only raw files are known by their name alone.
+static func _pc_path(uri: String,reply: Dictionary) -> String:
+	var ext := str(reply.get("name","")).get_extension().to_lower()
+	return uri+"?."+ext if uri.begins_with("medialib://") and ext in preload("res://pcvr/photo_codec.gd").RAW else uri
+
+func background_source() -> Dictionary:
+	var source := super()
+	var owner := _page_owner()
+	if source.is_empty() or not owner or not _pc_remote(str(source.path)): return source
+	source.erase("path")
+	owner.pictures.give(local_uri,_pc_kept.get(_display_request,PackedByteArray()),source)
+	return {"uri":local_uri}
 
 func _page_owner() -> Object:
 	return cast_source.get_ref() if cast_source else null
 
 func _pc_open_remote(id: int,uri: String) -> void:
+	for ahead in _pc_ahead.values():
+		if ahead.uri==uri and not ahead.has("request") and Time.get_ticks_msec()-ahead.since<15000:
+			ahead.merge({"request":id,"serial":_serial})
+			return
 	var owner: Object = cast_source.get_ref() if cast_source else null
 	if owner and owner.fetch_photo(uri,_pc_received.bind(id,_serial,uri))>0: return
 	_on_ready(id,'{"state":"error"}')
@@ -352,7 +423,9 @@ func _pc_open_remote(id: int,uri: String) -> void:
 func _pc_received(reply: Dictionary,id: int,generation: int,uri: String) -> void:
 	if id!=_request or generation!=_serial or not loading: return
 	_remote_bytes = reply.get("bytes",PackedByteArray())
-	_on_ready(id,JSON.stringify({"state":"error" if _remote_bytes.is_empty() else "ready","path":uri,
+	full.keep(id,_remote_bytes)
+	_pc_keep(id,_remote_bytes)
+	_on_ready(id,JSON.stringify({"state":"error" if _remote_bytes.is_empty() else "ready","path":_pc_path(uri,reply),
 		"error":str(reply.get("error",""))}))
 	_remote_bytes = PackedByteArray()
 
@@ -360,7 +433,7 @@ static func _source_bytes(data: PackedByteArray) -> PackedByteArray: return data
 
 func _start_decode_depth(job: Dictionary) -> void:
 	var uri := str(job.info.get("path",""))
-	if uri.get_slice("://",0) in ["smb","cloud","comic","pdfpage","dlna"]:
+	if _pc_remote(uri):
 		job.pc_loader = _source_bytes.bind(_remote_bytes)
 		return
 	if uri.begins_with("pcvr-cast://"):

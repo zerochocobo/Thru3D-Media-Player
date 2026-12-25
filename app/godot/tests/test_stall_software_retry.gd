@@ -67,6 +67,26 @@ func _freeze(video: Node3D, now: int, hwdec: String, width: int, height: int) ->
 	await process_frame
 	await process_frame
 
+func _playing(video: Node3D, hwdec: String, position: String) -> Dictionary:
+	video.media.state = "playing"; video.media.error = ""
+	video.media.frame_counter = 1
+	video.media.format = {"width": 640, "height": 480}
+	var details := {"paused": "no", "paused_for_cache": "no", "eof_reached": "no", "position_seconds": position, "hwdec_current": hwdec, "cache_duration": "37.0"}
+	video.media.playback = {"details": details}
+	video._waiting_first = false; video.requested_play = true
+	video.control.pending = false; video.control.in_flight = 0
+	video._pending_revision = {}
+	return details
+
+## Three seconds with the hardware decoder and no picture, then software for one, all at one position.
+func _hand_over(video: Node3D, now: int) -> void:
+	var details := _playing(video, "mediacodec", "1433.106")
+	video._check_playback_stall(now); video._check_playback_stall(now + 3000)
+	details.hwdec_current = "no"
+	video._check_playback_stall(now + 3100); video._check_playback_stall(now + 4100)
+	await process_frame
+	await process_frame
+
 func _run() -> void:
 	await process_frame
 	var host := Host.new()
@@ -92,6 +112,22 @@ func _run() -> void:
 	await _freeze(video, 1000, "mediacodec", 3840, 2160)
 	await _freeze(video, 20000, "mediacodec", 3840, 2160)
 	check(not host.software.has(true) and video.media.state == "failed", "4K is beyond a software decoder and is reported as before")
+	video.free()
+
+	# S24JQ2WR: MPV itself gave the hardware decoder up after three seconds without a picture. Software had a
+	# tenth of a second before the film was reopened, and after the reopen before it was called stuck.
+	host = Host.new(); video = _player(host)
+	await _hand_over(video, 1000)
+	check(host.session == 1 and video.media.state != "failed", "Software gets its own wait: %d %s" % [host.session, video.media.state])
+	var software := _playing(video, "no", "1433.606")
+	video._check_playback_stall(6000); video._check_playback_stall(9900)
+	check(host.session == 1 and software.position_seconds == "1433.606", "and a clock that moves again is no stall")
+	video._check_playback_stall(10000)
+	await process_frame
+	await process_frame
+	check(host.session == 2, "One that stands still for the whole wait still is")
+	await _hand_over(video, 20000)
+	check(host.session == 2 and video.media.state != "failed", "After a reopen too: %d %s" % [host.session, video.media.state])
 	video.free()
 
 	var old := OldHost.new(); video = _player(old)

@@ -41,6 +41,7 @@
 #include "dovi/fel_gpu.h"
 #include "playback_failure.h"
 #include "decoder_memory.h"
+#include "late_frames.h"
 #include "disc_probe.h"
 #include "mkv_mvc_probe.h"
 #include "ts_mvc_probe.h"
@@ -148,9 +149,11 @@ char mvhevc_hardware() {
 std::string property(mpv_handle* core, const char* key);
 
 // The largest real video track of an opened file, before any decoder exists; 0x0 when unknown.
-std::pair<int64_t, int64_t> video_track_size(mpv_handle* core) {
-    int64_t count = 0, width = 0, height = 0;
-    if (mpv_get_property(core, "track-list/count", MPV_FORMAT_INT64, &count) < 0) return {0, 0};
+struct MainVideoTrack { int64_t width = 0, height = 0; std::string codec; };
+MainVideoTrack main_video_track(mpv_handle* core) {
+    int64_t count = 0;
+    MainVideoTrack main;
+    if (mpv_get_property(core, "track-list/count", MPV_FORMAT_INT64, &count) < 0) return main;
     for (int64_t i = 0; i < count && i < 64; ++i) {
         const auto prefix = "track-list/" + std::to_string(i) + "/";
         if (property(core, (prefix + "type").c_str()) != "video") continue;
@@ -158,11 +161,11 @@ std::pair<int64_t, int64_t> video_track_size(mpv_handle* core) {
         if (mpv_get_property(core, (prefix + "albumart").c_str(), MPV_FORMAT_FLAG, &albumart) >= 0 && albumart) continue;
         int64_t w = 0, h = 0;
         if (mpv_get_property(core, (prefix + "demux-w").c_str(), MPV_FORMAT_INT64, &w) >= 0 &&
-            mpv_get_property(core, (prefix + "demux-h").c_str(), MPV_FORMAT_INT64, &h) >= 0 && w * h > width * height) {
-            width = w; height = h;
+            mpv_get_property(core, (prefix + "demux-h").c_str(), MPV_FORMAT_INT64, &h) >= 0 && w * h > main.width * main.height) {
+            main = {w, h, property(core, (prefix + "codec").c_str())};
         }
     }
-    return {width, height};
+    return main;
 }
 
 // MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
@@ -963,7 +966,7 @@ struct Source final {
             ",\"whisper_error\":" + quote(whisper_error) +
             ",\"paused_for_cache\":" + quote(cache_pause) + ",\"cache_speed\":" + quote(property(core, "cache-speed")) + ",\"decoder_frame_drop_count\":" + quote(decoder_drops) +
             ",\"estimated_frame_number\":" + quote(frame_number) + ",\"vo_frame_drop_count\":" + quote(vo_drops) +
-            ",\"vo_delayed_frame_count\":" + quote(vo_delayed) +
+            ",\"vo_delayed_frame_count\":" + quote(vo_delayed) + ",\"framedrop\":" + quote(property(core, "framedrop")) +
             ",\"snapshot_sequence\":" + std::to_string(++snapshot_sequence) +
             ",\"observed_monotonic_ns\":" + std::to_string(observed_ns) +
             ",\"clock_observation_scope\":\"MPV_audio_pts_including_AO_delay;_not_same_render_source_ticket_or_Godot_presentation\",\"eof_reached\":" + quote(eof) + "}";
@@ -1173,12 +1176,14 @@ struct Source final {
             // nothing. MPV drops them one frame (16.7 ms at 60) late but asks the decoder to skip only at
             // about 27 ms; a decoder slightly too slow settles between the two and nearly every decoded
             // picture was thrown away (Space Pro, 8K60 AV1: 17 of 60 shown). Show them late instead.
+            // The eye buffers do draw each picture: there LateFrames decides while playing.
             const char* framedrop = layer() && !software_layer ? "decoder" : "decoder+vo";
+            bool late_frames_follow = !layer() && hardware && !hardware_remembered_abandoned && fs3d.empty() && !insv && !live_mirror;
 #ifndef NDEBUG
             char decoder_drop[PROP_VALUE_MAX] = {};
-            if (__system_property_get("debug.vrpp.mpv.decoder_framedrop", decoder_drop) > 0 && decoder_drop[0] == '0') framedrop = "vo";
+            if (__system_property_get("debug.vrpp.mpv.decoder_framedrop", decoder_drop) > 0 && decoder_drop[0] == '0') { framedrop = "vo"; late_frames_follow = false; }
             char vo_drop[PROP_VALUE_MAX] = {};
-            if (__system_property_get("debug.vrpp.mpv.vo_framedrop", vo_drop) > 0 && vo_drop[0] == '1') framedrop = "decoder+vo";
+            if (__system_property_get("debug.vrpp.mpv.vo_framedrop", vo_drop) > 0 && vo_drop[0] == '1') { framedrop = "decoder+vo"; late_frames_follow = false; }
 #endif
             // A skipped picture would leave its partner without an eye: when behind, drop whole pairs.
             if (!fs3d.empty()) framedrop = "vo";
@@ -1357,6 +1362,7 @@ struct Source final {
             quest::LeadingAudioWait leading_audio;
             bool leading_audio_noted = false;
             quest::OpeningSeekWait opening_seeks;
+            quest::LateFrames late_frames;
             auto opening_limit = std::chrono::steady_clock::time_point::max();
             bool opening_seeks_noted = false;
             quest::NetworkSeekPattern network_seeks;
@@ -1729,11 +1735,13 @@ struct Source final {
                     if (!iso_input && !live_mirror && quest::reads_from_first_packet(property(core, "file-format"), start_ms))
                         mpv_set_property_string(core, "start", "none");
                     set_decoder_rate(core, fel_device && hardware && !layer() ? &fel : nullptr);
-                    const auto [frame_w, frame_h] = video_track_size(core);
+                    const auto main_video = main_video_track(core);
+                    const auto file_format = property(core, "file-format");
                     if (hardware && !software_layer && !iso_input && !live_mirror && fs3d.empty() &&
-                        quest::remote_avi_in_software(path, android_get_device_api_level(), property(core, "file-format"), frame_w, frame_h)) {
+                        quest::remote_untimed_in_software(path, android_get_device_api_level(), file_format, main_video.codec, main_video.width, main_video.height)) {
                         __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
-                            "AVI read through an address on Android 10: decoding in software%s", layer() ? ", off the compositor layer" : "");
+                            "%s without display times read through an address on Android 10: decoding in software%s", file_format == "avi" ? "AVI" : "Old MKV",
+                            layer() ? ", off the compositor layer" : "");
                         mpv_set_property_string(core, "hwdec", "no");
                         // Software frames cannot enter the layer's decoder surface: the session moves to the
                         // eye buffers at once, where this same check picks software again.
@@ -1818,6 +1826,7 @@ struct Source final {
                 else if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) format(core);
                 else if (event->event_id == MPV_EVENT_SEEK) {
                     awaiting_seek_event = false; core_eof.store(false); whisper.invalidate(whisper_now);
+                    late_frames.interrupted();
                 }
                 else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) whisper.invalidate(whisper_now);
                 else if (event->event_id == MPV_EVENT_PLAYBACK_RESTART) {
@@ -1924,6 +1933,17 @@ struct Source final {
                                 "MPV video output format did not become ready within 15 seconds");
                     }
                     snapshot(core); next_snapshot = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+                    if (loaded && late_frames_follow) {
+                        double behind = 0;
+                        if (property(core, "pause") != "no" || property(core, "paused-for-cache") == "yes" || property(core, "hwdec-current") == "no" ||
+                            mpv_get_property(core, "avsync", MPV_FORMAT_DOUBLE, &behind) < 0) {
+                            late_frames.interrupted();
+                        } else if (late_frames.observe(behind, startup_us())) {
+                            mpv_set_property_string(core, "framedrop", late_frames.shown() ? "decoder" : "decoder+vo");
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Picture %.2f s behind the sound: late pictures are %s",
+                                                behind, late_frames.shown() ? "shown" : "skipped again");
+                        }
+                    }
                     if (layer()) {
                         // EOF names the frame still on the surface: the last one announced.
                         std::lock_guard<std::mutex> lock(frames_mutex);

@@ -517,7 +517,7 @@ func run() -> void:
 	# moves both eye and photo to the seat while the original ray stays put.
 	var config := ConfigFile.new()
 	config.set_value("appearance", "background", "wireframe")
-	if OS.get_cmdline_user_args().has("modern"): config.set_value("ui", "layout", "modern")
+	config.set_value("ui", "layout", "modern" if OS.get_cmdline_user_args().has("modern") else "classic")
 	app = Harness.new()
 	app.settings_path = folder.path_join("settings.cfg")
 	check(config.save(app.settings_path) == OK, "Isolate the stationary photo scene")

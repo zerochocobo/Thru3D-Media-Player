@@ -37,6 +37,88 @@ func ray(menu: Node3D, x: float) -> Array:
 	var origin := menu.to_global(Vector3(x, -0.355, 1))
 	return [origin, (menu.to_global(Vector3(x, -0.355, 0)) - origin).normalized()]
 
+func movie(id: String, pos: int, stamp: int = 0) -> Dictionary:
+	var row := {"id":id, "uri":"medialib://profile/scene/" + id, "title":id, "kind":"video",
+		"type":"Movie", "position_ms":pos, "duration_ms":1000000, "has_cover":false}
+	if stamp > 0: row.server_played_ms = stamp
+	return row
+
+func sync_checks(layout: String) -> void:
+	var platform := Fixture.Platform.new()
+	var catalog := Catalog.new()
+	var menu := preload("res://scripts/modern_ui/library.gd").new()
+	root.add_child(menu); menu.attach_platform(platform); menu.toggle()
+	menu.ui_prefs.layout = layout; menu.section = Menu.Section.MEDIA_SERVER; menu.catalog = catalog
+	var b: RefCounted = menu.server_browser
+	b.server = {"id":"profile","name":"NAS","provider":"emby"}
+	b.display_preferences.clear()
+	var caps := {"home_layout":"libraries","artwork":true,"navigation":[],"home_resume":true,"sorts":["created_at","title"]}
+	var first := movie("shared", 90000).merged({"opened_at":100.0, "progress_at":150.0})
+	catalog.records = [first, movie("done", 0).merged({"opened_at":10.0, "progress_at":140.0})]
+	for i in 30: catalog.records.append(movie("local%d" % i, 20000).merged({"opened_at":100.0-i}))
+	b.open_home()
+	platform.answer(request_id(b, "home"), {"capabilities":caps, "libraries":[], "recent_opened":[
+		movie("shared", 80000, 110000).merged({"basename":"keep.mp4"}), movie("watched", 0, 170000).merged({"watched":true})]})
+	check(not b.busy and request_id(b, "home_resume") > 0, layout + " resume lookup does not block the library")
+	platform.answer(request_id(b, "home_resume"), {"resume":[movie("new", 420000, 180000), movie("shared", 34000, 200000),
+		movie("done", 20000, 142000), movie("watched", 81000, 120000)]})
+	var rows: Array = b.home_recent_entries()
+	check(rows.size() == 32 and rows[0].id == "shared" and rows[1].id == "new", layout + " merge by time before truncating")
+	check(rows[0].position_ms == 34000 and rows[0].get("basename") == "keep.mp4", layout + " later rewind wins without dropping metadata")
+	check(rows[2].id == "watched" and rows[2].position_ms == 0 and rows[3].id == "done" and rows[3].position_ms == 0, layout + " protect completions on both sides")
+	check(is_equal_approx(menu.Presentation.info({"scene":rows[0]}, catalog).ratio, 0.034), layout + " card uses the winning time")
+	b.choose({"scene":rows[0],"recent_opened":true})
+	platform.answer(request_id(b, "detail"), {"detail":movie("shared", 51000, 160000)})
+	check(b.gallery.playback_node().position_ms == 34000, layout + " older detail cannot undo the remote rewind")
+	b.gallery.action(Browser.ACTION + 30)
+	check(b.selection.start_ms == 34000, layout + " Play keeps the displayed resume point")
+	menu.visible = true
+	b.open_home()
+	platform.answer(request_id(b, "home"), {"capabilities":caps,"libraries":[], "recent_opened":[]})
+	platform.answer(request_id(b, "home_resume"), {"resume":[movie("shared", 75000), movie("sparse", 0).merged({"position_unknown":true})]})
+	rows = b.home_recent_entries()
+	check(rows[0].position_ms == 90000 and rows.back().id == "sparse", layout + " undated remote does not displace local progress or vanish")
+	b.choose({"scene":rows.back(),"recent_opened":true})
+	check(not platform.requests[request_id(b, "detail")].has("recent_position_ms"), layout + " missing ticks are not an explicit zero")
+	platform.answer(request_id(b, "detail"), {"detail":movie("sparse", 420000)})
+	check(b.gallery.playback_node().position_ms == 420000, layout + " recover sparse resume progress on demand")
+	b.back()
+	b.choose({"scene":rows[0],"recent_opened":true})
+	platform.answer(request_id(b, "detail"), {"detail":movie("shared", 0, 300000).merged({"watched":true})})
+	check(b.gallery.playback_node().position_ms == 0, layout + " newly completed detail wins over the clicked card")
+	b.open_home()
+	platform.answer(request_id(b, "home"), {"capabilities":caps,"libraries":[], "recent_opened":[movie("shared", 450000, 250000)]})
+	platform.answer(request_id(b, "home_resume"), {"state":"error","http_status":404})
+	check(not b.busy and b.home_recent_entries()[0].position_ms == 450000 and menu.status == "", layout + " unsupported Resume leaves DatePlayed available")
+	b.choose({"container_node":{"id":"show","type":"Series","title":"Series","container":true}})
+	check(platform.requests[request_id(b, "browse")].get("parent_type") == "Series", layout + " known series requests seasons")
+	var season := {"id":"s1","type":"Season","title":"Season","container":true,"season_number":1,"child_count":108}
+	platform.answer(request_id(b, "browse"), {"entries":[season],"total":1})
+	b.choose({"container_node":season})
+	var req: Dictionary = platform.requests[request_id(b, "browse")]
+	check(req.get("parent_type") == "Season" and req.get("series_id") == "show" and req.get("parent_count") == 108, layout + " season uses known parent and episode count")
+	var episode := movie("ep2", 80000, 330000).merged({"type":"Episode","episode_number":2,"season_number":1,"series_id":"show","season_id":"s1"}, true)
+	platform.answer(request_id(b, "browse"), {"entries":[episode],"total":1})
+	check(menu.rows[0].title.begins_with("S01E02") and b.sort_caption() == "Default", layout + " visible episode number and default sort")
+	b.choose({"scene":episode})
+	platform.answer(request_id(b, "detail"), {"detail":movie("ep2", 0).merged({"type":"Episode","position_unknown":true}, true)})
+	check(b.detail.get("season_id") == "s1" and b.detail.get("episode_number") == 2 and b.gallery.playback_node().position_ms == 80000, layout + " sparse detail keeps identity and progress")
+	b.back()
+	b.display_preferences.profile = {"sort":"created_at","direction":"DESC"}
+	b.browse()
+	check(not platform.requests[request_id(b, "browse")].has("parent_type"), layout + " explicit creation order remains available")
+	b.open_home()
+	platform.answer(request_id(b, "home"), {"capabilities":caps,"libraries":[], "recent_opened":[]})
+	var late := request_id(b, "home_resume")
+	menu.set_compact(true)
+	menu._choose({"scene":movie("sparse",0).merged({"position_unknown":true})})
+	platform.answer(late, {"resume":[movie("late", 90000, 920000)]})
+	check(b.busy and not b.home_recent_entries().any(func(row): return row.id == "late"), layout + " late Resume cannot replace active detail")
+	var part := movie("sparse", 420000, 200000)
+	platform.answer(request_id(b, "detail"), {"detail":part.merged({"parts":[part,movie("part2",0)]})})
+	check(b.selection.start_ms == 420000 and request_id(b,"detail") < 0, layout + " compact part resolves once, keeping detail progress")
+	b.cancel(); menu.free(); platform.free()
+
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var platform := Fixture.Platform.new(); var catalog := Catalog.new()
@@ -88,6 +170,7 @@ func _run() -> void:
 	catalog.records.clear(); b.home_data.recent_opened = []; b.home_data.libraries = [libraries[0]]; menu.refresh()
 	check(not menu._buttons.any(func(button): return button.target >= Gallery.RECENT) and not home_text(b).contains("Recently opened"), "empty history does not fabricate recent videos")
 	menu.free(); platform.free()
+	for layout in ["classic","modern"]: sync_checks(layout)
 	for failure in failures: push_error(failure)
 	print("Emby home history checks=%d failures=%d" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

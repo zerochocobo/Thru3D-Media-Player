@@ -147,7 +147,7 @@ func _run() -> void:
 	check(app.photo_menu._can_depth() and app.photo_menu._buttons.any(func(b):return b.target == app.photo_menu.DEPTH and b.enabled), "The normal 3D slider remains usable inside portrait")
 	var back: Dictionary = app.photo_menu._buttons.filter(func(b):return b.target == app.photo_menu.PHOTO_RETURN)[0]
 	check(back.enabled and back.rect.end.x < 0, "Return stays on the left and remains accessible while adjusting 3D")
-	var slider_origin: Vector3 = app.photo_menu.to_global(Vector3(app.photo_menu.DEPTH_X,0.215,0.2))
+	var slider_origin: Vector3 = app.photo_menu.to_global(Vector3(app.photo_menu._depth_x(), app.photo_menu._depth_span().x + 0.015, 0.2))
 	var slider_hit: Dictionary = app.photo_menu.ray_hit(slider_origin,-app.photo_menu.global_basis.z)
 	check(slider_hit.get("target") == app.photo_menu.DEPTH, "The depth track wins its ray area without competing with the left-side return button")
 	app.photo_menu._depth_hand = "right_hand"

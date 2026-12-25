@@ -1,3 +1,4 @@
+import datetime
 import unittest
 import zipfile
 import io
@@ -121,6 +122,14 @@ class BoundaryTests(unittest.TestCase):
                 portable.validate(build, inputs, names | {extra})
         with self.assertRaises(ValueError):
             portable.validate(build, dict(inputs, revision="other"), names)
+
+    def test_archive_is_named_like_the_headset_releases(self):
+        project = '[application]\nconfig/version="0.20.10"\n'
+        day = datetime.date(2026, 12, 25)
+        self.assertEqual("Thru3D-PCVR-0.20.10-release-20261225", portable.archive_name({"build": "Release"}, project, day))
+        self.assertEqual("Thru3D-PCVR-0.20.10-debug-20261225", portable.archive_name({"build": "Debug"}, project, day))
+        with self.assertRaises(ValueError):
+            portable.archive_name({"build": "Release"}, "", day)
 
     def test_extra_test_imports(self):
         player = {"mode": "Player", "files": {"a.png": "1", "a.png.import": "2"}}

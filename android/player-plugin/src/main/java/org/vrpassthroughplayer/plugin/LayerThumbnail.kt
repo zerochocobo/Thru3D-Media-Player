@@ -170,6 +170,11 @@ internal object LayerThumbnail {
         runCatching {
             request(surface, width, height, 0, floatArrayOf(x, y, w, h), outWidth, outHeight, results = surfaceResults)
         }.getOrDefault(0)
+    /** The whole page, tiny and off the caller's thread: whether it is black (layer_picture_look.gd). */
+    @JvmStatic fun lookSurface(surface: Surface?, width: Int, height: Int, outWidth: Int, outHeight: Int): Int =
+        runCatching {
+            request(surface, width, height, 0, floatArrayOf(0f, 0f, 1f, 1f), outWidth, outHeight, results = surfaceResults, background = true)
+        }.getOrDefault(0)
     @JvmStatic fun surfaceState(id: Int): String = surfaceResults.state(id)
     @JvmStatic fun takeSurface(id: Int): ByteArray = surfaceResults.take(id)
     @JvmStatic fun cancelSurface(id: Int) = surfaceResults.cancel(id)

@@ -7,7 +7,7 @@ import shutil
 
 
 def apply(src, patch):
-    for name in ("pcvr_insv.h", "pcvr_insv.cpp", "pcvr_insv.inc", "insv_format.h", "insv_lens.h", "insv_motion.h"):
+    for name in ("pcvr_insv.h", "pcvr_insv.cpp", "pcvr_insv.inc", "insv_format.h", "insv_lens.h", "insv_motion.h", "insv_seam.h"):
         shutil.copyfile(Path(__file__).with_name(name), src / name)
     patch(src, "video_decoder.h", [
         ('#include "pcvr_stereo.h"', '#include "pcvr_stereo.h"\n#include "pcvr_insv.h"'),
@@ -26,6 +26,7 @@ def apply(src, patch):
     Ref<FileAccess> lens_file;
     uint64_t lens_length = 0;
     bool open_insv();
+    bool open_beside(const Dictionary &where);
     bool open_lens_file(std::string &reason);
     bool _open_lens_decoder();
     void _clear_lenses();
@@ -43,6 +44,7 @@ def apply(src, patch):
     enum { INSV_NAMED = 1, INSV_PERHAPS = 2 }; // called .insv, or only named like a renamed one
     int insv_request = 0;
     Dictionary insv_other; // where the other lens's file is
+    Dictionary sound_file; // sound kept beside the film, and the number it goes by
     String insv_refusal;
     bool insv_steady = true;
     Dictionary insv_report() const;
@@ -53,7 +55,7 @@ def apply(src, patch):
         ('#include "pcvr_stereo.inc"\n', '#include "pcvr_stereo.inc"\n#include "pcvr_insv.inc"\n'),
         ("    int stream_index = stereo ? stereo->video() :", "    if (insv_request && !stereo && !title && !open_insv()) return;\n    int stream_index = film ? film->first() : stereo ? stereo->video() :"),
         ("        if (s != video_stream && (side || s != audio_stream) &&", "        if (s != video_stream && s != lens_stream && (side_sound() || s != audio_stream) &&"),
-        ("selected_audio = (side ? int(format_context->nb_streams)", "selected_audio = (side_sound() ? int(format_context->nb_streams)"),
+        ("selected_audio = (side ? int(format_context->nb_streams)", "selected_audio = (side_sound() ? int(sound_file.get(\"id\", int(format_context->nb_streams) + 1)) - 1"),
         ("    if (!audio_stream || audio_codec_context) {\n        return OK;", """    if (film && !_open_lens_decoder()) {
         avcodec_free_context(&lens_context);
         insv_refusal = "second_decoder";
@@ -84,6 +86,7 @@ def apply(src, patch):
     patch(src, "video_stream_ffmpeg.h", [
         ("        const bool ready = pending->prime(gpu);", """        pending->insv_request = int(get_meta("pcvr_insv", 0));
         pending->insv_other = get_meta("pcvr_insv_other", Dictionary());
+        pending->sound_file = get_meta("pcvr_sound", Dictionary());
         pending->insv_steady = get_meta("pcvr_steady", true);
         const bool ready = pending->prime(gpu);"""),
     ])

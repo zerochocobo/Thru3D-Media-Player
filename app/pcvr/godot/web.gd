@@ -1,5 +1,13 @@
 extends "res://pcvr/services.gd"
 ## The same framed pipe as platform services, with a separate single-use browser.
+## One window's pages. The first window also keeps the library and the route for the others (web_windows.gd).
+var keeper: RefCounted
+var base := 0 # tab numbers start above this
+var slot := 0
+var incognito := 0 # the private session this window is part of, or 0. Its cookies live in memory, for as long as a page of it.
+var fresh := false # the first window of its session starts signed out, whatever is still about of the one before
+var wait := Callable() # the browser starts once this no longer holds
+var failures := 0
 var active := false
 var hidden := false
 var paused := false
@@ -31,14 +39,14 @@ static func page_status(page: Dictionary) -> void:
 
 func _fault(reason: String) -> void:
 	preload("res://scripts/diagnostic_log.gd").record("pcvr_browser",{"ok":false,"error_code":1 if reason=="Browser timeout" else 2})
-	var page := str(state.get("url","about:blank"))
+	var page := "about:blank" if incognito else str(state.get("url","about:blank"))
 	close()
 	push_warning("PCVR browser: "+reason)
 	state = {"url":page,"title":"","active":false,"loading":false,"error":reason,"operation_error":reason}
 
 var record_history := false:
 	set(value):
-		if value!=record_history and active: close()
+		if value!=record_history and active and not incognito: close()
 		record_history = value
 var frame: ImageTexture
 var _page: Image # what frame shows, or null while the picture has only been on the graphics card
@@ -92,8 +100,9 @@ var _thumbs := {}
 var _captures := {}
 
 func bookmark(crop: Variant = null) -> void:
-	var id := edit({"action":"toggle_bookmark","url":state.get("url",""),"title":state.get("title","")})
-	if id<=0 or not frame or state.get("loading",true) or not focused or hidden or paused or _captures.size()>=2: return
+	var desk: RefCounted = keeper if keeper else self
+	var id: int = desk.edit({"action":"toggle_bookmark","url":state.get("url",""),"title":state.get("title","")})
+	if id<=0 or not frame or state.get("loading",true) or not focused or hidden or paused or desk._captures.size()>=2: return
 	var image := page_image()
 	if not image or image.is_empty(): return
 	if crop is Array:
@@ -108,8 +117,8 @@ func bookmark(crop: Variant = null) -> void:
 	image.resize(maxi(1,roundi(scale*image.get_width())),maxi(1,roundi(scale*image.get_height())),Image.INTERPOLATE_BILINEAR)
 	var data := image.save_jpg_to_buffer(0.84)
 	if data.is_empty() or data.size()>96000: return
-	_requests[-1].preview = Crypto.new().generate_random_bytes(16).hex_encode()
-	_captures[id] = Marshalls.raw_to_base64(data)
+	desk._requests[-1].preview = Crypto.new().generate_random_bytes(16).hex_encode()
+	desk._captures[id] = Marshalls.raw_to_base64(data)
 
 func _preview_state(request: Dictionary) -> void:
 	if request.event=="init":
@@ -168,6 +177,7 @@ var media_referer := ""
 var _retry := 0
 
 func _failed() -> void:
+	failures += 1
 	_captures.clear()
 	_policy.clear()
 	_library.close()
@@ -195,11 +205,14 @@ func _store_tick() -> void:
 		_preview_state(request)
 		match request.event:
 			"init": _policy = {"server":result.server,"bypass":result.bypass,"offline":request.offline}
-			"page": if result.get("video_page",false): _video_page = request.url
+			"page":
+				var asker: RefCounted = request.by.get_ref()
+				if asker and result.get("video_page",false): asker._video_page = request.url
 			"address":
-				if active and request.generation==_generation and not str(result.get("url","")).is_empty():
-					frame = null
-					enqueue({"action":"navigate","text":result.url})
+				var asker: RefCounted = request.by.get_ref()
+				if asker and asker.active and request.generation==asker._generation and not str(result.get("url","")).is_empty():
+					asker.frame = null
+					asker.enqueue({"action":"navigate","text":result.url})
 			"edit":
 				var error := str(result.get("error","storage_failed"))
 				if request.id==_serial:
@@ -220,7 +233,13 @@ func _store_tick() -> void:
 		if _pending.event=="init":
 			_pending = {}
 			return
-	if not _library.begin(_pending.merged({"op":"web"})): _failed()
+	var packet := _pending.merged({"op":"web"})
+	packet.erase("by")
+	if not _library.begin(packet): _failed()
+
+## [row] goes to the one library, and its answer comes back to this window.
+func _ask(row: Dictionary) -> void:
+	(keeper if keeper else self)._requests.append(row.merged({"by":weakref(self)}))
 
 func snapshot() -> String:
 	if (_policy.is_empty() or _library.child.is_empty()) and _requests.is_empty() and Time.get_ticks_msec()>=_retry:
@@ -240,6 +259,15 @@ func _flush() -> bool:
 			return false
 		if _library.thread: OS.delay_msec(2)
 	return true
+
+## The addresses of the history without what follows the host, the latest first.
+func visited() -> Array:
+	var found := []
+	for row in _snapshot.get("history",[]):
+		var origin := "/".join(str(row.get("url","")).split("/").slice(0,3))
+		if not origin in found: found.append(origin)
+		if found.size()==200: break
+	return found
 
 func clear_history() -> bool:
 	if _policy.is_empty() and not FileAccess.file_exists(STORE) and _requests.is_empty() and not _library.thread: return true
@@ -566,7 +594,7 @@ func _request_frames() -> bool:
 			thread = null
 			_stream = null
 			return false
-	var packet := {"commands":commands,"viewport":viewport,"private":not record_history,"sleep":paused}.merged(_policy)
+	var packet := {"commands":commands,"viewport":viewport,"private":not record_history,"sleep":paused,"first":base,"slot":slot,"incognito":incognito>0,"fresh":fresh}.merged(keeper._policy if keeper else _policy)
 	commands = []
 	_stream.mutex.lock()
 	if not _stream.request.is_empty():
@@ -583,17 +611,30 @@ func _request_frames() -> bool:
 
 func _retire() -> void:
 	for job in _closing.duplicate():
+		if not job.stream.stopping:
+			if job.keep.is_valid() and job.keep.call() and job.thread.is_alive() and Time.get_ticks_msec()-job.at<20000: continue
+			_end(job)
 		if job.thread.is_alive():
 			if Time.get_ticks_msec()-job.at<6000: continue
-			if OS.is_process_running(job.child.pid): OS.kill(job.child.pid)
+			if OS.is_process_running(job.child.pid): preload("res://pcvr/children.gd").end(job.child.pid)
 			continue
 		job.thread.wait_to_finish()
 		job.child.clear()
 		_closing.erase(job)
 
+static func _end(job: Dictionary) -> void:
+	job.at = Time.get_ticks_msec()
+	job.stream.mutex.lock()
+	job.stream.stopping = true
+	job.stream.wake.post()
+	job.stream.mutex.unlock()
+
+## A browser of another private session is still on its way out.
+func parting(session: int) -> bool: return _closing.any(func(job): return job.session not in [0,session])
+
 func shutdown() -> void:
 	close()
-	_flush()
+	if not keeper: _flush()
 	_library.close()
 	sites.shutdown()
 	while not _closing.is_empty():
@@ -605,15 +646,21 @@ func _open() -> bool:
 	if not child.is_empty(): return true
 	var exe := program().get_base_dir().path_join("Thru3D-Login.exe")
 	if not FileAccess.file_exists(exe): return false
-	child = OS.execute_with_pipe(exe,["--vr-page"],true)
+	child = preload("res://pcvr/children.gd").start(exe,["--vr-page"])
 	return not child.is_empty()
 
-func close() -> void:
+## The window is gone at once. While [keep] holds, its browser stays behind, silent.
+func close(keep := Callable()) -> void:
+	if thread and keep.is_valid():
+		commands = [{"action":"pause"}]
+		paused = true
+		_request_frames()
 	hidden = false
 	paused = false
 	active = false
 	_generation += 1
-	_requests = _requests.filter(func(r): return r.event!="address")
+	var desk: RefCounted = keeper if keeper else self
+	desk._requests = desk._requests.filter(func(r): return r.event!="address" or r.by.get_ref()!=self)
 	frame = null
 	commands.clear()
 	state.clear()
@@ -623,15 +670,15 @@ func close() -> void:
 	sites.reset()
 	_last_page = ""
 	if thread:
-		_stream.mutex.lock()
-		_stream.stopping = true
-		_stream.wake.post()
-		_stream.mutex.unlock()
 		# Keep the mapped buffers until the reader thread has been joined.
-		_closing.append({"thread":thread,"child":child,"stream":_stream,"at":Time.get_ticks_msec()})
+		_closing.append({"thread":thread,"child":child,"stream":_stream,"at":Time.get_ticks_msec(),"session":incognito,"keep":keep})
+		if not keep.is_valid(): _end(_closing[-1])
 		_stream = null
 		thread = null
 	child = {}
+	incognito = 0
+	fresh = false
+	wait = Callable()
 
 func action(op: String, text := "") -> void:
 	if op in ["pause","hibernate"]:
@@ -642,22 +689,23 @@ func action(op: String, text := "") -> void:
 		close()
 		return
 	if op in ["resume","navigate"]:
-		if not focused or active_policy=="invalid" or text.length()>8192 or _requests.size()>=64: return
-		if previous_policy!=active_policy and active:
+		var desk: RefCounted = keeper if keeper else self
+		if not focused or active_policy=="invalid" or text.length()>8192 or desk._requests.size()>=64: return
+		if not keeper and previous_policy!=active_policy and active:
 			close()
 			_policy.clear()
 			_library.close()
-		previous_policy = active_policy
+		if not keeper: previous_policy = active_policy
 		hidden = false
 		suspend(false)
-		snapshot()
+		desk.snapshot()
 		active = true
-		if state.is_empty(): state = {"active":true,"loading":true,"url":"about:blank","tab_id":1,"max_windows":1}
+		if state.is_empty(): state = {"active":true,"loading":true,"url":"about:blank","tab_id":base+1,"max_windows":1,"private":incognito>0}
 	if not active or text.length()>8192: return
 	if op=="navigate":
 		_generation += 1
 		if text!="about:blank":
-			_requests.append({"event":"address","url":text,"generation":_generation})
+			_ask({"event":"address","url":text,"generation":_generation})
 			return
 		frame = null
 	enqueue({"action":op,"text":text})
@@ -708,9 +756,11 @@ func _show_shared(ticket: int,size: Vector2i) -> bool:
 
 func pump() -> void:
 	_retire()
-	_store_tick()
+	if not keeper: _store_tick()
 	sites.pump(state,active and not paused and focused,enqueue)
-	if not active or _policy.is_empty() or _policy.offline: return
+	var desk: RefCounted = keeper if keeper else self
+	if not active or desk._policy.is_empty() or desk._policy.offline: return
+	if not thread and wait.is_valid() and wait.call(): return
 	var now := Time.get_ticks_msec()
 	if thread:
 		if _stream.shared: _stream.upload.page_collect()
@@ -737,6 +787,7 @@ func pump() -> void:
 		if sites.live(reply.state):
 			reply.state.merge(sites.state,true)
 			reply.state.erase("pc_media")
+			reply.state.private = incognito>0
 		reply.state.native_supported = not _video_page.is_empty() and reply.state.get("url")==_video_page
 		_accept_page(reply.state)
 		var issue := str(state.get("error",""))
@@ -746,13 +797,13 @@ func pump() -> void:
 		page_status(state)
 		media = str(reply.get("media",""))
 		media_referer = str(reply.get("referer",""))
-		if state.get("url","") not in ["",_asked_page,"about:blank"] and _requests.size()<64:
+		if state.get("url","") not in ["",_asked_page,"about:blank"] and desk._requests.size()<64:
 			_asked_page = state.url
-			_requests.append({"event":"page","url":state.url})
+			_ask({"event":"page","url":state.url})
 		if not state.get("loading",true) and state.get("error","")=="" and state.url!=_last_page:
 			_last_page = state.url
-			if _last_page!="about:blank" and _requests.size()<64:
-				_requests.append({"event":"visit","url":state.url,"title":state.title,"record":record_history})
+			if _last_page!="about:blank" and not incognito and desk._requests.size()<64:
+				_ask({"event":"visit","url":state.url,"title":state.title,"record":record_history})
 		if state.get("url","")=="about:blank":
 			frame = null
 		elif reply.has("image") and not paused and focused:

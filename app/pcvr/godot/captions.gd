@@ -23,7 +23,7 @@ func reset() -> void:
 
 func register(path: String) -> int:
 	var ext := path.get_extension().to_lower()
-	if (not CODECS.has(ext) and not BITMAP.has(ext)) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud","substore"]):
+	if (not CODECS.has(ext) and not BITMAP.has(ext)) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud","substore","sidecar"]):
 		return 0
 	for item in tracks:
 		if item.get("path", "") == path: return item.id
@@ -53,13 +53,14 @@ static func decode(bytes: PackedByteArray,charset := "auto",language := "") -> S
 # Run in an isolated worker, never traverse a mapped network folder in the render loop.
 func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 	var paths := PackedStringArray()
+	var sounds := []
 	if discover:
-		for ext in CODECS.keys()+BITMAP.keys():
-			var name: String = path.get_basename() + "." + ext
-			if FileAccess.file_exists(name): paths.append(name)
+		var near := preload("res://pcvr/sidecars.gd").around(path)
+		sounds = near.sounds
+		for name in near.files: paths.append(path.get_base_dir().path_join(name))
 	else:
 		paths.append(path)
-	var result := {"files": paths, "path": "", "rows": []}
+	var result := {"files": paths, "path": "", "rows": [], "sounds": sounds}
 	if auto_select:
 		for name in paths:
 			var file := FileAccess.open(name, FileAccess.READ)

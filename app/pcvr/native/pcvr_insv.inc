@@ -47,12 +47,12 @@ bool VideoDecoder::open_insv() {
 }
 
 // ONE X2, X3 and ONE RS write each lens to its own file.
-bool VideoDecoder::open_lens_file(std::string &reason) {
-    reason = "other_unreadable";
-    const String url = insv_other.get("url", String());
-    if (!url.is_empty()) side_remote.reset(new PcvrReader(url, insv_other.get("headers", String()), insv_other.get("proxy", String())));
+// Another file of the film's folder: [where] is its {"path"} or {"url","headers","proxy"}.
+bool VideoDecoder::open_beside(const Dictionary &where) {
+    const String url = where.get("url", String());
+    if (!url.is_empty()) side_remote.reset(new PcvrReader(url, where.get("headers", String()), where.get("proxy", String())));
     else {
-        lens_file = FileAccess::open(insv_other.get("path", String()), FileAccess::READ);
+        lens_file = FileAccess::open(where.get("path", String()), FileAccess::READ);
         if (lens_file.is_null()) return false;
         lens_length = lens_file->get_length();
     }
@@ -76,7 +76,12 @@ bool VideoDecoder::open_lens_file(std::string &reason) {
     side->pb = side_io;
     side->flags |= AVFMT_FLAG_GENPTS;
     side->io_open = [](AVFormatContext *, AVIOContext **, const char *, int, AVDictionary **) -> int { return AVERROR(EACCES); };
-    if (avformat_open_input(&side, "dummy", nullptr, nullptr) < 0 || avformat_find_stream_info(side, nullptr) < 0) return false;
+    return avformat_open_input(&side, "dummy", nullptr, nullptr) >= 0 && avformat_find_stream_info(side, nullptr) >= 0;
+}
+
+bool VideoDecoder::open_lens_file(std::string &reason) {
+    reason = "other_unreadable";
+    if (!open_beside(insv_other)) return false;
     const int index = PcvrInsv::other_track(side, format_context->streams[film->first()]);
     if (index < 0) {
         reason = "one_lens"; // some other file of that name

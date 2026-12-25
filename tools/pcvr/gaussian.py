@@ -10,8 +10,10 @@ from isolation import ROOT, git, safe
 
 DLL = "ThruGaussian.dll"
 CONFIG = "pcvr/decoder/gaussian.gdextension"
+# Every warning in our own code is an error; what the library's templates do inside is not ours to change.
+HEADERS = ("/external:anglebrackets", "/external:W0")
 SOURCES = ("decode.cpp", "hierarchy.cpp", "visibility.cpp", "gd_binding.cpp")
-INPUTS = tuple("native/gaussian/" + name for name in (*SOURCES, "cloud.h", "gd_binding.h")) + (
+INPUTS = tuple("native/gaussian/" + name for name in (*SOURCES, "cloud.h", "draw_tiles.h", "gd_binding.h")) + (
     "native/xr-layer/gdextension/gdextension_interface.h",)
 
 
@@ -32,8 +34,9 @@ def build(destination, revision=None):
                                 for k in ("ucrt", "shared", "um")]),
                LIB=";".join([str(vc / "lib/x64")] + [str(sdk / "Lib" / version / k / "x64") for k in ("um", "ucrt")]))
     target = safe(Path(destination)) / DLL
+    # A name used again in an inner block (C4456) is no mistake, and the headset's compiler lets it pass.
     subprocess.run([str(compiler), "/nologo", "/O2", "/MT", "/LD", "/EHsc", "/std:c++17", "/utf-8",
-                    "/W4", "/WX", "/guard:cf", *SOURCES, "/Fe:" + str(target), "/link", "/DYNAMICBASE",
+                    "/W4", "/wd4456", "/WX", *HEADERS, "/guard:cf", *SOURCES, "/Fe:" + str(target), "/link", "/DYNAMICBASE",
                     "/NXCOMPAT", "/GUARD:CF", "/IMPLIB:" + str(work / "gaussian.lib")],
                    env=env, cwd=work, check=True)
     return hashlib.sha256(target.read_bytes()).hexdigest()

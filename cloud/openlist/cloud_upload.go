@@ -187,8 +187,10 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 	if err != nil || dir == nil || !dir.IsDir() || model.ObjHasMask(dir, model.NoWrite) {
 		return "folder"
 	}
-	existing, err := uploadChild(ctx, s, dir, t.Name)
+	tr, _ := ctx.Value(traceKey{}).(*cloudOperation)
+	existing, err := siblingBeforeUpload(ctx, s, dir, t)
 	if err != nil || ctx.Err() != nil {
+		tr.record("upload_precheck_failed")
 		return "failed"
 	}
 	if existing != nil {
@@ -220,7 +222,6 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 			sink.Progress(n)
 		}
 	}
-	tr, _ := ctx.Value(traceKey{}).(*cloudOperation)
 	if player115Driver(t.Driver) {
 		// Supply the digest the 115 driver would otherwise compute itself. This
 		// keeps its progress mapping and lets us verify fresh directory metadata.
@@ -266,6 +267,46 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 	}
 	tr.record("upload_verified")
 	return "copied"
+}
+
+// 115's search can refuse or garble an answer while the folder itself reads normally. Nothing is
+// written on a guess: the whole folder is read, up to 1,000 rows, before its name counts as free.
+func siblingBeforeUpload(ctx context.Context, s driver.Driver, dir model.Obj, t uploadTarget) (model.Obj, error) {
+	item, err := uploadChild(ctx, s, dir, t.Name)
+	_, private := dir.(*privateCopyFolder)
+	list, ok := s.(sizedCloudDriver)
+	if err == nil || !ok || private || !player115Driver(t.Driver) || errors.Is(err, errUploadFolder) || ctx.Err() != nil {
+		return item, err
+	}
+	tr, _ := ctx.Value(traceKey{}).(*cloudOperation)
+	tr.record("upload_precheck_directory")
+	seen := map[string]bool{}
+	for count := int64(-1); ; {
+		offset := int64(len(seen))
+		rows, total, e := list.PlayerListPageSized(ctx, dir, offset, "name_asc", 200)
+		if e != nil {
+			return nil, e
+		}
+		if total < 0 || total > 1000 || count >= 0 && total != count {
+			return nil, err
+		}
+		count = total
+		for _, row := range rows {
+			if row.GetID() == "" || seen[row.GetID()] {
+				return nil, err
+			}
+			seen[row.GetID()] = true
+			if strings.EqualFold(row.GetName(), t.Name) {
+				return row, ctx.Err()
+			}
+		}
+		if int64(len(seen)) == count {
+			return nil, ctx.Err()
+		}
+		if len(rows) == 0 || int64(len(seen)) > count {
+			return nil, err
+		}
+	}
 }
 
 // 115 search can lag behind a successful write. Read the selected directory

@@ -10,11 +10,14 @@ extends Node3D
 ##
 ## main.gd owns the input and the menus round it; this node only does what it is asked, and says
 ## what it shows through `snapshot` (the bar's state).
+## The viewer is active. Let the host restore the tracking space before _show can place a model.
+signal opening
 signal closed(origin: String)
 signal model_shown(row: Dictionary, item: Dictionary)
 ## A scene is already importing. A prop can be put down only after the viewer has closed.
 signal gaussian_accepted(prop_id: String)
 const Props := preload("res://scripts/scene_import/scene_props.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Space := preload("res://scripts/model_viewer/model_viewer_space.gd")
@@ -112,7 +115,9 @@ var _photo_saved := false
 var _spins := {}
 ## One captured ray in the joint editor. A negative joint means a bare-hand turn of the whole model.
 var _edit_drag := {}
+## Clay for the player's own drawings, under their lamps, and for models, in the studio.
 var _clay := StandardMaterial3D.new()
+var _studio_clay: ShaderMaterial
 
 func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	app = owner
@@ -141,6 +146,8 @@ func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	library.added.connect(_added)
 	_clay.albedo_color = CLAY
 	_clay.roughness = 0.85
+	_studio_clay = Surface.plain(CLAY, 0.85)
+	Surface.set_light([_studio_clay], Surface.OBJECT, 1.0)
 
 func tier() -> String:
 	return Budget.LOW if app and app.get("low_end_gpu") else Budget.HIGH
@@ -152,6 +159,7 @@ func open(row: Dictionary, list: Array = [], from: String = "library") -> void:
 		active = true
 		origin = from
 		folder = list.filter(func(entry: Dictionary) -> bool: return not entry.has("id")) if from == "library" else []
+		opening.emit()
 		props.visible = true
 		props.active = not locked
 		space.visible = true
@@ -568,6 +576,11 @@ func command(operation: String, value: Variant) -> void:
 	if joints.editing and operation.begins_with("animation_"): return
 	var entry := item()
 	match operation:
+		"gaussian_quality", "gaussian_preview":
+			if not entry.has("gaussian") or not value is Dictionary or value.get("source_uri") != current: return
+			entry.gaussian.set_viewer_limit(int(value.value))
+			if operation == "gaussian_preview": return
+			_count_at = 0
 		"gaussian_place", "gaussian_enter":
 			_use_gaussian(operation == "gaussian_enter")
 			if active: _refresh()
@@ -710,7 +723,8 @@ func _apply_display() -> void:
 	var entry := item()
 	if entry.is_empty(): return
 	for part in (entry.node as Node).find_children("*", "MeshInstance3D", true, false):
-		(part as MeshInstance3D).material_override = _clay if display == "clay" else null
+		var clay: Material = _clay if part.layers & Props.LAYER else _studio_clay
+		(part as MeshInstance3D).material_override = clay if display == "clay" else null
 
 func close() -> void:
 	if not active: return
@@ -724,6 +738,7 @@ func close() -> void:
 	props.drop_all()
 	props.clear()
 	props.active = false
+	Surface.set_lamp_turn(0.0)
 	props.visible = false
 	space.visible = false
 	bar.dismiss()
@@ -949,7 +964,8 @@ func _process(delta: float) -> void:
 				"resident": entry.resident, "source": entry.splats, "scale": snappedf(scale_now, .001)})
 	if bar.visible:
 		if _bar_signature() != _signature: _refresh()
-		elif entry.has("gaussian"): bar.update_gaussian_measurements(scale_now, _drawn_count(entry))
+		elif entry.has("gaussian"):
+			bar.update_gaussian_measurements(scale_now, _drawn_count(entry), _viewer_fps(), entry.gaussian.point_limit())
 		bar.update_animation_clock(animation.position())
 
 var _signature := ""
@@ -993,7 +1009,33 @@ func _card(row: Dictionary) -> Dictionary:
 func _is_gaussian() -> bool:
 	return is_instance_valid(_photo_raster) or str(library.items.get(current, {}).get("kind", "")) == "gaussian"
 
+var _fps_start := 0
+var _fps_frames := 0
+var _fps_value := 0
+var _fps_last := -1
+
+# Count application frames over short windows so a drag feels responsive.
+# A second snapshot during a redraw must not count another frame.
+func _viewer_fps() -> int:
+	var now := Time.get_ticks_usec()
+	var frame := Engine.get_process_frames()
+	if _fps_last != frame:
+		if frame != _fps_last + 1 or now - _fps_start > 1500000 or _fps_start == 0:
+			_fps_start = now
+			_fps_frames = 0
+			_fps_value = roundi(Engine.get_frames_per_second())
+		else:
+			_fps_frames += 1
+			if now - _fps_start >= 350000:
+				_fps_value = roundi(_fps_frames * 1000000.0 / (now - _fps_start))
+				_fps_start = now
+				_fps_frames = 0
+		_fps_last = frame
+	return _fps_value
+
 func _drawn_count(entry: Dictionary) -> int:
+	if entry.has("gaussian") and entry.gaussian.viewer_limit >= 0:
+		return entry.gaussian.drawn_count()
 	if _shown_count > 0 and _shown_count < int(entry.get("splats", 0)): return _shown_count
 	return int(entry.get("drawn", 0)) if entry.get("sampled", false) else 0
 
@@ -1010,6 +1052,13 @@ func snapshot(include_shelf: bool = true) -> Dictionary:
 		"person": person, "box": box, "locked": locked, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
 	state["gaussian"] = _is_gaussian()
+	if entry.has("gaussian"):
+		state["gaussian_limit"] = entry.gaussian.viewer_limit
+		state["minimum"] = entry.gaussian.viewer_minimum
+		state["default_limit"] = entry.gaussian.default_point_limit()
+		state["available"] = int(entry.resident)
+		state["point_limit"] = entry.gaussian.point_limit()
+		state["fps"] = _viewer_fps()
 	state["generated"] = is_instance_valid(_photo_raster)
 	state["gaussian_ready"] = decor != null and not entry.is_empty() and _photo_save == null
 	state["can_export_photo"] = _can_export_photo()

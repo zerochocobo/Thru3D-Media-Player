@@ -74,7 +74,9 @@ internal object SubtitleExport {
             it.value.digest == digest && it.key.startsWith("$stem.") && it.key.endsWith(plain.substring(stem.length))
         }?.key
         fun put(filename: String, replace: Long) =
-            try { publish(target, filename, text, cache, stop, replace) } catch (e: Exception) { code(e) }
+            try { publish(target, filename, text, cache, stop, replace) } catch (e: Exception) {
+                code(e).also { CloudRequestTrail.record("subtitle_export stage=failed code=$it ${label(e)}") }
+            }
         val first = kept ?: plain
         val before = left[first]
         var failed = put(first, if (swap && before != null && before.digest != digest) before.size else -1)
@@ -126,7 +128,15 @@ internal object SubtitleExport {
             "folder" -> "export_folder"
             "check" -> "export_check"
             else -> "export_failed"
-        }
+        }.also { if (it.isNotEmpty()) CloudRequestTrail.record("subtitle_export stage=write code=$it") }
+    }
+
+    /** What a report may say about a failure: its kind, the cloud core's step and 115's own number, never text. */
+    fun label(e: Exception): String {
+        val cloud = e as? CloudFailure ?: return "type=${e.javaClass.simpleName}"
+        val step = Regex("(?m)^[a-z]+115\\.[a-z]+$").find(cloud.detail)?.value.orEmpty()
+        val number = Regex("115 code: (-?\\d+)").find(cloud.detail)?.groupValues?.get(1).orEmpty()
+        return "reason=${cloud.reason} http=${cloud.httpStatus} step=$step provider=$number"
     }
 
     private fun code(e: Exception): String = when {
@@ -201,10 +211,17 @@ internal object SubtitleExport {
     // currently browsed page. The upload core checks the parent ID again before writing.
     fun cloudFolder(video: CloudFile, hint: String, client: (String) -> CloudClient): String {
         val (folder, current) = cloudPlace(video.id, hint, client)
-        if (video.size <= 0 || current.size != video.size ||
-            (video.objectId.isNotEmpty() && current.objectId.isNotEmpty() && current.objectId != video.objectId) ||
-            (video.modified > 0 && current.modified > 0 && video.modified != current.modified)) throw Failure("export_changed")
-        return folder
+        // The drive's own ID settles it. 115 gives one time when a film is opened and another when it
+        // is found by name, so the time counts only where there is no ID beyond the path.
+        val identified = listOf(video, current).all { it.objectId.isNotEmpty() && it.objectId != it.id }
+        val differs = when {
+            video.size <= 0 || current.size != video.size -> "size"
+            video.objectId.isNotEmpty() && current.objectId.isNotEmpty() && current.objectId != video.objectId -> "id"
+            !identified && video.modified > 0 && current.modified > 0 && video.modified != current.modified -> "time"
+            else -> return folder
+        }
+        CloudRequestTrail.record("subtitle_export stage=other_film differs=$differs")
+        throw Failure("export_changed")
     }
 
     /** A film that is not open in the player: its path alone must name exactly one file there. */
@@ -216,7 +233,14 @@ internal object SubtitleExport {
             val dir = path.substringBeforeLast('/').ifEmpty { "/" }
             val leaf = path.substringAfterLast('/')
             val drive = client(folderId)
-            val found = drive.freshMatches(dir, listOf(leaf))?.filter { it.name == leaf }?.ifEmpty {
+            val hits = try { drive.freshMatches(dir, listOf(leaf)) } catch (e: CloudFailure) {
+                // 115's search refused or garbled its answer; the folder itself may still read normally.
+                // A sign-in, a refusal by status and a moved file are answers, not such a failure.
+                if (e.reason != "cloud_unavailable" || e.httpStatus != 0) throw e
+                CloudRequestTrail.record("subtitle_export stage=search_failed parent=${path == parent} ${label(e)}")
+                emptyList()
+            }
+            val found = hits?.filter { it.name == leaf }?.ifEmpty {
                 // 115 can play by ID before the name is searchable. Never retry an ambiguous hit.
                 CloudRequestTrail.record("subtitle_export stage=search_miss parent=${path == parent}")
                 listed115Matches(drive, dir, leaf)

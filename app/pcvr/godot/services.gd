@@ -31,7 +31,7 @@ class PipeDeadline:
 				return
 			var due: int = shared.due
 			if due and Time.get_ticks_msec()>=due:
-				if OS.is_process_running(shared.pid): OS.kill(shared.pid)
+				if OS.is_process_running(shared.pid): preload("res://pcvr/children.gd").end(shared.pid)
 				shared.due = 0
 			shared.waiting = due==0
 			shared.mutex.unlock()
@@ -66,16 +66,24 @@ var _deadline: PipeDeadline
 
 func _bounded(packet: Dictionary) -> Dictionary:
 	if not _deadline: _deadline = PipeDeadline.new()
-	var timeout := 5000 if packet.get("op") in ["status","foreground","publish"] else 60000
+	var timeout := 5000 if packet.get("op") in ["status","foreground","publish"] else patience
 	if not _deadline.arm(child.pid,timeout): return {}
 	var result := _exchange(child.stdio,packet)
 	_deadline.disarm()
 	return result
 
+func running() -> bool: return not child.is_empty() and OS.is_process_running(child.pid)
+
+## From another thread than the one that waits for an answer, or is about to ask: it gets none.
+var aborted := false
+func abort() -> void:
+	aborted = true
+	if running(): preload("res://pcvr/children.gd").end(child.pid)
+
 func close() -> void:
 	_deadline = null
 	if thread:
-		if thread.is_alive() and OS.is_process_running(child.pid): OS.kill(child.pid)
+		if thread.is_alive() and OS.is_process_running(child.pid): preload("res://pcvr/children.gd").end(child.pid)
 		thread.wait_to_finish()
 		thread = null
 	child.clear()
@@ -83,7 +91,7 @@ func close() -> void:
 func _open() -> bool:
 	if not child.is_empty(): return true
 	if not FileAccess.file_exists(program()): return false
-	child = OS.execute_with_pipe(program(),[],true)
+	child = preload("res://pcvr/children.gd").start(program(),[])
 	return not child.is_empty()
 
 func begin(packet: Dictionary,wait_ms := 60000) -> bool:
@@ -107,7 +115,8 @@ func poll() -> Variant:
 	return _accept(result)
 
 func send(packet: Dictionary) -> Dictionary:
-	if thread or not _open(): return {}
+	if aborted or thread or not _open(): return {}
+	if aborted: preload("res://pcvr/children.gd").end(child.pid)
 	return _accept(_bounded(packet))
 
 func _accept(result: Dictionary) -> Dictionary:

@@ -64,9 +64,11 @@ func enable_web_reuse(main: Node3D) -> void:
 		player.release_pointer("right_hand", origin, -player.global_basis.z, true)
 		main._on_player_setting("picture_quality", true)
 		main._on_player_setting("picture_interpolation", true)
+		main._on_player_setting("picture_interpolation_limit", false)
 		var saved := ConfigFile.new()
 		check(saved.load(main.settings_path) == OK and saved.get_value("web", "reuse_last_picture", false)
 			and saved.get_value("web", "last_picture", {}).get("picture", {}).get("picture_interpolation", false)
+			and not saved.get_value("web", "last_picture", {}).get("picture", {}).get("picture_interpolation_limit", true)
 			and not saved.has_section_key("video", "reuse_last_picture"), "A ray click saves only the web preference and its interpolation switch")
 	player._adjustment = ""
 	player.refresh()
@@ -119,13 +121,14 @@ func run() -> void:
 	handoff(main, bridge); await process_frame
 	enable_web_reuse(main)
 	await choose_file(main, "file:///disk/next.mp4")
-	check(not video.reuse_last_picture and not video.picture_interpolation, "Web reuse does not affect a local selection")
+	check(not video.reuse_last_picture and not video.picture_interpolation and video.picture_interpolation_limit, "Web reuse does not affect a local selection")
 	check(browser.playback_return.is_empty(), "The new file does not retain a stale webpage return")
 	check(bridge.browser_commands.any(func(command): return command.action == "release_retained_page"), "Replacement releases the original page's pause lease")
 	check(bridge.calls.filter(func(call): return call[0] == "open").size() == 2, "Exactly one decoder open per selected source")
 	for origin in ["dlna", "external"]:
 		handoff(main, bridge); await process_frame
-		check(video.reuse_last_picture and video.picture_quality and video.picture_interpolation, "Returning to the browser restores its quality settings")
+		check(video.reuse_last_picture and video.picture_quality and video.picture_interpolation and not video.picture_interpolation_limit,
+			"Returning to the browser restores its quality settings")
 		var commands: int = bridge.browser_commands.size()
 		if origin == "dlna":
 			main.cast_session.enabled = true

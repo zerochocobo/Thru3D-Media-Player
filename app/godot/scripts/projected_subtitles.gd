@@ -67,6 +67,11 @@ func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, dista
 		_size = text_size
 		_style = text_style
 		var appearance := SubtitleStyle.colors(_style)
+		# Replace a fitted line before restoring the larger font. Otherwise the
+		# previous text can force a taller minimum size during the cue change.
+		label.text = "" if vertical else caption.text
+		if label.has_theme_constant_override("line_spacing"):
+			label.remove_theme_constant_override("line_spacing")
 		label.add_theme_color_override("font_color", appearance.text_color)
 		label.add_theme_color_override("font_outline_color", appearance.outline_color)
 		label.add_theme_font_size_override("font_size", roundi(40 * _size))
@@ -78,9 +83,8 @@ func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, dista
 		vertical_text.visible = vertical
 		if vertical:
 			vertical_text.set_text(_text, preload("res://scripts/ray_menu.gd").ui_font(), _size, appearance.text_color, appearance.outline_color, outline)
-		else:
-			label.text = _text
-			_fit_horizontal(outline)
+		elif label.get_minimum_size().y > PATCH_SIZE:
+			_fit_overflow(appearance)
 		backdrop.visible = with_backdrop
 		if with_backdrop: _place_backdrop()
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -91,28 +95,21 @@ func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, dista
 	plane_pose = projection_plane(surface_pose, anchor, distance, viewer_position, world_scale)
 	target.set_shader_parameter("subtitle_world_to_patch", plane_pose.affine_inverse())
 
-func _fit_horizontal(outline: int) -> void:
-	# A wrapped Label grows taller than its viewport. Reflow at the requested
-	# font size and scale the whole layout, keeping the same cached glyphs.
-	var available := float(PATCH_SIZE - 2 * outline)
-	label.size.x = available
-	var side := available
+func _fit_overflow(appearance: Dictionary) -> void:
+	# Keep the original full-width, untransformed label for both eyes. Only an
+	# overflowing cue needs smaller glyphs. The next cue starts at the user's size.
+	var pixels := label.get_theme_font_size("font_size")
 	var height := label.get_minimum_size().y
-	if height > available:
-		# Find the smallest square that fits, including authored line breaks.
-		var low := available
-		side = height
-		for step in 8:
-			if side - low <= 1.0: break
-			var trial := floorf((low + side) * 0.5)
-			label.size.x = trial
-			if label.get_minimum_size().y > trial: low = trial
-			else: side = trial
-	# Set width first so Godot clamps height against the final wrap, not the last trial.
-	label.size.x = side
-	label.size.y = maxf(side, label.get_minimum_size().y)
-	label.scale = Vector2.ONE * (available / maxf(label.size.x, label.size.y))
-	label.position = (Vector2(viewport.size) - label.size * label.scale) * 0.5
+	while height > PATCH_SIZE and pixels > 1:
+		# Wrapped text shrinks in both axes. Measure again for explicit line breaks.
+		pixels = maxi(1, floori(pixels * sqrt(PATCH_SIZE / height)))
+		label.add_theme_font_size_override("font_size", pixels)
+		height = label.get_minimum_size().y
+	if height > PATCH_SIZE and label.get_line_count() > 1:
+		# Hundreds of explicit breaks can use more space than the glyphs themselves.
+		var excess := ceili((height - PATCH_SIZE) / (label.get_line_count() - 1))
+		label.add_theme_constant_override("line_spacing", label.get_theme_constant("line_spacing") - excess)
+	label.add_theme_constant_override("outline_size", SubtitleStyle.outline_size(appearance, pixels / 40.0))
 
 func _place_backdrop() -> void:
 	var extent := Vector2.ZERO
@@ -124,9 +121,9 @@ func _place_backdrop() -> void:
 		# Match the label's smart wrapping and explicit line breaks.
 		var breaks := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 		extent.x = label.get_theme_font("font").get_multiline_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, label.size.x, int(em), -1, breaks).x
-		extent.y = label.get_minimum_size().y
-		extent *= label.scale
-		em *= label.scale.x
+		for i in label.get_line_count():
+			extent.y += label.get_line_height(i)
+			if i > 0: extent.y += label.get_theme_constant("line_spacing")
 	var canvas := Vector2(viewport.size)
 	backdrop.size = (extent + SubtitleStyle.BACKDROP_PADDING * em * 2.0).ceil().min(canvas)
 	backdrop.position = (canvas - backdrop.size) * 0.5

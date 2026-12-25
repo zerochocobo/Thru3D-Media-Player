@@ -251,6 +251,7 @@ const ColorGrade := preload("res://scripts/color_grade.gd")
 var color_grade := ColorGrade.new()
 var grade_memory := preload("res://scripts/file_photo_grade_memory.gd").new("user://photo_settings")
 var panorama_tiles := preload("res://scripts/panorama_tiles.gd").new()
+var detail_parts := preload("res://scripts/photo_detail.gd").new()
 
 const DEFAULT_CURVE := 25.4
 const DEFAULT_DISTANCE := 3.0
@@ -3309,7 +3310,7 @@ func library_preview_idle() -> bool:
 func snapshot() -> Dictionary:
 	var position := pending_index if pending_index >= 0 else index
 	var title := str(queue[position].get("title", "")) if position >= 0 and position < queue.size() else display_name
-	var shown_size: Vector2=Vector2(panorama_tiles.dimensions) if panorama_tiles.active() else _size
+	var shown_size: Vector2=Vector2(panorama_tiles.dimensions) if panorama_tiles.active() else (_size if detail_parts.layout.is_empty() else Vector2(detail_parts.size()))
 	var progress: Dictionary = _loading_status.duplicate()
 	progress.elapsed_ms = Time.get_ticks_msec() - _loading_started_ms
 	# A ready autoplay picture held for one frame under the old one is not loading or preparing 3D.
@@ -3597,6 +3598,7 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 	_spatial_auto_due = false; spatial_error=""
 	_stop_portrait_splat()
 	panorama_tiles.clear()
+	detail_parts.close()
 	if portrait_requested: set_portrait(false, true)
 	_portrait_auto_due = false
 	_portrait_texture = null; _portrait_mask = PackedByteArray(); _portrait_strength = -1.0; portrait_error = ""; _portrait_next = {}
@@ -3985,6 +3987,8 @@ func _origin() -> XROrigin3D:
 
 var _diagnosed_request := 0
 func _process_layer() -> void:
+	detail_parts.platform = platform; detail_parts.layer = video_layer
+	detail_parts.follow(self, video_layer.generation if video_layer else 0)
 	# Until selection accepts new pixels, leave the old native picture submitted.
 	if slideshow.waiting and loading and not _yvr_panorama(geometry):
 		var held := _layer_source()
@@ -4032,7 +4036,9 @@ func _process_layer() -> void:
 		var picture: Image = source.image
 		var image := Vector2(picture.get_width(), picture.get_height())
 		var magnifier := _magnifier_layers(origin, image, int(source.stereo))
+		video_layer.detail = detail_parts.layout
 		shown = video_layer.show(self, origin, VideoLayer.PICTURE, image, int(source.stereo), inset, pano, int(source.get("blend", VideoLayer.OPAQUE)), magnifier.layers)
+		if not detail_parts.layout.is_empty() and shown and not video_layer.detail_shown and video_layer.window_mask.is_empty(): detail_parts.reject()
 		if _presentation_pending:
 			if shown: _finish_presentation()
 			else: _presentation_layer_failed = true
@@ -4048,6 +4054,7 @@ func _process_layer() -> void:
 			_hole.visible = true
 			material.set_shader_parameter("layer_cut", cut if flat else Vector4(0, 0, 1, 1))
 		_show_magnifier_hole(magnifier.window if shown else Rect2())
+	detail_parts.advance(self, shown and not _presentation_pending, video_layer.generation if video_layer else 0)
 	if not shown:
 		_hide_layer()
 		# Off the layer the shader shows the photo: the full picture, once nothing transient is on.
@@ -4236,4 +4243,5 @@ func _release_upload() -> void:
 func layer_snapshot() -> Dictionary:
 	return {"shown": layer_shown, "texture_full": _texture_full, "uploading": not _upload.is_empty(),
 		"layer_key": _layer_key, "display_request": _display_request, "depth_textures_pending": _depth_textures_pending,
+		"detail": [detail_parts.size().x, detail_parts.size().y], "detail_busy": detail_parts.busy(),
 		"texture_size": [_texture.get_width(), _texture.get_height()] if _texture else [], "size": [_size.x, _size.y]}

@@ -203,7 +203,7 @@ func open(profile: int, head: Variant) -> bool:
 	api = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.PcSurface")
 	if JavaClassWrapper.get_exception() or not api: return false
 	pixels = RESOLUTIONS[profile]
-	_direct_failed = Page.needed()
+	_direct_failed = Page.needed(8)
 	if not _desktop_output(not _direct_failed) and not _desktop_output(false):
 		close()
 		return false

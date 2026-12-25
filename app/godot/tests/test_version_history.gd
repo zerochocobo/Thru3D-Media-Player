@@ -25,7 +25,8 @@ func filters() -> void:
 	var contexts := [["pico", "standard", "other"], ["quest", "quest_store", "other"],
 		["pico", "pico_cn_store", "other"], ["openxr", "standard", "qiyu"],
 		["openxr", "standard", "other"], ["openxr", "standard", ""]]
-	for lang in ["en", "zh", "zh_Hant", "ja"]:
+	for lang in I18n.ids():
+		check(History.locale(lang) == lang, lang + " offline history uses selected language")
 		for c in contexts:
 			var context := {"vendor": c[0], "channel": c[1], "runtime": c[2]}
 			var name := "%s/%s" % [str(c), lang]
@@ -62,7 +63,7 @@ func filters() -> void:
 	var china := History.channel_entries(catalog.entries, "pico_cn_store")
 	check(not JSON.stringify(china).to_lower().contains("youtube"), "China store export contains no site references in any language or historical release")
 	check(History.channel_entries(catalog.entries, "standard") == catalog.entries and JSON.stringify(catalog.entries).to_lower().contains("youtube"), "International release catalog retains original notes")
-	for lang in ["zh", "zh_Hant", "en", "ja"]:
+	for lang in I18n.ids():
 		var cn := History.visible_entries(catalog.entries, "0.20.7", lang, {"vendor":"pico","channel":"pico_cn_store","runtime":"other"})
 		var global := History.visible_entries(catalog.entries, "0.20.7", lang, {"vendor":"pico","channel":"standard","runtime":"other"})
 		check(not JSON.stringify(cn).to_lower().contains("youtube"), lang + " China store reader hides site references")
@@ -137,7 +138,7 @@ func _run() -> void:
 	var original_language := I18n.choice
 	for channel in ["standard", "pico_cn_store", "quest_store"]:
 		ProjectSettings.set_setting(Channel.KEY, channel)
-		for lang in ["zh", "en", "ja", "zh_Hant"]:
+		for lang in I18n.ids():
 			I18n.use(lang)
 			menu.refresh()
 			var expected := [I18n.t("China Mobile Cloud Drive"), I18n.t("Baidu Netdisk"), I18n.t("Quark Netdisk")]

@@ -288,12 +288,30 @@ assert.equal(pick([['v','loud'],['w','loud']]), undefined);     // two pictures:
 """
 
 
+SPORTS = """
+const assert = require('assert'), at = 'https://v.sports.qq.com/#/', read = u => Thru3DTencent.sportsPage(u);
+for (const [route, set] of [['page/i41023skhi3', false], ['cover/mzc0020071vogbk/i41023skhi3', true]])
+  assert.deepEqual(read(at + route), {id:'i41023skhi3', cover:'', sports:'clip', set});
+for (const route of ['cover/i41023skhi3', 'cover/mzc0020071vogbk', 'cover/mzc0020071vogbk/i41023skhi3/more', 'cover/../i41023skhi3', 'other/mzc0020071vogbk/i41023skhi3'])
+  assert.equal(read(at + route), null, route);
+assert.equal(read('https://v.sports.qq.com.example/#/cover/mzc0020071vogbk/i41023skhi3'), null);
+"""
+
+
 class WebAdapterTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is not installed")
     def test_niconico_with_two_sounds(self):
         import web_adapters
         code = web_adapters.adapt("niconico.js", (web_adapters.SHARED / "niconico.js").read_text(encoding="utf8"))
         done = subprocess.run(["node", "-"], input=code + NICONICO, capture_output=True, text=True, encoding="utf8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is not installed")
+    def test_tencent_sports_clip_in_a_set(self):
+        import web_adapters
+        code = web_adapters.adapt("tencent.js", (web_adapters.SHARED / "tencent.js").read_text(encoding="utf8"))
+        done = subprocess.run(["node", "-"], input="const Thru3DTencent=" + code.split("const Thru3DTencent =", 1)[1] + SPORTS,
+                              capture_output=True, text=True, encoding="utf8", timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node is not installed")

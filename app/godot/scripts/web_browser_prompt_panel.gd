@@ -43,6 +43,10 @@ func prompt(id: int) -> Dictionary:
 			logins.append({"id": str(login.guid), "label": str(login.site) + (" · " + str(login.username) if not str(login.username).is_empty() else ""),
 				"selected": false, "disabled": false, "group": false, "depth": 0})
 		return {"id": 1, "kind": "logins", "title": I18n.t("Saved passwords"), "message": I18n.t("No saved passwords"), "items": logins}
+	# An extension's question belongs to the browser: it shows in the window in use.
+	var extension: Dictionary = browser.extensions.ask()
+	if id == browser.focused_window and not extension.is_empty():
+		return {"id": int(extension.id), "kind": "extension", "ask": extension, "title": str(extension.get("name", "")), "message": ""}
 	var offer: Variant = state.get("login_offer", {})
 	if offer is Dictionary and int(offer.get("id", 0)) > 0 and not closed_offers.has(int(offer.id)):
 		return {"id": int(offer.id), "kind": "login_save", "update": offer.get("update", false), "title": str(offer.get("site", "")), "message": str(offer.get("username", ""))}
@@ -94,7 +98,10 @@ func scroll(id: int, amount: float, delta: float) -> void:
 const PANEL_Z := 0.028
 const CONTENT_Z := 0.04
 const PITCH := 0.115
+## One line of what an extension may do.
+const GRANT_PITCH := 0.058
 func draw(host: Node) -> void:
+	var browser: RefCounted = owner.get_ref()
 	var current := prompt(host.window_id)
 	var view := _view(host.window_id)
 	var kind := str(current.get("kind", ""))
@@ -107,10 +114,12 @@ func draw(host: Node) -> void:
 	view.page = page
 	# The saved-passwords manager ticks logins to delete, like a multiple list.
 	var multiple := kind in ["multiple", "logins"]
-	var dialog := kind in ["alert", "confirm", "login_save"] or (kind == "logins" and items.is_empty())
+	var grants: Array = browser.extensions.lines(current.ask) if kind == "extension" else []
+	var dialog := kind in ["alert", "confirm", "login_save", "extension"] or (kind == "logins" and items.is_empty())
 	var rows := 0 if dialog else mini(PAGE_SIZE, items.size() - page * PAGE_SIZE)
 	var footer := dialog or count > 1 or multiple
-	var height := 0.13 + (0.24 if dialog else rows * PITCH) + (0.13 if footer else 0.0) + 0.03
+	var body := maxf(0.24, grants.size() * GRANT_PITCH + 0.06)
+	var height := 0.13 + (body if dialog else rows * PITCH) + (0.13 if footer else 0.0) + 0.03
 	# A long list keeps clear of the toolbar: it hangs from the page's top edge instead.
 	var top := minf(centre.y + height / 2, bounds.position.y + bounds.size.y - 0.01)
 	var left := centre.x - width / 2
@@ -122,6 +131,10 @@ func draw(host: Node) -> void:
 	if heading_text.is_empty() and kind == "element": heading_text = I18n.t("Pick mode")
 	if kind == "login_save": heading_text = I18n.t("Update password for %s?" if current.get("update", false) else "Save password for %s?") % str(current.get("title", ""))
 	if kind == "login_select": heading_text = I18n.t("Choose account") + " · " + str(current.get("title", ""))
+	if kind == "extension":
+		# A long name gives way; the question around it stays readable.
+		var question: String = browser.extensions.heading(str(current.ask.get("kind", "")))
+		heading_text = question % host._fit_title(heading_text, "", width - 0.18 - host.text_width(question.replace("%s", ""), 24), 24)
 	var heading: Label3D = host._label(host._fit_title(heading_text, "", width - 0.18, 24), Vector3(left + 0.04, top - 0.065, CONTENT_Z), 24)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	host._button(CLOSE, "", Vector2(left + width - 0.06, top - 0.065), Vector2(0.08, 0.08), true, "close")
@@ -134,8 +147,14 @@ func draw(host: Node) -> void:
 		var message: Label3D = host._label(text, Vector3(centre.x, top - 0.13 - 0.12, CONTENT_Z), 22)
 		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		message.width = (width - 0.10) / message.pixel_size
+		for index in grants.size():
+			var y := top - 0.13 - body / 2 + ((grants.size() - 1) / 2.0 - index) * GRANT_PITCH
+			host._icon("check", Vector3(left + 0.065, y, CONTENT_Z), 0.03, host.ACCENT)
+			var grant: Label3D = host._label(host._fit_title(grants[index], "", width - 0.14, 20), Vector3(left + 0.10, y, CONTENT_Z), 20)
+			grant.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var buttons := [[DONE, "Confirm"]] if kind == "alert" else [[CANCEL, "Close"]] if kind == "logins" \
 			else [[NEVER, "Never for this site"], [CANCEL, "Not now"], [DONE, "Update" if current.get("update", false) else "Save"]] if kind == "login_save" \
+			else [[CANCEL, browser.extensions.buttons(str(current.ask.get("kind", "")))[0]], [DONE, browser.extensions.buttons(str(current.ask.get("kind", "")))[1]]] if kind == "extension" \
 			else [[CANCEL, "Cancel"], [DONE, "Confirm"]]
 		# Three buttons share the dialog's width; one or two keep the usual size.
 		var size := Vector2(minf(0.30, (width - 0.08) / buttons.size() - 0.02), 0.09)
@@ -257,6 +276,11 @@ func _answer(id: int, current: Dictionary, response: String, ids: Array) -> void
 			_views.erase(id)
 		else: logins_window = 0
 		browser.next_poll = 0; browser.refresh_windows()
+		return
+	if current.get("kind") == "extension":
+		browser.extensions.answer(int(current.id), response == "confirm")
+		_views.erase(id); scroll_step = 0.0
+		browser.refresh_windows()
 		return
 	if current.get("kind") == "login_save":
 		# Not now and closing keep the login behind the toolbar's lock; Save and Never settle it.

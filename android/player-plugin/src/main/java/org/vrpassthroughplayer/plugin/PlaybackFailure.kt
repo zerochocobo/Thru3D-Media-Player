@@ -122,6 +122,7 @@ internal data class PlaybackFailure(
                 server?.code == "Invalid byte range" -> "invalid_range"
                 server?.code == "Invalid media response" -> "not_media"
                 server?.code == "TLS certificate verification failed" -> "tls_failed"
+                server != null && tooManyStreams(server) -> "server_busy"
                 server?.code == "Network read timed out" -> "network_timeout"
                 server?.code == "Stream interrupted" -> "stream_interrupted"
                 else -> "unknown"

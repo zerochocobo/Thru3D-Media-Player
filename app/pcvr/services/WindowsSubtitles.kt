@@ -19,7 +19,11 @@ internal object SubtitleCharsetDetector {
     fun detect(@Suppress("UNUSED_PARAMETER") bytes: ByteArray) = emptyList<SubtitleEncoding.Guess>()
 }
 internal class CopyInput(val file: File, val size: Long, val modified: Long)
-internal class CloudFailure(val reason: String = "", val httpStatus: Int = 0) : IOException(reason)
+internal class CloudFailure(val reason: String = "", val httpStatus: Int = 0, val detail: String = "") : IOException(reason)
+/** Goes to the headset's system log. The PC cloud helper reports its own failures. */
+internal object CloudRequestTrail {
+    fun record(@Suppress("UNUSED_PARAMETER") line: String) = Unit
+}
 internal class CloudCancellation {
     @Volatile private var cancelled = false
     private var action: (() -> Unit)? = null

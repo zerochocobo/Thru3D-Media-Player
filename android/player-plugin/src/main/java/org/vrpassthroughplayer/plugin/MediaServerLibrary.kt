@@ -105,6 +105,8 @@ internal object MediaServerPosterCache {
 
 /** How an address answered a byte range it did not serve (see HttpRangeStreamSource.rangeAnswer). */
 private val rangeAnswer = Regex("status=[0-9]{3} accept_ranges=(absent|bytes|none|other) length=(known|unknown)")
+/** Why a server offered no original stream (see streamRefusal). */
+private val streamRefusalWords = Regex("error=([A-Za-z]{1,40}) sources=([0-9]{1,3}) excluded=([a-z_]{1,32})")
 
 internal class MediaServerLibrary(private val context: () -> Context?, private val streams: () -> LocalStreamServer,
     private val nextId: () -> Int,
@@ -125,6 +127,12 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         val stream: MediaStreamLink, val videoUrl: String)
     private val playback = ConcurrentHashMap<String, Playback>()
     private val captureReaders = ConcurrentHashMap<String, Playback>()
+    /** Films this run has opened: a server that now refuses one is refusing for the moment. */
+    private val opened = object : LinkedHashMap<String, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 32
+    }
+    /** Milliseconds before asking a refusing server again; tests shorten them. */
+    internal var askAgainMs = longArrayOf(1000, 2000)
     @Volatile private var closed = false
     init { instances.add(this) }
     fun playbackState(raw: String) {
@@ -174,6 +182,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                         val client = mediaClient(account, http)
                         when (req.optString("action")) {
                             "home" -> client.home(req)
+                            "home_resume" -> (client as? EmbyClient ?: throw MediaServerFailure("Server query unsupported")).homeResume()
                             "komga_stars" -> (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).syncStars(req)
                             "book_info" -> (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).info(req)
                             "book_refresh" -> JSONObject().put("book",
@@ -283,6 +292,27 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         try { return decoder.decodeRegion(android.graphics.Rect(region.x, region.y, region.x + width, region.y + height), options)
             ?: throw MediaServerFailure("Cover unavailable") } finally { decoder.recycle() }
     }
+    /**
+     * MYXG3UVD, 5BEM9VK6: the film was playing, the viewer turned 2D to 3D on, and asked again a tenth of a
+     * second later the server offered no original stream; four seconds after the player had given up and
+     * reported a stop, it did. So a film that has played, or one refused for too many streams, gives up the
+     * stream it still holds and asks again.
+     */
+    private fun original(account: MediaServerAccount, http: MediaServerHttp, uri: String, scene: String, sourceId: String): MediaStreamLink {
+        reports.awaitStopped(account.id, 500)
+        for ((attempt, wait) in askAgainMs.withIndex()) {
+            try { return mediaClient(account, http).stream(scene, sourceId) } catch (error: MediaServerFailure) {
+                val played = synchronized(opened) { opened.containsKey(uri) }
+                if (error.code != NO_ORIGINAL || closed || !(played || tooManyStreams(error))) throw error
+                runCatching { android.util.Log.i("QuestPlayer", "media_server_original refused attempt=${attempt + 1} ${error.serverDetail.take(120)}") }
+                reports.yieldStream(account.id)
+                reports.awaitStopped(account.id, 2000)
+                Thread.sleep(wait)
+                mediaRequire(!closed, "Request cancelled")
+            }
+        }
+        return mediaClient(account, http).stream(scene, sourceId)
+    }
     fun playable(uri: String, captureReader: Boolean = false): String {
         if (MediaLibraryUri.isPhoto(uri)) return photo(uri)
         val (server, scene, sourceId) = MediaLibraryUri.identity(uri)
@@ -295,7 +325,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             HttpRangeStreamSource(account, serverVideo = true, remoteFailed = {
                 remoteFailure = it; request = "server_original_range"
             }) { http ->
-                mediaClient(account, http).stream(scene, sourceId).also { link ->
+                original(account, http, uri, scene, sourceId).also { link ->
                     request = if (link.remote) "remote_original_range" else "server_original_range"
                     remoteHost = if (link.remote) MediaServerConnectTrace.hostKind(link.url.host) else ""
                     refusal = link.refusal
@@ -309,7 +339,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             val unanswered = !redirected && error.httpStatus == 0 && error.transportError.isNotEmpty()
             // the address answered, but not with a byte range (see [rangeAnswer]).
             val rangeless = error.code == "Server does not support seeking"
-            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered && !rangeless) throw error
+            val refused = if (error.code == NO_ORIGINAL) streamRefusalWords.matchEntire(error.serverDetail) else null
+            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered && !rangeless && refused == null) throw error
             // Only fixed labels and flags leave the account scope in playback diagnostics.
             // A redirect that lands on 404 points at a rewriting proxy or a storage link, not the item.
             val context = JSONObject().put("provider", account.provider).put("request", request)
@@ -317,6 +348,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 .put("explicit_version", sourceId.isNotEmpty())
             if (refusal.isNotEmpty()) context.put("remote_address", refusal)
             if (rangeless && rangeAnswer.matches(error.serverDetail)) context.put("range_answer", error.serverDetail)
+            if (refused != null) context.put("stream_error", refused.groupValues[1])
+                .put("stream_sources", refused.groupValues[2].toInt()).put("stream_excluded", refused.groupValues[3])
             if (redirected) context.put("redirect_host", error.redirectHost)
                 .put("redirect_transport", MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "other" })
                 .put("redirect_exception", error.transportError.take(64))
@@ -346,6 +379,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 leases[url] = server to local
                 val reader = Playback(account, scene, original, url)
                 if (captureReader) captureReaders[url] = reader else playback[uri] = reader
+                synchronized(opened) { opened[uri] = Unit }
                 return url
             }
         } catch (e: Exception) { source.close(); throw e }

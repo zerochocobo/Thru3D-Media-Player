@@ -103,6 +103,7 @@ func _run() -> void:
 		menu.web_browser.windows[1].depth.state = "ready"
 		menu.web_browser.windows[1].refresh()
 	if "--depth-settings" in OS.get_cmdline_user_args():
+		platform.browser.site_data = {}
 		platform.browser.logins = [{"guid": "g1", "site": "example.com", "username": "ann"}]
 		menu.web_browser.next_poll = 0; menu.web_browser.tick()
 		menu.web_browser.windows[1].depth_settings = true
@@ -110,6 +111,49 @@ func _run() -> void:
 	if "--login-save" in OS.get_cmdline_user_args():
 		platform.browser.prompt = {"id": 3, "kind": "login_save", "update": false, "title": "passport.bilibili.com", "message": "user@example.com"}
 		menu.web_browser.next_poll = 0; menu.web_browser.tick(); menu.web_browser.refresh_windows()
+	var extensions := Array(OS.get_cmdline_user_args()).filter(func(item): return item.begins_with("--extension"))
+	if not extensions.is_empty():
+		var samples := [["uBlock Origin", "高效的宽频内容拦截工具，占用很少的处理器和内存", true, "", true, true], ["Video Speed Controller", "用快捷键加速、减速和跳转网页视频", true, "", false, true],
+			["SponsorBlock for YouTube - Skip Sponsorships", "跳过视频中的赞助片段", true, "", true, true], ["Dark Reader", "让每个网站都有深色主题", false, "", false, false],
+			["Old Helper", "", false, "blocked", false, false], ["Sixth", "", true, "", true, true]]
+		platform.browser.extensions = {"ready": true, "ask": {}, "items": [] if "--extension-empty" in extensions else samples.map(func(item):
+			return {"id": item[0], "name": item[0], "version": "1.2", "description": item[1], "enabled": item[2], "blocked": item[3], "action": item[4], "options": item[5], "icon": ""})}
+		if "--extension-ask" in extensions:
+			platform.browser.extensions.ask = {"id": 3, "kind": "install", "name": "uBlock Origin", "origins": ["<all_urls>"], "data": [],
+				"permissions": ["tabs", "privacy", "webNavigation", "webRequest", "storage", "userScripts"]}
+		menu.web_browser.next_poll = 0; menu.web_browser.tick()
+		var extension_host: Node3D = menu.web_browser.windows[1]
+		if not "--extension-ask" in extensions and not "--extension-bar" in extensions: extension_host._activate(menu.web_browser.extensions.TOOL)
+		if "--extension-remove" in extensions: extension_host._activate(menu.web_browser.extensions.TRASH + 1)
+		menu.web_browser.refresh_windows()
+	# A private window: --private-page, --private-start or --private-tabs; the browser home's row: --private-home.
+	var secret := Array(OS.get_cmdline_user_args()).filter(func(item): return item.begins_with("--private-"))
+	if not secret.is_empty():
+		var start: bool = secret[0] == "--private-start"
+		platform.browser.merge({"private": true, "private_windows": true, "extensions": {"ready": true, "items": []}}, true)
+		if start: platform.browser.merge({"url": "about:blank", "title": "", "start_page": true, "loading": false}, true)
+		platform.browser.tab_list = [{"id": 1, "window": 1, "url": platform.browser.url, "title": platform.browser.title, "private": true}, {"id": 2, "window": 1, "url": "about:blank", "title": "", "private": true}]
+		platform.browser.tab_id = 1; platform.browser.erase("windows")
+		menu.web_browser.next_poll = 0; menu.web_browser.tick()
+		if secret[0] == "--private-tabs": menu.web_browser.tabs_open = true
+		menu.web_browser.refresh_windows()
+		if secret[0] == "--private-home": menu.web_browser.close(); menu.refresh()
+	# The panel's history tab, the website data and their questions: --panel-history, --panel-sites, with -ask.
+	var panels := Array(OS.get_cmdline_user_args()).filter(func(item): return item.begins_with("--panel-"))
+	if not panels.is_empty():
+		var browser: RefCounted = menu.web_browser
+		platform.library.history = [["bilibili.com/video/BV1xx411c7mD", "【4K】贝尔法斯特夕阳延时摄影"], ["www.youtube.com/watch?v=1", "Aurora over Lofoten 8K VR180"],
+			["zh.wikipedia.org/wiki/VR", "虚拟现实 - 维基百科"], ["192.168.1.5:8096/web", "Emby"], ["www.bing.com/search?q=vr180", "vr180 - 搜索"], ["example.com/", "Example"]].map(func(item):
+				return {"url": "https://" + item[0], "title": item[1]})
+		platform.browser.site_data = {"state": "ready", "total": 46, "sites": [["bilibili.com", 31, 88_300_000], ["youtube.com", 24, 45_100_000], ["wikipedia.org", 12, 309_859],
+			["192.168.1.5", 0, 2_400_000], ["doubleclick.net", 3, 0], ["bing.com", 9, 12_000]].map(func(item): return {"site": item[0], "cookies": item[1], "bytes": item[2]})}
+		browser.next_poll = 0; browser.saved_poll = 0; browser._saved_raw = ""; browser.tick()
+		var panel_host: Node3D = browser.windows[1]
+		browser.toggle_overlay("sites" if panels[0].contains("sites") else "history")
+		if panels[0] == "--panel-sites-one": panel_host._activate(browser.sites.TRASH + 1)
+		if panels[0] == "--panel-sites-ask": panel_host._activate(browser.sites.ALL)
+		if panels[0] == "--panel-history-ask": panel_host._activate(browser.history.HISTORY_CLEAR)
+		browser.refresh_windows()
 	if "--matte" in OS.get_cmdline_user_args():
 		menu.web_browser.windows[1].depth.matte = true
 		menu.web_browser.windows[1].refresh()
@@ -146,6 +190,9 @@ func _run() -> void:
 	if "--toolbar-preview" in OS.get_cmdline_user_args(): suffix += "-toolbar"
 	if "--resize-hover" in OS.get_cmdline_user_args(): suffix += "-resize-hover"
 	if "--portrait-drag" in OS.get_cmdline_user_args(): suffix += "-portrait-tall" if "--portrait-tall" in OS.get_cmdline_user_args() else "-portrait"
+	if not secret.is_empty(): suffix += secret[0].trim_prefix("-") + ("-modern" if "modern" in OS.get_cmdline_user_args() else "")
+	if not panels.is_empty(): suffix += panels[0].trim_prefix("-") + ("-modern" if "modern" in OS.get_cmdline_user_args() else "")
+	if not extensions.is_empty(): suffix += extensions[0].trim_prefix("-") + ("-modern" if "modern" in OS.get_cmdline_user_args() else "")
 	var code := viewport.get_texture().get_image().save_png(output.path_join("web-browser" + suffix + ".png" if not suffix.is_empty() else "web-browser-tabs.png" if "--tabs" in OS.get_cmdline_user_args() else "web-browser-keyboard.png" if platform.browser.editing else ("web-browser-history.png" if "--history" in OS.get_cmdline_user_args() else "web-browser-controls.png")))
 	print("Browser control preview saved; Android webpage Surface is absent on desktop: %s" % (code == OK))
 	menu.free(); platform.free(); viewport.free()

@@ -169,6 +169,6 @@ Error VideoStreamFFmpegPlayback::load("""),
     ])
     patch(src, "register_types.cpp", [
         ("    ResourceLoader::get_singleton()->remove_resource_format_loader(ffmpeg_loader);",
-         "    pcvr_close_all();\n    ResourceLoader::get_singleton()->remove_resource_format_loader(ffmpeg_loader);"),
+         "    pcvr_close_all();\n    PcvrEars::leave();\n    ResourceLoader::get_singleton()->remove_resource_format_loader(ffmpeg_loader);"),
         ("void uninitialize_ffmpeg_module(", "void pcvr_close_all();\nvoid uninitialize_ffmpeg_module("),
     ])

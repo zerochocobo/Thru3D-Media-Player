@@ -4,6 +4,7 @@ signal xr_failed(reason: String)
 const PcDisplay := preload("res://pcvr/display.gd")
 const KeyRoom := preload("res://pcvr/key_room.gd")
 const LocalFiles := preload("res://pcvr/files.gd")
+const WebSurface := preload("res://pcvr/web_surface.gd")
 var _xr_seen := false
 var _xr_closed := false
 var _pc_mirror_detached := false
@@ -22,6 +23,8 @@ func _eye_buffer_menus() -> bool: return true
 func _co_watch_script() -> GDScript:
 	if not OS.is_debug_build() or not FileAccess.file_exists("res://pcvr/decoder/rooms.gdextension"): return null
 	return super._co_watch_script()
+
+func _create_files() -> Node: return preload("res://pcvr/network.gd").new()
 
 func _create_library_menu() -> Node3D:
 	var library := preload("res://pcvr/library.gd").new()
@@ -109,6 +112,8 @@ func _apply_pc_models() -> void:
 	vision.depth_cpu = depth_cpu
 	vision.matte_size = int(_alpha_profile().get_slice("x",0))
 	vision.matte_interval = ceili(1000.0/clampi(_alpha_fps(),10,60))
+	# Web pages cut people out with the same choices.
+	WebSurface.mask = {"model":next_matte,"cpu":matte_cpu,"size":vision.matte_size,"interval":vision.matte_interval}
 	vision.fill = _depth_render_mode()=="fill"
 	vision.fade = DepthEdgeFade.load_enabled(settings)
 	vision.full_size = DepthFullSize.load_enabled(settings,modern_gpu)
@@ -205,7 +210,7 @@ func _ready() -> void:
 		key_room.prepare(str(settings.get_value("pcvr",KeyRoom.SETTING)))
 	if decoder and ClassDB.class_exists("PcvrStorage"):
 		add_child(preload("res://pcvr/exit_guard.gd").new())
-		files = preload("res://pcvr/network.gd").new()
+		files = _create_files()
 		video.sources = files
 		favorites.platform = files
 		background_audio.importer.platform = files
@@ -226,6 +231,9 @@ func _ready() -> void:
 		airplay_session.platform = files.mirror
 		_sync_airplay_password()
 		photo.cast_source = weakref(files)
+		photo.directory_source = files
+		if scenery: scenery.library.platform = files
+		video_menu.point_pictures.platform = files
 	else:
 		files = LocalFiles.new()
 	add_child(files)
@@ -349,7 +357,7 @@ func _sync_xr() -> void:
 		video.sources.receiver_focus(active)
 		video.sources.mirror.focus(active and not desktop_active)
 		if desktop_active and is_instance_valid(airplay_session): airplay_session.tick()
-		video.sources.pc_web.focus(active)
+		video.sources.pc_windows.focus(active)
 	if not active: _leave_pc_room()
 	video.suspend_for_xr(not active)
 	video.pc_device.user_control = active and not video.cast_token
@@ -407,7 +415,7 @@ func _close_xr(reason: String) -> void:
 	if is_instance_valid(video.sources):
 		video.sources.mirror.enable(false)
 		_remote_focus(false)
-		video.sources.pc_web.close()
+		video.sources.pc_windows.close()
 	_leave_pc_room()
 	video.pc_device.user_control = false
 	if book and book.narration.on: book.narration.stop()

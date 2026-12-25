@@ -269,6 +269,8 @@ T3Stereo *t3_open(const T3Open *request, T3Info *info, char *reason, int capacit
     if (from_disc(s)) {
         av_dict_set_int(&options, "playlist", s->io.playlist < 0 ? -1 : s->io.playlist, 0);
         av_dict_set_int(&options, "flat", s->io.request == T3_DISC_2D, 0);
+        /* Dolby Vision's second layer. The player joins the two (pcvr_fel.h). */
+        av_dict_set_int(&options, "export_fel", s->io.request == T3_DISC_2D, 0);
     }
     ret = avformat_open_input(&s->format, NULL, format, &options);
     av_dict_free(&options);
@@ -282,6 +284,7 @@ T3Stereo *t3_open(const T3Open *request, T3Info *info, char *reason, int capacit
     for (unsigned i = 0; i < s->format->nb_streams; i++) {
         AVStream *st = s->format->streams[i];
         if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || st->disposition & AV_DISPOSITION_ATTACHED_PIC) continue;
+        if (from_disc(s) && st->id == 0x1015) continue; /* the second layer */
         if (s->video < 0) s->video = i;
         videos++;
     }

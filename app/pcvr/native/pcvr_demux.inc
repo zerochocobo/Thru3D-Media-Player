@@ -19,6 +19,9 @@ static double pcvr_packet_ms(const AVPacket *packet, AVRational base, double ori
     return stamp == AV_NOPTS_VALUE ? NAN : stamp * av_q2d(base) * 1000.0 - origin;
 }
 
+// A file beside the film counts from its own start, a page's separate sound from the picture's.
+double VideoDecoder::sound_origin_ms() const { return side_sound() && !sound_file.is_empty() ? side_start_ms : origin_ms(); }
+
 double VideoDecoder::origin_ms() const {
     return !video_stream || video_stream->start_time == AV_NOPTS_VALUE ? 0.0 :
         video_stream->start_time * video_time_base_in_seconds * 1000.0;
@@ -105,7 +108,7 @@ void VideoDecoder::_break_read() {
     if (distant && !remote && demux_thread.joinable()) CancelSynchronousIo(demux_thread.native_handle());
 }
 
-bool VideoDecoder::_demux_seek(double target) {
+bool VideoDecoder::_demux_seek(double target, double back) {
     {
         std::lock_guard<std::mutex> lock(cue_lock);
         cues.clear();
@@ -124,23 +127,123 @@ bool VideoDecoder::_demux_seek(double target) {
         if (index >= 0 && index < dvd_offsets.size() && dvd_offsets[index] >= 0)
             result = av_seek_frame(format_context, -1, dvd_offsets[index], AVSEEK_FLAG_BYTE);
     }
-    if (result < 0 && av_seek_frame(format_context, video_stream->index,
-            (int64_t)(target / video_time_base_in_seconds / 1000.0) +
+    // The time of the very first key picture would find the ones after it.
+    if (!playlist && back > 0.0 && target <= back) result = av_seek_frame(format_context, -1, 0, AVSEEK_FLAG_BYTE);
+    if (playlist) found = part_seek(target, back) || target <= 0;
+    else if (result < 0 && av_seek_frame(format_context, video_stream->index,
+            (int64_t)(std::max(0.0, target - back) / video_time_base_in_seconds / 1000.0) +
             (video_stream->start_time == AV_NOPTS_VALUE ? 0 : video_stream->start_time), AVSEEK_FLAG_BACKWARD) < 0
             && target > 0) found = false;
     seek_side(target);
     return found;
 }
 
+// To the first key picture after the target. False when there is none, or no quick way to know.
+bool VideoDecoder::_demux_ahead(double target) {
+    const int64_t stamp = (int64_t)(target / video_time_base_in_seconds / 1000.0) +
+        (video_stream->start_time == AV_NOPTS_VALUE ? 0 : video_stream->start_time);
+    const String name = format_context->iformat->name;
+    // These know all their key pictures. Asked for one past the last, they would read on to the end.
+    if (name.contains("matroska") || name.contains("mp4") || name.contains("avi")) {
+        if (!avformat_index_get_entries_count(video_stream) || !avformat_index_get_entry_from_timestamp(video_stream, stamp, 0)) return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(cue_lock);
+        cues.clear();
+        cues_dirty = true;
+    }
+    if (format_context->pb) { format_context->pb->error = 0; format_context->pb->eof_reached = 0; }
+    return av_seek_frame(format_context, video_stream->index, stamp, 0) >= 0;
+}
+
+double VideoDecoder::landing() {
+    std::lock_guard<std::mutex> guard(demux.lock);
+    return demux.landed_id == next_seek_id ? demux.landed : NAN;
+}
+
 void VideoDecoder::_demux_run() {
     AVPacket *packet = av_packet_alloc();
     int failures = 0;
     std::chrono::steady_clock::time_point failing{};
+    // What a playlist gave since a jump, until its first picture shows that the place is right.
+    std::vector<std::pair<std::deque<Packet> *, Packet>> early;
+    bool looking = false;
+    int keying = 0; // demux.rough, until its key picture has come
+    int tries = 0;
+    double back = 0.0;
+    // Without an index a file is searched by time, and that stops at any picture. Begin early enough
+    // for a key picture, as much earlier as this film has needed.
+    bool searching = false;
+    double search_back = 1000.0;
+    const auto place = [this, &searching](std::deque<Packet> &queue, const Packet &item) {
+        const bool picture = &queue == &demux.video, sound = &queue == &demux.audio;
+        if (picture && (playlist || searching) && (item.data->flags & AV_PKT_FLAG_KEY) && item.data->pts != AV_NOPTS_VALUE &&
+                item.data->pts * video_time_base_in_seconds * 1000.0 - origin_ms() <= demux.target) {
+            // Of the pictures before the wanted one, those from the last key picture on are enough.
+            for (auto &old : queue) {
+                demux.bytes -= old.data->size;
+                av_packet_free(&old.data);
+            }
+            queue.clear();
+        }
+        demux.bytes += item.data->size;
+        queue.push_back(item);
+        double &head = sound ? demux.audio_head : demux.head;
+        // Stamps far below the last ones start over: files joined end to end.
+        if ((picture || sound) && std::isfinite(item.at)) head = item.at < head - 5000.0 ? item.at : std::max(head, item.at);
+    };
+    const auto settle = [&](bool keep) {
+        for (auto &item : early) {
+            if (keep) place(*item.first, item.second);
+            else av_packet_free(&item.second.data);
+        }
+        early.clear();
+        looking = false;
+    };
     std::unique_lock<std::mutex> guard(demux.lock);
+    // Parts shorter than they say, or without a key picture at their start: look further back. The lock is held.
+    const auto further = [&](double late) {
+        if (++tries > 3) return false;
+        back += parts.empty() ? late + 500.0 : 1000.0 * tries * tries;
+        settle(false);
+        const double target = demux.target;
+        demux.reading = true;
+        guard.unlock();
+        const bool found = _demux_seek(target, back);
+        guard.lock();
+        demux.reading = false;
+        looking = found;
+        demux.failed = !found;
+        return true;
+    };
+    // To the very target after all, when no key picture turned up. The lock is held.
+    const auto exactly = [&]() {
+        settle(false);
+        if (!keying) searching = false; // nor by searching: these pictures are not marked
+        demux.rough = keying = tries = 0;
+        back = searching ? search_back : 0.0;
+        const double target = demux.target, from = back;
+        demux.reading = true;
+        guard.unlock();
+        const bool found = _demux_seek(target, from);
+        guard.lock();
+        demux.reading = false;
+        demux.failed = !found;
+        looking = found && (playlist || searching);
+    };
+    // How far back to go for a key picture when the file ended without one.
+    const auto deeper = [&]() { return searching ? std::array<double, 3>{3000.0, 10000.0, 30000.0}[std::min(tries, 2)] : 0.0; };
     while (!demux.stop) {
         if (demux.pending) {
             const double target = demux.target;
+            const int rough = demux.rough;
+            keying = 0;
+            const String kind = format_context->iformat->name;
+            searching = (kind == "mpegts" || kind == "mpeg") && !playlist && !stereo && !fel &&
+                dvd_offsets.is_empty() && !(remote && remote->live());
+            back = searching ? search_back : 0.0;
             demux.pending = false;
+            settle(false);
             demux.reading = true;
             exhausted = false;
             if (remote) remote->resume();
@@ -148,11 +251,16 @@ void VideoDecoder::_demux_run() {
             failures = 0;
             demux.indexing = distant && !demux.indexed && String(format_context->iformat->name).begins_with("matroska");
             guard.unlock();
-            const bool found = _demux_seek(target);
+            const bool ahead = rough == 2 && _demux_ahead(target);
+            const bool found = ahead || _demux_seek(target, back);
             guard.lock();
             demux.reading = demux.indexing = false;
             demux.indexed = true;
             if (demux.pending) continue;
+            looking = found && (playlist || searching);
+            if (!found || (rough == 2 && !ahead)) demux.rough = 0;
+            keying = demux.rough;
+            tries = 0;
             // The consumer rejects this request on timeout. Never label old video as the new seek.
             demux.failed = !found;
             continue;
@@ -205,13 +313,54 @@ void VideoDecoder::_demux_run() {
                 av_packet_move_ref(own, packet);
                 // The table of streams may grow while the decoder looks at it. Its entries stay.
                 const AVStream *source = sound ? audio_stream : lens ? lens_stream : format_context->streams[own->stream_index];
-                const double at = pcvr_packet_ms(own, source->time_base, origin_ms());
-                demux.bytes += own->size;
+                const double at = pcvr_packet_ms(own, source->time_base, sound ? sound_origin_ms() : origin_ms());
                 auto &queue = sound ? demux.audio : lens ? demux.lens : picture ? demux.video : demux.pictures;
-                queue.push_back({own, demux.failed ? -1 : demux.epoch, at, source});
-                double &head = sound ? demux.audio_head : demux.head;
-                // Stamps far below the last ones start over: files joined end to end.
-                if (!graphic && !lens && std::isfinite(at)) head = at < head - 5000.0 ? at : std::max(head, at);
+                const bool key = own->flags & AV_PKT_FLAG_KEY;
+                if (keying && picture) {
+                    if (!std::isfinite(at) || at > demux.target + 15000.0) {
+                        av_packet_free(&own);
+                        exactly();
+                        continue;
+                    }
+                    if (!key || (keying == 2 && at < demux.target - 250.0)) {
+                        av_packet_free(&own);
+                        continue;
+                    }
+                    if (keying == 1 && at > demux.target + 300.0 && demux.target > 0.0 && further(at - demux.target)) {
+                        av_packet_free(&own);
+                        continue;
+                    }
+                    if (searching && tries) search_back = std::min(back, 12000.0);
+                    // Shown by its own time, which is not the one it is decoded at.
+                    demux.landed = own->pts != AV_NOPTS_VALUE ? own->pts * av_q2d(source->time_base) * 1000.0 - origin_ms() : at;
+                    demux.landed_id = demux.epoch;
+                    keying = 0;
+                    looking = searching = false;
+                } else if (keying) {
+                    if (early.size() < 4000) early.push_back({&queue, Packet{own, demux.epoch, at, source}});
+                    else av_packet_free(&own);
+                    continue;
+                }
+                if (looking && searching && picture) {
+                    if (!key) {
+                        const bool unmarked = at > demux.target + 15000.0;
+                        av_packet_free(&own);
+                        if (unmarked) exactly();
+                        continue;
+                    }
+                    if (tries) search_back = std::min(back, 12000.0);
+                }
+                if (looking && picture && at > demux.target + 300.0 && further(at - demux.target)) {
+                    av_packet_free(&own);
+                    continue;
+                }
+                const Packet item{own, demux.failed ? -1 : demux.epoch, at, source};
+                if (looking && !picture && early.size() < 4000) {
+                    early.push_back({&queue, item});
+                    continue;
+                }
+                settle(true);
+                place(queue, item);
                 // Subtitle pictures nobody takes must not hold the reader up.
                 while (demux.pictures.size() > 4096) {
                     demux.bytes -= demux.pictures.front().data->size;
@@ -223,6 +372,13 @@ void VideoDecoder::_demux_run() {
             continue;
         }
         if (result == AVERROR_EOF) {
+            if (keying == 1 && searching && further(deeper())) continue;
+            if (!keying && looking && further(deeper())) continue;
+            if (keying || (looking && searching)) {
+                exactly();
+                continue;
+            }
+            settle(true);
             demux.eof = true;
             demux.data.notify_one();
             continue;
@@ -243,13 +399,17 @@ void VideoDecoder::_demux_run() {
             // Local damage plays out what was read. A source that went away is reported.
             const bool gone = !distant && video_file.is_valid() && !FileAccess::file_exists(video_file->get_path_absolute());
             if (distant || gone) demux.error = result;
-            else demux.eof = true;
+            else {
+                if (keying) demux.rough = keying = 0;
+                demux.eof = true;
+            }
             demux.data.notify_one();
         } else if (distant) {
             demux.room.wait_for(guard, std::chrono::milliseconds(std::min(250 << std::min(failures, 4), 4000)),
                 [this] { return demux.stop || demux.pending; });
         }
     }
+    settle(false);
     guard.unlock();
     av_packet_free(&packet);
 }
@@ -257,6 +417,11 @@ void VideoDecoder::_demux_run() {
 void VideoDecoder::_demux_request(double target, int64_t id) {
     std::lock_guard<std::mutex> guard(demux.lock);
     demux.clear();
+    // Everything with a second file, a second eye or parts of its own goes to the very place.
+    const int kind = approach_id == id ? approach.exchange(0) : 0;
+    demux.rough = side || playlist || stereo || film || fel || lens_stream || alternating || !dvd_offsets.is_empty() ||
+        !web_playlist.is_empty() || (remote && remote->live()) || target <= 0.0 ? 0 : kind;
+    demux.landed_id = -1;
     demux.epoch = id;
     demux.target = target;
     demux.pending = true;
@@ -318,7 +483,19 @@ bool VideoDecoder::_demux_skip(double shown, double now) {
 
 bool VideoDecoder::_decode_step(AVFrame *frame) {
     bool worked = false;
-    const double now = clock_ms.load();
+    double now = clock_ms.load();
+    {
+        std::lock_guard<std::mutex> guard(demux.lock);
+        if (demux.rough) {
+            if (demux.landed_id != demux.epoch) return false;
+            demux.rough = 0;
+            skip_output_until_time = demux.landed - 1.0;
+            last_decoded_frame_time.set(demux.landed);
+            skipped_at = demux.landed;
+        }
+        // The clock hears of it with its next picture.
+        if (demux.landed_id == demux.epoch && now == demux.target) now = demux.landed;
+    }
     if (has_audio) {
         const double until = now + lead_ms.load() + 700.0;
         for (int i = 0; i < 32; ++i) {

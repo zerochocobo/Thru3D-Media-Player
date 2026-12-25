@@ -52,7 +52,7 @@ static func _reason(facts: Dictionary, source: String) -> String:
 static func message(told: Dictionary) -> String:
 	if told.get("reason")=="network_disc": return "DVD unavailable"
 	if told.get("reason")=="insv_decoder": return "This PC could not decode both lenses of this Insta360 video. Play the .lrv file with the same date and time instead."
-	return PlaybackErrors.message(told)
+	return PlaybackErrors.MESSAGES.get(told.get("reason"),PlaybackErrors.message(told))
 
 ## A disc image read over the network, which holds no Blu-ray the reader could open.
 static func unread_disc(facts: Dictionary, views: int) -> bool:

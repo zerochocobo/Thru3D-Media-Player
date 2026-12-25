@@ -11,6 +11,7 @@ import network
 import demux
 import stereo_hook
 import opening
+import fel_hook
 import insv_hook
 import picture_gl
 
@@ -90,9 +91,7 @@ def main(src):
     }"""),
         ("(frame_timestamp - video_stream->start_time)", "(frame_timestamp - (video_stream->start_time == AV_NOPTS_VALUE ? 0 : video_stream->start_time))"),
         ("(frame_timestamp - audio_stream->start_time) * audio_time_base_in_seconds * 1000.0",
-         """frame_timestamp * audio_time_base_in_seconds * 1000.0 -
-            (video_stream->start_time == AV_NOPTS_VALUE ? 0.0 :
-             video_stream->start_time * video_time_base_in_seconds * 1000.0)"""),
+         "frame_timestamp * audio_time_base_in_seconds * 1000.0 - sound_origin_ms()"),
         ("if (skip_output_until_time > frame_time || skip_current_outputs.is_set()) {\n            continue;\n        }\n\n        Ref<FFmpegFrame> frame;",
          """double span = p_received_frame->duration * video_time_base_in_seconds * 1000.0;
         if (span <= 0 && video_stream->avg_frame_rate.num > 0)
@@ -190,7 +189,73 @@ def main(src):
     demux.apply(src, patch)
     stereo_hook.apply(src, patch)
     opening.apply(src, patch)
+    # The engine takes six channels as L C R Ls Rs LFE. FFmpeg hands them over as L R C LFE Ls Rs, so a
+    # film's voices came from the right ear alone. More than two are folded down here, by name.
+    patch(src, "video_decoder.h", [("    SwrContext *swr_context = nullptr;",
+        "    SwrContext *swr_context = nullptr;\n    mutable std::atomic<int> heard_channels{ 0 };")])
+    sound = (src / "video_decoder.cpp").read_text(encoding="utf-8")
+    start = sound.index("AVFrame *VideoDecoder::_ensure_frame_audio_format(")
+    end = sound.index("void VideoDecoder::seek(", start)
+    patch(src, "video_decoder.cpp", [
+        ("""    // Godot's video resampler accepts mono, stereo, quad, 5.1 and 7.1.
+    switch (const int channels = audio_codec_context->ch_layout.nb_channels) {
+        case 1: case 2: case 4: case 6: case 8:
+            return channels;
+        default:
+            return 2;
+    }""", """    // The engine asks once, when a film starts. It must hold when the sound changes on the way.
+    int count = heard_channels.load();
+    if (!count) {
+        count = audio_codec_context->ch_layout.nb_channels == 1 ? 1 : 2;
+        heard_channels.store(count);
+    }
+    return count;"""),
+        (sound[start:end], """AVFrame *VideoDecoder::_ensure_frame_audio_format(AVFrame *p_frame, AVSampleFormat p_target_audio_format) {
+    const AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO, stereo = AV_CHANNEL_LAYOUT_STEREO;
+    const AVChannelLayout &ears = get_audio_channel_count() == 1 ? mono : stereo;
+    // Uncompressed sound often does not name its channels. The converter names them for itself and
+    // would then take every further packet for a change of input, which left such films silent.
+    const int held = p_frame->ch_layout.nb_channels;
+    if (p_frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&p_frame->ch_layout, held);
+    if (p_frame->format == p_target_audio_format && av_channel_layout_compare(&p_frame->ch_layout, &ears) == 0) {
+        return p_frame;
+    }
+    int result = 0;
+    for (const bool again : { false, true }) {
+        // A broadcast may go from two channels to six and back: start over with what comes now.
+        if (again) swr_free(&swr_context);
+        result = swr_alloc_set_opts2(&swr_context, &ears, p_target_audio_format, audio_codec_context->sample_rate,
+                &p_frame->ch_layout, (AVSampleFormat)p_frame->format, p_frame->sample_rate, 0, nullptr);
+        if (result < 0) break;
+        if (p_frame->ch_layout.order == AV_CHANNEL_ORDER_AMBISONIC && held >= 4 && held <= 64 && !swr_is_initialized(swr_context)) {
+            // Sound around the viewer (W Y Z X ...) has no speakers to go by: listen to the left and to the right.
+            double sides[2 * 64] = { 0.5, 0.5 };
+            sides[held] = 0.5;
+            sides[held + 1] = -0.5;
+            result = swr_set_matrix(swr_context, sides, held);
+            if (result < 0) break;
+        }
+        AVFrame *out_frame = av_frame_alloc();
+        if (!out_frame || av_channel_layout_copy(&out_frame->ch_layout, &ears) < 0) {
+            av_frame_free(&out_frame);
+            return nullptr;
+        }
+        out_frame->format = p_target_audio_format;
+        out_frame->sample_rate = audio_codec_context->sample_rate;
+        out_frame->nb_samples = p_frame->nb_samples;
+        result = av_frame_get_buffer(out_frame, 0);
+        if (result >= 0) result = swr_convert_frame(swr_context, out_frame, p_frame);
+        if (result >= 0) return out_frame;
+        av_frame_free(&out_frame);
+    }
+    UtilityFunctions::print("Failed to convert audio frame:", ffmpeg_get_error_message(result));
+    return nullptr;
+}
+
+"""),
+    ])
     insv_hook.apply(src, patch)
+    fel_hook.apply(src, patch)
     picture_gl.apply(src, patch)
 
 

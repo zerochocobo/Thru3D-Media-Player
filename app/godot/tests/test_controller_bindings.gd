@@ -638,7 +638,7 @@ func combination_media_actions(trigger_first: bool = false) -> void:
 		mover.media_list.emit(mover.requests.size(), JSON.stringify({"source":"file_move","uri":clip.uri,"state":"error","error":"Move failed. Check the folder"}))
 		check(main.quick_media_move.current.is_empty() and main.video_queue.size() == 1 and video.local_uri == clip.uri, "Failed move reopens the same clip")
 		main.controller_bindings.restore_all()
-		main.controller_bindings.assign("turn_180_video", Bindings.bind(hand, "stick_up", Bindings.MODIFIERS), true)
+		main.controller_bindings.assign("turn_180_video", Bindings.bind(hand, "stick_up", Bindings.MODIFIERS), true, true)
 		video.geometry = 3; video._apply_geometry(); video.view_yaw = 0.3
 		main._on_controller_button("trigger_click" if trigger_first else "grip_click", hand)
 		main.pose.origin.x += 0.04; main._update_interface_move()
@@ -1278,7 +1278,7 @@ func runtime() -> void:
 	for id in ["volume_up", "volume_down", "library_video"]:
 		var input: String = {"volume_up": "stick_up", "volume_down": "stick_down", "library_video": "ax_button"}[id]
 		var basic: Array = main.controller_bindings.bindings(id)
-		check(page.holders("right_hand", input).is_empty(), "New video combination starts unassigned: " + id)
+		check(page.holders("right_hand", input) == (["speed_hold"] if id == "volume_up" else []), "New video combination starts unassigned, or with the default hold: " + id)
 		check(pick(main, library, "right_hand", input, id), "Ray configures the right-hand video combination: " + id)
 		check(main.controller_bindings.bindings(id) == basic + [Bindings.bind("right_hand", input, Bindings.MODIFIERS)], "Combination preserves the independent ordinary binding: " + id)
 		check(pick(main, library, "right_hand", input, "__clear") and main.controller_bindings.bindings(id) == basic, "Clearing the video combination preserves ordinary controls: " + id)

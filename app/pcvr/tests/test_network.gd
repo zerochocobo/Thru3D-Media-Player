@@ -16,7 +16,7 @@ func check(ok: bool, reason: String) -> void:
 	push_error(reason)
 
 func receive(id: int, raw: String) -> void:
-	check(not raw.contains("demo-only") and not raw.contains("fixture-token") and not raw.contains("127.0.0.1"),"Credential disclosure")
+	check(not raw.contains("demo-only") and not raw.contains("fixture-token") and (not raw.contains("127.0.0.1") or raw.contains("\"source\":\"dlna\"")),"Credential disclosure")
 	responses[id] = JSON.parse_string(raw)
 
 func wait_result(id: int) -> Dictionary:
@@ -50,22 +50,99 @@ func login(provider: String, password: String) -> String:
 	return ""
 
 func play(uri: String) -> void:
+	# Six seconds long: a slow drive hands over the files beside it only when it would be over.
+	player.loop_enabled = true
 	check(player.open_library(uri,"Sample",{},true),"Open network clip")
 	var until := Time.get_ticks_msec() + 8000
 	while (player._opening or player._candidate) and Time.get_ticks_msec() < until: await process_frame
 	check(player.local_uri == uri and player._desktop_texture != null, "Commit logical identity")
 	if not player._desktop_texture: return
-	check(player.seek_absolute(4300),"Network seek")
+	var due := Time.get_ticks_msec()+6000
+	var beside := func(): return player._captions.tracks.filter(func(t): return t.get("external",false))
+	while (beside.call().is_empty() or player.subtitles.requested_track<=0) and Time.get_ticks_msec()<due: await process_frame
+	var titles: Array = beside.call().map(func(t): return t.title)
+	var film := uri.get_file().uri_decode().get_basename()
+	check(titles==([film+".zh.srt",film+".fr.ass"] if uri.begins_with("cloud://") else ["zh · SRT"] if uri.begins_with("dlna://") else ["Chinese","English"]),"Subtitles beside the film "+str(titles))
+	check(player.subtitles.requested_track>0 and player._captions.loaded(player.subtitles.requested_track),"The first one is on")
+	if titles.size()==2:
+		var second: int = beside.call()[1].id
+		check(player.set_subtitle_track(second),"Another one can be chosen")
+		while not player._captions.loaded(second) and Time.get_ticks_msec()<due and (uri.begins_with("medialib://")): await process_frame
+		check(not uri.begins_with("medialib://") or player.subtitles.requested_track==second and player._captions.loaded(second),"The other one is on")
+	if uri.begins_with("cloud://"):
+		while net._segments.is_empty() and Time.get_ticks_msec()<due: await process_frame
+		check(not net._segments.is_empty(),"Comments beside the film")
+	if not uri.begins_with("dlna://") and not uri.contains("@"): await sound()
+	until = maxi(until,Time.get_ticks_msec()+6000)
+	check(player.seek_absolute(4300,"exact"),"Network seek")
 	while player.control.in_flight and Time.get_ticks_msec() < until: await process_frame
 	check(not player.control.in_flight and absf(player._desktop_texture.get_meta("pcvr_pts_ms",-1) - 4300) < 150,"Seek range PTS")
 	player.close_video()
 	await process_frame
 
+## The sound file a server keeps beside the film takes the place of the film's own.
+func sound() -> void:
+	var others: Array = player._audio_tracks.filter(func(t): return t.get("external",false))
+	check(others.size()==1 and others[0].title.ends_with(".si.mix.m4a"),"Sound beside the film "+str(others))
+	if others.is_empty(): return
+	var due := Time.get_ticks_msec()+8000
+	# The second time the film is opened, the player puts it on by itself.
+	while (player._opening or player._candidate or player._waiting_audio) and Time.get_ticks_msec()<due: await process_frame
+	if player.audio_track_id!=others[0].id:
+		check(player.set_audio_options(others[0].id,100,true),"Accepts it "+str([player.media.state,player.control.in_flight,player._opening]))
+	while player._waiting_audio and Time.get_ticks_msec()<due: await process_frame
+	check(int(player.media.playback.details.audio_track_id)==others[0].id,"Changes over "+str(player.picker_error))
+
+## The picture of one row of a list, asked for as the prefetcher asks.
+func small(uri: String,kind: String) -> Array:
+	var id: int = net.local_thumbnail_request(JSON.stringify({"uri":uri,"kind":kind,"sample_limit":8}))
+	var due := Time.get_ticks_msec()+8000
+	var state: Dictionary = JSON.parse_string(net.local_thumbnail_state(id))
+	while state.state=="reading" and Time.get_ticks_msec()<due:
+		await process_frame
+		state = JSON.parse_string(net.local_thumbnail_state(id))
+	var image := Image.new()
+	var bytes: PackedByteArray = net.local_thumbnail_take(id)
+	return [state,not bytes.is_empty() and image.load_jpg_from_buffer(bytes)==OK]
+
+func house() -> void:
+	var saved := await wait_result(net.media_dlna_save(JSON.stringify({"host":"127.0.0.1","port":port})))
+	var id: String = saved.servers[0].id if saved.get("servers",[]).size()==1 else ""
+	check(not id.is_empty(),"DLNA server")
+	if id.is_empty(): return
+	var list := await wait_result(net.media_dlna_browse(id,"0"))
+	var rows := {}
+	for row in list.get("entries",[]): rows[row.id] = row
+	check(rows.size()==7,"DLNA list "+str(rows.keys()))
+	if rows.size()!=7: return
+	check(str(rows.shown.get("cover","")).ends_with("/cast.png") and not rows.inner.has("cover") and str(rows.clip.get("cover","")).ends_with("/cast.png"),"DLNA covers")
+	check(str(rows.photo.get("thumbnail_uri","")).ends_with("?small") and not rows.plain.has("thumbnail_uri"),"DLNA small pictures")
+	check(rows.book.kind=="book" and rows.book.title=="A story.epub" and rows.song.get("audio_import_title")=="A song.flac","DLNA book and song")
+	check(rows.values().all(func(r): return r.container or r.uri=="dlna://"+id+"/"+r.id),"DLNA identities")
+	var got := await small(rows.plain.uri,"image")
+	check(got[0].state=="ready" and got[1] and got[0].uri==rows.plain.uri,"A picture without a small one")
+	got = await small("dlna://"+id+"/inner","folder")
+	check(got[0].state=="ready" and got[1] and got[0].get("entry",{}).get("id")=="plain","The picture of a DLNA folder")
+	var address := []
+	net.book_source(rows.book.uri,func(reply): address.append(reply.get("source",{}).get("url","")))
+	net.book_source(rows.photo.uri,func(reply): address.append(reply.get("source",{}).get("url","")))
+	var due := Time.get_ticks_msec()+8000
+	while address.size()<2 and Time.get_ticks_msec()<due: await process_frame
+	check(address.any(func(u): return u.ends_with("/house/story.epub")),"A DLNA book opens "+str(address.size()))
+	check(address.any(func(u): return u.ends_with("/cast.png")),"A file told of only in its folder")
+	await play(rows.clip.uri)
+	var pictures := ProjectSettings.globalize_path("user://folder of pictures")
+	DirAccess.make_dir_recursive_absolute(pictures)
+	for name in ["a.png","Poster.png"]: Image.create(320,180,false,Image.FORMAT_RGB8).save_png(pictures.path_join(name))
+	got = await small("file://"+pictures.uri_encode().replace("%2F","/"),"folder")
+	check(got[0].state=="ready" and got[1] and Sources.MediaUri.decode_path(str(got[0].uri).trim_prefix("file://"))==pictures.path_join("Poster.png"),"The picture of a folder of this PC")
+	await wait_result(net.media_dlna_remove(id))
+
 func search(cloud: String,folder: Dictionary) -> void:
 	var path := "/"+cloud+"/sub"
 	check(folder.get("search_scopes")==["current"] and net._public("cloud")[0].search_scopes==["current"],"WebDAV offers a search")
 	var found := await wait_result(net.media_cloud_search(path,"CLIP","current","all","",false))
-	check(found.get("source")=="cloud_search" and found.get("query")=="CLIP" and found.get("entries",[]).size()==1 and found.next_cursor=="","Search one folder")
+	check(found.get("source")=="cloud_search" and found.get("query")=="CLIP" and found.get("entries",[]).size()==2 and found.next_cursor=="","Search one folder")
 	if found.get("entries",[]).size()==1:
 		var row: Dictionary = found.entries[0]
 		check(row.relative_path=="/sub/"+row.title and row.search_path==path,"Where it is")
@@ -80,6 +157,13 @@ func search(cloud: String,folder: Dictionary) -> void:
 	var many := []
 	for i in 60: many.append({"id":path+"/Part %d.mp4"%i,"title":"Part %d.mp4"%i,"container":false,"kind":"video","uri":"cloud://x"})
 	var q := {"path":path,"scope":"current","kind":"video","cursor":"","query":"part"}
+	var beside: Array = ["a.mkv","._a.mkv","._b.mkv"].map(func(n): return {"title":n,"container":false,"kind":"video"})
+	var kept: Array = net.Cloud.dav_matches(beside,"mkv","all").map(func(r): return r.title)
+	kept.sort()
+	check(kept==["._b.mkv","a.mkv"],"What macOS leaves is not found "+str(kept))
+	var hits: Array = ["/x/a.mkv","/x/._a.mkv","/y/._a.mkv"].map(func(at): return {"path":at,"name":at.get_file(),"is_dir":false,"size":5,"id":at,"token":at})
+	var got := net.Cloud.search_page({"path":"/1/x","scope":"all","kind":"all","cursor":"","query":"a"},{"content":hits})
+	check(got.entries.map(func(r): return r.relative_path)==["/x/a.mkv","/y/._a.mkv"],"Nor by a drive's own search "+str(got.entries.map(func(r): return r.relative_path)))
 	var rows := net.Cloud.dav_matches(many,"part","video")
 	var first := net.Cloud.dav_search_page(q,rows,"k",0)
 	check(first.entries.size()==48 and first.next_cursor=="k:48" and first.entries[2].title=="Part 2.mp4","First 48")
@@ -205,6 +289,26 @@ func season(id: String) -> void:
 	if picked.is_empty(): return
 	check(Episodes.ordered(picked[0],rows,true).map(func(row): return row.id)==["e1","e2","e10"],"Season order")
 
+## Original pictures of a media server: every press turns one, and the neighbour was fetched before it.
+func pictures(id: String) -> void:
+	var viewer := preload("res://pcvr/photo.gd").new()
+	root.add_child(viewer)
+	viewer.cast_source = weakref(net)
+	var album: Array[Dictionary] = []
+	for i in 3: album.append({"uri":"medialib://%s/photo/picture%d"%[id,i+1],"title":"Pair","kind":"image"})
+	var settled := func(at: int) -> bool:
+		var end := Time.get_ticks_msec()+8000
+		while (viewer.loading or viewer.index!=at) and viewer.error.is_empty() and Time.get_ticks_msec()<end: await process_frame
+		return viewer.index==at and viewer.error.is_empty() and viewer._texture!=null and viewer._texture.get_width()==320
+	check(viewer.open_image(album[0].uri,album[0].title,album) and await settled.call(0),"Server photo opens "+viewer.error)
+	var end := Time.get_ticks_msec()+8000
+	while not viewer._prefetched.get(1,{}).get("decoded",false) and Time.get_ticks_msec()<end: await process_frame
+	check(viewer._prefetched.get(1,{}).get("result",{}).has("image"),"The next one is prepared")
+	for at in [1,2,1]: check(viewer.navigate(at-viewer.index) and await settled.call(at),"One press turns to photo %d %s"%[at,viewer.error])
+	viewer.close_image()
+	check(viewer._pc_kept.is_empty() and viewer._pc_ahead.is_empty(),"Nothing fetched is left")
+	viewer.queue_free()
+
 func run() -> void:
 	port = OS.get_cmdline_user_args()[0]
 	net.catalog = "user://test-" + net._id() + ".bin"
@@ -268,6 +372,7 @@ func run() -> void:
 		body.action = "cover"
 		var poster := await wait_result(net.media_server_request(JSON.stringify(body)))
 		check(poster.get("picture") is Image and poster.picture.get_width() == 320,"In-memory cover")
+		await pictures(id)
 		for enabled in [true,false]:
 			var star := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"favorite","favorite":enabled},true))))
 			check(star.get("favorite")==enabled,"Server favorite")
@@ -283,6 +388,8 @@ func run() -> void:
 		check(not player._opening and not player._candidate and player.local_uri.is_empty() and net._workers.is_empty(),"Cancelled result cannot reopen")
 		body.action = "remove"
 		await wait_result(net.media_server_request(JSON.stringify(body)))
+	net._cloud.program = preload("res://pcvr/inference.gd").program().get_base_dir().path_join("Thru3D-Cloud.exe")
+	await house()
 	var cloud := await login("webdav","demo-only")
 	check(not cloud.is_empty(),"Missing saved WebDAV account")
 	if not cloud.is_empty():
@@ -296,6 +403,12 @@ func run() -> void:
 			var uri: String = folder.entries[0].uri
 			check(uri.ends_with("clip%20%2B%20%2520.mp4"),"WebDAV name encoding")
 			await play(uri)
+			var odd: Array = folder.entries.filter(func(row): return row.title=='Who? "Me": 1*2.strm')
+			check(odd.size()==1 and player.open_library(odd[0].uri,odd[0].title,{},true),"A name Windows would not allow")
+			var opened := Time.get_ticks_msec()+8000
+			while (player._opening or player._candidate) and Time.get_ticks_msec()<opened: await process_frame
+			check(odd.size()==1 and player.local_uri==odd[0].uri and player._desktop_texture!=null,"The film a .strm of a drive names")
+			player.close_video()
 			var photos: Array = folder.entries.filter(func(row): return row.get("kind")=="image")
 			check(photos.size()==1,"List WebDAV photo")
 			if photos.size()==1:

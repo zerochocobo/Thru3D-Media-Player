@@ -27,6 +27,7 @@ const ControllerPresence := preload("res://scripts/controller_presence.gd")
 const XrFloor := preload("res://scripts/xr_floor.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const YvrVrLayer := preload("res://scripts/yvr_vr_layer.gd")
+const LayerRoute := preload("res://scripts/layer_route.gd")
 const WebBrowserPage := preload("res://scripts/web_browser_page.gd")
 const InputVisuals := preload("res://scripts/input_visuals.gd")
 const ControllerDiagnostics := preload("res://scripts/controller_diagnostics.gd")
@@ -87,6 +88,8 @@ const FpsOverlay := preload("res://scripts/fps_overlay.gd")
 const PlaybackStatusOverlay := preload("res://scripts/playback_status_overlay.gd")
 const SeekFeedback := preload("res://scripts/seek_feedback.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const SpeedHold := preload("res://scripts/speed_hold.gd")
+const SkipRange := preload("res://scripts/skip_range.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekOverlay := preload("res://scripts/seek_overlay.gd")
@@ -360,6 +363,7 @@ var seek_overlay: Node3D
 var immersive_adjustment_overlay: Node3D
 var picture_center_guide: Node3D
 var seek_feedback := SeekFeedback.new()
+var speed_hold := SpeedHold.new()
 var stick_controls := StickControls.new()
 const ImmersiveAdjustments := preload("res://scripts/immersive_adjustments.gd")
 var immersive_sticks := ImmersiveAdjustments.new()
@@ -677,6 +681,7 @@ func _ready() -> void:
 	video.history_enabled = Privacy.mode != Privacy.NONE
 	_restore_seek_settings()
 	_restore_playback_speed()
+	_restore_skip_range()
 	video.auto_passthrough_from_filename = bool(settings.get_value("alpha", "auto_from_filename", true))
 	# The chosen Alpha model size, warmed now so Alpha starts without the first-use compile.
 	video.select_profile(_alpha_profile())
@@ -775,6 +780,7 @@ func _ready() -> void:
 	if video.video_layer:
 		video.video_layer.supersampling = Quality.load_supersampling(settings, low_end_gpu)
 		video.video_layer.yvr_trial.configure(settings, settings_path, video.platform)
+	LayerRoute.apply(LayerRoute.load_choice(settings))
 	display.set_foveation(int(settings.get_value("video", "foveation", 0)))
 	ui_prefs.toolbar_changed.connect(_save_toolbar)
 	recent_menu = _create_library_menu()
@@ -1706,6 +1712,7 @@ func _setup_model_viewer() -> void:
 	model_viewer.head_provider = _head_pose
 	model_viewer.floor_provider = _model_viewer_floor
 	model_viewer.ray_provider = _ray
+	model_viewer.opening.connect(_on_model_viewer_opening)
 	model_viewer.closed.connect(_on_model_viewer_closed)
 	model_viewer.model_shown.connect(_on_model_shown)
 	recent_menu.recent_model_chosen.connect(func(row: Dictionary) -> void:
@@ -1766,14 +1773,18 @@ func _open_model_viewer(row: Dictionary, list: Array, from: String) -> void:
 		scene_decor.set_decorating(false)
 		scene_decor.let_go()
 	prop_hands.cancel()
-	if not model_viewer.active: _model_viewer_eye_y = null
 	model_viewer.open(row, list, from)
-	scene_props = model_viewer.props
-	prop_hands.props = scene_props
-	_update_background()
 	_place_menu(model_viewer_bar, true)
 	model_viewer_bar.refresh()
 	Log.record("model_viewer", {"stage": "open", "from": from, "listed": list.size()})
+
+func _on_model_viewer_opening() -> void:
+	scene_props = model_viewer.props
+	prop_hands.props = scene_props
+	_model_viewer_eye_y = null
+	# Hiding the cinema restores the XR origin. Generated models read the head and
+	# cache the floor synchronously inside open(), before it returns to the caller.
+	_update_background()
 
 func _open_photo_splat(model: Dictionary) -> void:
 	if not photo_active or not model_viewer or model_viewer.active or _vr_passthrough_active(): return
@@ -2040,8 +2051,10 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if action == "trigger_click" and first_press and _cinema_interaction_owns() and not _cinema_input_blocked() and not _chord_held(hand):
 		if _trigger_move_press(hand):
 			_controller_consumed[hand + "/" + action] = true; return "handled.trigger_move"
-		_move_host().suspend(); _show_player_menu()
-		_controller_consumed[hand + "/" + action] = true; return "handled.cinema_menu"
+		# It may also be the second key of the default combination: then the controls wait for its release.
+		if not controller_bindings.down[hand].has("grip_click") or not _stock_combination(hand):
+			_move_host().suspend(); _show_player_menu()
+			_controller_consumed[hand + "/" + action] = true; return "handled.cinema_menu"
 	if action == "grip_click" and first_press and _decor_grip(hand):
 		_grip_tap.erase(hand)
 		_controller_consumed[hand + "/" + action] = true; return "handled.scene_prop_grab"
@@ -2104,7 +2117,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		quick_media_move.shortcut(id)
 		return "routed.shortcut:" + id
 	if not first_press and id in ["recenter_head", "turn_180_video", "turn_180_photo", "previous_video", "next_video", "photo_previous", "photo_next",
-			"mirror_video", "mirror_immersive", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward", "add_bookmark"]: return "ignored.duplicate_press"
+			"mirror_video", "mirror_immersive", "mirror_photo", "photo_rotate_left", "photo_rotate_right", "capture_screenshot", "frame_back", "frame_forward", "add_bookmark", SpeedHold.ACTION]: return "ignored.duplicate_press"
 	if photo_active and photo.inspect and (action == "trigger_click" or not _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
 	var menu := _active_menu()
@@ -2275,8 +2288,13 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 		if not still_seek and (menu != player_menu or photo_active or not player_menu.allows_playback_sticks()): return "menu_owns_playback"
 		if id.begins_with("drag_"): return "menu_owns_drag"
 		if not chord and id in ["library_video", "library_photo", "reset_video", "reset_photo", "projection_video", "projection_photo", "inspect"]: return "menu_reserves_button"
+	return _shortcut_unavailable(id)
+
+## What the media on show says about a shortcut, whether a key or a button of the bar asks for it.
+func _shortcut_unavailable(id: String) -> String:
 	if id == "play": return "" if video != null and video.cast_allows("play") and not video.local_uri.is_empty() and video.media.accepts(video.media.session_id) else "no_active_video"
 	if id == "add_bookmark": return "" if _bookmark_shortcut_allowed() else "bookmark_unavailable"
+	if id == SpeedHold.ACTION: return "" if not photo_active and SpeedHold.available(video) else "speed_unavailable"
 	if id in ["turn_180_video", "turn_180_photo"]:
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
 	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
@@ -2300,6 +2318,9 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 		"add_bookmark":
 			if _bookmark_shortcut_allowed(): _on_bookmark_request("add", "", video.bookmark_scope())
 			return
+		SpeedHold.ACTION:
+			# A pushed stick comes back here every frame; only its first arrival starts anything.
+			if not _hold_speed(hand): return
 		"library_video", "library_photo": _show_recent_menu()
 		"reset_video", "reset_photo": _reset_picture()
 		"recenter_head":
@@ -2372,9 +2393,61 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 	if player_menu and player_menu.visible and not photo_active:
 		_menu_touched_ms = Time.get_ticks_msec(); player_menu.refresh_values()
 
+func _hold_speed(hand: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if speed_hold.active():
+		speed_hold.refresh(hand, now)
+		return false
+	if photo_active: return false
+	var held := SpeedHold.held_inputs(controller_bindings.bindings(SpeedHold.ACTION), hand, controller_bindings.down[hand])
+	return speed_hold.begin(video, hand, held, SpeedHold.load_rate(settings), now)
+
+## The combination the player comes with starts only when its stick is pushed, so until then this hand's
+## grip and trigger do what they always did. A picture the grip was moving stays where it is.
+func _process_stock_combination(left: Vector2, right: Vector2) -> bool:
+	for hand in ControllerBindings.HANDS:
+		var both: bool = ControllerBindings.MODIFIERS.all(func(mod): return controller_bindings.down[hand].has(mod))
+		if not speed_hold.pushed(hand, left if hand == "left_hand" else right, both and _stock_combination(hand)): continue
+		if speed_hold.active(): speed_hold.refresh(hand, Time.get_ticks_msec())
+		elif not _hold_speed(hand): continue
+		else:
+			_finish_interface_move()
+			if _video_control_tap.get("hand", "") == hand:
+				_video_control_tap.clear(); _controller_consumed[hand + "/trigger_click"] = true
+		# Whatever the sticks do next, they come back to the centre first.
+		stick_controls.suspend(); immersive_sticks.suspend()
+		if _cinema_interaction_owns():
+			_suspend_cinema_move_stick(); _move_host().suspend()
+		_stick_diagnostic_routes[hand] = "routed.shortcut:" + SpeedHold.ACTION
+		return true
+	return false
+
+## This hand still has the default combination and the film can take it now.
+func _stock_combination(hand: String) -> bool:
+	return not _debug_sticks.has(hand) and _grab.is_empty() and _controller_context() != "web" and not photo_active \
+		and controller_bindings.bindings(SpeedHold.ACTION).any(func(value): return value.hand == hand and controller_bindings.is_stock(SpeedHold.ACTION, value)) \
+		and _shortcut_allowed(SpeedHold.ACTION, true, hand)
+
+func _tick_speed_hold() -> void:
+	if not speed_hold.active(): return
+	if photo_active or not _input_focused(): speed_hold.finish(video)
+	else: speed_hold.tick(video, controller_bindings.down[speed_hold.hand], Time.get_ticks_msec())
+	if not speed_hold.active() and player_menu and player_menu.visible and not photo_active: player_menu.refresh_values()
+
 func _bookmark_shortcut_allowed() -> bool:
 	return not photo_active and video != null and video.cast_token <= 0 and player_menu != null and player_menu._seek_hand.is_empty() \
 		and seek_feedback.phase not in ["preview", "waiting"] and not video.bookmark_snapshot().is_empty()
+
+## A button of the modern bar runs the controller shortcut of its name, under the same conditions.
+func _bar_shortcut(id: String) -> void:
+	if not _has_open_media() or photo_active != (controller_bindings.definition(id).get("scope", "") == "photo"): return
+	if id == "reset_video" and not _can_reset_picture(): return
+	if _shortcut_unavailable(id).is_empty(): _execute_shortcut(id, "")
+
+## A hall keeps a flat film on its own screen: _reset_picture leaves that one alone.
+func _can_reset_picture() -> bool:
+	return _free_picture_active() or _cabin_picture_active() or _cottage_picture_active() \
+		or not _cinema_video_locked() or video.geometry != Geometry.Geometry.FLAT
 
 ## The camera button's own conditions.
 func _screenshot_shortcut_allowed() -> bool:
@@ -3199,6 +3272,9 @@ var subtitle_tasks: RefCounted
 func _process(delta: float) -> void:
 	var _ft_all := FrameTimer.start()
 	_process_main(delta)
+	# After every path the frame can take: a release those paths swallow still ends the hold.
+	if speed_hold.active(): _tick_speed_hold()
+	if video and player_menu: video.skip_range.editing = player_menu.visible and player_menu.setting_skip_range()
 	FrameTimer.stop("main.process_total", _ft_all)
 
 ## Headset off or a system menu: the scene neither follows that pose nor takes it for a jump.
@@ -3448,7 +3524,7 @@ func _sync_display_policy() -> void:
 	var refresh_now: float = display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
 	var scenery := _active_background()
 	display.set_scale_allowed(not protect_bar and not (playing and video != null and not video.video_layer_shown) and not (photo_active and photo != null and not photo.layer_shown)
-		and not (pc_desktop != null and pc_desktop.active and pc_desktop.screen.eye_buffer_shown()))
+		and not (pc_desktop != null and pc_desktop.active and pc_desktop.screen.eye_buffer_shown()) and not WebBrowserPage.on_screen(Time.get_ticks_msec()))
 	display.set_scene_key("%d/%s/%s" % [scenery.get_instance_id(), scenery.choice, scenery.custom_path] if scenery else "")
 	display.note_frame(Time.get_ticks_usec(), refresh_now, display.session_state == "session_focussed" and not (shader_warmup and shader_warmup.busy()))
 	_sample_playback_diagnostics(playing and video.media.state == "playing")
@@ -3481,6 +3557,7 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"vo_drops": str(details.get("vo_frame_drop_count", "")).to_int(),
 		"vo_late": str(details.get("vo_delayed_frame_count", "")).to_int(),
 		"avsync": str(details.get("avsync_seconds", "")), "cache": str(details.get("paused_for_cache", "")) in ["yes", "true"],
+		"decoder": video.media.decoder, "framedrop": str(details.get("framedrop", "")),
 		"container_fps": str(details.get("container_fps", "")), "seek_serial": video.server_playback.seek_serial,
 		"path": "L" if video.video_layer_shown else "E:" + video.layer_block_reason(),
 		"menu": "" if menu == null else "player" if menu == player_menu else "library" if recent_menu and recent_menu.visible else "other",
@@ -3625,6 +3702,9 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 	if menu:
 		_update_menu_pointer("left_hand")
 		_update_menu_pointer("right_hand")
+	if _process_stock_combination(left, right):
+		if menu: _update_controls_visibility(menu)
+		return "routed.shortcut:" + SpeedHold.ACTION
 	if _process_immersive_sticks(left, right, delta):
 		stick_controls.suspend()
 		return "routed.immersive_adjustment"
@@ -3829,7 +3909,7 @@ func _update_controls_visibility(menu: Node3D) -> void:
 	if menu.inviting():
 		_menu_touched_ms = now
 		return
-	if menu is PlayerHost and menu.tools_open():
+	if (menu is PlayerHost or menu is PhotoHost) and menu.tools_open():
 		_menu_touched_ms = now
 		return
 	# A ray resting on the seek bar is reading the still or chapter shown for that spot.
@@ -3928,6 +4008,9 @@ func _sync_controller_takeover() -> void:
 			gaze_pinch.observe(hand, sample, event, pointer, null)
 			_cancel_pointer(hand)
 
+# Only the isolated, unattended Gaussian benchmark sets this flag.
+var _bench_ignore_hands := false
+
 func _update_hand_input(delta: float) -> void:
 	PointerRay.hand_starts.clear()
 	var space_hand := gaze_pinch.space_pro and gaze_pinch.paused
@@ -3957,7 +4040,7 @@ func _update_hand_input(delta: float) -> void:
 		var hand_pose: Variant = null
 		var reference_position: Variant = null
 		var palm := {}
-		if _input_focused() and not controller_presence.blocks_hand_route(hand):
+		if not _bench_ignore_hands and _input_focused() and not controller_presence.blocks_hand_route(hand):
 			var tracker := _hand_tracker(hand)
 			if HandPointer.is_optical(tracker) and xr_camera and xr_origin and _head_tracked():
 				var space := xr_origin.global_transform * XRServer.get_reference_frame()
@@ -5988,6 +6071,11 @@ func _on_file_renamed(old_uri: String, new_uri: String, title: String) -> void:
 				if str(item.get("uri", "")) == from and int(item.get("size", -1)) >= 0: size = int(item.size); break
 			mappings.append({"old":from, "new":str(move.get("new_uri", new_uri.get_base_dir() + "/" + str(move.to).uri_encode())), "title":str(move.to), "size":size})
 	for item in mappings: _relocate_file_records(item.old, item.new, item.title, item.size)
+	if target.get("folder", false):
+		# Nothing in it needs to have been played: its own setting goes by the folder alone.
+		video.skip_range.memory.move_folder(old_uri.trim_suffix("/") + "/-", new_uri.trim_suffix("/") + "/-")
+		for item in mappings: video.skip_range.memory.move_folder(item.old, item.new)
+		if not video.skip_range.memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	_update_thumbnail_protection()
 
 func _relocate_file_records(old_uri: String, new_uri: String, title: String, size: int) -> void:
@@ -6145,7 +6233,7 @@ func _on_video_completed() -> void:
 	if recent_menu and recent_menu.web_browser.has_playback_return(video.local_uri):
 		_return_to_web_video.call_deferred(false, video.local_uri); return
 	if cast_session.token > 0: return
-	if photo_active or playback_mode not in ["sequence", "repeat_all", "shuffle"]: return
+	if photo_active or playback_mode not in ["sequence", "repeat_all", "shuffle"]: video.skip_range.hold(); return
 	_advance_completed_video.call_deferred(video.local_uri, video.media.session_id, video.control.sequence)
 
 func _advance_completed_video(uri: String, session: int, sequence: int) -> void:
@@ -6155,7 +6243,7 @@ func _advance_completed_video(uri: String, session: int, sequence: int) -> void:
 	if (menu and _menu_captured(menu)) or not _grab.is_empty() or not interface_move.capture.is_empty():
 		_pending_video_end = {"uri": uri, "session": session, "sequence": sequence}; return
 	_pending_video_end.clear()
-	_advance_video_queue(true)
+	if not _advance_video_queue(true): video.skip_range.hold()
 
 func _wait_for_season(direction: int, automatic: bool) -> bool:
 	if not video_queue_pages.context.has("episode") or not video_directory or not video_directory.loading: return false
@@ -6163,23 +6251,27 @@ func _wait_for_season(direction: int, automatic: bool) -> bool:
 		"automatic":automatic, "season_direction":direction, "page_context":video_queue_pages.context.duplicate(true)}
 	return true
 
-func _advance_video_queue(automatic: bool) -> void:
-	if _vr_passthrough_active(): return
-	if not _video_queue_wait.is_empty() or photo_active or video.local_uri.is_empty(): return
-	if _video_directory_reorder and video_directory and video_directory.loading: return
-	if not video_queue.any(func(row): return row.uri == video.local_uri): return
+## False when no other film follows this one.
+func _advance_video_queue(automatic: bool) -> bool:
+	if _vr_passthrough_active(): return false
+	if not _video_queue_wait.is_empty(): return true
+	if photo_active or video.local_uri.is_empty(): return false
+	if _video_directory_reorder and video_directory and video_directory.loading: return false
+	if not video_queue.any(func(row): return row.uri == video.local_uri): return false
 	if playback_mode == "shuffle":
 		if not _wait_for_season(1, automatic): _advance_shuffled_video(automatic)
-		return
+		return true
 	var item := _adjacent_video(1)
-	if not item.is_empty(): _open_queued_video(item, automatic); return
-	if _wait_for_season(1, automatic): return
+	if not item.is_empty(): _open_queued_video(item, automatic); return true
+	if _wait_for_season(1, automatic): return true
 	var repeat_list := playback_mode == "repeat_all"
 	if video_queue_pages.has_more() or (repeat_list and video_queue_pages.needs_first_page()):
 		_video_queue_wait = {"uri": video.local_uri, "session": video.media.session_id, "sequence": video.control.sequence, "automatic": automatic, "page_context": video_queue_pages.context.duplicate(true)}
 		video_queue_pages.start(not video_queue_pages.has_more())
-	elif repeat_list and not video_queue.is_empty() and video_queue.any(func(row): return row.uri == video.local_uri):
-		_open_queued_video(video_queue[0], automatic)
+		return true
+	if not repeat_list: return false
+	_open_queued_video(video_queue[0], automatic)
+	return true
 
 func _reset_video_shuffle() -> void:
 	_video_shuffle_seen.clear(); _video_shuffle_history.clear()
@@ -6230,9 +6322,11 @@ func _on_video_queue_page(items: Array[Dictionary], restart: bool) -> void:
 	elif playback_mode == "repeat_all" and not video_queue.is_empty():
 		if video_queue_pages.needs_first_page(): _advance_video_queue(automatic)
 		else: _open_queued_video(video_queue[0], automatic)
+	else: video.skip_range.hold()
 
 func _on_video_queue_failed(message: String) -> void:
 	_video_queue_wait.clear()
+	video.skip_range.hold()
 	video.picker_error = message
 	video.changed.emit()
 	_on_video_playback_failed()
@@ -6263,7 +6357,8 @@ func _tick_photo_autoplay(delta: float) -> void:
 	if menu:
 		blocked = blocked or menu != photo_menu or photo_menu.section != 0 or not photo_menu._adjustment.is_empty() \
 			or photo_menu._gallery_open or photo_menu._layout_open or photo_menu._mode_open \
-			or photo_menu._depth_open or photo_menu.online.opened or photo_menu.has_pointer_capture()
+			or photo_menu._depth_open or photo_menu.online.opened or photo_menu.has_pointer_capture() \
+			or (photo_menu is PhotoHost and photo_menu.tools_open())
 	photo.autoplay.tick(photo, delta, blocked)
 
 func _set_grip_rotation(value: Variant) -> void:
@@ -6431,6 +6526,7 @@ func _update_photo_inspect() -> void:
 		photo.update_inspect_pointer(ray[0], ray[1], _inspect_hand, bool(_head_rays.get(_inspect_hand, false)))
 
 func _on_photo_action(operation: String) -> void:
+	if operation.begins_with("shortcut_"): _bar_shortcut(operation.trim_prefix("shortcut_")); return
 	if operation == "photo_autoplay": photo.toggle_autoplay(); return
 	if operation == "comic_toggle":
 		photo.comic.set_enabled(not photo.comic.enabled); photo.comic.preferences.save(settings); settings.save(settings_path); photo_menu.refresh(); return
@@ -7290,6 +7386,7 @@ func _diagnostic_header() -> String:
 		"render_scale": display.render_scale, "refresh_cap": _refresh_cap(xr.get("refresh_rates", [])), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "ui_language": I18n.language, "system_locale": OS.get_locale(), "xr": xr, "ui_layout": ui_prefs.diagnostics(_active_menu()),
+		LayerRoute.KEY: "eye_buffer" if LayerRoute.eye_buffer else "layers",
 		"controller_input": _controller_input_report(), "hand_gestures": hand_gestures.snapshot(), "hand_trial": hand_trial.snapshot(), "gaze_pinch": gaze_pinch.snapshot()}
 	if scene_import:
 		var scene: Dictionary = scene_import.diagnostic()
@@ -7409,6 +7506,17 @@ func _restore_playback_speed() -> void:
 	video.preferred_playback_speed = float(saved) if valid else 1.0
 	video.playback_speed = video.preferred_playback_speed
 
+## The lengths last set, offered to a folder that has none of its own.
+func _restore_skip_range() -> void:
+	var longest: int = video.skip_range.LONGEST_S
+	video.skip_range.last = Vector2i(clampi(int(settings.get_value("video", "skip_intro_seconds", 0)), 0, longest),
+		clampi(int(settings.get_value("video", "skip_outro_seconds", 0)), 0, longest)) * 1000
+
+func _save_skip_range() -> void:
+	if not video.skip_range.commit(): Log.record("skip_range_save_failed", {"error": video.skip_range.memory.last_error})
+	settings.set_value("video", "skip_intro_seconds", video.skip_range.last.x / 1000)
+	settings.set_value("video", "skip_outro_seconds", video.skip_range.last.y / 1000)
+
 ## The scene menu polls on the XR thread. Keep its settings independent of
 ## speech, subtitle jobs, model readiness and display capability queries.
 func _scenery_settings() -> Dictionary:
@@ -7453,6 +7561,8 @@ func _library_settings() -> Dictionary:
 		QiyuController.SHARP_KEY: QiyuController.sharp_wanted(settings),
 		"yvr_vr_layer_supported": video.video_layer != null and YvrVrLayer.supported(video.platform),
 		"yvr_vr_layer": video.video_layer.yvr_trial.mode if video.video_layer else 0,
+		LayerRoute.KEY: LayerRoute.EYE_BUFFER if LayerRoute.eye_buffer else LayerRoute.LAYERS,
+		"layer_route_supported": video.video_layer != null and video.video_layer.offered(),
 		"yvr_vr_layer_refused": video.video_layer != null and video.video_layer.yvr_trial.state == "refused",
 		"bar_transparency": float(settings.get_value("ui", "bar_transparency", 14.0)),
 		"library_backdrop": str(settings.get_value("ui", "library_backdrop", "slideshow")),
@@ -7482,6 +7592,7 @@ func _library_settings() -> Dictionary:
 		"subtitle_auto_load": video.subtitle_auto_load,
 		"hdr_to_sdr": video.hdr_to_sdr_mode(),
 		SeekStep.KEY: SeekStep.seconds(settings),
+		SpeedHold.KEY: SpeedHold.load_rate(settings),
 		"scene_body_height": scene_import.body_height if scene_import != null else 0.0,
 		"depth_render": _depth_render_mode(),
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
@@ -7783,6 +7894,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			settings.set_value("video", SeekStep.KEY, value)
 			settings.save(settings_path)
 			if recent_menu: recent_menu.refresh()
+		SpeedHold.KEY:
+			settings.set_value("video", SpeedHold.KEY, SpeedHold.normalize(value))
+			settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
 		"depth_text_protection":
 			# Temporarily unavailable for this release; retain the stored preference for later.
 			video.set_text_protection(false)
@@ -7928,6 +8043,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			settings.save(settings_path)
 		"yvr_vr_layer": # YvrVrLayer.KEY
 			if video.video_layer: video.video_layer.choose_vr_layer(int(value))
+		"layer_route": # LayerRoute.KEY, applies at once
+			video.set_layer_route(int(value))
+			settings.set_value("video", LayerRoute.KEY, LayerRoute.EYE_BUFFER if LayerRoute.eye_buffer else LayerRoute.LAYERS)
+			settings.save(settings_path)
 		"refresh_cap":
 			if Quality.REFRESH_CAPS.has(int(value)):
 				settings.set_value("video", "refresh_cap", int(value))
@@ -8232,6 +8351,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 func _on_menu_action(operation: String) -> void:
 	if screen_edit_lock.guard(operation): return
 	if _vr_passthrough_active(): return
+	if operation.begins_with("shortcut_"): _bar_shortcut(operation.trim_prefix("shortcut_")); return
 	if operation.begins_with("pip_focus_") and video and not photo_active:
 		video.pip.focus(operation.trim_prefix("pip_focus_").to_int()); return
 	if operation.begins_with("pip_slot_") and video and not photo_active:
@@ -8351,6 +8471,13 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if key in ["cabin_screen_distance", "cabin_screen_reset"]:
 		if _cabin_picture_active(): _change_cabin_screen(key, value)
 		return
+	if key in [SkipRange.SWITCH, SkipRange.HERE]:
+		if photo_active or not video or not video.skip_range.available(): return
+		if key == SkipRange.SWITCH: video.skip_range.set_enabled(bool(value))
+		elif not video.skip_range.take_here(str(value)): return
+		_save_skip_range(); settings.save(settings_path)
+		video.changed.emit()
+		return
 	if key == "chroma_preset":
 		if not photo_active and video: video.set_chroma_preset(str(value))
 		return
@@ -8363,13 +8490,19 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		if not photo_active and video: video.set_video_aspect_lock(bool(value))
 		return
 	if screen_edit_lock.guard(key): return
-	if key in ["picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
+	if key in ["picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
 			"picture_mono", "picture_mono_style", "picture_mono_grain"]:
 		if photo_active or not video: return
 		if not _picture_controls_current(): return
-		if key in ["picture_interpolation", "picture_quality"]:
+		if key == "picture_perspective" and bool(value):
+			# The active layer or its effects may have changed since the row was drawn.
+			if not video.picture_quality_available() or not video.picture_perspective_blocker().is_empty(): return
+			if not video.picture_quality: _next_interpolation_sample = 0
+		if key in ["picture_denoise", "picture_upscale", "picture_interpolation"] and bool(value) \
+				and video.picture_quality and video.picture_perspective and video.picture_perspective_blocker().is_empty(): return
+		if key in ["picture_interpolation", "picture_interpolation_limit", "picture_quality"]:
 			_next_interpolation_sample = 0
-			if not bool(value): interpolation_feedback.update({}, Time.get_ticks_msec())
+			if key == "picture_interpolation_limit" or not bool(value): interpolation_feedback.update({}, Time.get_ticks_msec())
 		if key == "picture_interpolation" and bool(value): video.retry_interpolation()
 		if key == "picture_upscale" and int(value) > 0: video.retry_upscale()
 		video.preview_picture(key, value)
@@ -8763,6 +8896,7 @@ func _menu_state() -> Dictionary:
 		"video_aspect_preset": video.video_aspect_preset, "video_aspect_factor": video.video_aspect_factor,
 		"video_aspect_locked": video.video_aspect_locked,
 		"black_bars": video.trim_menu_state() if not photo_active else {},
+		"skip_range": video.skip_range.snapshot(), "skip_intro": video.skip_range.intro_ms / 1000, "skip_outro": video.skip_range.outro_ms / 1000,
 		"alpha_fps": _alpha_fps(), "alpha_fps_default": _alpha_fps_default(), "alpha_feather": _alpha_edge_value("alpha_feather"), "alpha_shrink": _alpha_edge_value("alpha_shrink"), "alpha_mask_blend": _alpha_mask_blend(),
 		"alpha_keep_background": _alpha_keep_background(),
 		"show_status_info": bool(settings.get_value("ui", "show_status_info", true)),
@@ -8790,6 +8924,8 @@ func _menu_state() -> Dictionary:
 		"picture_upscale_blocker": video.picture_upscale_blocker(),
 		"picture_denoise": video.picture_denoise,
 		"picture_interpolation": video.picture_interpolation, "picture_interpolation_blocker": video.picture_interpolation_blocker(),
+		"picture_interpolation_limit": video.picture_interpolation_limit,
+		"picture_perspective": video.picture_perspective, "picture_perspective_blocker": video.picture_perspective_blocker(),
 		"interpolation_caption": interpolation_feedback.caption(),
 		"picture_anime4k": video.picture_anime4k, "picture_anime4k_mode": video.picture_anime4k_mode, "picture_anime4k_tier": video.picture_anime4k_tier,
 		"picture_anime4k_blocker": video.picture_anime4k_blocker(), "picture_anime4k_tiers": video.anime4k_tiers(),
@@ -8854,6 +8990,9 @@ func _menu_state() -> Dictionary:
 	result["depth_text_protection"] = false
 	result["watch_enabled"] = bool(settings.get_value("watch", "enabled", true))
 	result["capture"] = video.captures.snapshot()
+	if ui_prefs.modern():
+		result["bar_shortcuts"] = {"frame": video.frame_step.available(), "rotate": _quarter_turn_allowed(), "reset": _can_reset_picture(),
+			SeekStep.KEY: SeekStep.seconds(settings)}
 	result["pip_count"] = video.pip.windows.size()
 	result["pip_slots"] = video.pip.windows.keys()
 	result["pip_available"] = video.pip_available()
@@ -11660,6 +11799,9 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 		if photo_active: return
 		video.set_playback_speed(float(value))
 		return
+	elif key in [SkipRange.INTRO, SkipRange.OUTRO]:
+		if not photo_active and video.skip_range.available(): video.skip_range.set_length(key, float(value))
+		return
 	elif key == "alpha_fps":
 		_apply_alpha_fps(value)
 		return
@@ -11717,6 +11859,7 @@ func _commit_picture_adjustment() -> void:
 func _save_playback_adjustments() -> void:
 	video.commit_stereo_view()
 	video.commit_chroma_key()
+	_save_skip_range()
 	settings.set_value("video", "playback_speed", video.preferred_playback_speed)
 	settings.set_value("video", "depth_position", video.depth_position)
 	settings.set_value("video", "depth_foreground", video.depth_foreground)
@@ -11778,6 +11921,11 @@ func _playback_status_caption() -> Dictionary:
 	var move_caption := _scene_move_caption()
 	if not move_caption.is_empty():
 		return {"caption": move_caption, "fps_visible": fps_overlay != null and fps_overlay.visible}
+	if speed_hold.active():
+		return {"caption": "▶▶  " + SpeedHold.label(speed_hold.rate), "fps_visible": fps_overlay != null and fps_overlay.visible}
+	var skipped: String = video.skip_range.caption(Time.get_ticks_msec()) if video and not photo_active else ""
+	if not skipped.is_empty():
+		return {"caption": I18n.t(skipped), "fps_visible": fps_overlay != null and fps_overlay.visible}
 	if Time.get_ticks_msec() < _space_lock_hint_until and video and not photo_active:
 		return {"caption": I18n.t("Space lock") + "  " + I18n.t("On" if video.space_lock.enabled else "Off"), "fps_visible": fps_overlay != null and fps_overlay.visible}
 	if not _bookmark_hint.is_empty() and Time.get_ticks_msec() < _bookmark_hint.until and video and not photo_active \
@@ -12249,6 +12397,8 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		menu_composition.set_filter(code % 10, code / 10 % 10)
 	elif operation == "perf_tune" and OS.is_debug_build():
 		# Device A/B of frame pacing and idle cost; nothing is saved to user settings.
+		if OS.has_feature("gaussian_bench") and command.has("ignore_hands"):
+			_bench_ignore_hands = bool(command.ignore_hands)
 		if bool(command.get("quiet", false)):
 			var ready := true
 			if background.choice == "christmas_cabin": ready = christmas_cabin != null and christmas_cabin.visible and _cabin_aligned
@@ -12275,6 +12425,12 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 			video.portrait.reset(); video._sync_portrait()
 		if command.has("keepalive_ms") and menu_composition: menu_composition.keepalive_ms = int(command.keepalive_ms)
 		if command.has("refresh_rate"): display.set_debug_refresh(float(command.refresh_rate))
+		if video and command.has("perspective_zoom"):
+			video.picture_perspective = bool(command.perspective_zoom)
+		if video and command.has("view_zoom") and video.geometry == video.Geometry.Geometry.HALF_EQUIRECT:
+			# Match the stick's pose without writing a diagnostic zoom to file memory.
+			video.view_zoom = clampf(float(command.view_zoom), 0.0, video.ZOOM_LIMITS.y)
+			video._center_on_view()
 		if command.has("max_fps"): Engine.max_fps = int(command.max_fps)
 		if command.has("fisheye_ppd") and video: video.debug_fisheye_density = float(command.fisheye_ppd)
 		if command.has("fisheye_readback") and PlatformMethods.supports(platform_plugin, "request_fisheye_readback"):
@@ -12310,6 +12466,7 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if video and command.has("picture_upscale"): video.picture_upscale = int(command.picture_upscale)
 		if video and command.has("picture_denoise"): video.picture_denoise = int(command.picture_denoise)
 		if video and command.has("picture_interpolation"): video.picture_interpolation = bool(command.picture_interpolation)
+		if video and command.has("picture_interpolation_limit"): video.picture_interpolation_limit = bool(command.picture_interpolation_limit)
 		if video and command.has("picture_anime4k"): video.picture_anime4k = bool(command.picture_anime4k)
 		if video and command.has("picture_anime4k_mode"): video.picture_anime4k_mode = int(command.picture_anime4k_mode)
 		if video and command.has("picture_anime4k_tier"): video.picture_anime4k_tier = int(command.picture_anime4k_tier)
@@ -12568,6 +12725,7 @@ func _photo_menu_state() -> Dictionary:
 	if background_audio: state.merge(background_audio.snapshot())
 	if scenery and photo:
 		state.merge(scenery.current_image_state(photo.background_source()), true)
+	if photo and ui_prefs.modern(): state["bar_shortcuts"] = {"rotate": photo.can_rotate_image() and not photo.inspect}
 	return state
 
 func _sync_background_audio() -> void:
@@ -12840,6 +12998,7 @@ func _video_file_memories() -> Array:
 		video.subtitle_timing, video.subtitle_encoding, video.audio_timing, video.whisper_memory,
 		video.narration.memory, video.listening.memory]
 	if video.get("chroma_memory") != null: stores.append(video.chroma_memory)
+	if video.get("skip_range") != null: stores.append(video.skip_range.memory)
 	return stores
 
 func _import_legacy_history() -> void:

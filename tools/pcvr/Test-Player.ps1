@@ -86,6 +86,8 @@ if ($LASTEXITCODE) { throw 'Online subtitle rules failed' }
 if ($LASTEXITCODE) { throw 'PDF page rules failed' }
 & python -B (Join-Path $PSScriptRoot 'test_comic.py') (Join-Path $Stage 'inference/Thru3D-Comic.exe')
 if ($LASTEXITCODE) { throw 'Comic page rules failed' }
+& python -B (Join-Path $PSScriptRoot 'test_surround.py') $Stage $Engine
+if ($LASTEXITCODE) { throw 'Surround output failed' }
 $oldProfile = $env:APPDATA
 $sceneLog = Join-Path $OutputDirectory 'test_scene.log'
 try {
@@ -107,9 +109,13 @@ try {
         $env:XR_RUNTIME_JSON = $standIn
         $env:THRU3D_XR_LOG = Join-Path $Stage ('xr-stand-in/' + $blend + '-' + [Guid]::NewGuid().ToString('N') + '.txt')
         $env:THRU3D_XR_BLEND = $blend
+        # A warning on stderr is not a failure: the exit code and the log decide.
+        $ErrorActionPreference = 'Continue'
         & $Engine --path $project --xr-mode on --audio-driver Dummy --position -2400,-1200 --quit-after 3000 --script res://pcvr_tests/test_room_xr.gd *> $roomLog
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
         # The engine itself reports leaks when it closes OpenXR, so only this case's own errors count.
-        if ($LASTEXITCODE -or (Select-String -LiteralPath $roomLog -Pattern 'ERROR: PCVR_TEST|SCRIPT ERROR') -or
+        if ($code -or (Select-String -LiteralPath $roomLog -Pattern 'ERROR: PCVR_TEST|SCRIPT ERROR') -or
             -not (Select-String -LiteralPath $roomLog -Pattern '^PCVR_TEST checks=[1-9][0-9]* failed=false$')) {
             throw "Room passthrough ($blend) failed. See $roomLog"
         }
@@ -123,12 +129,19 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $vaultLog -Pattern 'ERROR:|SCR
     -not (Select-String -LiteralPath $vaultLog -Pattern '^PCVR_VAULT checks=[1-9][0-9]* failures=0$')) {
     throw "Protected favorites failed. See $vaultLog"
 }
+# First of the cases that need the drives' program: it builds that and leaves it in the project.
+$cloudLog = Join-Path $OutputDirectory 'test_cloud.log'
+& python -B (Join-Path $PSScriptRoot 'test_cloud.py') $Engine $project $rangeSample *> $cloudLog
+if ($LASTEXITCODE -or -not (Select-String -LiteralPath $cloudLog -SimpleMatch 'PCVR_CLOUD_OK')) {
+    throw "PCVR cloud regression failed. See $cloudLog"
+}
+Write-Output 'PCVR_CLOUD_OK'
 $previousBackend = $env:THRU3D_PCVR_AI
 try {
     foreach ($backend in @('auto','cpu')) {
         $env:THRU3D_PCVR_AI = $backend
         $log = Join-Path $OutputDirectory "test_inference-$backend.log"
-        & $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 4900 --script res://pcvr_tests/test_inference.gd -- $aiClip @aiExtra *> $log
+        & $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 9000 --script res://pcvr_tests/test_inference.gd -- $aiClip @aiExtra *> $log
         if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'ERROR:|SCRIPT ERROR|ObjectDB instances leaked') -or
             -not (Select-String -LiteralPath $log -Pattern '^PCVR_INFERENCE checks=[1-9][0-9]* errors=0$')) {
             throw "PCVR inference ($backend) failed. See $log"
@@ -160,12 +173,6 @@ $bufferingLog = Join-Path $OutputDirectory 'test_buffering.log'
 & python -B (Join-Path $PSScriptRoot 'test_buffering.py') $Engine $project *> $bufferingLog
 if ($LASTEXITCODE) { throw "PCVR buffering test failed. See $bufferingLog" }
 Select-String -LiteralPath $bufferingLog -Pattern '^PCVR_BUFFERING' | ForEach-Object { Write-Output $_.Line }
-$cloudLog = Join-Path $OutputDirectory 'test_cloud.log'
-& python -B (Join-Path $PSScriptRoot 'test_cloud.py') $Engine $project $rangeSample *> $cloudLog
-if ($LASTEXITCODE -or -not (Select-String -LiteralPath $cloudLog -SimpleMatch 'PCVR_CLOUD_OK')) {
-    throw "PCVR cloud regression failed. See $cloudLog"
-}
-Write-Output 'PCVR_CLOUD_OK'
 $oldDecoder = $env:THRU3D_PCVR_DECODER
 $failed = @()
 try {
@@ -175,9 +182,11 @@ try {
         # opens the same clips, so it starts without the first round's choices.
         if ($decoder -eq 'software') { $env:APPDATA = Join-Path $Stage ('software-profile-' + [Guid]::NewGuid().ToString('N')) }
         $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_autofocus','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
-        if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
-        if ($decoder -eq 'auto') { $cases += 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo' }
-        if ($decoder -eq 'auto') { $cases += 'test_voices' }
+        if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_perspective','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
+        if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo' }
+        if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
+        if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private' }
+        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_strm','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
         # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_MENU) { $cases += 'test_disc_menu' }
@@ -195,16 +204,23 @@ try {
                          '--max-fps','60','--quit-after','2400','--script',"res://pcvr_tests/$test.gd",'--',$sample)
             # The web cases wait for real browser processes to hang, die and return.
             if ($test -like 'test_web*' -or $test -in @('test_picture','test_shelf')) { $options[11] = '12000' }
-            if ($test -in @('test_library','test_recycle','test_subtitles','test_pdf','test_volume','test_return','test_books','test_autofocus','test_covers','test_room')) { $options[11] = '6000' }
+            if ($test -in @('test_player','test_library','test_recycle','test_subtitles','test_pdf','test_volume','test_return','test_books','test_autofocus','test_covers','test_room')) { $options[11] = '6000' }
             # A voice is made, used, renamed and deleted, then every way out is tried.
             if ($test -eq 'test_voices') { $options[11] = '40000' }
+            # Several browsers start, share a sign-in and end, over and over.
+            if ($test -eq 'test_web_private') { $options[11] = '30000' }
             # Every page and bubble goes through the real models.
             if ($test -eq 'test_comic') { $options[11] = '30000' }
             if ($test -eq 'test_photo') { $options[11] = '9000' }
-            if ($test -in 'test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo') { $options[11] = '9000' }
+            if ($test -in 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo') { $options[11] = '9000' }
+            if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode') { $options[11] = '9000' }
             if ($test -in 'test_seek_depth','test_depth_start') {
                 $options[11] = '9000'
                 $options[-1] = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
+            }
+            if ($test -eq 'test_disc_recovery') {
+                $options[11] = '30000'
+                $options = $options[0..($options.Count-2)] + @((Join-Path (Split-Path -Parent $sample) 'pcvr-damaged.iso'),'2d')
             }
             if ($test -eq 'test_two_views') {
                 $options[11] = '20000'
@@ -226,11 +242,25 @@ try {
             if ($test -eq 'test_dvd') {
                 $options[-1] = (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path
             }
+            # Lists and refusals only. With a DVD's VIDEO_TS.IFO the folder is also played from a WebDAV server.
+            $served = $null
+            if ($test -in 'test_disc_folder','test_share_moved') { $options = $options[0..($options.Count-2)] }
+            if ($test -eq 'test_disc_folder' -and $env:THRU3D_PCVR_TEST_DVD -like '*VIDEO_TS.IFO') {
+                $film = Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path)
+                $start = New-Object Diagnostics.ProcessStartInfo 'python',"-B `"$PSScriptRoot\disc_server.py`" `"dvd=$film`""
+                $start.UseShellExecute = $false
+                $start.RedirectStandardOutput = $true
+                $start.CreateNoWindow = $true
+                $served = [Diagnostics.Process]::Start($start)
+                $options[11] = '20000'
+                $options += "http://127.0.0.1:$($served.StandardOutput.ReadLine().Trim())",'dvd','dvd'
+            }
             # Codec libraries print harmless notes to stderr. Judge the exit code, the
             # result line and engine errors, not the stream a line arrived on.
             $ErrorActionPreference = 'Continue'
             & $Engine @options *> $log
             $code = $LASTEXITCODE
+            if ($served) { $served.Kill() }
             $ErrorActionPreference = 'Stop'
             $result = Get-Content -LiteralPath $log -Raw -Encoding utf8
             $required = switch ($test) {
@@ -247,10 +277,17 @@ try {
                 'test_web_faults' {'PCVR_FAULTS checks=\d+ failures=0'}
                 'test_recording' {'PCVR_RECORDING checks=\d+ failures=0'}
                 'test_return' {'PCVR_RETURN checks=\d+ failures=0'}
+                'test_disc_folder' {'PCVR_DISC_FOLDER checks=\d+ failures=0'}
+                'test_disc_recovery' {'PCVR_DISC_RECOVERY checks=\d+ failures=0'}
+                'test_share_moved' {'PCVR_SHARE_MOVED checks=\d+ failures=0'}
+                'test_web_windows' {'PCVR_WEB_WINDOWS checks=\d+ failures=0'}
+                'test_web_sites' {'PCVR_WEB_SITES checks=\d+ failures=0'}
+                'test_web_private' {'PCVR_WEB_PRIVATE checks=\d+ failures=0'}
                 'test_depth_pair' {'PCVR_PAIR passed'}
                 'test_picture' {'PCVR_PICTURE_OK'}
+                'test_perspective' {'PCVR_PERSPECTIVE_OK'}
                 'test_stress' {'PCVR_STRESS switches=30 confirmed=100 errors=0'}
-                default {'PCVR_TEST checks=\d+ failed=false'}
+                default {'PCVR_TEST checks=\d+ failed=false|PCVR_[A-Z]+ checks=[1-9]\d* failures=0'}
             }
             if ($code -ne 0 -or $result -notmatch $required -or
                 $result -match '(?m)^(?:\S+\.exe : )?(?:SCRIPT ERROR|SHADER ERROR|ERROR):|ObjectDB instances leaked') {

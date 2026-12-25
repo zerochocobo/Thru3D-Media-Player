@@ -378,6 +378,47 @@ func recoverTarget(ctx context.Context, body obj, read func(int64) obj) bool {
 	return false
 }
 
+// What lies beside a film whose folder nobody has looked at, such as one opened from the history:
+// the drive's own search on 115, which allows one request a second, and the folder elsewhere.
+func companions(ctx context.Context, p, mount, remote string, q obj) obj {
+	if !validPath(remote) || remote == "/" {
+		return nil
+	}
+	rows := []obj{}
+	keep := func(name, id string, folder bool, size, modified int64) {
+		if !folder && size > 0 && name != "" && !strings.ContainsAny(name, "/\\\x00") {
+			rows = append(rows, obj{"name": name, "id": id, "size": size, "modified": modified})
+		}
+	}
+	if direct(p) {
+		m := child(call(ctx, "/companions115", obj{"mount": mount, "path": remote, "folder_id": str(q, "folder_id")}), "data")
+		if m == nil {
+			return nil
+		}
+		entries, _ := m["content"].([]any)
+		for _, raw := range entries {
+			item, _ := raw.(obj)
+			modified := int64(-1)
+			if item["modified_ms"] != nil {
+				modified = number(item, "modified_ms")
+			}
+			keep(str(item, "name"), str(item, "id"), item["is_dir"] == true, number(item, "size"), modified)
+		}
+		return obj{"items": rows}
+	}
+	for offset, pages := int64(0), 0; offset >= 0 && pages < 10; pages++ {
+		page := list(ctx, p, mount, path.Dir(remote), obj{"offset": offset, "page_size": 200, "folder_id": str(q, "folder_id")})
+		if page == nil {
+			return nil
+		}
+		for _, item := range page["items"].([]obj) {
+			keep(str(item, "name"), str(item, "id"), item["folder"] == true, number(item, "size"), number(item, "modified"))
+		}
+		offset = number(page, "next_offset")
+	}
+	return obj{"items": rows}
+}
+
 func stream(ctx context.Context, p, mount, remote string, q obj) obj {
 	if !validPath(remote) || remote == "/" {
 		return nil
@@ -474,6 +515,10 @@ func handle(ctx context.Context, q obj) obj {
 		return list(ctx, p, mount, remote, q)
 	case "stream":
 		return stream(ctx, p, mount, remote, q)
+	case "beside":
+		return companions(ctx, p, mount, remote, q)
+	case "folder":
+		return openDisc(p, mount, remote, q)
 	case "remove":
 		if id := number(q, "core_id"); id > 0 && (p != "115_client" || relock(mount)) && forget(mount, driver, id) {
 			return obj{"ok": true}

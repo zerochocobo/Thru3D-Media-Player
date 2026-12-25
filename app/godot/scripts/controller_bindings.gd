@@ -29,6 +29,8 @@ var _definitions: Array[Dictionary] = []
 func _init() -> void:
 	_definitions = [
 		entry("play", "Play / pause", "video", [bind("right_hand", "ax_button")]),
+		# Runs for as long as the key or the pushed stick stays down (speed_hold.gd).
+		entry("speed_hold", "Hold to speed up", "video", HANDS.map(func(hand): return bind(hand, "stick_up", MODIFIERS)), true),
 		entry("add_bookmark", "Add bookmark", "video", []),
 		entry("library_video", "Open media library", "video", [bind("left_hand", "ax_button")]),
 		entry("library_photo", "Open media library", "photo", [bind("left_hand", "ax_button")]),
@@ -213,6 +215,11 @@ func vacate(value: Dictionary, context: String) -> void:
 		if kept.size() != bindings(item.id).size(): overrides[item.id] = kept
 	reset_inputs()
 
+## A combination the player comes with. Unlike one the viewer sets, it takes neither key away while its
+## stick rests: grip goes on moving the picture and the trigger selecting (main.gd _process_stock_combination).
+func is_stock(id: String, value: Dictionary) -> bool:
+	return not value.modifiers.is_empty() and value in definition(id).get("defaults", [])
+
 func clear(id: String, advanced: bool = false) -> void:
 	if is_fixed(id): return
 	overrides[id] = bindings(id).filter(func(b): return b.modifiers.is_empty() if advanced else not b.modifiers.is_empty())
@@ -309,6 +316,10 @@ func restore(data: Variant) -> void:
 	for id in ["flat_zoom_in", "flat_zoom_out"]:
 		var legacy := "flat_volume_up" if id == "flat_zoom_in" else "flat_volume_down"
 		if not saved.has(id) and ((saved.has(legacy) and saved[legacy].is_empty()) or not conflicts(id, definition(id).defaults[0]).is_empty()): overrides[id] = []
+	# So do the default combinations, each hand on its own.
+	if not saved.has("speed_hold"):
+		var kept: Array = bindings("speed_hold").filter(func(value): return conflicts("speed_hold", value).is_empty())
+		if kept.size() < bindings("speed_hold").size(): overrides["speed_hold"] = kept
 	for id in overrides:
 		for value in bindings(id):
 			if not conflicts(id, value).is_empty(): restore_all(); return
@@ -358,7 +369,7 @@ func is_modifier(hand: String, input: String, context: String) -> bool:
 		# Reserve modifiers across video projections even when the action is unavailable.
 		if applies(item.scope, context) or (item.scope.begins_with("video") and context.begins_with("video")):
 			for value in (item.defaults if is_fixed(item.id) else overrides.get(item.id, item.defaults)):
-				if value.hand == hand and input in value.modifiers: return true
+				if value.hand == hand and input in value.modifiers and value not in item.defaults: return true
 	return false
 
 static func input_name(input: String, hand: String) -> String:

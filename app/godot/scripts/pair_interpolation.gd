@@ -56,6 +56,8 @@ var _next_id := 0
 var _paced := 0
 var _missed := 0
 var _last_display := 0
+var _output_origin_ns := 0
+var _output_slot := -1
 var _warmup := OVERLOAD_WARMUP
 var _slow_windows := 0
 ## For the debug report: refreshes missed of those counted since the start, and the last window's.
@@ -65,6 +67,7 @@ var last_window := 0
 
 func clear() -> void:
 	frames = []; delay_ns = 0; _last_pts = -1
+	_output_slot = -1
 	_paced = 0; _missed = 0; _last_display = 0; _warmup = OVERLOAD_WARMUP; _slow_windows = 0
 	_depth_mark = Vector2i(-1, -1); _depth_windows = -1
 
@@ -83,6 +86,7 @@ func push(pts_us: int, display_ns: int, period_ns: int, speed: float) -> Vector2
 		_rate = rate; frames = []; delay_ns = 0
 	if frames.is_empty() or not step_fits(source_step, rate):
 		frames = [[id, pts_us]]
+		_output_slot = -1
 		_offset_ns = observed
 		return Vector2i(id, -1)
 	if delay_ns <= 0: delay_ns = step * 1000 + int(MARGIN_PERIODS * period_ns)
@@ -99,6 +103,22 @@ static func step_fits(source_us: float, rate: float) -> bool:
 ## Pairs taken so far.
 func pushed() -> int:
 	return _next_id
+
+## One output per 1/60 second from the first refresh, allowing 1 ms of clock jitter.
+## Do not restart the interval at each draw: that would halve the rate on 72 and 90 Hz panels.
+## Always take source frames and check missed refreshes, even when keeping the previous picture.
+## LayerCopy.OutputCadence uses the same display-time slots for decoder surfaces.
+func output_due(display_ns: int, limited: bool) -> bool:
+	if not limited:
+		_output_slot = -1
+		return true
+	if _output_slot < 0 or display_ns < _output_origin_ns:
+		_output_origin_ns = display_ns
+		_output_slot = -1
+	var slot := (display_ns - _output_origin_ns + 1_000_000) * 60 / 1_000_000_000
+	if slot <= _output_slot: return false
+	_output_slot = slot
+	return true
 
 ## What the refresh at display_ns shows: the pictures `before` and `after` (-1: none yet) and how far
 ## between them (0: `before` itself, 1: `after` itself). `settled`: the newest pair has been reached and

@@ -18,6 +18,7 @@ class Reader extends Node3D:
 	var mirror_memory: RefCounted
 	var listening := {"memory": null}
 	var narration := {"memory": null}
+	var skip_range := {"memory": null}
 	var bookmark_store: RefCounted
 	func close_video() -> void: closes += 1; local_uri = ""
 	func close_image() -> void: closes += 1; local_uri = ""; queue.clear()
@@ -80,6 +81,7 @@ func _initialize() -> void:
 	app.video.picture_memory = preload("res://scripts/file_picture_memory.gd").new(directory.path_join("folder"))
 	app.video.subtitle_layout_memory = preload("res://scripts/file_subtitle_layout_memory.gd").new(directory.path_join("folder"))
 	app.video.subtitle_encoding = preload("res://scripts/file_subtitle_encoding.gd").new(directory.path_join("folder"))
+	app.video.skip_range.memory = preload("res://scripts/skip_range_memory.gd").new(directory.path_join("folder"))
 	app.video.listening.memory = preload("res://scripts/file_listening_memory.gd").new(directory.path_join("folder"))
 	app.photo.mirror_memory = preload("res://scripts/photo_display.gd").MirrorMemory.new(directory.path_join("folder-photo"))
 	app.photo.grade_memory = preload("res://scripts/file_photo_grade_memory.gd").new(directory.path_join("folder-photo"))
@@ -89,6 +91,8 @@ func _initialize() -> void:
 	app.video.mode_memory.remember(child, {"profile":"320x320", "geometry":1, "stereo_sbs":true, "swap_eyes":false, "alpha_requested":false})
 	app.video.whisper_memory.remember(child, {"level":2})
 	app.video.audio_timing.remember_track(child, "", 0.5)
+	var skips := {"enabled": true, "intro_ms": 88000, "outro_ms": 90000}
+	app.video.skip_range.memory.remember(child, skips)
 	app.video.bookmark_store.add(child, "movie.mp4", 5000, 10000)
 	app.video_queue.assign([{"uri":child, "title":"movie.mp4", "size":5000}])
 	app.video.local_uri = child
@@ -99,6 +103,8 @@ func _initialize() -> void:
 	check(app.video.recent_files.resume_position(moved_child) == 6000 and app.video.recent_files.lookup(child).is_empty(), "Folder rename migrates known child progress")
 	check(app.video.mode_memory.lookup(moved_child).get("stereo_sbs", false) and app.video_queue[0].uri == moved_child, "Folder rename migrates viewing mode and playback queue")
 	check(app.video.whisper_memory.lookup(moved_child) == {"enabled":true,"step":-100} and app.video.whisper_memory.lookup(child).is_empty(), "Folder rename also migrates whisper enhancement")
+	app.video.skip_range.memory.load_saved()
+	check(app.video.skip_range.memory.lookup("cloud://account/new.folder/another.mp4") == skips and app.video.skip_range.memory.lookup(child).is_empty(), "The skipped opening and ending follow the folder, also after a restart")
 	app.video.audio_timing.load_saved()
 	check(app.video.audio_timing.for_track(moved_child, "") == 0.5 and app.video.audio_timing.lookup(child).is_empty(), "Audio delay survives a folder rename and restart")
 	check(app.video.bookmark_store.list_markers(app.video.bookmark_store.resolve(moved_child)).size() == 1, "Folder rename preserves bookmarks without requiring a new basename fingerprint")

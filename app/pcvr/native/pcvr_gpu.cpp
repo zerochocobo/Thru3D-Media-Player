@@ -16,6 +16,7 @@ extern "C" {
 using Microsoft::WRL::ComPtr;
 #define PCVR_DOLBY_D3D11
 #include "pcvr_dolby.h"
+#include "pcvr_fel.h"
 
 namespace {
 template<typename T> T proc(const char *name) {
@@ -76,6 +77,7 @@ bool PcvrGpu::supported() {
 }
 
 void PcvrGpu::warm_dolby() { PcvrDolbyPass::compiled(); }
+void PcvrGpu::warm_fel() { PcvrFelPass::compiled(); }
 
 struct PcvrGpu::Impl {
     HGLRC context = wglGetCurrentContext();
@@ -88,6 +90,7 @@ struct PcvrGpu::Impl {
     ComPtr<ID3D11VideoProcessorOutputView> output;
     ComPtr<ID3D11Texture2D> staging;
     PcvrDolbyPass dolby;
+    PcvrFelPass both;
     int width = 0, height = 0;
     GLuint shared = 0, memory = 0;
     void (APIENTRY *destroy)(GLsizei, const GLuint *) = proc<decltype(destroy)>("glDeleteMemoryObjectsEXT");
@@ -296,7 +299,11 @@ const char *PcvrGpu::present(AVFrame *frame, uint64_t texture) {
     auto dc = hw->device_context;
     const auto slice = static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1]));
     const auto rpu = pcvr_dolby(frame);
-    if (rpu) {
+    const AVFrame *second = rpu ? nullptr : pcvr_fel(frame);
+    fel = second && !fel_refused && s.both.draw(s.device.Get(), dc, input, slice, desc, frame, second, s.surface.Get());
+    if (s.both.refused) fel_refused = true; // for the other slot too: the picture must not change back and forth
+    if (fel) matrix709 = false;
+    else if (rpu) {
         matrix709 = false;
         if (!s.dolby.draw(s.device.Get(), dc, input, slice, desc, frame, rpu, s.surface.Get())) return "dolby";
     } else {

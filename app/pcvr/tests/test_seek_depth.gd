@@ -39,7 +39,7 @@ func jumps(label: String) -> void:
 	var slowest := 0
 	for target in [12000,3000,15000,500]:
 		var old: int = v.vision.completed
-		check(v.seek_absolute(target),label+" seek")
+		check(v.seek_absolute(target,"exact"),label+" seek")
 		var ready := await until(func(): return not v.control.in_flight and v.vision.completed>old and v.vision.get("held")!=true,6000)
 		slowest = maxi(slowest,ready)
 		check(ready>=0 and absi(v.vision.shown-v._drawn_pts)<600,label+" new inference after the jump")
@@ -88,6 +88,17 @@ func run() -> void:
 	check(v.set_alpha(true) and await until(func(): return v.alpha_ready())>=0,"Cutout")
 	await follows("alpha")
 	await jumps("alpha")
+	# The 3D button and its strength work on a person who is cut out as on the whole picture.
+	var menu: Dictionary = app._menu_state()
+	check(not menu.depth_requested and not menu.portrait_requested and menu.flat_passthrough_requested,"3D is shown as it is")
+	check(v.toggle_depth() and v.depth_requested and v.alpha_requested and app._menu_state().depth_requested,"3D on for a cutout")
+	check(await until(func(): return v.depth_ready() and v.alpha_ready())>=0,"Cutout with depth")
+	var shift: float = v.material.get_shader_parameter("depth_shift")
+	var stronger: float = v.depth_strength+0.25
+	check(v.set_depth_strength(stronger) and is_equal_approx(app._menu_state().depth_strength,stronger) and v.alpha_requested \
+		and not is_equal_approx(v.material.get_shader_parameter("depth_shift"),shift),"Its strength")
+	check(v.toggle_depth() and not v.depth_requested and v.alpha_requested and not app._menu_state().depth_requested,"And off again")
+	check(await until(func(): return v.alpha_ready() and v.vision.active!="depth")>=0,"Cutout alone")
 	# Another size of the model's picture, while playing and while paused.
 	var rows: Array = app.recent_menu._alpha_size_row({}).choices
 	check(rows.size()==4 and preload("res://pcvr/capabilities.gd").supports_row({"key":"alpha_profile"}),"Sizes offered")
@@ -100,13 +111,13 @@ func run() -> void:
 		check(took>=0,"A mask of "+step[0])
 		print("PCVR_SEEK mask ",step[0]," paused=",step[1]," ms=",took)
 	# The last picture stays on the screen, with one answer.
-	v.seek_absolute(roundi(v._desktop_player.get_stream_length()*1000)-400)
+	v.seek_absolute(roundi(v._desktop_player.get_stream_length()*1000)-400,"exact")
 	check(await until(func(): return v.media.state=="ended",8000)>=0,"To the end")
 	await create_timer(0.6).timeout
 	var asked: int = v.vision.completed
 	await create_timer(1.5).timeout
 	check(v.vision.completed-asked<=1 and v.alpha_enabled,"No work on a picture that stays %d"%(v.vision.completed-asked))
-	v.seek_absolute(1000)
+	v.seek_absolute(1000,"exact")
 	check(await until(func(): return v.media.state=="playing" and v.alpha_enabled,8000)>=0,"And back")
 	# Without an answer the old picture may not stay for long.
 	v.vision.worker.invalidate()

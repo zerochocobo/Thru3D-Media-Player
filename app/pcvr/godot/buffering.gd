@@ -94,7 +94,7 @@ func tick(video: Node, now: int) -> void:
 	if error != 0 and _returned > 0 and now - _returned < RETURN_MS and (status < 400 or status >= 500):
 		_returned = 0
 		_held_since = 0
-		video.seek_absolute(video.control.display_position_ms())
+		video.seek_absolute(video.control.display_position_ms(),video.SeekPolicy.EXACT)
 		return
 	fail(video, "MPV_BUFFER_TIMEOUT", now - _held_since)
 

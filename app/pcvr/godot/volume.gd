@@ -17,7 +17,7 @@ func _open() -> bool:
 	if not child.is_empty(): return true
 	var exe := program().get_base_dir().path_join("Thru3D-Cloud.exe")
 	if not FileAccess.file_exists(exe): return false
-	child = OS.execute_with_pipe(exe,["--volume"],true)
+	child = preload("res://pcvr/children.gd").start(exe,["--volume"])
 	return not child.is_empty()
 
 func read_book(id: int,uri: String,password: String,event: Callable,remember: Callable) -> bool:

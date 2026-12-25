@@ -134,7 +134,8 @@ func tick(video: Node,pts: int) -> void:
 	pair_serial = video.vision.pair.serial
 	if video.picture_interpolating():
 		if not between: between = Between.new()
-		fresh = between.tick(native,frame,size,int(eyes.x),pts,pair_serial,video.playback_speed,video.requested_play and video.media.state=="playing")
+		fresh = between.tick(native,frame,size,int(eyes.x),pts,pair_serial,video.playback_speed,
+			video.requested_play and video.media.state=="playing",video.picture_interpolation_limit)
 		if between.failed or between.timeline.overloaded: stop_between("failed" if between.failed else "slow")
 		else: frame = between.output
 	elif between: stop_between()

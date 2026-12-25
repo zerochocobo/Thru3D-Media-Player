@@ -20,7 +20,7 @@ def cut(src, name, start, end, new):
 def apply(src, patch):
     shutil.copyfile(Path(__file__).with_name("pcvr_demux.inc"), src / "pcvr_demux.inc")
     patch(src, "video_decoder.h", [
-        ("#include <thread>\n", "#include <thread>\n#include <chrono>\n#include <cmath>\n#include <condition_variable>\n"),
+        ("#include <thread>\n", "#include <thread>\n#include <array>\n#include <chrono>\n#include <cmath>\n#include <condition_variable>\n"),
         ("    bool stopping() { return thread_abort.is_set(); }", """    bool stopping() { return thread_abort.is_set() || superseded() || demux.stop; }
     // Matroska reads its index once, at the first jump, and never again when that is broken off.
     bool superseded() const { return demux.pending && !demux.indexing; }
@@ -29,6 +29,9 @@ def apply(src, patch):
     struct Buffer { double ahead_ms = 0.0; bool dry = false, enough = false, idle = false, ended = false, live = false; int error = 0, status = 0; int64_t received = 0; String refusal; };
     Buffer buffered();
     void wake() { demux.data.notify_one(); }
+    // For the jump asked for next, and where it really began (nan: at its very target).
+    void near_key(int kind) { approach = kind; approach_id = next_seek_id + 1; }
+    double landing();
     int http_status() const { return remote ? remote->status() : 0; }
     // A share or a server: read far ahead and wait for it to come back.
     bool distant = false;
@@ -45,6 +48,10 @@ def apply(src, patch):
         bool eof = false, failed = false, reading = false, idle = false;
         std::atomic<bool> pending{false}, stop{false}, indexing{false};
         bool indexed = false;
+        // A jump in speed mode begins at a key picture: 1 the one before the target, 2 the one after it.
+        int rough = 0;
+        double landed = 0.0;
+        int64_t landed_id = -1;
         int error = 0;
         String refusal; // the source's own word for its last refusal
         void clear();
@@ -60,10 +67,15 @@ def apply(src, patch):
     int silent_packets = 0, bad_packets = 0;
     std::chrono::steady_clock::time_point cues_at{};
     double origin_ms() const;
+    double side_start_ms = 0; // of a sound file kept beside the film
+    double sound_origin_ms() const;
     bool _demux_full() const;
-    bool _demux_seek(double target);
+    bool _demux_seek(double target, double back = 0.0);
     void _demux_run();
     void _demux_request(double target, int64_t id);
+    bool _demux_ahead(double target);
+    std::atomic<int> approach{0};
+    std::atomic<int64_t> approach_id{-1};
     void _demux_stop();
     AVPacket *_demux_take(std::deque<Packet> &queue, double until, int64_t *label, const AVStream **stream = nullptr);
     bool _demux_skip(double shown, double now);
@@ -192,9 +204,19 @@ void VideoStreamFFmpegPlayback::publish() {
 void VideoStreamFFmpegPlayback::_update(double p_delta) {
     if (texture.is_valid() && decoder.is_valid()) publish_cache();
 """),
-        ("    if (!just_seeked) playback_position += p_delta * 1000.0f;", """    if (!just_seeked && !holding) playback_position += p_delta * 1000.0f;
+        ("    if (!just_seeked) playback_position += p_delta * 1000.0f;", """    if (just_seeked) {
+        const double at = decoder->landing();
+        if (std::isfinite(at)) playback_position = at;
+    }
+    if (!just_seeked && !holding) playback_position += p_delta * 1000.0f;
     decoder->clock_ms = playback_position;"""),
         ("    if (available_audio_frames.size() < 1024 && ", "    if ("),
+        ("void VideoStreamFFmpegPlayback::_seek(double p_time) {\n", """void VideoStreamFFmpegPlayback::_seek(double p_time) {
+    if (texture.is_valid() && texture->has_meta("pcvr_near_key")) {
+        decoder->near_key(texture->get_meta("pcvr_near_key"));
+        texture->remove_meta("pcvr_near_key");
+    }
+"""),
         ("available_frames.size() == 0 && decoder->get_decoded_frames(false).is_empty() && !just_seeked) {",
          """available_frames.size() == 0 && decoder->get_decoded_frames(false).is_empty() && !just_seeked &&
             // Sound may run longer than the picture. A broken stamp must not hold the end.

@@ -13,7 +13,11 @@ const PROP_RESERVE := 4
 var cloud: RefCounted
 var resident_limit := MAX_RESIDENT
 var draw_limit := 1_200_000
-var initial := 300_000
+# Scene and decoration startup budgets. The standalone viewer owns its limit.
+static func _scene_start(low: bool) -> int:
+	return 120_000 if low else 300_000
+
+var initial := _scene_start(false)
 var need_ground := false
 var low_gpu := false
 var placement := false
@@ -31,7 +35,7 @@ func configure(low: bool, prop_limit: int, ground: bool) -> void:
 	if mobile:
 		resident_limit = 1_200_000 if low else MAX_RESIDENT
 		draw_limit = 480_000 if low else 1_200_000
-		initial = 120_000 if low else 300_000
+		initial = _scene_start(low)
 	else:
 		initial = draw_limit
 	placement = prop_limit > 0
@@ -90,7 +94,7 @@ func finish(result: Dictionary) -> Dictionary:
 		"grid_overlap": metrics[13] if metrics.size() > 13 else 0.0, "placement": placement,
 		"ranked_grid": metrics.size() > 14 and metrics[14] > 0,
 		"drawn": cap, "start_budget": mini(initial, cap), "low_gpu": low_gpu,
-		"sampled": count < int(result.count) or cap < count,
+		"sampled": count < int(result.count) or cap < count, "unthinned": int(result.count) <= resident_limit,
 		"texture_bytes": shapes.size() + colors.size() + 4 * cap,
 		"shape_image": Image.create_from_data(ROW * 3, rows, false, Image.FORMAT_RGBAH, shapes),
 		"color_image": Image.create_from_data(ROW, rows, false, Image.FORMAT_RGBA8, colors)})

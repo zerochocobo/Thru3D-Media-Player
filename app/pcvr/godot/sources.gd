@@ -23,6 +23,14 @@ static func safe_path(path: String) -> bool:
 		if not valid_part(part): return false
 	return true
 
+## A name on a server that is not Windows may hold ? : " * and the like. Only what would lead elsewhere is refused.
+static func remote_path(path: String) -> bool:
+	if path.is_empty() or path.length()>8192: return false
+	for part in path.split("/"):
+		if part in ["",".",".."] or part.contains("\\") or part.length()>1024: return false
+		for ch in part: if ch.unicode_at(0)<32: return false
+	return true
+
 static func valid_host(host: String) -> bool:
 	return valid_part(host) \
 		and not host.contains("@") and not host.contains(" ") and not host.contains("%") and not host.contains("#")
@@ -120,6 +128,35 @@ static func directory_entry(path: String, name: String, folder: bool, uri: Strin
 		row.uri = uri
 	return row
 
+## A disc's folder on a drive: the row that plays it, named after the disc. Whether it is whole shows when it opens.
+static func disc_row(row: Dictionary, name: String, uri: String, subtitle: bool) -> Dictionary:
+	if subtitle: return row
+	if DiscTitles.folder_index(name) and not row.get("container",false):
+		return row.merged({"title":DiscTitles.folder_title(uri,name),"kind":"video","uri":uri,"container":false,"can_delete":false,"can_rename":false},true)
+	if row.get("container",false) and name.to_upper()=="BDMV": row.disc_uri = uri
+	return row
+
+static func is_disc_folder(uri: String) -> bool:
+	var leaf := MediaUri.decode_path(uri.get_file())
+	return uri.get_slice("://",0)=="cloud" and (DiscTitles.folder_index(leaf) or leaf.to_upper()=="BDMV")
+
+## What the disc reader asks a WebDAV server for, listed before it starts. By folder inside the disc's own.
+static func dav_disc(a: Dictionary, root: String, dvd: bool, service: RefCounted) -> Dictionary:
+	var tree := {}
+	var wanted := [""]
+	while not wanted.is_empty():
+		if service.aborted: return {}
+		var inside: String = wanted.pop_front()
+		var page := dav(a,root if inside.is_empty() else root+"/"+inside,false,true)
+		if not page.has("entries"): return {}
+		tree[inside] = page.entries.map(func(r): return {"name":r.title,"size":r.size,"folder":r.container})
+		if dvd: break
+		for row in page.entries:
+			var name := str(row.title).to_upper()
+			if row.container and (inside.is_empty() and name in ["PLAYLIST","CLIPINF","STREAM","AUXDATA"] or inside.to_upper()=="STREAM" and name=="SSIF"):
+				wanted.append(row.title if inside.is_empty() else inside+"/"+str(row.title))
+	return tree
+
 static func listed(rows: Array) -> Dictionary:
 	rows.sort_custom(func(a,b):
 		if a.container != b.container: return a.container
@@ -133,10 +170,78 @@ static func share_error(status: int) -> Dictionary:
 		53,67: return {"state":"error","error":"SMB server or share not found"}
 	return ERROR.duplicate()
 
+## A share saved by its address and a name is found again when the router gives its server another address.
+## Until a connection breaks, nothing is asked. By the record and the address it was saved with.
+const HOME_MS := 30000
+static var _homes := {}
+static var _homes_gate := Mutex.new()
+
+static func follows(a: Dictionary) -> bool:
+	if a.get("kind")!="smb": return false
+	var host := str(a.get("host","")).get_slice("/",0)
+	var label := str(a.get("name","")).strip_edges()
+	return host.is_valid_ip_address() and not host.contains(":") and not label.is_empty() and not label.get_slice("/",0).is_valid_ip_address()
+
+static func _home(a: Dictionary) -> Dictionary:
+	_homes_gate.lock()
+	var known: Dictionary = _homes.get(str(a.get("id",""))+"|"+str(a.get("host","")),{})
+	_homes_gate.unlock()
+	return known
+
+static func _set_home(a: Dictionary,facts: Dictionary) -> void:
+	_homes_gate.lock()
+	_homes[str(a.id)+"|"+str(a.host)] = facts
+	_homes_gate.unlock()
+
+## The host to use now, which may differ from the saved one.
+static func home_of(a: Dictionary) -> String: return str(_home(a).get("host",a.get("host",""))) if follows(a) else str(a.get("host",""))
+
+## The record says something else now: what was found for it, or for that address of it, counts no more.
+static func forget_home(id: String,host := "") -> void:
+	_homes_gate.lock()
+	for key: String in _homes.keys(): if key==id+"|"+host or host.is_empty() and key.begins_with(id+"|"): _homes.erase(key)
+	_homes_gate.unlock()
+
+static func knock(host: String,wait_ms := 700,port := 445) -> bool:
+	var peer := StreamPeerTCP.new()
+	if peer.connect_to_host(host,port)!=OK: return false
+	var until := Time.get_ticks_msec()+wait_ms
+	while peer.get_status()==StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec()<until:
+		peer.poll()
+		OS.delay_msec(5)
+	var there := peer.get_status()==StreamPeerTCP.STATUS_CONNECTED
+	peer.disconnect_from_host()
+	return there
+
+## On a worker, before a share is used. [others]: the addresses of the other saved servers.
+static func settle(a: Dictionary,others: Array) -> void:
+	if not follows(a): return
+	var known := _home(a)
+	if known.get("good",false) or known.has("at") and Time.get_ticks_msec()-int(known.at)<HOME_MS: return
+	# The saved address goes before a found one whenever it answers again.
+	var saved := str(a.host)
+	var now := home_of(a)
+	if knock(saved.get_slice("/",0)):
+		_set_home(a,{"host":saved,"good":true})
+		return
+	if now!=saved and knock(now.get_slice("/",0)):
+		_set_home(a,known.merged({"good":true},true))
+		return
+	var found: Dictionary = preload("res://pcvr/services.gd").new().send({"op":"smb_home","host":saved,"name":a.name,
+		"computer":a.get("computer",""),"avoid":others})
+	_set_home(a,{"host":str(found.get("host",saved)),"computer":str(found.get("computer","")),"at":Time.get_ticks_msec()})
+
+## A connection broke: the next one looks again. [refused]: the server found by its name does not know this account
+## or folder, so it is another one, and is left alone.
+static func doubt(a: Dictionary,refused := false) -> void:
+	var known := _home(a)
+	if refused and home_of(a)!=str(a.host): _set_home(a,{"host":str(a.host),"at":Time.get_ticks_msec()})
+	elif known.get("good",false): _set_home(a,known.merged({"good":false},true))
+
 static func smb_root(a: Dictionary, relative: String, failure: Dictionary = {}) -> String:
 	if a.get("kind") != "smb" or not safe_path(a.host) or not valid_host(a.host.get_slice("/",0)): return ""
 	if not relative.is_empty() and not safe_path(relative): return ""
-	var root := "//" + str(a.host)
+	var root := "//" + home_of(a)
 	var full := root if relative.is_empty() else root + "/" + relative
 	var share := full.get_slice("/",3)
 	if not a.user.is_empty():
@@ -207,10 +312,11 @@ static func dav_time(value: String) -> int:
 	return Time.get_unix_time_from_datetime_dict({"year":year,"month":month,"day":day,
 		"hour":int(clock[0]),"minute":int(clock[1]),"second":int(clock[2])})*1000
 
-static func dav(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
+## [every]: also the files no list shows.
+static func dav(a: Dictionary, path: String, subtitle: bool, every := false) -> Dictionary:
 	if a.get("kind") != "cloud" or (path != "/" + a.id and not path.begins_with("/" + a.id + "/")): return ERROR
 	var relative := path.trim_prefix("/" + a.id).trim_prefix("/")
-	if not relative.is_empty() and not safe_path(relative): return ERROR
+	if not relative.is_empty() and not remote_path(relative): return ERROR
 	var url := str(a.url) + "/" + (encoded(relative) + "/" if not relative.is_empty() else "")
 	var http = ClassDB.instantiate("PcvrStorage")
 	var response: Dictionary = http.request(url,headers(a) + "Depth: 1\r\nContent-Type: application/xml\r\n","PROPFIND",
@@ -249,10 +355,15 @@ static func dav(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 				var full := MediaUri.decode_path(href).trim_suffix("/")
 				if not full.begins_with(prefix): continue
 				var name := full.substr(prefix.length())
-				if not valid_part(name): continue
+				if name.contains("/") or not remote_path(name): continue
 				var id := path + "/" + name
-				var row := directory_entry(id,name,folder,"cloud://" + encoded(id.trim_prefix("/")),size,subtitle)
+				var uri := "cloud://" + encoded(id.trim_prefix("/"))
+				var row := {"title":name,"container":folder} if every else directory_entry(id,name,folder,uri,size,subtitle,true)
+				if not every:
+					var disc := disc_row(row if not row.is_empty() else {"id":id},name,uri,subtitle)
+					if disc.has("title"): row = disc
 				if not row.is_empty():
+					row.size = size
 					row.modified = modified
 					rows.append(row)
 	return listed(rows) if complete else ERROR
@@ -291,8 +402,11 @@ static func resolve(a: Dictionary, uri: String, service: RefCounted = null, why 
 		return {}
 	if scheme == "cloud" and a.kind == "cloud":
 		var path := MediaUri.decode_path(relative)
-		if not safe_path(path): return {}
+		if not remote_path(path): return {}
 		return {"url":a.url + "/" + encoded(path), "headers":headers(a)}
+	if scheme == "medialib" and a.kind == "server" and relative.begins_with("photo/"):
+		var original := media(a,{"action":"photo","uri":uri},service)
+		return original if not str(original.get("url","")).is_empty() else {}
 	if scheme == "medialib" and a.kind == "server" and relative.begins_with("scene/"):
 		var stream := media(a,{"action":"stream","uri":uri},service)
 		if not str(stream.get("url","")).is_empty(): return stream

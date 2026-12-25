@@ -98,6 +98,7 @@ func run() -> void:
 	check(not tasks.enqueue_file("usb://disk/a.mkv", "a.mkv"), "A removable drive's film is not queued this way")
 	check(Rows.rows({"jobs": [], "adding": 2})[1].title == Rows.I18n.t("Reading %d films…") % 2 and Rows.rows({"jobs": [], "adding": 2}).size() == 2, "Films being read are shown")
 	check(Rows.rows({"jobs": [], "add_error": "model_missing"})[1].title == Rows.I18n.t("Download speech model"), "A film that could not be added says why")
+	check(Rows.rows({"jobs": [], "add_error": "source_missing"})[1].title == Rows.I18n.t("The video is no longer where it was") and Tasks.add_error_text("source_unavailable") == Rows.I18n.t("Unable to read audio from the source") and Tasks.add_error_text("connections_limited") == Tasks.add_error_text("source_unavailable"), "A film moved away since is not called one without sound")
 	# Translating a film again forgets what this session remembered of its lines.
 	tasks.translator.cache["k"] = {"text": "旧译文"}; tasks._sent[["ja", "台詞"]] = "旧译文"; tasks._stamp = "old"
 	check(tasks.command({"operation": "retranslate", "id": "job"}) and tasks.translator.cache.is_empty() and tasks._sent.is_empty() and tasks._stamp == "" and video.platform.commands.back().operation == "retranslate", "Translating again starts from nothing remembered")

@@ -89,7 +89,7 @@ func run() -> void:
 	if video.disc.stereo: # A 3D disc plays both eyes from there too. Its menu is not offered.
 		check(preload("res://pcvr/two_views.gd").found(video).get("kind","")=="mvc" and video._desktop_texture.get_width()==3840,"Both eyes")
 		check(not video.disc.menu_available(),"No menu for 3D")
-		video.seek_absolute(600000)
+		video.seek_absolute(600000,"exact")
 		check(await until(25,func(): return video.control.in_flight==0 and video._drawn_pts>=599000) and video.media.error.is_empty(),"Jump in 3D")
 		await done()
 		return
@@ -97,7 +97,7 @@ func run() -> void:
 	if failed:
 		await done()
 		return
-	video.seek_absolute(60000)
+	video.seek_absolute(60000,"exact")
 	await until(10,func(): return video.control.in_flight==0 and video._drawn_pts>=59000)
 	var began := Time.get_ticks_msec()
 	var left: int = video._drawn_pts
@@ -115,7 +115,7 @@ func run() -> void:
 	await until(1.5,func(): return false)
 	shot("menu-1")
 	check(video.bitmap_subtitles.texture!=null and not video.caption.visible,"Buttons are drawn")
-	check(not video.seek_absolute(5000) and not video.set_depth(true) and video.disc.titles.size()>0 and video.disc.main==main,"A menu has no timeline")
+	check(not video.seek_absolute(5000,"exact") and not video.set_depth(true) and video.disc.titles.size()>0 and video.disc.main==main,"A menu has no timeline")
 	check(not video.disc.titles.is_empty() and video.disc.extra(),"The film's place is kept")
 	var pts: int = video._drawn_pts
 	var ahead := 0
@@ -171,7 +171,7 @@ func run() -> void:
 	if video._dvd and video._dvd._shared: # The share drops while the film plays, and is there again.
 		var lost: int = video._dvd.child.pid
 		OS.kill(lost)
-		video.seek_absolute(90000)
+		video.seek_absolute(90000,"exact")
 		check(await until(30,func(): return video._drawn_pts>89000 and video._dvd and video._dvd.child.pid!=lost) and video.media.error.is_empty(),"The film goes on after the share dropped: %d %s"%[video._drawn_pts,video.media.error])
 	# The menu program dies: the film comes back and the menu is no longer offered.
 	check(menu() and await until(25,func(): return video.disc.menu_session and video._drawn_pts>=0),"Menu before a fault")

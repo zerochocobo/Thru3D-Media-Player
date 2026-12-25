@@ -77,7 +77,7 @@ func play(label: String,seconds := 2.0) -> void:
 
 func jump(label: String,target: int) -> void:
 	var from := Time.get_ticks_msec()
-	check(video.seek_absolute(target),label+" accepts a jump")
+	check(video.seek_absolute(target,"exact"),label+" accepts a jump")
 	check(await until(func(): return video.control.in_flight==0),label+" jumps")
 	check(absi(video._drawn_pts-target)<90,label+" lands "+str(video._drawn_pts)+" for "+str(target))
 	print("PCVR_VIEWS ",label," jump_ms=",Time.get_ticks_msec()-from," wanted=",target," shown=",video._drawn_pts)

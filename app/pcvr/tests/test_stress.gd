@@ -44,8 +44,8 @@ func run() -> void:
 		player.toggle_play()
 		for i in 100:
 			var position := 200 + (i * 173) % 3100
-			require(player.seek_absolute(3400 - position), "superseded")
-			require(player.seek_absolute(position), "request")
+			require(player.seek_absolute(3400 - position,"exact"), "superseded")
+			require(player.seek_absolute(position,"exact"), "request")
 			require(await presented(), "seek " + str(i))
 			require(absi(player._drawn_pts - position) < 85 and not player.requested_play, "accurate paused seek")
 			require(confirmations == i + 1, "one confirmation for latest request")

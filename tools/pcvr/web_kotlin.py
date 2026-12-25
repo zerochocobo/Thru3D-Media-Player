@@ -7,14 +7,14 @@ APP = "android/web-browser/src/main/java/org/vrpassthroughplayer/plugin/"
 PLUGIN = "android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/"
 SITES = """Archive BetaVisibility BilibiliLive BilibiliPage CaptureDiagnostics Cctv Dailymotion DirectFile Douyin Instagram Iqiyi
 Mango MediaPolicy Migu Naver NetworkMedia NetworkPolicy Niconico Odysee PlaybackHold PlexMedia Reddit ServerMedia
-Streamable Ted Tencent TencentSports TikTok Twitch Weibo Youku""".split()
+Streamable Ted Tencent TikTok Twitch Weibo Youku""".split()
 CAPTURE = """Archive Bilibili Browser Cctv Dailymotion Douyin Instagram Iqiyi Mango Migu Naver Network Niconico Odysee Plex RedBull
 Reddit Streamable Ted Tencent TikTok Twitch Weibo Youku""".split()
 VIDEO = """BilibiliHevcDiagnostics BilibiliLive BrowserResourceReader DirectFile
 InternationalPages IqiyiResources LiveHls LivePlaylist Mp4Header PageProjection RequestHeaders Resolution""".split()
 FILES = [APP+"WebVideoSessionScope.kt"] + [APP+"WebBrowser"+n+".kt" for n in SITES] + [PLUGIN+"WebVideo"+n+"Capture.kt" for n in CAPTURE] + \
         [PLUGIN+"WebVideo"+n+".kt" for n in VIDEO] + [PLUGIN+n+".kt" for n in ("SphericalVideoMetadata","OriginReadState","ArchiveRangePacer","Mp4AudioPacketCache")]
-ADAPTED = [APP+"WebBrowser.kt", APP+"WebBrowserRedBull.kt"] + \
+ADAPTED = [APP+"WebBrowser.kt", APP+"WebBrowserRedBull.kt", APP+"WebBrowserTencentSports.kt"] + \
           [PLUGIN+n+".kt" for n in ("WebVideoResolver","WebVideoStreams","WebVideoDescriptor","WebVideoHls","WebVideoCapabilities",
               "WebVideoContainer","WebVideoTsDimensions","Mp4InterleavePolicy","LocalStreamServer","HttpRangeStreamSource")]
 SHARED = FILES+ADAPTED
@@ -62,6 +62,7 @@ internal class WebSites {
     class Tab(val id: Int) {
         val window = 1
         val awake = true
+        var incognito = false // of a private window
         var url = "about:blank"
         var title = ""
         var navigation = 0L
@@ -129,8 +130,9 @@ internal class WebSites {
     }
     private fun visibility(tab: Tab) = JSONObject().put("action", "page_beta_visibility")
         .put("visible", tab.id == shown && tab.pageBetaVisibility.visible(tab.window, tab.navigation, false))
-    @Synchronized fun connect(id: Int, port: WebExtension.Port) {
+    @Synchronized fun connect(id: Int, port: WebExtension.Port, incognito: Boolean = false) {
         val tab = tab(id)
+        tab.incognito = incognito
         tab.ports[port] = tab.navigation
         port.postMessage(JSONObject().put("action", "resume"))
         port.postMessage(visibility(tab))
@@ -210,6 +212,8 @@ def assemble(prefix):
     redbull = re.sub(r"(?m)^import android\..*\n", "", read(APP+"WebBrowserRedBull.kt"))
     redbull = edit(redbull, cut(redbull, "    private val supportsAvcFallback by lazy", "    // Gecko can answer"),
                    "    private const val supportsAvcFallback = false\n\n")
+    # A clip opened as part of a set has the same player and the same number at the end of its address.
+    sports = edit(read(APP+"WebBrowserTencentSports.kt"), 'Regex("/page/([A-Za-z0-9]{11})")', 'Regex("/(?:page|cover/[A-Za-z0-9]{5,32})/([A-Za-z0-9]{11})")')
     # FFmpeg decodes every listed codec in software; the shared size and colour rules stay.
     codecs = re.sub(r"(?m)^import android\..*\n", "", read(PLUGIN+"WebVideoCapabilities.kt"))
     codecs = edit(codecs, cut(codecs, "            MediaCodecList(MediaCodecList", "        // AV1 ISOBMFF"), """            listOf(object : Decoder {
@@ -227,7 +231,7 @@ def assemble(prefix):
         parsers[name] = edit(text, "    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)\n", "")
     return {**parsers, "WebVideoCapabilities": codecs, "WebSites": sites(prefix), "WebVideoResolver": resolver, "WebVideoStreams": streams,
             "WebVideoDescriptor": formats, "WebVideoHls": hls,
-            "HttpRangeStreamSource": source, "WebBrowserRedBull": redbull,
+            "HttpRangeStreamSource": source, "WebBrowserRedBull": redbull, "WebBrowserTencentSports": sports,
             "StreamSource": prefix+"import java.io.Closeable\n"+cut(local, "/** Random-access byte source", "/** Loopback-only HTTP/1.1"),
             "Mp4InterleavePolicy": prefix+"internal object Mp4InterleavePolicy {\n"+cut(read(PLUGIN+"Mp4InterleavePolicy.kt"), "    interface Reader {", "    fun inspect(")+"}\n",
             "WebPlatform": prefix+"""

@@ -211,7 +211,7 @@ func _leave() -> void:
 
 func _exit_tree() -> void:
 	for row in _leaving:
-		if row.thread.is_alive() and OS.is_process_running(row.service.child.get("pid",0)): OS.kill(row.service.child.pid)
+		if row.thread.is_alive() and OS.is_process_running(row.service.child.get("pid",0)): preload("res://pcvr/children.gd").end(row.service.child.pid)
 		row.thread.wait_to_finish()
 	_leaving.clear()
 

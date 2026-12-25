@@ -89,11 +89,11 @@ func interpolation(app: Node, video: Node) -> void:
 	video.pause_playback()
 	await until(func(): return false,0.4)
 	check(same(shown(video).get_image(),video._desktop_texture.get_image())<0.01,"Paused on the film's own frame")
-	video.seek_absolute(4000)
+	video.seek_absolute(4000,"exact")
 	check(await until(func(): return video.control.in_flight==0,8),"Jumped")
 	await until(func(): return false,0.4)
 	check(same(shown(video).get_image(),video._desktop_texture.get_image())<0.01,"Shows where it jumped to")
-	video.seek_absolute(500)
+	video.seek_absolute(500,"exact")
 	await until(func(): return video.control.in_flight==0,8)
 	video.toggle_play()
 	made = between.made
@@ -114,7 +114,7 @@ func interpolation(app: Node, video: Node) -> void:
 	await process_frame
 
 func networks(_app: Node, video: Node) -> void:
-	video.seek_absolute(1000)
+	video.seek_absolute(1000,"exact")
 	await until(func(): return video.control.in_flight==0,8)
 	video.preview_picture("picture_anime4k",true)
 	check(video.pc_anime4k_mode()==Vector3i(1,1,1),"Mode A, level M, once")
@@ -147,7 +147,7 @@ func networks(_app: Node, video: Node) -> void:
 ## 2D to 3D's two pictures, side by side in one texture, each with its own motion.
 func pair(video: Node) -> void:
 	video.preview_picture("picture_sharpness",0.0)
-	video.seek_absolute(300)
+	video.seek_absolute(300,"exact")
 	await until(func(): return video.control.in_flight==0,8)
 	if not video.requested_play: video.toggle_play()
 	video.vision.fill = true

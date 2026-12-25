@@ -572,10 +572,16 @@ func stick_scroll(y: float, delta: float) -> void:
 		else: offset += int(scroll)
 		scroll -= int(scroll); menu.refresh()
 
+## The length places the marks along the bar, and nothing else that is drawn once. A stream without a
+## declared length (a live cast) grows all the time and would redraw the whole bar every second.
+func _marked_duration() -> int:
+	if not opened and ["bookmarks", "bookmark_loops", "timeline_points"].all(func(name): return menu._state.get(name, []).is_empty()): return 0
+	return int(menu._state.get("duration_ms", 0))
+
 func key() -> Array:
 	return [menu._state.get("bookmark_scope", ""), menu._state.get("bookmark_revision", 0),
 		menu._state.get("bookmark_undo", false), menu._state.get("bookmark_ready", false),
-		menu._state.get("bookmark_seekable", false), menu._state.get("duration_ms", 0),
+		menu._state.get("bookmark_seekable", false), _marked_duration(),
 		menu._state.get("seek_mode", SeekPolicy.SPEED), menu._state.get("bookmark_seek_mode", SeekPolicy.GLOBAL),
 		menu._state.get("bookmark_loop", {}), menu._state.get("bookmark_loop_active", false),
 		menu._state.get("capture", {}).get("loop_available", false), menu._state.get("capture", {}).get("clip_busy", false), menu._state.get("capture", {}).get("loop_exports", {}),

@@ -29,7 +29,7 @@ func _run() -> void:
 	if modern: output = output.path_join("modern")
 	DirAccess.make_dir_recursive_absolute(output)
 	var config := ConfigFile.new()
-	if modern: config.set_value("ui", "layout", "modern")
+	config.set_value("ui", "layout", "modern" if modern else "classic")
 	config.set_value("appearance", "background", "dark")
 	config.set_value("appearance", "cinema_picture_size", 0.65)
 	config.set_value("screen", "curve_degrees", 27.)

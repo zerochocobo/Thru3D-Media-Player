@@ -101,7 +101,7 @@ func _photo(layout: String) -> void:
 func _settings(layout: String) -> void:
 	var values := {"version": "0.20.7", "bar_transparency": 14.0, "alpha_profile": "320x320", "alpha_profile_default": "320x320", "refresh_rates": [72.0, 90.0, 120.0], "scene_body_height": 170.0,
 		"voice_manager": {"narration_clone_supported": true}, "subtitle_defaults": {"listening_model_available": true, "listening_target": "zh-Hans"}, "display_quality": -1, "diagnostic_log": {"lines": ["W sample"]},
-		"qiyu": true, "qiyu_sharp_supported": true, "yvr_vr_layer_supported": true, "file_editing": true}
+		"qiyu": true, "qiyu_sharp_supported": true, "yvr_vr_layer_supported": true, "layer_route_supported": true, "file_editing": true}
 	var menu := Library.new()
 	menu.experience._catalog.clear()
 	root.add_child(menu)

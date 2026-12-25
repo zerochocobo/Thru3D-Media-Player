@@ -16,7 +16,9 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
     private val cookies: (String) -> org.json.JSONArray = { org.json.JSONArray() },
     private val browserMedia: (String) -> JSONObject? = { null },
     private val selectedMedia: (String, String) -> JSONObject? = { _, _ -> null },
-    private val browserPage: () -> Pair<Int, String>? = { null }) : Closeable {
+    private val browserPage: () -> Pair<Int, String>? = { null },
+    /** For a page shown in a private window: that window's own cookies, in place of [cookies]. */
+    private val privateCookies: (String) -> ((String) -> org.json.JSONArray)? = { null }) : Closeable {
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "WebVideoResolver") }
     private var job: Future<*>? = null
     private var active: Attempt? = null
@@ -29,6 +31,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         var stage = "runtime"
         @Volatile var process: Process? = null
         @Volatile var probe: RemoteMediaHttp? = null
+        var cookies: ((String) -> org.json.JSONArray)? = null
         fun cancel() { cancelled.set(true); process?.destroyForcibly(); probe?.close() }
         fun check() { check(!cancelled.get() && !Thread.currentThread().isInterrupted) { "Extraction cancelled" } }
     }
@@ -172,6 +175,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         job = executor.submit {
             try {
                 attempt.check()
+                attempt.cookies = privateCookies(url)
                 val media = if (bilibiliBeta && publicPage?.site == "bilibili") {
                     attempt.stage = "browser_capture"
                     var reason = "browser_session_unavailable"
@@ -321,7 +325,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 }, capabilities)
                 attempt.stage = "browser_capture"
                 var route = if(dailymotionEnabled) "browser_dailymotion" else if(instagramEnabled) "browser_instagram" else if(odyseeEnabled) "browser_odysee" else if(archiveEnabled) "browser_archive" else if(naverEnabled) "browser_naver" else if(redditEnabled) "browser_reddit" else if(streamableEnabled) "browser_streamable" else if(redbullEnabled) "browser_redbull" else if(tedEnabled) "browser_ted" else if(tiktokEnabled) "browser_tiktok" else if(twitchEnabled) "browser_twitch" else if(niconicoEnabled) "browser_niconico" else if (iqiyiEnabled) "browser_iqiyi" else if (youkuEnabled) "browser_youku" else if (cctvEnabled) "browser_cctv" else if (miguEnabled) "browser_migu" else if (mangoEnabled) "browser_mgtv" else if (tencentEnabled) "browser_tencent" else if (weiboEnabled) "browser_weibo" else if (douyinEnabled) "browser_douyin" else if (bilibiliEnabled) "browser_bilibili" else if (networkEnabled) "browser_network" else "browser_direct"
-                val session by lazy { attempt.stage = "session"; cookies(page.url) }
+                val session by lazy { attempt.stage = "session"; (attempt.cookies ?: cookies)(page.url) }
                 val legacy = if (!browserQuality || media.optBoolean("server")) media?.let {
                     WebVideoBrowserCapture.formats(it, if (it.optBoolean("server")) org.json.JSONArray() else session) { uri, headers ->
                         readBrowserResource(uri, headers, false, attempt, deadline)

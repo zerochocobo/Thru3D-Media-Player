@@ -127,6 +127,10 @@ func _finish_view_restore(already_applied: bool) -> void:
 	if not already_applied and not _movement.restore_view(_restore_view):
 		view_restore_failed=not saved_view.is_empty()
 		_movement.home()
+	# Read the saved lounger once. After a model or panorama hides the beach,
+	# resume the seat the viewer last took, or the sand if they stood up.
+	var saved_seat := str(_restore_view.get("seat",""))
+	seat_id=saved_seat if beach.seats.has(saved_seat) else ""
 	_resume_mode="move" if _movement.mode==Locomotion.Mode.MOVE else "watch"
 	_view_floor_y=_movement.terrain.ground(_movement.eye_position.x,_movement.eye_position.z)
 
@@ -176,11 +180,10 @@ func _update_active() -> void:
 		_original_rig=_rig.global_transform; _has_original_rig=true
 	set_process(true)
 	if not _position_applied and _tracking_ready():
-		var saved_seat_id: String=str(_restore_view.get("seat",""))
-		if beach.seats.has(saved_seat_id):
+		if beach.seats.has(seat_id):
 			interaction="watch"; _movement.set_moving(false); suspend()
 			_position_applied=true
-			_sit(saved_seat_id)
+			_sit(seat_id)
 			return
 		var point: Vector3 = _movement.eye_position
 		# Room-scale X/Z can move across a small slope without changing the

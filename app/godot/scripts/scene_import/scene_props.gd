@@ -5,6 +5,7 @@ extends Node3D
 ## smaller budget. This node sits at the origin of the place being decorated, so each thing's
 ## own transform is its place there. See docs/design/SCENE_DECOR_CN.md.
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Picture := preload("res://scripts/scene_import/scene_picture.gd")
 const DoodleEffects := preload("res://scripts/toolbox/doodle_effects.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
@@ -14,8 +15,10 @@ const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
 const GAUSSIAN_FULL := GaussianFile.PROP_FULL
 const CACHE := "user://scene_props/cache"
-## A render layer of their own, so the two lamps below light props and nothing else.
+## A render layer of their own, so the two lamps below light the player's own drawings and nothing
+## else. Models stand in the photo studio their surfaces carry (scene_surface.gd).
 const LAYER := 1 << 5
+const KEY_YAW := 30.0
 ## One model, and everything out at once. The viewer's own scanned figures run 95-150 thousand
 ## triangles with 4K textures, and some close to a million. High is measured on Quest 3 (600
 ## thousand triangles at 2048 textures: 9 ms of GPU, full rate; 900 thousand: 10 ms, still full
@@ -154,7 +157,7 @@ func setup(owner: Node) -> void:
 		lamp.light_specular = 0.0
 		lamp.visible = false
 		add_child(lamp)
-	_key.rotation_degrees = Vector3(-50, 30, 0)
+	_key.rotation_degrees = Vector3(-50, KEY_YAW, 0)
 	_fill.rotation_degrees = Vector3(25, -150, 0)
 	var box := BoxMesh.new()
 	var glow := StandardMaterial3D.new()
@@ -353,8 +356,11 @@ func _loaded(result: Dictionary, options: Dictionary, generation: int) -> void:
 	var holder := Node3D.new()
 	root.position -= bounds.get_center()
 	holder.add_child(root)
-	for node in root.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers |= LAYER
-	_arrive(holder, {"kind": "model", "title": str(info.get("name", "")), "longest": longest, "radius": bounds.size.length() * 0.5, "extent": bounds.size,
+	var surfaces := Surface.materials(root)
+	Surface.set_light(surfaces, Surface.OBJECT, _dim)
+	if surfaces.is_empty():
+		for node in root.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers |= LAYER
+	_arrive(holder, {"kind": "model", "surfaces": surfaces, "title": str(info.get("name", "")), "longest": longest, "radius": bounds.size.length() * 0.5, "extent": bounds.size,
 		"triangles": int(stats.triangles), "batches": int(stats.batches), "texture_bytes": int(stats.texture_bytes),
 		"cached": bool(result.get("cached", false))}, options, ARRIVAL_SIZE)
 
@@ -941,6 +947,7 @@ func set_dim(level: float) -> void:
 	for item in items:
 		if item.has("picture"): Picture.dim(item, Color(_dim, _dim, _dim))
 		if item.has("gaussian") and item.gaussian.has_method("set_dim"): item.gaussian.set_dim(_dim)
+		if item.has("surfaces"): Surface.set_light(item.surfaces, Surface.OBJECT, _dim)
 		if item.has("drawing_effects"): DoodleEffects.set_dim(item.drawing_effects, _dim)
 		for source: BaseMaterial3D in item.get("drawing_lights", {}):
 			item.drawing_lights[source].emission_energy_multiplier = source.emission_energy_multiplier * _dim
@@ -955,7 +962,7 @@ func _light() -> void:
 		ambient = clampf(surroundings.ambient_light_energy * surroundings.ambient_light_color.get_luminance(), 0.0, 1.0)
 	_key.light_energy = lerpf(1.1, 0.4, ambient) * _dim
 	_fill.light_energy = lerpf(0.4, 0.0, ambient) * _dim
-	var lit := count("model") > 0
+	var lit := items.any(func(item: Dictionary) -> bool: return item.kind == "model" and item.get("surfaces", []).is_empty())
 	_key.visible = lit
 	_fill.visible = lit and _fill.light_energy > 0.02
 
@@ -965,6 +972,7 @@ func relight() -> void:
 ## Turns the key lamp round the upright by `degrees` (the model viewer's light button).
 func turn_key(degrees: float) -> void:
 	_key.rotation_degrees.y = fposmod(_key.rotation_degrees.y + degrees, 360.0)
+	Surface.set_lamp_turn(deg_to_rad(_key.rotation_degrees.y - KEY_YAW))
 
 func _pose(hand: String) -> Variant:
 	if not pose_source.is_null(): return pose_source.call(hand)

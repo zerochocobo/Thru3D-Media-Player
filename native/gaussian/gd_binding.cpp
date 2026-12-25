@@ -1,5 +1,6 @@
 #include "gd_binding.h"
 #include "cloud.h"
+#include "draw_tiles.h"
 #include <new>
 
 // Godot 4.7 C ABI. Packed arrays use copy-on-write. Never keep a pointer into
@@ -82,7 +83,7 @@ template<class T> void transfer(void* out,std::vector<T>& stream) {
     if (write(out,stream.data(),stream.size()*sizeof(T),padded*sizeof(T))) std::vector<T>().swap(stream);
 }
 
-enum Code { Begin, Ply, Splat, Spz, Sog, Generated, Seal, Centres, Shapes, Colors, Select, Metrics };
+enum Code { Begin, Ply, Splat, Spz, Sog, Generated, Seal, Centres, Shapes, Colors, Select, Metrics, Gather, Pairs, Schedule, Distance, Balanced };
 struct Method {
     Code op;
     const char* label;
@@ -94,7 +95,10 @@ Method methods[]={
     {Spz,"add_spz",Int,"iibbbbbb"}, {Sog,"add_sog",Int,"ibbbbbb"}, {Generated,"add_generated",Int,"b"},
     {Seal,"seal_cloud",Int,""}, {Centres,"centres",Positions,"i"},
     {Shapes,"take_shapes",ByteArray,""}, {Colors,"take_colors",ByteArray,""},
-    {Select,"select_visible",ByteArray,"bi"}, {Metrics,"metrics",ByteArray,""}
+    {Select,"select_visible",ByteArray,"bi"}, {Metrics,"metrics",ByteArray,""},
+    {Gather,"viewer_gather",ByteArray,"bbii"}, {Pairs,"viewer_pairs",ByteArray,"bb"},
+    {Schedule,"viewer_schedule",ByteArray,"bibi"}, {Distance,"viewer_distance",ByteArray,"bi"},
+    {Balanced,"viewer_balanced",ByteArray,"bi"}
 };
 constexpr int MaxArgs=8;
 
@@ -165,13 +169,72 @@ void dispatch(void* userdata, GDExtensionClassInstancePtr p, Args args, void* ou
         }
         case Shapes:transfer(out,c.shapes);break;
         case Colors:transfer(out,c.colors);break;
+        case Pairs: {
+            const auto shapes=bytes(args[0]), colors=bytes(args[1]);
+            const size_t count=c.size(), padded=(count+Row-1)/Row*Row;
+            if (!count || shapes.size!=padded*sizeof(Shape) || colors.size!=padded*sizeof(Color) ||
+                !resize(out,padded*sizeof(ViewerPair),api.resize)) break;
+            auto* dst=api.output(out,0);
+            std::memset(dst+count*sizeof(ViewerPair),0,(padded-count)*sizeof(ViewerPair));
+            for (size_t i=0;i<count;++i) {
+                Shape shape;
+                Color color;
+                ViewerPair value;
+                std::memcpy(&shape,shapes.data+i*sizeof(shape),sizeof(shape));
+                std::memcpy(&color,colors.data+i*sizeof(color),sizeof(color));
+                if (!viewer_pair(shape,color,value)) {
+                    resize(out,0,api.resize);
+                    break;
+                }
+                std::memcpy(dst+i*sizeof(value),&value,sizeof(value));
+            }
+            break;
+        }
+        case Schedule: {
+            const auto order=bytes(args[0]), matrix=bytes(args[2]);
+            const int n=integer(args[1]), mode=integer(args[3]);
+            float m[12];
+            if (n<1 || n>c.size() || mode<0 || mode>1 || matrix.size!=sizeof(m) ||
+                order.size<size_t(n)*4 || order.size>size_t(MaxResident)*4 ||
+                !resize(out,order.size,api.resize)) break;
+            std::memcpy(m,matrix.data,sizeof(m));
+            auto* dst=api.output(out,0);
+            std::memset(dst+4*n,0,order.size-4*n);
+            if (!draw_tiles::schedule(c.centres(),order,n,m,mode==1,dst)) resize(out,0,api.resize);
+            break;
+        }
+        case Gather: {
+            // Preserve the exact RGBAH and normalized RGBA8 texture formats.
+            const auto src=bytes(args[0]), order=bytes(args[1]);
+            const int count=integer(args[2]), stride=integer(args[3]);
+            if (count<1 || count>c.size() || (stride!=24 && stride!=4) ||
+                order.size<size_t(count)*4 || src.size<size_t(c.size())*stride) break;
+            const size_t length=size_t((count+Row-1)/Row)*Row*stride;
+            if (!resize(out,length,api.resize)) break;
+            auto* dst=api.output(out,0);
+            std::memset(dst+count*stride,0,length-count*stride);
+            for (int i=0;i<count;i++) {
+                uint32_t code;
+                std::memcpy(&code,order.data+i*4,4);
+                const auto id=code-OrderBase;
+                if (id>=uint32_t(c.size())) {
+                    resize(out,0,api.resize);
+                    break;
+                }
+                if (stride==24) std::memcpy(dst+i*24,src.data+id*24,24);
+                else std::memcpy(dst+i*4,src.data+id*4,4);
+            }
+            break;
+        }
+        case Balanced:
+        case Distance:
         case Select: {
             const auto data=bytes(args[0]);
             float v[18]{};
             if (data.size!=17*sizeof(float) && data.size!=sizeof(v)) break;
             std::memcpy(v,data.data,data.size);
             View view{{v[0],v[1],v[2]},{v[3],v[4],v[5]},{v[6],v[7],v[8]},{v[9],v[10],v[11]},
-                      v[12],v[13],v[14],v[15],integer(args[1]),v[16],v[17]==1.f,v[17]==2.f};
+                      v[12],v[13],v[14],v[15],integer(args[1]),v[16],v[17]==1.f,v[17]==2.f,m.op!=Select,m.op==Balanced};
             if (c.select(view)) write(out,c.order().data(),sizeof(float)*c.order().size());
             break;
         }

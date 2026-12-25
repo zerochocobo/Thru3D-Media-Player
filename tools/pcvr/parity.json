@@ -310,6 +310,10 @@
     "photo_animation_depth_pixels": "(Int,Long)->ByteArray indirect-or-missing",
     "photo_animation_pixels": "(Int,Long)->ByteArray indirect-or-missing",
     "photo_cache_usage": "()->String indirect-or-missing",
+    "photo_detail_close": "(Int)->Unit indirect-or-missing",
+    "photo_detail_open": "(Int,Int)->Int indirect-or-missing",
+    "photo_detail_status": "(Int)->String indirect-or-missing",
+    "photo_detail_upload": "(Int,Int)->Int indirect-or-missing",
     "photo_quality_depth_supported": "()->Boolean indirect-or-missing",
     "photo_refine_ready": "()->Boolean indirect-or-missing",
     "photo_splat_detail": "(String,ByteArray,Int,Int)->ByteArray indirect-or-missing",
@@ -392,6 +396,7 @@
     "save_narration_test_status": "(Int,String)->String indirect-or-missing",
     "save_photo_splat": "(ByteArray)->Boolean indirect-or-missing",
     "scene_file_import_progress": "(Int)->Double indirect-or-missing",
+    "scene_normal_etc2": "(ByteArray,Int,Int)->ByteArray indirect-or-missing",
     "scene_texture_etc2": "(ByteArray,Int,Int,Boolean)->ByteArray indirect-or-missing",
     "seek_audio_preview": "(Int,Double)->Boolean direct",
     "set_controlled_playing": "(Int,Boolean)->Unit indirect-or-missing",
@@ -537,7 +542,7 @@
     "web_video_resolve_selected": "(String,String)->Int direct",
     "web_video_status": "()->String direct"
   },
-  "pc_action_policy": "1fd40f3fc656e88612317304a6ea1139aa5f73b5489c8f4da5ae24cc24ad99b4",
+  "pc_action_policy": "0d5bfa1ea5374267d434cb7f63a32edc8663e222d163a89113a90b2a0617b6a0",
   "pc_blocked_prefixes": [
     "alpha",
     "depth",
@@ -548,8 +553,6 @@
   ],
   "pc_blocks": [
     "clone_voice",
-    "lock_mode",
-    "seek_mode",
     "capabilities",
     "calibration",
     "usb_takeover",
@@ -567,11 +570,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "136bd4937e3798df5dbe37384e4a449167e4f8a5",
-    "app/godot": "b556e1a75f04b06a55a921158807b439129a66fd",
-    "native": "5b938b660b8900091542ff2e66762aa14f1e23a7",
-    "cloud/openlist": "82a216157d051b269568af97ef8722f0b6d4d3b3",
-    "tools/Build-Player.ps1": "03eff455f003128c3a916f65e8588c2ba596b7be"
+    "android": "0f87590f8dc805fb080182373161c58f3fbc28c9",
+    "app/godot": "83354d4cd0933da3870dc1592a52396eec468a58",
+    "native": "81aaa76815d1dd0761c4bf992f0e0985c2d14085",
+    "cloud/openlist": "c1536936bc59071513313290b9297bfb7cc8ee52",
+    "tools/Build-Player.ps1": "517a944f48aab0de672c56a7ebb950842e12b1b9"
   },
-  "version": "0.20.9"
+  "version": "0.20.10"
 }

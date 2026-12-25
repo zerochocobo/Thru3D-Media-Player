@@ -2,6 +2,7 @@ extends SceneTree
 ## Imported-scene pipeline against GLB fixtures generated here (no third-party assets).
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
+const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const SkyLoader := preload("res://scripts/scene_import/scene_import_sky.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
@@ -136,8 +137,7 @@ func _run() -> void:
 		var dim: Node = every.root.find_child("Dim", true, false)
 		_check(dim is OmniLight3D and is_equal_approx(dim.light_energy, lamp.light_energy / 4.0), "A weaker lamp keeps its ratio to the strongest")
 	every.root.free()
-	_check(root.find_children("*", "MeshInstance3D", true, false).all(func(node): return (node.mesh.surface_get_material(0) as BaseMaterial3D).metallic == 0.0),
-		"No surface is left as bare metal, which ambient would show black")
+	_check(Surface.materials(root).size() == 8 and info.actions.surfaces == 8, "Every surface stands in the studio light, bare metal too, which ambient would show black")
 	_check(info.stats.largest_texture <= 1024 and info.actions.textures_resized == 1,
 		"Oversized texture is reduced to the tier limit (largest %d)" % info.stats.largest_texture)
 	_check(info.layout.source == "marker" and (info.layout.spawn as Transform3D).origin.is_equal_approx(Vector3(1, 0, 2)),
@@ -153,6 +153,7 @@ func _run() -> void:
 		"Second open comes from the cache with the same summary")
 	if again.has("root"):
 		_check(again.root.find_children("*", "MeshInstance3D", true, false).size() == 8, "Cached scene keeps its geometry")
+		_check(Surface.materials(again.root).size() == 8, "Cached scene keeps its surfaces")
 		again.root.free()
 	_check(Cache.entries(cache).size() == 1 and Cache.entries(cache)[0].get("name") == "marked.glb", "Cache lists the stored scene")
 
@@ -314,7 +315,7 @@ func _run() -> void:
 		_check(squeezed.has("root") and squeezed.info.actions.textures_compressed == 8, "Decoded textures are compressed when an encoder is present (%d)" % squeezed.get("info", {}).get("actions", {}).get("textures_compressed", -1))
 		if squeezed.has("root"):
 			var tower := squeezed.root.find_child("Tower0", true, false) as MeshInstance3D
-			var texture := (tower.mesh.surface_get_material(0) as BaseMaterial3D).albedo_texture as ImageTexture if tower else null
+			var texture := (tower.mesh.surface_get_material(0) as ShaderMaterial).get_shader_parameter("albedo_map") as ImageTexture if tower else null
 			_check(texture != null and texture.get_format() == Image.FORMAT_ETC2_RGB8 and texture.get_width() == 2048, "Compressed texture keeps its size in ETC2")
 			if texture != null:
 				var shown := texture.get_image()
@@ -325,7 +326,7 @@ func _run() -> void:
 		var ramp := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 		for y in 64:
 			for x in 64: ramp.set_pixel(x, y, Color8(20 + x / 4, 30 + y / 5, 90 + (x + y) / 6))
-		var ramp_back := Loader._compressed(ImageTexture.create_from_image(ramp), false).get_image()
+		var ramp_back := Loader._compressed(ImageTexture.create_from_image(ramp), {"alpha": false, "normal": false, "detail": false}).get_image()
 		var ramp_worst := 255
 		if ramp_back.get_format() == Image.FORMAT_ETC2_RGB8 and ramp_back.decompress() == OK:
 			ramp_back.convert(Image.FORMAT_RGBA8)
@@ -336,6 +337,30 @@ func _run() -> void:
 					var b := ramp_back.get_pixel(x, y)
 					ramp_worst = maxi(ramp_worst, roundi(maxf(maxf(absf(a.r - b.r), absf(a.g - b.g)), absf(a.b - b.b)) * 255.0))
 		_check(ramp_worst <= 3, "Smooth dark shading keeps its colour when compressed (worst %d)" % ramp_worst)
+		# A normal map is stored as its two directions, which a colour block would bend out of shape.
+		Loader.normal_encoder = func(rgba: PackedByteArray, width: int, height: int) -> PackedByteArray:
+			var raw := FileAccess.open(output.path_join("encode.rgba"), FileAccess.WRITE)
+			raw.store_buffer(rgba)
+			raw.close()
+			if OS.execute(tool, ["etc2", output.path_join("encode.rgba"), str(width), str(height), "2", "1", output.path_join("encode.etc2")]) != 0:
+				return PackedByteArray()
+			return FileAccess.get_file_as_bytes(output.path_join("encode.etc2"))
+		var bumps := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in 64:
+			for x in 64:
+				var lean := Vector3(sin(x * 0.2) * 0.5, cos(y * 0.15) * 0.4, 1.0).normalized() * 0.5 + Vector3.ONE * 0.5
+				bumps.set_pixel(x, y, Color(lean.x, lean.y, lean.z))
+		var bumps_back := Loader._compressed(ImageTexture.create_from_image(bumps), {"alpha": false, "normal": true, "detail": true}).get_image()
+		var bumps_worst := 255
+		if bumps_back.get_format() == Image.FORMAT_ETC2_RG11 and bumps_back.decompress() == OK:
+			bumps_worst = 0
+			for y in 64:
+				for x in 64:
+					var a := bumps.get_pixel(x, y)
+					var b := bumps_back.get_pixel(x, y)
+					bumps_worst = maxi(bumps_worst, roundi(maxf(absf(a.r - b.r), absf(a.g - b.g)) * 255.0))
+		_check(bumps_worst <= 6, "A normal map keeps its directions when compressed (worst %d)" % bumps_worst)
+		Loader.normal_encoder = Callable()
 		Loader.texture_encoder = Callable()
 	else:
 		print("Scene import: native tool not built; texture compression not checked")

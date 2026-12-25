@@ -44,13 +44,15 @@
 namespace {
 constexpr int kMaxLayers = 16; // hard storage bound; the caller also budgets every runtime/provider layer
 constexpr int kStride = 28; // floats per layer in setLayers()
-/** Picture swapchain slots: 0 photos and 2D->3D pairs, 1 subtitles, 2 the photo magnifier. */
-constexpr int kSlots = 4; // slot 3 is the shared three-window, two-eye PiP atlas
+/** Picture swapchain slots: 0 photos and 2D->3D pairs, 1 subtitles, 2 the photo magnifier, 3 the shared
+ * three-window, two-eye PiP atlas, 4-7 the ETC2 parts of a photo larger than one picture (PhotoDetail.kt). */
+constexpr int kSlots = 8;
 struct Picture {
     XrSwapchain image = XR_NULL_HANDLE;
     std::vector<GLuint> textures;
     int width = 0, height = 0, levels = 0;
     bool is_static = false;
+    bool compressed = false; // ETC2: filled by uploadCompressed, its levels come with it
     GLuint acquired = 0; // texture of the acquired image, 0 when none
     int waiting = -1; // index acquired whose wait timed out: waited on again next time
     uint64_t timeouts = 0;
@@ -403,7 +405,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_destroySurface(JNIEnv* env,
  * flags (supersampling/sharpening, 0 for none). The caller passes those only when the extensions are
  * enabled. 19: source, 0 the decoder surface, 1 the RGBA picture swapchain. 20-22: colour scale RGB,
  * 23-25: colour bias RGB (XR_KHR_composition_layer_color_scale_bias, ignored unless Godot enabled it;
- * identity 1 1 1 / 0 0 0 adds nothing). 26: picture slot (0-2) of a picture source. 27: blending, bit 0 the
+ * identity 1 1 1 / 0 0 0 adds nothing). 26: picture slot (0-7) of a picture source. 27: blending, bit 0 the
  * texture's alpha (premultiplied), bit 1 unpremultiplied alpha; 0 opaque. Bits 2 and 3 (callers set them
  * only with XR_FB_composition_layer_alpha_blend enabled) mask the next layer up: bit 2 writes the mask,
  * destination colour x (1 - a) and destination alpha = a; bit 3 adds its colour x destination alpha,
@@ -633,6 +635,91 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_layerAddress(JNIEnv*, jclas
     return static_cast<jlong>(reinterpret_cast<uintptr_t>(&state.layers[index]));
 }
 
+namespace {
+/** The swapchain [info] describes and its textures, into an empty slot. */
+XrResult create_picture(Picture& p, const XrSwapchainCreateInfo& info) {
+    XrResult result = state.create_swapchain(state.session, &info, &p.image);
+    if (XR_FAILED(result)) { p.image = XR_NULL_HANDLE; return result; }
+    uint32_t count = 0;
+    state.enumerate_images(p.image, 0, &count, nullptr);
+    std::vector<XrSwapchainImageOpenGLESKHR> images(count);
+    for (auto& image : images) { image = {}; image.type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR; }
+    result = state.enumerate_images(p.image, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data()));
+    if (XR_FAILED(result) || count == 0) { destroy_image(p); return XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE; }
+    for (const auto& image : images) p.textures.push_back(image.image);
+    p.width = static_cast<int>(info.width); p.height = static_cast<int>(info.height); p.levels = static_cast<int>(info.mipCount);
+    p.is_static = (info.createFlags & XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT) != 0;
+    return XR_SUCCESS;
+}
+bool format_offered(int64_t format) {
+    PFN_xrVoidFunction function = nullptr;
+    if (!state.get_proc || XR_FAILED(state.get_proc(state.instance, "xrEnumerateSwapchainFormats", &function)) || !function) return false;
+    auto enumerate = reinterpret_cast<PFN_xrEnumerateSwapchainFormats>(function);
+    uint32_t count = 0;
+    if (XR_FAILED(enumerate(state.session, 0, &count, nullptr)) || count == 0) return false;
+    std::vector<int64_t> formats(count);
+    if (XR_FAILED(enumerate(state.session, count, &count, formats.data()))) return false;
+    return std::find(formats.begin(), formats.end(), format) != formats.end();
+}
+}
+
+/** Whether the runtime takes ETC2 pictures at all, asked before the work of making one. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_compressedOffered(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return state.session != XR_NULL_HANDLE && format_offered(GL_COMPRESSED_SRGB8_ETC2) ? JNI_TRUE : JNI_FALSE;
+}
+
+/** A static ETC2 picture (sRGB) for uploadCompressed. False, with the slot empty, where the runtime does not
+ * list the format or the size: past its limit Quest 3 creates and fills one, then shows it black. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_createCompressedImage(JNIEnv*, jclass, jint slot, jint width, jint height, jint levels) {
+    std::lock_guard<std::mutex> lock(mutex);
+    Picture* p = picture(slot);
+    if (!p || !state.create_swapchain || state.session == XR_NULL_HANDLE || width <= 0 || height <= 0 || levels < 1 || levels > 15) return JNI_FALSE;
+    drop_layers_of(p->image);
+    destroy_image(*p);
+    if (static_cast<uint32_t>(width) > state.limits.maxSwapchainImageWidth || static_cast<uint32_t>(height) > state.limits.maxSwapchainImageHeight) {
+        log(ANDROID_LOG_WARN, "compressed picture " + std::to_string(width) + "x" + std::to_string(height) + " exceeds the runtime's limit"); return JNI_FALSE;
+    }
+    if (!format_offered(GL_COMPRESSED_SRGB8_ETC2)) { log(ANDROID_LOG_WARN, "the runtime offers no ETC2 swapchain"); return JNI_FALSE; }
+    XrSwapchainCreateInfo info{};
+    info.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
+    info.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+    info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT; // a compressed texture can be no render target
+    info.format = GL_COMPRESSED_SRGB8_ETC2;
+    info.sampleCount = 1; info.faceCount = 1; info.arraySize = 1;
+    info.width = static_cast<uint32_t>(width); info.height = static_cast<uint32_t>(height); info.mipCount = static_cast<uint32_t>(levels);
+    const XrResult result = create_picture(*p, info);
+    if (XR_FAILED(result)) { log(ANDROID_LOG_WARN, "compressed picture swapchain failed: " + std::to_string(result)); return JNI_FALSE; }
+    p->compressed = true;
+    return JNI_TRUE;
+}
+
+/** Rows [y, y + rows) of one level of the acquired ETC2 picture from [offset] of a direct buffer: whole
+ * blocks, short only at the level's last row. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_uploadCompressed(JNIEnv* env, jclass, jint slot, jint level, jint y, jint rows, jobject buffer, jlong offset) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const Picture* p = picture(slot);
+    if (!p || !p->compressed || !p->acquired || !buffer || level < 0 || level >= p->levels || y < 0 || y % 4 || rows <= 0) return JNI_FALSE;
+    const int width = std::max(1, p->width >> level), height = std::max(1, p->height >> level);
+    if (rows > height - y || (rows % 4 && y + rows != height)) return JNI_FALSE;
+    const jlong size = static_cast<jlong>((width + 3) / 4) * ((rows + 3) / 4) * 8;
+    const char* data = static_cast<const char*>(env->GetDirectBufferAddress(buffer));
+    if (!data || offset < 0 || offset > env->GetDirectBufferCapacity(buffer) - size) return JNI_FALSE;
+    while (glGetError() != GL_NO_ERROR) {}
+    {
+        GlState saved;
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, p->acquired);
+        glCompressedTexSubImage2D(GL_TEXTURE_2D, level, 0, y, width, rows, GL_COMPRESSED_SRGB8_ETC2, static_cast<GLsizei>(size), data + offset);
+    }
+    const GLenum error = glGetError();
+    if (error != GL_NO_ERROR) log(ANDROID_LOG_WARN, "compressed picture level " + std::to_string(level) + " row " + std::to_string(y) + " GL error " + std::to_string(error));
+    return error == GL_NO_ERROR ? JNI_TRUE : JNI_FALSE;
+}
+
 /** A new RGBA picture swapchain (sRGB, like the pictures Godot holds); the previous one is destroyed.
  * levels: mip levels (photos); isStatic: written once (photos) instead of once per frame. */
 extern "C" JNIEXPORT jboolean JNICALL
@@ -654,16 +741,8 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_createImage(JNIEnv* env, jc
     info.format = GL_SRGB8_ALPHA8;
     info.sampleCount = 1; info.faceCount = 1; info.arraySize = 1;
     info.width = static_cast<uint32_t>(width); info.height = static_cast<uint32_t>(height); info.mipCount = static_cast<uint32_t>(levels);
-    XrResult result = state.create_swapchain(state.session, &info, &p.image);
-    if (XR_FAILED(result)) { fail(env, ("xrCreateSwapchain failed: " + std::to_string(result)).c_str()); p.image = XR_NULL_HANDLE; return JNI_FALSE; }
-    uint32_t count = 0;
-    state.enumerate_images(p.image, 0, &count, nullptr);
-    std::vector<XrSwapchainImageOpenGLESKHR> images(count);
-    for (auto& image : images) { image = {}; image.type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR; }
-    result = state.enumerate_images(p.image, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data()));
-    if (XR_FAILED(result) || count == 0) { destroy_image(p); fail(env, "Picture swapchain images unavailable"); return JNI_FALSE; }
-    for (const auto& image : images) p.textures.push_back(image.image);
-    p.width = width; p.height = height; p.levels = levels; p.is_static = is_static == JNI_TRUE;
+    const XrResult result = create_picture(p, info);
+    if (XR_FAILED(result)) { fail(env, ("xrCreateSwapchain failed: " + std::to_string(result)).c_str()); return JNI_FALSE; }
     return JNI_TRUE;
 }
 
@@ -718,7 +797,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseImage(JNIEnv*, jclas
     Picture* target = picture(slot);
     if (!target || !target->acquired) return JNI_FALSE;
     Picture& p = *target;
-    if (mipmaps == JNI_TRUE && p.levels > 1) {
+    if (mipmaps == JNI_TRUE && p.levels > 1 && !p.compressed) {
         GlState saved;
         glBindTexture(GL_TEXTURE_2D, p.acquired); glGenerateMipmap(GL_TEXTURE_2D);
     }

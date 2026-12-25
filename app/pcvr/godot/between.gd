@@ -6,7 +6,7 @@ const Timeline := preload("res://scripts/pair_interpolation.gd")
 var timeline: RefCounted = Timeline.new()
 var output: ImageTexture
 var failed := false
-var total := 0 # refreshes shown while interpolating
+var total := 0 # distinct pictures drawn while interpolating
 var made := 0 # of those, pictures drawn between two frames
 var _source: Texture2D
 var _size := Vector2i.ZERO
@@ -49,7 +49,7 @@ func advance(now_ns: int, rate: float) -> int:
 	return _clock
 
 ## Returns whether the picture in [output] changed.
-func tick(driver: Object, frame: Texture2D, size: Vector2i, eyes: int, pts: int, serial: int, speed: float, playing: bool) -> bool:
+func tick(driver: Object, frame: Texture2D, size: Vector2i, eyes: int, pts: int, serial: int, speed: float, playing: bool, limited: bool) -> bool:
 	var now := advance(Time.get_ticks_usec()*1000,refresh_rate())
 	if frame!=_source or size!=_size or eyes!=_eyes:
 		clear(driver)
@@ -69,14 +69,16 @@ func tick(driver: Object, frame: Texture2D, size: Vector2i, eyes: int, pts: int,
 	var pick: Dictionary = timeline.pick(now,speed)
 	if pick.is_empty(): return false
 	var between: bool = pick.after>=0 and pick.phase>0.0 and pick.phase<1.0
-	if playing:
-		total += 1
-		if between: made += 1
-		timeline.paced(now,roundi(_period))
+	if playing: timeline.paced(now,roundi(_period))
+	if not timeline.output_due(now,playing and limited): return false
 	var shown := [pick.before,pick.after if between or pick.phase>=1.0 else -1,pick.phase]
 	if shown==_shown: return false
-	if driver.interpolate_draw(RenderingServer.texture_get_native_handle(output.get_rid()),pick.before,pick.after,pick.phase)<0.0:
+	var phase: float = driver.interpolate_draw(RenderingServer.texture_get_native_handle(output.get_rid()),pick.before,pick.after,pick.phase)
+	if phase<0.0:
 		failed = true
 		return false
 	_shown = shown
+	if playing:
+		total += 1
+		if phase>0.0 and phase<1.0: made += 1
 	return true

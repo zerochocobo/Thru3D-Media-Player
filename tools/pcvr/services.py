@@ -22,9 +22,10 @@ SubtitleEncoding MediaServerClient MediaLibraryPresentation MediaServerConnectTr
 MediaServerPlayback PlaybackPrivacy EmbyClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars KomgaProgress KomgaWebPub MediaArtworkFile
 RemoteMediaHttp MediaServerDiscovery BilibiliDanmaku PhoneForm SidecarDanmaku DlnaRenderer CastTrail NetworkProxyTestConnection
 BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName
-DvdFolderSource BlurayFolderImage BlurayFolderSource IsoMetadataMemory""".split()
+DvdFolderSource BlurayFolderImage BlurayFolderSource IsoMetadataMemory
+DiscVolumeCheck DiscNavigationCheck DiscStreamRecovery DiscPreflightRetry Mp4BoxCheck SmbIdentity SmbLanScan SmbLocate""".split()
 PARTS = """AirplayNative ArchiveBridge CoWatchVoice NarrationPolicy ListeningModels SidecarAudio CloudSortedPages
-SubtitleExport MediaServerPreview MediaKinds DlnaReceiver MediaDeletePolicy""".split()
+SubtitleExport MediaServerPreview MediaKinds DlnaReceiver MediaDeletePolicy SmbNames""".split()
 PARTS.extend(remote_kotlin.NAMES)
 PARTS.extend(library_kotlin.NAMES)
 DIRECT.extend(subtitle_kotlin.DIRECT + speech_kotlin.DIRECT)
@@ -107,6 +108,9 @@ def assemble(work):
     if len(constants) != 2:
         raise ValueError("Review Android microphone format")
     parts["CoWatchVoice"] = PREFIX + "import kotlin.math.*\nprivate object CoWatchVoice {\n" + "\n".join(constants)+"\n}\n"+voice
+    # The names' own reading of an address; the rest of that class belongs to the headset's SMB client.
+    parts["SmbNames"] = PREFIX + "internal object SmbNames {\n    private const val SMB_PORT = 445\n" + \
+        part("SmbNames", "        fun host(server: String): String =", "        fun kind(") + "}\n"
     parts.update(remote_kotlin.assemble(part, PREFIX))
     parts.update(library_kotlin.assemble(part, PREFIX))
     assert parts.keys() == set(PARTS)

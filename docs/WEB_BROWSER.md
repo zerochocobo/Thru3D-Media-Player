@@ -167,3 +167,9 @@ On the Cinema and Beach big screens, the browser toolbar hides after three secon
 ## Window orientation
 
 Floating browser windows remember a separate size and zoom for portrait and landscape. Assign controller combinations to switch orientation or rotate the page by 90° in either direction. In cinema and beach scenes, resize projected pages and PC streams by dragging a corner or holding the grip and moving the stick.
+
+## Private windows and extensions
+
+On standalone headsets, use the mask button on the browser home page or the tabs panel to open a private window. Private windows share a temporary session. Closing the last one clears its cookies and sign-ins. Private browsing does not add history entries. Files you download remain on the device. To clear saved sessions in ordinary windows, open Website Data and remove one site or all sites.
+
+Use the puzzle button to install and manage Firefox extensions. Check the permissions before installation. Extensions you install do not run in private windows. Some desktop extensions may be incompatible. The Windows player uses WebView2 and supports private windows and site data controls separately.

@@ -185,6 +185,14 @@ internal object MediaSession {
                         q.optString("image_tag",q.optString("tag")),width) { http.picture(it,8388608) }
                     JSONObject().put("image",Base64.getEncoder().encodeToString(bytes))
                 }
+                "photo" -> {
+                    // The original: the artwork addresses resize it and lose stereo and EXIF.
+                    val (owner,photo)=MediaLibraryUri.photoIdentity(q.getString("uri"))
+                    require(owner==id)
+                    val link=client.photo(photo)
+                    require(account.accepts(link.url) && !link.remote)
+                    JSONObject().put("url",link.url.toASCIIString()).put("headers",playbackHeaders(account)).put("name",link.basename)
+                }
                 "stream" -> {
                     val (owner, scene, source) = MediaLibraryUri.identity(q.getString("uri"))
                     require(owner == id)
@@ -207,6 +215,7 @@ internal object MediaSession {
                         link.url.toASCIIString().takeIf { it.length <= 8192 } else null
                     JSONObject().put("url", media.url.toASCIIString()).put("headers", playbackHeaders(account)).put("name", link.basename)
                         .apply { if (direct != null) put("direct",direct) }
+                        .apply { if (beside.isEmpty()) put("captions", captions(client, scene, link, account)).put("sounds", sounds(client, scene, link, account)) }
                         .apply { if(c!=null && provider in setOf("emby","jellyfin")) put("report", JSONObject().put("source",c.mediaSourceId)
                             .put("session",c.playSessionId).put("item",c.itemId)) }
                 }
@@ -225,5 +234,18 @@ internal object MediaSession {
                 else -> error("Unknown media action")
             }
         }
+    }
+
+    /** Sound files a server keeps beside the film, by file name. */
+    private fun sounds(client: MediaLibraryClient, scene: String, link: MediaStreamLink, account: MediaServerAccount) = JSONArray().apply {
+        for (sound in runCatching { client.audio(scene, link) }.getOrDefault(emptyList()).take(4))
+            if (account.accepts(sound.url)) put(JSONObject().put("url", sound.url.toASCIIString()).put("title", sound.title))
+    }
+
+    /** The subtitle files a server keeps beside the film; those inside it are the reader's own. */
+    private fun captions(client: MediaLibraryClient, scene: String, link: MediaStreamLink, account: MediaServerAccount) = JSONArray().apply {
+        for (caption in runCatching { client.subtitles(scene, link) }.getOrDefault(emptyList()).take(8))
+            if (account.accepts(caption.url)) put(JSONObject().put("url", caption.url.toASCIIString()).put("title", caption.title)
+                .put("language", caption.language).put("extension", caption.extension))
     }
 }

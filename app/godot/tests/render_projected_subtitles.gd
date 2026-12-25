@@ -42,6 +42,41 @@ func check_centered_pair(centers: Array[Vector2], reference: Vector2, expected: 
 		failures.append(context + ": unequal eye elevation")
 	if centers[0].x <= reference.x or centers[1].x >= reference.x:
 		failures.append(context + ": both eyes must converge toward the subtitle")
+
+func check_cue_changes(viewport: SubViewport, eye: Camera3D, video: Node3D) -> void:
+	# Same camera separation and depth throughout. Two cues overflow, and the
+	# one immediately after each must use the original size and disparity again.
+	video.geometry = 2
+	video._apply_geometry()
+	video.panel.visible = true
+	video.subtitle_direction = 0
+	video.subtitle_position = 0.0
+	video.subtitle_distance = 1.5
+	var cues := ["第一句", "左眼和右眼", "第一行\nSecond line", "连续长句".repeat(16), "第一句",
+		"字幕测试", "A longer line of text", "第一行\n".repeat(18) + "末行", "第一句", "最后一句"]
+	for rotation in [0, 90]:
+		video.set_screen_rotation(rotation)
+		var baseline: Array[Vector2] = []
+		for i in cues.size():
+			# The scaled multiline cue at 115% had a vertical centroid error of over a pixel.
+			video.subtitle_size = 1.15 if i == 7 else 2.0
+			video.caption.text = cues[i]
+			video._place_caption()
+			video._sync_subtitle_surface()
+			var label: Label = video.projected_subtitles.label
+			if label.position != Vector2.ZERO or label.scale != Vector2.ONE or label.size != Vector2(700, 700):
+				failures.append("Cue %d transforms the shared subtitle canvas" % i)
+			if (label.get_theme_font_size("font_size") < roundi(40 * video.subtitle_size)) != (i in [3, 7]):
+				failures.append("Cue %d did not use the expected font size" % i)
+			var pair := await eye_centers(viewport, eye, video)
+			if absf(pair[0].x - pair[1].x - 360.0 * 0.063 / 1.5) > 0.9 or absf(pair[0].y - pair[1].y) > 0.4:
+				failures.append("Cue %d changes eye disparity at rotation %d: %s" % [i, rotation, pair])
+			if i == 0: baseline = pair
+			elif cues[i] == cues[0] and pair != baseline:
+				failures.append("Short cue moved after an overflow at rotation %d" % rotation)
+	video.set_screen_rotation(0)
+	video.subtitle_size = 1.0
+
 func _initialize(): call_deferred("_run")
 func _run():
 	var output := OS.get_environment("PROJECTED_SUBTITLE_OUTPUT")
@@ -171,6 +206,7 @@ func _run():
 					if bounds.size.x == 0 or bounds != baseline: failures.append("Roll rotates or moves VR glyphs")
 					roll_samples.append({"geometry": geometry, "direction": direction, "eye": index, "roll": angle, "bounds": [bounds.position.x, bounds.position.y, bounds.size.x, bounds.size.y]})
 		video.set_screen_rotation(0)
+	await check_cue_changes(viewport, eye, video)
 	# Exercise the production eye filter on the independent VR patch. Only the
 	# multiview index is supplied manually on this single-view desktop viewport.
 	var eye_shader := Shader.new()

@@ -160,6 +160,9 @@ func _enter() -> void:
 	app.background_audio.changed.connect(dock.refresh)
 	if is_instance_valid(app.menu_composition): app.menu_composition.register_menu(dock)
 	sound=PuzzleAudio.new(); add_child(sound)
+	# Hiding a hall, beach or tilted room gives the tracking space back. Do it before the
+	# panel and the board are placed from the head, or both stay where the seat was.
+	app._update_background()
 	_place_panel(); panel.standing=bool(store.preferences().get("standing",false))
 
 func _forward() -> Vector3:

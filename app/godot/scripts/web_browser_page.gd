@@ -5,6 +5,7 @@ extends RefCounted
 ## pair into the same texture and each eye samples its half.
 const AppTeardown := preload("res://scripts/app_teardown.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
+const LayerRoute := preload("res://scripts/layer_route.gd")
 const SHADER := preload("res://shaders/web_browser_page.gdshader")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 static var bridge: JavaClass
@@ -37,7 +38,10 @@ var quality := false
 var _picture_sent := PackedFloat32Array()
 
 ## Whether this runtime cannot give the browser a compositor layer, or would not show it (QIYU) or not upright (Wave). Asked once per instance.
-static func needed() -> bool:
+## The viewer's own choice is asked every time: it applies at once. There [window]'s page is copied to an ordinary layer
+## where that works (web_browser_layer.gd copies): drawn in the eye buffers its text was very blurred (user, 2026-12-25).
+static func needed(window: int = 1) -> bool:
+	if LayerRoute.eye_buffer: return not Layer.copies(window)
 	var api: OpenXRAPIExtension = Layer.api
 	if not api or not api.is_running(): return false
 	var instance := api.get_instance()
@@ -46,6 +50,11 @@ static func needed() -> bool:
 		_needed = layerless(api.get_instance_proc_addr("xrCreateSwapchainAndroidSurfaceKHR")) \
 			or (OS.is_debug_build() and FileAccess.file_exists("user://browser_page_texture"))
 	return _needed
+
+## A page was drawn in the eye buffers just now: their resolution is the page's own (main.gd set_scale_allowed).
+static var _shown_ms := -SHOWN_FOR_MS
+const SHOWN_FOR_MS := 500
+static func on_screen(now_ms: int) -> bool: return now_ms - _shown_ms < SHOWN_FOR_MS
 
 static func layerless(create_swapchain: int) -> bool: return create_swapchain == 0 or QiyuController.sharp or Layer.unflippable()
 
@@ -151,4 +160,5 @@ func present(_pose: Transform3D, _size: Vector2, crop: Rect2, _shape: Dictionary
 	var shown := Rect2(0, 0, 1, 1) if stereo else crop
 	material.set_shader_parameter("crop", Vector4(shown.position.x, shown.position.y, shown.size.x, shown.size.y))
 	QiyuController.apply_page_decode(material)
+	_shown_ms = Time.get_ticks_msec()
 	return true

@@ -316,3 +316,85 @@ PackedByteArray PcvrStorage::page_pixels(int64_t texture,Rect2i area) {
     if(!page)page=std::make_shared<Page>();
     return page->pixels(texture,area);
 }
+
+// A BC7 picture larger than one plain texture should be (photo_full.gd). Making room for 200 to 350 MB and sending
+// it holds whatever thread does it for a tenth of a second, so that is not the one that draws: it has a context of
+// its own that shares Godot's textures. The texture is Godot's; what it held before is given up.
+struct PcvrStorage::Upload {
+    HGLRC context=nullptr;
+    int format=0;
+    GLint most=0;
+    ~Upload() { if(context)wglDeleteContext(context); }
+};
+// Megabytes free on the graphics card, or -1 when its driver does not say.
+int PcvrStorage::photo_room() {
+    if(!wglGetCurrentContext())return 0;
+    while(glGetError()!=GL_NO_ERROR) {}
+    GLint kilobytes[4]={-1,-1,-1,-1};
+    glGetIntegerv(0x9049,kilobytes); // NVX_gpu_memory_info
+    if(glGetError()!=GL_NO_ERROR || kilobytes[0]<0)glGetIntegerv(0x87FC,kilobytes); // ATI_meminfo
+    return glGetError()==GL_NO_ERROR && kilobytes[0]>=0?kilobytes[0]/1024:-1;
+}
+// On the thread that draws, before the other one starts: drivers refuse to share a context in use elsewhere.
+bool PcvrStorage::photo_begin() {
+    upload.reset();
+    const auto make=reinterpret_cast<HGLRC (WINAPI *)(HDC,HGLRC,const int*)>(wglGetProcAddress("wglCreateContextAttribsARB"));
+    if(!wglGetCurrentContext() || !make)return false;
+    auto next=std::make_shared<Upload>();
+    const int attributes[]={0x2091,3,0x2092,3,0x9126,1,0}; // 3.3, core
+    next->format=GetPixelFormat(wglGetCurrentDC());
+    glGetIntegerv(0x0D33,&next->most); // GL_MAX_TEXTURE_SIZE
+    next->context=make(wglGetCurrentDC(),wglGetCurrentContext(),attributes);
+    if(!next->context || next->format<1)return false;
+    upload=next;
+    upload_ended=false;
+    return true;
+}
+void PcvrStorage::photo_stop() { upload_ended=true; } // the picture is gone
+// On the other thread. [texture] must stay, unused, until this returns. All levels follow one another from [from] on.
+bool PcvrStorage::photo_fill(int64_t texture,int w,int h,int levels,PackedByteArray data,int64_t from) {
+    const auto own=upload;
+    upload.reset(); // good for one picture
+    if(!own || !own->context || texture<=0 || texture>UINT32_MAX || w<1 || h<1 || w>own->most || h>own->most || levels<1 || levels>15 || from<0)return false;
+    int64_t size=0;
+    const auto bytes=[](int across,int down) { return int64_t((across+3)/4)*((down+3)/4)*16; };
+    for(int i=0;i<levels;i++)size+=bytes(std::max(1,w>>i),std::max(1,h>>i));
+    if(from+size>data.size())return false;
+    const HWND window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!window)return false;
+    const HDC screen=GetDC(window);
+    PIXELFORMATDESCRIPTOR kind{};
+    bool ok=DescribePixelFormat(screen,own->format,sizeof(kind),&kind) && SetPixelFormat(screen,own->format,&kind) && wglMakeCurrent(screen,own->context);
+    if(ok) {
+        constexpr GLenum BC7=0x8E8C;
+        const auto make=reinterpret_cast<void (APIENTRY *)(GLenum,GLint,GLenum,GLsizei,GLsizei,GLint,GLsizei,const void*)>(wglGetProcAddress("glCompressedTexImage2D"));
+        const auto fill=reinterpret_cast<void (APIENTRY *)(GLenum,GLint,GLint,GLint,GLsizei,GLsizei,GLenum,GLsizei,const void*)>(wglGetProcAddress("glCompressedTexSubImage2D"));
+        ok=make && fill && glIsTexture(GLuint(texture));
+        if(ok)glBindTexture(GL_TEXTURE_2D,GLuint(texture));
+        // Room for all levels at once goes straight to the card. Level by level, a driver keeps them in the computer's
+        // memory and moves everything when the texture is first used, which holds the drawing thread as well.
+        const auto room=reinterpret_cast<void (APIENTRY *)(GLenum,GLsizei,GLenum,GLsizei,GLsizei)>(wglGetProcAddress("glTexStorage2D"));
+        if(ok && room)room(GL_TEXTURE_2D,levels,BC7,w,h);
+        else for(int i=0;ok && i<levels;i++)make(GL_TEXTURE_2D,i,BC7,std::max(1,w>>i),std::max(1,h>>i),0,GLsizei(bytes(std::max(1,w>>i),std::max(1,h>>i))),nullptr);
+        ok=ok && glGetError()==GL_NO_ERROR;
+        const uint8_t *next=data.ptr()+from;
+        for(int i=0;ok && i<levels;i++) {
+            const int across=std::max(1,w>>i),down=std::max(1,h>>i),lines=(down+3)/4;
+            const int64_t line=bytes(across,1);
+            const int most=int(std::max<int64_t>(1,4*1024*1024/line)); // the drawing thread gets a turn between these
+            for(int row=0;ok && row<lines && !upload_ended;row+=most) {
+                const int rows=std::min(most,lines-row);
+                fill(GL_TEXTURE_2D,i,0,row*4,across,std::min(rows*4,down-row*4),BC7,GLsizei(line*rows),next);
+                glFlush(); Sleep(4); // the drawing thread gets its turn
+                ok=glGetError()==GL_NO_ERROR;
+                next+=line*rows;
+            }
+        }
+        glBindTexture(GL_TEXTURE_2D,0);
+        glFinish();
+        wglMakeCurrent(nullptr,nullptr);
+    }
+    ReleaseDC(window,screen);
+    DestroyWindow(window);
+    return ok && !upload_ended;
+}

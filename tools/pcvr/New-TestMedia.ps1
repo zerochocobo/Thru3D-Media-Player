@@ -18,6 +18,35 @@ if ($LASTEXITCODE) { throw 'Image sample generation failed' }
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=red:size=1918x1080:rate=24,drawbox=x=0:y=1056:w=1918:h=24:color=blue:t=fill' `
     -t 1 -c:v libx264 -pix_fmt yuv420p (Join-Path $samples 'pcvr-stride.mp4')
 if ($LASTEXITCODE) { throw 'Stride sample generation failed' }
+# One tone per channel, named and unnamed, to hear which ear each one reaches.
+$sides = [ordered]@{'stereo'=@('stereo',500,700);'51'=@('5.1',500,700,900,60,1300,1500);'71'=@('7.1',500,700,900,60,1300,1500,1700,1900);'40'=@('4.0',500,700,900,1300)}
+foreach ($entry in $sides.GetEnumerator()) {
+    $layout, $tones = $entry.Value
+    $waves = ($tones | ForEach-Object { "0.1*sin(2*PI*$_*t)" }) -join '|'
+    & ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=320x180:rate=30:duration=8' -f lavfi -i "aevalsrc=exprs='$waves':c=${layout}:s=48000:d=8" `
+        -c:v libx264 -preset ultrafast -c:a pcm_s16le (Join-Path $samples "pcvr-sides-$($entry.Key).mkv")
+    if ($LASTEXITCODE) { throw 'Channel sample generation failed' }
+}
+& ffmpeg -nostdin -hide_banner -loglevel error -n -i (Join-Path $samples 'pcvr-sides-51.mkv') -c:v copy -c:a ac3 -b:a 640k (Join-Path $samples 'pcvr-sides-ac3.mkv')
+if ($LASTEXITCODE) { throw 'AC3 sample generation failed' }
+# Two channels first, six from the second second on, as broadcasts change over.
+& ffmpeg -nostdin -hide_banner -loglevel error -n -t 2 -i (Join-Path $samples 'pcvr-sides-stereo.mkv') -vn -c:a ac3 -b:a 384k (Join-Path $samples 'sides-two.ac3')
+& ffmpeg -nostdin -hide_banner -loglevel error -n -t 6 -i (Join-Path $samples 'pcvr-sides-51.mkv') -vn -c:a ac3 -b:a 384k (Join-Path $samples 'sides-six.ac3')
+$joined = [IO.File]::ReadAllBytes((Join-Path $samples 'sides-two.ac3')) + [IO.File]::ReadAllBytes((Join-Path $samples 'sides-six.ac3'))
+[IO.File]::WriteAllBytes((Join-Path $samples 'sides-both.ac3'), [byte[]]$joined)
+& ffmpeg -nostdin -hide_banner -loglevel error -n -i (Join-Path $samples 'pcvr-sides-stereo.mkv') -i (Join-Path $samples 'sides-both.ac3') -map 0:v -map 1:a -c copy (Join-Path $samples 'pcvr-sides-change.mkv')
+if ($LASTEXITCODE) { throw 'Changing channel sample generation failed' }
+# From two channels to one: the left tone stays, for both ears.
+& ffmpeg -nostdin -hide_banner -loglevel error -n -t 6 -i (Join-Path $samples 'pcvr-sides-stereo.mkv') -vn -af 'pan=mono|c0=c0' -c:a ac3 -b:a 192k (Join-Path $samples 'sides-one.ac3')
+$joined = [IO.File]::ReadAllBytes((Join-Path $samples 'sides-two.ac3')) + [IO.File]::ReadAllBytes((Join-Path $samples 'sides-one.ac3'))
+[IO.File]::WriteAllBytes((Join-Path $samples 'sides-less.ac3'), [byte[]]$joined)
+& ffmpeg -nostdin -hide_banner -loglevel error -n -i (Join-Path $samples 'pcvr-sides-stereo.mkv') -i (Join-Path $samples 'sides-less.ac3') -map 0:v -map 1:a -c copy (Join-Path $samples 'pcvr-sides-less.mkv')
+if ($LASTEXITCODE) { throw 'Mono turn sample generation failed' }
+# Sound around the viewer: 500 Hz from the left, 700 Hz from the right.
+$around = '0.1*sin(2*PI*500*t)+0.1*sin(2*PI*700*t)|0.1*sin(2*PI*500*t)-0.1*sin(2*PI*700*t)|0|0'
+& ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=320x180:rate=30:duration=8' -f lavfi -i "aevalsrc=exprs='$around':c=4.0:s=48000:d=8" `
+    -filter_complex '[1:a]channelmap=map=0|1|2|3:channel_layout=ambisonic 1[a]' -map 0:v -map '[a]' -c:v libx264 -preset ultrafast -c:a libopus -mapping_family 2 -b:a 256k (Join-Path $samples 'pcvr-sides-around.mkv')
+if ($LASTEXITCODE) { throw 'Ambisonic sample generation failed' }
 # A film that carries its own cover, and a server's moving one.
 $cover = Join-Path $samples 'cover.png'
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=0x20a040:size=320x180' -frames:v 1 $cover
@@ -29,6 +58,26 @@ if ($LASTEXITCODE) { throw 'Moving cover generation failed' }
 # Larger than the AVIO buffer, with a second keyframe well beyond it.
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=1280x720:rate=24' -t 6 -c:v libx264 -preset ultrafast -g 24 -movflags +faststart (Join-Path $samples 'pcvr-range.mp4')
 if ($LASTEXITCODE) { throw 'Range sample generation failed' }
+# A key picture every five seconds, in containers with an index and without one.
+$keys = Join-Path $samples 'pcvr-keys.mp4'
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=s=640x360:r=30:d=40' -f lavfi -i 'sine=440:d=40' `
+    -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 150 -keyint_min 150 -sc_threshold 0 -bf 2 -c:a aac $keys
+if ($LASTEXITCODE) { throw 'Key picture sample generation failed' }
+foreach ($kind in 'mkv','ts','avi') {
+    $sound = if ($kind -eq 'avi') { 'mp3' } else { 'copy' }
+    & ffmpeg -hide_banner -loglevel error -n -i $keys -c:v copy -c:a $sound (Join-Path $samples "pcvr-keys.$kind")
+    if ($LASTEXITCODE) { throw "Key picture sample generation failed: $kind" }
+}
+# A Blu-ray image of that film whose first sectors and navigation files are blank.
+$clip = Join-Path $samples 'pcvr-clip.m2ts'
+& ffmpeg -hide_banner -loglevel error -n -i $keys -c:v copy -c:a ac3 -f mpegts -mpegts_m2ts_mode 1 `
+    -streamid 0:0x1011 -streamid 1:0x1100 $clip
+if ($LASTEXITCODE) { throw 'Disc clip generation failed' }
+& python -B (Join-Path $PSScriptRoot 'disc_server.py') --image (Join-Path $samples 'pcvr-damaged.iso') --no-start $clip
+if ($LASTEXITCODE) { throw 'Damaged disc generation failed' }
+# One upright and one level straight line, as a side by side half sphere sees them.
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=black:s=1024x1024:r=30:d=30,drawbox=x=720:y=0:w=20:h=1024:c=white:t=fill,drawbox=x=0:y=300:w=1024:h=20:c=white:t=fill,v360=flat:hequirect:ih_fov=130:iv_fov=130:w=1024:h=1024,split[a][b];[a][b]hstack' -c:v libx264 -preset veryfast -g 30 -pix_fmt yuv420p (Join-Path $samples 'pcvr-lines_180_LR.mp4')
+if ($LASTEXITCODE) { throw 'Straight line sample generation failed' }
 # Two eyes of a 180 degree film: the right eye's picture of one flat noise lies 32 of 2048 pixels further left, 2.8 degrees.
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=gray:size=260x128:rate=24,noise=alls=100:all_seed=7,format=gray,scale=2080:1024:flags=bicubic,split[a][b];[a]crop=2048:1024:0:0[l];[b]crop=2048:1024:32:0[r];[l][r]hstack,format=yuv420p' `
     -t 6 -c:v libx264 -preset ultrafast -crf 23 -g 24 (Join-Path $samples 'pcvr-focus_180_LR.mp4')
@@ -51,6 +100,14 @@ foreach ($entry in @(@('video.mp4','0:v'),@('audio.m4a','0:a'))) {
     & ffmpeg -hide_banner -loglevel error -n -i $both -map $entry[1] -c copy (Join-Path $web $entry[0])
     if ($LASTEXITCODE) { throw 'Web sample generation failed' }
 }
+# Sound of another pitch, to be kept beside a film.
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'sine=frequency=1000:duration=8' -c:a aac (Join-Path $web 'other.m4a')
+if ($LASTEXITCODE) { throw 'Web sample generation failed' }
+# A recording whose clock starts at 100 s, and sound for it that sets in after four seconds.
+& ffmpeg -hide_banner -loglevel error -n -i $both -c copy -output_ts_offset 100 (Join-Path $web 'clock.ts')
+if ($LASTEXITCODE) { throw 'Web sample generation failed' }
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'aevalsrc=sin(2*PI*1000*t)*gte(t\,4):d=8' -c:a aac (Join-Path $web 'late.m4a')
+if ($LASTEXITCODE) { throw 'Web sample generation failed' }
 foreach ($entry in @(@('both.mp4','both.m3u8'),@('video.mp4','video.m3u8'),@('audio.m4a','audio.m3u8'))) {
     & ffmpeg -hide_banner -loglevel error -n -i (Join-Path $web $entry[0]) -c copy -hls_time 2 -hls_list_size 0 (Join-Path $web $entry[1])
     if ($LASTEXITCODE) { throw 'Web playlist generation failed' }
@@ -58,6 +115,12 @@ foreach ($entry in @(@('both.mp4','both.m3u8'),@('video.mp4','video.m3u8'),@('au
 $list = [IO.File]::ReadAllText((Join-Path $web 'both.m3u8'))
 [IO.File]::WriteAllText((Join-Path $web 'live.m3u8'), $list.Replace('#EXT-X-ENDLIST',''))
 [IO.File]::WriteAllText((Join-Path $web 'foreign.m3u8'), $list.Replace('both','http://localhost:9/both'))
+# Parts with one key picture each, a tenth of a second shorter than the list says.
+& ffmpeg -hide_banner -loglevel error -n -i $both -c:v libx264 -preset veryfast -g 120 -keyint_min 120 -sc_threshold 0 -c:a copy `
+    -hls_time 4 -hls_list_size 0 (Join-Path $web 'exact.m3u8')
+if ($LASTEXITCODE) { throw 'Web playlist generation failed' }
+$list = [IO.File]::ReadAllText((Join-Path $web 'exact.m3u8'))
+[IO.File]::WriteAllText((Join-Path $web 'long.m3u8'), $list.Replace('#EXTINF:4.0','#EXTINF:4.1'))
 # These inputs exercise the original importer and its Win64 FFmpeg fallback.
 $audioSamples = Join-Path (Split-Path -Parent $samples) 'music'
 New-Item -ItemType Directory -Path $audioSamples | Out-Null

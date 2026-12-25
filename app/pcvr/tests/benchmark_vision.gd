@@ -47,7 +47,7 @@ func run() -> void:
 			player.vision.matte_model = mode
 			if not player.set_alpha(true): errors+=1
 		var pos := int(player.control.duration_ms * 0.12)
-		if not player.seek_absolute(pos):
+		if not player.seek_absolute(pos,"exact"):
 			errors+=1
 			break
 		var t0 := Time.get_ticks_msec()

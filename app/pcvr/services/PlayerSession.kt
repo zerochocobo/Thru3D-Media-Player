@@ -15,6 +15,12 @@ internal object SubtitleTextSources {
         return Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(SubtitleEncoding.MAX_BYTES+1) }
     }
 
+    fun comments(bytes: ByteArray): JSONObject {
+        val result = JSONObject()
+        SidecarDanmaku.parse(bytes).forEach { (n, packet) -> result.put(n.toString(), packet) }
+        return JSONObject().put("segments", result)
+    }
+
     fun sidecar(video: Path): JSONObject {
         require(video.isAbsolute && Files.isRegularFile(video, NOFOLLOW_LINKS))
         val parent = video.parent
@@ -142,7 +148,8 @@ internal class PlayerSession : AutoCloseable {
             "finish" -> JSONObject().also { renderer!!.finish(token) }
             "detach" -> JSONObject().also { renderer?.detach() }
             "publish" -> JSONObject().also { renderer!!.publish(q.getJSONObject("state")) }
-            "sidecar" -> SubtitleTextSources.sidecar(Path.of(q.getString("path")))
+            "sidecar" -> if (q.has("bytes")) SubtitleTextSources.comments(java.util.Base64.getDecoder().decode(q.getString("bytes")))
+                else SubtitleTextSources.sidecar(Path.of(q.getString("path")))
             "proxy" -> {
                 val settings = try {
                     if (q.has("json")) ProxySettings.parse(q.getString("json")) else ProxySettings.DEFAULT

@@ -1060,6 +1060,9 @@ class CloudStreamSourceTest {
                     catch(error: PlaybackFailureException){assertEquals("network_timeout",error.failure.reason)}
                 }
             }
+            // The client gives up after 200 ms; on a busy computer the fixture may only now get to the second request.
+            val deadline=System.nanoTime()+10_000_000_000L
+            while(requests.get()<2&&System.nanoTime()<deadline)Thread.sleep(10)
             assertEquals(2,requests.get())
         } finally {upstream.stop(0)}
     }

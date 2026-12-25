@@ -66,7 +66,7 @@ func _run() -> void:
 	var props := _props()
 
 	props.add(small, Budget.HIGH, head)
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.error.is_empty() and props.items.size() == 1, "A small model arrives (%s)" % props.error)
 	if props.items.is_empty(): return _finish()
 	var item: Dictionary = props.items[0]
@@ -75,18 +75,21 @@ func _run() -> void:
 	_check(_near(node.global_position, head.origin + ahead * Props.ARRIVAL_AHEAD + Vector3.DOWN * Props.ARRIVAL_DROP), "Its middle, not its file origin, sits ahead of the viewer")
 	var box := node.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
 	_check(_near(box.global_transform * box.get_aabb().get_center(), node.global_position), "The mesh is centred on the holder")
-	_check(box.layers & Props.LAYER != 0 and box.layers & 1 != 0, "It is on the prop layer and still on the main one")
-	_check(props.snapshot().key > 0.0 and props.snapshot().fill > 0.0, "Both lamps are on with nothing else lighting it")
+	_check(item.surfaces.size() == 1 and box.layers == 1 and not props._key.visible, "It stands in its own studio light, and the drawings' lamps stay off")
+	var shown: Vector4 = item.surfaces[0].get_shader_parameter("level")
+	props.set_dim(0.25)
+	_check(is_equal_approx((item.surfaces[0].get_shader_parameter("level") as Vector4).z, 0.25) and shown.z == 1.0, "It dims with its scene")
+	props.set_dim(1.0)
 
 	props.add(heavy, Budget.LOW, head)
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.items.size() == 2 and props.error.is_empty() and int(props.items[1].triangles) > int(Props.LIMITS[Budget.LOW].smooth_triangles) / 2, "A heavy model is let in: frame rate is the viewer's to spend (%s)" % props.error)
 	if props.items.size() == 2: props.remove(props.items[1])
 	var cramped: Dictionary = (Props.LIMITS[Budget.LOW] as Dictionary).duplicate()
 	cramped.triangles = 1000
 	props.limit_override = cramped
 	props.add(heavy, Budget.LOW, head)
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.items.size() == 1 and not props.error.is_empty() and int(props.refused.get("limit", 0)) == 1000, "Past what the headset can hold at all it is turned away whole, with the numbers (%s)" % props.error)
 	props.limit_override = {}
 	props.add(bundle, Budget.HIGH, head)
@@ -98,7 +101,7 @@ func _run() -> void:
 	drawn.fill(Color.ORANGE)
 	drawn.save_png(wide)
 	props.add(wide, Budget.HIGH, head, "feed", "image")
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.error.is_empty() and props.items.size() == 2 and props.items[1].kind == "image", "A picture arrives (%s)" % props.error)
 	if props.items.size() == 2:
 		var card: Dictionary = props.items[1]
@@ -246,17 +249,17 @@ func _run() -> void:
 	var moved := [0]
 	props.arranged.connect(func() -> void: moved[0] += 1)
 	props.add(small, Budget.HIGH, head, "abc", "model", Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.5), Vector3(1, 2, 3)))
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.items.size() == 2 and _near((props.items[1].node as Node3D).position, Vector3(1, 2, 3)) and moved[0] == 0, "A thing read back for a place stands where it was left, and is not saved again")
 	_check(props.layout(func(local: Transform3D) -> Array: return [local.origin.x, local.basis.get_scale().x]) == [{"item": "abc", "at": [1.0, 0.5]}], "The arrangement names the thing and where it stands")
 	props.remove(props.items[1])
 	_check(moved[0] == 1, "Taking a thing away is a change to save")
 	props.add(small, Budget.HIGH, head)
-	await props.changed
+	if props.busy: await props.changed
 	_check(props.items.size() == 2 and props.items[1].cached, "A second copy comes from the cache")
 	while props.items.size() < int(Props.LIMITS[Budget.HIGH].count) and props.error.is_empty():
 		props.add(small, Budget.HIGH, head)
-		await props.changed
+		if props.busy: await props.changed
 	props.add(small, Budget.HIGH, head)
 	_check(props.items.size() == int(Props.LIMITS[Budget.HIGH].count) and props.error.contains("Too many models"), "No more props than the count allows")
 	props.clear()

@@ -31,7 +31,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204)
         self.send(403)
 
+    # A DLNA server that names a file's address only in the list of its folder ("quiet").
+    ITEMS = {
+        "clip": ("object.item.videoItem","A film",'<res protocolInfo="http-get:*:video/mp4:*" size="1">/cast.mp4</res><res protocolInfo="http-get:*:text/srt:*" xml:lang="zh">/house/film.srt</res><upnp:albumArtURI>/cast.png</upnp:albumArtURI>'),
+        "photo": ("object.item.imageItem.photo","A photo",'<res resolution="64x48" protocolInfo="http-get:*:image/png:*">/cast.png?small</res><res resolution="4000x3000" protocolInfo="http-get:*:image/png:*">/cast.png</res>'),
+        "plain": ("object.item.imageItem.photo","Without a small one",'<res resolution="4000x3000" protocolInfo="http-get:*:image/png:*">/cast.png</res>'),
+        "book": ("object.item","A story",'<res protocolInfo="http-get:*:application/epub+zip:*">/house/story.epub</res>'),
+        "song": ("object.item.audioItem.musicTrack","A song",'<res protocolInfo="http-get:*:audio/x-flac:*">/house/7</res>'),
+    }
+
+    def browse(self, body):
+        import re
+        from xml.sax.saxutils import escape
+        wanted = re.search("<ObjectID>(.*)</ObjectID>", body)[1]
+        rows = "".join(f'<item id="{i}" parentID="0"><dc:title>{t}</dc:title><upnp:class>{c}</upnp:class>{r}</item>' for i,(c,t,r) in self.ITEMS.items()
+            if "BrowseDirectChildren" in body and (wanted=="0" or i=="plain") or wanted==i and i!="photo")
+        if wanted == "0" and "BrowseDirectChildren" in body:
+            rows = '<container id="inner" childCount="1"><dc:title>Inner</dc:title></container><container id="shown" childCount="9"><dc:title>Shown</dc:title><upnp:albumArtURI>/cast.png</upnp:albumArtURI></container>' + rows
+        total = rows.count("</item>") + rows.count("</container>")
+        self.send(200, ('<s:Envelope xmlns:s="x"><s:Body><u:BrowseResponse xmlns:u="y"><Result>' + escape('<DIDL-Lite xmlns:dc="d" xmlns:upnp="u">' + rows + "</DIDL-Lite>")
+            + f"</Result><TotalMatches>{total}</TotalMatches></u:BrowseResponse></s:Body></s:Envelope>").encode())
+
     def do_POST(self):
+        if self.path == "/house/control":
+            return self.browse(self.rfile.read(int(self.headers["Content-Length"])).decode())
         if self.path == "/Users/user/FavoriteItems/movie" and self.authorized():
             self.server.stars.append(True)
             return self.send(204)
@@ -53,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             rows.append(("/dav/sub/clip%20%2B%20%2520.mp4",False))
             rows.append(("/dav/sub/one%20photo.png",False))
+            rows += [("/dav/sub/"+n,False) for n in ("clip%20%2B%20%2520.fr.ass","clip%20%2B%20%2520.zh.srt","clip%20%2B%20%2520.danmaku.xml","clip%20%2B%20%2520.si.mix.m4a","other.srt","Who%3F%20%22Me%22%3A%201%2A2.strm")]
         xml = '<D:multistatus xmlns:D="DAV:">'
         for path, folder in rows:
             xml += f'<D:response><D:href>{path}</D:href><D:propstat><D:prop><D:resourcetype>'
@@ -95,12 +119,33 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/unavailable.mp4":
                 return self.send(503)
             path = "/cast.mp4"
+        if path == "/description.xml":
+            return self.send(200, b"<root><device><UDN>uuid:house</UDN><friendlyName>House</friendlyName><serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>"
+                b"<controlURL>/house/control</controlURL></service></serviceList></device></root>")
+        if path == "/moved.srt" and (self.headers.get("Authorization") or self.headers.get("X-Emby-Token")):
+            self.server.leaked = True
+        if path in ("/house/film.srt", "/moved.srt"):
+            return self.send(200,b"1\n00:00:00,000 --> 00:00:04,000\nBeside\n")
         if path in ("/cast.mp4", "/cast.png"):
             if self.headers.get("Authorization") or self.headers.get("X-Emby-Token"):
                 return self.send(403)
             if path == "/cast.png": return self.send(200, self.server.poster, Content_Type="image/png")
         elif not self.authorized():
             return self.send(403)
+        if path in ("/Items/picture1/File", "/Items/picture2/File", "/Items/picture3/File"):
+            self.server.pictures.append(path.split("/")[2])
+            return self.send(200,self.server.poster,Content_Type="image/png")
+        if path.startswith("/Users/user/Items/picture"):
+            return self.send(200,{"Id":path.rsplit("/",1)[1],"Name":"Pair","Type":"Photo","MediaType":"Photo","Path":"/media/pair.png"})
+        if path == "/dav/sub/clip%20%2B%20%2520.zh.srt":
+            # Kept at another address, as some drives do.
+            return self.send(302,Location=f"http://localhost:{self.server.server_port}/moved.srt")
+        if path in ("/Videos/movie/version/Subtitles/3/Stream.srt", "/Videos/movie/version/Subtitles/4/Stream.srt"):
+            return self.send(200,b"1\n00:00:00,000 --> 00:00:04,000\nBeside\n")
+        if path == "/dav/sub/Who%3F%20%22Me%22%3A%201%2A2.strm":
+            return self.send(200,b"clip + %20.mp4\r\n")
+        if path == "/dav/sub/clip%20%2B%20%2520.danmaku.xml":
+            return self.send(200,b'<?xml version="1.0"?><i><d p="1.0,1,25,16777215,0,0,0,0">hello</d></i>')
         if path == "/dav/sub/one%20photo.png":
             return self.send(200,self.server.poster,Content_Type="image/png")
         movie = {"Id":"movie","Name":"Sample","Type":"Movie","Path":"https://example.invalid/a.mp4?token=fixture-token","RunTimeTicks":40000000}
@@ -130,7 +175,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,movie)
         if path == "/Items/movie/PlaybackInfo":
             base = f"http://127.0.0.1:{self.server.server_port}/"
-            return self.send(200,{"MediaSources":[{"Id":"unsupported","SupportsDirectPlay":False},{"Id":"version"},{"Id":"other"},
+            return self.send(200,{"MediaSources":[{"Id":"unsupported","SupportsDirectPlay":False},
+                {"Id":"version","Path":"/media/Sample.mp4","MediaStreams":[{"Type":"Audio","IsExternal":True,"Index":5,"Path":"/media/Sample.si.mix.m4a","DeliveryUrl":"/Videos/movie/version/Audio/5.m4a"},
+                    {"Type":"Subtitle","IsExternal":True,"IsTextSubtitleStream":True,"Index":3,"DisplayTitle":"Chinese","Language":"chi"},
+                    {"Type":"Subtitle","IsExternal":True,"IsTextSubtitleStream":True,"Index":4,"DisplayTitle":"English","Language":"eng"},
+                    {"Type":"Subtitle","IsExternal":False,"IsTextSubtitleStream":True,"Index":2}]},{"Id":"other"},
                 {"Id":"direct","Protocol":"Http","Path":base+"direct.mp4"},
                 {"Id":"fallback","Protocol":"Http","Path":base+"unavailable.mp4"}]})
         if path == "/Videos/movie/stream":
@@ -139,9 +188,11 @@ class Handler(BaseHTTPRequestHandler):
             elif args.get("MediaSourceId") != ["version"]:
                 self.server.attempts.add("unexpected server fallback")
                 return self.send(400)
-        if path not in ("/cast.mp4", "/Videos/movie/stream", "/dav/sub/clip%20%2B%20%2520.mp4"):
+        sound = path in ("/dav/sub/clip%20%2B%20%2520.si.mix.m4a", "/Videos/movie/version/Audio/5.m4a")
+        if not sound and path not in ("/cast.mp4", "/Videos/movie/stream", "/dav/sub/clip%20%2B%20%2520.mp4"):
             return self.send(404)
-        data = self.server.clip
+        data = self.server.sound if sound else self.server.clip
+        if sound: self.server.sounds.add(path)
         header = self.headers.get("Range","")
         if not header.startswith("bytes="):
             return self.send(416)
@@ -156,9 +207,12 @@ def main(engine, project, sample):
         server.handle_error = lambda *_: None
         server.clip = Path(sample).read_bytes()
         server.poster = Path(sample).with_name("pcvr-photo.png").read_bytes()
+        server.sound = (Path(sample).parent / "web-stream/other.m4a").read_bytes()
+        server.sounds = set()
         server.reads = []
         server.attempts = set()
         server.stars = []
+        server.pictures = []
         server.reports = []
         server.proxied, server.checks, server.leaked = set(), 0, False
         if len(server.clip) < 1000:
@@ -170,9 +224,9 @@ def main(engine, project, sample):
         settings.mkdir()
         try:
             result = subprocess.run([engine,"--path",project,"--xr-mode","off","--audio-driver","Dummy",
-                "--position","-2400,-1200","--max-fps","60","--quit-after","3000",
+                "--position","-2400,-1200","--max-fps","60","--quit-after","9000",
                 "--script","res://pcvr_tests/test_network.gd","--",str(server.server_port)],
-                env={**os.environ,"APPDATA":str(settings)}, timeout=130,
+                env={**os.environ,"APPDATA":str(settings)}, timeout=240,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             output = result.stdout
             if any(secret in output for secret in [b"demo-only",b"fixture-token",b"Zml4dHVyZTpkZW1vLW9ubHk="]):
@@ -191,6 +245,8 @@ def main(engine, project, sample):
                 raise RuntimeError("Wrong proxy routing")
             if server.attempts != {"/direct.mp4", "/unavailable.mp4", "fallback"}:
                 raise RuntimeError("STRM routing mismatch " + str(server.attempts))
+            if len(server.sounds) != 2:
+                raise RuntimeError("Sound beside a film was not read " + str(server.sounds))
             if server.stars != [True, False] * 3:
                 raise RuntimeError("Server favorite toggle missing")
             stops = [p for path, p in server.reports if path == "/Sessions/Playing/Stopped"]

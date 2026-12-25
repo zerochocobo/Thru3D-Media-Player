@@ -272,8 +272,15 @@ internal object DiagnosticLogs {
     private val secretField = Regex("""("?\b(?:token|access_token|refresh_token|cookie|password|passwd|pwd|secret|authorization|sign|session|title|filename|file_name)"?\s*[:=]\s*)("[^"]*"|[^\s,;&}]+)""", RegexOption.IGNORE_CASE)
     private val email = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
 
+    /** Gecko's own lines name every page's address, a private window's too, and nothing in them tells the
+     * two apart; Thru3DWeb logs what is needed of ordinary pages. */
+    private val geckoPage = Regex("""(handleMessage GeckoView:\w+ uri=)\S+""")
+    private val pageScript = Regex("""\[JavaScript (Error|Warning): .*\{file: "(?:https?|blob|data):.*""")
+
     /** Masks what identifies the user's media or accounts; keeps extensions, hosts and paths' shape. */
     fun redact(text: String): String = text
+        .replace(geckoPage) { it.groupValues[1] + "***" }
+        .replace(pageScript) { "[JavaScript ${it.groupValues[1]} of a web page]" }
         .replace(credentials) { it.groupValues[1] + "***@" }
         .replace(query) { it.groupValues[1] + "?***" }
         .replace(secretField) { it.groupValues[1] + "***" }

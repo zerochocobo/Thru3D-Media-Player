@@ -49,6 +49,10 @@ internal class MediaServerPlaybackReporter(
     private var lastToken = 0L
     private var scheduled = false
     private var closed = false
+    /** The server a final "Stopped" is on its way to. */
+    private var stopping = ""
+    /** The viewing whose stream was given up for its own reopening (see yieldStream). */
+    private var yielded = ""
     private var intervalMs = 10000L
 
     @Synchronized fun setIntervalMs(value: Int) {
@@ -63,8 +67,10 @@ internal class MediaServerPlaybackReporter(
         val sequence = token.toLongOrNull()?.takeIf { it > 0 } ?: return
         if (closed || token == retiredToken || account.provider !in setOf("emby", "jellyfin")) return
         if (current?.token != token) {
-            if (sequence <= lastToken) return
-            lastToken = sequence
+            if (slots[token]?.terminal == true) return // Its stop is still waiting to go out.
+            if (sequence <= lastToken && token != yielded) return
+            lastToken = maxOf(lastToken, sequence)
+            yielded = ""
             current?.let { it.terminal = true }
             current = null
             // Refuse a new session rather than accumulating unbounded history during an outage.
@@ -105,25 +111,52 @@ internal class MediaServerPlaybackReporter(
         current?.takeIf { it.account.id == server }?.let { retiredToken = it.token; current = null }
         schedule()
     }
+    /**
+     * Waits until [server] has been told of every stop, at most [timeoutMs]: a film opened right after another
+     * was closed must not count as a second one. A failed report ends the wait as an answered one does.
+     */
+    fun awaitStopped(server: String, timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        synchronized(this) {
+            while (!closed && (stopping == server || slots.values.any { it.terminal && it.startAttempted && it.account.id == server })) {
+                val left = (deadline - System.nanoTime()) / 1_000_000
+                if (left <= 0) return false
+                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") (this as java.lang.Object).wait(left)
+            }
+        }
+        return true
+    }
+    /**
+     * MYXG3UVD, 5BEM9VK6: turning 2D to 3D on opens the same film again inside one viewing, so the server is not
+     * told of a stop and still counts it as playing. Where that stream stands in the way, end it: the next state
+     * starts a new one under the same token.
+     */
+    @Synchronized fun yieldStream(server: String) {
+        val slot = current?.takeIf { !closed && it.account.id == server } ?: return
+        slot.terminal = true; current = null
+        yielded = slot.token
+        schedule()
+    }
     private fun schedule() {
         if (scheduled || slots.isEmpty()) return
         scheduled = true
         worker.execute(::drain)
     }
     private data class Report(val slot: Slot, val state: MediaServerPlaybackState, val action: String)
+    private fun stopped(slot: Slot): Report { stopping = slot.account.id; return Report(slot, slot.latest, "Stopped") } // Under the lock.
     @Synchronized private fun next(): Report? {
         val iterator = slots.values.iterator()
         while (iterator.hasNext()) {
             val slot = iterator.next()
             if (slot.terminal) {
                 iterator.remove()
-                if (slot.startAttempted) return Report(slot, slot.latest, "Stopped")
+                if (slot.startAttempted) return stopped(slot)
                 continue // Cancelled before its first request: no fabricated start/stop pair.
             }
             if (!allowed()) {
                 slot.terminal = true; retiredToken = slot.token; current = null
                 iterator.remove()
-                if (slot.startAttempted) return Report(slot, slot.latest, "Stopped")
+                if (slot.startAttempted) return stopped(slot)
                 continue
             }
             if (!slot.startAttempted) {
@@ -146,6 +179,10 @@ internal class MediaServerPlaybackReporter(
                 slot.sent.also { slot.sent = state; slot.lastReportAt = clock() }
             }
             runCatching { send(slot.account, path, body(slot, state, report.action, previous)) }
+            if (report.action == "Stopped") synchronized(this) {
+                stopping = ""
+                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") (this as java.lang.Object).notifyAll()
+            }
         }
     }
     private fun body(slot: Slot, state: MediaServerPlaybackState, action: String, previous: MediaServerPlaybackState?): JSONObject {

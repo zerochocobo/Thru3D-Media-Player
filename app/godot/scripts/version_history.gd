@@ -8,10 +8,10 @@ const LEGACY_REPORT := "user://diagnostics/capabilities_latest.json"
 const DATA := "res://data/release_notes.json"
 
 static func locale(language: String) -> String:
-	return language if language in ["en", "zh", "zh_Hant", "ja"] else "en"
+	return language if language in preload("res://scripts/i18n.gd").ids() else "en"
 
 static func url(language: String) -> String:
-	return PAGE + "?lang=" + ("zh" if language == "zh_Hant" else locale(language))
+	return PAGE + "?lang=" + ("zh" if language in ["zh", "zh_Hant"] else "ja" if language == "ja" else "en")
 
 static func valid_version(value: String) -> bool:
 	var parts := value.split(".")

@@ -21,5 +21,5 @@ target_link_libraries(unity_scene_unpack PRIVATE thru_unity_scene)
 if(ANDROID)
     # The player plugin compiles these sources into libquest_rvm; this target is a standalone check.
     add_library(thru_unity_scene_jni SHARED unity_scene_jni.cpp)
-    target_link_libraries(thru_unity_scene_jni PRIVATE thru_unity_scene)
+    target_link_libraries(thru_unity_scene_jni PRIVATE thru_unity_scene jnigraphics)
 endif()

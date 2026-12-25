@@ -42,7 +42,7 @@ class ListeningModelsTest {
         assertEquals("moonshine", ListeningTaskSpec.parse(old).backend)
         old.put("listening", true)
         assertFalse(ListeningTaskPolicy.delegated(spec, old))
-        assertEquals("playback_priority", ListeningTaskPolicy.blocked(spec, old, true, false, false, "playback"))
+        assertEquals("playback_priority", ListeningTaskPolicy.blocked(spec, old, true, false, "playback"))
         assertTrue(ListeningTaskPolicy.delegated(spec, old.put("backend", "sensevoice")))
         assertTrue(runCatching { ListeningTaskSpec.parse(old.put("language", "fr")) }.isFailure)
     }

@@ -7,6 +7,12 @@ const Client := preload("res://scripts/comic_translation.gd")
 const WorkGate := preload("res://scripts/translation_work_gate.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
+## Why a picked film was not added. A drive still lists a moved folder by its ID, so these
+## come up for films that are on the screen but no longer open from there.
+const MOVED := ["source_missing", "not_found", "file_changed", "location_expired"]
+const ADD_ERRORS := {"model_missing": "Download speech model", "queue_full": "The subtitle queue is full",
+	"login_required": "Sign in to your cloud account again.", "access_denied": "Media access was denied.",
+	"cloud_timeout": "The cloud drive did not respond in time. Try again later.", "network_timeout": "Reading media timed out."}
 var video: Node3D
 var translator: RefCounted
 var mode := "original"
@@ -17,6 +23,10 @@ var _work := {}
 var _stamp := ""
 var _sent := {}
 var notice := ""
+
+static func add_error_text(code: String) -> String:
+	if code in MOVED: return I18n.t("The video is no longer where it was")
+	return I18n.t(ADD_ERRORS.get(code, "Unable to read audio from the source"))
 
 func _init(owner: Node3D) -> void:
 	video = owner

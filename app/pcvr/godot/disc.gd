@@ -20,6 +20,9 @@ var failed := false
 ## folder's files laid out as one.
 var image := {}
 var _folder: RefCounted
+## The film of a damaged disc, read from its clips: it has no titles, chapters or menu.
+var _film := ""
+const RECOVERY_MS := 65000 # more than WindowsDiscRecovery takes at most
 ## Where an image is that no path reaches: {"url","headers","proxy"}. The child asks for its pieces over the pipe.
 var origin: Object
 var _address := {}
@@ -78,10 +81,11 @@ func start(path: String,playlist: int,request: Dictionary,address := {}) -> bool
 	elif path.get_extension().to_lower()!="iso": return false
 	var exe := program()
 	if not FileAccess.file_exists(exe): return false
-	child = OS.execute_with_pipe(exe,[],true)
+	child = preload("res://pcvr/children.gd").start(exe,[])
 	if child.is_empty(): return false
 	source = request.uri
-	if not _address.is_empty(): image = {"network":true}
+	if _address.has("folder"): image = {"loopback":_address.url}
+	elif not _address.is_empty(): image = {"network":true}
 	elif path.get_extension().to_lower()=="iso": image = {"path":path}
 	selection.request(source,playlist)
 	selection.before_open(self,source,false)
@@ -140,7 +144,7 @@ func _rest() -> bool:
 func _again(first: PackedByteArray,meta: PackedByteArray) -> FileAccess:
 	var until := Time.get_ticks_msec()+LOST_MS
 	while Time.get_ticks_msec()<until and _rest():
-		var next := OS.execute_with_pipe(program(),[],true)
+		var next := preload("res://pcvr/children.gd").start(program(),[])
 		if next.is_empty(): return null
 		gate.lock()
 		var over := stopping
@@ -148,7 +152,7 @@ func _again(first: PackedByteArray,meta: PackedByteArray) -> FileAccess:
 		if not over: child = next
 		gate.unlock()
 		for old: Dictionary in ([next] if over else [last]):
-			if OS.is_process_running(old.pid): OS.kill(old.pid)
+			if OS.is_process_running(old.pid): preload("res://pcvr/children.gd").end(old.pid)
 		if over: return null
 		var told := _call(next.stdio,first,256*1024)
 		if not told.is_empty(): return next.stdio if told==meta else null
@@ -174,7 +178,8 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	first.encode_s32(4,playlist)
 	first.append_array(raw)
 	var meta := _call(pipe,first,256*1024)
-	if DirAccess.dir_exists_absolute(path.path_join("BDMV")):
+	if meta.is_empty() and playlist==-1 and not feed and failure.is_empty(): meta = _recover(path)
+	elif DirAccess.dir_exists_absolute(path.path_join("BDMV")):
 		var told = JSON.parse_string(meta.get_string_from_utf8())
 		if told is Dictionary and (told.get("stereo",false) or int(told.get("clips",1))>1):
 			expires = Time.get_ticks_msec()+60000 # its small files are all read first
@@ -184,7 +189,7 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	gate.lock()
 	outbox.append([0,meta])
 	gate.unlock()
-	if not meta.size(): return
+	if not meta.size() or not _film.is_empty(): return
 	if feed:
 		_serve_menu(pipe)
 		return
@@ -211,6 +216,23 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 		outbox.append([job[0],data])
 		gate.unlock()
 		if data.is_empty(): return
+
+## No disc reader opens it. Where its navigation is blank, its largest clip still plays.
+func _recover(path: String) -> PackedByteArray:
+	var ask := {"op":"disc_image","recover":true,"path":path}
+	if origin:
+		ask = {"op":"disc_image","recover":true,"url":_address.url,"headers":_address.get("headers",""),"route":_address.get("proxy",""),"size":origin.size()}
+		origin.close() # some drives count the connections
+	expires = Time.get_ticks_msec()+RECOVERY_MS
+	_folder = preload("res://pcvr/services.gd").new()
+	_folder.patience = RECOVERY_MS-5000
+	if stopping: return PackedByteArray()
+	var told: Dictionary = _folder.send(ask)
+	if str(told.get("url","")).is_empty(): return PackedByteArray()
+	_film = told.url
+	image = {}
+	return JSON.stringify({"menu":"none","bluray":true,"stereo":false,"clips":1,"size":int(told.size),"playlist":-1,
+		"titles":[],"interval":0,"addresses":[],"recovered":true}).to_utf8_buffer()
 
 func _ask_menu(pipe: FileAccess, what: int, arg: int) -> PackedByteArray:
 	var query := PackedByteArray()
@@ -324,6 +346,7 @@ func poll() -> void:
 	if proxy and not failed: proxy.poll()
 
 func address() -> String:
+	if not _film.is_empty(): return _film
 	return proxy.url(token,"title.m2ts" if report.get("bluray",false) else "title.vob")
 
 func stop() -> void:
@@ -337,9 +360,10 @@ func stop() -> void:
 	if feed: feed.close()
 	if origin: origin.close()
 	signal_work.post()
-	if not child.is_empty() and thread.is_alive() and OS.is_process_running(child.pid): OS.kill(child.pid)
-	if _folder and OS.is_process_running(_folder.child.get("pid",0)): OS.kill(_folder.child.pid)
+	if not child.is_empty() and thread.is_alive() and OS.is_process_running(child.pid): preload("res://pcvr/children.gd").end(child.pid)
+	if _folder: _folder.abort()
 	if thread.is_started(): thread.wait_to_finish()
 	if _folder: _folder.close()
+	_address = {}
 	child.clear()
 	_requests.clear()

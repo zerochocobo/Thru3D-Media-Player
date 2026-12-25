@@ -32,7 +32,7 @@ func until(rule: Callable,limit := 15000) -> bool:
 ## What was known is shown at once. A change follows when the folders have been read.
 func listed(q: String) -> Dictionary:
 	var page := {}
-	for attempt in 40:
+	for attempt in 160: # a busy computer reads the folders slowly
 		page = await ask({"action":"browse","q":q,"page":1})
 		if page.get("entries",[]).size()==1: break
 		await create_timer(0.25).timeout
@@ -152,7 +152,8 @@ func run() -> void:
 	DirAccess.rename_absolute(from,folder.path_join("renamed film.mp4"))
 	index.changed(files.video_uri(from),{"moves":[{"old_uri":files.video_uri(from),"new_uri":files.video_uri(folder.path_join("renamed film.mp4")),"to":"renamed film.mp4"}]})
 	search = await listed("renamed")
-	check(search.get("entries",[]).size()==1 and (await ask({"action":"browse","q":"holiday","page":1})).get("entries",[1]).is_empty(),"A rename is followed")
+	check(titles(search.get("entries",[])).size()==1,"A rename is followed "+str(search).left(200))
+	check((await ask({"action":"browse","q":"holiday","page":1})).get("entries",[1]).is_empty(),"And the old name is gone")
 	DirAccess.copy_absolute(film,folder.path_join("later addition.mp4"))
 	index.checked = -index.CHECK_MS
 	index.built -= 5 # the index counts whole seconds

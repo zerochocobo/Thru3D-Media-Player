@@ -16,6 +16,7 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.snapshot = Path(temp.name) / 'release_notes.json'
         text = {'en': 'One', 'ja': '一', 'zh': '一', 'zh_Hant': '一'}
+        text.update(es='Uno', ko='하나', de='Eins')
         self.current = {'version': '0.17.12', 'date': '2026-11-15', 'title': text,
                         'items': [{'id': 'first', 'text': text.copy()}]}
         self.future = dict(self.current, version='0.18.3')
@@ -43,6 +44,20 @@ class ReleaseNotesChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'zh_Hant notes'):
             check(self.snapshot, '0.17.12')
 
+    def test_extra_languages_required_for_notes_and_filtered_titles(self):
+        for lang in ('es', 'ko', 'de'):
+            self.current['filteredTitle'] = self.current['title'].copy()
+            del self.current['filteredTitle'][lang]
+            self.write()
+            with self.assertRaisesRegex(ValueError, lang + ' filtered title'):
+                check(self.snapshot, '0.17.12')
+            del self.current['filteredTitle']
+            value = self.current['items'][0]['text'].pop(lang)
+            self.write()
+            with self.assertRaisesRegex(ValueError, lang + ' notes'):
+                check(self.snapshot, '0.17.12')
+            self.current['items'][0]['text'][lang] = value
+
     def test_packaged_history_matches_all_languages_at_the_installed_cap(self):
         archive = self.snapshot.with_suffix('.apk')
         def pack(rows):
@@ -61,7 +76,8 @@ class ReleaseNotesChecks(unittest.TestCase):
         from check_release_notes import channel_entries
         original = copy.deepcopy(self.current)
         self.current['items'].append({'id': 'web-video', 'text': {
-            'zh': '影片', 'zh_Hant': '影片', 'en': 'Video', 'ja': 'YouTube'}})
+            'zh': '影片', 'zh_Hant': '影片', 'en': 'Video', 'ja': '動画',
+            'es': 'Video', 'ko': 'YouTube', 'de': 'Video'}})
         legacy = {'version': '0.15.0', 'date': '2026-10-01', 'title': original['title'],
                   'notes': {lang: ['common', 'YOUTUBE'] for lang in original['title']}}
         self.data['entries'].append(legacy)

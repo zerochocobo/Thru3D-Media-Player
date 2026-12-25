@@ -3,11 +3,13 @@ package cloudcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/gin-gonic/gin"
 )
@@ -50,7 +52,7 @@ func freshMatchParent(ctx context.Context, native cloudNativeMatches, mount, rem
 		return nil, err
 	}
 	if actual != remote {
-		return nil, errors.New("cloud parent changed; refresh the folder")
+		return nil, fmt.Errorf("cloud parent changed; refresh the folder: %w", errs.ObjectNotFound)
 	}
 	rememberFolder(mount+remote, cloudFolder{object: folder, expires: time.Now().Add(2 * time.Minute)})
 	return folder, ctx.Err()

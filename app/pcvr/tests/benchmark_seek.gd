@@ -29,7 +29,7 @@ func run() -> void:
 		for mark in [0.12, 0.68]:
 			var pos := int(player.control.duration_ms * mark)
 			var begin := Time.get_ticks_msec()
-			if not player.seek_absolute(pos):
+			if not player.seek_absolute(pos,"exact"):
 				quit(3)
 				return
 			print("PCVR_REAL mode hw=",surface.get_meta("pcvr_d3d11",false)," direct=",surface.get_meta("pcvr_gpu",false),

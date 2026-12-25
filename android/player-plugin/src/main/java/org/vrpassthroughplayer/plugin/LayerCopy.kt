@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicLong
  * the measured mask latency ([maskLatency]); MPV delays the audio as long.
  *
  * Frame interpolation (picture quality mode, a film of 30 frames a second or fewer): each frame waits
- * for the one after it, and every display refresh draws the picture for its own moment between the two
+ * for the one after it, and each selected refresh draws the picture for its own moment between the two
  * (native/xr-layer/frame_interp.cpp). A frame shows [holdMs] after it arrived; MPV delays the audio as long.
  */
 internal class LayerCopy(private val target: Surface, width: Int, height: Int, private val flip: Boolean = true,
@@ -160,6 +160,30 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     private val afterLatch = AtomicLong()
     private var pacedLate = 0
     private val tick = Runnable { tick() }
+    private val outputCadence = OutputCadence()
+
+    /** At most one draw per 1/60 second of display time. Always measure from the first latch:
+     * restarting a 16.7 ms timer after each draw would give just 36 fps at 72 Hz. Allow 1 ms
+     * for jitter at slot boundaries. Keep in sync with PairInterpolation.output_due. */
+    internal class OutputCadence {
+        private var origin = 0L
+        private var lastSlot = -1L
+
+        fun reset() { lastSlot = -1L }
+
+        fun due(displayNs: Long, limited: Boolean): Boolean {
+            if (!limited) { reset(); return true }
+            if (lastSlot < 0 || displayNs < origin) {
+                origin = displayNs
+                lastSlot = -1L
+            }
+            val slot = (displayNs - origin + 1_000_000L) * 60 / 1_000_000_000L
+            if (slot <= lastSlot) return false
+            lastSlot = slot
+            return true
+        }
+    }
+
     internal class OutputFrames {
         @Volatile var total = 0L
             private set
@@ -183,6 +207,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     private val bufferIds = java.util.Collections.synchronizedSet(HashSet<Long>())
     @Volatile private var drawMs = 0.0
     @Volatile private var lastSize = ""
+    @Volatile private var perspectiveZoom = 0f
     @Volatile private var outputSize = 0 to 0 // what the last frame was drawn at, for the info page
     @Volatile private var lastError = ""
     @Volatile private var closed = false
@@ -321,6 +346,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
 
     private fun stopInterpolation() {
         interpolationDelayNs = 0L
+        outputCadence.reset()
         if (waiting.isEmpty()) return
         handler.removeCallbacks(tick); ticking = false
         for (frame in waiting) retire(frame)
@@ -347,6 +373,11 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         val rate = speed.takeIf { it > 0.0 } ?: 1.0
         val moment = ((latch - interpolationDelayNs - offsetNs) * rate).toLong()
         while (waiting.size >= 2 && moment >= waiting[1].pts) retire(waiting.removeAt(0))
+        // Keep the last submitted buffer. The source queue and the audio clock still advance.
+        if (!outputCadence.due(latch, picture?.getOrNull(19) == 1f)) {
+            scheduleNext(latch, period)
+            return
+        }
         val first = waiting[0]
         val second = waiting.getOrNull(1)
         val phase = if (second == null) 0f else phaseBetween(moment, first.pts, second.pts)
@@ -369,8 +400,12 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         val margin = (latch - System.nanoTime()) / 1e6
         latchMarginMs = if (latchMarginMs == 0.0) margin else latchMarginMs * 0.95 + margin * 0.05
         if (margin < 0) afterLatch.incrementAndGet()
+        if (waiting.size < 2 && moment >= first.pts) { ticking = true; handler.postDelayed(tick, IDLE_MS); return }
+        scheduleNext(latch, period)
+    }
+
+    private fun scheduleNext(latch: Long, period: Long) {
         ticking = true
-        if (waiting.size < 2 && moment >= first.pts) { handler.postDelayed(tick, IDLE_MS); return }
         // The next draw starts soon after this latch, with most of a period ahead of its own.
         val start = latch + period * 3 / 20
         val wait = start - System.nanoTime()
@@ -488,6 +523,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         val started = SystemClock.elapsedRealtimeNanos()
         var outputSequence = sequence
         var outputPhase = 0f
+        val zoom: Float
         try {
             if (android.os.Build.VERSION.SDK_INT >= 31) bufferIds.add(buffer.id)
             val look = picture
@@ -510,8 +546,10 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             // Anime4K on single frames (the menu keeps it and interpolation apart); its result is kept by
             // the frame's sequence, so a redraw of the frame on show does not run the networks again.
             val networks = if (second == null) anime4k(image, w, h) else null
+            zoom = if (quality && !holdable && second == null && w == outW && h == outH &&
+                !denoising && networks == null) look?.getOrNull(MONO_AT + MONO_FLOATS) ?: 0f else 0f
             if (!done) done = VideoLayerNative.blitBuffer(if (second != null && phase >= 0.5f) second else buffer, w, h, image.width, image.height,
-                outW, outH, flip, quality || amount > 0f, amount, area, graded, step, tolerance, networks, sequence)
+                outW, outH, flip, quality || amount > 0f, amount, area, graded, step, tolerance, networks, sequence, zoom)
             if (!done) { failed.incrementAndGet(); return }
             gpuMs = VideoLayerNative.blitGpuMs()
             anime4kWaiting = networks != null && VideoLayerNative.anime4kPending()
@@ -522,6 +560,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         } finally { buffer.close(); second?.close() }
         if (EGL14.eglSwapBuffers(display, window)) {
             drawn.incrementAndGet(); presented = sequence
+            perspectiveZoom = zoom
             outputFrames.submitted(outputSequence, outputPhase)
         }
         else { failed.incrementAndGet(); lastError = "swap 0x" + Integer.toHexString(EGL14.eglGetError()) }
@@ -683,6 +722,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     override fun stats(): JSONObject = JSONObject().put("arrived", arrived.get()).put("drawn", drawn.get()).put("failed", failed.get())
         .put("early", early.get()).put("held_limit", heldLimit).put("compact", compact).put("packed_slots", packedSlots).put("skipped", skipped.get()).put("max_fps", maxFps).put("hold", hold).put("delay_ms", delayMs).put("blend_delay_ms", blendDelayMs).put("presented", presented)
         .put("distinct_buffers", bufferIds.size).put("draw_ms", drawMs).put("size", lastSize).put("error", lastError)
+        .apply { if (BuildConfig.DEBUG) put("perspective_zoom", perspectiveZoom.toDouble()) }
         .put("output_width", outputSize.first).put("output_height", outputSize.second)
         .put("gpu_ms", gpuMs).put("scaled_down", scaledDown).put("enlarged", enlarged).put("quality", quality).put("deep", deep).put("sharpen", strength.toDouble()).put("budget_ms", budgetMs)
         .put("window_degrees", halfDegrees.toDouble()).put("focus", focus?.let { "%.3f,%.3f".format(it[0], it[1]) } ?: "")
@@ -797,8 +837,9 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
          * grade's gain, gamma and offset per channel, contrast and saturation; then super resolution:
          * its level (0 off, 1 moderate, 2 maximum), the picture's kind (0 flat, 1 VR180, 2 VR360) and its
          * eyes across and down; then the denoising's step in source pixels and its tolerance (0: off); then
-         * 1 for frame interpolation; then Anime4K's mode (0 off, 1 A, 2 B, 3 C), tier (0 S .. 3 VL) and this
-         * headset's budget for it in milliseconds; then monochrome film's 11 values ([MONO_AT]). */
+         * interpolation (0 off, 1 up to 60 fps, 2 every refresh), Anime4K's mode (0 off, 1 A, 2 B, 3 C), tier (0 S .. 3 VL) and this
+         * headset's budget for it in milliseconds; then monochrome film's 11 values ([MONO_AT]).
+         * An optional final float carries the zoom for VR180 perspective correction. */
         @Volatile var picture: FloatArray? = null
         private const val GRADE_FLOATS = 11
         /** Monochrome film after the rest of [picture], at [MONO_AT] (native/xr-layer/picture_glsl.h). */

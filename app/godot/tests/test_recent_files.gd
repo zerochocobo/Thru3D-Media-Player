@@ -138,6 +138,16 @@ func _run() -> void:
 		check(catalog.save(), "Bounded recent item commits %d" % index)
 	check(reload_catalog().list_recent().size() == 42 and reload_catalog().list_recent()[0].uri == "file:///item39", "Catalog retains earlier entries beyond 32")
 	_test_capacity()
+	var server := Catalog.new(directory.path_join("server"))
+	var scene := "medialib://profile/scene/e1"
+	check(server.opened(scene, "Episode", false) and server.save(), "Save media server history")
+	check(server.save_progress(scene, 40000, 90000, false, false), "Save server resume checkpoint")
+	server.load_saved()
+	var saved_scene := server.lookup(scene)
+	check(saved_scene.get("progress_at", 0) > 0 and server.resume_position(scene) == 40000, "Server progress timestamp survives restart")
+	check(server.save_progress(scene, 90000, 90000, true, true), "Save local completion")
+	server.load_saved()
+	check(server.lookup(scene).get("progress_at", 0) >= saved_scene.get("progress_at", 0) and server.resume_position(scene) == 0, "Keep the time of local completion")
 	check(catalog.forget("file:///item39") and catalog.save() and reload_catalog().lookup("file:///item39").is_empty(), "Forget persists without deleting media")
 	for index in 12:
 		catalog.opened("content://local/" + "界".repeat(7000) + str(index), "Large URI", true)

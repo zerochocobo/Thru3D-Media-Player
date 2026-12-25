@@ -75,6 +75,8 @@ func run() -> void:
 		check(gone==case[1],"Left out of "+str(case[0])+": "+str(gone))
 	var rows := [{"title":FILM,"container":false},{"title":OTHER,"container":false},{"title":SMALL,"container":true}]
 	check(Recording.leave_out(rows).map(func(r): return r.title)==[FILM,SMALL],"A folder of that name stays")
+	rows = [{"title":"Film.mkv"},{"title":"._Film.mkv"},{"title":"._Lost.mkv"},{"title":"Photos"},{"title":"._Photos","container":true}]
+	check(Recording.leave_out(rows).map(func(r): return r.title)==["Film.mkv","._Lost.mkv","Photos","._Photos"],"What macOS leaves beside a film")
 	for ext in ["insv","lrv"]:
 		check(ext in Files.VIDEO_EXTENSIONS and Files.media_kind("a."+ext.to_upper())=="video","Listed as a film: "+ext)
 

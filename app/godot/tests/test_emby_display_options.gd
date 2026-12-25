@@ -17,8 +17,53 @@ func button(menu: Node, target: int) -> MeshInstance3D:
 		if item.target == target: return item.node
 	return null
 func _initialize() -> void: call_deferred("_run")
+func sort_fallback(layout: String) -> void:
+	var platform := Fixture.Platform.new()
+	var menu := preload("res://scripts/modern_ui/library.gd").new()
+	root.add_child(menu); menu.attach_platform(platform); menu.toggle()
+	menu.section = Menu.Section.MEDIA_SERVER; menu.ui_prefs.layout = layout
+	var b: RefCounted = menu.server_browser
+	b.cancel(); b.server = {"id":"sort-test","provider":"emby","name":"NAS"}
+	b.display_preferences_path = "user://settings/sort-" + layout + ".cfg"
+	b.display_preferences.clear()
+	b.capabilities = {"artwork":true, "sorts":Browser.DEFAULT_SORTS + ["random"], "navigation":["folders"]}
+	b.library_id = "films"
+	b.query = {"mode":"library","collection_type":"movies"}
+	var films := []
+	for i in range(57):
+		films.append({"id":"m%d"%i,"title":"Movie %d"%i,"uri":"medialib://sort-test/scene/m%d"%i,"kind":"video","has_cover":false})
+	b.browse()
+	var id := request_id(b, "browse")
+	check(not platform.requests[id].has("previous_order") and not platform.requests[id].has("verify_sort"), layout + " initial Emby listing unchanged")
+	platform.answer(id, {"entries":films.slice(0,48),"total":57})
+	b.action(Browser.ACTION + 4); b.action(Browser.ACTION + 171); b.action(Browser.ACTION + 176); b.action(Browser.ACTION + 11)
+	id = request_id(b,"browse")
+	check(platform.requests[id].get("previous_order",[]) == ["m0","m1","m2","m3","m4","m5","m6","m7"],layout + " only a short prefix sent for comparison")
+	check(not b.query.has("previous_order") and not b._display_settings().has("previous_order"),layout + " sample is neither a playback query nor a saved preference")
+	films.reverse()
+	platform.answer(id, {"entries":films,"total":57,"sort_check":"local"})
+	b.more()
+	check(b.end_reached and b.entries.size()==57 and b.entries[0].id=="m56" and b.entries[-1].id=="m0" and request_id(b,"browse")==-1, layout + " complete sorted list has no trailing server page")
+	b.load_display_preferences()
+	b.browse()
+	id = request_id(b,"browse")
+	check(platform.requests[id].get("verify_sort",false) and not b.query.has("verify_sort"),layout + " previous failure is rechecked after reopening")
+	platform.answer(id, {"entries":films.slice(0,48),"total":57,"sort_check":"server"})
+	b.more()
+	id = request_id(b,"browse")
+	check(platform.requests[id].start_index==48 and not platform.requests[id].has("verify_sort"),layout + " recovery immediately restores native paging")
+	platform.answer(id, {"entries":films.slice(48),"total":57})
+	b.load_display_preferences()
+	check(not b._display_settings().has("verify_sort") and b._display_settings().sort=="title",layout + " healthy server forgets the hint and keeps chosen order")
+	b.server.provider = "jellyfin"
+	b.action(Browser.ACTION + 4); b.action(Browser.ACTION + 173); b.action(Browser.ACTION + 11)
+	id = request_id(b,"browse")
+	check(not platform.requests[id].has("previous_order") and not platform.requests[id].has("verify_sort"), layout + " Jellyfin remains independent")
+	b.cancel(); menu.free(); platform.free()
+
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
+	for layout in ["classic","modern"]: sort_fallback(layout)
 	var platform := Fixture.Platform.new()
 	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle(); menu.section = Menu.Section.MEDIA_SERVER
 	var b: RefCounted = menu.server_browser

@@ -22,7 +22,7 @@ func _run() -> void:
 	app.settings_path = output.path_join("settings.cfg")
 	var fixture := ConfigFile.new()
 	fixture.set_value("appearance", "background", "wireframe")
-	if OS.get_cmdline_user_args().has("modern"): fixture.set_value("ui", "layout", "modern")
+	fixture.set_value("ui", "layout", "modern" if OS.get_cmdline_user_args().has("modern") else "classic")
 	check(fixture.save(app.settings_path) == OK, "Isolate puzzle pose and options")
 	root.add_child(app)
 	app.set_process(false); app.photo.history_enabled=false; app.photo.mode_memory=Memory.new(output.path_join("modes"))
@@ -114,6 +114,31 @@ func _run() -> void:
 	check(spatial.kind=="stereo" and spatial.layout==1 and spatial.depth==null and spatial.swap_eyes,"Spatial source preserves both eyes and eye order without reusing cached monocular depth")
 	check(spatial.size==Vector2(90,120),"Packed stereo aspect is normalized per eye")
 	app.photo.stereo_sbs=false; app.photo.swap_eyes=false; app.photo._display_depth_data={}
+	await _from_scenes(app)
 	app.queue_free(); await process_frame; await process_frame
 	print("Puzzle integration: %d checks, %d failures" % [checks,failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+## Opened from a seat, the panel and the board stand before the head in the tracking space.
+func _from_scenes(app: Node) -> void:
+	for scene in ["dark","cinema","private_beach","magic_cottage"]:
+		app.background.select(scene); app._update_background()
+		var deadline := Time.get_ticks_msec()+30000
+		while scene in ["cinema","private_beach"] and not app._cinema_scene_active() and Time.get_ticks_msec()<deadline:
+			await create_timer(0.01).timeout
+			app._update_background()
+		if scene in ["cinema","private_beach"]: check(app._cinema_scene_active(),"The scene is up before the puzzle: "+scene)
+		var seated: Transform3D=app.xr_camera.global_transform
+		app.puzzle_game.open_hub()
+		var head: Transform3D=app.xr_camera.global_transform
+		var ahead: Vector3=-head.basis.z; ahead.y=0; ahead=ahead.normalized()
+		if scene=="cinema": check(seated.origin.distance_to(head.origin)>5,"The hall seat is far from the tracking space")
+		check(app.puzzle_game.panel.global_position.is_equal_approx(head.origin+ahead*1.15-Vector3.UP*0.10),"The entry panel opens before the head: "+scene)
+		check(app.puzzle_game.start(false),"A puzzle starts from "+scene)
+		await ready_game(app)
+		head=app.xr_camera.global_transform
+		var board: Vector3=app.puzzle_game.session.global_position
+		check(board.is_equal_approx(head.origin+ahead*1.8),"The board stands before the head: "+scene+" "+str(board-head.origin))
+		app.puzzle_game.finish(); await process_frame
+		check(app.xr_camera.global_transform.is_equal_approx(seated),"Leaving the puzzle goes back to the same seat: "+scene)
+	app.background.select("dark"); app._update_background()

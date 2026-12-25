@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 
 internal fun mediaQuery(values: Map<String, Any>): String = values.entries.joinToString("&") {
@@ -15,6 +16,32 @@ internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { ge
 internal fun JSONArray?.records(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 /** Android's optString reads a JSON null as the word "null". */
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+
+/** The server knows the film and offers nothing this player can open itself. */
+internal const val NO_ORIGINAL = "Original stream unavailable"
+
+/**
+ * Why, in fixed words for the exported log: the server's own code ("RateLimitExceeded" once a user may not
+ * play more at the same time), how many versions it listed, and what ruled the first one out.
+ */
+internal fun streamRefusal(data: JSONObject, sourceId: String): String {
+    val code = data.text("ErrorCode")
+    val sources = data.optJSONArray("MediaSources").records()
+    val candidate = if (sourceId.isEmpty()) sources.firstOrNull() else sources.firstOrNull { it.optString("Id") == sourceId }
+    val excluded = when {
+        sources.isEmpty() -> "none_listed"
+        candidate == null -> "version_missing"
+        !candidate.optBoolean("SupportsDirectPlay", true) -> "direct_play_off"
+        candidate.optString("Protocol", "File").lowercase() !in directProtocols ->
+            "protocol_" + candidate.optString("Protocol").lowercase().takeIf { it in setOf("rtmp", "rtsp", "udp", "rtp", "ftp", "mms") }.orEmpty().ifEmpty { "other" }
+        candidate.optBoolean("RequiresOpening") -> "requires_opening"
+        candidate.optBoolean("IsInfiniteStream") -> "endless"
+        else -> "other"
+    }
+    return "error=${if (code.isEmpty()) "none" else code.takeIf { errorWord.matches(it) } ?: "other"} sources=${sources.size.coerceAtMost(999)} excluded=$excluded"
+}
+private val errorWord = Regex("[A-Za-z]{1,40}")
+private val directProtocols = setOf("file", "http", "https")
 
 /** User-scoped Emby/Jellyfin APIs mapped to the common VR browsing contract. */
 internal class EmbyClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
@@ -44,6 +71,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         filters = listOf("watched", "min_rating"), favoriteScope = "server", tree = true,
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
+        .put("home_resume", account.provider == "emby")
         // Home rows of each library's newest items; fnOS answers Items/Latest the same way (checked 2026-12-03).
         .put("home_latest", account.provider in setOf("emby", "jellyfin", "fnos"))
     fun login(username: String, password: String, step: (String) -> Unit = {}): MediaServerAccount {
@@ -102,6 +130,35 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     private fun JSONArray.summaries(include: (JSONObject) -> Boolean = { true }): List<JSONObject> =
         mediaRows("Id") { if (include(it)) summary(it) else null }
 
+    /** Resume and DatePlayed serve different purposes. Keep the ordinary query for finished titles.
+     * This runs as an independent, cancellable request after the libraries have been displayed. */
+    fun homeResume(): JSONObject {
+        mediaRequire(account.provider == "emby", "Server query unsupported")
+        val args = linkedMapOf<String, Any>("MediaTypes" to "Video", "Recursive" to true, "SortBy" to "DatePlayed",
+            "StartIndex" to 0, "Limit" to 18, "EnableUserData" to true, "Fields" to "PrimaryImageAspectRatio",
+            "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1)
+        val list = get("Users/${user()}/Items/Resume", args).getJSONArray("Items")
+        val rows = list.summaries { item ->
+            item.text("Type") in setOf("Movie", "Video", "Episode", "") && !unavailableEpisode(item)
+        }.filter { !it.optBoolean("container") && it.optString("kind") == "video" &&
+            (it.optLong("position_ms") > 0 || it.optBoolean("position_unknown")) }
+            .distinctBy { it.getString("id") }.take(18)
+        return JSONObject().put("resume", JSONArray(rows))
+    }
+
+    private fun embyProgress(row: JSONObject, state: JSONObject) {
+        // Blank dates and the DateTime.MinValue sentinel don't establish which device watched last.
+        val played = state.text("LastPlayedDate").takeIf { it.isNotBlank() && !it.startsWith("0001-") }
+            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+        if (played != null && played in 1L..System.currentTimeMillis() + 60000L) row.put("server_played_ms", played)
+        if (state.optLong("PlaybackPositionTicks", -1) >= 0 || state.optBoolean("Played")) return
+        val percent = state.optDouble("PlayedPercentage", 0.0)
+        val duration = row.optLong("duration_ms")
+        if (duration > 0 && percent > 0 && percent < 100)
+            row.put("position_ms", (duration * (percent / 100)).toLong())
+        else row.put("position_unknown", true) // let detail supply it, never send a made-up zero
+    }
+
     override fun home(request: JSONObject): JSONObject {
         val libraries = get("Users/${user()}/Views").getJSONArray("Items").summaries {
             it.optString("CollectionType") !in setOf("music", "books", "games", "livetv", "channels", "audiobooks")
@@ -116,8 +173,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 "ImageTypeLimit" to 128)
             val watched = get("Users/${user()}/Items", args).getJSONArray("Items").summaries { item ->
                 val state = item.optJSONObject("UserData") ?: JSONObject()
+                val dated = if (account.provider == "emby") state.text("LastPlayedDate").let { it.isNotBlank() && !it.startsWith("0001-") }
+                    else state.optString("LastPlayedDate").isNotBlank()
                 state.optLong("PlaybackPositionTicks") > 0 || state.optInt("PlayCount") > 0 || state.optBoolean("Played") ||
-                    state.optString("LastPlayedDate").isNotBlank()
+                    dated || (account.provider == "emby" && state.optDouble("PlayedPercentage", 0.0) > 0)
             }.filter { !it.optBoolean("container") }
             home.put("recent_opened", JSONArray(watched))
                 .put("resume", JSONArray(watched.filter { it.optLong("position_ms") > 0 &&
@@ -181,6 +240,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("watched", progress?.optBoolean("Played") == true)
             .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
             .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000)
+            .apply { if (account.provider == "emby") embyProgress(this, progress ?: JSONObject()) }
     }
 
     /** Playback needs all playable numbers, including short seasons and episodes outside the picker's group.
@@ -322,6 +382,22 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             return fnosChildren(request, page)
         }
         val args = browseArgs(request)
+        val showFolder = account.provider == "emby" && request.optString("mode") == "folders" &&
+            request.optString("parent_type") in setOf("Series", "Season") && args.containsKey("ParentId") &&
+            request.optString("q").isBlank() && !request.optBoolean("manual_sort") && request.optString("sort", "created_at") == "created_at" &&
+            request.optString("direction", "DESC") == "DESC" && request.optString("unclassified").isEmpty() &&
+            listOf("IsPlayed", "Filters", "MinCommunityRating", "Genres", "Tags", "ExcludeTags", "PersonIds", "StudioIds").none { it in args }
+        if (showFolder) {
+            if (page == 1) try {
+                showChildren(request)?.let { return it }
+            } catch (error: Exception) {
+                if (Thread.currentThread().isInterrupted || error is MediaServerFailure &&
+                    error.code in setOf("Request cancelled", "Server authentication required")) throw error
+                // Incomplete Emby implementations may have only the ordinary folder endpoint.
+            }
+            args["SortBy"] = "SortName"
+            args["SortOrder"] = "Ascending"
+        }
         val missing = request.optString("unclassified")
         if (missing.isNotBlank()) {
             mediaRequire(missing in setOf("genres", "tags"), "Server query unsupported")
@@ -329,19 +405,178 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         val (result, lean) = listing(args)
         var items = result.getJSONArray("Items")
+        var check: String? = null
+        if (account.provider == "emby" && page == 1 && !showFolder && !lean &&
+            (request.has("previous_order") || request.optBoolean("verify_sort"))) {
+            val (status, ordered) = checkedOrder(request, args, result)
+            check = status
+            if (ordered != null) items = ordered
+        }
+        if (showFolder && page == 1 && result.optInt("TotalRecordCount", 0) <= items.length() &&
+            (items.length() < 48 || result.optInt("TotalRecordCount") == items.length())) {
+            items = inShowOrder(items)
+        }
         // fnOS answers a folder whole, whatever page size and order were asked for.
         if (account.provider == "fnos" && args["Recursive"] == false && page == 1 && result.getInt("TotalRecordCount") <= items.length())
             items = inOrder(items, request.optString("sort"), request.optString("direction") != "ASC")
         val shown = if (request.optString("q").isBlank() || args["Recursive"] == false) items else withoutFilmFolders(items)
-        val (total, open) = pageTotal(result.getInt("TotalRecordCount"), args["StartIndex"] as Int, items.length())
+        val reported = when {
+            check == "local" -> items.length()
+            showFolder -> result.optInt("TotalRecordCount")
+            else -> result.getInt("TotalRecordCount")
+        }
+        val (total, open) = pageTotal(reported, args["StartIndex"] as Int, items.length())
         return shown.mediaPage(total, page, "Id", ::summary).apply {
+            if (showFolder) put("show_order", "folder")
+            if (check != null) put("sort_check", check)
             if (open) put("total_open", true)
             if (shown !== items) put("filtered_out", items.length() - shown.length())
             if (lean) put("lean", true)
         }
     }
+
+    /** A manual order change that didn't move the first few items is only a hint. Confirm it
+     * against the opposite order of the very same query before fetching any more pages.
+     * The caller keeps its untouched server page when the check is inconclusive. */
+    private fun checkedOrder(request: JSONObject, args: Map<String, Any>, result: JSONObject): Pair<String?, JSONArray?> {
+        val sort = request.optString("sort")
+        val first = result.getJSONArray("Items")
+        if (sort !in setOf("title", "created_at", "date", "duration", "rating100", "random") || first.length() < 2)
+            return null to null
+        val total = result.optInt("TotalRecordCount")
+        if (total > 4096 || first.length() > 4096) return "limit" to null
+        try {
+            if (!request.optBoolean("verify_sort")) {
+                val previous = request.optJSONArray("previous_order") ?: return null to null
+                if (previous.length() !in 2..minOf(8, first.length()) ||
+                    (0 until previous.length()).any { previous.optString(it) != appId(first.getJSONObject(it)) })
+                    return null to null
+            }
+            val path = "Users/${user()}/Items"
+            val fields = "SortName,DateCreated,PremiereDate,ProductionYear,CommunityRating,Path,ParentId,ChildCount,PrimaryImageAspectRatio,Width,Height"
+            val light = args + mapOf("Fields" to fields, "ImageTypeLimit" to 1)
+            val descending = request.optString("direction") != "ASC"
+            val seed = request.optInt("random_seed")
+            val random = sort == "random"
+            // A short shuffle can repeat by chance. Require a second independent match.
+            val probes = if (random && first.length() < 7) 2 else 1
+            var sample = JSONArray()
+            repeat(probes) { attempt ->
+                val reverse = if (random) light + ("RandomSeed" to ((seed.toLong() + 104729L * (attempt + 1)) % 2147483646L + 1))
+                    else light + ("SortOrder" to if (descending) "Ascending" else "Descending")
+                val reply = get(path, reverse)
+                sample = reply.getJSONArray("Items")
+                if (sample.length() != first.length() || reply.optInt("TotalRecordCount") != total) return "incomplete" to null
+                if ((0 until first.length()).any { appId(first.getJSONObject(it)) != appId(sample.getJSONObject(it)) })
+                    return "server" to null
+            }
+            // Keep the rich first page. The light query also requests fields Emby may omit
+            // from a normal browse, in particular the actual sort title and creation time.
+            val all = JSONArray()
+            val seen = hashSetOf<String>()
+            for (i in 0 until first.length()) {
+                val raw = first.getJSONObject(i)
+                if (!seen.add(appId(raw))) return "incomplete" to null
+                val row = JSONObject(raw.toString())
+                for (key in listOf("SortName", "DateCreated", "PremiereDate", "ProductionYear", "CommunityRating", "RunTimeTicks"))
+                    if (row.isNull(key) && !sample.getJSONObject(i).isNull(key)) row.put(key, sample.getJSONObject(i).get(key))
+                all.put(row)
+            }
+            if (!random && inOrder(all, sort, descending, verify = true) === all) return "no_values" to null
+
+            // Count actual rows, not requested limits. Never mix a sorted prefix and server
+            // pages, even when a NAS caps Limit, ignores StartIndex or changes its total.
+            var pages = 0
+            var bytes = 0
+            var full = first.length() == args["Limit"]
+            while (total <= 0 || all.length() < total || full) {
+                if (++pages > 24) return "limit" to null
+                val page = get(path, light + mapOf("StartIndex" to all.length(), "Limit" to 200))
+                val rows = page.getJSONArray("Items")
+                if (rows.length() == 0) break
+                if (page.optInt("TotalRecordCount") != total || (total > 0 && all.length() + rows.length() > total))
+                    return "incomplete" to null
+                bytes += rows.toString().toByteArray(Charsets.UTF_8).size
+                if (all.length() + rows.length() > 4096 || bytes > 12 * 1024 * 1024) return "limit" to null
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    if (!seen.add(appId(row))) return "incomplete" to null
+                    all.put(row)
+                }
+                full = rows.length() == 200
+            }
+            if (total > 0 && all.length() != total) return "incomplete" to null
+            val sorted = if (random) JSONArray(all.records().shuffled(java.util.Random(seed.toLong())))
+                else inOrder(all, sort, descending, verify = true)
+            return "local" to sorted
+        } catch (error: Exception) {
+            if (Thread.currentThread().isInterrupted || error is MediaServerFailure &&
+                error.code in setOf("Request cancelled", "Server authentication required")) throw error
+            return "failed" to null
+        }
+    }
+
+    /** Use a complete, bounded list for a series or season. Sorting individual pages puts episode
+     * 49 before 1 on servers returning newest first. Do not mix an incomplete list with folder pages. */
+    private fun showChildren(request: JSONObject): JSONObject? {
+        val seasons = request.getString("parent_type") == "Series"
+        val parent = request.getString("parent_id")
+        val series = if (seasons) parent else request.text("series_id").ifBlank { return null }
+        val path = "Shows/${pathId(series)}/" + if (seasons) "Seasons" else "Episodes"
+        val rawSeries = rawId(series)
+        val rawParent = rawId(parent)
+        val args = linkedMapOf<String, Any>("UserId" to user(), "Fields" to "ParentId,Path,ChildCount,PrimaryImageAspectRatio",
+            "EnableTotalRecordCount" to true, "EnableUserData" to true, "ImageTypeLimit" to 1, "Limit" to 200)
+        if (!seasons) args["SeasonId"] = rawParent
+        val rows = JSONArray()
+        val seen = hashSetOf<String>()
+        // The season's ChildCount can expose a NAS reporting the current page length
+        // as its total. A series may count episodes instead of seasons, so skip it there.
+        var total = if (seasons) 0 else request.optInt("parent_count").coerceAtLeast(0)
+        repeat(16) {
+            args["StartIndex"] = rows.length()
+            val result = get(path, args)
+            val items = result.getJSONArray("Items")
+            total = maxOf(total, result.optInt("TotalRecordCount"))
+            if (total > 2000 || rows.length() + items.length() > 2000) return null
+            for (index in 0 until items.length()) {
+                val row = items.getJSONObject(index)
+                if (!seen.add(appId(row)) || row.text("Type") != (if (seasons) "Season" else "Episode")) return null
+                if (row.text("SeriesId").ifBlank { rawSeries } != rawSeries) return null
+                row.put("SeriesId", rawSeries)
+                if (!seasons) {
+                    if (row.text("SeasonId").ifBlank { rawParent } != rawParent || row.optBoolean("IsFolder")) return null
+                    row.put("SeasonId", rawParent)
+                    if (row.isNull("ParentIndexNumber") && request.has("season_number"))
+                        row.put("ParentIndexNumber", request.getInt("season_number"))
+                }
+                rows.put(row)
+            }
+            if (items.length() == 0 && rows.length() < total) return null
+            if (rows.length() >= total && (rows.length() == total || items.length() != 200)) {
+                if (rows.length() == 0) return null
+                val available = if (seasons) rows else JSONArray(rows.objects().filterNot(::unavailableEpisode))
+                if (available.length() == 0) return null
+                return inShowOrder(available).mediaPage(available.length(), 1, "Id", ::summary)
+                    .put("show_order", if (seasons) "seasons" else "episodes")
+            }
+        }
+        return null
+    }
+
+    private fun inShowOrder(items: JSONArray): JSONArray {
+        val rows = items.records()
+        if (rows.size != items.length()) return items
+        if (!rows.all { it.text("Type") in setOf("Season", "Episode", "Video") })
+            return inOrder(items, "title", false)
+        fun index(row: JSONObject, key: String) = row.optInt(key, -1).takeIf { it >= 0 } ?: Int.MAX_VALUE
+        fun name(row: JSONObject) = row.text("Name").ifBlank { basename(row.text("Path").ifBlank { row.text("FileName") }) }
+        return JSONArray(rows.sortedWith(compareBy<JSONObject> { it.text("Type") != "Season" }
+            .thenBy { index(it, "ParentIndexNumber") }.thenBy { index(it, "IndexNumber") }
+            .thenComparator { left, right -> CloudSortedPages.natural(name(left), name(right)) }))
+    }
     /** Folders first, then by the chosen field, p2 before p10; what lacks the field goes last, by name. */
-    private fun inOrder(items: JSONArray, sort: String, descending: Boolean): JSONArray {
+    private fun inOrder(items: JSONArray, sort: String, descending: Boolean, verify: Boolean = false): JSONArray {
         val rows = items.records()
         if (rows.size != items.length()) return items // an unreadable row is counted and reported as it came
         fun name(row: JSONObject) = row.text("Name").ifBlank { basename(row.text("Path").ifBlank { row.text("FileName") }) }
@@ -354,7 +589,16 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             "date" -> day(row.text("PremiereDate")) ?: row.optInt("ProductionYear").takeIf { it > 0 }?.toString()
             else -> day(row.text("DateCreated"))
         }
-        val keys = rows.associateWith { Triple(folder(it), value(it), name(it)) }
+        val keys = rows.associateWith {
+            Triple(folder(it), value(it), if (verify) it.text("SortName").ifBlank { name(it) } else name(it))
+        }
+        if (verify) {
+            // Folder-first grouping and tied or missing values don't prove sort failure.
+            val varies = keys.values.groupBy { it.first }.values.any { group ->
+                group.mapNotNull { if (sort == "title") it.third.takeIf(String::isNotBlank) else it.second }.distinct().size > 1
+            }
+            if (!varies) return items
+        }
         // Nothing to go by: the server's own order says more than one by name would.
         if (sort != "title" && keys.values.none { it.second != null }) return items
         return JSONArray(rows.sortedWith { a, b ->
@@ -539,11 +783,16 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("watched", userData.optBoolean("Played")).put("position_ms", userData.optLong("PlaybackPositionTicks").coerceAtLeast(0) / 10000)
             .put("genres", facets(data, "GenreItems", "Genres", true)).put("tags", facets(data, "TagItems", "Tags", true))
             .put("performers", facets(data, "People", "", false)).put("studios", facets(data, "Studios", "", false))
+        if (account.provider == "emby" && !container && !photo) embyProgress(result, userData)
         val tags = data.optJSONObject("ImageTags") ?: JSONObject()
         for ((input, output) in mapOf("ParentId" to "parent_id", "SeasonId" to "season_id", "SeriesId" to "series_id")) {
             appIdOrNull(data.text(input))?.let { result.put(output, it) }
         }
         if (data.text("SeriesName").isNotBlank()) result.put("series_title", data.text("SeriesName").take(256))
+        if (account.provider == "emby" && data.text("Type") in setOf("Season", "Episode")) {
+            val season = data.optInt(if (data.text("Type") == "Season") "IndexNumber" else "ParentIndexNumber", -1)
+            if (season in 0..99999) result.put("season_number", season)
+        }
         if (account.provider == "emby" && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
             val number = data.optInt("IndexNumber")
             if (number in 1..99999) result.put("episode_number", number)
@@ -870,8 +1119,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         mediaAddress(path)?.path.orEmpty().substringAfterLast('/')
         else path.substringAfterLast('/').substringAfterLast('\\')
     private fun directSource(sources: JSONArray): JSONObject? = sources.records().firstOrNull {
-        it.optBoolean("SupportsDirectPlay", true) && it.optString("Protocol", "File").lowercase() in setOf("file", "http", "https") && !it.optBoolean("RequiresOpening") && !it.optBoolean("IsInfiniteStream")
+        it.optBoolean("SupportsDirectPlay", true) && it.optString("Protocol", "File").lowercase() in directProtocols && !it.optBoolean("RequiresOpening") && !it.optBoolean("IsInfiniteStream")
     }
+    private fun refused(data: JSONObject, sourceId: String) =
+        MediaServerFailure(NO_ORIGINAL, serverDetail = streamRefusal(data, sourceId))
     override fun photo(id: String): MediaStreamLink {
         val data = item(id)
         mediaRequire(!data.optBoolean("IsFolder") &&
@@ -884,11 +1135,12 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     override fun stream(id: String): MediaStreamLink = stream(id, "")
     override fun stream(id: String, sourceId: String): MediaStreamLink {
         val data = playbackInfo(id, sourceId, user())
-        val sources = data.optJSONArray("MediaSources") ?: throw MediaServerFailure("Video unavailable")
+        val sources = data.optJSONArray("MediaSources")
+            ?: throw if (data.text("ErrorCode").isEmpty()) MediaServerFailure("Video unavailable") else refused(data, sourceId)
         // Direct play preserves the file and enables true byte seeking through our proxy.
         val candidates = if (sourceId.isEmpty()) sources else JSONArray(sources.records().filter { it.optString("Id") == sourceId })
         val source = directSource(candidates)
-            ?: throw MediaServerFailure("Original stream unavailable")
+            ?: throw refused(data, sourceId)
         val selectedId = source.getString("Id")
         mediaRequire(selectedId.length in 1..1024)
         val playback = MediaServerPlaybackContext(rawId(id), selectedId,

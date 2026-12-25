@@ -49,7 +49,7 @@ func exercise_login(modern: bool) -> void:
 		main._sync_login_window()
 		var centre: Vector3 = menu.to_global(menu.panel_centre())
 		check(menu.visible and not panel.web_recall_pending and centre.is_equal_approx(main.head * Vector3(0, 0, -1.85)), "Restore in front of the new head at the chosen library distance")
-		check(is_equal_approx(menu.global_basis.x.length(), 0.9 if modern else 1.0), "Reacquisition does not accumulate scaling")
+		check(is_equal_approx(menu.global_basis.x.length(), main.ui_prefs.size_factor(true)), "Reacquisition does not accumulate scaling")
 		check(menu.ray_hit(main.head.origin, -main.head.basis.z).get("target") == panel.WEB, "Restored window receives the forward ray")
 		check(panel.session == identity and panel.web_focus == crop and platform.web_calls.is_empty(), "No reload, navigation, clicks or loss of the selected verification region")
 		var placed: Transform3D = menu.global_transform

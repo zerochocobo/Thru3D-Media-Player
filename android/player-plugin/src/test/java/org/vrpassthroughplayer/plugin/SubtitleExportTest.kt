@@ -140,6 +140,20 @@ class SubtitleExportTest {
         }
     }
 
+    @Test fun aPlayedFilmIsTheSameFileWhateverTimeTheDriveGivesForIt() {
+        fun place(played: CloudFile, found: CloudFile) = SubtitleExport.cloudFolder(played, "45") { Drive(mapOf("/shows" to listOf(found))) }
+        fun film(modified: Long, objectId: String, size: Long = 100) = CloudFile(video, false, size, "/shows/$video", modified = modified, objectId = objectId)
+        // 115: opening a film and finding it by name report two different times for one ID.
+        assertEquals("45", place(film(42, "123"), film(99, "123")))
+        assertThrows(SubtitleExport.Failure::class.java) { place(film(42, "123"), film(42, "124")) }
+        assertThrows(SubtitleExport.Failure::class.java) { place(film(42, "123"), film(99, "123", 101)) }
+        // A drive that names files by path alone has nothing but size and time to go by.
+        val path = "/shows/$video"
+        assertEquals("45", place(film(42, path), film(42, path)))
+        assertThrows(SubtitleExport.Failure::class.java) { place(film(42, path), film(99, path)) }
+        assertThrows(SubtitleExport.Failure::class.java) { place(film(42, "123"), film(99, "")) }
+    }
+
     @Test fun aFilmThatIsNotOpenIsPlacedByItsPathAlone() {
         val movie = CloudFile(video, false, 100, "/shows/$video", modified = 42, objectId = "123")
         val folder = CloudFile("shows", true, 0, "/shows", objectId = "45")
@@ -196,6 +210,29 @@ class SubtitleExportTest {
             val other = CloudFile(video, false, 100, movie.id, objectId = "124")
             assertThrows(SubtitleExport.Failure::class.java) { SubtitleExport.cloudFolder(other, "45", drive) }
         }
+    }
+
+    @Test fun failed115SearchReadsTheFolderButAnAnswerStands() {
+        fun drive(answer: () -> JSONObject): (String) -> CloudClient = { folder ->
+            OpenListBackend.Client("/12345678-1234-1234-1234-123456789abc", CloudDrive.OPEN115, folder) { _, route, _ ->
+                if (route == "/matches115") CloudDiagnostics.checkCore(answer(), route)
+                JSONObject().put("data", JSONObject().put("total", 1).put("content", JSONArray().put(row("123"))))
+            }
+        }
+        fun reply(detail: String, reason: String = "") = JSONObject().put("code", 500).put("message", "Cloud request failed")
+            .put("error_detail", detail).put("error_reason", reason)
+        val movie = "/shows/$video"
+        assertEquals("45", SubtitleExport.cloudFolder(movie, "45", drive { reply("matches115.search\n115 code: 990002, message: busy") }))
+        for ((detail, reason) in listOf("matches115.search\ncloud parent changed; refresh the folder: object not found" to "cloud_file_missing",
+            "matches115.search\nsign in required" to "")) {
+            assertThrows(CloudFailure::class.java) { SubtitleExport.cloudFolder(movie, "45", drive { reply(detail, reason) }) }
+        }
+        // A report names the step and 115's own number, never a path or a message.
+        val busy = assertThrows(CloudFailure::class.java) {
+            CloudDiagnostics.checkCore(reply("matches115.search\n115 code: 990002, message: /shows/$video"), "/matches115")
+        }
+        assertEquals("reason=cloud_unavailable http=0 step=matches115.search provider=990002", SubtitleExport.label(busy))
+        assertEquals("type=IOException", SubtitleExport.label(java.io.IOException("/shows/$video")))
     }
 
     @Test fun neverPickTheFirst115HitFromAnAmbiguousOrIncompleteDirectory() {

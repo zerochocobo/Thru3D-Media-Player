@@ -110,7 +110,7 @@ static func session(owner: Node) -> Dictionary:
 			if video.media.playback.has(field): media.playback[field] = video.media.playback[field]
 		var texture: Texture2D = video._desktop_texture
 		if texture:
-			for field in ["d3d11","gpu","present_us","decode_us","read_us","reuse_us","busy","switches","drains"]:
+			for field in ["d3d11","gpu","present_us","decode_us","read_us","reuse_us","busy","switches","drains","dolby_profile","dolby_layer","fel"]:
 				if texture.has_meta("pcvr_"+field): media[field] = texture.get_meta("pcvr_"+field)
 		media.merge({"geometry":video.geometry,"stereo_sbs":video.stereo_sbs,"top_bottom":video.top_bottom,
 			"depth":video.depth_requested,"depth_on":video.depth_enabled,"alpha":video.alpha_requested,"alpha_on":video.alpha_enabled,
@@ -122,7 +122,7 @@ static func session(owner: Node) -> Dictionary:
 		if is_instance_valid(files) and files.get("pc_web"):
 			var web: Object = files.pc_web
 			out.web = {"active":web.active,"hidden":web.hidden,"frames":web.frame_number,"capture":web.capture_stats.duplicate(),
-				"state":"loading" if web.state.get("loading",false) else "ready","tabs":web.state.get("tab_list",[]).size(),
+				"state":"loading" if web.state.get("loading",false) else "ready","tabs":web.state.get("tab_list",[]).size(),"windows":files.pc_windows.ids().size(),
 				"error":web.state.get("error",""),"reason":web.state.get("error_reason",""),"http_status":web.state.get("http_status",0)}
 		if is_instance_valid(files) and files.get("_index"): out.library = files._index.status()
 	return scrub(out)

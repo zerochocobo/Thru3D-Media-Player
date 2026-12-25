@@ -27,7 +27,7 @@ func _run() -> void:
 	var camera := Camera3D.new()
 	camera.fov = 60
 	viewport.add_child(camera)
-	var menu := Menu.new()
+	var menu := preload("res://scripts/modern_ui/player.gd").new() if "modern" in OS.get_cmdline_user_args() else Menu.new()
 	menu.state_provider = func(): return state
 	camera.add_child(menu)
 	menu.position.y = -0.45
@@ -36,15 +36,22 @@ func _run() -> void:
 			{"name": "settings_blocked", "picture_quality_available": false, "picture_quality_blocker": "alpha", "grade_curves_locked": false},
 			{"name": "settings_folds_open", "picture_quality": true, "grade_curves_locked": false, "depth_open": true, "alpha_open": true},
 			{"name": "grade_locked", "page": 0, "picture_quality_available": true}, {"name": "grade_locked_rgb", "page": 2},
-			{"name": "grade_unlocked", "page": 0, "picture_quality": true, "grade_curves_locked": false}]:
+			{"name": "grade_unlocked", "page": 0, "picture_quality": true, "grade_curves_locked": false},
+			{"name": "denoise_locked", "picture_quality": true, "picture_perspective_blocker": "", "picture_perspective": true, "picture_denoise": 0, "picture_upscale": 0},
+			{"name": "perspective_start", "picture_perspective_blocker": "", "picture_perspective": false},
+			{"name": "perspective_locked", "picture_perspective_blocker": "denoise", "picture_perspective": true},
+			{"name": "perspective", "picture_quality": true, "picture_perspective_blocker": "", "picture_perspective": false},
+			{"name": "perspective_tip", "picture_quality": true, "picture_perspective_blocker": "", "picture_perspective": true},
+			{"name": "perspective_blocked", "picture_quality": true, "picture_perspective": false, "picture_perspective_blocker": "anime4k",
+				"picture_anime4k": true, "picture_anime4k_tiers": [true, true, true, false], "picture_mono": true, "picture_clear_available": true}]:
 		state.merge({"picture_quality": false, "picture_quality_available": true, "grade_curves_locked": true, "picture_quality_blocker": "", "reuse_last_picture": false, "picture_clear_available": false, "picture_source": "last", "capture": {}, "disc_menu_available": false}, true)
 		state.merge(shot, true)
 		state.picture_interpolation = shot.name == "settings_on"
 		if state.picture_interpolation:
-			state.interpolation_caption = preload("res://scripts/i18n.gd").t("Interpolation · Source %d → Output %d FPS") % [24, 71]
+			state.interpolation_caption = preload("res://scripts/i18n.gd").t("Interpolation · Source %d → Output %d FPS") % [24, 60]
 		menu.section = 1 if shot.has("depth_open") else 0
 		menu._adjustment = "" if shot.has("depth_open") else "picture"
-		menu._picture_tab = 1 if shot.has("page") else 0
+		menu._picture_tab = 2 if shot.name.begins_with("perspective") else 1 if shot.has("page") else 0
 		menu._picture_advanced = shot.has("page")
 		menu._grade_page = int(shot.get("page", 0))
 		menu._depth_expanded = shot.get("depth_open", false)
@@ -52,16 +59,19 @@ func _run() -> void:
 		menu.position.y = -0.52 if not shot.has("depth_open") else -0.78
 		menu.set_layout_viewer(camera.global_transform)
 		menu.refresh()
-		if shot.name == "settings_off":
+		if shot.name in ["settings_off", "denoise_locked", "perspective_tip", "perspective_blocked", "perspective_start", "perspective_locked"]:
 			# The switch's tooltip, as a ray would raise it.
 			for button in menu._buttons:
-				if menu._tips.get(button.target, "").begins_with(I18n_hint()):
-					var centre: Vector2 = button.rect.get_center()
-					menu.update_pointer("left_hand", menu.to_global(Vector3(centre.x, centre.y, 0.1)), -menu.global_basis.z, false)
+				var match_tip: bool = menu._tips.get(button.target, "").begins_with(I18n_hint()) if shot.name == "settings_off" \
+					else menu.choices.targets.get(button.target, {}).get("key") == ("picture_denoise" if shot.name == "denoise_locked" else "picture_perspective")
+				if match_tip:
+					menu.update_pointer("left_hand", button.node.to_global(Vector3(0, 0, 0.2)), -button.node.global_basis.z, true)
+					break
 		for frame in 40: await process_frame
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		viewport.get_texture().get_image().save_png(output.path_join("picture_quality_%s.png" % shot.name))
+		menu.update_pointer("left_hand", Vector3.ZERO, Vector3.FORWARD, false)
 	quit(0)
 
 func I18n_hint() -> String:

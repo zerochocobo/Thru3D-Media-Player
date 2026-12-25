@@ -421,7 +421,7 @@ func _draw_bar() -> void:
 		_round(PHOTO_SAVE,"check" if saving=="saved" else "download",Vector2(_bar_action_x(PHOTO_SAVE),0.215),0.08,saving not in ["saving","saved"],saving=="saved",I18n.t("Saved to Pictures" if saving=="saved" else "Save to Pictures"))
 	_draw_favorite(Vector2(_bar_action_x(FAVORITE), 0.215))
 	if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): action_requested.emit("music_toggle"))
-	music_quick.draw(PHOTO_AUDIO, Vector2(_bar_action_x(PHOTO_AUDIO), 0.215), _state)
+	_draw_photo_music()
 	var layout := clampi(int(_state.get("layout", 0)), 0, 4)
 	var layout_caption := I18n.t("Portrait passthrough" if portrait else Photo.Gallery.NAMES[layout])
 	if layout == 2 and not portrait: layout_caption += " · " + I18n.t(["1 row", "2 rows", "3 rows"][clampi(int(_state.get("wall_rows", 1)), 1, 3) - 1])
@@ -434,6 +434,9 @@ func _draw_bar() -> void:
 	_expand_bar_action_hits()
 	_place_device_status(Vector2(0, -0.175))
 	_draw_photo_options()
+
+func _draw_photo_music() -> void:
+	music_quick.draw(PHOTO_AUDIO, Vector2(_bar_action_x(PHOTO_AUDIO), 0.215), _state)
 
 func _draw_photo_options() -> void:
 	if _layout_open:

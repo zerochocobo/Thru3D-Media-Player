@@ -8,7 +8,7 @@ import org.junit.Test
 class ListeningTasksTest {
     private fun spec(network: Boolean=true)=ListeningTaskSpec("ab".repeat(32),"cloud://account/file","Film","ja","zh-Hans",120.0,1,-1,false,0.0,true,network)
     private fun front(media: String="another",network: Boolean=true)=JSONObject().put("media",media).put("playing",true).put("network",network)
-    private fun blocked(s: ListeningTaskSpec,f: JSONObject,policy: String="playback")=ListeningTaskPolicy.blocked(s,f,true,false,false,policy)
+    private fun blocked(s: ListeningTaskSpec,f: JSONObject,policy: String="playback")=ListeningTaskPolicy.blocked(s,f,true,false,policy)
     @Test fun networkPlaybackPreemptsOnlyConflictingBackgroundReads() {
         assertEquals("playback_priority",blocked(spec(),front()))
         assertEquals("",blocked(spec(),front(spec().media)))
@@ -25,8 +25,8 @@ class ListeningTasksTest {
             val different=JSONObject(f.toString()).put(key,value)
             assertFalse(ListeningTaskPolicy.delegated(s,different));assertEquals("playback_priority",blocked(s,different))
         }
-        assertEquals("paused",ListeningTaskPolicy.blocked(s,f,false,false,false,"playback"))
-        assertEquals("paused",ListeningTaskPolicy.blocked(s,f,true,true,false,"playback"))
+        assertEquals("paused",ListeningTaskPolicy.blocked(s,f,false,false,"playback"))
+        assertEquals("paused",ListeningTaskPolicy.blocked(s,f,true,true,"playback"))
     }
     @Test fun readerPreRollDoesNotReopenTheSource() {
         val need=100.0;val readerFrom=need-ListeningCueCache.SETTLE_SECONDS
@@ -81,6 +81,34 @@ class ListeningTasksTest {
             assertFalse("A film recognized only in part stays paused",ListeningTasks.finished(ListeningCueCache.load(dir,"p",false),spec("")))
         } finally { dir.deleteRecursively() }
     }
+    @Test fun leavingTheAppHoldsFilmsOnlyWhileAwayAndPausingAllMarksEachFilm() {
+        ListeningTasks({null},{it},{null},{null},{},{},{null},{_,_->}).use { queue->
+            val deadline=System.nanoTime()+2_000_000_000
+            while(!JSONObject(queue.status()).getBoolean("loaded")&&System.nanoTime()<deadline)Thread.sleep(5)
+            fun status()=JSONObject(queue.status())
+            fun row(index: Int)=status().getJSONArray("jobs").getJSONObject(index).let{it.getString("state") to it.getString("reason")}
+            fun all(operation: String)=assertTrue(queue.command(JSONObject().put("operation",operation)))
+            // Starting up already leaves and returns once; a film added after that runs at once.
+            queue.foreground(false);queue.foreground(true)
+            assertFalse(status().getBoolean("paused"))
+            assertTrue(queue.enqueue(spec()));assertEquals("queued" to "",row(0));assertFalse(status().getBoolean("paused"))
+            // Asleep it waits; awake it goes on without being asked.
+            queue.foreground(false);assertEquals("queued" to "paused",row(0))
+            queue.foreground(true);assertEquals("queued" to "",row(0))
+            // Pausing all is each film paused, so every card offers to resume it.
+            all("pause_all");assertEquals("paused" to "paused",row(0));assertTrue(status().getBoolean("paused"))
+            queue.foreground(false);queue.foreground(true);assertEquals("A pause of the viewer's own outlasts sleep","paused" to "paused",row(0))
+            // One more film is not held back by an earlier pause.
+            assertTrue(queue.enqueue(spec().copy(media="cd".repeat(32))))
+            assertEquals("paused" to "paused",row(0));assertEquals("queued" to "",row(1));assertFalse(status().getBoolean("paused"))
+            all("pause_all")
+            val first=status().getJSONArray("jobs").getJSONObject(0).getString("id")
+            assertTrue(queue.command(JSONObject().put("operation","resume").put("id",first)))
+            assertEquals("queued" to "",row(0));assertEquals("paused" to "paused",row(1));assertFalse(status().getBoolean("paused"))
+            all("pause_all");all("resume_all");assertEquals("queued" to "",row(0));assertEquals("queued" to "",row(1))
+            queue.clear(true);all("pause_all");assertFalse("Nothing to pause leaves nothing paused",status().getBoolean("paused"))
+        }
+    }
     @Test fun applicationQueueDeduplicatesBoundsAndKeepsExplicitPauseUntilResume() {
         ListeningTasks({null},{if(it.startsWith("smb://"))"http://127.0.0.1/a" else it},{null},{null},{},{},{null},{_,_->}).use { queue->
             val deadline=System.nanoTime()+2_000_000_000
@@ -118,6 +146,11 @@ class ListeningTasksTest {
             assertEquals(1,rows().length());assertEquals(2,rows().getJSONObject(0).getInt("track"));assertEquals("smb://server/films/a.mkv",rows().getJSONObject(0).getString("uri"));assertEquals("",JSONObject(queue.status()).getString("add_error"))
             assertTrue(queue.enqueueFile(request,{JSONObject().put("duration",0.0).put("audio_tracks",JSONArray())},{_,_->""}));settle()
             assertEquals("source_unavailable",JSONObject(queue.status()).getString("add_error"));assertEquals(1,rows().length())
+            for((error,reason) in listOf(CloudFailure("cloud_file_missing") to "source_missing",CloudFailure("cloud_login_required") to "login_required",
+                java.net.SocketTimeoutException() to "network_timeout",IllegalStateException("no sound") to "source_unavailable")){
+                assertTrue(queue.enqueueFile(request,{throw error},{_,_->""}));settle()
+                assertEquals(reason,JSONObject(queue.status()).getString("add_error"))
+            }
             assertTrue(queue.enqueueFile(JSONObject(request.toString()).put("media","cd".repeat(32)),{probed},{_,_->error("no model")}));settle()
             assertEquals("model_missing",JSONObject(queue.status()).getString("add_error"))
             queue.clear(true);assertEquals(0,rows().length())

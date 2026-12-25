@@ -49,10 +49,10 @@ func full() -> bool:
 func _close() -> void:
 	if not child.is_empty():
 		var pid := int(child.pid)
-		if task and task.is_alive() and OS.is_process_running(pid): OS.kill(pid)
+		if task and task.is_alive() and OS.is_process_running(pid): preload("res://pcvr/children.gd").end(pid)
 		if task: task.wait_to_finish()
 		if not _following.is_empty():
-			if _following.task.is_alive() and OS.is_process_running(pid): OS.kill(pid)
+			if _following.task.is_alive() and OS.is_process_running(pid): preload("res://pcvr/children.gd").end(pid)
 			_following.task.wait_to_finish()
 		child.clear()
 	task = null
@@ -89,7 +89,7 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 		if not available(): return false
 		var exe := program().get_base_dir().path_join("Thru3D-Film.exe") if film else program()
 		if wanted=="moss": exe = program().get_base_dir().path_join("Thru3D-Speech.exe")
-		child = OS.execute_with_pipe(exe,PackedStringArray([mode,"cpu" if cpu else "auto"]),true)
+		child = preload("res://pcvr/children.gd").start(exe,PackedStringArray([mode,"cpu" if cpu else "auto"]))
 		if child.is_empty(): return false
 		started = Time.get_ticks_msec()
 	var request := PackedByteArray()

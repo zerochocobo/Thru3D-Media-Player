@@ -35,14 +35,15 @@ class WebBrowserDownloads(private val sink: Sink, private val changed: () -> Uni
         fun discard()
     }
 
-    class Item(val id: Int, var name: String, val mime: String, val total: Long, val source: String) {
+    class Item(val id: Int, var name: String, val mime: String, val total: Long, val source: String, val incognito: Boolean = false) {
         @Volatile var received = 0L
         @Volatile var state = "running" // running, done, failed, cancelled
         @Volatile var path = ""
         @Volatile var error = ""
         val cancelled = AtomicBoolean(false)
+        @Volatile var forgotten = false
         fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("mime", mime).put("total", total)
-            .put("received", received).put("state", state).put("path", path).put("error", error).put("host", source)
+            .put("received", received).put("state", state).put("path", path).put("error", error).put("host", source).put("private", incognito)
     }
 
     private val worker = Executors.newFixedThreadPool(MAX_RUNNING) { Thread(it, "BrowserDownload").apply { isDaemon = true } }
@@ -51,12 +52,12 @@ class WebBrowserDownloads(private val sink: Sink, private val changed: () -> Uni
     @Volatile private var closed = false
 
     /** Takes ownership of [body] (always closed). False when it was refused (too many at once). */
-    @Synchronized fun start(uri: String, headers: Map<String, String>, body: InputStream?, now: () -> Long = System::currentTimeMillis): Boolean {
+    @Synchronized fun start(uri: String, headers: Map<String, String>, body: InputStream?, now: () -> Long = System::currentTimeMillis, incognito: Boolean = false): Boolean {
         if (closed || body == null || items.count { it.state == "running" } >= MAX_RUNNING) { runCatching { body?.close() }; return false }
         val mime = mimeType(header(headers, "content-type"))
         val name = fileName(uri, header(headers, "content-disposition"), mime)
         val total = header(headers, "content-length")?.trim()?.toLongOrNull()?.takeIf { it >= 0 } ?: -1L
-        val item = Item(++next, name, mime, total, host(uri))
+        val item = Item(++next, name, mime, total, host(uri), incognito)
         items.add(0, item)
         while (items.size > MAX_LISTED) items.indexOfLast { it.state != "running" }.takeIf { it >= 0 }?.let { items.removeAt(it) } ?: break
         changed()
@@ -102,7 +103,9 @@ class WebBrowserDownloads(private val sink: Sink, private val changed: () -> Uni
     @Synchronized fun cancel(id: Int) { items.firstOrNull { it.id == id && it.state == "running" }?.cancelled?.set(true) }
     /** Forgets finished entries; the saved files stay. */
     @Synchronized fun clear() { items.removeAll { it.state != "running" }; changed() }
-    @Synchronized fun snapshot(): JSONArray = JSONArray().apply { items.forEach { put(it.json()) } }
+    /** The private windows are gone: what they saved leaves the list, the files stay. One still running finishes unlisted. */
+    @Synchronized fun forgetPrivate() { items.filter { it.incognito }.forEach { it.forgotten = true }; items.removeAll { it.forgotten && it.state != "running" } }
+    @Synchronized fun snapshot(): JSONArray = JSONArray().apply { items.filterNot { it.forgotten }.forEach { put(it.json()) } }
     @Synchronized fun running(): Int = items.count { it.state == "running" }
 
     override fun close() {

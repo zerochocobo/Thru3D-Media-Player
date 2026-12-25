@@ -30,7 +30,8 @@ func run() -> void:
 		var next := await wait_result(net.media_cloud_page_options("/" + id,48,false,"name_asc","",48,false))
 		check(next.get("raw_ids",[]).size() == 4 and next.get("next_offset") == -1,"Last page")
 		var rows: Array = first.get("entries",[]) + next.get("entries",[])
-		check(rows.size()==1,"Filtering")
+		check(rows.size()==2 and rows.any(func(row): return str(row.uri).ends_with(".m4a")),"Filtering "+str(rows.size()))
+		rows = rows.filter(func(row): return str(row.uri).ends_with(".mp4"))
 		if rows.size()==1:
 			var uri: String = rows[0].uri
 			check(uri.begins_with("cloud://" + id + "/") and uri.contains("%2B"),"Logical file name")

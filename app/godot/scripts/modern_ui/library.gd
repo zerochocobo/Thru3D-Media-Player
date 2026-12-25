@@ -28,13 +28,15 @@ func _append_layout_settings() -> void:
 	if ui_prefs.modern():
 		rows.append({"title": I18n.t("Edit playback bar"), "button_label": "Edit",
 			"setting": [LayoutPrefs.EditKey, true]})
+		rows.append({"title": I18n.t("Edit image bar"), "button_label": "Edit",
+			"setting": [LayoutPrefs.PhotoEditKey, true]})
 
 func _on_choice_changed(key: String, value: Variant) -> void:
-	if key == LayoutPrefs.EditKey:
+	if key in [LayoutPrefs.EditKey, LayoutPrefs.PhotoEditKey]:
 		if not ui_prefs.modern(): return
 		_drag.clear()
 		_fling = 0
-		toolbar_editor.open(ui_prefs)
+		toolbar_editor.open(ui_prefs, key == LayoutPrefs.PhotoEditKey)
 		return
 	super._on_choice_changed(key, value)
 

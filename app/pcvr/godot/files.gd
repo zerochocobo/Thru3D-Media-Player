@@ -48,7 +48,7 @@ static func below(uri: String) -> String:
 static func media_kind(name: String) -> String:
 	var ext := name.get_extension().to_lower()
 	if ext in IMAGE_EXTENSIONS: return "image"
-	if ext in VIDEO_EXTENSIONS or ext=="iso": return "video"
+	if ext in VIDEO_EXTENSIONS or ext in ["iso","strm"]: return "video"
 	if ext in MUSIC: return "audio"
 	if ext in BOOK_FORMATS: return "book"
 	if ext in preload("res://pcvr/volume.gd").FORMATS: return "archive"
@@ -122,7 +122,7 @@ func _folder(id: int, key: String, subtitle: bool) -> void:
 			var ext := name.get_extension().to_lower()
 			var scene := Scenes.supported(name) or Props.viewable(name)
 			var index := preload("res://scripts/disc_titles.gd").folder_index(name)
-			var include := (TEXT.CODECS.has(ext) or TEXT.BITMAP.has(ext)) if subtitle else ext in preload("res://pcvr/volume.gd").FORMATS or ext=="pdf" or index or ext=="iso" or scene or ext in VIDEO_EXTENSIONS or ext in IMAGE_EXTENSIONS or ext in MUSIC or ext in BOOK_FORMATS
+			var include := (TEXT.CODECS.has(ext) or TEXT.BITMAP.has(ext)) if subtitle else ext in preload("res://pcvr/volume.gd").FORMATS or ext=="pdf" or index or ext in ["iso","strm"] or scene or ext in VIDEO_EXTENSIONS or ext in IMAGE_EXTENSIONS or ext in MUSIC or ext in BOOK_FORMATS
 			if name not in [".", ".."] and (folder or include):
 				var row := {"id": full, "title": name, "container": folder, "can_delete": false, "can_rename": false}
 				if folder and name.to_upper()=="BDMV" and FileAccess.file_exists(full.path_join("index.bdmv")):

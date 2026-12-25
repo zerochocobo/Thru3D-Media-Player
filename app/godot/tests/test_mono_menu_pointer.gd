@@ -20,7 +20,7 @@ static func aim(menu: Node3D, head: Vector3, hand: Vector3, point: Vector3) -> V
 func run() -> void:
 	var path := "user://mono_pointer_%d.cfg" % Time.get_ticks_usec()
 	var settings := ConfigFile.new(); settings.set_value("appearance", "background", "dark")
-	if OS.get_cmdline_user_args().has("modern"): settings.set_value("ui", "layout", "modern")
+	settings.set_value("ui", "layout", "modern" if OS.get_cmdline_user_args().has("modern") else "classic")
 	settings.save(path)
 	var main := InputMain.new(); main.settings_path = path; root.add_child(main); main.set_process(false)
 	main.xr_camera.global_transform = main.head_pose

@@ -7,6 +7,7 @@ const Scenery := preload("res://scripts/scenery_controller.gd")
 class DrawingApp extends FakeApp:
 	var scene_decor: Node
 	var room_scene_locked := false
+	var photo_active := false
 	var opened := ""
 	func room_scene_allows() -> bool: return not room_scene_locked
 	func _open_toolbox(kind: String) -> void: opened = kind
@@ -34,6 +35,15 @@ func _light(path: String, name: String) -> void:
 	var state := GLTFState.new()
 	_check(doc.append_from_scene(scene, state) == OK and doc.write_to_filesystem(state, path) == OK, "Export a drawing")
 	scene.free()
+	# Signed as the toolbox signs its own: only drawings keep plain materials (scene_import_loader.gd).
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var stated := bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8()
+	var engine := str(JSON.parse_string(stated).asset.generator)
+	var signed := stated.replace(engine, "Thru3D Drawing 2".rpad(engine.length())).to_utf8_buffer()
+	_check(signed.size() == bytes.decode_u32(12), "The signature keeps the file's layout")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes.slice(0, 20) + signed + bytes.slice(20 + signed.size()))
+	file.close()
 
 func _button(menu: Menu, target: int) -> Dictionary:
 	for button in menu._buttons:

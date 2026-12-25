@@ -261,10 +261,9 @@ func _run() -> void:
 	var main := Main.new()
 	main.settings_path = folder.path_join("settings.cfg")
 	var modern := OS.get_cmdline_user_args().has("modern")
-	if modern:
-		var layout := ConfigFile.new()
-		layout.set_value("ui", "layout", "modern")
-		check(layout.save(main.settings_path) == OK, "Initialize modern photo fixture")
+	var layout := ConfigFile.new()
+	layout.set_value("ui", "layout", "modern" if modern else "classic")
+	check(layout.save(main.settings_path) == OK, "Initialize the photo fixture's layout")
 	root.add_child(main)
 	check(main.ui_prefs.modern() == modern, "Exercise the requested layout")
 	check(main.video.depth_strength == .5 and main.photo.depth_strength == 1.0, "Fresh settings use independent video 50% and photo 100% defaults")

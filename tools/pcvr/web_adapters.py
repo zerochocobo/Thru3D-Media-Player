@@ -15,9 +15,21 @@ SKIP = {"desktop-video.js", "background.js", "danmaku.js"}
 # A vertical page also loads its neighbours: four playlists are not enough to keep the one on screen.
 # TikTok makes the playing element itself transparent in Chromium and shows its picture another way.
 # Niconico offers one picture with two sounds. Once the page has loaded both, take the better one, listed first.
+# iQIYI sometimes sends the page without its first list of tracks. The page's own number and that of the
+# programme being played still say that they belong together, and the track is read from the programme.
+# Internet Archive plays a film in a folder of its item as "folder%2Ffilm.mp4" and links to "folder/film.mp4".
+# Tencent Sports links most clips of its front page as part of a set, "#/cover/<set>/<clip>" (see web_kotlin.py).
+# Such a page asks for its next clip while the present one plays, and not again when that is chosen.
 CHANGES = {"niconico.js": [("if(unique.length!==1)return null;", "if(!unique.length||unique.some(t=>t.video!==unique[0].video))return null;")],
            "tiktok.js": [("s.visibility==='hidden'||s.opacity==='0'))return false;",
                           "s.visibility==='hidden'||s.opacity==='0'&&(n!==video||location.hostname!=='www.tiktok.com')))return false;")],
+           "iqiyi.js": [("const direct=pageId===owner.entry&&initialMatches&&",
+                         "const direct=pageId===owner.entry&&(initialMatches||data===undefined&&"
+                         "tvid===id(own(initial,'tvId')??own(initial,'tvid'))&&tvid===id(own(own(active,'_mvInfo'),'tvid')))&&")],
+           "archive.js": [(".some(a=>a.href===source.href)", ".some(a=>a.href===source.href||a.href===source.href.replace(/%2F/gi,'/'))")],
+           "tencent.js": [("/^#\\/page\\/([A-Za-z0-9]{11})$/.exec(u.hash)", "/^#\\/(?:page|cover\\/[A-Za-z0-9]{5,32})\\/([A-Za-z0-9]{11})$/.exec(u.hash)"),
+                          ("{id:clip[1],cover:'',sports:'clip'}", "{id:clip[1],cover:'',sports:'clip',set:u.hash.startsWith('#/cover/')}")],
+           "tencent-response.js": [("u.searchParams.get('vid')!==sports.id)", "!sports.set&&u.searchParams.get('vid')!==sports.id)")],
            "migu-response.js": [("started:entry.started},8);", "started:entry.started},24);"),
                                 ("digest,observed},4);", "digest,observed},24);")]}
 

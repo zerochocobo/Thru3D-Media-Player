@@ -46,6 +46,11 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]: reset(true)
 
+## The popup is in use. A menu that redraws by itself waits: its redraw would take the popup away
+## between the press that arms an action and the one that confirms it.
+func in_use() -> bool:
+	return expanded or not armed.is_empty() or not busy.is_empty()
+
 func reset(defer_visuals: bool = false) -> void:
 	if not expanded and armed.is_empty() and busy.is_empty() and not error and _entered.is_empty() and _down.is_empty(): return
 	expanded = false; armed = ""; busy = ""; error = false

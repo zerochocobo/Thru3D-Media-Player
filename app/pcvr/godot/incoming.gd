@@ -6,7 +6,9 @@ const MediaUri := preload("res://scripts/media_uri.gd")
 const PIECE := 1024*1024
 const SORTS := {
 	"scene":{"most":768*1024*1024,"room":512*1024*1024,"large":"Scene file is larger than 768 MB","full":"Not enough space to save scene","failed":"Could not download scene","cut":"Incomplete scene download"},
-	"audio":{"most":512*1024*1024,"room":64*1024*1024,"large":"Audio file is empty or larger than 512 MB","full":"Not enough space to save audio","failed":"Could not download audio","cut":"Incomplete audio download"}}
+	"audio":{"most":512*1024*1024,"room":64*1024*1024,"large":"Audio file is empty or larger than 512 MB","full":"Not enough space to save audio","failed":"Could not download audio","cut":"Incomplete audio download"},
+	"song":{"most":64*1024*1024,"room":64*1024*1024,"large":"","full":"","failed":"","cut":""},
+	"trial":{"most":64*1024*1024,"room":64*1024*1024,"large":"","full":"","failed":"","cut":""}}
 const PART := "pcvr-incoming-"
 
 class Job:
@@ -128,7 +130,7 @@ func pump() -> void:
 ## It may have been complete just before it was cancelled.
 static func _discard(job: Job) -> void:
 	var result: Dictionary = job.thread.wait_to_finish()
-	if result.get("state")=="ready" and (job.sort=="scene" or result.get("created",false)): DirAccess.remove_absolute(result.path)
+	if result.get("state")=="ready" and (job.sort!="audio" or result.get("created",false)): DirAccess.remove_absolute(result.path)
 
 func shutdown() -> void:
 	for sort in _jobs.keys(): cancel(sort,_jobs[sort].id)

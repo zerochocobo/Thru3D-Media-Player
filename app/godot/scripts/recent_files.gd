@@ -244,6 +244,8 @@ func progress(uri: String, position_ms: int, duration_ms: int, ended: bool = fal
 		return true
 	value.position_ms = position
 	value.duration_ms = duration
+	# opened_at orders the local history. A long playback may finish hours later.
+	if uri.begins_with("medialib://"): value.progress_at = Time.get_unix_time_from_system()
 	dirty = true
 	return true
 
@@ -277,7 +279,9 @@ func _checkpoint_path() -> String:
 
 func _write_checkpoint(key: String) -> bool:
 	var entry: Dictionary = entries[key]
-	var payload := JSON.stringify([sequence, key, entry.position_ms, entry.duration_ms])
+	var fields := [sequence, key, entry.position_ms, entry.duration_ms]
+	if entry.has("progress_at"): fields.append(entry.progress_at)
+	var payload := JSON.stringify(fields)
 	var path := _checkpoint_path()
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if not file: return false
@@ -294,7 +298,7 @@ func _load_checkpoint() -> void:
 	var data: Variant = _decode(file.get_as_text())
 	if not data is Dictionary or not data.get("payload") is String or data.payload.sha256_text() != data.get("sha256"): return
 	var fields: Variant = _decode(data.payload)
-	if not fields is Array or fields.size() != 4 or fields[0] != sequence or not entries.has(fields[1]): return
+	if not fields is Array or fields.size() not in [4, 5] or fields[0] != sequence or not entries.has(fields[1]): return
 	var updated: Dictionary = entries[fields[1]].duplicate()
 	updated.position_ms = fields[2]
 	updated.duration_ms = fields[3]
@@ -302,6 +306,8 @@ func _load_checkpoint() -> void:
 	_checkpoint_key = fields[1]
 	entries[_checkpoint_key].position_ms = int(fields[2])
 	entries[_checkpoint_key].duration_ms = int(fields[3])
+	if fields.size() == 5 and (fields[4] is int or fields[4] is float) and is_finite(fields[4]):
+		entries[_checkpoint_key].progress_at = float(fields[4])
 
 func _save_bank() -> bool:
 	if not dirty: return true

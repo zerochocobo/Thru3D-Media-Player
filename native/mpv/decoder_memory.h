@@ -30,10 +30,12 @@ inline bool software_can_carry(long long width, long long height) {
 // Neo3) then return no picture: "Input packet is missing PTS" until the output deadline.
 // An HTTP address (cloud, server, SMB or USB through the local proxy) differs on every open, so AbandonedHardware never finds it again:
 // such a file starts in software. Newer headsets were not seen to fail and keep the hardware decoder.
-inline bool remote_avi_in_software(std::string_view path, int device_api, std::string_view format,
-                                   long long width, long long height) {
+// Matroska files of that age hold the same MPEG-4 video as "V_MS/VFW/FOURCC": only decoding times again (S24JQ2WR).
+inline bool remote_untimed_in_software(std::string_view path, int device_api, std::string_view format, std::string_view codec,
+                                       long long width, long long height) {
     const bool remote = path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0;
-    return remote && device_api > 0 && device_api <= 29 && format == "avi" && software_can_carry(width, height);
+    const bool untimed = format == "avi" || (codec == "mpeg4" && (format == "mkv" || format.rfind("matroska", 0) == 0));
+    return remote && device_api > 0 && device_api <= 29 && untimed && software_can_carry(width, height);
 }
 
 // Sources whose hardware decoder was abandoned in this process. A later open of the same source
