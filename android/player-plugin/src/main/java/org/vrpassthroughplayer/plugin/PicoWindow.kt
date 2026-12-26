@@ -9,7 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.util.Log
 
-/** The system window on PICO OS 5 (PICO 4 and its siblings) and on OS 6 (Space Pro).
+/** The system window on PICO OS 5 (Neo3, PICO 4, 4 Pro and 4 Ultra; only the PICO 4 was tested) and on OS 6 (Space Pro).
  *  Verified with an isolated PICO window probe. */
 internal object PicoWindow {
     private const val SHELL = "com.pvr.vrshell"
@@ -23,7 +23,8 @@ internal object PicoWindow {
     /** On OS 6 a window called from a VR app opens wherever the head points at that moment. Going home first, where it
      *  would line up with the system's windows, is refused as a start from the background. */
     fun followsHead(home: String?) = isHome6(home)
-    fun isHome(home: String?) = home == SHELL && Build.VERSION.SDK_INT < 34 || isHome6(home)
+    /** The home app tells the two systems apart, not Android: OS 5 is Android 10 on a PICO 4 and 14 on a PICO 4 Ultra. */
+    fun isHome(home: String?) = home == SHELL || isHome6(home)
 
     /** The order matters. On OS 5 the system ends a VR app that goes home without ever having had a 2D window, and it hides
      *  the window with the app that leaves, so the window is called twice. The second call has to follow soon:

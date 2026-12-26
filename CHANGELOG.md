@@ -11,6 +11,7 @@ Newest first, following product release milestones. Some development/source snap
 - New Window mode on Quest and PICO. Switch between immersive playback and a system window without losing your place. Browse local files, SMB shares, cloud drives and media servers, switch subtitles and play episodes in sequence.
 - The Quest window supports stereo video and 2D-to-3D conversion with adjustable depth.
 - PICO Space Pro supports stereo video and 2D-to-3D conversion in a window. On PICO 4, the window shows one eye of a 3D video. Return to immersive mode for stereo viewing.
+- **Source update** After the 0.20.11 builds, we fixed a missing Window mode button on PICO 4 Ultra running Android 14. The source now uses the same window mode as PICO 4. The original 0.20.11 APKs do not include this fix.
 - Compatible local and SMB videos can play backwards. Toggle continuous reverse playback with Reverse on the playback bar or in More. By default, hold grip + trigger + stick down to reverse temporarily; releasing restores the previous state.
 - Reverse playback is muted and hides subtitles and danmaku. 8K videos are sampled at 15 fps with reduced detail. Reverse playback is unavailable for cloud drives, media servers, discs, casting and web videos, or while using 2D to 3D, AI people passthrough, transcription/translation or narration.
 - Reverse playback also works in Compatible display mode. Reverse stays visible under More, with an explanation when unavailable.
