@@ -164,17 +164,11 @@ static func seed(cues: Array, client: RefCounted, source: String, target: String
 func _current_media() -> String:
 	return "" if video.listening.is_cast_source() else Memory.key_for(video.local_uri)
 
-func sense_in_use() -> bool:
-	for job: Dictionary in report.get("jobs", []):
-		if job.get("backend") == "sensevoice" and job.state in ["queued", "listening", "paused"]: return true
-	return false
-
-func packs_in_use() -> Array:
-	var used := []
-	for job: Dictionary in report.get("jobs", []):
-		if job.get("backend", "moonshine") == "moonshine" and job.state in ["queued", "listening", "paused"]:
-			used.append(job.language)
-	return used
+## A task that has still to listen needs its model; the large one serves every language.
+func holds(language: String, version: String) -> bool:
+	return report.get("jobs", []).any(func(job: Dictionary) -> bool:
+		return job.get("backend", "moonshine") == version and job.state in ["queued", "listening", "paused"] \
+			and (version == "sensevoice" or job.language == language))
 
 func snapshot() -> Dictionary:
 	var current := {}
@@ -182,7 +176,7 @@ func snapshot() -> Dictionary:
 	for job: Dictionary in report.get("jobs", []):
 		if job.get("backend", "moonshine") != video.listening.backend(): continue
 		if not media.is_empty() and job.media == media and job.language == video.listening.source and job.target == effective_target() and job.get("current", true) and job.state != "cancelled": current = job; break
-	return {"subtitle_tasks": report, "listening_packs_in_use": packs_in_use(), "sense_in_use": sense_in_use(), "subtitle_task_mode": mode, "subtitle_task_policy": policy,
+	return {"subtitle_tasks": report, "subtitle_task_mode": mode, "subtitle_task_policy": policy,
 		"subtitle_task": current, "subtitle_task_supported": supported() and not video.listening.is_cast_source(), "subtitle_task_notice": "" if video.listening.is_cast_source() else notice,
 		"listening_source": video.listening.source, "listening_target": video.listening.target, "listening_lead": video.listening.lead}.merged(video.listening.model_state())
 

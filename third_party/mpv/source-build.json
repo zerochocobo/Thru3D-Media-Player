@@ -5,7 +5,7 @@
   "source_lock_sha256": "7036a7bf793e00607d7b65f3c4c98428a3004d3584423116d91fe0b4c22273cd",
   "builder_revision": "fdf74f6830c47dbaa8a22ac79726e8303f1db5af",
   "mpv_revision": "0b7ed670f7c353dd3dd4f8ae0fc788a181a15aa6",
-  "patch_sha256": "6a1db5815270a03b774bbe8e67e47cfed97074cb0b24cecbfc462dd4b3447969",
+  "patch_sha256": "5f70a2fdb529d8d1e73aec1276ce958b4f98cacdf8a066e113286216893b875b",
   "private_header_sha256": "3c680fed7e92a8f5f52345825de42cac2e56a155f5c4fc47756839559a4b94fa",
   "api_version": 2,
   "ndk": "30.0.16248370",
@@ -15,13 +15,14 @@
   "live_capture_patch_sha256": "c7167a9835038c375ef991eac5229082f83c0ee44cfd6e2fa162e87609e5dd4a",
   "live_capture_header_sha256": "7cb1040bb604f0e7c2a2ce47b7b3d869da1f81c3cd0d32eded9e5e9b388c648f",
   "aaudio_clock_patch_sha256": "13ea52f8aea8f4e110a43989de56b813f59245d75af01a1f0e34f57e26d906cc",
-  "layer_cadence_patch_sha256": "fc2d1907643af88c949b430fc2dafb2c46a9b082021668716253bcc0bc18d448",
+  "layer_cadence_patch_sha256": "7effd5ed603e8b583254d53edb9ec9a531a2ab1e6de538b062a8f56608fb023b",
   "mediacodec_priority_patch_sha256": "0add5efaf23d36398bc38d400e749765bbbfb0cd17a83d7750310f2c9171181f",
   "mediacodec_stall_patch_sha256": "bcaad46528971fb17d84ec08cc6fb18a56ca3b646c59873a7143e8f0c5706a63",
   "mediacodec_skip_patch_sha256": "c213e8e9482e018e3000c07cd1138af6646351e1a34299b2bb13111aac0931ed",
   "mediacodec_framerate_patch_sha256": "4ef39250ea8a1a86fc812423c0cfa9ad4ba897ac76efb171bc54df078e9ea36b",
   "mediacodec_mvhevc_patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",
-  "mediacodec_drain_patch_sha256": "1b3f3945219c5ac0a79139cb8922ae3f80b9d754cbaa4094d9648fdcde1ba820",
+  "mediacodec_drain_patch_sha256": "dad5cc458bbfd21a6b703e0eb3d488210830829e833fbc4c77236becea12ed91",
+  "display_order_patch_sha256": "4020a600736f7ed54cb354f79ab437cb806f5f8a549904d61c1900dafd17b8c3",
   "open_http_status_patch_sha256": "2d7f9777ab092f38dc250ed3c735117d26faaaba97149e5dc8fda908a82a89c9",
   "hls_loopback_patch_sha256": "00056a96783e13ba9372ae7c5cc3288d8ccc0e9aca65f4e859211d3b118396cb",
   "audio_layout_patch_sha256": "af9a27c12be42c8fe703c722fa53a0c082b172b76e2884229859cdb7861fa52a",
@@ -68,9 +69,9 @@
   "libraries": [
     {
       "name": "libmpv.so",
-      "sha256": "a1e2def9177810415013eb765ff0e75934774b6d888a26b6e02f24a2806f79a7",
-      "bytes": 8284992,
-      "built_sha256": "c49c839c7ab7bda01707f5c2e9e63923f375d583205b66e21e307ae9155f1195",
+      "sha256": "7e8f0caa1d3070f044026c9335332d10249c999f7ce4550bbf8a91da3c7f47c7",
+      "bytes": 8285160,
+      "built_sha256": "87ebf42189b6fca38e5fd982740d00405e05473b6b79ba1f1fa5de7690f8deb7",
       "needed": [
         "libm.so",
         "libz.so",
@@ -91,9 +92,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "20d8009dd201aa6e53c8aaf1db932dc7ee05952fde78cbeb454e2847e0b234f7",
-      "bytes": 12575736,
-      "built_sha256": "b0ec2adb650452d5e816ce0faa41ac1f71fbc896bc5c51305a3b5a029b2484fd",
+      "sha256": "18a64bcf3eac32cb07fad535cc9ab353ba3f79afc6dd2bef4ef4717b1ee487f3",
+      "bytes": 12575832,
+      "built_sha256": "5232c8ae33df25611d9973e671d5fa3dee27f75fd43413d93065b4fed412f663",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -133,9 +134,9 @@
     },
     {
       "name": "libavformat.so",
-      "sha256": "8e435dbb262e185680993839d8750b95cadba132eb6230589f4fdc2193f75d61",
-      "bytes": 4591632,
-      "built_sha256": "71e0c5ecaad229c2a2e9080b5b6e362991bd371afb41d8a012e82807b9af77a1",
+      "sha256": "453a8fcd2053a29c4ca0518ad134669c988c88e7951d8f15c0dcc7d5da2f2481",
+      "bytes": 4618640,
+      "built_sha256": "4fd25a54c24e2b469acf52a47e080eac652b88108391bdba3144991c66bdfb07",
       "needed": [
         "libavcodec.so",
         "libavutil.so",
@@ -181,7 +182,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "8c5491199b6ce98fb83983e4ac7550c1a8aaa7f327d0aa8dc7bc8b82199d8aad",
+  "build_receipt_sha256": "37f0ec1826af8bea18c42652e5f45d9374af46c91b72a42117d0c1284e48dcf5",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {

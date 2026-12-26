@@ -1,6 +1,6 @@
 extends "res://scripts/file_mode_memory.gd"
 ## Independent per-video timing; never stored in the global subtitle appearance.
-const MAX_DELAY := 10.0
+const MAX_DELAY := 60.0
 const STEP := 0.1
 
 static func delay(value: float) -> float:
@@ -8,7 +8,7 @@ static func delay(value: float) -> float:
 
 static func slider_row(value: float, source_uri: String, subtitle_key: String = "") -> Dictionary:
 	return {"key": "subtitle_delay", "value": delay(value), "slider": true,
-		"span": Vector3(-MAX_DELAY, MAX_DELAY, STEP), "unit": " s", "signed": true,
+		"span": Vector3(-MAX_DELAY, MAX_DELAY, STEP), "fine_center": 5.0, "unit": " s", "signed": true,
 		"reset_value": 0.0, "reset_when_changed": true, "source_uri": source_uri, "subtitle_key": subtitle_key, "nudge_step": STEP}
 
 static func track_key(track: Dictionary) -> String:

@@ -65,6 +65,44 @@ func ray(menu: Node3D, target: int) -> Array:
 	var node: Node3D = button(menu, target).node
 	return [node.global_position + node.global_basis.z * 0.3, -node.global_basis.z]
 
+## Episodes played one after another end on a file far from the one that was opened (user, 2026-12-26).
+func series_return(memory: bool, opened: int, steps: int) -> void:
+	var tag := "restore %s, opened %d, %+d" % ["on" if memory else "off", opened + 1, steps]
+	var store := ProjectSettings.globalize_path("user://compact-series-%d" % Time.get_ticks_usec())
+	var main := Harness.new(); root.add_child(main)
+	var video := LocationVideo.new()
+	video.recent_files = preload("res://scripts/recent_files.gd").new(store.path_join("recent"))
+	video.mode_memory = preload("res://scripts/file_mode_memory.gd").new(store.path_join("modes"))
+	video.track_memory = preload("res://scripts/file_track_memory.gd").new(store.path_join("tracks"))
+	video.bookmark_store = preload("res://scripts/bookmark_store.gd").new(store.path_join("bookmarks"))
+	main.add_child(video); main.video = video; video.set_process(false)
+	var photo := Photo.new(); main.add_child(photo); main.photo = photo; photo.set_process(false)
+	var player := Player.new(); configure(player); player.state_provider = main._menu_state
+	main.add_child(player); main.video_menu = player; main.player_menu = player; player.set_process(false)
+	player.layout_head_provider = main._head_pose
+	var library := Library.new(); configure(library)
+	main.add_child(library); main.recent_menu = library; library.set_process(false)
+	library.current_file_provider = func(): return video.local_uri
+	library.chosen.connect(main._on_library_chosen); library.layout_requested.connect(main._toggle_library_layout)
+	library.restore_directory_position = memory; library.view_mode = "list"
+	library.section = Library.Section.SMB; library._smb_server = "s1"; library._smb_path = "Shows/Series"
+	for i in 100: library._smb_entries.append({"id": "Shows/Series/%03d.mkv" % i, "uri": "smb://s1/Shows/Series/%03d.mkv" % i, "title": "Episode %03d.mkv" % i, "kind": "video", "container": false, "size": 1000 + i})
+	library.visible = true; library.refresh(); library._set_scroll(opened)
+	library._choose(library.rows[opened])
+	for i in absi(steps): main._navigate_video(signi(steps))
+	var last := "smb://s1/Shows/Series/%03d.mkv" % (opened + steps)
+	check(video.local_uri == last, "Series reaches its last episode / " + tag)
+	main._close_current_media(); await process_frame
+	var top: int = library._first_line() * library._cols()
+	var shown: Array = library.rows.slice(top, top + library._lines() * library._cols()).map(func(row): return str(row.get("uri", "")))
+	check(library.visible and not library.compact and shown.has(last), "Closing shows the episode just watched, not the first one opened / " + tag)
+	check(not library.returning_from_playback, "The kept place serves one return only / " + tag)
+	# The next visit starts from there too, or from the top when places are not kept.
+	var place: float = library.scroll
+	library.dismiss(); library.toggle()
+	check(is_equal_approx(library.scroll, place if memory else 0.0), "Reopening follows the folder position setting / " + tag)
+	main.free()
+
 func library_centre(library: Node3D) -> Vector3:
 	var rect: Rect2 = library.get_meta("menu_surface_bounds", library.panel_bounds())
 	return library.to_global(Vector3(rect.get_center().x, rect.get_center().y, 0))
@@ -515,6 +553,11 @@ func run() -> void:
 	library._choose(library.rows[0])
 	check(selected.size() == 1 and selected[0].uri == video.local_uri and selected[0].metadata.basename == "test_SBS.mp4" and not library.visible, "Compact server row plays directly and preserves its source metadata")
 	main.queue_free(); await process_frame
+	for memory in [true, false]:
+		await series_return(memory, 0, 40)
+		await series_return(memory, 54, 20)
+		await series_return(memory, 54, 0)
+		await series_return(memory, 90, -60)
 	print("Compact library checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)

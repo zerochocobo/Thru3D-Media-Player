@@ -47,7 +47,7 @@ func part(job: Callable) -> void:
 func _run() -> void:
 	base = OS.get_cmdline_user_args()[0]
 	folder = OS.get_cmdline_user_args()[1]
-	for job in [slow, drop, gone, dead, seek_away, early, late, gap, splice, reported]: part(job)
+	for job in [slow, drop, gone, dead, seek_away, early, late, gap, splice, reported, languages, ahead]: part(job)
 	await until(func(): return pending == 0, 80)
 	check(pending == 0, "Everything finished")
 	print("PCVR_BUFFERING checks=", checks, " failed=", failed)
@@ -135,6 +135,34 @@ func sound(delay: float) -> void:
 
 func early() -> void: await sound(-2000.0)
 func late() -> void: await sound(1500.0)
+
+## The line of this moment in one language, as the player looks it up.
+func line(p: VideoStreamPlayer, track: int, ms: float) -> String:
+	for row in at(p, "cues", []):
+		if row[0] == track and row[1] <= ms and row[2] > ms: return row[3]
+	return ""
+
+## Far ahead in forty languages: what is said now has to survive.
+func languages() -> void:
+	var p := begin(base + "many")
+	var missed := []
+	for second in [3, 7, 11]:
+		check(await until(func(): return p.stream_position > second + 0.5, 25), "Played")
+		var ms := p.stream_position * 1000.0
+		if line(p, 21, ms) != "line %d" % (int(p.stream_position) / 2 * 2): missed.append([p.stream_position, line(p, 21, ms)])
+	print("PCVR_BUFFERING languages missed=", missed, " rows=", at(p, "cues", []).size())
+	check(missed.is_empty(), "Every line of one of many languages")
+	p.queue_free()
+
+## A line wanted 45 seconds early.
+func ahead() -> void:
+	var p := begin(base + "early")
+	p.get_video_texture().set_meta("pcvr_cue_lead", 45000.0)
+	check(await until(func(): return line(p, 21, p.stream_position * 1000.0 + 45000.0).begins_with("line"), 20), "Known 45 seconds early")
+	p.stream_position = 60.0
+	check(await until(func(): return p.stream_position > 60.5 and line(p, 21, p.stream_position * 1000.0 + 45000.0) == "line %d" % (int(p.stream_position + 45.0) / 2 * 2), 20), "And after a jump")
+	print("PCVR_BUFFERING early rows=", at(p, "cues", []).size(), " position=", p.stream_position)
+	p.queue_free()
 
 ## A picture that stays for five seconds is not a fault.
 func gap() -> void:

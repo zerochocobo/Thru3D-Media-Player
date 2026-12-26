@@ -15,6 +15,7 @@
 #define AVERROR_EXTERNAL (-0x20545845)
 #define AV_LOG_ERROR 0
 #define AV_LOG_WARNING 1
+#define AV_LOG_VERBOSE 2
 #define AV_PIX_FMT_NONE 0
 typedef struct { void *data; int size; } AVPacket;
 typedef struct { int id; } AVFrame;
@@ -26,7 +27,7 @@ typedef struct {
     AVPacket buffered_pkt;
     int delay_flush, amlogic_mpeg2_api23_workaround;
     QuestDoviContext quest_dovi;
-    int quest_stalled, quest_emulate_stall, quest_output_seen;
+    int quest_stalled, quest_emulate_stall, quest_output_seen, quest_fed;
 } MediaCodecContext;
 #define QUEST_FEED_STALL_US INT64_C(3000000)
 #define QUEST_DRAIN_US INT64_C(3000000)
@@ -34,13 +35,14 @@ typedef struct {
 // Script: F the output format changed, E an empty buffer, T one second without output, P a picture,
 // S the end of stream flag, X a decoder error. The last letter repeats.
 static const char *script;
-static int packets, pictures, requests;
+static int packets, pictures, requests, flushes;
 static int64_t clock_us;
 static void av_log(void *c, int level, const char *format, ...) { (void)c; (void)level; (void)format; }
 static int64_t av_gettime_relative(void) { return clock_us += 10; }
 __attribute__((unused)) static void av_usleep(unsigned us) { clock_us += us; }
 static int ff_mediacodec_dec_is_flushing(AVCodecContext *a, MediaCodecDecContext *s) { (void)a; (void)s; return 0; }
-static int ff_mediacodec_dec_flush(AVCodecContext *a, MediaCodecDecContext *s) { (void)a; (void)s; return 1; }
+static int ff_mediacodec_dec_flush(AVCodecContext *a, MediaCodecDecContext *s) { (void)a; s->draining = 0; s->eos = 0; flushes++; return 1; }
+static void quest_dovi_flush(QuestDoviContext *s) { (void)s; }
 static ssize_t ff_AMediaCodec_dequeueInputBuffer(void *c, int64_t t) { (void)c; (void)t; return 0; }
 static int ff_AMediaCodec_infoTryAgainLater(void *c, ssize_t i) { (void)c; return i == -1; }
 static int quest_dovi_frame(QuestDoviContext *s, AVCodecContext *a, AVFrame *f, int ret) { (void)s; (void)a; (void)f; return ret; }
@@ -118,8 +120,26 @@ static void run(const char *name, const char *steps, int want_pictures, int want
     failed |= !ok;
 }
 
+// A decoder that was given nothing keeps what it learned at its start; one that was fed is flushed, once.
+static void run_flush(const char *name, int fed, int want)
+{
+    MediaCodecDecContext decoder = { .current_input_buffer = -1 };
+    MediaCodecContext priv = { .ctx = &decoder };
+    AVCodecContext avctx = { &priv };
+    AVFrame frame;
+    script = "FPS"; packets = fed; flushes = 0;
+    if (fed)
+        mediacodec_receive_frame(&avctx, &frame);
+    mediacodec_decode_flush(&avctx);
+    mediacodec_decode_flush(&avctx);
+    printf("%s %-34s flushes=%d\n", flushes == want ? "ok  " : "FAIL", name, flushes);
+    failed |= flushes != want;
+}
+
 int main(void)
 {
+    run_flush("flush before any packet", 0, 0);
+    run_flush("flush after a packet", 1, 1);
     run("format, then the pictures", "FPPPPPPPPPPPS", 11, AVERROR_EOF, 100);
     run("no format answer", "PPPPPPPPPPPS", 11, AVERROR_EOF, 100);
     run("format again and empty buffers", "FEPFEPES", 2, AVERROR_EOF, 100);

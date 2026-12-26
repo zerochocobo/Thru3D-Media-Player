@@ -1,13 +1,23 @@
 extends SceneTree
-const Menu := preload("res://scripts/player_menu.gd")
+const Menu := preload("res://scripts/modern_ui/player.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const CastCapabilities := preload("res://scripts/cast_capabilities.gd")
 const Service := preload("res://scripts/translation_service.gd")
 var failures := []
 var checks := 0
+## Languages and versions as live_interpretation.gd reports them.
+static func speech(language: String, sense: String, builtin: String, percent := 56) -> Dictionary:
+	var cards := []
+	for row in [["sensevoice", sense, 239549735], ["moonshine", builtin, 27575954]]:
+		if not str(row[1]).is_empty(): cards.append({"id": row[0], "state": row[1], "bytes": row[2], "percent": percent, "recommended": row[0] == "sensevoice" and language == "ja",
+			"removable": row[1] == "ready", "problem": "Download failed" if row[1] == "failed" else ""})
+	return {"language": language, "versions": cards, "needed": sense == "missing", "busy": sense == "loading",
+		"languages": ["ja", "en", "zh", "ko", "yue", "de", "es", "ar"].map(func(value): return {"value": value, "ready": sense == "current" and value in ["ja", "en", "zh", "ko", "yue"]})}
 func _initialize() -> void: run.call_deferred()
 func run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/live-interpretation/ui")
+	var modern := "modern" in OS.get_cmdline_user_args()
+	if modern: output += "-modern"
 	DirAccess.make_dir_recursive_absolute(output)
 	var viewport := SubViewport.new(); viewport.size = Vector2i(1280, 1280); viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
@@ -17,11 +27,11 @@ func run() -> void:
 		"listening_available": true, "listening_enabled": true, "listening_source": "ja", "listening_target": "zh-Hans",
 		"listening_lead": 12, "listening_state": "preparing", "subtitle_files_state": "ready"}
 	var baseline := state.duplicate(true)
-	var menu := Menu.new(); menu.state_provider = func(): return state
+	var menu := Menu.new(); menu.ui_prefs.layout = "modern" if modern else "classic"; menu.state_provider = func(): return state
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
 	for locale in I18n.ids():
 		I18n.use(locale)
-		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine"]:
+		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine", "speech-new", "speech-loading", "speech-ready", "speech-failed", "speech-remove", "speech-one"]:
 			state.clear(); state.merge(baseline.duplicate(true))
 			var cast: bool = str(mode).begins_with("cast-")
 			var unavailable: bool = mode in ["cast-unseekable", "cast-waiting"]
@@ -35,9 +45,9 @@ func run() -> void:
 			state.subtitle_task_supported = not cast
 			state.listening_model_available = not cast
 			state.listening_model = "sensevoice" if mode == "sense" else "moonshine"
-			state.listening_model_installed = mode == "sense"
-			state.listening_model_action = {"download":"confirm", "progress":"loading"}.get(mode, "")
-			state.listening_model_progress = 56
+			state.listening_speech = {"speech-new": speech("ja", "missing", "missing"), "speech-loading": speech("ja", "loading", "missing"), "speech-ready": speech("ja", "current", "ready"),
+				"speech-failed": speech("ja", "failed", "missing"), "speech-remove": speech("ja", "current", "remove"), "speech-one": speech("de", "", "missing"),
+				"download": speech("ja", "missing", "missing"), "progress": speech("ja", "loading", "missing")}.get(mode, speech("ko" if mode == "sense" else "ja", "current", ""))
 			if mode == "bilingual": state.listening_translation_only = false
 			if mode == "sense":
 				state.listening_auto_start = "missing"
@@ -56,7 +66,9 @@ func run() -> void:
 				Service.accept_test({"provider": "deepseek", "style": "variety"}, "sk-preview-0001")
 			menu.refresh() # A source change closes popups before the user opens this one.
 			menu._subtitle_files_open = mode == "sidecars-open"
-			menu._subtitle_open = true; menu._set_subtitle_detail("appearance" if mode == "appearance" else "listening"); menu.refresh()
+			menu._subtitle_open = true; menu._set_subtitle_detail("appearance" if mode == "appearance" else "listening")
+			if str(mode).begins_with("speech-"): menu._activate(menu.SPEECH_OPEN)
+			menu.refresh()
 			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(output.path_join(locale + "-" + mode + ".png")) != OK: failures.append("save")
 			for button in menu._buttons:

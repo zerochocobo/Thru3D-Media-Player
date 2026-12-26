@@ -1,11 +1,9 @@
 Moonshine Tiny Streaming ASR models
 https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/LICENSE
 
-Bundled models
+Optional downloads on standalone headsets
   Japanese    tiny-streaming-ja
   English     tiny-streaming-en
-
-Optional downloads
   Mandarin    tiny-streaming-zh
   German      tiny-streaming-de
   Spanish     tiny-streaming-es

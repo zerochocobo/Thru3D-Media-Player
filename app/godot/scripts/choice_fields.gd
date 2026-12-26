@@ -170,7 +170,8 @@ func setting(node: MeshInstance3D, row: Dictionary, right: float) -> float:
 	var shown := row
 	if row.get("slider", false):
 		# Every slider keeps the reset column, so values line up down the page.
-		width = minf(SLIDER_WIDTH, node.mesh.size.x * 0.64) - (0.0 if row.has("reset_value") else 0.08)
+		var share := 0.70 if row.get("nudge_sides", false) else 0.64
+		width = minf(SLIDER_WIDTH, node.mesh.size.x * share) - (0.0 if row.has("reset_value") else 0.08)
 		if not row.has("reset_value"): right -= 0.08
 		shown = row.merged({"reset_when_changed": true, "plain_midpoint": true})
 	elif row.get("swatches", false):
@@ -368,8 +369,20 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 			if row.get("align_right", false): anchor.x += (width - float(row.get("width", 0.72))) * 0.5
 
 # A single available value still has a position, but no draggable range.
-static func _slider_fraction(span: Vector3, value: float) -> float:
+# Symmetric scales can reserve the middle half of the rail for small adjustments.
+static func _slider_fraction(span: Vector3, value: float, fine_center: float = 0.0) -> float:
+	if fine_center > 0.0:
+		var magnitude := minf(absf(value), span.y)
+		var distance := magnitude / fine_center if magnitude <= fine_center else 1.0 + inverse_lerp(fine_center, span.y, magnitude)
+		return 0.5 + signf(value) * distance * 0.25
 	return 0.0 if span.x == span.y else clampf(inverse_lerp(span.x, span.y, value), 0, 1)
+
+static func _slider_value(span: Vector3, fraction: float, fine_center: float = 0.0) -> float:
+	if fine_center > 0.0:
+		var distance := absf(fraction - 0.5) * 4.0
+		var magnitude := distance * fine_center if distance <= 1.0 else lerpf(fine_center, span.y, distance - 1.0)
+		return signf(fraction - 0.5) * magnitude
+	return lerpf(span.x, span.y, fraction)
 
 static func _same_step(span: Vector3, a: float, b: float) -> bool:
 	# Relative tolerance alone can swallow a whole step on large counters.
@@ -379,11 +392,21 @@ static func _same_step(span: Vector3, a: float, b: float) -> bool:
 func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, height: float) -> void:
 	var reset_width := 0.08 if row.has("reset_value") else 0.0
 	var nudge_sides: bool = row.get("nudge_sides", false) and row.has("nudge_step")
+	# A settings row has a dedicated reset column. Only freestanding controls
+	# have room for a second line above the plus button.
+	var raised_reset := nudge_sides and not _on_card
+	var reset_centre := centre + Vector2(width / 2 - 0.0325, 0.055 if raised_reset else 0.0)
+	if nudge_sides and _on_card:
+		width -= reset_width
+		centre.x -= reset_width * 0.5
 	var nudge_width := (0.14 if nudge_sides else 0.12) if row.has("nudge_step") else 0.0
 	var field_width := width - (0.0 if nudge_sides else reset_width) - nudge_width
 	var field_centre := centre if nudge_sides else centre - Vector2((width - field_width) * 0.5, 0)
 	var rail_width := field_width - (0.03 if nudge_sides or row.get("hide_value", false) else float(row.get("value_width", .15)))
 	var target := _button({"kind": "slider", "key": row.key, "span": row.span}, "", field_centre, Vector2(field_width, height), parent)
+	var fine_center := float(row.get("fine_center", 0.0))
+	if row.span.x != -row.span.y or fine_center >= row.span.y: fine_center = 0.0
+	targets[target].fine_center = fine_center
 	if row.get("release_only", false): targets[target].release_only = true
 	if row.has("hint"): menu._tips[target] = menu.I18n.t(str(row.hint))
 	if row.has("source_uri"): targets[target].source_uri = row.source_uri
@@ -412,9 +435,10 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 			middle.render_priority = 16
 	var ticks: Array = row.get("ticks", [])
 	if row.has("tick"): ticks = [row.tick]
+	if fine_center > 0.0: ticks = ticks + [-fine_center, fine_center]
 	for tick in ticks:
 		var mark: MeshInstance3D = menu._quad(Vector2(0.003, 0.023),
-			Vector3(left + rail_width * _slider_fraction(row.span, float(tick)), y, 0.005), UiTheme.color("knob"), 16)
+			Vector3(left + rail_width * _slider_fraction(row.span, float(tick), fine_center), y, 0.005), UiTheme.color("knob"), 16)
 		menu._style_slider_marker(mark)
 		node.add_child(mark)
 	var knob: MeshInstance3D = menu._quad(Vector2(0.022, 0.022), Vector3(left, y, 0.006), UiTheme.color("knob") if button.enabled else menu.MUTED, 17)
@@ -433,6 +457,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 		# A range with a middle fills from there, so nothing is filled at rest.
 		"origin": 0.5 if row.get("midpoint", false) else clampf(inverse_lerp(row.span.x, row.span.y, 0.0), 0.0, 1.0) if row.span.x < 0.0 and row.span.y > 0.0 else 0.0}
 	if row.has("nudge_step"):
+		sliders[target].nudges = []
 		for index in 2:
 			var step := float(row.nudge_step) * (-1 if index == 0 else 1)
 			var item := {"kind": "nudge", "key": row.key, "value": row.value, "step": step, "span": row.span}
@@ -445,11 +470,10 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 			var nudge: Dictionary = menu._buttons.back()
 			# Flanking steppers are the primary fine control, so their signs read at a glance.
 			if nudge_sides: menu.set_label_size(nudge.node.get_child(0), menu.TEXT_PAGE_TITLE + 4)
-			nudge.enabled = not same(_nudge_value(item), row.value)
-			if not nudge.enabled: nudge.node.get_child(0).modulate = menu.MUTED
+			sliders[target].nudges.append(nudge)
 	if row.has("reset_value"):
 		var reset_target := _button({"kind": "reset", "key": row.key, "value": row.reset_value}, "",
-			centre + Vector2(width / 2 - 0.0325, 0.055 if nudge_sides else 0), Vector2(0.065, 0.04 if nudge_sides else height), parent)
+			reset_centre, Vector2(0.065, 0.04 if raised_reset else height), parent)
 		var reset: Dictionary = menu._buttons.back()
 		if row.has("source_uri"): targets[reset_target].source_uri = row.source_uri
 		if row.has("subtitle_key"): targets[reset_target].subtitle_key = row.subtitle_key
@@ -469,7 +493,13 @@ func _refresh_slider(target: int, value: float) -> void:
 	if not sliders.has(target): return
 	var slider: Dictionary = sliders[target]
 	slider.value = value
-	var fraction := _slider_fraction(slider.span, value)
+	# A nudge can arrive after release but before the next menu redraw.
+	for button in slider.get("nudges", []):
+		var item: Dictionary = targets[button.target]
+		item.value = value
+		button.enabled = not same(_nudge_value(item), value)
+		button.node.get_child(0).modulate = UiTheme.color("text") if button.enabled else menu.MUTED
+	var fraction := _slider_fraction(slider.span, value, targets[target].fine_center)
 	var filled := absf(fraction - slider.origin)
 	slider.fill.visible = filled > 0.0
 	slider.fill.mesh.size.x = maxf(0.001, filled * slider.width)
@@ -560,7 +590,8 @@ func _preview_slider(point: Vector3) -> void:
 		_refresh_range(int(capture.target), range_value)
 		previewed.emit(str(capture.item.key), range_value)
 		return
-	var value := clampf(snappedf(lerpf(span.x, span.y, fraction), span.z), span.x, span.y)
+	var raw := _slider_value(span, fraction, capture.item.fine_center)
+	var value := clampf(snappedf(raw, span.z), span.x, span.y)
 	if capture.has("value") and _same_step(span, capture.value, value): return
 	capture.value = value
 	_refresh_slider(int(capture.target), value)

@@ -53,6 +53,12 @@ class CloudDiagnosticsTest {
         val declinedMount = CloudDiagnostics.failure("OpenList /archive-stream", Exception("proxyerror: cloud account " +
             "initialization failed: failed init storage: thunder sign in required; refresh declined (4126)"))
         assertEquals("cloud_login_required", declinedMount.reason)
+        // CWJ7SFTX: Quark's wording for the same thing.
+        val emptyToken = CloudDiagnostics.failure("OpenList /archive-stream", Exception("proxyerror: cloud account initialization failed: " +
+            "failed init storage: empty token returned from official API, a wrong refresh token may have been used"))
+        assertEquals("cloud_login_required", emptyToken.reason)
+        assertEquals("login_required", PlaybackFailure.from(emptyToken, "resolving").reason)
+        assertEquals("AUTH-MOUNT REFRESH", CloudLoginFailure(Stage.MOUNT, emptyToken).code)
         assertEquals("cloud_unavailable", CloudDiagnostics.failure("OpenList /directory",
             Exception("thunder login/API declined (9)")).reason)
         val exchange = CloudLoginFailure(Stage.EXCHANGE, SocketTimeoutException("private provider URL"))

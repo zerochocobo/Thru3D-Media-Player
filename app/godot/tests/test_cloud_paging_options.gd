@@ -208,6 +208,8 @@ func _run() -> void:
 	menu.queue_free(); await process_frame; platform.free()
 	if FileAccess.file_exists(preference_path): DirAccess.remove_absolute(preference_path)
 	await thunder_browse_cases()
+	for host in [Menu, preload("res://scripts/modern_ui/library.gd")]:
+		await thunder_nested_folders(host)
 	await web_login_browse_case("bitqiu", 48)
 	await web_login_browse_case("mobile139", 100)
 	print("cloud paging options checks=%d failures=%d" % [checks, failures.size()])
@@ -231,6 +233,33 @@ func web_login_browse_case(provider: String, page_size: int) -> void:
 	check(platform.calls.back().offset == page_size and platform.calls.back().page_size == page_size, provider + " advances by its selected page size")
 	platform.respond({"search_scopes": [], "next_offset": -1})
 	check(menu._cloud_page == 1 and menu.status.is_empty(), provider + " displays the next page")
+	menu.queue_free(); await process_frame; platform.free()
+
+func thunder_nested_folders(host: GDScript) -> void:
+	var platform := Platform.new()
+	var menu: Menu = host.new()
+	menu.experience._catalog.clear()
+	root.add_child(menu); menu.attach_platform(platform)
+	menu.visible = true; menu.section = Menu.Section.CLOUD
+	menu.cloud_pagination.preferences.path = "user://test-thunder-nested-%d.cfg" % Time.get_ticks_usec()
+	menu._choose({"container": {"id": "/thunder", "title": "Thunder", "provider": "thunder", "sort_orders": ["source"]}})
+	var path := "/thunder"
+	var uri := "cloud://thunder"
+	for name in ["剧集", "第一季", "正片"]:
+		var folder := "dir-%d" % platform.calls.size()
+		var movie := {"title": "preview.mp4", "uri": uri + "/preview.mp4", "kind": "video"}
+		path += "/" + name
+		uri += "/" + name.uri_encode()
+		var child := {"id": path, "title": name, "container": true, "cloud_id": folder}
+		platform.respond({"entries": [movie, child], "raw_count": 2, "raw_ids": ["preview", folder], "next_offset": -1})
+		var index := menu.rows.find_custom(func(row): return row.get("folder", false) and row.title == name)
+		check(index >= 0, "Thunder lists a nested folder beside a video: " + name)
+		if index < 0: break
+		menu._activate(Menu.ROW_BASE + menu._row_slot(index))
+		var last: Dictionary = platform.calls.back()
+		check(last.path == path and last.folder == folder and last.offset == 0 and last.page_size == 100, "Thunder opens the selected folder by its own ID: " + name)
+	platform.respond({"entries": [{"title": "01.mp4", "uri": uri + "/01.mp4", "kind": "video"}], "next_offset": -1})
+	check(menu.rows.size() == 1 and menu.rows[0].get("uri") == uri + "/01.mp4", "Thunder shows the video three folders down")
 	menu.queue_free(); await process_frame; platform.free()
 
 func thunder_browse_cases() -> void:

@@ -1,5 +1,5 @@
 extends Node
-## Isolated Quest Debug APK: opens the system window (QuestPanelActivity), a plain Android screen
+## Quest and PICO packages: opens the system window (QuestPanelActivity), a plain Android screen
 ## with its own player. The window shares files with this app, never live engine objects: the film on
 ## screen crosses over by its name and position, both ways.
 const I18n := preload("res://scripts/i18n.gd")
@@ -10,11 +10,18 @@ const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const Geometry := preload("res://scripts/video_geometry.gd")
 ## The very end would finish the film again on arrival.
 const END_MARGIN_MS := 1500
 const SUBTITLE_WAIT_MS := 15000
 const DARK_FRAMES := 4
+const FACE_SECONDS := 1.5
+const FACE_ANGLE := deg_to_rad(12.0)
+## Both players can open these; http is a film of a DLNA server.
+const CARRIED := ["file://", "smb://", "cloud://", "medialib://", "http://"]
 const AWAY := -1000.0 # metres down
+## The films after the one that moves; a list can be too long for the switch itself.
+const QUEUE := "user://window_queue.json"
 var app: Node
 var bridge: Object
 enum { HERE, BACK, ASKED } # BACK: this app came to the front, ASKED: the window is asked for its film
@@ -24,6 +31,8 @@ var _subtitle_until := 0
 var depth := {} # 2D to 3D chosen in the window, the same
 var _leaving := "" # the film for the window, while the last pictures turn black
 var _leaving_frames := 0
+var _facing := 0.0 # seconds left to look back from the button to the film
+var _left_menu: Node3D
 var _hidden := {} # what the black picture replaced; empty while the scene shows
 
 func _init(player: Node, plugin: Object) -> void:
@@ -34,8 +43,13 @@ func _init(player: Node, plugin: Object) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED: state = BACK
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not _leaving.is_empty():
+		if _facing > 0.0:
+			_facing -= delta
+			if _facing > 0.0 and not _looks_ahead(): return
+			_facing = 0.0
+			_go_dark()
 		_hide_layers()
 		_leaving_frames -= 1
 		if _leaving_frames <= 0:
@@ -64,21 +78,23 @@ func _process(_delta: float) -> void:
 	# The window left nothing for it: the film waits where it went.
 	if app.video.parked: app.video.unpark(int(playing_film().get("position_ms", 0)), false)
 
-## The film playing now if the window can play it too: an ordinary file in the headset's storage.
-## Network sources need this app's readers; discs and frame-sequential 3D need its decoders.
+## The film playing now if the window can play it too: an ordinary file, here or on a network source. The window
+## reads those through this app's process (WindowSources). Discs and frame-sequential 3D need this app's decoders.
 func playing_film() -> Dictionary:
 	var video = app.video
 	if app.photo_active or not app._has_open_media() or video.cast_token > 0 or video.vr_passthrough.active(): return {}
-	if not video.local_uri.begins_with("file://") or video.local_uri.to_lower().ends_with(".iso"): return {}
+	if not CARRIED.any(func(scheme): return video.local_uri.begins_with(scheme)) or video.local_uri.begins_with("cloud://hidden115-") or video._web_handoff: return {}
+	if video.local_uri.to_lower().ends_with(".iso") or video._layout_basename.to_lower().ends_with(".iso"): return {}
 	if video.disc.playing >= 0 or video.disc.menu_session or video.frame_sequential: return {}
 	var layout: int = video.stereo_layout()
+	var packed: int = [0, 1, 2, 1, 2][layout]
 	var at: int = video.control.display_position_ms()
 	var film := {"uri": video.local_uri, "name": video._layout_basename, "duration_ms": video.control.duration_ms,
 		# Before its first picture a film has no clock yet, only the place it opens at.
 		"position_ms": at if at > 0 or video.media.frame_counter > 0 else video._open_start_ms,
 		"playing": video.requested_play, "remember": video.history_enabled,
-		# The system cannot exchange the eyes, so such a film starts flat.
-		"layout": 0 if video.swap_eyes else [0, 1, 2, 1, 2][layout], "half": layout > 2,
+		# The system cannot exchange the eyes, so such a film starts flat. A window that shows only one eye reads "packed".
+		"layout": 0 if video.swap_eyes else packed, "packed": packed, "half": layout > 2,
 		"depth": video.depth_requested and layout == 0}
 	var details: Dictionary = video.media.playback.get("details", {})
 	for track in details.get("audio_tracks", []):
@@ -129,7 +145,8 @@ func _show_depth() -> void:
 	var video = app.video
 	if video.local_uri != depth.uri or Time.get_ticks_msec() > _subtitle_until: depth = {}
 	elif video.media.frame_counter > 0:
-		if video.depth_requested != depth.on: video.set_depth(depth.on)
+		if depth.has("on") and video.depth_requested != depth.on: video.set_depth(depth.on)
+		if depth.has("strength") and video.depth_requested and video.set_depth_strength(depth.strength): video._remember_mode()
 		depth = {}
 
 func receive(film: Dictionary) -> void:
@@ -142,19 +159,36 @@ func receive(film: Dictionary) -> void:
 	if film.get("subtitle") is Dictionary:
 		subtitle = film.subtitle.merged({"uri": uri})
 	if film.has("depth"): depth = {"uri": uri, "on": bool(film.depth)}
+	if film.has("depth_strength"):
+		var strength: float = video.DepthStrength.remembered(float(film.depth_strength), video.DepthStrength.VIDEO_MAX, video.DepthStrength.VIDEO_DEFAULT)
+		depth.merge({"uri": uri, "strength": strength})
+		video.preferred_depth_strength = strength
+		app.settings.set_value("video", "depth_strength", strength)
+		app.settings.save(app.settings_path)
 	_subtitle_until = Time.get_ticks_msec() + SUBTITLE_WAIT_MS
 	if video.parked and video.local_uri == uri:
 		video.unpark(position, film.get("playing", false), depth.get("on"))
 	elif film.get("open", false) and (video.parked or not (app.photo_active or app._has_open_media())):
 		video.resume_override = {"uri": uri, "position_ms": position}
 		video.exact_start = true
+		var queue: Array[Dictionary] = app.video_queue.duplicate()
 		app._on_library_chosen(uri, str(film.name))
+		# The library may stand elsewhere by now; the films around this one are still these.
+		var here := func(row): return str(row.uri) == uri
+		if not app.video_queue.any(here) and queue.any(here): app.video_queue.assign(queue)
 		video.exact_start = false
 		video.resume_override = {}
 		if not film.get("playing", false): video.requested_play = false
 	# Whatever was opened here since then stays; the window's film only keeps its place.
 	elif video.history_enabled and (video.parked or video.local_uri != uri) and not video.recent_files.lookup(uri).is_empty():
 		video.recent_files.save_progress(uri, position, duration, ended, true)
+	# After the new film took over: closing the parked one has written where it was left here.
+	if not video.history_enabled: return
+	for seen in film.get("passed", []):
+		var at := int(seen.position_ms)
+		var length := int(seen.duration_ms)
+		if seen.uri != uri and not video.recent_files.lookup(seen.uri).is_empty():
+			video.recent_files.save_progress(seen.uri, at, length, at >= length - END_MARGIN_MS, true)
 
 func can_switch(menu: Node3D) -> bool:
 	if not bridge.can_switch() or not _leaving.is_empty(): return false
@@ -196,15 +230,53 @@ func switch_mode(menu: Node3D) -> void:
 		film = playing_film()
 		app.video.checkpoint_playback()
 		app.video.pause_playback()
-		app.video.park()
 	# Also for the films opened there.
 	var languages := TrackLanguage.resolve(app.video.track_preferences, I18n.choice, OS.get_locale())
 	film.subtitle_rule = {"auto": app.video.subtitle_auto_load, "order": languages.subtitle, "reading": languages.script}
 	film.depth_view = _depth_view()
+	film.play_mode = app.playback_mode
+	_leave_queue(film)
 	_leaving = JSON.stringify(film)
 	_leaving_frames = DARK_FRAMES
-	_hide_scene()
+	_left_menu = menu
+	_facing = FACE_SECONDS if bridge.follows_head() else 0.0
 	menu.refresh_session_controls()
+	if _facing <= 0.0: _go_dark()
+	elif menu == app.video_menu: menu.dismiss()
+
+func _go_dark() -> void:
+	if _left_menu == app.video_menu: app.video.park()
+	_hide_scene()
+
+## Towards the flat film or the library; around a VR film only level.
+func _looks_ahead() -> bool:
+	var camera: Camera3D = app.xr_camera
+	var ahead := -camera.global_basis.z
+	var target = _left_menu
+	if _left_menu == app.video_menu:
+		if app.video.geometry != Geometry.Geometry.FLAT: return absf(asin(clampf(ahead.y, -1.0, 1.0))) < FACE_ANGLE
+		target = app.video
+	return ahead.angle_to(target.global_position - camera.global_position) < FACE_ANGLE
+
+func _leave_queue(film: Dictionary) -> void:
+	var films := []
+	if film.has("uri"):
+		for row in app.video_queue:
+			var uri := str(row.uri)
+			if CARRIED.any(func(scheme): return uri.begins_with(scheme)):
+				var file_name := str(row.get("metadata", {}).get("basename", ""))
+				films.append({"uri": uri, "name": file_name if not file_name.is_empty() else str(row.title), "title": str(row.title)})
+	var file := FileAccess.open(QUEUE, FileAccess.WRITE)
+	if file: file.store_string(JSON.stringify({"films": films, "more": _more_films()}))
+
+## Where the window finds the next page of the list, when not all of it was read here.
+func _more_films() -> Variant:
+	var context: Dictionary = app.video_queue_pages.context
+	var next := int(context.get("next", -1))
+	if next < 0: return null
+	if context.type == "cloud":
+		return {"source": "cloud", "path": context.path, "folder": context.cloud_id, "order": context.order, "offset": next}
+	return {"source": "server", "server": context.server_id, "query": context.query, "page": next}
 
 func _depth_view() -> Dictionary:
 	var video = app.video

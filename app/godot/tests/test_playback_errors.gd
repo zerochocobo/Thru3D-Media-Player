@@ -518,6 +518,14 @@ func _run() -> void:
 		"source_code": "cdn_connections_limited", "http_status": 403,
 		"cloud": {"provider": "115_open", "provider_connections": "3-2", "other_reads": 0, "since_read_ms": 4200}})
 	check(Errors.message(busy) == Errors.REASONS.connections_limited, "The connection limit names itself: " + Errors.message(busy))
+	# YMBRFRTU: 115 refused the film's address with a number of its own.
+	var drive_refusal := Errors.clean({"reason": "cloud_refused", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 502,
+		"cloud": {"provider": "115_open", "step": "link", "error": "provider", "provider_code": "990043"}})
+	check(Errors.message(drive_refusal).contains("990043") and Errors.message(drive_refusal) == I18n.t(Errors.CLOUD_REFUSED) % "990043", "A refusing drive is named with its code: " + Errors.message(drive_refusal))
+	check(Errors.report_category(drive_refusal) == "files_network", "and filed under reaching the media")
+	drive_refusal.cloud.erase("provider_code")
+	check(Errors.message(drive_refusal) == Errors.REASONS.http_error, "Without a number it stays the general message")
+	check(I18n.t(Errors.message({"reason": "insv_unsupported"})).contains("ffskyteam@gmail.com"), "An unknown two-lens file says where a sample can be sent")
 	check(I18n.t(Errors.message(busy)).begins_with("网盘下载服务器的同时连接数已满"), "The connection limit is translated: " + I18n.t(Errors.message(busy)))
 	check(Errors.report_category(busy) == "files_network", "The connection limit files under files and network")
 	check(busy.cloud.provider_connections == "3-2" and busy.cloud.other_reads == 0 and busy.cloud.since_read_ms == 4200,

@@ -42,6 +42,7 @@ func _run() -> void:
 			{"name": "perspective_locked", "picture_perspective_blocker": "denoise", "picture_perspective": true},
 			{"name": "perspective", "picture_quality": true, "picture_perspective_blocker": "", "picture_perspective": false},
 			{"name": "perspective_tip", "picture_quality": true, "picture_perspective_blocker": "", "picture_perspective": true},
+			{"name": "perspective_compatible", "picture_quality": true, "picture_perspective": false, "picture_perspective_blocker": "compatible"},
 			{"name": "perspective_blocked", "picture_quality": true, "picture_perspective": false, "picture_perspective_blocker": "anime4k",
 				"picture_anime4k": true, "picture_anime4k_tiers": [true, true, true, false], "picture_mono": true, "picture_clear_available": true}]:
 		state.merge({"picture_quality": false, "picture_quality_available": true, "grade_curves_locked": true, "picture_quality_blocker": "", "reuse_last_picture": false, "picture_clear_available": false, "picture_source": "last", "capture": {}, "disc_menu_available": false}, true)
@@ -59,7 +60,7 @@ func _run() -> void:
 		menu.position.y = -0.52 if not shot.has("depth_open") else -0.78
 		menu.set_layout_viewer(camera.global_transform)
 		menu.refresh()
-		if shot.name in ["settings_off", "denoise_locked", "perspective_tip", "perspective_blocked", "perspective_start", "perspective_locked"]:
+		if shot.name in ["settings_off", "denoise_locked", "perspective_tip", "perspective_blocked", "perspective_compatible", "perspective_start", "perspective_locked"]:
 			# The switch's tooltip, as a ray would raise it.
 			for button in menu._buttons:
 				var match_tip: bool = menu._tips.get(button.target, "").begins_with(I18n_hint()) if shot.name == "settings_off" \

@@ -8,14 +8,22 @@ extends RefCounted
 ## So the choice is the viewer's. The way round is not new: QIYU and HTC Wave have never had these layers.
 ## Web and sign-in pages are the exception: their text needs a layer of its own to be readable, so they are
 ## copied into an ordinary swapchain, the kind the menus show on (web_browser_layer.gd copies).
+##
+## Only that headset is offered the choice (user, 2026-12-26). Everywhere else the layers are known to show, films
+## are less sharp without them and some functions stop, so a choice saved there earlier counts for nothing.
 const DiagnosticLog := preload("res://scripts/diagnostic_log.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const KEY := "layer_route"
 enum { LAYERS, EYE_BUFFER }
 
 ## Nothing goes on a layer with an Android surface. Read by every place that would make or choose a layer; web_browser_page.gd and video_layer.gd first.
 static var eye_buffer := false
 
-static func load_choice(settings: ConfigFile) -> int:
+static func offered(platform: Object) -> bool:
+	return PlatformMethods.supports(platform, "is_space_pro") and bool(platform.call("is_space_pro"))
+
+static func load_choice(settings: ConfigFile, platform: Object) -> int:
+	if not offered(platform): return LAYERS
 	var saved: Variant = settings.get_value("video", KEY, LAYERS)
 	return EYE_BUFFER if (saved is int or saved is float) and int(saved) == EYE_BUFFER else LAYERS
 

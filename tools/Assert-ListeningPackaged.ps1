@@ -18,10 +18,11 @@ try {
     if ($zip.Entries.Name -match '^sensevoice-.*\.(onnx|txt)(\.partial)?$|^model\.int8\.onnx$') {
         throw 'Optional SenseVoice files must stay outside the player package.'
     }
-    if ($zip.Entries.FullName -match '^assets/listening/(?!ja/|en/).+|moonshine-[a-z]+-[0-9a-f]+\.zip') {
-        throw 'Optional Moonshine weights must stay outside the player package.'
+    if ($zip.Entries.FullName -match '^assets/listening/.+|moonshine-[a-z]+-[0-9a-f]+\.zip') {
+        throw 'Downloaded Moonshine weights must stay outside the player package.'
     }
     $packs = Join-Path $root 'app/godot/i18n/listening_packs.json'
+    $catalog = Get-Content -LiteralPath $packs -Raw | ConvertFrom-Json
     $checks = @(
         @{ name="assets/listening_packs.json"; bytes=(Get-Item -LiteralPath $packs).Length; sha256=(Get-FileHash -LiteralPath $packs).Hash },
         @{ name="assets/moonshine/model.json"; bytes=(Get-Item -LiteralPath $manifestPath).Length; sha256=(Get-FileHash -LiteralPath $manifestPath).Hash },
@@ -31,12 +32,14 @@ try {
         $entry = $zip.GetEntry("$prefix/arm64-v8a/lib$library.so")
         if (-not $entry -or $entry.Length -le 0) { throw "Listening library missing: $library" }
     }
-    foreach ($language in @('en', 'ja')) {
+    # What the app downloads must be what the engine checks.
+    foreach ($language in @('en', 'ja', 'zh')) {
         $model = $manifest.models.$language
         if ($model.directory -ne "listening/$language") { throw 'Unexpected listening model directory.' }
         foreach ($file in $model.files.PSObject.Properties) {
             if ($file.Name -match '(^/|\\|(^|/)\.\.(/|$)|:)') { throw 'Unsafe listening model filename.' }
-            $checks += @{ name="assets/$($model.directory)/$($file.Name)"; bytes=$file.Value.bytes; sha256=$file.Value.sha256 }
+            $listed = $catalog.$language.files.($file.Name)
+            if ($listed.bytes -ne $file.Value.bytes -or $listed.sha256 -ne $file.Value.sha256) { throw "Listening download differs from its manifest: $language/$($file.Name)" }
         }
     }
     foreach ($item in $checks) {

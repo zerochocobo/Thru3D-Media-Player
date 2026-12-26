@@ -88,6 +88,12 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(folder.path_join("songs"))
 	DirAccess.copy_absolute(film.get_base_dir().path_join("pcvr-speech.mp4"),folder.path_join("songs/song.m4a"))
 	picture("songs/cover.jpg",Vector2i(400,400))
+	# As copied from a phone: the chosen folder is read all the same, one found on the way stays out.
+	put(".nomedia","")
+	put("Hidden/.nomedia","")
+	DirAccess.make_dir_recursive_absolute(folder.path_join("Hidden/deep"))
+	DirAccess.copy_absolute(film,folder.path_join("Hidden/unseen orchard.mp4"))
+	DirAccess.copy_absolute(film,folder.path_join("Hidden/deep/wanted orchard.mp4"))
 
 	files._index.shutdown()
 	files._shelf.shutdown()
@@ -203,6 +209,10 @@ func run() -> void:
 	index.request({"action":"local_scan"})
 	check(await until(func(): return index.built>0 and not index.worker),"Updated again")
 	check((await ask({"action":"home_latest"})).get("latest",[]).size()>=3,"Everything is back")
+	check((await ask({"action":"browse","q":"orchard","page":1})).get("entries",[1]).is_empty(),"A hidden folder on the way stays out")
+	check(index.request({"action":"local_locations","paths":[folder,folder.path_join("Hidden/deep")]}).state=="ready" and index.request({"action":"local_scan"}).state=="ready","Choose a folder inside the hidden one")
+	check(await until(func(): return index.built>0 and not index.worker),"Read with it")
+	check(titles((await listed("orchard")).get("entries",[]))==["wanted orchard"],"Only the chosen one is shown "+str(titles((await ask({"action":"browse","q":"orchard","page":1})).get("entries",[]))))
 	app.queue_free()
 	await process_frame
 	await process_frame

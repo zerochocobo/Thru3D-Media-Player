@@ -562,6 +562,32 @@ func _run() -> void:
 	main._clear_file_settings(true)
 	check(not video.chroma_wanted() and video.chroma_memory.lookup(net_file).is_empty(),
 		"Clear network file settings discards live network ChromaKey and purges network chroma_memory")
+	# A film without its own key starts from the last one set, only once the user turns the key on.
+	var kept: Array = []
+	video.chroma_start_changed.connect(func(style: Dictionary): kept.append(style.duplicate()))
+	video.open_local("file:///first_blue.mp4", "first_blue.mp4", 0, true)
+	video.set_chroma_key(true); video.set_chroma_preset("blue")
+	video.preview_chroma_parameter("chroma_similarity", 62.0); video.commit_chroma_key()
+	check(not kept.is_empty() and kept.back().preset == "blue" and is_equal_approx(float(kept.back().similarity), 0.62), "The last colour and values are offered for keeping")
+	var told := kept.size()
+	video.commit_chroma_key()
+	check(kept.size() == told, "An unchanged key is not written again")
+	video.open_local("file:///second_blue.mp4", "second_blue.mp4", 0, true)
+	check(not video.chroma_wanted(), "The next film does not turn the key on by itself")
+	video.set_chroma_key(true)
+	check(video.chroma.preset == "blue" and is_equal_approx(video.chroma.similarity, 0.62), "Turned on, it starts from the last colour and values")
+	video.set_chroma_key(false)
+	video.open_local(renamed_local, "green.mp4", 0, true)
+	check(video.chroma_wanted() and video.chroma.preset == "green" and is_equal_approx(video.chroma.similarity, 0.45), "A film's own key still comes first")
+	var config := ConfigFile.new()
+	config.set_value("video", "chroma_start", kept.back())
+	var restarted := Video.new()
+	restarted.load_picture_preferences(config)
+	check(restarted.chroma.preset == "blue" and is_equal_approx(restarted.chroma.similarity, 0.62), "The start is still there after a restart")
+	config.set_value("video", "chroma_start", {"preset": 7, "similarity": "x"})
+	restarted.load_picture_preferences(config)
+	check(restarted.chroma.preset in ["green", "blue"] and restarted.chroma.similarity > 0.0, "A damaged value falls back safely")
+	restarted.free()
 	# USB stable identity restore:
 	var usb_stable := "usb://stable/" + "a".repeat(64) + "/green.mp4"
 	var usb_ephemeral := "usb://conn99/green.mp4"

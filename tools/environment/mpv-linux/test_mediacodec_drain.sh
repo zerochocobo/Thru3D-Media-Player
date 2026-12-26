@@ -9,8 +9,8 @@ trap 'rm -rf "$work"' EXIT
 python3 - "$source" >"$work/drain_functions.inc" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
-for name in ('quest_mediacodec_receive', 'quest_mediacodec_drain', 'mediacodec_receive_frame'):
-    found = re.search(r'^static int ' + name + r'\(.*?^}\n', text, re.M | re.S)
+for name in ('quest_mediacodec_receive', 'quest_mediacodec_drain', 'mediacodec_receive_frame', 'mediacodec_decode_flush'):
+    found = re.search(r'^static (?:int|void) ' + name + r'\(.*?^}\n', text, re.M | re.S)
     if found: print(found.group(0))
     elif name != 'quest_mediacodec_drain': sys.exit('missing ' + name)
 PY

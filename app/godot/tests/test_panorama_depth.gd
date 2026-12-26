@@ -25,6 +25,71 @@ class FakePlatform extends Object:
 	func cancel_photo(_id: int) -> void: pass
 	func release_photo(_id: int) -> void: pass
 
+class Bare extends FakePlatform:
+	var backend := ""
+	func panorama_3d_backend() -> String: return backend
+
+## Where the model is a download: asked for once, fetched, then the picture that asked is converted.
+func downloaded() -> void:
+	const Model := preload("res://scripts/panorama_model.gd")
+	const Packs := preload("res://tests/test_listening_packs.gd")
+	check(Model.catalog.keys() == ["opencl", "vulkan"] and Model.catalog.values().all(func(file): return str(file.file).contains(str(file.sha256).left(12))), "One file for each GPU runtime")
+	var folder := OS.get_user_data_dir().path_join("panorama-test-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var body := "model".to_utf8_buffer(); var name := "pano-test.mnn"
+	var original := Model.catalog
+	Model.catalog = {"vulkan": {"file": name, "bytes": body.size(), "sha256": body_hash(body)}}
+	var photo := Photo.new(); root.add_child(photo); photo.set_process(false)
+	var platform := Bare.new(); photo.platform = platform
+	photo.panorama_model.directory = folder
+	photo.queue = [{"uri":"file:///pano.jpg"}]; photo.index = 0
+	photo._display_request = 7; photo._request = 7; photo._size = Vector2(8192, 4096); photo._metadata = {}; photo.geometry = 3
+	var menu := Menu.new(); root.add_child(menu); menu.set_process(false)
+	menu.state_provider = func(): return photo.snapshot().merged({"has_image": true, "loading": false}, true)
+	var asked := []
+	menu.action_requested.connect(func(action): asked.append(action))
+	menu.toggle()
+	menu._activate(Menu.PHOTO_DEPTH)
+	check(not menu._confirm_detail and not photo.set_depth(true) and photo.panorama_depth(), "Nothing to ask before the GPU is known")
+	platform.backend = "vulkan"; menu.refresh()
+	check(photo.panorama_download() == {"state": "", "size": 1, "percent": 0}, "It is missing")
+	menu._activate(Menu.PHOTO_DEPTH)
+	check(menu._confirm_detail and menu._photo_status().contains("1 MB") and asked.is_empty() and platform.panorama.is_empty(), "The 3D button asks first")
+	menu._activate(Menu.PHOTO_SPLAT_CANCEL)
+	check(not menu._confirm_detail and asked.is_empty(), "No is no")
+	menu._activate(Menu.PHOTO_DEPTH); menu._activate(Menu.PHOTO_SPLAT_CONFIRM)
+	check(asked == ["photo_panorama_download"] and not menu._confirm_detail, "The checkmark asks for it")
+	# Lying complete in the folder's partial file: the downloader only has to check it.
+	FileAccess.open(folder.path_join(name + ".partial"), FileAccess.WRITE).store_buffer(body)
+	photo.panorama_model.sites = [["127.0.0.1", 9, false, "/"]]
+	check(photo.fetch_panorama_model() and photo.panorama_model.waiting == 7, "Fetching for this picture")
+	menu.refresh()
+	check(menu._depth_preparing() and menu._photo_status().contains("%") and menu._buttons.any(func(button): return button.target == Menu.PHOTO_SPLAT_CANCEL), "Progress and a way to stop")
+	menu._activate(Menu.PHOTO_SPLAT_CANCEL)
+	check(asked.back() == "photo_panorama_cancel", "Stopping is passed on")
+	for i in 600:
+		if photo.panorama_model.state() != "loading": break
+		await process_frame
+	check(photo.panorama_model.state() == "ready", "It arrived")
+	photo._tick_panorama_model()
+	check(platform.panorama.size() == 1 and platform.panorama[0][0] == 7 and photo.depth_requested, "The picture that asked is converted by itself")
+	menu.refresh()
+	check(not menu._panorama_missing(menu._state), "The menu goes back to the 3D strength")
+	photo.set_depth(false); platform.panorama.clear()
+	photo.panorama_model.waiting = 5; photo._tick_panorama_model()
+	check(platform.panorama.is_empty() and photo.panorama_model.waiting == 0, "Another picture is not converted")
+	DirAccess.remove_absolute(folder.path_join(name))
+	photo.panorama_model.waiting = 7; photo.panorama_model.states[Model.ID] = {"state": "failed", "error": "Not enough storage"}
+	photo._tick_panorama_model()
+	check(photo.depth_error == "Not enough storage" and not photo.depth_requested, "A failure is said")
+	menu.queue_free(); photo.free(); platform.free()
+	Model.catalog = original
+	Packs.erase(folder)
+
+func body_hash(body: PackedByteArray) -> String:
+	var hash := HashingContext.new(); hash.start(HashingContext.HASH_SHA256); hash.update(body)
+	return hash.finish().hex_encode()
+
 func map_stub() -> Image: return Image.create(4, 4, false, Image.FORMAT_RF)
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
@@ -141,6 +206,7 @@ func run() -> void:
 	check(depth_buttons.call().is_empty(), "No 3D button on other 360 pictures")
 	menu.queue_free()
 	photo.free(); platform.free()
+	await downloaded()
 	for failure in failures: push_error(failure)
 	print("Panorama depth: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

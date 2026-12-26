@@ -1571,6 +1571,9 @@
             Math.min(1, (box.right-x)/w), Math.min(1, (box.bottom-y)/h)]};
         })() : {}),
         protected: protectedMedia, frame: location.href, agent: navigator.userAgent,
+        rendered_blob_files: networkEnabled && !protectedMedia && !resource && !hasSeparateAudio &&
+          currentSource.startsWith('blob:') && live.length === 1 && video.readyState >= 2 &&
+          video.played?.length > 0 && requests.length === 2 && requests.every(c => c.kind === 'file' && c.at >= epoch.since),
         rendered_http_file: networkEnabled && !protectedMedia && !resource && !hasSeparateAudio &&
           /^https?:\/\//i.test(currentSource) && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
           video.played?.length > 0 && !live.some(other => other !== video && !other.paused),

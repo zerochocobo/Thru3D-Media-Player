@@ -29,6 +29,8 @@ class Platform extends RefCounted:
 		stops.append({"id": id, "end_us": end_us}); return true
 	func original_capture_clock(id: int, position_us: int, playing: bool) -> void:
 		clocks.append({"id": id, "position_us": position_us, "playing": playing})
+	func set_mpv_listening(_id: int, _value: String) -> bool: return true
+	func close_mpv_video(_id: int) -> void: pass
 
 class Video extends Node3D:
 	var platform := Platform.new()
@@ -173,7 +175,47 @@ func check_loop_exports() -> void:
 	check(not closing.captures.busy("clip"), "Cleanup acknowledgement releases export even after playback closes")
 	closing.free()
 
+class ListeningVideo extends CapturedVideo:
+	func bookmark_snapshot() -> Dictionary: return {"position_ms": 1000}
+
+func check_listening_capture() -> void:
+	var video := ListeningVideo.new()
+	root.add_child(video); video.set_process(false)
+	var host := Platform.new(); video.platform = host
+	video.media.begin(19); video.local_uri = "file:///listening.mp4"
+	video._remember_file = false; video.listening.memory.read_only = true
+	var details := {"audio_track_id": "2", "paused": "yes", "audio_tracks": [{"id": 1, "stream_index": 1}, {"id": 2, "stream_index": 3}]}
+	video.media.playback = {"details": details}
+	video.audio_track_id = 2
+	check(video.listening.set_option("listening_target", "zh-Hans") and video.listening.set_option("listening_enabled", true) and video.listening.active(), "Enable translated live subtitles with a selected soundtrack")
+	check(video.captures.start() and host.requests[-1].session_id == 19 and not host.requests[-1].playing, "Arm the same playback session during a pause with live subtitles")
+	details.paused = "no"
+	video.captures.tick()
+	check(not host.clocks.is_empty() and host.clocks[-1].playing and video.listening.active(), "Resuming the recording keeps live subtitles active")
+	video.captures.stop()
+	host.results[1] = {"state": "cancelled"}
+	video.captures._poll_after = 0; video.captures.tick()
+	var loop := {"id": "audio", "a_ms": 1000, "b_ms": 4000}
+	# Native snapshots include an empty current-tracks/audio/id while it is unresolved.
+	details.audio_track_id = ""
+	check(video.captures.export_loop(loop) and host.requests[-1].audio_index == 3, "An empty current ID preserves the requested track")
+	video.audio_track_id = -1
+	details.audio_tracks = [{"id": 1, "stream_index": 1}, {"id": 2, "stream_index": 3, "default": true}, {"id": 3, "stream_index": 4}]
+	check(Capture.new(video).export_loop(loop) and host.requests[-1].audio_index == 3, "Automatic audio exports the film's default track, not the first one")
+	details.audio_tracks = [{"id": 1, "stream_index": 1}, {"id": 2, "stream_index": 3}, {"id": 3, "external": true, "title": "Dub", "default": true}]
+	check(Capture.new(video).export_loop(loop) and host.requests[-1].audio_index == 1 and not host.requests[-1].has("audio_title"), "Without a default track in the film, automatic audio exports the first one")
+	details.audio_tracks = [{"id": 1, "stream_index": 1, "default": true}, {"id": 2, "stream_index": 3}]
+	video.audio_track_id = 2
+	check(Capture.new(video).export_loop(loop) and host.requests[-1].audio_index == 3, "A chosen track wins over the default one")
+	video.audio_track_id = -1
+	details.audio_tracks = []
+	check(Capture.new(video).export_loop(loop) and host.requests[-1].audio_index == -2, "An empty snapshot still discovers automatic audio")
+	video.audio_track_id = 0
+	check(Capture.new(video).export_loop(loop) and host.requests[-1].audio_index == -1, "Explicit audio off still exports video alone")
+	video.free()
+
 func run() -> void:
+	check_listening_capture()
 	check_loop_exports()
 	check_live_saving()
 	var video := Video.new()

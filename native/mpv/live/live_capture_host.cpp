@@ -77,6 +77,15 @@ int main(int argc,char** argv) {
         session->clock(ns+2000000000,3500000,true);
         session->clock(ns+3000000000,4500000,true);
         while(next<packets.size()&&packets[next]->dts<4600000)feed(next++);
+        // AAudio can pause without flushing the stream. The presentation head
+        // then resumes at the same frame, even after a long stop before Record.
+        auto device=std::make_unique<quest::live::PresentedAudio>();
+        int64_t written=0;
+        if(normal) {
+            quest::live::Audio prior;prior.owner=1;prior.frames=960;prior.rate=48000;prior.channels=2;prior.format=1;
+            assert(device->submit(prior,written));written+=prior.frames;
+            device->present(written,ns-4000000000LL,[](const auto&){});
+        }
         // 3 seconds actually heard with a one-second video pause removed, no re-synthesis.
         for(int part=0;part<150;++part) {
             // Deliver the synthetic trace at its real device cadence. Bursting
@@ -106,7 +115,10 @@ int main(int argc,char** argv) {
                     data[frame*2]=data[frame*2+1]=value;
                 }
                 std::memcpy(audio.bytes.data(),data.data(),sizeof(data));
-                auto before=audio.bytes;session->push(audio);assert(before==audio.bytes);
+                auto before=audio.bytes;
+                assert(device->submit(audio,written));written+=audio.frames;
+                device->present(written,audio.ns+20000000,[&](const auto& played){session->push(played);});
+                assert(before==audio.bytes);
                 for(auto value:data)normal_reference.push_back(value);
             } else {
                 data.fill(.125f);std::memcpy(audio.bytes.data(),data.data(),sizeof(data));session->push(audio);

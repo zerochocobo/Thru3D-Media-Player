@@ -120,9 +120,22 @@ internal object WebVideoContainer {
 
     /** A complete, single-packet PMT is enough to identify muxed TS. Split/malformed PSI
      * simply declines discovery; no elementary-stream payload is decoded here. */
-    fun transportStream(d: ByteArray): Info? = runCatching {
-        val offset = tsOffset(d)
-        require(d.size - offset >= 188 * 3 && (0..2).all { d[offset + 188 * it] == 0x47.toByte() })
+    fun transportStream(data: ByteArray): Info? = runCatching {
+        var offset = tsOffset(data)
+        val d = if (data.size - offset >= 188 * 3 && (0..2).all { data[offset + 188 * it] == 0x47.toByte() }) data else {
+            // M2TS has a four-byte timestamp on every packet. Normalize only
+            // the bounded inspection window, never the original playback bytes.
+            val packets = minOf((data.size - offset) / 192, 512 * 1024 / 188)
+            require(packets >= 3 && (0..2).all { data[offset + 192 * it + 4] == 0x47.toByte() })
+            val ts = ByteArray(packets * 188)
+            repeat(packets) { index ->
+                val start = offset + 192 * index + 4
+                require(data[start] == 0x47.toByte())
+                data.copyInto(ts, index * 188, start, start + 188)
+            }
+            offset = 0
+            ts
+        }
         for (p in offset until minOf(d.size - 187, offset + 188 * 512) step 188) {
             if (d[p] != 0x47.toByte() || d[p + 1].toInt() and 0x40 == 0) continue
             val control = (d[p + 3].toInt() ushr 4) and 3

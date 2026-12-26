@@ -48,6 +48,10 @@ func _initialize() -> void:
 	_check(sbs == PackedFloat32Array([0.25, 0.25, 0.75, 0.25, 360.0, 180.0]), "Side by side: the left half is the left eye")
 	_check(Autofocus.probe(Vector2(0.5, 0.25), PI, false, true) == PackedFloat32Array([0.75, 0.25, 0.25, 0.25, 360.0, 180.0]), "Swapped eyes read the other halves")
 	_check(Autofocus.probe(Vector2(0.5, 0.5), TAU, true, false) == PackedFloat32Array([0.5, 0.25, 0.5, 0.75, 360.0, 360.0]), "Top-bottom 360: the top half is the left eye")
+	var corrected := Autofocus.probe(Vector2(0.5, 0.5), PI, false, false, 0.0055)
+	_check(is_equal_approx(corrected[1], 0.49725) and is_equal_approx(corrected[3], 0.50275), "Focus measures matching rows after vertical correction")
+	corrected = Autofocus.probe(Vector2(0.5, 0.5), PI, true, true, -0.0055)
+	_check(is_equal_approx(corrected[1], 0.751375) and is_equal_approx(corrected[3], 0.248625), "Swapped top-bottom uses the same physical rows")
 
 	# Disparity to distance.
 	var ipd := 0.064

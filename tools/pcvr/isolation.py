@@ -55,7 +55,7 @@ def inspect_config(presets, project, builder, guard):
         raise ValueError("Unexpected Android presets")
     if presets.count('export_filter="all_resources"') != 3 or "ROOT / 'native'" not in guard:
         raise ValueError("Re-evaluate Android scanning boundaries")
-    for option in ('run/main_scene="res://scenes/main.tscn"', 'config/distribution_channel="standard"',
+    for option in ('run/main_scene="res://scenes/launch.tscn"', 'config/distribution_channel="standard"',
                    'renderer/rendering_method="gl_compatibility"', 'openxr/default_action_map="res://openxr_action_map.tres"'):
         if option not in project.splitlines():
             raise ValueError("Android defaults changed: " + option)

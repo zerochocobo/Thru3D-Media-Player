@@ -5,14 +5,8 @@ const AppTeardown := preload("res://scripts/app_teardown.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const LayerRoute := preload("res://scripts/layer_route.gd")
 const DiagnosticLog := preload("res://scripts/diagnostic_log.gd")
-class Provider extends OpenXRExtensionWrapper:
-	var entries := {}
-	var frame: Array = []
-	func _get_composition_layer_count() -> int:
-		frame = entries.values()
-		return frame.size()
-	func _get_composition_layer(index: int) -> int: return frame[index][0]
-	func _get_composition_layer_order(index: int) -> int: return frame[index][1]
+const LayerProviders := preload("res://scripts/layer_providers.gd")
+const Provider := LayerProviders.Web
 
 static var api: OpenXRAPIExtension
 static var provider: Provider
@@ -74,11 +68,10 @@ static func initialize() -> void:
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if not xr or not xr.is_initialized(): return
 	api = OpenXRAPIExtension.new()
-	if api.is_running(): api = null; return
 	bridge = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserLayerNative")
 	if not bridge or JavaClassWrapper.get_exception(): api = null; return
-	provider = Provider.new()
-	api.register_composition_layer_provider(provider)
+	provider = LayerProviders.take_web(api)
+	if not provider: api = null
 
 ## Whether the runtime draws a bent page itself: "cylinder" (left/right) or "equirect" (a sphere).
 ## Godot's own layer nodes report whether each layer extension was enabled.

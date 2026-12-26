@@ -325,6 +325,48 @@ int main(int argc, char** argv) {
         file = {};
         load(data, &file, &why);
     }
+    // X4: places on two 8000 by 6000 sensors, the video a centred square of them; the first block is the second track's
+    // lens. Numbers as published for one camera, the angles made up.
+    const auto x4 = [&](int order) {
+        const std::string rest = "_0_0_-0.0314_0.21_-0.15_-0.9_0.001_-0.002_16000_6000_71";
+        return text(2, "Insta360 X4") + text(3, "v1.9.21_build5") + text(27, number(1, 8000) + number(2, 6000) + number(3, 5632) + number(4, 5632)) +
+            text(54, "2_1.948_4609_4599_3995_3022_0.7_-0.3_90.2" + rest + "_1.95_4610_4601_12008_3010_-0.4_0.5_89.6" + rest + "_199680") +
+            text(111, "") + (order ? number(80, static_cast<uint64_t>(order)) : std::string());
+    };
+    for (const int order : {1, 2, 0}) {
+        file = {}; why.clear();
+        assert(load(indexed({{4, frames}, {1, x4(order)}}), &file, &why));
+        const int first_block = order == 2 ? 0 : 1; // without the field: the camera's usual way
+        const double sign = order == 2 ? 1 : -1;
+        const Lens &a = file.lens[first_block], &b = file.lens[1 - first_block];
+        assert(near(file.calibrated, 6000) && near(file.frame, 8000) && near(file.shown, 5632) && file.two_tracks);
+        assert(near(a.cx, 2995) && near(a.cy, 3022) && near(b.cx, 3008) && near(b.cy, 3010) && near(a.fx, 4609) && near(b.xi, 1.95));
+        assert(near(a.angles[0], sign * 0.7) && near(a.angles[1], sign * -0.3) && near(a.angles[2], 90.2) && near(b.angles[0], sign * -0.4));
+        // Straight ahead lands in the middle of the picture, and 90 degrees out is inside it.
+        for (int index = 0; index < 2; ++index) {
+            const auto numbers = lens_numbers(file, index);
+            double u, w;
+            const double ahead[3] = {0, 0, index ? -1.0 : 1.0};
+            lens_project(numbers, ahead, &u, &w);
+            assert(near(u, 0.5, 0.02) && near(w, 0.5, 0.02));
+            for (int at = 0; at < 360; at += 5) {
+                const double rim[3] = {std::cos(at * M_PI / 180), std::sin(at * M_PI / 180), 0};
+                lens_project(numbers, rim, &u, &w);
+                assert(u > 0 && u < 1 && w > 0 && w < 1);
+            }
+        }
+    }
+    // A calibration of another shape says which camera and what shape, never more.
+    file = {}; why.clear();
+    auto strange = x4(1);
+    for (size_t at = 0; (at = strange.find("_3995_", at)) != std::string::npos; ++at) strange.replace(at, 6, "_1995_");
+    assert(!load(indexed({{4, frames}, {1, strange}}), &file, &why) && why == "calibration Insta360 X4 v1.9.21_buil f54 n40 2 16000x6000");
+    file = {}; why.clear();
+    assert(!load(indexed({{1, text(2, "Insta360 New") + text(111, "3_1_2")}}), &file, &why) && why == "calibration Insta360 New  f111 n3 3");
+    file = {}; why.clear();
+    assert(!load(indexed({{1, text(2, "Insta360 New") + text(54, "2_1e300_4")}}), &file, &why) && why == "calibration Insta360 New  f54 n3 2");
+    file = {}; why.clear();
+    assert(!load(indexed({{1, text(2, "Insta360 One")}}), &file, &why) && why == "calibration Insta360 One  f0 n0");
     // ONE X: radius only, both lenses in one picture.
     file = {};
     assert(load(chained({{1, text(2, "Insta360 ONE X") + text(5, "2_1400_1520_1520_0_0_90_1400_4560_1520_0_0_90_6080_3040_0")}}), &file, &why));

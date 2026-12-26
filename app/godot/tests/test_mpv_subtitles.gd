@@ -67,16 +67,16 @@ func _initialize() -> void:
 	state.select(-1)
 	state.clear(true)
 	check(state.observe(sample, 7, pair) and state.text == sample.text, "Automatic text track selection accepts actual MPV id")
-	for seconds in [-10.0, -0.1, 0.1, 10.0]:
+	for seconds in [-60.0, -10.0, -0.1, 0.1, 10.0, 60.0]:
 		state.set_delay(seconds); state.clear(true)
 		var shifted := sample.duplicate(true)
 		shifted.delay_seconds = seconds
-		shifted.start_seconds = "20.0"; shifted.end_seconds = "21.0"
-		shifted.position_seconds = str(20.5 + seconds)
+		shifted.start_seconds = "65.0"; shifted.end_seconds = "66.0"
+		shifted.position_seconds = str(65.5 + seconds)
 		check(state.observe(shifted, 7, pair) and state.text == sample.text, "Text timing fence uses source time after delay: %s" % seconds)
-		state.clear(true); shifted.position_seconds = str(21.0 + seconds)
+		state.clear(true); shifted.position_seconds = str(66.0 + seconds)
 		check(state.observe(shifted, 7, pair) and state.text.is_empty(), "Shifted cue disappears at its delayed end boundary")
-		state.clear(true); shifted.position_seconds = str(20.5 + seconds); shifted.delay_seconds = 0.0
+		state.clear(true); shifted.position_seconds = str(65.5 + seconds); shifted.delay_seconds = 0.0
 		check(state.observe(shifted, 7, pair) and state.text.is_empty(), "Old delay snapshot cannot bring back a stale cue")
 	state.set_delay(0.0); state.clear(true)
 	state.observe(sample, 7, pair)

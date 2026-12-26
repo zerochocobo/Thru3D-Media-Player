@@ -101,7 +101,7 @@ internal object PhotoDepthRuntime {
         try {
             return panorama.use({ ModelPreparationGate.run {
                 checkCurrent()
-                DepthNative.createPanorama(context.assets, PhotoDepthInput.cacheDirectory(context).path)
+                DepthNative.createPanorama(PanoramaModel.verified(context, checkCurrent).path, PhotoDepthInput.cacheDirectory(context).path)
                     .also { panoramaCold = false } // its programs are compiled and cached now
             } }) { handle, _ -> process(handle) }
         } finally { worker.postDelayed(idle, IDLE_MS) }
@@ -115,9 +115,10 @@ internal object PhotoDepthRuntime {
     /** Known answer, or null while the probe it starts (once, off the caller's thread: it hashes the model) runs. */
     fun panoramaColdKnown(context: Context): Boolean? {
         panoramaCold?.let { return it }
+        if (PanoramaModel.backend.isEmpty() || !PanoramaModel.file(context).isFile) return null // not here yet
         if (coldProbe.compareAndSet(false, true)) Thread({
             val prepared = DepthNative.unavailable == null &&
-                runCatching { DepthNative.panoramaPrepared(context.assets, PhotoDepthInput.cacheDirectory(context).path) }.getOrDefault(true)
+                runCatching { DepthNative.panoramaPrepared(PanoramaModel.file(context).path, PhotoDepthInput.cacheDirectory(context).path) }.getOrDefault(true)
             if (panoramaCold == null) panoramaCold = !prepared
         }, "QuestPanoramaColdProbe").start()
         return null

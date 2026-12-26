@@ -35,6 +35,40 @@ internal class PcTrail(private val enabled: () -> Boolean = { PlaybackPrivacy.di
 
     inner class Attempt(private val epoch: Int, private val version: Int) {
         private val start = System.nanoTime()
+        private var lastStats: IntArray? = null
+        private var sampleMs = 0L
+        private var loggedMs = 0L
+        private var audioState = ""
+
+        // Called from serialized playing polls. Keep counters only, never PCM or device details.
+        fun audio(stats: IntArray, nowMs: Long = (System.nanoTime() - start) / 1_000_000) {
+            if (stats.size < 17) return
+            val old = lastStats
+            val duration = nowMs - sampleMs
+            if (old != null && duration < 3000) return
+            lastStats = stats
+            sampleMs = nowMs
+            if (old == null) return
+            // PcNative.stats: written packets, RTP bytes, decoded packets, nonzero packets,
+            // failed output attempts and last AAudio error. Subtraction handles counter wrap.
+            val rx = stats[11] - old[11]
+            val decoded = stats[13] - old[13]
+            val nonzero = stats[14] - old[14]
+            val written = stats[2] - old[2]
+            val state = when {
+                rx == 0 -> "no_data"
+                decoded == 0 -> "no_decode"
+                written == 0 -> "no_write"
+                nonzero == 0 -> "silent"
+                else -> "writing"
+            }
+            if (state == audioState && stats[15] == old[15] && nowMs - loggedMs < 60000) return
+            audioState = state
+            loggedMs = nowMs
+            note("audio state=$state ms=$duration bytes=$rx decoded=$decoded nonzero=$nonzero " +
+                "written=$written failures=${stats[15]} last_error=${stats[16]}")
+        }
+
         fun note(detail: String) = synchronized(this@PcTrail) {
             if (version != revision || !enabled()) return@synchronized
             val elapsed = (System.nanoTime() - start) / 1_000_000

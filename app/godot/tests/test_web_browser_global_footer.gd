@@ -210,7 +210,7 @@ func run() -> void:
 		window.set_mode("cinema"); window.refresh(); reveal(footer)
 		check(footer.global_position.distance_to(main.eye.origin) < 2.2 and footer.global_position.distance_to(window.page_layout().pose.origin) > 4.0, "Cinema/beach effects and global row stay near the viewer, away from the projected screen")
 		check(footer.global_footer and not button(footer,Actions.STATUS).is_empty() and button(footer,footer.CHROME).enabled, "Projected mode retains shared footer and adds a working toolbar switch")
-		check(footer._buttons.filter(func(b):return b.target>0).size() == 7, "Projected effects row has the same seven actions as a floating page")
+		check(footer._buttons.filter(func(b):return b.target>0).size() == 8, "Projected effects row has the same eight actions as a floating page")
 		press(window,footer,footer.CHROME)
 		check(window.chrome_hidden() and not button(footer,footer.HAND_LOCK).is_empty(), "A projected page can hide the near toolbar and lock gestures")
 		press(window,footer,footer.CHROME)

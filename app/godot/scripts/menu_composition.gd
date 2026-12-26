@@ -376,7 +376,7 @@ func register_companion(menu: Node3D) -> void:
 	register_menu(menu)
 
 func _menu_visible(menu: Node3D) -> bool:
-	return menu.is_visible_in_tree() and (not menu.has_method("composition_visible") or menu.composition_visible())
+	return menu.is_inside_tree() and menu.is_visible_in_tree() and (not menu.has_method("composition_visible") or menu.composition_visible())
 
 func unregister_menu(menu: Node3D) -> void:
 	if not menus.has(menu): return

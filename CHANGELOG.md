@@ -4,6 +4,63 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.11 — 2026-12-26
+
+### Standalone headsets
+
+- New Window mode on Quest and PICO. Switch between immersive playback and a system window without losing your place. Browse local files, SMB shares, cloud drives and media servers, switch subtitles and play episodes in sequence.
+- The Quest window supports stereo video and 2D-to-3D conversion with adjustable depth.
+- PICO Space Pro supports stereo video and 2D-to-3D conversion in a window. On PICO 4, the window shows one eye of a 3D video. Return to immersive mode for stereo viewing.
+- Compatible local and SMB videos can play backwards. Toggle continuous reverse playback with Reverse on the playback bar or in More. By default, hold grip + trigger + stick down to reverse temporarily; releasing restores the previous state.
+- Reverse playback is muted and hides subtitles and danmaku. 8K videos are sampled at 15 fps with reduced detail. Reverse playback is unavailable for cloud drives, media servers, discs, casting and web videos, or while using 2D to 3D, AI people passthrough, transcription/translation or narration.
+- Reverse playback also works in Compatible display mode. Reverse stays visible under More, with an explanation when unavailable.
+- New Auto Vertical Alignment in Stereo View checks multiple frames before correcting height differences between the left and right views of stereo VR180 videos. Off by default. Adjusting the vertical offset manually turns it off.
+- Shift primary and secondary subtitles independently by up to 60 seconds in either direction, in 0.1-second steps. Offsets are saved per video and subtitle track.
+- A logo and loading animation appear at startup. Some features load later so the library can open sooner. QIYU still opens the player directly.
+- To reduce app size, lightweight Japanese and English transcription, read-aloud, voice cloning and 360° photo-to-3D models now download as needed. Interrupted downloads can resume, and compatible models already on your device are reused.
+- Subtitle controls, Subtitle Translation in the toolbox and Settings now share your transcription choices. Each language remembers its own model version.
+- Fixed some 60 fps MP4 videos exported by frame interpolation tools playing at about 30 fps with video lagging behind audio. This affects H.264 and HEVC files missing frame presentation timing.
+- Fixed a black screen when some videos were paused on the first frame on Quest.
+- On PICO Space Pro, VR180 perspective correction stays visible but disabled in Compatible mode, with an explanation. Switching back to Standard restores your setting.
+- Reduced repeated buffering over the network for MP4 files that store audio and video far apart.
+- For network videos up to 1080p, the player tries software decoding if the hardware decoder fails to produce the first frame.
+- Fixed silent recordings after pausing. A/B clip exports use the track you selected manually or prefer the film’s default audio track in Auto mode.
+- If headset audio output fails during PC streaming, the player tries to restore sound without disconnecting the video.
+- Play Beta now identifies HLS and MP4 streams more reliably, reducing playback failures and incorrect selections on pages with multiple videos or audio tracks.
+- The hand gesture lock is always on the left of the browser’s bottom bar, even with the window frame visible and outside fullscreen.
+- Reduced delays and timeouts when signing in to SMB with an email address, including Microsoft accounts.
+- Improved playback on DLNA servers that listed videos but failed to return individual file details.
+- Fixed missing subfolders and videos in some Thunder Cloud Drive folders.
+- When a cloud drive refuses to open a video, its error code is now shown. If your sign-in has expired, you are asked to sign in again.
+- After watching several episodes in a row, closing playback returns the list to the episode you just watched, even if restoring folder positions is off.
+- Fixed “Media server view” in the local library showing nothing from a chosen folder that contains a .nomedia file.
+- Added support for reading lens calibration data from Insta360 X4 originals. Not yet verified with X4 footage.
+- Green and blue screen removal now starts new videos with the color and values you used last.
+- Fixed an unexpected message that could appear when quickly toggling 2D-to-3D conversion.
+
+### Windows PCVR beta
+
+The shared source includes a subtitle slider adjustment, a Spanish text correction and related tests added after the Windows package was built.
+
+- Install extensions in the built-in browser from Microsoft Edge Add-ons or a local folder. Review permissions before installing. Some extensions may not be compatible.
+- Enable, disable or remove extensions and open their pop-ups and settings. Store extensions are checked daily for updates. New permissions require your approval.
+- The hand gesture lock is always on the left of the browser’s bottom bar, even with the window frame visible and outside fullscreen.
+- Fixed missing subfolders and videos in some Thunder Cloud Drive folders.
+- After watching several episodes in a row, closing playback returns the list to the episode you just watched, even if restoring folder positions is off.
+- Fixed adding a NAS on your network when Windows was already connected to it with another account.
+- Fixed videos with built-in passthrough turning the background black after seeking, with the passthrough button left loading.
+- Fixed glass, lamps, and leaves in a scene showing through 2D videos.
+- Photos in Spatial stereo now appear in their final form when you switch, without the background jumping back and forth.
+- On web pages that scroll, a slight hand movement while pressing the trigger still counts as a click. This fixes selecting a user when signing in to Emby on the web.
+- Play Beta now identifies HLS and MP4 streams more reliably, reducing playback failures and incorrect selections on pages with multiple videos or audio tracks.
+- Subtitle controls, Subtitle Translation in the toolbox and Settings now share your transcription choices. Each language remembers its own model version.
+- Green and blue screen removal now starts new videos with the color and values you used last.
+- When a cloud drive refuses to open a video, its error code is now shown. If your sign-in has expired, you are asked to sign in again.
+- “Stereo viewing” adds “Auto vertical alignment”, which corrects height differences between the two eyes in VR180 videos to reduce double images. Off by default. Adjusting “Vertical” by hand turns it off.
+- “Subtitle sync” now covers 60 seconds either way instead of 10, still in 0.1-second steps. Embedded subtitles also show correctly when moved much earlier.
+- Fixed “Media server view” in the local library showing nothing from a chosen folder that contains a .nomedia file.
+- Added support for reading lens calibration data from Insta360 X4 originals. Not yet verified with X4 footage.
+
 ## 0.20.10 — 2026-12-25
 
 ### Standalone headsets

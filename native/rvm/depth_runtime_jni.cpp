@@ -49,11 +49,18 @@ constexpr const char* kPhotoModelAsset = "depth-mnn/photo_depth.mnn";
 constexpr const char* kCpuModelAsset = "depth-mnn/depth_cpu.mnn"; // 320x192, for CPU sessions
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
 // 360 panoramas: DA360 Small, a whole 2:1 picture at 1036x518, 8-bit weights (prepare_pano_depth_mnn.py).
-// OpenCL only: the Vulkan backend would need its own graph.
-constexpr const char* kPanoModelAsset = "depth-mnn/pano_depth.mnn";
-// Vulkan headsets (Quest 2): attention as per-head 2D products and LayerNorm spelt out, so MNN Vulkan keeps
-// every op on the GPU (tools/models/export_pano_depth_onnx.py --vulkan). Same network and 8-bit weights.
-constexpr const char* kPanoVulkanModelAsset = "depth-mnn/pano_depth_vulkan.mnn";
+// A download, not in the package (PanoramaModel.kt): one graph for OpenCL headsets and one for Vulkan ones
+// (Quest 2), with attention as per-head 2D products and LayerNorm spelt out, so MNN Vulkan keeps every op on
+// the GPU (tools/models/export_pano_depth_onnx.py --vulkan). Same network and 8-bit weights.
+std::vector<char> read_model(const std::string& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto bytes = file ? static_cast<std::streamoff>(file.tellg()) : std::streamoff{0};
+    if (bytes <= 0 || bytes > 64 * 1024 * 1024) throw std::runtime_error("Panorama depth model missing");
+    std::vector<char> data(static_cast<size_t>(bytes));
+    file.seekg(0);
+    if (!file.read(data.data(), bytes)) throw std::runtime_error("Panorama depth model unreadable");
+    return data;
+}
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -497,20 +504,22 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_openClAvailable(JNIEnv*, jclass)
 }
 
 // Whether this headset runs the panorama model at all: either GPU backend has its graph.
-extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaSupported(JNIEnv*, jclass) {
-    try { quest::mnn_gpu_backend(); return JNI_TRUE; }
-    catch (...) { return JNI_FALSE; }
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaBackend(JNIEnv* env, jclass) {
+    try {
+        quest::mnn_gpu_backend();
+        return env->NewStringUTF(quest::mnn_uses_vulkan() ? "vulkan" : "opencl");
+    } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }
 
 // Whether this headset's panorama graph has its compiled GPU programs in [directory] already. Without them
 // the first conversion after install builds them first (Quest 3: about 10 s more), which the menu says.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaPrepared(JNIEnv* env, jclass, jobject assets, jstring directory) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaPrepared(JNIEnv* env, jclass, jstring path, jstring directory) {
     try {
-        const auto model = open_model(env, assets, quest::mnn_uses_vulkan() ? kPanoVulkanModelAsset : kPanoModelAsset);
-        const void* data = AAsset_getBuffer(model.get());
-        const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
+        const auto model = read_model(text(env, path));
+        const void* data = model.data();
+        const auto bytes = model.size();
         std::ifstream cache(cache_path(data, bytes, text(env, directory), true, true), std::ios::binary | std::ios::ate);
         return cache && cache.tellg() > 0 ? JNI_TRUE : JNI_FALSE;
     } catch (...) { return JNI_FALSE; }
@@ -529,11 +538,11 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_photoPrepared(JNIEnv* env, jclas
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_createPanorama(JNIEnv* env, jclass, jobject assets, jstring directory) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_createPanorama(JNIEnv* env, jclass, jstring path, jstring directory) {
     try {
-        const auto model = open_model(env, assets, quest::mnn_uses_vulkan() ? kPanoVulkanModelAsset : kPanoModelAsset);
-        const void* data = AAsset_getBuffer(model.get());
-        const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
+        const auto model = read_model(text(env, path));
+        const void* data = model.data();
+        const auto bytes = model.size();
         auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory), true, true), true, true);
         require(depth->width == 1036 && depth->height == 518, "Panorama depth model shape differs");
         std::lock_guard<std::mutex> guard(registry_mutex);

@@ -23,8 +23,8 @@ func state() -> Dictionary:
 	var value: Variant = owner.get_ref().data.get("extensions", {})
 	return value if value is Dictionary else {}
 func items() -> Array: return state().get("items", [])
-## The PC version's browser reports no extensions at all. Every headset package has them, PICO's
-## mainland store included: extensions are tools, not one of the featured sites it leaves out.
+## Every headset package has them, PICO's mainland store included: extensions are tools, not one of the
+## featured sites it leaves out. The PC version has Edge's (pcvr/extensions_panel.gd).
 func available() -> bool: return not state().is_empty()
 func ask() -> Dictionary:
 	var value: Variant = state().get("ask", {})
@@ -143,7 +143,9 @@ const GROUPS := [[["tabs", "webNavigation", "history", "sessions", "topSites", "
 	[["clipboardRead", "clipboardWrite"], "Use the clipboard"],
 	[["proxy", "privacy", "browserSettings"], "Change proxy and privacy settings"],
 	[["browsingData"], "Clear browsing data"]]
-const NAMED := ["declarativeNetRequestFeedback", "devtools", "geolocation", "management", "nativeMessaging", "notifications", "pkcs11", "tabHide", "trialML"]
+## Those from "debugger" on exist only in the PC version's Edge extensions.
+const NAMED := ["declarativeNetRequestFeedback", "devtools", "geolocation", "management", "nativeMessaging", "notifications", "pkcs11", "tabHide", "trialML",
+	"debugger", "desktopCapture", "tabCapture", "pageCapture", "contentSettings"]
 static func lines(request: Dictionary) -> Array:
 	var result := []
 	var sites := []

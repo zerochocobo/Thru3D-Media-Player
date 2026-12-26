@@ -379,7 +379,7 @@ func run() -> void:
 
 	await sweeps()
 
-	# Capture rejection preserves the old session and rolls the desired mode back.
+	# A picture that cannot be held costs the smooth change, not the change itself (C6D4P3RB).
 	for outcome in ["rejected", "failed", "timeout"]:
 		v = player()
 		v.platform.reject_capture = outcome == "rejected"
@@ -388,9 +388,26 @@ func run() -> void:
 		if outcome == "failed": v.platform.status = "failed:pixel_copy_3"
 		if outcome == "timeout": v.mode_transition.deadline = 0
 		v.mode_transition.poll()
-		check(not v.mode_transition.active() and v.opens.is_empty() and v.panel.visible and v._binding.layer, "Capture %s preserves the original visible decoder" % outcome)
-		check(not v.depth_requested and not v._waiting_first and v._pending_revision.is_empty(), "Capture %s restores the original 2D choice" % outcome)
+		check(v.depth_requested and v.picker_error.is_empty() and v.mode_transition.stage == "armed" and not v.mode_transition.overlay.visible,
+			"Capture %s keeps the user's choice and shows no internal message" % outcome)
+		if gl:
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+		else: v.mode_transition.armed_draw = -1
+		v.mode_transition.poll(); v._try_revision()
+		check(v.opens.size() == 1 and not v.opens[0].layer and not v.opens[0].held and v.depth_requested, "Capture %s: the switch goes on without a held picture" % outcome)
 		await dispose(v)
+	v = player(false, true)
+	v.depth_requested = false; v.auto_depth = false; v._request_revision()
+	v._on_frozen_pair(7, JSON.stringify({"request_id": v.platform.freezes[0][2], "state": "failed", "error": "Freeze refused: held=1 complete=1 previous=1"}))
+	check(not v.depth_requested and v.picker_error.is_empty() and v.mode_transition.stage == "armed", "A refused freeze leaves 3D as asked, without its text on the panel")
+	if gl:
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	else: v.mode_transition.armed_draw = -1
+	v.mode_transition.poll(); v._try_revision()
+	check(v.platform.revisions == [[7, false]], "The running decoder is then revised once")
+	await dispose(v)
 	v = player()
 	v.platform = MissingCopyHost.new()
 	v.depth_requested = true; v.auto_depth = true; v._request_revision()

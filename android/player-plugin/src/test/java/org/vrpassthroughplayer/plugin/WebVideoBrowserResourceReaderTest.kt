@@ -8,6 +8,43 @@ import java.net.URI
 import java.nio.ByteBuffer
 
 class WebVideoBrowserResourceReaderTest {
+    @Test fun strictOriginRejectingPastEofIsRetriedWithAnExactPrefix() {
+        val body = ByteArray(4096) { it.toByte() }
+        for (changed in listOf(false, true)) {
+            val ranges = mutableListOf<String>()
+            Fixture { _, headers, _ ->
+                assertEquals("own", headers["authorization"])
+                val range = headers.getValue("range")
+                ranges.add(range)
+                when (range) {
+                    "bytes=0-0" -> Reply(206,"Content-Range: bytes 0-0/4096\r\nETag: \"a\"\r\n",body.copyOf(1))
+                    "bytes=0-4095" -> Reply(206,"Content-Range: bytes 0-4095/4096\r\nETag: \"${if(changed) "b" else "a"}\"\r\n",body)
+                    else -> Reply(416, body = ByteArray(0))
+                }
+            }.use { origin -> RemoteMediaHttp().use { http ->
+                val read = { WebVideoBrowserResourceReader.read(URI(origin.url + "/file"), mapOf("Authorization" to "own"), true, http) {} }
+                if (changed) assertThrows(IllegalArgumentException::class.java) { read() }
+                else assertArrayEquals(body, read().second)
+                assertEquals(listOf("bytes=0-2097151","bytes=0-0","bytes=0-4095"),ranges)
+            } }
+        }
+    }
+
+    @Test fun noRetryForManifestsOrDeniedFilesAndOnlyOneSizeProbeOn416() {
+        for ((prefix,status) in listOf(false to 416, true to 403, true to 416)) {
+            var requests = 0
+            Fixture { _, _, _ -> requests++; Reply(status,body=ByteArray(0)) }.use { origin ->
+                RemoteMediaHttp().use { http ->
+                    val failure = assertThrows(MediaServerFailure::class.java) {
+                        WebVideoBrowserResourceReader.read(URI(origin.url + "/file"), emptyMap(), prefix, http) {}
+                    }
+                    assertEquals(status, failure.httpStatus)
+                    assertEquals(if (prefix && status == 416) 2 else 1, requests)
+                }
+            }
+        }
+    }
+
     @Test fun tailMp4UsesExactRangesAndRejectsChangedFileIdentity() {
         val ftyp = ByteBuffer.allocate(24).putInt(24).put("ftypisom0000isom0000".toByteArray()).array()
         val media = ByteBuffer.allocate(SphericalVideoMetadata.PREFIX_LIMIT + 8).putInt(SphericalVideoMetadata.PREFIX_LIMIT + 8).put("mdat".toByteArray()).array()

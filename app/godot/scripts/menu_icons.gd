@@ -168,6 +168,7 @@ const PATHS := {
 	"grid": '<g fill="white" fill-opacity=".25"><rect x="3" y="3" width="7" height="7" rx="2.2"/><rect x="14" y="3" width="7" height="7" rx="2.2"/><rect x="3" y="14" width="7" height="7" rx="2.2"/><rect x="14" y="14" width="7" height="7" rx="2.2"/></g>',
 	"plus": '<path d="M5 12H19M12 5V19"/>',
 	"play": '<path d="M7 5.5Q7 3.5 9 4.5L20 11Q21.5 12 20 13L9 19.5Q7 20.5 7 18.5Z" fill="white" stroke="none"/>',
+	"play_back": '<g transform="translate(24 0) scale(-1 1)"><path d="M7 5.5Q7 3.5 9 4.5L20 11Q21.5 12 20 13L9 19.5Q7 20.5 7 18.5Z" fill="white" stroke="none"/></g>',
 	"pause": '<g fill="white" stroke="none"><rect x="5.5" y="4" width="5" height="16" rx="1.8"/><rect x="13.5" y="4" width="5" height="16" rx="1.8"/></g>',
 	"previous_video": '<g transform="translate(24 0) scale(-1 1)"><path d="M18.5 5.8V18.2" stroke-width="2.6"/><path d="M5 6.4Q5 4.5 6.6 5.4L15.5 11Q17 12 15.5 13L6.6 18.6Q5 19.5 5 17.6Z" fill="white" stroke="none"/></g>',
 	"next_video": '<path d="M18.5 5.8V18.2" stroke-width="2.6"/><path d="M5 6.4Q5 4.5 6.6 5.4L15.5 11Q17 12 15.5 13L6.6 18.6Q5 19.5 5 17.6Z" fill="white" stroke="none"/>',

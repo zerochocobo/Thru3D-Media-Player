@@ -8,6 +8,39 @@ import org.junit.rules.TemporaryFolder
 class PcTrailTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun streamAudioSeparatesMissingPacketsSilenceAndFailedOutput() {
+        val dir = folder.root
+        val history = PcTrail { true }
+        val trace = history.begin(dir, 5, "start")!!
+        fun sample(ms: Long, bytes: Int, decoded: Int, nonzero: Int, written: Int, failures: Int = 0) {
+            val stats = IntArray(17)
+            stats[2] = written
+            stats[11] = bytes
+            stats[13] = decoded
+            stats[14] = nonzero
+            stats[15] = failures
+            stats[16] = if (failures == 0) 0 else -899
+            trace.audio(stats, ms)
+        }
+        trace.audio(IntArray(13), 0)
+        sample(0, Int.MAX_VALUE, 0, 0, 0)
+        sample(100, Int.MAX_VALUE, 0, 0, 0)
+        sample(3000, Int.MAX_VALUE, 0, 0, 0)
+        sample(6000, Int.MIN_VALUE, 0, 0, 0)
+        sample(9000, 1, 1, 0, 1)
+        sample(12000, 2, 2, 1, 1, 1)
+        sample(15000, 3, 3, 2, 2, 1)
+        sample(18000, 4, 4, 3, 3, 1)
+        sample(21000, 5, 5, 4, 4, 2)
+        trace.checkpoint(dir)
+        val audio = PcTrail { true }.section(dir).lines().filter { "audio state=" in it }
+        assertEquals(listOf("no_data","no_decode","silent","no_write","writing","writing"),
+            audio.map { it.substringAfter("state=").substringBefore(' ') })
+        assertTrue("bytes=1 " in audio[1])
+        assertTrue("written=0 failures=1 last_error=-899" in audio[3])
+        assertTrue("written=1 failures=2" in audio.last())
+    }
+
     @Test fun inFlightAndFinishedRequestsSurviveLogcatRotation() {
         val dir = folder.root
         val history = PcTrail { true }

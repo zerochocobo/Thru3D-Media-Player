@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian','com.wapok.thru3d.zoomtest')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian','com.wapok.thru3d.zoomtest','com.wapok.thru3d.picowindow')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -99,6 +99,7 @@ $secondUiTest = $DebugApplicationId -eq 'com.wapok.thru3d.secondui'
 $hybridTest = $DebugApplicationId -eq 'com.wapok.thru3d.hybrid'
 $gaussianTest = $DebugApplicationId -eq 'com.wapok.thru3d.gaussian'
 $zoomTest = $DebugApplicationId -eq 'com.wapok.thru3d.zoomtest'
+$picoWindowTest = $DebugApplicationId -eq 'com.wapok.thru3d.picowindow'
 if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
@@ -107,8 +108,9 @@ if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest
     if ($gaussianTest) { $applicationName = 'Thru3D Gaussian Test' }
     if ($zoomTest) { $applicationName = 'Thru3D Zoom Test' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
-    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
+    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator and window test application ids are limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
+    if ($picoWindowTest) { $applicationName = 'Thru3D Window Test' }
 }
 if ($probeVerification) {
     $applicationId = $DebugApplicationId
@@ -194,6 +196,9 @@ if ($XrVendor -eq 'Pico' -and $BuildType -eq 'Release' -and -not $customApkName)
 if ($hybridTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-hybrid-debug-${releaseStamp}.apk"
 }
+if ($picoWindowTest -and -not $customApkName) {
+    $ApkName = "Thru3D-PICO-$appVersion-vc$expectedVersionCode-window-debug-${releaseStamp}.apk"
+}
 if ($gaussianTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-gaussian-debug-${releaseStamp}.apk"
 }
@@ -245,7 +250,7 @@ if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
         $packagePresets = $packagePresets.Replace('custom_features="quest"', 'custom_features="quest,gaussian_bench"')
         if (-not $packagePresets.Contains('quest,gaussian_bench')) { throw 'Quest Gaussian test feature missing.' }
     }
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest -or $picoWindowTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -288,7 +293,7 @@ if ($UsePreparedModelAssets) {
 & python "$workspace\tools\environment\prepare_pc_stream.py"
 if ($LASTEXITCODE -ne 0) { throw 'PC streaming dependency check failed.' }
 & "$workspace\tools\environment\Prepare-Narration.ps1"
-& "$workspace\tools\environment\Prepare-NarrationModels.ps1"
+& "$workspace\tools\environment\Prepare-VoiceVadModel.ps1"
 & "$workspace\tools\environment\Prepare-Listening.ps1"
 & "$workspace\tools\environment\Prepare-WebVideo.ps1"
 & "$workspace\tools\environment\Prepare-WebBrowserToolchain.ps1" -ToolRoot $ToolRoot
@@ -313,6 +318,15 @@ $ErrorActionPreference = 'Continue'
 & "$workspace\android\gradlew.bat" -p "$workspace\android" "-PgodotAarPath=$godotApi" "-PincludeDiagnostics=$($IncludeDiagnostics.IsPresent.ToString().ToLowerInvariant())" "-PrvmDistillCandidate=$RvmDistillCandidate" "-PdouyinPlaybackLog=$($DouyinPlaybackLog.IsPresent.ToString().ToLowerInvariant())" @pluginTasks $(if ($SkipUnitTests) { @() } else { @(':player-plugin:testDebugUnitTest', ':web-browser:testDebugUnitTest') }) --console=plain 2>&1 | Out-File (Join-Path $logDirectory 'plugin-build.log') -Encoding utf8
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'Android plugin build failed; inspect build/output/logs/plugin-build.log.' }
+if ($XrVendor -eq 'Pico') {
+    # The 3D picture of the window on PICO OS 6.
+    $picoWindowRepo = Join-Path $workspace 'build/pico-window-maven'
+    $ErrorActionPreference = 'Continue'
+    & "$workspace\android\gradlew.bat" -p "$workspace\android\pico-window" --project-cache-dir "$picoWindowRepo/cache" "-PpicoWindowMaven=$($picoWindowRepo.Replace('\','/'))" publishReleasePublicationToWindowRepository 2>&1 | Out-File (Join-Path $logDirectory 'pico-window-build.log') -Encoding utf8
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -ne 0) { throw 'PICO 3D window library build failed; inspect build/output/logs/pico-window-build.log.' }
+    $env:THRU3D_PICO_WINDOW_MAVEN = ([Uri]$picoWindowRepo).AbsoluteUri
+}
 $pluginDirectory = Join-Path $projectDirectory 'addons\quest_player\bin'
 if ($XrVendor -eq 'OpenXR') {
     & "$workspace/.venv/Scripts/python.exe" "$PSScriptRoot/environment/prepare_yvr_openxr.py" --aar "$pluginDirectory/yvr-openxr.aar"
@@ -451,8 +465,14 @@ if ($applicationLabels.Count -eq 0 -or @($applicationLabels | Where-Object { $_.
     throw "APK application display name differs from $applicationName."
 }
 $manifestText = Get-Content (Join-Path $logDirectory 'apk-manifest.txt') -Raw
-foreach ($feature in @('org.vrpassthroughplayer.plugin.QuestPanelActivity','org.godotengine.plugin.v2.QuestHybrid','com.oculus.intent.category.2D')) {
-    if ($manifestText.Contains($feature) -ne $hybridTest) { throw "Unexpected hybrid window manifest state for $feature." }
+foreach ($feature in @('org.vrpassthroughplayer.plugin.QuestPanelActivity','org.godotengine.plugin.v2.QuestHybrid')) {
+    if ($manifestText.Contains($feature) -ne ($XrVendor -in @('Quest','Pico'))) { throw "Unexpected hybrid window manifest state for $feature." }
+}
+if ($manifestText.Contains('com.oculus.intent.category.2D') -ne ($XrVendor -eq 'Quest')) { throw 'Unexpected Quest window category.' }
+# PICO OS 5 shows an activity as a window, and spares the player behind it, only with this mark.
+if ([regex]::IsMatch($manifestText, 'pvr\.app\.type[^\n]*\n[^\n]*="2d"') -ne ($XrVendor -eq 'Pico')) { throw 'Unexpected PICO 2D window declaration.' }
+foreach ($feature in @('org.vrpassthroughplayer.window.SpaceWindow','pico.spatial.windowcontainer.id')) {
+    if ($manifestText.Contains($feature) -ne ($XrVendor -eq 'Pico')) { throw "Unexpected PICO 3D window declaration: $feature." }
 }
 & "$PSScriptRoot/Assert-ExternalPlaybackPackaged.ps1" -ManifestText $manifestText
 if ($manifestText -notmatch ('(?m)^\s*A: package="' + [regex]::Escape($applicationId) + '"')) {
@@ -515,8 +535,8 @@ $headFeatureIndex = $headFeature[0].LineNumber - 1
 $headFeatureBlock = $manifestLines[$headFeatureIndex..($headFeatureIndex + 3)] -join "`n"
 if ($headFeatureBlock -notmatch 'android:required[^\r\n]*=true') { throw 'Immersive APK must require 6DoF headtracking hardware.' }
 $vendorManifest = @(switch ($XrVendor) {
-    'Pico' { @('handtracking', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code', 'com.picovr.permission.HAND_TRACKING', 'com.picovr.permission.EYE_TRACKING') }
-    'Quest' { @('com.oculus.feature.PASSTHROUGH', 'com.oculus.permission.HAND_TRACKING', 'oculus.software.handtracking') }
+    'Pico' { @('handtracking', 'pvr.app.splash', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code', 'com.picovr.permission.HAND_TRACKING', 'com.picovr.permission.EYE_TRACKING') }
+    'Quest' { @('com.oculus.ossplash', 'com.oculus.feature.PASSTHROUGH', 'com.oculus.permission.HAND_TRACKING', 'oculus.software.handtracking') }
     'OpenXR' { @('qiyu-sdk-flag', 'wave.feature.handtracking', 'com.htc.intent.category.VRAPP') }
 })
 foreach ($expected in (@('org.vrpassthroughplayer.plugin.QuestPlayerPlugin','org.khronos.openxr.intent.category.IMMERSIVE_HMD', $applicationId) + $vendorManifest)) {
@@ -532,6 +552,8 @@ if ($XrVendor -eq 'Pico') {
 }
 if ($XrVendor -ne 'Pico' -and $manifestText.Contains('com.picovr.permission.HAND_TRACKING')) { throw "$XrVendor APK contains PICO hand tracking configuration." }
 if ($XrVendor -eq 'Quest' -and $manifestText.Contains('pvr.app.type')) { throw 'Quest APK contains PICO VR configuration.' }
+if ($XrVendor -ne 'Pico' -and $manifestText.Contains('pvr.app.splash')) { throw "$XrVendor APK contains the PICO launch picture setting." }
+if ($XrVendor -ne 'Quest' -and $manifestText.Contains('com.oculus.ossplash')) { throw "$XrVendor APK contains the Meta launch picture setting." }
 if ($XrVendor -ne 'OpenXR' -and $manifestText.Contains('qiyu-sdk-flag')) { throw "$XrVendor APK contains QIYU VR configuration." }
 if ($XrVendor -ne 'OpenXR' -and ($manifestText.Contains('wave.feature.') -or $manifestText.Contains('com.htc.intent.category.VRAPP'))) { throw "$XrVendor APK contains HTC VIVE Wave configuration." }
 if (($XrVendor -in @('Pico','OpenXR')) -ne $manifestText.Contains('android.permission.CAMERA')) { throw "$XrVendor APK has an incorrect CAMERA declaration (PICO and OpenXR only)." }
@@ -585,6 +607,11 @@ try {
     if ($BuildType -eq 'Release' -and $coWatchLibrary) { throw 'Release APK must not carry the co-watch WebRTC library.' }
     if ($BuildType -ne 'Release' -and (Test-Path -LiteralPath (Join-Path $workspace 'app/godot/addons/webrtc_native/webrtc_native.gdextension')) -and -not $coWatchLibrary) { throw 'Debug APK is missing the co-watch WebRTC library.' }
     & "$PSScriptRoot/Assert-ImagePackaged.ps1" -ArchivePath $apkPath
+    # The system shows this picture from launch until the first frame.
+    foreach ($splash in @{ Quest = 'assets/vr_splash.png'; Pico = 'assets/pico_splash.png' }.GetEnumerator()) {
+        $entry = $apkArchive.GetEntry($splash.Value)
+        if (($null -ne $entry -and $entry.Length -gt 0) -ne ($XrVendor -eq $splash.Key)) { throw "$XrVendor APK has an incorrect launch picture: $($splash.Value)" }
+    }
     if (-not $apkArchive.GetEntry('assets/p115rsacipher/LICENSE')) { throw 'APK is missing the MIT 115 cipher license.' }
     $accountLicenses = Get-Content (Join-Path $workspace 'app/godot/i18n/licenses.json') -Raw | ConvertFrom-Json
     if (-not $apkArchive.GetEntry('assets/licenses.json')) { throw 'APK is missing the global About license index.' }
@@ -711,14 +738,15 @@ try {
     $photoFastManifest = Get-Content (Join-Path $workspace 'models/manifest/zipdepth_photo.json') -Raw | ConvertFrom-Json
     if ($photoFastManifest.width -ne 512 -or $photoFastManifest.height -ne 512 -or $photoFastManifest.usage -ne 'photo' -or $photoFastManifest.mnn_file -ne 'photo_fast.mnn') { throw 'Fast photo depth model profile differs.' }
     $requiredModels += ,@('depth-mnn/photo_fast.mnn', $photoFastManifest.mnn_sha256)
-    # 360 panorama 3D: DA360 Small, 8-bit weights, the whole 2:1 picture at 1036x518 (OpenCL headsets).
+    # 360 panorama 3D: DA360 Small, 8-bit weights, the whole 2:1 picture at 1036x518. Downloads, one graph for
+    # OpenCL headsets and one for Vulkan ones (Quest 2: 2D attention and spelt-out LayerNorm keep it on the GPU).
     $panoramaManifest = Get-Content (Join-Path $workspace 'models/manifest/da360_panorama.json') -Raw | ConvertFrom-Json
     if ($panoramaManifest.width -ne 1036 -or $panoramaManifest.height -ne 518 -or $panoramaManifest.usage -ne 'panorama' -or $panoramaManifest.mnn_file -ne 'pano_depth.mnn') { throw 'Panorama depth model profile differs.' }
-    $requiredModels += ,@('depth-mnn/pano_depth.mnn', $panoramaManifest.mnn_sha256)
-    # The same network for Vulkan headsets (Quest 2): 2D attention and spelt-out LayerNorm keep it on the GPU.
     $panoramaVulkanManifest = Get-Content (Join-Path $workspace 'models/manifest/da360_panorama_vulkan.json') -Raw | ConvertFrom-Json
     if ($panoramaVulkanManifest.width -ne 1036 -or $panoramaVulkanManifest.height -ne 518 -or $panoramaVulkanManifest.usage -ne 'panorama_vulkan' -or $panoramaVulkanManifest.mnn_file -ne 'pano_depth_vulkan.mnn') { throw 'Vulkan panorama depth model profile differs.' }
-    $requiredModels += ,@('depth-mnn/pano_depth_vulkan.mnn', $panoramaVulkanManifest.mnn_sha256)
+    $panoramaDownloads = Get-Content (Join-Path $workspace 'app/godot/i18n/panorama_models.json') -Raw | ConvertFrom-Json
+    if ($panoramaDownloads.opencl.sha256 -ne $panoramaManifest.mnn_sha256 -or $panoramaDownloads.vulkan.sha256 -ne $panoramaVulkanManifest.mnn_sha256 -or -not $apkArchive.GetEntry('assets/panorama_models.json')) { throw 'Panorama depth downloads differ from their manifests.' }
+    if ($apkArchive.Entries.FullName -match '(^|/)pano[_-]depth[^/]*\.mnn$') { throw 'The panorama depth model is a download and must stay outside the package.' }
     # The single-frame matting net of the "Matting model" setting, in every build.
     $matteLiteManifest = Get-Content (Join-Path $workspace 'models/manifest/matte_lite.json') -Raw | ConvertFrom-Json
     $requiredModels += ,@($matteLiteManifest.asset, $matteLiteManifest.mnn_sha256)
@@ -750,6 +778,8 @@ try {
     # Every build ships the private beach; the gate fails a package without it.
     & "$PSScriptRoot\Assert-CinemaPackaged.ps1" -ArchivePath $apkPath
     & "$PSScriptRoot\Assert-PrivateBeachPackaged.ps1" -ArchivePath $apkPath
+    # What the size is made of, and a warning when it nears what the Meta store accepts.
+    & (Join-Path $workspace '.venv/Scripts/python.exe') -B (Join-Path $PSScriptRoot 'report_apk_size.py') $apkPath
     $rvmLibrary = Join-Path $nativeEvidenceDirectory 'libquest_rvm.so'
     [IO.Compression.ZipFileExtensions]::ExtractToFile($nativeEntry, $rvmLibrary, $true)
 } finally { $apkArchive.Dispose() }
@@ -846,8 +876,8 @@ $narrationBundle = Get-Content (Join-Path $workspace 'third_party/narration/mode
 $voiceEncoderBundle = Get-Content (Join-Path $workspace 'third_party/narration/clone_model.json') -Raw | ConvertFrom-Json
 $voiceVadBundle = Get-Content (Join-Path $workspace 'third_party/narration/vad_model.json') -Raw | ConvertFrom-Json
 $buildManifest = [ordered]@{
-    subtitle_narration = @{ enabled = $true; model_id = $narrationBundle.id; model_files = @($narrationBundle.files.PSObject.Properties).Count; model_bytes = ($narrationBundle.files.PSObject.Properties.Value.bytes | Measure-Object -Sum).Sum; bundled = $true }
-    voice_reference_encoder = @{ enabled = $true; model_id = $voiceEncoderBundle.id; model_files = @($voiceEncoderBundle.files.PSObject.Properties).Count; model_bytes = ($voiceEncoderBundle.files.PSObject.Properties.Value.bytes | Measure-Object -Sum).Sum; process = ':voice_clone'; bundled = $true }
+    subtitle_narration = @{ enabled = $true; model_id = $narrationBundle.id; model_files = @($narrationBundle.files.PSObject.Properties).Count; model_bytes = ($narrationBundle.files.PSObject.Properties.Value.bytes | Measure-Object -Sum).Sum; bundled = $false }
+    voice_reference_encoder = @{ enabled = $true; model_id = $voiceEncoderBundle.id; model_files = @($voiceEncoderBundle.files.PSObject.Properties).Count; model_bytes = ($voiceEncoderBundle.files.PSObject.Properties.Value.bytes | Measure-Object -Sum).Sum; process = ':voice_clone'; bundled = $false }
     voice_activity_detector = @{ enabled = $true; model_id = $voiceVadBundle.id; model_files = @($voiceVadBundle.files.PSObject.Properties).Count; model_bytes = ($voiceVadBundle.files.PSObject.Properties.Value.bytes | Measure-Object -Sum).Sum; bundled = $true }
     schema_version = 1
     built_utc = [DateTime]::UtcNow.ToString('o')
@@ -991,6 +1021,7 @@ Write-Output "SHA256: $($buildManifest.apk_sha256)"
     if ($DouyinPlaybackLog) {
         Remove-Item Env:THRU3D_PROBE_MAVEN,Env:THRU3D_PROBE_COORDINATE -ErrorAction SilentlyContinue
     }
+    Remove-Item Env:THRU3D_PICO_WINDOW_MAVEN -ErrorAction SilentlyContinue
     if ($null -ne $originalAndroidBuildScript) {
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($androidBuildScript)) -eq [Convert]::ToBase64String($uncompressedAndroidBuildScript)) {
             [IO.File]::WriteAllBytes($androidBuildScript, $originalAndroidBuildScript)

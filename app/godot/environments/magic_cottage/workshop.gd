@@ -37,11 +37,12 @@ const ARCH := Vector3(0,2.325,-4.97)
 const SOIL := Vector3(4.05,1.523,-3.64)
 const Vessels = preload("keepsakes/vessels.gd")
 const BROTH := Vector3(4.24,1.09,-.94)
-const SEAT := Vector3(0,1.15,1.82)
+const Seat := preload("res://environments/magic_cottage/seat.gd")
+const SEAT := Seat.SEAT
 ## The floating seat (scene settings): the room sinks under the sitter and the settle stays with
 ## them, so the eyes rise the same in every style. Up to about a standing eye height; every room
 ## keeps its roof clear of the raised head (tools/magic_cottage/seat_headroom.gd checks them).
-const LIFT_MAX := .6
+const LIFT_MAX := Seat.LIFT_MAX
 ## Shelf book -> the book it opens. The third shelf volume carries the recipes; the old
 ## recipe book on the top shelf is retired, and the empty film journal with it.
 const BOOKS := {"Atlas":"Atlas","Herbal":"Herbal","Journal":"Recipe"}

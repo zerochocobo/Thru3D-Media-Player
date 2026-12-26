@@ -63,6 +63,9 @@ internal class MediaServerPlaybackReporter(
         schedule()
     }
 
+    /** For a viewing that is not the immersive player's: newer than all before it, older than that player's next. */
+    @Synchronized fun nextToken() = (lastToken + 1).toString()
+
     @Synchronized fun observe(token: String, account: MediaServerAccount, context: MediaServerPlaybackContext, state: MediaServerPlaybackState) {
         val sequence = token.toLongOrNull()?.takeIf { it > 0 } ?: return
         if (closed || token == retiredToken || account.provider !in setOf("emby", "jellyfin")) return

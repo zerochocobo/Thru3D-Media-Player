@@ -136,6 +136,8 @@ internal object DlnaClient {
      * do not handle it see the usual count failure; playback may confirm the object in a known parent.
      */
     class EmptyMetadataResponse : IllegalStateException("DLNA server unavailable")
+    /** The server answered the question about one item with an error (XF423SD8: UPnP 600), though it lists the item. */
+    class RefusedMetadataResponse : java.io.FileNotFoundException("DLNA item unavailable")
 
     /** Counts from the response before filtering, and from the rows used by the player. */
     class BrowseDiagnostics(private val targetId: String? = null) {
@@ -279,6 +281,7 @@ internal object DlnaClient {
             // UPnP reports every action error as HTTP 500 with the code in a SOAP fault. Only the
             // code is kept; the input stream below still fails exactly as before.
             if (diagnostics != null && status >= 400) diagnostics.upnpError = upnpErrorCode(connection)
+            if (metadata && status >= 400) throw RefusedMetadataResponse()
             val response = connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)

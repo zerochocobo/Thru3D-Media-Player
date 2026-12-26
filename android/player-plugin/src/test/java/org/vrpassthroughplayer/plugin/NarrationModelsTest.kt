@@ -21,6 +21,15 @@ class NarrationModelsTest {
         }
         assertEquals(1,opened);assertEquals((bytes.size*2).toLong(),verified)
     }
+    @Test fun downloadedModelsAreCheckedAndDamagedOnesDropped() {
+        val root=temporary.newFolder("downloaded");val file=root.resolve("model/weights.data")
+        fun problem()=runCatching {NarrationModels.downloaded(root,manifest(),{true},{})}.exceptionOrNull()?.message
+        assertEquals("model_missing",problem())
+        file.parentFile!!.mkdirs();file.writeBytes(ByteArray(bytes.size){42})
+        assertEquals("model_missing",problem());assertFalse(file.exists());assertEquals(0,file.parentFile!!.list()!!.size)
+        file.writeBytes(bytes)
+        assertNull(problem());assertArrayEquals(bytes,file.readBytes())
+    }
     @Test fun corruptExistingPayloadIsReplacedOnlyAfterBundledDigestMatches() {
         val root=temporary.newFolder("repair");val file=root.resolve("model/weights.data");file.parentFile!!.mkdirs()
         val old=ByteArray(bytes.size){42};file.writeBytes(old)

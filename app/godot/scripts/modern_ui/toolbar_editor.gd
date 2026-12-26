@@ -17,7 +17,7 @@ const MORE_X := 0.426
 const RECENT_X := 0.522
 const ICON_WIDTH := 0.086
 ## Any flatter and the layers take it for a bar, whose layer is less sharp than a panel's.
-const BOARD := Vector2(1.42, 0.91)
+const BOARD := Vector2(1.42, 1.022)
 const PHOTO_BOARD := Vector2(1.25, 0.82)
 ## The first places of the image bar, taken by the photo layout (preferences.gd).
 const LAYOUT_PLACES := 2
@@ -26,13 +26,13 @@ const EDGE := 0.025
 const FIRST := 0.242
 const PITCH := Vector2(0.1745, 0.112)
 const TILE := Vector2(0.1645, 0.104)
-## Centre of a cast request above the board, clear of its top edge.
-const CAST_Y := 0.57
 var draft: Array = []
 var selected := -1
 var photo := false
 
 func board() -> Vector2: return PHOTO_BOARD if photo else BOARD
+## Centre of a cast request above the board, clear of its top edge.
+func cast_y() -> float: return 0.57 if photo else 0.626
 func actions() -> Dictionary: return Prefs.PHOTO_ACTIONS if photo else Prefs.ACTIONS
 func groups() -> Array: return Prefs.PHOTO_GROUPS if photo else Prefs.GROUPS
 func places() -> Array: return SLOT_X.slice(LAYOUT_PLACES) if photo else SLOT_X

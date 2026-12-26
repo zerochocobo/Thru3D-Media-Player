@@ -171,6 +171,7 @@ const ChoiceFields := preload("res://scripts/choice_fields.gd")
 var choices := ChoiceFields.new(self)
 var theme_editor := preload("res://scripts/theme_editor.gd").new(self)
 const VoiceManagerPanel := preload("res://scripts/narration_clone_panel.gd")
+const NarrationModels := preload("res://scripts/narration_models.gd")
 var voice_manager := VoiceManagerPanel.new(self)
 var subtitle_queue_open := false
 var _subtitle_queue_poll := 0
@@ -211,6 +212,7 @@ const SETTING_PAGES := {
 	"output": [VIDEO_TAB, "Picture quality and performance"], "depth": [VIDEO_TAB, "2D to 3D"],
 	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
 	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
+	"speech": [VIDEO_TAB, "Speech language"], "voices": [VIDEO_TAB, "Narration models"],
 	"builds": [ABOUT_TAB, "Latest development builds"], "credits": [ABOUT_TAB, "Credits"],
 	"licenses": [ABOUT_TAB, "Open source licenses"]}
 var settings_page := ""
@@ -297,6 +299,8 @@ const USB_RECONNECT := "USB drive changed; open it again from Local files"
 const USB_BUSY_EJECT := "USB device is in use; eject it in system settings, then retry"
 var view_mode := "grid"
 var _position_to_restore := {}
+## Set while closing a film reopens the list: it is already at the file that was playing.
+var returning_from_playback := false
 var _return_uri := ""
 var _cloud_requested_position := {}
 ## File content shares one grid/list preference; settings and entry pages keep their own layout.
@@ -632,14 +636,17 @@ func toggle() -> void:
 		set_compact(compact, true)
 	else:
 		_browse_return_restore = false
-		var anchor := (_position_to_restore.duplicate(true) if not _position_to_restore.is_empty() else capture_position()) if restore_directory_position or compact else {}
-		var scoped := not compact and not _browse_scope().is_empty()
+		var anchor := (_position_to_restore.duplicate(true) if not _position_to_restore.is_empty() else capture_position()) if restore_directory_position or compact or returning_from_playback else {}
+		# The folder's saved place is where the first film was opened. After playing on through the
+		# next episodes it would win over the one just watched (user, 2026-12-26).
+		var scoped := not compact and not returning_from_playback and not _browse_scope().is_empty()
 		var saved: Dictionary = browse_memory.lookup(_browse_scope(), _browse_network()) if scoped and restore_directory_position else {}
 		if scoped: anchor = saved.get("position", {}) if section == Section.CLOUD and not archives.browsing else saved
 		var recent_page := _recent_page
 		visible = true; _reset_navigation(); _recent_page = recent_page; _position_to_restore = anchor; refresh()
 		if not archives.browsing and scoped and section == Section.CLOUD and platform and cloud_pagination.mode == "paged" and int(saved.get("page", 0)) != _cloud_page:
 			_load_cloud(); refresh()
+		if returning_from_playback: _browse_activity()
 
 func dismiss() -> void:
 	_editor_revealed = false
@@ -907,6 +914,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 	if network_settings.choose(key, value): return
 	if translation_settings.choose(key, value): return
 	setting_changed.emit(key, value)
+	if key.begins_with("listening_") and section == Section.TOOLBOX and speech_page(): translation_settings.home.speech_chosen()
 
 func _ready() -> void:
 	super()
@@ -1809,7 +1817,7 @@ func _visible_media_row(row: Dictionary) -> bool:
 	if subtitle_picker_mode: return SubtitleSources.supported(str(row.get("title", "")))
 	if audio_import_mode: return str(row.get("uri", "")).is_empty() or not directory_music.import_file(row).is_empty()
 	if voice_picker_mode: return _voice_sample_source(row)
-	if kind == "book" and not preload("res://scripts/book_reader.gd").offered(): return false
+	if kind == "book" and not preload("res://scripts/book_files.gd").offered(): return false
 	if section in [Section.SETTINGS, Section.MEDIA_SERVER]: return true
 	match media_filter:
 		1: return kind == "video"
@@ -2937,7 +2945,7 @@ func _rebuild_rows() -> void:
 			var entries := _local_entries
 			if experience_open():
 				_local_stack.back().title = experience.title(I18n.language)
-				entries = experience.entries(I18n.language, preload("res://scripts/book_reader.gd").offered())
+				entries = experience.entries(I18n.language, preload("res://scripts/book_files.gd").offered())
 				if entries.is_empty() or entries.any(func(e): return not e.enabled): status = "File unavailable; select it again"
 			if local_library.page():
 				rows.assign(local_library.rows())
@@ -2998,6 +3006,7 @@ func _rebuild_rows() -> void:
 				rows.append(_page_link("listening"))
 				if settings.get("voice_manager", {}).get("narration_clone_supported", false):
 					rows.append({"title": I18n.t("Subtitle narration"), "detail": I18n.t("My cloned voices"), "icon": "next", "voice_manager": true})
+				if not settings.get("voice_manager", {}).get("narration_models", {}).is_empty(): rows.append(_page_link("voices"))
 			elif tab == GENERAL_TAB:
 				var languages: Array = []
 				for value in I18n.choices(): languages.append({"value": value, "label": I18n.choice_name(value)})
@@ -3327,7 +3336,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.enabled = entry.enabled
 	if archives.named(str(entry.get("uri", "")), str(entry.title)):
 		row.kind = "pdf" if preload("res://scripts/pdf_pages.gd").named(str(entry.get("uri", "")), str(entry.title)) else "archive"; row.icon = "folder"
-	if entry.get("kind", "") == "book" or preload("res://scripts/book_reader.gd").named(str(entry.get("uri", "")), str(entry.title)):
+	if entry.get("kind", "") == "book" or preload("res://scripts/book_files.gd").named(str(entry.get("uri", "")), str(entry.title)):
 		row.kind = "book"; row.icon = "book"
 	if entry.get("kind", "") == "audio" or AudioCatalog.supported(str(entry.title)):
 		row.kind = "audio"; row.icon = "music"
@@ -3711,7 +3720,7 @@ func _activate(target: int) -> void:
 		if image_picker_mode or voice_picker_mode: return
 		if target == FILTER_BASE + MODEL_FILTER and not _model_filter_available(): return
 		if target == FILTER_BASE + FOLDER_FILTER and not _favorite_folder_filter(): return
-		if target == FILTER_BASE + BOOK_FILTER and not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): return
+		if target == FILTER_BASE + BOOK_FILTER and not directory_music.directory() and not preload("res://scripts/book_files.gd").offered(): return
 		_change_media_filter(target - FILTER_BASE)
 	elif _row_target(target):
 		var index := _row_index(target - ROW_BASE)
@@ -4863,7 +4872,7 @@ func _draw() -> void:
 		var filters := [0, FOLDER_FILTER, 1, 2, BOOK_FILTER] if _favorite_folder_filter() else [0, 1, 2, BOOK_FILTER]
 		# Folders list their songs; the favourites keep songs too.
 		if directory_music.directory() or _favorite_folder_filter(): filters.insert(filters.find(BOOK_FILTER), MUSIC_FILTER)
-		if not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): filters.erase(BOOK_FILTER)
+		if not directory_music.directory() and not preload("res://scripts/book_files.gd").offered(): filters.erase(BOOK_FILTER)
 		if _model_filter_available(): filters.append(MODEL_FILTER)
 		# File types are icons with tooltips (a row of captions ran long in every language); All keeps its word.
 		for position in filters.size():
@@ -4991,8 +5000,29 @@ func _header_title() -> String:
 func _subtitle_home() -> bool:
 	return section == Section.TOOLBOX and translation_settings.opened and translation_settings.page == "home" and not archives.browsing
 
+## The page of speech languages and their downloads, under Settings or the subtitle tool.
+func speech_page() -> bool:
+	if archives.browsing: return false
+	return settings_page == "speech" if section == Section.SETTINGS else section == Section.TOOLBOX and translation_settings.opened and translation_settings.page == "source"
+
+func _draw_speech() -> void:
+	choices.begin("speech")
+	var state: Dictionary = settings_provider.call().get("subtitle_defaults", {}) if settings_provider.is_valid() else {}
+	preload("res://scripts/modern_ui/speech_picker.gd").draw(self, _row_x() - _row_width() * 0.5, _row_x() + _row_width() * 0.5, 0.36, state.get("listening_speech", {}))
+
+## The reading voice's downloads, one under the other.
+func _draw_voices() -> void:
+	choices.begin("voices")
+	var known: Dictionary = settings_provider.call().get("voice_manager", {}).get("narration_models", {}) if settings_provider.is_valid() else {}
+	var y := 0.36
+	for code in known:
+		preload("res://scripts/modern_ui/download_card.gd").draw(self, Rect2(_row_x() - _row_width() * 0.5, y - 0.1, _row_width(), 0.1), known[code], NarrationModels.KEY)
+		y -= 0.115
+
 func _draw_rows() -> void:
+	if section == Section.SETTINGS and settings_page == "voices" and not archives.browsing: _draw_voices(); return
 	if local_library.listing(): server_browser.prune_home_waits()
+	if speech_page(): _draw_speech(); return
 	if _subtitle_home(): translation_settings.home.draw(); return
 	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.draw(): return
 	if cloud_error.opened: cloud_error.draw_rows(); return
@@ -5384,8 +5414,11 @@ func _return_to_settings_place(place: Dictionary) -> void:
 	scroll = clampf(float(place.scroll), 0.0, _max_scroll())
 
 func _leave_settings_page() -> void:
-	if settings_page == "report": system_text_input.cancel("diagnostic_note")
+	var left := settings_page
+	if left == "report": system_text_input.cancel("diagnostic_note")
 	settings_page = ""; _settings_from = {}; _confirm = ""
+	if left == "speech": setting_changed.emit("listening_model", "dismiss") # Looking at a language ends with its page.
+	if left == "voices": setting_changed.emit(NarrationModels.KEY, "dismiss")
 
 func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 	match page:
@@ -5405,6 +5438,7 @@ func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 		"placement": return [_section_row("VR subtitle position")] + _subtitle_group_rows(settings, "vr") \
 			+ [_section_row("3D subtitles")] + _subtitle_group_rows(settings, "stereo")
 		"listening": return _subtitle_group_rows(settings, "listening")
+		"speech", "voices": return [{"title": "", "speech": true, "enabled": false}] # Drawn by _draw_speech and _draw_voices.
 		"builds": return _build_rows()
 		"credits", "licenses": return _license_rows(page)
 	return []
@@ -5827,13 +5861,7 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 	var defaults: Dictionary = settings.get("subtitle_defaults", {})
 	if group == "listening":
 		const Live := preload("res://scripts/live_interpretation.gd")
-		var backend := str(defaults.get("listening_model", Live.BUILTIN))
-		if defaults.get("listening_model_available", false):
-			result.append(_choice_row(Live.model_title(defaults), "listening_model", backend, Live.model_choices(defaults)))
-			if backend == Live.BUILTIN and defaults.get("listening_model_files", false) and defaults.get("listening_model_action", "") in ["", "failed", "remove_failed"] and not defaults.get("sense_in_use", false):
-				result.append({"title": I18n.t("Remove SenseVoice"), "icon": "trash", "setting": ["listening_model", "remove"]})
-		var source := Live.source_field(defaults)
-		result.append(_choice_row(source.title, source.key, source.value, source.choices))
+		result.append(_page_link("speech", Live.speech_label(defaults)))
 		var translation := _choice_row("Translation", "listening_target", defaults.get("listening_target", ""), [{"value": "", "label": "No translation"}] + preload("res://scripts/comic_translation_protocol.gd").target_choices())
 		translation.info = "Recognized text is sent to your own model" if Live.Service.ready() else "Recognized text is sent to Microsoft"
 		result.append(translation)
@@ -5842,11 +5870,6 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 			result.append(_choice_row(row.title, field.key, field.value, field.choices, false, field.get("hint", "")))
 		result.append(_choice_row("Pre-generate", "subtitle_task_mode", defaults.get("subtitle_task_mode", "original"), [{"value": "original", "label": "Original subtitles"}, {"value": "translated", "label": "Original and translation"}]))
 		result.append(_choice_row("Background processing", "subtitle_task_policy", defaults.get("subtitle_task_policy", "playback"), [{"value": "playback", "label": "Playback first"}, {"value": "idle", "label": "Only while idle"}]))
-		if defaults.get("listening_model_available", false) and defaults.get("listening_pack_action", "").is_empty() and defaults.get("listening_model_action", "").is_empty():
-			for code in defaults.get("listening_pack_files", []):
-				if backend == Live.BUILTIN and source.value == code: continue
-				if code in defaults.get("listening_packs_in_use", []): continue
-				result.append({"title": I18n.t("Remove") + " · Moonshine · " + Live.language_name(code), "icon":"trash", "setting":["listening_pack_remove", code]})
 		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "next", "subtitle_queue": true})
 		return result
 

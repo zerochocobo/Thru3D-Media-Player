@@ -347,7 +347,12 @@ func _run() -> void:
 	video._update_layer()
 	check(layer.hidden == 2 and layer.shown == 0 and host.calls.size() == before_park, "Parked: no frame brings the layer back or reopens the file")
 	video.video_layer = null; video._layer_session = false; video.parked = false
-	video.park(); video.unpark(5000, true)
+	video.server_playback.begin("medialib://server/scene/7")
+	video.reverse.active = true
+	video.park()
+	check(video.server_playback.token.is_empty(), "Parked: the server is told the viewing here is over")
+	check(not video.reverse.active, "Parked: a film played backwards goes on forward elsewhere")
+	video.unpark(5000, true)
 	check(video.requested_play and host.calls.back()[1] == 5000 and host.exact, "Unparked playing, at the exact place")
 	video.park(); video.close_video()
 	check(not video.parked, "Closing ends the parking")

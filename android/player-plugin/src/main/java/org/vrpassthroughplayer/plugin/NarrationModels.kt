@@ -11,6 +11,10 @@ import java.util.UUID
 
 /** Lazily installs verified APK assets into private storage for native file access. */
 internal object NarrationModels {
+    /** Downloaded files only (Godot's model_packs.gd puts them here): checked again before every use. A
+     * damaged one is dropped, so that the menu offers the download again instead of a model that never loads. */
+    fun downloaded(directory: File, files: JSONObject, active: () -> Boolean, verified: (Long) -> Unit) =
+        ensure(directory, files, { name -> File(directory,name).delete(); error("model_missing") }, active, verified)
     fun ensure(directory: File, files: JSONObject, open: (String) -> InputStream,
                active: () -> Boolean, verified: (Long) -> Unit) {
         val root=directory.canonicalFile

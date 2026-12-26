@@ -45,6 +45,7 @@ internal class PcConnection(private val context: () -> Context?) {
     @Volatile private var current: PcHost? = null
     @Volatile private var playing = false
     @Volatile private var starting = false
+    private var streamTrace: PcTrail.Attempt? = null
     private var nativeOpen = false
     private var closed = false
     private var loaded = false
@@ -58,7 +59,9 @@ internal class PcConnection(private val context: () -> Context?) {
     @Synchronized fun poll(): String = synchronized(lock) {
         result.put("hosts", JSONArray(cards.values.toList()))
         if (playing) {
-            result.put("stats", JSONArray(PcNative.stats().toList()))
+            val stats = PcNative.stats()
+            streamTrace?.audio(stats)
+            result.put("stats", JSONArray(stats.toList()))
             result.put("gamepad", gamepad.poll(android.os.SystemClock.uptimeMillis()))
         }
         result.toString()
@@ -229,6 +232,7 @@ internal class PcConnection(private val context: () -> Context?) {
         gamepad.request(false)
         release()
         playing = false
+        streamTrace = null
         val epoch = generation.incrementAndGet()
         val old = current
         main.post { stopScan() }
@@ -327,6 +331,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 if (rc != 0) throw PcProblem("stream")
                 synchronized(this) {
                     if (generation.get() == epoch) {
+                        streamTrace = trace
                         playing = true
                         publish(epoch,"playing",data.put("running",appId))
                     }

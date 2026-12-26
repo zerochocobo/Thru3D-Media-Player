@@ -160,7 +160,16 @@ func (d *PlayerThunder) PlayerPageSized(ctx context.Context, dir model.Obj, curs
 			return nil, "", 0, errors.New("invalid thunder cursor")
 		}
 	}
-	var result FileList
+	// The pinned Thunder Files type leaves out the two fields that identify
+	// a synthetic link back to the main drive. Keep normal objects as *Files.
+	var result struct {
+		Files []struct {
+			Files
+			FolderType string `json:"folder_type"`
+			Space      string `json:"space"`
+		} `json:"files"`
+		NextPageToken string `json:"next_page_token"`
+	}
 	err := d.request(ctx, FILE_API_URL, func(r *resty.Request) {
 		r.SetQueryParams(map[string]string{
 			// The live API can return more rows than a small requested limit.
@@ -172,18 +181,27 @@ func (d *PlayerThunder) PlayerPageSized(ctx context.Context, dir model.Obj, curs
 	if err != nil {
 		return nil, "", 0, err
 	}
-	if len(result.Files) > 100 || len(result.NextPageToken) > 8192 || result.NextPageToken != "" && result.NextPageToken == position.Token {
+	if len(result.Files) > 101 || len(result.NextPageToken) > 8192 || result.NextPageToken != "" && result.NextPageToken == position.Token {
 		return nil, "", 0, errors.New("invalid thunder page")
 	}
 	rows := make([]model.Obj, 0, len(result.Files))
 	seen := map[string]bool{}
 	fingerprint := sha256.New()
 	for i := range result.Files {
-		file := &result.Files[i]
+		entry := &result.Files[i]
+		file := &entry.Files
+		// As in OpenList's thunder_browser.getFiles, a subfolder can contain
+		// DEFAULT_ROOT itself. Never count it as a child or navigate back into it.
+		if dir.GetID() != "" && entry.FolderType == "DEFAULT_ROOT" && entry.Space == "" && file.ID == "" && file.IsDir() {
+			continue
+		}
 		if !playerObjectID(file.ID, false) || seen[file.ID] {
 			return nil, "", 0, errors.New("invalid thunder file identity")
 		}
 		seen[file.ID] = true
+		if len(seen) > 100 {
+			return nil, "", 0, errors.New("invalid thunder page")
+		}
 		if !file.Trashed {
 			file.Name = playername.Safe(file.Name)
 			rows = append(rows, file)

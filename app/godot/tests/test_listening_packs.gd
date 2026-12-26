@@ -1,18 +1,90 @@
 extends "res://tests/test_live_interpretation.gd"
+## Models that come after the install: the archives, and the language and version they serve.
 const Packs := preload("res://scripts/listening_packs.gd")
+const Downloads := preload("res://scripts/model_packs.gd")
 const Tasks := preload("res://scripts/subtitle_tasks.gd")
 
 class Film extends Video:
 	var listening: RefCounted
 	var local_uri := "file:///local.webm"
 
+class Store extends Downloads:
+	func _init(folder: String, packs: Dictionary) -> void: _setup(folder, packs)
+
 func settle(item: RefCounted) -> void:
-	while item.packs.busy():
-		await process_frame
+	while item.packs.busy(): await process_frame
 	check(item.poll_download(), "Download completion notified")
+
+func wait(store: Node) -> void:
+	while store.busy(): await process_frame
+
+## Only ever this test's own folder.
+static func erase(path: String) -> void:
+	for name in DirAccess.get_directories_at(path): erase(path.path_join(name))
+	for name in DirAccess.get_files_at(path): DirAccess.remove_absolute(path.path_join(name))
+	DirAccess.remove_absolute(path)
+
+static func pack(path: String, members: Dictionary) -> void:
+	var zip := ZIPPacker.new()
+	zip.open(path)
+	for name: String in members:
+		zip.start_file(name); zip.write_file(members[name]); zip.close_file()
+	zip.close()
+
+static func describe(path: String, files: Dictionary) -> Dictionary:
+	var listed := {}
+	for name: String in files:
+		var hash := HashingContext.new()
+		hash.start(HashingContext.HASH_SHA256); hash.update(files[name])
+		listed[name] = {"bytes": files[name].size(), "sha256": hash.finish().hex_encode()}
+	return {"file": path.get_file(), "sha256": FileAccess.get_sha256(path), "bytes": FileAccess.get_size(path), "files": listed}
+
+func check_archives(dir: String) -> void:
+	var folder := dir.path_join("narration")
+	DirAccess.make_dir_recursive_absolute(folder)
+	# A member over one part, in a subfolder, beside a small one.
+	var large := PackedByteArray(); large.resize(Downloads.PART + 5); large[0] = 7; large[Downloads.PART + 4] = 9
+	var files := {"codec/large.data": large, "voice/config.json": "{}".to_utf8_buffer()}
+	var archive := folder.path_join("pack.zip")
+	pack(archive, {"LICENSE.txt": "terms".to_utf8_buffer(), "codec/large.data.part000": large.slice(0, Downloads.PART),
+		"codec/large.data.part001": large.slice(Downloads.PART), "voice/config.json": files["voice/config.json"]})
+	var spec := describe(archive, files)
+	spec.directory = "engine-1"
+	var kept := FileAccess.get_file_as_bytes(archive)
+	var store := Store.new(folder, {"voice": spec})
+	# The complete archive is local. Public builds have no default download queue target.
+	store.sites = [["example.invalid", 443, true, "/models/"]]
+	root.add_child(store)
+	check(store.view("voice").state == "missing" and store.view("voice").bytes == spec.bytes, "Not here yet")
+	DirAccess.make_dir_recursive_absolute(folder.path_join("engine-1"))
+	FileAccess.open(folder.path_join("engine-1/note.txt"), FileAccess.WRITE).store_string("mine")
+	DirAccess.make_dir_recursive_absolute(folder.path_join("voices"))
+	FileAccess.open(folder.path_join("voices/v.json"), FileAccess.WRITE).store_string("cloned")
+	check(store.start("voice") and store.view("voice").state == "loading" and not store.start("voice"), "One at a time")
+	await wait(store)
+	check(store.installed("voice") and store.view("voice").state == "ready", "Subfolders and parts are put together ")
+	check(FileAccess.get_file_as_bytes(folder.path_join("engine-1/codec/large.data")) == large, "Byte for byte")
+	check(not FileAccess.file_exists(archive) and not DirAccess.dir_exists_absolute(folder.path_join("engine-1.installing")), "Nothing left over")
+	check(store.remove("voice") and not store.has_files("voice"), "Removed")
+	check(FileAccess.file_exists(folder.path_join("engine-1/note.txt")) and FileAccess.file_exists(folder.path_join("voices/v.json"))
+		and not DirAccess.dir_exists_absolute(folder.path_join("engine-1/codec")), "What the pack did not bring stays")
+	# An archive with something more, or a path that climbs out, is refused whole.
+	for bad in ["extra", "climb"]:
+		var target := FileAccess.open(archive, FileAccess.WRITE); target.store_buffer(kept); target.close()
+		var broken: Dictionary = spec.duplicate(true)
+		if bad == "extra": broken.files.erase("voice/config.json")
+		else: broken.files["../escape"] = broken.files["voice/config.json"]
+		var strict := Store.new(folder, {"voice": broken})
+		root.add_child(strict)
+		strict.start("voice"); await wait(strict)
+		check(strict.view("voice").state == "failed" and not strict.installed("voice") and not FileAccess.file_exists(dir.path_join("escape")), "Refused: " + bad)
+		strict.queue_free()
+	store.queue_free()
+	erase(folder)
 
 func run() -> void:
 	var dir := OS.get_user_data_dir().path_join("pack-test-%d" % Time.get_ticks_usec())
+	await check_archives(dir)
 	var video := Film.new()
 	root.add_child(video)
 	var item := Listening.new(video)
@@ -23,94 +95,91 @@ func run() -> void:
 	packs.sites = [["example.invalid", 443, true, "/models/"]]
 	var folder := packs.directory
 	DirAccess.make_dir_recursive_absolute(folder)
-	var languages := Listening.languages("moonshine").map(func(r): return r.value)
-	check(languages == ["ja", "zh", "en", "de", "es", "ar"], "Explicit Moonshine languages")
-	check(Listening.languages("sensevoice").map(func(r): return r.value) == ["ja","zh","en","ko","yue"], "SenseVoice unchanged")
-	check(not item.set_option("listening_source","auto") and not item.set_option("listening_source","ko"), "Unsupported language rejected")
+	check(Listening.languages("moonshine").map(func(r): return r.value) == ["ja", "en", "zh", "de", "es", "ar"], "Languages of the small models")
+	check(Listening.languages("sensevoice").map(func(r): return r.value) == ["ja", "en", "zh", "ko", "yue"], "Languages of the large one")
+	check(Packs.catalog.keys().all(func(code): return Listening.supports_language("moonshine", code)) and Packs.catalog.size() == 6, "Every small model is a download")
+	check(not item.set_option("listening_source", "auto") and not item.set_option("listening_source", "fr"), "Unknown language rejected")
 	check(Listening._bilingual_line("مرحبا 8.", "ar") == "\u2067مرحبا 8.\u2069", "Isolate Arabic punctuation on mixed-language labels")
 	check(Listening._bilingual_line("a\nb", "de") == "a b", "Latin lines receive no direction controls")
-	check(item.set_option("listening_target","zh-Hans") and item._pack_action == "", "Translated text needs no ASR download")
-	var menu := Menu.new()
-	menu.state_provider = func():
-		return {"has_video":true, "title":"Film", "duration_ms":240000, "subtitle_options":[], "subtitle_track":0}.merged(item.snapshot())
-	menu.setting_requested.connect(func(key, value): item.set_option(key, value))
-	root.add_child(menu)
-	menu.toggle()
-	menu.set_process(false)
-	menu._subtitle_open = true
-	menu.refresh()
-	menu._activate(menu.SUBTITLE_LISTENING)
-	for code in ["de", "es", "ar"]:
-		menu.refresh()
-		check(choose(menu, "listening_source", code) and item._pack_code == code, "Ray opens " + code + " pack")
-		menu.refresh()
-		check(choose(menu, "listening_source", "dismiss") and item.source == "ja", "Dismiss " + code + " download")
-	menu.queue_free()
-	check(item.set_option("listening_source","zh") and item.source == "ja" and item._pack_action == "confirm", "Consent before switching")
-	check(item.set_option("listening_source","install") and packs.busy(), "Queued")
-	check(item.set_option("listening_source","stop") and item.poll_download() and item.source == "ja", "Cancel preserves source")
-	# Construct a tiny fixture and let the production downloader finish from a
-	# complete partial, so this test can run offline without model weights.
+	# Nothing is here after a fresh install.
+	var speech := item.speech_state()
+	check(speech.language == "ja" and speech.versions.map(func(v): return v.id) == ["sensevoice", "moonshine"] and speech.versions.all(func(v): return v.state == "missing"), "Japanese offers both versions")
+	check(speech.versions[0].recommended and not speech.versions[1].recommended and speech.languages.all(func(row): return not row.ready), "The large one is recommended for Japanese")
+	check(item.set_option("listening_enabled", true) and not item.enabled and item.speech_state().needed and not packs.busy(), "Captions without a model ask for one and fetch nothing")
+	item.auto_start = "always"; item._auto_mode = "always"; item.try_auto_start()
+	check(not item.enabled and item._auto_mode == "off" and not packs.busy(), "Automatic captions never fetch")
+	check(item.set_option("listening_source", "de") and item.source == "ja" and item.speech_state().language == "de", "Looking at a language does not switch to it")
+	check(item.speech_state().versions.size() == 1 and item.speech_state().versions[0].id == "moonshine", "A language with one version shows one")
+	check(item.set_option("listening_model", "moonshine") and packs.busy() and item.speech_state().versions[0].state == "loading", "One press fetches")
+	check(not item.set_option("listening_model", "sensevoice"), "One download at a time")
+	check(item.set_option("listening_model", "stop") and item.poll_download() and item.source == "ja" and item.speech_state().versions[0].state == "missing", "Cancel leaves things as they were")
+	# A tiny fixture stands for the archive, so this runs without the network or weights.
 	var file := folder.path_join("fixture.zip")
-	var zip := ZIPPacker.new()
-	zip.open(file)
-	zip.start_file("LICENSE.txt")
-	zip.write_file("test".to_utf8_buffer())
-	zip.close_file()
-	zip.start_file("model.ort")
-	zip.write_file("weights".to_utf8_buffer())
-	zip.close_file()
-	zip.close()
+	pack(file, {"LICENSE.txt": "test".to_utf8_buffer(), "model.ort": "weights".to_utf8_buffer()})
+	var spec := describe(file, {"model.ort": "weights".to_utf8_buffer()})
 	var archive := FileAccess.get_file_as_bytes(file)
-	var spec := {"file":"fixture.zip", "sha256":FileAccess.get_sha256(file), "bytes":archive.size(),
-		"files":{"model.ort":{"bytes":7, "sha256":"weights".sha256_text()}}}
-	var original: Dictionary = Packs.catalog.de
-	Packs.catalog.de = spec
-	packs.row("de").tiers.all = spec
+	var original := {}
+	for code in ["de", "ja"]:
+		original[code] = Packs.catalog[code]
+		Packs.catalog[code] = spec.duplicate(true); packs.row(code).tiers.all = Packs.catalog[code]
 	DirAccess.rename_absolute(file, file + ".partial")
-	check(item.set_option("listening_source","de") and item.set_option("listening_source","install"), "Start resumed archive")
+	check(item.set_option("listening_model", "moonshine"), "Start resumed archive")
 	item.reset_source("file:///other.webm")
+	item.set_option("listening_source", "de")
 	await settle(item)
-	check(item.source == "de" and not item.enabled and packs.installed("de") and not FileAccess.file_exists(file), "Switch after hash checks, do not enable another film")
+	check(item.source == "de" and not item.enabled and packs.installed("de") and not FileAccess.file_exists(file), "In use after the hash checks; captions of another film stay off")
 	var cfg := ConfigFile.new()
-	item.save(cfg,false)
-	item.set_option("listening_source","ja")
-	item.load_settings(cfg)
-	check(item.source == "de" and item.preferred == "moonshine", "Model and source persisted globally")
-	check(not item.set_option("listening_pack_remove","de"), "Cannot delete the selected pack")
+	item.save(cfg, false)
+	var again := Listening.new(video)
+	again.model = item.model; again.packs = packs; again._refresh_packs()
+	again.load_settings(cfg)
+	check(again.source == "de" and again.preferred == "moonshine", "Language and version persist")
+	check(not item.set_option("listening_model", "remove_moonshine"), "The version in use cannot be removed")
+	# Japanese in its small version: used while it is the only one here, and kept when chosen.
+	FileAccess.open(file, FileAccess.WRITE).store_buffer(archive)
+	item.set_option("listening_source", "ja")
+	check(item.set_option("listening_model", "moonshine"), "The small Japanese one")
+	await settle(item)
+	check(item.source == "ja" and item.preferred == "moonshine", "Fetched and used")
+	item._installed = true
+	check(item.preferred == "moonshine" and item.speech_state().versions[0].state == "ready", "A second version does not take over a choice")
+	item._versions.clear()
+	check(item.preferred == "sensevoice", "Without a choice the recommended one is used")
+	check(item.set_option("listening_source", "ko") and item.source == "ko" and item.backend() == "sensevoice", "One download serves Korean too")
+	item._installed = false
+	check(item.set_option("listening_source", "ja") and item.source == "ja" and item.preferred == "moonshine", "Back on what is here")
+	# Whole-film tasks and casts.
 	var tasks := Tasks.new(video)
-	tasks.report = {"jobs":[{"state":"paused","language":"de","backend":"moonshine"}]}
-	check(tasks.packs_in_use() == ["de"], "Paused jobs retain their model")
+	item.held = tasks.holds
+	tasks.report = {"jobs": [{"state": "paused", "language": "de", "backend": "moonshine"}, {"state": "complete", "language": "es", "backend": "moonshine"}]}
+	check(tasks.holds("de", "moonshine") and not tasks.holds("es", "moonshine") and not tasks.holds("de", "sensevoice"), "Paused tasks hold their model")
+	item._look = "de"
+	check(not item.set_option("listening_model", "remove_moonshine"), "A held model cannot be removed")
+	tasks.report = {}
+	check(item.set_option("listening_model", "remove_moonshine") and item.speech_state().versions[0].state == "remove" and packs.installed("de"), "Removing asks first")
+	check(item.set_option("listening_model", "keep") and item.speech_state().versions[0].state == "ready", "And can be declined")
+	item.set_option("listening_model", "remove_moonshine")
+	check(item.set_option("listening_model", "erase") and not packs.has_files("de") and item.speech_state().versions[0].state == "missing", "Removed")
 	video.cast_token = 17
 	item.reset_source("https://example.invalid/live")
-	check(item.source == "ja" and not item.set_option("listening_source","es"), "New languages stay out of casting")
-	check(item.set_option("listening_source","en"), "Cast can choose an existing live language")
+	check(item.source == "ja" and not item.set_option("listening_source", "es") and item.speech_state().languages.size() == 3, "A cast keeps the three verified languages")
+	check(item.set_option("listening_source", "en") and item.source == "ja" and item.speech_state().versions.map(func(v): return v.id) == ["moonshine"], "And only the small models, which may have to be fetched")
 	video.cast_token = 0
 	item.reset_source()
-	check(item.source == "de", "Cast choice is session-local")
-	item._installed = true
-	item._select("sensevoice")
-	check(item._action == "choose" and item.backend() == "moonshine", "Require an explicit language on incompatible switch")
-	check(item.set_option("listening_source","ko") and item.backend() == "sensevoice" and item.source == "ko", "Confirm compatible SenseVoice selection")
-	check(item.set_option("listening_pack_remove","de") and item.set_option("listening_source","erase") and not packs.has_files("de"), "Remove an idle pack")
-	check(item.set_option("listening_model","moonshine") and item._action == "choose_moonshine", "Missing remembered pack still allows offline languages")
-	check(item.set_option("listening_source","de") and item._pack_action == "confirm", "Require missing remembered pack")
-	var target := FileAccess.open(file,FileAccess.WRITE)
-	target.store_buffer(archive)
-	target.close()
-	spec.files["model.ort"].sha256 = "corrupt"
-	item.set_option("listening_source","install")
+	check(item.source == "ja" and item.speech_state().language == "ja", "Casts leave the choice alone")
+	# A damaged file inside the archive never gets into use.
+	item.set_option("listening_source", "de")
+	Packs.catalog.de.files["model.ort"].sha256 = "corrupt"
+	FileAccess.open(file, FileAccess.WRITE).store_buffer(archive)
+	item.set_option("listening_model", "moonshine")
 	await settle(item)
-	check(item.backend() == "sensevoice" and item.source == "ko" and not packs.installed("de"), "Bad inner digest never commits")
-	spec.files["model.ort"].sha256 = "weights".sha256_text()
-	item.set_option("listening_source","install")
+	check(item.source == "ja" and not packs.installed("de") and item.speech_state().versions[0].state == "failed" and item.speech_state().versions[0].problem == "Download failed", "Damaged contents are refused and said so")
+	Packs.catalog.de.files["model.ort"].sha256 = spec.files["model.ort"].sha256
+	item.set_option("listening_model", "moonshine")
 	await settle(item)
-	check(item.source == "de" and item.preferred == "moonshine", "Retry success")
-	item.set_option("listening_source","en")
-	packs.remove("de")
-	Packs.catalog.de = original
-	DirAccess.remove_absolute(folder)
-	DirAccess.remove_absolute(dir)
+	check(item.source == "de", "Retry succeeds")
+	for code in original: Packs.catalog[code] = original[code]
+	erase(dir)
 	video.queue_free()
 	print("Language packs: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

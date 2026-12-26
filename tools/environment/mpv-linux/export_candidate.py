@@ -59,6 +59,8 @@ def main():
     # Selected by name only, so it exports no symbol: its registered name proves it was built.
     if b'thru3d_ts_mvc\0' not in (BUILDER/'prefix/arm64/lib/libavformat.so').read_bytes():
         raise ValueError('MVC transport-stream pairing demuxer is absent from libavformat')
+    if b'Thru3D display order' not in (BUILDER/'prefix/arm64/lib/libavformat.so').read_bytes():
+        raise ValueError('Display order repair for MP4 is absent from libavformat')
     if b'thru3d_fs3d\0' not in (BUILDER/'prefix/arm64/lib/libavfilter.so').read_bytes():
         raise ValueError('Frame-sequential pairing filter is absent from libavfilter')
     for symbol in ['mpv_quest_pgs_api_version', 'mpv_quest_get_pgs', 'mpv_quest_text_queue_api_version', 'mpv_quest_pump_text_queue',
@@ -113,6 +115,7 @@ def main():
         'mediacodec_framerate_patch_sha256': sha(ROOT/'native/mpv/patches/0012-ffmpeg-mediacodec-frame-rate.patch'),
         'mediacodec_mvhevc_patch_sha256': sha(ROOT/'native/mpv/patches/0015-ffmpeg-mediacodec-mvhevc.patch'),
         'mediacodec_drain_patch_sha256': sha(ROOT/'native/mpv/patches/0016-ffmpeg-mediacodec-drain.patch'),
+        'display_order_patch_sha256': sha(ROOT/'native/mpv/patches/0017-ffmpeg-mov-display-order.patch'),
         'open_http_status_patch_sha256': sha(ROOT/'native/mpv/patches/0008-mpv-open-http-status.patch'),
         'hls_loopback_patch_sha256': sha(ROOT/'native/mpv/patches/0011-mpv-hls-loopback-rebase.patch'),
         'audio_layout_patch_sha256': sha(ROOT/'native/mpv/patches/0013-mpv-audio-layout.patch'),

@@ -82,6 +82,20 @@ if ($LASTEXITCODE) { throw 'Straight line sample generation failed' }
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=gray:size=260x128:rate=24,noise=alls=100:all_seed=7,format=gray,scale=2080:1024:flags=bicubic,split[a][b];[a]crop=2048:1024:0:0[l];[b]crop=2048:1024:32:0[r];[l][r]hstack,format=yuv420p' `
     -t 6 -c:v libx264 -preset ultrafast -crf 23 -g 24 (Join-Path $samples 'pcvr-focus_180_LR.mp4')
 if ($LASTEXITCODE) { throw 'Stereo sample generation failed' }
+# The same with the right eye's picture 6 of 1024 rows lower.
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=gray:size=260x132:rate=24,noise=alls=100:all_seed=7,format=gray,scale=2080:1056:flags=bicubic,split[a][b];[a]crop=2048:1024:0:16[l];[b]crop=2048:1024:16:10[r];[l][r]hstack,format=yuv420p' `
+    -t 12 -c:v libx264 -preset ultrafast -crf 23 -g 24 (Join-Path $samples 'pcvr-tilt_180_LR.mp4')
+if ($LASTEXITCODE) { throw 'Uneven stereo sample generation failed' }
+# A line of its own every two seconds for two minutes, for subtitles moved far from their time.
+$timed = Join-Path $samples 'pcvr-timed.srt.txt'
+$lines = foreach ($i in 0..59) {
+    $a = [TimeSpan]::FromSeconds($i*2); $b = $a.Add([TimeSpan]::FromMilliseconds(1900))
+    "$($i+1)`n$($a.ToString('hh\:mm\:ss\,fff')) --> $($b.ToString('hh\:mm\:ss\,fff'))`nline $($i*2)`n"
+}
+[IO.File]::WriteAllText($timed, ($lines -join "`n"))
+& ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=640x360:rate=24' -f srt -i $timed -map 0:v -map 1 -t 118 `
+    -c:v libx264 -preset ultrafast -g 48 -pix_fmt yuv420p -c:s srt (Join-Path $samples 'pcvr-timed.mkv')
+if ($LASTEXITCODE) { throw 'Timed subtitle sample generation failed' }
 # A disc menu that is one picture, then another.
 $feed = Join-Path $samples 'feed'
 New-Item -ItemType Directory -Path $feed | Out-Null

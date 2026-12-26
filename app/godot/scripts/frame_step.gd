@@ -51,6 +51,7 @@ func shown_us() -> int:
 func step(direction: int) -> bool:
 	if direction == 0 or not available(): return false
 	direction = signi(direction)
+	if video.reverse.active: video.reverse.stop(false) # the step then counts from the picture on show
 	var shown := shown_us()
 	if not seeking():
 		if direction < 0 and shown <= 0 or direction > 0 and video.media.state == "ended": return false

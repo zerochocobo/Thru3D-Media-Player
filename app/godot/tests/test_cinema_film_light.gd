@@ -15,6 +15,7 @@ class DelayedLight extends "res://scripts/environments/cinema_film_light.gd":
 class VideoFixture extends Node:
 	var mirror := Vector2i.ZERO
 	var held := false
+	var reversing := false
 	func holding_seek_picture() -> bool: return held
 	func active_mirror() -> Vector2i: return mirror
 	var media := {"state": "playing", "last_pair": {"pts_us": 100}}
@@ -202,6 +203,41 @@ func check_sampling() -> void:
 	check(detector.calls == 10 and light.path == "eye_async", "A late eye frame samples on arrival without another 33 ms wait")
 	light.free(); video.free()
 
+## Reversing hands the layer to another producer: it cannot be read until that one's first picture, 1.7 s later for 8K.
+func check_reversing() -> void:
+	for room_ms in [0, 330]:
+		var video := VideoFixture.new()
+		video.media.last_pair.session_id = 9
+		var light := ClockLight.new("Adreno 740")
+		light.layer_only_interval_ms = room_ms
+		root.add_child(video); root.add_child(light)
+		light.input.fill(Color.WHITE)
+		light.tick(video, 0)
+		for ms in range(20, 500, 20): light.tick(video, ms)
+		var lit: Color = light.colors[1]
+		check(lit.r > 1. and light.failures == 0, "The hall is lit by the film", [room_ms, lit])
+		video.reversing = true
+		video.media.state = "paused"
+		light.missing = true
+		var tries := light.failures
+		for ms in range(500, 2200, 20):
+			video.media.last_pair.pts_us = 100 + ms
+			light.tick(video, ms)
+		check(light.colors[1].is_equal_approx(lit), "The light stays while a reversed film brings up its first picture", [room_ms, light.colors[1]])
+		check(light.failures - tries > 10, "It goes on looking for that picture", [room_ms, light.failures])
+		light.missing = false
+		light.input.fill(Color(.5, .5, .5))
+		for ms in range(2200, 2900, 20):
+			video.media.last_pair.pts_us = 100 + ms
+			light.tick(video, ms)
+		check(light.colors[1].r < lit.r * .8, "And follows the reversed pictures at once", [room_ms, light.colors[1]])
+		video.reversing = false
+		video.media.state = "playing"
+		light.missing = true
+		for ms in range(2900, 4200, 20): light.tick(video, ms)
+		check(light.colors[1].r < .01, "A layer that cannot be read while playing forward still goes dark", [room_ms, light.colors[1]])
+		light.free(); video.free()
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -232,6 +268,7 @@ func _run() -> void:
 		check(probe._interval() == (33 if probe.fast_layer else 330), "Older rooms retain their stricter cap", tier)
 		probe.free()
 	await check_sampling()
+	check_reversing()
 	var image := Image.create(FilmLight.SAMPLE_SIZE.x, FilmLight.SAMPLE_SIZE.y, false, Image.FORMAT_RGBA8)
 	image.fill(Color.BLACK)
 	var third := FilmLight.SAMPLE_SIZE.x / 3

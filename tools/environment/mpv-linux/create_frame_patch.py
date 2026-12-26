@@ -176,6 +176,12 @@ void gl_video_screenshot(struct gl_video *p, struct vo_frame *frame,
         '    if (ctx->quest_mediacodec_drained && !ctx->state.packets_sent)\n'
         '        return AVERROR(EAGAIN);\n\n'
         '    // Re-send old packets (typically after a hwdec fallback during init).\n')
+    # The flush after this packet discards how many output buffers Codec2 has just asked for (see patch
+    # 0016), depending on which of the two arrives first. The x264 build number in it is for FFmpeg's decoder.
+    edited[p] = replace_once(edited[p], '    if (lavc_codec->id == AV_CODEC_ID_H264 && c->first_packet) {\n',
+        '    // Quest: only for FFmpeg\'s own decoder; MediaCodec would lose its buffer count to the flush.\n'
+        '    if (lavc_codec->id == AV_CODEC_ID_H264 && c->first_packet &&\n'
+        '        !strstr(lavc_codec->name, "_mediacodec")) {\n')
     p = "video/out/hwdec/hwdec_aimagereader.c"
     edited[p] = replace_once(edited[p],
         '''            // HACK: If the buffer has been released already, return fake

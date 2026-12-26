@@ -12,11 +12,16 @@ static func source_of(uri: String) -> String:
 	return {"smb":"smb","cloud":"cloud","dlna":"dlna","pcvr-cast":"dlna","medialib":"server","webvideo":"web","pcvr-room":"web"}.get(
 		uri.get_slice("://",0),"file")
 
+## What 115 calls a sign-in it no longer accepts (CloudDiagnostics.signInCodes).
+const SIGN_IN := ["99","911","990001","40101032"]
+const REFUSED := "cloud_refused:"
+
 ## source: file, smb, cloud, dlna, server or web.
 static func report(facts: Dictionary, source: String) -> Dictionary:
 	var kind := str(facts.get("kind",""))
 	var out := {"reason":_reason(facts,source),"stage":"parsing" if kind in ["format","tracks"] else "decoding" if kind=="codec" else "opening"}
 	if int(facts.get("status",0))>=400: out.http_status = int(facts.status)
+	if out.reason=="cloud_refused": out.cloud = {"provider_code":str(facts.refusal).trim_prefix(REFUSED)}
 	return out
 
 static func _reason(facts: Dictionary, source: String) -> String:
@@ -30,6 +35,7 @@ static func _reason(facts: Dictionary, source: String) -> String:
 	if status>=400:
 		var refusal := str(facts.get("refusal",""))
 		if refusal=="cdn_connections_limited": return "connections_limited"
+		if cloud and refusal.begins_with(REFUSED): return "login_required" if refusal.trim_prefix(REFUSED) in SIGN_IN else "cloud_refused"
 		if cloud and status in [429,509] or refusal=="cdn_rate_limited": return "download_limited"
 		if status==503: return "http_error" if cloud else "server_busy"
 		return {401:"access_denied",403:"access_denied",404:"not_found",410:"link_expired",416:"invalid_range",429:"server_busy",

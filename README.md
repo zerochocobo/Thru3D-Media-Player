@@ -6,21 +6,24 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.10** · Android versionCode **190**
+**0.20.11** · Android versionCode **192**
 
 | Target | Start here | Source |
 | --- | --- | --- |
 | Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
 | Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
 
-The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate.
+The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
-**Building from source?** Provide your own download sites for the scene gallery and optional Moonshine language packs. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default.
+**Building from source?** Provide your own download sites for the scene gallery and [on-demand models](docs/MODELS.md) for transcription, narration, voice cloning and 360° photo conversion. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default.
 
 ## Standalone headset features
 
+- **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 shows one eye until you return to immersive playback. The generic OpenXR build has no window mode.
+- Play compatible local and SMB videos **in reverse** from the playback bar or More. To reverse temporarily, hold grip and trigger and push the stick down. Release to return to the previous state. Reverse playback mutes audio and hides subtitles and danmaku. At 8K it runs at reduced resolution and 15 fps.
+- Enable **Auto Vertical Alignment** in Stereo View to correct height differences between the eyes in stereo VR180 videos. It is off by default. Adjusting vertical alignment manually turns it off.
 - Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
 - Configure **Automatic mode matching** in Settings → Video. Filename matching and frame analysis are on by default. Aspect ratio guessing is optional. Recheck the video during playback if the opening was inconclusive. Your manual selection takes priority.
 - View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096. Stereo 180° and 360° photos and mono 180° photos can reach **16K**. Keep the photo open while the full image loads. The preview stays visible if memory or storage runs low.
@@ -157,7 +160,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Per-video picture quality and color settings: Settings and the control bar open the same current-video panel. New videos use factory values or optional reuse of the last picture settings, including across app restarts. Saving follows per-file privacy preferences.
 - A media-library folder tree for deep paths, with account-specific sources in recent items and favorites.
 
-- Offline release history from the library and About, with unread reminders and headset/channel-specific entries in Simplified Chinese, Traditional Chinese, English and Japanese.
+- Browse offline release notes in all seven interface languages. The library and About filter entries by headset and distribution channel and mark unread updates.
 
 - Picture quality mode for compatible video, including supported fisheye and AI person passthrough paths: adjustable sharpening, denoising and FSR 1 super resolution. See [picture controls](docs/INPUT_AND_VIEWING.md).
 
@@ -231,7 +234,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Emby/Jellyfin media-version selection with per-file progress and viewing settings.
 - AI portrait passthrough memory saver, plus explicit diagnostic-log export/temporary Wi-Fi sharing; see [runtime settings](docs/RUNTIME_SETTINGS.md).
 
-- SenseVoice supports Mandarin, Cantonese, Japanese, English and Korean. Moonshine includes English and Japanese, with optional Mandarin, German, Spanish and Arabic packs. Eligible videos support online translation, bilingual display and reuse of cached captions according to your privacy settings.
+- SenseVoice supports Mandarin, Cantonese, Japanese, English and Korean. Moonshine downloads English, Japanese, Mandarin, German, Spanish and Arabic packs on demand. The player remembers the transcription model for each language. Eligible videos support online translation, bilingual display and reuse of cached captions according to your privacy settings.
 
 - Local/cloud PDF and paired magazine/comic reading, including RTL and PiP paging; see [document scope](docs/PDF_READING.md).
 - Comic reading/translation: dwell speech, translated overlays and existing voices, with bounded OCR and 19 targets; [network/model limits](docs/COMIC_READING.md) apply.
@@ -277,7 +280,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Individual slider resets, color-page reset, and Original/Warm/Cool/Custom color choices.
 - List/icon directory browsing, per-server Emby/Jellyfin view/size preferences, full synopses and scrollable details.
 - Compact/full library switching during playback with the control bar retained and grouped placement.
-- Per-video subtitle synchronization (±10 s, 0.1 s steps), matching-filename auto-loading and flat-screen PGS size/position controls.
+- Adjust subtitles up to 60 seconds earlier or later in 0.1-second steps. Each video remembers the offset for each track. Matching subtitle files load automatically. Flat-screen PGS subtitles have size and position controls.
 - Supported STRM link playback, remote loading stages/measured read speed and accessible error details.
 - Independent supersampling/sharpness, fixed-distance grip dragging and same-hand thumbstick distance control.
 - Efficient color adjustments on supported devices: compatible exposure, contrast and white balance retain compositor presentation; gamma/saturation options offer performance tooltips.

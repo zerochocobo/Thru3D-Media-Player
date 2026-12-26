@@ -58,12 +58,16 @@ static func measurable(eye_uv: Vector2, angles: Vector2, span: float) -> bool:
 
 ## StereoFocusProbe's parameters: the shown left and right eyes' gaze points as frame UV, then the
 ## degrees the whole frame spans across and down.
-static func probe(eye_uv: Vector2, span: float, top_bottom: bool, swap: bool) -> PackedFloat32Array:
+static func probe(eye_uv: Vector2, span: float, top_bottom: bool, swap: bool, vertical := 0.0) -> PackedFloat32Array:
 	var left := 1.0 if swap else 0.0
 	var right := 1.0 - left
+	# The depth matcher searches horizontally. Centre its two source patches at
+	# the rows brought together by the video renderer, before packing the eyes.
+	var ly := eye_uv.y - vertical * 0.5
+	var ry := eye_uv.y + vertical * 0.5
 	if top_bottom:
-		return PackedFloat32Array([eye_uv.x, (left + eye_uv.y) * 0.5, eye_uv.x, (right + eye_uv.y) * 0.5, rad_to_deg(span), 360.0])
-	return PackedFloat32Array([(left + eye_uv.x) * 0.5, eye_uv.y, (right + eye_uv.x) * 0.5, eye_uv.y, rad_to_deg(span) * 2.0, 180.0])
+		return PackedFloat32Array([eye_uv.x, (left + ly) * 0.5, eye_uv.x, (right + ry) * 0.5, rad_to_deg(span), 360.0])
+	return PackedFloat32Array([(left + eye_uv.x) * 0.5, ly, (right + eye_uv.x) * 0.5, ry, rad_to_deg(span) * 2.0, 180.0])
 
 ## Whether both eyes' patches around the view centre lie inside a fisheye lens of [fov] degrees.
 static func lens_measurable(forward: Vector3, angles: Vector2, fov: float) -> bool:
@@ -88,7 +92,7 @@ static func inverse_distance(disparity: float, ipd: float, angles: Vector2, full
 ## half (half-width eyes), size and UV scale; empty for an equirect picture on the layer surface.
 ## Returns whether [distance] changed.
 func tick(platform: Object, session: int, frame: Vector2i, forward: Vector3, span: float, top_bottom: bool, swap: bool,
-		offset: float, ipd: float, delta: float, lens := {}) -> bool:
+		offset: float, ipd: float, delta: float, lens := {}, vertical := 0.0) -> bool:
 	if session != _session:
 		reset()
 		_session = session
@@ -104,7 +108,7 @@ func tick(platform: Object, session: int, frame: Vector2i, forward: Vector3, spa
 		var view := gaze(forward, span)
 		var asked := false
 		if lens.is_empty():
-			asked = measurable(view[0], view[1], span) and platform.request_mpv_stereo_focus(session, frame.x, frame.y, probe(view[0], span, top_bottom, swap))
+			asked = measurable(view[0], view[1], span) and platform.request_mpv_stereo_focus(session, frame.x, frame.y, probe(view[0], span, top_bottom, swap, vertical))
 		else:
 			asked = lens_measurable(forward, view[1], lens.fov) \
 				and platform.request_lens_stereo_focus(lens.texture, lens.external, lens_probe(view[1], lens, top_bottom, swap))

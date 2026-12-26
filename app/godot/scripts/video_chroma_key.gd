@@ -31,6 +31,8 @@ var bound_session_id := 0
 var dirty_preview := false
 var user_changed := false
 var suspended_session := {}
+## The colour and values last set by the user: where a film without its own starts.
+var start := {}
 
 var _chroma_material: ShaderMaterial
 var _rgba_shader: Shader
@@ -56,10 +58,18 @@ func snapshot() -> Dictionary:
 	}
 
 func reset_parameters() -> void:
-	preset = Memory.DEFAULT_PRESET
-	similarity = Memory.DEFAULT_SIMILARITY
-	smoothness = Memory.DEFAULT_SMOOTHNESS
-	despill = Memory.DEFAULT_DESPILL
+	var from: Dictionary = start if not start.is_empty() else Memory.defaults()
+	preset = from.preset
+	similarity = from.similarity
+	smoothness = from.smoothness
+	despill = from.despill
+
+## True when that is news to keep.
+func keep_start() -> bool:
+	var now := snapshot()
+	if now == start: return false
+	start = now
+	return true
 
 func apply_saved(entry: Dictionary) -> void:
 	if entry.is_empty():

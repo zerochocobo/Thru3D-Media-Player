@@ -343,16 +343,29 @@ func browser_cases() -> void:
 	aim.set_input("index_pinch", false); XRServer.add_tracker(aim)
 	var has_lock := func(): return footer._buttons.any(func(b): return b.target == footer.HAND_LOCK)
 	footer.sync(1000); footer.visible = true
-	check(not has_lock.call(), "Browser with its frame shown has no hand lock")
-	browser.eyes_point = true; footer.sync(1000); footer.visible = true
-	check(has_lock.call(), "Where the eyes point the lock is in the bar with the frame shown")
+	check(not page.chrome_hidden() and has_lock.call(), "The lock is in the bar with the browser frame shown")
 	var shown_lock: Dictionary = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0]
 	var shown_frame: Dictionary = footer._buttons.filter(func(b): return b.target == footer.CHROME)[0]
 	check(shown_lock.rect.end.x < shown_frame.rect.position.x and footer.reveal_bounds().encloses(shown_lock.rect.grow(-0.001)), "left of the frame button, inside what keeps the bar awake")
-	browser.eyes_point = false; footer.sync(1000); footer.visible = true
-	check(not has_lock.call(), "and it goes with the eyes")
+	aim.set_pose("default", Transform3D(footer.global_basis.orthonormalized(), shown_lock.node.global_position + footer.global_basis.z.normalized() * 0.4), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for i in 3: main._update_hand_input(0.02)
+	aim.set_input("index_pinch", true)
+	for i in 60: main._update_hand_input(0.02)
+	check(main.hand_lock.effective() and browser.hand_locked and not page.chrome_hidden(), "A held pinch locks the browser with its frame shown")
+	aim.set_input("index_pinch", false)
+	for i in 3: main._update_hand_input(0.02)
+	var frame_events: int = platform.pointers.size()
+	var frame_layout: Dictionary = page.page_layout()
+	aim.set_pose("default", Transform3D(frame_layout.pose.basis.orthonormalized(), frame_layout.pose * Vector3(0, 0, 0.8)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for down in [true, false]:
+		aim.set_input("index_pinch", down)
+		for i in 3: main._update_hand_input(0.02)
+	check(platform.pointers.size() == frame_events, "and the page under the frame takes no pinch")
+	footer.sync(1000); footer._activate(footer.HAND_LOCK)
+	check(not main.hand_lock.locked and not browser.hand_locked, "A controller click unlocks it there")
+	for i in 3: main._update_hand_input(0.02)
 	footer._activate(footer.CHROME); footer.sync(1000); footer.visible = true
-	check(has_lock.call(), "Hiding the frame offers the hand lock")
+	check(page.chrome_hidden() and has_lock.call(), "Hiding the frame keeps the hand lock")
 	var button: Dictionary = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0]
 	var frame: Dictionary = footer._buttons.filter(func(b): return b.target == footer.CHROME)[0]
 	check(button.rect.end.x < frame.rect.position.x and is_equal_approx(button.rect.get_center().y, frame.rect.get_center().y), "The lock sits left of the frame button")

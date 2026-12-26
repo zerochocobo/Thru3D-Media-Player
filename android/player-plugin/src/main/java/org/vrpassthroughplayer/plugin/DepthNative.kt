@@ -35,12 +35,12 @@ internal object DepthNative {
     @JvmStatic external fun processPortrait(handle: Long, rgb: ByteBuffer, near: ByteBuffer, x: Int, y: Int, width: Int, height: Int): String
     /** The GPU backend is OpenCL (not Vulkan): the quality photo model runs here. The first call probes the GPU runtimes. */
     @JvmStatic external fun openClAvailable(): Boolean
-    /** The panorama model runs here (an OpenCL GPU). The first call probes the GPU runtimes. */
-    @JvmStatic external fun panoramaSupported(): Boolean
-    /** 360 panorama model (DA360 Small, 1036x518, OpenCL only: throws on Vulkan devices). */
-    @JvmStatic external fun createPanorama(assets: AssetManager, cacheDirectory: String?): Long
+    /** Which panorama graph runs here: "opencl" or "vulkan" (throws without a GPU runtime). The first call probes them. */
+    @JvmStatic external fun panoramaBackend(): String
+    /** 360 panorama model (DA360 Small, 1036x518) from its verified download, see [PanoramaModel]. */
+    @JvmStatic external fun createPanorama(model: String, cacheDirectory: String?): Long
     /** The panorama graph's GPU programs are compiled in [cacheDirectory] (false before the first conversion). */
-    @JvmStatic external fun panoramaPrepared(assets: AssetManager, cacheDirectory: String?): Boolean
+    @JvmStatic external fun panoramaPrepared(model: String, cacheDirectory: String?): Boolean
     /** The same for a flat photo's GPU graph: the fast model, or the quality one. */
     @JvmStatic external fun photoPrepared(assets: AssetManager, cacheDirectory: String?, fast: Boolean): Boolean
     /** Whole equirectangular picture, rgb float32 CHW [0,1] 1036x518 -> near float32 1036x518 [0,1]. */

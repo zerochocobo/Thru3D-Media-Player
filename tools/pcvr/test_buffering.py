@@ -25,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
             turn, first = len(state[name]), self.server.cut.get(name)
         if name == "count":
             return self.answer(json.dumps({k: len(v) for k, v in state.items()}).encode())
-        clip = self.server.clip
+        clip = self.server.lines if name in ("many", "early") else self.server.clip
         start = int(self.headers.get("Range", "bytes=0-").split("=")[1].split("-")[0])
         if first and (name in ("gone", "refused") or name == "drop" and time.time() - first < 12):
             # The cloud core names the reason of a refusal it knows.
@@ -35,11 +35,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(clip) - start))
         self.end_headers()
         # The index and the first seconds come freely.
-        limit = {"slow": RATE * .55, "drop": RATE * 2, "gone": RATE * 2, "refused": RATE * 2, "dead": RATE * 2, "seek": RATE * 2}[name]
+        limit = {"many": 1e9, "early": 1e9, "slow": RATE * .55, "drop": RATE * 2, "gone": RATE * 2, "refused": RATE * 2, "dead": RATE * 2, "seek": RATE * 2}[name]
         free, sent, begun = 3 * RATE, start, time.time()
         try:
             while sent < len(clip):
-                if sent >= 5 * RATE and (not first and name != "slow" or name == "dead" or name == "seek" and start < 10 * RATE):
+                if sent >= 5 * RATE and (not first and name not in ("slow", "many", "early") or name == "dead" or name == "seek" and start < 10 * RATE):
                     with self.server.lock:
                         self.server.cut.setdefault(name, time.time())
                     if name in ("dead", "seek"):
@@ -84,10 +84,17 @@ def main():
                "-pix_fmt", "yuv420p", "-c:a", "aac", folder / "part.ts")
         part = (folder / "part.ts").read_bytes()
         (folder / "splice.ts").write_bytes(part + part)
+        # As many languages as a web release carries, a line every two seconds in each.
+        (folder / "lines.srt").write_text("".join(
+            f"{t//2+1}\n00:{t//60:02d}:{t%60:02d},000 --> 00:{t//60:02d}:{t%60+1:02d},900\nline {t}\n\n" for t in range(0, 120, 2)))
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-i", folder / "lines.srt", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+               "-map", "0:v", "-map", "2:a", *["-map", "1"] * 40, "-t", 118, "-c:v", "libx264", "-preset", "ultrafast", "-g", 48, "-b:v", "1500k",
+               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-c:s", "srt", folder / "lines.mkv")
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.handle_error = lambda *_: None  # The player hanging up is part of this.
         server.daemon_threads = True
         server.clip = (folder / "clip.mp4").read_bytes()
+        server.lines = (folder / "lines.mkv").read_bytes()
         server.state, server.cut, server.lock, server.over = {}, {}, Lock(), Event()
         Thread(target=server.serve_forever, daemon=True).start()
         env = dict(os.environ, http_proxy="", https_proxy="")

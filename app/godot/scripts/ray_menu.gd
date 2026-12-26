@@ -192,7 +192,7 @@ var device_status: Node3D
 var app_actions := preload("res://scripts/app_actions.gd").new(self)
 var session_controls_provider: Callable
 var _footer_state := {}
-## Only the isolated Quest test package has one, see quest_hybrid.gd.
+## Only the Quest and PICO packages have one, see quest_hybrid.gd.
 var quest_hybrid: Node
 var _footer_centre := Vector2.ZERO
 const SurfaceLayout := preload("res://scripts/menu_surface_layout.gd")

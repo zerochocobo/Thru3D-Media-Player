@@ -61,7 +61,7 @@ func film(changes := {}) -> Dictionary:
 	return Demo.video_state().merged({"mirror_axes": Vector2i.ZERO, "audio_tracks": 2, "audio_track_id": 1, "narration_available": true,
 		"audio_options": [{"value": -1, "label": "Auto"}, {"value": 1, "label": "English", "suffix": " · 5.1"}, {"value": 2, "label": "Deutsch"}, {"value": 0, "label": "Off"}],
 		"subtitle_options": [{"id": 4, "title": "Signs", "codec": "subrip"}], "color_grade": {"preset": "Warm"},
-		"bar_shortcuts": {"frame": true, "rotate": true, "reset": true, "seek_step_seconds": 5}}, true).merged(changes, true)
+		"bar_shortcuts": {"reverse": "", "frame": true, "rotate": true, "reset": true, "seek_step_seconds": 5}}, true).merged(changes, true)
 
 func registry() -> void:
 	var known := Bindings.new()
@@ -78,6 +78,7 @@ func registry() -> void:
 		check(not icons.has(Prefs.ACTIONS[key][0]), "own icon for " + key)
 		icons[Prefs.ACTIONS[key][0]] = true
 	for key in Quick.KEYS:
+		if key == "video.reverse": continue # a key only plays backwards while it is held; the button keeps it going
 		check(not known.definition(menu.quick.look(key).shortcut).is_empty(), key + " names a controller shortcut")
 	menu.free()
 
@@ -128,6 +129,17 @@ func placed() -> void:
 			check(is_equal_approx(target(menu, id).get("rect", Rect2()).get_center().x, Editor.RECENT_X), name + " stays at hand after More")
 			check(click(menu, id) and events.size() == 2 and events[0] == events[1], name + " runs again at once")
 			events.clear()
+	# Reverse playback is looked for in More: where the film cannot take it, it rests there and says why.
+	for why in ["For files on this headset or an SMB share only", ""]:
+		state[0] = film({"bar_shortcuts": {"reverse": why} if not why.is_empty() else {}})
+		menu.ui_prefs.toolbar = EMPTY.duplicate()
+		menu._reset_navigation(); menu._forget_recent(); menu.refresh()
+		check(target(menu, id_of("video.reverse")).is_empty(), "reverse is not on a bar without it")
+		menu._activate(Player.MORE)
+		var button := target(menu, id_of("video.reverse"))
+		check(not button.is_empty() and not button.enabled and button.get("hover_disabled", false), "reverse rests in More: " + why)
+		check(menu._tips[id_of("video.reverse")].ends_with(I18n.t(why if not why.is_empty() else "Unavailable for this video")), "and says why: " + str(menu._tips.get(id_of("video.reverse"))))
+		check(not click(menu, id_of("video.reverse")) and events.is_empty(), "pressed, it does nothing")
 	# A place at hand that cannot act for a moment stays under the ray.
 	state[0] = film()
 	menu.ui_prefs.toolbar = EMPTY.duplicate()
@@ -141,7 +153,7 @@ func placed() -> void:
 	check(target(menu, id_of("video.frame_forward")).get("enabled", false), "and is back with the film")
 	# States: marked like a chosen page, and redrawn when a key changed them.
 	for case in [["video.mute", {"volume": 0}], ["video.mirror", {"mirror_axes": Vector2i(1, 0)}], ["video.space_lock", {"geometry": 1, "space_lock": true}],
-			["video.eyes", {"stereo": true, "swap_eyes": true}], ["video.narration", {"narration_enabled": true}]]:
+			["video.eyes", {"stereo": true, "swap_eyes": true}], ["video.narration", {"narration_enabled": true}], ["video.reverse", {"reversing": true}]]:
 		var slots := EMPTY.duplicate()
 		slots[0] = case[0]
 		menu.ui_prefs.toolbar = slots

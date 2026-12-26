@@ -73,6 +73,13 @@ internal object MpvSourceNative {
     @JvmStatic external fun setPlaying(handle: Long, playing: Boolean)
     /** Shows a paused source's next frame without a seek. False while it plays, seeks or is at its end. */
     @JvmStatic external fun stepFrame(handle: Long): Boolean
+    /** Plays the paused layer source backwards from [positionMs], -1 the picture on show (command 1), pauses or goes on
+     * doing so (2), or goes on from another position (3). An ordinary seek or play ends it. [view]: where to read the film
+     * from meanwhile (1), empty for the address it was opened with. */
+    @JvmStatic external fun reverse(handle: Long, command: Int, positionMs: Long, playing: Boolean, view: String = ""): Boolean
+    /** See reverse_player.h: phase, position ms, pictures shown, ms late, width, height, milli-fps, fault, ms to the first
+     * picture, 1 while this source can be played backwards. */
+    @JvmStatic external fun reverseState(handle: Long): IntArray?
     /** Positive playback rate; media timestamps and subtitle timing remain in source time. */
     @JvmStatic external fun setSpeed(handle: Long, speed: Double): Boolean
     /** 0 restores the source's ordinary cache horizon; positive values are media seconds. */

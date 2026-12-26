@@ -8,6 +8,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include "audio_output_policy.h"
 #include "pgs_bitmap.h"
 
@@ -40,6 +41,23 @@ std::string property(mpv_handle* core, const char* key) {
 double number(mpv_handle* core, const char* key) {
     double value = 0;
     return mpv_get_property(core, key, MPV_FORMAT_DOUBLE, &value) < 0 || !std::isfinite(value) ? 0 : value;
+}
+// Displayed size of the whole frame, container aspect applied, also while only one eye of it is drawn:
+// mpv then reports the size of that part.
+void displayed(mpv_handle* core, int& width, int& height) {
+    mpv_node root{};
+    if (mpv_get_property(core, "video-out-params", MPV_FORMAT_NODE, &root) < 0) return;
+    int64_t w = 0, h = 0, dw = 0, dh = 0, cw = 0, ch = 0;
+    const std::pair<const char*, int64_t*> wanted[] = {{"w", &w}, {"h", &h}, {"dw", &dw}, {"dh", &dh}, {"crop-w", &cw}, {"crop-h", &ch}};
+    for (int i = 0; root.format == MPV_FORMAT_NODE_MAP && i < root.u.list->num; ++i) {
+        const auto& value = root.u.list->values[i];
+        if (value.format != MPV_FORMAT_INT64) continue;
+        const std::string key = root.u.list->keys[i];
+        for (const auto& [name, target] : wanted) if (key == name) *target = value.u.int64;
+    }
+    mpv_free_node_contents(&root);
+    width = static_cast<int>(cw > 0 && cw < w ? dw * w / cw : dw);
+    height = static_cast<int>(ch > 0 && ch < h ? dh * h / ch : dh);
 }
 bool flag(mpv_handle* core, const char* key) {
     int value = 0;
@@ -220,9 +238,8 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclas
     if (player->redraws > 0) mpv_set_property_string(core, "panscan", --player->redraws ? "0.01" : "0");
     fit(*player);
     player->ended = flag(core, "eof-reached");
-    // Displayed size: container aspect and rotation are already applied.
-    const int width = static_cast<int>(number(core, "video-out-params/dw"));
-    const int height = static_cast<int>(number(core, "video-out-params/dh"));
+    int width = 0, height = 0;
+    displayed(core, width, height);
     const char* state = player->failed ? "failed" : !player->loaded ? "loading" : player->ended ? "ended" :
         flag(core, "pause") ? "paused" : "playing";
     std::string tracks;
@@ -265,6 +282,14 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_audioDelay(JNIEnv*, jclass, jlong handle, jdouble seconds) {
     auto* player = from(handle);
     if (player && std::isfinite(seconds)) mpv_set_property(player->core, "audio-delay", MPV_FORMAT_DOUBLE, &seconds);
+}
+// layout: 0 the whole frame, 1 the left half of it, 2 the upper half (WindowLayout). For a window that shows
+// both eyes the same picture. A paused picture is drawn again by the change itself.
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_oneEye(JNIEnv*, jclass, jlong handle, jint layout) {
+    auto* player = from(handle);
+    if (player) mpv_set_property_string(player->core, "video-crop",
+        layout == 1 ? "50%x100%+0+0" : layout == 2 ? "100%x50%+0+0" : "0x0+0+0");
 }
 // What the window wants now, width << 32 | height: a stereo view gets a buffer of twice the size.
 extern "C" JNIEXPORT jlong JNICALL

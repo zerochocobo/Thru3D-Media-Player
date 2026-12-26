@@ -323,7 +323,9 @@ internal class NarrationController(private val context: () -> Context?, private 
                 loaded=engineLease?.also {it.ensure(active,progress)} ?: runtime.acquire(active,progress)
                 modelLoadMs=(System.nanoTime()-loadingStarted)/1e6
             } catch (_: LinkageError) { /* Missing/incompatible runtime is a recoverable model error. */
-            } catch (_: Exception) { /* Deliberately no URI, subtitle text or model exception in logs. */ }
+            } catch (error: Exception) { // Deliberately no URI, subtitle text or model exception in logs.
+                if(error.message=="model_missing")failure="model_missing"
+            }
             synchronized(lock) {
                 if (closed || token!=modelRequest || !config.enabled || cloneSuspended) {
                     if(loaded!=null&&loaded!==engineLease){val unused=loaded;synthesis.execute {unused?.close()}}

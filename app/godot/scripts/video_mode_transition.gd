@@ -104,7 +104,7 @@ func _begin() -> bool:
 		"top_bottom": bool(pair.get("top_bottom", false)) and not video._binding.warped}
 	position_ms = maxi(0, int(int(pair.get("pts_us", video.control.observed_position_ms * 1000)) / 1000))
 	if not Methods.supports(video.platform, method):
-		_capture_failed("Video frame preservation is unavailable")
+		_refuse("Video frame preservation is unavailable")
 		return true
 	hold_material = video.material.duplicate()
 	hold_material.next_pass = null
@@ -311,7 +311,20 @@ func _restore_mode() -> void:
 	video.top_bottom = bool(source_mode.get("top_bottom", false))
 	video._remember_mode()
 
+## No picture to hold: the switch goes on without one, a moment of nothing instead of the old mode and an internal message
+## on the panel (C6D4P3RB: five switches in 16 s, the last one before the previous picture was let go of).
 func _capture_failed(reason: String) -> void:
+	_event("capture_failed")
+	_report("capture: " + reason)
+	if copy_request > 0 and Methods.supports(video.platform, "cancel_mpv_layer_snapshot"):
+		video.platform.cancel_mpv_layer_snapshot(copy_request)
+	copy_request = 0
+	request = 0 # late frozen results are released by the normal stale-result handler
+	overlay.visible = false
+	armed_draw = Engine.get_frames_drawn()
+	stage = "armed"
+
+func _refuse(reason: String) -> void:
 	_event("capture_failed")
 	_restore_mode()
 	video._pending_revision = {}

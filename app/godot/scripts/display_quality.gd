@@ -84,6 +84,15 @@ static func render_scale(choice: int, low_end: bool, qiyu: bool = false) -> floa
 	if choice == AUTO: return SCALES[QIYU_AUTO if qiyu else (0 if low_end else TIER_DEFAULT)]
 	return SCALES[clampi(choice, 0, SCALES.size() - 1)]
 
+## What the eye buffers are built with. launch.gd starts the session, the player takes it over: both
+## ask here, because neither value can change once frames are drawn. Older GPUs (Quest 2, Neo3) take
+## the cheaper 2x MSAA pass.
+static func prepare_eyes(display: XrDisplay, settings: ConfigFile, low_end: bool, qiyu: bool = false) -> void:
+	display.render_scale = render_scale(load_quality(settings), low_end, qiyu)
+	if low_end: display.eye_msaa = Viewport.MSAA_2X
+	# Debug A/B only: MSAA takes effect at startup (Quest ignores a later change).
+	if OS.is_debug_build() and settings.has_section_key("debug", "eye_msaa"): display.eye_msaa = int(settings.get_value("debug", "eye_msaa"))
+
 ## Only a recognized Adreno selects either the XR2 Gen1 limits or the Gen2+ 4K default.
 enum GpuTier { OTHER, ADRENO_BELOW_700, ADRENO_700_PLUS }
 

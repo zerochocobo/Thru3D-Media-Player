@@ -49,11 +49,15 @@ func loop_available() -> bool:
 func export_loop(segment: Dictionary) -> bool:
 	if not loop_available() or busy("clip") or not recording.is_empty(): return false
 	var details: Dictionary = video.media.playback.get("details", {})
-	var selected := int(details.get("audio_track_id", video.audio_track_id))
+	# mpv reports an empty current ID before it has resolved the track. Only
+	# an explicit Off selection should request a video-only clip.
+	var current := str(details.get("audio_track_id", ""))
+	var selected := int(video.audio_track_id) if current.is_empty() else int(current)
 	var audio := {"audio_index": -1}
 	if selected != 0:
 		var tracks: Array = details.get("audio_tracks", [])
-		var choices: Array = tracks.filter(func(track): return int(track.get("id", 0)) == selected) if selected > 0 else tracks.slice(0, 1)
+		var choices: Array = tracks.filter(func(track): return int(track.get("id", 0)) == selected if selected > 0 else track.get("default", false) and not track.get("external", false))
+		if choices.is_empty() and selected < 0: choices = tracks.slice(0, 1) # Auto without a default track in the file.
 		if not choices.is_empty():
 			var track: Dictionary = choices[0]
 			if track.get("external", false): audio["audio_title"] = str(track.get("title", ""))
@@ -122,6 +126,8 @@ func start() -> bool:
 	if not recording.is_empty() or busy("clip") or not ready(): return false
 	if not is_equal_approx(video.playback_speed, 1.0):
 		tell(I18n.t("Recording requires 1× playback")); return false
+	if video.get("reversing") == true:
+		tell(I18n.t("Unavailable during reverse playback")); return false
 	if not Methods.supports(video.platform, "original_capture_stop") or not Methods.supports(video.platform, "original_capture_clock"): return false
 	var position := int(frame().position_ms) * 1000
 	var request := {"kind": "live_clip", "uri": video.local_uri, "mode": mode(), "session_id": video.media.session_id,

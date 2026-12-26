@@ -573,6 +573,8 @@ func web_browser_command(request: String) -> void:
 	if _site_command(command,web): return
 	if command.get("action") in ["prompt","pause_tab","resume_tab","select","close_tab","pick_mode","element_action","copy_selection","locate_video"]:
 		web.enqueue(command)
+	if str(command.get("action","")).begins_with("extension"):
+		web.enqueue(command)
 	if command.get("action")=="bookmark":
 		web.bookmark(command.get("crop"))
 	if command.get("action","") in ["new","reload","back","forward"]:

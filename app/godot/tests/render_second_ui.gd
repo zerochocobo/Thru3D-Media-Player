@@ -43,12 +43,13 @@ static func danmaku_state() -> Dictionary:
 
 static func listening_state() -> Dictionary:
 	return video_state().merged({"listening_available": true, "listening_enabled": true, "listening_model_available": true,
-		"listening_model": "moonshine", "listening_source": "ja", "listening_target": "zh-Hans", "listening_auto_start": "missing",
+		"listening_speech": preload("res://tests/render_live_interpretation.gd").speech("ja", "current", "ready"), "listening_source": "ja", "listening_target": "zh-Hans", "listening_auto_start": "missing",
 		"listening_detail_caption": I18n.t("Audio processed · %d s ahead") % 12 + "\n" + I18n.t("Upcoming · %d original / %d translated") % [15, 12],
 		"subtitle_task_supported": true, "subtitle_options": []})
 
 static func stereo_state() -> Dictionary:
-	return video_state().merged({"geometry":1, "stereo":true, "stereo_size":12, "stereo_focus_mode":2, "stereo_focus":1.5}, true)
+	return video_state().merged({"geometry":1, "stereo":true, "stereo_size":12, "stereo_focus_mode":2, "stereo_focus":1.5,
+		"auto_vertical_available":true, "auto_vertical":true, "stereo_vertical":0.55}, true)
 
 static func video_state() -> Dictionary:
 	return {"media_details":{"video_stream":{"width":3840, "height":2160, "fps":"23.976"}},
@@ -303,6 +304,12 @@ func player(palette: String) -> void:
 			p._set_subtitle_detail("listening")
 			p.refresh()
 			await grab(palette + "-" + layout + "-live-captions")
+			var subtitles := video_state().merged({"subtitle_options": [{"id": 1, "title": "English", "codec": "subrip"}],
+				"subtitle_track": 1, "subtitle_delay": -60.0}, true)
+			p.state_provider = func(): return subtitles
+			p._set_subtitle_detail("appearance")
+			p.refresh()
+			await grab(palette + "-" + layout + "-subtitle-sync")
 			p._reset_navigation()
 			p.position.y = -0.04
 			p.state_provider = func(): return state

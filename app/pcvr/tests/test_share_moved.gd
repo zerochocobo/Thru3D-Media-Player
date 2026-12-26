@@ -22,6 +22,23 @@ func until(done: Callable,ms := 15000) -> bool:
 	while not done.call() and Time.get_ticks_msec()<deadline: await process_frame
 	return done.call()
 
+## Windows keeps one account for each spelling of a server. This computer answers under two of them.
+## The user does not exist here, so nothing is signed in.
+func accounts() -> void:
+	check(Sources.other_spellings(share(GONE,"NAS"),GONE).is_empty(),"A name that leads elsewhere is no other spelling")
+	var a := share("127.0.0.1/films","localhost","h").merged({"user":"pcvr-nobody","password":"pcvr-nobody"},true)
+	check("localhost" in Sources.other_spellings(a,"127.0.0.1"),"The name of the same server is")
+	if Sources._connect_share("127.0.0.1","","","")!=0:
+		print("PCVR_SHARE_MOVED SKIP two accounts: this computer shares nothing")
+		return
+	var alone := Sources._connect_share("127.0.0.1","",a.user,a.password)
+	print("PCVR_SHARE_MOVED second account=",alone)
+	if alone==Sources.TAKEN: check(Sources._join(a,"//127.0.0.1")!=Sources.TAKEN,"The other spelling is asked with the account")
+	Sources._call_it("127.0.0.1",a.user,"localhost")
+	check(Sources.place_of(a)=="localhost/films","What answered is used from then on")
+	check(Sources.place_of(a.merged({"user":"another"},true))=="127.0.0.1/films","By this account only")
+	Sources._call_it("127.0.0.1",a.user,"127.0.0.1")
+
 func run() -> void:
 	for row in [["192.168.1.5","NAS",true],["192.168.1.5/films","NAS",true],["192.168.1.5","192.168.1.5",false],
 			["192.168.1.5/films","192.168.1.5/films",false],["nas","NAS",false],["192.168.1.5"," ",false]]:
@@ -103,6 +120,7 @@ func run() -> void:
 		net._introduced.erase("c")
 		net._keep_home("c",true,{"state":"ready"})
 		check(await until(func(): return str(net._saved.c.get("computer","")).to_lower()==computer.to_lower().left(15)),"Its own name is learnt")
+	accounts()
 	net.queue_free()
 	await process_frame
 	print("PCVR_SHARE_MOVED checks=",checks," failures=",failures)

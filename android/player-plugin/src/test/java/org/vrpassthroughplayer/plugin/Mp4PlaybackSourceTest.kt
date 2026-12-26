@@ -19,9 +19,10 @@ class Mp4PlaybackSourceTest {
         return numbers(payload.size + 8L) + name.toByteArray(Charsets.US_ASCII) + payload
     }
     private fun fixture(wide: Boolean = false, gap: Boolean = false, auxiliary: Boolean = false,
-        external: Boolean = false, editTime: Long? = null, extraTrack: Boolean = false, audioSampleBytes: Int = 2): ByteArray {
+        external: Boolean = false, editTime: Long? = null, extraTrack: Boolean = false, audioSampleBytes: Int = 2,
+        extraKind: String = "text", front: Boolean = false, apart: Boolean = true): ByteArray {
         val ftyp = box("ftyp", "isom".toByteArray(), numbers(0), "isommp41".toByteArray())
-        val base = ftyp.size + 16L
+        var base = ftyp.size + 16L
         fun track(kind: String, positions: LongArray, length: Long) : ByteArray {
             val offsets = ByteArrayOutputStream().also { b -> DataOutputStream(b).use { d ->
                 d.writeInt(0); d.writeInt(positions.size); positions.forEach { if (wide) d.writeLong(it) else d.writeInt(it.toInt()) }
@@ -37,12 +38,20 @@ class Mp4PlaybackSourceTest {
                     if(auxiliary) box("saio",numbers(0,0)) else ByteArray(0)))))
         }
         val padding = if(gap) 7 else 0
-        val videoAt=base+120L*audioSampleBytes+padding
-        val moov=box("moov",track("vide",longArrayOf(videoAt,videoAt+600),10),track("soun",longArrayOf(base,base+60L*audioSampleBytes),audioSampleBytes.toLong()),
-            if(extraTrack) box("trak",box("mdia",box("hdlr",numbers(0,0),"text".toByteArray()))) else ByteArray(0))
+        fun index(): ByteArray {
+            val videoAt=base+120L*audioSampleBytes+padding
+            return box("moov",track("vide",longArrayOf(videoAt,videoAt+600),10),track("soun",longArrayOf(base,base+60L*audioSampleBytes),audioSampleBytes.toLong()),
+                if(extraTrack) box("trak",box("mdia",box("hdlr",numbers(0,0),extraKind.toByteArray()))) else ByteArray(0))
+        }
+        var moov=index()
+        if(front) { base+=moov.size;moov=index() } // the offsets keep their width, so the size stands
         val data=ByteArray(1200+120*audioSampleBytes+padding) { (it%251).toByte() }
         val mdat=java.nio.ByteBuffer.allocate(16).putInt(1).put("mdat".toByteArray()).putLong(16L+data.size).array()
-        return ftyp+mdat+data+moov
+        return if(front) ftyp+moov+mdat+data else ftyp+mdat+data+moov
+    }
+    private fun reader(bytes: ByteArray, reads: MutableList<Int> = ArrayList()) = object : Mp4InterleavePolicy.Reader {
+        override val size=bytes.size.toLong()
+        override fun read(offset:Long,length:Int):ByteArray { reads.add(length);return bytes.copyOfRange(offset.toInt(),minOf(bytes.size,offset.toInt()+length)) }
     }
     private fun inspect(bytes: ByteArray) = Mp4InterleavePolicy.inspect(object : Mp4InterleavePolicy.Reader {
         override val size=bytes.size.toLong()
@@ -92,6 +101,65 @@ class Mp4PlaybackSourceTest {
         assertFalse(small.preferPlaybackView)
         val large=inspect(fixture(audioSampleBytes=100000))
         assertTrue(large.regionCache);assertNotNull(large.playbackLayout);assertTrue(large.preferPlaybackView)
+    }
+    /** US8Z8X66. The map is asked for only by a film that starved; whatever inspect decided for it, and for all others, stays. */
+    @Test fun aStarvingFilmIsMappedWithItsIndexInFrontPaddingAndTimecode() {
+        for(wide in listOf(false,true)) for(front in listOf(false,true)) for(gap in listOf(false,true)) for(kind in listOf("","tmcd","meta")) {
+            val bytes=fixture(wide,gap=gap,front=front,extraTrack=kind.isNotEmpty(),extraKind=kind.ifEmpty { "text" })
+            val name="wide=$wide front=$front gap=$gap extra=$kind"
+            assertTrue(name,inspect(bytes).regionCache)
+            assertEquals("inspect is unchanged: $name",!front && !gap && kind.isEmpty(),inspect(bytes).playbackLayout!=null)
+            val layout=Mp4InterleavePolicy.starvedLayout(reader(bytes))
+            assertEquals(name,1440L,layout.chunks.sumOf { it.length })
+            val view=layout.header+layout.chunks.fold(ByteArray(0)) { a,c -> a+bytes.copyOfRange(c.origin.toInt(),(c.origin+c.length).toInt()) }
+            assertEquals(name,view.size.toLong(),layout.size)
+            val again=inspect(view)
+            assertEquals("In playing order now: $name","default",again.diagnostic);assertFalse(name,again.regionCache)
+            // Every sample byte once: 120 of sound, 1200 of picture, in the order of the clock.
+            val start=if(front) bytes.size-1440-(if(gap) 7 else 0) else java.nio.ByteBuffer.wrap(bytes,0,4).int+16
+            val sound=bytes.copyOfRange(start,start+240);val picture=bytes.copyOfRange(bytes.size-(if(front) 0 else java.nio.ByteBuffer.wrap(bytes,moovAt(bytes),4).int)-1200,
+                bytes.size-(if(front) 0 else java.nio.ByteBuffer.wrap(bytes,moovAt(bytes),4).int))
+            fun gathered(from:Int,until:Int)=layout.chunks.filter { it.origin in from until until }.fold(ByteArray(0)) { a,c -> a+bytes.copyOfRange(c.origin.toInt(),(c.origin+c.length).toInt()) }
+            assertArrayEquals(name,sound,gathered(start,start+240))
+            assertArrayEquals(name,picture,gathered(start+240,start+1440+7))
+        }
+    }
+    private fun moovAt(bytes: ByteArray): Int { var at=0;while(true) {
+        val size=java.nio.ByteBuffer.wrap(bytes,at,4).int
+        if(String(bytes,at+4,4)=="moov") return at
+        at+=if(size==1) java.nio.ByteBuffer.wrap(bytes,at+8,8).long.toInt() else size
+    } }
+    @Test fun aStarvingFilmThatIsNotFullyUnderstoodIsRefused() {
+        for(bytes in listOf(fixture(auxiliary=true),fixture(external=true),fixture(editTime=30),fixture(extraTrack=true),fixture(front=true,extraTrack=true),
+            fixture()+box("mdat",ByteArray(4)),fixture()+box("moof",ByteArray(4)),fixture()+ByteArray(5),fixture().copyOf(300)))
+            assertThrows(Exception::class.java) { Mp4InterleavePolicy.starvedLayout(reader(bytes)) }
+        // One that was in playing order all along has nothing to gain.
+        val layout=inspect(fixture()).playbackLayout!!;val bytes=fixture()
+        val ordered=layout.header+layout.chunks.fold(ByteArray(0)) { a,c -> a+bytes.copyOfRange(c.origin.toInt(),(c.origin+c.length).toInt()) }
+        assertThrows(Exception::class.java) { Mp4InterleavePolicy.starvedLayout(reader(ordered)) }
+        assertNull(Mp4InterleavePolicy.starvedLayoutHttp("file:///film.mp4").first)
+        assertTrue(Mp4InterleavePolicy.starvedLayoutHttp("file:///film.mp4").second.matches(Regex("L[0-9]+")))
+    }
+    @Test fun aLargeFilmIsMappedFromItsHeadersAlone() {
+        val reads=ArrayList<Int>()
+        val bytes=fixture(front=true,audioSampleBytes=100000)
+        Mp4InterleavePolicy.starvedLayout(reader(bytes,reads))
+        assertTrue("$reads",reads.size<=3 && reads.sum()<70000)
+    }
+    /** By hand: THRU3D_MP4_VIEW_IN and THRU3D_MP4_VIEW_OUT write a real film's view to disk, to compare what it decodes to. */
+    @Test fun writesTheViewOfARealFilm() {
+        val from=System.getenv("THRU3D_MP4_VIEW_IN").orEmpty();val to=System.getenv("THRU3D_MP4_VIEW_OUT").orEmpty()
+        org.junit.Assume.assumeTrue(from.isNotEmpty() && to.isNotEmpty())
+        for((source,target) in from.split(';').zip(to.split(';'))) java.io.RandomAccessFile(source,"r").use { file ->
+            val layout=Mp4InterleavePolicy.starvedLayout(object:Mp4InterleavePolicy.Reader {
+                override val size=file.length()
+                override fun read(offset:Long,length:Int)=ByteArray(minOf(length.toLong(),size-offset).toInt()).also { file.seek(offset);file.readFully(it) }
+            })
+            java.io.File(target).outputStream().buffered().use { out ->
+                out.write(layout.header)
+                for(chunk in layout.chunks) { val piece=ByteArray(chunk.length.toInt());file.seek(chunk.origin);file.readFully(piece);out.write(piece) }
+            }
+        }
     }
     @Test fun closingOneHttpReaderKeepsAnotherReaderAndClosingTheLeaseCancelsBoth() {
         val bytes=fixture();val layout=inspect(bytes).playbackLayout!!
@@ -179,6 +247,34 @@ class Mp4PlaybackSourceTest {
             val plain=local.publish(Origin(bytes),"plain.mp4")
             assertFalse("Plain sources keep the direct path",local.enableInterleaveCache(plain))
             assertNull(local.playbackView(plain,layout))
+        }
+    }
+    /** SMB: every read waits out a round trip, so a view must not ask for a frame at a time. */
+    @Test fun aSourceThatAnswersOneRequestAtATimeIsReadAheadOfTheView() {
+        val bytes=fixture(front=true,audioSampleBytes=20000);val layout=Mp4InterleavePolicy.starvedLayout(reader(bytes))
+        val asked=java.util.Collections.synchronizedList(ArrayList<Int>())
+        class PerRequest:StreamSource {
+            override val size=bytes.size.toLong();override val forkable get()=true;override val requestPerRead get()=true
+            override fun fork():StreamSource=PerRequest()
+            override fun open()=object:StreamSource.Reader {
+                override fun read(offset:Long,buffer:ByteArray,length:Int):Int {
+                    asked.add(length);val n=minOf(length.toLong(),size-offset).toInt()
+                    bytes.copyInto(buffer,0,offset.toInt(),offset.toInt()+n);return n
+                }
+                override fun close(){}
+            }
+        }
+        fun all(url:String)=(URI(url).toURL().openConnection() as HttpURLConnection).run { try { inputStream.readBytes() } finally { disconnect() } }
+        LocalStreamServer().use { local ->
+            val parent=local.publish(PerRequest(),"fixture.mp4")
+            local.enableInterleaveCache(parent)
+            val view=local.playbackView(parent,layout)!!
+            local.revoke(parent);asked.clear()
+            val expected=layout.header+layout.chunks.fold(ByteArray(0)) { a,c -> a+bytes.copyOfRange(c.origin.toInt(),(c.origin+c.length).toInt()) }
+            assertArrayEquals(expected,all(view))
+            assertTrue("$asked",asked.size<layout.chunks.size && asked.max()>=256*1024)
+            // Backwards it is read from the film itself, as before.
+            assertArrayEquals(bytes,all(local.reverseView(view)!!))
         }
     }
     @Test fun largeIndexCanFinishBeyondFiveSecondsWithoutExpandingTheByteBudget() {

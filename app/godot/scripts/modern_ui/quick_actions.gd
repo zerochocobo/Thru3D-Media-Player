@@ -10,12 +10,14 @@ const TARGET := 989680
 const KEYS := ["video.skip_back", "video.skip_forward", "video.frame_back", "video.frame_forward",
 	"video.mute", "video.audio_next", "video.subtitle_next", "video.narration",
 	"video.grade_next", "video.mirror", "video.rotate", "video.eyes", "video.reset_view",
-	"video.recenter_head", "video.turn_180", "video.space_lock"]
+	"video.recenter_head", "video.turn_180", "video.space_lock", "video.reverse"]
 ## Results that cannot be seen or heard for certain at once: the status line names them.
 const SPOKEN := ["video.audio_next", "video.subtitle_next", "video.narration", "video.grade_next", "video.mirror", "video.eyes", "video.space_lock"]
 ## A button that moves on to the next one names what is chosen now by what it is a choice of.
 const CHOICE_OF := {"video.audio_next": "Audio track", "video.subtitle_next": "Subtitles", "video.grade_next": "Picture quality & color"}
 const PROJECTION_360 := 3
+## In More whether the film can take it or not: resting there it says why. Looked for and gone, it seemed to be broken.
+const ALWAYS := ["video.reverse"]
 var menu: Node3D
 
 func _init(owner: Node3D) -> void: menu = owner
@@ -46,6 +48,9 @@ func look(key: String) -> Dictionary:
 			return _item("back10" if back else "forward10", menu._can_seek(), SeekFeedback.offset(-step if back else step))
 		"video.frame_back": return _item("frame_back", film and ready.get("frame", false))
 		"video.frame_forward": return _item("frame_forward", film and ready.get("frame", false))
+		"video.reverse":
+			var needs := str(ready.get("reverse", "Unavailable for this video"))
+			return _switch("reverse", film and needs.is_empty(), state.get("reversing", false), needs)
 		"video.mute":
 			return _switch("mute", menu._enabled("mute") and state.get("volume_writable", true), menu._volume_level() == 0)
 		"video.audio_next":
@@ -103,14 +108,14 @@ func keys() -> Array: return KEYS
 func first() -> int: return TARGET
 func shown() -> bool: return menu._state.get("has_video", false)
 
-## An action the film cannot take stays out of More. In a place the user gave it, it rests there and
+## An action the film cannot take stays out of More, but for the few in ALWAYS. In a place the user gave it, it rests there and
 ## says what it needs, so the other places do not move.
 func draw() -> void:
 	for i in keys().size():
 		var key: String = keys()[i]
 		var item := look(key)
 		var placed: bool = menu.bar_keys().has(key) or menu._recent_action == first() + i and not menu._more
-		if not item.enabled and not placed: continue
+		if not item.enabled and not placed and not (key in ALWAYS and shown()): continue
 		var tip := caption(key, item)
 		if not item.enabled:
 			tip = I18n.t(Prefs.action(key)[1])

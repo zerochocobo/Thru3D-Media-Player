@@ -26,7 +26,7 @@
     "video/out/gpu/libmpv_gpu.c": "00b8a7d8e03faad8d565ddf618c9135cbadf7816396fe042b0ca901347d615d3",
     "video/out/gpu/video.c": "dace8f66ce94aaa43a2145141173d32b42e677eb7675dccd6fbeff0871b81ed6",
     "video/out/gpu/video.h": "dda1d2b0a982e1ea68ce06803c86f82ea70130128a856573d1faac9c5aca89f7",
-    "video/decode/vd_lavc.c": "71eafde2c57e77038534b140261131da5345a79ce371c3e7c3d20fa7047fe220",
+    "video/decode/vd_lavc.c": "1c48f854926963c12300f086256a655b70c62123b5c4533aeb21544b10602830",
     "video/out/hwdec/hwdec_aimagereader.c": "690dec182633fd99fbc6f9d9a8e5073a393fe4f4a1cb9c4788eedf60fd295141",
     "audio/out/buffer.c": "9d769290eb499906a43181997f2721ec1548b923db2e6851bdad7c48b0f32d67",
     "video/out/gpu/hwdec.h": "40cbc32baae4f5e55654f89b8acad46b5d484f4b5ff0decd0596e25fd8dc6d8f",
@@ -48,7 +48,7 @@
     "video/quest_spatial_metadata.h": "67e9d348aa304289110af726e8249f91aa67fceebb5a70a0bcc37e1c747e56ae",
     "include/mpv/quest_frame.h": "3c680fed7e92a8f5f52345825de42cac2e56a155f5c4fc47756839559a4b94fa"
   },
-  "patch_sha256": "6a1db5815270a03b774bbe8e67e47cfed97074cb0b24cecbfc462dd4b3447969",
+  "patch_sha256": "5f70a2fdb529d8d1e73aec1276ce958b4f98cacdf8a066e113286216893b875b",
   "private_header_sha256": "3c680fed7e92a8f5f52345825de42cac2e56a155f5c4fc47756839559a4b94fa",
   "api_version": 2,
   "state": "source_patch_generated; build_and_device_validation_pending"

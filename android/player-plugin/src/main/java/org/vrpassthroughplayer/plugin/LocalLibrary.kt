@@ -386,6 +386,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         val previous = synchronized(lock) { edits.begin(); runCatching { index() }.getOrNull() }
         var outcome = "failed"
         var detail = JSONObject()
+        var hidden = 0; var unreadable = 0
         try {
             // Keep start, progress and completion ordered even for a very small library.
             if (!job.quiet) event("local_scan", JSONObject().put("scan", progress(job)))
@@ -403,6 +404,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
                     }
                 })
             val scanned = scanner.scan(targets)
+            hidden = scanner.hidden; unreadable = scanner.unreadable
             synchronized(lock) {
                 if (job.cancelled.get() || closed.get()) throw LocalLibraryScanner.Cancelled()
                 val now = index()
@@ -426,7 +428,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             refreshed = SystemClock.elapsedRealtime()
             scan.compareAndSet(job, null)
             if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruLocalLibrary",
-                "scan $outcome quiet=${job.quiet} locations=${targets.size} folders=${job.progress.folders} found=${job.progress.found} ms=${System.currentTimeMillis() - started}")
+                "scan $outcome quiet=${job.quiet} locations=${targets.size} folders=${job.progress.folders} found=${job.progress.found} hidden=$hidden unreadable=$unreadable ms=${System.currentTimeMillis() - started}")
             if (!closed.get() && (!job.quiet || outcome == "done")) event("local_scan_end", detail.put("outcome", outcome).put("quiet", job.quiet))
             if (outcome == "done") makeFrames()
         }

@@ -703,6 +703,8 @@ func _commit_candidate(texture: Texture2D) -> void:
 		mirror_vertical = false
 		stereo_horizontal = 0.0
 		stereo_vertical = 0.0
+		auto_vertical = false
+		_alignment_probe = null
 		stereo_size = 0
 		file_rotation = 0.0
 		screen_rotation = 0.0
@@ -830,11 +832,14 @@ func _commit_candidate(texture: Texture2D) -> void:
 func pip_available(count: int = 1) -> bool:
 	return not _suspended and not cast_token and not _dvd and captures.recording.is_empty() and super.pip_available(count)
 
-func _layout_match_image(_pair: Dictionary) -> Image:
+func _layout_match_image(pair: Dictionary) -> Image:
+	return await _sample_stereo_frame(pair, Vector4(0, 0, 1, 1), _layout_sample_size())
+
+func _sample_stereo_frame(_pair: Dictionary, crop: Vector4, size: Vector2i) -> Image:
 	if not _frame_ready or not _desktop_texture: return null
 	var source := _desktop_texture
 	var image := await Thumbnails.capture(self, source.get_rid(), false, false,
-		Vector4(0,0,1,1), Vector2.ONE, false, _layout_sample_size())
+		crop, Vector2.ONE, false, size)
 	return image if source == _desktop_texture else null
 
 func pc_eye_light(owner: Node,pair: Dictionary) -> Image:
@@ -1282,7 +1287,15 @@ func _process(_delta: float) -> void:
 		_poll_subtitles()
 		bookmark_loop.tick()
 		skip_range.tick()
+	_film_depth.sync(material,_solid_screen(),_screen_edge,_surface_front_only)
 	_refresh_scene_overlay()
+
+var _film_depth := preload("res://pcvr/film_depth.gd").new()
+
+## A whole picture on a flat screen, with nothing cut out of it.
+func _solid_screen() -> bool:
+	return geometry==Geometry.Geometry.FLAT and panel and panel.material_override==material and not alpha_enabled \
+		and not _packed_mask_shown() and not chroma.wanted()
 
 ## The person drawn before a room's walls is a copy of the picture's material. On the headset every frame that is
 ## bound renews it; the mask, the depth and the eyes' axis reach only the original here.
@@ -1739,6 +1752,17 @@ func _clear_caption() -> void:
 	if material and projected_subtitles: projected_subtitles.clear(material)
 	if _subtitle_surface: _subtitle_surface.visible = false
 
+## Seconds before their own time that lines inside the film are wanted: they have to be read that much earlier.
+func _caption_lead() -> float:
+	var lead := 0.0
+	var wanted := [[subtitles.requested_track,subtitle_delay],[dual_subtitles.state.requested_track,dual_subtitles.state.requested_delay]]
+	if read_aloud.config.get("enabled",false):
+		var source := int(read_aloud.config.get("source",0))
+		wanted.append([source if source>0 else subtitles.requested_track,float(read_aloud.config.get("source_delay",subtitle_delay))+float(read_aloud.config.get("offset",0.0))])
+	for one in wanted:
+		if one[0]>0 and one[0]<1000000: lead = maxf(lead,-one[1])
+	return lead
+
 func _poll_subtitles() -> void:
 	if not caption or not _frame_ready or control.in_flight or media.state == "ended": return
 	if disc.menu_session:
@@ -1747,6 +1771,7 @@ func _poll_subtitles() -> void:
 		if geometry==Geometry.Geometry.FLAT and not disc_menu.bitmap.is_empty(): bitmap_subtitles.apply(material,disc_menu.bitmap,-1,disc_menu.pixels)
 		elif bitmap_subtitles.texture: bitmap_subtitles.clear(material)
 		return
+	if _desktop_texture: _desktop_texture.set_meta("pcvr_cue_lead",_caption_lead()*1000.0)
 	if not listening.active() and subtitles.requested_track <= 0: return
 	var clock_ms := _desktop_clock_ms if _desktop_clock_ms>=0 else maxi(0,_drawn_pts)
 	var pos := clock_ms - roundi(subtitle_delay * 1000.0)

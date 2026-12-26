@@ -73,6 +73,7 @@ func _answer(peer: StreamPeerTCP,request: String,second: bool) -> void:
 			crowded += 1
 			if path.get_slice("/",1)=="freed" and crowded>3: head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
 		"busy": head = "HTTP/1.1 503 Service Unavailable\r\n"
+		"refused","expired": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: provider\r\nX-Thru3D-Provider-Code: %s\r\n"%("990043" if path.begins_with("/refused") else "990001")
 		"page":
 			head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
 			bytes = "<html>Sign in</html>".to_utf8_buffer()
@@ -205,6 +206,9 @@ func run() -> void:
 	crowded = 0
 	var told_full := Time.get_ticks_msec()
 	check(why(base+"full/film.mp4","cloud")=="connections_limited","Too many connections")
+	var refused := Failure.report(opened(base+"refused/film.mp4")[2],"cloud")
+	check(refused.reason=="cloud_refused" and Failure.message(refused).contains("990043"),"The drive's own number "+str(refused)+" "+Failure.message(refused))
+	check(why(base+"expired/film.mp4","cloud")=="login_required","A sign-in the drive no longer takes")
 	told_full = Time.get_ticks_msec()-told_full
 	check(told_full>12000 and told_full<20000 and crowded<14,"Asked again for a while, not for ever and not all the time: %d ms, %d times"%[told_full,crowded])
 	crowded = 0

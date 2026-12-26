@@ -1,0 +1,21 @@
+{
+  "purpose": "Work out the display order of H.264/HEVC tracks whose MP4 has no composition times",
+  "base_files_sha256": {
+    "libavformat/isom.h": "ed2bd65ec4a605be90223dce87ae3086829990e89691f0c25896c4e66ba116a5",
+    "libavformat/mov.c": "2c98d85f58a614ec1b54302867b60c6c26d8a2e7162b0b77ec050e62c38970cd"
+  },
+  "patched_files_sha256": {
+    "libavformat/isom.h": "b582ae21e953f3d39de845fd03fcb2056e02b3f82689de537b4034086802100b",
+    "libavformat/mov.c": "e838f75314f244e0a5a378d7005aee7ee891df41fb8880eaf0a597fa2d031d33",
+    "libavformat/quest_display_order.h": "80b2f08aa5590ede18afd6e054644ff1af06342f8e11af965e25249567e7be62"
+  },
+  "patch_sha256": "4020a600736f7ed54cb354f79ab437cb806f5f8a549904d61c1900dafd17b8c3",
+  "inputs_sha256": {
+    "native/mpv/display_order.h": "80b2f08aa5590ede18afd6e054644ff1af06342f8e11af965e25249567e7be62",
+    "tools/environment/mpv-linux/create_display_order_patch.py": "4d22429ede9b4e3ae1bf8a8e0243865d727802b0a7e93b71a3e46055be038752"
+  },
+  "reference_inputs_sha256": {
+    "native/mpv/display_order.h": "80b2f08aa5590ede18afd6e054644ff1af06342f8e11af965e25249567e7be62",
+    "tools/environment/mpv-linux/create_display_order_patch.py": "9adff12f24b622e867a89f5f894f9706d366b3c2e7ca72d0e3af8e4833425d70"
+  }
+}

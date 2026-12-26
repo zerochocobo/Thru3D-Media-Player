@@ -11,7 +11,7 @@ const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const STRIDE := 28 # floats per layer, see VideoLayerNative.setLayers
 const MAX_LAYERS := 16 # native storage bound; capacity() additionally budgets all providers
 const SURFACE_SIZE := 4096.0 # nominal swapchain units (MpvVideoBridge.LAYER_SURFACE_SIZE)
-const ORDER := -32 # beneath overlays, ordered PiP pairs, menus (-6..-3), then projection
+const ORDER := LayerProviders.Video.ORDER
 ## Layer sources: the decoder's surface, or the RGBA picture swapchain (2D->3D pairs, photos).
 const SURFACE := 0
 const PICTURE := 1
@@ -41,19 +41,8 @@ const MASK_WRITE := 4
 const MASKED := 8
 const MASK_ORDER := -33 # beneath the video (ORDER), above whatever the mask keeps (passthrough)
 
-class Provider extends OpenXRExtensionWrapper:
-	## Read by Godot's frame end. Android runs Godot's frame and rendering on one thread.
-	var count := 0
-	var addresses := PackedInt64Array()
-	var orders := PackedInt32Array()
-	var debug_order := 0 # debug builds: a positive order draws the layers over the eye buffers
-	func _get_composition_layer_count() -> int:
-		return count
-	func _get_composition_layer(index: int) -> int:
-		return addresses[index] if index >= 0 and index < count else 0
-	func _get_composition_layer_order(index: int) -> int:
-		if debug_order != 0: return debug_order
-		return orders[index] if index >= 0 and index < orders.size() else ORDER
+const LayerProviders := preload("res://scripts/layer_providers.gd")
+const Provider := LayerProviders.Video
 
 var platform: Object
 var _api: OpenXRAPIExtension
@@ -112,17 +101,16 @@ var detail_shown := false
 
 func _init(target_platform: Object) -> void:
 	platform = target_platform
-	# Godot accepts providers only before the session runs: register while the scene starts.
+	# Godot accepts providers only before the session runs: launch.gd registered this one, or it is done here.
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if not xr or not xr.is_initialized() or not PlatformMethods.supports(platform, "bind_video_layer") or QiyuController.sharp:
 		return
 	_api = OpenXRAPIExtension.new()
-	if _api.is_running():
+	_provider = LayerProviders.take_video(_api)
+	if not _provider:
 		DiagnosticLog.record("video_layer_unavailable", {"reason": "session_already_running"})
 		_api = null
 		return
-	_provider = Provider.new()
-	_api.register_composition_layer_provider(_provider)
 	if PlatformMethods.supports(platform, "video_layer_qiyu_passthrough_layer") and bool(platform.video_layer_qiyu_passthrough()):
 		_qiyu_provider = Provider.new()
 		_qiyu_provider.addresses = PackedInt64Array([0])

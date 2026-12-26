@@ -2,6 +2,8 @@ extends RefCounted
 const TextInput := preload("res://scripts/system_text_input.gd")
 const VoiceStatus := preload("res://scripts/narration_voice_status.gd")
 const Languages := preload("res://scripts/narration_languages.gd")
+const Models := preload("res://scripts/narration_models.gd")
+const DownloadCard := preload("res://scripts/modern_ui/download_card.gd")
 const BASE := 62000
 const COUNT := 8
 const ROW_PITCH := 0.078
@@ -17,6 +19,8 @@ var draft := ""
 var confirm_delete := ""
 var saving := false
 var source := ""
+## "Add voice" was pressed without the cloning model: its download stands before the sample picker.
+var asking := false
 var sample := preload("res://scripts/voice_sample_panel.gd").new(self)
 
 func _init(owner: Node3D) -> void:
@@ -27,13 +31,13 @@ func command(value: Dictionary) -> void:
 	else: menu.setting_requested.emit("narration_clone", value)
 
 func open(show_library: bool = false) -> void:
-	sample.reset()
+	sample.reset(); asking = false
 	opened = true; library = show_library; offset = 0; naming.clear(); confirm_delete = ""
 	source = str(menu._state.get("source_uri", "")); menu.choices.reset()
 	command({"operation": "list", "pause": true} if library else {"operation": "open"}); menu.refresh()
 
 func close() -> void:
-	sample.reset()
+	sample.reset(); asking = false
 	editor.cancel(); naming.clear(); opened = false; confirm_delete = ""
 	command({"operation": "close"}); menu.refresh()
 
@@ -42,7 +46,25 @@ func back() -> void:
 	elif not naming.is_empty(): naming.clear(); menu.refresh()
 	elif not confirm_delete.is_empty(): confirm_delete = ""; menu.refresh()
 	elif sample.active: sample.back()
+	elif asking: asking = false; menu.refresh()
 	else: close()
+
+## The downloads cloning still needs: its own model, and the reading voice its previews speak with.
+func needed() -> Array:
+	return Models.missing(menu._state, [Models.CLONING, Models.READING]) if asking or not library or sample.active else []
+
+func _draw_needed(items: Array) -> void:
+	var lift := 0.75 if menu._state.get("global_voice_manager", false) else 0.0
+	var bottom := 1.24 - items.size() * 0.115
+	actions.clear(); menu.choices.begin("narration-models")
+	var panel: MeshInstance3D = menu._quad(Vector2(1.46, 1.425 - bottom), Vector3(0, (1.425 + bottom) / 2 - lift, 0.001), Color(menu.PANEL, 0.98), 10)
+	menu.add_child(panel); menu._decorations.append(panel); menu._block_rays(panel, Vector2(1.46, 1.425 - bottom))
+	button("‹", Vector2(-0.65, 1.36), 0.07, {"operation": "back"})
+	label(menu.I18n.t("Clone voice"), Vector2(-0.56, 1.36), menu.TEXT_TITLE).font = menu.ui_bold_font()
+	button("Close", Vector2(0.58, 1.36), 0.20, {"operation": "close"})
+	for i in items.size():
+		DownloadCard.draw(menu, Rect2(-0.65, 1.18 - i * 0.115 - lift, 1.30, 0.1), items[i], Models.KEY)
+	menu.choices.finish()
 
 func rows() -> Array:
 	return menu._state.get("narration_personal_voices", []) if library and not sample.active else menu._state.get("narration_clone_state", {}).get("candidates", [])
@@ -111,7 +133,11 @@ func draw() -> void:
 		opened = false; editor.cancel(); return
 	var backend: Dictionary = menu._state.get("narration_clone_state", {})
 	if saving and backend.get("state", "") == "saved": saving = false; naming.clear()
+	var wanted := needed()
+	if not wanted.is_empty(): _draw_needed(wanted); return
+	asking = false
 	if sample.active: sample.draw(); return
+	if library: menu.choices.begin("cloned-voices") # Lets go of a download's card.
 	if not library and backend.has("opened") and not backend.opened:
 		opened = false; editor.cancel(); return
 	actions.clear()
@@ -219,7 +245,7 @@ func submit() -> void:
 	menu.refresh()
 
 func activate(target: int) -> bool:
-	if sample.active and menu.choices.action(target): return true
+	if (sample.active or not needed().is_empty()) and menu.choices.action(target): return true
 	if not actions.has(target): return false
 	var value: Dictionary = actions[target].duplicate(true)
 	if sample.action(value): return true
@@ -227,7 +253,9 @@ func activate(target: int) -> bool:
 		"back": back()
 		"close": close()
 		"start": open(false)
-		"add_sample": sample.begin()
+		"add_sample":
+			asking = true
+			if needed().is_empty(): asking = false; sample.begin()
 		"up": move(-COUNT)
 		"down": move(COUNT)
 		"nearby": command({"operation": "candidates", "start": maxf(0, float(menu._state.get("position_ms", 0)) / 1000.0 - 20)}); offset = 0

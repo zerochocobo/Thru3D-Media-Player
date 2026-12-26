@@ -6,9 +6,41 @@ internal object WebVideoMp4Header {
     // Ordinary long MP4s can have multi-megabyte sample tables. Keep the initial
     // payload prefix at 2 MiB; only sparse, validated metadata may use this cap.
     internal const val METADATA_LIMIT = 12 * 1024 * 1024
+
+    // Skip only complete, bounded padding boxes before ftyp. Never search for
+    // signatures inside an arbitrary payload or skip protected/fragment boxes.
+    fun padding(data: ByteArray): Int {
+        var at = 0
+        repeat(8) {
+            if (data.size - at < 8) return 0
+            when (String(data, at + 4, 4, Charsets.US_ASCII)) {
+                "ftyp" -> return at
+                "free", "skip", "wide" -> {
+                    val size = java.nio.ByteBuffer.wrap(data, at, 4).int
+                    if (size !in 8..(data.size - at)) return 0
+                    at += size
+                }
+                else -> return 0
+            }
+        }
+        return 0
+    }
+
+    fun shape(data: ByteArray): String {
+        if (data.size < 8) return "short"
+        if (java.nio.ByteBuffer.wrap(data).int == 0x1a45dfa3) return "ebml"
+        if (String(data,0,minOf(64,data.size),Charsets.US_ASCII).trimStart().startsWith("<")) return "markup"
+        return when (String(data,4,4,Charsets.US_ASCII)) {
+            "ftyp" -> "mp4"
+            "styp", "moof", "mdat" -> "segment"
+            else -> "unknown"
+        }
+    }
+
     fun inspect(reader: Mp4InterleavePolicy.Reader, prefix: ByteArray): ByteArray {
-        require(prefix.size >= 16 && String(prefix, 4, 4, Charsets.US_ASCII) == "ftyp")
-        var offset = 0L
+        val start = padding(prefix)
+        require(prefix.size - start >= 16 && String(prefix, start + 4, 4, Charsets.US_ASCII) == "ftyp")
+        var offset = start.toLong()
         var ftyp: ByteArray? = null
         var moov: ByteArray? = null
         var media = false
@@ -32,7 +64,7 @@ internal object WebVideoMp4Header {
                 else if (raw == 0L) reader.size - offset else raw
             require(size >= headerSize && size <= reader.size - offset)
             when (String(header, 4, 4, Charsets.US_ASCII)) {
-                "ftyp" -> { require(offset == 0L && ftyp == null && size <= 4096); ftyp = read(offset, size.toInt()) }
+                "ftyp" -> { require(offset == start.toLong() && ftyp == null && size <= 4096); ftyp = read(offset, size.toInt()) }
                 "moov" -> { require(moov == null && size <= METADATA_LIMIT); moov = read(offset, size.toInt()) }
                 "mdat" -> media = true
                 "pssh", "moof" -> error("Protected or fragmented file is not a whole MP4 metadata probe")

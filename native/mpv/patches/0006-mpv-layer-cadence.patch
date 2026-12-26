@@ -1,6 +1,6 @@
 --- a/video/out/vo_mediacodec_embed.c
 +++ b/video/out/vo_mediacodec_embed.c
-@@ -15,18 +15,71 @@
+@@ -15,18 +15,73 @@
   * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
   */
  
@@ -28,6 +28,8 @@
 +#define QUEST_MPV_VSYNC_API_VERSION 1
 +#define QUEST_VSYNC_WAKE_EARLY MP_TIME_MS_TO_NS(20)
 +#define QUEST_VSYNC_STALE MP_TIME_S_TO_NS(2)
++// Stamp of a picture at time 0: not zero, and still 0 for a reader that counts microseconds.
++#define QUEST_FIRST_PICTURE_NS 1
 +static _Atomic int64_t quest_vsync_display;
 +static _Atomic int64_t quest_vsync_lead;
 +static _Atomic int64_t quest_vsync_period;
@@ -72,7 +74,7 @@
  };
  
  static AVBufferRef *create_mediacodec_device_ref(struct vo *vo)
-@@ -65,11 +118,61 @@
+@@ -65,14 +120,69 @@
      return 0;
  }
  
@@ -121,7 +123,7 @@
      struct priv *p = vo->priv;
      if (!p->next_image)
          return;
-+
+ 
 +    int64_t now = quest_monotonic_ns();
 +    int64_t release = quest_release_time(p, now);
 +    if (release > now + QUEST_VSYNC_WAKE_EARLY + MP_TIME_MS_TO_NS(20))
@@ -131,10 +133,19 @@
 +    else if (p->last_latch > 0 && now > release + MP_TIME_MS_TO_NS(1))
 +        atomic_fetch_add(&quest_vsync_stats[2], 1);
 +    p->last_target = p->next_target;
- 
++
      AVMediaCodecBuffer *buffer = (AVMediaCodecBuffer *)p->next_image->planes[3];
-     av_mediacodec_release_buffer(buffer, 1);
-@@ -86,6 +189,9 @@
+-    av_mediacodec_release_buffer(buffer, 1);
++    // MediaCodec stamps the surface's buffer with the picture's own time, and the compositor shows
++    // nothing for a stamp of zero: a film paused on its first picture stayed black.
++    if (fabs(p->next_image->pts) <= 0.5e-6)
++        av_mediacodec_render_buffer_at_time(buffer, QUEST_FIRST_PICTURE_NS);
++    else
++        av_mediacodec_release_buffer(buffer, 1);
+     mp_image_unrefp(&p->next_image);
+ }
+ 
+@@ -86,6 +196,9 @@
  
      talloc_free(p->next_image);
      p->next_image = mpi;
@@ -144,7 +155,7 @@
      return VO_TRUE;
  }
  
-@@ -101,6 +207,10 @@
+@@ -101,6 +214,10 @@
  
  static int reconfig(struct vo *vo, struct mp_image_params *params)
  {

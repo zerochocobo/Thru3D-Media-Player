@@ -316,6 +316,10 @@ internal object CloudLibrary {
                 if (!file.folder && file.name in left) continue
                 directoryEntry(path, file, client, subtitlesOnly)?.let { entries.put(it) }
             }
+            if (provider == CloudDrive.THUNDER && !subtitlesOnly && http is CloudCancellation && PlaybackPrivacy.diagnostics) {
+                val depth = if (remote == "/") 0 else remote.count { it == '/' }
+                http.mark(CloudDiagnostics.thunderPage(depth, offset, page, entries))
+            }
         }
         JSONObject().put("path", path).put("offset", offset).put("order", actualOrder).put("order_fallback", actualOrder != order).put("next_offset", nextOffset)
             .put("total", total).put("page_size", pageSize).put("raw_count", rawCount).put("raw_ids", JSONArray(rawIds))

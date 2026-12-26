@@ -38,6 +38,22 @@ class QuestPlayerExport extends EditorExportPlugin:
 		const DECLARATION := "res://addons/quest_player/layer_extensions.gdextension"
 		if FileAccess.file_exists(DECLARATION):
 			add_file(DECLARATION, FileAccess.get_file_as_bytes(DECLARATION), false)
+		if get_option("xr_features/enable_pico_plugin"):
+			add_file("res://pico_splash.png", _pico_splash(), false)
+
+	# PICO OS 5.5 and later show this picture from launch until the first frame, when the manifest carries
+	# pvr.app.splash (PICO's own SDKs write both). PNG up to 1024 x 1024, and it does not blend:
+	# the system shows it in a black room, so any other background would show the edges of the picture.
+	# https://developer.picoxr.com/document/unity/splash-screen/
+	func _pico_splash() -> PackedByteArray:
+		var logo := Image.load_from_file(ProjectSettings.globalize_path(str(ProjectSettings.get_setting("application/boot_splash/image"))))
+		logo.convert(Image.FORMAT_RGBA8)
+		logo.resize(1024, roundi(1024.0 * logo.get_height() / logo.get_width()), Image.INTERPOLATE_LANCZOS)
+		var splash := Image.create_empty(logo.get_width(), logo.get_height(), false, Image.FORMAT_RGBA8)
+		splash.fill(Color.BLACK)
+		splash.blend_rect(logo, Rect2i(Vector2i.ZERO, logo.get_size()), Vector2i.ZERO)
+		splash.convert(Image.FORMAT_RGB8)
+		return splash.save_png_to_buffer()
 
 	func _get_android_libraries(_platform: EditorExportPlatform, debug: bool) -> PackedStringArray:
 		var libraries := PackedStringArray(["res://addons/quest_player/bin/player-plugin-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/web-browser-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/cloudcore.aar"])
@@ -54,30 +70,43 @@ class QuestPlayerExport extends EditorExportPlugin:
 	# PICO Store matches eye tracking against boolean true, unlike the integer 1 for controllers.
 	# https://developer-cn.picoxr.com/document/distribute/app-feature-mapping/
 	# Keep launch calibration off. Gaze and pinch requests permission only when enabled.
-	func _hybrid_export(debug: bool) -> bool:
-		return debug and get_option("xr_features/enable_meta_plugin") and get_option("package/unique_name") == "com.wapok.thru3d.hybrid"
 
-	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
-		if _hybrid_export(_debug):
-			# The window is a plain Android screen. Its own process survives the engine, whose
-			# activity ends the process it runs in.
-			return """
+	# The window is a plain Android screen. Its own process survives the engine, whose
+	# activity ends the process it runs in.
+	func _window_manifest(details: String) -> String:
+		return """
         <meta-data android:name="org.godotengine.plugin.v2.QuestHybrid" android:value="org.vrpassthroughplayer.plugin.QuestHybrid" />
+        <provider android:name="org.vrpassthroughplayer.plugin.WindowSources"
+            android:authorities="{package}.window" android:exported="false" />
         <activity android:name="org.vrpassthroughplayer.plugin.QuestPanelActivity"
-            android:exported="false" android:process=":panel" android:taskAffinity="com.wapok.thru3d.hybrid.panel"
+            android:exported="false" android:process=":panel" android:taskAffinity="{package}.panel"
             android:resizeableActivity="true" android:screenOrientation="landscape"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
-            <intent-filter>
+{details}        </activity>
+""".format({"package": get_option("package/unique_name"), "details": details})
+
+	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		# The system window of every Quest and PICO package, see quest_hybrid.gd. Standard OpenXR packages have none.
+		if get_option("xr_features/enable_meta_plugin"):
+			return _window_manifest("""            <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="com.oculus.intent.category.2D" />
             </intent-filter>
             <layout android:defaultWidth="1080dp" android:defaultHeight="720dp" android:minWidth="560dp" android:minHeight="380dp" />
-        </activity>
-"""
+""")
 		if get_option("xr_features/enable_pico_plugin"):
-			return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n" \
+			# Without "2d" the window would take the place of the scene, and the system would end the player.
+			# PICO OS 6 (Space Pro) shows 3D only in a window that names its container; OS 5 passes over both lines and the provider.
+			var window := _window_manifest("""            <meta-data android:name="pvr.app.type" android:value="2d" />
+            <meta-data android:name="pico.spatial.windowcontainer.id" android:value="Thru3DWindow" />
+            <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="1280x720" />
+""") + """        <provider android:name="org.vrpassthroughplayer.window.SpaceWindow"
+            android:authorities="%s.space" android:exported="false" android:process=":panel" />
+""" % get_option("package/unique_name")
+			return window + "        <meta-data android:name=\"controller\" android:value=\"1\" />\n" \
+				+ "        <meta-data android:name=\"pvr.app.splash\" android:value=\"1\" />\n" \
 				+ "        <meta-data android:name=\"picovr.software.eye_tracking\" android:value=\"true\" />\n" \
 				+ "        <meta-data android:name=\"eyetracking_calibration\" android:value=\"false\" />\n"
 		if not get_option("xr_features/enable_khronos_plugin"): return ""
@@ -114,7 +143,7 @@ class QuestPlayerExport extends EditorExportPlugin:
 
 	func _get_android_dependencies_maven_repos(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		if get_option("xr_features/enable_pico_plugin"):
-			return PackedStringArray(["https://maven.mozilla.org/maven2/", "https://artifact.bytedance.com/repository/Volcengine"])
+			return PackedStringArray(["https://maven.mozilla.org/maven2/", "https://artifact.bytedance.com/repository/Volcengine", OS.get_environment("THRU3D_PICO_WINDOW_MAVEN")])
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):
 			return PackedStringArray([OS.get_environment("THRU3D_PROBE_MAVEN"), "https://maven.mozilla.org/maven2/"])
 		return PackedStringArray(["https://maven.mozilla.org/maven2/"])
@@ -126,8 +155,9 @@ class QuestPlayerExport extends EditorExportPlugin:
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):
 			gecko = OS.get_environment("THRU3D_PROBE_COORDINATE")
 		var libraries := PackedStringArray(["androidx.media3:media3-exoplayer:1.11.1", "com.squareup.okhttp3:okhttp:4.12.0", "org.slf4j:slf4j-api:1.7.36", "org.bouncycastle:bcprov-jdk18on:1.85", "io.github.junkfood02.youtubedl-android:library:0.18.1", gecko])
-		if _hybrid_export(_debug):
+		if get_option("xr_features/enable_meta_plugin"):
 			libraries.append("com.meta.metavrx.util:util:1.0.0")
 		if get_option("xr_features/enable_pico_plugin"):
 			libraries.append("com.pico.spatial.ml:readback:6.3.4")
+			libraries.append("org.vrpassthroughplayer:pico-window:1") # android/pico-window
 		return libraries

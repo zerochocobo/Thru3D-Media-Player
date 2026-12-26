@@ -249,12 +249,15 @@
     "mpv_disc_menu_state": "()->String indirect-or-missing",
     "mpv_disc_titles": "(Int)->String direct",
     "mpv_file_audio_identity": "(Int)->String indirect-or-missing",
+    "mpv_reverse": "(Int,Int,Int,Boolean)->Boolean indirect-or-missing",
+    "mpv_reverse_state": "(Int)->IntArray indirect-or-missing",
     "mpv_share_url": "(Int)->String indirect-or-missing",
     "mpv_stereo_focus_result": "()->FloatArray indirect-or-missing",
     "mpv_subtitle_search": "(Int,Int,String)->Boolean indirect-or-missing",
     "mpv_supported": "()->Boolean indirect-or-missing",
     "mpv_voice_clone_request": "(Int,String)->Boolean indirect-or-missing",
     "mpv_voice_clone_status": "(Int)->String indirect-or-missing",
+    "narration_model_directory": "()->String indirect-or-missing",
     "narration_supported": "()->Boolean direct",
     "narration_voice_manager_request": "(String)->Boolean indirect-or-missing",
     "narration_voice_manager_status": "()->String indirect-or-missing",
@@ -278,6 +281,7 @@
     "original_capture_status": "(Int)->String direct",
     "original_capture_stop": "(Int,Long)->Boolean direct",
     "original_capture_supported": "()->Boolean direct",
+    "panorama_3d_backend": "()->String indirect-or-missing",
     "panorama_3d_cold": "()->Boolean indirect-or-missing",
     "panorama_3d_supported": "()->Boolean indirect-or-missing",
     "panorama_browse": "(String)->Unit indirect-or-missing",
@@ -570,11 +574,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "0f87590f8dc805fb080182373161c58f3fbc28c9",
-    "app/godot": "83354d4cd0933da3870dc1592a52396eec468a58",
-    "native": "81aaa76815d1dd0761c4bf992f0e0985c2d14085",
-    "cloud/openlist": "c1536936bc59071513313290b9297bfb7cc8ee52",
-    "tools/Build-Player.ps1": "517a944f48aab0de672c56a7ebb950842e12b1b9"
+    "android": "c72f04f989fb62d47a32bde35621bb017907803a",
+    "app/godot": "5eeba7755a22b9030d7216c4bb68fcf3087fdd79",
+    "native": "17e05471272bfe323ab1a20efb00b5e576a1d625",
+    "cloud/openlist": "4b7c02a3a86086a1acaee509dadb54d92bf044c5",
+    "tools/Build-Player.ps1": "7c9ad787434d955f67b0f42b666d063490aec6b5"
   },
-  "version": "0.20.10"
+  "version": "0.20.11"
 }

@@ -33,6 +33,11 @@ const SLIP := """<!doctype html><title>Slip</title><style>body{margin:0;height:1
 <button onclick="document.title='One '+ ++n">One</button><button onclick="document.title='Two'">Two</button>
 <div id=row onscroll="document.title='Row '+Math.round(this.scrollLeft)"><div class=scrollSlider></div></div><p style="height:90vh"></p><script>let n=0</script>"""
 
+# A page of cards that scrolls, as a media server's list of users does.
+const CARDS := """<!doctype html><title>Cards</title><style>body{margin:0;height:300vh}.scrollSlider{white-space:nowrap}.card{display:inline-block;width:30vw;height:40vh;background:#456;cursor:pointer}</style>
+<div class=scrollSlider><div class=card draggable=true onclick="document.title='Card '+ ++n">A</div><div class=card draggable=true onclick="document.title='Other'">B</div></div>
+<script>let n=0;onscroll=()=>document.title='Rolled '+Math.round(scrollY)</script>"""
+
 const FRAMES := """<!doctype html><title>Frames</title><style>body{margin:0}iframe{display:block;border:0;width:100vw;height:50vh}</style>
 <iframe src="http://localhost:%d/inner"></iframe><p style="height:30vh">Plain</p><script>onmessage=e=>document.title='Typed '+e.data</script>"""
 const INNER := """<!doctype html><style>body{margin:0}input{display:block;width:100vw;height:25vh}</style><input oninput="parent.postMessage(this.value,'*')"><p>Plain</p>"""
@@ -67,7 +72,7 @@ func _process(_dt: float) -> bool:
 			kind = "image/png\r\nContent-Disposition: attachment; filename="+path.get_file()
 			body = Image.create(16,16,false,Image.FORMAT_RGB8).save_png_to_buffer()
 		else:
-			body = {"/drag":DRAG,"/slip":SLIP,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
+			body = {"/drag":DRAG,"/slip":SLIP,"/cards":CARDS,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
 		peer.put_data(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\nContent-Length: %d\r\n\r\n"%[kind,body.size()]).to_utf8_buffer())
 		peer.put_data(body)
 		peer.disconnect_from_host()
@@ -237,6 +242,18 @@ func run() -> void:
 	await drag(0.7,0.5,0.3,0.5)
 	await create_timer(0.5).timeout
 	check(str(web.state.title).begins_with("Row ") and int(str(web.state.title).trim_prefix("Row "))>300,"A scrolling box named after a slider scrolls "+str(web.state.title))
+
+	# Where the page scrolls, a small slip is still a click, and a longer pull scrolls.
+	open("cards")
+	check(await titled("Cards")>=0,"Card page")
+	await drag(0.15,0.2,0.15,0.217)
+	check(await titled("Card 1",3000)>=0,"A small slip clicks on a page that scrolls "+str(web.state.title))
+	await drag(0.15,0.2,0.163,0.2)
+	check(await titled("Card 2",3000)>=0,"Sideways too "+str(web.state.title))
+	check(web.state.get("press",{}).get("end")=="click" and int(web.state.press.across)>7,"The log hears of it "+str(web.state.get("press")))
+	await drag(0.15,0.38,0.15,0.18)
+	check(await titled("Rolled ",3000)>=0 and int(str(web.state.title).trim_prefix("Rolled "))>100,"A longer pull scrolls "+str(web.state.title))
+	check(await until(func(): return web.state.get("press",{}).get("end")=="scroll",2000)>=0,"And is no click "+str(web.state.get("press")))
 
 	open("frames")
 	check(await titled("Frames")>=0 and await until(func(): return not web.state.loading,4000)>=0,"Cross-site frame page")

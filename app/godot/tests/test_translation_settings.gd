@@ -83,41 +83,39 @@ func _run() -> void:
 	menu.chosen.connect(func(uri, _title): opened_films.append(uri))
 	menu._activate(home.TARGET)
 	check(page.page == "target" and menu.rows[0].selected and menu.rows[0].title == "No translation" and page.title() == "Translation", "the target opens as a list with the current choice marked")
-	menu._choose(menu.rows.filter(func(r): return r.subtitle_pick[1] == "en")[0])
+	menu._choose(menu.rows.filter(func(r): return r.subtitle_pick == "en")[0])
 	check(picked == [["listening_target", "en"], ["subtitle_task_mode", "translated"]] and page.page == "home", "a language turns translation on and returns home")
 	picked.clear(); menu._activate(home.TARGET); menu._choose(menu.rows[0])
 	check(picked == [["subtitle_task_mode", "original"]], "no translation leaves the live caption language alone")
+	# The languages and their models are one page, drawn as chips and cards.
+	var offer := func(state: String, percent := 0) -> void:
+		tasks_state.merge({"listening_model_available": true, "listening_model": "sensevoice", "listening_speech": {"language": "ja", "needed": false, "busy": state == "loading",
+			"languages": [{"value": "ja", "ready": state == "current"}, {"value": "en", "ready": false}],
+			"versions": [{"id": "sensevoice", "state": state, "bytes": 239549735, "percent": percent, "recommended": true, "removable": false, "problem": ""},
+				{"id": "moonshine", "state": "missing", "bytes": 28000000, "percent": 0, "recommended": false, "removable": false, "problem": ""}]}}, true)
+	var press := func(key: String, value: String) -> bool:
+		for target in menu.choices.targets:
+			var item: Dictionary = menu.choices.targets[target]
+			if item.key == key and str(item.value) == value: menu._activate(target); return true
+		return false
+	offer.call("missing"); menu.refresh()
+	check(home.lacks_model(tasks_state), "a language without its model is told apart")
 	picked.clear(); menu._activate(home.SOURCE)
-	check(page.page == "source" and menu.rows.any(func(r): return r.selected and r.subtitle_pick[1] == "ja"), "the original language is a list too")
-	check(menu.navigate_back() and page.page == "home", "back from a list returns home")
-	menu._activate(home.POLICY)
+	check(page.page == "source" and page.title() == "Speech language" and menu.speech_page() and button(menu, home.ADD).is_empty(), "the languages have a page")
+	check(press.call("listening_source", "en") and picked == [["listening_source", "en"]] and page.page == "source", "choosing a language stays there")
+	check(menu.navigate_back() and page.page == "home" and picked.back() == ["listening_model", "dismiss"], "leaving drops a language only looked at")
+	picked.clear(); menu._activate(home.POLICY)
 	check(picked == [["subtitle_task_policy", "idle"]], "the background rule flips in place")
-	# Who listens has a button of its own, and the newer recognizer is put first, once.
-	check(button(menu, home.MODEL).is_empty(), "no recognizer button where there is nothing to choose")
-	tasks_state.merge({"listening_model_available": true, "listening_model": "moonshine", "listening_model_installed": false, "listening_model_files": false,
-		"listening_model_offered": false, "listening_model_action": ""}, true)
-	menu.refresh()
-	check(not button(menu, home.MODEL).is_empty() and home.model_label(tasks_state) == "SenseVoice ↓", "the newer recognizer stands on the button before it is fetched")
-	menu._activate(home.MODEL)
-	check(menu.rows[1].selected and not menu.rows[0].selected and menu.navigate_back() and home.prefers_new(tasks_state), "and is the marked one in the list until the viewer answers")
-	# What the player does with the setting.
-	var player := func(key, value):
-		if key != "listening_model": return
-		match value:
-			"sensevoice":
-				tasks_state.listening_model_offered = true
-				if tasks_state.listening_model_installed: tasks_state.listening_model = "sensevoice"
-				else: tasks_state.listening_model_action = "confirm"
-			"moonshine": tasks_state.listening_model = "moonshine"; tasks_state.listening_model_offered = true
-			"install": tasks_state.listening_model_action = "loading"
-			"remove": tasks_state.listening_model_action = "remove"
-			_: tasks_state.listening_model_action = ""
-	menu.setting_changed.connect(player)
+	# A film cannot be listened to without a model: adding one shows the page first.
 	picked.clear(); menu._activate(home.ADD)
-	check(picked == [["listening_model", "sensevoice"]] and page.page == "model" and page.title() == "Download SenseVoice?" and not menu.film_picker_mode, "the first add asks for the newer recognizer")
-	check(menu.rows.size() == 2 and str(menu.rows[1].title).begins_with("Moonshine"), "declining it reads as the built-in one")
-	picked.clear(); menu._choose(menu.rows[1])
-	check(picked == [["listening_model", "dismiss"]] and menu.film_picker_mode and not page.opened and home.model_label(tasks_state) == "Moonshine", "declined, the films come next on the built-in one")
+	check(picked.is_empty() and page.page == "source" and not menu.film_picker_mode, "the first add offers the download")
+	check(press.call("listening_model", "sensevoice") and picked == [["listening_model", "sensevoice"]] and page.page == "source", "one press fetches it")
+	offer.call("loading", 37); page._next_refresh = 0; page.tick()
+	check(press.call("listening_model", "stop"), "the running download can be stopped on its card")
+	offer.call("current"); page._next_refresh = 0; page.tick()
+	check(not home.lacks_model(tasks_state) and menu.navigate_back() and page.page == "home", "once here, the tool goes on")
+	menu._activate(home.ADD)
+	check(menu.film_picker_mode and not page.opened, "the films come next")
 	# Films are chosen in a picker of their own: several ticks, then back on the tool.
 	check(menu._header_title() == "Choose films" and menu.section == Menu.Section.LOCAL and menu._picker_sections() == [Menu.Section.LOCAL, Menu.Section.SMB, Menu.Section.CLOUD], "the picker browses films only where they can be read")
 	menu._local_stack = [{"id": "/storage/emulated/0/Movies", "title": "Movies"}]
@@ -137,7 +135,7 @@ func _run() -> void:
 	check(picked == [["subtitle_task_files", [{"uri": "file:///storage/emulated/0/Movies/a.mkv", "title": "a.mkv"}, {"uri": "file:///storage/emulated/0/Movies/b.mp4", "title": "b.mp4"}]]]
 		and not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX and page.opened and page.page == "home", "the ticked films go to the queue and the tool is back")
 	picked.clear(); menu._activate(home.ADD)
-	check(picked.is_empty() and menu.film_picker_mode, "asked once: the next add goes straight to the films")
+	check(picked.is_empty() and menu.film_picker_mode, "the next add goes straight to the films")
 	menu.status = "Loading…"
 	menu._activate(Menu.CLOSE)
 	check(picked.is_empty() and not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX and page.opened and page.page == "home", "cancel comes back with nothing")
@@ -158,27 +156,6 @@ func _run() -> void:
 	check(not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX, "a closing menu ends the picker")
 	if not menu.visible: menu.toggle()
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX); menu._activate(card)
-	# The recognizer page: the two models, the download question, its progress.
-	picked.clear(); menu._activate(home.MODEL)
-	check(page.page == "model" and page.title() == "Speech recognition model" and menu.rows.size() == 2 and menu.rows[0].selected and menu.rows[1].get("detail") == "240 MB", "the recognizers are a list")
-	menu._choose(menu.rows[1])
-	check(picked == [["listening_model", "sensevoice"]] and page.page == "model" and str(menu.rows[1].title) == "Cancel", "the download is confirmed first")
-	check(menu.navigate_back() and page.page == "home" and picked.back() == ["listening_model", "dismiss"], "leaving the question withdraws it")
-	menu._activate(home.MODEL); menu._choose(menu.rows[1]); menu._choose(menu.rows[0])
-	check(picked.back() == ["listening_model", "install"] and page.page == "model" and menu.rows.size() == 1 and home.model_label(tasks_state) == "SenseVoice ↓", "the page stays while it downloads")
-	page._next_refresh = 0; page.tick()
-	tasks_state.merge({"listening_model_action": "", "listening_model_installed": true, "listening_model_files": true, "listening_model": "sensevoice"}, true)
-	page._next_refresh = 0; page.tick()
-	check(page.page == "home" and home.model_label(tasks_state) == "SenseVoice", "a finished download returns to the tool on the new recognizer")
-	menu._activate(home.MODEL); menu._choose(menu.rows[0])
-	check(picked.back() == ["listening_model", "moonshine"] and page.page == "home", "choosing the built-in one returns home")
-	menu._activate(home.MODEL)
-	check(menu.rows.size() == 3 and menu.rows[2].icon == "trash", "the downloaded model can be removed while the built-in one is in use")
-	tasks_state.sense_in_use = true; menu.refresh()
-	check(menu.rows.size() == 2, "not while a task still needs it")
-	tasks_state.sense_in_use = false; tasks_state.listening_model_action = "choose"; page._next_refresh = 0; page.tick()
-	check(page.page == "source", "a recognizer without the remembered language asks for one")
-	tasks_state.listening_model_action = ""; menu.navigate_back()
 	# Cards: what each offers follows its tasks_state.
 	tasks_state.subtitle_tasks = {"jobs": [
 		{"id": "a", "title": "Film A.mkv", "state": "listening", "progress": 40, "uri": "smb://nas/a.mkv", "language": "ja", "target": ""},
@@ -206,7 +183,7 @@ func _run() -> void:
 	for phase in ["", "models", "model_load", "audio_open"]: states.append({"state": "listening", "progress": 100, "speed": 12.3, "phase": phase})
 	for reason in ["source_unavailable", "source_incomplete", "source_changed", "model_missing", "model_changed", "cache_write_error", "cache_full", "translation_error"]:
 		states.append({"state": "error", "reason": reason})
-	for row: Dictionary in home.Live.BASE_LANGS + home.Live.PACK_LANGS + home.Live.EXTRA_LANGS:
+	for row: Dictionary in home.Live.LANGUAGES:
 		for target: Dictionary in home.target_choices():
 			states.append({"state": "complete", "language": row.value, "target": target.value, "saved": "a.srt"})
 	for language in I18n.ids():

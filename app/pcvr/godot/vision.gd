@@ -224,6 +224,10 @@ func cancel_sample() -> void:
 		target.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		sampler.texture = null
 
+## A film that carries its own mask stays see-through while the models have nothing to show for it.
+static func _keeps_own_mask(owner: Node) -> bool:
+	return owner.has_method("_packed_mask_shown") and owner._packed_mask_shown()
+
 func reset_matte(owner: Node) -> void:
 	# Toggling the cutout on a paused stereo picture should not invalidate
 	# its depth, its GPU targets or its outstanding inference.
@@ -234,7 +238,7 @@ func reset_matte(owner: Node) -> void:
 		owner.material.set_shader_parameter("alpha_texture",null)
 		owner.material.set_shader_parameter("alpha_enabled",false)
 		owner.material.set_shader_parameter("pc_warped_matte",false)
-	owner.alpha_enabled = false
+	owner.alpha_enabled = _keeps_own_mask(owner)
 
 var sweep := preload("res://pcvr/depth_sweep_view.gd").new()
 
@@ -259,7 +263,7 @@ func clear(owner: Node, release := false) -> void:
 		owner.material.set_shader_parameter("alpha_texture", null)
 		owner.material.set_shader_parameter("alpha_enabled", false)
 		if not mask_only: owner.material.set_shader_parameter("depth_enabled", false)
-	owner.alpha_enabled = false
+	owner.alpha_enabled = _keeps_own_mask(owner)
 	if not mask_only: owner.depth_enabled = false
 	if release:
 		if is_instance_valid(target): target.queue_free()

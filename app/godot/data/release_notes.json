@@ -2,6 +2,385 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.11",
+      "date": "2026-12-26",
+      "title": {
+        "zh": "视频倒放、VR180 自动垂直校正与字幕同步",
+        "zh_Hant": "影片倒放、VR180 自動垂直校正與字幕同步",
+        "en": "Reverse playback, automatic VR180 vertical alignment and subtitle sync",
+        "ja": "動画の逆再生、VR180の自動垂直補正と字幕の同期",
+        "es": "Reproducción en reversa, alineación vertical automática en VR180 y sincronización de subtítulos",
+        "ko": "동영상 역재생, VR180 자동 수직 보정 및 자막 동기화",
+        "de": "Rückwärtswiedergabe, automatischer Höhenausgleich für VR180 und Untertitelsynchronisierung"
+      },
+      "items": [
+        {
+          "id": "system-window",
+          "scope": [
+            "quest",
+            "pico"
+          ],
+          "text": {
+            "zh": "Quest、PICO 新增「窗口模式」，可与沉浸模式切换续播。支持本机、SMB、网盘、媒体服务器、字幕切换和连播。",
+            "zh_Hant": "Quest 和 PICO 新增「視窗模式」。可在沉浸畫面與系統視窗之間切換並續播，支援瀏覽本機、SMB、雲端硬碟和媒體伺服器、切換字幕及連續播放。",
+            "en": "New Window mode on Quest and PICO. Switch between immersive playback and a system window without losing your place. Browse local files, SMB shares, cloud drives and media servers, switch subtitles and play episodes in sequence.",
+            "ja": "QuestとPICOにウィンドウモードを追加しました。没入表示とシステムウィンドウを切り替えて続きから再生できます。端末、SMB、クラウド、メディアサーバーの閲覧、字幕の切り替え、連続再生に対応します。",
+            "es": "Nuevo modo de ventana en Quest y PICO. Cambia entre la vista inmersiva y una ventana del sistema sin perder tu posición. Explora archivos locales, SMB, unidades en la nube y servidores multimedia, cambia los subtítulos y reproduce episodios seguidos.",
+            "ko": "Quest와 PICO에 창 모드를 추가했습니다. 몰입형 화면과 시스템 창을 오가며 이어서 재생할 수 있습니다. 로컬 파일, SMB, 클라우드 및 미디어 서버 탐색과 자막 전환, 연속 재생을 지원합니다.",
+            "de": "Neuer Fenstermodus auf Quest und PICO. Wechsle zwischen immersiver Ansicht und Systemfenster und schau an derselben Stelle weiter. Durchsuche lokale Dateien, SMB-Freigaben, Cloud-Laufwerke und Medienserver, wechsle Untertitel und spiele Folgen nacheinander ab."
+          }
+        },
+        {
+          "id": "quest-window-stereo",
+          "scope": [
+            "quest"
+          ],
+          "text": {
+            "zh": "Quest 窗口支持立体播放、2D 转 3D 和立体强度调节。",
+            "zh_Hant": "Quest 視窗支援立體播放及 2D 轉 3D，可調整立體強度。",
+            "en": "The Quest window supports stereo video and 2D-to-3D conversion with adjustable depth.",
+            "ja": "Questのウィンドウでは立体動画の再生と2Dから3Dへの変換に対応し、奥行きも調整できます。",
+            "es": "La ventana de Quest permite reproducir videos estereoscópicos y convertir de 2D a 3D con profundidad ajustable.",
+            "ko": "Quest 창에서 입체 영상 재생과 2D에서 3D로의 변환을 지원하며 입체감을 조절할 수 있습니다.",
+            "de": "Im Quest-Fenster kannst du Stereovideos abspielen und 2D in 3D mit einstellbarer Tiefe umwandeln."
+          }
+        },
+        {
+          "id": "pico-window-stereo",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "Space Pro 窗口支持立体播放和 2D 转 3D。PICO 4 窗口显示单眼画面，返回沉浸模式恢复立体。",
+            "zh_Hant": "PICO Space Pro 視窗支援立體播放與 2D 轉 3D。PICO 4 視窗以單眼畫面播放 3D 影片，回到沉浸模式後恢復立體顯示。",
+            "en": "PICO Space Pro supports stereo video and 2D-to-3D conversion in a window. On PICO 4, the window shows one eye of a 3D video. Return to immersive mode for stereo viewing.",
+            "ja": "PICO Space Proではウィンドウで立体再生と2Dから3Dへの変換ができます。PICO 4のウィンドウでは3D動画を片目分の映像で表示し、没入表示に戻ると立体表示に戻ります。",
+            "es": "PICO Space Pro admite video estéreo y conversión de 2D a 3D en una ventana. En PICO 4, la ventana muestra la imagen de un solo ojo. Vuelve al modo inmersivo para ver el video en 3D.",
+            "ko": "PICO Space Pro 창에서는 입체 영상 재생과 2D에서 3D로의 변환을 지원합니다. PICO 4 창에서는 3D 영상이 한쪽 눈의 화면으로 표시되며 몰입 모드로 돌아가면 다시 입체로 보입니다.",
+            "de": "PICO Space Pro unterstützt Stereowiedergabe und 2D-zu-3D-Umwandlung im Fenster. Auf PICO 4 zeigt das Fenster bei 3D-Filmen das Bild eines Auges. Im immersiven Modus siehst du wieder beide Bilder in 3D."
+          }
+        },
+        {
+          "id": "reverse-video-playback",
+          "text": {
+            "zh": "本机和 SMB 视频可在播放栏或「更多」切换倒放。按住握持键和扳机键并下推摇杆可临时倒放，松开恢复。",
+            "zh_Hant": "相容的本機和 SMB 影片可倒放：播放列或「更多」裡的「倒放」按鈕切換持續倒放；預設按住握持鍵＋扳機鍵＋搖桿下推暫時倒放，放開恢復先前狀態。",
+            "en": "Compatible local and SMB videos can play backwards. Toggle continuous reverse playback with Reverse on the playback bar or in More. By default, hold grip + trigger + stick down to reverse temporarily; releasing restores the previous state.",
+            "ja": "対応するローカル・SMB動画を逆再生できます。再生バーまたは「その他」の逆再生ボタンで継続的な逆再生を切り替えます。標準ではグリップ＋トリガーを押しながらスティックを下に倒すと一時的に逆再生し、離すと元の状態に戻ります。",
+            "es": "Los videos locales y SMB compatibles se pueden reproducir en reversa. Activa o desactiva la reproducción continua en reversa desde la barra de reproducción o Más. De forma predeterminada, mantén agarre + gatillo + joystick hacia abajo para invertir temporalmente; al soltar, se restaura el estado anterior.",
+            "ko": "호환되는 로컬 및 SMB 동영상을 역재생할 수 있습니다. 재생 바 또는 더 보기의 역재생 버튼으로 연속 역재생을 켜거나 끌 수 있습니다. 기본적으로 그립과 트리거를 누른 채 스틱을 아래로 밀면 일시적으로 역재생하며, 놓으면 이전 상태로 돌아갑니다.",
+            "de": "Kompatible lokale und SMB-Videos lassen sich rückwärts abspielen. Über Rückwärts in der Wiedergabeleiste oder unter Mehr kannst du die dauerhafte Rückwärtswiedergabe umschalten. Standardmäßig hältst du Grip + Trigger und bewegst den Stick nach unten, um vorübergehend rückwärts abzuspielen. Beim Loslassen wird der vorherige Zustand wiederhergestellt."
+          }
+        },
+        {
+          "id": "reverse-playback-limits",
+          "text": {
+            "zh": "倒放时静音，隐藏字幕和弹幕。8K 降至 15 帧/秒并降低清晰度。网盘、媒体服务器、光盘、投屏、网页及开启 2D 转 3D、AI 透视、听译或朗读时不可用。",
+            "zh_Hant": "倒放時靜音並隱藏字幕、彈幕；8K 影片以每秒 15 幀取樣並降低清晰度。網盤、媒體伺服器、光碟、投放和網頁影片，以及開啟 2D 轉 3D、AI 人像透視、聽寫翻譯或朗讀時不提供倒放。",
+            "en": "Reverse playback is muted and hides subtitles and danmaku. 8K videos are sampled at 15 fps with reduced detail. Reverse playback is unavailable for cloud drives, media servers, discs, casting and web videos, or while using 2D to 3D, AI people passthrough, transcription/translation or narration.",
+            "ja": "逆再生中は消音し、字幕と弾幕を非表示にします。8K動画は画質を下げ、毎秒15フレームを抽出して再生します。クラウドドライブ、メディアサーバー、ディスク、キャスト、ウェブ動画、および2Dから3D、AI人物パススルー、文字起こし・翻訳、読み上げの使用中は逆再生できません。",
+            "es": "La reproducción en reversa se silencia y oculta los subtítulos y el danmaku. Los videos 8K se muestrean a 15 fps con menos detalle. No está disponible para la nube, servidores multimedia, discos, transmisión y videos web, ni al usar 2D a 3D, passthrough de personas con IA, transcripción/traducción o narración.",
+            "ko": "역재생 중에는 소리가 나지 않으며 자막과 탄막 댓글을 숨깁니다. 8K 동영상은 선명도를 낮추고 초당 15프레임을 추출해 재생합니다. 클라우드, 미디어 서버, 디스크, 화면 전송, 웹 동영상에서는 사용할 수 없으며, 2D→3D, AI 인물 패스스루, 음성 받아쓰기·번역 또는 음성 읽기 사용 중에도 역재생할 수 없습니다.",
+            "de": "Die Rückwärtswiedergabe ist stumm und blendet Untertitel sowie Danmaku aus. 8K-Videos werden mit 15 Bildern pro Sekunde und weniger Details wiedergegeben. Die Funktion ist für Cloud-Laufwerke, Medienserver, Discs, Streams und Webvideos sowie bei 2D zu 3D, KI-Personen-Passthrough, Transkription/Übersetzung oder Vorlesen nicht verfügbar."
+          }
+        },
+        {
+          "id": "reverse-compatible",
+          "text": {
+            "zh": "「兼容」模式也支持倒放，不可用时提示原因。",
+            "zh_Hant": "「相容」顯示模式也支援倒放。「更多」中會保留倒放按鈕，無法使用時會提示原因。",
+            "en": "Reverse playback also works in Compatible display mode. Reverse stays visible under More, with an explanation when unavailable.",
+            "ja": "互換表示でも逆再生できます。「その他」に逆再生ボタンが常に表示され、使えない場合は理由が表示されます。",
+            "es": "La reproducción en reversa también funciona en el modo de visualización compatible. El botón sigue visible en Más y se indica por qué no está disponible.",
+            "ko": "호환 표시 모드에서도 역재생할 수 있습니다. 더 보기에 역재생 버튼이 항상 표시되며 사용할 수 없을 때는 이유를 알려 줍니다.",
+            "de": "Die Rückwärtswiedergabe funktioniert auch im Kompatibilitätsmodus. Die Taste bleibt unter „Mehr“ sichtbar. Ist sie nicht verfügbar, wird der Grund angezeigt."
+          }
+        },
+        {
+          "id": "auto-vertical",
+          "text": {
+            "zh": "「立体观看」新增「自动垂直校正」，多帧确认后调整双眼 VR180 画面高低差。默认关，手动调节垂直位置后停用。",
+            "zh_Hant": "「立體觀看」新增「自動垂直校正」，多幀確認後調整雙眼 VR180 畫面的高度差。預設關閉，手動調整垂直位置後停用。",
+            "en": "New Auto Vertical Alignment in Stereo View checks multiple frames before correcting height differences between the left and right views of stereo VR180 videos. Off by default. Adjusting the vertical offset manually turns it off.",
+            "ja": "立体視設定に「自動垂直補正」を追加しました。複数フレームで確認してからVR180立体動画の左右の映像の高さを合わせます。初期値はオフで、垂直位置を手動で調整すると無効になります。",
+            "es": "La alineación vertical automática de la vista estéreo comprueba varios fotogramas antes de corregir el desnivel entre ambos ojos en videos VR180 estereoscópicos. Está desactivada por defecto y se desactiva al ajustar la posición vertical a mano.",
+            "ko": "입체 보기의 자동 수직 보정은 여러 프레임을 확인한 뒤 VR180 입체 영상의 좌우 높이 차이를 보정합니다. 기본값은 꺼짐이며 수직 위치를 직접 조절하면 꺼집니다.",
+            "de": "Der automatische Höhenausgleich in der Stereoansicht prüft mehrere Bilder, bevor er Höhenunterschiede zwischen den Augen bei VR180-Stereovideos korrigiert. Er ist standardmäßig aus und wird bei manueller Höhenanpassung deaktiviert."
+          }
+        },
+        {
+          "id": "subtitle-sync",
+          "text": {
+            "zh": "主副字幕可分别提前或延后 60 秒，按 0.1 秒微调，逐片逐轨记忆。",
+            "zh_Hant": "主、副字幕可分別提前或延後 60 秒，支援 0.1 秒微調，依影片和字幕軌記憶。",
+            "en": "Shift primary and secondary subtitles independently by up to 60 seconds in either direction, in 0.1-second steps. Offsets are saved per video and subtitle track.",
+            "ja": "主字幕と副字幕の表示をそれぞれ最大60秒早めたり遅らせたりできます。0.1秒単位で微調整でき、動画と字幕トラックごとに保存されます。",
+            "es": "Adelanta o retrasa los subtítulos principales y secundarios por separado hasta 60 segundos en pasos de 0,1 segundos. El ajuste se guarda por video y pista.",
+            "ko": "기본 자막과 보조 자막을 각각 최대 60초 앞당기거나 늦출 수 있습니다. 0.1초 단위로 조절하며 동영상과 자막 트랙별로 저장합니다.",
+            "de": "Verschiebe Haupt- und Zweituntertitel unabhängig um bis zu 60 Sekunden vor oder zurück. Die Einstellung erfolgt in 0,1-Sekunden-Schritten und wird pro Video und Untertitelspur gespeichert."
+          }
+        },
+        {
+          "id": "launch-screen",
+          "text": {
+            "zh": "启动时显示标志和加载动画，部分功能稍后加载，让媒体库更早显示。奇遇仍直接进入播放器。",
+            "zh_Hant": "啟動時先顯示標誌和載入動畫，延後載入部分功能，讓媒體庫更早顯示。奇遇仍直接進入播放器。",
+            "en": "A logo and loading animation appear at startup. Some features load later so the library can open sooner. QIYU still opens the player directly.",
+            "ja": "起動時にロゴと読み込みアニメーションを表示します。一部機能の読み込みを後回しにし、ライブラリを早く表示します。QIYUでは従来どおり直接プレーヤーが開きます。",
+            "es": "Al iniciar se muestran el logotipo y una animación. Algunas funciones se cargan después para que la biblioteca aparezca antes. QIYU sigue abriendo el reproductor directamente.",
+            "ko": "시작할 때 로고와 로딩 애니메이션이 표시됩니다. 일부 기능을 나중에 불러와 라이브러리를 더 빨리 표시합니다. QIYU에서는 플레이어가 바로 열립니다.",
+            "de": "Beim Start erscheinen Logo und Ladeanimation. Einige Funktionen werden später geladen, damit sich die Mediathek früher öffnet. QIYU öffnet weiterhin direkt den Player."
+          }
+        },
+        {
+          "id": "model-downloads",
+          "text": {
+            "zh": "日英轻量听写、朗读、音色克隆和全景图转 3D 模型改为按需下载，支持续传和复用已有模型。",
+            "zh_Hant": "為縮小安裝包，日語和英語輕量聽寫、朗讀、聲音複製及 360° 全景圖轉 3D 模型改為隨需下載。支援續傳，已有的可用模型無需重新下載。",
+            "en": "To reduce app size, lightweight Japanese and English transcription, read-aloud, voice cloning and 360° photo-to-3D models now download as needed. Interrupted downloads can resume, and compatible models already on your device are reused.",
+            "ja": "アプリの容量を抑えるため、日本語・英語の軽量文字起こし、読み上げ、音声クローン、360°写真の3D変換用モデルを必要なときにダウンロードします。中断したダウンロードは再開でき、利用可能なモデルはそのまま使えます。",
+            "es": "Para reducir el tamaño de la aplicación, los modelos ligeros de transcripción en japonés e inglés y los de lectura en voz alta, clonación de voz y conversión de fotos de 360° a 3D se descargan cuando los necesitas. Puedes reanudar descargas y reutilizar modelos compatibles.",
+            "ko": "앱 용량을 줄이기 위해 일본어·영어 경량 받아쓰기, 읽어주기, 음성 복제 및 360° 사진 3D 변환 모델을 필요할 때 다운로드합니다. 중단된 다운로드를 이어받고 기존 호환 모델을 그대로 사용할 수 있습니다.",
+            "de": "Damit die App kleiner wird, lädt sie die kompakten Modelle für japanische und englische Transkription sowie die Modelle zum Vorlesen, Stimmenklonen und Umwandeln von 360°-Fotos in 3D bei Bedarf. Downloads lassen sich fortsetzen. Vorhandene kompatible Modelle werden weiterverwendet."
+          }
+        },
+        {
+          "id": "speech-options",
+          "text": {
+            "zh": "播放器、工具箱和设置共用听写选项，按语言记忆。",
+            "zh_Hant": "播放器字幕、工具箱「字幕翻譯」和設定共用聽寫選項，依語言記住選用的模型版本。",
+            "en": "Subtitle controls, Subtitle Translation in the toolbox and Settings now share your transcription choices. Each language remembers its own model version.",
+            "ja": "字幕パネル、ツールボックスの「字幕翻訳」、設定で文字起こしの選択を共有し、言語ごとにモデルの種類を記憶します。",
+            "es": "Los controles de subtítulos, la traducción de subtítulos de la caja de herramientas y los ajustes comparten las opciones de transcripción. Se recuerda la versión del modelo por idioma.",
+            "ko": "플레이어 자막, 도구 상자의 자막 번역 및 설정에서 받아쓰기 옵션을 공유하며 언어별로 선택한 모델 버전을 기억합니다.",
+            "de": "Untertitelmenü, Untertitelübersetzung im Werkzeugkasten und Einstellungen verwenden dieselbe Transkriptionsauswahl. Die Modellversion wird pro Sprache gespeichert."
+          }
+        },
+        {
+          "id": "mp4-frame-order",
+          "text": {
+            "zh": "修复部分插帧 MP4 从 60 帧掉到约 30 帧、画面滞后的问题。",
+            "zh_Hant": "修正部分補幀軟體匯出的 60 幀 MP4 播放時只有約 30 幀、畫面落後聲音的問題。適用於缺少畫面顯示順序資訊的 H.264 和 HEVC 檔案。",
+            "en": "Fixed some 60 fps MP4 videos exported by frame interpolation tools playing at about 30 fps with video lagging behind audio. This affects H.264 and HEVC files missing frame presentation timing.",
+            "ja": "フレーム補間ソフトで出力した一部の60fpsのMP4が約30fpsで再生され、映像が音声より遅れる問題を修正しました。表示順の情報が欠けたH.264とHEVCのファイルが対象です。",
+            "es": "Se corrigió un problema por el que algunos MP4 de 60 fps exportados con interpolación se reproducían a unos 30 fps con la imagen retrasada respecto al audio. Afectaba a archivos H.264 y HEVC sin datos de orden de presentación.",
+            "ko": "프레임 보간 도구로 만든 일부 60fps MP4가 약 30fps로 재생되고 영상이 소리보다 늦게 나오던 문제를 수정했습니다. 표시 순서 정보가 누락된 H.264 및 HEVC 파일에 해당합니다.",
+            "de": "Einige MP4-Dateien mit 60 fps aus Programmen zur Zwischenbildberechnung liefen nur mit etwa 30 fps und das Bild hinkte dem Ton hinterher. Dies wurde für H.264- und HEVC-Dateien mit fehlenden Angaben zur Bildreihenfolge behoben."
+          }
+        },
+        {
+          "id": "quest-first-frame",
+          "text": {
+            "zh": "修复 Quest 部分影片暂停在首帧时黑屏。",
+            "zh_Hant": "修正 Quest 上部分影片暫停在第一幀時出現黑畫面的問題。",
+            "en": "Fixed a black screen when some videos were paused on the first frame on Quest.",
+            "ja": "Questで一部の動画を最初のフレームで一時停止すると画面が黒くなる問題を修正しました。",
+            "es": "Se corrigió la pantalla negra al pausar algunos videos en el primer fotograma en Quest.",
+            "ko": "Quest에서 일부 동영상을 첫 프레임에 일시 정지하면 화면이 검게 보이는 문제를 수정했습니다.",
+            "de": "Auf Quest bleibt das Bild bei einigen Videos nicht mehr schwarz, wenn du beim ersten Bild pausierst."
+          },
+          "scope": [
+            "quest"
+          ]
+        },
+        {
+          "id": "pico-correction-hint",
+          "text": {
+            "zh": "Space Pro 兼容模式下透视校正置灰并提示原因。",
+            "zh_Hant": "PICO Space Pro 使用「相容」顯示模式時，VR180 的「透視校正」會變灰並說明原因，切回「標準」後恢復原設定。",
+            "en": "On PICO Space Pro, VR180 perspective correction stays visible but disabled in Compatible mode, with an explanation. Switching back to Standard restores your setting.",
+            "ja": "PICO Space Proの互換表示ではVR180の遠近補正がグレーになり、使えない理由を確認できます。標準表示に戻すと元の設定が復元されます。",
+            "es": "En PICO Space Pro, la corrección de perspectiva de VR180 aparece desactivada en el modo compatible y se explica el motivo. Al volver al modo estándar se recupera tu ajuste.",
+            "ko": "PICO Space Pro의 호환 모드에서는 VR180 원근 보정이 회색으로 표시되고 이유를 확인할 수 있습니다. 표준 모드로 돌아가면 원래 설정이 복원됩니다.",
+            "de": "Auf PICO Space Pro bleibt die VR180-Perspektivkorrektur im Kompatibilitätsmodus ausgegraut sichtbar. Ein Hinweis erklärt den Grund. Im Standardmodus gilt wieder deine vorherige Einstellung."
+          },
+          "scope": [
+            "pico"
+          ]
+        },
+        {
+          "id": "mp4-buffer",
+          "text": {
+            "zh": "减少部分音画分开存储的 MP4 联网播放时反复缓冲。",
+            "zh_Hant": "減少影音資料分開存放的 MP4 在網路播放時反覆緩衝。",
+            "en": "Reduced repeated buffering over the network for MP4 files that store audio and video far apart.",
+            "ja": "音声と映像のデータが離れて格納されたMP4をネットワーク再生する際の頻繁な読み込みを軽減しました。",
+            "es": "Se redujeron las pausas de carga en red al reproducir archivos MP4 con los datos de audio y video muy separados.",
+            "ko": "오디오와 영상 데이터가 멀리 떨어져 저장된 MP4를 네트워크로 재생할 때 반복되는 버퍼링을 줄였습니다.",
+            "de": "Bei MP4-Dateien mit weit auseinanderliegenden Audio- und Videodaten wird bei der Netzwerkwiedergabe seltener nachgepuffert."
+          }
+        },
+        {
+          "id": "network-first-frame",
+          "text": {
+            "zh": "1080p 及以下网络视频硬解无首帧时尝试软解。",
+            "zh_Hant": "1080p 以下（含）的網路影片若硬體解碼無法顯示第一幀，會自動嘗試軟體解碼。",
+            "en": "For network videos up to 1080p, the player tries software decoding if the hardware decoder fails to produce the first frame.",
+            "ja": "1080p以下のネットワーク動画でハードウェアデコードが最初のフレームを出力できない場合、ソフトウェアデコードを試します。",
+            "es": "En videos en red de hasta 1080p, si el decodificador de hardware no muestra el primer fotograma, se intenta decodificar por software.",
+            "ko": "1080p 이하 네트워크 동영상에서 하드웨어 디코더가 첫 프레임을 출력하지 못하면 소프트웨어 디코딩을 시도합니다.",
+            "de": "Bei Netzwerkvideos bis 1080p versucht der Player die Softwaredekodierung, wenn der Hardwaredecoder kein erstes Bild liefert."
+          }
+        },
+        {
+          "id": "capture-audio",
+          "text": {
+            "zh": "修复暂停后录像无声。A/B 导出保留手选音轨，自动时优先用默认音轨。",
+            "zh_Hant": "修正暫停後錄影可能無聲的問題。A/B 匯出優先保留手選音軌，自動選軌時優先使用影片預設音軌。",
+            "en": "Fixed silent recordings after pausing. A/B clip exports use the track you selected manually or prefer the film’s default audio track in Auto mode.",
+            "ja": "一時停止後に録画が無音になる問題を修正しました。A/B区間の書き出しでは手動で選んだ音声を使い、自動の場合は動画の既定の音声を優先します。",
+            "es": "Se corrigieron las grabaciones sin sonido tras una pausa. Al exportar un segmento A/B se usa la pista elegida manualmente. En modo automático se da prioridad a la pista predeterminada del video.",
+            "ko": "일시 정지 후 녹화한 영상에 소리가 없는 문제를 수정했습니다. A/B 구간 내보내기는 직접 선택한 오디오 트랙을 사용하며 자동 모드에서는 영상의 기본 트랙을 우선합니다.",
+            "de": "Aufnahmen nach einer Pause bleiben nicht mehr stumm. Beim A/B-Export wird die manuell gewählte Tonspur verwendet. Im Automatikmodus hat die Standardtonspur des Films Vorrang."
+          }
+        },
+        {
+          "id": "stream-audio",
+          "text": {
+            "zh": "电脑串流声音中断时尝试恢复音频，画面不断开。",
+            "zh_Hant": "電腦串流時若頭戴裝置的音訊輸出中斷，會嘗試恢復聲音，無需中斷畫面。",
+            "en": "If headset audio output fails during PC streaming, the player tries to restore sound without disconnecting the video.",
+            "ja": "PCストリーミング中にヘッドセットの音声出力が途切れた場合、映像を切断せずに音声の復旧を試みます。",
+            "es": "Si falla la salida de audio del visor durante la transmisión desde el PC, se intenta recuperar el sonido sin interrumpir el video.",
+            "ko": "PC 스트리밍 중 헤드셋 오디오 출력이 끊기면 영상 연결을 유지한 채 소리 복구를 시도합니다.",
+            "de": "Fällt beim PC-Streaming die Tonausgabe des Headsets aus, versucht der Player, den Ton ohne Unterbrechung des Videos wiederherzustellen."
+          }
+        },
+        {
+          "id": "web-play-beta",
+          "text": {
+            "zh": "改善网页「播放 Beta」对 HLS 和 MP4 的识别。",
+            "zh_Hant": "改善網頁「播放 Beta」對 HLS 和 MP4 的辨識，減少同頁有多部影片或多條音軌時選錯來源或無法播放的情況。",
+            "en": "Play Beta now identifies HLS and MP4 streams more reliably, reducing playback failures and incorrect selections on pages with multiple videos or audio tracks.",
+            "ja": "ウェブの「再生 Beta」でHLSとMP4の認識を改善し、複数の動画や音声トラックがあるページでの誤選択や再生失敗を減らしました。",
+            "es": "Reproducir Beta identifica mejor las fuentes HLS y MP4, lo que reduce los errores de selección y reproducción en páginas con varios videos o pistas de audio.",
+            "ko": "웹 재생 베타에서 HLS와 MP4 인식을 개선해 동영상이나 오디오 트랙이 여러 개인 페이지에서 잘못된 영상이 선택되거나 재생에 실패하는 경우를 줄였습니다.",
+            "de": "„Wiedergabe Beta“ erkennt HLS- und MP4-Streams zuverlässiger. Auf Seiten mit mehreren Videos oder Tonspuren kommt es seltener zu einer falschen Auswahl oder zu Wiedergabefehlern."
+          }
+        },
+        {
+          "id": "web-hand-lock",
+          "text": {
+            "zh": "网页底栏常驻手势锁定按钮。",
+            "zh_Hant": "網頁底欄左側會一直顯示手勢鎖定按鈕，無需先隱藏邊框或進入全螢幕。",
+            "en": "The hand gesture lock is always on the left of the browser’s bottom bar, even with the window frame visible and outside fullscreen.",
+            "ja": "ブラウザーの下部バー左端にジェスチャーロックを常に表示します。枠を隠したり全画面にしたりする必要はありません。",
+            "es": "El bloqueo de gestos está siempre a la izquierda de la barra inferior del navegador, sin tener que ocultar el marco ni activar la pantalla completa.",
+            "ko": "브라우저 하단 바 왼쪽에 손동작 잠금 버튼이 항상 표시됩니다. 창 테두리를 숨기거나 전체 화면으로 전환할 필요가 없습니다.",
+            "de": "Die Gestensperre ist immer links in der unteren Browserleiste sichtbar, auch mit Fensterrahmen und außerhalb des Vollbildmodus."
+          }
+        },
+        {
+          "id": "smb-email",
+          "text": {
+            "zh": "减少邮箱账号登录 SMB 时的等待和超时。",
+            "zh_Hant": "改善使用 Microsoft 帳號等電子郵件地址登入 SMB 時等待過久或逾時的問題。",
+            "en": "Reduced delays and timeouts when signing in to SMB with an email address, including Microsoft accounts.",
+            "ja": "MicrosoftアカウントなどのメールアドレスでSMBにログインする際の待ち時間やタイムアウトを減らしました。",
+            "es": "Se redujeron las esperas y los tiempos de espera agotados al iniciar sesión en SMB con un correo electrónico, incluidas las cuentas de Microsoft.",
+            "ko": "Microsoft 계정 등 이메일 주소로 SMB에 로그인할 때 대기 시간이 길어지거나 연결 시간이 초과되는 문제를 개선했습니다.",
+            "de": "Bei der SMB-Anmeldung mit einer E-Mail-Adresse, etwa einem Microsoft-Konto, kommt es seltener zu langen Wartezeiten und Zeitüberschreitungen."
+          }
+        },
+        {
+          "id": "dlna-listing",
+          "text": {
+            "zh": "改善部分 DLNA 影片可见却无法播放的问题。",
+            "zh_Hant": "改善部分 DLNA 伺服器能列出影片卻無法播放的問題。",
+            "en": "Improved playback on DLNA servers that listed videos but failed to return individual file details.",
+            "ja": "一部のDLNAサーバーで一覧にある動画を再生できない問題を改善しました。",
+            "es": "Se mejoró la reproducción en servidores DLNA que mostraban videos en la lista pero no devolvían datos individuales.",
+            "ko": "일부 DLNA 서버에서 목록에는 나오지만 재생되지 않던 동영상의 호환성을 개선했습니다.",
+            "de": "Verbesserte Wiedergabe auf DLNA-Servern, die Videos auflisten, aber keine Einzelinformationen liefern."
+          }
+        },
+        {
+          "id": "thunder-folders",
+          "text": {
+            "zh": "修复迅雷云盘部分子目录和影片不显示的问题。",
+            "zh_Hant": "修正迅雷雲端硬碟部分資料夾開啟後看不到子資料夾和影片的問題。",
+            "en": "Fixed missing subfolders and videos in some Thunder Cloud Drive folders.",
+            "ja": "Thunder Cloud Driveの一部のフォルダーでサブフォルダーや動画が表示されない問題を修正しました。",
+            "es": "Se corrigió un problema que ocultaba subcarpetas y videos en algunas carpetas de Thunder Cloud Drive.",
+            "ko": "Thunder Cloud Drive의 일부 폴더에서 하위 폴더와 동영상이 보이지 않는 문제를 수정했습니다.",
+            "de": "Unterordner und Videos werden in betroffenen Ordnern auf Thunder Cloud Drive wieder angezeigt."
+          }
+        },
+        {
+          "id": "cloud-refused",
+          "text": {
+            "zh": "网盘拒绝播放时显示错误码，登录失效时提示重新登录。",
+            "zh_Hant": "雲端硬碟拒絕開啟影片時，會顯示雲端硬碟提供的代碼。登入失效時會提示重新登入。",
+            "en": "When a cloud drive refuses to open a video, its error code is now shown. If your sign-in has expired, you are asked to sign in again.",
+            "ja": "クラウドドライブが動画を開けない場合に、サービス側のコードを表示します。ログインの期限が切れたときは、再ログインを案内します。",
+            "es": "Si una nube se niega a abrir un vídeo, ahora se muestra su código de error. Si la sesión ha caducado, se pide iniciar sesión de nuevo.",
+            "ko": "클라우드 드라이브가 영상 열기를 거부하면 해당 서비스의 오류 코드를 표시합니다. 로그인이 만료되면 다시 로그인하라고 안내합니다.",
+            "de": "Lehnt ein Cloud-Speicher das Öffnen eines Videos ab, wird jetzt dessen Fehlercode angezeigt. Ist die Anmeldung abgelaufen, wirst du gebeten, dich erneut anzumelden."
+          }
+        },
+        {
+          "id": "episode-return",
+          "text": {
+            "zh": "连播后退出，列表定位到刚看的一集。",
+            "zh_Hant": "連續播放多集後關閉影片，清單會定位到剛看的那一集，即使關閉「恢復目錄瀏覽位置」也一樣。",
+            "en": "After watching several episodes in a row, closing playback returns the list to the episode you just watched, even if restoring folder positions is off.",
+            "ja": "連続再生を終了すると、フォルダーの閲覧位置の復元がオフでも、一覧に最後に見たエピソードが表示されます。",
+            "es": "Al cerrar la reproducción tras ver varios episodios seguidos, la lista vuelve al último que viste, aunque esté desactivada la opción de restaurar la posición de la carpeta.",
+            "ko": "여러 에피소드를 이어 본 뒤 재생을 닫으면 폴더 탐색 위치 복원이 꺼져 있어도 목록에서 마지막으로 본 에피소드로 돌아갑니다.",
+            "de": "Wenn du nach mehreren Folgen die Wiedergabe schließt, springt die Liste zur zuletzt angesehenen Folge, auch wenn das Wiederherstellen der Ordnerposition deaktiviert ist."
+          }
+        },
+        {
+          "id": "library-nomedia",
+          "text": {
+            "zh": "主动选取的媒体库文件夹即使有 .nomedia 也会扫描。",
+            "zh_Hant": "修正本機媒體庫所選資料夾內有 .nomedia 檔案時，「媒體伺服器模式」看不到其中內容的問題。",
+            "en": "Fixed “Media server view” in the local library showing nothing from a chosen folder that contains a .nomedia file.",
+            "ja": "ローカルメディアライブラリで選択したフォルダーに .nomedia ファイルがあると、「メディアサーバー表示」に内容が出ない問題を修正しました。",
+            "es": "Se ha corregido que «Vista de servidor» de la biblioteca local no mostrara el contenido de una carpeta elegida si contenía un archivo .nomedia.",
+            "ko": "로컬 미디어 라이브러리에서 선택한 폴더에 .nomedia 파일이 있으면 「미디어 서버 보기」에 내용이 표시되지 않던 문제를 수정했습니다.",
+            "de": "Fehler behoben, durch den die „Medienserver-Ansicht“ der lokalen Mediathek nichts aus einem ausgewählten Ordner anzeigte, wenn dieser eine .nomedia-Datei enthielt."
+          }
+        },
+        {
+          "id": "insv-x4",
+          "text": {
+            "zh": "新增影石 X4 镜头标定参数识别，尚无样片验证。",
+            "zh_Hant": "新增辨識 Insta360 X4 原始影片的鏡頭校正參數，尚未以 X4 樣片驗證。",
+            "en": "Added support for reading lens calibration data from Insta360 X4 originals. Not yet verified with X4 footage.",
+            "ja": "Insta360 X4の元動画からレンズのキャリブレーション情報を読み取れるようにしました。X4の実写映像では未確認です。",
+            "es": "Se añadió la lectura de datos de calibración de lentes en originales de Insta360 X4. Aún no se ha verificado con videos de la X4.",
+            "ko": "Insta360 X4 원본 영상의 렌즈 보정 정보 읽기를 추가했습니다. 실제 X4 영상으로는 아직 확인하지 못했습니다.",
+            "de": "Der Player kann Objektivkalibrierungsdaten aus Insta360-X4-Originalen lesen. Mit X4-Aufnahmen wurde dies noch nicht überprüft."
+          }
+        },
+        {
+          "id": "key-start",
+          "text": {
+            "zh": "新影片沿用上次绿幕、蓝幕抠像设置。",
+            "zh_Hant": "綠幕、藍幕去背時，新影片沿用上次設定的顏色和數值。",
+            "en": "Green and blue screen removal now starts new videos with the color and values you used last.",
+            "ja": "グリーンバック・ブルーバックの切り抜きで、新しい動画にも前回の色と数値を引き継ぎます。",
+            "es": "Al recortar un fondo verde o azul, los vídeos nuevos empiezan con el color y los valores que usaste la última vez.",
+            "ko": "초록 스크린·파란 스크린 제거 시 새 영상에도 마지막으로 사용한 색상과 값이 적용됩니다.",
+            "de": "Beim Freistellen von Green- und Bluescreens beginnen neue Videos mit der zuletzt verwendeten Farbe und den letzten Werten."
+          }
+        },
+        {
+          "id": "switch-3d",
+          "text": {
+            "zh": "修复快速切换 2D 转 3D 时的异常提示。",
+            "zh_Hant": "改善快速切換 2D 轉 3D 時偶爾出現異常提示的問題。",
+            "en": "Fixed an unexpected message that could appear when quickly toggling 2D-to-3D conversion.",
+            "ja": "2Dから3Dへの変換を素早く切り替えた際に不要なメッセージが表示される問題を修正しました。",
+            "es": "Se corrigió un aviso inesperado al activar y desactivar rápidamente la conversión de 2D a 3D.",
+            "ko": "2D에서 3D로의 변환을 빠르게 전환할 때 불필요한 메시지가 나타나는 문제를 수정했습니다.",
+            "de": "Beim schnellen Umschalten der 2D-zu-3D-Umwandlung erscheint keine unerwartete Meldung mehr."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.10",
       "date": "2026-12-25",
       "title": {

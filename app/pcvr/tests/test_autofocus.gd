@@ -60,6 +60,36 @@ func measured(probe: RefCounted,forward: Vector3,stacked := false,swap := false,
 func near(focus: RefCounted,shift: float) -> bool:
 	return focus.report.get("valid",false) and absf(focus.report.disparity_degrees-shift)<0.12
 
+## A film whose right eye sits 6 of 1024 rows lower: only the switch moves it, by what was measured, and a hand takes over.
+func levelled(app: Node,video: Node,film: String) -> void:
+	check(video.open_library(video.sources.video_uri(film),film.get_file(),{},true),"Open the uneven clip")
+	var until := Time.get_ticks_msec()+15000
+	while Time.get_ticks_msec()<until and not video._frame_ready: await process_frame
+	check(video.supports_auto_vertical() and not video.auto_vertical,"Offered, and off by default")
+	await create_timer(1.0).timeout
+	check(video._alignment_probe==null and video.shown_stereo_vertical()==0.0,"Nothing is measured while off")
+	app._on_player_setting("auto_vertical",true)
+	until = Time.get_ticks_msec()+9000
+	while Time.get_ticks_msec()<until and (video._alignment_probe==null or not video._alignment_probe.done): await process_frame
+	var found: float = video.shown_stereo_vertical()
+	print("PCVR_LEVEL percent=",found," votes=",video._alignment_probe.votes if video._alignment_probe else [])
+	check(absf(found-600.0/1024.0)<0.08,"Measured %s"%found)
+	check(is_equal_approx(video.material.get_shader_parameter("stereo_offset").y,found*0.01) and video.stereo_vertical==0.0,"The picture moves, the hand's own value stays")
+	video.toggle_eye_order()
+	check(is_equal_approx(video.shown_stereo_vertical(),-found),"Exchanged eyes")
+	video.toggle_eye_order()
+	app._on_player_setting("auto_vertical",false)
+	check(video.shown_stereo_vertical()==0.0 and video.material.get_shader_parameter("stereo_offset").y==0.0,"Off puts it back")
+	app._on_player_setting("auto_vertical",true)
+	video.close_video()
+	check(not video.auto_vertical,"The switch is this film's own")
+	check(video.open_library(video.sources.video_uri(film),film.get_file(),{},true),"Open it again")
+	until = Time.get_ticks_msec()+15000
+	while Time.get_ticks_msec()<until and not (video._frame_ready and video.shown_stereo_vertical()!=0.0): await process_frame
+	check(video.auto_vertical and absf(video.shown_stereo_vertical()-found)<0.08,"Remembered with the film, measured anew")
+	check(video.set_stereo_alignment("stereo_vertical",0.2) and not video.auto_vertical and is_equal_approx(video.shown_stereo_vertical(),0.2),"A hand on the slider takes over")
+	video.close_video()
+
 func run() -> void:
 	bumps.frequency = 0.11
 	var probe := Probe.new(root)
@@ -115,6 +145,7 @@ func run() -> void:
 	await create_timer(0.2).timeout
 	check(video.autofocus.distance==0.0 and video.stereo_focus_shape()==Vector2.ZERO,"Off again")
 	video.close_video()
+	await levelled(app,video,film.get_base_dir().path_join("pcvr-tilt_180_LR.mp4"))
 	app.queue_free()
 	for i in 3: await process_frame
 	print("PCVR_TEST checks=",checks," failed=",failed)

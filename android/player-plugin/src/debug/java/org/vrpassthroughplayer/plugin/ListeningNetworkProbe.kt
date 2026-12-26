@@ -25,10 +25,7 @@ internal object ListeningNetworkProbe {
                 val file=File(context.filesDir,"fixtures/listening_runtime_ja.mkv")
                 require(file.length() in 1..20_000_000)
                 val bytes=file.readBytes()
-                val manifest=context.assets.open("moonshine/model.json").bufferedReader().use {JSONObject(it.readText())}
-                    .getJSONObject("models").getJSONObject("ja")
-                val models=File(context.filesDir,"listening/ja")
-                NarrationModels.ensure(models,manifest.getJSONObject("files"),{context.assets.open(manifest.getString("directory")+"/"+it)},{true},{})
+                val models=ListeningModels.prepareMoonshine(context,"ja",{true})
                 val results=JSONArray()
                 for(shared in listOf(false,true)) {
                     val active=AtomicInteger();val peak=AtomicInteger();val rejected=AtomicInteger();val requests=AtomicInteger()

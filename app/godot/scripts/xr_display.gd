@@ -135,7 +135,17 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	session_state = "initialized"
 	DiagnosticLog.record("xr_initialized", capabilities())
 	status_changed.emit()
+	_join_session.call_deferred()
 	return true
+
+## launch.gd may already have the session running, and its events only fire once.
+func _join_session() -> void:
+	if session_state != "initialized" or not xr.has_method("get_session_state"): return
+	match xr.get_session_state():
+		OpenXRInterface.SESSION_STATE_READY: _on_session_event("session_begun")
+		OpenXRInterface.SESSION_STATE_SYNCHRONIZED: _on_session_event("session_synchronized")
+		OpenXRInterface.SESSION_STATE_VISIBLE: _on_session_event("session_visible")
+		OpenXRInterface.SESSION_STATE_FOCUSED: _on_session_event("session_focussed")
 
 ## A package without the Quest device declarations on a Meta runtime ("Oculus Generic", 72 Hz only,
 ## no passthrough). The runtime withholds what the Quest package would get.

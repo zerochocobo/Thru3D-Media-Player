@@ -1,0 +1,14 @@
+{
+  "opencl": {
+    "file": "pano-depth-de9e5cb802a1.mnn",
+    "source": "pano_depth.mnn",
+    "bytes": 29125700,
+    "sha256": "de9e5cb802a1b92b4804dea7fbcf4419b16914d91bda33f1d97fbe3ea9b0c1ac"
+  },
+  "vulkan": {
+    "file": "pano-depth-vulkan-3c68d29394f6.mnn",
+    "source": "pano_depth_vulkan.mnn",
+    "bytes": 27113760,
+    "sha256": "3c68d29394f68a112a8d1204a9f172f7372a362b157b32fc18ae61b38aa1af8a"
+  }
+}

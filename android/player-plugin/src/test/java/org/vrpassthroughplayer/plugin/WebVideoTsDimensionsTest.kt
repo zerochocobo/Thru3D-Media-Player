@@ -41,6 +41,14 @@ class WebVideoTsDimensionsTest {
         val info=WebVideoContainer.transportStream(first+packets())!!
         assertEquals("avc1",info.video);assertEquals("mp4a.40.2",info.audio)
         assertEquals(704,info.width);assertEquals(396,info.height)
+        val ts = first + packets(split=true)
+        val timed = ByteArray(4 * 192)
+        repeat(4) { ts.copyInto(timed, it * 192 + 4, it * 188, (it + 1) * 188) }
+        val m2ts = WebVideoContainer.transportStream(timed)!!
+        assertEquals(info.video,m2ts.video);assertEquals(info.audio,m2ts.audio)
+        assertEquals(704,m2ts.width);assertEquals(396,m2ts.height)
+        timed[3 * 192 + 4] = 0
+        assertNull(WebVideoContainer.transportStream(timed))
     }
 
     @Test fun completeLeadingId3TagsPreserveTsPacketAlignmentAndCannotMaskBadInput() {

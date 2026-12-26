@@ -10,6 +10,8 @@ class Bridge extends RefCounted:
 	var calls := 0
 	func can_switch() -> bool: return available and calls == 0
 	func busy() -> bool: return calls > 0
+	var head_led := false # PICO OS 6
+	func follows_head() -> bool: return head_led
 	var film := ""
 	var returned := ""
 	func switch_mode(value: String) -> void: calls += 1; film = value
@@ -40,13 +42,17 @@ class Video extends RefCounted:
 	class Recent extends RefCounted:
 		var saved := []
 		func lookup(uri: String) -> Dictionary: return {"uri": uri} if uri.ends_with("known.mp4") else {}
+		var all := {}
 		func save_progress(uri: String, position: int, duration: int, ended: bool, force: bool) -> bool:
 			saved = [uri, position, duration, ended, force]
+			all[uri] = [position, ended]
 			return true
 	class Subtitles extends RefCounted:
 		var requested_track := 0
 		var requested_delay := 0.0
 	signal changed
+	var geometry := 0
+	var global_position := Vector3(0, 0, -3)
 	var subtitles := Subtitles.new()
 	var subtitle_auto_load := true
 	var track_preferences := {"subtitle_language": "ja", "subtitle_language_second": "zh"}
@@ -67,6 +73,11 @@ class Video extends RefCounted:
 	var local_uri := "file:///sdcard/Movies/a.mp4"
 	var _layout_basename := "a.mp4"
 	var cast_token := 0
+	var _web_handoff := false
+	const DepthStrength := preload("res://scripts/depth_strength.gd")
+	var preferred_depth_strength := 0.5
+	func set_depth_strength(value: float) -> bool: depth_strength = value; log.append(["strength", value]); return true
+	func _remember_mode() -> void: log.append("remembered")
 	var frame_sequential := false
 	var layout := 0
 	var swap_eyes := false
@@ -111,8 +122,14 @@ class Host extends Node:
 	func _depth_render_mode() -> String: return "stretch"
 	func _depth_backend() -> String: return "cpu"
 	var exact := false
+	class Pages extends RefCounted:
+		var context := {}
+	var playback_mode := "sequence"
+	var video_queue: Array[Dictionary] = []
+	var video_queue_pages := Pages.new()
+	var listed: Array[Dictionary] = [] # what the library shows when a film opens
 	func _input_focused() -> bool: return focused
-	func _on_library_chosen(uri: String, title: String) -> void: opened = [uri, title, video.resume_override.duplicate()]; exact = video.exact_start; video.requested_play = true
+	func _on_library_chosen(uri: String, title: String) -> void: opened = [uri, title, video.resume_override.duplicate()]; exact = video.exact_start; video.requested_play = true; video_queue.assign(listed)
 	func _has_open_media() -> bool: return playing
 
 var checks := 0
@@ -203,6 +220,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 		video.depth_requested = false
 	video.swap_eyes = true
 	check(hybrid.playing_film().layout == 0, "exchanged eyes start flat")
+	check(hybrid.playing_film().packed == 2, "a window with one eye still knows how they are packed")
 	video.swap_eyes = false; video.layout = 0
 	video.media.frame_counter = 0; video.control.at = 0; video._open_start_ms = 4000
 	check(hybrid.playing_film().position_ms == 4000, "still opening: where it opens")
@@ -210,7 +228,13 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	video.media.playback.details.audio_tracks[1].external = true
 	check(not hybrid.playing_film().has("audio"), "added sound stays")
 	check_subtitles_sent(video, hybrid)
-	for change in [["local_uri", "smb://nas/a.mp4"], ["local_uri", "file:///sdcard/a.ISO"], ["cast_token", 3], ["frame_sequential", true]]:
+	for uri in ["smb://nas/a.mp4", "cloud://id/a.mp4", "medialib://nas/scene/7", "http://192.168.1.2:8200/MediaItems/1.mp4"]:
+		var here := video.local_uri
+		video.local_uri = uri
+		check(hybrid.playing_film().uri == uri, "a network film goes along %s" % uri)
+		video.local_uri = here
+	for change in [["local_uri", "webvideo://capture/1"], ["local_uri", "https://a/b.mp4"], ["local_uri", "usb://1/a.mp4"], ["local_uri", "cloud://hidden115-1/a.mp4"], ["_web_handoff", true],
+		["local_uri", "file:///sdcard/a.ISO"], ["_layout_basename", "a.iso"], ["cast_token", 3], ["frame_sequential", true]]:
 		var before = video.get(change[0])
 		video.set(change[0], change[1])
 		bar.refresh_session_controls()
@@ -221,6 +245,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	video.disc.playing = -1
 	bar.refresh_session_controls()
 	check(has(bar, bar.SWITCH_QUEST_MODE), "switch back with an ordinary film")
+	check_head_led(host, hybrid, bridge)
 	bar.quest_hybrid = null
 
 func check_subtitles_sent(video: Video, hybrid: Node) -> void:
@@ -277,6 +302,17 @@ func check_depth_back(host: Host, hybrid: Node, film: Dictionary) -> void:
 		video.log.clear()
 		for frame in 3: hybrid._process(0.1)
 		check(video.log.is_empty() and hybrid.depth.is_empty(), "once")
+	# The strength chosen there holds here too, for this film and the next ones.
+	video.parked = true; video.depth_requested = true; video.log.clear()
+	hybrid.receive(film.merged({"depth_strength": 1.2}))
+	for frame in 3: hybrid._process(0.1)
+	check(video.log == [["unpark", 75000, true], ["strength", 1.2], "remembered"] and is_equal_approx(video.preferred_depth_strength, 1.2)
+		and is_equal_approx(host.settings.get_value("video", "depth_strength"), 1.2), "strength of the window %s" % [video.log])
+	video.parked = true; video.log.clear()
+	hybrid.receive(film.merged({"depth": false, "depth_strength": 9.0}))
+	for frame in 3: hybrid._process(0.1)
+	check(video.log == [["unpark", 75000, true]] and is_equal_approx(video.preferred_depth_strength, 2.5), "not on a film that is flat now")
+	video.depth_strength = 0.5; video.preferred_depth_strength = 0.5; video.log.clear()
 	host.playing = false
 	hybrid.receive(film.merged({"depth": true}))
 	video.media.frame_counter = 0
@@ -286,6 +322,34 @@ func check_depth_back(host: Host, hybrid: Node, film: Dictionary) -> void:
 	hybrid._process(0.1); hybrid._process(0.1)
 	check(video.log == [["depth", true]], "then it converts")
 	video.depth_requested = false; host.playing = true; host.opened = []; video.log.clear(); video.recent_files.saved.clear()
+
+## On PICO OS 6 the window opens where the head points: first back from the button to the film.
+func check_head_led(host: Host, hybrid: Node, bridge: Bridge) -> void:
+	var video := host.video
+	var camera := host.xr_camera
+	bridge.head_led = true
+	for case in [[0, -30.0, 0.0, false], [0, 0.0, 35.0, false], [0, -6.0, 5.0, true], [1, -30.0, 0.0, false], [1, -5.0, 80.0, true]]:
+		bridge.calls = 0
+		video.parked = false; video.requested_play = true; video.geometry = case[0]
+		video.log.clear()
+		host.video_menu.visible = true
+		camera.rotation_degrees = Vector3(case[1], case[2], 0)
+		hybrid.switch_mode(host.video_menu)
+		check(video.log == ["saved", "paused"] and not host.video_menu.visible and not hybrid.can_switch(host.video_menu), "paused, the button gone %s" % [case])
+		hybrid._process(0.1)
+		check(video.parked == case[3], "waits for the head %s" % [case])
+		camera.rotation_degrees = Vector3.ZERO if case[1] == -30.0 else camera.rotation_degrees
+		hybrid._process(0.1)
+		check(video.parked == (case[3] or case[1] == -30.0), "looks at the film %s" % [case])
+		for frame in 14: hybrid._process(0.1)
+		check(video.parked, "not for longer than this %s" % [case])
+		for frame in hybrid.DARK_FRAMES: hybrid._process(0.1)
+		check(bridge.calls == 1 and camera.cull_mask == 0, "the window opens %s" % [case])
+		bridge.calls = 0
+		hybrid._process(0.1)
+	camera.rotation_degrees = Vector3.ZERO
+	bridge.head_led = false
+	video.geometry = 0
 
 ## The last picture the system keeps behind the window is black.
 func leave_dark(host: Host, hybrid: Node, bridge: Bridge) -> void:
@@ -355,9 +419,39 @@ func check_return(host: Host, hybrid: Node, bridge: Bridge) -> void:
 	host.opened.clear()
 	hybrid.receive(other.merged({"open": false}, true))
 	check(host.opened.is_empty() and video.recent_files.saved == ["file:///sdcard/known.mp4", 75000, 90000, false, true], "closed film keeps its place")
+	check_following(host, hybrid, other)
 	video.recent_files.saved.clear(); video.history_enabled = false
 	hybrid.receive(other.merged({"open": false}, true))
 	check(video.recent_files.saved.is_empty(), "history off")
+
+func check_following(host: Host, hybrid: Node, other: Dictionary) -> void:
+	var video := host.video
+	# Several films went by in the window, the last one comes back.
+	host.video_queue.assign([{"uri": "file:///sdcard/1known.mp4", "title": "1"}, {"uri": other.uri, "title": "2"}])
+	host.listed.assign([{"uri": "smb://n/else.mp4", "title": "else"}])
+	video.recent_files.all.clear()
+	hybrid.receive(other.merged({"passed": [{"uri": "file:///sdcard/1known.mp4", "position_ms": 89900.0, "duration_ms": 90000.0},
+		{"uri": "file:///sdcard/2known.mp4", "position_ms": 1000.0, "duration_ms": 90000.0}, {"uri": "file:///sdcard/new.mp4", "position_ms": 5.0, "duration_ms": 9.0}]}))
+	check(video.recent_files.all == {"file:///sdcard/1known.mp4": [89900, true], "file:///sdcard/2known.mp4": [1000, false]}, "the films before it keep their places")
+	check(host.video_queue.size() == 2, "its neighbours stay in line")
+	host.listed.assign([{"uri": other.uri, "title": "2"}])
+	hybrid.receive(other)
+	check(host.video_queue.size() == 1, "the open list decides where the film is in it")
+	# What the window goes on with.
+	host.video_queue.assign([{"uri": "file:///a.mp4", "title": "a.mp4", "metadata": {"location": {}}}, {"uri": "usb://1/b.mp4", "title": "b"},
+		{"uri": "medialib://s/3", "title": "Three", "metadata": {"basename": "3_SBS.mkv"}}])
+	host.video_queue_pages.context = {"type": "cloud", "path": "/v", "cloud_id": "7", "order": "name_desc", "next": 100}
+	hybrid._leave_queue({"uri": "file:///a.mp4"})
+	var left: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Hybrid.QUEUE))
+	check(left.films == [{"uri": "file:///a.mp4", "name": "a.mp4", "title": "a.mp4"}, {"uri": "medialib://s/3", "name": "3_SBS.mkv", "title": "Three"}], "films the window can open")
+	check(left.more == {"source": "cloud", "path": "/v", "folder": "7", "order": "name_desc", "offset": 100.0}, "next page of a drive")
+	host.video_queue_pages.context = {"type": "server", "server_id": "e", "query": {"mode": "library"}, "next": 2}
+	check(hybrid._more_films() == {"source": "server", "server": "e", "query": {"mode": "library"}, "page": 2}, "next page of a server")
+	host.video_queue_pages.context = {"type": "server", "server_id": "e", "query": {}, "next": -1}
+	hybrid._leave_queue({})
+	left = JSON.parse_string(FileAccess.get_file_as_string(Hybrid.QUEUE))
+	check(left.films.is_empty() and left.more == null, "no film, no list")
+	DirAccess.remove_absolute(Hybrid.QUEUE)
 
 func run() -> void:
 	var host := Host.new()

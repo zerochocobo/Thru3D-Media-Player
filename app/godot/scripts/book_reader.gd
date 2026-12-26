@@ -34,7 +34,8 @@ void fragment() {
 	ALPHA = clamp(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.0, 1.0);
 }
 """
-const EXTENSIONS := ["epub", "txt", "mobi", "azw3", "azw", "prc"]
+const Files := preload("res://scripts/book_files.gd")
+const EXTENSIONS := Files.EXTENSIONS
 ## Full-width characters per line, smallest type last.
 const COLUMNS := [14, 16, 18, 20, 22, 25, 28, 32]
 const DEFAULT_FONT := 3
@@ -244,13 +245,8 @@ const FAILED_SECONDS := 3.0
 var _retried := false
 
 ## Whether readers are shown books at all. Released: Debug and Release both offer the reading mode.
-static func offered() -> bool:
-	return true
-
-static func named(path: String, name: String = "") -> bool:
-	var extension := name.get_extension().to_lower()
-	if extension.is_empty(): extension = preload("res://scripts/media_uri.gd").filename(path).get_extension().to_lower()
-	return extension in EXTENSIONS
+static func offered() -> bool: return Files.offered()
+static func named(path: String, name: String = "") -> bool: return Files.named(path, name)
 
 func _init() -> void:
 	add_child(model)

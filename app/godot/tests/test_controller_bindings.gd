@@ -1278,7 +1278,7 @@ func runtime() -> void:
 	for id in ["volume_up", "volume_down", "library_video"]:
 		var input: String = {"volume_up": "stick_up", "volume_down": "stick_down", "library_video": "ax_button"}[id]
 		var basic: Array = main.controller_bindings.bindings(id)
-		check(page.holders("right_hand", input) == (["speed_hold"] if id == "volume_up" else []), "New video combination starts unassigned, or with the default hold: " + id)
+		check(page.holders("right_hand", input) == {"volume_up": ["speed_hold"], "volume_down": ["reverse_hold"]}.get(id, []), "New video combination starts unassigned, or with the default hold: " + id)
 		check(pick(main, library, "right_hand", input, id), "Ray configures the right-hand video combination: " + id)
 		check(main.controller_bindings.bindings(id) == basic + [Bindings.bind("right_hand", input, Bindings.MODIFIERS)], "Combination preserves the independent ordinary binding: " + id)
 		check(pick(main, library, "right_hand", input, "__clear") and main.controller_bindings.bindings(id) == basic, "Clearing the video combination preserves ordinary controls: " + id)

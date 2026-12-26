@@ -70,9 +70,8 @@ def main():
     mit = upstream[upstream.index('MIT License\n'):upstream.index('SECTION 2 ---')].strip()
     assert notice.strip().endswith(mit), 'Moonshine model notice must preserve the complete upstream MIT text'
     packs = json.loads((ROOT / 'app/godot/i18n/listening_packs.json').read_text(encoding='utf-8'))
-    bundled, optional = notice.split('Optional downloads')
-    for code in ('ja', 'en'):
-        assert f'tiny-streaming-{code}' in bundled, code
+    optional = notice.split('Optional downloads on standalone headsets', 1)[1]
+    assert set(packs) == {'ja', 'en', 'zh', 'de', 'es', 'ar'}
     for code in packs:
         assert f'tiny-streaming-{code}' in optional, code
     web_runtime = json.loads((ROOT / 'third_party/web-video/runtime.json').read_text(encoding='utf-8'))

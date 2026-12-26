@@ -122,11 +122,11 @@ The two checksum-pinned upstream source archives under `third_party/usb` are req
 
 ## Default subtitle narration
 
-Normal Debug, diagnostic Debug and Release builds enable the narration runtime and ONNX Runtime. Supply the version-matched 11-file INT8 model/preset bundle described by `third_party/narration/model.json`, either already under ignored `models/narration/<manifest-id>/` or through `THRU3D_NARRATION_MODEL_SOURCE` / `tools/environment/Prepare-NarrationModels.ps1 -SourceDirectory <bundle>`.
+The Android build includes the narration runtime and ONNX Runtime. The app downloads the versioned narration and voice-cloning packs when needed. The model manifests describe the files expected by the runtime.
 
 The public repository contains source, recipes, notices and manifests, with 12 voice choices in the UI; it contains no weights, voice-code payloads or reference recordings and does not host their download. Obtain and license your own matching inputs. The independent commercial-source audit of the reference recordings remains unresolved; build enablement is not a copyright clearance.
 
-`Build-Player.ps1` validates file sizes and SHA-256 before building and uses `Assert-NarrationPackaged.ps1` to check the runtime, exact manifest and payload in AAR/APK output. Missing or damaged inputs stop the build. The older exclusion guard is historical and is not the normal build path. Prepared matting/depth assets do not replace the required narration bundle. From 0.12.2, `third_party/narration/clone_model.json` also requires two pinned reference-encoder files; supply them under ignored `models/narration/<clone-id>/` or set `THRU3D_NARRATION_CLONE_SOURCE` / run `tools/environment/Prepare-VoiceCloneModels.ps1 -SourceDirectory <bundle>`. Both manifests and payload sets are verified in normal builds. The UI offers 19 text languages; these do not create additional preset voice-origin recordings.
+`Build-Player.ps1` runs `Assert-NarrationPackaged.ps1` on the AAR and APK. It checks the runtime, manifests, download catalog and bundled voice activity detector, and rejects packaged weights that should be downloaded. See [model inputs](MODELS.md).
 
 ## Built-in audio assets
 
@@ -154,7 +154,7 @@ Complete 0.13.5 builds also require two size/hash-pinned PP-OCRv6 Small files un
 
 ## Live subtitle runtime
 
-Normal Build-Player also calls Prepare-Listening.ps1 and Assert-ListeningPackaged.ps1 for source-built Moonshine and the bundled English and Japanese streaming models. Mandarin, German, Spanish and Arabic packs are optional downloads. It shares the unchanged pinned ONNX Runtime with narration/OCR. See [live subtitles](LIVE_SUBTITLES.md) for source/model preparation, receipts and exclusions; no original signing identity or model payload is provided.
+`Prepare-Listening.ps1` prepares the Moonshine runtime. `Assert-ListeningPackaged.ps1` checks the runtime and pack metadata. All six Moonshine language packs are downloads. See [live subtitles](LIVE_SUBTITLES.md).
 
 0.14.1 also stages the externally obtained Kuromoji/IPADIC 0.9.0 reader/dictionary and validates its exact resources/notices with Assert-ComicJapanesePackaged.ps1. Three OCR model files are now required. See [comic resources](COMIC_READING.md).
 
@@ -235,3 +235,9 @@ The standard build prepares AirPlay dependencies first, then runs [prepare_pc_st
 For testing, pair with a Moonlight-compatible host on your own LAN. Pairing credentials belong to the device. Keep them out of source control. Resolution and latency depend on the host, network and headset.
 
 If the host accepted the pairing PIN but verification timed out, retry verification before starting a new pairing. If the host revoked access, pair again. The headset can forward input from a connected Bluetooth keyboard, mouse or touchpad automatically during a session.
+
+## Standalone startup and system windows
+
+Quest and PICO include the system window in Debug, Release and store builds. Generic OpenXR omits it. The shared Android entry points live in `android/player-plugin/src/main`. For PICO, `Build-Player.ps1` builds the separate [PICO window library](../android/pico-window) before packaging. The system splash uses `com.oculus.ossplash` on Quest and `pvr.app.splash` on PICO.
+
+The Android decoder includes [patch 0017](../native/mpv/patches/0017-ffmpeg-mov-display-order.patch) for H.264 and HEVC MP4 files with missing composition timestamps. Use the [display order test](../tools/Test-DisplayOrder.sh) when rebuilding that decoder.

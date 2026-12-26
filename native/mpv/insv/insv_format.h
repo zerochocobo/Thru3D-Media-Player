@@ -31,7 +31,8 @@ struct Recording {
     std::string camera, firmware;
     Lens lens[2];
     double calibrated = 0, shown = 0; // side of the calibrated square; side of its centred part the video shows
-    bool two_tracks = false;          // calibration of a camera that records a track per lens (field 111)
+    double frame = 0;                 // width the calibration gives each lens: `calibrated`, or more on a sensor that is no square
+    bool two_tracks = false;          // calibration of a camera that records a track per lens (field 111, or the X4's)
     int64_t first_us = 0;             // attitude clock at the first video frame
     std::vector<Attitude> attitude;   // empty where there is none to go by; `attitude_from` says why
     const char* attitude_from = "none"; // for the log: "recorded", "computed" or what was missing
@@ -92,33 +93,57 @@ inline std::vector<double> numbers(const std::string& text) {
     return out;
 }
 
-inline bool lenses(const std::string& text, Recording* out) {
+// `swapped`: which way round the blocks of an oblong sensor belong.
+inline bool lenses(const std::string& text, bool swapped, Recording* out) {
     const auto v = numbers(text);
     const size_t per = v.size() == 56 ? 27 : v.size() == 40 ? 19 : v.size() == 16 ? 6 : 0;
     if (!per || v[0] != 2) return false;
     for (int index = 0; index < 2; ++index) {
         const double* p = &v[1 + index * per];
         const double side = per == 6 ? v[14] : p[per - 2];
+        // The X4 gives the lenses' places on its whole 4:3 sensors, 8000 by 6000 each; the picture is a centred square of
+        // that. Every other camera's are squares side by side.
+        const double half = (per == 6 ? v[13] : p[per - 3]) / 2;
+        const bool oblong = half > side;
+        const double frame = oblong ? half : side, left = index * frame + (frame - side) / 2;
         Lens lens;
         if (per == 6) {
             lens.radial = true; lens.radius = p[0];
-            lens.cx = p[1] - index * side; lens.cy = p[2];
+            lens.cx = p[1] - left; lens.cy = p[2];
             std::copy(p + 3, p + 6, lens.angles);
         } else {
             lens.xi = p[0]; lens.fx = p[1]; lens.fy = p[2];
-            lens.cx = p[3] - index * side; lens.cy = p[4];
+            lens.cx = p[3] - left; lens.cy = p[4];
             std::copy(p + 5, p + 8, lens.angles);
             std::copy(p + 11, p + (per == 27 ? 15 : 14), lens.k);
         }
-        if (!(side >= 256 && side <= 32768) || (index && side != out->calibrated)) return false;
+        if (!(side >= 256 && side <= 32768 && frame <= 32768) || (index && (side != out->calibrated || frame != out->frame))) return false;
         out->calibrated = side;
+        out->frame = frame;
         // A centre outside the middle of the picture or an impossible focal length is not a calibration.
         if (std::fabs(lens.cx - side / 2) > side / 8 || std::fabs(lens.cy - side / 2) > side / 8) return false;
         const double reach = lens.radial ? lens.radius : lens.fx / (1 + lens.xi);
         if (!(reach > side / 16 && reach < side)) return false;
         out->lens[index] = lens;
     }
+    if (out->frame > out->calibrated && swapped) {
+        // The first block is the second track's lens, seen from behind: yaw and pitch change sign, the roll does not.
+        // Measured on an X5, which has the same field 80: research/insv/seam_order.py. Published for the X4 itself.
+        std::swap(out->lens[0], out->lens[1]);
+        for (auto& lens : out->lens) { lens.angles[0] = -lens.angles[0]; lens.angles[1] = -lens.angles[1]; }
+    }
     return true;
+}
+
+// For the log, when a calibration is not one the player knows: which camera, which field, how many numbers of what shape.
+inline std::string unknown_lenses(const Recording& file, int number, const std::string& text) {
+    const auto v = numbers(text);
+    auto whole = [&](size_t at) { return std::to_string(static_cast<int>(std::min(std::max(v[at], -99999.0), 99999.0))); };
+    std::string out = "calibration " + file.camera.substr(0, 24) + " " + file.firmware.substr(0, 12) + " f" + std::to_string(number) + " n" + std::to_string(v.size());
+    if (!v.empty()) out += " " + whole(0);
+    const size_t last = v.size() == 56 ? 26 : v.size() == 40 ? 18 : 0; // the first lens's width and height
+    if (last) out += " " + whole(last - 1) + "x" + whole(last);
+    return out;
 }
 } // namespace detail
 
@@ -174,18 +199,17 @@ inline bool parse(int64_t size, const ReadAt& read, Recording* out, std::string*
     if (!load(1, 4 << 20, &metadata) || !detail::fields(metadata, &fields)) return refuse("metadata");
     out->camera = fields[2].bytes.substr(0, 48);
     out->firmware = fields[3].bytes.substr(0, 48);
-    bool calibrated = false;
-    for (const int number : {111, 54, 5}) {
-        if (fields[number].bytes.empty()) continue;
-        calibrated = detail::lenses(fields[number].bytes, out);
-        out->two_tracks = number == 111;
-        break;
+    int found = 0;
+    for (const int number : {111, 54, 5}) if (!found && !fields[number].bytes.empty()) found = number;
+    if (!found || !detail::lenses(fields[found].bytes, fields[80].number != 2, out)) {
+        *why = detail::unknown_lenses(*out, found, fields[found].bytes);
+        return false;
     }
-    if (!calibrated) return refuse("calibration");
+    out->two_tracks = found == 111 || out->frame > out->calibrated;
     out->shown = out->calibrated;
     if (detail::fields(fields[27].bytes, &window) && window.count(3)) {
         const auto side = static_cast<double>(window[3].number);
-        if (static_cast<double>(window[1].number) == out->calibrated && side > out->calibrated / 2 && side <= out->calibrated) out->shown = side;
+        if (static_cast<double>(window[1].number) == out->frame && side > out->calibrated / 2 && side <= out->calibrated) out->shown = side;
     }
     if (const auto it = records.find(2); it != records.end()) { out->thumbnail_at = it->second.at; out->thumbnail_bytes = it->second.bytes; }
     // The camera's clock at the first video frame. The exposure record may begin a few frames earlier.

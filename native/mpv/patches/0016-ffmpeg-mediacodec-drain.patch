@@ -1,15 +1,17 @@
 --- a/libavcodec/mediacodecdec.c
 +++ b/libavcodec/mediacodecdec.c
-@@ -72,6 +72,8 @@
+@@ -72,6 +72,10 @@
      // Thru3D patch 0009: the decoder held every input buffer without a frame past the limit.
      int quest_stalled;
      int quest_emulate_stall;
 +    // Thru3D patch 0016: this decoder has returned a picture at least once.
 +    int quest_output_seen;
++    // Thru3D patch 0016: packets, or the end of stream, went in since the last flush.
++    int quest_fed;
      // Thru3D patch 0010: non-reference pictures MPV asked to skip are not sent to MediaCodec.
      int quest_max_tid; // the SPS's highest temporal sub-layer, -1 until an SPS was seen
      int quest_av1_order_bits; // AV1 sequence header: -1 until a supported one was seen
-@@ -83,6 +85,9 @@
+@@ -83,6 +87,9 @@
  // Thru3D patch 0009: the feed loop in mediacodec_receive_frame() runs on the caller's thread (MPV's
  // core). A decoder that holds every input buffer and never returns a frame would block it for good.
  #define QUEST_FEED_STALL_US INT64_C(3000000)
@@ -19,7 +21,7 @@
  
  // Thru3D patch 0010, AV1: header bits, most significant first; reads past the end are zero and leave
  // bit > end.
-@@ -819,7 +824,39 @@
+@@ -819,7 +826,39 @@
                                      MediaCodecContext *s, AVFrame *frame, int wait)
  {
      int ret = ff_mediacodec_dec_receive(avctx, s->ctx, frame, wait);
@@ -59,7 +61,7 @@
  }
  
  static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
-@@ -839,6 +876,9 @@
+@@ -839,6 +878,9 @@
              return AVERROR(EAGAIN);
          }
      }
@@ -69,12 +71,34 @@
  
      /* poll for new frame */
      ret = s->quest_emulate_stall ? AVERROR(EAGAIN) : quest_mediacodec_receive(avctx, s, frame, false);
-@@ -921,7 +961,7 @@
+@@ -881,6 +923,7 @@
+         if (s->buffered_pkt.size > 0) {
+             ret = ff_mediacodec_dec_send(avctx, s->ctx, &s->buffered_pkt, false);
+             if (ret >= 0) {
++                s->quest_fed = 1;
+                 s->buffered_pkt.size -= ret;
+                 s->buffered_pkt.data += ret;
+                 if (s->buffered_pkt.size <= 0) {
+@@ -921,7 +964,8 @@
              ret = ff_mediacodec_dec_send(avctx, s->ctx, &null_pkt, true);
              if (ret < 0)
                  return ret;
 -            return quest_mediacodec_receive(avctx, s, frame, true);
++            s->quest_fed = 1;
 +            return quest_mediacodec_drain(avctx, s, frame);
          } else if (ret == AVERROR(EAGAIN) && s->ctx->current_input_buffer < 0) {
              return quest_mediacodec_receive(avctx, s, frame, true);
          } else if (ret < 0) {
+@@ -939,6 +983,12 @@
+     av_packet_unref(&s->buffered_pkt);
+ 
+     quest_dovi_flush(&s->quest_dovi);
++    // Thru3D patch 0016: nothing to throw away, except what the decoder has just learned about the stream.
++    if (!s->quest_fed) {
++        av_log(avctx, AV_LOG_VERBOSE, "MediaCodec has no input yet: not flushed\n");
++        return;
++    }
++    s->quest_fed = 0;
+     ff_mediacodec_dec_flush(avctx, s->ctx);
+ }
+ 

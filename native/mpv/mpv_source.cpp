@@ -47,6 +47,10 @@
 #include "ts_mvc_probe.h"
 #include "fs3d_probe.h"
 #include "insv/insv_film.h"
+#include "reverse/reverse_player.h"
+#include "reverse/reverse_pictures.h"
+#include <android/data_space.h>
+#include <android/native_window_jni.h>
 #include "whisper_audio.h"
 #include "capture_audio_layout.h"
 #include "audio_layout_state.h"
@@ -56,6 +60,9 @@ void quest_mpv_initialize_android(JNIEnv*, jobject);
 
 namespace {
 std::atomic<bool> playback_privacy{false};
+bool valid_subtitle_delay(double seconds) {
+    return std::isfinite(seconds) && std::abs(seconds) <= 60.0;
+}
 void require(bool ok, const char* action) { if (!ok) throw std::runtime_error(action); }
 void checked(int result, const char* action) {
     if (result < 0) throw std::runtime_error(std::string(action) + ": " + mpv_error_string(result));
@@ -557,6 +564,21 @@ struct Source final {
     std::shared_ptr<quest::insv::Film> insv;
     int insv_width = 0; // the panorama's width in the eye buffers' path; half as high
     bool insv_hold = false; // source thread: MPV is paused until the second lens has data again
+    /** Playing backwards. The control thread takes the video track from MPV, so its decoder leaves the surface, and
+     * gives it back before the seek that ends it. To everything else this source is paused at the place it was left,
+     * and nothing here runs unless the viewer asks for it. Off the compositor's layer the pictures come through a
+     * queue, which the render thread empties into its slots. */
+    quest::reverse::State reverse_state;
+    struct ReverseWish { bool start = false; int64_t start_ms = -1, seek_ms = -1; bool playing = false, playing_dirty = false; std::string path; };
+    ReverseWish reverse_wish;                           // commands_mutex
+    std::atomic<bool> reversing{false};                 // from the request on
+    std::unique_ptr<quest::reverse::Player> backwards;  // control thread, as all below
+    std::string backwards_track;
+    bool backwards_hold = false;                        // MPV reads nothing ahead meanwhile
+    std::shared_ptr<quest::reverse::Pictures> backwards_pictures; // frames_mutex; null on the layer
+    uint64_t backwards_frame = 0;                       // frames_mutex: the last picture's number
+    int64_t backwards_failed_us = -1;
+    int64_t restoring_until_us = -1;                    // MPV has the video track again and shows nothing yet
     std::thread control_thread, render_thread;
     // Layer mode: MediaCodec decodes straight into this OpenXR swapchain surface (vo=mediacodec_embed)
     // and the runtime compositor shows it. There is no render thread and no frame image: each
@@ -604,6 +626,93 @@ struct Source final {
             if (env) env->DeleteGlobalRef(layer_surface);
             if (attached) vm->DetachCurrentThread();
         }
+    }
+    /** Whether this film can be played backwards; the owner checks the source and the effects. */
+    bool reversible() const {
+        return !software_layer && !iso_input && !insv && !live_mirror && fs3d.empty() && hardware_decoding.load() &&
+            dimensions.load() && source_rotation.load() == 0 && !dolby_profile5.load() && !dolby_views.load() &&
+            !fel_reopen.load() && !multiview.load() && !software_fallback.load() && !fel.available();
+    }
+    /** The time of the picture the owner took last. */
+    int64_t shown_us() {
+        std::lock_guard<std::mutex> lock(frames_mutex);
+        if (layer()) return layer_pts_us;
+        for (const auto& slot : slots) if (slot.token == last_acquired_token && slot.ticket.frame_id == last_acquired_id) return slot.ticket.media_pts_us;
+        return -1;
+    }
+    void begin_backwards(mpv_handle* core, int64_t from_ms, bool play, const std::string& view) {
+        checked(mpv_set_property_string(core, "pause", "yes"), "MPV pause before playing backwards");
+        double here = 0;
+        if (from_ms < 0) from_ms = mpv_get_property(core, "time-pos", MPV_FORMAT_DOUBLE, &here) >= 0 && std::isfinite(here) ?
+            static_cast<int64_t>(std::ceil(std::max(here, 0.0) * 1000.0)) : reverse_state.position_us.load() / 1000;
+        if (backwards) { backwards->seek(from_ms * 1000); backwards->play(play); return; }
+        quest::reverse::Config wish;
+        wish.path = view.empty() ? path : view; wish.authorities = tls_ca_file; wish.proxy = http_proxy;
+        wish.from_us = from_ms * 1000; wish.playing = play;
+        double number = 0;
+        if (mpv_get_property(core, "demuxer-start-time", MPV_FORMAT_DOUBLE, &number) >= 0 && std::isfinite(number))
+            wish.zero_us = static_cast<int64_t>(std::llround(number * 1e6));
+        if (mpv_get_property(core, "container-fps", MPV_FORMAT_DOUBLE, &number) >= 0 && std::isfinite(number)) wish.fps = number;
+        const auto transfer = property(core, "video-params/gamma");
+        if (!layer()) {
+            // MPV's own pictures there are SDR.
+            if (transfer == "pq" || transfer == "hlg") wish.tone = transfer == "pq" ? quest::reverse::Tone::pq : quest::reverse::Tone::hlg;
+            if (mpv_get_property(core, "video-params/max-luma", MPV_FORMAT_DOUBLE, &number) >= 0 && std::isfinite(number) && number > 203) wish.peak_nits = number;
+        } else if (transfer == "pq" || transfer == "hlg")
+            wish.data_space = ADATASPACE_STANDARD_BT2020 | ADATASPACE_RANGE_FULL | (transfer == "pq" ? ADATASPACE_TRANSFER_ST2084 : ADATASPACE_TRANSFER_HLG);
+        snapshot(core); // paused, as it stays until the end
+        ANativeWindow* window = nullptr;
+        std::shared_ptr<quest::reverse::Pictures> pictures;
+        if (!layer()) {
+            const auto packed = dimensions.load();
+            pictures = std::make_shared<quest::reverse::Pictures>(static_cast<int>(packed >> 32), static_cast<int>(packed & 0xffffffffu));
+            window = pictures->window();
+        } else {
+            JNIEnv* env = nullptr; bool attached = false;
+            if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED)
+                attached = vm->AttachCurrentThread(&env, nullptr) == JNI_OK;
+            if (env) window = ANativeWindow_fromSurface(env, layer_surface);
+            if (attached) vm->DetachCurrentThread();
+        }
+        backwards_failed_us = -1;
+        backwards_track = property(core, "vid");
+        if (!window || backwards_track.empty() || backwards_track == "no" || mpv_set_property_string(core, "vid", "no") < 0) {
+            if (window) ANativeWindow_release(window);
+            backwards_track.clear();
+            reverse_state.fault = static_cast<int>(quest::reverse::Fault::surface);
+            reverse_state.phase = static_cast<int>(quest::reverse::Phase::failed);
+            backwards_failed_us = startup_us();
+            return;
+        }
+        if (pictures) {
+            // The renderer still has MPV's last picture, and with it the decoder that is to go. Two 8K decoders at
+            // once take all the memory a headset has.
+            letting_go.store(true);
+            for (int tries = 0; tries < 250 && letting_go.load() && !closing.load(); ++tries) {
+                wake.notify_all();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            std::lock_guard<std::mutex> lock(frames_mutex); backwards_pictures = pictures;
+        }
+        backwards = std::make_unique<quest::reverse::Player>(window, wish, reverse_state);
+    }
+    /** The player first, whose surface the queue is. The render thread lets go of its own share by itself. */
+    void drop_backwards() {
+        backwards.reset();
+        std::lock_guard<std::mutex> lock(frames_mutex);
+        backwards_pictures.reset();
+    }
+    /** MPV gets the surface and its video track back; the seek that follows shows its first picture. */
+    void end_backwards(mpv_handle* core) {
+        drop_backwards();
+        reverse_state.phase = static_cast<int>(quest::reverse::Phase::off);
+        backwards_failed_us = -1;
+        if (!backwards_track.empty()) {
+            checked(mpv_set_property_string(core, "vid", backwards_track.c_str()), "MPV video after playing backwards");
+            backwards_track.clear();
+            restoring_until_us = startup_us() + 5000000;
+        }
+        reversing.store(false);
     }
     /** Layer mode: announce the frame now on the surface (a new epoch after each seek). */
     void publish_layer(mpv_handle* core, bool restart) {
@@ -845,6 +954,7 @@ struct Source final {
                         list += ",\"program_id\":" + std::to_string(program->u.int64);
                     if (node_flag(track, "hearing-impaired")) list += ",\"hearing_impaired\":true";
                     if (node_flag(track, "original")) list += ",\"original\":true";
+                    if (node_flag(track, "default")) list += ",\"default\":true";
                     if (node_flag(track, "commentary")) list += ",\"commentary\":true";
                     if (node_flag(track, "visual-impaired")) list += ",\"visual_impaired\":true";
                 }
@@ -1395,8 +1505,10 @@ struct Source final {
                 bool set_secondary = false; int secondary_id = 0; double secondary_delay = 0.0; uint64_t secondary_command = 0;
                 SubtitleFile subtitle_file;
                 std::vector<std::pair<std::string, std::string>> extra_audio, extra_captions;
+                ReverseWish reverse_now;
                 {
                     std::lock_guard<std::mutex> lock(commands_mutex);
+                    if (loaded && reversing.load()) { reverse_now = reverse_wish; reverse_wish = {}; }
                     set_listening_cache = listening_cache_dirty; listening_cache = desired_listening_cache;
                     listening_cache_dirty = false;
                     set_read_hold = read_hold_dirty; read_hold = desired_read_hold; read_hold_dirty = false;
@@ -1425,11 +1537,38 @@ struct Source final {
                         extra_audio.swap(pending_audio_files); extra_captions.swap(pending_caption_files);
                     }
                 }
+                if (reversing.load()) {
+                    // An ordinary seek or play ends playing backwards, whoever sends it. So does a failure nobody
+                    // answers. Without a seek of its own the film goes on from the picture on show.
+                    const bool dead = backwards_failed_us >= 0 && startup_us() - backwards_failed_us > 1500000;
+                    if (seek >= 0 || (set_play && play) || dead) {
+                        if (seek < 0) {
+                            seek = std::max<int64_t>(reverse_state.position_us.load() / 1000, 0); seek_exact = true; seek_forward = false;
+                            epoch_floor.store(std::max(epoch_floor.load(), last_epoch.load() + 1));
+                        }
+                        end_backwards(core);
+                    } else {
+                        steps = 0;
+                        if (reverse_now.start) begin_backwards(core, reverse_now.start_ms, reverse_now.playing, reverse_now.path);
+                        if (backwards && reverse_now.seek_ms >= 0) backwards->seek(reverse_now.seek_ms * 1000);
+                        if (backwards && reverse_now.playing_dirty) backwards->play(reverse_now.playing);
+                        if (backwards_pictures && backwards_pictures->failed.load() && backwards_failed_us < 0) {
+                            drop_backwards();
+                            reverse_state.fault = static_cast<int>(quest::reverse::Fault::surface);
+                            reverse_state.phase = static_cast<int>(quest::reverse::Phase::failed);
+                        }
+                        if (backwards_failed_us < 0 && reverse_state.phase.load() == static_cast<int>(quest::reverse::Phase::failed))
+                            backwards_failed_us = startup_us();
+                    }
+                }
                 if (set_play && !play) checked(mpv_set_property_string(core, "pause", "yes"), "MPV source pause before audio");
-                if (set_read_hold && read_hold != read_hold_active) {
-                    read_hold_active = read_hold;
+                // Backwards the line and the memory belong to the reader that goes back.
+                if (reversing.load() != backwards_hold) { backwards_hold = !backwards_hold; set_read_hold = true; }
+                const bool hold = read_hold || backwards_hold;
+                if (set_read_hold && hold != read_hold_active) {
+                    read_hold_active = hold;
                     // Releasing goes back to whatever the listening policy last asked for.
-                    if (!read_hold) { std::lock_guard<std::mutex> lock(commands_mutex); listening_cache = desired_listening_cache; }
+                    if (!hold) { std::lock_guard<std::mutex> lock(commands_mutex); listening_cache = desired_listening_cache; }
                     set_listening_cache = true;
                 }
                 if (set_listening_cache) {
@@ -1831,7 +1970,7 @@ struct Source final {
                 else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) whisper.invalidate(whisper_now);
                 else if (event->event_id == MPV_EVENT_PLAYBACK_RESTART) {
                     if (layer() && !awaiting_seek_event) publish_layer(core, true);
-                    if (!awaiting_seek_event) seek_retry.restarted(startup_us());
+                    if (!awaiting_seek_event) { seek_retry.restarted(startup_us()); restoring_until_us = -1; }
                     next_snapshot = std::chrono::steady_clock::now();
                 }
                 else if (event->event_id == MPV_EVENT_END_FILE) {
@@ -1901,14 +2040,17 @@ struct Source final {
                     const bool redraw = force_redraw.exchange(false) && layer_frame > 0;
                     if (redraw) { layer_token = ++token_sequence; published.fetch_add(1); }
                 }
-                if (layer() && loaded && !awaiting_seek_event &&
+                if (layer() && loaded && !awaiting_seek_event && !reversing.load() &&
                     std::chrono::steady_clock::now() - layer_published_at >= std::chrono::milliseconds(200)) {
                     double position = 0;
                     control_call.enter("layer_position", startup_us());
                     if (mpv_get_property(core, "time-pos", MPV_FORMAT_DOUBLE, &position) >= 0 && std::isfinite(position) &&
                         std::abs(position - layer_published_position) >= 0.001) publish_layer(core, false);
                 }
-                if (std::chrono::steady_clock::now() >= next_snapshot) {
+                // Without its video track, and until that shows something again, MPV has nothing true to say about it:
+                // the last snapshot stands, a paused film.
+                const bool snapshot_stands = reversing.load() || (restoring_until_us >= 0 && startup_us() < restoring_until_us);
+                if (!snapshot_stands && std::chrono::steady_clock::now() >= next_snapshot) {
                     control_call.enter("snapshot", startup_us());
                     if (loaded && dimensions.load() == 0) {
                         if (layer() && !software_layer && !software_fallback.load() && property(core, "hwdec-current") == "no")
@@ -1967,6 +2109,7 @@ struct Source final {
         }
         note_close_requested(); closing.store(true); wake.notify_all();
         control_call.enter("closing", startup_us());
+        drop_backwards(); // before the surface goes back to its owner
         // The watch client must go before the core: termination waits for every client.
         watch_stop.store(true);
         if (watch) mpv_wakeup(watch);
@@ -2028,7 +2171,58 @@ struct Source final {
         }
         return nullptr;
     }
+    /** Render thread, off the layer, while the film plays backwards: the newest picture of the queue into a slot like
+     * any of MPV's, at the size MPV's have. The epoch stays: to the owner this is the same film going on. */
+    void publish_backwards(quest::reverse::Pictures& pictures, bool again) {
+        pictures.tidy();
+        const bool fresh = pictures.take();
+        if (!pictures.showing() || pictures.failed.load() || (!fresh && !again && !backwards_owed)) return;
+        backwards_owed = true; backwards_repeat |= again && !fresh;
+        const auto packed = dimensions.load();
+        const int64_t pts = pictures.position_us();
+        if (!packed || pts < 0) { backwards_owed = false; return; }
+        Slot* target = reserve_render_slot();
+        if (!target) return; // tried again in a moment
+        const int width = static_cast<int>(packed >> 32), height = static_cast<int>(packed & 0xffffffffu);
+        const auto size = quest::frame_color_size(width, height, 0, max_output_width.load());
+        if (target->color && (target->out_width != size.width || target->out_height != size.height)) {
+            glDeleteFramebuffers(1, &target->fbo); glDeleteTextures(1, &target->color); target->fbo = target->color = 0;
+        }
+        if (!target->color) { allocate(*target, size.width, size.height); target->out_width = size.width; target->out_height = size.height; }
+        const bool drawn = pictures.copy(display, target->fbo, size.width, size.height);
+        const GLsync fence = drawn ? glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0) : nullptr;
+        glFlush();
+        std::lock_guard<std::mutex> lock(frames_mutex);
+        const auto epoch = last_epoch.load();
+        if (!fence || epoch < epoch_floor.load() || closing.load()) {
+            // A seek of the owner's has come between, or this device cannot read the queue.
+            if (!fence) pictures.failed.store(true);
+            if (fence) glDeleteSync(fence);
+            target->phase = Phase::free; backwards_owed = backwards_repeat = false;
+            return;
+        }
+        quest_mpv_source_frame ticket{};
+        ticket.struct_size = sizeof(ticket); ticket.api_version = QUEST_MPV_SOURCE_FRAME_API_VERSION;
+        ticket.flags = QUEST_MPV_HAS_IMAGE | QUEST_MPV_PTS_VALID | QUEST_MPV_RENDER_VALID;
+        ticket.frame_id = backwards_repeat ? std::max(backwards_frame, uint64_t(1)) : (backwards_frame = std::max(backwards_frame, last_acquired_id) + 1);
+        ticket.source_epoch = epoch; ticket.media_pts_us = quest::shown_pts_us(pts);
+        ticket.width = width; ticket.height = height;
+        target->fence = fence; target->ticket = ticket; target->spatial = {}; target->fel_composited = false;
+        target->token = ++token_sequence; target->allow_repeat = backwards_repeat;
+        target->phase = Phase::ready; published.fetch_add(1);
+        backwards_owed = backwards_repeat = false;
+    }
+    bool backwards_owed = false, backwards_repeat = false; // render thread
+    std::atomic<bool> letting_go{false}; // asks the render thread to drop MPV's last picture
+    /** MPV has no picture of its own now: whatever it still holds or asks for goes undrawn. */
+    void skip_picture(mpv_render_context* renderer) {
+        int skip = 1;
+        mpv_render_param dropped[] = {{MPV_RENDER_PARAM_SKIP_RENDERING, &skip}, {MPV_RENDER_PARAM_INVALID, nullptr}};
+        mpv_render_context_render(renderer, dropped);
+        mpv_render_context_report_swap(renderer);
+    }
     void render(mpv_handle* core) noexcept {
+        std::shared_ptr<quest::reverse::Pictures> pictures; // this thread's share of the queue
         EGLContext context = EGL_NO_CONTEXT; EGLSurface surface = EGL_NO_SURFACE;
         mpv_render_context* renderer = nullptr; void* library = nullptr;
         render_stage.store("running");
@@ -2064,6 +2258,23 @@ struct Source final {
                     if (closing.load() && (abandoned.load() || !outstanding_leases())) break;
                 }
                 if (render_pending.exchange(false)) needs_frame |= (mpv_render_context_update(renderer) & MPV_RENDER_UPDATE_FRAME) != 0;
+                if (pictures || reversing.load()) {
+                    {
+                        std::lock_guard<std::mutex> lock(frames_mutex);
+                        if (pictures != backwards_pictures) {
+                            if (pictures) pictures->release();
+                            pictures = backwards_pictures;
+                            backwards_owed = backwards_repeat = false;
+                        }
+                    }
+                    if (letting_go.load()) { skip_picture(renderer); needs_frame = false; letting_go.store(false); }
+                    if (pictures) {
+                        if (needs_frame) { skip_picture(renderer); needs_frame = false; }
+                        publish_backwards(*pictures, force_redraw.exchange(false));
+                        std::unique_lock<std::mutex> lock(wait_mutex);
+                        wake.wait_for(lock, std::chrono::milliseconds(2)); continue;
+                    }
+                }
                 const bool texture_redraw = force_texture_redraw.load();
                 const bool forced = force_redraw.exchange(false) || texture_redraw;
                 needs_frame |= forced;
@@ -2415,6 +2626,7 @@ struct Source final {
         // return these queued decoder images only after the same fences signal.
         if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context) {
             fel_gpu.release();
+            if (pictures) pictures->release();
             if (insv) insv->release_gl();
             probe_view_draw.release();
             render_stage.store("consumer_wait");
@@ -3135,7 +3347,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSubtitle(JNIEnv* env, jcl
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSecondarySubtitle(JNIEnv* env, jclass, jlong handle, jint track, jdouble delay) {
     try {
-        require(track >= 0 && std::isfinite(delay) && std::abs(delay) <= 10.0, "Secondary subtitle selection invalid");
+        require(track >= 0 && valid_subtitle_delay(delay), "Secondary subtitle selection invalid");
         auto source = find(handle);
         std::lock_guard<std::mutex> lock(source->commands_mutex);
         if (source->closing.load() || source->secondary_requests >= static_cast<uint64_t>(std::numeric_limits<jlong>::max()) ||
@@ -3175,7 +3387,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setAudioDelay(JNIEnv* env, j
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSubtitleDelay(JNIEnv* env, jclass, jlong handle, jdouble seconds) {
     try {
-        if (!std::isfinite(seconds) || std::abs(seconds) > 10.0) return 0;
+        if (!valid_subtitle_delay(seconds)) return 0;
         auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
         if (source->closing.load() || source->subtitle_requests >= static_cast<uint64_t>(std::numeric_limits<jlong>::max())) return 0;
         source->desired_subtitle_delay = seconds;
@@ -3199,6 +3411,50 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_seek(JNIEnv* env, jclass, jl
             forward == JNI_TRUE ? quest::insv::Seek::next_keyframe : quest::insv::Seek::keyframe);
         source->wake.notify_one(); return JNI_TRUE;
     } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
+}
+/** Plays backwards from a position, -1 the picture on show (command 1, reading [view] unless empty), pauses or goes on
+ * doing so (2), or goes on from another position (3).
+ * An ordinary seek or play ends it. False: not this film, or not now. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_reverse(JNIEnv* env, jclass, jlong handle, jint command, jlong position, jboolean playing, jstring view) {
+    try {
+        auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
+        if (source->closing.load() || !source->reversible() || position > std::numeric_limits<int32_t>::max()) return JNI_FALSE;
+        auto& wish = source->reverse_wish;
+        const int64_t shown_us = source->shown_us();
+        if (command == 1) {
+            // Not between a seek and its first picture.
+            if (source->reversing.load() || source->last_epoch.load() == 0 || source->pending_seek_ms >= 0 ||
+                source->epoch_floor.load() > source->last_epoch.load()) return JNI_FALSE;
+            source->reverse_state.position_us = position >= 0 ? static_cast<int64_t>(position) * 1000 : std::max<int64_t>(shown_us, 0);
+            source->reverse_state.fault = 0;
+            source->reverse_state.phase = static_cast<int>(quest::reverse::Phase::starting);
+            wish = {}; wish.start = true; wish.start_ms = position; wish.playing = playing == JNI_TRUE;
+            if (const char* address = view ? env->GetStringUTFChars(view, nullptr) : nullptr) { wish.path = address; env->ReleaseStringUTFChars(view, address); }
+            source->reversing.store(true);
+        } else {
+            if (!source->reversing.load() || source->pending_seek_ms >= 0) return JNI_FALSE;
+            if (command == 2) { wish.playing = playing == JNI_TRUE; wish.playing_dirty = !wish.start; }
+            else if (command == 3 && position >= 0) { if (wish.start) wish.start_ms = position; else wish.seek_ms = position; }
+            else return JNI_FALSE;
+        }
+        source->wake.notify_one(); return JNI_TRUE;
+    } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
+}
+/** [phase, position in ms, pictures shown, ms they came late, width, height, pictures a 1000 s, fault, ms to the first
+ * picture, 1 while the film can be played backwards]; see reverse_player.h. */
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_reverseState(JNIEnv* env, jclass, jlong handle) {
+    try {
+        auto source = find(handle);
+        const auto& state = source->reverse_state;
+        const jint values[] = {source->reversing.load() ? state.phase.load() : 0, static_cast<jint>(state.position_us.load() / 1000),
+            static_cast<jint>(state.shown.load()), static_cast<jint>(state.stalled_us.load() / 1000), state.width.load(), state.height.load(),
+            state.millifps.load(), state.fault.load(), state.first_ms.load(), source->reversible() ? 1 : 0};
+        auto out = env->NewIntArray(std::size(values));
+        if (out) env->SetIntArrayRegion(out, 0, std::size(values), values);
+        return out;
+    } catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
 static jbyteArray subtitle_bitmap(JNIEnv* env, jlong handle, jlong version, uint32_t rgb, float opacity = 1.0f) {
     try {

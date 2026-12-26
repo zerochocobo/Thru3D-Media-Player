@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -245,7 +247,7 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 		return "failed"
 	}
 	if err != nil || ctx.Err() != nil || !unchanged() {
-		tr.record("upload_write_unconfirmed")
+		tr.record("upload_write_unconfirmed" + uploadRefusal(ctx, err))
 		return "check"
 	}
 	// Even a successful response may refer to an automatically renamed copy.
@@ -492,4 +494,38 @@ func uploadMatch(items []model.Obj, name string) (model.Obj, error) {
 		}
 	}
 	return found, nil
+}
+
+var uploadCode = regexp.MustCompile(`"(?:errno|errNo|code|statuscode)"\s*:\s*"?(-?[0-9]{1,12})\b`)
+var uploadStorage = regexp.MustCompile(`StatusCode=([0-9]{3}), ErrorCode=([A-Za-z]{2,48})\b`)
+
+// uploadRefusal says why a write failed (CNPJTCDG: a subtitle 115 did not take, twice, with no cause on
+// record): the kind of error, the provider's own number and its storage's code word. Never the text, which
+// can hold names and addresses.
+func uploadRefusal(ctx context.Context, err error) string {
+	if ctx.Err() != nil {
+		return " error=canceled"
+	}
+	if err == nil {
+		return " error=source_changed"
+	}
+	label := " error=" + readErrorClass(err)
+	text := err.Error()
+	for _, known := range [][2]string{{"sig invalid", "sig_invalid"}, {"upload reach the limit", "too_large"},
+		{"user not login", "not_login"}, {"bad cookie", "bad_cookie"}, {"wrong parameters", "wrong_params"},
+		{"upload failed", "upload_failed"}, {"unexpected error", "unexpected"}} {
+		if strings.Contains(text, known[0]) {
+			label += " kind=" + known[1]
+			break
+		}
+	}
+	if code, ok := providerCode(err); ok {
+		label += " code=" + strconv.FormatInt(code, 10)
+	} else if m := uploadCode.FindStringSubmatch(text); m != nil {
+		label += " code=" + m[1]
+	}
+	if m := uploadStorage.FindStringSubmatch(text); m != nil {
+		label += " storage=" + m[1] + "/" + m[2]
+	}
+	return label
 }

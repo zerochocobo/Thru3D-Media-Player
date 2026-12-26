@@ -315,7 +315,8 @@ internal class CloudStreamSource(
                             // "access denied" read as a permission problem; the provider was busy.
                             // The provider's own words for a used-up allowance or too many requests (PikPak's daily traffic).
                             if (reason == "cdn_connections_limited") it.copy(reason = "connections_limited")
-                            else if (status == 429 || status == 509 || reason == "cdn_rate_limited") it.copy(reason = "download_limited") else it }
+                            else if (status == 429 || status == 509 || reason == "cdn_rate_limited") it.copy(reason = "download_limited")
+                            else refusedLink(step, failed, request.getHeaderField("X-Thru3D-Provider-Code"))?.let { named -> it.copy(reason = named) } ?: it }
                         throw PlaybackFailureException(refused.copy(sourceCode=reason,
                             cloud=readContext(request, started, attempts, offset)))
                     }
@@ -409,6 +410,12 @@ internal class CloudStreamSource(
                 if (used.isNotEmpty()) put("provider_connections", "$used-$limit")
                 put("other_reads", active.toInt()); put("since_read_ms", idle.toLong())
             }
+        }
+        /** YMBRFRTU: 115 answered the request for a download address with a refusal; "the media server returned an error" hid whose. */
+        fun refusedLink(step: String?, error: String?, code: String?): String? = when {
+            step != "link" || error != "provider" || code == null || !code.matches(providerCode) -> null
+            code in CloudDiagnostics.signInCodes -> "login_required"
+            else -> "cloud_refused"
         }
         /** The number a provider refused a download address with; never its message. */
         val providerCode = Regex("-?[0-9]{1,12}")

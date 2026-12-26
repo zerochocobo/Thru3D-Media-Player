@@ -30,6 +30,20 @@ class Platform extends Object:
 	func book_close(_session: int) -> void: pass
 	func book_render(_session: int, _page: int, _edge: int) -> bool: return true
 
+class Aloud extends Object:
+	func has_java_method(method: String) -> bool: return has_method(method)
+	func book_reader_begin(_a: Variant) -> bool: return true
+	func book_text(_a: Variant) -> bool: return true
+	func narration_supported() -> bool: return true
+
+class Voices extends "res://scripts/narration_models.gd":
+	var stage := "missing"
+	var chosen := []
+	func _init() -> void: super(OS.get_user_data_dir().path_join("absent-narration"))
+	func card(code: String) -> Dictionary:
+		return {"id": code, "state": stage, "bytes": 142951280, "percent": 42, "title": I18n.t(TITLES[code]), "hint": I18n.t(HINTS[code]), "problem": "Download failed" if stage == "failed" else "", "removable": false}
+	func choose(value: Variant) -> bool: chosen.append(str(value)); return true
+
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
@@ -311,6 +325,24 @@ func _run() -> void:
 	book.bar.return_at = "x"; book.bar.open()
 	check(not book.bar._buttons.any(func(button): return int(button.target) == book.bar.RETURN), "No way back before a leap that can be found")
 	book.bar.dismiss(); book.bar.return_at = ""
+
+	# Without the reading voice the page holds one row: it fetches, stops, and gives way to the voices.
+	var fetched := Voices.new(); root.add_child(fetched)
+	var kept: Variant = book.narration.models
+	book.narration.models = fetched
+	var usual: Object = book.platform
+	var reader := Aloud.new(); book.platform = reader
+	book.bar.section = "read"; book.bar.open("settings")
+	var row := func(target: int) -> bool: return book.bar._buttons.any(func(button): return int(button.target) == target)
+	check(book.narration.supported() and row.call(book.bar.VOICE_DOWNLOAD) and not row.call(book.bar.READ_SWITCH), "A missing voice is offered where reading aloud would start")
+	book.bar._activate(book.bar.VOICE_DOWNLOAD)
+	fetched.stage = "loading"; book.bar.section = "read"; book.bar.open("settings")
+	book.bar._activate(book.bar.VOICE_DOWNLOAD)
+	check(fetched.chosen == ["narration", "stop"], "Its row fetches the voice, and stops it while it arrives")
+	fetched.stage = "ready"; book.bar.section = "read"; book.bar.open("settings")
+	check(not row.call(book.bar.VOICE_DOWNLOAD) and row.call(book.bar.READ_SWITCH), "With the voice here the page is as before")
+	book.platform = usual; reader.free()
+	book.narration.models = kept; fetched.free(); book.bar.dismiss()
 
 	# Carried sideways round the reader again and again, the tome stays upright and keeps its lean.
 	var Move := preload("res://scripts/interface_move.gd")

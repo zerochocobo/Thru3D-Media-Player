@@ -12,6 +12,11 @@ period), kept while it stays within half a period around the frame's natural slo
 half a period before that latch, so jitter of up to a quarter frame no longer changes the slot.
 The rate difference then shows as a single repeated frame per drift cycle. The VO wakes 20 ms
 early to make that possible; without fresh cadence data it waits for the original target.
+
+The picture at time 0 gets a stamp of one nanosecond. MediaCodec stamps a surface buffer with the
+picture's time, and Quest's compositor shows nothing for a stamp of zero: pausing and going to the
+start of a film left it black until playback went on (Quest 3, 2026-12-26). Every other picture is
+released as before.
 """
 import difflib
 import hashlib
@@ -73,6 +78,8 @@ struct priv {
 #define QUEST_MPV_VSYNC_API_VERSION 1
 #define QUEST_VSYNC_WAKE_EARLY MP_TIME_MS_TO_NS(20)
 #define QUEST_VSYNC_STALE MP_TIME_S_TO_NS(2)
+// Stamp of a picture at time 0: not zero, and still 0 for a reader that counts microseconds.
+#define QUEST_FIRST_PICTURE_NS 1
 static _Atomic int64_t quest_vsync_display;
 static _Atomic int64_t quest_vsync_lead;
 static _Atomic int64_t quest_vsync_period;
@@ -178,7 +185,12 @@ static int64_t quest_release_time(struct priv *p, int64_t now)
     p->last_target = p->next_target;
 
     AVMediaCodecBuffer *buffer = (AVMediaCodecBuffer *)p->next_image->planes[3];
-    av_mediacodec_release_buffer(buffer, 1);
+    // MediaCodec stamps the surface's buffer with the picture's own time, and the compositor shows
+    // nothing for a stamp of zero: a film paused on its first picture stayed black.
+    if (fabs(p->next_image->pts) <= 0.5e-6)
+        av_mediacodec_render_buffer_at_time(buffer, QUEST_FIRST_PICTURE_NS);
+    else
+        av_mediacodec_release_buffer(buffer, 1);
     mp_image_unrefp(&p->next_image);
 }
 ''')

@@ -39,7 +39,7 @@ foreach ($source in $sourceFiles) {
 Copy-Item -LiteralPath (Join-Path $project '.godot/uid_cache.bin') -Destination (Join-Path $runtime '.godot/uid_cache.bin') -Force
 Copy-Item -LiteralPath (Join-Path $project 'data/experience.dat') -Destination (Join-Path $runtime 'data/experience.dat') -Force
 $projectConfig = Get-Content -LiteralPath (Join-Path $project 'project.godot') -Raw -Encoding UTF8
-$projectConfig = $projectConfig.Replace('run/main_scene="res://scenes/main.tscn"', ('run/main_scene="res://' + $scene + '.tscn"'))
+$projectConfig = $projectConfig.Replace('run/main_scene="res://scenes/launch.tscn"', ('run/main_scene="res://' + $scene + '.tscn"'))
 [IO.File]::WriteAllText((Join-Path $runtime 'project.godot'), $projectConfig, [Text.UTF8Encoding]::new($false))
 $previousAppData = $env:APPDATA
 try {

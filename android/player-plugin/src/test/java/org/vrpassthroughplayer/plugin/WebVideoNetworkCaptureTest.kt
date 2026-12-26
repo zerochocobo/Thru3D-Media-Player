@@ -895,6 +895,27 @@ class WebVideoNetworkCaptureTest {
         assertNull(resolver(mapOf(v to mp4(audio = false), other to mp4(video = false))).resolve(page, media(candidate(v), candidate(other))))
         assertNull(resolver(mapOf(v to mp4(audio = false), a to mp4(video = false, duration = 30))).resolve(page, m))
     }
+    @Test fun twoCompleteMoviesNeedOneRenderedMatchAndAnUnambiguousDurationDifference() {
+        val full = "https://cdn.test/full.mp4"
+        val preview = "https://cdn.test/preview.mp4"
+        val movie = box("free",ByteArray(16)) + box("wide",ByteArray(0)) + mp4(audioTracks=listOf("mp4a","mp4a"))
+        val files = mapOf(full to movie, preview to mp4(duration=2))
+        val m = media(candidate(preview),candidate(full)).put("blob",true).put("rendered_blob_files",true)
+        val resolved = resolver(files).resolve(page,m)!!
+        assertEquals(full,resolved.getJSONArray("formats").getJSONObject(0).getString("url"))
+        for (other in listOf(mp4(),mp4(duration=9),mp4(width=100),mp4(video=false),
+            mp4(duration=2,protected=true),box("moof",ByteArray(16))+mp4(duration=2),ByteArray(3))) {
+            assertNull(resolver(files + (preview to other)).resolve(page,m))
+        }
+        for (change in listOf("width" to 1280,"duration" to 10.5,"protected" to true,
+            "rendered_blob_files" to false,"blob" to false)) {
+            assertNull(resolver(files).resolve(page,JSONObject(m.toString()).put(change.first,change.second)))
+        }
+        val capture = resolver(mapOf(preview to "<html>secret</html>".toByteArray(),full to box("moof",ByteArray(8))))
+        assertNull(capture.resolve(page,m))
+        assertEquals("probe/2:header_markup_19+header_segment_16",capture.refusal)
+    }
+
     @Test fun rejectsUnrelatedAdsAndDoesNotPairByHostOrTimingAlone() {
         val v = "https://cdn.test/video.mp4"; val a = "https://cdn.test/audio.mp4"
         assertNull(resolver(mapOf(v to mp4(audio = false), a to mp4(video = false))).resolve(page, media(candidate(v), candidate(a))))
@@ -975,6 +996,9 @@ class WebVideoNetworkCaptureTest {
             input("a-1.ts","a-2.ts?different"),input("a-1.ts","a-2.ts","b-2.ts"),
             input("a-1.ts","a-2.ts").put("duration",60),input("a-1.ts","a-2.ts").put("protected",true))
         for (m in unbound) assertNull(resolver(files).resolve(page,m))
+        val partial = resolver(files)
+        assertNull(partial.resolve(page,input("a-1.ts")))
+        assertEquals("manifest/2:roots_2_unbound:segments_1",partial.refusal)
         assertNull(resolver(files + (other to vod("a"))).resolve(page,input("a-1.ts","a-2.ts")))
     }
 
@@ -997,7 +1021,44 @@ class WebVideoNetworkCaptureTest {
         assertEquals("manifest/1:http_403:segment:no_headers:other_host",why(leaf,vod))
         assertEquals("manifest/1:http_403:init:no_headers:other_host",why(leaf,vod.replace("#EXTINF","#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF")))
         assertEquals("manifest/1:segment_tracks_markup",why(leaf,vod,"<html>private</html>"))
-        assertEquals("manifest/1:segment_tracks_aes128_declared",why(leaf,vod.replace("#EXTINF","#EXT-X-KEY:METHOD=AES-128,URI=\"private\"\n#EXTINF"),"abcdefghijk"))
+        assertEquals("manifest/1:aes128_short",why(leaf,vod.replace("#EXTINF","#EXT-X-KEY:METHOD=AES-128,URI=\"private\"\n#EXTINF"),"abcdefghijk"))
+        assertEquals("manifest/1:segment_tracks_markup",why(leaf,vod.replace("#EXT-X-ENDLIST","#EXT-X-KEY:METHOD=AES-128,URI=\"later\"\n#EXT-X-ENDLIST"),"<html>error</html>"))
+    }
+
+    @Test fun identityHlsProbesOnlyTheKeyInEffectForTheFirstResource() {
+        val root = "https://cdn.test/"
+        val leaf = root + "video.m3u8"
+        val secret = ByteArray(16) { it.toByte() }
+        val key = "#EXT-X-KEY:METHOD=AES-128,URI=\"first.key\""
+        val clear = mp4()
+        fun encrypted(iv: Long): ByteArray = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(secret,"AES"),
+                javax.crypto.spec.IvParameterSpec(ByteBuffer.allocate(16).putLong(8,iv).array()))
+            doFinal(clear)
+        }
+        val reads = mutableListOf<Pair<URI, Map<String,String>>>()
+        fun resolve(tags: String, bytes: ByteArray, keyBytes: ByteArray = secret): JSONObject? {
+            reads.clear()
+            val body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:37\n$tags\n#EXTINF:5,\na.mp4\n#EXT-X-KEY:METHOD=AES-128,URI=\"later\"\n#EXTINF:5,\nb.mp4\n#EXT-X-ENDLIST\n"
+            val data = mapOf(leaf to body.toByteArray(),root+"a.mp4" to bytes,root+"init.mp4" to bytes,root+"first.key" to keyBytes.copyOf())
+            return resolver(data, reads).resolve(page,media(candidate(leaf,"hls",JSONObject().put("Authorization","leaf-only"))))
+        }
+        assertNotNull(resolve(key,encrypted(37)))
+        assertEquals(listOf("/video.m3u8","/a.mp4","/first.key"),reads.map { it.first.path })
+        assertFalse(reads.last().second.containsKey("authorization"))
+        assertNotNull(resolve("$key,IV=0x2a\n#EXT-X-MAP:URI=\"init.mp4\"",encrypted(42)))
+        assertEquals("/init.mp4",reads[1].first.path)
+        assertNotNull(resolve("$key\n#EXT-X-KEY:METHOD=NONE",clear))
+        assertEquals(2,reads.size)
+        assertNotNull(resolve("#EXT-X-MAP:URI=\"init.mp4\"\n$key",clear))
+        assertEquals(2,reads.size)
+        assertNull(resolve("$key\n#EXT-X-MAP:URI=\"init.mp4\"",encrypted(37)))
+        assertNull(resolve(key,encrypted(37),ByteArray(15)))
+        assertNull(resolve(key,encrypted(37),ByteArray(16)))
+        for (bad in listOf("$key,KEYFORMAT=\"other\"",key.replace("AES-128","SAMPLE-AES"))) {
+            assertNull(resolve(bad,encrypted(37)))
+            assertEquals(1,reads.size)
+        }
     }
 
     @Test fun extensionlessHlsLeafMustContainBothAudioAndVideo() {
@@ -1078,27 +1139,43 @@ class WebVideoNetworkCaptureTest {
         val root = System.getenv("WEB_VIDEO_NETWORK_FIXTURES"); val ffmpeg = System.getenv("WEB_VIDEO_FFMPEG")
         org.junit.Assume.assumeTrue(root != null && ffmpeg != null)
         requireNotNull(root); requireNotNull(ffmpeg)
+        val fixtureKey = ByteArray(16) { (it + 1).toByte() }
         org.vrpassthroughplayer.plugin.MediaServerClientTest.Fixture { request, headers, _ ->
             assertEquals("session=synthetic", headers["cookie"])
             val path = URI(request.split(' ')[1]).path
             val name = path.substringAfterLast('/')
             val file = java.io.File(root, name); require(file.parentFile == java.io.File(root))
-            val data = if (path.startsWith("/media/tagged/") && name.endsWith(".ts"))
-                byteArrayOf(73,68,51,4,0,0,0,0,0,0) + file.readBytes() else file.readBytes()
+            val data = when {
+                path.startsWith("/media/tagged/") && name.endsWith(".ts") ->
+                    byteArrayOf(73,68,51,4,0,0,0,0,0,0) + file.readBytes()
+                path == "/media/identity/fixture.key" -> fixtureKey
+                path.startsWith("/media/identity/") && name.endsWith(".m3u8") ->
+                    file.readText().replaceFirst("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"fixture.key\"\n#EXTINF").toByteArray()
+                path.startsWith("/media/identity/") && name.endsWith(".ts") -> {
+                    val sequence = name.removePrefix("sample-network").removeSuffix(".ts").toLong()
+                    javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+                        init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(fixtureKey,"AES"),
+                            javax.crypto.spec.IvParameterSpec(ByteBuffer.allocate(16).putLong(8,sequence).array()))
+                        doFinal(file.readBytes())
+                    }
+                }
+                else -> file.readBytes()
+            }
             val range = headers["range"]?.let { LocalStreamServer.parseRange(it, data.size.toLong()) }
-            if (range == null) org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(200, body = data)
+            if (path.startsWith("/media/strict/") && (headers["range"]?.substringAfter('-')?.toLongOrNull() ?: 0) >= data.size)
+                org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(416, body = ByteArray(0))
+            else if (range == null) org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(200, body = data)
             else org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(206,
                 "Content-Range: bytes ${range.first}-${range.second}/${data.size}\r\n", data.copyOfRange(range.first.toInt(), range.second.toInt() + 1))
         }.use { origin ->
-            for (name in listOf("muxed.mp4", "sample-network.m3u8", "tagged/sample-network.m3u8")) {
+            for (name in listOf("muxed.mp4", "strict/muxed.mp4", "sample-network.m3u8", "tagged/sample-network.m3u8", "identity/sample-network.m3u8")) {
                 val url = "${origin.url}/media/$name"
                 val cookies = JSONArray().put(JSONObject().put("name", "session").put("value", "synthetic")
                     .put("domain", URI(origin.url).host).put("path", "/media").put("hostOnly", true))
                 val m = media(candidate(url, if (name.endsWith("m3u8")) "hls" else "file", JSONObject().put("Cookie", "session=synthetic"), cookies)).put("duration", 4)
                 val capture = WebVideoNetworkCapture({ uri, headers, prefix ->
                     RemoteMediaHttp().use { http ->
-                        val connection = http.open(uri, if (prefix) "bytes=0-2097151" else "", headers)
-                        try { connection.url.toURI() to connection.inputStream.use { it.readBytes() } } finally { http.release(connection) }
+                        WebVideoBrowserResourceReader.read(uri, headers, prefix, http) {}
                     }
                 }, { true })
                 val descriptor = WebVideoFormats.select(page, capture.resolve(page, m)!!) { true }

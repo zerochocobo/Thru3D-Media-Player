@@ -2,6 +2,8 @@
 
 ## Application and interaction
 
+The standalone player starts in `app/godot/scenes/launch.tscn`. The launch script registers layer providers and applies XR rendering settings before the session starts. It shows a logo and progress indicator while loading the main scene. Qiyu takes the direct route to the player. After the library appears, `scripts/late_start.gd` loads less frequently used modules in the background. Desktop and test runs keep eager initialization.
+
 `app/godot/scenes/main.tscn` and `scripts/main.gd` own application state. Godot OpenXR supplies tracking and the vendor-specific passthrough interface. GDScript menus use controller rays/triggers and hand pointing/pinching. Libraries, settings, list popups and photo menus reserve thumbsticks for scrolling. The ordinary video control bar permits seek, volume and immersive zoom shortcuts. Pointer capture suppresses shortcuts; leaving a list or ending capture requires the stick to return to center before reactivation.
 
 Display geometry separates flat/180°/360° projection from mono/SBS layout and eye order. Menu pages, per-file preferences and localization are independent of the Android media backend. Opening the shared project in the desktop editor uses a preview backend. The [Windows PCVR beta](PCVR.md) stages a separate project with Windows playback, browser and OpenXR adapters. The Android build never imports the Windows tree.

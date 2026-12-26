@@ -2,15 +2,17 @@ extends "res://scripts/listening_packs.gd"
 ## Keep the mobile catalog, progress, mirrors, cancellation and account-free
 ## downloads. Extract only the pinned names under a fixed prefix beside the EXE.
 const OPTIONAL := ["de","es","ar"]
+## These come with the PC version.
+const BUNDLED := ["zh","ja","en"]
 
 func _name(code: String, key: String) -> String:
 	var base := directory
-	if code == "zh" and not OS.has_feature("editor"):
+	if code in BUNDLED and not OS.has_feature("editor"):
 		base = OS.get_executable_path().get_base_dir()
 	return base.path_join("moon-" + code + "-" + key)
 
 func installed(code: String) -> bool:
-	if code not in OPTIONAL and code != "zh": return false
+	if code not in OPTIONAL and code not in BUNDLED: return false
 	for key: String in catalog[code].files:
 		var path := _name(code,key)
 		if not FileAccess.file_exists(path) or FileAccess.get_size(path) != int(catalog[code].files[key].bytes): return false

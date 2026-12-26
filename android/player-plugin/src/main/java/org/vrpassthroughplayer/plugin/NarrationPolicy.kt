@@ -5,6 +5,9 @@ import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
 
+// Shared by both subtitle tracks and narration. Match file_subtitle_timing.gd and mpv_source.cpp.
+internal fun validSubtitleDelay(seconds: Double) = seconds.isFinite() && seconds in -60.0..60.0
+
 /** Pure subtitle/selection rules. Text and cue identities stay in memory. */
 internal object NarrationPolicy {
     // Normal playback feature in both Debug and Release.
@@ -51,7 +54,7 @@ internal object NarrationPolicy {
                 require(c.source >= -1 && (c.language == "auto" || c.language in languages) && c.zhVoice in voices.getValue("zh") && c.enVoice in voices.getValue("en") && c.jaVoice in voices.getValue("ja") && c.line in 0..2)
                 require(c.duck.isFinite() && c.duck in 0.0..1.0 && c.volume.isFinite() && c.volume in 0.0..1.0 &&
                     c.offset.isFinite() && c.offset in -2.0..2.0)
-                require(c.sourceDelay == null || c.sourceDelay.isFinite() && c.sourceDelay in -10.0..10.0)
+                require(c.sourceDelay == null || validSubtitleDelay(c.sourceDelay))
                 require(c.timing in setOf("interrupt","continuous","strict"))
                 return c
             }

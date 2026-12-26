@@ -48,7 +48,7 @@ static func held_inputs(bindings: Array, from: String, down: Dictionary) -> Arra
 
 static func available(video: Node3D) -> bool:
 	return video != null and not video.local_uri.is_empty() and video.media.accepts(video.media.session_id) and video.requested_play \
-		and video.media.state != "ended" and video.cast_allows("playback_speed") and not video.captures.status().recording
+		and video.media.state != "ended" and video.cast_allows("playback_speed") and not video.captures.status().recording and video.get("reversing") != true
 
 ## The default combination: true while [stick] is pushed up after resting with both keys down. A stick
 ## already pushed when the second key came was doing something else.
@@ -77,14 +77,19 @@ func begin(video: Node3D, from: String, held: Array, value: float, now: int) -> 
 ## `down`: the keys that hand holds now.
 func tick(video: Node3D, down: Dictionary, now: int) -> void:
 	if not active(): return
-	var keys: Array = inputs.filter(func(input): return input not in AXES)
-	if keys.all(func(input): return down.has(input)) and not (stick and now - refreshed_ms > STICK_GAP_MS) \
-		and video != null and video.local_uri == uri and video.requested_play: return
+	if kept(down, now) and video != null and video.local_uri == uri and video.requested_play: return
 	finish(video)
+
+## Every key that started it is still down.
+func kept(down: Dictionary, now: int) -> bool:
+	return inputs.all(func(input): return input in AXES or down.has(input)) and not (stick and now - refreshed_ms > STICK_GAP_MS)
 
 func finish(video: Node3D) -> void:
 	if not active(): return
 	# Another film opens at the viewer's own speed, and a speed chosen meanwhile in the menu stays.
 	if video != null and video.local_uri == uri and is_equal_approx(video.playback_speed, rate):
 		video.set_playback_speed(base, false)
+	clear()
+
+func clear() -> void:
 	hand = ""; inputs = []; stick = false; uri = ""

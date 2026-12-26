@@ -232,6 +232,19 @@ test('automatic VR handoff on a marked video page requires one top-level player'
   assert.equal(playing('http://other.test/watch', 'video.movie'), false);
 });
 
+test('comparing two movie files requires actual playback in one unprotected blob',()=>{
+  const f=fixture(), v=f.videos[0];
+  f.native.onMessage.fire({action:'network_policy',enabled:true});f.flush();
+  const send=()=>{
+    f.network.onMessage.fire({type:'network',page:f.location.href,candidates:['a','b'].map(id=>({url:'https://cdn.test/'+id+'.mp4',at:f.clock.now,kind:'file'}))});
+    f.flush();
+    return f.report()[0].rendered_blob_files;
+  };
+  v.played={length:0};assert.equal(send(),false);
+  v.played={length:1};assert.equal(send(),true);
+  v.emit('encrypted');assert.equal(send(),false);
+});
+
 test('generic segment evidence requires one unprotected blob in its current load epoch',()=>{
   const f=fixture(), page=f.location.href;
   f.native.onMessage.fire({action:'network_policy',enabled:true});f.flush();

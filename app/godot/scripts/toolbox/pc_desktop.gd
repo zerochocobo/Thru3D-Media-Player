@@ -169,7 +169,9 @@ func _ready() -> void:
 	screen.preferences.config_path = "user://pc_depth.cfg"
 	fields.changed.connect(_setting)
 	fields.previewed.connect(_setting.bind(false))
-	get_parent().add_child.call_deferred(screen)
+	# Built after the start (main.gd _late) the desktop may be opened in this very frame.
+	if get_parent().is_node_ready(): get_parent().add_child(screen)
+	else: get_parent().add_child.call_deferred(screen)
 
 func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	_library = library

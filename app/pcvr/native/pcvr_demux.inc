@@ -46,6 +46,8 @@ bool VideoDecoder::_demux_full() const {
     if (demux.video.empty() || (lens_stream && demux.lens.empty() && !ended[1])) return false;
     // Sound that sits further along the file, or that has to be early.
     if (has_audio && ahead < lead + 12000.0 && demux.audio_head - now < lead + 1500.0) return false;
+    // Captions moved to an earlier time have to be read that much earlier.
+    if (cue_lead_ms.load() > 0.0 && ahead < cue_lead_ms.load() + 2000.0) return false;
     return ahead >= goal || demux.bytes >= (distant ? DEMUX_REMOTE_BYTES : DEMUX_LOCAL_BYTES);
 }
 
@@ -506,7 +508,7 @@ bool VideoDecoder::_decode_step(AVFrame *frame) {
         }
     }
     const AVStream *source = nullptr;
-    while (AVPacket *picture = _demux_take(demux.pictures, now + 1500.0, nullptr, &source)) {
+    while (AVPacket *picture = _demux_take(demux.pictures, now + 1500.0 + cue_lead_ms.load(), nullptr, &source)) {
         receive_bitmap(picture, source);
         av_packet_free(&picture);
         worked = true;

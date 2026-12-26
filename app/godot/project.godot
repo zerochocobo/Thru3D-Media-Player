@@ -5,9 +5,9 @@ config/name="Thru3D Media Player"
 ; Preserve existing Windows settings and media history across the display-name change.
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/VR Passthrough Player"
-config/version="0.20.10"
+config/version="0.20.11"
 config/distribution_channel="standard"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/launch.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://branding/thru3d-icon.png"
 boot_splash/image="res://branding/thru3d-boot.png"

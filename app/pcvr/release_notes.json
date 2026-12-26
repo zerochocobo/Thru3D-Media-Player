@@ -2,6 +2,237 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.11",
+      "date": "2026-12-26",
+      "title": {
+        "zh": "Edge 扩展、VR180 自动垂直校正与字幕同步",
+        "zh_Hant": "Edge 擴充功能、VR180 自動垂直校正與字幕同步",
+        "en": "Edge extensions, automatic VR180 vertical alignment and subtitle sync",
+        "ja": "Edge拡張機能、VR180の自動垂直補正と字幕の同期",
+        "es": "Extensiones de Edge, alineación vertical automática en VR180 y sincronización de subtítulos",
+        "ko": "Edge 확장 프로그램, VR180 자동 수직 보정 및 자막 동기화",
+        "de": "Edge-Erweiterungen, automatischer Höhenausgleich für VR180 und Untertitelsynchronisierung"
+      },
+      "items": [
+        {
+          "id": "pcvr-edge-extensions",
+          "text": {
+            "zh": "内置浏览器新增「扩展」，可从 Microsoft Edge 扩展商店或本机文件夹安装。安装前可查看权限，部分扩展可能不兼容。",
+            "zh_Hant": "內建瀏覽器新增「擴充功能」，可從 Microsoft Edge 擴充功能商店或本機資料夾安裝。安裝前可查看權限，部分擴充功能可能不相容。",
+            "en": "Install extensions in the built-in browser from Microsoft Edge Add-ons or a local folder. Review permissions before installing. Some extensions may not be compatible.",
+            "ja": "内蔵ブラウザーにMicrosoft Edgeアドオンまたはローカルフォルダーから拡張機能をインストールできます。事前に権限を確認できます。一部の拡張機能は動作しない場合があります。",
+            "es": "Instala extensiones en el navegador integrado desde la tienda de complementos de Microsoft Edge o una carpeta local. Revisa los permisos antes de instalar. Algunas extensiones pueden no ser compatibles.",
+            "ko": "내장 브라우저에서 Microsoft Edge 추가 기능 스토어나 로컬 폴더를 통해 확장 프로그램을 설치할 수 있습니다. 설치 전에 권한을 확인하세요. 일부 확장 프로그램은 호환되지 않을 수 있습니다.",
+            "de": "Im integrierten Browser kannst du Erweiterungen aus Microsoft Edge-Add-Ons oder einem lokalen Ordner installieren. Prüfe vor der Installation die Berechtigungen. Einige Erweiterungen sind möglicherweise nicht kompatibel."
+          }
+        },
+        {
+          "id": "pcvr-edge-manage",
+          "text": {
+            "zh": "可启用、停用或移除扩展，打开扩展弹窗和设置。商店扩展每天检查更新，新增权限需先确认。",
+            "zh_Hant": "可啟用、停用或移除擴充功能，開啟快顯視窗和設定。商店擴充功能每天檢查更新，新增權限需先確認。",
+            "en": "Enable, disable or remove extensions and open their pop-ups and settings. Store extensions are checked daily for updates. New permissions require your approval.",
+            "ja": "拡張機能の有効化、無効化、削除のほか、ポップアップや設定を開けます。ストア版は毎日更新を確認し、追加の権限が必要な場合は承認を求めます。",
+            "es": "Activa, desactiva o elimina extensiones y abre sus ventanas emergentes y ajustes. Las actualizaciones de la tienda se comprueban a diario. Los permisos nuevos requieren tu aprobación.",
+            "ko": "확장 프로그램을 켜거나 끄고 삭제할 수 있으며 팝업과 설정도 열 수 있습니다. 스토어에서 설치한 확장 프로그램은 매일 업데이트를 확인하며 추가 권한이 필요하면 먼저 승인을 요청합니다.",
+            "de": "Du kannst Erweiterungen aktivieren, deaktivieren oder entfernen und ihre Pop-ups und Einstellungen öffnen. Für Erweiterungen aus dem Store wird täglich nach Updates gesucht. Neue Berechtigungen musst du erst bestätigen."
+          }
+        },
+        {
+          "id": "pcvr-web-hand-lock",
+          "text": {
+            "zh": "网页底栏左侧始终显示手势锁定按钮，无需先隐藏边框或进入全屏。",
+            "zh_Hant": "網頁底欄左側會一直顯示手勢鎖定按鈕，無需先隱藏邊框或進入全螢幕。",
+            "en": "The hand gesture lock is always on the left of the browser’s bottom bar, even with the window frame visible and outside fullscreen.",
+            "ja": "ブラウザーの下部バー左端にジェスチャーロックを常に表示します。枠を隠したり全画面にしたりする必要はありません。",
+            "es": "El bloqueo de gestos está siempre a la izquierda de la barra inferior del navegador, sin tener que ocultar el marco ni activar la pantalla completa.",
+            "ko": "브라우저 하단 바 왼쪽에 손동작 잠금 버튼이 항상 표시됩니다. 창 테두리를 숨기거나 전체 화면으로 전환할 필요가 없습니다.",
+            "de": "Die Gestensperre ist immer links in der unteren Browserleiste sichtbar, auch mit Fensterrahmen und außerhalb des Vollbildmodus."
+          }
+        },
+        {
+          "id": "pcvr-thunder-folders",
+          "text": {
+            "zh": "修复迅雷云盘部分文件夹打开后看不到下级目录和影片的问题。",
+            "zh_Hant": "修正迅雷雲端硬碟部分資料夾開啟後看不到子資料夾和影片的問題。",
+            "en": "Fixed missing subfolders and videos in some Thunder Cloud Drive folders.",
+            "ja": "Thunder Cloud Driveの一部のフォルダーでサブフォルダーや動画が表示されない問題を修正しました。",
+            "es": "Se corrigió un problema que ocultaba subcarpetas y videos en algunas carpetas de Thunder Cloud Drive.",
+            "ko": "Thunder Cloud Drive의 일부 폴더에서 하위 폴더와 동영상이 보이지 않는 문제를 수정했습니다.",
+            "de": "Unterordner und Videos werden in betroffenen Ordnern auf Thunder Cloud Drive wieder angezeigt."
+          }
+        },
+        {
+          "id": "pcvr-episode-return",
+          "text": {
+            "zh": "连续播放多集后关闭影片，列表会定位到刚看的那一集，关闭「恢复目录浏览位置」时也一样。",
+            "zh_Hant": "連續播放多集後關閉影片，清單會定位到剛看的那一集，即使關閉「恢復目錄瀏覽位置」也一樣。",
+            "en": "After watching several episodes in a row, closing playback returns the list to the episode you just watched, even if restoring folder positions is off.",
+            "ja": "連続再生を終了すると、フォルダーの閲覧位置の復元がオフでも、一覧に最後に見たエピソードが表示されます。",
+            "es": "Al cerrar la reproducción tras ver varios episodios seguidos, la lista vuelve al último que viste, aunque esté desactivada la opción de restaurar la posición de la carpeta.",
+            "ko": "여러 에피소드를 이어 본 뒤 재생을 닫으면 폴더 탐색 위치 복원이 꺼져 있어도 목록에서 마지막으로 본 에피소드로 돌아갑니다.",
+            "de": "Wenn du nach mehreren Folgen die Wiedergabe schließt, springt die Liste zur zuletzt angesehenen Folge, auch wenn das Wiederherstellen der Ordnerposition deaktiviert ist."
+          }
+        },
+        {
+          "id": "pcvr-nas-account",
+          "text": {
+            "zh": "修复添加局域网 NAS 时提示 Windows 已用其他账号连接此服务器的问题。",
+            "zh_Hant": "修正新增區域網路 NAS 時提示 Windows 已用其他帳號連線至此伺服器的問題。",
+            "en": "Fixed adding a NAS on your network when Windows was already connected to it with another account.",
+            "ja": "Windowsが別のアカウントで接続中のNASを、ローカルネットワークから追加できない問題を修正しました。",
+            "es": "Se corrigió el problema al añadir un NAS de la red local cuando Windows ya estaba conectado a él con otra cuenta.",
+            "ko": "Windows가 이미 다른 계정으로 연결된 로컬 네트워크 NAS를 추가하지 못하던 문제를 수정했습니다.",
+            "de": "Ein NAS im lokalen Netzwerk lässt sich nun auch hinzufügen, wenn Windows bereits mit einem anderen Konto damit verbunden ist."
+          }
+        },
+        {
+          "id": "pcvr-own-mask-jump",
+          "text": {
+            "zh": "修复自带透视的影片拖动进度后背景变黑、透视按钮一直转圈的问题。",
+            "zh_Hant": "修正自帶透視的影片拖曳進度後背景變黑、透視按鈕一直轉圈的問題。",
+            "en": "Fixed videos with built-in passthrough turning the background black after seeking, with the passthrough button left loading.",
+            "ja": "パススルー対応の動画でシークすると背景が黒くなり、パススルーボタンが読み込み中のままになる問題を修正しました。",
+            "es": "Se corrigió que, al avanzar o retroceder en vídeos con passthrough integrado, el fondo quedara en negro y el botón de passthrough siguiera cargando.",
+            "ko": "패스스루가 포함된 영상에서 재생 위치를 옮기면 배경이 검게 변하고 패스스루 버튼이 계속 로딩되던 문제를 수정했습니다.",
+            "de": "Bei Videos mit eigenem Passthrough wird der Hintergrund nach dem Spulen nicht mehr schwarz, und die Passthrough-Taste lädt nicht mehr endlos."
+          }
+        },
+        {
+          "id": "pcvr-scene-glass",
+          "text": {
+            "zh": "修复在场景里播放 2D 影片时，场景里的玻璃、灯和树叶盖到画面上的问题。",
+            "zh_Hant": "修正在場景裡播放 2D 影片時，場景裡的玻璃、燈和樹葉蓋到畫面上的問題。",
+            "en": "Fixed glass, lamps, and leaves in a scene showing through 2D videos.",
+            "ja": "シーン内で2D動画を再生すると、ガラスや照明、木の葉が映像の上に重なって見える問題を修正しました。",
+            "es": "Se corrigió que los cristales, las lámparas y las hojas de una escena se vieran a través de los vídeos 2D.",
+            "ko": "장면에서 2D 영상을 재생할 때 유리, 조명, 나뭇잎이 화면 위로 비쳐 보이던 문제를 수정했습니다.",
+            "de": "Glas, Lampen und Blätter einer Szene scheinen nicht mehr durch 2D-Videos hindurch."
+          }
+        },
+        {
+          "id": "pcvr-photo-space",
+          "text": {
+            "zh": "照片使用「空间立体」时，切换后直接显示最终效果，背景不再先退后又回到前面。",
+            "zh_Hant": "照片使用「空間立體」時，切換後直接顯示最終效果，背景不再先退後又回到前面。",
+            "en": "Photos in Spatial stereo now appear in their final form when you switch, without the background jumping back and forth.",
+            "ja": "写真を「空間立体」で切り替えると、最初から完成した状態で表示されます。背景が一度奥へ下がって戻ることはありません。",
+            "es": "Al cambiar de foto en Estéreo espacial, aparece directamente el resultado final, sin que el fondo salte hacia atrás y hacia delante.",
+            "ko": "사진을 공간 입체로 넘길 때 최종 화면이 바로 표시되며, 배경이 뒤로 갔다가 다시 앞으로 나오지 않습니다.",
+            "de": "Fotos in räumlichem Stereo erscheinen beim Wechsel direkt im endgültigen Zustand. Der Hintergrund springt nicht mehr vor und zurück."
+          }
+        },
+        {
+          "id": "pcvr-web-tap",
+          "text": {
+            "zh": "网页可以上下滚动时，扣扳机时手轻微晃动也算点击，修复 Emby 网页登录点不中用户的问题。",
+            "zh_Hant": "網頁可以上下捲動時，扣扳機時手輕微晃動也算點擊，修正 Emby 網頁登入點不中使用者的問題。",
+            "en": "On web pages that scroll, a slight hand movement while pressing the trigger still counts as a click. This fixes selecting a user when signing in to Emby on the web.",
+            "ja": "スクロールできるWebページで、トリガーを引くときに手が少し動いてもクリックとして扱います。EmbyのWebログインでユーザーを選択できない問題を修正しました。",
+            "es": "En las páginas web con desplazamiento, un ligero movimiento de la mano al apretar el gatillo sigue contando como clic. Así ya se puede seleccionar el usuario al iniciar sesión en la web de Emby.",
+            "ko": "스크롤되는 웹페이지에서 트리거를 당길 때 손이 조금 움직여도 클릭으로 처리합니다. Emby 웹 로그인에서 사용자를 선택할 수 없던 문제를 수정했습니다.",
+            "de": "Auf scrollbaren Webseiten zählt eine leichte Handbewegung beim Drücken des Triggers weiterhin als Klick. Damit lässt sich bei der Emby-Anmeldung im Web wieder ein Benutzer auswählen."
+          }
+        },
+        {
+          "id": "pcvr-web-play-beta",
+          "text": {
+            "zh": "改善网页「播放 Beta」对 HLS 和 MP4 的识别，减少同页有多个视频或多条音轨时选错片源、无法播放的问题。",
+            "zh_Hant": "改善網頁「播放 Beta」對 HLS 和 MP4 的辨識，減少同頁有多部影片或多條音軌時選錯來源或無法播放的情況。",
+            "en": "Play Beta now identifies HLS and MP4 streams more reliably, reducing playback failures and incorrect selections on pages with multiple videos or audio tracks.",
+            "ja": "ウェブの「再生 Beta」でHLSとMP4の認識を改善し、複数の動画や音声トラックがあるページでの誤選択や再生失敗を減らしました。",
+            "es": "Reproducir Beta identifica mejor las fuentes HLS y MP4, lo que reduce los errores de selección y reproducción en páginas con varios videos o pistas de audio.",
+            "ko": "웹 재생 베타에서 HLS와 MP4 인식을 개선해 동영상이나 오디오 트랙이 여러 개인 페이지에서 잘못된 영상이 선택되거나 재생에 실패하는 경우를 줄였습니다.",
+            "de": "„Wiedergabe Beta“ erkennt HLS- und MP4-Streams zuverlässiger. Auf Seiten mit mehreren Videos oder Tonspuren kommt es seltener zu einer falschen Auswahl oder zu Wiedergabefehlern."
+          }
+        },
+        {
+          "id": "pcvr-speech-options",
+          "text": {
+            "zh": "播放器字幕、工具箱「字幕翻译」和设置共用听写选项，按语言记住所选模型版本。",
+            "zh_Hant": "播放器字幕、工具箱「字幕翻譯」和設定共用聽寫選項，依語言記住選用的模型版本。",
+            "en": "Subtitle controls, Subtitle Translation in the toolbox and Settings now share your transcription choices. Each language remembers its own model version.",
+            "ja": "字幕パネル、ツールボックスの「字幕翻訳」、設定で文字起こしの選択を共有し、言語ごとにモデルの種類を記憶します。",
+            "es": "Los controles de subtítulos, la traducción de subtítulos de la caja de herramientas y los ajustes comparten las opciones de transcripción. Se recuerda la versión del modelo por idioma.",
+            "ko": "플레이어 자막, 도구 상자의 자막 번역 및 설정에서 받아쓰기 옵션을 공유하며 언어별로 선택한 모델 버전을 기억합니다.",
+            "de": "Untertitelmenü, Untertitelübersetzung im Werkzeugkasten und Einstellungen verwenden dieselbe Transkriptionsauswahl. Die Modellversion wird pro Sprache gespeichert."
+          }
+        },
+        {
+          "id": "pcvr-key-start",
+          "text": {
+            "zh": "绿幕、蓝幕抠像时，新影片沿用上次设定的颜色和数值。",
+            "zh_Hant": "綠幕、藍幕去背時，新影片沿用上次設定的顏色和數值。",
+            "en": "Green and blue screen removal now starts new videos with the color and values you used last.",
+            "ja": "グリーンバック・ブルーバックの切り抜きで、新しい動画にも前回の色と数値を引き継ぎます。",
+            "es": "Al recortar un fondo verde o azul, los vídeos nuevos empiezan con el color y los valores que usaste la última vez.",
+            "ko": "초록 스크린·파란 스크린 제거 시 새 영상에도 마지막으로 사용한 색상과 값이 적용됩니다.",
+            "de": "Beim Freistellen von Green- und Bluescreens beginnen neue Videos mit der zuletzt verwendeten Farbe und den letzten Werten."
+          }
+        },
+        {
+          "id": "pcvr-cloud-refused",
+          "text": {
+            "zh": "网盘拒绝打开影片时显示网盘给出的代码。登录失效时会提示重新登录。",
+            "zh_Hant": "雲端硬碟拒絕開啟影片時，會顯示雲端硬碟提供的代碼。登入失效時會提示重新登入。",
+            "en": "When a cloud drive refuses to open a video, its error code is now shown. If your sign-in has expired, you are asked to sign in again.",
+            "ja": "クラウドドライブが動画を開けない場合に、サービス側のコードを表示します。ログインの期限が切れたときは、再ログインを案内します。",
+            "es": "Si una nube se niega a abrir un vídeo, ahora se muestra su código de error. Si la sesión ha caducado, se pide iniciar sesión de nuevo.",
+            "ko": "클라우드 드라이브가 영상 열기를 거부하면 해당 서비스의 오류 코드를 표시합니다. 로그인이 만료되면 다시 로그인하라고 안내합니다.",
+            "de": "Lehnt ein Cloud-Speicher das Öffnen eines Videos ab, wird jetzt dessen Fehlercode angezeigt. Ist die Anmeldung abgelaufen, wirst du gebeten, dich erneut anzumelden."
+          }
+        },
+        {
+          "id": "pcvr-auto-vertical",
+          "text": {
+            "zh": "「立体观看」新增「自动垂直校正」，自动校正 VR180 影片左右眼画面的高度差，减少重影。默认关闭，手动调整「垂直」后自动停用。",
+            "zh_Hant": "「立體觀看」新增「自動垂直校正」，自動校正 VR180 影片左右眼畫面的高度差，減少重影。預設關閉，手動調整「垂直」後自動停用。",
+            "en": "“Stereo viewing” adds “Auto vertical alignment”, which corrects height differences between the two eyes in VR180 videos to reduce double images. Off by default. Adjusting “Vertical” by hand turns it off.",
+            "ja": "「立体視」に「垂直位置の自動補正」を追加しました。VR180動画の左右の映像の高さを自動で揃え、二重に見える現象を軽減します。初期設定はオフで、垂直位置を手動で調整するとオフになります。",
+            "es": "«Visión estéreo» incorpora «Alineación vertical automática», que corrige la diferencia de altura entre las imágenes de ambos ojos en vídeos VR180 para reducir la visión doble. Está desactivada de forma predeterminada y se desactiva al ajustar la posición vertical a mano.",
+            "ko": "「입체 감상」에 「수직 자동 보정」을 추가했습니다. VR180 영상에서 좌우 화면의 높이 차이를 자동으로 맞춰 겹쳐 보이는 현상을 줄입니다. 기본값은 꺼짐이며, 세로 위치를 직접 조정하면 꺼집니다.",
+            "de": "„Stereoansicht“ bietet jetzt „Automatische vertikale Ausrichtung“. Sie gleicht bei VR180-Videos Höhenunterschiede zwischen linkem und rechtem Bild aus und reduziert Doppelbilder. Standardmäßig aus; beim manuellen Anpassen der vertikalen Position wird sie ausgeschaltet."
+          }
+        },
+        {
+          "id": "pcvr-subtitle-sync",
+          "text": {
+            "zh": "「字幕同步」的调节范围从前后各 10 秒扩大到 60 秒，仍可按 0.1 秒微调。影片内嵌的字幕提前较多时也能正常显示。",
+            "zh_Hant": "「字幕同步」的調整範圍從前後各 10 秒擴大到 60 秒，仍可按 0.1 秒微調。影片內嵌的字幕提前較多時也能正常顯示。",
+            "en": "“Subtitle sync” now covers 60 seconds either way instead of 10, still in 0.1-second steps. Embedded subtitles also show correctly when moved much earlier.",
+            "ja": "「字幕同期」の調整範囲を前後10秒から60秒に広げました。0.1秒単位の微調整はそのままです。内蔵字幕を大きく早めた場合も正しく表示されます。",
+            "es": "«Sincronía de subtítulos» pasa de 10 a 60 segundos en ambos sentidos y mantiene los ajustes de 0,1 segundos. Los subtítulos incrustados también se muestran bien al adelantarlos mucho.",
+            "ko": "「자막 싱크」 조정 범위를 앞뒤 10초에서 60초로 넓혔습니다. 0.1초 단위 미세 조정은 그대로입니다. 내장 자막을 많이 앞당겨도 정상적으로 표시됩니다.",
+            "de": "„Untertitel-Sync“ reicht jetzt 60 statt 10 Sekunden in beide Richtungen, weiterhin in Schritten von 0,1 Sekunden. Eingebettete Untertitel erscheinen auch dann richtig, wenn sie weit vorgezogen werden."
+          }
+        },
+        {
+          "id": "pcvr-library-nomedia",
+          "text": {
+            "zh": "修复本地媒体库所选文件夹里有 .nomedia 文件时，「媒体服务器模式」看不到其中内容的问题。",
+            "zh_Hant": "修正本機媒體庫所選資料夾內有 .nomedia 檔案時，「媒體伺服器模式」看不到其中內容的問題。",
+            "en": "Fixed “Media server view” in the local library showing nothing from a chosen folder that contains a .nomedia file.",
+            "ja": "ローカルメディアライブラリで選択したフォルダーに .nomedia ファイルがあると、「メディアサーバー表示」に内容が出ない問題を修正しました。",
+            "es": "Se ha corregido que «Vista de servidor» de la biblioteca local no mostrara el contenido de una carpeta elegida si contenía un archivo .nomedia.",
+            "ko": "로컬 미디어 라이브러리에서 선택한 폴더에 .nomedia 파일이 있으면 「미디어 서버 보기」에 내용이 표시되지 않던 문제를 수정했습니다.",
+            "de": "Fehler behoben, durch den die „Medienserver-Ansicht“ der lokalen Mediathek nichts aus einem ausgewählten Ordner anzeigte, wenn dieser eine .nomedia-Datei enthielt."
+          }
+        },
+        {
+          "id": "pcvr-insv-x4",
+          "text": {
+            "zh": "新增对影石 X4 原片镜头标定参数的识别，尚未用 X4 样片验证。",
+            "zh_Hant": "新增辨識 Insta360 X4 原始影片的鏡頭校正參數，尚未以 X4 樣片驗證。",
+            "en": "Added support for reading lens calibration data from Insta360 X4 originals. Not yet verified with X4 footage.",
+            "ja": "Insta360 X4の元動画からレンズのキャリブレーション情報を読み取れるようにしました。X4の実写映像では未確認です。",
+            "es": "Se añadió la lectura de datos de calibración de lentes en originales de Insta360 X4. Aún no se ha verificado con videos de la X4.",
+            "ko": "Insta360 X4 원본 영상의 렌즈 보정 정보 읽기를 추가했습니다. 실제 X4 영상으로는 아직 확인하지 못했습니다.",
+            "de": "Der Player kann Objektivkalibrierungsdaten aus Insta360-X4-Originalen lesen. Mit X4-Aufnahmen wurde dies noch nicht überprüft."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.10",
       "date": "2026-12-25",
       "title": {

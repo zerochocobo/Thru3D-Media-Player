@@ -208,7 +208,7 @@ void VideoDecoder::receive_bitmap(AVPacket *packet) {
     if(!image || image->rgba.empty())return;
     size_t bytes=image->rgba.size();
     for(auto& item:bitmaps)bytes+=item.image->rgba.size();
-    while(!bitmaps.empty() && (bytes>33554432 || bitmaps.size()>=64)){
+    while(!bitmaps.empty() && (bytes>134217728 || bitmaps.size()>=256)){
         bytes-=bitmaps.front().image->rgba.size();bitmaps.pop_front();
     }
     bitmaps.push_back({index+1,begin+sub.start_display_time,begin+span,++bitmap_version,image});

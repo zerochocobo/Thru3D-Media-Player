@@ -16,10 +16,26 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _check_vertical_capture() -> void:
+	const Align := preload("res://scripts/vr180_alignment.gd")
+	const Fixture := preload("res://tests/test_vr180_alignment.gd")
+	const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
+	for tb in [false, true]:
+		var packed := Image.create_empty(800 if tb else 1600, 1600 if tb else 800, false, Image.FORMAT_L8)
+		var size := Align.size_for(tb)
+		var band := Fixture.frame(-8, -4 if tb else 4, tb)
+		packed.blit_rect(band, Rect2i(Vector2i.ZERO, size), Vector2i(320, 300) if tb else Vector2i(300, 320))
+		packed.convert(Image.FORMAT_RGBA8)
+		var texture := ImageTexture.create_from_image(packed)
+		var captured := await Thumbnails.capture(root, texture.get_rid(), false, false, Align.crop(tb), Vector2.ONE, false, size)
+		var measured := Align.measure(captured, tb)
+		check(absf(measured - (-4.0 if tb else 4.0)) < 0.35, "GPU capture preserves both eye centres and vertical direction tb=%s measured=%s" % [tb, measured])
+
 func _run() -> void:
 	output = ProjectSettings.globalize_path("res://../../build/output/stereo-view/render")
 	DirAccess.make_dir_recursive_absolute(output)
 	await _menus()
+	await _check_vertical_capture()
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(65, 65)
 	viewport.own_world_3d = true

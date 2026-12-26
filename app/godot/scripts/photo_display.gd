@@ -135,6 +135,7 @@ var portrait_requested := false
 var portrait_enabled := false
 var portrait_splat := preload("res://scripts/photo_portrait_splat.gd").new()
 var portrait_model := preload("res://scripts/portrait_model.gd").new()
+var panorama_model := preload("res://scripts/panorama_model.gd").new()
 signal splat_created(model: Dictionary)
 var auto_portrait := false # Continue the user's choice within this album, including incompatible photos.
 var _portrait_auto_due := false
@@ -320,7 +321,7 @@ var _logged_key := ""
 func _init() -> void:
 	gallery.photo = self
 	add_child(gallery); add_child(directory); add_child(panorama_tiles)
-	add_child(portrait_model)
+	add_child(portrait_model); add_child(panorama_model)
 	screen_curve = DEFAULT_CURVE
 	screen_distance = DEFAULT_DISTANCE
 	flat_pose.origin.z = -DEFAULT_DISTANCE
@@ -1445,6 +1446,7 @@ func _process(delta: float) -> void:
 	_process_spatial()
 	_process_portrait()
 	if portrait_splat.requested or portrait_splat.worker: portrait_splat.tick(self)
+	if panorama_model.waiting: _tick_panorama_model()
 	_process_layer()
 	if not _directory_result.is_empty() and not loading and not _thread: _replace_directory()
 	_process_depth_jobs()
@@ -2928,6 +2930,32 @@ func panorama_depth() -> bool:
 	if not pano.is_equal_approx(Vector4(0, 0, 1, 1)) or not Methods.supports(platform, "prepare_panorama_3d"): return false
 	return not Methods.supports(platform, "panorama_3d_supported") or bool(platform.panorama_3d_supported())
 
+## Without its model a panorama asks for the download first (the menu's checkmark), then converts by itself.
+func panorama_download() -> Dictionary:
+	panorama_model.platform = platform
+	return panorama_model.shown() if panorama_depth() else {}
+
+func fetch_panorama_model() -> bool:
+	depth_error = ""
+	var started: bool = panorama_download().get("state", "ready") != "ready" and panorama_model.ask(_display_request)
+	if not started: depth_error = "Download failed"
+	changed.emit()
+	return started
+
+func _tick_panorama_model() -> void:
+	var state: String = panorama_model.state()
+	if state == panorama_model.LOADING and panorama_model.waiting == _display_request and panorama_depth(): return
+	if state == panorama_model.LOADING:
+		panorama_model.stop() # Another picture is up. What has arrived is kept for the next time.
+	elif panorama_model.waiting == _display_request:
+		panorama_model.waiting = 0
+		if state != panorama_model.READY:
+			var problem := str(panorama_model.states.get(panorama_model.ID, {}).get("error", ""))
+			depth_error = problem if problem == "Not enough storage" else "Download failed"
+		elif panorama_depth(): set_depth_by_hand(true)
+	else: panorama_model.waiting = 0
+	changed.emit()
+
 ## The shown picture's projection can turn to 3D: a flat mono photo, or a whole-sphere panorama.
 func _depth_geometry() -> bool:
 	return (geometry == Geometry.Geometry.FLAT and not stereo_sbs) or panorama_depth()
@@ -2980,6 +3008,7 @@ func set_depth(enabled: bool) -> bool:
 	if spatial_requested: set_spatial(false, true)
 	if not enabled and (portrait_requested or auto_portrait): set_portrait(false)
 	if enabled and (_metadata.get("native_stereo", false) or not _depth_geometry() or not platform or _display_request <= 0): return false
+	if enabled and panorama_download().get("state", "ready") != "ready": return false
 	# The global viewing-mode choice survives conversion Off/On and photo navigation.
 	if enabled != depth_requested: _unlock_mode()
 	if geometry == Geometry.Geometry.FLAT: auto_depth = enabled
@@ -3334,7 +3363,7 @@ func snapshot() -> Dictionary:
 		"splat_available": can_photo_splat(), "splat_requested": portrait_splat.requested,
 		"splat_model": portrait_splat.detail_state(self),
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "animation_depth":animation.depth_stats if animation.depth_mode else {},
-		"depth_panorama": panorama_depth(),
+		"depth_panorama": panorama_depth(), "panorama_model": panorama_download(),
 		# The first conversion since install compiles the model's GPU programs first (panorama or flat model).
 		"depth_cold": (Methods.supports(platform, "panorama_3d_cold") and bool(platform.panorama_3d_cold())) if panorama_depth()
 			else (Methods.supports(platform, "photo_3d_cold") and bool(platform.photo_3d_cold())),

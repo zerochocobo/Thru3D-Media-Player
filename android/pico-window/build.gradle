@@ -1,0 +1,45 @@
+// The 3D picture of a PICO OS 6 window. Only the PICO packages take it, from a local Maven folder:
+// the published description carries the exclusions below, which a plain AAR could not.
+plugins {
+    id 'com.android.library' version '9.3.3'
+    id 'org.jetbrains.kotlin.android' version '2.4.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.4.21'
+    id 'maven-publish'
+}
+// Not into this folder: tools/Build-Player.ps1 and the tests build it side by side.
+layout.buildDirectory.set(file(providers.gradleProperty('picoWindowMaven').get() + '/build'))
+android {
+    namespace 'org.vrpassthroughplayer.window'
+    compileSdk 36
+    defaultConfig { minSdk 29 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    buildFeatures { compose true }
+    publishing { singleVariant('release') }
+}
+def spatial = '6.3.4' // as com.pico.spatial.ml:readback in export_plugin.gd
+dependencies {
+    for (name in ['ui:foundation', 'ui:platform', 'core:core']) {
+        api("com.pico.spatial.$name:$spatial") {
+            // PICO brings its own builds of these.
+            exclude group: 'androidx.compose.ui', module: 'ui'
+            exclude group: 'androidx.compose.ui', module: 'ui-graphics'
+            exclude group: 'androidx.compose.ui', module: 'ui-text'
+            exclude group: 'androidx.compose.foundation', module: 'foundation'
+        }
+    }
+}
+publishing {
+    publications {
+        release(MavenPublication) {
+            groupId = 'org.vrpassthroughplayer'
+            artifactId = 'pico-window'
+            version = '1'
+            afterEvaluate { from components.release }
+        }
+    }
+    repositories { maven { name = 'window'; url = uri(providers.gradleProperty('picoWindowMaven').get()) } }
+}

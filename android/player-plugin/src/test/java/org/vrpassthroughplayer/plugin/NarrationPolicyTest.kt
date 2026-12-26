@@ -70,10 +70,20 @@ class NarrationPolicyTest {
         assertEquals("Xiaoyu",defaults.voice("zh"));assertEquals("Ava",defaults.voice("en"))
         val chosen=NarrationPolicy.Config.parse("{\"zh_voice\":\"Junhao\",\"en_voice\":\"Adam\"}")
         assertEquals("Junhao",chosen.voice("zh"));assertEquals("Adam",chosen.voice("en"))
-        listOf("{\"language\":\"und\"}","{\"zh_voice\":\"Ava\"}","{\"en_voice\":\"Yuewen\"}","{\"duck\":2}","{\"source_delay\":11}").forEach {
+        listOf("{\"language\":\"und\"}","{\"zh_voice\":\"Ava\"}","{\"en_voice\":\"Yuewen\"}","{\"duck\":2}").forEach {
             assertTrue(runCatching { NarrationPolicy.Config.parse(it) }.isFailure)
         }
-        assertEquals(1.5,NarrationPolicy.Config.parse("{\"source\":3,\"source_delay\":1.5}").sourceDelay!!,0.0)
+    }
+    @Test fun narrationAcceptsTheFullSubtitleTimingRange() {
+        for (delay in listOf(-60.0, -10.1, 1.5, 59.9, 60.0)) {
+            val config = NarrationPolicy.Config.parse("""{"source":3,"source_delay":$delay}""")
+            assertEquals(delay, config.sourceDelay!!, 0.0)
+        }
+        for (delay in listOf(-60.1, 60.1)) {
+            assertTrue(runCatching { NarrationPolicy.Config.parse("""{"source_delay":$delay}""") }.isFailure)
+        }
+        assertFalse(validSubtitleDelay(Double.NaN))
+        assertFalse(validSubtitleDelay(Double.POSITIVE_INFINITY))
     }
     @Test fun stylesAreNotReadButOriginalWordsAndUnicodeSurvive() {
         assertEquals("你好\n世界 & hello 🎬",NarrationPolicy.clean("{\\an8}<i>你好</i>\\N世界 &amp; hello 🎬"))

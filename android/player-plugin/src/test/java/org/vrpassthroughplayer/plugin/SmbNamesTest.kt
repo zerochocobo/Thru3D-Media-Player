@@ -92,6 +92,37 @@ class SmbNamesTest {
         assertTrue(log.none { "SECRET" in it || "192." in it })
     }
 
+    /** outlook.com of name@outlook.com: eight public addresses, none of them a domain controller. */
+    @Test fun aMailDomainInTheUserNameIsNeverContacted() {
+        val mail = (1..8).map { "52.96.0.$it" }.toTypedArray()
+        for (addresses in listOf(mail, arrayOf("204.79.197.212"), arrayOf("52.96.0.1", "2603:1036::2"))) for (preview in listOf(false, true)) {
+            val names = SmbNames(service(*addresses), "192.168.1.5/share", 5000, preview, loginDomain = "outlook.com") { _, _, _, _ -> fail("knocked") }
+            val error = assertThrows(UnknownHostException::class.java) { names.getAllByName("Outlook.com", true) }
+            assertFalse("The menu must not blame the server's name", error is SmbNames.Unanswered)
+        }
+        assertEquals(setOf("smb login domain: public addresses only, not contacted"), log.toSet())
+    }
+
+    @Test fun aCompanyDomainAServerAndADfsTargetAreStillAsked() {
+        val answering: (Socket, InetAddress, Int, Int) -> Unit = { _, _, _, _ -> }
+        fun names(server: String, domain: String, vararg addresses: String) = SmbNames(service(*addresses), server, 5000, loginDomain = domain, connect = answering)
+        assertEquals(listOf("10.0.0.4"), hosts(names("files", "corp.example", "10.0.0.4").getAllByName("corp.example", true)))
+        assertEquals("One private address is enough", 2, names("files", "corp2.example", "10.0.0.4", "2001:db8::4").getAllByName("corp2.example", true).size)
+        assertEquals("The server itself may be public", listOf("52.96.0.9"), hosts(names("host.example/s", "host.example", "52.96.0.9").getAllByName("host.example", true)))
+        assertEquals("Another server is not the login domain", listOf("52.96.0.9"), hosts(names("files", "outlook.com", "52.96.0.9").getAllByName("target.example", true)))
+        assertEquals("No login domain, nothing changes", listOf("52.96.0.9"), hosts(names("files", "", "52.96.0.9").getAllByName("outlook.com", true)))
+    }
+
+    @Test fun theUserNamesDomainReachesTheNameService() {
+        for ((user, domain) in listOf("name@outlook.com" to "outlook.com", "CORP\\name" to "CORP", "name" to "")) {
+            val context = SmbLibrary.Server("id", "PC", "192.168.1.5", "", user, "pw").newContext()
+            try {
+                assertEquals(domain, (context.nameServiceClient as SmbNames).loginDomain)
+                assertEquals("What the server is sent stays the same", domain, (context.credentials as org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator).userDomain)
+            } finally { context.close() }
+        }
+    }
+
     @Test fun oneAddressAndDuplicatesGoThroughUntouched() {
         val names = SmbNames(service("192.168.1.5", "192.168.1.5"), "192.168.1.5", 5000) { _, _, _, _ -> fail("knocked") }
         assertEquals(2, names.getAllByName("192.168.1.5", false).size)

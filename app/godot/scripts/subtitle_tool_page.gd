@@ -20,7 +20,6 @@ const PAUSE := BASE + 5
 const CLEAR := BASE + 6
 const PREVIOUS := BASE + 7
 const NEXT := BASE + 8
-const MODEL := BASE + 9
 const CARD := BASE + 20
 const PER_SHEET := 6
 const CARD_SIZE := Vector2(0.433, 0.315)
@@ -35,7 +34,7 @@ var sheet := 0
 var _actions := {}
 var _live := {}
 var _shape := ""
-## "Add films" is waiting on the answer to the SenseVoice download it put first.
+## "Add films" is waiting on the download it was missing.
 var _adding := false
 
 func _init(host: Node3D, settings: RefCounted) -> void:
@@ -106,11 +105,9 @@ func _tone(job: Dictionary) -> Color:
 
 func _summary(state: Dictionary) -> Array:
 	var report: Dictionary = state.get("subtitle_tasks", {})
-	var source := Live.source_field(state)
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	return [report.get("paused", false), int(report.get("adding", 0)), str(report.get("add_error", "")),
-		str(source.title), str(source.value), target_of(state), policy, _translator_label(), supported(),
-		model_label(state), state.get("listening_model_available", false)]
+		Live.speech_label(state), target_of(state), policy, _translator_label(), supported()]
 
 ## What the page is built from. Numbers that only move (percent, speed, lines done) are left out.
 func shape(state: Dictionary) -> String:
@@ -153,28 +150,17 @@ func _panel(size: Vector2, centre: Vector2) -> MeshInstance3D:
 	menu.add_child(node); menu._decorations.append(node)
 	return node
 
-## The newer recognizer stands first for a viewer who has neither fetched nor declined it.
-static func prefers_new(state: Dictionary) -> bool:
-	return state.get("listening_model_available", false) and not state.get("listening_model_offered", true) and str(state.get("listening_model_action", "")).is_empty()
-
-## The recognizer on its button: the one in use, with an arrow while SenseVoice is being fetched.
-static func model_label(state: Dictionary) -> String:
-	if state.get("listening_model_action", "") == "loading" or prefers_new(state): return "SenseVoice ↓"
-	return "SenseVoice" if state.get("listening_model", Live.BUILTIN) == Live.SENSE else "Moonshine"
+## True while the language listened to has no model here yet.
+static func lacks_model(state: Dictionary) -> bool:
+	var speech: Dictionary = state.get("listening_speech", {})
+	return speech.get("languages", []).any(func(row): return row.value == state.get("listening_source", "ja") and not row.ready)
 
 func _draw_add(state: Dictionary, jobs: Array, adding: int) -> void:
 	menu._button(ADD, I18n.t("Add films"), Vector2(-0.405, 0.355), Vector2(0.27, 0.068), supported(), "", true)
-	# Who listens, what is spoken, what it becomes: left to right.
-	var listens: bool = state.get("listening_model_available", false)
-	if listens:
-		menu._button(MODEL, model_label(state), Vector2(-0.10, 0.355), Vector2(0.30, 0.068))
-		menu._tips[MODEL] = I18n.t("Speech recognition model")
-	var source := Live.source_field(state)
-	var language := choice_label(source.choices, source.value, I18n.t(str(source.title)))
-	menu._button(SOURCE, menu._fit_title(language, "", 0.28, menu.TEXT_BODY), Vector2(0.225, 0.355) if listens else Vector2(-0.045, 0.355), Vector2(0.31, 0.068) if listens else Vector2(0.41, 0.068))
-	menu._tips[SOURCE] = I18n.t("Original language")
-	menu._icon("next", Vector3(0.40 if listens else 0.18, 0.355, 0.004), 0.03, menu.MUTED)
-	menu._button(TARGET, menu._fit_title(choice_label(target_choices(), target_of(state), target_of(state)), "", 0.34, menu.TEXT_BODY), Vector2(0.61, 0.355) if listens else Vector2(0.50, 0.355), Vector2(0.38, 0.068) if listens else Vector2(0.60, 0.068))
+	menu._button(SOURCE, menu._fit_title(Live.speech_label(state) + (" ↓" if lacks_model(state) else ""), "", 0.38, menu.TEXT_BODY), Vector2(-0.045, 0.355), Vector2(0.41, 0.068))
+	menu._tips[SOURCE] = I18n.t("Speech language")
+	menu._icon("next", Vector3(0.18, 0.355, 0.004), 0.03, menu.MUTED)
+	menu._button(TARGET, menu._fit_title(choice_label(target_choices(), target_of(state), target_of(state)), "", 0.56, menu.TEXT_BODY), Vector2(0.50, 0.355), Vector2(0.60, 0.068))
 	menu._tips[TARGET] = I18n.t("Translation")
 	var failed := str(state.get("subtitle_tasks", {}).get("add_error", ""))
 	var text := ""
@@ -285,14 +271,11 @@ func action(target: int) -> bool:
 	match target:
 		ADD:
 			if not supported(): return true
-			# The newer recognizer comes first: a viewer who has not been asked is asked once.
-			if prefers_new(state):
-				menu.setting_changed.emit("listening_model", Live.SENSE)
-				_adding = defaults().get("listening_model_action", "") == "confirm"
-				if _adding: owner.show_page("model"); return true
+			if lacks_model(state): _adding = true; owner.show_page("source"); return true
 			menu.begin_film_picker()
-		MODEL: _adding = false; owner.show_page("model")
-		SOURCE, TARGET: owner.show_page("source" if target == SOURCE else "target")
+		SOURCE, TARGET:
+			_adding = false
+			owner.show_page("source" if target == SOURCE else "target")
 		SERVICE: owner.show_page("settings")
 		POLICY: menu.setting_changed.emit("subtitle_task_policy", "playback" if state.get("subtitle_task_policy", "playback") == "idle" else "idle"); menu.refresh()
 		PAUSE: menu.setting_changed.emit("subtitle_task_command", {"operation": "resume_all" if state.get("subtitle_tasks", {}).get("paused", false) else "pause_all"})
@@ -305,67 +288,29 @@ func action(target: int) -> bool:
 			else: menu.setting_changed.emit("subtitle_task_command", {"operation": chosen.operation, "id": chosen.id})
 	return true
 
-## The choices behind the two language buttons, as ordinary rows of the menu.
-func choice_rows(kind: String) -> Array[Dictionary]:
-	var state := defaults()
+## The languages a film can be translated into, as ordinary rows of the menu.
+func choice_rows() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if kind == "model": return model_rows(state)
-	var source := Live.source_field(state)
-	var options: Array = source.choices if kind == "source" else target_choices()
-	var current: Variant = source.value if kind == "source" else target_of(state)
-	for option: Dictionary in options:
-		var label := str(option.label) if option.get("literal", false) else I18n.t(str(option.label))
-		result.append({"title": label, "icon": "check" if option.value == current else "next", "selected": option.value == current,
-			"subtitle_pick": [kind, option.value, str(source.key), "↓" in label or str(option.value) in ["install", "stop", "erase", "dismiss"]]})
+	var current := target_of(defaults())
+	for option: Dictionary in target_choices():
+		result.append({"title": str(option.label) if option.get("literal", false) else I18n.t(str(option.label)), "icon": "check" if option.value == current else "next",
+			"selected": option.value == current, "subtitle_pick": option.value})
 	return result
 
-## The recognizers, or the question a download or a removal is waiting on.
-func model_rows(state: Dictionary) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	var action := str(state.get("listening_model_action", ""))
-	var current := str(state.get("listening_model", Live.BUILTIN))
-	var marked := Live.SENSE if prefers_new(state) else current
-	for option: Dictionary in Live.model_choices(state):
-		var label := str(option.label) if option.get("literal", false) else I18n.t(str(option.label))
-		# Asked on the way to adding films, "no" means the built-in recognizer.
-		if _adding and action == "confirm" and option.value == "dismiss": label = "Moonshine · " + I18n.t("Built-in")
-		if option.value == "install": label = I18n.t("Download") + " · 240 MB"
-		var chosen: bool = action.is_empty() and option.value == marked
-		var icon: String = {"install": "download", "stop": "close", "erase": "trash"}.get(option.value, "check" if chosen else "next")
-		if option.value == "dismiss" and not label.begins_with("Moonshine"): icon = "close"
-		var row := {"title": label, "icon": icon, "selected": chosen, "subtitle_pick": ["model", option.value, "listening_model", true]}
-		if option.value == Live.SENSE and not state.get("listening_model_installed", false): row.detail = "240 MB"
-		result.append(row)
-	if current == Live.BUILTIN and state.get("listening_model_files", false) and action in ["", "failed", "remove_failed"] and not state.get("sense_in_use", false):
-		result.append({"title": I18n.t("Remove SenseVoice"), "icon": "trash", "subtitle_pick": ["model", "remove", "listening_model", true]})
-	return result
-
-## Where a recognizer choice leaves the viewer: on this page while a question or a download
-## is open, on the languages when the new recognizer needs one, otherwise back on the tool.
-func _after_model(value: String) -> bool:
-	var action := str(defaults().get("listening_model_action", ""))
-	var adding := _adding
-	_adding = _adding and action == "confirm"
-	if action in ["choose", "choose_moonshine"]: owner.page = "source"; menu.scroll = 0.0; return true
-	if action in ["confirm", "loading", "remove", "failed", "remove_failed"]: return true
-	if adding and value == "dismiss": menu.begin_film_picker(); return true
-	return false
-
-## The question is withdrawn when its page is left without an answer.
-func leave_model() -> void:
+## A press on the language page changed something. True when the films can be picked now.
+func speech_chosen() -> bool:
+	if not _adding or lacks_model(defaults()) or defaults().get("listening_speech", {}).get("busy", false): return false
 	_adding = false
-	if defaults().get("listening_model_action", "") in ["confirm", "remove"]: menu.setting_changed.emit("listening_model", "dismiss")
+	menu.begin_film_picker()
+	return true
 
-## True when the page that offered the choice should stay open (a language pack is being fetched).
-func pick(choice: Array) -> bool:
-	if choice[0] == "model":
-		menu.setting_changed.emit(str(choice[2]), choice[1])
-		return _after_model(str(choice[1]))
-	if choice[0] == "source":
-		menu.setting_changed.emit(str(choice[2]), choice[1])
-		return bool(choice[3])
-	if str(choice[1]).is_empty(): menu.setting_changed.emit("subtitle_task_mode", "original")
+## A language only looked at is dropped with its page; a download goes on.
+func leave_speech() -> void:
+	_adding = false
+	menu.setting_changed.emit("listening_model", "dismiss")
+
+func pick(target: String) -> void:
+	if target.is_empty(): menu.setting_changed.emit("subtitle_task_mode", "original")
 	else:
-		menu.setting_changed.emit("listening_target", choice[1])
+		menu.setting_changed.emit("listening_target", target)
 		menu.setting_changed.emit("subtitle_task_mode", "translated")
-	return false

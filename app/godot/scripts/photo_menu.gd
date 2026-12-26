@@ -157,6 +157,7 @@ func _spatial_mode() -> bool:
 	return bool(_state.get("spatial_preferred",false)) and not _state.get("portrait_requested",false) and not _state.get("depth_panorama",false)
 
 func _depth_tip() -> String:
+	if _panorama_missing(_state) and int(_state.panorama_model.size) > 0: return I18n.t("First use requires a %s MB download") % _state.panorama_model.size
 	return I18n.t("Spatial stereo" if _spatial_mode() else "Static 3D") if _state.get("native_stereo",false) else super._depth_tip()
 
 func _depth_caption() -> String:
@@ -293,6 +294,9 @@ func refresh_values() -> void:
 			var detail: Dictionary = layout.get("splat_model", {}).duplicate()
 			detail.erase("percent")
 			layout["splat_model"] = detail
+			detail = layout.get("panorama_model", {}).duplicate()
+			detail.erase("percent")
+			layout["panorama_model"] = detail
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
 		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "portrait_warmup", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
@@ -332,7 +336,14 @@ func _bar_action_x(target: int) -> float:
 func _splat_photo(state: Dictionary) -> Array:
 	return [state.get("source_uri", ""), state.get("index", -1), state.get("portrait_enabled", false)]
 
+## A panorama's 3D model is still to be fetched: its question and progress stand where the portrait model's do.
+func _panorama_missing(state: Dictionary) -> bool:
+	return state.get("depth_panorama", false) and state.get("panorama_model", {}).get("state", "ready") != "ready"
+
+func _panorama_loading() -> bool: return _panorama_missing(_state) and _state.panorama_model.state == "loading"
+
 func _same_splat_photo(state: Dictionary) -> bool:
+	if _panorama_missing(state): return not _panorama_loading() and _confirm_photo == _splat_photo(state)
 	return state.get("splat_available", false) and not state.get("splat_requested", false) \
 		and _confirm_photo == _splat_photo(state) and state.get("splat_model", {}).get("state", "ready") != "ready"
 
@@ -340,7 +351,7 @@ func _draw_splat_controls() -> void:
 	var active: bool = _state.get("splat_requested", false)
 	_status = _label(_fitted_photo_status(), Vector3(-.16, -.075, .004), 15)
 	_status.modulate = UiTheme.color("text") if _confirm_detail or active else MUTED
-	if not active and not _state.get("splat_available", false): return
+	if not active and not _state.get("splat_available", false) and not _confirm_detail and not _panorama_loading(): return
 	var detail: Dictionary = _state.get("splat_model", {})
 	var cutout: bool = _state.get("portrait_enabled", false)
 	var left := Vector2(.20, -.075)
@@ -348,6 +359,9 @@ func _draw_splat_controls() -> void:
 	if _confirm_detail:
 		_round(PHOTO_SPLAT_CONFIRM, "check", left, .065, true, true, I18n.t("Download & convert"))
 		_round(PHOTO_SPLAT_CANCEL, "close", right, .065, true, false, I18n.t("Cancel"))
+		return
+	if _panorama_loading():
+		_round(PHOTO_SPLAT_CANCEL, "close", left, .065, true, true, I18n.t("Cancel download"))
 		return
 	if active:
 		var downloading: bool = detail.get("state") == "loading"
@@ -863,8 +877,10 @@ func _draw_comic_settings() -> void:
 	var settings := ComicSettings.rows(_state)
 	var has_voice_row: bool = settings.any(func(row): return row.field.key in ["comic_voice", "comic_custom_voice"])
 	var rows := []
+	var needed := ComicSettings.Narration.Models.missing(_state, [ComicSettings.Narration.Models.READING])
 	for row: Dictionary in settings:
 		if row.field.key == "comic_enabled": row.field["switch"] = true
+		if row.field.key != "comic_enabled" and not needed.is_empty(): continue # Nothing to set before the voice is here.
 		if row.field.key == "comic_language" and _state.get("translation_enabled", false):
 			# Reads the translation, so the language is chosen there.
 			rows.append([func(y: float) -> void:
@@ -874,7 +890,10 @@ func _draw_comic_settings() -> void:
 		else: rows.append([func(y: float) -> void: cards.setting(I18n.t(row.title), row.field, y), 1])
 		if custom and (row.field.key == "comic_custom_voice" or (not has_voice_row and row.field.key == "comic_voice_kind")):
 			rows.append([func(y: float) -> void: cards.link(PHOTO_COMIC_MANAGE, I18n.t("My cloned voices"), y), 1])
-	rows.append([func(y: float) -> void:
+	if not needed.is_empty():
+		rows.append([func(y: float) -> void: DownloadCard.draw(self, Rect2(cards.left, y - cards.pitch * 0.5 - 0.05, cards.right - cards.left, 0.1), needed[0], ComicSettings.Narration.Models.KEY), 1])
+		rows.append([func(_y: float) -> void: pass, 1])
+	else: rows.append([func(y: float) -> void:
 		var status := _photo_status()
 		_status = cards.link(PHOTO_COMIC_PREVIEW, I18n.t("Stop preview" if busy else "Preview voice"), y, status if not status.is_empty() else " ", "stop" if busy else "play", busy or preview_available).get("value_label")
 		_tips[PHOTO_COMIC_PREVIEW] = I18n.t("Stop preview" if busy else "Preview voice"), 1])
@@ -1024,8 +1043,13 @@ func _activate(target: int) -> void:
 	if target == PHOTO_SPLAT_CANCEL:
 		if _confirm_detail:
 			_confirm_detail = false
+		elif _panorama_loading(): action_requested.emit("photo_panorama_cancel")
 		elif _state.get("splat_requested", false):
 			action_requested.emit("photo_splat_cancel")
+		refresh(); return
+	if target == PHOTO_SPLAT_CONFIRM and _panorama_missing(_state):
+		if _confirm_detail and _same_splat_photo(_read_state()): action_requested.emit("photo_panorama_download")
+		_confirm_detail = false
 		refresh(); return
 	if target in [PHOTO_SPLAT, PHOTO_SPLAT_DETAIL, PHOTO_SPLAT_CONFIRM]:
 		var detail: Dictionary = _state.get("splat_model", {})
@@ -1070,6 +1094,12 @@ func _activate(target: int) -> void:
 		_adjustment = "photo_view"
 		refresh()
 		return
+	if target in [PHOTO_DEPTH, PHOTO_STRENGTH] and _can_depth() and _panorama_missing(_state):
+		section = 0; _gallery_open = false
+		# Nothing to ask while it loads, or before the headset's GPU is known a moment after the start.
+		if not _panorama_loading() and int(_state.panorama_model.size) > 0:
+			_confirm_photo = _splat_photo(_state); _confirm_detail = true
+		refresh(); return
 	if target in [PHOTO_DEPTH, PHOTO_STRENGTH]:
 		section = 0
 		_gallery_open = false
@@ -1120,6 +1150,9 @@ func _fitted_photo_status() -> String:
 
 func _photo_status() -> String:
 	var detail: Dictionary = _state.get("splat_model", {})
+	if _panorama_missing(_state):
+		if _panorama_loading(): return I18n.t("Downloading panorama 3D model… %s") % ("%d%%" % int(_state.panorama_model.percent))
+		if _confirm_detail: return I18n.t("Panorama 3D model (%s MB) · Select the checkmark to download and convert") % _state.panorama_model.size
 	if _confirm_detail: return I18n.t("Portrait model (%s MB) · Select the checkmark to download and convert") % detail.size
 	if _state.get("splat_requested", false):
 		if detail.get("detail", false) and detail.state == "loading":
@@ -1166,7 +1199,7 @@ func _photo_status() -> String:
 
 ## The ring round the 3D icon while a conversion runs (as the video bar's).
 func _depth_preparing() -> bool:
-	return _state.get("has_image", false) and _state.get("depth_requested", false) and not _state.get("depth_enabled", false) 		and str(_state.get("depth_error", "")).is_empty()
+	return _panorama_loading() or _state.get("has_image", false) and _state.get("depth_requested", false) and not _state.get("depth_enabled", false) 		and str(_state.get("depth_error", "")).is_empty()
 
 func _matte_preparing() -> bool:
 	return _state.get("portrait_requested", false) and not _state.get("portrait_enabled", false) and str(_state.get("portrait_error", "")).is_empty()

@@ -47,8 +47,47 @@ var _pc_next := {}
 var _pc_prefetch_hits := 0
 var pc_cpu_notice_until := 0
 
+var _pc_film_depth := preload("res://pcvr/film_depth.gd").new()
+
+## One whole photo on its window, at rest. The wall, a turn and a cut-out have their own order.
+func _pc_solid() -> bool:
+	return _texture!=null and panel and panel.visible and geometry==Geometry.Geometry.FLAT and not loading and not _presentation_pending \
+		and not _transition_active and _reveal_seconds==0.0 and not slideshow.busy() and not scene_overlay and not inspect \
+		and not portrait_requested and not portrait_enabled and not spatial_requested and gallery.mode==Gallery.Layout.SINGLE \
+		and layer_content_scale()==Vector2.ONE and not animation.available()
+
+## A photo shown in space appears when its space is ready. The plain pair it is made from has another depth and
+## softer edges, and showing that first looked like the background jumping forward.
+## The first one may have to wait for the model to load. It is shown flat meanwhile.
+const SPACE_WAIT_MS := 2500
+var _pc_waiting := 0 # the request
+var _pc_wait_until := 0
+
+func _pc_waits() -> bool:
+	if not auto_depth or not spatial_preferred or auto_portrait or geometry!=Geometry.Geometry.FLAT or stereo_sbs: return false
+	if _metadata.get("animated",false) or _metadata.get("native_stereo",false) or _metadata.get("magazine_unregistered",false): return false
+	if index<0 or index>=queue.size() or queue[index].has("retained_source") or not _pc_depth.Inference.available(): return false
+	if gallery.mode in [Gallery.Layout.WALL,Gallery.Layout.FRAGMENTS] and (gallery.focus!=index or gallery.returning): return false
+	_pc_waiting = _display_request
+	_pc_wait_until = Time.get_ticks_msec()+SPACE_WAIT_MS
+	return true
+
+## Shown in space and at rest. The shared player prepares no neighbours then, for a headset's memory. Here they are,
+## or every turn would wait for the picture, its depth and its space one after another.
+func _pc_in_space() -> bool:
+	return spatial_requested and is_instance_valid(_spatial) and _spatial.prepared and not loading and not _presentation_pending \
+		and not _transition_active and not _metadata.get("native_stereo",false) and not _background_work_suspended
+
+func _pc_end_wait() -> void:
+	if not _pc_waiting: return
+	if _pc_waiting==_display_request and _presentation_pending:
+		if loading or _transition_active or slideshow.waiting or Time.get_ticks_msec()<_pc_wait_until: return
+		_ensure_full_texture()
+		_finish_presentation()
+	_pc_waiting = 0
+
 func _pump_depth_prefetch() -> void:
-	if _pc_id or _pc_refine_at or not depth_enabled or not auto_depth or not _pc_can_convert() \
+	if _pc_id or _pc_refine_at or not depth_enabled or not auto_depth or not (_pc_can_convert() or _pc_in_space()) \
 			or _background_work_suspended or _thread or _depth_busy or _prefetch_request or _transition_active \
 			or not _cache_supported() or reading_render.active(): return
 	var neighbors := _neighbors(index)
@@ -209,6 +248,11 @@ func _pc_keep_motion(at: int) -> void:
 
 func _process(delta: float) -> void:
 	super._process(delta)
+	_pc_end_wait()
+	_pc_film_depth.sync(material,_pc_solid())
+	if _pc_in_space():
+		_pump_depth_prefetch()
+		_pump_prefetch()
 	if motion.id and motion.id!=_display_request: motion.stop()
 	if _pc_moving_at!=_display_request:
 		_pc_moving_at = _display_request

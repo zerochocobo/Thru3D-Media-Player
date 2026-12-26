@@ -93,7 +93,11 @@ func run() -> void:
 		# Once a picture exists, explicit mode changes retain the normal preservation/rollback contract.
 		video.set_depth(true)
 		check(not host.snapshots.is_empty() if layer else not host.freezes.is_empty(), "Manual conversion still requests a preserved frame")
-		check(not video.depth_requested and not video.picker_error.is_empty(), "Manual copy failure still rolls back safely")
+		check(video.depth_requested and video.picker_error.is_empty(), "A picture that cannot be held does not undo the user's switch or show an internal message")
+		var revised := host.revisions.size(); var opened := host.opens.size()
+		video.mode_transition.armed_draw = -1; video.mode_transition.poll(); video._try_revision()
+		check((host.opens.size() == opened + 1 and host.opens.back().depth) if layer else (host.revisions.size() == revised + 1 and host.revisions.back()[1]),
+			"The conversion then starts without a held picture")
 		video.free()
 		check_flat_to_vr(output, layer)
 		check_large_flat(output, layer)

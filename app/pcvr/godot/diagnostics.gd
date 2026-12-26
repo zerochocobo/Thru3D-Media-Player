@@ -117,6 +117,11 @@ static func session(owner: Node) -> Dictionary:
 			"suspended":video._suspended,"seeking":video.control.in_flight!=0,"duration_ms":video.control.duration_ms})
 		var worker: Object = video.vision.worker
 		media.inference = {"backend":str(video.vision._live().backend).to_lower(),"completed":video.vision.completed,"cpu_only":worker.force_cpu}
+		# How a cut-out film is drawn: its edge, its screen and what stands around both.
+		if video.alpha_requested or video.packed_mask_on() or video.chroma.wanted():
+			media.cutout = {"model":video.vision.matte_model,"size":video.vision.matte_size,"edge":[video.alpha_edge.x,video.alpha_edge.y],"packed":video.packed_mask_on(),
+				"key":video.chroma.wanted(),"curve":video.screen_curve,"quality":video.picture_quality,"warped":video._binding.warped,"over_scene":video._cinema_alpha_overlay,
+				"surround":video.panel!=null and video.panel.has_node("ScreenSurround"),"room":owner.get("key_room")!=null and owner.key_room.shown,"scene":str(owner.background.choice) if owner.get("background") else ""}
 		out.video = media
 		var files: Node = video.sources
 		if is_instance_valid(files) and files.get("pc_web"):

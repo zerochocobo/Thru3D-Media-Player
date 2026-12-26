@@ -151,12 +151,15 @@ internal class DlnaLibrary(
         var parentDiagnostics: DlnaClient.BrowseDiagnostics? = null
         var parentStatus = "not_queried"
         var outcome = "failed"
+        var fromListing = false
         try {
             // Some servers declare the item but send an empty DIDL. Only a known parent on this
             // server may then confirm the exact object; without one the count failure stands.
             val metadataEntries = try {
                 DlnaClient.browse(endpoint, objectId, metadata = true, diagnostics = metadataDiagnostics)
-            } catch (error: DlnaClient.EmptyMetadataResponse) {
+            } catch (error: Exception) {
+                // A server that answers, but not about single items: its folder listing is what it can tell.
+                if (error !is DlnaClient.EmptyMetadataResponse && error !is DlnaClient.RefusedMetadataResponse) throw error
                 if (listed == null && knownParent(id, objectId, null) == null) throw error
                 JSONArray()
             }
@@ -172,7 +175,15 @@ internal class DlnaLibrary(
                 parentStatus = "no_known_parent"
                 val parent = parentId ?: error("DLNA item unavailable")
                 parentDiagnostics = metadataDiagnostics?.let { DlnaClient.BrowseDiagnostics(objectId) }
-                media(DlnaClient.browse(endpoint, parent, diagnostics = parentDiagnostics), objectId, expectedKinds)
+                val siblings = try {
+                    DlnaClient.browse(endpoint, parent, diagnostics = parentDiagnostics)
+                } catch (error: Exception) {
+                    // Neither question is answered now: the address the server listed earlier is still worth opening.
+                    val address = listedAddress(id, objectId, listed?.kind ?: "video") ?: throw error
+                    fromListing = true
+                    JSONArray().put(address)
+                }
+                media(siblings, objectId, expectedKinds)
                     ?.takeIf { DlnaClient.httpUri(it.optString("uri")) != null } ?: error("DLNA item unavailable")
             }
             val resolved = reachable(endpoint, entry.getString("uri"))
@@ -182,7 +193,7 @@ internal class DlnaLibrary(
                     .put("subtitles", entry.optJSONArray("subtitles") ?: JSONArray())
                 if (PlaybackPrivacy.networkHistory) transientReferences.remove(resolved) else transientReferences.add(resolved)
             }
-            outcome = if (metadata != null) "metadata_selected" else "parent_selected"
+            outcome = if (metadata != null) "metadata_selected" else if (fromListing) "listed_address" else "parent_selected"
             return resolved
         } finally {
             if (metadataDiagnostics != null && PlaybackPrivacy.diagnostics) {
@@ -220,6 +231,15 @@ internal class DlnaLibrary(
             ?: references.values.lastOrNull(::matches)
             ?: playbackReferences.values.lastOrNull(::matches)
         return reference?.getString("parent_id")
+    }
+
+    /** The film as the server last listed it, shaped like a listing entry. */
+    @Synchronized private fun listedAddress(serverId: String, objectId: String, kind: String): JSONObject? {
+        fun matches(row: JSONObject) = row.optString("object_id") == objectId &&
+            row.optJSONObject("server")?.optString("id") == serverId && DlnaClient.httpUri(row.optString("uri")) != null
+        val row = references.values.lastOrNull(::matches) ?: playbackReferences.values.lastOrNull(::matches) ?: return null
+        return JSONObject().put("id", objectId).put("kind", kind).put("uri", row.getString("uri"))
+            .put("subtitles", row.optJSONArray("subtitles") ?: JSONArray())
     }
 
     fun subtitles(uri: String): List<MediaSubtitleLink> {

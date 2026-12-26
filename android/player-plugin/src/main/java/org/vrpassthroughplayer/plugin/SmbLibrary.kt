@@ -60,11 +60,13 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
                 properties.setProperty("jcifs.client.soTimeout", "1100")
                 properties.setProperty("jcifs.client.maxRequestRetries", "1")
             }
-            val base = SmbNames.context(PropertyConfiguration(properties), host, preview, home)
+            // Splits name@domain and domain\name by itself.
+            val account = NtlmPasswordAuthenticator(domain, user, password).takeIf { login == Login.ACCOUNT }
+            val base = SmbNames.context(PropertyConfiguration(properties), host, preview, home, account?.userDomain.orEmpty())
             return when (login) {
                 Login.GUEST -> base.withGuestCredentials()
                 Login.ANONYMOUS -> base.withAnonymousCredentials()
-                Login.ACCOUNT -> base.withCredentials(NtlmPasswordAuthenticator(domain, user, password))
+                Login.ACCOUNT -> base.withCredentials(account)
             }
         }
     }

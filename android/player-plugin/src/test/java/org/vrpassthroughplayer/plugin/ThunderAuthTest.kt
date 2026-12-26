@@ -1,10 +1,37 @@
 package org.vrpassthroughplayer.plugin
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class ThunderAuthTest {
+    @Test fun nestedFolderAndVideoReachTheLibraryWithoutPuttingNamesInDiagnostics() {
+        val parent = "/private-series"
+        val client = OpenListBackend.Client("/12345678-1234-1234-1234-123456789abc", CloudDrive.THUNDER, "outer-id",
+            call = { _, route, body ->
+                assertEquals("/directory", route)
+                assertEquals("outer-id", body!!.getString("folder_id"))
+                assertEquals(parent, body.getString("path"))
+                val items = JSONArray()
+                for ((id, name, folder) in listOf(Triple("inner-id", "第一季", true), Triple("hidden-id", ".hidden", true),
+                    Triple("file-id", "private-preview.mp4", false))) {
+                    items.put(JSONObject().put("id", id).put("name", name).put("is_dir", folder))
+                }
+                JSONObject().put("data", JSONObject().put("total", -1).put("next_offset", -1)
+                    .put("content", items).put("cache_hit", false))
+            })
+        val page = client.sizedPage(parent, 0, false, "source", 100)
+        val entries = JSONArray(page.files.mapNotNull { CloudLibrary.directoryEntry("/account$parent", it, client) })
+        assertEquals(2, entries.length())
+        val child = entries.getJSONObject(0)
+        assertTrue(child.getBoolean("container"))
+        assertEquals("inner-id", child.getString("cloud_id"))
+        assertEquals("/account$parent/第一季", child.getString("id"))
+        assertEquals("thunder_list depth=1 offset=0 rows=3 folders=2 listed_folders=1 listed_videos=1 more=false freshness=fresh",
+            CloudDiagnostics.thunderPage(1, 0, page, entries))
+    }
+
     @Test fun playbackUsesExistingIdentityBoundProxy() {
         val client = OpenListBackend.Client("/12345678-1234-1234-1234-123456789abc", CloudDrive.THUNDER,
             stream = { error("Generic proxy loses the upstream gateway error") }, call = { method, route, body ->

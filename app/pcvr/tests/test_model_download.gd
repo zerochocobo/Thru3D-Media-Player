@@ -6,6 +6,7 @@ class Harness extends "res://pcvr/main.gd":
 	func _input_focused() -> bool: return true
 
 const Live := preload("res://scripts/live_interpretation.gd")
+const Card := preload("res://scripts/modern_ui/download_card.gd")
 const Files := preload("res://pcvr/files.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
@@ -48,7 +49,8 @@ func until(rule: Callable,limit := 9000) -> bool:
 	return rule.call()
 
 func label(app: Node) -> String:
-	return str(Live.model_choices(app.video.listening.model_state())[0].label)
+	for card in app.video.listening.model_state().listening_speech.versions: if card.id==Live.SENSE: return Card.line(card)
+	return ""
 
 func run() -> void:
 	server.listen(0,"127.0.0.1")
@@ -72,33 +74,29 @@ func run() -> void:
 	menu.section = menu.Section.TOOLBOX
 	menu._load_section()
 	menu.translation_settings.open()
-	menu.translation_settings.show_page("model")
-	var page := func() -> String: return str(menu.rows[0].get("title","")) if not menu.rows.is_empty() else ""
+	menu.translation_settings.show_page("source")
+	var page := func() -> String: return menu.text_snapshot()
 	app._on_setting_changed("listening_model","sensevoice")
-	check(speech._action=="confirm","Asks first")
-	app._on_setting_changed("listening_model","install")
 	check(await until(func(): return live.busy() and not peers.is_empty() and peers[0].asked.contains("GET ")),"Asked the site")
 	print("PCVR_DOWNLOAD waiting: ",label(app))
 	check(not label(app).contains("%"),"Nothing has come: "+label(app))
 	sending = true
-	check(await until(func(): return label(app).contains("MB")),"Shows what has come: "+label(app))
+	check(await until(func(): return label(app).contains("%")),"Shows what has come: "+label(app))
 	var first := label(app)
 	check(first.begins_with("0%"),"Still less than one per cent: "+first)
 	check(await until(func(): return label(app)!=first),"Moves below one per cent: "+label(app))
 	print("PCVR_DOWNLOAD running: ",first," then ",label(app)," sent=",sent)
 	check(await until(func(): return live.percent()>=1,20000),"Reaches one per cent")
 	print("PCVR_DOWNLOAD later: ",label(app))
-	check(await until(func(): return page.call().contains("MB"),4000),"The page moves too: "+page.call())
+	check(await until(func(): return page.call().contains("%"),4000),"The page moves too: "+page.call())
 	print("PCVR_DOWNLOAD page: ",page.call()," while ",label(app))
 	# The same in the settings and in the player's own panel.
 	menu.translation_settings.leave()
 	menu.section = menu.Section.SETTINGS
-	menu.open_settings_page("listening")
-	var row := func() -> String:
-		for item in menu.rows: if item.get("key")=="listening_model": return str(item.choices[0].label)
-		return ""
+	menu.open_settings_page("speech")
+	var row := func() -> String: return menu.text_snapshot()
 	var told_before: String = row.call()
-	check(told_before.contains("MB"),"Settings show it: "+told_before)
+	check(told_before.contains("%"),"Settings show it: "+told_before)
 	check(await until(func(): return row.call()!=told_before,4000),"Settings move: "+row.call())
 	menu.dismiss()
 	check(app.video.open_local(Files.video_uri(OS.get_cmdline_user_args()[0]),"Movie.mp4"),"Open a film meanwhile")
@@ -108,12 +106,12 @@ func run() -> void:
 	app.player_menu._subtitle_open = true
 	app.player_menu.refresh()
 	var bar: String = app.player_menu._bar_key()
-	check(bar.contains("MB"),"Player's panel shows it")
-	check(await until(func(): return app.player_menu._state.get("listening_model_note","")!="" and app.player_menu._bar_key()!=bar,4000),"Player's panel moves")
-	print("PCVR_DOWNLOAD settings: ",told_before," then ",row.call()," player: ",app.player_menu._state.get("listening_model_note",""))
+	check(bar.contains("%"),"Player's panel shows it")
+	check(await until(func(): return app.player_menu._bar_key()!=bar,4000),"Player's panel moves")
+	print("PCVR_DOWNLOAD settings moved")
 	app._on_setting_changed("listening_model","stop")
 	check(await until(func(): return not live.busy()),"Stops")
-	check(await until(func(): return label(app).contains("Moonshine")),"Choice is back: "+label(app))
+	check(await until(func(): return label(app).contains("240 MB") and not label(app).contains("%")),"The offer is back: "+label(app))
 
 	# No site at all: an address nobody has, then one that refuses.
 	sending = false
@@ -130,9 +128,8 @@ func run() -> void:
 	check(took<8000 and took<live.connect_ms/3,"Time is left for the other addresses of a site")
 	live.sites = [["127.0.0.1",1,false,"/"]]
 	app._on_setting_changed("listening_model","sensevoice")
-	app._on_setting_changed("listening_model","install")
 	check(await until(func(): return speech._action=="failed",30000),"Says that it failed")
-	print("PCVR_DOWNLOAD failed: ",Live.model_title(speech.model_state())," / ",label(app))
+	print("PCVR_DOWNLOAD failed: ",label(app))
 	var told := FileAccess.get_file_as_string(Log.path) if Log.path!="" else ""
 	var lines := Array(told.split("\n")).filter(func(line): return line.contains("pcvr_download"))
 	for line: String in lines.slice(-3): print("PCVR_DOWNLOAD log ",line.right(230))
@@ -151,7 +148,6 @@ func run() -> void:
 	Proxy.known["127.0.0.1"] = ["http://127.0.0.1:%d"%server.get_local_port(),Time.get_ticks_msec()]
 	live.sites = [["127.0.0.1",1,true,"/"]]
 	app._on_setting_changed("listening_model","sensevoice")
-	app._on_setting_changed("listening_model","install")
 	check(await until(func(): return peers.any(func(one): return one.asked.begins_with("CONNECT 127.0.0.1:1 ")),20000),"The second time round goes through the proxy")
 	app._on_setting_changed("listening_model","stop")
 	for one: Dictionary in peers: one.peer.disconnect_from_host()

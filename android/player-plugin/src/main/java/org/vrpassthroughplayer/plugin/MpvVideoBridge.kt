@@ -56,6 +56,8 @@ internal class MpvVideoBridge(
     private val insvFolder: (String) -> InsvFolder? = { null },
     /** Two readers of one loopback address fetch its bytes once. */
     private val sharePairedReads: (String) -> Boolean = { false },
+    /** Where to read this loopback address from to play it backwards; null: there. */
+    private val reverseView: (String) -> String? = { null },
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -79,6 +81,9 @@ internal class MpvVideoBridge(
     private var pendingPlaybackView: PlaybackView? = null
     private var playbackViewGeneration = 0L
     @Volatile private var playbackViewUri = ""
+    /** Films moved to a re-ordered view because they starved, until that view has played for a minute: such a film is
+     *  not moved a second time, so a view that does not work leaves it on the way it was read before. */
+    private val starvedUris = LinkedHashSet<String>()
     /** Called before an internal close/open so the next decoder gets an independently
      * owned input. User close clears the reservation immediately. */
     fun setInterleaveReopen(enabled: Boolean) {
@@ -227,6 +232,11 @@ internal class MpvVideoBridge(
         @Volatile var closeRequestedMs = -1L // elapsedRealtime of the close request; diagnostics only
         @Volatile var closeReported = false
         @Volatile var playing = false // Godot starts after the first frame and per-file audio setup.
+        /** The viewer plays backwards: the source itself stays paused. Cleared by an ordinary play or seek. */
+        @Volatile var reversing = false
+        @Volatile var reversePlaying = false
+        /** What MPV reads. */
+        @Volatile var path = ""
         /** The viewer steps through a paused video: every frame is shown and masked, whatever the rate limits. */
         @Volatile var stepping = false
         var speed = 1.0 // synchronized(host), retained across processing revisions
@@ -256,6 +266,9 @@ internal class MpvVideoBridge(
         var interleaveCheckStarted = false // GL thread only
         @Volatile var interleaveRetry = false
         @Volatile var interleaveRestartMs = startMs
+        val starved = StarvedPlayback() // GL thread only
+        var starvedChecked = false // GL thread only
+        @Volatile var starvedView = false // this session reads a film in playing order because it starved
         @Volatile var narration: NarrationController? = null
         @Volatile var voiceClone: VoiceCloneController? = null
         val cloneHolds=java.util.concurrent.atomic.AtomicInteger()
@@ -330,6 +343,44 @@ internal class MpvVideoBridge(
                     else decision.copy(regionCache = false, diagnostic = "cache_unavailable")
                 refreshPlayback() // Resume without reopening the decoder or changing demux order.
             }
+        }
+    }
+
+    /** US8Z8X66: stored apart, and the region cache does not keep up (17 waits in 92 s on a fast network). One internal
+     * reopen reads such a film in playing order. Every film that plays without waiting stays exactly as it was. */
+    private fun reorderStarved(host: Host, status: JSONObject) {
+        if (host.starvedView) {
+            if (!host.starvedChecked && host.elapsedMs() > VIEW_PROVED_MS) {
+                host.starvedChecked = true
+                synchronized(playbackViewLock) { starvedUris.remove(host.uri) }
+            }
+            return
+        }
+        if (host.closing || stopped || host.starvedChecked || host.insv != null || host.playbackLayout != null || host.interleaveRetry ||
+            !host.interleavePolicy.regionCache) return
+        val waiting = status.optJSONObject("details")?.optString("paused_for_cache") == "yes"
+        if (!host.starved.observe(System.nanoTime(), waiting, status.optLong("epoch_floor"))) return
+        host.starvedChecked = true
+        val first = synchronized(playbackViewLock) {
+            if (starvedUris.size >= 64) starvedUris.remove(starvedUris.first())
+            starvedUris.add(host.uri)
+        }
+        if (!first) return
+        worker.post {
+            if (host.closing || stopped) return@post
+            val (layout, refused) = Mp4InterleavePolicy.starvedLayoutHttp(host.narrationPath) { host.closing || stopped }
+            if (host.closing || stopped) return@post
+            if (layout == null || !reservePlaybackView(host, layout)) {
+                host.interleavePolicy = host.interleavePolicy.copy(diagnostic = "noninterleaved_tracks:" + refused.ifEmpty { "no_view" })
+                return@post
+            }
+            val observed = runCatching { JSONObject(MpvSourceNative.status(host.handle)).optJSONObject("details")
+                ?.optDouble("position_seconds", 0.0) ?: 0.0 }.getOrDefault(0.0)
+            // Where the film is now, which may lie before the place it was opened at.
+            host.interleaveRestartMs = if (observed.isFinite() && observed > 0)
+                (observed * 1000).coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt() else host.startMs
+            host.interleavePolicy = host.interleavePolicy.copy(regionCache = false, playbackLayout = null, diagnostic = STARVED_VIEW)
+            host.interleaveRetry = true
         }
     }
 
@@ -639,6 +690,7 @@ internal class MpvVideoBridge(
         val host = Host(id, uri, startMs, hardware, audio, exactSeek || preparedView != null, outputWidthCap,
             layer && hardware && !depth && (!alpha || alphaLayer), alphaLayer && layer && hardware)
         host.playbackLayout = preparedView?.layout
+        host.starvedView = preparedView != null && synchronized(playbackViewLock) { uri in starvedUris }
         host.memorySaver = memorySaver
         // Alpha on the layer takes the mode too, except with the memory saver: its packed copies are 8-bit
         // and made before their delay, away from where the head will look.
@@ -961,6 +1013,7 @@ internal class MpvVideoBridge(
                                 frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential,
                                 proxyUrl = proxyUrl, silent = silent, insv = host.insv?.handle ?: 0L, insvWidth = host.insvWidth)
                             check(host.handle > 0)
+                            host.path = nativePath
                             host.markStartup("native_created_ms")
                             host.loadingPhase = "reading"
                             synchronized(host) {
@@ -1114,6 +1167,7 @@ internal class MpvVideoBridge(
         if (host.layer && (depth || (alpha && !host.alphaLayer))) return -1
         if (positionMs >= 0) host.networkLease?.let(networkJumped)
         if (positionMs >= 0 && (host.handle <= 0 || !MpvSourceNative.seek(host.handle, positionMs.toLong(), exactSeek, forwardKeyframe))) return -1
+        if (positionMs >= 0) host.reversing = false
         if (positionMs >= 0) host.narration?.transportChanged()
         if (positionMs >= 0) host.listening?.transportChanged()
         val next = gate.replace(id); if (next <= 0) return -1
@@ -1144,7 +1198,7 @@ internal class MpvVideoBridge(
         val wanted = playing || session.host.uri.startsWith("airplayvideo://")
         if(wanted&&(session.host.voiceClone?.holdsPlayback==true||globalVoiceManager?.holdsPlayback==true))return
         session.host.playing = wanted
-        if (wanted) { session.host.stepping = false; session.host.copy?.everyFrame = false }
+        if (wanted) { session.host.stepping = false; session.host.copy?.everyFrame = false; session.host.reversing = false }
         if (!wanted) session.host.narration?.pauseWithVideo()
         if (!wanted && session.host.handle > 0) MpvSourceNative.setPlaying(session.host.handle, false)
         refreshPlayback(explicit = wanted)
@@ -1156,6 +1210,28 @@ internal class MpvVideoBridge(
         if (!active(session) || stopped || !foreground || host.closing || host.playing || host.handle <= 0) return false
         host.stepping = true; host.copy?.everyFrame = true
         return MpvSourceNative.stepFrame(host.handle)
+    }
+    /** Playing backwards, on the compositor layer or through the frames Godot draws, but not where each frame is
+     * worked on first (2D->3D, portrait cut-out); see [MpvSourceNative.reverse]. The source is paused meanwhile, which
+     * leaves the sound, the subtitles and the clock where they were. */
+    fun reverse(id: Int, command: Int, positionMs: Int, playing: Boolean): Boolean {
+        val session = sessions[id] ?: return false
+        val host = session.host
+        if (!active(session) || stopped || host.closing || host.handle <= 0 || host.alphaLayer || host.discInput ||
+            (!host.layer && session.inference)) return false
+        if (command == 1) {
+            if (!foreground) return false
+            setPlaying(id, false)
+        }
+        val view = if (command == 1) runCatching { reverseView(host.path) }.getOrNull().orEmpty() else ""
+        if (!MpvSourceNative.reverse(host.handle, command, positionMs.toLong(), playing && foreground, view)) return false
+        host.reversing = true
+        if (command != 3) host.reversePlaying = playing
+        return true
+    }
+    fun reverseState(id: Int): IntArray {
+        val host = sessions[id]?.takeIf { active(it) && (it.host.layer || !it.inference) }?.host
+        return host?.takeIf { !it.closing && it.handle > 0 }?.let { MpvSourceNative.reverseState(it.handle) } ?: IntArray(0)
     }
     fun setSpeed(id: Int, speed: Double): Boolean {
         if (!speed.isFinite() || speed !in 0.25..3.0) return false
@@ -1408,7 +1484,7 @@ internal class MpvVideoBridge(
     }
     fun setSecondarySubtitle(id: Int, trackId: Int, seconds: Double): Boolean {
         val session = sessions[id] ?: return false
-        if (trackId < 0 || !seconds.isFinite() || kotlin.math.abs(seconds) > 10.0) return false
+        if (trackId < 0 || !validSubtitleDelay(seconds)) return false
         synchronized(session.host) {
             if (!active(session) || session.host.closing || session.host.handle <= 0) return false
             val serial = MpvSourceNative.setSecondarySubtitle(session.host.handle, trackId, seconds)
@@ -1696,7 +1772,7 @@ internal class MpvVideoBridge(
     }
     fun setSubtitleDelay(id: Int, seconds: Double): Boolean {
         val session = sessions[id] ?: return false
-        if (!seconds.isFinite() || kotlin.math.abs(seconds) > 10.0) return false
+        if (!validSubtitleDelay(seconds)) return false
         synchronized(session.host) {
             if (!active(session) || session.host.closing) return false
             if (session.host.handle > 0) {
@@ -1838,6 +1914,7 @@ internal class MpvVideoBridge(
                     val status = JSONObject(MpvSourceNative.status(session.host.handle))
                     Trace.endSection()
                     inspectInterleave(session.host, status)
+                    reorderStarved(session.host, status)
                     if (BuildConfig.DEBUG && session.renderer > 0)
                         status.put("bridge", JSONObject(RenderBridgeNative.stats(session.renderer)))
                     status.put("normal_fast_path", !session.inference && session.normalFastPath)
@@ -2943,9 +3020,14 @@ internal class MpvVideoBridge(
         comicReader?.suspend()
         globalVoiceManager?.allow(false)
         foreground = false; hosts.forEach { it.narration?.allow(false); it.voiceClone?.allow(false); if (it.handle > 0) MpvSourceNative.setPlaying(it.handle, false) }
+        hosts.forEach { if (it.reversing && it.handle > 0) MpvSourceNative.reverse(it.handle, 2, 0, false) }
         refreshPlayback()
     }
-    fun resume() { foreground = true; refreshPlayback() }
+    fun resume() {
+        foreground = true
+        hosts.forEach { if (it.reversing && it.reversePlaying && it.handle > 0) MpvSourceNative.reverse(it.handle, 2, 0, true) }
+        refreshPlayback()
+    }
     fun contextCreated() {
         frozenFrames.keys.toList().forEach { RenderBridgeNative.releaseFrozen(it); frozenFrames.remove(it) }
         // A real recreated context invalidates the complete pipeline. Initial
@@ -2967,6 +3049,9 @@ internal class MpvVideoBridge(
      * eye-buffer Alpha with adb shell setprop debug.vrpp.layer.alpha 0. */
     private fun layerAlpha() = LayerAlphaPolicy.allowed()
     companion object {
+        /** network_interleave_diagnostic of a session about to be reopened by reorderStarved; the player looks for it. */
+        const val STARVED_VIEW = "reinterleave_starved"
+        private const val VIEW_PROVED_MS = 60_000L
         /** Global video 2D->3D view (Settings > Video): true (the default, edge stretching) skips the
          * native hole-filling warp. */
         @Volatile private var depthTextProtection = false

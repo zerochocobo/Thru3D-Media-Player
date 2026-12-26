@@ -47,6 +47,7 @@ EXPECTED |= photo_codec.EXPECTED | {licenses.NOTICE}
 
 
 LAUNCHER = "Thru3D-PCVR.exe"
+EXTENSION_SCRIPTS = ("extension-page.js", "extension-store.js")
 
 
 def host(dest):
@@ -58,8 +59,9 @@ def host(dest):
     adapters = web_adapters.write(dest)
     for source, name in [("Login.cs", "Thru3D-Login.exe"), ("Launcher.cs", LAUNCHER)]:
         extra = ["/reference:" + str(dest / lib) for lib in FILES if lib.startswith("Microsoft.")] if source == "Login.cs" else []
-        extra += ["/resource:%s,%s" % (path, path.name) for path in adapters] if source == "Login.cs" else []
-        parts = ("Browser.cs", "Sites.cs", "SiteData.cs") if source == "Login.cs" else ("PlayerJob.cs", "XrRuntime.cs")
+        extra += ["/resource:%s,%s" % (path, path.name) for path in (*adapters, *(SOURCES / name for name in EXTENSION_SCRIPTS))] if source == "Login.cs" else []
+        extra += ["/reference:System.IO.Compression.dll"] if source == "Login.cs" else []
+        parts = ("Browser.cs", "Sites.cs", "SiteData.cs", "Extensions.cs", "Crx.cs") if source == "Login.cs" else ("PlayerJob.cs", "XrRuntime.cs")
         subprocess.run([str(CSC), "/nologo", "/optimize+", "/target:winexe", "/platform:x64", "/codepage:65001",
                         "/reference:System.Web.Extensions.dll", *extra, "/out:" + str(dest / name),
                         str(SOURCES / source), *(str(SOURCES / part) for part in parts)], cwd=dest, check=True)

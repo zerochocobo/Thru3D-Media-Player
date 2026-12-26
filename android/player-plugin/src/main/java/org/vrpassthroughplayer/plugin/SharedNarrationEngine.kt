@@ -84,15 +84,10 @@ internal class SharedNarrationEngine(private val backend: Backend) : AutoCloseab
             override fun preparationTimings()=JSONObject().put("verify",verificationMs).put("load",loadingMs)
             override fun create(active: ()->Boolean,progress: (String,Long,Long)->Unit): Long {
                 val app=context() ?: error("voice_unavailable")
-                val manifest=app.assets.open("narration/model.json").bufferedReader().use {JSONObject(it.readText())}
-                val directory=File(app.filesDir,manifest.getString("directory")).canonicalFile
-                require(directory.path.startsWith(app.filesDir.canonicalPath+File.separator))
-                val files=manifest.getJSONObject("files");val total=files.keys().asSequence().sumOf {files.getJSONObject(it).getLong("bytes")};var bytes=0L
-                progress("verifying",0,total)
-                val started=System.nanoTime()
-                NarrationModels.ensure(directory,files,{app.assets.open(manifest.getString("directory")+"/"+it)},active,{bytes+=it;progress("verifying",bytes,total)})
+                val started=System.nanoTime();var total=0L
+                val directory=NarrationAssets.prepare(app,false,active){bytes,all->total=all;progress("verifying",bytes,all)}
                 verificationMs=(System.nanoTime()-started)/1_000_000
-                check(active()){"voice_cancelled"};progress("loading",bytes,total)
+                check(active()){"voice_cancelled"};progress("loading",total,total)
                 val loading=System.nanoTime()
                 return NarrationNative.create(directory.path).also {loadingMs=(System.nanoTime()-loading)/1_000_000}
             }

@@ -34,3 +34,4 @@
 }
 -keep class org.vrpassthroughplayer.plugin.PicoInputNative { *; }
 -keep class org.vrpassthroughplayer.plugin.ToolboxPico { *; }
+-keep class org.vrpassthroughplayer.plugin.WindowPlayerNative { *; }

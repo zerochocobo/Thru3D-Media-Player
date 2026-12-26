@@ -16,6 +16,10 @@ class Host extends RefCounted:
 	func enhance_frame_texture() -> bool: return true
 	func set_layer_picture_quality() -> void: pass
 
+class Headset extends RefCounted:
+	var space_pro := true
+	func is_space_pro() -> bool: return space_pro
+
 class Layers extends "res://scripts/video_layer.gd":
 	func update_session() -> void: pass
 	func supports(_geometry: int, _curved: bool) -> bool: return true
@@ -74,12 +78,17 @@ func _run() -> void:
 
 func _choice() -> void:
 	var settings := ConfigFile.new()
-	check(Route.load_choice(settings) == Route.LAYERS, "Nobody is moved off the layers without asking")
+	var headset := Headset.new()
+	check(Route.load_choice(settings, headset) == Route.LAYERS, "Nobody is moved off the layers without asking")
 	for junk in ["1", null, 7, [], true]:
 		settings.set_value("video", Route.KEY, junk)
-		check(Route.load_choice(settings) == Route.LAYERS, "A damaged setting is the standard way: %s" % str(junk))
+		check(Route.load_choice(settings, headset) == Route.LAYERS, "A damaged setting is the standard way: %s" % str(junk))
 	settings.set_value("video", Route.KEY, 1)
-	check(Route.load_choice(settings) == Route.EYE_BUFFER, "The choice is kept")
+	check(Route.load_choice(settings, headset) == Route.EYE_BUFFER, "The choice is kept")
+	headset.space_pro = false
+	check(not Route.offered(headset) and Route.load_choice(settings, headset) == Route.LAYERS, "Saved on another headset before, it counts for nothing")
+	check(not Route.offered(RefCounted.new()) and Route.load_choice(settings, null) == Route.LAYERS, "nor where the headset is not known")
+	check(int(settings.get_value("video", Route.KEY)) == 1, "What was saved is left alone")
 	check(not Page.needed(), "Pages use a layer where there is one")
 	Route.apply(Route.EYE_BUFFER)
 	check(Page.needed(), "Compatible keeps pages off the Surface layers")

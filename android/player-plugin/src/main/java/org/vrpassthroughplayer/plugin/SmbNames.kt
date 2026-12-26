@@ -23,9 +23,14 @@ import org.codelibs.jcifs.smb.context.BaseContext
  * only those that answered. An IP address, or a name with one address, goes through untouched, except the
  * address of a server that [home] follows when it moves.
  *
+ * [loginDomain] is what JCIFS takes for a company domain: "outlook.com" of a Microsoft account typed as
+ * name@outlook.com. It looks for that domain's controller before it goes to the server itself, and the mail
+ * service's eight public addresses never answer SMB: 40 s (TRUYX4PC, 2GBYP8MC). A controller is on the
+ * local network or a VPN, so a login domain with public addresses only is treated as having none.
+ *
  * Log lines carry counts, address kinds and times, never a name or an address. */
 internal class SmbNames(private val base: NameServiceClient, server: String, private val timeoutMs: Int,
-    private val preview: Boolean = false, private val home: SmbHome? = null,
+    private val preview: Boolean = false, private val home: SmbHome? = null, internal val loginDomain: String = "",
     private val connect: (Socket, InetAddress, Int, Int) -> Unit = { socket, address, port, ms -> socket.connect(InetSocketAddress(address, port), ms) },
 ) : NameServiceClient by base {
     /** The saved server's own name led nowhere: not found, or none of its addresses answered. */
@@ -49,6 +54,10 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
             throw Unanswered("SMB server name not found").apply { initCause(error) }
         }
         val inet = found.map { runCatching { it.toInetAddress() }.getOrNull() }
+        if (!own && loginDomain.isNotEmpty() && name.equals(loginDomain, true) && inet.all { it != null && kind(it).endsWith("/public") }) {
+            note("smb login domain: public addresses only, not contacted")
+            throw UnknownHostException("No domain controller for the login domain")
+        }
         val distinct = found.indices.filter { inet[it] != null }.distinctBy { inet[it]!!.hostAddress }.take(MAX_ADDRESSES)
         if (distinct.size < 2) {
             if (own) note("smb address: ${if (literal(name)) "ip" else "name"} ${inet.firstOrNull()?.let(::kind) ?: "unknown"}")
@@ -136,8 +145,8 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
         private const val KEEP_MS = 30_000L
         private val lastGood = ConcurrentHashMap<String, String>()
 
-        fun context(configuration: Configuration, server: String, preview: Boolean, home: SmbHome? = null): BaseContext =
-            NamedContext(configuration, server, preview, home)
+        fun context(configuration: Configuration, server: String, preview: Boolean, home: SmbHome? = null, loginDomain: String = ""): BaseContext =
+            NamedContext(configuration, server, preview, home, loginDomain)
 
         private fun elapsed(since: Long) = (System.nanoTime() - since) / 1_000_000
 
@@ -167,9 +176,9 @@ internal class SmbNames(private val base: NameServiceClient, server: String, pri
     }
 
     /** JCIFS asks its context for the name service on every new connection. */
-    private class NamedContext(configuration: Configuration, server: String, preview: Boolean, home: SmbHome?) : BaseContext(configuration) {
+    private class NamedContext(configuration: Configuration, server: String, preview: Boolean, home: SmbHome?, loginDomain: String) : BaseContext(configuration) {
         // Null while BaseContext's own constructor runs.
-        private val names: NameServiceClient? = SmbNames(super.getNameServiceClient(), server, configuration.connTimeout, preview, home)
+        private val names: NameServiceClient? = SmbNames(super.getNameServiceClient(), server, configuration.connTimeout, preview, home, loginDomain)
         override fun getNameServiceClient(): NameServiceClient? = names ?: super.getNameServiceClient()
     }
 }

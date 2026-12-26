@@ -107,6 +107,10 @@ class PresentedAudio {
     bool anchored=false;
     int anchor_rate=0;
     int64_t anchor_frame=0,anchor_ns=0;
+    // AAudio may pause in place without a flush or an underrun. The frame
+    // counter stops but CLOCK_MONOTONIC keeps running. Ignore ordinary report
+    // jitter, and keep queued samples when the presentation clock resumes.
+    static constexpr int64_t resume_gap_ns=100000000;
 public:
     void discontinuity(){anchored=false;}
     void reset(){first=0;count=0;discontinuity();}
@@ -120,7 +124,8 @@ public:
             const int available=static_cast<int>(std::clamp<int64_t>(frame-part.frame,0,part.chunk.frames));
             if(available>part.emitted) {
                 Audio output=part.chunk;output.frames=available-part.emitted;
-                if(!anchored||anchor_rate!=output.rate) {
+                if(!anchored||anchor_rate!=output.rate||
+                   ns-anchor_ns-(frame-anchor_frame)*1000000000LL/output.rate>=resume_gap_ns) {
                     anchor_frame=frame;anchor_ns=ns;anchor_rate=output.rate;anchored=true;
                 }
                 // Device timestamp observations jitter. Adjacent played sample

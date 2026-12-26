@@ -361,7 +361,18 @@
      /* open it */
      if (avcodec_open2(avctx, lavc_codec, NULL) < 0)
          goto error;
-@@ -901,8 +915,11 @@
+@@ -882,7 +896,9 @@
+     // decoding of the rest of the stream. The only currently known case is the
+     // x264 build number (encoded in a SEI element), needed to enable a
+     // workaround for broken 4:4:4 streams produced by older x264 versions.
+-    if (lavc_codec->id == AV_CODEC_ID_H264 && c->first_packet) {
++    // Quest: only for FFmpeg's own decoder; MediaCodec would lose its buffer count to the flush.
++    if (lavc_codec->id == AV_CODEC_ID_H264 && c->first_packet &&
++        !strstr(lavc_codec->name, "_mediacodec")) {
+         mp_set_av_packet(ctx->avpkt, c->first_packet, &ctx->codec_timebase);
+         avcodec_send_packet(avctx, ctx->avpkt);
+         avcodec_receive_frame(avctx, ctx->pic);
+@@ -901,8 +917,11 @@
  {
      vd_ffmpeg_ctx *ctx = vd->priv;
  
@@ -374,7 +385,7 @@
      ctx->flushing = false;
      ctx->hwdec_request_reinit = false;
      // Wait for the first keyframe after reset to ensure the decoder state is
-@@ -939,6 +956,7 @@
+@@ -939,6 +958,7 @@
      av_buffer_unref(&ctx->cached_hw_frames_ctx);
  
      avcodec_free_context(&ctx->avctx);
@@ -382,7 +393,7 @@
  
      av_buffer_unref(&ctx->hwdec_dev);
  
-@@ -1232,6 +1250,12 @@
+@@ -1232,6 +1252,12 @@
          return AVERROR_EOF;
  
      prepare_decoding(vd);
@@ -395,7 +406,7 @@
  
      if (ctx->wait_for_keyframe > 0 && pkt) {
          if (!pkt->keyframe && !ctx->intra_only) {
-@@ -1285,6 +1309,13 @@
+@@ -1285,6 +1311,13 @@
          return AVERROR_EOF;
  
      prepare_decoding(vd);
@@ -409,7 +420,7 @@
  
      // Re-send old packets (typically after a hwdec fallback during init).
      if (ctx->num_requeue_packets)
-@@ -1297,8 +1328,16 @@
+@@ -1297,8 +1330,16 @@
              // start over in case we get new packets at some point in the future.
              // This must take the delay queue into account, so avctx returns EOF
              // until the delay queue has been drained.
@@ -428,7 +439,7 @@
          } else if (ret == AVERROR(EAGAIN)) {
              // just retry after caller writes a packet
          } else {
-@@ -1308,6 +1347,17 @@
+@@ -1308,6 +1349,17 @@
      }
  
      mp_codec_info_from_av(avctx, ctx->codec);
@@ -446,7 +457,7 @@
  
      // If something was decoded successfully, it must return a frame with valid
      // data.
-@@ -1318,6 +1368,9 @@
+@@ -1318,6 +1370,9 @@
          av_frame_unref(ctx->pic);
          return ret;
      }

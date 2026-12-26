@@ -41,10 +41,20 @@ func run() -> void:
 	video.add_child(model)
 	item.model = model
 	var settings := ConfigFile.new()
-	settings.set_value(Listening.SECTION, "source", "en")
+	# Earlier builds kept a recognizer and a language for each.
+	settings.set_value(Listening.SECTION, "source", "en"); settings.set_value(Listening.SECTION, "model", "moonshine")
 	item.load_settings(settings)
 	check(item.source == "en" and item.backend() == "moonshine", "Upgrade preserves the existing original language")
-	check(not item.set_option("listening_source", "auto"), "Built-in rejects automatic recognition")
+	var former := ConfigFile.new()
+	for row in [["source", "de"], ["sense_source", "ko"], ["model", "sensevoice"], ["model_offered", true]]: former.set_value(Listening.SECTION, row[0], row[1])
+	var upgraded := Listening.new(video); upgraded.model = model; model.ready_to_use = true; upgraded._refresh_installation()
+	upgraded.load_settings(former); upgraded.save(former, false)
+	check(upgraded.source == "ko" and upgraded.preferred == "sensevoice" and upgraded.version_of("en") == "sensevoice", "The large model stays in use after an upgrade")
+	check(former.get_value(Listening.SECTION, "source") == "de" and former.get_value(Listening.SECTION, "sense_source") == "ko" and former.get_value(Listening.SECTION, "language") == "ko", "The old keys stay for an older build")
+	former.clear(); former.set_value(Listening.SECTION, "source", "ja"); former.set_value(Listening.SECTION, "model", "moonshine")
+	upgraded.load_settings(former)
+	check(upgraded.preferred == "moonshine", "Someone who went back to the small model keeps it")
+	model.ready_to_use = false
 	var menu := Menu.new()
 	menu.state_provider = func():
 		return {"has_video":true, "title":"Film", "duration_ms":240000, "subtitle_options":[], "subtitle_track":0}.merged(item.snapshot())
@@ -55,30 +65,21 @@ func run() -> void:
 	menu._subtitle_open = true
 	menu.refresh()
 	menu._activate(menu.SUBTITLE_LISTENING)
+	check(tap(menu, menu.SPEECH_OPEN) and menu._speech_page(), "The languages have a page in the panel")
 	var locale_before := Listening.I18n.choice
 	for locale in preload("res://scripts/i18n.gd").ids():
 		Listening.I18n.use(locale)
 		menu.refresh()
-		# Where the two names do not fit side by side the choice opens as a list.
-		for key in menu.choices.targets.keys():
-			if menu.choices.targets[key].get("key", "") == "listening_model" and menu.choices.targets[key].kind == "open": menu.choices.action(key); break
 		var tip := ""
 		for key in menu.choices.targets:
-			if str(menu.choices.targets[key].get("value", "")) == "sensevoice":
-				tip = str(menu._tips.get(key, ""))
-		var labels := Listening.languages("sensevoice")
-		check(tip.contains("240 MB") and not tip.contains(Listening.I18n.t("Detect language")) and labels.all(func(option): return tip.contains(Listening.I18n.t(option.label))), "Player tooltip lists the five explicit SenseVoice languages in " + locale)
-		var builtin_tip := Listening.model_hint("moonshine")
-		check(not builtin_tip.contains(Listening.I18n.t("Korean")) and not builtin_tip.contains(Listening.I18n.t("Cantonese")), "Built-in tooltip excludes optional languages in " + locale)
+			if str(menu.choices.targets[key].get("value", "")) == "sensevoice": tip = str(menu._tips.get(key, ""))
+		check(Listening.languages("sensevoice").all(func(option): return tip.contains(Listening.I18n.t(option.label))) and not tip.contains(Listening.I18n.t("German")), "The large download names its five languages in " + locale)
+		for button in menu._buttons:
+			for child in button.node.get_children():
+				if child is Label3D: check(not child.text.to_lower().contains("moonshine") and not child.text.contains("SenseVoice"), "No model names in " + locale)
 	Listening.I18n.use(locale_before)
 	menu.refresh()
-	check(not item.offered and not item.model_state().listening_model_offered, "The download has not been put to a new viewer")
-	check(choose(menu, "listening_model", "sensevoice") and not model.busy() and item._action == "confirm", "First click only asks about the download")
-	var asked := ConfigFile.new()
-	item.save(asked)
-	check(item.offered and item.model_state().listening_model_offered and asked.get_value(Listening.SECTION, "model_offered") == true, "Once asked, the answer is remembered")
-	menu.refresh()
-	check(choose(menu, "listening_model", "install") and model.busy(), "Explicit consent queues the model")
+	check(choose(menu, "listening_model", "sensevoice") and model.busy() and item._action == "loading", "A press on the card with its size starts the download")
 	menu.refresh()
 	check(choose(menu, "listening_model", "stop") and item.poll_download() and not model.busy(), "Cancel an unstarted download")
 	check(item.backend() == "moonshine" and not item.enabled, "Cancel keeps the active model and switch")
@@ -86,25 +87,20 @@ func run() -> void:
 	item.report = {"cues":[{"text":"old"}], "cache_complete":true}
 	item.translator.cache["old"] = {"text":"old"}
 	menu.refresh()
-	check(choose(menu, "listening_model", "sensevoice") and item.source == "en", "First selection inherits the current compatible language")
+	check(choose(menu, "listening_model", "sensevoice") and item.source == "en" and item.backend() == "sensevoice", "A version is chosen for the language shown")
 	check(item.report.is_empty() and item.translator.cache.is_empty(), "Switch immediately drops the old cue and translation")
 	menu.refresh()
 	check(choose(menu, "listening_source", "yue") and item.source == "yue", "Ray selects Cantonese")
 	var tasks := Tasks.new(video)
 	var library := Library.new()
 	var rows := library._subtitle_group_rows({"subtitle_defaults":tasks.snapshot()}, "listening")
-	check(rows[0].choices[1].hint == Listening.model_hint("sensevoice"), "Settings use the same language tooltip after install")
-	check(rows[0].key == "listening_model" and rows[1].choices.map(func(row): return row.value) == ["ja", "zh", "en", "ko", "yue"], "Settings mirror player languages")
+	check(rows[0].settings_page == "speech" and rows[0].detail == Listening.I18n.t("Cantonese"), "Settings name the language on one row")
 	check(not item.set_option("listening_source","auto") and not item.set_option("listening_source","fr") and item.source == "yue", "Invalid selections preserve the last explicit language")
-	item.save(settings)
-	settings.set_value(Listening.SECTION, "sense_source", "auto")
-	item.load_settings(settings)
-	check(item.source == "en" and settings.get_value(Listening.SECTION, "sense_source") == "en", "Legacy detection inherits the saved built-in language")
 	menu.refresh()
 	check(choose(menu, "listening_source", "ko"), "Ray selects Korean")
 	item.save(settings)
 	item.load_settings(settings)
-	check(item.source == "ko" and item.backend() == "sensevoice", "Settings preserve source per model")
+	check(item.source == "ko" and item.backend() == "sensevoice", "Settings preserve language and version")
 	check(item.set_option("listening_enabled",true), "Start recognition")
 	video.platform.report = {"backend":"moonshine", "language":"en", "cues":[{"text":"stale"}]}
 	item.tick()
@@ -132,21 +128,21 @@ func run() -> void:
 	for cue in mixed: cue.erase("translation")
 	for i in 2: Tasks.store(store, {"cache_key":"k","cache_instance":7}, mixed, item.translator, sent)
 	check(store.writes.size() == 1 and store.writes[0].rows.map(func(row): return row.language) == ["ja","yue"], "Persist both language tags, with no duplicate or same-target writes")
-	item.source = "ko"
+	item.source = "en"; item._versions.en = "sensevoice"
 	video.cast_token = 10
-	check(item.backend() == "moonshine" and item.source == "en" and not item.model_state().listening_model_available, "Casting uses only the verified built-in path")
+	check(item.backend() == "moonshine" and item.source == "en" and not item.speech_state().versions.any(func(v): return v.id == "sensevoice"), "Casting uses only the verified built-in path")
 	check(not item.set_option("listening_model","sensevoice"), "Cannot enable the optional model on a cast")
 	video.cast_token = 0
-	check(item.source == "ko" and item.backend() == "sensevoice", "Cast did not overwrite preference")
+	check(item.source == "en" and item.backend() == "sensevoice", "Cast did not overwrite preference")
 	tasks.report = {"jobs":[{"state":"queued", "media":Memory.key_for(video.local_uri),"language":"en","target":"","backend":"sensevoice"}]}
 	item.set_option("listening_model","moonshine")
-	check(tasks.sense_in_use() and tasks.snapshot().subtitle_task.is_empty(), "Background work from another backend stays separate")
+	check(item.backend() == "moonshine" and tasks.holds("en", "sensevoice") and tasks.snapshot().subtitle_task.is_empty(), "Background work from another version stays separate")
+	item.held = tasks.holds
+	check(not item.set_option("listening_model", "remove_sensevoice"), "Not removed while a task needs it")
 	tasks.report = {}
-	rows = library._subtitle_group_rows({"subtitle_defaults":tasks.snapshot()}, "listening")
-	check(rows.any(func(row): return row.get("setting",[]) == ["listening_model","remove"]), "Settings can remove an unused model")
-	check(item.set_option("listening_model","remove") and model.installed() and item.set_option("listening_model","erase") and not model.installed(), "Remove needs confirmation")
+	item._refresh_installation()
+	check(item.set_option("listening_model","remove_sensevoice") and model.installed() and item.set_option("listening_model","erase") and not model.installed(), "Remove needs confirmation")
 	item.set_option("listening_model","sensevoice")
-	item.set_option("listening_model","install")
 	model.cancel(Model.ID)
 	item.set_option("listening_enabled",false)
 	var folder := ProjectSettings.globalize_path("res://../../build/output/listening-model/" + str(Time.get_ticks_usec()))
@@ -167,21 +163,20 @@ func run() -> void:
 	check(settings.save(path) == OK, "Global settings saved")
 	var reloaded := ConfigFile.new()
 	var fresh := Listening.new(video)
-	fresh.model = model
+	fresh.model = model; fresh._refresh_installation()
 	fresh.memory = Memory.new(folder)
 	fresh.memory.load_saved()
 	check(reloaded.load(path) == OK, "Global settings restored")
 	fresh.load_settings(reloaded)
 	fresh.reset_source(video.local_uri)
-	check(fresh.enabled and fresh.backend() == "sensevoice" and fresh.source == "ko", "Remembered activation cannot restore an old model")
+	check(fresh.enabled and fresh.backend() == "sensevoice" and fresh.source == "en", "Remembered activation cannot restore an old model")
 	fresh.set_option("listening_model","moonshine")
 	fresh.save(reloaded, false)
 	fresh.reset_source(other)
 	check(not fresh.enabled and fresh.backend() == "moonshine" and fresh.source == "en", "The other film uses the global model with its own switch")
 	item.set_option("listening_model", "moonshine")
 	model.ready_to_use = false
-	item.set_option("listening_model", "sensevoice")
-	item.set_option("listening_model", "install")
+	item._refresh_installation(); item.set_option("listening_model", "sensevoice")
 	model.cancel(Model.ID)
 	model.ready_to_use = true
 	model.states[Model.ID] = {"state": Model.READY}
@@ -190,10 +185,10 @@ func run() -> void:
 	item.report = {"state":"ready"}
 	check(item.poll_download() and item.backend() == "moonshine" and item.report.get("state") == "ready", "A download ending mid-cast does not disturb its reader")
 	item.save(settings, false)
-	check(settings.get_value(Listening.SECTION, "model") == "sensevoice", "Saving while casting persists the global preference")
+	check(settings.get_value(Listening.SECTION, "versions").get("en") == "moonshine", "Saving while casting persists the global preference")
 	video.cast_token = 0
 	item.reset_source(other)
-	check(item.backend() == "sensevoice" and not item.enabled, "The cast override ends with the session")
+	check(item.speech_state().versions.any(func(v): return v.id == "sensevoice" and v.state == "ready") and not item.enabled, "The download is there once the cast ends")
 	library.free()
 	menu.free()
 	video.free()

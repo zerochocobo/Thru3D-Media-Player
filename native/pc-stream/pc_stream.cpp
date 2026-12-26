@@ -1,7 +1,8 @@
 #include <jni.h>
 #include <android/native_window_jni.h>
 #include <media/NdkMediaCodec.h>
-#include <aaudio/AAudio.h>
+#include "audio_output.h"
+#include <algorithm>
 #include <android/log.h>
 #include <opus_multistream.h>
 #include <atomic>
@@ -37,7 +38,8 @@ struct Video {
 } video;
 struct Audio {
     OpusMSDecoder* decoder = nullptr;
-    AAudioStream* output = nullptr;
+    pc_stream::AudioOutput output;
+    std::atomic<int> decoded{0}, nonzero{0};
     int samples = 0;
     std::vector<int16_t> pcm;
 } audio;
@@ -126,34 +128,23 @@ int setupAudio(int, const POPUS_MULTISTREAM_CONFIGURATION cfg, void*, int) {
     if (!audio.decoder) return -1;
     audio.samples = cfg->samplesPerFrame;
     audio.pcm.resize(audio.samples * 2);
-    AAudioStreamBuilder* b = nullptr;
-    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return 0;
-    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setSampleRate(b, cfg->sampleRate);
-    AAudioStreamBuilder_setChannelCount(b, 2);
-    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    if (AAudioStreamBuilder_openStream(b, &audio.output) == AAUDIO_OK) {
-        AAudioStream_setBufferSizeInFrames(audio.output, 3 * AAudioStream_getFramesPerBurst(audio.output));
-        AAudioStream_requestStart(audio.output);
-    }
-    AAudioStreamBuilder_delete(b);
+    audio.decoded = audio.nonzero = 0;
+    audio.output.start(cfg->sampleRate);
     return 0;
 }
 
 void playAudio(char* data, int length) {
-    if (!audio.output || !audio.decoder) return;
+    if (!audio.decoder) return;
     int frames = opus_multistream_decode(audio.decoder, (const unsigned char*)data, length,
                                          audio.pcm.data(), audio.samples, 0);
-    if (frames > 0 && AAudioStream_write(audio.output, audio.pcm.data(), frames, 8000000) > 0)
-        ++video.audioFrames;
+    if (frames <= 0) return;
+    ++audio.decoded;
+    if (std::any_of(audio.pcm.begin(), audio.pcm.begin() + frames * 2, [](int16_t s) { return s != 0; }))
+        ++audio.nonzero;
+    if (audio.output.write(audio.pcm.data(), frames)) ++video.audioFrames;
 }
 void cleanupAudio() {
-    if (audio.output) {
-        AAudioStream_requestStop(audio.output);
-        AAudioStream_close(audio.output);
-        audio.output = nullptr;
-    }
+    audio.output.close();
     if (audio.decoder) opus_multistream_decoder_destroy(audio.decoder);
     audio.decoder = nullptr;
 }
@@ -298,7 +289,11 @@ API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
     jint values[] = {video.received, video.displayed, video.audioFrames, video.failed, video.stage,
                      video.width, video.height, video.fps, video.codecId, video.targetKbps,
                      static_cast<jint>(v.byteCountReceived), static_cast<jint>(a.byteCountReceived),
-                     timed ? static_cast<jint>(rtt) : -1};
+                     timed ? static_cast<jint>(rtt) : -1,
+#ifdef __ANDROID__
+                     audio.decoded, audio.nonzero, audio.output.failures, audio.output.lastError,
+#endif
+    };
     constexpr jsize count = sizeof(values) / sizeof(values[0]);
     auto result = env->NewIntArray(count);
     if (result) env->SetIntArrayRegion(result,0,count,values);

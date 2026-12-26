@@ -185,7 +185,7 @@ try {
         if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_perspective','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
         if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_decor_stereo' }
         if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
-        if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private' }
+        if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private','test_web_extensions' }
         if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_strm','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
         # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
@@ -208,7 +208,7 @@ try {
             # A voice is made, used, renamed and deleted, then every way out is tried.
             if ($test -eq 'test_voices') { $options[11] = '40000' }
             # Several browsers start, share a sign-in and end, over and over.
-            if ($test -eq 'test_web_private') { $options[11] = '30000' }
+            if ($test -in 'test_web_private','test_web_extensions') { $options[11] = '30000' }
             # Every page and bubble goes through the real models.
             if ($test -eq 'test_comic') { $options[11] = '30000' }
             if ($test -eq 'test_photo') { $options[11] = '9000' }
@@ -283,6 +283,7 @@ try {
                 'test_web_windows' {'PCVR_WEB_WINDOWS checks=\d+ failures=0'}
                 'test_web_sites' {'PCVR_WEB_SITES checks=\d+ failures=0'}
                 'test_web_private' {'PCVR_WEB_PRIVATE checks=\d+ failures=0'}
+                'test_web_extensions' {'PCVR_WEB_EXTENSIONS checks=\d+ failures=0'}
                 'test_depth_pair' {'PCVR_PAIR passed'}
                 'test_picture' {'PCVR_PICTURE_OK'}
                 'test_perspective' {'PCVR_PERSPECTIVE_OK'}

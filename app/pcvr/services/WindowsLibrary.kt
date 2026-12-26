@@ -30,7 +30,7 @@ internal object LibraryKinds {
  *  is up to the desktop index (local_index.gd). This keeps what the headset's recogniser makes of
  *  them: films, series, NFO details and artwork. Requests come one at a time. */
 internal class WindowsLibrary : Closeable {
-    private class Job(val roots: List<String>, val stamp: Long) {
+    private class Job(val roots: List<String>, val chosen: List<String>, val stamp: Long) {
         @Volatile var cancelled = false
         @Volatile var found = 0
         @Volatile var failed = false
@@ -40,6 +40,8 @@ internal class WindowsLibrary : Closeable {
     private val lock = Any()
     private var folder = File("")
     private var index: LocalLibraryIndex? = null
+    /** What was chosen when the folders were last read, null after a start. Times count whole seconds. */
+    private var covered: List<String>? = null
     private var stamp = 0L
     private var job: Job? = null
     private val edits = LocalLibraryEdits()
@@ -84,7 +86,9 @@ internal class WindowsLibrary : Closeable {
     /** Asked again until it says ready. Usable: what is known about these folders can be shown meanwhile. */
     private fun sync(q: JSONObject): JSONObject = synchronized(lock) {
         val list = q.getJSONArray("roots")
-        val roots = LocalLibraryScanner.merge((0 until list.length()).map(list::getString))
+        // The scanner also wants a folder chosen below another chosen one: a .nomedia between them must not hide it.
+        val chosen = (0 until list.length()).map(list::getString)
+        val roots = LocalLibraryScanner.merge(chosen)
         val wanted = q.getLong("stamp")
         val usable = index!!.data.built > 0 && index!!.data.locations.map { it.path } == roots
         val running = job
@@ -94,9 +98,9 @@ internal class WindowsLibrary : Closeable {
             if (running.stamp == wanted && running.failed) throw MediaServerFailure("Library update failed")
         }
         // Read after the index was built: it holds at least as much.
-        if (stamp >= wanted && usable) return JSONObject().put("ready", true)
+        if (stamp >= wanted && usable && (covered ?: chosen) == chosen) return JSONObject().put("ready", true)
         running?.cancelled = true
-        val next = Job(roots, wanted)
+        val next = Job(roots, chosen, wanted)
         next.thread = Thread({ scan(next) }, "LocalLibraryScan").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
         job = next
         edits.begin()
@@ -107,11 +111,12 @@ internal class WindowsLibrary : Closeable {
     private fun scan(own: Job) {
         try {
             val before = synchronized(lock) { index!!.data }
-            val built = LocalLibraryScanner(before, cancelled = { own.cancelled }, progress = { own.found = it.found }).scan(own.roots)
+            val built = LocalLibraryScanner(before, cancelled = { own.cancelled }, progress = { own.found = it.found }).scan(own.chosen)
             synchronized(lock) {
                 if (own.cancelled || job !== own) return
                 index = index!!.rebuilt(built, edits)
                 stamp = own.stamp
+                covered = own.chosen
                 edits.end()
                 save()
             }

@@ -563,6 +563,25 @@ func _perspective_controls(menu: Node3D) -> void:
 	main._on_player_setting("picture_perspective", true)
 	check(not video.picture_perspective, "A new conflict before commit cancels the edit")
 	video.picture_denoise = 0
+	# The display choice takes the layer it needs: the row stays and says so, for this kind of film only.
+	Video.LayerRoute.eye_buffer = true
+	video.picture_perspective = true
+	menu.refresh_values()
+	button = switches.call().front()
+	check(video.picture_perspective_blocker() == "compatible" and not button.enabled and button.hover_disabled, "The Compatible display rests the switch")
+	check(menu._tips[button.target].begins_with(I18n.t("Not available while Web and video display is Compatible.")) and "门框" in menu._tips[button.target], "and names itself: " + menu._tips[button.target])
+	events.clear()
+	press.call()
+	check(events.is_empty() and video.picture_perspective, "The saved choice waits there untouched")
+	menu._open_picture_controls()
+	check(menu._picture_tab == 2 and not menu._perspective_on(), "The panel opens where it is explained, and it does not count as running")
+	video.geometry = Video.Geometry.Geometry.FLAT
+	menu.refresh_values()
+	check(switches.call().is_empty(), "A flat film has no such row there either")
+	video.geometry = Video.Geometry.Geometry.HALF_EQUIRECT
+	Video.LayerRoute.eye_buffer = false
+	menu.refresh_values()
+	check(video.picture_perspective_blocker().is_empty() and switches.call().front().enabled, "Back on the layers it works again")
 	video.picture_perspective = true
 	video.stereo_half = true
 	menu.refresh_values()

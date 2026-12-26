@@ -70,6 +70,7 @@ internal class LocalStreamServer : Closeable {
     private val diagnostics = ConcurrentHashMap<String, Diagnostics>()
     private val traces = ConcurrentHashMap<String, ProxyRequestTrace>()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    private val reverseViews = HashMap<String, String>() // address by the film's token; under this server's lock
     private val pool = Executors.newCachedThreadPool { Thread(it, "QuestStreamServer").apply { isDaemon = true } }
     private val random = SecureRandom()
     @Volatile private var closed = false
@@ -166,9 +167,26 @@ internal class LocalStreamServer : Closeable {
         return try {
             require(fork.size == layout.originalSize)
             val meter = TransferMeter()
-            val source = Mp4PlaybackSource(fork, layout) { meter.add(it) }
+            // A view asks for a frame's bytes at a time. Where every read waits out a round trip (SMB), 10 s of film then
+            // took 20 s to read at 15 ms each, and half a second with a few blocks on their way.
+            val source = Mp4PlaybackSource(if (fork.requestPerRead) ReadAheadSource(fork) else fork, layout) { meter.add(it) }
             (publish(source, "playback.mp4") + "?thru3d_interleaved=1").also { meters[token(it)!!] = meter }
         } catch (error: Exception) { fork.close(); throw error }
+    }
+    /** The film at [url] once more for playing it backwards, from a source that answers one request at a time (SMB):
+     * groups of pictures are read whole and in time only a few requests ahead. The film's own readers are left as they
+     * are. Released together with the film; null where its own address does as well. */
+    @Synchronized fun reverseView(url: String): String? {
+        val key = token(url)?.takeUnless { closed } ?: return null
+        reverseViews[key]?.let { return it }
+        val fork = when (val parent = sources[key]) {
+            is AdaptiveInterleaveSource -> parent.forkOrigin()
+            is Mp4PlaybackSource -> parent.forkOrigin()
+            else -> null
+        } ?: return null
+        if (!fork.requestPerRead && fork !is ReadAheadSource) { fork.close(); return null }
+        val name = java.net.URLDecoder.decode(url.substringAfterLast('/').substringBefore('?'), "UTF-8")
+        return publish(if (fork is ReadAheadSource) fork else ReadAheadSource(fork), name).also { reverseViews[key] = it }
     }
     /** Cloud inputs keep their account/logout boundary (CloudLibrary.playbackView). */
     fun cloudBacked(url: String): Boolean = when (val source = token(url)?.let { sources[it] }) {
@@ -245,6 +263,7 @@ internal class LocalStreamServer : Closeable {
     @Synchronized fun revoke(url: String) { token(url)?.let { key ->
         meters.remove(key);val source=sources.remove(key);diagnostics.remove(key);traces.remove(key)
         if(source!=null && sources.values.none{it===source})source.close()
+        reverseViews.remove(key)?.let(::revoke)
     } }
 
     private fun record(token: String, source: StreamSource, attempt: Long, error: Exception) {

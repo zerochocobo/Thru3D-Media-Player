@@ -37,13 +37,16 @@ func attach_model(folder: String) -> void:
 
 func model_state() -> Dictionary:
 	var state := super.model_state()
-	if _action=="loading" and model: state.listening_model_note = _download_note()
+	if _action=="loading" and model and _pending.version==SENSE:
+		for card: Dictionary in state.listening_speech.versions:
+			if card.id==SENSE and card.state=="loading": card.note = _download_note()
 	return state
 
 func _download_note() -> String:
 	model._lock.lock()
 	var got: int = model._received+(int(Model.FILES[0].bytes) if model._expected==int(Model.FILES[1].bytes) else 0)
 	model._lock.unlock()
+	# One per cent of the model is 2.4 MB: say what has arrived, and when nothing has yet.
 	return I18n.t("Connecting…") if got<=0 else "%d%% · %.1f MB" % [model.percent(),got/1000000.0]
 
 var _next_note := 0
@@ -51,7 +54,7 @@ var _shown_note := ""
 
 func poll_download() -> bool:
 	var changed := super.poll_download()
-	if changed or _action!="loading" or not model or Time.get_ticks_msec()<_next_note: return changed
+	if changed or _action!="loading" or _pending.version!=SENSE or not model or Time.get_ticks_msec()<_next_note: return changed
 	_next_note = Time.get_ticks_msec()+1000
 	var note := _download_note()
 	if note==_shown_note: return false
@@ -76,8 +79,6 @@ func available() -> bool:
 func load_settings(config: ConfigFile) -> void:
 	attach_model(Inference.data_dir())
 	super.load_settings(config)
-	if preferred==SENSE and not _installed: preferred = BUILTIN
-	if preferred==BUILTIN and _needs_pack(source): source = "ja"
 
 func snapshot() -> Dictionary:
 	var info := super.snapshot()

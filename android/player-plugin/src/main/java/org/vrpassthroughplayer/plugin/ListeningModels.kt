@@ -15,8 +15,8 @@ internal object ListeningModels {
         Asset("sensevoice-f449eb28dc56.txt",315894L,"f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
     )
     private data class Asset(val name: String, val bytes: Long, val sha: String)
-    private val bundled = setOf("ja","en")
-    private val moonshine = bundled + setOf("zh","de","es","ar")
+    // Every one is a download (Godot's listening_packs.gd).
+    private val moonshine = setOf("ja","en","zh","de","es","ar")
     // "auto" is retained solely for pre-existing SenseVoice tasks.
     private val senseLanguages = setOf("ja","en","zh","ko","yue","auto")
     val languages = moonshine + senseLanguages
@@ -33,12 +33,13 @@ internal object ListeningModels {
     private fun manifest(app: Context): JSONObject {
         val base = app.assets.open("moonshine/model.json").bufferedReader().use { JSONObject(it.readText()) }
         val packs = app.assets.open("listening_packs.json").bufferedReader().use { JSONObject(it.readText()) }
-        for (code in moonshine - bundled) base.getJSONObject("models").put(code, packs.getJSONObject(code))
+        val models = base.getJSONObject("models")
+        for (code in moonshine) if (!models.has(code)) models.put(code, packs.getJSONObject(code))
         return base
     }
 
-    // Reuse the private directory from older APKs. Optional weights must pass
-    // the same per-file SHA-256 checks before offline, film or live inference.
+    // Older APKs copied their bundled languages to the same private directory, so those need no
+    // download. Every file passes its SHA-256 check before offline, film or live inference.
     fun prepareMoonshine(app: Context, language: String, active: () -> Boolean,
                          progress: (Long,Long) -> Unit = {_,_ ->}): File {
         require(language in moonshine)
@@ -48,10 +49,7 @@ internal object ListeningModels {
         val bytes = items.keys().asSequence().sumOf { items.getJSONObject(it).getLong("bytes") }
         var checked = 0L
         progress(0,bytes)
-        NarrationModels.ensure(directory,items,{ name ->
-            check(language in bundled) { "model_missing" }
-            app.assets.open(bundle.getString("directory")+"/"+name)
-        },active) {
+        NarrationModels.downloaded(directory,items,active) {
             checked += it
             progress(checked,bytes)
         }

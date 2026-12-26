@@ -442,3 +442,24 @@ func TestMovedCloudFolderIsMissingNotAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUploadRefusalNamesTheCauseWithoutPrivateText(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, c := range []struct {
+		ctx  context.Context
+		err  error
+		want string
+	}{
+		{gone, errors.New("write"), " error=canceled"},
+		{context.Background(), nil, " error=source_changed"},
+		{context.Background(), errors.New(`{"state":false,"errno":990043,"error":"Private film.srt"}: unexpected error`), " error=other kind=unexpected code=990043"},
+		{context.Background(), errors.New("sig invalid"), " error=other kind=sig_invalid"},
+		{context.Background(), errors.New(`oss: service returned error: StatusCode=403, ErrorCode=AccessDenied, ErrorMessage="Private", RequestId=1`), " error=other storage=403/AccessDenied"},
+		{context.Background(), errors.New("no room for /Private/film.srt"), " error=other"},
+	} {
+		if got := uploadRefusal(c.ctx, c.err); got != c.want || strings.Contains(got, "rivate") {
+			t.Errorf("%v: got %q, want %q", c.err, got, c.want)
+		}
+	}
+}

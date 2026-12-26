@@ -444,6 +444,12 @@ class CloudStreamSourceTest {
             exchange.responseHeaders.add("X-Thru3D-Provider-Code","43010")
             exchange.sendResponseHeaders(502,0);exchange.close()
         }
+        for ((path, code) in listOf("/declined" to "990043", "/signedout" to "990001")) upstream.createContext(path) { exchange ->
+            exchange.responseHeaders.add("X-Thru3D-Read-Step","link")
+            exchange.responseHeaders.add("X-Thru3D-Read-Error","provider")
+            exchange.responseHeaders.add("X-Thru3D-Provider-Code",code)
+            exchange.sendResponseHeaders(502,0);exchange.close()
+        }
         upstream.createContext("/refused") { exchange ->
             exchange.responseHeaders.add("X-Thru3D-Read-Step","proxy")
             exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","upstream_error")
@@ -480,6 +486,12 @@ class CloudStreamSourceTest {
             assertEquals("",odd.getString("step")); assertEquals("",odd.getString("error")); assertEquals("",odd.getString("provider_code"))
             assertEquals("",odd.getString("refusal"))
             assertEquals(1,odd.getInt("attempts"))
+            // YMBRFRTU: the drive itself refused the address, twice like any 502.
+            val declined=failure("/declined")
+            assertEquals("cloud_refused",declined.reason);assertEquals("990043",declined.cloud!!.getString("provider_code"))
+            assertEquals(2,declined.cloud!!.getInt("attempts"))
+            assertEquals("login_required",failure("/signedout").reason)
+            assertEquals("http_error",failed.reason);assertEquals("http_error",failure("/odd").reason)
             // the storage's own code word for a 403.
             assertEquals("AccessDenied/0003-00000903",failure("/refused").cloud!!.getString("refusal"))
         } finally {upstream.stop(0)}

@@ -6,7 +6,11 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Library sources for the in-headset menu: local MediaStore, DLNA servers and SMB shares.
@@ -15,9 +19,21 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class MediaSources(
     private val host: () -> Activity?,
     private val beforeMutation: (String) -> Unit = {},
-    private val emit: (Int, String) -> Unit,
+    private val application: Context? = null, // where there is no activity: the system window's side of the hybrid package
+    private val deliver: (Int, String) -> Unit,
 ) {
     private val ids = AtomicInteger()
+    private val asked = ConcurrentHashMap<Int, CompletableFuture<String>>()
+    private val asking = ThreadLocal<CompletableFuture<String>?>()
+    private val emit: (Int, String) -> Unit = { id, json -> asked.remove(id)?.complete(json) ?: deliver(id, json) }
+    /** One request with its answer, for a caller that can wait; the menu never hears of it. Null without an answer in time. */
+    fun ask(timeoutMs: Long, request: () -> Int): String? {
+        val answer = CompletableFuture<String>()
+        asking.set(answer)
+        val id = try { request() } finally { asking.remove() }
+        return try { if (id < 0) null else answer.get(timeoutMs, TimeUnit.MILLISECONDS) }
+            catch (_: TimeoutException) { null } finally { asked.remove(id) }
+    }
     private val network = Executors.newSingleThreadExecutor { Thread(it, "QuestMediaNetwork") }
     private val cloudNetwork = Executors.newSingleThreadExecutor { Thread(it, "QuestCloudNetwork") }
     private val cloudBrowseRequests = CloudBrowseRequests()
@@ -59,6 +75,7 @@ internal class MediaSources(
     fun serverRequest(json: String): Int = mediaServers.request(json)
     fun serverCancel(id: Int) = mediaServers.cancel(id)
     fun serverPlayback(json: String) = mediaServers.playbackState(json)
+    fun serverPlaybackToken() = mediaServers.playbackToken()
     fun serverPlaybackPrivacyChanged() = mediaServers.playbackPrivacyChanged()
     fun serverPlaybackPaused() = mediaServers.playbackPaused()
     fun serverPlaybackReportInterval(value: Int) = mediaServers.playbackReportInterval(value)
@@ -71,7 +88,7 @@ internal class MediaSources(
         server?.revoke(uri)
     }
 
-    private fun context(): Context? = host()?.applicationContext
+    private fun context(): Context? = application ?: host()?.applicationContext
     @Synchronized fun streams(): LocalStreamServer = server ?: LocalStreamServer().also { server = it }
 
     fun releasePhotoStream(uri: String) { if (uri.isNotEmpty()) { mediaServers.release(uri); usb.forgetStream(uri); server?.revoke(uri) } }
@@ -100,7 +117,7 @@ internal class MediaSources(
     }
     fun finishIsoPreflight(uri: String) { server?.finishIsoPreflight(uri) }
 
-    fun nextId(): Int = ids.incrementAndGet()
+    fun nextId(): Int = ids.incrementAndGet().also { id -> asking.get()?.let { asked[id] = it } }
     /** Main thread: may show the media permission request. path "" lists the storage volumes. */
     fun browseLocal(id: Int, path: String, subtitlesOnly: Boolean = false) = local.browse(id, path, subtitlesOnly)
     /** Main thread: requests legacy read access or opens settings, emitting local_access events. */
@@ -119,6 +136,7 @@ internal class MediaSources(
         if (!stopped) emit(0, JSONObject().put("source", "cloud").put("state", "accounts_changed").toString())
     }
     init {
+        if (application == null) current = this
         CloudAccountChanges.subscribe(cloudAccountChanged)
         DlnaClient.log = { if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestDlna", it) }
         SmbLanScan.log = { if (PlaybackPrivacy.diagnostics) { android.util.Log.i("QuestSmb", it); SmbTrail.shared.add(it) } }
@@ -667,6 +685,7 @@ internal class MediaSources(
     }
 
     fun sharePairedReads(url: String): Boolean = url.startsWith("http://127.0.0.1:") && streams().sharePairedReads(url)
+    fun reverseView(url: String): String? = server?.reverseView(url)
 
     /** The files beside an Insta360 recording: the other lens's, and the camera's preview. Null where the source
      * keeps no file names. Quick; what [InsvFolder] offers blocks. */
@@ -863,7 +882,7 @@ internal class MediaSources(
     }
 
     private fun run(source: String, block: () -> JSONObject): Int {
-        val id = ids.incrementAndGet()
+        val id = nextId()
         (if (source == "cloud") cloudNetwork else network).execute {
             val result = try { block().put("state", "ready") }
             catch (error: Throwable) { JSONObject().put("state", "error").put("error", error.message ?: error.javaClass.simpleName) }
@@ -874,6 +893,7 @@ internal class MediaSources(
 
     fun close() {
         stopped = true
+        if (current === this) current = null
         copies.close()
         webVideo.close()
         externalVideo.close()
@@ -884,5 +904,11 @@ internal class MediaSources(
         CloudLibrary.stopStreams()
         CloudWebDav.stop()
         server?.close(); server = null
+    }
+
+    companion object {
+        /** The player's own, while it runs. Accounts and drive tokens are refreshed in this process only. */
+        @Volatile var current: MediaSources? = null
+            private set
     }
 }

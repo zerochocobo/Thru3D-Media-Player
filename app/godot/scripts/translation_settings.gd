@@ -40,7 +40,6 @@ var opened := false
 var page := "home"
 var _next_refresh := 0
 var _shown := ""
-var _model_action := ""
 var notice := ""
 var _expanded := -1
 var _reset_armed := false
@@ -51,7 +50,7 @@ func _init(owner: Node3D) -> void:
 	menu = owner; home = Home.new(owner, self); form = Form.new(owner, self)
 
 func show_page(name: String) -> void:
-	page = name; notice = ""; _shown = ""; _model_action = ""; menu.scroll = 0.0; menu.choices.reset(); menu.refresh()
+	page = name; notice = ""; _shown = ""; menu.scroll = 0.0; menu.choices.reset(); menu.refresh()
 
 func open() -> void:
 	opened = true; page = "home"; notice = ""; _expanded = -1; _reset_armed = false
@@ -64,7 +63,7 @@ func back() -> bool:
 	_reset_armed = false
 	if page != "home":
 		var imported: bool = page == "form" and form.draft.has("imported")
-		if page == "model": home.leave_model()
+		if page == "source": home.leave_speech()
 		if page == "form": form.shut()
 		if imported:
 			form.drafts.erase(form.provider); form.draft = {}
@@ -78,20 +77,19 @@ func back() -> bool:
 ## Where the back button leads from the page shown.
 func _parent() -> String:
 	match page:
-		"settings", "source", "target", "model": return "home"
+		"settings", "source", "target": return "home"
 		"models": return "form"
 	return "settings"
 
 func leave() -> void:
 	if not opened: return
-	if page == "model": home.leave_model()
+	if page == "source": home.leave_speech()
 	finish_edit(); form.close()
 	opened = false; notice = ""
 
 func title() -> String:
-	if page == "model": return I18n.t(Home.Live.model_title(home.defaults()))
 	if page == "form": return Form.label(form.provider)
-	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "options": "Options", "source": "Original language", "target": "Translation"}.get(page, TITLE))
+	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "options": "Options", "source": "Speech language", "target": "Translation"}.get(page, TITLE))
 
 func _changed(stored: bool = true) -> void:
 	if not stored: notice = "Could not save the key"
@@ -99,7 +97,8 @@ func _changed(stored: bool = true) -> void:
 
 func rows() -> Array[Dictionary]:
 	if page == "home": return [] # Drawn as cards by the tool page.
-	if page in ["source", "target", "model"]: return home.choice_rows(page)
+	if page == "source": return [{"title": "", "speech": true, "enabled": false}] # Drawn by library_menu._draw_speech.
+	if page == "target": return home.choice_rows()
 	if page == "log": return _log_rows()
 	if page == "models": return form.model_rows()
 	if page == "file": return _file_rows()
@@ -231,7 +230,7 @@ func activate(row: Dictionary) -> bool:
 	var armed := _reset_armed
 	finish_edit(); _reset_armed = false
 	if row.has("subtitle_pick"):
-		if not home.pick(row.subtitle_pick): page = "home"; menu.scroll = 0.0
+		home.pick(str(row.subtitle_pick)); page = "home"; menu.scroll = 0.0
 	elif row.has("translation_model"):
 		form.pick(str(row.translation_model))
 	elif row.has("translation_log"):
@@ -354,16 +353,11 @@ func tick() -> void:
 			_next_refresh = Time.get_ticks_msec() + 800
 			if home.update(): menu.refresh()
 		return
-	if page in ["source", "model"]:
-		# A language pack or a model being fetched reports its progress in the choices.
+	if page == "source":
+		# A model being fetched shows its progress on its card.
 		if Time.get_ticks_msec() > _next_refresh and not menu.has_pointer_capture():
 			_next_refresh = Time.get_ticks_msec() + 800
-			var action := str(home.defaults().get("listening_model_action", ""))
-			# A finished download hands over: to the languages when one must be chosen, else to the tool.
-			if page == "model" and action in ["choose", "choose_moonshine"]: page = "source"; menu.scroll = 0.0
-			elif page == "model" and _model_action == "loading" and action.is_empty(): page = "home"; menu.scroll = 0.0
-			_model_action = action
-			var shown := page + str(home.choice_rows(page)) if page != "home" else ""
+			var shown := str(home.defaults().get("listening_speech", {}))
 			if shown != _shown: _shown = shown; menu.refresh()
 		return
 	form.tick()

@@ -94,6 +94,8 @@ const SubtitleStyle := preload("res://scripts/subtitle_style.gd")
 const SubtitleTiming := preload("res://scripts/file_subtitle_timing.gd")
 const NarrationSettings := preload("res://scripts/narration_settings.gd")
 const Listening := preload("res://scripts/live_interpretation.gd")
+const SpeechPicker := preload("res://scripts/modern_ui/speech_picker.gd")
+const DownloadCard := preload("res://scripts/modern_ui/download_card.gd")
 const AUDIO_CLOSE := 520
 const AUDIO_UP := 521
 const AUDIO_DOWN := 522
@@ -101,6 +103,8 @@ const AUDIO_ROW := 23000
 const NARRATION_RETRY := 525
 const NARRATION_PREVIEW := 526
 const NARRATION_CLONE_START := 527
+const SPEECH_OPEN := 6950
+const SPEECH_BACK := 6951
 const NARRATION_VOICES := 528
 const SUBTITLE_GENERATE := 529
 const SUBTITLE_TASK_CANCEL := 530
@@ -237,6 +241,7 @@ const FOCUS_SPAN := Vector3(0.3, 5.0, 0.05) # metres, the manual focus slider
 const FOCUS_DEFAULT := 1.5
 const STEREO_FOCUS_MODE := 630 # + off, automatic, manual
 const STEREO_SIZE := 633
+const AUTO_VERTICAL := 634
 const FOCUS_MODES := ["Off", "Auto", "Manual"]
 ## Settings is a popup above the bar like subtitles: its own tab, tile and close targets keep the
 ## bar's controls (100+) usable while it is open.
@@ -972,7 +977,9 @@ func _refresh_values() -> void:
 		return
 	if is_instance_valid(_interpolation_label):
 		_interpolation_label.text = _interpolation_caption()
-	if not redraws_wait and _adjustment in ["screen", "stereo_view"] and _settings_drawn != _settings_key():
+	# Taking over the automatic offset flips the toggle. Keep the slider captured until release.
+	var taking_over := _adjustment == "stereo_view" and not _adjust_hand.is_empty() and _adjust_target == ALIGNMENT_VERTICAL
+	if not redraws_wait and not taking_over and _adjustment in ["screen", "stereo_view"] and _settings_drawn != _settings_key():
 		_finish_adjustment()
 		if _adjustment == "stereo_view" and not _enabled("stereo_view"): _adjustment = ""
 		refresh()
@@ -1016,8 +1023,8 @@ func _refresh_values() -> void:
 		if bar and button.target in [104, 110, 112]:
 			button.node.get_child(1).material_override.albedo_color = button.foreground if button.enabled else MUTED
 		if bar and button.target == 102:
-			button.node.get_child(1).material_override.albedo_texture = Icons.texture("pause" if _pausable() else "play")
-			_tips[102] = I18n.t("Pause" if _pausable() else "Play")
+			button.node.get_child(1).material_override.albedo_texture = Icons.texture(_play_icon())
+			_tips[102] = _play_tip()
 		if bar and button.target == 109:
 			button.node.get_child(1).material_override.albedo_texture = Icons.texture(_sound_icon())
 			_style_sound(button)
@@ -1483,8 +1490,7 @@ func _draw_bar() -> void:
 	_glyph(111, "voice", Vector2(-0.3, row), 0.075, _enabled("audio"), I18n.t("Audio"))
 	if _cast_allowed("previous_video"): _glyph(101, "previous_video", Vector2(-0.13, row), 0.08, _enabled("previous_video"), I18n.t("Previous video"))
 	if _cast_allowed("play"):
-		_round(102, "pause" if _pausable() else "play", Vector2(0, row), 0.095, _enabled("play"), true,
-			I18n.t("Pause" if _pausable() else "Play"))
+		_round(102, _play_icon(), Vector2(0, row), 0.095, _enabled("play"), true, _play_tip())
 	if _cast_allowed("next_video"): _glyph(103, "next_video", Vector2(0.13, row), 0.08, _enabled("next_video"), I18n.t("Next video"))
 	var spatial := bool(_state.get("spatial_video", false))
 	if spatial: _close_depth_slider()
@@ -1821,7 +1827,7 @@ func _subtitle_detail_group() -> String:
 
 func _set_subtitle_detail(group: String) -> void:
 	if _subtitle_detail == "search" and group != "search": search_panel.close()
-	choices.reset()
+	choices.reset(); _speech_open = false
 	_subtitle_detail = group
 	if not group.is_empty(): _subtitle_last_detail = group
 
@@ -1857,11 +1863,18 @@ func _subtitle_groups() -> Array:
 		groups.append({"group": "appearance", "title": "Subtitle adjustments", "target": SUBTITLE_APPEARANCE, "enabled": adjustable})
 	return groups
 
+## The languages and their downloads take the place of the live-caption rows: opened from their row,
+## or by turning captions on without a model.
+var _speech_open := false
+func _speech_page() -> bool:
+	return _speech_open or _state.get("listening_speech", {}).get("needed", false)
+
 func _subtitle_controls() -> Array:
 	var group := _subtitle_detail_group()
 	var listening: bool = _state.get("listening_enabled", false)
 	var rows: Array = []
-	if group == "listening": return Listening.rows(_state)
+	if group == "listening":
+		return [{"speech_page": true}] if _speech_page() else Listening.rows(_state)
 	if group == "search": return [{"search": true}]
 	if group == "narration" and NarrationSettings.FEATURE_ENABLED:
 		var narration_rows := NarrationSettings.rows(_state)
@@ -1876,6 +1889,10 @@ func _subtitle_controls() -> Array:
 				if not language_field.is_empty(): row.language_field = language_field
 				row.field["switch"] = true; row.field.hint = "Subtitle narration"
 			rows.append(row)
+			if row.field.key == "narration_enabled":
+				# Without its model there is nothing to choose a voice for yet.
+				var needed := NarrationSettings.Models.missing(_state, [NarrationSettings.Models.READING])
+				if not needed.is_empty(): return rows + [{"download": needed[0]}]
 			if _narration_on() and row.field.key == clone_after and _state.get("narration_voice_kind", "preset") == "custom" and _state.get("narration_clone_supported", false): rows.append({"clone_actions": true})
 		return rows
 	if group != "appearance": return rows
@@ -2086,7 +2103,8 @@ func _draw_subtitles() -> void:
 		_subtitle_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_subtitle_status_label.width = 0.34 / _subtitle_status_label.pixel_size
 		_subtitle_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if str(_state.get("narration_status", "")) in ["model_missing", "model_error", "timeline_error", "speech_error"]:
+		# A missing model has its download beside the switch; trying again would not bring it.
+		if str(_state.get("narration_status", "")) in ["model_error", "timeline_error", "speech_error"]:
 			_glyph(NARRATION_RETRY, "refresh", Vector2(0.185, POPUP_BOTTOM + 0.042), 0.04, true, I18n.t("Retry"))
 	for child in get_children():
 		if child is Node3D and not before.has(child): child.set_meta("menu_capture_region", "subtitle_main")
@@ -2198,7 +2216,7 @@ func _draw_subtitle_details(rows: Array, groups: Array, top: float, height: floa
 	_block_rays(divider, Vector2(0.05, height), 0.0)
 
 ## Settings that share a line where both fit, by key: the first with the one after it.
-const SUBTITLE_PAIRS := {"listening_enabled": "listening_lead", "listening_source": "listening_target", "translation_style": "listening_translation_only",
+const SUBTITLE_PAIRS := {"listening_enabled": "listening_lead", "translation_style": "listening_translation_only",
 	"narration_enabled": "narration_hide_subtitles", "narration_language": "narration_line", "subtitle_eye": "subtitle_below_screen"}
 
 ## The rows of a subtitle tab for cards.flow, those that share a line next to each other.
@@ -2214,7 +2232,15 @@ func _subtitle_detail_lines(rows: Array) -> Array:
 	var lines := []; var placed := []
 	for row: Dictionary in source:
 		if row in placed: continue
-		if row.has("section"): lines.append([func(y: float) -> void: _group_header(row.section, row.title, false, y, row.icon, row.preview, 0.59, row.brief), 2])
+		if row.get("speech_page", false):
+			var speech: Dictionary = _state.get("listening_speech", {})
+			var tall := SpeechPicker.height(speech)
+			lines.append([func(y: float) -> void: cards.button(SPEECH_BACK, "", y); _speech_heading(), 1])
+			lines.append([func(y: float) -> void: SpeechPicker.draw(self, cards.left, cards.right, y + tall * 0.5, speech), 1, tall + 0.03])
+		elif row.has("download"):
+			lines.append([func(y: float) -> void: DownloadCard.draw(self, Rect2(cards.left, y - 0.05, cards.right - cards.left, 0.1), row.download, NarrationSettings.Models.KEY), 1, 0.12])
+		elif row.get("speech", false): lines.append([func(y: float) -> void: cards.link(SPEECH_OPEN, I18n.t(row.title), y, Listening.speech_label(_state)), 1])
+		elif row.has("section"): lines.append([func(y: float) -> void: _group_header(row.section, row.title, false, y, row.icon, row.preview, 0.59, row.brief), 2])
 		elif row.get("listening_detail", false): lines.append([_draw_listening_detail, 1, 0.050])
 		elif row.get("clone_actions", false):
 			var ready := not str(_state.get("narration_resolved_language", "")).is_empty()
@@ -2230,6 +2256,14 @@ func _subtitle_detail_lines(rows: Array) -> Array:
 			lines.append([_draw_subtitle_setting.bind(row), 2 if shared else 1])
 			if shared: lines.append([_draw_subtitle_setting.bind(other), 2]); placed.append(other)
 	return lines
+
+## The way back stands before the page's name, on one row.
+func _speech_heading() -> void:
+	var row: Dictionary = _buttons.back()
+	var label: Label3D = row.node.get_child(0)
+	label.text = I18n.t("Speech language"); label.position.x += 0.044; label.font = ui_bold_font()
+	_icon("previous", Vector3(-row.rect.size.x * 0.5 + cards.PAD + 0.010, 0, 0.004), 0.032, MUTED, row.node)
+	row["fixed_ink"] = true
 
 ## Running or finished, the full-film row itself says how far it is.
 func _subtitle_task_settled() -> bool:
@@ -2964,7 +2998,7 @@ func _bar_content_key() -> String:
 		_state.get("narration_voice_kind", "preset"), _state.get("narration_custom_voice", ""), _state.get("narration_personal_voices", []), _state.get("narration_voice_warning", ""), _state.get("narration_preview_status", ""), _state.get("narration_clone_state", {}).get("revision", 0)]) + _base_bar_key()
 
 func _base_bar_key() -> String:
-	return str([_state.get("listening_pack_action"), _state.get("listening_pack_code"), _state.get("listening_packs"), _state.get("listening_cast"), _state.get("listening_model"), _state.get("listening_model_available"), _state.get("listening_model_installed"), _state.get("listening_model_action"), _state.get("listening_model_progress")]) + str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_auto_start", "off"), _state.get("listening_translation_only", true), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("whisper_error", ""), _state.get("audio_session", 0), _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
+	return str([_state.get("narration_models"), _state.get("listening_speech"), _state.get("listening_model"), _state.get("listening_model_available")]) + str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_auto_start", "off"), _state.get("listening_translation_only", true), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("whisper_error", ""), _state.get("audio_session", 0), _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
 		_state.get("spatial_video", false), _state.get("portrait_requested", false), _state.get("subtitle_below_screen", false), _state.get("subtitle_below_available", false), _state.get("error", ""),
 		_state.get("subtitle_stereo", false), _state.get("subtitle_eye", 0), _state.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT),
 		_state.get("subtitle_backdrop", false),
@@ -3526,7 +3560,9 @@ func _picture_plugin_rows() -> Array:
 func _picture_perspective_switch(y: float) -> void:
 	var blocker := str(_state.get("picture_perspective_blocker", ""))
 	var reason := ""
-	if not _state.get("picture_quality_available", false):
+	if blocker == "compatible": # whatever else is in the way, this one stays
+		reason = I18n.t(PICTURE_ANIME4K_BLOCKERS.compatible)
+	elif not _state.get("picture_quality_available", false):
 		reason = I18n.t(PICTURE_QUALITY_BLOCKERS.get(str(_state.get("picture_quality_blocker", "")), PICTURE_QUALITY_BLOCKERS.source))
 	elif PICTURE_PERSPECTIVE_CONFLICTS.has(blocker):
 		reason = I18n.t("Turn off %s to use perspective correction.") % I18n.t(PICTURE_PERSPECTIVE_CONFLICTS[blocker])
@@ -3670,6 +3706,7 @@ func _settings_key() -> String:
 		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
+		_state.get("auto_vertical_available", false), _state.get("auto_vertical", false),
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("grip_stereo_axis", "stereo_size"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
 		_state.get("recenter_with_head", false), _state.get("insta360_steady_available", false), _state.get("insta360_steady", true),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
@@ -4149,6 +4186,11 @@ func _activate(target: int) -> void:
 			if group == _subtitle_detail_group() or not _subtitle_groups().any(func(item): return item.group == group and item.enabled): return
 			_set_subtitle_detail(group)
 			refresh(); return
+		if target in [SPEECH_OPEN, SPEECH_BACK]:
+			choices.reset()
+			_speech_open = target == SPEECH_OPEN
+			if not _speech_open: setting_requested.emit("listening_model", "dismiss")
+			refresh(); return
 		if target == SUBTITLE_FILES:
 			if not _has_other_subtitles(): return
 			_subtitle_files_open = not _subtitle_files_open
@@ -4435,6 +4477,13 @@ func _enabled(operation: String) -> bool:
 
 func _pausable() -> bool:
 	return _state.get("playing", false) and _state.get("playback_state", "") != "ended"
+
+## Standing still, the button points the way the film goes on.
+func _play_icon() -> String:
+	return "pause" if _pausable() else ("play_back" if _state.get("reversing", false) else "play")
+
+func _play_tip() -> String:
+	return I18n.t("Pause" if _pausable() else ("Reverse playback" if _state.get("reversing", false) else "Play"))
 
 func _caption(operation: String) -> String:
 	return I18n.t(_caption_text(operation))
@@ -5139,6 +5188,10 @@ func _draw_stereo_view() -> void:
 						_adjust_rows[STEREO_FOCUS].button.enabled = false
 						_adjust_rows[STEREO_FOCUS].button["hover_disabled"] = true
 						_tips[STEREO_FOCUS] = I18n.t(LOCKED_TIP), 1])
+		if _state.get("auto_vertical_available", false):
+			rows.append([func(y: float) -> void:
+				cards.toggle(AUTO_VERTICAL, AUTO_VERTICAL, I18n.t("Auto vertical alignment"), bool(_state.get("auto_vertical", false)), y)
+				_tips[AUTO_VERTICAL] = I18n.t("Reduce double images by automatically aligning the left and right views vertically."), 1])
 		var horizontal := StereoView.HORIZONTAL
 		if show_size: horizontal.z = StereoView.FINE_STEP
 		rows.append([func(y: float) -> void:
@@ -5154,7 +5207,8 @@ func _draw_stereo_view() -> void:
 	cards.segments(StereoView.MODES.size(), 0.57, 0.135)
 	for button in _buttons.slice(-StereoView.MODES.size()): _fit_caption(button, TEXT_BODY)
 	cards.open(-0.51, 0.51, SETTINGS_ROW)
-	var y: float = cards.flow(rows, top - SETTINGS_HEAD - SETTINGS_ROW * 0.5)
+	cards.pitch = cards.fit_pitch(rows, top - SETTINGS_HEAD - POPUP_BOTTOM - 0.025, SETTINGS_ROW)
+	var y: float = cards.flow(rows, top - SETTINGS_HEAD - cards.pitch * 0.5)
 	cards.close()
 	if not both: _label(I18n.t("Same view in both eyes"), Vector3(0, y + 0.01, 0.004), TEXT_AUX).modulate = MUTED
 	_refresh_adjustments()
@@ -5482,6 +5536,8 @@ func _activate_adjustment(target: int) -> void:
 			action_requested.emit("eyes")
 		elif target == ALIGNMENT_RESET:
 			adjustment_requested.emit("stereo_reset", true)
+		elif target == AUTO_VERTICAL and _state.get("auto_vertical_available", false):
+			setting_requested.emit("auto_vertical", not _state.get("auto_vertical", false))
 		elif target >= STEREO_FOCUS_MODE and target < STEREO_FOCUS_MODE + FOCUS_MODES.size():
 			setting_requested.emit("stereo_focus_mode", target - STEREO_FOCUS_MODE)
 		elif target == SPATIAL_DISPARITY and _state.get("spatial_video", false):

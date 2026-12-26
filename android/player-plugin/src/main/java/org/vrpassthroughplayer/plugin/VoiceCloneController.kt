@@ -299,7 +299,7 @@ internal class VoiceCloneController(private val context: ()->Context?,private va
         if(candidateId.isEmpty()){
             phase("encoding");drain()
             runtime.encoding({active(token)}) {
-                val model=NarrationAssets.prepare(app(),true){active(token)};checkActive(token)
+                val model=NarrationAssets.prepare(app(),true,{active(token)});checkActive(token)
                 VoiceEncoderClient(app()).use {client->encoder=client;client.encode(File(model,"moss_audio_tokenizer_encode.onnx"),File(dir,"prepared.wav"),File(dir,"codes.bin")){active(token)}};encoder=null
             }
             checkActive(token);candidateId="custom:"+UUID.randomUUID()

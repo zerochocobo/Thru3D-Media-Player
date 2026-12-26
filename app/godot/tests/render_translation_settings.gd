@@ -1,5 +1,6 @@
 extends SceneTree
 ## Desktop preview of Toolbox > Translation service and its log page.
+const Captions := preload("res://tests/render_live_interpretation.gd")
 const Menu := preload("res://scripts/modern_ui/library.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
@@ -49,7 +50,7 @@ func _render() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var errors := 0
 	var state := {"subtitle_task_mode": "translated", "listening_target": "zh-Hans", "listening_source": "ja",
-		"listening_model_available": true, "listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_offered": true, "listening_model_action": "",
+		"listening_model_available": true, "listening_model": "sensevoice", "listening_speech": Captions.speech("ja", "current", "missing"),
 		"subtitle_tasks": {"jobs": [
 		{"id": "a", "title": "深夜食堂 第一集.mkv", "state": "listening", "progress": 62, "speed": 8.5, "uri": "smb://nas/a.mkv", "language": "ja", "target": "zh-Hans"},
 		{"id": "b", "title": "旅行纪录片 京都的秋天 4K HDR.mp4", "state": "complete", "savable": true, "saved": "旅行纪录片.ja.srt", "uri": "file:///sdcard/b.mp4", "language": "ja", "target": "zh-Hans"},
@@ -64,13 +65,13 @@ func _render() -> void:
 		menu.translation_settings.open()
 		var form: RefCounted = menu.translation_settings.form
 		form.transport = func(_kind, _url): pass
-		for shot in ["home", "empty", "model", "confirm", "target", "settings", "default", "untested", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "logreply", "file"]:
+		for shot in ["home", "empty", "speech", "download", "target", "settings", "default", "untested", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "logreply", "file"]:
 			if shot == "home": state.subtitle_tasks = filled
 			if shot == "empty": state.subtitle_tasks = {"jobs": [], "adding": 0}
-			if shot == "model": menu._activate(menu.translation_settings.home.MODEL)
-			if shot == "confirm": state.merge({"listening_model": "moonshine", "listening_model_installed": false, "listening_model_files": false, "listening_model_action": "confirm"}, true)
+			if shot == "speech": menu._activate(menu.translation_settings.home.SOURCE)
+			if shot == "download": state.listening_speech = Captions.speech("ja", "loading", "missing")
 			if shot == "target":
-				state.merge({"listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_action": ""}, true)
+				state.listening_speech = Captions.speech("ja", "current", "missing")
 				menu.navigate_back(); menu._activate(menu.translation_settings.home.TARGET)
 			if shot == "settings": menu.navigate_back(); menu._activate(menu.translation_settings.home.SERVICE)
 			if shot == "default":

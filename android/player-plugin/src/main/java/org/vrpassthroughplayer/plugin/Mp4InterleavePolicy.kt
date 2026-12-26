@@ -65,6 +65,41 @@ internal object Mp4InterleavePolicy {
         result
     } catch (error: Exception) { fallback(error) }
 
+    /** US8Z8X66: a film confirmed as stored apart that keeps running out of data with the region cache too (a jump and a
+     * new request for every piece of sound). The map for reading it in playing order. Asked for only then, so every
+     * other file keeps the decision it had. Takes an index in front of the media, bytes no sample uses, and leaves out
+     * timecode, hint and metadata tracks; anything else it does not know in full is refused with an exception. */
+    fun starvedLayout(reader: Reader): Mp4PlaybackLayout {
+        val head = reader.read(0, HEAD_BYTES)
+        require(head.size >= 16 && type(head, 4) == "ftyp")
+        val ftyp = box(head, 0, head.size).let { head.copyOfRange(0, it.end) }
+        var offset = 0L; var moov: ByteArray? = null; var mediaStart = -1L; var mediaEnd = -1L; var boxes = 0
+        while (offset < reader.size) {
+            require(++boxes <= 32 && reader.size - offset >= 8)
+            val near = offset + 16 <= head.size
+            val window = if (near) head else reader.read(offset, minOf(16L, reader.size - offset).toInt())
+            val at = if (near) offset.toInt() else 0
+            // The header alone: the body need not be in the window.
+            val small = u32(window, at); val name = type(window, at + 4)
+            val header = if (small == 1L) 16 else 8
+            val size = when (small) { 0L -> reader.size - offset; 1L -> u64(window, at + 8); else -> small }
+            require(size >= header && size <= reader.size - offset)
+            when (name) {
+                "moov" -> {
+                    require(moov == null && size <= MAX_METADATA_BYTES)
+                    moov = if (offset + size <= head.size) head.copyOfRange(at, at + size.toInt()) else reader.read(offset, size.toInt())
+                }
+                "mdat" -> { require(mediaStart < 0); mediaStart = offset + header; mediaEnd = offset + size }
+                else -> require(name in setOf("ftyp", "free", "skip", "wide", "uuid"))
+            }
+            offset += size
+        }
+        val index = requireNotNull(moov); require(mediaStart > 0)
+        val decision = classify(index, reader.size)
+        require(decision.regionCache)
+        return playbackLayout(index, ftyp, mediaStart, mediaEnd, reader.size, exact = false)
+    }
+
     private data class Box(val type: String, val start: Int, val header: Int, val size: Long) {
         val data: Int get() = start + header
         val end: Int get() { require(size <= Int.MAX_VALUE - start); return start + size.toInt() }
@@ -72,9 +107,17 @@ internal object Mp4InterleavePolicy {
 
     /** Tail-moov, self-contained single AV pair only. Every mdat byte must be
      * accounted for; unsupported tables/tracks keep the established cache path. */
-    private fun playbackLayout(bytes: ByteArray, ftyp: ByteArray, mediaStart: Long, mediaEnd: Long, fileSize: Long): Mp4PlaybackLayout {
+    private fun playbackLayout(bytes: ByteArray, ftyp: ByteArray, mediaStart: Long, mediaEnd: Long, fileSize: Long,
+                               exact: Boolean = true): Mp4PlaybackLayout {
         val moov = box(bytes, 0, bytes.size)
-        val traks = children(bytes, moov).filter { it.type == "trak" }; require(traks.size == 2)
+        val all = children(bytes, moov).filter { it.type == "trak" }
+        // Nothing the player shows; their samples lie between the others and are left out with them.
+        val unused = if (exact) emptySet() else all.filter { trak ->
+            val hdlr = child(bytes, child(bytes, trak, "mdia"), "hdlr")
+            require(hdlr.size >= hdlr.header + 12)
+            type(bytes, hdlr.data + 8) in setOf("tmcd", "hint", "meta")
+        }.mapTo(HashSet()) { it.start }
+        val traks = all.filter { it.start !in unused }; require(traks.size == 2)
         val tracks = traks.map { track(bytes, it) ?: error("Unsupported track") }
         require(tracks.count { it.kind == "vide" } == 1 && tracks.count { it.kind == "soun" } == 1)
         data class Part(val track: Int, val index: Int, val span: AudioReadSpan, val time: Double, val samples: Int)
@@ -149,13 +192,19 @@ internal object Mp4InterleavePolicy {
             replacements[co.start] = atom("co64", java.nio.ByteBuffer.allocate(8 + groups.size * 8).putInt(0).putInt(groups.size).array())
         }
         val physical = parts.sortedBy { it.span.start }
-        require(physical.first().span.start == mediaStart && physical.last().span.end == mediaEnd)
-        for (i in 1 until physical.size) require(physical[i - 1].span.end == physical[i].span.start)
+        if (exact) {
+            require(physical.first().span.start == mediaStart && physical.last().span.end == mediaEnd)
+            for (i in 1 until physical.size) require(physical[i - 1].span.end == physical[i].span.start)
+        } else {
+            require(physical.first().span.start >= mediaStart && physical.last().span.end <= mediaEnd)
+            for (i in 1 until physical.size) require(physical[i - 1].span.end <= physical[i].span.start)
+        }
+        val mediaBytes = parts.sumOf { it.span.end - it.span.start }
         fun rewrite(parent: Box): ByteArray {
             replacements[parent.start]?.let { return it }
             if (parent.type !in setOf("moov", "trak", "mdia", "minf", "stbl")) return bytes.copyOfRange(parent.start, parent.end)
             val payload = java.io.ByteArrayOutputStream()
-            children(bytes, parent).forEach { payload.write(rewrite(it)) }
+            children(bytes, parent).forEach { if (it.start !in unused) payload.write(rewrite(it)) }
             return atom(parent.type, payload.toByteArray())
         }
         val patched = rewrite(moov)
@@ -175,7 +224,7 @@ internal object Mp4InterleavePolicy {
             Mp4PlaybackLayout.Chunk(at, part.span.start, part.span.end - part.span.start).also { at = Math.addExact(at, it.length) }
         }
         val mdat = java.nio.ByteBuffer.allocate(16).putInt(1).put("mdat".toByteArray(Charsets.US_ASCII))
-            .putLong(mediaEnd - mediaStart + 16).array()
+            .putLong(mediaBytes + 16).array()
         return Mp4PlaybackLayout(fileSize, ftyp + patched + mdat, chunks,
             parts.filter { tracks[it.track].kind == "soun" }.map { it.span }.sortedBy { it.start })
     }
@@ -364,12 +413,20 @@ internal object Mp4InterleavePolicy {
 
     /** Optional compatibility probe. The 5-second base adds time for a large index
      * (at 512 KiB/s), capped at 20 seconds and 8 MiB. Unsupported input falls back. */
-    fun inspectHttp(location: String, cancelled: () -> Boolean = { false }): Decision = try {
+    fun inspectHttp(location: String, cancelled: () -> Boolean = { false }): Decision =
+        try { inspect(httpReader(location, cancelled)) } catch (error: Exception) { fallback(error) }
+
+    /** The map, or where the file stopped being one this understands ("L123"): a line number, nothing of the file. */
+    fun starvedLayoutHttp(location: String, cancelled: () -> Boolean = { false }): Pair<Mp4PlaybackLayout?, String> =
+        try { starvedLayout(httpReader(location, cancelled)) to "" }
+        catch (error: Exception) { null to "L" + fallback(error).diagnostic.substringAfterLast(':') }
+
+    private fun httpReader(location: String, cancelled: () -> Boolean): Reader {
         val uri = URI(location)
         require(uri.scheme in setOf("http", "https") && uri.rawUserInfo == null)
         val started = System.nanoTime()
         var deadline = started + 5_000_000_000L
-        val reader = object : Reader {
+        return object : Reader {
             override var size = Long.MAX_VALUE
             var readBytes = 0; var requests = 0
             fun remainingMs(): Int {
@@ -410,6 +467,5 @@ internal object Mp4InterleavePolicy {
                 } finally { connection.disconnect() }
             }
         }
-        inspect(reader)
-    } catch (error: Exception) { fallback(error) }
+    }
 }

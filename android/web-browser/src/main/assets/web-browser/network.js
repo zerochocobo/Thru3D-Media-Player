@@ -440,11 +440,14 @@
       }
       if (type !== 'hls') return;
     }
-    const genericTs = !type && mime === 'video/mp2t';
-    if (genericTs || type === "segment" && !(state.tencent || state.mango || state.iqiyi || state.niconico || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion)) {
+    // kind() also labels extensionless segment-N and .m2ts as segments. Keep their
+    // TS receipts without allowing subtitle, key, audio or initialization requests.
+    const genericTs = mime === 'video/mp2t' && !/\.(?:aac|mp3|vtt|srt|key|cmfa)$/i.test(u.pathname);
+    if ((!type && genericTs) || type === "segment" && !(state.tencent || state.mango || state.iqiyi || state.niconico || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion)) {
       // Matching evidence only. A segment must never become a selectable file, carry
       // credentials or evict its playlist. Don't observe keys, subtitles or init maps.
-      if (!state.enabled || (!genericTs && !/\.(?:ts|m4s|cmfv)$/i.test(u.pathname)) ||
+      if (!state.enabled || /(?:^|[/_-])init(?:[-_.\d]|$)/i.test(u.pathname) ||
+          (!genericTs && !/\.(?:ts|m2ts|m4s|cmfv)$/i.test(u.pathname)) ||
           request?.state !== state || !request.sent || request.url !== d.url ||
           d.url.length > 2048 || request.original.length > 2048) return;
       const playlists = [...state.items.values()].filter(c => c.kind === 'hls');

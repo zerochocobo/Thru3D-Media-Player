@@ -76,6 +76,8 @@ const READ_SWITCH := 50091
 const SOUND_SWITCH := 50092
 const STYLE_BASE := 50093
 const PREVIEW := 50096
+const VOICE_DOWNLOAD := 50099
+const DownloadCard := preload("res://scripts/modern_ui/download_card.gd")
 const CLONE_BASE := 50180
 const WAND_BASE := 50190
 const CLONES := 5
@@ -533,6 +535,8 @@ func _draw_read() -> void:
 	var can: bool = reader.count > 0 and narration.supported()
 	var reading: bool = narration.on and not narration.audition
 	_audition_drawn = narration.audition
+	var lacking: Dictionary = narration.lacking()
+	if not lacking.is_empty() and narration.supported(): _draw_voice_download(lacking); return
 	_row_label("Read aloud", 0)
 	_choice(READ_SWITCH, "", _cell(0, 0), reading, can, "stop" if reading else "voice",
 		I18n.t("Stop reading aloud" if reading else "Read aloud"))
@@ -561,6 +565,21 @@ func _draw_read() -> void:
 	_row_label("Reading speed", row)
 	for i in narration.SPEEDS.size():
 		_choice(SPEED_BASE + i, str(narration.SPEEDS[i]), _cell(row, i), i == narration.speed)
+
+## The voice is a download: its row stands alone until it is here, drawn as the fonts' rows are.
+func _draw_voice_download(card: Dictionary) -> void:
+	var y := ROW_TOP + 0.01
+	var loading: bool = card.state == "loading"
+	_button(VOICE_DOWNLOAD, "", Vector2(0.0, y), Vector2(1.04, 0.15), true)
+	var node: Node3D = _buttons.back().node
+	var words := _label(_fit_title(str(card.title), "", 0.6, 20), Vector3(-0.47, 0.024, 0.004), 20, node)
+	var hint := _label(_fit_title(I18n.t(str(card.problem)) if card.state == "failed" else str(card.hint), "", 0.7, 15), Vector3(-0.47, -0.034, 0.004), 15, node)
+	for label: Label3D in [words, hint]: label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hint.modulate = UiTheme.color("danger") if card.state == "failed" else MUTED
+	var side := _label("%d%%" % int(card.percent) if loading else DownloadCard.megabytes(int(card.bytes)), Vector3(0.37, 0, 0.004), 16, node)
+	side.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; side.modulate = MUTED
+	_icon({"loading": "close", "failed": "refresh"}.get(card.state, "download"), Vector3(0.42, 0, 0.004), 0.045, MUTED if loading else ACCENT, node)
+	_tips[VOICE_DOWNLOAD] = I18n.t("Cancel" if loading else "Download")
 
 ## The fonts for the open book's language: the system's, then free ones fetched when first chosen.
 func _draw_fonts() -> void:
@@ -654,6 +673,7 @@ func _setting(target: int) -> bool:
 	elif target >= FONT_BASE and target < FONT_BASE + 12:
 		var ids: Array = [""] + reader.fonts.fonts_for(reader.variant()).map(func(item): return str(item.slug))
 		if target - FONT_BASE < ids.size(): reader.set_font_choice(str(ids[target - FONT_BASE]))
+	elif target == VOICE_DOWNLOAD: reader.narration.models.choose("stop" if reader.narration.lacking().get("state") == "loading" else "narration")
 	elif target == READ_SWITCH: reader.set_reading_aloud(not reader.narration.on)
 	elif target >= VOICE_BASE and target < VOICE_BASE + 8:
 		var voices: Array = Narration.VOICES[reader.narration.language()]
@@ -817,6 +837,7 @@ func _activate(target: int) -> void:
 		SETTINGS: open("settings")
 		NIGHT: reader.set_night(not reader.night()); refresh()
 		READ:
+			if not reader.narration.lacking().is_empty(): section = "read"; open("settings"); return
 			reader.set_reading_aloud(not reader.narration.on)
 			# Started from the ring, the ring makes way for the page being read.
 			if reader.narration.on: dismiss()

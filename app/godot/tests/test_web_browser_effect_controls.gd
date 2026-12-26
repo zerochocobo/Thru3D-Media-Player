@@ -78,10 +78,10 @@ func fixture(low:bool)->void:
 	check(slot_for(capture,footer.busy_ring).is_empty(),"The shader-clock busy ring keeps animating independently of parked HD textures")
 	verify_hd(capture,footer,"normal")
 	host._activate(footer.CHROME);footer.sync(1126)
-	check(footer.hand_lock_ring!=null,"Hidden frame adds the hand lock")
+	check(footer.hand_lock_ring!=null,"Hidden frame keeps the hand lock")
 	verify_hd(capture,footer,"hidden frame with hand lock")
 	host._activate(footer.CHROME);footer.sync(1127)
-	check(footer.hand_lock_ring==null,"Showing the frame removes the hand lock")
+	check(footer.hand_lock_ring!=null,"Showing the frame keeps the hand lock")
 	var mesh_changes:=[0]
 	footer.fill.mesh.changed.connect(func():mesh_changes[0]+=1)
 	for frame in 10:footer.sync(1200+frame)
@@ -97,7 +97,7 @@ func fixture(low:bool)->void:
 	check(not footer.visible and not footer._buttons.any(func(b):return b.target==footer.STRENGTH),"Hiding the controls closes the strength popup")
 	check(host.depth.enabled==enabled and is_equal_approx(host.depth.strength,strength),"Auto-close keeps the effect and preferred strength")
 	footer.observe_ray("right",origin,direction,true,2000);footer.observe_ray("right",origin,direction,true,2125);capture.update()
-	check(footer.visible and footer._buttons.filter(func(b):return b.target>0).size()==7 and not footer._buttons.any(func(b):return b.target==footer.STRENGTH),"Returning to the page reveals the seven browser icons alongside the shared footer")
+	check(footer.visible and footer._buttons.filter(func(b):return b.target>0).size()==8 and not footer._buttons.any(func(b):return b.target==footer.STRENGTH),"Returning to the page reveals the eight browser icons alongside the shared footer")
 	# Reopening the rail must not toggle an already enabled effect off.
 	var depth:Dictionary=footer._buttons.filter(func(b):return b.target==footer.DEPTH)[0]
 	var ray:Vector3=depth.node.global_position+footer.global_basis.z.normalized()*.2

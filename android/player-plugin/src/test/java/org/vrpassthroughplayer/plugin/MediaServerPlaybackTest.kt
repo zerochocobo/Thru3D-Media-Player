@@ -45,6 +45,20 @@ class MediaServerPlaybackTest {
         }
     }
 
+    @Test fun aViewingInTheSystemWindowNeverSilencesTheImmersivePlayer() {
+        val sent = CopyOnWriteArrayList<Sent>()
+        MediaServerPlaybackReporter({ true }, send = { a, p, b -> sent += Sent(a, p, b) }).use { reporter ->
+            val a = account()
+            reporter.observe("5000", a, context, state(1000)); reporter.awaitIdle(); reporter.stop("5000"); reporter.awaitIdle()
+            val window = reporter.nextToken()
+            reporter.observe(window, a, context, state(2000)); reporter.awaitIdle()
+            reporter.observe(window, a, context, state(4300)); reporter.stop(window); reporter.awaitIdle()
+            assertEquals(43000000L, sent.last().body.getLong("PositionTicks"))
+            reporter.observe("6000", a, context, state(4400)); reporter.awaitIdle()
+            assertEquals(listOf("Sessions/Playing", "Sessions/Playing/Stopped", "Sessions/Playing", "Sessions/Playing/Stopped", "Sessions/Playing"), sent.map { it.path })
+        }
+    }
+
     @Test fun jellyfinUsesItsOwnBodiesAndUnknownTracksAreNeverGuessed() {
         val sent = CopyOnWriteArrayList<Sent>()
         MediaServerPlaybackReporter({ true }, send = { a, p, b -> sent += Sent(a, p, b) }).use { reporter ->

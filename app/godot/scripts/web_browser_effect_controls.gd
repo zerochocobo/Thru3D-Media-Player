@@ -124,11 +124,7 @@ func _state() -> Array:
 		host.picture_settings, host.depth_settings, host.browser.picture_quality, host.depth.enabled, host.depth.matte,
 		host.depth.error, _matte_caption(), host.selecting, host.is_focused(), host.is_video_focused(), host.locating_video(),
 		host.video_missing(), host.browser.keyboard_visible(host.window_id), host.browser.hand_locked,
-		host.browser.eyes_point, boosted, strength_open, I18n.language]
-
-## Offered once the frame is hidden; a locked page keeps it so a controller can always unlock.
-## Where the eyes point, a glance at the page is a pointer on it, so the lock is always in the bar.
-func hand_lock_shown() -> bool: return host != null and (host.chrome_hidden() or host.browser.hand_locked or host.browser.eyes_point)
+		boosted, strength_open, I18n.language]
 
 func set_hand_lock_progress(value: float) -> void:
 	if not is_instance_valid(hand_lock_ring): return
@@ -184,8 +180,7 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 	_update_highlights()
 
 func reveal_bounds() -> Rect2:
-	var bounds := Rect2(-0.455,-0.065,1.06,0.13)
-	if hand_lock_shown(): bounds = bounds.grow_side(SIDE_LEFT,0.15)
+	var bounds := Rect2(-0.605,-0.065,1.21,0.13)
 	if not global_footer: return bounds
 	# Derive the width from shared controls, including disabled scene actions.
 	for button in _buttons: bounds = bounds.merge(button.rect)
@@ -238,15 +233,16 @@ func _draw() -> void:
 			busy_ring.set_meta("menu_eye_buffer",true) # shader-clock animation stays live
 			busy_ring.visible=depth_preparing()
 			_tips[DEPTH]=_depth_tip()
-	if hand_lock_shown():
-		var hands_locked: bool = host.browser.hand_locked
-		_button(HAND_LOCK,"",Vector2(-0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
-		_mark_on()
-		_tips[HAND_LOCK] = I18n.t("Unlock hand gestures" if hands_locked else "Lock hand gestures")
-		hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,0.128)
-		hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
-		hand_lock_ring.set_meta("menu_eye_buffer",true) # fills every frame while held
-		hand_lock_ring.visible = false
+	# Always in the bar: while it came only with the frame hidden, users watching a page's video took
+	# it for missing (2026-12-26).
+	var hands_locked: bool = host.browser.hand_locked
+	_button(HAND_LOCK,"",Vector2(-0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
+	_mark_on()
+	_tips[HAND_LOCK] = I18n.t("Unlock hand gestures" if hands_locked else "Lock hand gestures")
+	hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,0.128)
+	hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
+	hand_lock_ring.set_meta("menu_eye_buffer",true) # fills every frame while held
+	hand_lock_ring.visible = false
 	if not host.depth.error.is_empty():
 		var issue := _label(I18n.t(host.depth.error), Vector3(0,0.095,0.006), 14)
 		issue.modulate = UiTheme.color("browser_error")

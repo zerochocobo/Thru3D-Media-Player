@@ -45,6 +45,13 @@ func _run() -> void:
 			check(menu._info.get_aabb().size.y < 0.75, "Wrapped error fits the panel: " + language + code)
 			var image := viewport.get_texture().get_image()
 			check(image.save_png(output.path_join(language + "-" + code + ".png")) == OK, "Error preview saved")
+		# The longest reasons: an address to write to, and a drive's own number.
+		for long_reason in [{"reason": "insv_unsupported", "code": "MPV_LOCAL_SOURCE_FAILED"}, {"reason": "cloud_refused", "code": "MPV_FRAME_PIPELINE_FAILED", "cloud": {"provider_code": "990043"}}]:
+			state = {"title": "VID_20261226_00_001.insv", "error": I18n.t(Errors.message(long_reason))}
+			menu.show_playback_error()
+			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+			check(menu._info.text.ends_with(state.error) and menu._info.get_aabb().size.y < 0.75, "Long reason fits the panel: " + language + long_reason.reason)
+			check(viewport.get_texture().get_image().save_png(output.path_join(language + "-" + long_reason.reason + ".png")) == OK, "Long reason preview saved")
 		for phase in Loading.PHASES:
 			state = {"has_video": true, "title": "电影.mkv", "loading_caption": Loading.caption({"remote": true, "phase": phase, "elapsed_ms": 20000, "bytes_per_second": 8200000})}
 			menu.section = 0; menu.refresh()

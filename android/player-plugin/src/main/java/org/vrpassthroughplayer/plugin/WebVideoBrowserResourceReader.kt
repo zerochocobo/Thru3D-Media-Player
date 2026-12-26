@@ -1,14 +1,51 @@
 package org.vrpassthroughplayer.plugin
 
+import java.net.HttpURLConnection
 import java.net.URI
 
 /** Bounded media inspection shared by the resolver and the desktop capture probe. */
 internal object WebVideoBrowserResourceReader {
+    // Some origins reject an end past EOF instead of clipping it. Only on a 416,
+    // use the same size probe and maximum range as the subsequent file reader.
+    private fun openPrefix(uri: URI, headers: Map<String, String>, http: RemoteMediaHttp,
+        check: () -> Unit): HttpURLConnection {
+        try {
+            return http.open(uri, "bytes=0-${SphericalVideoMetadata.PREFIX_LIMIT - 1}", headers)
+        } catch (error: MediaServerFailure) {
+            if (error.httpStatus != 416) throw error
+        }
+        check()
+        val probe = http.open(uri, "bytes=0-0", headers)
+        val total: Long
+        val finalUri: URI
+        val etag: String?
+        try {
+            require(probe.responseCode == 206)
+            total = Regex("bytes 0-0/([1-9][0-9]*)").matchEntire(probe.getHeaderField("Content-Range").orEmpty())
+                ?.groupValues?.get(1)?.toLongOrNull() ?: error("Invalid file size")
+            finalUri = probe.url.toURI()
+            etag = probe.getHeaderField("ETag")?.takeUnless { it.startsWith("W/") }
+        } finally { http.release(probe) }
+        check()
+        val end = minOf(total, 1024L * 1024) - 1
+        val retry = http.open(uri, "bytes=0-$end", headers)
+        try {
+            require(retry.responseCode == 206 && retry.url.toURI() == finalUri)
+            require(retry.getHeaderField("Content-Range") == "bytes 0-$end/$total")
+            require(retry.contentLengthLong == -1L || retry.contentLengthLong == end + 1)
+            require(etag == null || retry.getHeaderField("ETag") == etag)
+            return retry
+        } catch (error: Throwable) {
+            http.release(retry)
+            throw error
+        }
+    }
+
     fun read(uri: URI, headers: Map<String, String>, prefix: Boolean, http: RemoteMediaHttp,
         check: () -> Unit): Pair<URI, ByteArray> {
         check()
         val limit = SphericalVideoMetadata.PREFIX_LIMIT
-        val connection = http.open(uri, if (prefix) "bytes=0-${limit - 1}" else "", headers)
+        val connection = if (prefix) openPrefix(uri, headers, http, check) else http.open(uri, "", headers)
         try {
             connection.readTimeout = 5000
             if (connection.responseCode == 206) require(connection.getHeaderField("Content-Range").orEmpty().startsWith("bytes 0-"))
@@ -36,7 +73,8 @@ internal object WebVideoBrowserResourceReader {
                 require(match != null && match.groupValues[1].toLong() + 1 == bytes.size.toLong() && match.groupValues[2].toLong() == bytes.size.toLong())
             }
             val finalUri = connection.url.toURI()
-            val inspected = if (prefix && bytes.size >= 16 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" && WebVideoContainer.parse(bytes) == null) {
+            val padding = if (prefix) WebVideoMp4Header.padding(bytes) else 0
+            val inspected = if (prefix && bytes.size - padding >= 16 && String(bytes, padding + 4, 4, Charsets.US_ASCII) == "ftyp" && WebVideoContainer.parse(bytes) == null) {
                 val total = if (connection.responseCode == 206) Regex("bytes 0-[0-9]+/([0-9]+)")
                     .matchEntire(connection.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull() ?: -1L
                     else connection.contentLengthLong

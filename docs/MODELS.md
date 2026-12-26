@@ -69,13 +69,13 @@ The global inference-size choice is 256/320/384/512 (default 320), using the ver
 
 ## Subtitle narration
 
-Normal Debug and Release builds require the separate, version-matched INT8 bundle in `third_party/narration/model.json`: 11 size/SHA-256-pinned files, including data for 12 Chinese/English/Japanese voice presets. Supply it with `tools/environment/Prepare-NarrationModels.ps1 -SourceDirectory <bundle>` or `THRU3D_NARRATION_MODEL_SOURCE`; verified files persist under ignored `models/narration/<manifest-id>/`. Missing/corrupt files stop the build; no weights, preset codes or reference recordings are distributed in this Git source.
+The Android player downloads the INT8 narration pack on demand. `third_party/narration/model.json` describes the 11 files, including data for the 12 voice presets. The download catalog is `app/godot/i18n/narration_packs.json`.
 
 Runtime notices and model metadata do not grant rights to excluded voice inputs. The independent commercial-source audit of reference recordings remains unresolved. Build enablement and this source release are not copyright clearance for those recordings. Narration supports text subtitles; it does not imply bitmap-subtitle OCR or translation.
 
 ### Custom voices in 0.12.2
 
-The separate `third_party/narration/clone_model.json` pins two reference-encoder files. Prepare them with `tools/environment/Prepare-VoiceCloneModels.ps1 -SourceDirectory <bundle>` or `THRU3D_NARRATION_CLONE_SOURCE`; storage is the ignored `models/narration/<clone-id>/`. Normal builds require both the existing 11-file narration bundle and this two-file encoder bundle. No missing-input fallback disables the feature silently.
+The voice-cloning reference encoder is a separate download. `third_party/narration/clone_model.json` pins its two files. The player checks the downloaded files before loading them.
 
 The UI supports 19 text languages; the 12 preset voice origins are unchanged. Custom voice creation requires a suitable caller-provided audio reference and saves reference audio, codes and metadata in persistent app-private storage. None of these personal inputs/voices are published here, and runtime source/metadata do not confer rights to a person's voice or reference recording.
 
@@ -91,7 +91,7 @@ Two external PP-OCRv6 Small files are pinned in `third_party/comic-ocr/model.jso
 
 ## Live subtitle recognition
 
-Normal Debug and Release builds include Moonshine Tiny Streaming English and Japanese (16 files). Users can download Mandarin, German, Spanish or Arabic individually, or install SenseVoice for its five languages. No ASR payload is committed. See [live subtitle preparation, privacy and limits](LIVE_SUBTITLES.md).
+The Android player downloads Moonshine packs for English, Japanese, Mandarin, German, Spanish and Arabic as needed. SenseVoice is a separate download. See [live subtitles](LIVE_SUBTITLES.md).
 
 0.14.1 requires a third, pinned auxiliary manga detector alongside the original two OCR files; the runtime does not use the compared manga recognizer. See [comic preparation and reading dictionary](COMIC_READING.md). No new weight or private sample is published.
 
@@ -192,3 +192,7 @@ Motion-aware interpolation is enabled by default for CPU and GPU matting. The ne
 Whole-photo conversion runs locally with the regular photo pipeline. Enhanced portrait conversion uses a separate [Microsoft DAViD Depth Base model](../third_party/player-licenses/david.txt) in addition to the eight prepared runtime files. Conversion runs on the headset. The downloader asks for confirmation before fetching the model and can resume a partial transfer.
 
 Supply `david-base-ae3fc2900b52.mnn` in `user://portrait_models/` or configure your own mirrors for the `/models/` path in [portrait_model.gd](../app/godot/scripts/portrait_model.gd). The expected file is 114,637,484 bytes with SHA-256 `ae3fc2900b5227cd2b26110bf5ca8013988cde9a6ab0a8553e8caefe76abd832`. The public build hides the enhanced option until a file or a mirror is available. Both conversion modes support `.splat` export.
+
+## Hosting optional model downloads
+
+The source distribution leaves the download lists empty. Configure your own authorized mirrors in `app/godot/scripts/scene_import/scene_gallery.gd` before testing network installation. The catalogs under `app/godot/i18n/` describe the required file sizes and checksums. Use `listening_packs.json` for Moonshine, `narration_packs.json` for narration and voice cloning, and `panorama_models.json` for 360° photo depth. The two panorama graphs in the reference inventory are downloaded at runtime on Android. Keep them out of the APK. Downloads can resume and reuse verified files.

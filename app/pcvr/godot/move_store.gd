@@ -20,7 +20,7 @@ func _physical(path: String) -> String:
 		return path
 	if path.get_slice("/",0)!=source.get_slice("/",0) and str(account.host).count("/")==0: return ""
 	if not Sources.safe_path(path): return ""
-	return "//"+str(account.host)+"/"+path
+	return "//"+Sources.place_of(account)+"/"+path
 
 func run(a: Dictionary,q: Dictionary,allowed: Callable) -> Dictionary:
 	storage = ClassDB.instantiate("PcvrStorage")

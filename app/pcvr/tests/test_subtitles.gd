@@ -192,12 +192,29 @@ func run() -> void:
 	check(video.sources.subtitle_storage_bytes(true)==0 and await open(film),"Cleared and opened at once")
 	check(video.subtitle_search.state.files.is_empty(),"Deleted subtitles are not listed %d"%video.subtitle_search.state.files.size())
 	await drive_film(sample)
+	await far_off(sample.get_base_dir().path_join("pcvr-timed.mkv"))
 	video.close_video()
 	app.queue_free()
 	await process_frame
 	await process_frame
 	print("PCVR_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)
+
+## Lines inside the film, one every two seconds, moved a minute earlier and back, then later.
+func far_off(film: String) -> void:
+	check(video.open_library(video.sources.video_uri(film),film.get_file(),{},true) and await until(func(): return video._frame_ready and video.local_uri.ends_with("pcvr-timed.mkv")),"Open the timed film")
+	check(video.set_subtitle_track(int(video.subtitle_tracks()[0].id)),"Choose its own lines")
+	var says := func() -> bool:
+		var place: float = (video._desktop_clock_ms if video._desktop_clock_ms>=0 else video._drawn_pts)/1000.0-video.subtitle_delay
+		return video.caption.visible and video.caption.text=="line %d"%(int(place)/2*2)
+	check(await until(says),"In time")
+	for seconds in [-60.0,-12.5,0.0,4.0]:
+		var asked := Time.get_ticks_msec()
+		check(video.set_subtitle_delay(seconds) and video.subtitle_delay==seconds and await until(says),"Moved by %s: %s at %d"%[seconds,video.caption.text,video._drawn_pts])
+		print("PCVR_FAR delay=",seconds," shown_ms=",Time.get_ticks_msec()-asked," text=",video.caption.text," at=",video._drawn_pts)
+	check(video.set_subtitle_delay(-60.0) and await until(says),"A minute earlier once more")
+	video.seek_absolute(20000,"exact")
+	check(await until(func(): return video.control.in_flight==0 and video._drawn_pts>=20000 and says.call()),"And after a jump: %s at %d"%[video.caption.text,video._drawn_pts])
 
 ## A found subtitle goes up to the folder of a drive's film.
 func drive_film(sample: String) -> void:

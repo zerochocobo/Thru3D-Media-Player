@@ -392,6 +392,17 @@ func active() -> bool:""")
             text, count = re.subn(r'^const ' + key + r' := ".*"$', 'const ' + key + ' := "' + label + '"', text, flags=re.M)
             if count != 1:
                 raise ValueError("Expected one backend label: " + key)
+    # Playing backwards has a decoder of its own on the headsets (native/mpv/reverse) and none here yet:
+    # no button that always rests, no key that does nothing.
+    if name == "scripts/controller_bindings.gd":
+        text = change(text, '\t\tentry("reverse_hold", "Hold for reverse playback", "video", HANDS.map(func(hand): return bind(hand, "stick_down", MODIFIERS)), true),\n', "")
+        text = change(text, 'for id in ["speed_hold", "reverse_hold"]:', 'for id in ["speed_hold"]:')
+    if name == "scripts/modern_ui/quick_actions.gd":
+        text = change(text, '"video.space_lock", "video.reverse"]\n## Results', '"video.space_lock"]\n## Results')
+        text = change(text, 'const ALWAYS := ["video.reverse"]', 'const ALWAYS := []')
+    if name == "scripts/modern_ui/preferences.gd":
+        text = change(text, '\t"video.reverse": ["play_back", "Reverse playback"],\n', "")
+        text = change(text, '[["Playback", 5], ["This video", 3]', '[["Playback", 4], ["This video", 3]')
     if name == "scripts/vr_passthrough_view.gd":
         # A paused film's texture stays as it is here: there is no decoder slot to hold on to.
         text = change(text, 'and not video._binding.ticket.is_empty()', 'and (video.has_method("pc_eye_light") or not video._binding.ticket.is_empty())')
@@ -414,6 +425,7 @@ func active() -> bool:""")
         text = change(text, key, key + '\n\tif current.has("pc_media") and not current.get("start_page",false): return bool(current.pc_media) or not current.get("native_supported",false) or Sites.beta_replaces_legacy_url(str(current.get("url","")))')
         text = change(text, 'var replaces_legacy: bool = not sports_target(current).is_empty()',
                       'var replaces_legacy: bool = (current.has("pc_media") and not current.get("native_supported",false)) or not sports_target(current).is_empty()')
+        text = change(text, 'preload("res://scripts/web_browser_extensions_panel.gd").new(self)', 'preload("res://pcvr/extensions_panel.gd").new(self)')
     if name == "scripts/web_browser_library_panel.gd":
         text = change(text, 'if not FileAccess.file_exists(path): return null\n\tvar image := Image.load_from_file(path)',
                       'var image: Image = menu().platform.pc_web.bookmark_image(path)')
@@ -548,18 +560,12 @@ func active() -> bool:""")
     if name == "scripts/i18n.gd":
         text = change(text, 'return {} if id == "en" else _read("ui/%s.json" % id)',
                       'return preload("res://pcvr/locale.gd").merge(id, {} if id == "en" else _read("ui/%s.json" % id))')
-    if name == "scripts/live_interpretation.gd":
-        # One per cent of the model is 2.4 MB: say what has arrived, and when nothing has yet.
-        text = change(text, '"%d%%   ·   %s" % [maxi(0, int(state.get("listening_model_progress",0))), I18n.t("Cancel")]',
-                      '"%s   ·   %s" % [state.get("listening_model_note","%d%%" % maxi(0, int(state.get("listening_model_progress",0)))), I18n.t("Cancel")]')
     if name == "scripts/player_menu.gd":
         # The eye shader straightens the picture here, after whatever else drew it: nothing to lock.
         text = change(text,'Turn it off in Plugins first.") if _perspective_on() else ""',
                       'Turn it off in Plugins first.") if false else ""')
         text = change(text,'and not _perspective_on() and _state.get("picture_interpolation", false)',
                       'and _state.get("picture_interpolation", false)')
-        # The panel is drawn anew for each step of that note, not for whole per cents only.
-        text = change(text, '_state.get("listening_model_progress")', '_state.get("listening_model_progress"), _state.get("listening_model_note")')
     if name == "scripts/translation_settings.gd":
         text = change(text, """step.call("3. Copy the file into the headset's Download folder, then import")""",
                       """step.call("3. Copy the file to Downloads, then import it")""")
@@ -779,6 +785,9 @@ static func owned(path: String, verify := false) -> bool:
 		if job.get("prefetch", false): return {"uncached":true,"info":info}
 		pc_large = preload("res://pcvr/photo_codec.gd").fit(path,pc_bytes,1024 if job.get("pc_thumbnail_only",false) else 16384)
 		if not pc_large: return {"error": "Image too large"}''')
+        # The shared player waits for the final look only where the plugin converts. PC decides in photo.gd.
+        text = change(text,'(_portrait_switching or _requires_depth(index, _metadata) or ',
+                      '(_portrait_switching or _requires_depth(index, _metadata) or (has_method("_pc_waits") and call("_pc_waits")) or ')
         # A spatial photo's relief: the answer comes from photo_splat.gd.
         for before in ('platform,"prepare_photo_scene_depth"','platform,"cancel_photo_scene_depth"','platform.prepare_photo_scene_depth(','platform.cancel_photo_scene_depth('):
             text = change(text,before,before.replace("platform",'get("splat")',1))

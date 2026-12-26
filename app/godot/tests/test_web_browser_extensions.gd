@@ -64,7 +64,7 @@ func run() -> void:
 	poll(browser)
 	var host: Node3D = browser.windows[1]; host.set_process(false)
 	host.refresh()
-	check(find(host, Extensions.TOOL).is_empty(), "A browser that reports no extensions (the PC version) has no button for them")
+	check(find(host, Extensions.TOOL).is_empty(), "A browser that reports no extensions has no button for them")
 
 	# Nothing added yet: the button leads to the store.
 	platform.browser.extensions = {"ready": true, "items": [], "ask": {}}

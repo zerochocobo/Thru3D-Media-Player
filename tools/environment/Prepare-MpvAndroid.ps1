@@ -42,6 +42,7 @@ if ($Candidate -eq 'SourceFrame') {
         $sourceManifest.mediacodec_framerate_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0012-ffmpeg-mediacodec-frame-rate.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.mediacodec_mvhevc_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0015-ffmpeg-mediacodec-mvhevc.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.mediacodec_drain_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0016-ffmpeg-mediacodec-drain.patch')).Hash.ToLowerInvariant() -or
+        $sourceManifest.display_order_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0017-ffmpeg-mov-display-order.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.open_http_status_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0008-mpv-open-http-status.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.hls_loopback_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0011-mpv-hls-loopback-rebase.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.audio_layout_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0013-mpv-audio-layout.patch')).Hash.ToLowerInvariant() -or

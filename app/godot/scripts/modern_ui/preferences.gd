@@ -18,6 +18,7 @@ const ACTIONS := {
 	"video.skip_forward": ["forward", "Seek forward"],
 	"video.frame_back": ["frame_back", "Previous frame"],
 	"video.frame_forward": ["frame_forward", "Next frame"],
+	"video.reverse": ["play_back", "Reverse playback"],
 	"video.bookmarks": ["bookmark", "Bookmarks"],
 	"video.favorite": ["star", "Favorites"],
 	"video.disc": ["disc", "Disc titles"],
@@ -41,7 +42,7 @@ const ACTIONS := {
 	"video.screenshot": ["camera", "Take screenshot"],
 	"video.record": ["record", "Record video"],
 }
-const GROUPS := [["Playback", 7], ["Audio and subtitles", 6], ["Picture", 6], ["View and capture", 7]]
+const GROUPS := [["Playback", 5], ["This video", 3], ["Audio and subtitles", 6], ["Picture", 6], ["View and capture", 7]]
 ## The image bar has the same eight places. The first two are the photo layout's: its icon and name, or
 ## its icon and the button for the next group or the way back. The other six are the user's.
 const DEFAULT_PHOTO_BAR := ["photo.music", "photo.puzzle", "photo.recenter", "photo.favorite", "photo.rotate_right", "photo.save"]

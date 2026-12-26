@@ -83,6 +83,7 @@ func check_persistence(video: Node, path: String) -> void:
 	menu.free()
 	for modern in [false, true]:
 		check_immersive_mirror(main, video, modern)
+		check_auto_vertical(main, video, modern)
 	# Backgrounding can happen while the trigger is held, before a release event.
 	video.open_local("file:///background_LR_180.mp4", "background_LR_180.mp4")
 	video.set_stereo_alignment("stereo_horizontal", 1.25)
@@ -259,6 +260,60 @@ func check_size(video: Node, layer: RefCounted, origin: Node3D) -> void:
 	video.view_camera = null
 	video.set_stereo_focus(original_focus)
 	head.free()
+
+func check_auto_vertical(main: Node, video: Node, modern: bool) -> void:
+	var menu := preload("res://scripts/modern_ui/player.gd").new() if modern else Menu.new()
+	if modern: menu.ui_prefs.layout = "modern"
+	root.add_child(menu)
+	menu.set_process(false)
+	menu.state_provider = main._menu_state
+	menu.setting_requested.connect(main._on_player_setting)
+	menu.adjustment_requested.connect(main._on_playback_adjustment)
+	menu.adjustment_committed.connect(main._save_playback_adjustments)
+	menu.visible = true
+	menu.section = 1
+	menu._adjustment = "stereo_view"
+	var name := "alignment_%s_LR_180.mp4" % modern
+	video.open_local("file:///" + name, name)
+	video.set_stereo_focus_mode(2)
+	video.set_stereo_alignment("stereo_vertical", 0.2)
+	video.commit_stereo_view()
+	menu.refresh()
+	var buttons: Array = menu._buttons.filter(func(b): return b.target == Menu.AUTO_VERTICAL)
+	check(buttons.size() == 1 and not video.auto_vertical, "Default off with one stereo switch")
+	var last_y: float = menu._adjust_rows[Menu.ALIGNMENT_VERTICAL].knob.position.y
+	check(last_y - menu.cards.pitch * 0.5 >= Menu.POPUP_BOTTOM + 0.015, "Full bottom row fits inside the manual focus panel with a margin")
+	if buttons.size() == 1:
+		var node: Node3D = buttons[0].node
+		var origin := node.global_position + node.global_basis.z
+		var direction := -node.global_basis.z
+		menu.press_pointer("right", origin, direction, true)
+		menu.release_pointer("right", origin, direction, true)
+		check(video.auto_vertical and video.stereo_focus_mode == 2, "Ray toggles automatic alignment independently of focus")
+		video._alignment_probe = video.VR180Alignment.new()
+		for i in 4: video._alignment_probe.observe(4.4)
+		menu.refresh()
+		check(menu._adjust_rows[Menu.ALIGNMENT_VERTICAL].label.text == "+0.55%", "Show effective offset while automatic")
+		video.set_stereo_size(3)
+		video.commit_stereo_view()
+		video.close_video()
+		video.open_local("file:///different_LR_180.mp4", "different_LR_180.mp4")
+		check(not video.auto_vertical and video.shown_stereo_vertical() == 0, "A new film gets no measurements or settings from the previous film")
+		video.open_local("file:///" + name, name)
+		check(video.auto_vertical and is_equal_approx(video.shown_stereo_vertical(), 0.2), "Opening again remembers only the switch and manual setting")
+		video.set_auto_vertical(false)
+		check(is_equal_approx(video.shown_stereo_vertical(), 0.2), "Turning off restores the manual adjustment")
+		video.set_auto_vertical(true)
+		menu.refresh()
+		drag_alignment(menu, "stereo_vertical", 0.4)
+		check(not video.auto_vertical and is_equal_approx(video.stereo_vertical, -1.0), "Manual drag takes over")
+	for projection in [0, 2, 3]:
+		video.geometry = projection
+		menu.refresh()
+		check(not menu._buttons.any(func(b): return b.target == Menu.AUTO_VERTICAL), "Only native equirectangular VR180 offers automatic vertical alignment")
+	video.set_stereo_focus_mode(0)
+	video.close_video()
+	menu.free()
 
 func check_immersive_mirror(main: Node, video: Node, modern: bool) -> void:
 	var menu := preload("res://scripts/modern_ui/player.gd").new() if modern else Menu.new()

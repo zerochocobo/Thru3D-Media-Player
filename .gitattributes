@@ -15,3 +15,6 @@ app/godot/input/*.txt -text
 
 # Empty context lines in this hash-pinned unified diff carry a required space.
 native/mpv/patches/0001-quest-source-frame.patch whitespace=-blank-at-eol
+native/mpv/patches/0006-mpv-layer-cadence.patch whitespace=-blank-at-eol
+native/mpv/patches/0016-ffmpeg-mediacodec-drain.patch whitespace=-blank-at-eol,-blank-at-eof
+native/mpv/patches/0017-ffmpeg-mov-display-order.patch whitespace=-blank-at-eol

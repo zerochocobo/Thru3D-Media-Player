@@ -48,6 +48,8 @@ func run() -> void:
 			menu._subtitle_section = menu.SUBTITLE_COLORS if mode.begins_with("appearance-pgs") else (menu.SUBTITLE_PLACEMENT if mode == "appearance-immersive" else menu.SUBTITLE_COMMON)
 			menu._set_subtitle_detail("" if mode in ["collapsed", "files"] else ("narration" if mode == "language" or mode.begins_with("narration") else ("appearance" if mode.begins_with("appearance") else "listening"))); menu.refresh()
 			if mode == "language": menu.choices.opened = "narration_language"; menu.refresh()
+			if mode == "appearance-offset":
+				check(menu.find_children("*", "Label3D", true, false).any(func(label): return label.is_visible_in_tree() and label.text == I18n.t("Subtitle sync")), "Sync title fits next to the reset column " + language)
 			for entry in menu._buttons:
 				# Text-only targets (the footer status entry) carry no caption label.
 				if not entry.node.is_visible_in_tree() or entry.node.get_child_count() == 0 or not entry.node.get_child(0) is Label3D: continue

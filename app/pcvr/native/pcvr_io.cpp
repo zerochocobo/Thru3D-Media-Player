@@ -672,9 +672,16 @@ struct PcvrReader::Impl {
         if (code >= 400) {
             wchar_t word[64]{};
             DWORD room = sizeof(word);
-            const bool given = WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CUSTOM, L"X-Thru3D-Upstream-Reason", word, &room, nullptr) &&
-                    wcsspn(word, L"abcdefghijklmnopqrstuvwxyz_") == wcslen(word);
-            refusal = given ? String(word) : String();
+            const auto header = [&](const wchar_t *name, const wchar_t *letters) {
+                room = sizeof(word);
+                return WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CUSTOM, name, word, &room, nullptr) && *word && wcsspn(word, letters) == wcslen(word);
+            };
+            const wchar_t *plain = L"abcdefghijklmnopqrstuvwxyz_";
+            refusal = header(L"X-Thru3D-Upstream-Reason", plain) ? String(word) : String();
+            // The drive answered the request for an address with a number of its own: the only thing that says why.
+            if (refusal.is_empty() && header(L"X-Thru3D-Read-Step", plain) && String(word) == "link" &&
+                    header(L"X-Thru3D-Read-Error", plain) && String(word) == "provider" &&
+                    header(L"X-Thru3D-Provider-Code", L"-0123456789") && wcslen(word) <= 13) refusal = String("cloud_refused:") + String(word);
         }
         if (code == 206) {
             if (!WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_RANGE, nullptr, text, &bytes, nullptr) ||

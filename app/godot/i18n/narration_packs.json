@@ -1,0 +1,74 @@
+{
+  "narration": {
+    "file": "moss-narration-445112bbb539.zip",
+    "bytes": 142951280,
+    "sha256": "445112bbb5394fc2f35b46291c089a6212636794d7f1bc83df6777e68abe65f3",
+    "directory": "moss-nano-int8-recovery-20261018",
+    "files": {
+      "MOSS-Audio-Tokenizer-Nano-ONNX/codec_browser_onnx_meta.json": {
+        "bytes": 17036,
+        "sha256": "3e291c883bb7d11ff2fe8e964e3e495519760358859f35c951254c7741592731"
+      },
+      "MOSS-Audio-Tokenizer-Nano-ONNX/moss_audio_tokenizer_decode_step.onnx": {
+        "bytes": 727295,
+        "sha256": "1bf4a5c25ba50eb2ebeb4b40a31e83fefbfdbcae47502de7887993071f8a0018"
+      },
+      "MOSS-Audio-Tokenizer-Nano-ONNX/shared_weights.data": {
+        "bytes": 12508160,
+        "sha256": "08bcba5da4efbbf9b9dd0392a25f3f5191f3eb0a0e0b509ec61665932ca9f447"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/browser_poc_manifest.json": {
+        "bytes": 503354,
+        "sha256": "097d80e993dc29f0bae427590b4f77084a161cb578b50d82c29f455d5faa9eee"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/moss_tts_decode_step.onnx": {
+        "bytes": 899028,
+        "sha256": "a57df9e580c94c01ebcf8b35c7ac873bcd2f88e5a134027c13be0fbd12d9c64e"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/moss_tts_local_fixed_sampled_frame.onnx": {
+        "bytes": 744562,
+        "sha256": "bca016629805ee3f94c0496be2ac87b1fc0c602afa0ad4a56c4fe8858bf0e706"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/moss_tts_prefill.onnx": {
+        "bytes": 893508,
+        "sha256": "79b238b87442d2f219f863a5b8b7010e2f1b9a254a4b36d038ec6ba7f4025de4"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/shared_weights.data": {
+        "bytes": 171104256,
+        "sha256": "0a9f2924ee3d43ffea5876642312be7f5d66b0afcc4c4e2e04d2018163860394"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/tokenizer.model": {
+        "bytes": 470897,
+        "sha256": "c353ee1479b536bf414c1b247f5542b6607fb8ae91320e5af1781fee200fddff"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/tts_browser_onnx_meta.json": {
+        "bytes": 4487,
+        "sha256": "3edf25232dcd0af3d061c837e9a968a39e2f8592e06777d740503c4f2244f95c"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/moss_tts_local_fallback.onnx": {
+        "bytes": 695069,
+        "sha256": "4fe288f294d190ddec7e8ead78979f584731c2d49b4a31f4933ea98326844f6f"
+      },
+      "MOSS-TTS-Nano-100M-ONNX/moss_tts_extend.onnx": {
+        "bytes": 743245,
+        "sha256": "069213055be23b13cf7eea645bcb6f19ce8350b5e348e9df1906da58676f9ea4"
+      }
+    }
+  },
+  "clone": {
+    "file": "moss-clone-df014bf938c9.zip",
+    "bytes": 41475713,
+    "sha256": "df014bf938c98aa4c601ee0fa2bd7521fc3c397cb13c838f6e8d97f711240f81",
+    "directory": "moss-nano-reference-ceff0d0749bf",
+    "files": {
+      "moss_audio_tokenizer_encode.onnx": {
+        "bytes": 815775,
+        "sha256": "eadea4a645abdcf98714c7aead122ee2ce7da6e080f9f80b977cd1ca8e19473a"
+      },
+      "moss_audio_tokenizer_encode.data": {
+        "bytes": 44507136,
+        "sha256": "aa751265b2bab2887eac224484546b194875aa7494b607115439b3dc6b228a2c"
+      }
+    }
+  }
+}

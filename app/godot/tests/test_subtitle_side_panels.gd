@@ -111,6 +111,8 @@ func check_appearance() -> void:
 	check(menu._subtitle_section == Player.SUBTITLE_COMMON, "Open companion controls")
 	var delay := field(menu, "secondary_subtitle_delay", "slider")
 	check(menu.choices.targets[delay].subtitle_key == "secondary" and menu.choices.sliders[delay].label.text == "-1.5 s", "Companion retains its own sync key and time")
+	var secondary: Dictionary = menu.choices.sliders[delay]
+	check(is_equal_approx(secondary.reset.node.position.y, secondary.node.position.y) and secondary.nudges[1].rect.end.x <= secondary.reset.rect.position.x, "Companion reset stays on the same row to the right of plus")
 	check(tap(menu, field(menu, "subtitle_encoding", "open")) and menu.choices.opened == "subtitle_encoding", "External encoding opens")
 	check(tap(menu, Player.SUBTITLE_COLORS) and menu.choices.opened.is_empty(), "Changing section dismisses the encoding list")
 	check(tap(menu, Player.SUBTITLE_CLOSE) and tap(menu, 110) and menu._subtitle_section == Player.SUBTITLE_COLORS, "The same movie remembers the section")
@@ -239,7 +241,7 @@ func run() -> void:
 	for page in ["listening", "subtitles", "placement", "listening"]:
 		library.close_settings_page(); library._choose(library.rows.filter(func(row): return row.get("settings_page") == page)[0])
 		check(library.settings_page == page and changes.is_empty(), "Opening a page changes no setting")
-		check(library.rows.any(func(row): return row.get("key") == "listening_source") == (page == "listening"), "Listening defaults have their own page")
+		check(library.rows.any(func(row): return row.get("settings_page") == "speech") == (page == "listening"), "Listening defaults have their own page")
 		check(library.rows.any(func(row): return row.get("key") == "subtitle_size") == (page == "subtitles"), "Appearance defaults sit with the languages")
 		check(library.rows.any(func(row): return row.get("key") == "subtitle_eye") == (page == "placement"), "Stereo defaults sit with the placement")
 		check(library.rows.any(func(row): return row.get("key") == "subtitle_distance") == (page == "placement"), "VR defaults sit with the placement")

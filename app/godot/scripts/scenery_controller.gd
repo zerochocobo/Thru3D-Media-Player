@@ -85,7 +85,6 @@ func setup(owner: Node, target: Node3D, first_run := false) -> void:
 	app.recent_menu.background_picker_cancelled.connect(_picker_cancelled)
 	app.recent_menu.scene_file_selected.connect(_scene_file_selected)
 	app.recent_menu.scene_picker_cancelled.connect(_picker_cancelled)
-	app.recent_menu.model_file_chosen.connect(offer_model)
 	for mode in library.visible_modes():
 		var background: Node=_background(mode.id)
 		var section: String=mode.section
@@ -353,7 +352,7 @@ func snapshot(mode: String) -> Dictionary:
 		if state.attic_style != "":
 			state["attic_world"] = preload("res://environments/magic_cottage/vistas/conditions.gd").options(app.settings,state.attic_style)
 		state["attic_lift"] = roundi(app._attic_lift()*100.)
-		state["attic_lift_max"] = roundi(preload("res://environments/magic_cottage/workshop.gd").LIFT_MAX*100.)
+		state["attic_lift_max"] = roundi(preload("res://environments/magic_cottage/seat.gd").LIFT_MAX*100.)
 		state["screen_edit_locked"] = app.screen_edit_lock.locked()
 	if state.has("cabin") or state.has("attic_lift"):
 		state["seat_forward"] = app._seat_forward_cm

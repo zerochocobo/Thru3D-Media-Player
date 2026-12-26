@@ -30,6 +30,7 @@ def inputs():
              'native/mpv/patches/mediacodec-framerate-manifest.json',
              'native/mpv/patches/mediacodec-mvhevc-manifest.json',
              'native/mpv/patches/mediacodec-drain-manifest.json',
+             'native/mpv/patches/display-order-manifest.json',
              'native/mpv/patches/0008-mpv-open-http-status.patch',
              'native/mpv/patches/0011-mpv-hls-loopback-rebase.patch',
              'native/mpv/patches/0013-mpv-audio-layout.patch',

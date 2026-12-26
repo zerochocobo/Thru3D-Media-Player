@@ -302,6 +302,27 @@ class LocalLibraryTest {
         assertTrue(latest.length() >= 3)
     }
 
+    @Test fun aChosenFolderIsScannedEvenWithNomediaInIt() {
+        file("A/.nomedia"); file("A/B/one.jpg"); file("A/B/C/two.png"); file("A/top.jpg")
+        file("A/Private/.nomedia"); file("A/Private/secret.jpg"); file("A/Private/Deep/hidden.jpg")
+        fun names(vararg folders: String) = LocalLibraryScanner(LocalLibraryData.EMPTY).scan(folders.map(::path)).items.map { it.basename }.sorted()
+        assertEquals(listOf("one.jpg", "two.png"), names("A/B"))
+        // The folder the user picked is read; a marked folder further down still is not.
+        assertEquals(listOf("one.jpg", "top.jpg", "two.png"), names("A"))
+        // Folders picked themselves stay in when one above them is picked too, each file once.
+        assertEquals(listOf("hidden.jpg", "one.jpg", "secret.jpg", "top.jpg", "two.png"), names("A", "A/B", "A/Private", "A/Private/Deep"))
+        assertEquals(listOf("hidden.jpg", "one.jpg", "top.jpg", "two.png"), names("A", "A/Private/Deep"))
+    }
+
+    @Test fun aChosenFolderAnEarlierVersionSkippedIsReadAgain() {
+        file("A/.nomedia"); file("A/B/one.jpg")
+        val skipped = LocalLibraryData.EMPTY.copy(built = 1, locations = listOf(LocalLocation(path("A"), "ok", 1)))
+        assertEquals(1, LocalLibraryChanges.check(skipped).added)
+        val scanned = LocalLibraryScanner(skipped).scan(listOf(path("A")))
+        assertEquals(listOf("one.jpg"), scanned.items.map { it.basename })
+        assertEquals(0, LocalLibraryChanges.check(scanned).total)
+    }
+
     @Test fun picturesMusicAndBooksHaveLibrariesAlbumsAndLatestRows() {
         file("Pictures/Trip/beach.jpg"); file("Pictures/Trip/hill.jpg"); file("Pictures/Cats/tom.png")
         file("Music/Blue/01 Intro.mp3"); file("Music/Blue/02 Song.mp3"); file("Music/Red/a.flac")

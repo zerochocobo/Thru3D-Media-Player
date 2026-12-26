@@ -476,7 +476,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
         webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget, sources::recoveredDisc,
-        sources::streamRefusal, sources::streamJumped, sources::discImage, sources::insvFolder, sources::sharePairedReads)
+        sources::streamRefusal, sources::streamJumped, sources::discImage, sources::insvFolder, sources::sharePairedReads, sources::reverseView)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -730,17 +730,19 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun prepare_panorama_3d(id: Int, strength: Double): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true,panorama=true)
     /** False when neither GPU runtime works, so no 3D button that can only fail. Probing the GPU
      * runtimes takes a moment: answered off the render thread, true until known. */
-    @Volatile private var panoramaGpu: Boolean? = null
+    @Volatile private var panoramaGpu: String? = null
     private val panoramaProbe = java.util.concurrent.atomic.AtomicBoolean()
-    @UsedByGodot fun panorama_3d_supported(): Boolean {
+    @UsedByGodot fun panorama_3d_supported(): Boolean = panoramaBackend()?.isNotEmpty() ?: true
+    /** Which graph of the model this headset downloads: "opencl" or "vulkan", empty until known. */
+    @UsedByGodot fun panorama_3d_backend(): String = panoramaBackend().orEmpty()
+    private fun panoramaBackend(): String? {
         panoramaGpu?.let { return it }
-        if (panoramaProbe.compareAndSet(false, true)) Thread({
-            panoramaGpu = DepthNative.unavailable == null && runCatching { DepthNative.panoramaSupported() }.getOrDefault(false)
-        }, "QuestPanoramaProbe").start()
-        return true
+        if (panoramaProbe.compareAndSet(false, true)) Thread({ panoramaGpu = PanoramaModel.backend }, "QuestPanoramaProbe").start()
+        return null
     }
     /** The first panorama conversion since install compiles the model's GPU programs: the menu says it takes longer. */
-    @UsedByGodot fun panorama_3d_cold(): Boolean = activity?.applicationContext?.let { PhotoDepthRuntime.panoramaColdKnown(it) } == true
+    @UsedByGodot fun panorama_3d_cold(): Boolean = panoramaBackend() != null &&
+        activity?.applicationContext?.let { PhotoDepthRuntime.panoramaColdKnown(it) } == true
     /** A flat picture's first 2D to 3D conversion on this install compiles its model first. */
     @UsedByGodot fun photo_3d_cold(): Boolean = activity?.applicationContext?.let { PhotoDepthRuntime.coldKnown(it) } == true
     @UsedByGodot fun prepare_photo_3d(id: Int, strength: Double): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true)
@@ -1413,6 +1415,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_mpv_playing(id: Int, playing: Boolean) { if (!closed.get()) mpv.setPlaying(id, playing) }
     /** The paused video's next frame, decoded on from the one shown (no seek). False: nothing was started. */
     @UsedByGodot fun step_mpv_frame(id: Int): Boolean = !closed.get() && mpv.stepFrame(id)
+    /** 1: play the film backwards from [positionMs] (-1: the picture on show); 2: pause or go on; 3: from another position. */
+    @UsedByGodot fun mpv_reverse(id: Int, command: Int, positionMs: Int, playing: Boolean): Boolean = !closed.get() && mpv.reverse(id, command, positionMs, playing)
+    @UsedByGodot fun mpv_reverse_state(id: Int): IntArray = if (closed.get()) IntArray(0) else mpv.reverseState(id)
     @UsedByGodot fun set_mpv_listening(id: Int,json: String): Boolean = !closed.get() && mpv.setListening(id,json)
     @UsedByGodot fun discard_listening_cache(id: Int): Boolean = !closed.get() && mpv.discardListeningCache(id)
     @UsedByGodot fun get_mpv_listening(id: Int): String = if(closed.get()) "{}" else mpv.listeningStatus(id)
@@ -1422,6 +1427,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::listeningInput,sources::retainListeningAudio,sources::subtitleTarget) }
     @UsedByGodot fun listening_model_directory(): String =
         activity?.filesDir?.let { ListeningModels.directory(it).absolutePath }.orEmpty()
+    /** Where Godot puts the reading voice's downloads (narration_models.gd), beside the saved voices. */
+    @UsedByGodot fun narration_model_directory(): String =
+        activity?.filesDir?.let { java.io.File(it, "narration").absolutePath }.orEmpty()
     @UsedByGodot fun subtitle_tasks_request(json: String): Boolean = !closed.get() && runCatching {
         val request=JSONObject(json)
         if(request.optString("operation")=="enqueue") {

@@ -52,6 +52,9 @@ func choose(menu: Node3D, key: String, value: Variant) -> bool:
 		var field: Dictionary = menu.choices.targets[target]
 		if field.key == key and field.kind == "choose" and field.value == value: return tap(menu, target)
 	return false
+## The languages are on a page of their own behind their row.
+func choose_language(menu: Node3D, value: String) -> bool:
+	return (menu._speech_page() or tap(menu, menu.SPEECH_OPEN)) and choose(menu, "listening_source", value)
 func _initialize() -> void: run.call_deferred()
 func run() -> void:
 	check(Listening.status_label("source_busy") == "Source connection limit reached. Try again shortly.", "CDN connection limit has a distinct status")
@@ -216,7 +219,7 @@ func run() -> void:
 	client.failed.clear(); client.entries = []; item.target = saved_target; item.report = saved_report
 	check(Listening.rows({"listening_available": false}).is_empty(), "Unsupported playback has no listening controls")
 	var rows := Listening.rows({"listening_available": true, "listening_enabled": true})
-	check(rows.size() == 6 and rows.all(func(row): return not str(row.field.key).begins_with("narration")), "Live preferences without narration")
+	check(rows.size() == 6 and rows.all(func(row): return row.get("speech", false) or not str(row.field.key).begins_with("narration")), "Live preferences without narration")
 	var menu := Menu.new()
 	menu.state_provider = func():
 		var state := {"has_video": true, "title": "Video", "duration_ms": 240000, "subtitle_options": [], "subtitle_track": 0}
@@ -233,7 +236,8 @@ func run() -> void:
 	check(controls.any(func(row): return row.get("field", {}).get("key", "") == "subtitle_line"), "Listening exposes the shared subtitle line control")
 	check(choose(menu, "subtitle_line", 2) and video.subtitle_line == 2, "Ray selects original-only line through shared control")
 	menu._activate(menu.SUBTITLE_LISTENING)
-	check(choose(menu, "listening_source", "ja") and item.source == "ja", "Ray source selection commits")
+	check(choose_language(menu, "ja") and item.source == "ja" and menu._speech_page(), "Ray source selection commits")
+	tap(menu, menu.SPEECH_BACK); menu.refresh()
 	menu.refresh()
 	check(choose(menu, "listening_target", "") and item.target == "", "Ray selects original only")
 	menu.refresh()

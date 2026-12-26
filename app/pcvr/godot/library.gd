@@ -57,7 +57,58 @@ func mask_passwords() -> void:
 		if visible: refresh()
 
 func _picker_sections() -> Array:
+	if extension_picker_mode: return [Section.LOCAL]
 	return super._picker_sections() if platform and platform.has_method("fetch_caption") else [Section.LOCAL]
+
+## An unpacked browser extension: its folder is the thing to pick, so folders are all that is listed.
+const EXTENSION_PICKER_SCOPE := "extension-picker:last-location"
+var extension_picker_mode := false
+
+func pick_extension() -> void:
+	if not _file_browsing_plain(): return
+	_capture_file_picker_context()
+	voice_picker_mode = true
+	scene_picker_mode = true
+	extension_picker_mode = true
+	_local_stack.clear()
+	_open_picker_location(EXTENSION_PICKER_SCOPE)
+	section = Section.LOCAL
+	_start_file_picker()
+
+## Back on the page. The browser asks there before it adds anything.
+func _finish_extension_picker(path := "") -> void:
+	if not path.is_empty(): _remember_picker_location(EXTENSION_PICKER_SCOPE)
+	_restore_audio_import_context()
+	status = ""
+	web_browser.open()
+	if path.is_empty(): web_browser.toggle_overlay("extensions")
+	else: platform.web_browser_command(JSON.stringify({"action":"extension_folder","path":path,"window":web_browser.focused_window}))
+
+func finish_voice_picker(uri: String = "", title: String = "", bytes: int = -1) -> void:
+	if extension_picker_mode: _finish_extension_picker()
+	else: super(uri,title,bytes)
+
+func _restore_audio_import_context() -> void:
+	extension_picker_mode = false
+	super()
+
+func _header_title() -> String:
+	return I18n.t("Choose the extension's folder") if extension_picker_mode and not archives.browsing else super()
+
+static func _extension_folder(entry: Variant) -> bool:
+	return entry is Dictionary and not entry.get("volume",false) and FileAccess.file_exists(str(entry.get("id","")).path_join("manifest.json"))
+
+func _entry_rows(entries: Array) -> Array:
+	var made := super(entries)
+	if not extension_picker_mode: return made
+	made = made.filter(func(row): return row.get("folder",false))
+	for row in made:
+		if _extension_folder(row.container): row.icon = "puzzle"
+	return made
+
+func _choose(row: Dictionary) -> void:
+	if extension_picker_mode and _extension_folder(row.get("container")): _finish_extension_picker(str(row.container.id))
+	else: super(row)
 
 func _experience_browse_mode() -> bool:
 	return super._experience_browse_mode() and not film_picker_mode

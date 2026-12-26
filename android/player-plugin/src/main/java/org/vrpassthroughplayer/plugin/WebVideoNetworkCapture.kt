@@ -5,6 +5,9 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import org.w3c.dom.Element
 
 /** Resolve only the resources already associated with the selected browser video. No site
@@ -15,7 +18,7 @@ internal class WebVideoNetworkCapture(
 ) {
     private class Resource(val uri: URI, val kind: String, val headers: Map<String, String>,
                            val original: String = uri.toString())
-    private class HlsFailure(val reason: String) : Exception()
+    private class ProbeFailure(val reason: String) : Exception()
     private class Probed(val resource: Resource, val info: WebVideoContainer.Info, val format: JSONObject)
     private val resources = LinkedHashMap<URI, Resource>()
     private val bodies = HashMap<URI, Pair<URI, ByteArray>>()
@@ -34,7 +37,7 @@ internal class WebVideoNetworkCapture(
     var refusal = ""; private set
     private fun refused(tag: String): JSONObject? { refusal = tag.take(80); return null }
     internal fun cause(error: Throwable): String = when (error) {
-        is HlsFailure -> error.reason
+        is ProbeFailure -> error.reason
         is MediaServerFailure -> if (error.httpStatus > 0) "http_${error.httpStatus}" else "transport_${error.code.take(24)}"
         is InterruptedException -> "interrupted"
         else -> {
@@ -463,13 +466,16 @@ internal class WebVideoNetworkCapture(
         val files = resources.values.filter { it.kind == "file" && (direct == null || direct == it.uri) }
         if (files.isEmpty()) return refused(if (direct == null) "no_candidate" else "no_file")
         if (files.size > 8) return refused("files/${files.size}")
-        var firstProbeFailure = ""
-        val probes = files.mapNotNull { resource ->
+        val compareFiles = page.site == "browser" && boundPair == null && direct == null && files.size == 2 &&
+            media.optBoolean("blob") && media.optBoolean("rendered_blob_files") && !media.optBoolean("server")
+        val outcomes = MutableList(files.size) { "ok" }
+        val probes = files.mapIndexedNotNull { index, resource ->
             runCatching {
-                probe(resource, media, allowAv1 = page.site == "twitch", allowMultipleMp4aTracks = page.site == "archive")
+                probe(resource, media, allowAv1 = page.site == "twitch",
+                    allowMultipleMp4aTracks = page.site == "archive" || compareFiles, compareFiles = compareFiles)
             }.getOrElse { error ->
-                if (exactFile && (error is MediaServerFailure || error is InterruptedException)) throw error
-                if (firstProbeFailure.isEmpty()) firstProbeFailure = cause(error)
+                if (error is InterruptedException || exactFile && error is MediaServerFailure) throw error
+                outcomes[index] = cause(error)
                 null
             }
         }
@@ -482,6 +488,21 @@ internal class WebVideoNetworkCapture(
             return info(media, listOf(video.format, audio.format))
         }
         val muxed = probes.filter { it.info.video != "none" && it.info.audio != "none" }
+        // Two complete movies, e.g. a short preview alongside the feature. Both
+        // must parse. Never infer a pair, or pick the survivor of a failed probe.
+        if (compareFiles && muxed.size == 2) {
+            val duration = media.optDouble("duration")
+            val width = media.optInt("width")
+            val height = media.optInt("height")
+            val match = muxed.singleOrNull {
+                duration.isFinite() && duration > 0 && width > 0 && height > 0 &&
+                    it.info.displayWidth == width && it.info.height == height &&
+                    kotlin.math.abs(it.info.duration - duration) <= maxOf(.1, duration * .0001)
+            }
+            if (match != null && muxed.none { it !== match && durationMatches(it.info.duration, duration) })
+                return info(media, listOf(match.format))
+            return refused("files_unbound/2")
+        }
         if (muxed.size == 1 && (direct != null || files.size == 1)) return info(media, listOf(muxed.single().format))
         // An exact progressive file can be genuinely video-only. Never extend
         // this exception to an unbound MSE or separate audio/video representation.
@@ -494,7 +515,10 @@ internal class WebVideoNetworkCapture(
         }
         // Only pair whole representations with a site-supplied common content identity.
         // Same host/time proximity alone is insufficient (ads and preload commonly overlap).
-        if (probes.isEmpty()) return refused("probe/${files.size}:$firstProbeFailure")
+        if (probes.isEmpty() || compareFiles && probes.size < files.size) {
+            val summary = if (files.size == 2) outcomes.joinToString("+") { it.take(34) } else outcomes.first()
+            return refused("probe/${files.size}:$summary")
+        }
         val groups = probes.groupBy { group(it.resource.uri) }
         if (groups.size != 1 || groups.keys.single() == null)
             return refused(if (muxed.isNotEmpty()) "files_unbound/${files.size}" else "no_muxed_file/${probes.size}")
@@ -508,11 +532,14 @@ internal class WebVideoNetworkCapture(
 
     private fun durationMatches(actual: Double, expected: Double) = actual > 0 && kotlin.math.abs(actual - expected) <= maxOf(2.0, expected * .01)
     private fun probe(source: Resource, media: JSONObject, manifestDuration: Double = 0.0, allowAv1: Boolean = false,
-        allowMultipleMp4aTracks: Boolean = false): Probed {
+        allowMultipleMp4aTracks: Boolean = false, compareFiles: Boolean = false): Probed {
         val uri = wholeFile(source.uri) ?: error("Segmented request")
         val resource = Resource(uri, "file", source.headers)
-        val (_, bytes) = read(resource, true)
-        val container = WebVideoContainer.parse(bytes, allowAv1, allowMultipleMp4aTracks) ?: error("Not a complete media header")
+        val (_, raw) = read(resource, true)
+        val padding = WebVideoMp4Header.padding(raw)
+        val bytes = if (padding == 0) raw else raw.copyOfRange(padding, raw.size)
+        val container = WebVideoContainer.parse(bytes, allowAv1, allowMultipleMp4aTracks)
+            ?: throw ProbeFailure("header_${WebVideoMp4Header.shape(bytes)}_${bytes.size}")
         val duration = container.duration.takeIf { it > 0 } ?: manifestDuration.takeIf { it > 0 }
             ?: query(uri)["dur"]?.toDoubleOrNull()?.takeIf { group(uri)?.startsWith("youtube:") == true && it.isFinite() && it > 0 }
             ?: 0.0
@@ -520,7 +547,8 @@ internal class WebVideoNetworkCapture(
         // may provide it, but arbitrary chunks must never inherit the DOM duration.
         require(duration > 0)
         val expected = media.optDouble("duration", 0.0)
-        require(expected <= 0 || durationMatches(duration, expected))
+        if (!(compareFiles && container.video != "none" && container.audio != "none"))
+            require(expected <= 0 || durationMatches(duration, expected))
         val checked = WebVideoContainer.Info(container.video, container.audio, container.width, container.height, duration,container.pixelAspect)
         projections[uri] = if(bytes.size>SphericalVideoMetadata.PREFIX_LIMIT) SphericalVideoMetadata.parseSparseMp4Header(bytes)
             else SphericalVideoMetadata.parse(bytes)
@@ -561,6 +589,61 @@ internal class WebVideoNetworkCapture(
             require(durations.all { it.isFinite() && it > 0 })
             require(kotlin.math.abs(durations.sum() - expectedDuration) <= maxOf(.5, expectedDuration * .0001))
         }
+    }
+
+    // Only inspect the map/first segment of a validated generic VOD. A later key
+    // rotation (or a later map) says nothing about the bytes being sampled.
+    private fun leafSample(base: Resource, lines: List<String>, generic: Boolean): Pair<String, ByteArray> {
+        var key: Map<String, String>? = null
+        var sequence = 0L
+        var range: String? = null
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-KEY:") -> key = attrs(line).takeIf { it["METHOD"] == "AES-128" }
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> sequence = line.substringAfter(':').toLong().also { require(it >= 0) }
+                line.startsWith("#EXT-X-BYTERANGE:") -> range = line.substringAfter(':')
+                line.isEmpty() || line.startsWith('#') && !line.startsWith("#EXT-X-MAP:") -> continue
+                else -> {
+                    val map = if (line.startsWith('#')) attrs(line) else null
+                    val stage = if (map == null) "segment" else "init"
+                    val resource = target(base, map?.getValue("URI") ?: line, "file")
+                    val bytes = hlsRequest(stage, resource) { read(resource, true).second }
+                    val active = key
+                    if (active == null || !generic) return stage to bytes
+                    val slice = if (map != null) map["BYTERANGE"] else range
+                    val sample = if (slice == null) bytes else {
+                        // No guessing implicit offsets or fetching an unbounded range.
+                        val size = slice.substringBefore('@').toLong()
+                        val start = slice.substringAfter('@').toInt()
+                        require(start in bytes.indices && size > 0 && size % 16 == 0L)
+                        bytes.copyOfRange(start, start + minOf(size, (bytes.size - start).toLong()).toInt())
+                    }
+                    return "${stage}_aes128" to identitySample(base, active, if (map == null) sequence else null, sample)
+                }
+            }
+        }
+        throw ProbeFailure("empty_playlist")
+    }
+
+    // Standard HLS identity keys only, using the same request scope as WebVideoHls.
+    // Only a prefix is available, so inspect complete CBC blocks without unpadding.
+    private fun identitySample(base: Resource, key: Map<String,String>, sequence: Long?, sample: ByteArray): ByteArray {
+        if (sample.size < 16) throw ProbeFailure("aes128_short")
+        val iv = key["IV"]?.let { value ->
+            require(Regex("0[xX][0-9a-fA-F]{1,32}").matches(value))
+            val hex = value.drop(2).padStart(32, '0')
+            ByteArray(16) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        } ?: java.nio.ByteBuffer.allocate(16).putLong(8, sequence ?: throw ProbeFailure("init_missing_iv")).array()
+        val request = target(base, key.getValue("URI").also { require(it.isNotBlank()) }, "file")
+        require(++reads <= 12)
+        // Don't retain the key in bodies, the returned format, or diagnostics.
+        val secret = hlsRequest("key", request) { fetch(request.uri, request.headers, false).second }
+        try {
+            if (secret.size != 16) throw ProbeFailure("aes128_key_size")
+            val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), IvParameterSpec(iv))
+            return cipher.doFinal(sample, 0, sample.size / 16 * 16)
+        } finally { secret.fill(0) }
     }
     private fun currentHlsLeaves(media: JSONObject, loaded: Map<Resource, Pair<Resource, String>>,
         duration: Double = media.optDouble("duration"), retainManifest: Boolean = false): JSONObject {
@@ -634,7 +717,7 @@ internal class WebVideoNetworkCapture(
     } catch (error: MediaServerFailure) {
         val redirect = error.redirect.takeIf { it in setOf("none", "same_host", "other_host") } ?: "unknown"
         val headers = if (request.headers.isEmpty()) "no_headers" else "headers"
-        throw HlsFailure("${cause(error)}:$stage:$headers:$redirect")
+        throw ProbeFailure("${cause(error)}:$stage:$headers:$redirect")
     }
 
     // A receipt only identifies a segment. It never supplies credentials or an address to fetch.
@@ -702,7 +785,7 @@ internal class WebVideoNetworkCapture(
         }
         if (generic) for (item in manifests) {
             val previous = byAddress.put(item.original, item)
-            if (previous != null && previous !== item) throw HlsFailure("redirect_conflict")
+            if (previous != null && previous !== item) throw ProbeFailure("redirect_conflict")
         }
         fun playlist(base: Resource, value: String): Resource =
             byAddress[base.uri.resolve(value).toString()] ?: target(base, value)
@@ -728,20 +811,18 @@ internal class WebVideoNetworkCapture(
             playing == null -> null
             playing in roots -> playing
             else -> parents[playing]?.singleOrNull()?.takeIf { it in roots }
-        } ?: throw HlsFailure("roots_${roots.size}_unbound")
+        } ?: run {
+            val receipts = (media.optJSONArray("hls_segments")?.length() ?: 0).coerceAtMost(8)
+            throw ProbeFailure("roots_${roots.size}_unbound:segments_$receipts")
+        }
         val (base, body) = loaded.getValue(root)
         val lines = body.lineSequence().map(String::trim).toList()
         require(lines.firstOrNull() == "#EXTM3U")
         if (lines.none { it.startsWith("#EXT-X-STREAM-INF:") }) {
             validateHls(lines)
-            val first = lines.firstOrNull { it.isNotEmpty() && !it.startsWith('#') } ?: error("Empty playlist")
-            val init = lines.firstOrNull { it.startsWith("#EXT-X-MAP:") }?.let { attrs(it)["URI"] }
-            val resource = target(base, init ?: first, "file")
-            val stage = if (init == null) "segment" else "init"
-            val sample = hlsRequest(stage, resource) { read(resource, true).second }
+            val (stage, sample) = leafSample(base, lines, generic)
             val container = WebVideoContainer.parse(sample) ?: WebVideoContainer.transportStream(sample) ?: run {
                 val kind = when {
-                    lines.any { it.startsWith("#EXT-X-KEY:") && attrs(it)["METHOD"] == "AES-128" } -> "aes128_declared"
                     sample.size < 8 -> "short"
                     sample[0] == 0x47.toByte() -> "ts_sync"
                     String(sample, 0, 3, Charsets.US_ASCII) == "ID3" -> "id3"
@@ -749,11 +830,11 @@ internal class WebVideoNetworkCapture(
                     String(sample, 0, minOf(64, sample.size), Charsets.US_ASCII).trimStart().startsWith("<") -> "markup"
                     else -> "unknown"
                 }
-                throw HlsFailure("${stage}_tracks_$kind")
+                throw ProbeFailure("${stage}_tracks_$kind")
             }
             require(container.video != "none" && container.audio != "none") // A leaf may be just one half of a master.
             if (playing != null && (container.width != media.optInt("width") || container.height != media.optInt("height")))
-                throw HlsFailure("leaf_size")
+                throw ProbeFailure("leaf_size")
             return info(media, listOf(format(base, container.video, container.audio, media.optInt("width"), media.optInt("height"))
                 .put("web_layout", media.optString("layout").take(64))))
         }

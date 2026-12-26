@@ -256,7 +256,12 @@ func _sample(video: Node) -> void:
 				return
 			_eye_failed = _session
 			_next_ms = now
-		if layer and layer_only_interval_ms <= 0 and _misses < 3:
+		if layer and video.get("reversing") == true:
+			# A film played backwards hands the layer to another producer, and its first picture can be two seconds
+			# away. The old picture stays on show until then, and so does its light.
+			_misses = 0
+			_next_ms = now + maxi(MISS_RETRY_MS, interval)
+		elif layer and layer_only_interval_ms <= 0 and _misses < 3:
 			# The first frame may not have reached the Surface yet.
 			_next_ms = now + maxi(MISS_RETRY_MS, interval)
 		elif layer or layer_only_interval_ms > 0:

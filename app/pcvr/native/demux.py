@@ -25,7 +25,7 @@ def apply(src, patch):
     // Matroska reads its index once, at the first jump, and never again when that is broken off.
     bool superseded() const { return demux.pending && !demux.indexing; }
     // What the main thread is playing, and how much earlier than the picture its sound is taken.
-    std::atomic<double> clock_ms{0.0}, lead_ms{0.0};
+    std::atomic<double> clock_ms{0.0}, lead_ms{0.0}, cue_lead_ms{0.0};
     struct Buffer { double ahead_ms = 0.0; bool dry = false, enough = false, idle = false, ended = false, live = false; int error = 0, status = 0; int64_t received = 0; String refusal; };
     Buffer buffered();
     void wake() { demux.data.notify_one(); }
@@ -234,5 +234,5 @@ void VideoStreamFFmpegPlayback::_update(double p_delta) {
             playback_position = at;
             decoder->clock_ms = at;
         }"""),
-        ("    const double delay_ms = offset > 0.0 && offset <= 10000.0 ? offset : 0.0;", "    const double delay_ms = Math::abs(offset) <= 10000.0 ? offset : 0.0;\n    decoder->lead_ms = -delay_ms;"),
+        ("    const double delay_ms = offset > 0.0 && offset <= 10000.0 ? offset : 0.0;", "    const double delay_ms = Math::abs(offset) <= 10000.0 ? offset : 0.0;\n    decoder->lead_ms = -delay_ms;\n    decoder->cue_lead_ms = CLAMP(double(texture->get_meta(\"pcvr_cue_lead\", 0.0)), 0.0, 60000.0);"),
     ])

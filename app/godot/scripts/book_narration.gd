@@ -70,6 +70,15 @@ var personal_voices: Callable
 func _init(owner: Node3D) -> void:
 	reader = owner
 
+## The reading voice's downloads, as the app keeps them; null where they came with the app.
+var models: Narration.Models
+
+## The card of the download still missing, or empty: nothing can be read aloud before it is here.
+func lacking() -> Dictionary:
+	if models == null: return {}
+	var card := models.card(Narration.Models.READING)
+	return {} if card.state in ["ready", "remove"] else card
+
 func supported() -> bool:
 	var platform: Object = reader.platform
 	return is_instance_valid(platform) and Methods.supports(platform, "book_reader_begin") and Methods.supports(platform, "book_text") \

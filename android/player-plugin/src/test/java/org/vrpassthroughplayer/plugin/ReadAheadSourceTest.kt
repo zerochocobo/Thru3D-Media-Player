@@ -61,6 +61,25 @@ class ReadAheadSourceTest {
         assertEquals(3, origin.together.get())
         settled("handles") { origin.opens.get() == origin.closes.get() }
     }
+    @Test fun aFilmPlayedBackwardsIsReadAheadBesideItsOwnReaders() {
+        val origin = Origin(16L shl 20); val direct = object : StreamSource by Origin(1000) { override val requestPerRead get() = false; override fun fork() = this }
+        LocalStreamServer().use { server ->
+            val film = server.publish(origin, "a film.mp4")
+            val view = requireNotNull(server.reverseView(film))
+            assertNotEquals(film, view); assertTrue(view.endsWith("/a%20film.mp4")); assertEquals(view, server.reverseView(film))
+            fun part(url: String) = java.net.URI(url).toURL().openConnection().run {
+                setRequestProperty("Range", "bytes=1000000-1099999"); getInputStream().use { it.readBytes() }
+            }
+            val bytes = part(view)
+            assertEquals(100_000, bytes.size); assertEquals((1_000_000 % 251).toByte(), bytes[0])
+            assertEquals(0, origin.opens.get()) // the film's own source was not touched
+            assertArrayEquals(bytes, part(film))
+            server.revoke(film)
+            assertFalse(server.hasSource(view)); assertNull(server.reverseView(film))
+            assertNull("already quick", server.reverseView(server.publish(direct, "b.mp4")))
+            assertNull(server.reverseView("/sdcard/Movies/c.mp4"))
+        }
+    }
     @Test fun aJumpForAFewBytesFetchesLittle() {
         val origin = Origin(4L shl 30)
         ReadAheadSource(origin, firstBytes = 1000).open().use { reader ->

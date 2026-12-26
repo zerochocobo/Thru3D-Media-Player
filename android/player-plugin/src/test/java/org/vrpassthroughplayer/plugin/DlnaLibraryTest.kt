@@ -203,6 +203,8 @@ class DlnaLibraryTest {
                     val fault = parentFault
                     if (!metadata && fault != null)
                         MediaServerClientTest.Reply(500, body = ("""<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0">$fault</UPnPError></detail></s:Fault></s:Body></s:Envelope>""").toByteArray())
+                    else if (metadata && mode == "refused")
+                        MediaServerClientTest.Reply(500, body = """<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>600</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>""".toByteArray())
                     else if ((!metadata && !parentAvailable) || (metadata && mode == "http_error"))
                         MediaServerClientTest.Reply(503, body = byteArrayOf())
                     else {
@@ -366,13 +368,43 @@ class DlnaLibraryTest {
                 library.playable("dlna://id/v_1")
             }.message)
             f.parentAvailable = false
-            assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+            assertEquals(f.fixture.url + "/movie.mp4", library.playable("dlna://id/v_1"))
             library.clearPlaybackReferences()
             f.requests.clear()
             assertEquals("DLNA item unavailable", assertThrows(IllegalStateException::class.java) {
                 library.playable("dlna://id/v_1")
             }.message)
             assertEquals(listOf("metadata:v_1"), f.requests)
+        }
+    }
+
+    /** XF423SD8: XBVR lists 1051 films, then answers the question about any one of them with UPnP 600. */
+    @Test fun aServerThatRefusesSingleItemsPlaysFromItsListing() {
+        CaptionFixture().use { f ->
+            val library = f.library()
+            f.mode = "refused"
+            // Nothing known about the film: the refusal stands, and nothing else is asked.
+            assertThrows(java.io.FileNotFoundException::class.java) { library.playable("dlna://id/v_1") }
+            assertEquals(listOf("metadata:v_1"), f.requests)
+            f.browse(library)
+            f.directoryResource = "/movie.mp4?token=fresh"
+            f.requests.clear()
+            assertEquals(f.fixture.url + "/movie.mp4?token=fresh", library.playable("dlna://id/v_1"))
+            assertEquals("The folder gives the current address", listOf("metadata:v_1", "children:0"), f.requests)
+            f.parentAvailable = false
+            assertEquals("else the one listed last", f.fixture.url + "/movie.mp4?token=fresh", library.playable("dlna://id/v_1"))
+            assertEquals("After a restart, the one kept on disk", f.fixture.url + "/movie.mp4", f.library().playable("dlna://id/v_1"))
+            // Gone from a folder that does answer: not played from memory.
+            f.parentAvailable = true
+            f.directoryVideoId = "different"
+            assertEquals("DLNA item unavailable", assertThrows(IllegalStateException::class.java) { library.playable("dlna://id/v_1") }.message)
+        }
+        // A server that is gone is not a refusal.
+        CaptionFixture().use { f ->
+            val library = f.library()
+            f.browse(library)
+            f.close()
+            assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
         }
     }
 
@@ -412,7 +444,7 @@ class DlnaLibraryTest {
             }.message)
             f.directoryResource = "/movie.mp4"
             f.parentAvailable = false
-            assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+            assertTrue(library.playable("dlna://id/v_1").startsWith(f.fixture.url + "/movie.mp4"))
             f.parentAvailable = true
             // Other count mismatches keep failing before any parent request.
             for (mode in listOf("declared_two_empty", "bad_count")) {
@@ -485,20 +517,20 @@ class DlnaLibraryTest {
                 f.mode = "empty"
                 f.parentAvailable = false
                 messages.clear()
-                assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
-                assertTrue(messages.single().startsWith("playback_lookup outcome=failed metadata={phase=complete"))
+                assertEquals(f.fixture.url + f.directoryResource, library.playable("dlna://id/v_1"))
+                assertTrue(messages.single().startsWith("playback_lookup outcome=listed_address metadata={phase=complete"))
                 assertTrue(messages.single().contains("parent={phase=response http=503 upnp_error=no_body pages=0"))
 
                 // UPnP action errors arrive as HTTP 500 with the code in a SOAP fault; only the
                 // code is logged and the failure itself is unchanged.
                 f.parentFault = "<errorCode>701</errorCode><errorDescription>No such object v_1</errorDescription>"
                 messages.clear()
-                assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+                library.playable("dlna://id/v_1")
                 assertTrue(messages.single().contains("parent={phase=response http=500 upnp_error=701 pages=0"))
                 assertFalse(messages.single().contains("No such object"))
                 f.parentFault = "<errorCode>not-a-number</errorCode>"
                 messages.clear()
-                assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+                library.playable("dlna://id/v_1")
                 assertTrue(messages.single().contains("parent={phase=response http=500 upnp_error=unparsed pages=0"))
                 f.parentFault = null
 

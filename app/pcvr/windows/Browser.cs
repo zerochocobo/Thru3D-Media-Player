@@ -506,6 +506,50 @@ sealed class VRBrowser : Form {
     CoreWebView2EnvironmentOptions options;
     SiteBridge sites;
     SiteData siteData;
+    Extensions extensions;
+    // What a tab may show: a page of the web, or one of an extension the user added.
+    bool Opens(string s) {return Page(s) || extensions.Owner(s)!=null;}
+    string Address(string s) {return Opens(s)?s:"about:blank";}
+    async void TellStore(CoreWebView2 only=null) {
+        foreach(var tab in tabs.Values.Select(t=>t.CoreWebView2).Where(t=>only==null || t==only).ToArray()) {
+            try {if(extensions.InStore(tab.Source))await tab.ExecuteScriptAsync(extensions.Tell());}
+            catch(InvalidOperationException) {}
+            catch(System.Runtime.InteropServices.COMException) {}
+        }
+    }
+    // Its pages were part of the copy that is gone.
+    void ExtensionMoved(string id,bool there) {
+        foreach(var tab in tabs.ToArray()) {
+            string address;
+            if(!addresses.TryGetValue(tab.Key,out address) || !address.StartsWith("chrome-extension://"+id+"/",StringComparison.Ordinal))continue;
+            if(there)tab.Value.CoreWebView2.Navigate(address);
+            else if(tabs.Count>1)finished.Add(tab.Key);
+            else tab.Value.CoreWebView2.Navigate("about:blank");
+        }
+    }
+    async Task ShowExtension(string id,bool settings) {
+        string address=extensions.Address(id,settings);
+        if(address=="")return;
+        if(!settings && view.Visible) {
+            // The page its button is about is the one shown last, over all windows of the browser.
+            view.Visible=false;view.Visible=true;
+        }
+        int same=tabs.Keys.FirstOrDefault(i=>addresses.ContainsKey(i) && addresses[i]==address);
+        if(same==0)await NewTab(address,current);
+        else if(same!=current) {
+            openers[same]=current;
+            ActivateTab(same);web.Reload();
+        }
+    }
+    readonly HashSet<int> finished=new HashSet<int>();
+    // Back to the page an extension's popup was opened over.
+    void Finish(int id) {
+        int back;
+        if(!tabs.ContainsKey(id))return;
+        if(tabs.Count<2){tabs[id].CoreWebView2.Navigate("about:blank");return;}
+        if(current==id)ActivateTab(openers.TryGetValue(id,out back) && tabs.ContainsKey(back)?back:tabs.Keys.First(i=>i!=id));
+        Drop(id);addresses.Remove(id);crashed.Remove(id);
+    }
     // The website data page is about the ordinary windows. A private one asks their profile through a page of its own.
     Task<WebView2> store;
     async Task<CoreWebView2> Store() {
@@ -541,7 +585,7 @@ sealed class VRBrowser : Form {
             if(site==null || SiteData.Site(new Uri(address).Host)==site)tab.Value.CoreWebView2.Reload();
         }
     }
-    static string Adapter(string name) {
+    internal static string Adapter(string name) {
         using(var stream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
         using(var reader=new StreamReader(stream,System.Text.Encoding.UTF8))return reader.ReadToEnd();
     }
@@ -559,12 +603,18 @@ sealed class VRBrowser : Form {
             if(setup.ContainsKey("slot"))Location=new Point(Location.X,Location.Y+2000*Convert.ToInt32(setup["slot"]));
             var settings=Route(setup);
             settings.AdditionalBrowserArguments=(settings.AdditionalBrowserArguments??"")+" --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+            // Every browser over this profile must say the same here, or the second one does not start.
+            settings.AreBrowserExtensionsEnabled=true;
             options=settings;
             sites=Bridge();
+            extensions=new Extensions(profile,()=>web,()=>environment.BrowserVersionString,Field(setup,"server"),Field(setup,"bypass"),privateSession);
+            extensions.Moved+=ExtensionMoved;
+            extensions.Told+=()=>TellStore();
             siteData=new SiteData(Store,unkept);
             environment=await CoreWebView2Environment.CreateAsync(null,profile,settings);
             await NewTab("about:blank");
             if(incognito && Convert.ToBoolean(setup["fresh"]))await web.Profile.ClearBrowsingDataAsync();
+            if(!incognito)extensions.Start(!setup.ContainsKey("slot") || Convert.ToInt32(setup["slot"])==0);
             while(!IsDisposed) {
                 var data=initial??await Task.Run(()=>Receive());
                 initial=null;
@@ -619,9 +669,10 @@ sealed class VRBrowser : Form {
             Drop(id);addresses.Remove(id);crashed.Remove(id);
         }
         savedTabs.Clear();
-        if(!paused && !loading && !hung.Contains(current) && prompt==null && web.Source!="about:blank")await InspectMedia();
-        var url=web.Source;
-        if(!Page(url))url="about:blank";
+        foreach(int id in finished.ToArray()){finished.Remove(id);Finish(id);}
+        extensions.Look();
+        if(!paused && !loading && !hung.Contains(current) && prompt==null && web.Source!="about:blank" && Page(web.Source))await InspectMedia();
+        var url=Address(web.Source);
         if(!loading && url!="about:blank")addresses[current]=url;
         var title=web.DocumentTitle??"";
         if(title.Length>200)title=title.Substring(0,200);
@@ -634,18 +685,21 @@ sealed class VRBrowser : Form {
         } else { StopCast(); }
         if(captureEpoch!=surfaceEpoch) {
             nativeReady=false; frame=null;
-            url=Page(web.Source)?web.Source:"about:blank";
+            url=Address(web.Source);
             title=web.DocumentTitle??"";
             if(title.Length>200)title=title.Substring(0,200);
         }
         Reply(new {success=true,arrived,delivered,previews,surface=surfaceEpoch,window=nativeReady?Handle.ToInt64():0,
             client=new[]{ClientSize.Width,ClientSize.Height},pixel_width=view.Width,pixel_height=view.Height,bytes=frame==null?0:frame.Length,media=streamUrl,referer=MediaReferer(),sites=sites.Take(),session=TakeSession(),state=new {active=true,viewport_width=logicalWidth,viewport_height=logicalHeight,
             video_locate=videoLocate??new Map(),videos=video==null?new Map[0]:new[]{video},pc_media=video!=null && streamUrl!="",
-            pause_token=pauseToken,pause_confirmed=pauseToken>0 && (video==null?nothingPlays:!Convert.ToBoolean(video["playing"])),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,page_notice=siteData.Notice,site_data=siteData.State,http_status=httpStatus,
-            focused_window=1,tab_id=current,navigation=nav,prompt=prompt??new Map(),element=element??new Map(),max_windows=1,downloads=downloads,editing=keyboard,can_back=web.CanGoBack,can_forward=web.CanGoForward,
+            pause_token=pauseToken,pause_confirmed=pauseToken>0 && (video==null?nothingPlays:!Convert.ToBoolean(video["playing"])),custom_keyboard=keyboard,url=url,title=title,loading=loading,error=issue,page_notice=Newest(siteData.Notice,extensions.Notice),extensions=extensions.State,extension_page=extensions.Name(url),site_data=siteData.State,http_status=httpStatus,
+            focused_window=1,tab_id=current,navigation=nav,press=press,prompt=prompt??new Map(),element=element??new Map(),max_windows=1,downloads=downloads,editing=keyboard,can_back=web.CanGoBack,can_forward=web.CanGoForward,
             keyboard_visible=keyboard,keyboard_epoch=epoch, start_page=url=="about:blank",
             @private=incognito,tab_list=tabs.Select(p=>new {id=p.Key,window=1,@private=incognito,title=(p.Value.CoreWebView2.DocumentTitle??"").Substring(0,Math.Min(200,(p.Value.CoreWebView2.DocumentTitle??"").Length)),
-                url=Page(p.Value.CoreWebView2.Source)?p.Value.CoreWebView2.Source:"about:blank",active=p.Key==current}).Concat(reopen.Select(p=>new {id=p.Key,window=1,@private=incognito,title="",url=p.Value,active=false})).ToArray()}},frame);
+                url=Address(p.Value.CoreWebView2.Source),active=p.Key==current}).Concat(reopen.Select(p=>new {id=p.Key,window=1,@private=incognito,title="",url=p.Value,active=false})).ToArray()}},frame);
+    }
+    static Map Newest(Map a,Map b) {
+        return a.Count==0 || b.Count>0 && Convert.ToInt32(b["serial"])>Convert.ToInt32(a["serial"])?b:a;
     }
     // The sign-in of one site, for the page the user just asked to open in the player.
     // Goes to the parent once, over its pipe. Only the paired domains of WebVideoSessionScope.
@@ -691,7 +745,7 @@ sealed class VRBrowser : Form {
         ResetPage();
     }
     async Task NewTab(string address,int opener=0,DateTime click=default(DateTime)) {
-        if(tabs.Count+reopen.Count>=TabLimit || !Page(address))return;
+        if(tabs.Count+reopen.Count>=TabLimit || !Opens(address))return;
         int id=++nextId;
         if(opener!=0)openers[id]=opener;
         await OpenTab(id,address,true,click);
@@ -736,12 +790,22 @@ sealed class VRBrowser : Form {
         target.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
         target.NewWindowRequested+=(s,e)=>{
             e.Handled=true;
-            if(e.IsUserInitiated && Page(e.Uri) && current==id){pendingTab=e.Uri;pendingClick=lastGesture;}
+            string open;
+            if(extensions.Called(e.Uri,out open)){if(open!=""){pendingTab=open;pendingClick=lastGesture;}return;}
+            // What an extension opens from its background comes through the first tab, whichever is in front.
+            if(e.IsUserInitiated && Opens(e.Uri) && (current==id || extensions.Any)){pendingTab=e.Uri;pendingClick=lastGesture;}
         };
-        target.FrameNavigationStarting+=(s,e)=>{if(!Page(e.Uri) && e.Uri!="about:srcdoc")e.Cancel=true;};
+        target.FrameNavigationStarting+=(s,e)=>{if(!Opens(e.Uri) && e.Uri!="about:srcdoc")e.Cancel=true;};
+        target.WindowCloseRequested+=(s,e)=>{if(extensions.Owner(target.Source)!=null)finished.Add(id);};
         target.ScriptDialogOpening+=(s,e)=>OnDialog(id,e);
         target.NavigationStarting+=(s,e)=>{
-            if(!Page(e.Uri)){e.Cancel=true;return;}
+            if(!Opens(e.Uri)){e.Cancel=true;return;}
+            string wanted=extensions.Wanted(e.Uri,target.Source);
+            if(wanted!=null) {
+                e.Cancel=true;
+                if(e.IsUserInitiated && current==id && wanted!="")extensions.FromStore(wanted);
+                return;
+            }
             if(sites.Hold(id,target,e.Uri,environment,this)){e.Cancel=true;return;}
             navigating[id]=e.NavigationId;hung.Remove(id);
             if(e.Uri!="about:blank")addresses[id]=e.Uri;
@@ -778,6 +842,7 @@ sealed class VRBrowser : Form {
             // An attachment ends its navigation as ConnectionAborted, before DownloadStarting.
             if(current==id && (e.IsSuccess || (e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled &&
                 e.WebErrorStatus!=CoreWebView2WebErrorStatus.ConnectionAborted)))downloadNavigation="";
+            TellStore(target);
             if(current==id){httpStatus=e.HttpStatusCode;issue=e.IsSuccess || httpStatus>=400 || e.WebErrorStatus==CoreWebView2WebErrorStatus.OperationCanceled?"":e.WebErrorStatus.ToString();}
             if(!privateSession){
                 try {await target.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory);}
@@ -785,6 +850,8 @@ sealed class VRBrowser : Form {
                 catch(System.Runtime.InteropServices.COMException){}
             }
         };
+        // Only what is registered by now runs in the first page.
+        if(!privateSession)await target.AddScriptToExecuteOnDocumentCreatedAsync(extensions.Script());
         tabs.Add(id,next);
         if(show)ActivateTab(id);
         else {target.IsMuted=true;next.Visible=false;}
@@ -919,12 +986,25 @@ sealed class VRBrowser : Form {
             if(owner!=0 && op.State!=CoreWebView2DownloadState.InProgress)savedTabs.Add(owner);};
     }
     // Sliders, maps, progress bars and swipe strips follow the pointer itself.
-    // Everything else scrolls, along the direction the drag started in. Where nothing
-    // can scroll, a hand that slipped while the trigger closed still means a click.
+    // Everything else scrolls, along the direction the drag started in. A hand slips while the
+    // trigger closes: where nothing can scroll that is always a click, and elsewhere as long as it
+    // stays small, or is over quickly. Pages that scroll took such a press for the start of a drag.
     bool grabbed, sideways;
     double lastX;
     string dragKind="";
-    const double SlipPixels=64;
+    const double SlipPixels=64, TapPixels=24, QuickPixels=48, QuickMs=300;
+    DateTime pressedAt;
+    double Slip(string kind) {
+        if(kind=="still")return SlipPixels;
+        if(kind=="grab")return 0;
+        return (DateTime.UtcNow-pressedAt).TotalMilliseconds<=QuickMs?QuickPixels:TapPixels;
+    }
+    // What became of the last press, for the log. No address, no text of the page.
+    Map press=new Map();
+    int pressSerial;
+    void Pressed(string end,double across,double down) {
+        press=new Map{{"serial",++pressSerial},{"end",end},{"kind",dragKind},{"across",(int)across},{"down",(int)down},{"ms",(int)Math.Min(60000,(DateTime.UtcNow-pressedAt).TotalMilliseconds)}};
+    }
     async Task<string> DragKind(double x,double y,bool across) {
         return (await ReadDocument("(()=>{const [x,y,across]="+json.Serialize(new object[]{x,y,across})+@";
           let node=document.elementFromPoint(innerWidth*x,innerHeight*y),view=window,left=innerWidth*x,top=innerHeight*y;
@@ -938,16 +1018,18 @@ sealed class VRBrowser : Form {
           const rolls=(n,s)=>across?n.scrollWidth>n.clientWidth+1&&/auto|scroll/.test(s.overflowX):n.scrollHeight>n.clientHeight+1&&/auto|scroll/.test(s.overflowY);
           const plain=view.getComputedStyle(view.document.documentElement).cursor,body=view.document.body?view.getComputedStyle(view.document.body).cursor:plain;
           if(node.tagName==='CANVAS')return 'grab';
+          const button=!!node.closest('a,button,[role=button]');
           for(let n=node,i=0;n&&n!==view.document.body&&n!==view.document.documentElement&&i<14;n=n.parentElement,i++){
             const s=view.getComputedStyle(n),r=n.getBoundingClientRect(),name=(typeof n.className==='string'?n.className:'')+' '+n.id;
-            if(n.matches('input[type=range],[role=slider],[role=scrollbar]')||s.touchAction==='none')return 'grab';
+            if(n.matches('input[type=range],[role=slider],[role=scrollbar]'))return 'grab';
+            if(s.touchAction==='none')return button?'strip':'grab';
             if(s.cursor!==plain&&s.cursor!==body&&/grab|move|resize|url\(/.test(s.cursor))return 'grab';
             if(r.height<=48&&r.width>=120&&/progress|slider|seek|scrub|timeline/i.test(name))return 'grab';
             if(rolls(n,s))return 'scroll';
             // A strip named after a slider may lie in an ordinary scrolling box.
             if(across&&/swiper|carousel|slick|slider/i.test(name)){
               const box=n.parentElement;
-              return box&&rolls(box,view.getComputedStyle(box))?'scroll':'grab';
+              return box&&rolls(box,view.getComputedStyle(box))?'scroll':'strip';
             }
           }
           for(let n=node;n;n=n.parentElement)if(rolls(n,view.getComputedStyle(n)))return 'scroll';
@@ -961,7 +1043,12 @@ sealed class VRBrowser : Form {
     }
     async Task<bool> SameTarget(double x,double y) {
         return "true"==await ReadDocument("(()=>{const [a,b,x,y]="+json.Serialize(new object[]{anchorX,anchorY,x,y})+@";
-          const at=(x,y)=>document.elementFromPoint(innerWidth*x,innerHeight*y)?.closest('a,button,label,summary,input,select,textarea,iframe,[role],[onclick],[tabindex]');
+          const at=(x,y)=>{
+            const hit=document.elementFromPoint(innerWidth*x,innerHeight*y),known=hit?.closest('a,button,label,summary,input,select,textarea,iframe,[role],[onclick],[tabindex]');
+            if(known||!hit||getComputedStyle(hit).cursor!=='pointer')return known;
+            let top=hit;while(top.parentElement&&getComputedStyle(top.parentElement).cursor==='pointer')top=top.parentElement;
+            return top;
+          };
           const first=at(a,b);return !!first&&first===at(x,y);})()");
     }
     // Sign-in forms often live in a frame of another site. The top document
@@ -1017,7 +1104,7 @@ sealed class VRBrowser : Form {
             if(!lifetime.IsCompleted)pressed=held;
             return;
         }
-        if(op=="down"){pressed=true;dragging=grabbed=sideways=false;dragKind="";anchorX=lastX=x;anchorY=lastY=y;return;}
+        if(op=="down"){pressed=true;dragging=grabbed=sideways=false;dragKind="";anchorX=lastX=x;anchorY=lastY=y;pressedAt=DateTime.UtcNow;return;}
         if(op=="cancel"){
             if(grabbed)await Mouse(origin,json,"cancel",true,x,y,0,logicalWidth,logicalHeight,lifetime);
             pressed=dragging=grabbed=false;return;
@@ -1029,16 +1116,16 @@ sealed class VRBrowser : Form {
                 dragKind=await DragKind(anchorX,anchorY,sideways);
                 if(lifetime.IsCompleted)return;
             }
-            if(dragKind=="still" && !dragging && down<=SlipPixels && across<=SlipPixels){
+            if(dragKind!="" && !dragging && Math.Max(down,across)<=Slip(dragKind)){
                 if(op!="up")return;
-                bool same=await SameTarget(x,y);
+                bool same=Math.Max(down,across)<=TapPixels || await SameTarget(x,y);
                 if(lifetime.IsCompleted)return;
-                if(!same){pressed=false;return;}
+                if(!same){Pressed("left",across,down);pressed=false;return;}
                 x=anchorX;y=anchorY;
             }
             else if(!dragging && dragKind!=""){
                 dragging=true;
-                grabbed=dragKind=="grab";
+                grabbed=dragKind=="grab" || dragKind=="strip";
                 if(grabbed){
                     // Dragging a picture must not start a desktop drag and drop.
                     try {await origin.CallDevToolsProtocolMethodAsync("Input.setInterceptDrags","{\"enabled\":true}");}
@@ -1059,7 +1146,8 @@ sealed class VRBrowser : Form {
             }
             if(op!="up")return;
             pressed=false;
-            if(dragging){dragging=grabbed=false;return;}
+            if(dragging){Pressed(grabbed?"drag":"scroll",across,down);dragging=grabbed=false;return;}
+            Pressed("click",across,down);
             int before=nav;
             if(await PickSelect(anchorX,anchorY) || lifetime.IsCompleted)return;
             lastGesture=DateTime.UtcNow;
@@ -1088,6 +1176,13 @@ sealed class VRBrowser : Form {
                 else web.Navigate(text);
                 break;
             case "site_data":case "clear_site":case "clear_sites":Websites(action,item);break;
+            case "extensions_store":
+                if(incognito)break;
+                if(web.Source=="about:blank" || tabs.Count+reopen.Count>=TabLimit)web.Navigate(extensions.StoreHome);
+                else await NewTab(extensions.StoreHome);
+                break;
+            case "extension_run":case "extension_options":await ShowExtension(Field(item,"id"),action=="extension_options");break;
+            case "extension_answer":case "extension_enable":case "extension_remove":case "extension_folder":extensions.Do(action,item);break;
             case "back":if(web.CanGoBack)web.GoBack();break;
             case "forward":if(web.CanGoForward)web.GoForward();break;
             case "reload":
@@ -1096,14 +1191,15 @@ sealed class VRBrowser : Form {
                 break;
             case "stop":web.Stop();break;
             case "new":
-                var address=text.Length>0 && Page(text)?text:"about:blank";
+                var address=text.Length>0?Address(text):"about:blank";
                 if(!item.ContainsKey("show") || Convert.ToBoolean(item["show"]))await NewTab(address);
                 else if(tabs.Count+reopen.Count<TabLimit)await OpenTab(++nextId,address,false);
                 break;
             case "select":ActivateTab(Convert.ToInt32(item["tab"]));break;
             case "close_tab":
                 int id=Convert.ToInt32(item["tab"]);
-                if(tabs.Count>1 && tabs.ContainsKey(id)){
+                if(tabs.ContainsKey(id) && extensions.Owner(addresses[id])!=null)Finish(id);
+                else if(tabs.Count>1 && tabs.ContainsKey(id)){
                     if(current==id)ActivateTab(tabs.Keys.First(i=>i!=id));
                     Drop(id);addresses.Remove(id);crashed.Remove(id);
                 }else if(id==current && hung.Contains(id))await Rebuild(id,"about:blank");

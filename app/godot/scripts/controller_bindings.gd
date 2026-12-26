@@ -29,8 +29,9 @@ var _definitions: Array[Dictionary] = []
 func _init() -> void:
 	_definitions = [
 		entry("play", "Play / pause", "video", [bind("right_hand", "ax_button")]),
-		# Runs for as long as the key or the pushed stick stays down (speed_hold.gd).
+		# These two run for as long as the key or the pushed stick stays down (speed_hold.gd, reverse_hold.gd).
 		entry("speed_hold", "Hold to speed up", "video", HANDS.map(func(hand): return bind(hand, "stick_up", MODIFIERS)), true),
+		entry("reverse_hold", "Hold for reverse playback", "video", HANDS.map(func(hand): return bind(hand, "stick_down", MODIFIERS)), true),
 		entry("add_bookmark", "Add bookmark", "video", []),
 		entry("library_video", "Open media library", "video", [bind("left_hand", "ax_button")]),
 		entry("library_photo", "Open media library", "photo", [bind("left_hand", "ax_button")]),
@@ -317,9 +318,10 @@ func restore(data: Variant) -> void:
 		var legacy := "flat_volume_up" if id == "flat_zoom_in" else "flat_volume_down"
 		if not saved.has(id) and ((saved.has(legacy) and saved[legacy].is_empty()) or not conflicts(id, definition(id).defaults[0]).is_empty()): overrides[id] = []
 	# So do the default combinations, each hand on its own.
-	if not saved.has("speed_hold"):
-		var kept: Array = bindings("speed_hold").filter(func(value): return conflicts("speed_hold", value).is_empty())
-		if kept.size() < bindings("speed_hold").size(): overrides["speed_hold"] = kept
+	for id in ["speed_hold", "reverse_hold"]:
+		if saved.has(id): continue
+		var kept: Array = bindings(id).filter(func(value): return conflicts(id, value).is_empty())
+		if kept.size() < bindings(id).size(): overrides[id] = kept
 	for id in overrides:
 		for value in bindings(id):
 			if not conflicts(id, value).is_empty(): restore_all(); return

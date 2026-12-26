@@ -3162,7 +3162,8 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_freezePair(JNIEnv* env, j
         std::lock_guard<std::mutex> guard(registry_mutex);
         auto& b = find(id); auto& slot = b.find(token);
         if (slot.phase != Phase::held || !slot.alpha_valid || !frozen_frames.empty())
-            throw std::runtime_error("Freeze requires one complete held display pair and no previous snapshot");
+            throw std::runtime_error("Freeze refused: held=" + std::to_string(slot.phase == Phase::held) + " complete=" + std::to_string(slot.alpha_valid) +
+                                     " previous=" + std::to_string(frozen_frames.size()));
         const bool warp = warped == JNI_TRUE;
         if (warp && !slot.warp) throw std::runtime_error("Frozen stereo warp unavailable");
         int pair_w = 0, pair_h = 0; b.pair_size(slot, pair_w, pair_h);

@@ -729,7 +729,13 @@ func _accept_page(value: Dictionary) -> void:
 	# Never draw the previous account or tab underneath the new address.
 	if state.get("tab_id")!=value.get("tab_id") or state.get("navigation")!=value.get("navigation"):
 		frame = null
+	var press: Dictionary = value.get("press",{})
+	if int(press.get("serial",0))!=_press:
+		_press = int(press.get("serial",0))
+		if _press: preload("res://scripts/diagnostic_log.gd").record("pcvr_web_press",press)
 	state = value
+
+var _press := 0
 
 func _show(image: Image,slot: int) -> bool:
 	var buffers: Object = _stream.upload if _stream else null
@@ -797,10 +803,12 @@ func pump() -> void:
 		page_status(state)
 		media = str(reply.get("media",""))
 		media_referer = str(reply.get("referer",""))
-		if state.get("url","") not in ["",_asked_page,"about:blank"] and desk._requests.size()<64:
+		# An extension's own page is no place on the web: neither asked about nor remembered.
+		var extension := not str(state.get("extension_page","")).is_empty()
+		if not extension and state.get("url","") not in ["",_asked_page,"about:blank"] and desk._requests.size()<64:
 			_asked_page = state.url
 			_ask({"event":"page","url":state.url})
-		if not state.get("loading",true) and state.get("error","")=="" and state.url!=_last_page:
+		if not extension and not state.get("loading",true) and state.get("error","")=="" and state.url!=_last_page:
 			_last_page = state.url
 			if _last_page!="about:blank" and not incognito and desk._requests.size()<64:
 				_ask({"event":"visit","url":state.url,"title":state.title,"record":record_history})

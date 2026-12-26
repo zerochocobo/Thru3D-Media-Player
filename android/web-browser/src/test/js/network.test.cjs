@@ -334,6 +334,18 @@ test('HLS cache hits do not overwrite or extend a sent redirect and fresh header
   assert.deepEqual(p.last()[0].headers,{});
 });
 
+test('generic HLS counts TS segments classified by path as well as MIME without counting key or init',()=>{
+  const f=fixture(),p=f.connect();
+  for(const name of ['a','b']) f.request('https://cdn.test/'+name+'.m3u8');
+  const ts={responseHeaders:[{name:'Content-Type',value:'video/mp2t'}]};
+  for(const name of ['1.m2ts','segment-2','chunk_3','init-0','sample.key','sub.vtt','audio.aac']) f.request('https://cdn.test/'+name,ts);
+  f.request('https://cdn.test/4.m2ts');
+  f.request('https://cdn.test/segment-5');
+  f.flush();
+  assert.deepEqual(p.messages.at(-1).hls_segments.map(x=>new URL(x.url).pathname),['/1.m2ts','/segment-2','/chunk_3','/4.m2ts']);
+  assert.equal(p.last().length,2);
+});
+
 test('generic HLS keeps bounded private segment matches separate from candidates and clears on navigation',()=>{
   const f=fixture(), p=f.connect();
   const segment={responseHeaders:[{name:'Content-Type',value:'video/mp2t'}],requestHeaders:[{name:'Authorization',value:'private'}]};

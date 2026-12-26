@@ -6,6 +6,9 @@ const I18n := preload("res://scripts/i18n.gd")
 const Memory := preload("res://scripts/file_narration_memory.gd")
 const Languages := preload("res://scripts/narration_languages.gd")
 const VoiceStatus := preload("res://scripts/narration_voice_status.gd")
+const Models := preload("res://scripts/narration_models.gd")
+## The downloads the voice needs; null where they came with the app (the PC version).
+var models: Models
 const VOICE_FIELDS := ["profile", "voice_origin", "voice_id", "zh_voice", "en_voice", "ja_voice", "voice_kind", "custom_voice"]
 const BASIC_FIELDS := VOICE_FIELDS + ["language", "line", "hide_subtitles", "duck", "volume"]
 var memory := Memory.new()
@@ -184,6 +187,10 @@ func set_option(key: String, value: Variant, remember_defaults: bool = true) -> 
 			_voice_warning = ""
 		return set_option("narration_enabled", not enabled)
 	if key == "narration_clone": return clone_command(value) if value is Dictionary else false
+	if key == Models.KEY:
+		var chosen: bool = models != null and models.choose(value)
+		if chosen: video.changed.emit()
+		return chosen
 	# A slider can release while auto-next is already opening another movie.
 	# Its final value belongs to the captured source and must never modify that movie.
 	if value is Dictionary:
@@ -331,7 +338,7 @@ func snapshot() -> Dictionary:
 		"narration_source_uri": str(video.local_uri),
 		"narration_voice_kind": voice_kind, "narration_custom_voice": custom_voice, "narration_personal_voices": _personal_voices.duplicate(true),
 		"narration_clone_state": clone_state, "narration_clone_supported": Methods.supports(video.platform, "mpv_voice_clone_request"),
-		"narration_sample_available": video.media.session_id > 0,
+		"narration_sample_available": video.media.session_id > 0, "narration_models": model_cards(),
 		"narration_voice_warning": _voice_warning,
 		"narration_resolved_language": lang, "narration_language_required": lang.is_empty(), "narration_voice": selected_voice(), "narration_voice_origin": selected_origin(), "narration_resolved_origin": selected_origin(),
 		"narration_profile": profile if not profile.is_empty() else "default", "narration_line": line, "narration_hide_subtitles": hide_subtitles,
@@ -404,6 +411,19 @@ static func rows(state: Dictionary) -> Array:
 	hide["switch"] = true; hide.hint = "Hide subtitle display"
 	result.append({"title": "Hide subtitle display", "field": hide})
 	return result
+
+func model_cards() -> Dictionary: return models.cards() if models else {}
+
+func attach_models(directory: String) -> void:
+	models = Models.new(directory)
+	models.reading = running
+	video.add_child(models)
+
+## Once a frame: true when a card has something new to show. Reading that waited for its model starts.
+func poll_models() -> String:
+	var news := models.poll() if models else ""
+	if news == Models.READING and enabled: retry += 1; apply()
+	return news
 
 func hides_display() -> bool:
 	return enabled and hide_subtitles and available()
@@ -552,4 +572,4 @@ func voice_manager_snapshot() -> Dictionary:
 		"narration_current_uri": str(video.local_uri) if video.media.session_id > 0 else "", "position_ms": video.control.display_position_ms(),
 		"narration_resolved_language": resolved_language() if not resolved_language().is_empty() else default_profile(I18n.language).get_slice("_", 0),
 		"narration_clone_state": _global_voice_state, "narration_personal_voices": _personal_voices.duplicate(true),
-		"narration_voice_kind": _defaults.get("voice_kind", "preset"), "narration_custom_voice": _defaults.get("custom_voice", ""), "narration_available": false}
+		"narration_voice_kind": _defaults.get("voice_kind", "preset"), "narration_custom_voice": _defaults.get("custom_voice", ""), "narration_available": false, "narration_models": model_cards()}

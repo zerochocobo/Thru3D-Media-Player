@@ -3,8 +3,6 @@ signal effects_changed
 ## The footer's hand lock was clicked; hand_locked mirrors viewing_hand_lock.gd for the windows.
 signal hand_lock_requested
 var hand_locked := false
-## The eyes point for bare hands (main.gd): the footer then carries the hand lock with the frame shown too.
-var eyes_point := false
 var _effects_active := false
 
 func person_passthrough_active() -> bool:

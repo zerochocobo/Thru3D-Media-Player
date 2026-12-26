@@ -3,7 +3,7 @@ extends RefCounted
 ## selection and navigation paths as the rest of the library.
 const Chrome := preload("res://scripts/modern_ui/library_chrome.gd")
 const I18n := preload("res://scripts/i18n.gd")
-const Books := preload("res://scripts/book_reader.gd")
+const Books := preload("res://scripts/book_files.gd")
 const Attic := preload("res://backgrounds/previews/magic_cottage.jpg")
 const PLAY := 989540
 const PHOTO := 989541

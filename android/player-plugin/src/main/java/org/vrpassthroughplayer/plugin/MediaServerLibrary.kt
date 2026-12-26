@@ -152,6 +152,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 data.optString("subtitle_selection").take(32)))
         }
     }
+    fun playbackToken() = reports.nextToken()
     fun playbackPrivacyChanged() = reports.privacyChanged()
     fun playbackPaused() = reports.pause()
     fun playbackReportInterval(value: Int) = reports.setIntervalMs(value)

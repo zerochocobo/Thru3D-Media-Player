@@ -31,6 +31,9 @@ const MESSAGES := {
 	"MPV_RVM_FAILED": "AI passthrough failed. Turn it off to play the video."
 }
 
+## The drive's own number: the only thing that lets the user, or a log, look the refusal up (YMBRFRTU: 115, 990043).
+const CLOUD_REFUSED := "The cloud drive refused to open this file (code %s). Try again later, or check the file in the drive's own app."
+
 const REASONS := {
 	"access_denied": "Media access was denied.",
 	"login_required": "Sign in to your cloud account again.",
@@ -64,7 +67,7 @@ const REASONS := {
 	"redirect_failed": "The media link redirected too many times.",
 	"stream_interrupted": "The media stream was interrupted.",
 	"unknown_format": "Cannot recognize the media format. It may be unsupported or damaged.",
-	"insv_unsupported": "This Insta360 file has no lens calibration the player can read, so its two lenses cannot be stitched. Export it as a 360 video in the Insta360 app.",
+	"insv_unsupported": "The player does not recognize the two-lens parameters in this Insta360 file. Please send a sample clip or a download link to ffskyteam@gmail.com so this camera can be supported. For now, export it as a 360 video in the Insta360 app.",
 	"insv_one_lens": "This Insta360 camera saves each lens in its own file. Keep the _00_ and _10_ files in the same folder, with their original names.",
 	"insv_decoder": "This headset could not decode both lenses of this Insta360 video at once. Play the .lrv file with the same date and time instead.",
 	"nothing_to_play": "No playable audio or video tracks were found.",
@@ -93,7 +96,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
-	"download_limited", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+	"download_limited", "cloud_refused", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 
@@ -132,6 +135,10 @@ static func message(report: Dictionary) -> String:
 		var limit := _limit_text(report.get("decoder", {}))
 		if limit.is_empty(): return I18n.t("This device has no hardware decoder for video %s.") % video
 		return I18n.t("Video %s exceeds this device's hardware decoding (up to %s).") % [video, limit]
+	if reason == "cloud_refused":
+		var cloud = report.get("cloud", {})
+		var refusal := str(cloud.get("provider_code", "")) if cloud is Dictionary else ""
+		return REASONS.http_error if refusal.is_empty() else I18n.t(CLOUD_REFUSED) % refusal
 	if REASONS.has(reason): return REASONS[reason]
 	if MESSAGES.has(code): return MESSAGES[code]
 	var mpv_code := int(report.get("mpv_code", 0))

@@ -91,7 +91,19 @@ func run() -> void:
 	v.set_stereo_layout(1)
 	v.set_packed_mask(true)
 	check(v.packed_mask_on() and v.material.get_shader_parameter("packed_alpha")==true,"Packed fisheye")
+	check(v.alpha_enabled,"Its own mask shows")
+	check(v.seek_absolute(1000,"exact") and v.alpha_enabled,"Its own mask stays through a jump")
+	v.suspend_for_xr(true)
+	check(v.alpha_enabled,"And while the headset is off")
+	v.suspend_for_xr(false)
+	check(await wait_until(func(): return not v.control.in_flight),"The jump ends")
+	check(v.alpha_enabled or v.media.format.width!=initial_format.height*2,"And after it")
+	v.media.format.width = initial_format.height*2
+	v.set_packed_mask(true)
 	v.set_stereo_layout(2)
+	check(not v.alpha_enabled,"Not in a layout without it")
+	v.seek_absolute(0,"exact") # The listening below needs all four seconds.
+	check(await wait_until(func(): return not v.control.in_flight),"Back to the start")
 	check(not v.packed_mask_on() and not v.material.get_shader_parameter("packed_alpha"),"Clear incompatible mask")
 	v.media.format = initial_format
 	v.set_stereo_layout(0)

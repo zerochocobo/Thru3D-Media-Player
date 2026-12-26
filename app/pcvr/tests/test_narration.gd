@@ -63,7 +63,7 @@ func run() -> void:
 		await wait_for(func(): return not video.control.in_flight)
 		app._on_player_setting("narration_enabled",false)
 		await process_frame
-		check(not video.narration.enabled and video.caption.visible,"Recover subtitles")
+		check(not video.narration.enabled and await wait_for(func(): return video.caption.visible,1),"Recover subtitles")
 	else: check(false,"Decoded video")
 	video.close_video()
 	var path := "user://speech-"+Crypto.new().generate_random_bytes(12).hex_encode()+".txt"

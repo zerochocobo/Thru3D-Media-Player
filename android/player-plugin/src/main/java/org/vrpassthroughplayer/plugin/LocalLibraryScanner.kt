@@ -23,9 +23,15 @@ internal class LocalLibraryScanner(
     private var folders = 0
     private var found = 0
     private var unsupported = 0
+    /** Folders left out for a .nomedia in them, and sub-folders that could not be read: for the diagnostic line only. */
+    var hidden = 0; private set
+    var unreadable = 0; private set
+    /** What the user picked. A .nomedia keeps a folder found on the way out of the library, never one of these. */
+    private var chosen = emptySet<String>()
 
     fun scan(locations: List<String>): LocalLibraryData {
         val roots = merge(locations)
+        chosen = clean(locations).toSet()
         val previousAdded = previous.entries.associate { it.path to it.added } + previous.items.associate { it.path to it.added }
         val entries = ArrayList<LocalEntry>()
         val items = ArrayList<LocalItem>()
@@ -88,8 +94,16 @@ internal class LocalLibraryScanner(
             val (path, context) = stack.removeLast()
             val listing = try { list(path) } catch (error: Exception) {
                 if (path == root) throw error
+                unreadable++
                 continue // One unreadable sub-folder does not fail its location.
-            } ?: continue
+            }
+            if (listing == null) {
+                hidden++
+                // Folders picked below a hidden one were merged into this location, so they are visited from here.
+                for (picked in merge(chosen.filter { it.startsWith("$path/") }).reversed())
+                    stack.addLast(picked to LocalContext(root, picked.substringBeforeLast('/').substringAfterLast('/')))
+                continue
+            }
             directories[path] = listing.second
             val directory = listing.first
             signatures[path] = listing.third
@@ -114,19 +128,19 @@ internal class LocalLibraryScanner(
         }
     }
 
-    /** A directory's media-relevant files and folders, or null when it is to be skipped entirely. */
+    /** A directory's media-relevant files and folders, or null when a .nomedia hides it and the user did not pick it. */
     private fun list(path: String): Triple<LocalDirectory, Long, Int>? {
         val directory = File(path)
         val modified = Files.getLastModifiedTime(directory.toPath(), LinkOption.NOFOLLOW_LINKS).toMillis()
         val files = ArrayList<LocalFile>()
         val folders = ArrayList<String>()
         val named = ArrayList<String>()
-        var hidden = false
+        var marked = false
         Files.newDirectoryStream(directory.toPath()).use { stream ->
             for (child in stream) {
                 check()
                 val name = child.fileName.toString()
-                if (name == ".nomedia") { hidden = true; break }
+                if (name == ".nomedia" && path !in chosen) { marked = true; break }
                 if (name.startsWith(".")) continue
                 val attributes = try { Files.readAttributes(child, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
                     catch (_: Exception) { continue }
@@ -138,7 +152,7 @@ internal class LocalLibraryScanner(
                     files.add(LocalFile(name, attributes.size(), attributes.lastModifiedTime().toMillis()))
             }
         }
-        if (hidden) return null
+        if (marked) return null
         folders.sortWith(compareBy { LocalLibraryNames.sortKey(it) })
         files.sortWith(compareBy { LocalLibraryNames.sortKey(it.name) })
         return Triple(LocalDirectory(path, files, folders), modified, signature(files.map { it.name }, named))
@@ -177,9 +191,10 @@ internal class LocalLibraryScanner(
         }
         fun signature(files: List<String>, folders: List<String>): Int =
             (files.map { "f:" + it.lowercase(Locale.ROOT) } + folders.map { "d:" + it.lowercase(Locale.ROOT) }).sorted().joinToString("\n").hashCode()
+        private fun clean(locations: List<String>) = locations.map { it.trimEnd('/') }.filter { it.isNotEmpty() }.distinct().sorted()
         /** Chosen folders without duplicates: a folder inside another chosen one is covered by it. */
         fun merge(locations: List<String>): List<String> {
-            val clean = locations.map { it.trimEnd('/') }.filter { it.isNotEmpty() }.distinct().sorted()
+            val clean = clean(locations)
             return clean.filter { candidate -> clean.none { other -> other != candidate && candidate.startsWith("$other/") } }
         }
     }
@@ -198,6 +213,8 @@ internal object LocalLibraryChanges {
         val known = data.directories.keys
         // A drive that is unplugged, or a chosen folder that is gone, keeps what it had; a scan says the same.
         val absent = data.locations.map { it.path }.filter { !File(it).isDirectory }
+        // A chosen folder read without error but not recorded was left out for its .nomedia by an earlier version.
+        added += data.locations.count { it.state == "ok" && it.path !in known && it.path !in absent }
         for ((path, modified) in data.directories) {
             if (cancelled()) break
             if (absent.any { path == it || path.startsWith("$it/") }) { unavailable++; continue }

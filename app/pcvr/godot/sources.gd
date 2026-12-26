@@ -165,7 +165,7 @@ static func listed(rows: Array) -> Dictionary:
 
 static func share_error(status: int) -> Dictionary:
 	match status:
-		1219: return {"state":"error","error":"Windows is connected to this server with another account"}
+		1219: return {"state":"error","error":"Windows uses another account for this server. Sign out of Windows, then try again"}
 		5,86,1326,1909,1331: return {"state":"error","auth_required":true,"error":"Check the SMB account and permissions"}
 		53,67: return {"state":"error","error":"SMB server or share not found"}
 	return ERROR.duplicate()
@@ -241,17 +241,78 @@ static func doubt(a: Dictionary,refused := false) -> void:
 static func smb_root(a: Dictionary, relative: String, failure: Dictionary = {}) -> String:
 	if a.get("kind") != "smb" or not safe_path(a.host) or not valid_host(a.host.get_slice("/",0)): return ""
 	if not relative.is_empty() and not safe_path(relative): return ""
-	var root := "//" + home_of(a)
-	var full := root if relative.is_empty() else root + "/" + relative
-	var share := full.get_slice("/",3)
+	var full := "//" + place_of(a) + ("" if relative.is_empty() else "/" + relative)
 	if not a.user.is_empty():
-		var network = ClassDB.instantiate("PcvrStorage")
-		var target := "\\\\" + full.get_slice("/",2) + "\\" + ("IPC$" if share.is_empty() else share)
-		var status := int(network.connect_share(target,a.user,a.password))
+		var status := _join(a,full)
 		if status!=0:
 			failure.merge(share_error(status),true)
 			return ""
+		full = "//" + place_of(a) + ("" if relative.is_empty() else "/" + relative)
 	return full
+
+## Windows keeps one account for each spelling of a server until the user signs out of Windows. A mapped drive, an
+## Explorer window or an earlier try may hold another one. The server's name and its address each get their own.
+const TAKEN := 1219
+const UNKNOWN := [53,67,1203,1231] # nothing is found under this spelling
+static var _spellings := {} # by server and user: what to call the server instead
+static var _spellings_gate := Mutex.new()
+
+static func _spelling_key(server: String,user: String) -> String: return server.to_lower()+"|"+user.to_lower()
+
+static func _called(server: String,user: String) -> String:
+	_spellings_gate.lock()
+	var known := str(_spellings.get(_spelling_key(server,user),server))
+	_spellings_gate.unlock()
+	return known
+
+static func _call_it(server: String,user: String,spelling: String) -> void:
+	_spellings_gate.lock()
+	_spellings[_spelling_key(server,user)] = spelling
+	_spellings_gate.unlock()
+
+## Where the share is reached now: home_of() under the spelling that this account got.
+static func place_of(a: Dictionary) -> String:
+	var home := home_of(a)
+	var server := home.get_slice("/",0)
+	return _called(server,str(a.get("user","")))+home.substr(server.length())
+
+static func _connect_share(server: String,share: String,user: String,password: String) -> int:
+	return int(ClassDB.instantiate("PcvrStorage").connect_share("\\\\"+server+"\\"+("IPC$" if share.is_empty() else share),user,password))
+
+static func _join(a: Dictionary,full: String) -> int:
+	var server := full.get_slice("/",2)
+	var share := full.get_slice("/",3)
+	var home := home_of(a).get_slice("/",0)
+	var status := _connect_share(server,share,a.user,a.password)
+	if server!=home and status in UNKNOWN: # Names come and go on a home network.
+		_call_it(home,a.user,home)
+		server = home
+		status = _connect_share(server,share,a.user,a.password)
+	if status!=TAKEN: return status
+	for other in other_spellings(a,home):
+		if other==server: continue
+		var answer := _connect_share(other,share,a.user,a.password)
+		if answer==TAKEN or answer in UNKNOWN: continue
+		if answer==0: _call_it(home,a.user,other)
+		return answer
+	# The account that Windows is signed in with may do. Only a folder that opens tells.
+	if share.is_empty() or _connect_share(server,share,"","")!=0 or not DirAccess.open("//"+server+"/"+share): return status
+	return 0
+
+## The account goes nowhere but to the same machine: a name counts only where it leads to this very address.
+static func other_spellings(a: Dictionary,server: String) -> Array[String]:
+	var found: Array[String] = []
+	if not server.is_valid_ip_address():
+		for address in IP.resolve_hostname_addresses(server,IP.TYPE_IPV4): if address.is_valid_ip_address() and address not in found: found.append(address)
+		return found
+	var names := [str(a.get("computer","")),str(_home(a).get("computer","")),str(a.get("name","")).get_slice("/",0)]
+	names.push_front(str(preload("res://pcvr/services.gd").new().send({"op":"smb_name","host":server}).get("computer","")))
+	for name: String in names:
+		name = name.strip_edges()
+		if name.is_empty() or name.is_valid_ip_address() or not valid_host(name): continue
+		for spelling: String in [name] if name.contains(".") else [name,name+".local"]:
+			if spelling not in found and server in Array(IP.resolve_hostname_addresses(spelling,IP.TYPE_IPV4)): found.append(spelling)
+	return found
 
 static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 	var failure := {}

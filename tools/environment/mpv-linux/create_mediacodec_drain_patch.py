@@ -9,6 +9,13 @@ picture. A slow drain (no buffer within the wrapper's one second) ends the same 
 While draining, the wrapper now keeps asking until a picture, the end of stream or an error, at most
 QUEST_DRAIN_US. Past that limit a decoder that never returned a picture is given up like the stall of
 patch 0009 (MPV moves to the next decoder, finally software); one that did has reached its end.
+
+The same file also skips the flush of a decoder that was given nothing yet. MPV resets every decoder it
+opens. Codec2 answers the parameter sets given at the start with the number of output buffers the stream
+needs; a flush at that moment throws the answer away and the component never repeats it. The decoder then
+runs with too few buffers: an H.264 film with 16 reference frames showed one picture on Quest 3's
+compositor layer and was given up 3.5 seconds later (2026-12-26). MPV's own
+first-packet probe of H.264, another such flush, is skipped for MediaCodec by patch 0001.
 """
 import difflib
 import hashlib
@@ -37,6 +44,8 @@ def edit(text):
 ''', '''    int quest_emulate_stall;
     // Thru3D patch 0016: this decoder has returned a picture at least once.
     int quest_output_seen;
+    // Thru3D patch 0016: packets, or the end of stream, went in since the last flush.
+    int quest_fed;
 ''')
     rep('''#define QUEST_FEED_STALL_US INT64_C(3000000)
 ''', '''#define QUEST_FEED_STALL_US INT64_C(3000000)
@@ -98,6 +107,34 @@ static int quest_mediacodec_drain(AVCodecContext *avctx, MediaCodecContext *s, A
                 return ret;
             return quest_mediacodec_drain(avctx, s, frame);
 ''')
+    # Every successful ff_mediacodec_dec_send: the buffered packet, the end of stream.
+    rep('''            ret = ff_mediacodec_dec_send(avctx, s->ctx, &s->buffered_pkt, false);
+            if (ret >= 0) {
+''', '''            ret = ff_mediacodec_dec_send(avctx, s->ctx, &s->buffered_pkt, false);
+            if (ret >= 0) {
+                s->quest_fed = 1;
+''')
+    rep('''            ret = ff_mediacodec_dec_send(avctx, s->ctx, &null_pkt, true);
+            if (ret < 0)
+                return ret;
+''', '''            ret = ff_mediacodec_dec_send(avctx, s->ctx, &null_pkt, true);
+            if (ret < 0)
+                return ret;
+            s->quest_fed = 1;
+''')
+    rep('''    quest_dovi_flush(&s->quest_dovi);
+    ff_mediacodec_dec_flush(avctx, s->ctx);
+}
+''', '''    quest_dovi_flush(&s->quest_dovi);
+    // Thru3D patch 0016: nothing to throw away, except what the decoder has just learned about the stream.
+    if (!s->quest_fed) {
+        av_log(avctx, AV_LOG_VERBOSE, "MediaCodec has no input yet: not flushed\\n");
+        return;
+    }
+    s->quest_fed = 0;
+    ff_mediacodec_dec_flush(avctx, s->ctx);
+}
+''')
     return text
 
 
@@ -118,7 +155,7 @@ def main():
     patch_path.write_text(patch, newline='\n')
     subprocess.run(['git', 'apply', '--check', str(patch_path)], cwd=ffmpeg, check=True)
     record = {
-        'purpose': 'Keep polling a draining MediaCodec decoder until a picture or the end of stream',
+        'purpose': 'Keep polling a draining MediaCodec decoder until a picture or the end of stream; do not flush one without input',
         'mvhevc_patch_sha256': base['patch_sha256'],
         'base_files_sha256': {NAME: sha_bytes(source)},
         'patched_files_sha256': {NAME: sha_bytes(after.encode())},

@@ -47,6 +47,7 @@ internal object VoiceClonePolicy {
     }
     fun failureCode(operation: String,stage: String,error: Throwable): String = when {
         operation in setOf("save","rename")->"save_failed"
+        error.message=="model_missing"->"model_missing"
         error.message=="voice_audio_required"||error.message=="voice_track_required"->"audio_required"
         error.message=="voice_subtitles_required"->"subtitles_failed"
         error.message=="voice_preview_muted"->"preview_muted"
@@ -78,6 +79,7 @@ internal object VoiceClonePolicy {
         "reference_too_quiet"->"Reference speech is too quiet. Choose a clearer sample."
         "synthesis_failed"->"Unable to generate the voice preview. Try again."
         "model_failed"->"Unable to load narration model"
+        "model_missing"->"Narration model not installed"
         "subtitles_failed"->"Unable to read subtitles. Check the source and try again."
         "playback_failed"->"Unable to play the voice preview. Try again."
         "save_failed"->"Unable to save voice. Check the name and storage."

@@ -1,5 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 
@@ -59,6 +60,18 @@ internal object CloudRequestTrail {
 
 /** Error DTOs contain bounded, redacted diagnostics, never a response body or stack trace. */
 internal object CloudDiagnostics {
+    /** Counts before and after the library filter, never folder names, paths or object IDs. */
+    fun thunderPage(depth: Int, offset: Int, page: CloudPage, entries: JSONArray): String {
+        var folders = 0
+        var videos = 0
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            if (entry.optBoolean("container")) folders++ else if (entry.optString("kind") == "video") videos++
+        }
+        return "thunder_list depth=$depth offset=$offset rows=${page.rawCount} folders=${page.files.count { it.folder }}" +
+            " listed_folders=$folders listed_videos=$videos more=${page.nextOffset >= 0} freshness=${page.freshness.wire}"
+    }
+
     private val header = Regex("(?im)(cookie|set-cookie|authorization|addition)[\"']?\\s*[:=][^\\r\\n]*")
     private val secret = Regex("(?i)(\"?(?:access_token|refresh_token|token|password|passwd|client_secret|secret|sign|signature|UID|CID|SEID|KID|Os_SSo_Sid|RMKEY|user[_-]platform)\"?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s,;}&]+)")
     private val url = Regex("(?i)https?://[^\\s<>\"']+")
@@ -83,9 +96,14 @@ internal object CloudDiagnostics {
         }?.let { " @ ${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }.orEmpty() else ""
         // A mount whose provider declined the token refresh fails to initialise inside the core,
         // which reaches here as an exception rather than a JSON result (see checkCore).
-        val reason = if ("sign in required" in message.lowercase()) "cloud_login_required" else "cloud_unavailable"
+        val reason = if (signInNeeded(message.lowercase())) "cloud_login_required" else "cloud_unavailable"
         return CloudFailure(reason, "$stage: ${error.javaClass.simpleName}: $message$location", cause = error)
     }
+    /** The drivers' two wordings for a sign-in the provider no longer accepts. CWJ7SFTX: Quark answers the refresh
+     *  with an empty token, which the panel showed as "no specific cause". */
+    private fun signInNeeded(text: String) = "sign in required" in text || "empty token returned from official api" in text
+    /** 115's own numbers for the same thing. */
+    val signInCodes = setOf("99", "911", "990001", "40101032")
     fun checkCore(result: JSONObject, route: String): JSONObject {
         val code = result.optInt("code")
         if (code == 200) return result
@@ -108,7 +126,7 @@ internal object CloudDiagnostics {
             when {
                 "membership required" in it -> "cloud_membership_required"
                 // Token drivers say this only when the provider declined the refresh, never for an outage.
-                "sign in required" in it -> "cloud_login_required"
+                signInNeeded(it) -> "cloud_login_required"
                 else -> ""
             }
         }
@@ -124,7 +142,7 @@ internal object CloudDiagnostics {
         val message = listOf("error", "errmsg", "msg", "message").firstNotNullOfOrNull { key ->
             (json.opt(key) as? String)?.takeIf { it.isNotBlank() }
         }.orEmpty()
-        val reason = if (code in setOf("99", "911", "990001", "40101032")) "cloud_login_required" else "cloud_unavailable"
+        val reason = if (code in signInCodes) "cloud_login_required" else "cloud_unavailable"
         return CloudFailure(reason, "115 code: ${code.ifEmpty { "unknown" }}, message: $message", apiCode = code.toIntOrNull())
     }
     fun response(error: Exception, stage: String): JSONObject {
