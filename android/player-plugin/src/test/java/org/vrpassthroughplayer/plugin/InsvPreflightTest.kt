@@ -11,6 +11,7 @@ class InsvPreflightTest {
         assertTrue(InsvPreflight.candidate("smb://1/a/$film"))
         assertTrue(InsvPreflight.candidate("content://x/1", "", "", preview.uppercase()))
         assertTrue(InsvPreflight.candidate("http://127.0.0.1:80/v.insv?token=a.mp4"))
+        assertTrue(InsvPreflight.candidate("smb://1/a/CAM_20200101120000_0001_D.OSV"))
         assertFalse(InsvPreflight.candidate("/sdcard/a.mp4", "/sdcard/insv/film.mkv", "http://h/x.mp4?name=a.insv"))
     }
     @Test fun aFilmCarriesItsPanorama() {
@@ -31,6 +32,21 @@ class InsvPreflightTest {
         assertEquals("stream_interrupted", reason("""{"handle":0,"reason":"other_unreadable","detail":""}""", true))
         assertEquals("unknown_format", reason("""{"handle":0,"reason":"unreadable","detail":""}"""))
         assertEquals("stream_interrupted", reason("""{"handle":0,"reason":"unreadable","detail":""}""", true))
+    }
+    @Test fun aMissingLensSaysWhatWasLookedForWithoutNames() {
+        val front = "VID_20010101_120000_00_008.insv"; val back = "VID_20010101_120000_10_008.insv"
+        assertEquals("camera's name yes, other listed no, insv beside 1 of 3", InsvPreflight.lensSearch(front, listOf(front, "VID_20220625_150000_00_009.insv", "a.mp4")))
+        assertEquals("camera's name yes, other listed yes, insv beside 1 of 2", InsvPreflight.lensSearch(front, listOf(front, back.uppercase())))
+        assertEquals("camera's name no, other listed no, insv beside 0 of 0", InsvPreflight.lensSearch("holiday.insv", emptyList()))
+    }
+    @Test fun aDjiFileIsNotToldAboutInstasFiles() {
+        fun reason(given: String, remote: Boolean = false) = InsvPreflight.failure(InsvPreflight.Refused(given, ""), remote, InsvPreflight.dji("CAM_1.OSV?t=1")).reason
+        assertEquals("osv_unsupported", reason("calibration")); assertEquals("osv_unsupported", reason("layout"))
+        assertEquals("osv_unsupported", reason("one_lens")); assertEquals("osv_decoder", reason("second_decoder"))
+        assertEquals("unknown_format", reason("unreadable")); assertEquals("stream_interrupted", reason("unreadable", true))
+        assertFalse(InsvPreflight.dji("a.osv.mp4"))
+        assertTrue(InsvPreflight.renamed("CAM_20200101120000_0001_D.mp4")); assertTrue(InsvPreflight.renamed("CAM_20200102120000_0002_D_1.MP4"))
+        assertFalse(InsvPreflight.renamed("DJI_20200101120000_0001_D.mp4"))
     }
     @Test fun aPreviewBelongsToTheRecordingItWasMadeWith() {
         assertTrue(InsvPreflight.previewOf(film, preview))

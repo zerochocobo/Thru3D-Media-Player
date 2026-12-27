@@ -96,7 +96,8 @@ static bool report_facts(JNIEnv* env, jobject input, jmethodID facts, quest::cap
     quest::capture::describe_first_video(bounded);
     if (bounded.video_width <= 0) return false;
     const jlong duration = bounded.format->duration > 0 ? jlong(bounded.format->duration / 1000) : 0;
-    env->CallVoidMethod(input, facts, jint(bounded.video_width), jint(bounded.video_height), jdouble(bounded.video_fps),
+    const int lenses = bounded.video_width == bounded.video_height && quest::insv::osv_file(bounded.format) ? 2 : 1;
+    env->CallVoidMethod(input, facts, jint(bounded.video_width * lenses), jint(bounded.video_height), jdouble(bounded.video_fps),
         duration, env->NewStringUTF(bounded.video_hdr),
         env->NewStringUTF(bounded.codec_id == AV_CODEC_ID_NONE ? "" : avcodec_get_name(bounded.codec_id)));
     return !env->ExceptionCheck();
@@ -138,7 +139,8 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
             note(std::chrono::steady_clock::now() >= bounded.deadline ? "decode_deadline" : bounded.issue);
             return nullptr;
         }
-        const auto embedded = quest::capture::find_embedded_cover(*bounded.format, 512 * 1024);
+        // An Osmo 360 II keeps a panorama of 1 MB there; without it the row shows one lens's circle.
+        const auto embedded = quest::capture::find_embedded_cover(*bounded.format, quest::insv::osv_file(bounded.format) ? 3 << 20 : 512 * 1024);
         if (embedded.data) {
             const auto bytes = env->NewByteArray(embedded.size);
             if (!bytes) return nullptr;

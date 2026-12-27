@@ -46,6 +46,81 @@ func effects(remote: Node,screen: Node3D,picture: Dictionary) -> void:
 	check(not screen.set_mode(1),"A 3D desktop is not made 3D again")
 	screen.set_sbs(screen.SBS.OFF,false)
 
+## Picture quality mode from the desktop's own panel: the screen draws the processed picture, a setting at a time.
+func quality(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
+	var shown := func() -> Texture2D:
+		remote.frame_number += 1
+		screen.present()
+		return screen.material_override.get_shader_parameter("page")
+	var pixels := func(texture: Texture2D) -> Image:
+		for i in 3: await process_frame
+		await RenderingServer.frame_post_draw
+		var image := texture.get_image()
+		image.convert(Image.FORMAT_RGB8)
+		return image
+	var size := Vector2i(remote.texture.get_size())
+	# The recorded streams are one flat colour. Edges, thin lines and grain show what each step does.
+	var streamed: Texture2D = remote.texture
+	var drawn := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8)
+	var chance := RandomNumberGenerator.new()
+	for y in size.y:
+		for x in size.x:
+			var v := 0.75 if (x/23+y/17)%2==0 else 0.3
+			if x%41==0 or y%37==0: v = 0.9
+			drawn.set_pixel(x,y,Color(v+chance.randf_range(-0.03,0.03),v,v*0.8))
+	remote.texture = ImageTexture.create_from_image(drawn)
+	desktop._stream_panel()
+	check(desktop._buttons.any(func(b): return b.target==desktop.PICTURE_BUTTON),"The panel offers picture quality")
+	check(shown.call()==remote.texture,"Off: the picture as it came")
+	desktop._setting("picture_quality",true)
+	desktop._setting("picture_sharpness",150)
+	var plain: Image = await pixels.call(remote.texture)
+	var sharp: Texture2D = shown.call()
+	check(sharp!=remote.texture and Vector2i(sharp.get_size())==size,"Sharpened in its own size")
+	var made: Image = await pixels.call(sharp)
+	var changed := 0
+	for i in range(0,plain.get_data().size(),97): changed += int(absi(plain.get_data()[i]-made.get_data()[i])>2)
+	check(changed>0,"The picture changed: %d"%changed)
+	desktop._setting("picture_denoise",2)
+	desktop._setting("picture_upscale",2)
+	var goal: Vector2i = screen.Video.upscale_size(size,0,1,1,2,3840)
+	var large: Texture2D = shown.call()
+	check(Vector2i(large.get_size())==goal and (goal!=size or size.x>=3840),"Super resolution %s to %s"%[size,large.get_size()])
+	var big: Image = await pixels.call(large)
+	big.resize(size.x,size.y,Image.INTERPOLATE_BILINEAR)
+	var apart := 0.0
+	for y in range(8,size.y,maxi(size.y/12,1)):
+		for x in range(8,size.x,maxi(size.x/12,1)):
+			var a := plain.get_pixel(x,y)
+			var b := big.get_pixel(x,y)
+			apart = maxf(apart,absf(a.get_luminance()-b.get_luminance()))
+	print("PCVR_REMOTE quality ",size," -> ",large.get_size()," changed ",changed," apart ",snappedf(apart,0.001))
+	check(apart<0.35,"Still the same picture: %.3f"%apart)
+	if OS.has_environment("THRU3D_SHOTS"): large.get_image().get_region(Rect2i(0,0,960,540)).save_png(OS.get_environment("THRU3D_SHOTS").path_join("remote-%d.png"%size.x))
+	# Each half of a 3D desktop is worked on by itself.
+	screen.set_sbs(screen.SBS.FULL,false)
+	check(shown.call()!=large and screen.material_override.get_shader_parameter("stereo")==true,"A 3D desktop too")
+	screen.set_sbs(screen.SBS.OFF,false)
+	# 2D to 3D keeps denoising and sharpening, in its own size.
+	if screen.set_mode(1):
+		var node: Node3D = screen.depth.node
+		var end := Time.get_ticks_msec()+17000
+		while not node.complete(true) and Time.get_ticks_msec()<end:
+			shown.call()
+			await process_frame
+		for i in 4:
+			shown.call()
+			await process_frame
+		check(node.complete(true) and node.page.get_shader_parameter("page")!=node._web_pair.output,"Quality on the 3D picture")
+		screen.set_mode(0)
+	desktop._setting("picture_quality",false)
+	check(shown.call()==remote.texture,"Off again")
+	desktop._setting("picture_upscale",0)
+	desktop._setting("picture_denoise",0)
+	remote.texture = streamed
+	remote.frame_number += 1
+	screen.present()
+
 func run() -> void:
 	var app := Harness.new()
 	app.settings_path = "user://pcvr-remote-test.cfg"
@@ -109,6 +184,7 @@ func run() -> void:
 		check(screen.material_override.get_shader_parameter("crop")==Vector4(.25,0,.5,1),"Picture crop")
 		check(screen.hit([Vector3.ZERO,Vector3.FORWARD]).is_equal_approx(Vector2(.5,.5)),"Center ray hits cropped screen")
 		await effects(remote,screen,result)
+		await quality(app,remote,desktop,screen)
 		await process_frame
 		remote._status.state = "playing"
 		remote.pc_input(old,1,1,1,"")

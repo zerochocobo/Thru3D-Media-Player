@@ -57,7 +57,8 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
             if (preview) {
                 properties.setProperty("jcifs.client.responseTimeout", "1100")
                 properties.setProperty("jcifs.client.connTimeout", "750")
-                properties.setProperty("jcifs.client.soTimeout", "1100")
+                // An idle connection only: pages follow each other within seconds and share one login.
+                properties.setProperty("jcifs.client.soTimeout", "10000")
                 properties.setProperty("jcifs.client.maxRequestRetries", "1")
             }
             // Splits name@domain and domain\name by itself.
@@ -73,6 +74,8 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 
     // An alternate login must never inherit a session from the rejected one.
     private val contexts = HashMap<String, MutableMap<Login, SmbConnection<CIFSContext>>>()
+    /** Previews have connections of their own: short timeouts, and never in the way of browsing. */
+    private val previews = HashMap<String, MutableMap<Login, SmbConnection<CIFSContext>>>()
     // By record and address: one that moved is found under both, an edited record starts afresh.
     private val homes = HashMap<Pair<String, String>, SmbHome>()
     private val find = find ?: ::locate
@@ -179,6 +182,13 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         }
     }
 
+    private fun previewConnection(server: Server): SmbConnection<CIFSContext> = synchronized(contexts) {
+        previews.getOrPut(server.id) { mutableMapOf() }.getOrPut(server.login) {
+            val home = home(server)
+            SmbConnection(create = { server.newContext(preview = true, home = home) }, dispose = ::closeLater)
+        }
+    }
+
     /** Null for a server that is not followed when its address changes. */
     private fun home(server: Server): SmbHome? = synchronized(homes) {
         val key = server.id to SmbNames.host(server.host)
@@ -235,7 +245,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 
     private fun closeConnections(id: String) {
         synchronized(homes) { homes.keys.removeAll { it.first == id } }
-        synchronized(contexts) { contexts.remove(id) }?.values?.forEach { it.close() }
+        synchronized(contexts) { listOfNotNull(contexts.remove(id), previews.remove(id)) }.forEach { pool -> pool.values.forEach { it.close() } }
     }
 
     /** Closing a pool whose server went silent can block on its transport; never on a request thread. */
@@ -666,17 +676,9 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         val path = rest.substringAfter('/', "")
         require(path.split('/').none { it.isEmpty() || it == "." || it == ".." } && '\\' !in path)
         val server = server(rest.substringBefore('/'))
-        // A preview never waits on the browsing executor or retires its transport.
-        val (context, handle) = readWithLogin(server, "file") { candidate ->
-            val context = candidate.newContext(preview = true, home = home(candidate))
-            try { context to smbReader("smb://${server.host}/$path", context) }
-            catch (error: Exception) { runCatching { context.close() }; throw error }
-        }
-        return object : StreamSource.Reader by handle {
-            private val closed = java.util.concurrent.atomic.AtomicBoolean()
-            override fun close() {
-                if (closed.compareAndSet(false, true)) try { handle.close() } finally { context.close() }
-            }
+        // One login for a page of previews instead of one per picture.
+        return readWithLogin(server, "file") { candidate ->
+            smbPreviewReader(previewConnection(candidate)) { smbReader("smb://${server.host}/$path", it) }
         }
     }
 
@@ -840,6 +842,22 @@ internal class SmbStreamSource(private val url: String, private val connection: 
     override val forkable get() = true
     override val requestPerRead get() = true
     override fun fork(): StreamSource = SmbStreamSource(url, connection, size)
+}
+
+/** Opens now, so that a refused login is known here. A broken connection is dropped for the next preview;
+ *  this one only fails, its time is short. */
+internal fun <T : Any> smbPreviewReader(connection: SmbConnection<T>, open: (T) -> StreamSource.Reader): StreamSource.Reader {
+    val (context, handle) = connection.read { it to open(it) }
+    return object : StreamSource.Reader {
+        private val closed = java.util.concurrent.atomic.AtomicBoolean()
+        override fun read(offset: Long, buffer: ByteArray, length: Int): Int =
+            try { handle.read(offset, buffer, length) } catch (error: Exception) {
+                // Closed under its own read: a page left, not a server gone.
+                if (!closed.get() && SmbRecovery.retryable(error)) connection.invalidate(context)
+                throw error
+            }
+        override fun close() { if (closed.compareAndSet(false, true)) handle.close() }
+    }
 }
 
 private fun smbReader(url: String, context: CIFSContext): StreamSource.Reader {

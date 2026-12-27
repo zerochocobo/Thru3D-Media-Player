@@ -378,12 +378,34 @@ func mouse_panels(main: Node) -> void:
 		main._update_eye_move_handle()
 		check(main.interface_move.capture.is_empty() and panel.visible and not dot.held, "Release leaves the panel open")
 		panel.dismiss()
+	mouse_capture(main)
 	await mapped_mouse_grip(main)
 	main.video.local_uri = ""
 	main.video.media.state = "closed"
 	main.mouse_pointer.reset()
 	await head_and_hand_panels(main)
 	main.display.preview = true
+
+class CapturePlugin extends RefCounted:
+	var calls := []
+	func capture_mouse(enabled: bool) -> void: calls.append(enabled)
+
+## GitHub issue 36: PICO hands an immersive window no mouse events unless it captures the pointer.
+func mouse_capture(main: Node) -> void:
+	var plugin := CapturePlugin.new()
+	var before: Object = main.platform_plugin
+	var focused: bool = main.focused
+	main.platform_plugin = plugin
+	main._sync_mouse_capture()
+	check(plugin.calls.is_empty(), "Headsets that already deliver the mouse never capture it")
+	main._captures_mouse = true
+	for state in [true, false, true]:
+		main.focused = state
+		main._on_input_session_changed()
+	check(plugin.calls == [true, false, true], "The system panel and keyboard get the mouse back while they hold focus")
+	main._captures_mouse = false
+	main.focused = focused
+	main.platform_plugin = before
 
 func mapped_mouse_grip(main: Node) -> void:
 	const Mouse := preload("res://scripts/xr_mouse.gd")

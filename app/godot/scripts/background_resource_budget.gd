@@ -4,12 +4,16 @@ extends RefCounted
 const Methods := preload("res://scripts/platform_methods.gd")
 const MIB := 1024 * 1024
 var frame_reserve := 0.30
-## CPU-only preview work uses delivered frames. It does not require a render query
-## or reserve GPU time for inference. Heavy colour/depth work keeps the strict gate.
+## CPU-only preview work goes by delivered frames, compared with this headset's own frames while nothing
+## is read: many never reach the full rate (2026-12-27; half of the Adreno 650 logs have slow frames above
+## 17 ms, some above 30). Falling behind that never forbids the work. It is reported as "frame_budget" and
+## the caller goes on with less. Heavy colour/depth work keeps the strict gate.
 var frame_cadence_only := false
 var preview_job_active := false
 var protect_preview_frames := true
-var _preview_baseline_ms := 0.0
+const IDLE_AFTER := 1.5
+var _preview_idle := Vector2.ZERO # without reads: mean of the quicker nine tenths, and where the slowest tenth begins, ms
+var _since_preview := INF
 # A page change stalls one frame by itself; measured background photo inference on Quest 3 left
 # stale frames at the idle level, so a short settle is enough and 2 s + 1 s only delayed every page.
 var stable_seconds := 0.5
@@ -140,20 +144,13 @@ func _stop_native() -> void:
 		if is_instance_valid(platform): platform.background_gpu_timing(-1))
 
 func observe(cpu_ms: float, gpu_ms: float, frame_ms: float, target_ms: float, delta: float) -> void:
-	if frame_cadence_only and not protect_preview_frames:
-		reason = "ready" if policy.get("work", false) else "resources"
-		return
+	if frame_cadence_only: _observe_cadence(frame_ms, target_ms, delta); return
 	cooldown = maxf(0.0, cooldown - delta)
 	var render_valid := is_finite(cpu_ms) and is_finite(gpu_ms) and cpu_ms > 0.0 and gpu_ms > 0.0
-	var valid := (frame_cadence_only or render_valid) and is_finite(frame_ms) and frame_ms > 0.0 and target_ms > 0.0
-	var stall_ms := target_ms * 2.0
-	if frame_cadence_only:
-		stall_ms = 50.0
-		if preview_job_active and _preview_baseline_ms > 0.0:
-			stall_ms = minf(75.0, maxf(target_ms * 2.2, _preview_baseline_ms * 1.8))
-	if not valid or not policy.get("work", false) or frame_ms > stall_ms:
+	var valid := render_valid and is_finite(frame_ms) and frame_ms > 0.0 and target_ms > 0.0
+	if not valid or not policy.get("work", false) or frame_ms > target_ms * 2.0:
 		gpu_reserve_only = false
-		reason = "gpu_unavailable" if not frame_cadence_only and (not is_finite(gpu_ms) or gpu_ms <= 0.0) else ("resources" if not policy.get("work", false) else "frame_stall")
+		reason = "gpu_unavailable" if not is_finite(gpu_ms) or gpu_ms <= 0.0 else ("resources" if not policy.get("work", false) else "frame_stall")
 		_cpu.clear(); _gpu.clear(); _frames.clear(); _assess_seconds = 0.0
 		defer_work(); return
 	_cpu.append(cpu_ms / target_ms); _gpu.append(gpu_ms / target_ms); _frames.append(frame_ms / target_ms)
@@ -161,8 +158,8 @@ func observe(cpu_ms: float, gpu_ms: float, frame_ms: float, target_ms: float, de
 		_cpu.remove_at(0); _gpu.remove_at(0); _frames.remove_at(0)
 	_assess_seconds += delta; samples += 1
 	if _cpu.size() < MIN_SAMPLES or _assess_seconds < 0.25: return
-	var frames_cpu_ok := not frame_cadence_only and _p95(_frames) <= 1.25 and _p95(_cpu) <= 1.0 - frame_reserve
-	var safe := _preview_cadence_ok(target_ms) if frame_cadence_only else (frames_cpu_ok and _p95(_gpu) <= 1.0 - frame_reserve)
+	var frames_cpu_ok := _p95(_frames) <= 1.25 and _p95(_cpu) <= 1.0 - frame_reserve
+	var safe := frames_cpu_ok and _p95(_gpu) <= 1.0 - frame_reserve
 	gpu_reserve_only = not safe and frames_cpu_ok
 	if safe:
 		stable += _assess_seconds; reason = "ready" if stable >= stable_seconds and cooldown <= 0 else "settling"
@@ -170,17 +167,32 @@ func observe(cpu_ms: float, gpu_ms: float, frame_ms: float, target_ms: float, de
 		reason = "frame_budget"; defer_work()
 	_assess_seconds = 0.0
 
-func _preview_cadence_ok(target_ms: float) -> bool:
+func _observe_cadence(frame_ms: float, target_ms: float, delta: float) -> void:
+	var rested := _since_preview
+	_since_preview = 0.0 if preview_job_active else _since_preview + delta
+	if rested < 0.25 and _since_preview >= 0.25: _frames.clear() # the last frames of the reads
+	if not policy.get("work", false):
+		reason = "resources"
+		_frames.clear(); _assess_seconds = 0.0
+		return
+	if not protect_preview_frames: reason = "ready"; return
+	if not is_finite(frame_ms) or frame_ms <= 0.0 or target_ms <= 0.0: return
+	_frames.append(frame_ms / target_ms)
+	if _frames.size() > 90: _frames.remove_at(0)
+	_assess_seconds += delta; samples += 1
+	if _assess_seconds < 0.25 or _frames.size() < (8 if _assess_seconds < 1.0 else 4): return
+	_assess_seconds = 0.0
 	var ordered := _frames.duplicate()
 	ordered.sort()
-	var high := ordered[mini(ordered.size() - 1, int(ordered.size() * 0.95))] * target_ms
-	# Keep the pre-job cadence fixed. A slow but stable idle session can still do light work.
-	if preview_job_active:
-		return high <= maxf(_preview_baseline_ms * 1.30, _preview_baseline_ms + target_ms * 0.40)
-	var median := ordered[ordered.size() >> 1] * target_ms
-	if high > median + maxf(target_ms * 1.1, median * 0.35): return false
-	_preview_baseline_ms = high
-	return true
+	# A single long frame, such as drawing a new page, is in neither number. A median would jump on
+	# headsets that alternate between two frame lengths.
+	var last := int((ordered.size() - 1) * 0.9)
+	var sum := 0.0
+	for i in last + 1: sum += ordered[i]
+	var now := Vector2(sum / (last + 1), ordered[last]) * target_ms
+	if _since_preview >= IDLE_AFTER or _preview_idle == Vector2.ZERO: _preview_idle = now
+	var slower := now.x > _preview_idle.x + target_ms * 0.5 or now.y > _preview_idle.y + target_ms * 1.25
+	reason = "frame_budget" if slower or _preview_idle.x > 50.0 else "ready"
 
 static func _p95(values: PackedFloat32Array) -> float:
 	var sorted := values.duplicate(); sorted.sort()
@@ -194,8 +206,9 @@ func can_continue(peak_bytes: int, resident_addition: int = 0) -> bool:
 	return policy.get("work", false) and peak_bytes > 0 and int(policy.get("spare_bytes", 0)) >= peak_bytes + resident_addition
 
 func can_start(peak_bytes: int, resident_addition: int = 0) -> bool:
-	var settled := stable >= stable_seconds and samples >= MIN_SAMPLES and cooldown <= 0.0
-	return can_continue(peak_bytes, resident_addition) and (settled or (frame_cadence_only and not protect_preview_frames))
+	if not can_continue(peak_bytes, resident_addition): return false
+	if frame_cadence_only: return reason in ["ready", "frame_budget"]
+	return stable >= stable_seconds and samples >= MIN_SAMPLES and cooldown <= 0.0
 
 func resident_limit(current_bytes: int) -> int:
 	if not policy.get("retain", false): return 0
@@ -204,7 +217,7 @@ func resident_limit(current_bytes: int) -> int:
 
 func report() -> Dictionary:
 	return {"reason":reason,"gpu_source":gpu_source,"frame_cadence_only":frame_cadence_only,"stable_s":snappedf(stable,.01),"gpu_reserve_only":gpu_reserve_only,"cooldown_s":snappedf(cooldown,.01),
-		"preview_baseline_ms":snappedf(_preview_baseline_ms,.01),
+		"preview_baseline_ms":snappedf(_preview_idle.y,.01),"preview_mean_ms":snappedf(_preview_idle.x,.01),
 		"native_status":_native_status,"native_updates":_native_updates,
 		"samples":samples,"cpu_p95":_p95(_cpu) if not _cpu.is_empty() else 0,"gpu_p95":_p95(_gpu) if not _gpu.is_empty() else 0,
 		"frame_p95":_p95(_frames) if not _frames.is_empty() else 0,
@@ -228,4 +241,6 @@ func stop() -> void:
 	policy = {}; poll_at = 0; stable = 0.0; samples = 0; cooldown = 0.0; gpu_reserve_only = false
 	_cpu.clear(); _gpu.clear(); _frames.clear(); _assess_seconds = 0.0
 	_last_frame_usec = 0
-	_preview_baseline_ms = 0.0
+	# Scrolling pauses the measurement while pictures are being read; the last idle frames still count then.
+	_since_preview = 0.0 if preview_job_active else INF
+	if frame_cadence_only: reason = "starting"

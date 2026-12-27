@@ -345,12 +345,40 @@ public:
         return got || none();
     }
 
+    // DJI's: a track per lens and the camera's own picture attached. See osv_file in native/mpv/insv/insv_cover.h.
+    bool attached_cover() {
+        const AVCodecParameters *lenses[2]={};
+        const AVPacket *cover=nullptr;
+        int count=0;
+        bool notes=false;
+        for (unsigned i=0;i<fmt->nb_streams;++i) {
+            const auto *track=fmt->streams[i];
+            notes|=track->codecpar->codec_tag==MKTAG('d','j','m','d');
+            if (track->codecpar->codec_type!=AVMEDIA_TYPE_VIDEO) continue;
+            if (track->disposition & AV_DISPOSITION_ATTACHED_PIC) { cover=&track->attached_pic; continue; }
+            if (count<2) lenses[count]=track->codecpar;
+            ++count;
+        }
+        if (!notes || count!=2 || !cover || cover->size<64 || cover->size>3<<20 || lenses[0]->width!=lenses[0]->height ||
+            lenses[1]->width!=lenses[0]->width || lenses[1]->height!=lenses[0]->height) return false;
+        const auto *jpeg=avcodec_find_decoder(AV_CODEC_ID_MJPEG);
+        auto *one=jpeg?avcodec_alloc_context3(jpeg):nullptr;
+        if (!one) return false;
+        one->thread_count=1;
+        one->max_pixels=4096*2048;
+        const bool got=avcodec_open2(one,jpeg,nullptr)>=0 && avcodec_send_packet(one,cover)>=0 &&
+            avcodec_send_packet(one,nullptr)>=0 && avcodec_receive_frame(one,frame)>=0;
+        avcodec_free_context(&one);
+        if (!got) av_frame_unref(frame);
+        return got;
+    }
+
     AVFormatContext* take_input() { auto input=fmt; fmt=nullptr; return input; }
     Bytes preview() {
         // Decode one keyframe. The shared Godot thumbnail cache owns aspect,
         // backdrop, file naming, persistence and invalidation.
         AVStream *video=fmt->streams[stream];
-        const bool recording=recording_cover();
+        const bool recording=attached_cover() || recording_cover();
         if (!recording && duration>4 && video->time_base.num>0 && video->time_base.den>0 && std::abs(origin)<1e8) {
             int64_t at=int64_t((origin+std::min(duration*0.1,30.0))/av_q2d(video->time_base));
             if (av_seek_frame(fmt,stream,at,AVSEEK_FLAG_BACKWARD)>=0) avcodec_flush_buffers(codec);

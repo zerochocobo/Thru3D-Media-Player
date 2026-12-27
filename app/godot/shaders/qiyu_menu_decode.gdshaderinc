@@ -7,8 +7,6 @@ global uniform int qiyu_menu_decode;
 
 vec3 qiyu_menu_color(vec3 c, vec2 frag) {
 	if (qiyu_menu_decode == 0) return c;
-	c = max(c, vec3(0.0));
-	c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-	if (qiyu_menu_decode == 2) c = max(c + (fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, vec3(0.0));
-	return keep_dark_levels(c);
+	float noise = qiyu_menu_decode == 2 ? (fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 : 0.0;
+	return decode_dark_levels(c, noise);
 }

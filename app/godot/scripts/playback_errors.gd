@@ -60,6 +60,7 @@ const REASONS := {
 	"connection_failed": "Could not connect to the media server.",
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
+	"cloud_no_address": "The cloud drive did not give a download address for this file. Try again later.",
 	"not_media": "The server returned non-media content.",
 	"range_unsupported": "The server does not support the required byte-range requests.",
 	"invalid_range": "The server returned an invalid byte range.",
@@ -70,8 +71,11 @@ const REASONS := {
 	"insv_unsupported": "The player does not recognize the two-lens parameters in this Insta360 file. Please send a sample clip or a download link to ffskyteam@gmail.com so this camera can be supported. For now, export it as a 360 video in the Insta360 app.",
 	"insv_one_lens": "This Insta360 camera saves each lens in its own file. Keep the _00_ and _10_ files in the same folder, with their original names.",
 	"insv_decoder": "This headset could not decode both lenses of this Insta360 video at once. Play the .lrv file with the same date and time instead.",
+	"osv_unsupported": "The player does not recognize the two-lens parameters in this DJI file. Please send a sample clip or a download link to ffskyteam@gmail.com so this camera can be supported. For now, export it as a 360 video in the DJI Mimo app.",
+	"osv_decoder": "This headset could not decode both lenses of this DJI video at once. Export it as a 360 video in the DJI Mimo app instead.",
 	"nothing_to_play": "No playable audio or video tracks were found.",
 	"decoder_failed": "The video decoder could not be started.",
+	"spatial_unsupported": "The player cannot tell the left and right eyes apart in this spatial video. Please send a short sample clip or a download link to ffskyteam@gmail.com so it can be supported.",
 	"resolution_unsupported": "The video resolution exceeds what the player supports.",
 	"decoder_capacity_exceeded": "The video exceeds this device's hardware decoding.",
 	"video_profile_unsupported": "This video is HEVC Rext, a professional camera format (such as 4:2:2) that the headset's hardware decoder cannot play. Convert it to standard HEVC or H.264 (4:2:0).",
@@ -96,7 +100,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
-	"download_limited", "cloud_refused", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+	"download_limited", "cloud_refused", "cloud_no_address", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 

@@ -142,4 +142,21 @@ class StorageDocumentTreeTest {
         assertEquals("error", LocalStorageReadPolicy.failure(SecurityException(), false, true).state)
         assertEquals("STORAGE_FOLDER_ACCESS_NEEDED", LocalStorageReadPolicy.failure(DirectoryIteratorException(AccessDeniedException("fixture")), true, false).message)
     }
+    @Test fun appFoldersNameTheSystemInsteadOfAskingForAGrant() {
+        val denied = AccessDeniedException("test")
+        for (path in listOf("/storage/emulated/0/Android/data", "/storage/emulated/0/Android/obb",
+            "/storage/emulated/0/Android/data/com.example/files", "/storage/1234-ABCD/Android/data")) {
+            for (allFiles in listOf(false, true)) for (removable in listOf(false, true)) {
+                val failure = LocalStorageReadPolicy.failure(denied, removable, allFiles, path, 36)
+                assertEquals(path, LocalStorageReadPolicy.Failure("error", LocalStorageReadPolicy.SYSTEM_PROTECTED), failure)
+            }
+            // Android 10 still lists them once storage access is granted.
+            assertEquals("ALL_FILES_ACCESS_NEEDED", LocalStorageReadPolicy.failure(denied, false, false, path, 29).message)
+            assertEquals("Storage device unavailable", LocalStorageReadPolicy.failure(NoSuchFileException("gone"), false, true, path, 36).message)
+            assertEquals("Storage folder could not be read", LocalStorageReadPolicy.failure(IOException("I/O"), false, true, path, 36).message)
+        }
+        for (path in listOf("/storage/emulated/0/Android", "/storage/emulated/0/Android/media", "/storage/emulated/0/Android/database",
+            "/storage/emulated/0/Download/Android/data"))
+            assertEquals(path, "ALL_FILES_ACCESS_NEEDED", LocalStorageReadPolicy.failure(denied, false, false, path, 36).message)
+    }
 }

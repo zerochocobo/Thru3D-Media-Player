@@ -173,6 +173,7 @@ func bind(mode: String, id: String, yaw: float = 0, brightness: float = 1) -> bo
 	changed.emit(); return true
 
 func allowed(mode: String, id: String) -> bool:
+	if id == "galaxy_concert": return mode == "global" and ResourceLoader.exists(Background.CONCERT_VENUE)
 	if id == "magic_cottage" and not Background.magic_cottage_available(): return false
 	if id == "christmas_cabin" and not ResourceLoader.exists(Background.CABIN_ROOM): return false
 	if id == "private_beach" and not Background.private_beach_available(): return false

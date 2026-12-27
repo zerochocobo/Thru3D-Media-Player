@@ -109,7 +109,7 @@ func selectedVideo(row *hiddenItem, publicDir string) (*unlockedVideo, error) {
 	f := *row.FileObj
 	ext := strings.ToLower(path.Ext(f.Name))
 	switch ext {
-	case ".iso", ".mkv", ".mp4", ".m4v", ".m2ts", ".mov", ".ts", ".avi", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".vob", ".mk3d", ".insv", ".lrv":
+	case ".iso", ".mkv", ".mp4", ".m4v", ".m2ts", ".mov", ".ts", ".avi", ".webm", ".wmv", ".mpg", ".mpeg", ".flv", ".vob", ".mk3d", ".insv", ".lrv", ".osv":
 	default:
 		return nil, invalidRow
 	}

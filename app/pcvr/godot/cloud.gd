@@ -212,9 +212,11 @@ static func dav_search_page(q: Dictionary,found: Array,key: String,offset: int) 
 		"entries":rows,"next_cursor":key+":"+str(end) if end<found.size() else "","limited":false,"search_scopes":scopes("webdav")}
 
 static func orders(provider: String) -> Array:
-	if provider=="webdav": return ["source","name_asc","name_desc","modified_desc","modified_asc"]
 	if provider in ["123_open","thunder","guangya","pikpak"]: return ["source"]
 	var values := ["source","name_asc","name_desc","modified_desc","modified_asc"]
+	if provider=="webdav":
+		values.append_array(["size_desc","size_asc"])
+		return values + values.map(func(key): return "mixed_" + key)
 	if provider != "quark_open": values.append_array(["size_desc","size_asc"])
 	if provider == "115_client": values.append_array(["created_desc","created_asc"])
 	if provider in ["115_client","115_open"]:
@@ -265,12 +267,17 @@ static func dav_page(q: Dictionary, result: Dictionary) -> Dictionary:
 	if not q.has("offset") or not result.has("entries"): return result
 	var all: Array = result.entries
 	if q.order!="source":
-		all.sort_custom(func(a,b):
-			if a.container!=b.container: return a.container
-			if str(q.order).begins_with("modified") and a.get("modified",0)!=b.get("modified",0):
-				return a.get("modified",0)>b.get("modified",0) if q.order=="modified_desc" else a.get("modified",0)<b.get("modified",0)
-			var cmp := str(a.title).naturalnocasecmp_to(str(b.title))
-			return cmp>0 if q.order=="name_desc" else cmp<0)
+		# The menu's own rule for its other lists, over the whole folder before it is cut into pages.
+		var by := str(q.order).trim_prefix("mixed_")
+		var grouped := by==str(q.order)
+		if by=="source": by = "name_asc"
+		var keyed := all.map(func(row):
+			var at := {"title":str(row.get("title","")),"size":int(row.get("size",-1)),"modified":int(row.get("modified",0)),"row":row}
+			if at.modified<=0: at.modified = -1
+			at["container" if row.container else "uri"] = {"id":str(row.id)} if row.container else str(row.get("uri",""))
+			return at)
+		keyed.sort_custom(func(a,b): return preload("res://scripts/library_order.gd").before(a,b,by,grouped))
+		all = keyed.map(func(at): return at.row)
 	var end := mini(all.size(),q.offset+q.page_size)
 	result.entries = all.slice(q.offset,end)
 	result.search_scopes = scopes("webdav")

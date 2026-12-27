@@ -66,6 +66,15 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // The returned units keep Godot in sync if an earlier non-UI request already
         // created the runtime; a changed choice applies after the next app start.
         internal fun configureViewport(lowEnd: Boolean, units: Int): Int = viewport(lowEnd, units).pixelUnits
+        // WebXR pages take a different Gecko (WebVrNative.prepare), also chosen once per process. Off, the
+        // browser starts exactly as without the feature.
+        private var webVrWanted = false
+        private var webVrRunning = false
+        /** Whether WebXR is, or will be, there in this process. */
+        @Synchronized internal fun configureWebVr(on: Boolean): Boolean {
+            if (runtime == null) webVrWanted = on
+            return if (runtime == null) webVrWanted else webVrRunning
+        }
         /** Gecko reads and writes saved logins through this; it only saves what the user confirmed. */
         private fun loginStorage(store: WebBrowserLogins) = object : Autocomplete.StorageDelegate {
             override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> =
@@ -86,8 +95,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             check(Looper.myLooper() == Looper.getMainLooper())
             NetworkProxy.initialize(owner.applicationContext)
             val profile = viewport()
-            return runtime ?: GeckoRuntime.create(owner.applicationContext,
-                GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).consoleOutput(false)
+            runtime?.let { return it }
+            val settings = GeckoRuntimeSettings.Builder()
+            webVrRunning = webVrWanted && WebVrNative.prepare(owner, settings)
+            return GeckoRuntime.create(owner.applicationContext,
+                settings.remoteDebuggingEnabled(false).consoleOutput(false)
                     .displayDensityOverride(profile.density).displayDpiOverride(profile.dpi)
                     .screenSizeOverride(profile.width, profile.height).loginAutofillEnabled(true)
                     // Mozilla's store installs through navigator.mozAddonManager, which only its own pages get.
@@ -1171,7 +1183,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             override fun onContentPermissionRequest(session: GeckoSession,
                 perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int>? {
                 if (!ownsSession(tab, session)) return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
-
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_XR) return allowWebVr(tab, perm)
                 if (perm.permission != GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) return null
                 val allowed = active && current() === tab && WebBrowserMediaPolicy.permitsKeys(tab.url, perm.uri, perm.thirdPartyOrigin)
                 BrowserExperiment.permission(tab.url, allowed)
@@ -1234,6 +1246,33 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         WebBrowserTrail.mark("web.prompt", "open tab=${tab.id} kind=${pending.json.optString("kind")}")
         publish()
         return pending.result
+    }
+    /** Gecko keeps a site's yes, but asks us every time without mentioning it. */
+    private fun allowWebVr(tab: Tab, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
+        val kept = runtime?.storageController?.getPermissions(perm.uri, perm.contextId, perm.privateMode) ?: return askWebVr(tab, perm)
+        return kept.then({ list ->
+            if (list.orEmpty().any { it.permission == perm.permission && it.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW } && webVrRunning)
+                GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+            else askWebVr(tab, perm)
+        }, { askWebVr(tab, perm) })
+    }
+
+    /** A page wants the headset. Gecko keeps a yes for the site; it would keep a no as well, with nowhere to take
+     *  it back, so a no is forgotten and the page's button asks again. */
+    private fun askWebVr(tab: Tab, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
+        val denied = GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+        fun refuse() = ui.postDelayed({ runCatching {
+            runtime?.storageController?.setPermission(perm, GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT) } }, 500)
+        if (!webVrRunning || !active || current() !== tab || !tab.awake || closed.get()) { refuse(); return GeckoResult.fromValue(denied) }
+        tab.prompt?.dismiss()
+        val answer = GeckoResult<Int>()
+        tab.prompt = WebBrowserPrompt.webVr(WebBrowserLogins.site(perm.uri)) { allowed ->
+            WebBrowserTrail.mark("web.vr", if (allowed) "allowed" else "denied")
+            answer.complete(if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW else denied)
+            if (!allowed) refuse()
+        }
+        publish()
+        return answer
     }
     private fun closePrompt(tab: Tab) {
         val pending = tab.prompt ?: return
@@ -2030,7 +2069,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             "forward" -> if (tab.forward) tab.session.goForward()
             "reload" -> if (proxyStartup.ready) { tab.errorPage = ""; tab.session.reload() }
             "stop" -> { tab.pendingUrl = null; tab.session.stop(); tab.loading = false }
-            "pause" -> { active = false; tabs.forEach(::suspendTab); hideInput(); windows.forEach(::releaseDisplay) }
+            "pause" -> { if (webVrRunning) WebVrNative.suspend(); active = false; tabs.forEach(::suspendTab); hideInput(); windows.forEach(::releaseDisplay) }
             "resume" -> {
                 active = true
                 windows.forEach { slot -> tabs.firstOrNull { it.id == slot.tab }?.let { wakeTab(it); bindDisplay(it) } }

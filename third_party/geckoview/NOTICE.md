@@ -20,3 +20,7 @@ requires compile SDK 37.2. Its POM also declares Kotlin stdlib 2.4.20 and Media3
 1.11.1. The build uses AGP 9.3.3, Gradle 9.5.0 and Kotlin 2.4.21 with compile SDK
 37.2. Device min/target SDK remain controlled by the existing platform presets.
 Final APK notices and distribution review remain required before publication.
+
+`moz_external_vr.h` is Gecko's own `gfx/vr/external_api/moz_external_vr.h` from the revision above, unchanged
+(MPL 2.0). `native/xr-layer/web_vr.cpp` includes it to show WebXR pages. Its version number must match the
+engine's: take the header along when GeckoView is updated.

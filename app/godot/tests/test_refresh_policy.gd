@@ -219,6 +219,32 @@ func _initialize() -> void:
 		yvr_at[0] += 20000
 		yvr.note_frame(yvr_at[0], 72.0, true)
 	setting(yvr.wanted_level() == "boost" and yvr.render_fraction() == 1.0, "Missed frames raise YVR to boost before any scaling")
+	# QIYU: plain levels, the climb, and a runtime that says 90 Hz over a 72 Hz picture.
+	var qiyu_controller := preload("res://scripts/qiyu_controller.gd")
+	var was_runtime: bool = qiyu_controller.runtime
+	qiyu_controller.runtime = true
+	var qiyu := Display.new(); qiyu.qiyu = true; qiyu.climb_enabled = true
+	setting(qiyu.wanted_level() == "sustained_low", "QIYU without demand keeps the plain level")
+	qiyu.set_performance_demand(true)
+	var qiyu_at := [10000000]
+	var qiyu_run := func(seconds: float, fps: float, refresh: float) -> void:
+		for frame in int(seconds * fps):
+			qiyu_at[0] += int(1000000.0 / fps)
+			qiyu.note_frame(qiyu_at[0], refresh, true)
+	qiyu_run.call(6.0, 72.0, 72.0)
+	qiyu_run.call(6.0, 72.0, 90.0)
+	setting(qiyu.wanted_level() == "sustained_high", "A steady 72 fps never climbs on QIYU, even reported as 90 Hz")
+	qiyu_at[0] += 3000000 # A gap starts the one-second windows afresh.
+	qiyu_run.call(1.1, 35.0, 72.0)
+	qiyu_run.call(2.2, 72.0, 72.0)
+	setting(qiyu.wanted_level() == "sustained_high", "One short second does not climb")
+	qiyu_run.call(2.5, 35.0, 72.0)
+	setting(qiyu.wanted_level() == "boost", "Missed frames in a row raise QIYU to boost")
+	qiyu_run.call(12.0, 35.0, 72.0)
+	setting(qiyu.wanted_level() == "boost" and qiyu.render_fraction() == 1.0, "Still short at boost: QIYU never renders smaller")
+	qiyu.set_performance_demand(false)
+	setting(qiyu.wanted_level() == "sustained_low", "Boost ends with the demand")
+	qiyu_controller.runtime = was_runtime
 	var capture := preload("res://scripts/menu_composition.gd")
 	setting(capture.capture_scale(true, true) == capture.YVR_SCALE and capture.capture_scale(true, false) == capture.LOW_END_SCALE
 		and capture.capture_scale(false, false) == 1.0, "Only YVR captures its menus denser than its class")
@@ -276,6 +302,35 @@ func _initialize() -> void:
 	go.call(2.5, 50.0)
 	setting(is_equal_approx(scaler.render_fraction(), .9), "Other headsets still lower it")
 	scaler.set_scene_key("sharp-done")
+	# Space Pro G8PZNGBV: 113 region steps in one log, most right after a press. Frames missed over a
+	# menu that was just worked must not make the picture smaller, on any headset.
+	for climbs in [false, true]:
+		var name := "PICO" if climbs else "Quest"
+		var worked := Display.new(); worked.climb_enabled = climbs
+		var now := [10000000]
+		var play := func(seconds: float, fps: float, press_every: float = 0.0) -> void:
+			var since := press_every
+			for frame in int(seconds * fps):
+				now[0] += int(1000000.0 / fps); since += 1.0 / fps
+				if press_every > 0.0 and since >= press_every: since = 0.0; worked.note_menu_input(now[0])
+				worked.note_frame(now[0], 72.0, true)
+		play.call(20.0, 50.0, 1.0)
+		setting(worked.render_fraction() == 1.0, name + ": pressing menus every second never lowers the resolution")
+		setting(worked.wanted_level() == ("boost" if climbs else "sustained_low"), name + ": the clock climb is unchanged by menu presses")
+		worked.note_menu_input(now[0])
+		play.call(2.5, 50.0)
+		setting(worked.render_fraction() == 1.0, name + ": nor do the seconds right after the last press")
+		play.call(4.0, 50.0)
+		setting(is_equal_approx(worked.render_fraction(), .9), name + ": still short once the menu is left alone lowers it a step")
+		worked.note_menu_input(now[0])
+		play.call(2.5, 50.0)
+		setting(is_equal_approx(worked.render_fraction(), .9), name + ": a press holds the next step down")
+		play.call(20.0, 72.0, 1.0)
+		setting(worked.render_fraction() == 1.0, name + ": menu presses do not hold back the way up")
+		play.call(1.2, 72.0)
+		worked.note_menu_input(now[0])
+		play.call(1.5, 40.0); play.call(30.0, 72.0)
+		setting(worked.render_fraction() == 1.0, name + ": one hitch after a press leaves the size alone")
 	# Space Pro the film and controls are on layers. The user can keep
 	# the scenery at full size without losing the clock boost.
 	space.climb_enabled = true

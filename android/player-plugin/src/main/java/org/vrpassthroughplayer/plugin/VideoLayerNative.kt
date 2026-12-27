@@ -47,7 +47,7 @@ internal object VideoLayerNative {
     @JvmStatic external fun createEnhancer(): Long
     @JvmStatic external fun enhanceToWindow(enhancer: Long, texture: Int, sourceWidth: Int, sourceHeight: Int, eyesAcross: Int,
                                             sharpen: Float, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float,
-                                            region: FloatArray, keepAlpha: Boolean): Boolean
+                                            region: FloatArray, keepAlpha: Boolean, outputWidth: Int, outputHeight: Int): Boolean
     @JvmStatic external fun destroyEnhancer(enhancer: Long)
     fun available() = loaded
     /** Runtime graphics limits: max layer count, swapchain image width, height. */

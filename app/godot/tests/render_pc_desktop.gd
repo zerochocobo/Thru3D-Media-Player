@@ -96,7 +96,7 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"]:
+		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","picture","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"]:
 			pc.profile = 4
 			pc.playing_profile = 4
 			pc.screen.sbs = Desktop.Screen.SBS.FULL if state in ["sbs","sbs-controls"] else Desktop.Screen.SBS.OFF
@@ -177,6 +177,14 @@ func _render() -> void:
 				camera.size = 1.68
 				pc.screen.position.y += .11
 				pc.position.y += .11
+			elif state == "picture":
+				pc.screen.pixels = Vector2i(1920,1080)
+				pc.tab = Desktop.PICTURE_TAB
+				pc.picture.picture_quality = true
+				pc.picture.picture_upscale = 1
+				pc.picture.picture_denoise = 2
+				pc._panel("settings")
+				pc.picture.picture_quality = false
 			elif state == "sbs":
 				pc.tab = Desktop.SBS_TAB
 				pc._panel("settings")

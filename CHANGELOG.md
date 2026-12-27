@@ -4,6 +4,72 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.12 — 2026-12-27
+
+The Meta store build, 0.20.12.1, includes the same features and fixes as 0.20.12.
+
+### Standalone headsets
+
+- Watch your own flat videos in Galaxy Concert. The main and two side screens play in sync under a sky of shifting auroras and planets.
+- Turn the crowd’s glow sticks on or off in scene settings. Pick one of eight colors or create your own. Enable “Lead the crowd” and wave from side to side to get everyone moving.
+- Trigger flames, spark fountains, smoke jets and lasers from the console in front of you. Combine effects and adjust the volume of the crowd, cheers and stage sounds separately from the video.
+- Use WebXR in the Quest browser built into Thru3D. Enable “VR websites” under General in browser settings and restart the app. It’s off by default. Approve each site on first use and press the left controller’s menu button to exit VR.
+- Play original .osv files from DJI Osmo 360 and Osmo 360 II directly. Both lenses are stitched into a 360° view. Turn on stabilization to level the horizon and smooth out camera shake.
+- Insta360 ONE X and ONE X2 .insp photos open directly, stitched into 360° panoramas.
+- Select YouTube in playback modes for local YouTube 360° (EAC) files. Choose 2D, side-by-side 3D or top-and-bottom 3D. Your choice is saved per video.
+- PC streaming now has separate sharpness, noise reduction and super resolution controls. Only sharpness and noise reduction are available with 2D-to-3D conversion or AI passthrough.
+- Picture quality mode adds Lock super resolution, which keeps super resolution on even if the frame rate drops.
+- The library loads several previews at once and prepares the next page, with no per-folder limit by default. If loading affects the frame rate, previews continue one at a time instead of repeatedly stopping.
+- Brief frame drops within 3 seconds of using a menu no longer lower the scene resolution. This helps keep menu edges aligned with the text.
+- Improved stitching for Insta360 X5 and X6 originals (.insv): the views from the two lenses line up more closely at the seams.
+- Fixed a slight zoom in Insta360 ONE X footage recorded at 100 fps.
+- Fine-tune either end of a loop in 0.1-second steps, or hold for 0.5-second steps. Release to preview. Loops can now be as short as one second.
+- Point at a playback button with your controller or hand to keep the bar visible. It hides 5 seconds after you move away or after 20 seconds without movement.
+- Keep your viewing direction as you flip through immersive photos. Switching from 180° to 360° preserves your horizontal heading.
+- View side-by-side 3D photos in picture-in-picture with a new button. Side-by-side and top-and-bottom layouts are detected automatically when specified in the filename.
+- Subtitle search recognizes the title, season and episode from more file and folder names, and lists the film from the matching year first. If the episode is unknown, it asks for it.
+- Search for subtitles when opening a video from another app. Your selection applies only until you close the video.
+- Fixed some Blu-ray titles staying in menu mode after selection, which prevented subtitle searches.
+- Translate comics, live speech and full subtitle tracks into Thai, Vietnamese or Indonesian. Read-aloud voices are unavailable for these languages.
+- Live translation now recommends the “High accuracy” speech model for Mandarin.
+- If an Emby series or season opens with an empty list, the player tries another way to find seasons and episodes while keeping your sort order.
+- If the server is busy when you cast from a phone or open a DLNA video, the player tries once more. When a 115 drive gives no download address, the message now says so.
+- Network speed checks use a five-second average so a brief spike won’t mask a connection that’s too slow for playback.
+- On Android 14 and later, fixed repeated thumbnail generation and false file change warnings when moving, deleting or renaming local files.
+- Get clearer guidance when a spatial video lacks left and right eye information or Android blocks access to Android/data or Android/obb.
+- Added a fallback for external mouse movement, clicks and scrolling in the player and during PC streaming on PICO 4 Ultra and similar headsets.
+- The Quest app no longer requests permission to read phone status.
+- Reduced rendering load with menus open during 2D-to-3D conversion on QIYU. Sustained frame drops trigger the highest performance mode.
+
+### Windows PCVR beta
+
+- Watch your own flat videos in Galaxy Concert. The main and two side screens play in sync under a sky of shifting auroras and planets.
+- Turn the crowd’s glow sticks on or off in scene settings. Pick one of eight colors or create your own. Enable “Lead the crowd” and wave from side to side to get everyone moving.
+- Trigger flames, spark fountains, smoke jets and lasers from the console in front of you. Combine effects and adjust the volume of the crowd, cheers and stage sounds separately from the video.
+- Play original .osv files from DJI Osmo 360 and Osmo 360 II directly. Both lenses are stitched into a 360° view. Turn on stabilization to level the horizon and smooth out camera shake.
+- Insta360 ONE X and ONE X2 .insp photos open directly, stitched into 360° panoramas.
+- Select YouTube in playback modes for local YouTube 360° (EAC) files. Choose 2D, side-by-side 3D or top-and-bottom 3D. Your choice is saved per video.
+- PC streaming now has a picture quality mode with sharpness, denoise and super resolution. Its button is at the top right of the PC control menu. Sharpness and denoise also work with 3D conversion and cutouts.
+- Picture quality mode adds Lock super resolution, which keeps super resolution on even if the frame rate drops.
+- The library loads several previews at once and prepares the next page, with no per-folder limit by default. If loading affects the frame rate, previews continue one at a time instead of repeatedly stopping.
+- Brief frame drops within 3 seconds of using a menu no longer lower the scene resolution. This helps keep menu edges aligned with the text.
+- Improved stitching for Insta360 X5 and X6 originals (.insv): the views from the two lenses line up more closely at the seams.
+- Fixed a slight zoom in Insta360 ONE X footage recorded at 100 fps.
+- Fine-tune either end of a loop in 0.1-second steps, or hold for 0.5-second steps. Release to preview. Loops can now be as short as one second.
+- Point at a playback button with your controller or hand to keep the bar visible. It hides 5 seconds after you move away or after 20 seconds without movement.
+- Keep your viewing direction as you flip through immersive photos. Switching from 180° to 360° preserves your horizontal heading.
+- View side-by-side 3D photos in picture-in-picture with a new button. Side-by-side and top-and-bottom layouts are detected automatically when specified in the filename.
+- Subtitle search recognizes the title, season and episode from more file and folder names, and lists the film from the matching year first. If the episode is unknown, it asks for it.
+- Fixed some Blu-ray titles staying in menu mode after selection, which prevented subtitle searches.
+- Translate comics, live speech and full subtitle tracks into Thai, Vietnamese or Indonesian. Read-aloud voices are unavailable for these languages.
+- Live translation now recommends the “High accuracy” speech model for Mandarin.
+- If an Emby series or season opens with an empty list, the player tries another way to find seasons and episodes while keeping your sort order.
+- Network speed checks use a five-second average so a brief spike won’t mask a connection that’s too slow for playback.
+- Fixed sorting by modified date having no effect on folders. Folders on this PC and on network shares now follow the date order too. WebDAV drives keep the chosen order when “Folders first” is off, and can also be sorted by size.
+- Fixed clicks on web pages landing lower than the pointer on some PCs. Users, libraries and the play button on Emby’s web page now respond where you point. Clicks on cloud drive sign-in pages also stay accurate after zooming in.
+- Fixed danmaku from a file beside the video sometimes stopping after you switch audio tracks.
+- If the server is busy when you cast from a phone or open a DLNA video, the player tries once more. When a 115 drive gives no download address, the message now says so.
+
 ## 0.20.11 — 2026-12-26
 
 ### Standalone headsets

@@ -49,7 +49,7 @@ func run() -> void:
 			if mode == "edit": menu.bookmarks.editing = segments[0].duplicate(true); menu.bookmarks.picker = "b"
 			if mode == "picker": menu.bookmarks.editing = {"id": "", "a": "inside", "b": ""}; menu.bookmarks.picker = "b"
 			if mode.begins_with("two-"):
-				state.bookmarks = [{"id": "a", "position_ms": 10000}, {"id": "b", "position_ms": 11500 if mode == "two-short" else 30000}]
+				state.bookmarks = [{"id": "a", "position_ms": 10000}, {"id": "b", "position_ms": 10900 if mode == "two-short" else 30000}]
 				state.bookmark_loops = []; state.bookmark_loop_active = false
 				menu.bookmarks.editing = {"id": "", "a": "" if mode == "two-create" else "a", "b": "b" if mode == "two-ready" else ""}
 				menu.bookmarks.picker = "a" if mode == "two-create" else "b"

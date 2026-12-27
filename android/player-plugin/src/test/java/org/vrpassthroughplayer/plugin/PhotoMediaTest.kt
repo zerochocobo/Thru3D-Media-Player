@@ -5,13 +5,27 @@ import org.junit.Test
 
 class PhotoMediaTest {
     @Test fun newFormatsKeepTheirImageKindAcrossSourcesAndLiteralNames() {
-        for(ext in listOf("avif","avifs","gif","apng","dng","cr2","cr3","nef","nrw","arw","raf","rw2","orf","pef","srw")) {
+        for(ext in listOf("avif","avifs","gif","apng","dng","cr2","cr3","nef","nrw","arw","raf","rw2","orf","pef","srw","insp")) {
             assertTrue(MediaKinds.image("smb://host/photos/图.$ext?token=1"))
             assertEquals("image",MediaKinds.fileNameKind("照片 #1?.${ext.uppercase()}"))
             assertTrue(MediaKinds.supportedFileName("照片 #1?.${ext.uppercase()}"))
             assertFalse(MediaKinds.image("image.$ext.exe"))
         }
         assertFalse(MediaKinds.image("unknown.raw"))
+    }
+    @Test fun lensPhotosAreToldByTheirEndAndNothingElse() {
+        val magic = "8db42d694ccc418790edff439fe026bf".toByteArray()
+        val jpeg = byteArrayOf(0xff.toByte(), 0xd8.toByte())
+        val file = java.io.File.createTempFile("lenses", ".jpg")
+        try {
+            fun with(vararg parts: ByteArray) = file.apply { writeBytes(parts.reduce { a, b -> a + b }) }
+            assertTrue(InsvPhoto.candidate(with(jpeg, ByteArray(2000), magic)))
+            assertFalse(InsvPhoto.candidate(with(jpeg, ByteArray(2000), magic, ByteArray(1))))
+            assertFalse(InsvPhoto.candidate(with(ByteArray(2002), magic)))
+            assertFalse(InsvPhoto.candidate(with(jpeg, magic)))
+        } finally { file.delete() }
+        assertFalse(InsvPhoto.candidate(java.io.File("missing.insp")))
+        assertFalse(InsvPhoto.candidate(ByteArray(0), magic))
     }
     @Test fun mixedSourcesKeepPhotoKinds() {
         for (name in listOf("photo.JPG", "portrait.jpeg", "alpha.png", "photo.webp?token=1#view", "spatial.HEIC", "camera.heif?token=1", "sky.TIF", "sky.tiff?token=1")) {

@@ -48,9 +48,10 @@ void fragment() {
 	// The OES sampler yields SDR encoded RGB. Compatibility's lighting space is sRGB.
 	sum /= float(taps.x * taps.y);
 	vec3 color = sum.rgb;
-	if (decode_srgb) { color = pow(max(color, vec3(0.0)), vec3(decode_gamma)); color = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color)); }
-	if (decode_dither) color = max(color + (fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, vec3(0.0));
-	if (decode_srgb) color = keep_dark_levels(color);
+	if (decode_srgb) {
+		if (decode_gamma != 1.0) color = pow(max(color, vec3(0.0)), vec3(decode_gamma));
+		color = decode_dark_levels(color, decode_dither ? (fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 : 0.0);
+	}
 	ALBEDO = color;
 	float opacity = clamp((sum.a - matte_range.x) / max(matte_range.y - matte_range.x, 0.001), 0.0, 1.0);
 	ALPHA = (matte ? opacity : 1.0) * screen_coverage(UV);

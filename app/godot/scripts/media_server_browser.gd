@@ -267,12 +267,14 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	var body := {"action": action_name, "server_id": str(server.get("id", "")), "generation": generation}
 	if action_name == "home" and local.active(): body.merge(local.home_extra(), true)
 	body.merge(extra, true)
-	if action_name == "browse" and body.get("mode") == "folders" and not folder_path.is_empty() and (server.get("provider") == "fnos" or _emby_show_folder(body)):
+	if action_name == "browse" and body.get("mode") == "folders" and not folder_path.is_empty() and (server.get("provider") == "fnos" or server.get("provider") == "emby" and _whole_folder(body)):
 		var parent: Dictionary = folder_path.back()
 		if parent.get("id") == body.get("parent_id") and parent.get("type") in ["Series", "Season"]:
 			body.parent_type = parent.type
 			body.series_id = parent.get("series_id", "")
 			if server.provider == "emby":
+				# The chosen order stays. The type lets the client ask another way when the folder comes back empty.
+				if not _emby_show_folder(body): body.manual_sort = true
 				if parent.has("season_number"): body.season_number = parent.season_number
 				if int(parent.get("child_count", -1)) > 0: body.parent_count = parent.child_count
 				if body.series_id == "" and parent.type == "Season" and folder_path.size() >= 2 and folder_path[-2].get("type") == "Series":
@@ -395,6 +397,7 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 	if data.get("total_open", false): fields.total_open = true # the server gave no usable total
 	if data.get("lean", false): fields.lean = true # the folder timed out and was listed again by name only
 	if data.get("show_order") in ["episodes", "seasons", "folder"]: fields.show_order = data.show_order
+	if data.get("show_asked") is String: fields.show_asked = data.show_asked.left(80) # an empty series or season: each way tried and its rows
 	if data.get("sort_check") in ["server", "local", "incomplete", "no_values", "limit", "failed"]: fields.sort_check = data.sort_check
 	# why rows were skipped, as counts; never an id.
 	if data.get("id_check") is Dictionary:

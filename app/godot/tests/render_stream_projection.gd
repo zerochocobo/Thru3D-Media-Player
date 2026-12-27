@@ -30,8 +30,9 @@ func run() -> void:
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(vp)
 	var camera := Camera3D.new(); camera.fov = 70; vp.add_child(camera)
 	var surface := MeshInstance3D.new(); vp.add_child(surface)
-	for file in ["youtube-vr180-avc.mp4", "youtube-vr180-av1.mp4", "youtube-vr180-vp9.webm", "youtube-eac-vp9.webm", "eac-synthetic-lr", "eac-synthetic-tb", "eac-synthetic-custom"]:
-		var fixture: String = "youtube-eac-vp9.webm" if file.begins_with("eac-synthetic") else file
+	for file in ["youtube-vr180-avc.mp4", "youtube-vr180-av1.mp4", "youtube-vr180-vp9.webm", "youtube-eac-vp9.webm", "eac-synthetic-lr", "eac-synthetic-tb", "eac-synthetic-custom", "local-eac", "local-eac-lr", "local-eac-tb"]:
+		var local := str(file).begins_with("local-eac")
+		var fixture: String = "youtube-eac-vp9.webm" if local or file.begins_with("eac-synthetic") else file
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(input.path_join(fixture + ".json")))
 		if file.begins_with("eac-synthetic"):
 			data.stereo_mode = 1 if file.ends_with("tb") else 3 if file.ends_with("custom") else 2
@@ -40,7 +41,19 @@ func run() -> void:
 				for eye in 2:
 					for i in range(3, data.meshes[eye].vertices.size(), 5):
 						data.meshes[eye].vertices[i] = (float(data.meshes[eye].vertices[i])+eye)*0.5
-		var mesh := StreamProjection.mesh(data); surface.mesh = mesh
+		var mesh := StreamProjection.mesh(data)
+		if local:
+			var reference := mesh
+			data.stereo_mode = 1 if file.ends_with("tb") else 2 if file.ends_with("lr") else 0
+			var size := Vector2i(3840, 4320) if data.stereo_mode == 1 else Vector2i(4320, 3840) if data.stereo_mode == 2 else Vector2i(3840, 2160)
+			mesh = StreamProjection.youtube_eac(size, data.stereo_mode != 0, data.stereo_mode == 1)
+			for axis in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN]:
+				for shift in [Vector3.ZERO, Vector3(0.31, -0.22, 0.14), Vector3(-0.27, 0.33, -0.18)]:
+					var ray: Vector3 = (axis + shift).normalized()
+					var ref := oracle(reference, ray, 0)
+					if data.stereo_mode == 2: ref = Vector2(ref.y, 1.0 - ref.x)
+					check(ref.x >= 0 and oracle(mesh, ray, 0).distance_to(ref) < 0.0005, "YouTube SV3D reference " + str([file, ray, ref]))
+		surface.mesh = mesh
 		var stereo := StreamProjection.stereo(data)
 		var tb: bool = int(data.stereo_mode) == 1
 		var texture_image := Image.create(1024,512,false,Image.FORMAT_RGB8)

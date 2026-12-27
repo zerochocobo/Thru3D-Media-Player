@@ -76,8 +76,8 @@ func check_two_marker_creation() -> void:
 	check(menu.bookmarks.editing.get("b") == "b" and button(menu, menu.BookmarkMenu.SAVE).enabled, "Cluster choice completes the existing draft")
 	tap(menu, menu.BookmarkMenu.CANCEL_EDIT)
 	state.duration_ms = 120000
-	# A point less than two seconds after A must explain why it cannot become B.
-	state.bookmark_loops = []; markers[1].position_ms = 11500; menu.refresh()
+	# A point less than a second after A must explain why it cannot become B.
+	state.bookmark_loops = []; markers[1].position_ms = 10900; menu.refresh()
 	tap(menu, menu.BookmarkMenu.NEW_LOOP); tap(menu, menu.BookmarkMenu.ROW)
 	var invalid := button(menu, menu.BookmarkMenu.ROW + 1)
 	check(not invalid.enabled and invalid.get("hover_disabled", false), "Too-close B remains disabled but exposes hover feedback")
@@ -88,9 +88,9 @@ func check_two_marker_creation() -> void:
 	menu.update_pointer("right_hand", point, -menu.global_basis.z, false)
 	tap(menu, menu.BookmarkMenu.ROW + 1); tap(menu, menu.BookmarkMenu.SAVE)
 	check(menu.bookmarks.editing.b.is_empty() and requests.size() == 1, "Invalid endpoint cannot silently select or save")
-	markers[1].position_ms = 12000; menu.refresh()
+	markers[1].position_ms = 11000; menu.refresh()
 	tap(menu, menu.BookmarkMenu.ROW + 1)
-	check(button(menu, menu.BookmarkMenu.SAVE).enabled, "Exactly two-second range is allowed")
+	check(button(menu, menu.BookmarkMenu.SAVE).enabled, "Exactly one-second range is allowed")
 	menu.free()
 
 func _initialize() -> void: run.call_deferred()

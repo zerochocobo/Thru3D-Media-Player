@@ -83,6 +83,7 @@ internal class PhotoPreviewBridge(
                     }
                 } }
                 checkCurrent()
+                InsvPhoto.flatten(source, if (original) InsvPhoto.EDGE else minOf(edge * 2, InsvPhoto.EDGE), ::checkCurrent)
                 if (original) {
                     // Backgrounds hash and preserve original bytes in their own persistent library.
                     // Reuse the verified source resolver and isolated request/cancellation lifecycle.

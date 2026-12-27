@@ -25,7 +25,18 @@ object WebBrowserQualityBridge {
 
     @JvmStatic fun start(id: Int, output: Surface, width: Int, height: Int): Boolean {
         if (id !in 1..4 || !output.isValid || width !in 256..4096 || height !in 256..4096) return false
-        val window = Window(output, width, height)
+        return launch(id, Window(output, width, height))
+    }
+
+    // Slot 9 is the desktop's processed output. The decoder retains the negotiated
+    // dimensions even when the local display is enlarged by the video EASU pass.
+    @JvmStatic fun startPc(output: Surface, width: Int, height: Int, outWidth: Int, outHeight: Int, eyes: Int): Boolean {
+        if (!output.isValid || width !in 256..3840 || height !in 256..2160 ||
+            outWidth !in width..3840 || outHeight !in height..2160 || eyes !in 1..2) return false
+        return launch(9, Window(output, width, height, outWidth, outHeight, eyes))
+    }
+
+    private fun launch(id: Int, window: Window): Boolean {
         if (windows.putIfAbsent(id, window) != null) { window.stop(); return false }
         stopping.remove(id)
         window.start(); return true
@@ -55,7 +66,8 @@ object WebBrowserQualityBridge {
     }
     internal fun closeAll() { windows.keys.toList().forEach(::stop) }
 
-    private class Window(val output: Surface, val width: Int, val height: Int) {
+    private class Window(val output: Surface, val width: Int, val height: Int,
+                         val outWidth: Int = width, val outHeight: Int = height, val eyes: Int = 1) {
         private val thread = HandlerThread("Browser-Quality-GL").apply { start() }
         private val gl = Handler(thread.looper)
         private val closed = AtomicBoolean(false)
@@ -81,10 +93,10 @@ object WebBrowserQualityBridge {
 
         fun start() { gl.post { try { create() } catch (e: Throwable) { fail(e) } } }
         fun configure(values: FloatArray) {
-            val next = WebBrowserPicture.look(values)
+            val next = WebBrowserPicture.look(values, outWidth > width || outHeight > height)
             if (next == null && look == null) return
             look = next
-            gl.post { if (latched) draw() }
+            gl.post { if (latched) runCatching { draw() }.onFailure { fail(it) } }
         }
         fun screenEdge(values: FloatArray) {
             val next = WebBrowserScreenEdge.from(values)
@@ -143,7 +155,7 @@ object WebBrowserQualityBridge {
             val started = System.nanoTime()
             val current = look
             val staged = current != null && picture.begin(width, height)
-            GLES30.glViewport(0, 0, width, height)
+            GLES30.glViewport(0, 0, if (staged) width else outWidth, if (staged) height else outHeight)
             GLES30.glUseProgram(program); GLES30.glBindVertexArray(vao)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oes)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "page"), 0)
@@ -151,7 +163,7 @@ object WebBrowserQualityBridge {
             if (edge !== boundEdge) { edge.bind(program); boundEdge = edge }
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             if (staged) {
-                if (picture.finish(current, 1, edge.enabled)) enhanced++
+                if (picture.finish(current, eyes, edge.enabled, outWidth, outHeight)) enhanced++
                 else { draw(); return }
             }
             check(EGL14.eglSwapBuffers(display, target))

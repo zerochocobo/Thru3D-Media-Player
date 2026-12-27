@@ -201,8 +201,8 @@ func _run() -> void:
 	viewport.get_texture().get_image().save_png(output.path_join("playback_modes_half_tb.png"))
 	if not menu._lit_modes.has(menu.MODE_STEREO + 6): failures.append("Half TB tile is selected")
 	if menu._buttons.any(func(b): return b.target in [Menu.MODE_STEREO + 2, Menu.MODE_STEREO + 3]): failures.append("Video modes contain removed auxiliary row")
-	var order := menu._buttons.filter(func(b): return b.target >= Menu.MODE_PROJECTION and b.target < Menu.MODE_PROJECTION + 4).map(func(b): return b.target)
-	if order != [Menu.MODE_PROJECTION, Menu.MODE_PROJECTION + 1, Menu.MODE_PROJECTION + 3, Menu.MODE_PROJECTION + 2]: failures.append("Incorrect projection order")
+	var order := menu._buttons.filter(func(b): return b.target >= Menu.MODE_PROJECTION and b.target <= Menu.MODE_EAC).map(func(b): return b.target)
+	if order != [Menu.MODE_PROJECTION, Menu.MODE_PROJECTION + 1, Menu.MODE_PROJECTION + 3, Menu.MODE_PROJECTION + 2, Menu.MODE_EAC]: failures.append("Incorrect projection order")
 	if preload("res://scripts/i18n.gd").language == "zh" and not menu.text_snapshot().contains("3D上下"): failures.append("Chinese TB label is missing")
 	for a in menu._buttons:
 		if a.target < Menu.MODE_PROJECTION or a.target >= Menu.MODE_LENS + 4: continue
@@ -213,6 +213,28 @@ func _run() -> void:
 			if b.target <= a.target or b.target < Menu.MODE_PROJECTION or b.target >= Menu.MODE_LENS + 4: continue
 			if a.rect.intersects(b.rect): failures.append("Mode tiles overlap: %d %d" % [a.target, b.target])
 	state["stereo_half"] = false
+	var prior := state.duplicate()
+	state["geometry"] = 3; state["youtube_eac"] = true; state["mode_lock"] = {}; state["top_bottom"] = false
+	state["projection"] = "YouTube EAC"; state["title"] = "Travel journal · 3D EAC"
+	menu.refresh()
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	viewport.get_texture().get_image().save_png(output.path_join("youtube-eac.png"))
+	if not menu._lit_modes.has(Menu.MODE_EAC) or menu._lit_modes.has(Menu.MODE_PROJECTION + 3): failures.append("EAC projection selection")
+	var modern := preload("res://scripts/modern_ui/player.gd").new()
+	modern.ui_prefs.layout = "modern"
+	modern.state_provider = func(): return state
+	camera.add_child(modern)
+	modern.position = menu.position
+	menu.visible = false
+	modern.toggle(); modern._mode_open = true; modern.refresh()
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	viewport.get_texture().get_image().save_png(output.path_join("youtube-eac-modern.png"))
+	if not modern._lit_modes.has(Menu.MODE_EAC): failures.append("Modern EAC projection selection")
+	modern.free()
+	menu.visible = true
+	state = prior
 	menu._mode_open = false
 	# Volume slider raised from the sound icon.
 	state["volume"] = 35
@@ -245,7 +267,7 @@ func _run() -> void:
 	viewport.get_texture().get_image().save_png(output.path_join("subtitles-vertical.png"))
 	state.subtitle_direction = 0
 	menu.refresh()
-	if menu._subtitle_ids.values() != [0, 1, 3, 8]: failures.append("Subtitle picker must show Off and real IDs")
+	if menu._subtitle_ids.values() != [0, 3, 1, 8]: failures.append("Subtitle picker must show Off, the selected track, then the remaining IDs")
 	if menu._subtitle_detail_group() != "appearance" or menu.choices.sliders.size() != 3:
 		failures.append("Selected authored subtitles open the appearance detail by default")
 	menu._activate(Menu.SUBTITLE_APPEARANCE)

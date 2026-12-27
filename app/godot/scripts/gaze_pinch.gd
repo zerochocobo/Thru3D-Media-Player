@@ -586,4 +586,6 @@ func snapshot() -> Dictionary:
 	return {"state": ["off", "unavailable", "on"][state], "system_pinch": system_pinch,
 		"confirmed": confirmed, "paused": paused, "elapsed_ms": int(_elapsed * 1000.0),
 		"gaze_seen": _gaze_reported, "driving": _driving.keys().filter(func(hand): return _driving[hand]),
-		"permission": _granted(), "minute": _minute.duplicate()}
+		# Only PICO requests this permission. Enumerating every Android permission
+		# during a frame is expensive even when the package cannot request it.
+		"permission": OS.has_feature("pico") and _granted(), "minute": _minute.duplicate()}

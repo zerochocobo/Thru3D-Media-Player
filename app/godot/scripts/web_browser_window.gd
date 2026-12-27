@@ -921,7 +921,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthBackend.KEY, DepthMotion.KEY]:
+	if key in ["web_clarity", "web_webxr", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthBackend.KEY, DepthMotion.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -1005,6 +1005,10 @@ func _draw_depth_settings() -> void:
 		page_fields.append(["Open pages on the big screen", {"key": "web_cinema_screen", "value": browser.cinema_screen_default, "switch": true,
 			"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
 			"hint": "In the cinema and on the beach, pages open on the big screen, including when you come back from the player."}])
+	if browser.WebVr.offered:
+		page_fields.append(["VR websites", {"key": "web_webxr", "value": browser.web_vr, "switch": true,
+			"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
+			"hint": "Lets websites with a VR button show their VR view. Leave with the left controller's menu button."}])
 	# Passwords: whether to offer saving after a login, and the saved ones behind a button.
 	page_fields.append(["Offer to save passwords", {"key": "web_login_offer", "value": bool(browser.data.get("login_offer", true)), "switch": true,
 		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
@@ -1014,7 +1018,8 @@ func _draw_depth_settings() -> void:
 	const PAD := 0.05
 	const TITLE_H := 0.10
 	const TABS_H := 0.10
-	var pending := 0.035 if browser.clarity_pending() else 0.0
+	var waiting := {"web_clarity": browser.clarity_pending(), "web_webxr": browser.WebVr.offered and browser.web_vr_pending()}
+	var pending := 0.035 * waiting.values().count(true)
 	# Keep the tab bar in place when switching between pages.
 	var rows_n := maxf(maxi(depth_fields.size(),matte_fields.size()), page_fields.size() + pending / SETTINGS_PITCH)
 	var height := TITLE_H + TABS_H + SETTINGS_PITCH * rows_n + PAD * 0.5
@@ -1068,10 +1073,10 @@ func _draw_depth_settings() -> void:
 			_buttons.back().node.position.z += 0.038; _depth_overlay_priority(_buttons.back().node)
 		else: _settings_field(row, control_x, y, control_w)
 		y -= SETTINGS_PITCH
-		if row.key == "web_clarity" and pending > 0.0:
+		if waiting.get(row.key, false):
 			var note := _label(I18n.t("Restart to apply"), Vector3(control_x + control_w, y + SETTINGS_PITCH / 2 - 0.004, 0.04), 14)
 			note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; note.modulate = MUTED; note.render_priority = 32
-			y -= pending
+			y -= 0.035
 	_finish_choice_popups()
 	for index in range(first_node, get_child_count()):
 		var node := get_child(index) as Node3D

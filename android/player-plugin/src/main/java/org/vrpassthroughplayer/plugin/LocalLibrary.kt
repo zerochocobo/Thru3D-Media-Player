@@ -219,7 +219,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     fun fileMoved(old: String, to: String?, size: Long, modified: Long) = synchronized(lock) {
         if (closed.get()) return@synchronized
         val index = index()
-        val next = edits.apply(index.data) { it.moved(old, to, size, modified) }
+        val next = edits.apply(index.data) { it.moved(old, to, size, to?.let { path -> LocalLibraryScanner.recorded(File(path)) } ?: modified) }
         if (next === index.data) return@synchronized
         current = LocalLibraryIndex(next, index.favorites)
         write("index.json", next.json().toString())
@@ -231,7 +231,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         synchronized(lock) {
             val index = runCatching { index() }.getOrNull() ?: return
             val file = renamed?.let(::File)
-            val size = file?.length() ?: 0; val modified = file?.lastModified() ?: 0
+            val size = file?.length() ?: 0; val modified = file?.let(LocalLibraryScanner::recorded) ?: 0
             val next = edits.apply(index.data) { it.changed(old, renamed, size, modified, folder) }
             if (next === index.data) return
             runCatching { write("index.json", next.json().toString()) }

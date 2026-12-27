@@ -149,7 +149,7 @@ internal class LocalLibraryScanner(
                     if (!skipped(name)) named.add(name)
                     if (!skip("$path/$name", name)) folders.add(name)
                 } else if (attributes.isRegularFile && relevant(name))
-                    files.add(LocalFile(name, attributes.size(), attributes.lastModifiedTime().toMillis()))
+                    files.add(LocalFile(name, attributes.size(), recorded(attributes)))
             }
         }
         if (marked) return null
@@ -182,6 +182,13 @@ internal class LocalLibraryScanner(
     }
 
     companion object {
+        /** The time the index keeps for a file. An edit made inside the app has to record the same one: from
+         *  Android 14 on it stops at whole seconds and File.lastModified does not. */
+        internal fun recorded(attributes: BasicFileAttributes): Long = attributes.lastModifiedTime().toMillis()
+        internal fun recorded(file: File): Long =
+            runCatching { recorded(Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)) }
+                .getOrElse { file.lastModified() }
+
         private val skippedFolders = setOf("extrafanart", "extrathumbs", "metadata", "@eadir", "#recycle", "\$recycle.bin", "lost+found")
         fun skipped(name: String): Boolean = name.lowercase(Locale.ROOT).let { it in skippedFolders || it.endsWith(".trickplay") }
         fun relevant(name: String): Boolean {
@@ -255,6 +262,6 @@ internal object LocalLibraryChanges {
 
     private fun changed(stamp: LocalStamp): Boolean = try {
         val attributes = Files.readAttributes(File(stamp.path).toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        attributes.size() != stamp.size || attributes.lastModifiedTime().toMillis() != stamp.modified
+        attributes.size() != stamp.size || LocalLibraryScanner.recorded(attributes) != stamp.modified
     } catch (_: Exception) { true }
 }

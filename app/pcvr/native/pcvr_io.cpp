@@ -72,6 +72,7 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("match_eyes","pixels","width","height"),&PcvrStorage::match_eyes);
     ClassDB::bind_method(D_METHOD("recycle_file","path","expected"),&PcvrStorage::recycle_file);
     ClassDB::bind_method(D_METHOD("folder_stamp","path"),&PcvrStorage::folder_stamp);
+    ClassDB::bind_method(D_METHOD("folder_dates","path"),&PcvrStorage::folder_dates);
     ClassDB::bind_method(D_METHOD("folder_plan","path","expected","bin"),&PcvrStorage::folder_plan);
     ClassDB::bind_method(D_METHOD("delete_folder","path","expected","plan"),&PcvrStorage::delete_folder);
     ClassDB::bind_method(D_METHOD("limit_depth", "raw", "params"), &PcvrStorage::limit_depth);
@@ -679,9 +680,11 @@ struct PcvrReader::Impl {
             const wchar_t *plain = L"abcdefghijklmnopqrstuvwxyz_";
             refusal = header(L"X-Thru3D-Upstream-Reason", plain) ? String(word) : String();
             // The drive answered the request for an address with a number of its own: the only thing that says why.
-            if (refusal.is_empty() && header(L"X-Thru3D-Read-Step", plain) && String(word) == "link" &&
-                    header(L"X-Thru3D-Read-Error", plain) && String(word) == "provider" &&
-                    header(L"X-Thru3D-Provider-Code", L"-0123456789") && wcslen(word) <= 13) refusal = String("cloud_refused:") + String(word);
+            if (refusal.is_empty() && header(L"X-Thru3D-Read-Step", plain) && String(word) == "link" && header(L"X-Thru3D-Read-Error", plain)) {
+                if (String(word) == "no_url") refusal = "cloud_no_address"; // It answered normally and left the address out.
+                else if (String(word) == "provider" && header(L"X-Thru3D-Provider-Code", L"-0123456789") && wcslen(word) <= 13)
+                    refusal = String("cloud_refused:") + String(word);
+            }
         }
         if (code == 206) {
             if (!WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_RANGE, nullptr, text, &bytes, nullptr) ||

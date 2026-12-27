@@ -279,9 +279,10 @@ internal class LocalVideoLibrary(
                     .put("entries", if (subtitlesOnly) SidecarSubtitles.directoryEntries(entries) else entries).put("volumes",volumes)
                     .apply { libraryState?.let { put("library", it) } }.toString())
             } catch (error: Exception) {
-                val failure = LocalStorageReadPolicy.failure(error, mounted, allFiles())
+                val failure = LocalStorageReadPolicy.failure(error, mounted, allFiles(), path, Build.VERSION.SDK_INT)
                 CrashTrail.mark("local.list_failed", "state=${failure.state} error=${error.javaClass.simpleName.take(40)} " +
-                    "all_files=${if (allFiles()) 1 else 0} mounted=${if (mounted) 1 else 0}")
+                    "all_files=${if (allFiles()) 1 else 0} mounted=${if (mounted) 1 else 0} " +
+                    "app_folder=${if (LocalStorageReadPolicy.systemProtected(path, Build.VERSION.SDK_INT)) 1 else 0}")
                 if (!closed && epoch == browseEpoch.get()) emit(id, JSONObject(state(failure.state, failure.message)).put("path", path)
                     .put("access_kind", if (mounted) "directory" else "all_files").toString())
             }
@@ -359,10 +360,12 @@ internal class LocalVideoLibrary(
         val file = MediaDeletePolicy.local(File(uri.path ?: ""), fileRoots(roots), forRename = true)
         require(!removable(file) && file.canRead() && file.name == request.getString("title") &&
             !file.name.startsWith('.') && file.name.none(Char::isISOControl))
-        val input = CopyInput(file, request.getLong("size"), request.getLong("modified"))
+        val input = CopyInput(file, request.getLong("size"), listedTime(file, request))
         require(input.size > 0 && input.modified > 0 && input.unchanged())
         return input
     }
+
+    private fun listedTime(file: File, request: JSONObject) = MediaDeletePolicy.listedTime(file.lastModified(), request.getLong("modified"))
 
     fun moveFile(request: JSONObject, authorize: () -> Unit): JSONObject {
         val uri = Uri.parse(request.getString("uri"))
@@ -372,7 +375,8 @@ internal class LocalVideoLibrary(
         check(writable() && !removable(file) && file.canRead()) { "File deletion permission denied" }
         val root = roots.map { it.canonicalFile }.filter { file.toPath().startsWith(it.toPath()) }.maxBy { it.path.length }
         val local = MediaFileMove.Local(root, { from, to -> android.system.Os.rename(from, to) }, { Uri.fromFile(it).toString() })
-        return MediaFileMove.run(local, file.absolutePath, request) {
+        val listed = JSONObject(request.toString()).put("modified", listedTime(file, request))
+        return MediaFileMove.run(local, file.absolutePath, listed) {
             authorize()
             check(writable()) { "File management is off" }
         }
@@ -386,7 +390,7 @@ internal class LocalVideoLibrary(
         val file = MediaDeletePolicy.local(File(uri.path ?: ""), fileRoots(roots), forRename = true)
         check(!removable(file)) { "USB storage is read-only" }
         check(writable() && MediaDeletePolicy.regular(file) && file.parentFile?.canWrite() == true) { "File deletion permission denied" }
-        MediaDeletePolicy.unchanged(file.length(), file.lastModified(), request.getLong("size"), request.getLong("modified"))
+        MediaDeletePolicy.unchanged(file.length(), file.lastModified(), request.getLong("size"), listedTime(file, request))
         val parent = file.parentFile!!
         val names = parent.listFiles()?.filter { MediaDeletePolicy.regular(it) && it.canonicalPath == it.absolutePath }?.map { it.name }
             ?: error("File deletion permission denied")
@@ -455,7 +459,7 @@ internal class LocalVideoLibrary(
             return JSONObject().put("deleted", true)
         }
         check(MediaDeletePolicy.regular(file)) { "File changed; refresh the folder" }
-        MediaDeletePolicy.unchanged(file.length(), file.lastModified(), request.getLong("size"), request.getLong("modified"))
+        MediaDeletePolicy.unchanged(file.length(), file.lastModified(), request.getLong("size"), listedTime(file, request))
         // unlink refuses directories atomically, even when an external writer replaces the path.
         val errno = NativeMediaDelete.unlink(file.absolutePath.toByteArray(Charsets.UTF_8))
         if (errno != 0) {

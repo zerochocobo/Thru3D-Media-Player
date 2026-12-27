@@ -234,7 +234,7 @@ internal class WindowListing(private val ask: (Long, String, JSONObject) -> JSON
         private const val PAGE = 48 // of every media server client
         private val logins = setOf("Server authentication required", "cloud_login_required", "login_required", "smb_login_required")
         fun login(error: String) = error in logins
-        /** Discs and Insta360 recordings need the immersive player. */
-        fun plays(name: String) = name.substringAfterLast('.', "").lowercase() !in setOf("iso", "insv", "lrv")
+        /** Discs and Insta360 and DJI recordings need the immersive player. */
+        fun plays(name: String) = name.substringAfterLast('.', "").lowercase() !in setOf("iso", "insv", "lrv", "osv")
     }
 }

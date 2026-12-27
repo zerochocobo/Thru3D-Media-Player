@@ -70,9 +70,12 @@ func play(uri: String) -> void:
 		while not player._captions.loaded(second) and Time.get_ticks_msec()<due and (uri.begins_with("medialib://")): await process_frame
 		check(not uri.begins_with("medialib://") or player.subtitles.requested_track==second and player._captions.loaded(second),"The other one is on")
 	if uri.begins_with("cloud://"):
+		# The second time the remembered sound file takes over while these are being read.
+		due = Time.get_ticks_msec()+12000
 		while net._segments.is_empty() and Time.get_ticks_msec()<due: await process_frame
 		check(not net._segments.is_empty(),"Comments beside the film")
 	if not uri.begins_with("dlna://") and not uri.contains("@"): await sound()
+	if uri.begins_with("cloud://"): check(net.mpv_danmaku_segment(player.media.session_id,1)!='{"items":[]}',"Comments go on with the other sound")
 	until = maxi(until,Time.get_ticks_msec()+6000)
 	check(player.seek_absolute(4300,"exact"),"Network seek")
 	while player.control.in_flight and Time.get_ticks_msec() < until: await process_frame

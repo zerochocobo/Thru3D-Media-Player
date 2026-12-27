@@ -555,6 +555,22 @@ func check_thumbnail(host: Node) -> void:
 	host.local_thumbnail_cancel(key)
 	check(key>0 and host.local_thumbnail_take(key).is_empty(),"Cancelled thumbnail")
 	check(host.local_thumbnail_request('{"uri":"https://invalid","kind":"video"}')<=0,"Local thumbnail rejects remote input")
+	# Three pictures are read side by side, a fourth waits its turn, and one taken makes room again.
+	var began := Time.get_ticks_msec()
+	var side_by_side := []
+	for count in 3: side_by_side.append(int(host.local_thumbnail_request(JSON.stringify(item))))
+	check(side_by_side.all(func(id): return id>0) and side_by_side[0]!=side_by_side[1] and side_by_side[1]!=side_by_side[2] and side_by_side[0]!=side_by_side[2],"Three thumbnails at a time "+str(side_by_side))
+	check(int(host.local_thumbnail_request(JSON.stringify(item)))<=0,"A fourth waits")
+	host.local_thumbnail_cancel(side_by_side[1])
+	var replaced := int(host.local_thumbnail_request(JSON.stringify(item)))
+	check(replaced>0 and replaced!=side_by_side[1] and JSON.parse_string(host.local_thumbnail_state(side_by_side[1])).state=="gone","A cancelled one makes room")
+	side_by_side[1] = replaced
+	var pictures := 0
+	for id: int in side_by_side:
+		while Time.get_ticks_msec()<began+9000 and JSON.parse_string(host.local_thumbnail_state(id)).get("state")=="reading": await process_frame
+		pictures += int(not host.local_thumbnail_take(id).is_empty())
+	print("PCVR_THUMB three in ",Time.get_ticks_msec()-began," ms")
+	check(pictures==3,"All three arrive "+str(pictures))
 
 func check_quality(video: Node,app: Node) -> void:
 	check(app._menu_state().get("picture_quality_available",false),"Quality controls reachable")

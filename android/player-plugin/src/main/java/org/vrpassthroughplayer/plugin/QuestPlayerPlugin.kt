@@ -33,6 +33,9 @@ import javax.microedition.khronos.opengles.GL10
 @UnstableApi
 class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val closed = AtomicBoolean(false)
+    private val capabilityRefresh = CapabilityRefresh(failed = { kind ->
+        Log.e("VRPassthroughPlayer", "Could not refresh capability reports ($kind)")
+    })
     init { activity?.let { NetworkProxy.initialize(it) } }
     private val proxyTest = NetworkProxyTestConnection()
     private val systemVolume = SystemMediaVolume(is_space_pro()) { activity?.applicationContext }
@@ -43,6 +46,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun pc_input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         pcConnection.input(epoch, type, x, y, text)
     }
+    /** PICO only: takes the external mouse for this window; see [MouseCapture]. */
+    @UsedByGodot fun capture_mouse(enabled: Boolean) { activity?.let { ExternalInputProbe.captureMouse(it, enabled) } }
     private val toolboxCamera = ToolboxCamera { activity }
     private val toolSphere = ToolboxPixels.Sphere()
     @androidx.annotation.Keep
@@ -193,6 +198,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     // Keep the two-argument JNI signature for existing Godot exports. Only the history policy applies.
     @Suppress("UNUSED_PARAMETER")
     @UsedByGodot fun set_playback_privacy(mode: String, legacyProtectedFavorites: Boolean) {
+        capabilityRefresh.discard()
         PlaybackPrivacy.mode = mode.takeIf { it in setOf("all", "local", "none") } ?: "none"
         if (!PlaybackPrivacy.networkHistory) komgaProgress.clear()
         if (!PlaybackPrivacy.diagnostics) activity?.let(CloudRequestTrail::clear)
@@ -214,6 +220,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return activity?.applicationContext?.let { ListeningCueCache.clear(it.filesDir, networkOnly) } ?: false
     }
     @UsedByGodot fun clear_playback_private_data() {
+        capabilityRefresh.discard()
         webBrowser.clearHistory()
         WebBrowserTrail.clear()
         activity?.let(CloudRequestTrail::clear)
@@ -224,7 +231,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
             CrashRecords.clear(app)
             PcTrail.shared.clear(app.noBackupFilesDir)
             File(app.filesDir, "diagnostics").listFiles()?.filter {
-                it.name == "capabilities.json" || it.name.matches(Regex("mpv_player_[0-9]+\\.json"))
+                it.name == "capabilities.json" || it.name == "capabilities_latest.json" ||
+                    (it.name.startsWith("capability-refresh-") && it.name.endsWith(".tmp")) ||
+                    it.name.matches(Regex("mpv_player_[0-9]+\\.json"))
             }?.forEach { it.delete() }
         }
     }
@@ -271,7 +280,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         { uri -> mpv.listeningSharedPath(uri)?.let(sources::retainClip) })
     private val embeddedCover = EmbeddedCover({ activity?.applicationContext }, sources::capturePlayable, sources::releaseMediaStream)
     private val localThumbnails = LocalThumbnailPrefetch({ activity?.applicationContext },
-        smb = sources::smbThumbnail, dlna = sources::dlnaThumbnail, dlnaChildren = sources::dlnaThumbnailChildren)
+        smb = sources::smbThumbnail, dlna = sources::dlnaThumbnail, dlnaChildren = sources::dlnaThumbnailChildren, slots = 3)
     @UsedByGodot fun local_thumbnail_request(json: String): Int = if (closed.get()) -1 else localThumbnails.request(json)
     @UsedByGodot fun local_thumbnail_state(id: Int): String = localThumbnails.state(id)
     @UsedByGodot fun local_thumbnail_take(id: Int): ByteArray = localThumbnails.take(id)
@@ -842,6 +851,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun finish_app(restart: Boolean) {
         if (!closed.get()) runOnHostThread {
             val host = activity as? GodotHost ?: return@runOnHostThread
+            capabilityRefresh.close()
             // Godot can kill this process before onMainDestroy. Give active
             // 115 sessions a chance to relock, without blocking the UI on a network failure.
             val ui = Handler(Looper.getMainLooper())
@@ -1735,6 +1745,16 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return id
     }
 
+    // Android user://diagnostics and filesDir/diagnostics resolve to the same
+    // directory. Only a passive refresh delegates publication of both files.
+    @UsedByGodot fun queue_capability_refresh(json: String): Int {
+        if (closed.get() || !PlaybackPrivacy.diagnostics) return -1
+        val root = activity?.filesDir ?: return 0
+        return capabilityRefresh.schedule(File(root, "diagnostics"), json)
+    }
+
+    @UsedByGodot fun cancel_capability_refresh() = capabilityRefresh.discard()
+
     @UsedByGodot
     fun save_capability_report(json: String): String {
         if (!PlaybackPrivacy.diagnostics) return "PRIVACY_DISABLED"
@@ -1805,6 +1825,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     private fun close() {
+        capabilityRefresh.close()
         pcConnection.close()
         toolboxCamera.close()
         phoneForm.stop()

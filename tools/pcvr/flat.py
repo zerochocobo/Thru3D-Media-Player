@@ -322,8 +322,8 @@ func active() -> bool:""")
             raise ValueError("Review subtitle search transport")
         text = text.replace("video.platform", "video.pc_subtitle_service()")
     if name == "scripts/environments/cinema_desktop_files.gd":
-        # Insta360 originals and the camera's previews of them. Every PC list takes its film names from here.
-        text = change(text, '"rm", "f4v", "asf"]', '"rm", "f4v", "asf", "insv", "lrv"]')
+        # Insta360 and DJI originals and the camera's previews of them. Every PC list takes its film names from here.
+        text = change(text, '"rm", "f4v", "asf"]', '"rm", "f4v", "asf", "insv", "lrv", "osv"]')
     if name == "scripts/environments/cinema_desktop_video.gd":
         # PC inherits the production per-file implementation past the demo stub.
         text = change(text, "func _remember_mode(_user_change: bool = true) -> void:\n\tpass\n", "")
@@ -682,7 +682,7 @@ static func owned(path: String, verify := false) -> bool:
         text = change(text,'func open(profile: int, head: Variant) -> bool:', '''func open(profile: int, head: Variant) -> bool:
 	if is_instance_valid(pc_source):
 		pixels = RESOLUTIONS[profile]
-		desktop = pc_source.pc_page()
+		desktop = pc_source.pc_page(self)
 		_direct_failed = true
 		reset_pose(head)
 		return set_mode(0)''')
@@ -691,6 +691,8 @@ static func owned(path: String, verify := false) -> bool:
         text = change(text,'func _create_page(with_matte: bool) -> RefCounted:\n',
                       'func _create_page(with_matte: bool) -> RefCounted:\n\tif is_instance_valid(pc_source): return pc_source.pc_effect(self)\n')
     if name == "scripts/toolbox/pc_desktop.gd":
+        # Picture quality mode is drawn by remote.gd here.
+        text = change(text,'if OS.has_feature("android") or not screen.desktop:','if true:')
         text = change(text,'platform = plugin\n\tscreen.preferences.load_preferences()',
                       'platform = plugin\n\tscreen.pc_source = plugin if is_instance_valid(plugin) and plugin.has_method("pc_page") else null\n\tscreen.preferences.load_preferences()')
     if name == "scripts/airplay_window.gd":

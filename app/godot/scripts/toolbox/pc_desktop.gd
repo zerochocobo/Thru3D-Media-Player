@@ -40,6 +40,8 @@ const HAND_HINT := "Point at the target · Pinch for left button · Hold for rig
 const PINCH_HINT := "Move: Drag white dot    Menu: Pinch outside"
 const PROFILES := ["1080p", "720p", "2K", "4K", "DFHD"]
 const PROFILE_ORDER := [1,0,2,3,4]
+const PICTURE_TAB := 6
+const PICTURE_BUTTON := 73
 const SBS_TAB := 5
 const SBS_BUTTON := 72
 var _before_sbs := {}
@@ -93,6 +95,7 @@ var tab := 0
 var fields := preload("res://scripts/choice_fields.gd").new(self)
 var info := Info.new()
 var show_stats := false
+var picture := {"picture_quality":false, "picture_sharpness":0.5, "picture_denoise":0, "picture_upscale":0}
 var _readouts := {}
 var _room := false
 var offset := 0
@@ -185,6 +188,11 @@ func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	profile = int(config.get_value("pc","profile",0))
 	if profile not in PROFILE_ORDER: profile = 0
 	show_stats = bool(config.get_value("pc","show_stats",false))
+	picture.picture_quality = bool(config.get_value("pc","picture_quality",false))
+	picture.picture_sharpness = clampf(float(config.get_value("pc","picture_sharpness",0.5)),0.0,2.0)
+	picture.picture_denoise = clampi(int(config.get_value("pc","picture_denoise",0)),0,3)
+	picture.picture_upscale = clampi(int(config.get_value("pc","picture_upscale",0)),0,2)
+	_apply_picture()
 	screen.matte_range = Vector2(clampf(float(config.get_value("pc","background",0)),0,45)*.01,
 		1.0-clampf(float(config.get_value("pc","opacity",0)),0,45)*.01)
 	active = not _library
@@ -641,13 +649,20 @@ func tick(delta: float) -> void:
 		var was_switched: bool = screen.switched
 		var waiting: bool = screen.waiting_for_matte()
 		var issue: String = screen.present()
-		if not was_switched and screen.switched: _send(5)
+		if screen.picture_changed_target or (not was_switched and screen.switched):
+			screen.picture_changed_target = false
+			_send(5)
 		if waiting and not screen.waiting_for_matte():
 			if state == "live": screen.legend("",ui_font())
 			elif state in ["settings","controls"]: refresh()
 		_sync_room()
 		if state == "live": _tick_legend(now)
-		if issue == "depth":
+		if issue == "picture":
+			picture.picture_quality = false
+			_apply_picture()
+			_warn = I18n.t("Picture quality mode") + " · " + I18n.t("Unavailable")
+			_controls("picture_failed")
+		elif issue == "depth":
 			_close_scene()
 			_mode(0)
 			if state == "live":
@@ -1391,7 +1406,7 @@ func _stream_panel() -> void:
 	var title := str(data.get("name","PC")).left(22)
 	var pad := _pad != Pad.ABSENT
 	var label := _caption(title,Vector2(-.465,.314 if pad else .291),22 if pad else 24)
-	var limit := .22 if pad else .46
+	var limit := .20 if pad else .46
 	if label.get_aabb().size.x > limit: set_label_size(label,18)
 	while label.text.length() > 4 and label.get_aabb().size.x > limit:
 		label.text = label.text.left(label.text.length()-2) + "…"
@@ -1399,7 +1414,7 @@ func _stream_panel() -> void:
 	if pad:
 		var remote := _pad == Pad.REMOTE
 		var caption := "Gamepad · PC" if remote else "Gamepad · Headset"
-		_button(77,I18n.t(caption),Vector2(-.053,.291),Vector2(.332,.084),true,"",remote)
+		_button(77,I18n.t(caption),Vector2(-.076,.291),Vector2(.332,.084),true,"",remote)
 		var button: Dictionary = _buttons.back()
 		button.caption_grown = true
 		var text: Label3D = button.node.get_child(0)
@@ -1409,15 +1424,20 @@ func _stream_panel() -> void:
 		_icon("gamepad",Vector3(-.123,0,.005),.053,button.foreground,button.node)
 		_tips[77] = I18n.t(PAD_RETURN if remote else "Send gamepad input to PC")
 	var locked: bool = hand_lock != null and hand_lock.effective()
-	_glyph(HAND_LOCK,"hand_locked" if locked else "hand_unlocked",Vector2(.186,.291),.083,true,
+	_glyph(HAND_LOCK,"hand_locked" if locked else "hand_unlocked",Vector2(.151,.291),.083,true,
 		I18n.t("Unlock hand gestures" if locked else "Lock hand gestures"))
 	_buttons.back().foreground = UiTheme.color("active_ink") if locked else MUTED
 	_hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,.09)
 	_hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
 	_hand_lock_ring.set_meta("menu_eye_buffer",true)
 	_hand_lock_ring.visible = false
-	_glyph(76,"ambient_light",Vector2(.301,.291),.083,not screen.matte,I18n.t("Screen style"))
-	_glyph(75,"settings",Vector2(.416,.291),.083,true,I18n.t("Settings"))
+	# The desktop preview builds the panel without a decoder. Only Android
+	# exposes the picture producer on a live connection.
+	if OS.has_feature("android") or not screen.desktop:
+		_glyph(PICTURE_BUTTON,"adjust",Vector2(.246,.291),.083,true,I18n.t("Picture quality mode"))
+		if picture.picture_quality: _buttons.back().foreground = UiTheme.color("active_ink")
+	_glyph(76,"ambient_light",Vector2(.341,.291),.083,not screen.matte,I18n.t("Screen style"))
+	_glyph(75,"settings",Vector2(.436,.291),.083,true,I18n.t("Settings"))
 	_glyph(CLOSE,"close",Vector2(.531,.291),.083,true,I18n.t("Close"))
 	var packed: bool = screen.sbs != Screen.SBS.OFF
 	var pitch := 1.11 / 4
@@ -1540,6 +1560,15 @@ func _window_fields() -> void:
 func _setting(key: String, value: Variant, commit := true) -> void:
 	var p: RefCounted = screen.preferences
 	match key:
+		"picture_quality","picture_sharpness","picture_denoise","picture_upscale":
+			if key == "picture_quality": picture[key] = bool(value)
+			elif key == "picture_sharpness": picture[key] = clampf(float(value)*.01,0.0,2.0)
+			else: picture[key] = clampi(int(value),0,3 if key == "picture_denoise" else 2)
+			_apply_picture()
+			if commit:
+				_save(key,picture[key])
+				_warn = ""
+				refresh()
 		Setup.BITRATE:
 			if not commit: return
 			var rate := roundi(value)
@@ -1631,6 +1660,40 @@ func _effect_switch(current: bool) -> void:
 	for i in 2:
 		_button(94+i,I18n.t("Off" if i == 0 else "On"),Vector2(.184+.174*i,.333),Vector2(.158,.066),not screen.sbs,"",current == (i == 1))
 
+func _apply_picture() -> void:
+	screen.picture_level = int(picture.picture_upscale) if picture.picture_quality else 0
+	var values := PackedFloat32Array()
+	if picture.picture_quality:
+		values = Browser.look_for(picture)
+		# The web pass omits an identity look. EASU can still run on its own.
+		if values.is_empty() and screen.picture_level > 0: values.resize(15)
+		if not values.is_empty(): values.append_array(PackedFloat32Array([0,0,1,1]))
+	screen.picture_values = values
+
+func _picture_settings() -> void:
+	_set_backdrop(Vector2(1.22,.54))
+	_glyph(1,"back",Vector2(-.529,.19),.083,true,I18n.t("Back"))
+	_caption(I18n.t("Picture quality mode"),Vector2(-.45,.19),23)
+	_glyph(CLOSE,"close",Vector2(.531,.19),.083,true,I18n.t("Close"))
+	fields.begin("pc_picture")
+	fields.field(null,{"key":"picture_quality","value":picture.picture_quality,"switch":true,"choices":[],
+		"hint":"Picture quality mode"},Vector2(.366,.19),.111,.066)
+	_field("Sharpness",{"key":"picture_sharpness","value":roundf(picture.picture_sharpness*100),
+		"slider":true,"span":Vector3(0,200,5),"unit":"%","decimals":0,"reset_value":50},.074)
+	_field("Denoise",{"key":"picture_denoise","value":picture.picture_denoise,
+		"slider":true,"span":Vector3(0,3,1),"reset_value":0,"decimals":0,"unit":"",
+		"ticks":[1,2],"value_labels":["Off","Low","Medium","High"]},-.038)
+	var available: bool = not screen.layout and not screen.matte and screen.picture_size(2) != screen.pixels
+	var options := []
+	for i in 3:
+		var size: Vector2i = screen.picture_size(i)
+		var hint := "%d × %d" % [size.x,size.y]
+		if screen.layout: hint = "Unavailable while 2D to 3D is on"
+		elif screen.matte: hint = "Unavailable while AI portrait passthrough is on"
+		options.append({"value":i,"label":["Off","Balanced","Maximum"][i],"hint":hint,"disabled":not available})
+	_field("Super resolution",{"key":"picture_upscale","value":picture.picture_upscale if available else 0,
+		"compact":true,"choices":options},-.161)
+
 func _sbs_settings() -> void:
 	_set_backdrop(Vector2(1.04,.414))
 	_glyph(1,"back",Vector2(-.439,.132),.083,true,I18n.t("Back"))
@@ -1645,6 +1708,9 @@ func _sbs_settings() -> void:
 		fields.field(null,{"key":"swap_eyes","value":screen.swap_eyes,"switch":true,"choices":[],"hint":"Swap eyes"},Vector2(.402,-.122),.111,.064)
 
 func _settings() -> void:
+	if tab == PICTURE_TAB:
+		_picture_settings()
+		return
 	if tab == SBS_TAB:
 		_sbs_settings()
 		return
@@ -1866,6 +1932,9 @@ func _activate(target: int) -> void:
 				# Keep the current app page when cancelling the confirmation.
 				state = "quit_apps"
 				refresh()
+		PICTURE_BUTTON:
+			tab = PICTURE_TAB
+			_panel("settings")
 		SBS_BUTTON:
 			tab = SBS_TAB
 			_panel("settings")

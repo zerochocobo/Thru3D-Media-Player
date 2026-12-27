@@ -4,6 +4,7 @@ uniform float hue = 0.0;
 // RayMenu tracks this stable value for hover/cache invalidation; the gradient supplies RGB.
 uniform vec4 surface_color : source_color = vec4(1.0);
 uniform bool hue_strip = false;
+uniform bool picker_disabled = false;
 uniform vec2 surface_size = vec2(0.52, 0.40);
 uniform vec4 background_luminance = vec4(0.0);
 uniform float contrast_floor = 0.0;
@@ -27,6 +28,7 @@ void fragment() {
             color = mix(color, vec3(0.25 + hatch * 0.06), 0.78);
         }
     }
+    if (picker_disabled) color = vec3(dot(color, vec3(0.2126, 0.7152, 0.0722)) * 0.55);
     ALBEDO = OUTPUT_IS_SRGB ? color : linear_color(color);
     vec2 q = abs((UV - vec2(0.5)) * surface_size) - (surface_size * 0.5 - vec2(0.008));
     float distance = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - 0.008;

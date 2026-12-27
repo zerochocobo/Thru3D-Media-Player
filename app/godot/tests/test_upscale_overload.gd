@@ -21,6 +21,7 @@ func _run() -> void:
 func _enlarging() -> Node:
 	var video := Video.new()
 	video.local_uri = "file:///portrait.mp4"
+	video.media.begin(1)
 	video.requested_play = true; video.media.state = "playing"
 	video.picture_quality = true; video.picture_upscale = Video.Upscale.MAXIMUM
 	video._layer_session = true
@@ -43,6 +44,17 @@ func _load() -> void:
 	check(video._picture_values()[13] == 0.0, "The copy then shows the picture at its own size")
 	check(video.picture_upscale == Video.Upscale.MAXIMUM, "The level chosen stays as it was, for the next video")
 	check(video.picture_diagnostic().begins_with("on up2:load"), "The exported log says it stopped")
+	video.preview_picture("picture_upscale_locked", true)
+	check(video.picture_upscale_locked and not video.upscale_overloaded and video._picture_values()[13] == 2.0, "Lock resumes the stopped level")
+	var saved := Video.PictureMemory.new().clean(video.picture_snapshot())
+	check(saved.picture_upscale_locked, "Saved with the picture")
+	_seconds(video, 10000, 10, 20.0)
+	check(not video.upscale_overloaded, "Lock tolerates sustained dropped frames")
+	saved.erase("picture_upscale_locked")
+	video._apply_picture(Video.PictureMemory.new().clean(saved))
+	check(not video.picture_upscale_locked, "Old files default to automatic protection")
+	_seconds(video, 20000, Video.UPSCALE_SLOW_SECONDS, 20.0)
+	check(video.upscale_overloaded, "Protection resumes after unlocking")
 	video.retry_upscale()
 	check(not video.upscale_overloaded and video._picture_values()[13] == float(Video.Upscale.MAXIMUM), "Choosing a level again tries once more")
 	video.free()
@@ -90,6 +102,8 @@ func _menu() -> void:
 	menu.refresh()
 	check(chosen.call(0) and not chosen.call(2), "Stopped for the load, the row shows off")
 	check(option.call(2).enabled and menu._tips[option.call(2).target] == Menu.PICTURE_UPSCALE_STOPPED, "and stays open to try again, saying why")
+	var locks := menu._buttons.filter(func(b): return menu.choices.targets.get(b.target, {}).get("key") == "picture_upscale_locked")
+	check(locks.size() == 1 and locks[0].enabled, "Lock is available even after an automatic stop")
 	for language in I18n.translated_ids():
 		I18n.use(language)
 		check(I18n.t(Menu.PICTURE_UPSCALE_STOPPED) != Menu.PICTURE_UPSCALE_STOPPED, language + " has the stopped hint")

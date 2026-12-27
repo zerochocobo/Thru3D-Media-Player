@@ -24,9 +24,11 @@ const BUILTIN := "moonshine"
 const SENSE := "sensevoice"
 const LANGUAGES := [
 	{"value":"ja","label":"Japanese","versions":[SENSE, BUILTIN]}, {"value":"en","label":"English","versions":[BUILTIN, SENSE]},
-	{"value":"zh","label":"Mandarin","versions":[BUILTIN, SENSE]}, {"value":"ko","label":"Korean","versions":[SENSE]},
+	{"value":"zh","label":"Mandarin","versions":[SENSE, BUILTIN]}, {"value":"ko","label":"Korean","versions":[SENSE]},
 	{"value":"yue","label":"Cantonese","versions":[SENSE]}, {"value":"de","label":"German","versions":[BUILTIN]},
 	{"value":"es","label":"Spanish","versions":[BUILTIN]}, {"value":"ar","label":"Arabic","versions":[BUILTIN]}]
+## Languages whose picker marks the large version. English stays on the small one until films are compared.
+const RECOMMENDS_SENSE := ["ja", "zh"]
 const CAST_LANGUAGES := ["ja", "en", "zh"]
 const VERSION_NAMES := {BUILTIN: "Lite", SENSE: "High accuracy"}
 var video: Node3D
@@ -182,7 +184,7 @@ func speech_state() -> Dictionary:
 		elif here and _action == "remove": state = "remove"
 		cards.append({"id": id, "state": state, "bytes": bytes_of(shown, id), "percent": maxi(0, _progress) if state == "loading" else 0,
 			"problem": _problem if state == "failed" or (here and _action == "remove_failed") else "",
-			"recommended": id == SENSE and shown == "ja", "removable": state in ["ready", "missing", "failed"] and _removable(shown, id)})
+			"recommended": id == SENSE and shown in RECOMMENDS_SENSE, "removable": state in ["ready", "missing", "failed"] and _removable(shown, id)})
 	return {"languages": rows, "language": shown, "versions": cards, "needed": _needed, "busy": _action == "loading"}
 
 func _removable(lang: String, id: String) -> bool:

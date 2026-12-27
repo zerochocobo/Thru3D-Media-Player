@@ -34,9 +34,12 @@ class Pipe extends "res://pcvr/services.gd":
 class Page extends RefCounted:
 	var material := ShaderMaterial.new()
 	var source: Node
+	var screen: Node3D # pc_screen.gd
+	var _picture := preload("res://pcvr/page_picture.gd").new()
 
-	func _init(node: Node) -> void:
+	func _init(node: Node, shown_on: Node3D = null) -> void:
 		source = node
+		screen = shown_on
 		var shader := Shader.new()
 		shader.code = preload("res://shaders/web_browser_page.gdshader").code.replace("samplerExternalOES","sampler2D").replace("1.0 - at.y","at.y")
 		material.shader = shader
@@ -45,6 +48,11 @@ class Page extends RefCounted:
 
 	func present(_pose: Transform3D,_size: Vector2,crop: Rect2) -> bool:
 		var frame: Texture2D = source.texture if is_instance_valid(source) else null
+		if frame and is_instance_valid(screen):
+			# Picture quality mode. Each eye of a side by side desktop is worked on by itself.
+			var size := Vector2i(frame.get_size())
+			frame = _picture.apply(source,frame,screen.picture_values,2 if screen.sbs!=screen.SBS.OFF else 1,false,source.frame_number,
+				screen.Video.upscale_size(size,0,1,1,screen.picture_level,3840))
 		material.set_shader_parameter("page",frame)
 		if not frame: return false
 		material.set_shader_parameter("page_size",frame.get_size())
@@ -53,10 +61,12 @@ class Page extends RefCounted:
 
 	func destroy() -> void:
 		material.set_shader_parameter("page",null)
+		_picture.clear()
 		source = null
+		screen = null
 
-func pc_page() -> RefCounted:
-	return Page.new(self)
+func pc_page(screen: Node3D = null) -> RefCounted:
+	return Page.new(self,screen)
 
 ## 3D and the cut-out for the shared screen (pc_screen.gd).
 func pc_effect(screen: Node3D) -> RefCounted:

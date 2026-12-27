@@ -1,6 +1,6 @@
 extends RefCounted
 ## Read bounded headers before decoding. Dimensions never imply stereo or spherical projection.
-const EXTENSIONS := ["jpg", "jpeg", "png", "webp", "heic", "heif", "tif", "tiff", "hdr", "rgbe", "exr", "avif", "avifs", "apng", "gif", "dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "rw2", "orf", "pef", "srw"]
+const EXTENSIONS := ["jpg", "jpeg", "png", "webp", "heic", "heif", "tif", "tiff", "hdr", "rgbe", "exr", "avif", "avifs", "apng", "gif", "dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "rw2", "orf", "pef", "srw", "insp"]
 static func is_image(uri: String, title: String = "") -> bool:
 	if uri.begins_with("medialib://") and uri.trim_prefix("medialib://").get_slice("/", 1) == "photo": return true
 	return title.get_extension().to_lower() in EXTENSIONS or preload("res://scripts/media_uri.gd").filename(uri).get_extension().to_lower() in EXTENSIONS

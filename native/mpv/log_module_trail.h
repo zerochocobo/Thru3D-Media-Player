@@ -32,6 +32,7 @@ public:
         }
         if (module == "ad" && message.rfind("Error decoding audio", 0) == 0) ++audio_errors_;
         if (module == "vd") {
+            if (message.rfind("Invalid spatial video eye pair", 0) == 0) ++spatial_pairs_refused_;
             if (message.rfind("Using hardware decoding (", 0) == 0) {
                 decoder_ = "hardware";
                 decoder_observed_ms_ = now_us / 1000;
@@ -60,6 +61,12 @@ public:
         out += ",\"" + key + "decoder\":\"" + std::string(decoder_) + "\",\"" + key + "decoder_observed_ms\":" + std::to_string(decoder_observed_ms_);
         out += ",\"" + key + "mediacodec_started_ms\":" + std::to_string(mediacodec_started_ms_);
         return out;
+    }
+
+    /** Pictures of a spatial video whose two eyes the decoder could not tell apart (JJC3U5QS). */
+    int spatial_pairs_refused() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return spatial_pairs_refused_;
     }
 
     struct DecodeErrors { int video_hardware = 0, video_software = 0, audio = 0; };
@@ -96,6 +103,7 @@ private:
     const char* decoder_ = "unknown";
     int64_t decoder_observed_ms_ = -1, mediacodec_started_ms_ = -1;
     int video_hardware_errors_ = 0, video_software_errors_ = 0, audio_errors_ = 0;
+    int spatial_pairs_refused_ = 0;
 };
 
 /** The step the control thread is in, and since when. Its libmpv calls wait for the core thread, so a

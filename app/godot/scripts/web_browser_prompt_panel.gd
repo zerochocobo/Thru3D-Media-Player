@@ -115,7 +115,7 @@ func draw(host: Node) -> void:
 	# The saved-passwords manager ticks logins to delete, like a multiple list.
 	var multiple := kind in ["multiple", "logins"]
 	var grants: Array = browser.extensions.lines(current.ask) if kind == "extension" else []
-	var dialog := kind in ["alert", "confirm", "login_save", "extension"] or (kind == "logins" and items.is_empty())
+	var dialog := kind in ["alert", "confirm", "login_save", "extension", "web_vr"] or (kind == "logins" and items.is_empty())
 	var rows := 0 if dialog else mini(PAGE_SIZE, items.size() - page * PAGE_SIZE)
 	var footer := dialog or count > 1 or multiple
 	var body := maxf(0.24, grants.size() * GRANT_PITCH + 0.06)
@@ -130,6 +130,7 @@ func draw(host: Node) -> void:
 	if heading_text.is_empty() and kind in ["single", "multiple"]: heading_text = str(current.get("message", ""))
 	if heading_text.is_empty() and kind == "element": heading_text = I18n.t("Pick mode")
 	if kind == "login_save": heading_text = I18n.t("Update password for %s?" if current.get("update", false) else "Save password for %s?") % str(current.get("title", ""))
+	if kind == "web_vr": heading_text = I18n.t("Open %s in VR?") % heading_text
 	if kind == "login_select": heading_text = I18n.t("Choose account") + " · " + str(current.get("title", ""))
 	if kind == "extension":
 		# A long name gives way; the question around it stays readable.
@@ -143,6 +144,7 @@ func draw(host: Node) -> void:
 	var bottom := top - height + 0.08
 	if dialog:
 		var text := str(current.get("message", ""))
+		if kind == "web_vr": text = I18n.t("The website sees how your head and controllers move. Leave with the left controller's menu button.")
 		if kind == "login_save": text = I18n.t("User name: %s") % text if not text.is_empty() else ""
 		var message: Label3D = host._label(text, Vector3(centre.x, top - 0.13 - 0.12, CONTENT_Z), 22)
 		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

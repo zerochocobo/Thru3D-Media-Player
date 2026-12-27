@@ -592,7 +592,10 @@ internal class MpvVideoBridge(
         if (dual && reason in setOf("second_decoder", "one_lens", "other_unreadable"))
             preview()?.let { return it.first to it.second.copy(lensMissing = reason == "one_lens") }
         if (host.closing || stopped) return null
-        throw PlaybackFailureException(InsvPreflight.failure(refusal()!!, host.remote))
+        val refused = refusal()!!.let { if (it.reason != "one_lens") it else
+            InsvPreflight.Refused(it.reason, "${it.detail}; ${InsvPreflight.lensSearch(name, listed)}") }
+        if (refused.reason == "one_lens") android.util.Log.w("QuestInsv", "Other lens missing: ${refused.detail}")
+        throw PlaybackFailureException(InsvPreflight.failure(refused, host.remote, InsvPreflight.dji(name) || InsvPreflight.dji(path)))
     }
     /** Memory saver (low-memory headsets or the user's choice), for sources opened from now on: Alpha
      * holds packed copies instead of decoder buffers and keeps a smaller network cache. */

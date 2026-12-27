@@ -299,8 +299,15 @@ func run() -> void:
 	crawl.requests = {"forward_jumps": 9.0, "back_jumps": 9.0}
 	check(crawl.shortfall().is_empty(), "A file read in jumps (an AVI index) says nothing about the drive's rate")
 	crawl.requests = {"forward_jumps": 1, "back_jumps": 1}
-	crawl.step(now, {"cache_speed": "1500000"}, true, 1000000, link); now += 1000
-	check(crawl.shortfall().is_empty(), "One second at the film's rate shows the drive can do it")
+	crawl.step(now, {"cache_speed": "4600000"}, true, 1000000, link); now += 1000
+	for second in 14:
+		crawl.step(now, {"cache_speed": "100000", "cache_idle": "no"}, true, 1000000, link); now += 1000
+	check(crawl.peak == 4600000.0 and crawl.shortfall() == {"kind": "cloud", "read": 325000, "need": 1352530}, "TAXAGXGP: one fast second does not make the drive fast enough, %s" % crawl.shortfall())
+	for second in 5:
+		crawl.step(now, {"cache_speed": "1500000"}, true, 1000000, link); now += 1000
+	check(crawl.mean() < 676265.0 and crawl.shortfall().is_empty(), "Five seconds on end at the film's rate show the drive can do it")
+	crawl.begin("cloud://1/film.ts", {})
+	check(crawl.steady == 0.0, "The next film starts over")
 	stats = Stats.new()
 	stats.begin("file:///sdcard/a.mp4", {})
 	check(stats.shortfall().is_empty(), "A file on the headset has no source to blame")

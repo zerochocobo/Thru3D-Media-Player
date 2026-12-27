@@ -11,6 +11,7 @@ func window_follow_applied() -> void:
 	pass
 
 ## One decoder, one desktop. Switch producer targets only after depth has an input Surface.
+const Video := preload("res://scripts/mpv_video_display.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -36,6 +37,20 @@ var _direct: Layer
 var _fallback: Page
 var _hole: ShaderMaterial
 var _direct_failed := false
+# Slot 8 stays available for a return to the unprocessed stream. Slot 9 is
+# either the desktop picture pass or the depth/matte producer, never both.
+var picture_values := PackedFloat32Array()
+var picture_level := 0
+var picture_changed_target := false
+var _picture_bridge: JavaClass
+var _enhanced: RefCounted
+var _enhanced_attached := false
+var _enhanced_shown := false
+var _enhanced_pair := false
+var _enhanced_sent := PackedFloat32Array()
+var _enhanced_poll := 0
+var _enhanced_deadline := 0
+var _enhanced_ready := false
 var depth: RefCounted
 var full_size := false
 var _effect_limit := 0
@@ -390,16 +405,21 @@ func _target(stereo: bool) -> bool:
 func waiting_for_matte() -> bool:
 	return matte and preparing_until > 0
 
+func _output() -> RefCounted:
+	if switched: return depth
+	return _enhanced if _enhanced_shown else desktop
+
 func native_layer_shown() -> bool:
-	var output := depth if switched else desktop
+	var output := _output()
 	return output is Layer and ready_for_input and is_visible_in_tree() and not waiting_for_matte()
 
 ## The PC picture is drawn in the eye buffers, so a lower scene resolution would blur it.
 func eye_buffer_shown() -> bool:
-	var output := depth if switched else desktop
+	var output := _output()
 	return output != null and not output is Layer and ready_for_input and is_visible_in_tree()
 
 func hide_layers() -> void:
+	if _enhanced is Layer: _enhanced.hide()
 	if _direct: _direct.hide()
 	if depth is Layer: depth.hide()
 
@@ -409,7 +429,7 @@ func _sync_picture() -> void:
 	if layers != 0: _picture_layers = layers
 	if waiting_for_matte() and _direct: _direct.hide()
 	layers = 0 if waiting_for_matte() else _picture_layers
-	var output := depth if switched else desktop
+	var output := _output()
 	material_override = _hole if output is Layer else output.material
 
 func _trace_effect(stage: String) -> void:
@@ -471,15 +491,20 @@ func set_sbs(format: int, swap: bool) -> void:
 	resize()
 
 func _apply_sbs() -> void:
-	if desktop is Layer:
-		desktop.set_packed_sbs(sbs != SBS.OFF,swap_eyes)
-	elif desktop and desktop.material is ShaderMaterial:
-		desktop.material.set_shader_parameter("stereo",sbs != SBS.OFF)
-		desktop.material.set_shader_parameter("swap_eyes",swap_eyes)
+	_set_pair(desktop)
+	if _enhanced: _set_pair(_enhanced)
+
+func _set_pair(output: RefCounted) -> void:
+	if output is Layer:
+		output.set_packed_sbs(sbs != SBS.OFF,swap_eyes)
+	elif output and output.material is ShaderMaterial:
+		output.material.set_shader_parameter("stereo",sbs != SBS.OFF)
+		output.material.set_shader_parameter("swap_eyes",swap_eyes)
 
 func set_mode(mode: int, with_matte := false) -> bool:
 	var process := mode == 1 or with_matte
 	if process and sbs != SBS.OFF: return false
+	if process and _enhanced and not _end_picture(): return false
 	var limit := DepthFullSize.FULL_WIDTH if full_size else DepthFullSize.LIMITED_WIDTH
 	if mode != 1: limit = MATTE_LIMIT
 	var pair := Layer.pair_pixels(pixels,crop,limit,9) if process else Vector2i.ZERO
@@ -502,9 +527,94 @@ func set_mode(mode: int, with_matte := false) -> bool:
 	resize()
 	return true
 
+func picture_size(level: int) -> Vector2i:
+	# The PC offers standard desktop sizes, up to one 4K display including SBS.
+	return Video.upscale_size(pixels, 0, 1, 1, level, 3840)
+
+func _begin_picture(target: Vector2i) -> bool:
+	if not _picture_bridge:
+		_picture_bridge = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserQualityBridge")
+		if JavaClassWrapper.get_exception() or not _picture_bridge: return false
+	var output: RefCounted = Layer.new() if desktop is Layer else Page.new()
+	if not output.create(9,target): return false
+	_enhanced_pair = sbs != SBS.OFF
+	var started: bool = _picture_bridge.startPc(output.surface, pixels.x, pixels.y, target.x, target.y, 2 if _enhanced_pair else 1)
+	if JavaClassWrapper.get_exception() or not started:
+		output.destroy()
+		return false
+	_enhanced = output
+	if output is Page: output.material.render_priority = VIDEO_PRIORITY
+	_set_pair(output)
+	_enhanced_poll = 0
+	_enhanced_ready = false
+	_enhanced_deadline = Time.get_ticks_msec() + 6000
+	DiagnosticLog.record("pc_picture", {"width":target.x,"height":target.y,"pair":_enhanced_pair,"layer":output is Layer})
+	return true
+
+func _end_picture(closing := false) -> bool:
+	if not _enhanced: return true
+	if _enhanced_attached and not closing:
+		if not _target(false): return false
+		picture_changed_target = true
+	_enhanced_attached = false
+	_enhanced_shown = false
+	if not closing: _sync_picture()
+	if not Layer.AppTeardown.active and not _stop_picture_bridge(): return false
+	_enhanced.destroy()
+	_enhanced = null
+	_enhanced_sent = PackedFloat32Array()
+	return true
+
+func _stop_picture_bridge() -> bool:
+	var stopped: bool = _picture_bridge.stop(9)
+	return not JavaClassWrapper.get_exception() and stopped
+
+func _picture_failed() -> String:
+	DiagnosticLog.record("pc_picture_failed", {"attached":_enhanced_attached})
+	return "picture" if _end_picture() else "display"
+
+func _present_picture() -> String:
+	var target := picture_size(picture_level)
+	# A saved enlargement by itself does nothing on an already full-size desktop.
+	var wanted := not picture_values.is_empty() and (target != pixels or picture_values[0] > 0 or picture_values[14] > 0)
+	if _enhanced and (not wanted or target != _enhanced.pixels or _enhanced_pair != (sbs != SBS.OFF)):
+		if not _end_picture(): return "display"
+	if not wanted: return ""
+	if not _enhanced and not _begin_picture(target): return _picture_failed()
+	if _enhanced_sent != picture_values:
+		_picture_bridge.configure(9, picture_values)
+		if JavaClassWrapper.get_exception(): return _picture_failed()
+		_enhanced_sent = picture_values
+	var now := Time.get_ticks_msec()
+	if now >= _enhanced_poll:
+		_enhanced_poll = now + (250 if _enhanced_shown else 40)
+		var status: Variant = JSON.parse_string(str(_picture_bridge.status(9)))
+		if JavaClassWrapper.get_exception() or not status is Dictionary or status.get("error","") != "" or status.get("quality") == "failed":
+			return _picture_failed()
+		if not _enhanced_attached and _picture_bridge.surface(9):
+			_enhanced_attached = api.targetPicture()
+			if JavaClassWrapper.get_exception() or not _enhanced_attached: return _picture_failed()
+			picture_changed_target = true
+		if _enhanced_attached and status.get("enhanced",0) > 0: _enhanced_ready = true
+	# Keep presenting the last desktop until a processed frame has arrived.
+	if not _enhanced_ready: return _picture_failed() if now > _enhanced_deadline else ""
+	if not _enhanced.present(global_transform,size,crop,shape):
+		if now <= _enhanced_deadline and _enhanced is Page and not _enhanced_shown: return ""
+		return _picture_failed()
+	if not _enhanced_shown:
+		_enhanced_shown = true
+		if _direct: _direct.hide()
+		_sync_picture()
+		ready_for_input = true
+		show()
+	return ""
+
 func present() -> String:
 	if not desktop: return "display"
 	if depth:
+		if depth is Layer or depth is Page:
+			depth.configure_picture(picture_values)
+			if not picture_values.is_empty() and depth.effect_info.get("quality") == "failed": return "picture"
 		if depth is Layer and not _can_use_layer(): return _fallback_effect("layer_style")
 		var p := preferences
 		var problem: String = depth.configure_effect(p.strength,p.position,"pc",
@@ -545,15 +655,21 @@ func present() -> String:
 			_trace_effect("timeout")
 			return "depth"
 		if matte or (switched and desktop is Layer): return ""
+	if api and not depth and _enhanced and (_enhanced is Layer) != _can_use_layer():
+		if not _end_picture(): return "display"
 	if api and not switched:
 		var direct := _can_use_layer()
 		if direct != (desktop is Layer) and not _desktop_output(direct) and not direct: return "display"
+	if api and not depth and (_enhanced or not picture_values.is_empty()):
+		var problem := _present_picture()
+		if problem != "" or _enhanced_shown: return problem
 	if desktop is Layer:
 		if desktop.present(global_transform,size,crop,shape):
 			ready_for_input = true
 			show()
 			return ""
 		_direct_failed = true
+		if _enhanced and not _end_picture(): return "display"
 		if not _desktop_output(false): return "display"
 	if desktop.present(global_transform, size, crop):
 		ready_for_input = true
@@ -629,6 +745,8 @@ func close() -> void:
 	matte = false
 	preparing_until = 0
 	layers = _picture_layers
+	_end_picture(true)
+	picture_changed_target = false
 	if depth: depth.destroy()
 	if _direct: _direct.destroy()
 	if _fallback: _fallback.destroy()

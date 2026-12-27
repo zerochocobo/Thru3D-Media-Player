@@ -42,7 +42,7 @@ bool VideoDecoder::open_insv() {
     }
     film->steady = insv_steady;
     if (film->second() >= 0) lens_stream = format_context->streams[film->second()];
-    UtilityFunctions::print(vformat("Insta360 recording: %s, attitude %s", film->camera().c_str(), film->attitude()));
+    UtilityFunctions::print(vformat("Recording: %s, attitude %s", film->camera().c_str(), film->attitude()));
     return true;
 }
 

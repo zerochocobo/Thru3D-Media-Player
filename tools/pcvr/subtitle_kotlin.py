@@ -2,7 +2,7 @@
 from isolation import ROOT, safe
 
 PLUGIN = "android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/"
-DIRECT = ["SubtitleSearchClient", "DownloadedSubtitleStore", "LocalLibraryNames"]
+DIRECT = ["SubtitleSearchClient", "SubtitleSearchNames", "DownloadedSubtitleStore", "LocalLibraryNames"]
 SHARED = [PLUGIN + n + ".kt" for n in ("LocalFileCopy", "CloudPaths", "DlnaClient")]
 
 

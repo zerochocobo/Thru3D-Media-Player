@@ -382,11 +382,12 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             return fnosChildren(request, page)
         }
         val args = browseArgs(request)
-        val showFolder = account.provider == "emby" && request.optString("mode") == "folders" &&
+        val wholeShow = account.provider == "emby" && request.optString("mode") == "folders" &&
             request.optString("parent_type") in setOf("Series", "Season") && args.containsKey("ParentId") &&
-            request.optString("q").isBlank() && !request.optBoolean("manual_sort") && request.optString("sort", "created_at") == "created_at" &&
-            request.optString("direction", "DESC") == "DESC" && request.optString("unclassified").isEmpty() &&
+            request.optString("q").isBlank() && request.optString("unclassified").isEmpty() &&
             listOf("IsPlayed", "Filters", "MinCommunityRating", "Genres", "Tags", "ExcludeTags", "PersonIds", "StudioIds").none { it in args }
+        val showFolder = wholeShow && !request.optBoolean("manual_sort") && request.optString("sort", "created_at") == "created_at" &&
+            request.optString("direction", "DESC") == "DESC"
         if (showFolder) {
             if (page == 1) try {
                 showChildren(request)?.let { return it }
@@ -403,8 +404,17 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             mediaRequire(missing in setOf("genres", "tags"), "Server query unsupported")
             return unclassified(args, missing, page)
         }
-        val (result, lean) = listing(args)
+        val asked = mutableListOf<String>()
+        val (result, lean) = try { listing(args).also { it.first.getJSONArray("Items") } } catch (error: Exception) {
+            // A server may refuse to list a show as a folder at all; its own error counts only if nothing else lists it.
+            // Not after a timeout: each further request would wait as long again.
+            val answered = error is org.json.JSONException || error is MediaServerFailure && error.httpStatus > 0 &&
+                error.code !in setOf("Request cancelled", "Server authentication required")
+            if (!wholeShow || page != 1 || !answered || Thread.currentThread().isInterrupted) throw error
+            return emptyShow(request, showFolder, asked) ?: throw error
+        }
         var items = result.getJSONArray("Items")
+        if (wholeShow && page == 1 && items.length() == 0) emptyShow(request, showFolder, asked)?.let { return it }
         var check: String? = null
         if (account.provider == "emby" && page == 1 && !showFolder && !lean &&
             (request.has("previous_order") || request.optBoolean("verify_sort"))) {
@@ -428,6 +438,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val (total, open) = pageTotal(reported, args["StartIndex"] as Int, items.length())
         return shown.mediaPage(total, page, "Id", ::summary).apply {
             if (showFolder) put("show_order", "folder")
+            if (asked.isNotEmpty()) put("show_asked", asked.joinToString(" "))
             if (check != null) put("sort_check", check)
             if (open) put("total_open", true)
             if (shown !== items) put("filtered_out", items.length() - shown.length())
@@ -562,6 +573,87 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             }
         }
         return null
+    }
+
+    /** A series or season whose folder request came back empty. Some servers list a show only through the requests
+     * made for shows, and what those return may lack the fields [showChildren] insists on. Ask each way in turn and
+     * take the first that lists anything. [asked] notes the outcomes for the log: fixed words and counts only. */
+    private fun emptyShow(request: JSONObject, showOrder: Boolean, asked: MutableList<String>): JSONObject? {
+        val ofSeries = request.getString("parent_type") == "Series"
+        val rawParent = rawId(request.getString("parent_id"))
+        val number = request.optInt("season_number", -1)
+        fun attempt(word: String, read: () -> List<JSONObject>): JSONObject? {
+            val rows = try { read() } catch (error: Exception) {
+                if (Thread.currentThread().isInterrupted || error is MediaServerFailure &&
+                    error.code in setOf("Request cancelled", "Server authentication required")) throw error
+                asked += "$word=" + ((error as? MediaServerFailure)?.httpStatus?.takeIf { it > 0 }?.let { "http$it" } ?: "failed")
+                return null
+            }
+            asked += "$word=${rows.size}"
+            if (rows.isEmpty()) return null
+            val list = JSONArray(rows)
+            val sort = request.optString("sort")
+            val ordered = when {
+                showOrder -> inShowOrder(list)
+                sort == "random" -> JSONArray(rows.shuffled(java.util.Random(request.optInt("random_seed").toLong())))
+                else -> inOrder(list, sort, request.optString("direction") != "ASC")
+            }
+            return ordered.mediaPage(ordered.length(), 1, "Id", ::summary)
+                .put("show_order", if (word == "seasons") "seasons" else "episodes").put("show_asked", asked.joinToString(" "))
+        }
+        // An episode the server knows of but has no file for stays out, as everywhere else.
+        fun playable(row: JSONObject) = !row.optBoolean("IsFolder") && !row.optBoolean("IsMissing") && (!unavailableEpisode(row) ||
+            row.text("Path").isNotBlank() || row.optJSONArray("MediaSources").records().isNotEmpty())
+        val rawSeries = if (ofSeries) rawParent else request.text("series_id").ifBlank { null }?.let(::rawId)
+            ?: try { item(request.getString("parent_id")).text("SeriesId").ifBlank { null } } catch (error: Exception) {
+                if (Thread.currentThread().isInterrupted || (error as? MediaServerFailure)?.code == "Request cancelled") throw error
+                null
+            }
+        if (rawSeries != null) {
+            val show = "Shows/${URLEncoder.encode(rawSeries, "UTF-8").replace("+", "%20")}"
+            if (ofSeries) {
+                attempt("seasons") { allRows("$show/Seasons").filter { it.text("Id") != rawParent && it.text("Type") != "Episode" }
+                    .onEach { it.put("IsFolder", true).ofSeries(rawSeries) } }?.let { return it }
+                attempt("episodes") { allRows("$show/Episodes").filter(::playable).onEach { it.ofSeries(rawSeries) } }?.let { return it }
+            } else attempt("episodes") {
+                val rows = allRows("$show/Episodes", "SeasonId" to rawParent)
+                val oneSeason = rows.map { it.text("SeasonId") }.distinct().size == 1
+                // A server may ignore SeasonId and return the whole series.
+                rows.filter { row -> playable(row) && when {
+                    row.text("SeasonId") == rawParent -> true
+                    number >= 0 && !row.isNull("ParentIndexNumber") -> row.optInt("ParentIndexNumber", -1) == number
+                    else -> row.text("SeasonId").isBlank() || oneSeason
+                } }.onEach { it.ofSeries(rawSeries).put("SeasonId", rawParent) }
+            }?.let { return it }
+        }
+        return attempt("items") { allRows("Users/${user()}/Items", "ParentId" to rawParent, "Recursive" to true,
+            "IncludeItemTypes" to "Episode,Video").filter(::playable) }
+    }
+
+    /** A season of a merged series names the series it came from, and only that one lists its episodes. */
+    private fun JSONObject.ofSeries(rawSeries: String) = apply { if (text("SeriesId").isBlank()) put("SeriesId", rawSeries) }
+
+    /** Every row of a list, up to 2000, also when the server caps the page or ignores the offset.
+     * The first request carries no paging, as other players send it: an imitation of Emby may know only that form. */
+    private fun allRows(path: String, vararg more: Pair<String, Any>): List<JSONObject> {
+        val args = linkedMapOf<String, Any>("UserId" to user(),
+            "Fields" to "ParentId,Path,MediaSources,ChildCount,PrimaryImageAspectRatio,DateCreated,PremiereDate,CommunityRating")
+        args.putAll(more)
+        val rows = linkedMapOf<String, JSONObject>()
+        var read = 0
+        for (request in 1..16) {
+            if (read > 0) { args["StartIndex"] = read; args["Limit"] = 200 }
+            val result = try { get(path, args) } catch (error: MediaServerFailure) {
+                if (read > 0 || error.code != "Server response too large") throw error
+                get(path, args + ("Limit" to 200)) // a season of many hundred episodes, whole
+            }
+            val items = result.optJSONArray("Items") ?: break
+            val before = rows.size
+            for (row in items.records()) appIdOrNull(row.text("Id"))?.let { rows.putIfAbsent(it, row) }
+            read += items.length()
+            if (rows.size == before || rows.size >= 2000 || read >= result.optInt("TotalRecordCount") && (request == 1 || items.length() < 200)) break
+        }
+        return rows.values.take(2000)
     }
 
     private fun inShowOrder(items: JSONArray): JSONArray {
@@ -798,6 +890,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             if (number in 1..99999) result.put("episode_number", number)
             if (unavailableEpisode(data)) result.put("unavailable", true)
         }
+        if (account.provider != "emby" && data.text("Type") == "Episode") { // Read by the subtitle search only.
+            data.optInt("ParentIndexNumber", -1).takeIf { it in 0..999 }?.let { result.put("search_season", it) }
+            data.optInt("IndexNumber", -1).takeIf { it in 1..9999 }?.let { result.put("search_episode", it) }
+        }
         val variants = JSONObject()
         for (type in listOf("Primary", "Thumb", "Backdrop")) {
             val tag = if (type == "Backdrop") data.optJSONArray("BackdropImageTags")?.optString(0).orEmpty() else tags.text(type)
@@ -968,7 +1064,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
     })
     private val partMarker = Regex("(?:^|[ ._-])((?:cd|part|pt|disc|disk)[ ._-]?([0-9]{1,9}))(?=[ ._-]|$)", RegexOption.IGNORE_CASE)
-    private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp", "insv", "lrv")
+    private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp", "insv", "lrv", "osv")
     private fun imageNode(id: String, type: String, index: Int, tag: String = "") = JSONObject()
         .put("id", id).put("image_type", type).put("image_index", index).put("image_tag", tag.take(256))
     private fun backdrops(data: JSONObject, artwork: JSONArray): JSONArray {

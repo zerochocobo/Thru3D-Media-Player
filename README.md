@@ -6,7 +6,7 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.11** · Android versionCode **192**
+**0.20.12** · Android versionCode **194** · PICO China store **195** · Meta store **0.20.12.1** (versionCode **195**)
 
 | Target | Start here | Source |
 | --- | --- | --- |
@@ -17,11 +17,14 @@ The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
-**Building from source?** Provide your own download sites for the scene gallery and [on-demand models](docs/MODELS.md) for transcription, narration, voice cloning and 360° photo conversion. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default.
+**Building from source?** Provide your own download sites for the scene gallery and [on-demand models](docs/MODELS.md) for transcription, narration, voice cloning and 360° photo conversion. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default. Galaxy Concert includes scripts and shaders. The complete scene needs [separate assets](docs/BUILD.md#galaxy-concert).
 
 ## Standalone headset features
 
-- **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 shows one eye until you return to immersive playback. The source update after the 0.20.11 builds enables the same window mode on PICO 4 Ultra. It has not been tested on that headset. The generic OpenXR build has no window mode.
+- Watch your own flat videos on three synchronized screens in **Galaxy Concert**. Wave a glow stick to lead the crowd or combine flames, spark fountains, smoke jets and lasers at the console in front of you. Also available on Windows PCVR.
+- Use **WebXR** in the built-in Quest browser. Enable “VR websites” under General in browser settings and restart the app. Approve each site on first use and press the left controller’s menu button to exit VR. This option is off by default.
+- Adjust sharpness, denoising and super resolution separately for PC streaming. Sharpness and denoising also work during 2D-to-3D conversion or AI passthrough.
+- **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 and PICO 4 Ultra show one eye until you return to immersive playback. Window mode on PICO 4 Ultra has not been verified on hardware. The generic OpenXR build has no window mode.
 - Play compatible local and SMB videos **in reverse** from the playback bar or More. To reverse temporarily, hold grip and trigger and push the stick down. Release to return to the previous state. Reverse playback mutes audio and hides subtitles and danmaku. At 8K it runs at reduced resolution and 15 fps.
 - Enable **Auto Vertical Alignment** in Stereo View to correct height differences between the eyes in stereo VR180 videos. It is off by default. Adjusting vertical alignment manually turns it off.
 - Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
@@ -32,6 +35,8 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Install Firefox extensions from the browser toolbar after reviewing permissions. Some desktop extensions are incompatible. Private windows leave no history and clear their cookies and sign-ins when the last private window closes.
 - Use perspective correction to straighten lines near the center of full-width side-by-side VR180 video when zoomed out. On headsets it cannot run alongside denoising, super-resolution or frame interpolation.
 - Play original Insta360 **.insv** files from the X5, X6, ONE X and ONE RS 1-Inch locally or over the network. For two-file recordings, keep both lenses in the same folder. The player stitches up to 8K 360° video during playback. Horizon leveling and stabilization are on by default. A matching .lrv preview can help when the headset cannot decode both streams. The player aligns nearby objects along the seam and balances the two lenses. Very close objects can still appear misaligned.
+- Play original **.osv** videos from DJI Osmo 360 and Osmo 360 II. The player stitches both lenses into a panorama and levels the horizon when stabilization is on. Open Insta360 ONE X and ONE X2 **.insp** photos as stitched panoramas. Both features also work on Windows PCVR.
+- Select YouTube mode for local YouTube 360° (EAC) videos. The player remembers your choice of 2D, side-by-side 3D or top-and-bottom 3D for each video.
 - Play Dolby Vision Profile 7 FEL with dual-layer hardware decoding and enhancement-layer reconstruction for SDR output. Enabled by default on first-generation XR2 headsets. Verified on Quest 2, Quest 3 and PICO 4. Media details show FEL or MEL and enhancement-layer status.
 - Mirror VR video horizontally or vertically. The player remembers the choice for each video and swaps eyes automatically when mirroring horizontally to preserve stereo depth.
 - Adjust stereo size per binocular VR180 or fisheye video. Hold the right grip and move the stick horizontally, or assign a shortcut. Recenter immersive video to your current head pose.

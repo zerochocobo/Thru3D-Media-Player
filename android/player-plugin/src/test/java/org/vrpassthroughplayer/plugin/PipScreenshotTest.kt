@@ -27,8 +27,12 @@ class PipScreenshotTest {
             assertArrayEquals(floatArrayOf(1f,6f,0f,0f,1f,1f),packed.copyOfRange(114,120),0f)
         }
     }
+    @Test fun oneEyeOfACroppedStereoPictureIsAccepted() {
+        val half = window(7).apply { getJSONObject("image").put("rect", JSONArray(listOf(.4,.8,.1,.2))) }
+        PipScreenshot(recipe(half),{File("preview.png")},{}).use { assertTrue(it.hasWindows()) }
+    }
     @Test fun invalidImageBoundsAreRejectedBeforeLeasing() {
-        for (bounds in listOf(listOf(.0,.0,.1,.2),listOf(-.1,.0,.4,.2),listOf(.0,.7,.4,.5),listOf(.0,.5))) {
+        for (bounds in listOf(listOf(.0,.0,.09,.2),listOf(-.1,.0,.4,.2),listOf(.0,.7,.4,.5),listOf(.0,.5))) {
             val bad = window(1).apply { getJSONObject("image").put("rect", JSONArray(bounds)) }
             assertThrows(IllegalArgumentException::class.java) {
                 PipScreenshot(recipe(bad),{error("Unexpected preview read")},{})

@@ -19,6 +19,13 @@ const LOOP_DOWN := 2020
 const PANEL_UNDO := 2021
 const TAB_BOOKMARKS := 2022
 const TAB_POINTS := 2023
+## Moves an end of the edited loop: A earlier, A later, B earlier, B later.
+const NUDGE := 2024
+const NUDGE_MS := 100
+## Held, a nudge goes on in larger steps; single presses then settle it.
+const NUDGE_HELD_MS := 500
+const NUDGE_DELAY_MS := 400
+const NUDGE_REPEAT_MS := 125
 const ROW := 2100
 const GROUP := 2300
 const DELETE_ROW := 2900
@@ -92,19 +99,42 @@ func _marker(marker_id: String) -> Dictionary:
 		if marker.id == marker_id: return marker
 	return {}
 
+## An end of the draft, where the viewer moved it to. The bookmark itself changes on Save.
+func _draft_end(endpoint: String) -> Dictionary:
+	var marker := _marker(str(editing.get(endpoint, ""))).duplicate()
+	if not marker.is_empty() and editing.has(endpoint + "_ms"): marker.position_ms = int(editing[endpoint + "_ms"])
+	return marker
+
+func _nudged(endpoint: String, change: int) -> int:
+	var marker := _draft_end(endpoint)
+	if marker.is_empty(): return -1
+	var other := _draft_end("b" if endpoint == "a" else "a")
+	var low := 0; var high := int(menu._state.get("duration_ms", 0)) - 1
+	if not other.is_empty():
+		if endpoint == "a": high = mini(high, int(other.position_ms) - MIN_LOOP_MS)
+		else: low = int(other.position_ms) + MIN_LOOP_MS
+	return clampi(int(marker.position_ms) + change, low, high) if low <= high else int(marker.position_ms)
+
+func _nudge(item: Dictionary, step_ms: int) -> void:
+	var marker := _draft_end(str(item.end))
+	var next := _nudged(str(item.end), int(item.step) * step_ms)
+	if marker.is_empty() or next == int(marker.position_ms): return
+	editing[str(item.end) + "_ms"] = next
+	menu.refresh()
+
 func _can_pick(marker: Dictionary, endpoint: String) -> bool:
 	return _pick_error(marker, endpoint).is_empty()
 
 func _pick_error(marker: Dictionary, endpoint: String) -> String:
 	if not menu._state.get("bookmark_seekable", false) or int(marker.position_ms) >= int(menu._state.get("duration_ms", 0)): return "Loop unavailable"
 	if endpoint == "a" and not _start_available(str(marker.id), str(editing.get("id", ""))): return "Start bookmark already used"
-	var other := _marker(str(editing.get("b" if endpoint == "a" else "a", "")))
+	var other := _draft_end("b" if endpoint == "a" else "a")
 	if other.is_empty(): return ""
 	var length_ms := int(other.position_ms) - int(marker.position_ms) if endpoint == "a" else int(marker.position_ms) - int(other.position_ms)
 	return "" if length_ms >= MIN_LOOP_MS else "Invalid loop range"
 
 func _valid_draft() -> bool:
-	var a := _marker(str(editing.get("a", ""))); var b := _marker(str(editing.get("b", "")))
+	var a := _draft_end("a"); var b := _draft_end("b")
 	return not a.is_empty() and not b.is_empty() and _can_pick(a, "a") and _can_pick(b, "b")
 
 func _range(segment: Dictionary) -> String:
@@ -253,7 +283,7 @@ func _draw_list() -> void:
 	_draw_loops()
 	_draw_seek_options()
 	if menu._state.get("bookmark_undo", false):
-		menu._label(menu.I18n.t("Deleted"), Vector3(0.22, 0.368, 0.01), 14).modulate = menu.MUTED
+		if editing.is_empty(): menu._label(menu.I18n.t("Deleted"), Vector3(0.22, 0.368, 0.01), 14).modulate = menu.MUTED
 		menu._button(PANEL_UNDO, menu.I18n.t("Undo"), Vector2(0.433, 0.368), Vector2(0.19, 0.047))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 15)
 
@@ -368,24 +398,32 @@ func _draw_editor() -> void:
 		hint.modulate = menu.ACCENT
 	for option in [[EDIT_A, "a", -0.015], [EDIT_B, "b", 0.205]]:
 		var endpoint: String = option[1]
-		var marker := _marker(str(editing.get(endpoint, "")))
-		var caption: String = endpoint.to_upper() + "  " + ("—" if marker.is_empty() else menu._time(int(marker.position_ms)))
-		menu._button(option[0], caption, Vector2(option[2], 0.425), Vector2(0.205, 0.058))
+		var marker := _draft_end(endpoint)
+		var caption: String = endpoint.to_upper() + "  " + ("—" if marker.is_empty() else menu._time(int(marker.position_ms)) + ".%d" % (int(marker.position_ms) / 100 % 10))
+		menu._button(option[0], caption, Vector2(option[2], 0.445), Vector2(0.205, 0.05))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 		menu._buttons.back().base_color = menu.SELECTED if picker == endpoint or not marker.is_empty() else menu.TILE
 		menu._tips[option[0]] = menu.I18n.t("Choose start bookmark" if endpoint == "a" else "Choose end bookmark")
 		targets[option[0]] = {"kind": "endpoint", "end": endpoint}
+		for side in 2:
+			var step := -1 if side == 0 else 1
+			var target := NUDGE + (0 if endpoint == "a" else 2) + side
+			var possible: bool = not marker.is_empty() and menu._state.get("bookmark_seekable", false) and _nudged(endpoint, step * NUDGE_MS) != int(marker.position_ms)
+			menu._button(target, "−" if side == 0 else "+", Vector2(option[2] + step * 0.0525, 0.392), Vector2(0.1, 0.044), possible)
+			menu.set_label_size(menu._buttons.back().node.get_child(0), 22)
+			menu._tips[target] = endpoint.to_upper() + " · " + menu.I18n.t("Earlier" if side == 0 else "Later")
+			targets[target] = {"kind": "nudge", "end": endpoint, "step": step}
 	var save_tip := "Save"
 	if not can_save:
-		var a := _marker(str(editing.a)); var b := _marker(str(editing.b))
+		var a := _draft_end("a"); var b := _draft_end("b")
 		if a.is_empty(): save_tip = "Choose start bookmark"
 		elif b.is_empty(): save_tip = "Choose end bookmark"
 		else:
 			save_tip = _pick_error(a, "a")
 			if save_tip.is_empty(): save_tip = _pick_error(b, "b")
-	menu._round(SAVE, "check", Vector2(0.35, 0.425), 0.05, can_save, can_save, menu.I18n.t(save_tip))
+	menu._round(SAVE, "check", Vector2(0.35, 0.445), 0.05, can_save, can_save, menu.I18n.t(save_tip))
 	menu._buttons.back()["hover_disabled"] = true
-	menu._glyph(CANCEL_EDIT, "close", Vector2(0.425, 0.425), 0.05, true, menu.I18n.t("Cancel"))
+	menu._glyph(CANCEL_EDIT, "close", Vector2(0.425, 0.445), 0.05, true, menu.I18n.t("Cancel"))
 	# Snapshot the draft to prevent a held trigger saving a subsequently changed pair.
 	targets[SAVE] = {"kind": "save", "draft": editing.duplicate(true)}
 
@@ -418,6 +456,9 @@ func press(hand: String, hit: Dictionary) -> bool:
 	if not hit.get("enabled", false): return true
 	capture = {"hand": hand, "target": target, "scope": scope, "item": targets.get(target, {}).duplicate(true),
 		"start": menu.control_point(hit), "plane": menu.control_plane(target), "offset": loop_offset if targets.get(target, {}).get("column") == "loops" else offset, "moved": false}
+	if capture.item.get("kind") == "nudge":
+		capture["next_ms"] = Time.get_ticks_msec() + NUDGE_DELAY_MS
+		_nudge(capture.item, NUDGE_MS)
 	return true
 
 func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
@@ -427,6 +468,13 @@ func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) ->
 	if capture.is_empty() or capture.hand != hand: return
 	if not tracked or not menu.visible or capture.scope != _scope():
 		capture.clear(); return
+	if capture.item.get("kind") == "nudge":
+		# Off the button the repeat waits, like the − and + of the screen sliders.
+		var now := Time.get_ticks_msec()
+		if now >= int(capture.next_ms) and int(menu.ray_hit(origin, direction).get("target", -1)) == int(capture.target):
+			capture.next_ms = now + NUDGE_REPEAT_MS
+			_nudge(capture.item, NUDGE_HELD_MS)
+		return
 	var point: Variant = menu.project_pointer(origin, direction, capture.plane)
 	if point == null: capture.clear(); return
 	var delta: Vector2 = Vector2(point.x - capture.start.x, point.y - capture.start.y)
@@ -446,6 +494,11 @@ func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -
 	if capture.is_empty() or capture.hand != hand: return
 	var pressed := capture.duplicate(true)
 	capture.clear()
+	if pressed.item.get("kind") == "nudge":
+		# Show the frame the end now stands on, once, when the hand lets go.
+		var marker := _draft_end(str(pressed.item.end))
+		if pressed.scope == _scope() and not marker.is_empty(): _loop_action("preview", {"position_ms": int(marker.position_ms)}, str(pressed.scope))
+		return
 	if not tracked or not menu.visible or pressed.scope != _scope() or pressed.moved: return
 	var hit: Dictionary = menu.ray_hit(origin, direction)
 	if not hit.get("enabled", false): return
@@ -502,7 +555,7 @@ func _activate(target: int, item: Dictionary, media_scope: String) -> void:
 		var entries := _entries("loops")
 		for index in entries.size():
 			var segment: Dictionary = entries[index]
-			if segment.a == draft.a and segment.b == draft.b and (str(draft.id).is_empty() or segment.id == draft.id):
+			if _holds(segment, draft):
 				picker = ""; editing.clear()
 				loop_offset = clampi(loop_offset, index - ROWS + 1, index)
 				menu.refresh(); break
@@ -529,11 +582,21 @@ func _activate(target: int, item: Dictionary, media_scope: String) -> void:
 				if related.any(func(segment): return segment.id == entries[index].id): loop_offset = index; break
 			_close_other_popups(); menu.refresh()
 
+## A saved loop has the draft's ends. A moved end is known by its time: it may have got its own bookmark.
+func _holds(segment: Dictionary, draft: Dictionary) -> bool:
+	if not str(draft.id).is_empty() and segment.id != draft.id: return false
+	for end in ["a", "b"]:
+		if draft.has(end + "_ms"):
+			if int(segment[end + "_ms"]) != int(draft[end + "_ms"]): return false
+		elif segment[end] != draft[end]: return false
+	return true
+
 func _pick_marker(marker_id: String, endpoint: String) -> void:
 	if editing.is_empty() or endpoint not in ["a", "b"]: return
 	var marker := _marker(marker_id)
 	if marker.is_empty() or not _can_pick(marker, endpoint): return
 	editing[endpoint] = marker_id
+	editing.erase(endpoint + "_ms")
 	if endpoint == "a" and str(editing.b).is_empty(): picker = "b"
 	# A timeline choice may be outside the currently visible page or group.
 	if not subset.is_empty() and marker_id not in subset: subset.clear()

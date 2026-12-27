@@ -49,6 +49,7 @@ public:
     godot::PackedFloat32Array match_eyes(godot::PackedByteArray pixels,int width,int height);
     godot::String recycle_file(godot::String path,godot::String expected);
     godot::String folder_stamp(godot::String path);
+    godot::Dictionary folder_dates(godot::String path);
     godot::Dictionary folder_plan(godot::String path,godot::String expected,godot::String bin);
     godot::String delete_folder(godot::String path,godot::String expected,godot::String plan);
     godot::Array bitmap_file(godot::String path);

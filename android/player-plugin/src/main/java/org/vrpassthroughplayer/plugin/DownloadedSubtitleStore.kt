@@ -19,7 +19,7 @@ internal class DownloadedSubtitleStore(private val directory: File) {
         fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
         fun videoKey(uri: String, usb: String, playlist: Int): String {
-            require(uri.substringBefore("://") in setOf("file", "smb", "cloud", "medialib", "content", "usb", "dlna"))
+            require(uri.substringBefore("://") in setOf("file", "smb", "cloud", "medialib", "content", "usb", "dlna", "externalvideo"))
             val key = if (uri.startsWith("usb://") && usb.startsWith("usb://stable/")) usb else uri
             return digest((if (playlist >= 0) "$key\u0000$playlist" else key).toByteArray())
         }

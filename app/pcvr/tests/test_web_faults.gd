@@ -38,6 +38,10 @@ const CARDS := """<!doctype html><title>Cards</title><style>body{margin:0;height
 <div class=scrollSlider><div class=card draggable=true onclick="document.title='Card '+ ++n">A</div><div class=card draggable=true onclick="document.title='Other'">B</div></div>
 <script>let n=0;onscroll=()=>document.title='Rolled '+Math.round(scrollY)</script>"""
 
+# Forty squares of their own colour. The one pressed says so.
+const SQUARES := """<!doctype html><title>Squares</title><style>body{margin:0;display:grid;grid-template:repeat(5,20vh)/repeat(8,1fr)}</style><body><script>
+for(let i=0;i<40;i++){const d=document.createElement('div');d.style.background='rgb('+(i%8*32+16)+','+((i>>3)*48+24)+',128)';d.onclick=()=>document.title='Square '+i;document.body.append(d)}</script>"""
+
 const FRAMES := """<!doctype html><title>Frames</title><style>body{margin:0}iframe{display:block;border:0;width:100vw;height:50vh}</style>
 <iframe src="http://localhost:%d/inner"></iframe><p style="height:30vh">Plain</p><script>onmessage=e=>document.title='Typed '+e.data</script>"""
 const INNER := """<!doctype html><style>body{margin:0}input{display:block;width:100vw;height:25vh}</style><input oninput="parent.postMessage(this.value,'*')"><p>Plain</p>"""
@@ -72,7 +76,7 @@ func _process(_dt: float) -> bool:
 			kind = "image/png\r\nContent-Disposition: attachment; filename="+path.get_file()
 			body = Image.create(16,16,false,Image.FORMAT_RGB8).save_png_to_buffer()
 		else:
-			body = {"/drag":DRAG,"/slip":SLIP,"/cards":CARDS,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
+			body = {"/drag":DRAG,"/slip":SLIP,"/cards":CARDS,"/squares":SQUARES,"/frames":FRAMES%port,"/inner":INNER,"/pushed":PUSHED}.get(path,PAGE%[path.trim_prefix("/").to_upper(),OS.get_process_id()]).to_utf8_buffer()
 		peer.put_data(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\nContent-Length: %d\r\n\r\n"%[kind,body.size()]).to_utf8_buffer())
 		peer.put_data(body)
 		peer.disconnect_from_host()
@@ -137,6 +141,37 @@ func attachments() -> void:
 		check(FileAccess.get_file_as_bytes(saved).size()>50,"Saved file "+name)
 		DirAccess.remove_absolute(saved)
 	print("PCVR_FAULTS downloads=",web.state.downloads.map(func(d): return [d.name,d.state]))
+
+# The page as the viewer sees it. Its texture stays on the graphics card, so it is drawn once.
+func seen_page() -> Image:
+	var view := SubViewport.new()
+	view.size = Vector2i(480,300)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var picture := TextureRect.new()
+	picture.texture = web.frame
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.size = Vector2(view.size)
+	view.add_child(picture)
+	root.add_child(view)
+	for i in 3: await process_frame
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	view.queue_free()
+	return image
+
+# What the ray points at in the picture is what gets the click, all over the page.
+func squares() -> void:
+	open("squares")
+	check(await titled("Squares")>=0 and await drawing()>=0,"Page of squares")
+	await create_timer(0.6).timeout
+	for at: Vector2 in [Vector2(0.06,0.1),Vector2(0.94,0.1),Vector2(0.44,0.5),Vector2(0.06,0.9),Vector2(0.94,0.9),Vector2(0.56,0.78)]:
+		var picture := await seen_page()
+		var seen := picture.get_pixelv(Vector2i(at*Vector2(picture.get_size())))
+		var square := roundi((seen.r8-16)/32.0)+8*roundi((seen.g8-24)/48.0)
+		click(at.x,at.y)
+		check(await until(func(): return web.state.title=="Square %d"%square,3000)>=0,"The square under the ray is pressed "+str([at,square,web.state.title]))
+	var told: Dictionary = web.state.get("press",{})
+	check(told.get("wide")==1440 and told.get("tall")==900 and told.get("fixed")==true,"The page has the size asked for "+str(told))
 
 func run() -> void:
 	check(http.listen(0,"127.0.0.1")==OK,"Loopback HTTP")
@@ -254,6 +289,8 @@ func run() -> void:
 	await drag(0.15,0.38,0.15,0.18)
 	check(await titled("Rolled ",3000)>=0 and int(str(web.state.title).trim_prefix("Rolled "))>100,"A longer pull scrolls "+str(web.state.title))
 	check(await until(func(): return web.state.get("press",{}).get("end")=="scroll",2000)>=0,"And is no click "+str(web.state.get("press")))
+
+	await squares()
 
 	open("frames")
 	check(await titled("Frames")>=0 and await until(func(): return not web.state.loading,4000)>=0,"Cross-site frame page")

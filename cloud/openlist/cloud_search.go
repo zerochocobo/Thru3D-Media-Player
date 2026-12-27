@@ -137,8 +137,8 @@ func matchesSearch(obj model.Obj, query, kind string) bool {
 		return safeSearchName(obj.GetName()) && !strings.HasPrefix(obj.GetName(), ".") && utf8.RuneCountInString(obj.GetName()) <= 1024 &&
 			strings.IndexFunc(obj.GetName(), func(r rune) bool { return r < 32 }) < 0 && strings.Contains("|.srt|.ass|.ssa|.vtt|.smi|.sami|.sub|", "|"+ext+"|")
 	}
-	image := strings.Contains("|.jpg|.jpeg|.png|.webp|.heic|.heif|.tif|.tiff|.hdr|.rgbe|.exr|.avif|.avifs|.apng|.gif|.dng|.cr2|.cr3|.nef|.nrw|.arw|.raf|.rw2|.orf|.pef|.srw|", "|"+ext+"|")
-	video := strings.Contains("|.mp4|.mkv|.mk3d|.webm|.mov|.m4v|.avi|.ts|.m2ts|.mpg|.mpeg|.vob|.wmv|.flv|.3gp|.rmvb|.rm|.f4v|.asf|.insv|.lrv|", "|"+ext+"|")
+	image := strings.Contains("|.jpg|.jpeg|.png|.webp|.heic|.heif|.tif|.tiff|.hdr|.rgbe|.exr|.avif|.avifs|.apng|.gif|.dng|.cr2|.cr3|.nef|.nrw|.arw|.raf|.rw2|.orf|.pef|.srw|.insp|", "|"+ext+"|")
+	video := strings.Contains("|.mp4|.mkv|.mk3d|.webm|.mov|.m4v|.avi|.ts|.m2ts|.mpg|.mpeg|.vob|.wmv|.flv|.3gp|.rmvb|.rm|.f4v|.asf|.insv|.lrv|.osv|", "|"+ext+"|")
 	document := ext == ".pdf"
 	return kind == "all" && (image || video || document) || kind == "image" && image || kind == "video" && video
 }

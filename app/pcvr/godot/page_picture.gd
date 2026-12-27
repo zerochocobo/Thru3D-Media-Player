@@ -56,12 +56,14 @@ func _pass(owner: Node, code: String, size: Vector2i, values: Dictionary) -> voi
 	output = port.get_texture()
 
 ## The page to show. Look: WebBrowserPanel.look_for(), empty without anything to do.
-func apply(owner: Node, frame: Texture2D, look: PackedFloat32Array, eyes: int, cut: bool, number: int) -> Texture2D:
+## Goal: the size super resolution makes of it, zero to keep its own.
+func apply(owner: Node, frame: Texture2D, look: PackedFloat32Array, eyes: int, cut: bool, number: int, goal := Vector2i.ZERO) -> Texture2D:
 	if look.is_empty():
 		if not passes.is_empty(): clear()
 		return frame
 	var size := Vector2i(frame.get_size())
-	var next := [frame.get_rid(),size,eyes,cut,look]
+	if goal==Vector2i.ZERO: goal = size
+	var next := [frame.get_rid(),size,eyes,cut,look,goal]
 	if next!=recipe:
 		clear()
 		recipe = next
@@ -69,6 +71,10 @@ func apply(owner: Node, frame: Texture2D, look: PackedFloat32Array, eyes: int, c
 		output = frame
 		var shape := {"source":Vector2(size),"eyes":Vector2(eyes,1)}
 		if look[14]>0.0: _pass(owner,Kernels.DENOISE,size,shape.merged({"setting":Vector2(look[13],look[14])}))
+		if goal!=size:
+			_pass(owner,Kernels.EASU,goal,shape.merged({"setting":Vector2.ZERO}))
+			size = goal
+			shape.source = Vector2(size)
 		if look[0]>0.0: _pass(owner,Kernels.RCAS,size,shape.merged({"setting":Vector2(minf(look[0],1.0),maxf(0.0,look[0]-1.0))}))
 		if look[1]>0.0: _pass(owner,GRADE,size,{"gain":Vector3(look[2],look[3],look[4]),"gamma":Vector3(look[5],look[6],look[7]),
 			"offset":Vector3(look[8],look[9],look[10]),"look":Vector2(look[11],look[12])})

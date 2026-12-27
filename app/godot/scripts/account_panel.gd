@@ -6,7 +6,7 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const PointerFilter := preload("res://scripts/web_pointer_filter.gd")
 # Keep the private picker in sync with PlayerHidden's anonymous playback formats.
-const PRIVATE_VIDEO := ["iso", "mkv", "mp4", "m4v", "m2ts", "mov", "ts", "avi", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "mk3d", "insv", "lrv"]
+const PRIVATE_VIDEO := ["iso", "mkv", "mp4", "m4v", "m2ts", "mov", "ts", "avi", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "mk3d", "insv", "lrv", "osv"]
 const BASE := 2000
 const REVEAL := BASE + 32
 ## The media-server address is three parts (user, 2026-12-17): this http/https switch, domain or IP, port.

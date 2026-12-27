@@ -1,6 +1,6 @@
 extends RefCounted
 ## Same decisions for toolbar, overflow, direct commands and the video backend.
-const LAYOUT := ["projection", "projection_0", "projection_1", "projection_2", "projection_3",
+const LAYOUT := ["projection", "projection_0", "projection_1", "projection_2", "projection_3", "projection_4",
 	"stereo", "stereo_view", "stereo_2d", "stereo_sbs", "stereo_tb", "stereo_half_sbs", "stereo_half_tb", "stereo_fs3d",
 	"eyes", "fov_180", "fov_190", "fov_200", "fov_220"]
 const UNAVAILABLE := ["clone_voice", "capabilities", "calibration",

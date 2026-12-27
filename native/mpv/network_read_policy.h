@@ -50,13 +50,15 @@ public:
 // Thru3D Media Server (live matting) holds the opening request for up to 30 s and then
 // answers 503 while its encoder keeps going; other servers answer 503 at once when all their slots
 // are taken. Either way the same request a moment later can succeed, so it is asked once more.
+// 9V7A4R5Q: the same server answers 409 with "Retry-After: 1" when a newer request took the stream's place.
+// MPV passes on the status alone, so any 409 is asked once more; one that stands is the answer two seconds later.
 // The headset's own relay already retries its upstream and is left alone.
 class BusyServerRetry {
     bool tried = false;
 public:
     static constexpr int pause_ms = 2000;
     bool take(int http_status, bool loaded, std::string_view address) {
-        if (tried || loaded || http_status != 503) return false;
+        if (tried || loaded || (http_status != 503 && http_status != 409)) return false;
         std::string_view host = address;
         if (host.rfind("http://", 0) == 0) host.remove_prefix(7);
         else if (host.rfind("https://", 0) == 0) host.remove_prefix(8);

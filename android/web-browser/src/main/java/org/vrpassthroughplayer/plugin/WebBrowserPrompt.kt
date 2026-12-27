@@ -11,10 +11,13 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate
  * Without a prompt delegate Gecko silently drops them, so a page's drop-down never opens.
  * Godot draws the open prompt from [json] and answers with its id; the page waits meanwhile.
  */
-class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDelegate.BasePrompt, val json: JSONObject) {
-    val result = GeckoResult<PromptDelegate.PromptResponse>()
+class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDelegate.BasePrompt?, val json: JSONObject,
+    /** A question of ours that is no Gecko prompt, answered once. */
+    private var decide: ((Boolean) -> Unit)? = null) {
+    val result by lazy { GeckoResult<PromptDelegate.PromptResponse>() }
 
     fun answer(response: JSONObject): Boolean {
+        if (prompt == null) return decided(response.optString("response") == "confirm")
         if (prompt.isComplete) return false
         val reply = when (val item = prompt) {
             is PromptDelegate.ChoicePrompt -> {
@@ -38,15 +41,22 @@ class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDeleg
                 val option = item.options.getOrNull(index) ?: return false
                 item.confirm(option)
             }
-            else -> item.dismiss()
+            else -> prompt.dismiss()
         }
         result.complete(reply)
         return true
     }
 
     fun dismiss() {
+        if (prompt == null) { decided(false); return }
         if (prompt.isComplete) return
         result.complete(prompt.dismiss())
+    }
+
+    private fun decided(allowed: Boolean): Boolean {
+        val answer = decide ?: return false
+        decide = null; answer(allowed)
+        return true
     }
 
     /** Plain fields of a Gecko choice, so the list layout can be tested without Gecko. */
@@ -68,6 +78,10 @@ class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDeleg
             .put("title", prompt.title.orEmpty().take(MAX_LABEL)).put("message", prompt.message.orEmpty().take(2000)))
         fun button(prompt: PromptDelegate.ButtonPrompt) = WebBrowserPrompt(++next, prompt, JSONObject().put("kind", "confirm")
             .put("title", prompt.title.orEmpty().take(MAX_LABEL)).put("message", prompt.message.orEmpty().take(2000)))
+
+        /** Whether [site] may take over the headset (WebXR). Godot has the wording. */
+        fun webVr(site: String, decide: (Boolean) -> Unit) = WebBrowserPrompt(++next, null,
+            JSONObject().put("kind", "web_vr").put("title", site.take(MAX_LABEL)).put("message", ""), decide)
 
         /** Which saved account fills the form; the ids are option indexes. */
         fun loginSelect(prompt: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): WebBrowserPrompt {

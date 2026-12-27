@@ -379,6 +379,7 @@ func _run() -> void:
 	check(QiyuController.menu_decode_mode() == 0, "Other headsets never decode menus")
 	QiyuController.linear_eye_buffer = was_linear
 	QiyuController.runtime = was_runtime
+	check_menu_work(main)
 	check_neo3_refresh(main)
 	main.recent_menu.dismiss(); main.queue_free()
 	await process_frame
@@ -386,6 +387,33 @@ func _run() -> void:
 	for failure in failures: push_error(failure)
 	print("Global display quality: ", "passed" if failures.is_empty() else failures)
 	quit(0 if failures.is_empty() else 1)
+
+## What counts as working a menu: opening, closing, pressing, letting go, scrolling. Pointing does not.
+func check_menu_work(main: Main) -> void:
+	var noted := func() -> bool:
+		main.display._menu_quiet_until = 0
+		main._note_menu_work(main._active_menu())
+		return main.display._menu_quiet_until > Time.get_ticks_usec() + 2000000
+	if not main.recent_menu.visible: main._show_recent_menu()
+	check(main._active_menu() != null, "A menu is open")
+	noted.call()
+	check(not noted.call(), "An open menu left alone is not work")
+	main._update_menu_pointer("right_hand")
+	check(not noted.call(), "Pointing at a menu is not work")
+	main._update_menu_pointer("right_hand", true)
+	check(noted.call() and not noted.call(), "A press is work, once")
+	main._on_pointer_release("trigger_click", "right_hand")
+	check(noted.call(), "Letting go, where buttons act, is work")
+	main._process_stick_input(Vector2(0.0, 0.1), Vector2.ZERO, 0.01)
+	check(not noted.call(), "A resting stick is not work")
+	main._debug_sticks = {"left_hand": Vector2(0.0, 0.9)}
+	main._process_stick_input(Vector2(0.0, 0.9), Vector2.ZERO, 0.01)
+	main._debug_sticks = {}
+	check(noted.call(), "Scrolling with a stick is work")
+	main.recent_menu.dismiss()
+	check(main._active_menu() != main.recent_menu and noted.call() and not noted.call(), "Closing is work, once")
+	main._show_recent_menu()
+	check(noted.call(), "Opening is work")
 
 func check_neo3_refresh(main: Main) -> void:
 	var panel := Neo3Display.new()

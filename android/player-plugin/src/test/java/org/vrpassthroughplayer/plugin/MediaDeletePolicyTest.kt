@@ -25,6 +25,19 @@ class MediaDeletePolicyTest {
             assertThrows(IllegalStateException::class.java) { MediaDeletePolicy.unchanged(7, 2, 7, 1) }
         } finally { root.listFiles()?.forEach { it.delete() }; root.delete() }
     }
+    /** Android 14 and later: the media library lists whole seconds, the file itself has milliseconds. */
+    @Test fun aFileListedInWholeSecondsIsTheSameFileOnlyWithinThatSecond() {
+        assertEquals(1700000000123, MediaDeletePolicy.listedTime(1700000000123, 1700000000000))
+        assertEquals(1700000000000, MediaDeletePolicy.listedTime(1700000001123, 1700000000000))
+        assertEquals(1700000000122, MediaDeletePolicy.listedTime(1700000000123, 1700000000122))
+        assertEquals(-1, MediaDeletePolicy.listedTime(1700000000123, -1))
+        assertEquals(0, MediaDeletePolicy.listedTime(123, 0))
+        MediaDeletePolicy.unchanged(7, 1700000000123, 7, MediaDeletePolicy.listedTime(1700000000123, 1700000000000))
+        for (present in listOf(1699999999999, 1700000001000)) assertThrows(IllegalStateException::class.java) {
+            MediaDeletePolicy.unchanged(7, present, 7, MediaDeletePolicy.listedTime(present, 1700000000000))
+        }
+    }
+
     @Test fun rejectsSmbShareAndDangerousPaths() {
         assertEquals("Video/旅行.mp4", MediaDeletePolicy.smbPath("Video/旅行.mp4"))
         for (path in listOf("Video", "Video/../other.mp4", "Video//a.mp4", "Video/a\\b.mp4", "Video/a?.mp4", "Video/a*.mp4", "Video/a.srt", "Video/image.jpg#notes.nfo"))

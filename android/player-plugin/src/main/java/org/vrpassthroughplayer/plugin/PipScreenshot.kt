@@ -43,7 +43,8 @@ internal class PipScreenshot(pip: JSONObject, retain: (Int) -> File?, private va
                     val array = image.getJSONArray("rect")
                     require(array.length() == 4)
                     List(4) { array.getDouble(it).toFloat() }.also { (x, y, w, h) ->
-                        require(x >= 0f && y >= 0f && w >= .2f && h >= .2f &&
+                        // A side of at least a fifth, halved again for one eye of a stereo picture.
+                        require(x >= 0f && y >= 0f && w >= .0999f && h >= .0999f &&
                             x + w <= 1.000001f && y + h <= 1.000001f)
                     }
                 } else listOf(0f, 0f, 1f, 1f)

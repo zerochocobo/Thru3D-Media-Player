@@ -91,6 +91,11 @@ var _sent_count := -1
 ## Video and photo share the one provider: whoever showed the layers last owns them, and only the
 ## owner's per-frame hide removes them.
 var _owner: Object
+## A scene may repeat the final, opaque flat picture on two more quads. Their
+## records are always a suffix, after everything the player itself requested.
+var _side_screens: Node
+var _side_count := 0
+var _side_rejected_generation := -1
 ## Size of the dynamic picture swapchain (2D->3D pairs): it is recreated, and its layers dropped, on change.
 var picture_size := Vector2.ZERO
 
@@ -270,6 +275,20 @@ func supports_surface(surface: Node3D, projection: int = -1) -> bool:
 	var shape: int = surface.geometry if projection < 0 else projection
 	return not video_requires_eye_buffer(shape) and surface.cylinder_layer_compatible() and supports(shape, surface.screen_curve > 0.0)
 
+func _after_bind() -> void:
+	# Native bind may have destroyed the old swapchains. Withdraw their
+	# addresses before playback can return early to reopen the decoder.
+	invalidate()
+	# A new binding can omit the limit query. Do not offer optional layers
+	# or size picture swapchains from a previous XR session's report.
+	runtime_layers = 0
+	runtime_image_size = Vector2i.ZERO
+	if bound and PlatformMethods.supports(platform, "video_layer_limits"):
+		var limits := str(platform.video_layer_limits()).split(" ", false)
+		if limits.size() == 3:
+			runtime_layers = int(limits[0])
+			runtime_image_size = Vector2i(int(limits[1]), int(limits[2]))
+
 ## Call every frame: binds the provider to the running session.
 func update_session() -> void:
 	if not _api or not _api.is_running():
@@ -287,10 +306,7 @@ func update_session() -> void:
 	alpha_blend = _enabled("OpenXRFbCompositionLayerAlphaBlendExtension")
 	color_scale_bias = PlatformMethods.supports(platform, "video_layer_color_scale_bias") and bool(platform.video_layer_color_scale_bias())
 	bound = platform.bind_video_layer(_api.get_instance(), session, _api.get_instance_proc_addr("xrGetInstanceProcAddr"), space)
-	if bound and PlatformMethods.supports(platform, "video_layer_limits"):
-		var limits := str(platform.video_layer_limits()).split(" ", false)
-		if limits.size() == 3:
-			runtime_layers = int(limits[0]); runtime_image_size = Vector2i(int(limits[1]), int(limits[2]))
+	_after_bind()
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	var info := xr.get_system_info() if xr else {}
 	var runtime_name := str(info.get("XRRuntimeName", ""))
@@ -302,7 +318,6 @@ func update_session() -> void:
 	copy_cadence = not cadence_supported
 	hdr_surface = hdr_surface_runtime(runtime_name, pico_build)
 	picture_quality = true
-	_sent_count = -1
 	DiagnosticLog.record("video_layer_bound", {"bound": bound, "types": _types, "vertical_flip": _flip,
 		"immersive_video_eye_buffer": immersive_video_eye_buffer,
 		"surface_vertical_flip": _surface_flip, "runtime": runtime_name, "system": system_name,
@@ -339,7 +354,26 @@ func sync_qiyu_passthrough() -> void:
 ## A picture swapchain was replaced: the native layers were dropped, send them again.
 func invalidate() -> void:
 	_sent_count = -1
+	_side_count = 0
 	if _provider: _provider.count = 0
+
+func set_side_screens(screens: Node) -> void:
+	if _side_screens == screens: return
+	# A scene can go away while the movie is paused, or between show() and
+	# frame end. Withdraw its quads immediately, keeping subtitles and PiP.
+	if _side_count > 0 and _sent_count > _side_count:
+		var keep := _sent_count - _side_count
+		_apply(keep, _sent.slice(0, keep * STRIDE), _provider.orders.slice(0, keep))
+	_side_screens = screens
+	_side_rejected_generation = -1
+
+func side_screens_shown(screens: Node) -> bool:
+	return _side_screens == screens and _side_count > 0 and _sent_count > _side_count
+
+## The caller omits the copies from this show(). Subsequent frames skip them
+## until the scene is detached or the runtime provides a new session.
+func reject_side_screens(screens: Node) -> void:
+	if side_screens_shown(screens): _side_rejected_generation = generation
 
 func hide(owner: Object = null) -> void:
 	if owner != null and _owner != null and owner != _owner and _sent_count > 0:
@@ -387,10 +421,26 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 	# Callers reserve complete eye pairs before preparing them. Reject an overfull
 	# transaction rather than silently submitting one eye or dropping a subtitle.
 	if values.size() / STRIDE + extras.size() > capacity(): return false
+	var eyes := orders.size()
 	for extra in extras:
 		values.append_array(extra.values)
 		orders.append(int(extra.order))
 	_owner = surface
+	if _side_screens and _side_rejected_generation != generation and runtime_layers > 0 \
+			and values[0] == 0.0 and blend == OPAQUE and not processed and not window_mask_applied \
+			and inset == Vector2.ZERO and orders.size() + eyes * 2 <= capacity():
+		# OpenXR permits the same swapchain image in several frame-end records.
+		# Share only the main picture, never the subtitle, mask or PiP entries.
+		var sides: PackedFloat32Array = _side_screens.layer_copies(surface, origin, values.slice(0, eyes * STRIDE))
+		if sides.size() == eyes * 2 * STRIDE:
+			var combined := orders.duplicate()
+			for i in eyes * 2: combined.append(ORDER)
+			if _apply(combined.size(), values + sides, combined):
+				_side_count = eyes * 2
+				return true
+			# Retry the unchanged main transaction in this frame. Do not cause
+			# a decoder reopen or retry failing extra layers on every refresh.
+			_side_rejected_generation = generation
 	return _apply(values.size() / STRIDE, values, orders)
 
 ## [values] (equirect layers over a picture of the parts' joint size) as one layer per part each eye sees.
@@ -715,6 +765,7 @@ static func _aligned_layer(eye_rect: Rect2, shift: Vector2, type: int, shape: Pa
 	return {"rect": rect, "shape": mapped, "pose": pose}
 
 func _apply(count: int, values: PackedFloat32Array, orders := PackedInt32Array()) -> bool:
+	_side_count = 0
 	if not _provider:
 		return false
 	if count == _sent_count and values == _sent:

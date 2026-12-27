@@ -30,7 +30,7 @@ func _init(video: Node3D) -> void:
 func video_windows() -> Array:
 	return windows.values().filter(func(window): return not window.image_mode)
 
-func load_image(window: Node3D, uri: String, document: Dictionary = {}) -> void:
+func load_image(window: Node3D, uri: String, document: Dictionary = {}, title: String = "") -> void:
 	if not is_instance_valid(window) or windows.get(window.slot) != window: return
 	cancel_interaction()
 	if not is_instance_valid(images):
@@ -38,7 +38,7 @@ func load_image(window: Node3D, uri: String, document: Dictionary = {}) -> void:
 		images.platform = owner.platform
 		images.container_opened.connect(func(entry): container_opened.emit(entry))
 		owner.add_child(images)
-	images.load_window(window, uri, document)
+	images.load_window(window, uri, document, title)
 
 func active() -> bool:
 	return not windows.is_empty()

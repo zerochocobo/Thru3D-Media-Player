@@ -241,3 +241,7 @@ If the host accepted the pairing PIN but verification timed out, retry verificat
 Quest and PICO include the system window in Debug, Release and store builds. Generic OpenXR omits it. The shared Android entry points live in `android/player-plugin/src/main`. For PICO, `Build-Player.ps1` builds the separate [PICO window library](../android/pico-window) before packaging. The system splash uses `com.oculus.ossplash` on Quest and `pvr.app.splash` on PICO.
 
 The Android decoder includes [patch 0017](../native/mpv/patches/0017-ffmpeg-mov-display-order.patch) for H.264 and HEVC MP4 files with missing composition timestamps. Use the [display order test](../tools/Test-DisplayOrder.sh) when rebuilding that decoder.
+
+## Galaxy Concert
+
+The standalone and Windows builds share the venue scripts and shaders in `app/godot/environments/galaxy_concert/` and the player controls in `app/godot/scripts/environments/galaxy_concert/`. The repository omits the generated meshes, textures, audio, preview and `assets.tres` bundle. To run the complete venue and its scene tests, supply a matching bundle under the first directory before importing the project in Godot. Keep the paths used by `assets.gd`, including the `audio/`, `cosmos/`, `mid/` and `people/` subdirectories.

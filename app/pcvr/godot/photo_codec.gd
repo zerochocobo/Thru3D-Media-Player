@@ -17,7 +17,8 @@ class Source extends RefCounted:
 
 const HEIF_BRANDS := ["heic","heix","hevc","hevx","heim","heis"]
 
-enum { OPEN = 1, NEXT, RESET, FIT, HEIF, PACK }
+enum { OPEN = 1, NEXT, RESET, FIT, HEIF, PACK, INSV }
+const LENSES := "8db42d694ccc418790edff439fe026bf" # how an Insta360 file ends
 var info := {}
 var failure := ""
 var duration := 0
@@ -115,6 +116,7 @@ static func _kind(path: String, data: PackedByteArray) -> String:
 		return file.get_buffer(count)
 	var head: PackedByteArray = at.call(0,64)
 	if head.size()<32: return ""
+	if head[0]==0xff and head[1]==0xd8: return "insp" if length>1024 and at.call(length-32,32)==LENSES.to_ascii_buffer() else ""
 	if head.slice(0,4)=="GIF8".to_ascii_buffer(): return "gif"
 	if head.slice(0,4)=="RIFF".to_ascii_buffer() and head.slice(8,16)=="WEBPVP8X".to_ascii_buffer():
 		return "webp" if head[20]&2 else ""
@@ -147,6 +149,7 @@ static func still(path: String, data: PackedByteArray, thumbnail := false, ahead
 	if kind.is_empty() or (thumbnail and kind in ["gif","apng"]): return {}
 	var bytes := read(path,data)
 	if kind=="heif": return _heif(bytes,thumbnail)
+	if kind=="insp": return _lenses(bytes,thumbnail)
 	var codec := new()
 	var edge := 1024 if thumbnail else (8192 if kind in ["avif","raw"] else MOTION_EDGE)
 	var result := {}
@@ -165,6 +168,20 @@ static func still(path: String, data: PackedByteArray, thumbnail := false, ahead
 					result.header.merge({"animated":true,"animation_plays":codec.info.plays,"pc_motion":Source.new(path,data)})
 	codec.close()
 	return result
+
+## An Insta360 photo of both lens circles as the panorama it stands for. Nothing when its lenses cannot be read: it is
+## then shown as the picture it is.
+static func _lenses(bytes: PackedByteArray, thumbnail: bool) -> Dictionary:
+	if bytes.is_empty(): return {}
+	var codec := new()
+	var made := codec._call(INSV,[1024 if thumbnail else 8192,0],bytes)
+	codec.close()
+	var image := Image.new()
+	if made.is_empty() or image.load_jpg_from_buffer(made)!=OK: return {}
+	# A list names the photo's own size. The page must not: photo_full.gd would go and read that from the lens circles.
+	var real: Dictionary = preload("res://scripts/image_info.gd").inspect_header(bytes.slice(0,1048576)) if thumbnail else {}
+	return {"image":image,"header":{"width":image.get_width(),"height":image.get_height(),"codec":"rgba","orientation":1,"panorama":true,
+		"pc_width":int(real.get("width",image.get_width())),"pc_height":int(real.get("height",image.get_height()))}}
 
 ## A spatial photo comes with both eyes side by side; its thumbnail is the left one. Nothing for a file it
 ## does not know: Windows may have a codec that does.

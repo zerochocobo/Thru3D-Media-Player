@@ -1,4 +1,5 @@
 #include "image_core.h"
+#include "insv_jpeg.h"
 #include "animation_input.h"
 #include <jni.h>
 #include <GLES3/gl3.h>
@@ -25,6 +26,22 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedI
     catch(const std::bad_alloc&){failure(env,"PHOTO_OUT_OF_MEMORY");return 0;}
     catch(const std::exception& e){failure(env,e.what());return 0;}
     catch(...){failure(env,"PHOTO_DECODE_FAILED");return 0;}
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedImageNative_insvPanorama(JNIEnv* env,jobject,jstring path,jstring target,jint edge,jlong available,jobject checkpoint){
+    struct Close{void operator()(FILE* file)const{std::fclose(file);}};
+    try{
+        std::vector<uint8_t> data;
+        {std::unique_ptr<FILE,Close> in(std::fopen(text(env,path).c_str(),"rb"));if(!in||fseeko(in.get(),0,SEEK_END))return nullptr;
+            const auto size=ftello(in.get());if(size<1024||size>256LL*1024*1024||uint64_t(size)*2>uint64_t(std::max<jlong>(0,available)))return nullptr;
+            data.resize(size_t(size));std::rewind(in.get());if(std::fread(data.data(),1,data.size(),in.get())!=data.size())return nullptr;}
+        auto cls=env->GetObjectClass(checkpoint);const auto run=env->GetMethodID(cls,"run","()V");env->DeleteLocalRef(cls);if(!run)return nullptr;
+        const auto made=insv_panorama(data.data(),data.size(),edge,uint64_t(available)-data.size(),[&]{env->CallVoidMethod(checkpoint,run);if(env->ExceptionCheck())throw std::runtime_error("cancelled");});
+        if(made.empty())return nullptr;
+        if(target){std::unique_ptr<FILE,Close> to(std::fopen(text(env,target).c_str(),"wb"));if(!to||std::fwrite(made.data(),1,made.size(),to.get())!=made.size()||std::fflush(to.get()))throw std::runtime_error("PHOTO_UNAVAILABLE");return env->NewByteArray(0);}
+        auto result=env->NewByteArray(jsize(made.size()));if(result)env->SetByteArrayRegion(result,0,jsize(made.size()),reinterpret_cast<const jbyte*>(made.data()));return result;
+    }catch(const std::bad_alloc&){failure(env,"PHOTO_OUT_OF_MEMORY");return nullptr;}
+    catch(const std::exception& e){failure(env,e.what());return nullptr;}
+    catch(...){failure(env,"PHOTO_DECODE_FAILED");return nullptr;}
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedImageNative_kind(JNIEnv* env,jobject,jstring path,jboolean raw){try{return int(thru::image::sniff(text(env,path),raw));}catch(...){return 0;}}
 extern "C" JNIEXPORT jlongArray JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedImageNative_info(JNIEnv* env,jobject,jlong id){auto item=get(decoders,id);if(!item)return nullptr;std::lock_guard<std::mutex> lock(item->lock);const auto& i=item->decoder->info;return longs(env,{int(i.kind),i.width,i.height,i.frames,i.plays,i.orientation,i.alpha?1:0,i.preview?1:0});}

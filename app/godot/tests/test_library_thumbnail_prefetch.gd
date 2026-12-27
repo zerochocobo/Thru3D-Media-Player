@@ -19,13 +19,21 @@ class Fixture extends RefCounted:
 	var calls: Array[Dictionary] = []
 	var cancelled := 0
 	var result := {"state": "queued"}
+	## Answers for single jobs; the rest get [member result].
+	var results := {}
 	var payload := PackedByteArray()
+	var slots := 1
+	var active := {}
 	func local_thumbnail_request(raw: String) -> int:
+		if active.size() >= slots: return -1
 		calls.append(JSON.parse_string(raw))
 		result = {"state": "queued"}
+		active[calls.size()] = true
 		return calls.size()
-	func local_thumbnail_state(_id: int) -> String: return JSON.stringify(result)
-	func local_thumbnail_take(_id: int) -> PackedByteArray: return payload
+	func local_thumbnail_state(id: int) -> String: return JSON.stringify(results.get(id, result))
+	func local_thumbnail_take(id: int) -> PackedByteArray:
+		active.erase(id)
+		return payload
 	func local_thumbnail_cancel(_id: int) -> void: cancelled += 1
 
 func _initialize() -> void:
@@ -35,6 +43,23 @@ func _check(ok: bool, message: String) -> void:
 	if ok: return
 	failures += 1
 	push_error(message)
+
+func _due(work: RefCounted) -> void:
+	for job in work._jobs: job.poll_at = 0
+
+## Lets the pictures already in the cache finish loading, then runs a few frames.
+func _frames(work: RefCounted, count := 5) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while Cache.reading() and Time.get_ticks_msec() < deadline:
+		Cache.poll()
+		await process_frame
+	for frame in count: work.tick(0.016)
+
+## Past the pause after a server's failure, a cloud drive's spacing and a platform's refusal.
+func _rested(work: RefCounted) -> void:
+	for pace in work._pace_by_endpoint.values(): pace.next = 0
+	work._cloud_last_start -= 2000
+	work._host_full_at = -10000
 
 func _run() -> void:
 	if not OS.get_user_data_dir().contains("thumbnail-tests"):
@@ -55,7 +80,9 @@ func _run() -> void:
 	var preload_work = menu.thumbnail_prefetch
 	preload_work.budget = TestBudget.new()
 	preload_work.configure(true, 300)
-	_check(preload_work.limit == 200, "Configured item count is clamped to 200")
+	_check(preload_work.limit == preload_work.UNLIMITED, "The largest count there used to be asks for everything")
+	_check(preload_work.normalized_limit(0) == 0 and preload_work.normalized_limit(15) == 20 and preload_work.normalized_limit(100) == 100,
+		"A smaller chosen count is kept")
 	for i in 10000:
 		var path := FOLDER + "/%d.jpg" % i
 		menu.rows.append({"kind": "image", "title": path.get_file(), "uri": "file://" + path, "size": 10, "modified": 1,
@@ -70,21 +97,23 @@ func _run() -> void:
 	preload_work.tick(0.016)
 	_check(not menu._thumbnail_reading, "An accepted but queued job does not display a reading icon")
 	fixture.result = {"state": "reading"}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	_check(not menu._thumbnail_reading, "Short reads do not display a reading icon")
-	preload_work._reading_at -= 301
-	preload_work._poll_at = 0
+	preload_work._jobs[0].reading_at -= 301
+	_due(preload_work)
 	preload_work.tick(0.016)
 	_check(menu._thumbnail_reading, "A running job for the current viewport displays the delayed icon")
 	for i in 100:
 		menu.scroll = 4.0 + i
 		preload_work.tick(0.016)
-	_check(fixture.cancelled == 1 and fixture.calls.size() == 1 and not menu._thumbnail_reading,
-		"Scrolling hides the icon and keeps the original slot until the worker exits")
-	fixture.result = {"state": "cancelled"}
-	preload_work._poll_at = 0
+	_check(fixture.cancelled == 0 and fixture.calls.size() == 1 and not menu._thumbnail_reading,
+		"Turning pages hides the icon and lets the picture on its way arrive")
+	fixture.result = {"state": "missing"}
+	_due(preload_work)
 	preload_work._view_at -= 1000
+	preload_work.tick(0.016)
+	_rested(preload_work)
 	preload_work.tick(0.016)
 	_check(fixture.calls.size() == 2 and preload_work.used == 2, "After exit the next visible job starts without refreshing the quota")
 	var jpeg := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
@@ -92,7 +121,7 @@ func _run() -> void:
 	var target := str(fixture.calls.back().uri)
 	fixture.result = {"state": "ready", "uri": target, "size": 10, "modified": 1}
 	fixture.payload = Cache.encode(jpeg)
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	for frame in 100:
 		if Cache.has(target): break
@@ -101,34 +130,34 @@ func _run() -> void:
 	_check(Cache.has(target) and not Cache.has_played_picture(target), "Available bytes enter the speculative partition")
 	Cache.store(target, jpeg)
 	_check(Cache.has_played_picture(target), "Actual media can replace the speculative image")
-	preload_work.configure(false, 200)
+	preload_work.configure(false, 100)
 	var started := fixture.calls.size()
 	preload_work.tick(0.016)
 	_check(fixture.calls.size() == started and not menu._thumbnail_reading, "Switch off stops active reads and leaves cached pictures")
-	preload_work.configure(true, 200)
+	preload_work.configure(true, 100)
 	preload_work.tick(0.016)
 	_check(preload_work.used >= 2, "Re-enabling does not reset the visit")
 
 	# Thumbnail child work shares the same allowance, and the reservation is passed to the worker.
-	if preload_work._native_id > 0:
+	if not preload_work._jobs.is_empty():
 		fixture.result = {"state": "cancelled"}
-		preload_work._poll_at = 0
+		_due(preload_work)
 		preload_work.tick(0.016)
 	menu.scroll = 0.0
 	var child := FOLDER + "/Child + #"
 	menu.rows.assign([{"title": "Child", "folder_thumb_scope": child, "modified": 100, "kind": "folder"}])
-	preload_work.used = 198
+	preload_work.used = 98
 	preload_work.tick(0.016)
 	preload_work._view_at -= 1200
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	_check(int(fixture.calls.back().sample_limit) == 1, "Only one child entry can be sampled with two units left")
 	var folder_request := str(fixture.calls.back().uri)
 	_check(folder_request.ends_with("/Child%20%2B%20%23"), "Reserved filename characters are encoded in the folder request")
 	fixture.result = {"state": "ready", "uri": folder_request + "/folder.jpg", "sampled": 1, "size": 10, "modified": 1}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
-	_check(preload_work.used == 200, "Folder candidates and inspected child entries share the same allowance")
+	_check(preload_work.used == 100, "Folder candidates and inspected child entries share the same allowance")
 	for frame in 100:
 		if not Cache.References.cover(child).is_empty(): break
 		await process_frame
@@ -155,7 +184,7 @@ func _run() -> void:
 	preload_work._view_at -= 1000
 	preload_work.tick(0.016)
 	fixture.result = {"state": "ready", "uri": private_uri}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	for frame in 100:
 		if Cache.has(private_uri): break
@@ -185,7 +214,7 @@ func _run() -> void:
 		"SMB can preview a visible list video when internal storage and DLNA are disabled")
 	preload_work.configure(false, 20, false, true)
 	fixture.result = {"state": "cancelled"}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	_check(fixture.calls.size() == started + 1, "Turning off SMB does not start another SMB job")
 	menu.section = Menu.Section.DLNA
@@ -194,7 +223,7 @@ func _run() -> void:
 	menu.rows.assign([{"kind": "video", "title": "movie.mkv", "uri": remote, "cover": "http://server/cover.jpg",
 		"thumbnail_resource": "http://server/movie.mkv",
 		"thumb_item": {"identity": "movie", "uri": remote, "version": "remote", "quality": 10}}])
-	preload_work._network_last_start -= 2000
+	_rested(preload_work)
 	preload_work.tick(0.016)
 	preload_work._view_at -= 1000
 	preload_work.tick(0.016)
@@ -208,7 +237,7 @@ func _run() -> void:
 	fixture.result = {"state": "missing", "diagnostic": {"stage": "video_decode", "reason": "no_frame",
 		"codec": "h264", "container": "mpegts", "media_bytes": 131072, "worker_ms": 80,
 		"uri": "http://private.example/movies/example.mkv?token=secret"}}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	var diagnostic: Dictionary = preload_work.diagnostics_snapshot()
 	var last: Dictionary = diagnostic.recent.back()
@@ -218,7 +247,7 @@ func _run() -> void:
 		"Export omits native URI fields and media identities")
 	var remote_folder := "dlna://server/child%2Fid"
 	menu.rows.assign([{"title": "Remote child", "folder_thumb_scope": remote_folder, "child_count": 40}])
-	preload_work._network_last_start -= 2000
+	_rested(preload_work)
 	preload_work.tick(0.016)
 	preload_work._view_at -= 1200
 	preload_work.tick(0.016)
@@ -226,7 +255,7 @@ func _run() -> void:
 		"A DLNA folder without XML art may browse one bounded page of immediate children")
 	fixture.result = {"state": "ready", "uri": "dlna://server/thumb", "sampled": 1,
 		"entry": {"kind": "video", "id": "thumb", "title": "Folder preview.mkv", "size": 300000}}
-	preload_work._poll_at = 0
+	_due(preload_work)
 	preload_work.tick(0.016)
 	for frame in 100:
 		if not Cache.References.cover(remote_folder).is_empty(): break
@@ -249,6 +278,9 @@ func _run() -> void:
 	_check_preview_admission()
 	menu.free()
 	await _check_cloud_cover()
+	await _check_whole_folder()
+	await _check_network_pace()
+	await _check_declared_covers()
 	Cache.clear()
 	Cache.finish()
 	print("Local thumbnail prefetch: %d failures" % failures)
@@ -300,16 +332,16 @@ func _check_cloud_cover() -> void:
 	jpeg.fill(Color.GREEN)
 	fixture.result = {"state": "ready", "uri": chosen.uri, "size": 12, "modified": 11}
 	fixture.payload = Cache.encode(jpeg)
-	work._poll_at = 0
+	_due(work)
 	var deadline := Time.get_ticks_msec() + 5000
 	while Time.get_ticks_msec() < deadline:
 		Cache.poll()
 		work.tick(0.016)
-		if work._job.is_empty() and not Cache.reading(): break
+		if work._jobs.is_empty() and not Cache.reading(): break
 		await process_frame
 	_check(Cache.has(chosen.uri) and not Cache.has_played_picture(chosen.uri) and Cache.References.cover(scope).get("picture") == chosen.uri.sha1_text(),
 		"A flat preview supplies the folder without a played photo: %s" % str(work.diagnostics_snapshot()))
-	work._network_last_start -= 2000
+	_rested(work)
 	work._view_at -= 2000
 	work.tick(0.016)
 	_check(fixture.calls.size() == 1, "Other cover candidates are not fetched")
@@ -328,10 +360,214 @@ func _check_cloud_cover() -> void:
 	menu._cloud_busy = true
 	work.tick(0.016)
 	fixture.result = {"state": "ready", "uri": other.uri, "size": 12, "modified": 11}
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
-	_check(fixture.cancelled == 1 and not Cache.has(other.uri) and work._job.is_empty(),
+	_check(fixture.cancelled == 1 and not Cache.has(other.uri) and work._jobs.is_empty(),
 		"Navigation cancels the cloud read and discards even a late successful result")
+	menu.free()
+
+func _folder_menu(fixture: Fixture, folder: String, count: int, section: int) -> Menu:
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.set_process(false)
+	menu.platform = fixture
+	menu.section = section
+	menu.view_mode = "grid"
+	menu._local_volumes = [{"id": "/storage/emulated/0", "title": "Internal"}]
+	menu._local_stack = [{"id": folder, "title": "Folder"}]
+	menu._smb_server = "pace-fixture"
+	menu._smb_path = "share/" + folder.get_file()
+	menu._stick_ms = -1000
+	menu.show()
+	for i in count:
+		var uri := ("file://%s/%d.jpg" if section == Menu.Section.LOCAL else "smb://pace-fixture/share%s/%d.mkv") % [folder, i]
+		menu.rows.append({"kind": "image" if section == Menu.Section.LOCAL else "video", "title": uri.get_file(), "uri": uri,
+			"size": 2000000, "modified": 1, "thumb_item": {"identity": uri, "uri": uri, "version": "v1", "quality": 20}})
+	menu.thumbnail_prefetch.budget = TestBudget.new()
+	return menu
+
+## Every picture of the folder, a few at a time, the page in view before the next one.
+func _check_whole_folder() -> void:
+	var fixture := Fixture.new()
+	fixture.slots = 3
+	var jpeg := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
+	jpeg.fill(Color.RED)
+	fixture.payload = Cache.encode(jpeg)
+	var menu := _folder_menu(fixture, FOLDER + "/Whole", 100, Menu.Section.LOCAL)
+	var work = menu.thumbnail_prefetch
+	_check(work.limit == work.UNLIMITED, "A folder has no cap unless the user chose one")
+	var page: int = menu._lines() * menu._cols()
+	work.tick(0.016)
+	work._view_at -= 1200
+	await _frames(work, 5)
+	_check(fixture.calls.size() == 3 and work._jobs.size() == 3, "Three local pictures are read at a time")
+	_check(fixture.calls[0].names.size() == page, "One request names the whole page for the system's index")
+	var peak := 0
+	var turned := false
+	var deadline := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < deadline:
+		for id in fixture.active:
+			fixture.results[id] = {"state": "ready", "uri": fixture.calls[id - 1].uri, "size": 2000000, "modified": 1}
+		_due(work)
+		Cache.poll()
+		work.tick(0.016)
+		peak = maxi(peak, work._jobs.size())
+		if not turned and fixture.calls.size() > page:
+			turned = true
+			var first := {}
+			for i in page: first[menu.rows[i].uri] = true
+			_check(range(page).all(func(i): return first.has(fixture.calls[i].uri)), "The page in view comes first")
+			_check(work._jobs.any(func(job): return job.ahead), "Then the next page, before anyone turns to it")
+		if fixture.calls.size() == page * 2 and work._jobs.is_empty(): break
+		await process_frame
+	_check(peak == 3 and fixture.calls.size() == page * 2, "Two pages were read, three at a time: %d" % fixture.calls.size())
+	await _frames(work, 10)
+	_check(fixture.calls.size() == page * 2, "Reading stops one page ahead")
+	_check(range(page * 2).all(func(i): return Cache.has(menu.rows[i].uri)), "Both pages are in the cache")
+
+	# Turning the page while its pictures are on their way.
+	menu.scroll = float(menu._lines())
+	work.tick(0.016)
+	work._view_at -= 1200
+	await _frames(work, 5)
+	_check(work._jobs.size() == 3 and work._jobs.all(func(job): return job.ahead) and not menu._thumbnail_reading,
+		"The page read ahead needs nothing, the third one starts")
+	var under_way: Array = work._jobs.map(func(job): return str(job.item.uri))
+	menu._set_scroll(float(menu._lines() * 2))
+	menu._stick_ms = Time.get_ticks_msec()
+	work.tick(0.016)
+	menu._stick_ms = -1000
+	work.tick(0.016)
+	_check(fixture.cancelled == 0 and work._jobs.size() == 3, "Turning pages cancels nothing")
+	for id in fixture.active:
+		fixture.results[id] = {"state": "ready", "uri": fixture.calls[id - 1].uri, "size": 2000000, "modified": 1}
+	deadline = Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline and not under_way.all(func(uri): return Cache.has(uri)):
+		_due(work)
+		Cache.poll()
+		work.tick(0.016)
+		await process_frame
+	_check(under_way.all(func(uri): return Cache.has(uri)), "Those pictures are kept")
+
+	# Reading costs the headset its frames: nothing is stopped, but one reader goes on, with rests.
+	work._view_at -= 1200
+	await _frames(work, 5)
+	var running: int = work._jobs.size()
+	work.budget.reason = "frame_budget"
+	await _frames(work, 5)
+	_check(running == 3 and fixture.cancelled == 0 and work._jobs.size() == 3, "Slower frames stop no reader")
+	for job in work._jobs: job.started -= 400
+	for id in fixture.active: fixture.results[id] = {"state": "missing"}
+	_due(work)
+	work.tick(0.016)
+	var pace: Dictionary = work._pace(work._endpoint(), "local")
+	_check(work._jobs.is_empty() and int(pace.next) - Time.get_ticks_msec() in range(300, 1500), "The reader rests as long as it worked")
+	_rested(work)
+	await _frames(work, 5)
+	_check(work._jobs.size() == 1, "One reader goes on while the frames are short")
+	work.budget.reason = "ready"
+	for n in work.QUICK_RUN:
+		for id in fixture.active: fixture.results[id] = {"state": "missing"}
+		_due(work)
+		work.tick(0.016)
+	await _frames(work, 5)
+	_check(work._jobs.size() == 2, "A quick run brings the second reader back")
+
+	# A platform with one reader (the PC) refuses the second without costing the first anything.
+	work.cancel()
+	for id in fixture.active: fixture.results[id] = {"state": "cancelled"}
+	_due(work)
+	work.tick(0.016)
+	fixture.slots = 1
+	work._pace_by_endpoint.clear()
+	await _frames(work, 5)
+	_check(work._jobs.size() == 1 and work.free_lanes() == 0 and not work._backoff_by_scope.get(work._visit, {}).has("worker_until"),
+		"A refused second reader is not a busy platform")
+	work.configure(true, 10)
+	_check(work._jobs.all(func(job): return job.cancelled) and work._room() <= 0, "A count the user chooses still ends the folder")
+	menu.free()
+
+func _check_network_pace() -> void:
+	var fixture := Fixture.new()
+	fixture.slots = 3
+	var menu := _folder_menu(fixture, "/Pace", 60, Menu.Section.SMB)
+	var work = menu.thumbnail_prefetch
+	work.tick(0.016)
+	work._view_at -= 1200
+	await _frames(work, 5)
+	_check(work._jobs.size() == 2, "Two pictures are read from a server at a time, without a pause between them")
+	var answer := func(state: String, age := 0) -> void:
+		for job in work._jobs: job.started -= age
+		for id in fixture.active: fixture.results[id] = {"state": state}
+		_due(work)
+		work.tick(0.016)
+	for n in 10:
+		answer.call("missing")
+		await _frames(work, 3)
+	_check(fixture.calls.size() == 22 and work._jobs.size() == 2, "Neither twenty per folder nor eight per minute: %d" % fixture.calls.size())
+	# On to pages nobody has read yet.
+	menu.scroll = float(menu._lines() * 2)
+	work.tick(0.016)
+	work._view_at -= 1200
+	await _frames(work, 3)
+	answer.call("missing", 2000)
+	await _frames(work, 3)
+	_check(work._jobs.size() == 1, "A slow server is asked for one picture at a time")
+	for n in work.QUICK_RUN: answer.call("missing")
+	await _frames(work, 3)
+	_check(work._jobs.size() == 2, "and for two again once it is quick")
+	var before := fixture.calls.size()
+	answer.call("temporary")
+	await _frames(work, 3)
+	_check(fixture.calls.size() == before and work._jobs.is_empty() and int(work._backoff_by_scope[work._visit].failures) == 1,
+		"A failure pauses the server and two together count once")
+	_rested(work)
+	await _frames(work, 3)
+	_check(work._jobs.size() == 1, "It goes on with one")
+	menu.free()
+
+## The covers a DLNA server declares: the whole page and the next one, not four per folder.
+func _check_declared_covers() -> void:
+	var server := TCPServer.new()
+	if server.listen(0, "127.0.0.1") != OK:
+		_check(false, "Bind the loopback cover fixture")
+		return
+	var fixture := Fixture.new()
+	var menu := _folder_menu(fixture, "/Covers", 0, Menu.Section.DLNA)
+	menu._dlna_server = "cover-fixture"
+	var base := "http://127.0.0.1:%d/%d-" % [server.get_local_port(), Time.get_ticks_usec()]
+	for i in 60: menu._dlna_entries.append({"kind": "video", "title": "%02d.mkv" % i, "id": str(i), "uri": base + "%02d.mkv" % i, "cover": base + "%02d.png" % i})
+	menu.refresh()
+	var page: int = menu._lines() * menu._cols()
+	var image := Image.create_empty(32, 18, false, Image.FORMAT_RGB8)
+	image.fill(Color.YELLOW)
+	var png := image.save_png_to_buffer()
+	var response := ("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % png.size()).to_utf8_buffer()
+	response.append_array(png)
+	var peers := {}
+	var peak := 0
+	var began := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - began < 20000:
+		while server.is_connection_available(): peers[server.take_connection()] = ""
+		for peer: StreamPeerTCP in peers.keys():
+			peer.poll()
+			peers[peer] += peer.get_utf8_string(peer.get_available_bytes())
+			if not str(peers[peer]).contains("\r\n\r\n"): continue
+			peer.put_data(response)
+			peer.disconnect_from_host()
+			peers.erase(peer)
+		Cache.poll()
+		menu.thumbnail_prefetch.tick(0.016)
+		menu._folder_covers.tick()
+		peak = maxi(peak, menu._folder_covers._active.size())
+		if menu._folder_covers.requests == page * 2 and menu._folder_covers._active.is_empty(): break
+		await process_frame
+	for frame in 5: menu._folder_covers.tick()
+	print("Declared covers: %d in %d ms" % [menu._folder_covers.requests, Time.get_ticks_msec() - began])
+	_check(peak == 2 and menu._folder_covers.requests == page * 2, "Two at a time, this page and the next: %d" % menu._folder_covers.requests)
+	_check(range(page).all(func(i): return menu._picture(menu.rows[i], false) != null or Cache.has(menu.rows[i].cover)), "The page in view is complete")
+	_check(fixture.calls.is_empty(), "Nothing is decoded where the server has a cover")
+	server.stop()
 	menu.free()
 
 func _check_manual_refresh(menu: Menu, fixture: Fixture) -> void:
@@ -359,7 +595,7 @@ func _check_manual_refresh(menu: Menu, fixture: Fixture) -> void:
 	work.tick(0.016)
 	_check(fixture.calls.size() == before + 1, "An ordinary directory visit tries a visible MKV: %s" % str(work.diagnostics_snapshot().status))
 	fixture.result = {"state": "missing"}
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
 	for id in [901, 902]:
 		menu._manual_refresh_scope = folder
@@ -377,7 +613,7 @@ func _check_manual_refresh(menu: Menu, fixture: Fixture) -> void:
 			"Refresh %d must retain the existing counter and retry only once. Started %d, used %d, status %s" %
 			[id, fixture.calls.size() - before, work.used, str(work.diagnostics_snapshot().status)])
 		fixture.result = {"state": "missing"}
-		work._poll_at = 0
+		_due(work)
 		work.tick(0.016)
 
 func _check_recovery_and_backoff(menu: Menu, fixture: Fixture) -> void:
@@ -389,75 +625,58 @@ func _check_recovery_and_backoff(menu: Menu, fixture: Fixture) -> void:
 	var remote := "smb://recovery-fixture/share/a/movie.mkv"
 	menu.rows.assign([{"kind": "video", "title": "movie.mkv", "uri": remote,
 		"thumb_item": {"identity": "movie", "uri": remote, "version": "a"}}])
-	work._network_last_start -= 2000
+	_rested(work)
 	work.tick(0.016)
 	work._view_at -= 1000
 	var before := fixture.calls.size()
 	work.tick(0.016)
-	work.budget.reason = "frame_stall"
-	work._poll_at = 0
-	work.tick(0.016)
-	fixture.result = {"state": "cancelled"}
-	work._poll_at = 0
-	work.tick(0.016)
-	work.budget.reason = "ready"
-	work.tick(0.016)
-	_check(fixture.calls.size() == before + 1 and work.used == 1, "Frame recovery waits and keeps the first read charged")
-	work._recover_at = 0
-	work.tick(0.016)
-	_check(fixture.calls.size() == before + 1, "An automatic retry honors server request spacing")
-	work._network_last_start -= 2000
-	var endpoint := str([Menu.Section.SMB, menu._smb_server])
-	var full: Array = []
-	full.resize(work.NETWORK_PER_MINUTE)
-	full.fill(Time.get_ticks_msec())
-	var previous: Array = work._network_starts[endpoint]
-	work._network_starts[endpoint] = full
-	work.tick(0.016)
-	_check(fixture.calls.size() == before + 1, "An automatic retry honors the per-minute server limit")
-	work._network_starts[endpoint] = previous
-	work.tick(0.016)
-	_check(fixture.calls.size() == before + 2 and work.used == 2 and work._job.get("retry") == "frame_recovery",
-		"A settled visible MKV automatically retries once and counts both reads")
 	work.budget.reason = "frame_budget"
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
+	_check(work.used == 1 and work._jobs.size() == 1 and not work._jobs[0].cancelled, "Slower frames let the read under way finish")
 	fixture.result = {"state": "cancelled"}
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
 	work.budget.reason = "ready"
-	work._recover_at = 0
-	work._network_last_start -= 2000
+	_rested(work)
 	work.tick(0.016)
-	_check(fixture.calls.size() == before + 2, "A second frame cancellation cannot loop")
-	for i in 3: work._temporary()
+	_check(fixture.calls.size() == before + 1, "A cancelled read is not repeated on this visit")
+	var failed = work.Job.new()
+	failed.source = "smb"
+	failed.endpoint = work._endpoint()
+	for i in 3:
+		work._serial += 1
+		failed.serial = work._serial
+		work._temporary(failed)
 	var blocked_until := int(work._backoff_by_scope[scope].until)
 	menu._smb_path = "share/b"
 	work.tick(0.016)
+	_rested(work)
 	work._view_at -= 1000
 	work.tick(0.016)
-	_check(fixture.calls.size() == before + 3, "Temporary backoff does not spread to another SMB directory")
+	_check(fixture.calls.size() == before + 2, "Temporary backoff does not spread to another SMB directory")
 	fixture.result = {"state": "temporary"}
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
 	menu._smb_path = "share/a"
 	work.tick(0.016)
 	work._view_at -= 1000
-	work._network_last_start -= 2000
+	_rested(work)
 	work.tick(0.016)
-	_check(fixture.calls.size() == before + 3 and work._backoff_by_scope[scope].until == blocked_until,
+	_check(fixture.calls.size() == before + 2 and work._backoff_by_scope[scope].until == blocked_until,
 		"The returning directory retains its own backoff")
 	work.refreshed(scope)
+	_rested(work)
 	work.tick(0.016)
-	_check(fixture.calls.size() == before + 4 and work._backoff_by_scope[scope].probe_used,
+	_check(fixture.calls.size() == before + 3 and work._backoff_by_scope[scope].probe_used,
 		"A manual refresh can start one charged read during backoff")
 	fixture.result = {"state": "temporary"}
-	work._poll_at = 0
+	_due(work)
 	work.tick(0.016)
 	work.refreshed(scope)
-	work._network_last_start -= 2000
+	_rested(work)
 	work.tick(0.016)
-	_check(fixture.calls.size() == before + 4, "Repeated refresh cannot keep probing an unavailable directory")
+	_check(fixture.calls.size() == before + 3, "Repeated refresh cannot keep probing an unavailable directory")
 
 func _check_dlna_fallback(menu: Menu, fixture: Fixture) -> void:
 	var server := TCPServer.new()
@@ -479,7 +698,6 @@ func _check_dlna_fallback(menu: Menu, fixture: Fixture) -> void:
 		menu.refresh()
 		var row := menu._entry_row(entry)
 		_check(menu._folder_covers.awaiting_cover(row), "A declared DLNA cover takes priority before its first result")
-		menu._folder_covers._last_start -= 2000
 		var response := "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 		if kind == "image": response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbad!"
 		var peer: StreamPeerTCP
@@ -500,7 +718,7 @@ func _check_dlna_fallback(menu: Menu, fixture: Fixture) -> void:
 			if not menu._folder_covers.awaiting_cover(row): break
 			await process_frame
 		_check(served == 1 and not menu._folder_covers.awaiting_cover(row), "A failed XML cover opens the same fallback path as a missing one")
-		work._network_last_start -= 2000
+		_rested(work)
 		work.tick(0.016)
 		work._view_at -= 1200
 		var before := fixture.calls.size()
@@ -509,7 +727,7 @@ func _check_dlna_fallback(menu: Menu, fixture: Fixture) -> void:
 		_check(fixture.calls.size() == before + 1 and request.kind == kind and (int(request.sample_limit) > 0 if kind == "folder" else request.resource == original),
 			"DLNA %s uses the original resource or bounded child sampling after XML fails" % kind)
 		fixture.result = {"state": "missing"}
-		work._poll_at = 0
+		_due(work)
 		work.tick(0.016)
 	server.stop()
 
@@ -527,22 +745,48 @@ func _check_settings_rows(menu: Menu) -> void:
 	var shown: Array = menu.rows.slice(0, Menu.VISIBLE_ROWS).map(func(row): return row.get("key", ""))
 	_check(UiTheme.KEY in shown and "watch_color" in shown, "Display color and watch palettes are immediately visible")
 
+func _cadence(budget: Budget, parts: Array, nominal: float, seconds: float) -> void:
+	var n := 0
+	while seconds > 0.0:
+		var frame := nominal * float(parts[n % parts.size()])
+		budget.observe(0.0, 0.0, frame, nominal, frame / 1000.0)
+		seconds -= frame / 1000.0
+		n += 1
+
 func _check_preview_admission() -> void:
-	var budget := Budget.new()
-	budget.frame_cadence_only = true
-	budget.policy = {"spare_bytes": 128 * Budget.MIB, "work": true}
+	# Every headset is compared with itself: full rate, half rate, uneven, and five frames a second.
+	var budget: Budget
 	for target_hz in [72.0, 90.0]:
-		budget.stop()
-		budget.policy = {"spare_bytes": 128 * Budget.MIB, "work": true}
-		budget.preview_job_active = false
 		var nominal := 1000.0 / float(target_hz)
-		for n in 120: budget.observe(0.0, 0.0, nominal * 2.0, nominal, nominal * 0.002)
-		_check(budget.can_start(64 * Budget.MIB), "Stable half-rate delivery can admit a preview without a GPU timer")
-		budget.preview_job_active = true
-		for n in 10: budget.observe(0.0, 0.0, nominal * 2.0, nominal, nominal * 0.002)
-		_check(budget.can_start(64 * Budget.MIB), "The same slow but stable cadence can finish a read")
-		budget.observe(0.0, 0.0, nominal * 4, nominal, nominal * 0.004)
-		_check(not budget.can_start(64 * Budget.MIB) and budget.reason == "frame_stall", "A stall relative to the idle cadence still stops previews")
+		for idle in [[1.0], [2.0], [1.0, 1.0, 2.0, 3.0], [15.0]]:
+			budget = Budget.new()
+			budget.frame_cadence_only = true
+			budget.policy = {"spare_bytes": 128 * Budget.MIB, "work": true}
+			var name := "%s at %d Hz" % [idle, target_hz]
+			_check(not budget.can_start(64 * Budget.MIB), "Previews wait for the first measurement, " + name)
+			budget.observe(0.0, 0.0, 120.0, nominal, 0.12)
+			_cadence(budget, idle, nominal, 1.2)
+			_check(budget.can_start(64 * Budget.MIB), "Its usual frames admit previews, " + name)
+			_check(budget.reason == ("frame_budget" if idle == [15.0] else "ready"), "Only a crawl starts out careful, " + name)
+			if idle == [15.0]: continue
+			budget.preview_job_active = true
+			_cadence(budget, idle, nominal, 3.0)
+			_check(budget.reason == "ready", "Reads that cost nothing go on at full pace, " + name)
+			budget.observe(0.0, 0.0, 150.0, nominal, 0.15)
+			_cadence(budget, idle, nominal, 0.5)
+			_check(budget.reason == "ready", "A single long frame changes nothing, " + name)
+			var worse: Array = idle.map(func(part): return part + 1.0)
+			_cadence(budget, worse, nominal, 4.0)
+			_check(budget.reason == "frame_budget" and budget.can_start(64 * Budget.MIB), "Frames lost to the reads slow them down without stopping them, " + name)
+			budget.stop()
+			budget.policy = {"spare_bytes": 128 * Budget.MIB, "work": true}
+			_cadence(budget, worse, nominal, 4.0)
+			_check(budget.reason == "frame_budget", "Scrolling meanwhile does not make the slower frames the usual ones, " + name)
+			budget.preview_job_active = false
+			_cadence(budget, idle, nominal, 1.0)
+			_check(budget.reason == "ready", "They recover once the reads rest, " + name)
+			_cadence(budget, worse, nominal, 6.0)
+			_check(budget.reason == "ready", "A heavier scene without any reads is the new usual, " + name)
 	budget.protect_preview_frames = false
 	budget.observe(0.0, 0.0, 100.0, 14.0, 0.1)
 	_check(budget.can_start(64 * Budget.MIB) and not budget.can_start(256 * Budget.MIB), "Turning off the frame gate retains the memory gate")

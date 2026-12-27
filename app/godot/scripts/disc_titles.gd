@@ -6,6 +6,8 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 ## Disc whose titles are known, the title that disc plays by default and the playing one.
 var uri := ""
 var titles: Array = []
+## Every title the disc has, copies left out of the list included: its own menu may start one of those.
+var playlists: Array = []
 var main := -1
 ## No playback record when this disc was opened: its list may open by itself.
 var first_view := false
@@ -47,7 +49,7 @@ static func bluray_title(uri: String) -> String:
 	return "Blu-ray"
 
 func reset() -> void:
-	uri = ""; titles = []; main = -1; first_view = false; playing = -1; _next = -1; _next_uri = ""; _sent = -1
+	uri = ""; titles = []; playlists = []; main = -1; first_view = false; playing = -1; _next = -1; _next_uri = ""; _sent = -1
 	menu_kind = ""; stereo = false; menu_session = false
 
 ## Unlike the main title, an extra or the menu must not overwrite the disc's resume position.
@@ -105,6 +107,7 @@ func poll(platform: Object, session_id: int, now_ms: int) -> bool:
 	# A menu that failed to run stays unavailable for this disc.
 	if menu_kind != "unsupported": menu_kind = str(report.get("menu", ""))
 	stereo = bool(report.get("mvc", false))
+	playlists = report.get("titles", []).filter(func(row): return row is Dictionary and int(row.get("playlist", -1)) >= 0)
 	if main < 0: main = current # the disc's default title, also known from a menu session's preflight
 	if menu_session:
 		titles = ordered(report.get("titles", []), main)

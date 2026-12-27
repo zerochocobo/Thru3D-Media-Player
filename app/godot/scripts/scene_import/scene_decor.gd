@@ -13,7 +13,7 @@ const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
 const FrozenPose := preload("res://scripts/model_viewer/model_pose_snapshot.gd")
 ## The scenes with their own things to hold and their own load to carry.
-const BUILTIN_SCENES := ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]
+const BUILTIN_SCENES := ["cinema", "private_beach", "galaxy_concert", "magic_cottage", "christmas_cabin"]
 const THUMBNAIL_SIZE := Vector2i(384, 216)
 ## A render layer the card camera alone sees (the scene importer's own is 1 << 19).
 const THUMBNAIL_LAYER := 1 << 18
@@ -115,7 +115,8 @@ func _key(passthrough: bool) -> String:
 func present(hidden: bool, passthrough: bool) -> void:
 	_covered = hidden
 	var key := "" if hidden else _key(passthrough)
-	if key == place: return
+	# A hidden layout and a public venue both have an empty key. Only the former keeps props.
+	if key == place and (hidden or key == _held_place): return
 	place = key
 	_cancel_placement()
 	props.visible = not key.is_empty()

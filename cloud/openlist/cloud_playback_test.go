@@ -385,6 +385,7 @@ func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
 		{fmt.Errorf("failed get link /private/film.mp4: %w", &sdk.Error{Code: 40140125, Message: "private text"}), "provider", "40140125"},
 		{fmt.Errorf("link: %w", playbackCodedRefusal(43010)), "provider", "43010"},
 		{errors.New("provider said no"), "other", ""},
+		{fmt.Errorf("link: %w", playbackShapedRefusal("entries=1 own=yes url=empty")), "no_url", ""},
 	} {
 		d := &playbackProxyFixture{origin: "http://127.0.0.1:1", refusal: test.refusal}
 		file := &model.Object{ID: "9", Name: "film.mp4", Size: 1000, Modified: time.Unix(0, 0)}
@@ -394,6 +395,9 @@ func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
 			w.Header().Get("X-Thru3D-Provider-Code") != test.code || w.Body.Len() != 0 {
 			t.Fatal("link refusal mislabelled", w.Code, w.Header())
 		}
+		if shape := w.Header().Get("X-Thru3D-Link-Shape"); (shape == "entries=1 own=yes url=empty") != (test.class == "no_url") {
+			t.Fatal("answer without an address described wrongly", shape)
+		}
 		for _, values := range w.Header() {
 			if strings.Contains(strings.Join(values, " "), "private") {
 				t.Fatal("refusal text left the core")
@@ -401,6 +405,11 @@ func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
 		}
 	}
 }
+
+type playbackShapedRefusal string
+
+func (e playbackShapedRefusal) Error() string     { return "no address for /private/film.mp4" }
+func (e playbackShapedRefusal) LinkShape() string { return string(e) }
 
 type playbackCodedRefusal int
 

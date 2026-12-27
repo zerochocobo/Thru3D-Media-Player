@@ -80,6 +80,37 @@ func exercise_trim(pip: RefCounted, window: Node3D, texture: Texture2D, pose: Tr
 	window.live_source = true; window.refresh()
 	check(window._resize_handles.size() == 1 and window.window_hit.callv(ray_to(window,window.edge_point(3))).edge == -1, "AirPlay keeps its single scale corner")
 	window.live_source = false; window.refresh()
+func exercise_stereo(pip: RefCounted, window: Node3D, images: GDScript, pose: Transform3D) -> void:
+	var packing := func(title: String, document := {}) -> Dictionary: return images._packing({"uri": "cloud://a/1", "title": title, "document": document})
+	for named in ["trip_SBS.jpg", "trip_LR.png", "trip half-sbs.jpg", "dome_180_LR.png", "trip_TB.jpg", "trip_RL.jpg"]:
+		check(packing.call(named).get("stereo", false), "The name states a pair: " + named)
+	check(packing.call("trip_TB.jpg").top_bottom and packing.call("trip_RL.jpg").swap and packing.call("trip_HSBS.jpg").stereo_half, "Packing, eye order and squeezed halves come from the name")
+	for plain in ["my 3D render.png", "wide panorama.jpg", "IMG_2031.jpg", "trip_2D.jpg"]:
+		check(packing.call(plain).is_empty(), "Nothing splits an ordinary picture: " + plain)
+	check(packing.call("comic_LR.pdf", {"session": "1"}).is_empty(), "Document pages stay whole")
+	var texture := ImageTexture.create_from_image(Image.create(640, 180, false, Image.FORMAT_RGBA8))
+	var parameter := func(name: String) -> Variant: return window.image_material.get_shader_parameter(name)
+	window.controls = true
+	window.show_image(texture); window.global_transform = pose
+	check(window.image_stereo == 0 and parameter.call("stereo_layout") == 0 and is_equal_approx(window.size.x / window.size.y, 640.0 / 180.0), "An unnamed pair opens as it is")
+	var button: Dictionary = window._buttons.filter(func(b): return b.target == window.STEREO_IMAGE)[0]
+	pip.press("right_hand", "trigger_click", ray_to(window, button.rect.get_center()), null, Transform3D.IDENTITY)
+	pip.release("right_hand", "trigger_click")
+	check(window.image_stereo == 1 and parameter.call("stereo_layout") == 1 and is_equal_approx(window.size.x / window.size.y, 320.0 / 180.0), "The 3D button gives each eye its half in one eye's shape")
+	check(window.capture_rect() == Rect2(0, 0, 0.5, 1), "A screenshot takes one eye's half")
+	trim(pip, window, 3, 0.25)
+	check(window.image_rect.is_equal_approx(Rect2(0, 0, 0.75, 1)) and window.capture_rect().is_equal_approx(Rect2(0, 0, 0.375, 1)), "Cutting an edge cuts both halves alike")
+	var targets: Array = window._buttons.map(func(b): return b.target)
+	check(targets.has(window.STEREO_IMAGE) and targets.has(window.RESTORE_IMAGE), "3D and restore have room side by side")
+	window._activate(window.STEREO_IMAGE)
+	check(window.image_stereo == 0 and window.image_rect == window.FULL_IMAGE and is_equal_approx(window.size.x / window.size.y, 640.0 / 180.0), "Off again shows the whole file")
+	window.show_image(texture, packing.call("a_HSBS.jpg"))
+	check(window.image_stereo == 1 and is_equal_approx(window.size.x / window.size.y, 640.0 / 180.0), "Squeezed halves fill the whole shape")
+	window.show_image(texture, packing.call("a_BT.jpg"))
+	check(window.image_stereo == 2 and parameter.call("swap_eyes") and window.capture_rect() == Rect2(0, 0.5, 1, 0.5), "Bottom-top packing takes the left eye from below")
+	window.show_image(texture)
+	check(window.image_stereo == 0 and not parameter.call("swap_eyes"), "The next picture does not inherit it")
+
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var video := Surface.new(); var host := Host.new(); video.platform = host; root.add_child(video)
@@ -105,7 +136,7 @@ func run() -> void:
 	check(window.global_transform == pose and window.zoom == 4, "Image replacement preserves position and video zoom")
 	check(not host.released.has(1) and window.capture_image == {"id":1,"orientation":6}, "Displayed image retains its local preview for asynchronous screenshots")
 	window.controls = true; window.refresh()
-	check(window._buttons.all(func(b): return b.target in [1,5,6]), "Image controls contain only close, choose image, and return to video")
+	check(window._buttons.all(func(b): return b.target in [1,5,6,window.STEREO_IMAGE]), "Image controls contain only close, choose image, 3D, and return to video")
 	check(is_equal_approx(window._buttons.filter(func(b): return b.target == 6)[0].rect.get_center().x, mode_position.x), "The mode switch retains its horizontal position after selecting an image")
 	check(window._tips[6] == window.I18n.t("Switch to video mode") and window._tips[5] == window.I18n.t("Replace image"), "Mode switching and replacing an image have distinct labels")
 	var still_size: Vector2 = window.size
@@ -129,6 +160,7 @@ func run() -> void:
 		exercise_trim(pip, window, texture, pose)
 		for corner in [0, 1, 2]:
 			check(window.window_hit.callv(ray_to(window,window.corner_point(corner))).get("corner",-1) == -1, "Removed image corners have no resize target")
+	exercise_stereo(pip, window, preload("res://scripts/video_pip_images.gd"), pose)
 	var ray := ray_to(window,Vector2.ZERO)
 	check(pip.press("right_hand","grip_click",ray,head,head), "Image frames can still be moved")
 	pip.release("right_hand","grip_click")

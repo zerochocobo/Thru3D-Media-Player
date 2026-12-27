@@ -1,7 +1,7 @@
 #pragma once
 // Insta360 .insv/.lrv trailer: the camera's own lens calibration and its attitude: recorded per video frame by the
 // X6, for others worked out from the motion sensor (insv_motion.h).
-// Layout and conventions were measured on X6, X5, ONE RS and ONE X clips.
+// Layout and conventions were measured on X6, X5, ONE RS, ONE X2 and ONE X clips.
 // The metadata also holds the camera's serial number,
 // which must not reach a log. Plain C++ without Android or FFmpeg, so the host test builds it.
 #include <algorithm>
@@ -22,7 +22,10 @@ struct Lens {
     bool radial = false;      // ONE X: only the radius of the image circle is known
     double radius = 0;
     double xi = 0, fx = 0, fy = 0, cx = 0, cy = 0, k[4] = {};
+    double rest[9] = {};      // the other bends, as the file has them: k5, four tangential, four of a thin prism; 0: not given
     double angles[3] = {};    // yaw, pitch, roll of the mounting, degrees
+    bool angular = false;     // DJI (osv_format.h): fx, fy times a polynomial k, k5 of the angle from the axis, and placed by
+    double turn[9] = {};      // this instead of the angles: first lens's direction -> this lens's
 };
 
 struct Attitude { int64_t us; double q[4]; }; // xyzw, world -> camera
@@ -93,8 +96,8 @@ inline std::vector<double> numbers(const std::string& text) {
     return out;
 }
 
-// `swapped`: which way round the blocks of an oblong sensor belong.
-inline bool lenses(const std::string& text, bool swapped, Recording* out) {
+// `order`: field 80. 1: the first block is the second track's lens. 2: the first track's. 0: the file does not say.
+inline bool lenses(const std::string& text, uint64_t order, Recording* out) {
     const auto v = numbers(text);
     const size_t per = v.size() == 56 ? 27 : v.size() == 40 ? 19 : v.size() == 16 ? 6 : 0;
     if (!per || v[0] != 2) return false;
@@ -116,6 +119,7 @@ inline bool lenses(const std::string& text, bool swapped, Recording* out) {
             lens.cx = p[3] - left; lens.cy = p[4];
             std::copy(p + 5, p + 8, lens.angles);
             std::copy(p + 11, p + (per == 27 ? 15 : 14), lens.k);
+            if (per == 27) std::copy(p + 15, p + 24, lens.rest);
         }
         if (!(side >= 256 && side <= 32768 && frame <= 32768) || (index && (side != out->calibrated || frame != out->frame))) return false;
         out->calibrated = side;
@@ -126,11 +130,15 @@ inline bool lenses(const std::string& text, bool swapped, Recording* out) {
         if (!(reach > side / 16 && reach < side)) return false;
         out->lens[index] = lens;
     }
-    if (out->frame > out->calibrated && swapped) {
-        // The first block is the second track's lens, seen from behind: yaw and pitch change sign, the roll does not.
-        // Measured on an X5, which has the same field 80: research/insv/seam_order.py. Published for the X4 itself.
+    if (order != 2 && (per == 27 || out->frame > out->calibrated)) {
+        // A camera with a track per lens (X4 and later): the first block is the second track's lens. Previews leave
+        // field 80 out and are the same. On an X5 and X6 things at the seam then meet within 0.04 degrees along it,
+        // 0.1 to 0.5 the other way round: research/insv/lens_model.py. Published for the X4, which nobody has measured.
         std::swap(out->lens[0], out->lens[1]);
-        for (auto& lens : out->lens) { lens.angles[0] = -lens.angles[0]; lens.angles[1] = -lens.angles[1]; }
+        // Seen from behind: yaw and pitch change sign, the roll does not. The X5 and X6 do without them: they are
+        // under 0.6 degrees, and no way of turning them fits the films clearly better than none (lens_angles.py).
+        const int sign = per == 27 ? 0 : -1;
+        for (auto& lens : out->lens) { lens.angles[0] *= sign; lens.angles[1] *= sign; }
     }
     return true;
 }
@@ -201,15 +209,17 @@ inline bool parse(int64_t size, const ReadAt& read, Recording* out, std::string*
     out->firmware = fields[3].bytes.substr(0, 48);
     int found = 0;
     for (const int number : {111, 54, 5}) if (!found && !fields[number].bytes.empty()) found = number;
-    if (!found || !detail::lenses(fields[found].bytes, fields[80].number != 2, out)) {
+    if (!found || !detail::lenses(fields[found].bytes, fields[80].number, out)) {
         *why = detail::unknown_lenses(*out, found, fields[found].bytes);
         return false;
     }
     out->two_tracks = found == 111 || out->frame > out->calibrated;
     out->shown = out->calibrated;
     if (detail::fields(fields[27].bytes, &window) && window.count(3)) {
-        const auto side = static_cast<double>(window[3].number);
-        if (static_cast<double>(window[1].number) == out->frame && side > out->calibrated / 2 && side <= out->calibrated) out->shown = side;
+        // In pixels of the picture read off the sensor, which the calibration may count finer: a ONE X at 100 frames a
+        // second takes 1504 of 1520, calibrated as 3040.
+        const auto from = static_cast<double>(window[1].number), side = from > 0 ? out->frame * static_cast<double>(window[3].number) / from : 0;
+        if (side > out->calibrated / 2 && side <= out->calibrated) out->shown = side;
     }
     if (const auto it = records.find(2); it != records.end()) { out->thumbnail_at = it->second.at; out->thumbnail_bytes = it->second.bytes; }
     // The camera's clock at the first video frame. The exposure record may begin a few frames earlier.

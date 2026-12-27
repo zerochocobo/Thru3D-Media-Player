@@ -672,7 +672,7 @@ internal class MediaSources(
         else -> uri
     }
 
-    /** Disc preflight has its own FFmpeg reader, and an Insta360 recording one for its second lens. Give every
+    /** Disc preflight has its own FFmpeg reader, and an Insta360 or DJI recording one for its second lens. Give every
      * reader of such a file the same local lease. */
     private fun httpPlayable(address: String): String {
         val target = java.net.URI(address)

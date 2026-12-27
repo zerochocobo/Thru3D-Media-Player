@@ -75,12 +75,21 @@ func action(operation: String, payload: Dictionary, media_scope: String) -> Stri
 			var times := {}
 			for marker in player.bookmark_store.list_markers(player._bookmark_media_id): times[marker.id] = marker.position_ms
 			var a := str(payload.get("a", "")); var b := str(payload.get("b", ""))
-			if not times.has(a) or not times.has(b) or int(times[b]) >= player.control.duration_ms: return "Invalid loop range"
-			var segment: Dictionary = player.bookmark_store.save_loop(player._bookmark_media_id, a, b, id)
+			if not times.has(a) or not times.has(b): return "Invalid loop range"
+			var ends := {}
+			for end: String in ["a", "b"]:
+				if payload.has(end + "_ms"): ends[end] = int(payload[end + "_ms"])
+			if int(ends.get("b", times[b])) >= player.control.duration_ms: return "Invalid loop range"
+			var segment: Dictionary = player.bookmark_store.save_loop(player._bookmark_media_id, a, b, id, ends)
 			if segment.is_empty(): return player.bookmark_store.last_error
 			if id == selected and (current().get("a") != a or current().get("b") != b): stop()
 			sync()
 			return "Loop saved"
+		"preview":
+			# The frame an end was moved to, exactly: a keyframe jump would show another one.
+			if not player.bookmark_seekable(): return "Loop unavailable"
+			var at := clampi(int(payload.get("position_ms", 0)), 0, maxi(0, player.control.duration_ms - 1))
+			return "" if player.seek_absolute(at, player.SeekPolicy.EXACT) else "Bookmark jump failed"
 		"start":
 			if bool(player.narration.clone_state.get("opened", false)): return "Loop unavailable"
 			var was_playing: bool = player.requested_play

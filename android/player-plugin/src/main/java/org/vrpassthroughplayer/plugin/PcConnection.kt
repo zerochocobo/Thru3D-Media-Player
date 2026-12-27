@@ -14,6 +14,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** The decoder owns a native window reference until stop or an acknowledged output switch. */
 object PcSurface {
+    @JvmStatic fun targetPicture(): Boolean {
+        val input = WebBrowserQualityBridge.surface(9) ?: return false
+        return input.isValid && PcNative.attach(input)
+    }
+
     @JvmStatic fun target(id: Int, token: Long): Boolean {
         val output = when (id) {
             8 -> if (token == 0L) WebBrowserLayerNative.surface(id) else WebBrowserTextureBridge.surface(id, token)

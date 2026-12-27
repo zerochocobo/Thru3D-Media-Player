@@ -53,6 +53,7 @@
     "book_search": "(Int,String,Int)->Boolean direct",
     "book_text": "(Int,Int)->String direct",
     "cancel_background_audio_import": "(Int)->Unit indirect-or-missing",
+    "cancel_capability_refresh": "()->Unit indirect-or-missing",
     "cancel_decor_stereo": "(Int)->Unit indirect-or-missing",
     "cancel_embedded_cover": "(Int)->Unit indirect-or-missing",
     "cancel_local_video_access": "(Int)->Unit indirect-or-missing",
@@ -66,6 +67,7 @@
     "cancel_preloaded_photo_depth": "()->Unit indirect-or-missing",
     "cancel_preloaded_photo_portrait": "()->Unit indirect-or-missing",
     "cancel_scene_file_import": "(Int)->Unit indirect-or-missing",
+    "capture_mouse": "(Boolean)->Unit indirect-or-missing",
     "capture_probe_start": "()->Unit indirect-or-missing",
     "claim_mpv_pair": "(Int,Long)->String indirect-or-missing",
     "clear_listening_cache": "(Boolean)->Boolean indirect-or-missing",
@@ -351,6 +353,7 @@
     "qiyu_sxr_room_failed": "()->Boolean indirect-or-missing",
     "qiyu_sxr_supported": "()->Boolean indirect-or-missing",
     "quest_netflix_available": "()->Boolean indirect-or-missing",
+    "queue_capability_refresh": "(String)->Int indirect-or-missing",
     "reading_page_cached": "(String)->Boolean indirect-or-missing",
     "reading_page_window": "(String)->Unit indirect-or-missing",
     "reading_render_policy": "(Boolean)->String indirect-or-missing",
@@ -546,7 +549,7 @@
     "web_video_resolve_selected": "(String,String)->Int direct",
     "web_video_status": "()->String direct"
   },
-  "pc_action_policy": "0d5bfa1ea5374267d434cb7f63a32edc8663e222d163a89113a90b2a0617b6a0",
+  "pc_action_policy": "ac514e0a8b94094a3a79cfeb7f4a6650960bea5594647a16de74c39f3ce222d5",
   "pc_blocked_prefixes": [
     "alpha",
     "depth",
@@ -574,11 +577,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "71557f96a9352a79e9fdd2a4637615313644c2d4",
-    "app/godot": "5eeba7755a22b9030d7216c4bb68fcf3087fdd79",
-    "native": "17e05471272bfe323ab1a20efb00b5e576a1d625",
-    "cloud/openlist": "4b7c02a3a86086a1acaee509dadb54d92bf044c5",
-    "tools/Build-Player.ps1": "7c9ad787434d955f67b0f42b666d063490aec6b5"
+    "android": "a49baf586d17178ab6fa9000e4f1e555ad42e548",
+    "app/godot": "793d8f23d826067890c4d7855a9609b538cb0002",
+    "native": "6031ac25a4c485c3fef076aa89a01be7e08195e2",
+    "cloud/openlist": "5f548ece8beabe37fac860cd32ff9bd377991503",
+    "tools/Build-Player.ps1": "fdd94d20f2c5ccf6871ec8ac2a5dbfdb4748944e"
   },
-  "version": "0.20.11"
+  "version": "0.20.12"
 }

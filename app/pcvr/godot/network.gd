@@ -1751,6 +1751,11 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 				if there.is_empty(): direct = ""
 			if not direct.is_empty(): opened = Recording.open(q.stream,{"url":direct,"proxy":Host.route(direct)},name,q.audio,q.gpu,beside,names)
 			if not opened and not resolved.is_empty(): opened = Recording.open(q.stream,source,name,q.audio,q.gpu,beside,names)
+			# A media server still busy with the reader before this one, or making room for it. The headset asks once more too.
+			if not opened and a.has("loopback") and (q.get("dlna",false) or str(q.uri).begins_with("pcvr-cast://")) \
+				and int(Recording.failure(q.stream).get("status",0)) in [409,503]:
+				OS.delay_msec(2000)
+				opened = Recording.open(q.stream,source,name,q.audio,q.gpu,beside,names)
 			if opened:
 				result.sounds = resolved.get("sounds",[]).map(func(s): return str(s.title))
 				result.captions = q.get("captions",resolved.get("captions",[]).map(func(c): return c.merged({"headers":resolved.get("headers","")})))

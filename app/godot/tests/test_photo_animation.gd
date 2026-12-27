@@ -57,7 +57,7 @@ func check(value: bool,message: String) -> void:
 func _initialize() -> void: call_deferred("run")
 
 func run() -> void:
-	for ext in ["avif","avifs","gif","apng","dng","cr2","cr3","nef","nrw","arw","raf","rw2","orf","pef","srw"]:
+	for ext in ["avif","avifs","gif","apng","dng","cr2","cr3","nef","nrw","arw","raf","rw2","orf","pef","srw","insp"]:
 		check(Info.is_image("https://host/照片."+ext.to_upper()+"?token=1#view"),"New format enters image queue: "+ext)
 		check(not Info.is_image("image."+ext+".exe"),"Executable suffix is not an image: "+ext)
 	var owner := Owner.new()

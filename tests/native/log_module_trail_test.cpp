@@ -47,6 +47,10 @@ int main() {
     // Each field takes the larger of the two trails.
     assert(quest::LogModuleTrail::decode_errors_json(trail, core) == "{\"video_hardware\":1,\"video_software\":2,\"audio\":2}");
     assert(quest::LogModuleTrail::decode_errors_json(core, trail) == "{\"video_hardware\":1,\"video_software\":2,\"audio\":2}");
+    assert(trail.spatial_pairs_refused() == 0);
+    trail.observe("vd", "Invalid spatial video eye pair.\n", 15600);
+    trail.observe("ffmpeg/video", "Invalid spatial video eye pair.", 15700); // Not the vd module.
+    assert(trail.spatial_pairs_refused() == 1 && core.spatial_pairs_refused() == 0);
     quest::ControlCall call;
     assert(call.json_fields(5000) == ",\"control_call\":\"setup\",\"control_call_ms\":-1");
     call.enter("snapshot", 2000);

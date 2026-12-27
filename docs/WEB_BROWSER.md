@@ -175,3 +175,9 @@ On standalone headsets, use the mask button on the browser home page or the tabs
 Use the puzzle button to install and manage Firefox extensions. Check the permissions before installation. Extensions you install do not run in private windows. Some desktop extensions may be incompatible. The Windows player uses WebView2 and supports private windows and site data controls separately.
 
 On Windows, open Extensions to install a compatible Microsoft Edge extension from the store or a local folder. Inspect the requested permissions first. You can disable or remove an extension and open its settings or popup. The player checks for store updates daily and asks before granting additional permissions.
+
+## WebXR on Quest
+
+In the built-in browser, enable **VR websites** under General in browser settings, restart Thru3D and open a site that offers a VR session. Approve the site on first use. Press the left controller’s menu button to leave the session. The option is off by default.
+
+The integration connects GeckoView to the headset through `WebVrNative.kt`, `native/xr-layer/web_vr.cpp` and `app/godot/scripts/web_vr.gd`. When updating GeckoView, check that `third_party/geckoview/moz_external_vr.h` matches the external VR interface for that build.

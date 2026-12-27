@@ -24,6 +24,7 @@ class PcGamepadTest {
         assertFalse(PcGamepad.eligible(false,false,padSources))
         assertFalse(PcGamepad.eligible(true,true,padSources))
         assertFalse(PcGamepad.eligible(true,false,InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_JOYSTICK))
+        assertFalse(PcGamepad.eligible(true,false,InputDevice.SOURCE_MOUSE_RELATIVE or InputDevice.SOURCE_JOYSTICK))
         assertFalse(PcGamepad.eligible(true,false,InputDevice.SOURCE_KEYBOARD))
         pad.request(true)
         assertEquals(PcGamepad.ABSENT,pad.poll(0))

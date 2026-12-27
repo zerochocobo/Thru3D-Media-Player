@@ -2211,13 +2211,15 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_createEnhancer(JNIEnv*, jcl
 }
 
 /** Draws [texture] (a GL_TEXTURE_2D page of source_width x source_height, eyes_across pictures side by side)
- * into the current EGL surface of the same size: denoised, sharpened and graded (11 or 21 values, or null) inside
+ * into the current EGL surface (optionally enlarged for the PC desktop): denoised, sharpened and graded (11 or 21 values, or null) inside
  * [region] (x0, y0, x1, y1 of each eye's UV), the rest as it is; rows as they are. keep_alpha: the page's
  * alpha passes on. */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_enhanceToWindow(JNIEnv* env, jclass, jlong handle, jint texture,
         jint source_width, jint source_height, jint eyes_across, jfloat sharpen, jfloatArray grade, jfloat denoise_step,
-        jfloat denoise_tolerance, jfloatArray region, jboolean keep_alpha) {
+        jfloat denoise_tolerance, jfloatArray region, jboolean keep_alpha, jint output_width, jint output_height) {
+    if (output_width < source_width || output_height < source_height ||
+        (output_width != source_width && output_width > 3840) || (output_height != source_height && output_height > 2160)) return JNI_FALSE;
     Enhance* e = reinterpret_cast<Enhance*>(handle);
     if (!e || texture <= 0 || source_width <= 0 || source_height <= 0 || !region || env->GetArrayLength(region) != 4) return JNI_FALSE;
     jfloat values[kGradeAll];
@@ -2227,7 +2229,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_enhanceToWindow(JNIEnv* env
     from.eyes_across = eyes_across == 2 ? 2 : 1;
     env->GetFloatArrayRegion(region, 0, 4, from.region);
     from.keep_alpha = keep_alpha == JNI_TRUE; from.to_window = true;
-    return enhance_frame(*e, 0, source_width, source_height, false, from, sharpen, graded ? values : nullptr,
+    return enhance_frame(*e, 0, output_width, output_height, false, from, sharpen, graded ? values : nullptr,
                          denoise_step, denoise_tolerance) ? JNI_TRUE : JNI_FALSE;
 }
 

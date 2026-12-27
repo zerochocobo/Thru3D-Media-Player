@@ -64,7 +64,7 @@ sealed class SignIn : Form {
         var web=view.CoreWebView2;
         try {
             var info=json.Deserialize<Dictionary<string,object>>(await web.ExecuteScriptAsync(
-                "(()=>({top:Math.round(scrollY),range:Math.ceil(document.documentElement.scrollHeight),height:innerHeight,editing:!!document.activeElement?.matches('input:not([type=button]):not([type=checkbox]),textarea,[contenteditable=true]')}))()"));
+                "(()=>({top:Math.round(scrollY),range:Math.ceil(document.documentElement.scrollHeight),height:innerHeight,width:innerWidth,editing:!!document.activeElement?.matches('input:not([type=button]):not([type=checkbox]),textarea,[contenteditable=true]')}))()"));
             if(info==null || finished)return;
             using(var stream=new MemoryStream()) {
                 await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,stream);
@@ -87,7 +87,8 @@ sealed class SignIn : Form {
                         Math.Max(0,Math.Min(1,y)).ToString(System.Globalization.CultureInfo.InvariantCulture)+")");break;
                     case "scroll":case "move":case "down":case "up":case "cancel":
                         bool wheel=op=="scroll";
-                        pressed=await VRBrowser.Mouse(web,json,op,pressed,wheel?0.5:Convert.ToDouble(item["x"]),wheel?0.5:y,-y,view.Width,view.Height);
+                        pressed=await VRBrowser.Mouse(web,json,op,pressed,wheel?0.5:Convert.ToDouble(item["x"]),wheel?0.5:y,-y,
+                            Convert.ToInt32(info["width"]),Convert.ToInt32(info["height"]));
                         break;
                     case "text":case "paste":case "backspace":case "enter":case "delete":
                         await VRBrowser.Key(web,json,op,(string)item["text"]);break;

@@ -18,18 +18,18 @@ class Stitcher {
 precision highp float;
 uniform mat3 turn[2];
 uniform vec2 focal[2], centre[2], area[2];
-uniform vec4 k[2], part[2], inside[2];
-uniform float xi[2], radius[2];
+uniform vec4 k[2], bent[2], prism[2], part[2], inside[2];
+uniform float xi[2], angular[2], fifth[2];
 vec2 place(int n, vec3 v) {
     vec3 d = turn[n] * v;
-    vec2 p;
-    if (radius[n] > 0.0) p = centre[n] + radius[n] * acos(clamp(d.z, -1.0, 1.0)) / max(length(d.xy), 1e-6) * d.xy;
-    else {
-        vec2 q = d.xy / (d.z + xi[n]);
-        float r = dot(q, q);
-        p = centre[n] + focal[n] * (1.0 + r * (k[n].x + r * (k[n].y + r * (k[n].z + r * k[n].w)))) * q;
-    }
-    return p * part[n].xy + part[n].zw;
+    float across = length(d.xy);
+    vec2 q = angular[n] > 0.0 ? atan(across, d.z) / max(across, 1e-6) * d.xy : d.xy / (d.z + xi[n]);
+    float r = dot(q, q);
+    vec2 p = (1.0 + r * (k[n].x + r * (k[n].y + r * (k[n].z + r * (k[n].w + r * fifth[n]))))) * q;
+    if (angular[n] > 0.0) { q = p; r = dot(q, q); }
+    vec2 t = bent[n].xy + bent[n].zw * r;
+    p += (r + 2.0 * q * q) * t + 2.0 * q.x * q.y * t.yx + r * (prism[n].xy + prism[n].zw * r);
+    return (centre[n] + focal[n] * p) * part[n].xy + part[n].zw;
 }
 )";
     // The panorama as a net of three quarters of a degree: everything about the lenses is worked out at its knots, a
@@ -169,7 +169,7 @@ private:
             const Source* sources[2] = {&first, half >= 0 ? nullptr : second};
             glUseProgram(used);
             auto at = [used](const char* name) { return glGetUniformLocation(used, name); };
-            float area[4], part[8], inside[8], focal[4], centre[4], k[8], xi[2], radius[2], turn[18];
+            float area[4], part[8], inside[8], focal[4], centre[4], k[8], bent[8], prism[8], xi[2], angular[2], fifth[2], turn[18];
             for (int n = 0; n < 2; ++n) {
                 const Source& source = sources[n] ? *sources[n] : first;
                 AHardwareBuffer_Desc desc{};
@@ -182,7 +182,8 @@ private:
                 std::copy(p, p + 4, part + n * 4); std::copy(limits, limits + 4, inside + n * 4);
                 std::copy(lens[n].focal, lens[n].focal + 2, focal + n * 2); std::copy(lens[n].centre, lens[n].centre + 2, centre + n * 2);
                 std::copy(lens[n].k, lens[n].k + 4, k + n * 4); std::copy(lens[n].turn, lens[n].turn + 9, turn + n * 9);
-                xi[n] = lens[n].xi; radius[n] = lens[n].radius;
+                std::copy(lens[n].bent, lens[n].bent + 4, bent + n * 4); std::copy(lens[n].prism, lens[n].prism + 4, prism + n * 4);
+                xi[n] = lens[n].xi; angular[n] = lens[n].by_angle; fifth[n] = lens[n].fifth;
                 glActiveTexture(GL_TEXTURE0 + n);
                 if (sources[n]) {
                     const EGLint attributes[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
@@ -200,7 +201,8 @@ private:
             glUniformMatrix3fv(at("turn"), 2, GL_TRUE, turn);
             glUniform2fv(at("focal"), 2, focal); glUniform2fv(at("centre"), 2, centre); glUniform2fv(at("area"), 2, area);
             glUniform4fv(at("k"), 2, k); glUniform4fv(at("part"), 2, part); glUniform4fv(at("inside"), 2, inside);
-            glUniform1fv(at("xi"), 2, xi); glUniform1fv(at("radius"), 2, radius);
+            glUniform4fv(at("bent"), 2, bent); glUniform4fv(at("prism"), 2, prism);
+            glUniform1fv(at("xi"), 2, xi); glUniform1fv(at("angular"), 2, angular); glUniform1fv(at("fifth"), 2, fifth);
         }
         ~Pictures() {
             for (int n = 1; n >= 0; --n) {

@@ -1,5 +1,7 @@
 extends RefCounted
-## Downloads one declared DLNA cover for a visible file or folder at a time.
+## Downloads the covers a DLNA server declares: the visible page, then the next one. They share the
+## readers and the pace of library_thumbnail_prefetch. Four per folder, once the cap, left most tiles
+## empty (2026-12-27).
 const Cache := preload("res://scripts/thumbnail_cache.gd")
 const Info := preload("res://scripts/image_info.gd")
 const BYTE_LIMIT := 512 * 1024
@@ -8,84 +10,77 @@ const SETTLE_MS := 300
 const FAILURE_MS := 120000
 var menu: Node
 var requests := 0
-var _http: HTTPRequest
+## Cover key -> its request, from the start of the download until the picture is stored.
 var _active: Dictionary = {}
 var _failed: Dictionary = {}
-var _decode_task := -1
-var _encoded := PackedByteArray()
-var _candidate := ""
+var _place := []
 var _eligible_at := 0
 var _visit := ""
-var _visit_requests := 0
-var _last_start := -1000
-var _recent_by_server: Dictionary = {}
 
 func _init(host: Node) -> void:
 	menu = host
 
 func tick() -> void:
-	if _decode_task >= 0 and WorkerThreadPool.is_task_completed(_decode_task):
-		WorkerThreadPool.wait_for_task_completion(_decode_task)
-		_decode_task = -1
-		if _current():
-			var stored := false
-			if not _encoded.is_empty():
-				stored = Cache.store_encoded(str(_active.key), _encoded, true)
-				if stored: Cache.texture(str(_active.key))
-			if stored: _failed.erase(_active.key)
-			else: _fail(str(_active.key))
-			var outcome := "stored" if stored else ("decode_failed" if _encoded.is_empty() else "cache_failed")
-			menu.thumbnail_prefetch.record_declared_cover(_active.kind, outcome, 200, _active.bytes, _active.started)
-		_encoded.clear()
-		_active = {}
-	if not _permitted():
+	if not _present():
 		cancel()
 		return
 	var visit: String = menu._artwork_scope()
 	if visit != _visit:
 		_visit = visit
-		_visit_requests = 0
 		cancel()
-	if not _active.is_empty():
-		if not _current(): cancel()
-		return
-	if _decode_task >= 0 or not menu._covers.is_empty() or not menu.thumbnail_prefetch._job.is_empty(): return
-	var choice := _next_visible()
-	var key := str(choice.get("key", ""))
+	if not _settled(): return # downloads run on; their pictures wait until the list stands still
+	var wrote := false
+	for key in _active.keys():
+		var cover: Dictionary = _active[key]
+		if wrote or cover.task < 0 or not WorkerThreadPool.is_task_completed(cover.task): continue
+		WorkerThreadPool.wait_for_task_completion(cover.task)
+		_active.erase(key)
+		if cover.generation != Cache.generation: continue
+		_store(cover)
+		wrote = true
 	var now := Time.get_ticks_msec()
-	if _visit_requests >= 4 or now - _last_start < 1000: return
-	var host: String = menu._dlna_server
-	var starts: Array = _recent_by_server.get(host, []).filter(func(time): return now - int(time) < 60000)
-	if starts.size() >= 12: return
-	if key != _candidate:
-		_candidate = key
+	var place := [visit, menu._visible_line(), menu.media_filter]
+	if place != _place:
+		_place = place
 		_eligible_at = now + SETTLE_MS
-		return
-	if not key.is_empty() and now >= _eligible_at:
-		_visit_requests += 1
-		_last_start = now
-		starts.append(now)
-		_recent_by_server.erase(host)
-		_recent_by_server[host] = starts
-		if _recent_by_server.size() > 16: _recent_by_server.erase(_recent_by_server.keys().front())
-		_begin(choice)
+	if now < _eligible_at or not menu._covers.is_empty() or menu.thumbnail_prefetch.server_pause() \
+			or menu.thumbnail_prefetch.free_lanes() <= 0: return
+	var choice := _next()
+	if not choice.is_empty(): _begin(choice)
 
-func _permitted() -> bool:
+func _store(cover: Dictionary) -> void:
+	var encoded: PackedByteArray = cover.encoded
+	var stored := false
+	if not encoded.is_empty():
+		stored = Cache.store_encoded(cover.key, encoded, true)
+		if stored: Cache.texture(cover.key)
+	if stored: _failed.erase(cover.key)
+	else: _fail(cover.key)
+	menu.thumbnail_prefetch.record_declared_cover(cover.kind,
+		"stored" if stored else ("decode_failed" if encoded.is_empty() else "cache_failed"), 200, cover.bytes, cover.started)
+
+func _present() -> bool:
 	return (menu.visible and not menu.compact and menu.section == menu.Section.DLNA
 		and not menu._dlna_server.is_empty() and not Cache.clearing() and Cache.ready()
-		and not menu.has_pointer_capture() and absf(menu._fling) <= 0.4 and not menu.file_actions.editing
-		and Time.get_ticks_msec() - menu._stick_ms >= SETTLE_MS
-		and not menu._pending.values().has("dlna_browse"))
+		and not menu.file_actions.editing and not menu._pending.values().has("dlna_browse"))
 
-func _next_visible() -> Dictionary:
-	var now := Time.get_ticks_msec()
+func _settled() -> bool:
+	return not menu.has_pointer_capture() and absf(menu._fling) <= 0.4 and Time.get_ticks_msec() - menu._stick_ms >= SETTLE_MS
+
+func _next() -> Dictionary:
 	for button in menu._buttons:
-		var row: Dictionary = button.get("thumbnail_row", {})
-		var key := _cover_key(row)
-		if key.is_empty() or Cache.has(key) or now < int(_failed.get(key, 0)): continue
-		var kind := "folder" if row.has("folder_cover_key") else str(row.get("kind", "video"))
-		return {"key": key, "url": str(row.get("folder_cover_url", key)), "kind": kind, "generation": Cache.generation}
+		var choice := _choice(button.get("thumbnail_row", {}))
+		if not choice.is_empty(): return choice
+	for row in menu.thumbnail_prefetch.ahead_rows():
+		var choice := _choice(row)
+		if not choice.is_empty(): return choice
 	return {}
+
+func _choice(row: Dictionary) -> Dictionary:
+	var key := _cover_key(row)
+	if key.is_empty() or _active.has(key) or Cache.has(key) or Time.get_ticks_msec() < int(_failed.get(key, 0)): return {}
+	var kind := "folder" if row.has("folder_cover_key") else str(row.get("kind", "video"))
+	return {"key": key, "url": str(row.get("folder_cover_url", key)), "kind": kind, "generation": Cache.generation}
 
 static func _cover_key(row: Dictionary) -> String:
 	return str(row.get("folder_cover_key", row.get("cover", "")))
@@ -95,48 +90,43 @@ func awaiting_cover(row: Dictionary) -> bool:
 	var key := _cover_key(row)
 	return not key.is_empty() and (not _failed.has(key) or Cache.has(key))
 
-func _current() -> bool:
-	if not _permitted() or _active.is_empty() or int(_active.generation) != Cache.generation:
-		return false
-	for button in menu._buttons:
-		if _cover_key(button.get("thumbnail_row", {})) == _active.key: return true
-	return false
-
-func _begin(choice: Dictionary) -> void:
-	_active = choice
-	_active.started = Time.get_ticks_msec()
-	_http = HTTPRequest.new()
-	_http.use_threads = true
-	_http.body_size_limit = BYTE_LIMIT if choice.kind == "folder" else FILE_BYTE_LIMIT
-	_http.max_redirects = 0
-	_http.accept_gzip = false
-	_http.timeout = 5.0
-	menu.add_child(_http)
-	_http.request_completed.connect(_received.bind(_http))
-	if _http.request(choice.url) == OK:
+func _begin(cover: Dictionary) -> void:
+	var http := HTTPRequest.new()
+	cover.merge({"started": Time.get_ticks_msec(), "http": http, "task": -1, "bytes": 0, "encoded": PackedByteArray()})
+	_active[cover.key] = cover
+	http.use_threads = true
+	http.body_size_limit = BYTE_LIMIT if cover.kind == "folder" else FILE_BYTE_LIMIT
+	http.max_redirects = 0
+	http.accept_gzip = false
+	http.timeout = 5.0
+	menu.add_child(http)
+	http.request_completed.connect(_received.bind(cover))
+	if http.request(cover.url) == OK:
 		requests += 1
 	else:
-		menu.thumbnail_prefetch.record_declared_cover(_active.kind, "request_failed", 0, 0, _active.started)
-		_fail(choice.key)
-		cancel()
+		menu.thumbnail_prefetch.record_declared_cover(cover.kind, "request_failed", 0, 0, cover.started)
+		_fail(cover.key)
+		_active.erase(cover.key)
+		http.queue_free()
 
-func _received(result: int, status_code: int, _headers: PackedStringArray, bytes: PackedByteArray, request: HTTPRequest) -> void:
-	if request != _http: return
-	_http.queue_free()
-	_http = null
-	if not _current():
-		_active = {}
-		return
+func _received(result: int, status_code: int, _headers: PackedStringArray, bytes: PackedByteArray, cover: Dictionary) -> void:
+	if not is_same(_active.get(cover.key), cover): return
+	cover.http.queue_free()
+	cover.http = null
+	var elapsed: int = Time.get_ticks_msec() - cover.started
+	# A missing or oversized picture is an answer; silence and server errors are not.
+	menu.thumbnail_prefetch.server_answered(result in [HTTPRequest.RESULT_SUCCESS, HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED]
+		and status_code < 500 and status_code != 429, elapsed)
 	if result != HTTPRequest.RESULT_SUCCESS or status_code != 200:
-		menu.thumbnail_prefetch.record_declared_cover(_active.kind, menu.ThumbnailPrefetch.declared_cover_failure(result),
-			status_code, bytes.size(), _active.started)
-		_fail(str(_active.key))
-		_active = {}
+		menu.thumbnail_prefetch.record_declared_cover(cover.kind, menu.ThumbnailPrefetch.declared_cover_failure(result),
+			status_code, bytes.size(), cover.started)
+		_fail(cover.key)
+		_active.erase(cover.key)
 		return
-	_active.bytes = bytes.size()
-	_decode_task = WorkerThreadPool.add_task(_decode.bind(bytes, 2048 if _active.kind == "folder" else 4096))
+	cover.bytes = bytes.size()
+	cover.task = WorkerThreadPool.add_task(_decode.bind(cover, bytes, 2048 if cover.kind == "folder" else 4096))
 
-func _decode(bytes: PackedByteArray, max_dimension: int) -> void:
+static func _decode(cover: Dictionary, bytes: PackedByteArray, max_dimension: int) -> void:
 	var header := Info.inspect_header(bytes)
 	if header.is_empty() or int(header.width) > max_dimension or int(header.height) > max_dimension: return
 	var image := Image.new()
@@ -145,7 +135,7 @@ func _decode(bytes: PackedByteArray, max_dimension: int) -> void:
 		"jpg": code = image.load_jpg_from_buffer(bytes)
 		"png": code = image.load_png_from_buffer(bytes)
 		"webp": code = image.load_webp_from_buffer(bytes)
-	if code == OK and not image.is_empty(): _encoded = Cache.encode(image)
+	if code == OK and not image.is_empty(): cover.encoded = Cache.encode(image)
 
 func _fail(key: String) -> void:
 	_failed.erase(key)
@@ -153,16 +143,12 @@ func _fail(key: String) -> void:
 	if _failed.size() > 256: _failed.erase(_failed.keys().front())
 
 func cancel() -> void:
-	if is_instance_valid(_http):
-		_http.cancel_request()
-		_http.queue_free()
-		_http = null
-	_active = {}
-	_candidate = ""
+	for cover in _active.values():
+		if is_instance_valid(cover.http):
+			cover.http.cancel_request()
+			cover.http.queue_free()
+		if cover.task >= 0: WorkerThreadPool.wait_for_task_completion(cover.task) # a few milliseconds of decoding
+	_active.clear()
 
 func finish() -> void:
 	cancel()
-	if _decode_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_decode_task)
-		_decode_task = -1
-	_encoded.clear()

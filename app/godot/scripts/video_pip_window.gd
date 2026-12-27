@@ -13,6 +13,7 @@ const IMAGE_EDGES := Handles.EDGES
 const FULL_IMAGE := Handles.FULL
 const MIN_IMAGE_SPAN := Handles.MIN_SPAN
 const RESTORE_IMAGE := 30
+const STEREO_IMAGE := 31
 const HANDLE_HIT_RADIUS := Handles.HIT_RADIUS
 const Edges := preload("res://scripts/video_pip_edges.gd")
 var slot := 1
@@ -47,6 +48,11 @@ var image_loading := false
 var image_error := false
 var image_material := ShaderMaterial.new()
 var image_rect := FULL_IMAGE # Normalized in the oriented image, independent of the video crop.
+## The picture holds both eyes: 0 no, 1 side by side, 2 top and bottom. Each eye then sees its own
+## half, and `image_rect` is a part of that half.
+var image_stereo := 0
+var image_packing := 1 # What the 3D button turns on: how this picture is packed.
+var image_half := false # Halves squeezed to the size of one picture, as its name says.
 var capture_image: Dictionary = {} # Private preview lease, never a source URI or GPU readback.
 var pdf_document := {} # Runtime document lease and page index; never persisted.
 var _video_size := Vector2.ZERO
@@ -60,18 +66,44 @@ var refused_target := -1
 ## A toolbar button whose action is waiting for its moment; stays lit until this is -1 again.
 var armed_target := -1
 
-func show_image(texture: Texture2D) -> void:
+func show_image(texture: Texture2D, mode: Dictionary = {}) -> void:
 	if not image_mode: _video_size = size
 	image_rect = FULL_IMAGE
 	image_mode = true; image_loading = false; image_error = false
 	zoom_open = false; shape_open = false; selecting = false
 	image_material.shader = preload("res://shaders/pip_image.gdshader")
 	image_material.set_shader_parameter("image_texture", texture)
-	var ratio := texture.get_width() / float(texture.get_height())
+	image_packing = 2 if mode.get("top_bottom", false) else 1
+	image_stereo = image_packing if mode.get("stereo", false) else 0
+	image_half = mode.get("stereo_half", false)
+	image_material.set_shader_parameter("swap_eyes", bool(mode.get("swap", false)))
+	var ratio := _image_ratio()
 	# Start inside a comfortable envelope; corner dragging scales the complete image.
 	var width := minf(0.48, 0.48 * ratio)
 	size = Vector2(width, width / ratio)
 	set_compositor(false); frame.visible = true; refresh()
+
+## Width over height of what one eye sees.
+func _image_ratio() -> float:
+	var texture: Texture2D = image_material.get_shader_parameter("image_texture")
+	var ratio := texture.get_width() / float(texture.get_height())
+	if image_stereo == 0 or image_half: return ratio
+	return ratio * (0.5 if image_stereo == 1 else 2.0)
+
+func toggle_image_stereo() -> void:
+	if not image_mode or live_source or image_loading: return
+	image_stereo = 0 if image_stereo > 0 else image_packing
+	image_rect = FULL_IMAGE # A cut was made on the other picture.
+	var extent := maxf(size.x, size.y); var ratio := _image_ratio()
+	size = Vector2(extent, extent / ratio) if ratio >= 1.0 else Vector2(extent * ratio, extent)
+	refresh()
+
+## The part of the whole picture a screenshot takes: it is flat, and shows the left eye's half.
+func capture_rect() -> Rect2:
+	if image_stereo == 0: return image_rect
+	var share := Vector2(0.5, 1.0) if image_stereo == 1 else Vector2(1.0, 0.5)
+	var start := Vector2.ONE - share if image_material.get_shader_parameter("swap_eyes") else Vector2.ZERO
+	return Rect2(start + image_rect.position * share, image_rect.size * share)
 
 func restore_video() -> void:
 	image_loading = false; image_error = false
@@ -169,6 +201,7 @@ func _draw() -> void:
 	image_material.set_shader_parameter("edge_feather", edge_feather())
 	if image_mode and not live_source:
 		image_material.set_shader_parameter("image_rect", Edges.vector(image_rect))
+		image_material.set_shader_parameter("stereo_layout", image_stereo)
 	_update_rim_mesh(_compositor_cut)
 	# Keep the resting picture borderless. Hidden handles can reveal themselves
 	# immediately on a ray hit, without rebuilding the toolbar on every hover.
@@ -182,8 +215,11 @@ func _draw() -> void:
 	# Leave space below the bottom handle's forgiving hit area and highlight.
 	var y := -size.y / 2 - 0.078
 	var cropped := image_mode and not live_source and image_rect != FULL_IMAGE
-	var bar_width := 0.32 if live_source else 0.37 if cropped else 0.28 if image_mode else 0.48
-	var bar_x := 0.045 if cropped else 0.0
+	# A document page is never a stereo pair.
+	var pairable := image_mode and not live_source and pdf_document.is_empty()
+	var extra := int(cropped) + int(pairable)
+	var bar_width := 0.32 if live_source else 0.28 + extra * 0.09 if image_mode else 0.48
+	var bar_x := extra * 0.045
 	var bar := _quad(Vector2(bar_width, 0.084), Vector3(bar_x, y, 0.001), PANEL, 10)
 	add_child(bar); _decorations.append(bar); _block_rays(bar, bar.mesh.size)
 	var bar_left := bar_x - bar_width / 2
@@ -202,8 +238,10 @@ func _draw() -> void:
 	if live_source: pass
 	elif image_mode:
 		_glyph(5, "image", Vector2(0.09, y), 0.064, not image_loading, I18n.t("Replace image"))
+		if pairable:
+			_glyph(STEREO_IMAGE, "stereo", Vector2(0.18, y), 0.064, not image_loading, I18n.t("Side by side 3D" if image_packing == 1 else "Top and bottom 3D"))
 		if cropped:
-			_glyph(RESTORE_IMAGE, "undo", Vector2(0.18, y), 0.064, not image_loading, I18n.t("Restore full image"))
+			_glyph(RESTORE_IMAGE, "undo", Vector2(0.09 + extra * 0.09, y), 0.064, not image_loading, I18n.t("Restore full image"))
 		if not pdf_document.is_empty():
 			var page_y := y - 0.085
 			var page_bar := _quad(Vector2(0.28, 0.075), Vector3(0, page_y, 0.001), PANEL, 10)
@@ -219,7 +257,7 @@ func _draw() -> void:
 		_glyph(4, "aspect", Vector2(0.10, y), 0.064, true, I18n.t("Aspect ratio"))
 		_button(3, "%.1f×" % zoom, Vector2(0.19, y), Vector2(0.09, 0.055))
 	for button in _buttons:
-		var selected: bool = (button.target == 2 and selecting) or (button.target == 3 and zoom_open) or (button.target == 4 and shape_open)
+		var selected: bool = (button.target == 2 and selecting) or (button.target == 3 and zoom_open) or (button.target == 4 and shape_open) or (button.target == STEREO_IMAGE and image_stereo > 0)
 		if selected:
 			button.base_color = UiTheme.color("pip_selected")
 			_icon("check", Vector3(0.022, 0.022, 0.007), 0.018, ACCENT, button.node)
@@ -327,9 +365,10 @@ func _activate(target: int) -> void:
 		if target == 9: requested.emit(slot, "mute", 0.0 if source_muted else 1.0)
 		if target == 10: requested.emit(slot, "player", 1.0)
 		if target != 1: return
-	if image_mode and target not in [1, 5, 6, 7, 8, RESTORE_IMAGE]: return
+	if image_mode and target not in [1, 5, 6, 7, 8, RESTORE_IMAGE, STEREO_IMAGE]: return
 	match target:
 		RESTORE_IMAGE: restore_image()
+		STEREO_IMAGE: toggle_image_stereo()
 		7, 8:
 			if not pdf_document.is_empty() and not image_loading: requested.emit(slot, "page", -1 if target == 7 else 1)
 		5: requested.emit(slot, "image", 0)

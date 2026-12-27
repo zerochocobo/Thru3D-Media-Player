@@ -633,6 +633,10 @@ func translated_count() -> int:
 func speech_language() -> String:
 	return "zh" if target in ["zh-Hans", "zh-Hant"] else target
 
+## Some targets have no voice: their pages are shown translated and not read.
+func can_speak() -> bool:
+	return not Protocol.NarrationLanguages.TRANSLATED_ONLY.has(target)
+
 func speech_rows(pages: Array, page_epoch: int) -> Array:
 	var result := []
 	if not enabled or epoch != page_epoch: return result

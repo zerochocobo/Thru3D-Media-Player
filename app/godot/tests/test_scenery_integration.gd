@@ -346,8 +346,8 @@ func _run() -> void:
 	check(main._active_menu()==main.scenery_menu,"Global footer owns modal input")
 	check(not main.recent_menu.visible,"Parent footer is hidden")
 	check(main.scenery_menu.mode=="global","Video/library defaults to global scope")
-	check(main.scenery_menu.builtin_page == 0 and has_notice(main.scenery_menu, main.scenery_menu.CARD),
-		"Opening from page two reveals the new cabin with its marker")
+	check(main.scenery_menu.builtin_page == 0 and has_notice(main.scenery_menu, main.scenery_menu.CARD)
+		and has_notice(main.scenery_menu, main.scenery_menu.CARD + 1), "Opening from the dark background reveals both new rooms")
 	check(not has_notice(main.scenery_menu, main.scenery_menu.SCENERY), "The picker itself does not repeat the footer dot")
 	await process_frame
 	await process_frame
@@ -360,10 +360,11 @@ func _run() -> void:
 		"Viewing a page clears the footer without changing scenes")
 	var disk := ConfigFile.new()
 	check(disk.load(settings_path) == OK and "christmas_cabin" in disk.get_value("ui", "seen_builtin_scenes", [])
+		and "galaxy_concert" in disk.get_value("ui", "seen_builtin_scenes", [])
 		and disk.get_value("appearance", "background") == "dark", "Save acknowledgement independently of scene selection")
 	scenery._load_builtin_notices(false)
 	main.recent_menu._activate_footer(main.recent_menu.SCENERY)
-	check(main.scenery_menu.builtin_page == 1 and not scenery.show_builtin_notice(main.video_menu),
+	check(main.scenery_menu.builtin_page == 2 and not scenery.show_builtin_notice(main.video_menu),
 		"After acknowledgement the current scene opens on its own page again")
 	main.scenery_menu.dismiss()
 	check_decor_poll(main)

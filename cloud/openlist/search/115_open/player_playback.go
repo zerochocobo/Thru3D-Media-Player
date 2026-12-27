@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"net/http"
 	"path"
 	"strconv"
 	"strings"
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -155,3 +157,50 @@ func samePlaybackName(a, b string) bool {
 }
 
 func (o *Obj) PlayerParentID() string { return o.Pid }
+
+// playerNoLink: 115 answered the request for a download address without a refusal and without an address
+// (FZK358S4, KHZDVR26). The shape is a count and yes or no, so a log can say more than "no address".
+type playerNoLink struct{ shape string }
+
+func (e *playerNoLink) Error() string     { return "115 gave no download address" }
+func (e *playerNoLink) LinkShape() string { return e.shape }
+
+func playerLinkShape(resp sdk.DownURLResp, id string, size int64) string {
+	yes := func(ok bool, a, b string) string {
+		if ok {
+			return a
+		}
+		return b
+	}
+	own, ok := resp[id]
+	shape := "entries=" + strconv.Itoa(min(len(resp), 9999)) + " own=" + yes(ok, "yes", "no")
+	if ok {
+		shape += " url=empty size=" + yes(own.FileSize == size, "same", yes(own.FileSize == 0, "zero", "other")) +
+			" name=" + yes(own.FileName != "", "yes", "no") + " code=" + yes(own.PickCode != "", "yes", "no")
+	}
+	return shape
+}
+
+// PlayerLink is Link, except that an answer without an address says what it looked like.
+func (d *Open115) PlayerLink(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {
+	obj, ok := file.(*Obj)
+	if !ok {
+		return d.Link(ctx, file, args)
+	}
+	if err := d.WaitLimit(ctx); err != nil {
+		return nil, err
+	}
+	ua := args.Header.Get("User-Agent")
+	if ua == "" {
+		ua = base.UserAgent
+	}
+	resp, err := d.client.DownURL(ctx, obj.Pc, ua)
+	if err != nil {
+		return nil, err
+	}
+	address := resp[obj.GetID()].URL.URL
+	if address == "" {
+		return nil, &playerNoLink{playerLinkShape(resp, obj.GetID(), obj.GetSize())}
+	}
+	return &model.Link{URL: address, Header: http.Header{"User-Agent": []string{ua}}}, nil
+}

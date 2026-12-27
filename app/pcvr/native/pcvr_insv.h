@@ -1,5 +1,5 @@
 #pragma once
-// Insta360 originals. Two fisheye pictures of one moment become one ordinary 360 picture on a
+// Insta360 and DJI originals. Two fisheye pictures of one moment become one ordinary 360 picture on a
 // D3D11 surface, in the decoding thread. What follows treats it like any other decoded frame.
 // The trailer, the lens model and the attitude are the headset's own: native/mpv/insv.
 #include <atomic>
@@ -23,6 +23,9 @@ public:
 
     int first() const { return tracks[0]; }
     int second() const { return tracks[1]; } // in the same file, or -1
+    // DJI: the track with the attitude of each frame, read along with the film; or -1.
+    int notes() const { return note_track; }
+    void note(const AVPacket *packet, const AVStream *stream);
     bool two_files() const { return pair; }
     bool one_picture() const { return half >= 0; }
     // The other file's only picture has to be the same size. Its track, or -1.
@@ -44,7 +47,8 @@ private:
     std::unique_ptr<Gpu> gpu;
     std::unique_ptr<Film> film;
     std::string name;
-    int tracks[2] = {-1, -1};
+    int tracks[2] = {-1, -1}, note_track = -1;
+    bool level = false;
     int side = 0, half = -1;
     bool pair = false;
 };

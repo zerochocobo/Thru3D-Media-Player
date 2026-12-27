@@ -19,10 +19,15 @@ class Video extends OpenXRExtensionWrapper:
 		return orders[index] if index >= 0 and index < orders.size() else ORDER
 
 class Web extends OpenXRExtensionWrapper:
+	const IMMERSIVE_ORDER := 100 # over the eye buffers and every menu
 	var entries := {}
 	var frame: Array = []
+	## A website in VR (web_vr.gd): gives the address of its two eyes, 0 while it has none. They replace the pages.
+	var immersive := Callable()
+	var picture := 0
 	func _get_composition_layer_count() -> int:
-		frame = entries.values()
+		picture = immersive.call() if immersive.is_valid() else 0
+		frame = [[picture, IMMERSIVE_ORDER]] if picture != 0 else entries.values()
 		return frame.size()
 	func _get_composition_layer(index: int) -> int: return frame[index][0]
 	func _get_composition_layer_order(index: int) -> int: return frame[index][1]

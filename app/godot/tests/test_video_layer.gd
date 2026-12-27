@@ -9,6 +9,11 @@ const S := VideoLayer.SURFACE_SIZE
 var failures: Array[String] = []
 var checks := 0
 
+class LimitsBridge extends RefCounted:
+	var report := "16 8192 4096"
+	func video_layer_limits() -> String:
+		return report
+
 class FakeVideo extends "res://scripts/media_surface.gd":
 	var mirror_axes := Vector2i.ZERO
 	func active_mirror() -> Vector2i:
@@ -45,7 +50,27 @@ func _layer(values: PackedFloat32Array, index: int) -> PackedFloat32Array:
 func _rect(layer: PackedFloat32Array) -> Rect2:
 	return Rect2(layer[9], layer[10], layer[11], layer[12])
 
+func _check_limits() -> void:
+	var bridge := LimitsBridge.new()
+	var layer := VideoLayer.new(bridge)
+	layer.bound = true
+	layer._after_bind()
+	_check(layer.capacity() == 9 and layer.runtime_image_size == Vector2i(8192,4096), "Initial session limits")
+	for missing: String in ["", "12 4096", "unsupported", "unbind"]:
+		if missing == "unsupported": layer.platform = RefCounted.new()
+		elif missing == "unbind": layer.bound = false
+		else: bridge.report = missing
+		layer._after_bind()
+		_check(layer.runtime_layers == 0 and layer.runtime_image_size == Vector2i.ZERO and layer.capacity() == 6,
+			"New session without limits must not inherit a previous budget (%s)" % missing)
+		layer.platform = bridge
+		layer.bound = true
+		bridge.report = "11 4096 2048"
+		layer._after_bind()
+		_check(layer.capacity() == 4 and layer.runtime_image_size == Vector2i(4096,2048), "Fresh session limits")
+
 func _run() -> void:
+	_check_limits()
 	# The Surface contract is specific to the runtime and graphics API, not the APK vendor.
 	for policy in [["Pico OpenXR Runtime", "opengl3", false], ["PICO", "opengl3_es", false],
 			["Pico", "vulkan", true], ["PXR Runtime", "opengl3", false],

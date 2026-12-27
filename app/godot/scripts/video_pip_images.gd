@@ -1,6 +1,7 @@
 extends Node
 signal container_opened(entry: Dictionary)
 ## Bounded static images, using the existing sampled source reader on an isolated channel.
+const Naming := preload("res://scripts/media_naming.gd")
 const Info := preload("res://scripts/image_info.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 var platform: Object
@@ -32,13 +33,13 @@ func unload(window: Node3D) -> void:
 func _ready() -> void:
 	if platform and platform.has_signal("pip_image_ready"): platform.connect("pip_image_ready", _on_ready)
 
-func load_window(window: Node3D, uri: String, document: Dictionary = {}) -> void:
+func load_window(window: Node3D, uri: String, document: Dictionary = {}, title: String = "") -> void:
 	if not document.is_empty():
 		if not Methods.supports(platform, "pdf_retain") or not platform.pdf_retain(str(document.session)):
 			window.image_error = true; window.refresh(); return
 	cancel(window)
 	window.image_loading = true; window.image_error = false; window.refresh()
-	waiting.append({"window": weakref(window), "uri": uri, "document":document.duplicate()})
+	waiting.append({"window": weakref(window), "uri": uri, "document":document.duplicate(), "title": title})
 
 func cancel(window: Node3D) -> void:
 	for job in waiting:
@@ -61,7 +62,7 @@ func _process(_delta: float) -> void:
 				unload(window)
 				window.capture_image = {"id": request, "orientation": int(active.get("orientation", 1))}
 				if request > 0: loaded[window.get_instance_id()] = request
-				window.show_image(ImageTexture.create_from_image(result))
+				window.show_image(ImageTexture.create_from_image(result), _packing(active))
 				window.pdf_document = active.get("document", {}).duplicate()
 				if not window.pdf_document.is_empty(): documents[window.get_instance_id()] = window.pdf_document.duplicate()
 				active.erase("document") # Transfer its reference to the displayed window.
@@ -110,6 +111,17 @@ func _finish() -> void:
 	if request > 0 and platform: platform.release_pip_image(request)
 	release_document(active.get("document", {}))
 	request = 0; active.clear()
+
+## Which halves belong to which eye, when the file's name says so. Shape decides nothing: a phone's
+## panorama is as wide as two pictures side by side, and "3d" alone may be a rendering. The window's
+## own button covers those.
+static func _packing(job: Dictionary) -> Dictionary:
+	if not job.get("document", {}).is_empty(): return {}
+	var title := str(job.get("title", ""))
+	if title.is_empty(): title = preload("res://scripts/media_uri.gd").filename(str(job.uri))
+	var stated := Naming.from_name(title)
+	if stated.get("top_bottom", false) or stated.get("swap", false): return stated
+	return stated if Naming.states_side_by_side(title) else {}
 
 static func _decode(info: Dictionary) -> Image:
 	var path := str(info.get("path", ""))

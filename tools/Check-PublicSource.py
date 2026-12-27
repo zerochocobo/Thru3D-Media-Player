@@ -90,7 +90,10 @@ def check_files(files):
                             'app/godot/environments/scope_cinema/', 'app/godot/environments/studio_cinema/',
                             'app/godot/environments/vhs_cinema/')):
             errors.append(f'{name}: excluded generated cinema assets')
-        if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith(('app/godot/environments/magic_cottage/', 'app/godot/environments/beach_v3/', 'app/godot/environments/layered_beach/')) and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):
+        if (name.startswith(('media-source/', 'tools/galaxy_concert/')) or name == 'app/godot/data/experience.dat'
+                or (name.startswith(('app/godot/environments/magic_cottage/', 'app/godot/environments/beach_v3/',
+                                     'app/godot/environments/layered_beach/', 'app/godot/environments/galaxy_concert/'))
+                    and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'})):
             errors.append(f'{name}: excluded scene or experience payload')
         if name.startswith('app/godot/environments/christmas_cabin/') and path.name != 'room.tscn' and path.suffix not in {'.gd', '.gdshader', '.uid'}:
             errors.append(f'{name}: excluded Christmas Cabin payload')

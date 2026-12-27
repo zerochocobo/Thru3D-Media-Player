@@ -344,7 +344,16 @@ func _run() -> void:
 	check(menu._desktop_license_text("moss-tts").contains("INT8"), "Narration identifies the adapted bundled model")
 	menu.close_settings_page(); menu.open_settings_page("credits")
 	check(menu.rows.size() == catalog.size() and menu.rows.any(func(row): return row.title.contains("yt-dlp")), "Credits uses the same complete catalog")
+	var concert: String = menu.I18n.t("Galaxy Concert")
+	var adaptation: String = menu.I18n.t("Milky Way recolored and composited")
+	check(menu.rows.any(func(row):
+		return row.title.contains(concert) and row.title.contains(adaptation) \
+			and row.detail.contains("ESO/S. Brunier · CC BY 4.0") and row.detail.contains("https://www.eso.org/public/images/eso0932a/")
+	), "Credits name the adapted concert panorama and photographer")
 	menu.close_settings_page(); menu.open_settings_page("licenses")
+	check(menu.rows.any(func(row): return row.license_id == "eso-milky-way" and row.title.contains(concert)), "Concert attribution links to the panorama license")
+	var panorama := menu._desktop_license_text("eso-milky-way")
+	check(panorama.contains("Galaxy Concert") and panorama.contains("https://creativecommons.org/licenses/by/4.0/") and panorama.contains("ESO/S. Brunier"), "Concert reader includes changes, license link and attribution")
 	check(menu._engine_notices().contains("Permission is hereby granted"), "engine third-party notices include full license texts")
 	menu._choose(menu.rows.filter(func(row): return row.license_id == "godot")[0])
 	check(panel.view == "license" and panel.license_lines.size() > 10, "full engine license has scrollable text")

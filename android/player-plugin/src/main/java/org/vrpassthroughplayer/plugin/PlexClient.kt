@@ -130,6 +130,11 @@ internal class PlexClient(private val account: MediaServerAccount, private val h
                 .put("id", data.optString("studio")).put("name", data.optString("studio").take(256))) })
             .put("studio", JSONObject().put("name", data.optString("studio")))
             .apply { if (!container) put("uri", MediaLibraryUri.scene(account.id, id)) }
+        if (type == "episode") { // For the subtitle search only. The title above joins both names, and lists number by their own fields.
+            if (data.optString("grandparentTitle").isNotBlank()) result.put("series_title", data.optString("grandparentTitle").take(256))
+            data.optInt("parentIndex", -1).takeIf { it in 0..999 }?.let { result.put("search_season", it) }
+            data.optInt("index", -1).takeIf { it in 1..9999 }?.let { result.put("search_episode", it) }
+        }
         val variants = JSONObject()
         val poster = data.optString("thumb").ifBlank { data.optString("parentThumb").ifBlank { data.optString("grandparentThumb") } }
         val art = data.optString("art").ifBlank { data.optString("parentArt").ifBlank { data.optString("grandparentArt") } }

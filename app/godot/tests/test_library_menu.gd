@@ -169,7 +169,8 @@ func check_thumbnail_prefetch_settings(menu: Node) -> void:
 		return
 	check(items.map(func(row): return row.title) == expected_titles, "Prefetch controls use short labels")
 	check(items[3].value == true, "Frame rate protection defaults on")
-	check(items[4].choices.map(func(option): return option.value) == [10, 20, 50, 100, 200], "Prefetch quantity uses the existing five choices")
+	check(items[4].choices.map(func(option): return option.value) == [10, 20, 50, 100, 0] and items[4].choices.back().label == "No limit",
+		"Prefetch quantity offers four caps and none")
 	for offset in keys.size():
 		menu._set_scroll(float(offset))
 		var button: Dictionary = menu._buttons.filter(func(candidate): return candidate.get("settings_row", -1) == offset)[0]
@@ -179,7 +180,7 @@ func check_thumbnail_prefetch_settings(menu: Node) -> void:
 			"Pointing at %s displays its prefetch tooltip" % expected_titles[offset])
 	menu._hide_tooltip()
 	for offset in keys.size():
-		var wanted: Variant = 200 if offset == 4 else false
+		var wanted: Variant = 0 if offset == 4 else false
 		choose_setting(menu, keys[offset], wanted)
 		check(settings_events.back() == [keys[offset], wanted], "%s uses its existing setting key" % expected_titles[offset])
 	menu._activate(Menu.BACK)

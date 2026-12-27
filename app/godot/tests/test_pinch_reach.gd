@@ -85,6 +85,7 @@ func run() -> void:
 	await process_frame
 	var video: Node3D = app.video
 	video.local_uri = "file:///reach.mp4"
+	video.media.state = "playing"
 	# Flat: one hand pushes the screen away, two make it larger.
 	var distance: float = app._surface_distance(video)
 	app._grab = {"hand": "right_hand", "start": Vector2.ZERO, "last": Vector2.ZERO, "moved": false, "start_direction": Vector3.FORWARD, "last_direction": Vector3.FORWARD}
@@ -142,6 +143,8 @@ func run() -> void:
 	app._dispatch_hand_input({"right_hand": hand(lap - out * 0.14)}); app._update_interface_move()
 	check(library.global_position.distance_to(EYE) < far - 0.3, "Hand 10 cm toward the head: the panel comes nearer (%s -> %s)" % [far, library.global_position.distance_to(EYE)])
 	check(rad_to_deg(where.angle_to((library.to_global(dot.local) - EYE).normalized())) < 1.0, "along the line of sight to the dot")
+	video.media.state = "closed"
+	video.local_uri = ""
 	app.queue_free()
 	await process_frame
 	print("Pinch reach: %d checks, %d failures" % [checks, failures.size()])

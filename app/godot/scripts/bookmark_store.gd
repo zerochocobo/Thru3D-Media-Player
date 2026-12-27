@@ -4,7 +4,7 @@ const MAX_MARKERS := 500
 const MAX_BYTES := 262144
 const VERSION := 2
 const MAX_LOOPS := 500
-const MIN_LOOP_MS := 2000
+const MIN_LOOP_MS := 1000
 const MAX_TIME := 2147483647
 const Memory := preload("res://scripts/file_mode_memory.gd")
 var directory: String
@@ -231,17 +231,39 @@ func list_loops(id: String) -> Array:
 	return result
 
 ## Only IDs are saved; inserting a marker can never retarget an existing segment.
-func save_loop(id: String, a: String, b: String, loop_id: String = "") -> Dictionary:
+## `times` ({"a": ms, "b": ms}) are ends moved by hand. A bookmark of this loop alone moves with it;
+## one another loop ends on stays where it is, and this loop gets its own.
+func save_loop(id: String, a: String, b: String, loop_id: String = "", times: Dictionary = {}) -> Dictionary:
 	last_error = "Invalid loop range"
 	if not records.has(id): return {}
 	var record: Dictionary = records[id].duplicate(true)
 	var segments: Array = record.get("loops", [])
 	if not loop_id.is_empty() and not segments.any(func(item): return item.id == loop_id): return {}
+	var moved := false
+	for end: String in times:
+		if end not in ["a", "b"] or not integer(times[end], 0, MAX_TIME): return {}
+		var marker_id := a if end == "a" else b
+		var found: Array = record.markers.filter(func(item): return item.id == marker_id)
+		if found.is_empty(): return {}
+		if int(found[0].position_ms) == int(times[end]): continue
+		moved = true
+		if not segments.any(func(item): return item.id != loop_id and marker_id in [item.a, item.b]):
+			found[0].position_ms = int(times[end])
+			continue
+		if record.markers.size() >= MAX_MARKERS:
+			last_error = "Bookmark limit reached"
+			return {}
+		var own := {"id": Crypto.new().generate_random_bytes(16).hex_encode(), "position_ms": int(times[end]),
+			"created_at_ms": int(Time.get_unix_time_from_system() * 1000)}
+		record.markers.append(own)
+		if end == "a": a = own.id
+		else: b = own.id
 	for segment in segments:
 		if segment.a == a and segment.id != loop_id and segment.b != b:
 			last_error = "Start bookmark already used"
 			return {}
 		if segment.a == a and segment.b == b:
+			if moved and segment.id == loop_id: continue
 			if loop_id.is_empty() or segment.id == loop_id: return segment.duplicate(true)
 			last_error = "Loop already exists"
 			return {}

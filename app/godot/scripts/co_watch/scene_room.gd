@@ -50,6 +50,10 @@ var stage_fraction := -1.0
 ## scenes they can move in. The attic seats everyone; panoramas, dark and passthrough have nowhere
 ## to go (user's rule, 2026-12-10).
 static func room_allowed(app: Node) -> bool:
+	# A pending selection still shows the old scene. Do not lock and advertise it
+	# while the replacement can still commit. Guests use the room's own scene path.
+	var scenery: Node = app.get("scenery")
+	if scenery and scenery.global_background_pending(): return false
 	var scenes: Node = app.get("scene_import")
 	if scenes and not str(scenes.active_id).is_empty():
 		# Protocol v1 cannot describe splats. Keep local captures out of room transfers.

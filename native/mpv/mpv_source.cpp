@@ -462,7 +462,7 @@ struct Source final {
     std::atomic<int64_t> playback_reset_us{-1};
     std::atomic<int> reset_images_dropped{0};
     std::atomic<bool> interleave_suspect{false};
-    std::atomic<bool> server_busy{false}; // the opening request got a 503 and is being asked again
+    std::atomic<bool> server_busy{false}; // the opening request got a 503 or 409 and is being asked again
     std::atomic<bool> color_conversion_ready{false};
     std::atomic<uint64_t> dolby_frames{0};
     std::atomic<bool> cadence_target_ns{false};
@@ -2016,7 +2016,7 @@ struct Source final {
                         if (!live_mirror && !closing.load() && busy_server.take(http_status, loaded, path)) {
                             source_failure = {};
                             server_busy.store(true);
-                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Server busy (HTTP 503); asking once more");
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Server busy (HTTP %d); asking once more", http_status);
                             const auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(quest::BusyServerRetry::pause_ms);
                             while (!closing.load() && std::chrono::steady_clock::now() < again)
                                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -2056,6 +2056,8 @@ struct Source final {
                         if (layer() && !software_layer && !software_fallback.load() && property(core, "hwdec-current") == "no")
                             software_fallback.store(true);
                         format(core);
+                        require(dimensions.load() != 0 || std::max(log_modules.spatial_pairs_refused(), core_log.spatial_pairs_refused()) <
+                                quest::kSpatialRefusalLimit, quest::kSpatialEyesUnknown);
                         double cached = 0;
                         if (network_interleave_compat && dimensions.load() == 0 &&
                             mpv_get_property(core, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &cached) >= 0 &&

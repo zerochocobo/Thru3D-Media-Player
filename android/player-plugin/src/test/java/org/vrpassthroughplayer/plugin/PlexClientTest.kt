@@ -82,6 +82,18 @@ class PlexClientTest {
             }
         }
     }
+    @Test fun episodesNameTheirShowForTheSubtitleSearch() {
+        val episode = """{"ratingKey":"31","type":"episode","title":"Pilot","grandparentTitle":"Show","parentIndex":2,"index":5}"""
+        Fixture { request, _, _ -> if (request.contains("/library/sections/2/")) reply("""{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[$episode]}}""") else json(request) }.use { fixture ->
+            val account = MediaServerAccount("client", "Plex", fixture.url, "", "plex")
+            MediaServerHttp(account).use { http ->
+                val row = PlexClient(account, http).browse(JSONObject("""{"library_id":"2"}""")).getJSONArray("entries").getJSONObject(0)
+                assertEquals("Show", row.getString("series_title"))
+                assertEquals(2, row.getInt("search_season")); assertEquals(5, row.getInt("search_episode"))
+                assertFalse(row.has("episode_number")) // which would number the titles of lists
+            }
+        }
+    }
     @Test fun directOriginalSupportsSeekingAndExternalSubtitles() {
         val bytes = ByteArray(200000) { (it % 251).toByte() }
         Fixture { request, headers, _ ->

@@ -168,7 +168,12 @@ func run() -> void:
 	for choice: Dictionary in Protocol.target_choices():
 		check(client.option("translation_target",choice.value),"Accept translated target " + str(choice.value))
 		target_codes[client.speech_language()] = true
-	check(target_codes.size() == 19 and Protocol.target_choices().size() == 20, "Translation covers all 19 narration languages with two Chinese scripts")
+	check(target_codes.size() == 22 and Protocol.target_choices().size() == 23, "Translation covers the 19 narration languages with two Chinese scripts, and three without a voice")
+	for code in ["th", "vi", "id"]:
+		client.option("translation_target", code)
+		check(Protocol.language(code) == code and not client.can_speak() and not preload("res://scripts/narration_languages.gd").NAMES.has(code), "Translated, never offered for reading aloud: " + code)
+		check(not preload("res://scripts/translation_llm_protocol.gd").language_name(code).is_empty(), "A language model is told the name of " + code)
+	client.option("translation_target", "zh-Hans"); check(client.can_speak(), "A narration language is still read")
 	for code in preload("res://scripts/narration_languages.gd").NAMES:
 		check(target_codes.has(code), "Translation target matches narration language " + str(code))
 	check(Protocol.normalize("Hallo\nWelt", "de") == "Hallo Welt" and Protocol.normalize("안녕\n친구", "ko") == "안녕 친구", "Non-CJK-joined target languages preserve spaces when reflowing")
@@ -190,7 +195,7 @@ func run() -> void:
 	var ink_layout := Overlay.layout({"block":ink,"size":Vector2(200,200),"region":Rect2(.4,0,.6,1)},Vector2(1000,1000))
 	check(ink_layout.rect == Rect2(400,145,303,310), "OCR ink rectangle takes precedence over balloon spans and is clipped to its physical page")
 	var font := preload("res://scripts/ray_menu.gd").ui_font()
-	for specimen in [["If we run away now,\nwe will never be able to face our friends again.", "en", Vector2(120,160)], ["WAIT!", "en", Vector2(600,300)], ["你为什么突然跑开了？我还有话要说！", "zh", Vector2(95,170)], ["ちょっと待って！まだ話は終わっていない！", "ja", Vector2(180,95)], ["A very long translated sentence. ".repeat(60), "en", Vector2(25,20)]]:
+	for specimen in [["If we run away now,\nwe will never be able to face our friends again.", "en", Vector2(120,160)], ["WAIT!", "en", Vector2(600,300)], ["你为什么突然跑开了？我还有话要说！", "zh", Vector2(95,170)], ["ทำไมเธอถึงวิ่งหนีไปอย่างกะทันหันฉันยังมีเรื่องอยากจะบอกเธออยู่นะ", "th", Vector2(120,200)], ["Tại sao bạn lại đột nhiên bỏ chạy? Tôi vẫn còn điều muốn nói!", "vi", Vector2(110,180)], ["ちょっと待って！まだ話は終わっていない！", "ja", Vector2(180,95)], ["A very long translated sentence. ".repeat(60), "en", Vector2(25,20)]]:
 		var fit := Overlay.fit_text(specimen[0],font,specimen[2],specimen[1])
 		var paragraph: TextParagraph = fit.paragraph
 		check(fit.size.x <= specimen[2].x + .01 and fit.size.y <= specimen[2].y + .01, "Complete translated paragraph fits the requested rectangle")
@@ -226,6 +231,12 @@ func run() -> void:
 	check(platform.rows.size() == 2 and platform.rows[0].text == "Wait!", "Cached translation publishes once for each matching bubble")
 	reader.translation.option("translation_target", "zh-Hant"); reader.configure()
 	check(platform.language == "zh", "Traditional Chinese uses Chinese TTS")
+	reader.translation.option("translation_target", "th"); reader.configure()
+	stops = platform.stops
+	reader.configure(); reader.sync_speech(400)
+	check(reader.enabled and reader.voiceless() and not platform.speech and platform.stops == stops, "A target without a voice pauses reading once and keeps the switch")
+	reader.translation.option("translation_target", "zh-Hant"); reader.configure()
+	check(platform.speech and platform.language == "zh", "Reading resumes with a target that has one")
 	reader.translation.option("translation_enabled",false); reader.configure()
 	check(platform.mode == "original" and platform.language == "ja" and reader.preferences.language == "ja", "Disabling translation restores saved original language")
 	reader.translation.option("translation_enabled",true); reader.refresh_mode()

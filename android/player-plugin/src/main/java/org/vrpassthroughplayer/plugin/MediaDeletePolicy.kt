@@ -19,6 +19,11 @@ internal object MediaDeletePolicy {
     fun unchanged(size: Long, modified: Long, expectedSize: Long, expectedModified: Long) {
         check(size == expectedSize && (expectedModified < 0 || modified == expectedModified)) { "File changed; refresh the folder" }
     }
+    /** The media library's index keeps whole seconds from Android 14 on (Files.readAttributes stops there)
+     *  while File.lastModified has the milliseconds. A file listed at that resolution is taken at its
+     *  present time; every check after this one stays exact. */
+    fun listedTime(present: Long, listed: Long): Long =
+        if (listed > 0 && listed % 1000 == 0L && present / 1000 * 1000 == listed) present else listed
     fun regular(file: File) = Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
     fun smbPath(path: String, folder: Boolean = false, forRename: Boolean = false): String {
         val parts = path.split('/')

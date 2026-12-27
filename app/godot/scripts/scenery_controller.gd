@@ -235,14 +235,17 @@ func _process(_delta: float) -> void:
 		var candidate: Node=job.candidate
 		var timed_out: bool=Time.get_ticks_msec()-int(job.started)>60000
 		if candidate.loading and not timed_out: continue
+		var environment := _environment(str(job.id))
 		if str(job.id)!=str(job.next):
+			if job.id == "galaxy_concert" and environment: environment.cancel_prepare()
 			candidate.queue_free(); _pending.erase(mode); select(mode,str(job.next),false); continue
 		var wanted: String="custom" if library.assets.has(str(job.id)) else str(job.id)
 		var failed: bool=not candidate.error.is_empty() or timed_out or candidate.choice!=wanted
-		var environment := _environment(str(job.id))
 		if environment:
 			if environment.loading and not timed_out: continue
 			failed=failed or not environment.is_ready
+		elif job.id == "galaxy_concert":
+			failed = true
 		if Time.get_ticks_msec()-int(job.started)>60000: failed=true
 		var committed:=false
 		# Direction belongs to the mode, including changes made while the image loaded.
@@ -256,6 +259,7 @@ func _process(_delta: float) -> void:
 			_background(mode).adopt(candidate); _persist(mode)
 			app._update_background(); committed=true
 		else: _error="Could not save background"; _delete.clear()
+		if not committed and job.id == "galaxy_concert" and environment: environment.cancel_prepare()
 		if mode == "global" and _current_request.get("id","") == job.id: _current_request.error = "" if committed else _error
 		candidate.queue_free(); _pending.erase(mode)
 		if menu.visible: menu.refresh()
@@ -329,7 +333,8 @@ func snapshot(mode: String) -> Dictionary:
 	var state: Dictionary = app._scenery_settings()
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
 	state["photo_active"] = app.photo_active
-	if mode == "global" and not app.photo_active and app.has_method("_free_screen_scene"):
+	var concert: bool = mode == "global" and background.choice == "galaxy_concert"
+	if mode == "global" and not concert and not app.photo_active and app.has_method("_free_screen_scene"):
 		var scene: String = app._free_screen_scene()
 		if not scene.is_empty():
 			state["cinema_free_screen"] = app._free_screen_enabled(scene)
@@ -358,7 +363,10 @@ func snapshot(mode: String) -> Dictionary:
 		state["seat_forward"] = app._seat_forward_cm
 	var selected: String=str(library.bindings.get(mode,{}).get("id",background.choice))
 	var status:=_error if not _error.is_empty() else library.error
+	var host := _environment("galaxy_concert") if concert else null
 	if library.busy or _pending.has(mode): status="Loading…"
+	elif host and host.loading: status="Loading…"
+	elif host and not host.error.is_empty(): status="Background unavailable"
 	elif background.choice in ["cinema","private_beach"] and app.cinema_environment and not app.cinema_environment.is_ready:
 		status="Loading cinema…" if app.cinema_environment.loading else str(app.cinema_environment.error)
 	elif status.is_empty():
@@ -368,9 +376,12 @@ func snapshot(mode: String) -> Dictionary:
 		elif background.choice=="private_beach" and app.beach_environment.screen_restore_failed: status="Saved screen placement unavailable"
 		elif background.choice=="private_beach" and app.beach_environment.view_restore_failed: status="Saved viewing position unavailable"
 		elif app.temporary_passthrough: status="Temporary passthrough active"
-		elif mode!="model" and ((app.photo_active and app.photo.immersive_viewing()) or (not app.photo_active and app.video.geometry!=0)): status="Saved; visible after immersive viewing"
+		elif mode!="model" and ((app.photo_active and app.photo.immersive_viewing()) \
+				or (not app.photo_active and app.video.geometry!=0 and app.video.has_active_presentation())):
+			status="Saved; visible after immersive viewing"
 	# The card the viewer just chose shows its progress until the scene is actually on screen.
 	var pending: String=str(_pending[mode].next) if _pending.has(mode) else ""
+	if pending.is_empty() and host and host.loading: pending = selected
 	if pending.is_empty() and background.choice in ["cinema","private_beach"] and app.cinema_environment and not app.cinema_environment.is_ready and app.cinema_environment.error.is_empty():
 		pending=selected
 	state.merge({"selected":selected,"pending":pending,"choice":background.choice,"yaw":background.yaw,"brightness":background.brightness,
@@ -381,7 +392,7 @@ func snapshot(mode: String) -> Dictionary:
 	# The model viewer's scene page is backgrounds only: no weather, no decorating.
 	if is_instance_valid(app.get("atmosphere")) and mode!="model": state["atmosphere"]=app.atmosphere.snapshot("image" if app.photo_active else "global")
 	# One light for videos and browser pages; pictures have none.
-	if mode=="global" and not app.photo_active and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
+	if mode=="global" and not concert and not app.photo_active and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
 	if mode=="global" and is_instance_valid(app.get("co_watch")): state["co_watch"]=app.co_watch.snapshot()
 	return state
 
@@ -398,6 +409,12 @@ func _command(operation: String,value: Variant) -> void:
 			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
 		"preview_beach_volume":
 			if app.beach_environment: app.beach_environment.beach.surf_volume = float(value)
+		"preview_concert_color", "preview_concert_volume":
+			if app.background.choice == "galaxy_concert":
+				var host := _environment("galaxy_concert")
+				if host:
+					if operation == "preview_concert_volume": host.preview_volume(float(value))
+					else: host.preview_color(str(value))
 		"atmosphere": app.atmosphere.command("image" if app.photo_active else "global",str(value.key),value.value)
 		"screen_style":
 			if app.screen_style.change(app.settings, value.scope, value.key, value.value):
@@ -496,6 +513,8 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
 			elif key=="seat_forward" and mode=="global": app._on_setting_changed(key,value.value)
+			elif key in ["concert_wave", "concert_lights", "concert_color", "concert_volume"]:
+				if mode == "global" and app.background.choice == "galaxy_concert": app._on_setting_changed(key, value.value)
 			elif key in ["attic_wand","attic_style","attic_lift","attic_time","attic_weather","attic_volume","attic_screen_light"]: app._on_setting_changed(key,value.value)
 			elif key.begins_with("cabin_") and mode=="global" and _background(mode).choice=="christmas_cabin": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)

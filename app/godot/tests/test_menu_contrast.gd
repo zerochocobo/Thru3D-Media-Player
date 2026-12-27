@@ -165,7 +165,8 @@ func _pages(layout: String) -> void:
 			if mode != "": menu.load_view_mode(mode)
 			_note(menu, "%s %s" % [name, mode])
 		menu.free()
-		if platform is Node: platform.free()
+		# The account fixture is a plain Object. Match test_second_ui's ownership rule.
+		if not platform is RefCounted: platform.free()
 
 func run() -> void:
 	I18n.use("en")

@@ -16,7 +16,7 @@ import org.json.JSONObject
  *  Evidence is codes and device
  *  classes only: printing keys are withheld and external device names are never recorded. */
 internal class ExternalInputProbe private constructor(
-    private val inner: Window.Callback, private val pc: PcConnection,
+    window: Window, private val inner: Window.Callback, private val pc: PcConnection,
     private val emit: (String) -> Unit) : Window.Callback by inner {
     private val keyboard = pc.keyboard
     private val gamepad = pc.gamepad
@@ -24,11 +24,14 @@ internal class ExternalInputProbe private constructor(
     private val hovered = HashMap<Int, Long>()
     private val positions = HashMap<Int, Pair<Float, Float>>()
     private val touchpads = HashMap<Int, PcTouchpad>()
+    private val pressed = HashMap<Int, Int>()
+    private val capture = MouseCapture(window) { touchpad(it) || captured(it) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (gamepad.capture(event) || keyboard.capture(event)) return true
         // Android also synthesizes Back/Forward keys for some mouse buttons.
-        if (keyboard.routing() && event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+        if (keyboard.routing() && (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_FORWARD)) return true
         if (event.repeatCount == 0) runCatching { emit(key(event).toString()) }
         return inner.dispatchKeyEvent(event)
@@ -46,6 +49,28 @@ internal class ExternalInputProbe private constructor(
         if (!hasFocus) { touchpads.clear(); positions.clear() }
         pc.focus(hasFocus)
         inner.onWindowFocusChanged(hasFocus)
+        capture.focus(hasFocus)
+    }
+
+    /** Captured mouse events that no focused view took. */
+    override fun dispatchTrackballEvent(event: MotionEvent): Boolean =
+        captured(event) || inner.dispatchTrackballEvent(event)
+
+    // Kotlin delegation skips Java default methods, so the activity needs this passed on by hand.
+    override fun onPointerCaptureChanged(hasCapture: Boolean) {
+        capture.changed(hasCapture)
+        // No release follows once the mouse belongs to the system again.
+        if (!hasCapture) for (id in pressed.keys.toList()) emitButtons(id, "cancel", 0, InputDevice.SOURCE_MOUSE_RELATIVE)
+        runCatching { emit(JSONObject().put("kind", "mouse_capture").put("layer", "android")
+            .put("event", if (hasCapture) "held" else "lost").toString()) }
+        inner.onPointerCaptureChanged(hasCapture)
+    }
+
+    /** Always consumed: Android turns an unhandled trackball event into arrow keys. */
+    private fun captured(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return false
+        if (capture.owns(event.deviceId) && !gamepad.ownsDevice(event.deviceId)) runCatching { mouse(event) }
+        return true
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -148,9 +173,13 @@ internal class ExternalInputProbe private constructor(
             action == "down" && event.buttonState == 0 && keyboard.routing() -> MotionEvent.BUTTON_PRIMARY
             else -> event.buttonState
         }
+        emitButtons(event.deviceId, action, buttons, event.source)
+    }
+
+    private fun emitButtons(device: Int, action: String, buttons: Int, source: Int) {
+        if (buttons == 0) pressed.remove(device) else pressed[device] = buttons
         emit(JSONObject().put("kind", "mouse").put("layer", "android").put("action", action)
-            .put("buttons", buttons)
-            .put("source", sourceNames(event.source)).put("device", event.deviceId).toString())
+            .put("buttons", buttons).put("source", sourceNames(source)).put("device", device).toString())
     }
 
     /** Relative counts of this batched move: they keep coming when the system cursor has hit the
@@ -191,6 +220,17 @@ internal class ExternalInputProbe private constructor(
             InputDevice.SOURCE_ROTARY_ENCODER to "rotary")
         private var listener: InputManager.InputDeviceListener? = null
 
+        /** Capture itself renames a mouse's source to MOUSE_RELATIVE. */
+        fun mouse(external: Boolean, virtual: Boolean, sources: Int) = external && !virtual &&
+            (sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE ||
+                sources and InputDevice.SOURCE_MOUSE_RELATIVE == InputDevice.SOURCE_MOUSE_RELATIVE) &&
+            !PcGamepad.eligible(external, virtual, sources)
+
+        /** See [MouseCapture]. The scene releases it whenever the system or its keyboard is in front. */
+        fun captureMouse(activity: Activity, enabled: Boolean) = activity.runOnUiThread {
+            (activity.window?.callback as? ExternalInputProbe)?.capture?.request(enabled)
+        }
+
         fun sourceNames(source: Int): JSONArray {
             val names = JSONArray()
             for ((mask, name) in SOURCES) if (source and mask == mask) names.put(name)
@@ -226,7 +266,7 @@ internal class ExternalInputProbe private constructor(
             val window = activity.window ?: return@runOnUiThread
             val current = window.callback ?: return@runOnUiThread
             if (current is ExternalInputProbe) return@runOnUiThread
-            val probe = ExternalInputProbe(current, pc, emit)
+            val probe = ExternalInputProbe(window, current, pc, emit)
             val keyboard = pc.keyboard
             val gamepad = pc.gamepad
             window.callback = probe
@@ -235,6 +275,7 @@ internal class ExternalInputProbe private constructor(
                 val pad = input.getInputDevice(id) ?: return
                 gamepad.device(id,PcGamepad.eligible(pad.isExternal,pad.isVirtual,pad.sources))
                 keyboard.device(id,PcKeyboard.eligible(pad.isExternal,pad.isVirtual,pad.keyboardType,pad.sources))
+                probe.capture.device(id,mouse(pad.isExternal,pad.isVirtual,pad.sources))
                 runCatching { emit(device(pad,action).toString()) }
             }
             for (id in input.inputDeviceIds) note(id,"present")
@@ -243,6 +284,8 @@ internal class ExternalInputProbe private constructor(
                 override fun onInputDeviceRemoved(id: Int) {
                     gamepad.device(id,false)
                     keyboard.device(id,false)
+                    probe.capture.device(id,false)
+                    probe.pressed.remove(id)
                     probe.positions.remove(id)
                     probe.touchpads.remove(id)
                     probe.hovered.remove(id)
@@ -256,7 +299,7 @@ internal class ExternalInputProbe private constructor(
 
         fun close(activity: Activity) = activity.runOnUiThread {
             val window = activity.window
-            (window?.callback as? ExternalInputProbe)?.let { window.callback = it.inner }
+            (window?.callback as? ExternalInputProbe)?.let { it.capture.close(); window.callback = it.inner }
             listener?.let { activity.getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(it) }
             listener = null
         }

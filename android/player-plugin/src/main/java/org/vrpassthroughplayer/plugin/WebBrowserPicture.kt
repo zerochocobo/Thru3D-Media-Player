@@ -14,12 +14,12 @@ internal class WebBrowserPicture {
         const val VALUES = 19
         /** Godot's values: sharpen, graded (0 or 1), 11 grade values, denoise step and tolerance, then the
          * region x, y, width, height in the eye's top-left UV. Null for none, or nothing for it to do. */
-        fun look(values: FloatArray): Look? {
+        fun look(values: FloatArray, enlarge: Boolean = false): Look? {
             if (values.size != VALUES || values.any { !it.isFinite() }) return null
             val x0 = values[15].coerceIn(0f, 1f); val y0 = values[16].coerceIn(0f, 1f)
             val x1 = (values[15] + values[17]).coerceIn(0f, 1f); val y1 = (values[16] + values[18]).coerceIn(0f, 1f)
             val graded = values[1] > .5f
-            if (x1 <= x0 || y1 <= y0 || values[0] <= 0f && !graded && values[14] <= 0f) return null
+            if (x1 <= x0 || y1 <= y0 || !enlarge && values[0] <= 0f && !graded && values[14] <= 0f) return null
             return Look(values[0].coerceIn(0f, 2f), if (graded) values.copyOfRange(2, 13) else null,
                 values[13].coerceAtLeast(0f), values[14].coerceAtLeast(0f), floatArrayOf(x0, 1f - y1, x1, 1f - y0))
         }
@@ -60,12 +60,12 @@ internal class WebBrowserPicture {
 
     /** Draws the offscreen page into the surface (framebuffer 0) with [look]; eyes: 2 for a stereo pair.
      * False: nothing was drawn and the mode is off from now on; the caller draws its page again directly. */
-    fun finish(look: Look, eyes: Int, keepAlpha: Boolean): Boolean {
+    fun finish(look: Look, eyes: Int, keepAlpha: Boolean, outputWidth: Int = width, outputHeight: Int = height): Boolean {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         if (enhancer == 0L) enhancer = runCatching { VideoLayerNative.createEnhancer() }.getOrDefault(0L)
         val drawn = enhancer != 0L && runCatching {
             VideoLayerNative.enhanceToWindow(enhancer, texture, width, height, eyes, look.sharpen, look.grade,
-                look.denoiseStep, look.denoiseTolerance, look.region, keepAlpha)
+                look.denoiseStep, look.denoiseTolerance, look.region, keepAlpha, outputWidth, outputHeight)
         }.getOrDefault(false)
         if (!drawn) fail()
         return drawn

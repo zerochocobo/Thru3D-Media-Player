@@ -9,7 +9,7 @@ var checks := 0
 static func speech(language: String, sense: String, builtin: String, percent := 56) -> Dictionary:
 	var cards := []
 	for row in [["sensevoice", sense, 239549735], ["moonshine", builtin, 27575954]]:
-		if not str(row[1]).is_empty(): cards.append({"id": row[0], "state": row[1], "bytes": row[2], "percent": percent, "recommended": row[0] == "sensevoice" and language == "ja",
+		if not str(row[1]).is_empty(): cards.append({"id": row[0], "state": row[1], "bytes": row[2], "percent": percent, "recommended": row[0] == "sensevoice" and language in ["ja", "zh"],
 			"removable": row[1] == "ready", "problem": "Download failed" if row[1] == "failed" else ""})
 	return {"language": language, "versions": cards, "needed": sense == "missing", "busy": sense == "loading",
 		"languages": ["ja", "en", "zh", "ko", "yue", "de", "es", "ar"].map(func(value): return {"value": value, "ready": sense == "current" and value in ["ja", "en", "zh", "ko", "yue"]})}

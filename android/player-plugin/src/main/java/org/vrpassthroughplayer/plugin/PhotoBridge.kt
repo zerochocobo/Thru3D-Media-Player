@@ -214,6 +214,8 @@ internal class PhotoBridge(
                 state.phase = "preparing"
                 // Decoder retirement is serialized before allocating the next full photo, off UI.
                 animationWorker.submit {}.get()
+                if (!bounded && InsvPhoto.flatten(source, InsvPhoto.EDGE) { checkCurrent(id) })
+                    CrashTrail.mark("photo.insp", "req=$id bytes=${source.length()} preload=$preload")
                 PhotoBitmap.rawBounds(source)?.let { size ->
                     // A joined magazine spread: Godot already holds its pixels, native depth/stereo read the rows.
                     // Its composer bounds it to 8192x4096; the reading gate below is for encoded originals.

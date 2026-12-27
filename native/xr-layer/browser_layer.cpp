@@ -215,7 +215,7 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jc
     auto* layer = slot(id);
     const auto count = values ? env->GetArrayLength(values) : 0;
     // Optional field 17 is the eye order of an already packed desktop.
-    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17 && !(count == 18 && id == 8))) return 0;
+    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17 && !(count == 18 && (id == 8 || id == 9)))) return 0;
     // A swapchain without a released image fails the whole frame at xrEndFrame, menus included.
     if (!layer->images.textures.empty() && !layer->images.copies) return 0;
     std::array<float, 18> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());

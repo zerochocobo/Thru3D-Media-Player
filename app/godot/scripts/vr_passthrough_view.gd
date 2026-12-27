@@ -72,7 +72,7 @@ func begin(head: Transform3D) -> bool:
 	material.next_pass = null
 	preview = MeshInstance3D.new()
 	preview.name = "PausedVrPreview"
-	preview.mesh = globe_mesh(video._stream_mesh if video._stream_mesh_active() else null, crop_basis)
+	preview.mesh = globe_mesh(video.projection_mesh(), crop_basis)
 	var extent := Vector3(3.2, 1.9, 1.0) * RADIUS
 	preview.custom_aabb = AABB(-extent, extent * 2.0)
 	preview.material_override = material
@@ -183,7 +183,7 @@ func poll(delta: float = 0.0) -> void:
 			failed.emit(); return
 		was_playing = saved_play; preview_pose = saved_pose; crop_basis = saved_crop
 		skip_open_animation = true
-		preview.mesh = globe_mesh(video._stream_mesh if video._stream_mesh_active() else null, crop_basis)
+		preview.mesh = globe_mesh(video.projection_mesh(), crop_basis)
 		preview.global_transform = preview_pose
 	if stage == "capturing" and snapshot_request > 0:
 		var state: String = video.platform.get_mpv_layer_thumbnail_state(snapshot_request)

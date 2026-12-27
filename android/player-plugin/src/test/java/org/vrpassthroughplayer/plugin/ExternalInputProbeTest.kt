@@ -30,6 +30,26 @@ class ExternalInputProbeTest {
         assertEquals(listOf(1, 0, -1, 0), states)
     }
 
+    @Test fun captureKeepsEveryDeviceInItsRole() {
+        // PICO 4 Ultra report: this keyboard also claims a joystick and a mouse. Capturing renames the mouse source.
+        val others = InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_DPAD or InputDevice.SOURCE_JOYSTICK
+        for (pointer in intArrayOf(InputDevice.SOURCE_MOUSE, InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            assertEquals(true, ExternalInputProbe.mouse(true, false, pointer))
+            assertEquals(false, ExternalInputProbe.mouse(false, false, pointer))
+            assertEquals(false, ExternalInputProbe.mouse(true, true, pointer))
+            assertEquals(false, ExternalInputProbe.mouse(true, false, pointer or InputDevice.SOURCE_GAMEPAD))
+            assertEquals(true, PcKeyboard.eligible(true, false, InputDevice.KEYBOARD_TYPE_ALPHABETIC, others or pointer))
+        }
+        assertEquals(false, ExternalInputProbe.mouse(true, false, InputDevice.SOURCE_KEYBOARD))
+    }
+
+    @Test fun captureNeedsSceneFocusAndAMouse() {
+        assertEquals(true, MouseCapture.wanted(true, true, 1))
+        assertEquals(false, MouseCapture.wanted(false, true, 1))
+        assertEquals(false, MouseCapture.wanted(true, false, 1))
+        assertEquals(false, MouseCapture.wanted(true, true, 0))
+    }
+
     @Test fun mouseMovesPreferRelativeCounts() {
         // Relative counts keep coming after the system cursor stops at the window edge.
         assertEquals(3f to -2f, ExternalInputProbe.relativeOrPosition(3f, -2f, 100f to 100f, 100f, 100f))

@@ -68,8 +68,9 @@ sealed class VRBrowser : Form {
         ClientSize=view.Size;
         // WebView2 preview captures the controller's pixel bounds. CDP metrics
         // override also clamps the preview to CSS pixels, losing the extra detail.
-        view.ZoomFactor=PageZoom(units);
+        Fix(view,units);
         logicalWidth=w;logicalHeight=h;density=units;
+        Unmeasured();
     }
     // Select a visible video, including same-origin embeds. Keep pause and resume
     // tied to the exact URL validated by the parent. Do not scrape page traffic.
@@ -361,10 +362,35 @@ sealed class VRBrowser : Form {
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr handle);
-    double PageZoom(int units) {
-        uint dpi=96;
-        try { dpi=GetDpiForWindow(Handle); } catch(EntryPointNotFoundException) {}
-        return units*32.0/(dpi>0?dpi:96);
+    uint Dpi() {
+        try { uint dpi=GetDpiForWindow(Handle);return dpi>0?dpi:96; } catch(EntryPointNotFoundException) {return 96;}
+    }
+    // The engine follows the monitor this hidden window counts as, and the user's text size. Either changes how
+    // much page fits in the picture, so the scale is ours: the control keeps its controller to itself.
+    static readonly System.Reflection.FieldInfo Controller=typeof(WebView2).GetFields(System.Reflection.BindingFlags.Instance|
+        System.Reflection.BindingFlags.NonPublic).FirstOrDefault(f=>typeof(CoreWebView2Controller).IsAssignableFrom(f.FieldType));
+    bool fixedScale;
+    void Fix(WebView2 page,int units) {
+        fixedScale=false;
+        try {
+            var own=Controller==null?null:Controller.GetValue(page) as CoreWebView2Controller;
+            if(own!=null){
+                own.ShouldDetectMonitorScaleChanges=false;
+                own.RasterizationScale=1; // Any fraction makes the previews a pixel or two off, and the window is never read.
+                fixedScale=true;
+            }
+        } catch(NotImplementedException) {} catch(InvalidOperationException) {} catch(System.Runtime.InteropServices.COMException) {}
+        page.ZoomFactor=units*32.0/(fixedScale?96:Dpi());
+    }
+    // The page as it lies in the picture. Clicks go by this, whatever the scale turned out to be.
+    int pageWidth,pageHeight;
+    bool measured;
+    void Unmeasured() {pageWidth=logicalWidth;pageHeight=logicalHeight;measured=false;}
+    async Task Measure() {
+        var lifetime=documentChanged.Task;
+        var size=json.Deserialize<int[]>(await ReadDocument("[innerWidth|0,innerHeight|0]"));
+        if(lifetime.IsCompleted || size==null || size.Length!=2 || size[0]<60 || size[1]<60)return;
+        pageWidth=size[0];pageHeight=size[1];measured=true;
     }
     public VRBrowser(string folder) {
         profile=folder;
@@ -739,8 +765,9 @@ sealed class VRBrowser : Form {
         if(logicalWidth>0){
             view.Size=new Size(logicalWidth*density/3,logicalHeight*density/3);
             ClientSize=view.Size;
-            view.ZoomFactor=PageZoom(density);
+            Fix(view,density);
         }
+        Unmeasured();
         view.Visible=true;view.BringToFront();web.IsMuted=paused;
         ResetPage();
     }
@@ -1003,7 +1030,8 @@ sealed class VRBrowser : Form {
     Map press=new Map();
     int pressSerial;
     void Pressed(string end,double across,double down) {
-        press=new Map{{"serial",++pressSerial},{"end",end},{"kind",dragKind},{"across",(int)across},{"down",(int)down},{"ms",(int)Math.Min(60000,(DateTime.UtcNow-pressedAt).TotalMilliseconds)}};
+        press=new Map{{"serial",++pressSerial},{"end",end},{"kind",dragKind},{"across",(int)across},{"down",(int)down},
+            {"wide",pageWidth},{"tall",pageHeight},{"asked",logicalWidth},{"dpi",(int)Dpi()},{"fixed",fixedScale},{"ms",(int)Math.Min(60000,(DateTime.UtcNow-pressedAt).TotalMilliseconds)}};
     }
     async Task<string> DragKind(double x,double y,bool across) {
         return (await ReadDocument("(()=>{const [x,y,across]="+json.Serialize(new object[]{x,y,across})+@";
@@ -1099,18 +1127,22 @@ sealed class VRBrowser : Form {
             requestedDownload=null;
             downloadNavigation="";lastGesture=DateTime.MinValue;
         }
+        if(op=="down" || op=="select_down" || !measured){
+            await Measure();
+            if(lifetime.IsCompleted)return;
+        }
         if(picking || op.StartsWith("select_") || op=="scroll"){
-            bool held=await Mouse(origin,json,op,pressed,x,y,scroll,logicalWidth,logicalHeight,lifetime);
+            bool held=await Mouse(origin,json,op,pressed,x,y,scroll,pageWidth,pageHeight,lifetime);
             if(!lifetime.IsCompleted)pressed=held;
             return;
         }
         if(op=="down"){pressed=true;dragging=grabbed=sideways=false;dragKind="";anchorX=lastX=x;anchorY=lastY=y;pressedAt=DateTime.UtcNow;return;}
         if(op=="cancel"){
-            if(grabbed)await Mouse(origin,json,"cancel",true,x,y,0,logicalWidth,logicalHeight,lifetime);
+            if(grabbed)await Mouse(origin,json,"cancel",true,x,y,0,pageWidth,pageHeight,lifetime);
             pressed=dragging=grabbed=false;return;
         }
         if(pressed){
-            double across=Math.Abs(anchorX-x)*logicalWidth,down=Math.Abs(anchorY-y)*logicalHeight;
+            double across=Math.Abs(anchorX-x)*pageWidth,down=Math.Abs(anchorY-y)*pageHeight;
             if(!dragging && dragKind=="" && (down>7 || across>7)){
                 sideways=across>down;
                 dragKind=await DragKind(anchorX,anchorY,sideways);
@@ -1131,16 +1163,16 @@ sealed class VRBrowser : Form {
                     try {await origin.CallDevToolsProtocolMethodAsync("Input.setInterceptDrags","{\"enabled\":true}");}
                     catch(System.Runtime.InteropServices.COMException) {}
                     catch(ArgumentException) {}
-                    await Mouse(origin,json,"down",false,anchorX,anchorY,0,logicalWidth,logicalHeight,lifetime);
+                    await Mouse(origin,json,"down",false,anchorX,anchorY,0,pageWidth,pageHeight,lifetime);
                 }
                 if(lifetime.IsCompleted)return;
             }
             if(dragging){
-                if(grabbed)await Mouse(origin,json,op=="up"?"up":"move",true,x,y,0,logicalWidth,logicalHeight,lifetime);
+                if(grabbed)await Mouse(origin,json,op=="up"?"up":"move",true,x,y,0,pageWidth,pageHeight,lifetime);
                 else if(sideways){
-                    if(Math.Abs(lastX-x)>0.0001)await Mouse(origin,json,"scroll",false,anchorX,anchorY,0,logicalWidth,logicalHeight,lifetime,(x-lastX)*logicalWidth/160);
+                    if(Math.Abs(lastX-x)>0.0001)await Mouse(origin,json,"scroll",false,anchorX,anchorY,0,pageWidth,pageHeight,lifetime,(x-lastX)*pageWidth/160);
                 }
-                else if(Math.Abs(lastY-y)>0.0001)await Mouse(origin,json,"scroll",false,anchorX,anchorY,(y-lastY)*logicalHeight/160,logicalWidth,logicalHeight,lifetime);
+                else if(Math.Abs(lastY-y)>0.0001)await Mouse(origin,json,"scroll",false,anchorX,anchorY,(y-lastY)*pageHeight/160,pageWidth,pageHeight,lifetime);
                 if(lifetime.IsCompleted)return;
                 lastX=x;lastY=y;
             }
@@ -1151,14 +1183,14 @@ sealed class VRBrowser : Form {
             int before=nav;
             if(await PickSelect(anchorX,anchorY) || lifetime.IsCompleted)return;
             lastGesture=DateTime.UtcNow;
-            await Mouse(origin,json,"down",false,anchorX,anchorY,0,logicalWidth,logicalHeight,lifetime);
+            await Mouse(origin,json,"down",false,anchorX,anchorY,0,pageWidth,pageHeight,lifetime);
             if(lifetime.IsCompleted)return;
-            await Mouse(origin,json,"up",true,x,y,0,logicalWidth,logicalHeight,lifetime);
+            await Mouse(origin,json,"up",true,x,y,0,pageWidth,pageHeight,lifetime);
             if(before!=nav || lifetime.IsCompleted)return;
             bool editing=await Editing();
             if(before!=nav || lifetime.IsCompleted)return;
             keyboard=editing;if(keyboard)epoch++;
-        }else if(op=="move")await Mouse(web,json,op,false,x,y,0,logicalWidth,logicalHeight);
+        }else if(op=="move")await Mouse(web,json,op,false,x,y,0,pageWidth,pageHeight);
     }
     async Task Dispatch(Map item) {
         var lifetime=documentChanged.Task;

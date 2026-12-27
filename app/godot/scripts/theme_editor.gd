@@ -2,7 +2,7 @@ extends RefCounted
 ## A draft-only editor, drawn in the existing library plane and ray capture system.
 const Palette := preload("res://scripts/ui_theme.gd")
 const Generator := preload("res://scripts/custom_palette.gd")
-const PICKER := preload("res://shaders/color_picker.gdshader")
+const ColorField := preload("res://scripts/color_field.gd")
 const BASE := 986600
 const FIELD := BASE + 1
 const HUE := BASE + 2
@@ -83,24 +83,9 @@ func draw() -> void:
 	if role != "text":
 		var button := _button(FIELD, "", FIELD_CENTRE, FIELD_SIZE, {"kind": "field"})
 		field = button.node
-		field.material_override.shader = PICKER
-		field.material_override.set_shader_parameter("surface_size", FIELD_SIZE)
-		menu._apply_overlay_node(field)
-		button.hover_color = button.base_color
-		field_marker = _sample(field, Vector2.ZERO, Vector2(0.025, 0.025), Color.WHITE)
-		field_marker.name = "PickerMarker"
-		field_marker.material_override.set_shader_parameter("corner_radius", 0.013)
-		field_marker.material_override.set_shader_parameter("marker_outline", Color.BLACK)
-		field_marker.material_override.set_shader_parameter("marker_outline_width", 0.002)
+		field_marker = ColorField.decorate(menu, button, FIELD_SIZE, false)
 		var strip := _button(HUE, "", HUE_CENTRE, HUE_SIZE, {"kind": "hue"})
-		strip.node.material_override.shader = PICKER
-		strip.node.material_override.set_shader_parameter("hue_strip", true)
-		strip.node.material_override.set_shader_parameter("surface_size", HUE_SIZE)
-		menu._apply_overlay_node(strip.node)
-		strip.hover_color = strip.base_color
-		hue_marker = _sample(strip.node, Vector2.ZERO, Vector2(0.012, 0.080), Color.WHITE)
-		hue_marker.material_override.set_shader_parameter("marker_outline", Color.BLACK)
-		hue_marker.material_override.set_shader_parameter("marker_outline_width", 0.002)
+		hue_marker = ColorField.decorate(menu, strip, HUE_SIZE, true)
 		menu._tips[FIELD] = menu.I18n.t("Choose color saturation and brightness")
 		menu._tips[HUE] = menu.I18n.t("Hue")
 	else:
@@ -166,12 +151,9 @@ func _refresh_colors() -> void:
 	_selection(TEXTS, seeds.text is String)
 	if is_instance_valid(field):
 		var sample: Color = colors.panel if role == "background" else colors.accent
-		field.material_override.set_shader_parameter("hue", hue)
 		field.material_override.set_shader_parameter("contrast_floor", 4.5 if role == "accent" else 0.0)
 		field.material_override.set_shader_parameter("background_luminance", Vector4(Generator.luminance(colors.panel), Generator.luminance(colors.tile), Generator.luminance(colors.hover), Generator.luminance(colors.selected)))
-		field_marker.position.x = (sample.s - 0.5) * FIELD_SIZE.x
-		field_marker.position.y = (sample.v - 0.5) * FIELD_SIZE.y
-		hue_marker.position.x = (hue - 0.5) * HUE_SIZE.x
+		ColorField.show_hsv(field, field_marker, hue_marker, Vector3(hue, sample.s, sample.v))
 	menu.composition_changed.emit()
 
 func _selection(target: int, selected: bool) -> void:
@@ -183,12 +165,14 @@ func _selection(target: int, selected: bool) -> void:
 func _pick(point: Vector3, kind: String) -> void:
 	var seeds := Palette.custom_seeds(draft)
 	var sample: Color = seeds[role]
-	if kind == "hue":
-		hue = clampf(point.x / HUE_SIZE.x + 0.5, 0, 0.9999)
-		# White and black carry no visible hue; moving the hue bar should show one.
-		sample = Color.from_hsv(hue, maxf(sample.s, 0.18), maxf(sample.v, 0.12))
-	else:
-		sample = Color.from_hsv(hue, clampf(point.x / FIELD_SIZE.x + 0.5, 0, 1), clampf(point.y / FIELD_SIZE.y + 0.5, 0, 1))
+	var strip := kind == "hue"
+	var hsv := ColorField.pick(Vector3(hue, sample.s, sample.v), point, HUE_SIZE if strip else FIELD_SIZE, strip)
+	hue = hsv.x
+	if strip:
+		# Theme drafts make a hue visible even on white or black.
+		hsv.y = maxf(hsv.y, 0.18)
+		hsv.z = maxf(hsv.z, 0.12)
+	sample = Color.from_hsv(hue, hsv.y, hsv.z)
 	if seeds[role].is_equal_approx(sample): return
 	seeds[role] = sample
 	if role == "background" and harmony >= 0: seeds.accent = Generator.accents(sample)[harmony]

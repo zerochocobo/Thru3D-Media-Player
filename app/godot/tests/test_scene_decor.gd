@@ -36,6 +36,7 @@ class FakeApp extends Node:
 	var settings := ConfigFile.new()
 	var settings_path := ""
 	var background := FakeBackground.new()
+	var grand_cinema_environment: Variant = null
 	var scenery: Variant = null
 	var scene_import: Variant = null
 	var xr_origin := Node3D.new()
@@ -207,10 +208,17 @@ func _run() -> void:
 	_check(decor.decorating and decor.caption().is_empty(), "Back in sight, decorating goes on without the how-to again")
 	decor.set_decorating(false)
 	_check(decor.props.items.size() == 1 and decor.props.items[0].node == kept and decor.props.visible, "Hidden for a moment, nothing is read again")
-	app.background.choice = "cinema"
-	decor.present(false, false)
-	_check(decor.place.is_empty() and decor.props.items.is_empty() and not decor.available(), "A built-in scene is not decorated, and holds nothing in memory")
-	_check(decor.unavailable().contains("Built-in") and not decor.put(statue_id) and decor.error == decor.unavailable(), "and says it is to keep the film smooth")
+	# A film may hide the previous layout until after the new venue is loaded.
+	decor.present(true, false)
+	for venue in ["galaxy_concert", "private_beach", "magic_cottage", "christmas_cabin", "cinema"]:
+		app.background.choice = venue
+		decor.present(false, false)
+		_check(decor.place.is_empty() and decor.props.items.is_empty() and not decor.available(), venue + " releases the hidden layout")
+		_check(not decor.can_place_after_viewer() and decor.unavailable().contains("Built-in") and not decor.put(statue_id)
+			and decor.error == decor.unavailable(), venue + " rejects both decoration entry points")
+	app.grand_cinema_environment = {"active":true, "hall_id":"vhs_cinema"}
+	_check(decor._key(false) == "vhs_cinema" and decor.can_place_after_viewer(), "The small VHS room still accepts props")
+	app.grand_cinema_environment = null
 	decor.present(true, false)
 	_check(not decor.unavailable().contains("Built-in"), "Behind a film that fills the view, the reason is not the scene")
 	decor.present(false, true)

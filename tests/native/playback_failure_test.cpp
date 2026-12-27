@@ -47,6 +47,8 @@ int main() {
     assert(playback_exception_failure("MPV video output format did not become ready within 15 seconds").reason == "output_timeout");
     assert(playback_log_failure("ffmpeg", "SSL peer certificate cannot be authenticated").reason == "tls_failed");
     assert(playback_exception_failure(kSourceDimensionsExceeded).reason == "resolution_unsupported");
+    assert(playback_exception_failure(kSpatialEyesUnknown).reason == "spatial_unsupported" &&
+           playback_exception_failure(kSpatialEyesUnknown).stage == "decoding");
     assert(source_dimensions_supported(7680, 4320) && source_dimensions_supported(8192, 4320) && source_dimensions_supported(5760, 5760));
     assert(!source_dimensions_supported(7680, 7680) && !source_dimensions_supported(8200, 100) && !source_dimensions_supported(0, 1080));
     for (const char* change : {kSourceSizeChanged, kSourceRotationChanged, kSourceFrameFormatChanged})

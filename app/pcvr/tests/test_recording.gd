@@ -105,7 +105,15 @@ func run() -> void:
 	check(Failure.report({"kind":"read","insv":"other_unreadable"},"file").reason=="insv_one_lens"
 		and Failure.report({"kind":"read","insv":"other_unreadable"},"cloud").reason=="stream_interrupted"
 		and Failure.report({"kind":"read","insv":"other_unreadable","status":403},"cloud").reason=="access_denied","The other file refused")
-	check(not Failure.message({"reason":"insv_decoder"}).contains("headset"),"No headset in the PC's words")
+	for row in [["one_lens","osv_unsupported"],["second_decoder","osv_decoder"],["layout","osv_unsupported"],["calibration","osv_unsupported"]]:
+		var told := Failure.report({"kind":"codec","insv":row[0],"dji":true},"file")
+		check(told.reason==row[1] and Failure.message(told).contains("DJI"),"What is said about a DJI file: "+row[0])
+	for reason in ["insv_decoder","osv_decoder"]:
+		check(not Failure.message({"reason":reason}).contains("headset"),"No headset in the PC's words")
+	const DJI := "CAM_20200101120000_0001_D.OSV"
+	var osmo := opened(DJI,[DJI],{DJI:"calibration"})
+	check(osmo.asked==[DJI] and Recording.failure(osmo).get("dji",false),"A DJI file has no other lens and no preview to try "+str(osmo.asked))
+	check(opened("CAM_20200102120000_0002_D_1.mp4",[],{"CAM_20200102120000_0002_D_1.mp4":true}).get_meta("pcvr_insv")==Recording.PERHAPS,"A renamed DJI file is looked into")
 
 	var web := {"url":"http://nas/films/VID%2020.insv?key=a/b","headers":"H","proxy":""}
 	check(Recording.beside_url(web,"VID 20.insv","VID 21.insv").get("url")=="http://nas/films/VID%2021.insv?key=a/b","Beside an address")
@@ -159,7 +167,7 @@ func drives() -> void:
 
 func films(folder: String) -> void:
 	for name in DirAccess.get_files_at(folder):
-		if name.get_extension().to_lower() not in ["insv","lrv"]: continue
+		if name.get_extension().to_lower() not in ["insv","lrv","osv"]: continue
 		var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 		var ok := Recording.open_file(stream,folder.path_join(name),-1,stream.supports_gpu())
 		check(ok,"Opens "+name+" "+str(Recording.failure(stream)))
@@ -203,7 +211,7 @@ func ready_when(test: Callable, ms := 20000) -> bool:
 func in_player(folder: String) -> void:
 	var name := ""
 	for file in DirAccess.get_files_at(folder):
-		if file.begins_with("VID") or file.begins_with("vid"):
+		if file.begins_with("VID") or file.begins_with("vid") or file.begins_with("CAM"):
 			name = file
 			break
 	if name.is_empty(): return

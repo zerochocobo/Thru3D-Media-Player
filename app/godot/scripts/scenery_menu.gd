@@ -12,11 +12,11 @@ const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd"
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 const RoomView := preload("res://scripts/co_watch/room_view.gd")
-const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["magic_cottage","Wizard's Attic"],["cinema","Cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
+const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["galaxy_concert","Galaxy Concert"],["magic_cottage","Wizard's Attic"],["cinema","Cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
-const PREVIEWS := ["magic_cottage","christmas_cabin","cinema","private_beach","belfast","morning","night"]
+const PREVIEWS := ["magic_cottage","christmas_cabin","galaxy_concert","cinema","private_beach","belfast","morning","night"]
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
-const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin"]
+const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin","galaxy_concert"]
 const BUILTIN_PLAIN := ["dark","passthrough","wireframe"]
 const SCREEN_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.5,"label":"Low"},{"value":1.0,"label":"Medium"},{"value":1.6,"label":"High"}]
 const IMPORT_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]
@@ -125,6 +125,7 @@ var modal := ""
 var draft := ""
 var rename_id := ""
 var choices := Fields.new(self)
+var concert_colors := preload("res://scripts/environments/galaxy_concert/concert_colors.gd").new()
 var editor := TextInput.new(self)
 var _cards: Array = []
 var _state := {}
@@ -254,14 +255,17 @@ func _chosen() -> String:
 
 const MILKY_WAY_CREDIT := "ESO/S. Brunier · CC BY 4.0 · "
 
-## Who made the scene in use, where its licence asks that to be said: a gallery scene's author,
-## or the Milky Way panorama's. Each card also carries its own credit in its tooltip.
+func _sky_credit(id: String) -> String:
+	if id=="night": return MILKY_WAY_CREDIT+I18n.t("Preview adapted")
+	return ""
+
+## Gallery and panorama credits remain in the picker. Galaxy Concert credits
+## its modified panorama in About, alongside the full notice and licence.
 func _credit() -> String:
 	var chosen:=_chosen()
 	for card in GalleryView.state(self).get("rows",[]):
 		if not chosen.is_empty() and str(card.get("id",""))==chosen: return GalleryView.credit(card)
-	if chosen=="night": return MILKY_WAY_CREDIT+I18n.t("Preview adapted")
-	return ""
+	return _sky_credit(chosen)
 
 func _scene_status() -> String:
 	var scenes:=_scene_state()
@@ -293,6 +297,18 @@ func _ready() -> void:
 	choices.previewed.connect(_choice_previewed)
 
 func _choice_previewed(key: String, value: Variant) -> void:
+	if concert_colors.edits(key):
+		concert_colors.preview(self, key, value)
+		return
+	if key == "concert_volume":
+		# A cancelled drag restores the previous level after capture has cleared.
+		command.emit("preview_concert_volume", value)
+		for target in choices.sliders:
+			if choices.targets[target].key != key: continue
+			var volume: Dictionary = choices.sliders[target]
+			composition_nodes_changed.emit([volume.node, volume.nudges[0].node, volume.nudges[1].node])
+			break
+		return
 	if key in ["background_yaw", "beach_volume"]:
 		var slider: Dictionary = choices.sliders.get(choices.capture.target, {})
 		if slider.is_empty(): return
@@ -301,6 +317,9 @@ func _choice_previewed(key: String, value: Variant) -> void:
 		else: command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
+	if concert_colors.edits(key):
+		value = concert_colors.commit(key, value)
+		key = "concert_color"
 	if view == "mood" and styles.change(self, key, value): return
 	if key == "drawing_instance":
 		drawing_instance = int(value)
@@ -331,6 +350,7 @@ func begin_beach_screen(head: Transform3D) -> void:
 	choices.reset(); view="beach_screen"; _notice=""; refresh()
 
 func open(value: String, new_builtins: Array = []) -> void:
+	editor.cancel(concert_colors.HEX)
 	# Keep the markers in place throughout this visit, even after acknowledging a page.
 	_new_builtins = new_builtins.duplicate()
 	choices.reset()
@@ -377,6 +397,11 @@ func has_pointer_capture() -> bool: return footer_captured() or not choices.capt
 func allows_playback_sticks() -> bool: return false
 
 func navigate_back() -> bool:
+	if modal == concert_colors.HEX:
+		editor.cancel(concert_colors.HEX)
+		modal = ""
+		refresh()
+		return true
 	if editor.active(): editor.cancel(); return true
 	if not choices.capture.is_empty() or not choices.opened.is_empty(): choices.reset()
 	elif collection_view.back(self): pass
@@ -461,6 +486,10 @@ func refresh() -> void:
 
 func _apply_snapshot(latest: Dictionary, key: int) -> void:
 	if not is_instance_valid(library): return
+	if _state.get("choice") == "galaxy_concert" and latest.get("choice") != "galaxy_concert":
+		editor.cancel(concert_colors.HEX)
+		if modal == concert_colors.HEX: modal = ""
+		choices.reset()
 	_state = latest
 	# A thing that could not be placed is said on the page it was asked from, over whatever else is up.
 	var noticed: Variant = _state.get("scene_decor",{}).get("notice",{}) if _state.get("scene_decor") is Dictionary else {}
@@ -504,6 +533,7 @@ func _draw() -> void:
 	elif view=="mood": height=styles.height(self)
 	elif view=="adjust":
 		if _scene_active(): height = _scene_adjust_height()
+		elif _state.get("choice") == "galaxy_concert": height = 1.18
 		elif _uses_scene_light(): height = .74 if _state.get("photo_active", false) else 1.0
 		else: height = .62
 	elif view=="beach_screen": height=1.12
@@ -530,6 +560,7 @@ func _draw() -> void:
 	elif modal=="gallery_categories": title=I18n.t("All scenes")
 	elif modal=="delete": title=I18n.t("Remove")
 	elif modal=="rename": title=I18n.t("Rename")
+	elif modal == concert_colors.HEX: title = I18n.t("Light stick color")
 	elif modal=="requirements": title=I18n.t("Format requirements")
 	elif modal=="issues": title=I18n.t("Images not added")
 	elif modal=="add": title=I18n.t("Add")
@@ -578,6 +609,7 @@ func _draw() -> void:
 		_left(I18n.t("The scene's picture is retaken from this view."),Vector2(LEFT,_top-.32),TEXT_BODY,1.30,MUTED)
 		_button(BACK,I18n.t("Cancel"),Vector2(.16,_bottom+.09),Vector2(.30,.075))
 		_button(CONFIRM,I18n.t("Confirm"),Vector2(.51,_bottom+.09),Vector2(.30,.075),_scene_active(),"",true)
+	elif modal == concert_colors.HEX: concert_colors.draw_hex(self)
 	elif modal == "rename":
 		_button(EDIT,"",Vector2(0,_top-.27),Vector2(1.34,.09))
 		_left(draft,Vector2(LEFT+.02,_top-.27),TEXT_BODY,1.25)
@@ -820,7 +852,7 @@ func _scene_height() -> float:
 	return height
 
 func _styles_blocked() -> bool:
-	return _state.get("mood_light", {}).get("cutout", false)
+	return not _state.has("mood_light") or _state.mood_light.get("cutout", false)
 
 func _adjust_entry() -> Dictionary:
 	return {"target":ADJUST,"icon":"settings","text":I18n.t("Adjust")+" · "+_selected_title(),
@@ -908,8 +940,8 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 		_buttons.back().base_color=ACCENT; node.material_override.set_shader_parameter("surface_color",ACCENT)
 		var inset:=_quad(size-Vector2.ONE*.005,Vector3(0,0,.003),TILE,11)
 		inset.material_override.set_shader_parameter("corner_radius",.012); node.add_child(inset)
-	# The beach's image lives with its resources, so builds without the scene do not carry it.
-	var preview_path: String="res://environments/"+id+"/preview.jpg" if id in ["private_beach","christmas_cabin"] else "res://backgrounds/previews/"+id+".jpg"
+	# Keep optional previews with their scene assets.
+	var preview_path: String="res://environments/"+id+"/preview.jpg" if id in ["private_beach","christmas_cabin","galaxy_concert"] else "res://backgrounds/previews/"+id+".jpg"
 	var texture: Texture2D = load(preview_path) if item.get("builtin",false) and id in PREVIEWS else library.texture(id)
 	if scene: texture = scene_import.thumbnail(id) if item.get("thumb",false) and is_instance_valid(scene_import) else null
 	if texture:
@@ -927,7 +959,7 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 	var can_star:=view=="scene" and id!=ADDING_CARD and id not in BUILTIN_PLAIN
 	_left(caption,layout.caption,TEXT_AUX,layout.caption_width-(.04 if has_actions or can_star else 0.0),UiTheme.color("label"),node)
 	_tips[CARD+index]=str(item.title)
-	if id=="night" and item.get("builtin",false): _tips[CARD+index]+=" · "+MILKY_WAY_CREDIT+I18n.t("Preview adapted")
+	if item.get("builtin",false) and not _sky_credit(id).is_empty(): _tips[CARD+index]+=" · "+_sky_credit(id)
 	var kind_right:=-size.x*.5+.01
 	if view!="review":
 		# Every card says what it is: a 3D scene, or a panorama and its projection. The built-in
@@ -1109,6 +1141,13 @@ func _draw_adjust() -> void:
 		_button(CURRENT,I18n.t("Return to start"),Vector2(-.04,_bottom+.13),Vector2(.46,.075))
 		_button(SET_ENTRY,I18n.t("Set as entry point"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 		_tips[SET_ENTRY]=I18n.t("Start here, facing this way, whenever this scene opens.")
+	elif choice=="galaxy_concert":
+		concert_colors.draw(self, _state)
+		var volume := _volume_row("concert_volume", _state.get("concert_volume", 25.))
+		volume.release_only = true
+		_left(I18n.t("Ambient sound"),Vector2(LEFT,-.475),TEXT_BODY,.43)
+		choices.field(null,volume,Vector2(.25,-.475),.82,.07)
+		return
 	elif choice=="cinema":
 		names=["Cinema lighting","Cinema interaction","Viewing brightness"]
 		rows=[{"key":"cinema_lights","value":_state.get("cinema_lights","auto"),"choices":[{"value":"auto","label":"Auto lights"},{"value":"on","label":"Lights on"},{"value":"off","label":"Lights off"}]},
@@ -1358,6 +1397,11 @@ func _activate(target: int) -> void:
 		if not images.is_empty(): command.emit("remove",images)
 		if not scenes.is_empty(): command.emit("scene_remove",scenes)
 		modal=""; selected.clear(); bulk=false
+	elif target == EDIT and view == "adjust" and mode == "global" and _state.get("choice") == "galaxy_concert" and modal in ["", concert_colors.HEX]:
+		concert_colors.edit_hex(self)
+	elif target == SAVE and modal == concert_colors.HEX:
+		concert_colors.save_hex(self)
+		return
 	elif target==EDIT: _edit_name()
 	elif target==SAVE: _save_name()
 	elif target>=CARD and target<CARD+_cards.size():

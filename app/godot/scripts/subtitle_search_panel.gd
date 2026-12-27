@@ -39,7 +39,7 @@ var query := ""
 var language := ""
 var choice := {}
 var season := 1
-var episode := 1
+var episode := 0
 var page := "start"
 var previous := "start"
 var offset := 0
@@ -74,7 +74,7 @@ func sync() -> void:
 		session = int(data.get("session", -1))
 		revision = -1
 		choice = {}; query = ""; language = ""; focused = ""; titles = []; items = []
-		season = 1; episode = 1; editing = -1
+		season = 1; episode = 0; editing = -1
 		_show("start")
 	if session < 0 or revision == int(data.revision): return
 	revision = int(data.revision)
@@ -97,7 +97,7 @@ func sync() -> void:
 			season = int(choice.get("season", hint.get("season", -1)))
 			episode = int(choice.get("episode", hint.get("episode", -1)))
 			if season < 0: season = 1
-			if episode < 1: episode = 1
+			if episode < 1: episode = 0 # Not known. Searching asks for it instead of taking the first.
 		"titles":
 			titles = data.get("titles", []).duplicate()
 			_show("titles")
@@ -161,12 +161,15 @@ func close() -> void:
 
 func _edit(field: int) -> void:
 	editing = field
-	draft = query if field == EDIT else str(season if field == SEASON else episode)
+	draft = query if field == EDIT else (str(season) if field == SEASON else episode_text(""))
 	editor.begin("subtitle_search", draft, 150 if field == EDIT else 4,
 		func(value): draft = value; menu.refresh(),
 		func(value): _finish(value); menu.refresh(),
 		func(_value): editing = -1; menu.refresh(),
 		func(): return menu.visible and menu._subtitle_open and menu._subtitle_detail == "search")
+
+func episode_text(unknown := "—") -> String:
+	return str(episode) if episode > 0 else unknown
 
 func _finish(value: String) -> void:
 	if editing == EDIT:
@@ -190,13 +193,20 @@ func _find() -> void:
 		titles = [{"id": identifier, "title": query, "type": "movie"}, {"id": identifier, "title": query, "type": "tv"}]
 		_show("titles")
 	elif query.length() >= 2:
-		send({"action": "titles", "query": query, "locale": str(I18n.info().get("tag", "en-US"))})
+		var data := {"action": "titles", "query": query, "locale": str(I18n.info().get("tag", "en-US"))}
+		# The film's own year puts the right one of several first. Another title typed instead has no such year.
+		var hint: Dictionary = state().get("hint", {})
+		if query == str(hint.get("query", "")) and int(hint.get("year", 0)) > 0: data.year = int(hint.year)
+		send(data)
 	else: error = "Enter a title or ID"
 
 func _search(more := false) -> void:
 	var data := choice.duplicate()
 	if data.is_empty(): return
 	if data.type == "tv":
+		if episode < 1:
+			_edit(EPISODE)
+			return
 		data.season = season; data.episode = episode
 	data.language = language
 	data.more = more
@@ -323,7 +333,7 @@ func draw(y: float, footer: float) -> void:
 		_caption(str(choice.title), y)
 		y -= 0.072
 		_button(SEASON, I18n.t("Season") + "  " + (draft if editing == SEASON else str(season)), left + 0.12, y, 0.24)
-		_button(EPISODE, I18n.t("Episode") + "  " + (draft if editing == EPISODE else str(episode)), left + 0.37, y, 0.24)
+		_button(EPISODE, I18n.t("Episode") + "  " + (draft if editing == EPISODE else episode_text()), left + 0.37, y, 0.24)
 		_button(CONFIRM, I18n.t("Search subtitles"), right - 0.143, y, 0.286)
 	elif page == "start" and not choice.is_empty():
 		_caption(str(choice.title) + " · " + I18n.t("TV series" if choice.type == "tv" else "Movie"), y)

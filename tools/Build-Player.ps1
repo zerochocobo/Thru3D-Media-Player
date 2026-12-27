@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian','com.wapok.thru3d.zoomtest','com.wapok.thru3d.picowindow')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc','com.wapok.thru3d.secondui','com.wapok.thru3d.hybrid','com.wapok.thru3d.gaussian','com.wapok.thru3d.zoomtest','com.wapok.thru3d.picowindow','com.wapok.thru3d.galaxy')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -100,13 +100,15 @@ $hybridTest = $DebugApplicationId -eq 'com.wapok.thru3d.hybrid'
 $gaussianTest = $DebugApplicationId -eq 'com.wapok.thru3d.gaussian'
 $zoomTest = $DebugApplicationId -eq 'com.wapok.thru3d.zoomtest'
 $picoWindowTest = $DebugApplicationId -eq 'com.wapok.thru3d.picowindow'
-if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest) {
+$concertTest = $DebugApplicationId -eq 'com.wapok.thru3d.galaxy'
+if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest -or $concertTest) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
     $applicationName = if ($secondUiTest) { 'Thru3D UI Test' } elseif ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($pcTest) { 'Thru3D PC Test' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
     if ($hybridTest) { $applicationName = 'Thru3D Hybrid' }
     if ($gaussianTest) { $applicationName = 'Thru3D Gaussian Test' }
     if ($zoomTest) { $applicationName = 'Thru3D Zoom Test' }
+    if ($concertTest) { $applicationName = 'Thru3D Galaxy' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator and window test application ids are limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
@@ -202,6 +204,9 @@ if ($picoWindowTest -and -not $customApkName) {
 if ($gaussianTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-gaussian-debug-${releaseStamp}.apk"
 }
+if ($concertTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-galaxy-debug-${releaseStamp}.apk"
+}
 if ($zoomTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-vc$expectedVersionCode-zoom-debug-${releaseStamp}.apk"
 }
@@ -250,7 +255,7 @@ if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
         $packagePresets = $packagePresets.Replace('custom_features="quest"', 'custom_features="quest,gaussian_bench"')
         if (-not $packagePresets.Contains('quest,gaussian_bench')) { throw 'Quest Gaussian test feature missing.' }
     }
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest -or $picoWindowTest) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest -or $secondUiTest -or $hybridTest -or $gaussianTest -or $zoomTest -or $picoWindowTest -or $concertTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -481,8 +486,8 @@ if ($manifestText -notmatch ('(?m)^\s*A: package="' + [regex]::Escape($applicati
 if ($manifestText.Contains('android.permission.ACCESS_MEDIA_LOCATION')) {
     throw 'APK requests media GPS metadata access, which the player does not use.'
 }
-if ($XrVendor -eq 'OpenXR' -and $manifestText.Contains('android.permission.READ_PHONE_STATE')) {
-    throw 'OpenXR APK acquired an unnecessary phone-state permission during manifest merging.'
+if ($XrVendor -in @('Quest','OpenXR') -and $manifestText.Contains('android.permission.READ_PHONE_STATE')) {
+    throw "$XrVendor APK acquired android.permission.READ_PHONE_STATE during manifest merging."
 }
 # Inspect the merged APK, not just the preset. Meta immersive apps target SDK 34;
 # the compile SDK may remain newer. Minimum SDK 32 excludes retired Quest 1 OSes.

@@ -103,6 +103,11 @@ inline bool source_format_changed(const std::string& text) {
     return text == kSourceSizeChanged || text == kSourceRotationChanged || text == kSourceFrameFormatChanged;
 }
 
+// JJC3U5QS: a PICO 4 Ultra recording whose stream does not say which view is which eye. Every picture is
+// refused, so waiting out the 15 s only hides why; three of that viewer's five tries were closed before then.
+constexpr const char* kSpatialEyesUnknown = "MPV spatial video does not mark its left and right views";
+constexpr int kSpatialRefusalLimit = 12;
+
 // Some decoders reject the first packets of the new size instead (Quest 2, OMX.qcom.video.decoder.avc):
 // after three errors MPV restarts decoding, the decoder images still queued for display are gone,
 // and rendering one fails. The player reopens the same way.
@@ -127,6 +132,8 @@ inline PlaybackFailure playback_exception_failure(const std::string& text) {
         return {"output_timeout", "output", ""};
     if (text == kSourceDimensionsExceeded)
         return {"resolution_unsupported", "decoding", ""};
+    if (text == kSpatialEyesUnknown)
+        return {"spatial_unsupported", "decoding", ""};
     if (text == "MPV shared renderer failed to initialize")
         return {"video_output_failed", "output", ""};
     return {"unknown", "opening", ""};

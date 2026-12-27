@@ -299,7 +299,7 @@ func refresh_values() -> void:
 			layout["panorama_model"] = detail
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
-		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "portrait_warmup", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
+		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_voiceless", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "portrait_warmup", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
 			old_layout.erase(key); new_layout.erase(key)
 		_state = latest
 		if cutout_changed or old_layout != new_layout:
@@ -1163,6 +1163,7 @@ func _photo_status() -> String:
 	if _adjustment == "comic_translation" or (_adjustment != "comic_voice" and _state.get("translation_enabled", false)):
 		return _translation_status()
 	if _adjustment == "comic_voice" or _state.get("comic_enabled", false):
+		if _state.get("comic_enabled", false) and _state.get("comic_voiceless", false): return I18n.t("No voice for this language")
 		if _state.get("comic_speech") == "preparing": return I18n.t("Preparing speech…")
 		if _state.get("comic_speech") == "speaking": return I18n.t("Reading dialogue…")
 		if _state.get("comic_speech") == "error": return I18n.t("Unable to read dialogue")

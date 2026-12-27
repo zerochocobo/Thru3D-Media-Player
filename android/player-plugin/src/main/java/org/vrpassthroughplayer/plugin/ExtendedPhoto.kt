@@ -25,6 +25,8 @@ internal object ExtendedImageNative {
     external fun reset(id: Long)
     external fun releaseFrame(token: Long)
     external fun close(id: Long)
+    /** The picture itself, or nothing in it once written to [target]. Null: no Insta360 photo with lenses to read. */
+    external fun insvPanorama(path: String, target: String?, edge: Int, available: Long, checkpoint: Runnable): ByteArray?
     external fun upload(token: Long, texture: Int, mipmaps: Boolean): Boolean
 }
 

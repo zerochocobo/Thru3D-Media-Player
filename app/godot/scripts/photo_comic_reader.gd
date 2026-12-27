@@ -41,6 +41,11 @@ func _init(owner: Node3D) -> void:
 
 func active() -> bool: return enabled or translation.enabled
 
+## The page as shown is in a language without a voice. The original is never read instead of it.
+func voiceless() -> bool: return translation.enabled and not translation.can_speak()
+
+func reads() -> bool: return enabled and not voiceless()
+
 func refresh_mode() -> void:
 	configure()
 	if not active(): clear(); return
@@ -63,12 +68,14 @@ func configure() -> void:
 	var mode := str([translation.target, translation.source, translation.generation]) if translation.enabled else "original"
 	if mode != _speech_mode:
 		stop(); _speech_ready.clear(); _speech_payload = ""; _speech_sync_at = 0
-		if Methods.supports(photo.platform, "comic_reader_translation_mode"):
+		if voiceless(): _speech_mode = mode
+		elif Methods.supports(photo.platform, "comic_reader_translation_mode"):
 			if photo.platform.comic_reader_translation_mode(mode, translation.speech_language() if translation.enabled else ""):
 				_speech_mode = mode
 		elif not translation.enabled: _speech_mode = mode
-	if _speech_enabled != enabled and Methods.supports(photo.platform, "comic_reader_speech_enabled"):
-		photo.platform.comic_reader_speech_enabled(enabled); _speech_enabled = enabled
+	if _speech_enabled != reads() and Methods.supports(photo.platform, "comic_reader_speech_enabled"):
+		photo.platform.comic_reader_speech_enabled(reads()); _speech_enabled = reads()
+	if voiceless(): return
 	var selected := preferences.selected_voice()
 	var language: String = translation.speech_language() if translation.enabled else preferences.language
 	var identity := selected + "/" + language
@@ -80,10 +87,10 @@ func configure() -> void:
 func preview() -> void:
 	if not supported(): return
 	configure()
-	photo.platform.comic_reader_preview(preferences.selected_voice(), translation.speech_language() if translation.enabled else preferences.language, preferences.volume / 100.0)
+	photo.platform.comic_reader_preview(preferences.selected_voice(), translation.speech_language() if translation.enabled and not voiceless() else preferences.language, preferences.volume / 100.0)
 
 func sync_speech(now: int) -> void:
-	if not translation.enabled or now < _speech_sync_at: return
+	if not translation.enabled or voiceless() or now < _speech_sync_at: return
 	_speech_sync_at = now + 100
 	if not Methods.supports(photo.platform, "comic_reader_translations"): return
 	var rows: Array = translation.speech_rows(pages, epoch)
@@ -174,7 +181,7 @@ func prefetch_next(now: int = -1) -> void:
 	if _ready_at < 0: _ready_at = now
 	# Give foreground synthesis a head start, but a failed/long bubble must not
 	# prevent neighbour OCR forever. Audio jobs themselves retain foreground order.
-	if enabled and ready_audio == 0 and readable_count() > 0 and now - _ready_at < 1500: return
+	if reads() and ready_audio == 0 and readable_count() > 0 and now - _ready_at < 1500: return
 	if speech_state in ["preparing", "speaking"]: return
 	var target: int = photo.magazine.target_from(photo.index, photo._navigation_direction) if photo.magazine.active() else photo.index + photo._navigation_direction
 	var entry: Dictionary = photo._prefetched.get(target, {})
@@ -227,12 +234,12 @@ func tick(rays: Array, allowed: bool, voice: String, volume: float, active_view:
 	if active(): configure(); sync_speech(now)
 	# Translation-only reading: reveal the original under a ray without triggering speech.
 	var peek_points := []
-	if translation.enabled and not enabled and allowed and active_view and not photo.inspect:
+	if translation.enabled and not reads() and allowed and active_view and not photo.inspect:
 		for ray: Variant in rays:
 			if ray != null: peek_points.append(photo._inspect_uv(ray[0], ray[1]))
 	translation.overlay.peek(peek_points)
 	var key := voice + "/" + str(volume)
-	var inactive: bool = not enabled or not allowed or voice.is_empty() or volume <= 0 or photo.loading or photo.inspect or photo.geometry != 0 or photo.stereo_sbs \
+	var inactive: bool = not reads() or not allowed or voice.is_empty() or volume <= 0 or photo.loading or photo.inspect or photo.geometry != 0 or photo.stereo_sbs \
 		or photo.spatial_requested or photo.portrait_requested or not photo.gallery.mode in [0, 4] \
 		or not photo.panel.visible or photo._presentation_pending or photo._transition_active or photo._reveal_seconds > 0
 	if key != voice_key: stop(); voice_key = key

@@ -48,8 +48,8 @@ func _run() -> void:
 			var distinct := 1
 			for i in 256:
 				var wanted := _decoded(i, mode[1])
-				# Half a step of rounding; noise clipped at zero lifts the first few levels by up to 1/8.
-				_check(absf(got[i] - wanted) <= (0.2 if mode[0] else 0.55), "%s %s grey %d: %.2f, wanted %.2f" % [entry[0], mode, i, got[i], wanted])
+				# Half a step of rounding plus the fit's tenth; noise clipped at zero lifts the first few levels by up to 1/8.
+				_check(absf(got[i] - wanted) <= (0.2 if mode[0] else 0.6), "%s %s grey %d: %.2f, wanted %.2f" % [entry[0], mode, i, got[i], wanted])
 				if i > 0 and i < LEVELS and got[i] > got[i - 1] + 0.01: distinct += 1
 			counts.append(distinct)
 		print("%s: distinct levels among greys 0-32: plain %d, dithered %d, dithered and lifted %d" % ([entry[0]] + counts))

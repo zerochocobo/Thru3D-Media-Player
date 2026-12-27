@@ -60,7 +60,7 @@ func _initialize() -> void: _run.call_deferred()
 
 func _names() -> void:
 	var full := FULL
-	for file in [FILM, "LRV_20010102_120000_01_054.LRV", "trip_180_LR.insv"]:
+	for file in [FILM, "LRV_20010102_120000_01_054.LRV", "trip_180_LR.insv", "CAM_20200101120000_0001_D.OSV"]:
 		check(Naming.from_name(file) == {"geometry": full, "stereo": false}, "One 360 picture: " + file)
 	var chosen := Naming.complete(Naming.from_name(FILM), 7680, 3840, {}, FILM)
 	check(chosen.geometry == full and not chosen.stereo, "A 2:1 panorama is not taken for VR180 side by side")
@@ -69,7 +69,7 @@ func _names() -> void:
 
 func _texts() -> void:
 	I18n.use("zh")
-	for reason in ["insv_unsupported", "insv_one_lens", "insv_decoder"]:
+	for reason in ["insv_unsupported", "insv_one_lens", "insv_decoder", "osv_unsupported", "osv_decoder"]:
 		var text := I18n.t(Errors.message({"code": "MPV_OPEN_FAILED", "reason": reason}))
 		check(not text.is_empty() and text != Errors.REASONS[reason] and text == I18n.t(Errors.REASONS[reason]), "Named reason: " + reason)
 	check(I18n.t(Video.INSTA360_PREVIEW_NOTICE) != Video.INSTA360_PREVIEW_NOTICE, "Preview notice translated")

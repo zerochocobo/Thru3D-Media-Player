@@ -106,7 +106,8 @@ func sync_checks(layout: String) -> void:
 	b.back()
 	b.display_preferences.profile = {"sort":"created_at","direction":"DESC"}
 	b.browse()
-	check(not platform.requests[request_id(b, "browse")].has("parent_type"), layout + " explicit creation order remains available")
+	req = platform.requests[request_id(b, "browse")]
+	check(req.get("manual_sort", false) and req.get("parent_type") == "Season" and req.get("series_id") == "show", layout + " explicit creation order remains available")
 	b.open_home()
 	platform.answer(request_id(b, "home"), {"capabilities":caps,"libraries":[], "recent_opened":[]})
 	var late := request_id(b, "home_resume")

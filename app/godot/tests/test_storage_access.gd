@@ -135,6 +135,13 @@ func _run() -> void:
 		var hint := I18n.t(Menu.USB_BUSY_EJECT)
 		check(hint != Menu.USB_BUSY_EJECT or language == "en", "%s translates the eject guidance" % language)
 		check(menu._fit_title(hint, "", 0.67, 17) == hint and menu._fit_title(hint, "", 0.94, 14) == hint, "%s eject guidance fits without truncation" % language)
+	# LocalStorageReadPolicy.SYSTEM_PROTECTED: no grant opens Android/data, so the line has to say it all.
+	var guarded := "System-protected folder; move the files to Download or Movies"
+	for language in I18n.ids():
+		I18n.language = language
+		var hint := I18n.t(guarded)
+		check(hint != guarded or language == "en", "%s translates the protected folder guidance" % language)
+		check(menu._fit_title(hint, "", 0.67, 17) == hint and menu._fit_title(hint, "", 0.94, 14) == hint, "%s protected folder guidance fits without truncation" % language)
 	I18n.language = saved_language
 	platform.raw_error = true; menu._activate(Menu.REFRESH); await settle()
 	menu.compact = true; menu.refresh()
@@ -211,6 +218,12 @@ func _run() -> void:
 	menu._on_media_list(902, JSON.stringify({"source":"local","state":"ready","path":stale,"live_path":live,
 		"entries":[{"id":live+"/a.mkv","uri":live+"/a.mkv","title":"a.mkv","container":false,"kind":"video"}]})); await settle()
 	check(menu._local_path() == live and menu._local_entries.size() == 1, "A reopened old USB folder continues under the live session")
+	var app_files := "/storage/emulated/0/Android/data"
+	menu._local_stack.assign([{"id": "/storage/emulated/0", "title": "Internal storage", "container": true}, {"id": app_files, "title": "data", "container": true}])
+	menu._local_entries = []; menu._local_all_files = true; menu._request("local", 903)
+	menu._on_media_list(903, JSON.stringify({"source":"local","state":"error","path":app_files,"error":guarded})); await settle()
+	check(menu.status == guarded and menu._footer_status() == I18n.t(guarded) and not menu._buttons.any(func(b): return b.target in [Menu.GRANT, Menu.ALL_FILES]),
+		"A folder the system keeps to itself says so and offers no grant")
 	for language in I18n.translated_ids():
 		I18n.use(language)
 		check(I18n.t(Menu.USB_RECONNECT) != Menu.USB_RECONNECT, "%s translates the USB reconnect guidance" % language)

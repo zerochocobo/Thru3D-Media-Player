@@ -75,6 +75,7 @@ const Distribution := preload("res://scripts/distribution_channel.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const DiagnosticLog := preload("res://scripts/diagnostic_log.gd")
+const WebVr := preload("res://scripts/web_vr.gd")
 const BASE := 986000
 const PASTE := BASE + 27
 ## Opens a private window; the mark each private window carries before its tabs.
@@ -198,6 +199,8 @@ var handoff_beta := false
 var pause_on_handoff := false
 ## In the cinema and on the beach, open pages on the big screen instead of a floating window.
 var cinema_screen_default := false
+## WebXR pages (web/webxr); the browser running now may still have the other choice (web_vr.gd).
+var web_vr := false
 ## Mirror the player's alpha preference for all windows, including newly opened tabs.
 var keep_background := false
 func set_keep_background(value: bool) -> void:
@@ -347,6 +350,7 @@ func configure_quality(value: bool, choice: String = "") -> void:
 		if not JavaClassWrapper.get_exception() and applied in CLARITY_UNITS.values(): pixel_units = applied
 ## A changed choice waits for the next app start; Gecko keeps its first density.
 func clarity_pending() -> bool: return CLARITY_UNITS[clarity] != pixel_units
+func web_vr_pending() -> bool: return web_vr != WebVr.running
 
 ## The player's look as WebBrowserPicture's first 15 values (no region); empty when it does nothing.
 func picture_look() -> PackedFloat32Array:

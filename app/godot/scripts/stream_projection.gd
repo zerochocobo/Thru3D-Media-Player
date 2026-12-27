@@ -67,3 +67,63 @@ static func mesh(data: Dictionary) -> ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR]=colors; arrays[Mesh.ARRAY_INDEX]=triangles
 	var result := ArrayMesh.new(); result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return result
+
+## YouTube's fixed EAC atlas when there is no authored SV3D mesh. Axes follow
+## the youtube-eac-vp9.webm fixture. Adjacent columns touch, but the two rows
+## and outer edges each have a two-pixel guard. Keep the face boundaries split.
+const EAC_FACES := [
+	[Vector3.LEFT, Vector3.FORWARD, Vector3.DOWN],
+	[Vector3.FORWARD, Vector3.RIGHT, Vector3.DOWN],
+	[Vector3.RIGHT, Vector3.BACK, Vector3.DOWN],
+	[Vector3.DOWN, Vector3.BACK, Vector3.LEFT],
+	[Vector3.BACK, Vector3.UP, Vector3.LEFT],
+	[Vector3.UP, Vector3.FORWARD, Vector3.LEFT],
+]
+const EAC_STEPS := 32
+
+static func youtube_eac(size: Vector2i, stereo: bool, stacked: bool) -> ArrayMesh:
+	var eye := Vector2(size) if size.x > 16 and size.y > 16 else Vector2(3840, 2160)
+	if stereo: eye *= Vector2(1, 0.5) if stacked else Vector2(0.5, 1)
+	# YouTube packs two counterclockwise-rotated eyes side by side. Also
+	# accept repacks with two landscape atlases, either beside or above.
+	var rotated := stereo and not stacked and eye.x <= eye.y
+	if rotated: eye = Vector2(eye.y, eye.x)
+	var pad := Vector2(2, 2) / eye
+	var points := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var triangles := PackedInt32Array()
+	var slope := PackedFloat32Array()
+	for i in EAC_STEPS + 1: slope.append(tan((float(i) / EAC_STEPS - 0.5) * PI / 2.0))
+	for face in EAC_FACES.size():
+		var axes: Array = EAC_FACES[face]
+		var offset := points.size()
+		for row in EAC_STEPS + 1:
+			for col in EAC_STEPS + 1:
+				var t := Vector2(col, row) / EAC_STEPS
+				var ray: Vector3 = axes[0] + axes[1] * slope[col] + axes[2] * slope[row]
+				points.append(ray.normalized() * 50.0)
+				var u := pad.x + (face % 3 + t.x) * (1.0 - 2.0 * pad.x) / 3.0
+				var v := (0.5 if face >= 3 else 0.0) + pad.y + t.y * (0.5 - 2.0 * pad.y)
+				uv.append(Vector2(v, 1.0 - u) if rotated else Vector2(u, v))
+				if col == EAC_STEPS or row == EAC_STEPS: continue
+				var a := offset + row * (EAC_STEPS + 1) + col
+				var b := a + EAC_STEPS + 1
+				triangles.append_array(PackedInt32Array([a,b,a+1,a+1,b,b+1]))
+	var colors := PackedColorArray()
+	colors.resize(points.size())
+	colors.fill(Color(0,0,0,1))
+	if stereo:
+		var count := points.size()
+		points.append_array(points.duplicate())
+		uv.append_array(uv.duplicate())
+		for i in count: colors.append(Color(1,0,0,1))
+		for i in triangles.size(): triangles.append(count + triangles[i])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = triangles
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return result

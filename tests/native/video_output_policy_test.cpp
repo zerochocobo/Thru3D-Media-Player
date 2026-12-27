@@ -106,6 +106,9 @@ static void check_busy_server_retry() {
                                 "/storage/emulated/0/film.mkv", "fd://12"})
         assert(!other.take(503, false, address));
     assert(other.take(503, false, "https://media.example/film.mkv"));
+    quest::BusyServerRetry replaced; // 9V7A4R5Q: a newer request took the stream's place on the server.
+    assert(!replaced.take(409, false, "http://127.0.0.1:41000/lease/film.mkv"));
+    assert(replaced.take(409, false, "http://192.0.2.8:8200/live.ts") && !replaced.take(409, false, "http://192.0.2.8:8200/live.ts"));
 }
 
 int main() {

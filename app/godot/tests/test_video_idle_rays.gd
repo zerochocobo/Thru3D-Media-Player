@@ -39,6 +39,24 @@ func run() -> void:
 	check(menu._hover.right_hand == Menu.SEEK, "Active ray still precisely targets the timeline")
 	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
 	main._update_controls_visibility(menu)
+	check(menu.visible and Time.get_ticks_msec() - main._menu_touched_ms < 1000, "A ray resting on a button keeps the transport while its viewer decides")
+	var targets: Dictionary = menu._hover.duplicate()
+	for hand in targets: menu._hover[hand] = menu.NONE
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS + 1000
+	main._update_controls_visibility(menu)
+	check(menu.visible, "The idle time starts when the ray leaves the buttons")
+	for hand in targets: menu._hover[hand] = targets[hand]
+	for hand in main.ControllerBindings.HANDS: main.controller_feedback.beamless[hand] = true
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
+	main._update_controls_visibility(menu)
+	check(not menu.visible, "Sight, the head and the mouse resting on the bar do not hold it")
+	menu.visible = true; menu.refresh()
+	for hand in main.ControllerBindings.HANDS:
+		main.controller_feedback.beamless[hand] = false
+		main.controller_feedback._state(hand).age = main.CONTROLS_HOLD_SECONDS
+	for hand in targets: menu._hover[hand] = targets[hand]
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1
+	main._update_controls_visibility(menu)
 	check(not menu.visible, "Stationary hover cannot keep an ordinary transport open indefinitely")
 	# A bundled sample waits with its controls until the effect it introduces was used.
 	menu.sample_guides = {video.local_uri: ["depth"]}

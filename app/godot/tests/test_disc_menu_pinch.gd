@@ -32,11 +32,18 @@ func _run() -> void:
 		"A pinch on a disc menu button presses it, with either hand, and does not take the picture")
 	app.disc_presses.clear(); app.disc_takes = false
 	app.video.local_uri = "file:///disc.iso"
+	app.video.media.state = "playing"
 	app._on_pointer_button("trigger_click", "right_hand")
 	check(app.disc_presses == ["right_hand"] and not app._grab.is_empty(), "A pinch off the buttons goes on to the picture")
 	app._grab = {}; app.disc_presses.clear(); app.disc_takes = true; app.hand_source = false
 	app._on_pointer_button("trigger_click", "right_hand")
 	check(app.disc_presses.is_empty(), "A controller's trigger asked the disc menu on its own route already")
+	# Off a disc button, only a live picture may be taken. The file name
+	# survives closing the movie and is not evidence that it is still open.
+	app._grab = {}; app.hand_source = true; app.disc_takes = false
+	app.video.media.state = "closed"
+	app._on_pointer_button("trigger_click", "left_hand")
+	check(app._grab.is_empty() and app.recent_menu.visible, "A pinch after closing the disc reopens the library")
 	app.video.local_uri = ""
 	app.queue_free(); await process_frame
 	for failure in failures: push_error(failure)

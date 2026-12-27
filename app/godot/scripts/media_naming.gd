@@ -1,8 +1,7 @@
 extends RefCounted
 ## Playback mode from the file name, then from the frame's shape. Markers follow
 ## PTMediaServer utils/vr_naming.py (DeoVR / SKYBOX / HereSphere conventions): any case, any
-## order, separated by _ - space . or brackets. EAC cubemaps are not supported by this player,
-## so their markers are ignored rather than shown wrongly.
+## order, separated by _ - space . or brackets. YouTube EAC is a video-only projection.
 
 const Geometry := preload("res://scripts/video_geometry.gd")
 const _EDGE := "(?:^|[_\\-\\s.\\[\\]()])"
@@ -33,10 +32,10 @@ static func _has(name: String, alternatives: String) -> bool:
 		_patterns[alternatives] = RegEx.create_from_string("(?i)" + _EDGE + "(?:" + alternatives + ")" + _END)
 	return _patterns[alternatives].search(name) != null
 
-## Insta360 originals (.insv) and the camera's preview of them (.lrv): the backend stitches both lenses
+## Insta360 originals (.insv), the camera's preview of them (.lrv) and DJI's originals (.osv): the backend stitches both lenses
 ## into one 360 picture (native/mpv/insv).
 static func insta360(file_name: String) -> bool:
-	return file_name.get_slice("?", 0).get_extension().to_lower() in ["insv", "lrv"]
+	return file_name.get_slice("?", 0).get_extension().to_lower() in ["insv", "lrv", "osv"]
 
 ## What the name states. Keys appear only when stated: geometry, stereo, top_bottom, swap,
 ## stereo_half, fisheye_fov, alpha, packed, frame_sequential.
@@ -89,9 +88,22 @@ static func from_name(file_name: String) -> Dictionary:
 			and not result.get("top_bottom", false)
 	return result
 
+## A name with the packing in it. A generic "3D" says nothing about how a file is packed.
+static func states_side_by_side(file_name: String) -> bool:
+	return _has(file_name.get_file().get_basename(), _SBS.replace("|3d|", "|"))
+
+## Keep atlas markers out of photo detection and web page titles.
+static func youtube_eac(file_name: String) -> bool:
+	return _has(file_name.get_file().get_basename(), "eac")
+
 ## File formats and server metadata remain available with filename matching off.
 static func from_metadata(file_name: String, metadata: Dictionary, match_filename := true) -> Dictionary:
 	var stated := from_name(file_name) if match_filename or insta360(file_name) else {}
+	if match_filename and not metadata.get("web_handoff", false) and youtube_eac(file_name) \
+			and not insta360(file_name) and not stated.has("frame_sequential"):
+		stated.geometry = Geometry.Geometry.EQUIRECT_360
+		stated.youtube_eac = true
+		if not stated.has("stereo"): stated.stereo = false
 	var name := file_name.get_file().get_basename() if match_filename else ""
 	var explicit_axis := _has(name, _SBS.replace("|3d|", "|")) or _has(name, _RL) or _has(name, _TB) or _has(name, _BT) or _has(name, _MONO)
 	# A webpage title can name a 3D game without describing the video's packing.

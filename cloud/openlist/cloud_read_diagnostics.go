@@ -144,6 +144,10 @@ func markReadFailure(c *gin.Context, step string, err error) {
 	if code, ok := providerCode(err); ok {
 		c.Header("X-Thru3D-Provider-Code", strconv.FormatInt(code, 10))
 	}
+	var shaped linkShaped
+	if errors.As(err, &shaped) {
+		c.Header("X-Thru3D-Link-Shape", shaped.LinkShape())
+	}
 }
 
 // playbackReads counts the reads in flight on each mount and when one that delivered media last ended.
@@ -236,6 +240,13 @@ func connectionsDetail(message string, read *playbackRead) string {
 	return detail
 }
 
+// linkShaped: a provider's answer held no download address, and this is what it looked like: a count and
+// yes or no, never a value from it.
+type linkShaped interface {
+	error
+	LinkShape() string
+}
+
 // providerCode is the number the provider's API refused with: enough to look the refusal up,
 // and unlike its message never a name or an address.
 func providerCode(err error) (int64, bool) {
@@ -315,7 +326,7 @@ func readErrorClass(err error) string {
 		return "not_found"
 	case errors.Is(err, errs.StorageNotFound):
 		return "storage"
-	case errors.Is(err, errNoPlaybackURL):
+	case errors.Is(err, errNoPlaybackURL) || errors.As(err, new(linkShaped)):
 		return "no_url"
 	case errors.Is(err, errPlaybackPart):
 		return "range"

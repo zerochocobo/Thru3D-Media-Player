@@ -17,6 +17,21 @@ inline bool cover_candidate(const capture::ThumbnailInput& input) {
     return false;
 }
 
+// DJI .osv: a track per lens, the camera's own cover beside them, and its notes. The list row names the panorama.
+inline bool osv_file(const AVFormatContext* format) {
+    const AVCodecParameters* lenses[2] = {};
+    int count = 0;
+    bool notes = false;
+    for (unsigned index = 0; format && index < format->nb_streams; ++index) {
+        const auto* stream = format->streams[index];
+        notes |= stream->codecpar->codec_tag == MKTAG('d', 'j', 'm', 'd');
+        if (stream->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) continue;
+        if (count < 2) lenses[count] = stream->codecpar;
+        ++count;
+    }
+    return notes && count == 2 && lenses[0]->width == lenses[0]->height && lenses[1]->width == lenses[0]->width && lenses[1]->height == lenses[0]->height;
+}
+
 inline capture::Frame cover_frame(capture::ThumbnailInput& input) {
     using capture::ThumbnailInput;
     capture::Frame none{nullptr, nullptr};

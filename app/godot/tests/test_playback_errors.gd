@@ -526,6 +526,11 @@ func _run() -> void:
 	drive_refusal.cloud.erase("provider_code")
 	check(Errors.message(drive_refusal) == Errors.REASONS.http_error, "Without a number it stays the general message")
 	check(I18n.t(Errors.message({"reason": "insv_unsupported"})).contains("ffskyteam@gmail.com"), "An unknown two-lens file says where a sample can be sent")
+	check(I18n.t(Errors.message({"reason": "spatial_unsupported"})).contains("ffskyteam@gmail.com") and Errors.report_category({"reason": "spatial_unsupported"}) == "playback", "JJC3U5QS: a spatial video without marked eyes asks for a sample")
+	var no_address := Errors.clean({"reason": "cloud_no_address", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 502,
+		"cloud": {"provider": "115_open", "step": "link", "error": "no_url", "link_shape": "entries=1 own=yes url=empty size=same name=yes"}})
+	check(I18n.t(Errors.message(no_address)).begins_with("网盘没有给出") and Errors.report_category(no_address) == "files_network", "FZK358S4: a drive that gave no address is named: " + I18n.t(Errors.message(no_address)))
+	check(no_address.cloud.link_shape == "entries=1 own=yes url=empty size=same name=yes", "What its answer looked like reaches the report: " + str(no_address.cloud))
 	check(I18n.t(Errors.message(busy)).begins_with("网盘下载服务器的同时连接数已满"), "The connection limit is translated: " + I18n.t(Errors.message(busy)))
 	check(Errors.report_category(busy) == "files_network", "The connection limit files under files and network")
 	check(busy.cloud.provider_connections == "3-2" and busy.cloud.other_reads == 0 and busy.cloud.since_read_ms == 4200,

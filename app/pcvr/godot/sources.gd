@@ -327,6 +327,7 @@ static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 	var storage = ClassDB.instantiate("PcvrStorage")
 	var folder := DirAccess.open(root)
 	if not folder or folder.list_dir_begin() != OK: return ERROR
+	var dates: Dictionary = storage.folder_dates(root) if storage.has_method("folder_dates") else {}
 	var name := folder.get_next()
 	while not name.is_empty():
 		var relative := name if path.is_empty() else path + "/" + name
@@ -334,6 +335,7 @@ static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 		if row.is_empty() and not subtitle and DiscTitles.folder_index(name):
 			row = {"id":relative,"title":name,"container":false,"kind":"video","uri":"smb://"+a.id+"/"+relative}
 		if not row.is_empty():
+			if row.container or subtitle: row.modified = int(dates.get(name,-1))
 			if row.container and not subtitle:
 				if name.to_upper()=="BDMV" and FileAccess.file_exists(root.path_join(name).path_join("index.bdmv")): row.disc_uri = "smb://"+a.id+"/"+relative
 				row.delete_uri = "smb://" + a.id + "/" + relative

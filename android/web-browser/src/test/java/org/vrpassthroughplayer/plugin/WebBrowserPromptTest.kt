@@ -31,4 +31,20 @@ class WebBrowserPromptTest {
         val list = WebBrowserPrompt.items((0 until 2000).map { option("$it", "item $it") })
         assertEquals(WebBrowserPrompt.MAX_ITEMS, list.length())
     }
+
+    @Test fun aHeadsetQuestionIsAnsweredOnce() {
+        val answers = mutableListOf<Boolean>()
+        val asked = WebBrowserPrompt.webVr("3d.example.com") { answers.add(it) }
+        assertEquals("web_vr", asked.json.getString("kind"))
+        assertTrue(asked.answer(JSONObject().put("response", "confirm")))
+        asked.dismiss() // the page left before the panel closed
+        assertEquals(listOf(true), answers)
+        WebBrowserPrompt.webVr("3d.example.com") { answers.add(it) }.dismiss()
+        assertEquals(listOf(true, false), answers)
+    }
+
+    @Test fun webVrNeedsGeckoWithoutItsGpuProcess() {
+        for (line in listOf("dom.vr.webxr.enabled: true", "layers.gpu-process.enabled: false", "webgl.allow-in-parent: true"))
+            assertTrue(line, WebVrNative.CONFIG.contains("  $line\n"))
+    }
 }

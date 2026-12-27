@@ -23,10 +23,12 @@ internal class PcGamepad(
         private const val LT = 0x10000
         private const val RT = 0x20000
 
+        // A keyboard may also claim a joystick and a mouse. Pointer capture renames that mouse source.
         fun eligible(external: Boolean, virtual: Boolean, sources: Int): Boolean {
             fun has(source: Int) = sources and source == source
             return external && !virtual && (has(InputDevice.SOURCE_GAMEPAD) ||
-                (has(InputDevice.SOURCE_JOYSTICK) && !has(InputDevice.SOURCE_MOUSE)))
+                (has(InputDevice.SOURCE_JOYSTICK) && !has(InputDevice.SOURCE_MOUSE) &&
+                    !has(InputDevice.SOURCE_MOUSE_RELATIVE)))
         }
 
         // The low 16 bits follow the controller flags in Limelight.h.

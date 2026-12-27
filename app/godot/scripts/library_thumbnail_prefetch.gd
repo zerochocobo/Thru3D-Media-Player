@@ -1,22 +1,33 @@
 extends RefCounted
-## Schedules one preview for the settled, visible storage view. Navigation never waits on a job.
+## Previews for the settled storage view: the visible page, then the next one, a few at a time.
+## Navigation never waits on a job, and turning a page does not undo a picture already on its way.
 const Cache := preload("res://scripts/thumbnail_cache.gd")
 const Artwork := preload("res://scripts/library_directory_artwork.gd")
 const MediaUri := preload("res://scripts/media_uri.gd")
 const References := preload("res://scripts/thumbnail_references.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
-const LIMITS := [10, 20, 50, 100, 200]
-const DEFAULT_LIMIT := 20
+## A cap of twenty per folder, once the default, ended on the second page (2026-12-27).
+const UNLIMITED := 0
+const LIMITS := [10, 20, 50, 100, UNLIMITED]
+const DEFAULT_LIMIT := UNLIMITED
 const FILE_SETTLE := 400
 const FOLDER_SETTLE := 1000
 const INDICATOR_DELAY := 300
 const MEMORY_PEAK := 32 * 1024 * 1024
 const VIDEO_MEMORY_PEAK := 64 * 1024 * 1024
-const NETWORK_START_INTERVAL_MS := 1500
-const NETWORK_PER_MINUTE := 8
+## Pictures read at the same time. A source that answers slowly, fails or costs the headset its usual
+## frames goes back to one, and gets the others again after a run of quick ones. Frames never stop it:
+## the user wants low-end headsets to get their previews too.
+const LANES := {"local": 3, "smb": 2, "dlna": 2, "cloud": 1}
+const QUICK_MS := 1000
+const SLOW_MS := 1500
+const QUICK_RUN := 4
+const RETREAT_MS := 1500
+const CLOUD_START_INTERVAL_MS := 1500
+const CLOUD_PER_MINUTE := 8
+const HOST_FULL_MS := 5000
 const BACKOFF_SCOPES := 64
-const FRAME_RECOVERY_MS := 750
 const FILE_FAILURE_POLICY := 2
 const FILE_NEGATIVE_SECONDS := 86400
 const FOLDER_NEGATIVE_SECONDS := 600
@@ -32,55 +43,77 @@ var used := 0
 var _visit := ""
 var _visit_id := 0
 var _attempted := {}
-var _frame_retries := {}
-var _recover_at := 0
 var _refresh_scope := ""
 var _refresh_candidates := {}
 var _refreshed := {}
-var _folder_jobs := 0
 var _view := ""
 var _view_at := 0
-var _view_folders := 0
-var _native_id := -1
-var _native_host: Object
-var _job: Dictionary = {}
-var _poll_at := 0
-var _reading_at := -1
-var _cancelled := false
+## The view whose next page has nothing left to read.
+var _ahead_done := []
+var _jobs: Array[Job] = []
+var _serial := 0
+## Jobs the platform accepted when it last refused one more: the PC reads one at a time.
+var _host_lanes := 0
+var _host_full_at := -HOST_FULL_MS
 var _backoff_by_scope := {}
-var _writer := -1
-var _stage_path := ""
-var _private_image: Image
-var _encoded_size := 0
+var _pace_by_endpoint := {}
 var _disposed := false
 var _writer_lock := Mutex.new()
-var _network_last_start := -NETWORK_START_INTERVAL_MS
-var _network_starts := {}
+var _cloud_last_start := -CLOUD_START_INTERVAL_MS
+var _cloud_starts := {}
 var _diagnostic_status := {}
 var _diagnostic_recent: Array[Dictionary] = []
+var _diagnostic_totals := {}
 var _diagnostic_admission := {}
+
+class Job extends RefCounted:
+	var id := -1
+	var serial := 0
+	var host: Object
+	var item: Dictionary
+	var visit := 0
+	var scope := ""
+	var source := ""
+	var endpoint := ""
+	var cache_generation := 0
+	var sample_limit := 0
+	var started := 0
+	var poll_at := 0
+	var reading_at := -1
+	var ahead := false
+	var retry := ""
+	var cancelled := false
+	var cancel_reason := ""
+	var child: Dictionary
+	var result: Dictionary
+	var memory_only := false
+	var writer := -1
+	var stage_path := ""
+	var private_image: Image
+	var encoded_size := 0
 
 func _init(host: Node) -> void:
 	menu = host
 	budget.frame_cadence_only = true
 
 static func normalized_limit(value: Variant) -> int:
-	var requested := clampi(int(value), LIMITS.front(), LIMITS.back())
+	var requested := int(value)
+	if requested <= 0: return UNLIMITED
 	for choice in LIMITS:
 		if requested <= choice: return int(choice)
-	return DEFAULT_LIMIT
+	return UNLIMITED # 200, the largest there used to be, asked for everything too
 
 func configure(wanted: bool, count: int, smb_wanted: bool = true, dlna_wanted: bool = true, protect_frames: bool = true) -> void:
 	var next := normalized_limit(count)
-	if next < limit: cancel()
+	if next != UNLIMITED and (limit == UNLIMITED or next < limit): cancel()
 	enabled = wanted
 	smb_enabled = smb_wanted
 	dlna_enabled = dlna_wanted
 	if budget.protect_preview_frames != protect_frames:
 		budget.stop()
 		budget.protect_preview_frames = protect_frames
-		_recover_at = 0
 	limit = next
+	_ahead_done = []
 	if not _source_enabled(): cancel()
 
 func _source_enabled() -> bool:
@@ -99,12 +132,9 @@ func tick(delta: float) -> void:
 		_visit_id += 1
 		used = 0
 		_attempted.clear()
-		_frame_retries.clear()
-		_recover_at = 0
 		_refresh_candidates.clear()
 		_refreshed.clear()
 		if _refresh_scope != folder: _refresh_scope = ""
-		_folder_jobs = 0
 		_view = ""
 	var block := "scope_unavailable" if folder.is_empty() else _blocked_reason()
 	var allowed := block.is_empty()
@@ -114,92 +144,172 @@ func tick(delta: float) -> void:
 	if signature != _view:
 		_view = signature
 		_view_at = now
-		_view_folders = 0
-		cancel("viewport_changed")
-	var network: bool = menu.section in [menu.Section.SMB, menu.Section.DLNA, menu.Section.CLOUD]
-	var work_allowed := allowed and (used < limit or not _job.is_empty())
-	budget.preview_job_active = not _job.is_empty()
-	budget.tick(menu, delta, work_allowed)
-	var frame_pressure: bool = budget.reason in ["frame_budget", "frame_stall"]
+	budget.preview_job_active = not _jobs.is_empty()
+	budget.tick(menu, delta, allowed and (_room() > 0 or not _jobs.is_empty()))
+	if block == "interacting":
+		# The readers run on; what they bring waits until the list stands still.
+		_note_status(block)
+		return
 	if not allowed:
 		cancel(block)
-	elif not _job.is_empty():
-		if not budget.can_continue(_memory_peak(_job.item)):
-			cancel("resource_budget")
-	_drain(choices, now, frame_pressure)
-	if not allowed: _note_status(block); return
-	if not _job.is_empty(): _note_status("active"); return
-	if used >= limit: _note_status("folder_limit"); return
+	elif not _jobs.is_empty():
+		var peak := 0
+		for job in _jobs: peak = maxi(peak, _memory_peak(job.item))
+		if not budget.can_continue(peak): cancel("resource_budget")
+	_drain(now)
+	_show_reading(choices, now)
+	if allowed: _start_next(choices, folder, now)
+	else: _note_status(block)
+
+## At most one start per frame.
+func _start_next(choices: Array, folder: String, now: int) -> void:
+	if _room() <= 0: _note_idle("folder_limit"); return
 	var backoff: Dictionary = _backoff_by_scope.get(folder, {})
-	if now < int(backoff.get("worker_until", 0)): _note_status("worker_busy"); return
-	if now < _recover_at: _note_status("frame_recovery"); return
-	if now - _view_at < FILE_SETTLE: _note_status("settling"); return
-	if Cache.reading(): _note_status("cache_reading"); return
-	if not budget.can_start(MEMORY_PEAK):
-		_note_status(budget.reason if budget.reason != "ready" else "memory_limit")
+	if now < int(backoff.get("worker_until", 0)): _note_idle("worker_busy"); return
+	if now - _view_at < FILE_SETTLE: _note_idle("settling"); return
+	if _jobs.is_empty() and Cache.reading(): _note_idle("cache_reading"); return
+	var peak := 0
+	for job in _jobs: peak += _memory_peak(job.item)
+	if not budget.can_start(peak + MEMORY_PEAK):
+		_note_idle("memory_limit" if budget.reason in ["ready", "frame_budget"] else budget.reason)
 		return
 	if _refresh_scope == folder:
-		if menu.directory_artwork.busy(): _note_status("fingerprint_check"); return
+		if menu.directory_artwork.busy(): _note_idle("fingerprint_check"); return
 		for item in choices:
 			if item.kind != "folder" and not _refreshed.has(item.ticket) and _eligibility(item) != "cached":
 				_refresh_candidates[item.ticket] = true
 		_refresh_scope = ""
 	var cooling := now < int(backoff.get("until", 0))
 	if cooling and (_refresh_candidates.is_empty() or backoff.get("probe_used", false)):
-		_note_status("backoff")
+		_note_idle("backoff")
 		return
-	var host: String = menu._smb_server if menu.section == menu.Section.SMB else menu._dlna_server
-	if menu.section == menu.Section.CLOUD: host = menu._cloud_path().get_slice("/", 1)
-	var endpoint := str([menu.section, host])
-	var starts: Array = []
-	if network:
-		if now - _network_last_start < NETWORK_START_INTERVAL_MS: _note_status("network_spacing"); return
-		starts = _network_starts.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
-		if starts.size() >= NETWORK_PER_MINUTE: _note_status("network_limit"); return
-	var videos: Array[String] = []
-	var memory_limited := false
-	var negative_cached := false
+	var source := _source_name()
+	var endpoint := _endpoint()
+	if _frames_short(): _retreat(endpoint, source, 0)
+	if free_lanes() <= 0: return
+	if source == "cloud":
+		if now - _cloud_last_start < CLOUD_START_INTERVAL_MS: _note_idle("network_spacing"); return
+		var starts: Array = _cloud_starts.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
+		if starts.size() >= CLOUD_PER_MINUTE: _note_idle("network_limit"); return
+	if now < int(_pace(endpoint, source).next) and (source != "cloud" or _frames_short()):
+		_note_idle("frame_budget" if _frames_short() else "network_spacing")
+		return
+	var refused := {}
+	var next := _pick(choices, cooling, peak, refused)
+	if not next.is_empty():
+		_start(next, choices, 0, endpoint)
+		if cooling and not _jobs.is_empty(): backoff.probe_used = true
+		return
+	if cooling: _note_idle("backoff"); return
+	if menu.section != menu.Section.CLOUD:
+		next = _pick_folder(choices, peak, refused)
+		if not next.is_empty():
+			if now - _view_at >= FOLDER_SETTLE: _start(next, choices, _samples(source), endpoint)
+			return
+		var here := [_visit_id, menu.rows.size(), _view]
+		if _ahead_done != here:
+			var ahead := _ahead_choices()
+			next = _pick(ahead, false, peak, refused)
+			var samples := 0
+			if next.is_empty():
+				next = _pick_folder(ahead, peak, refused)
+				samples = _samples(source)
+			if not next.is_empty():
+				_start(next, ahead, samples, endpoint, true)
+				return
+			if not refused.has("memory_limit"): _ahead_done = here
+	_note_idle("memory_limit" if refused.has("memory_limit") else ("negative_cache" if refused.has("negative_cache") else "no_eligible_visible"))
+
+func _pick(choices: Array, manual_only: bool, active_peak: int, refused: Dictionary) -> Dictionary:
 	var next := {}
-	for item in choices:
-		if item.kind == "video": videos.append(str(item.name))
 	for item in choices:
 		if item.kind == "folder": continue
 		var manual := _refresh_candidates.has(item.ticket)
-		if cooling and not manual: continue
+		if (manual_only and not manual) or _reading(item): continue
 		var eligibility := _eligibility(item)
 		if eligibility != "eligible":
-			if eligibility == "negative_cache": negative_cached = true
+			refused[eligibility] = true
 			continue
-		if not budget.can_start(_memory_peak(item)):
-			memory_limited = true
+		if not budget.can_start(active_peak + _memory_peak(item)):
+			refused["memory_limit"] = true
 			continue
 		if next.is_empty() or manual: next = item
 		if manual: break
-	if not next.is_empty():
-		_start(next, videos, 0)
-		if cooling and not _job.is_empty(): backoff.probe_used = true
-		if network: _record_network_start(endpoint, starts, now)
-		return
-	if cooling: _note_status("backoff"); return
-	var idle_reason := "memory_limit" if memory_limited else ("negative_cache" if negative_cached else "no_eligible_visible")
-	_note_status(idle_reason)
-	if menu.section in [menu.Section.SMB, menu.Section.CLOUD]: return
-	if now - _view_at < FOLDER_SETTLE or limit - used < 2: return
-	var folder_limit := _folder_jobs >= (1 if network else 4) or _view_folders >= 2
-	for item in choices:
-		if item.kind != "folder" or _eligibility(item) != "eligible" or not budget.can_start(_memory_peak(item)): continue
-		if folder_limit and not _frame_retries.get(item.ticket, false): continue
-		_start(item, [], mini(8 if network else 32, limit - used - 1))
-		if network: _record_network_start(endpoint, starts, now)
-		return
+	return next
 
-func _record_network_start(endpoint: String, starts: Array, now: int) -> void:
-	if _job.is_empty(): return
-	_network_last_start = now
-	starts.append(now)
-	_network_starts.erase(endpoint)
-	_network_starts[endpoint] = starts
-	if _network_starts.size() > 32: _network_starts.erase(_network_starts.keys().front())
+func _pick_folder(choices: Array, active_peak: int, refused: Dictionary) -> Dictionary:
+	if menu.section == menu.Section.SMB or _room() < 2: return {}
+	for item in choices:
+		if item.kind != "folder" or _reading(item) or _eligibility(item) != "eligible": continue
+		if budget.can_start(active_peak + _memory_peak(item)): return item
+		refused["memory_limit"] = true
+	return {}
+
+func _samples(source: String) -> int:
+	return mini(32 if source == "local" else 8, _room() - 1)
+
+func _reading(item: Dictionary) -> bool:
+	return _jobs.any(func(job): return job.item.ticket == item.ticket)
+
+## What this visit may still check. Folder samples count from the moment they are allowed.
+func _room() -> int:
+	if limit == UNLIMITED: return 1 << 30
+	var left := limit - used
+	for job in _jobs: left -= job.sample_limit
+	return left
+
+## Readers this source may still start. DLNA's declared covers come from the same server and share them.
+func free_lanes() -> int:
+	var source := _source_name()
+	if source.is_empty(): return 0
+	var running := 0
+	for job in _jobs: running += int(not job.cancelled)
+	if source == "dlna": running += menu._folder_covers._active.size()
+	var lanes: int = _pace(_endpoint(), source).lanes
+	if Time.get_ticks_msec() - _host_full_at < HOST_FULL_MS: lanes = mini(lanes, _host_lanes)
+	return lanes - running if _jobs.size() < LANES.local else 0
+
+func _endpoint() -> String:
+	match menu.section:
+		menu.Section.SMB: return str([menu.section, menu._smb_server])
+		menu.Section.DLNA: return str([menu.section, menu._dlna_server])
+		menu.Section.CLOUD: return str([menu.section, menu._cloud_path().get_slice("/", 1)])
+	return "local"
+
+func _pace(endpoint: String, source: String) -> Dictionary:
+	if not _pace_by_endpoint.has(endpoint):
+		if _pace_by_endpoint.size() >= 32: _pace_by_endpoint.erase(_pace_by_endpoint.keys().front())
+		_pace_by_endpoint[endpoint] = {"lanes": LANES[source], "quick": 0, "next": 0}
+	return _pace_by_endpoint[endpoint]
+
+func _retreat(endpoint: String, source: String, pause: int) -> void:
+	var pace := _pace(endpoint, source)
+	pace.lanes = 1
+	pace.quick = 0
+	if pause > 0: pace.next = maxi(int(pace.next), Time.get_ticks_msec() + pause)
+
+func _frames_short() -> bool:
+	return budget.reason == "frame_budget"
+
+## A picture, or a clear answer that there is none. While the frames are short, the reader rests as long
+## as it worked.
+func _answered(endpoint: String, source: String, elapsed: int) -> void:
+	var pace := _pace(endpoint, source)
+	if _frames_short(): _retreat(endpoint, source, mini(elapsed, RETREAT_MS))
+	elif elapsed >= SLOW_MS and source != "local": _retreat(endpoint, source, 0)
+	elif elapsed < QUICK_MS and int(pace.lanes) < int(LANES[source]):
+		pace.quick = int(pace.quick) + 1
+		if pace.quick >= QUICK_RUN:
+			pace.lanes = int(pace.lanes) + 1
+			pace.quick = 0
+
+## The declared covers of a DLNA server use the same pace.
+func server_pause() -> bool:
+	return Time.get_ticks_msec() < int(_pace(_endpoint(), "dlna").next)
+
+func server_answered(ok: bool, elapsed: int) -> void:
+	if ok: _answered(_endpoint(), "dlna", elapsed)
+	else: _retreat(_endpoint(), "dlna", RETREAT_MS)
 
 func _current_folder() -> String:
 	if menu.section in [menu.Section.SMB, menu.Section.DLNA, menu.Section.CLOUD]: return menu._artwork_scope()
@@ -228,7 +338,7 @@ func _blocked_reason() -> String:
 			return "directory_loading"
 		if menu.film_picker_mode or menu.scene_picker_mode: return "view_inactive"
 	if pending.has("local") or pending.has("smb_browse") or pending.has("dlna_browse"): return "directory_loading"
-	if not menu._covers.is_empty() or not menu._folder_covers._active.is_empty(): return "declared_cover_active"
+	if not menu._covers.is_empty(): return "declared_cover_active"
 	if not Methods.supports(menu.platform, "local_thumbnail_request"): return "bridge_unavailable"
 	if may_run.is_valid() and not bool(may_run.call()): return "foreground_busy"
 	return ""
@@ -256,9 +366,19 @@ func _visible_choices() -> Array:
 		var cover: Dictionary = menu.directory_artwork.cloud_cover(_visit)
 		return [] if cover.is_empty() else [cover]
 	var first: int = menu._visible_line() * menu._cols()
-	var last := mini(menu.rows.size(), first + int(menu._lines() * menu._cols()))
+	return _choices(first, first + int(menu._lines() * menu._cols()))
+
+func ahead_rows() -> Array:
+	var last: int = (menu._visible_line() + menu._lines()) * menu._cols()
+	return menu.rows.slice(last, last + menu._lines() * menu._cols())
+
+func _ahead_choices() -> Array:
+	var last: int = (menu._visible_line() + menu._lines()) * menu._cols()
+	return _choices(last, last + int(menu._lines() * menu._cols()))
+
+func _choices(first: int, last: int) -> Array:
 	var result := []
-	for index in range(first, last):
+	for index in range(first, mini(menu.rows.size(), last)):
 		var row: Dictionary = menu.rows[index]
 		if row.has("folder_thumb_scope"):
 			var child := str(row.folder_thumb_scope)
@@ -293,7 +413,6 @@ func _eligibility(item: Dictionary) -> String:
 		if Cache.has_digest(str(cover.get("picture", "")), true): return "cached"
 	elif Cache.has(item.uri): return "cached"
 	if _refresh_candidates.has(item.ticket): return "eligible"
-	if _frame_retries.get(item.ticket, false): return "eligible"
 	if _attempted.has(item.ticket): return "attempted"
 	var prior := References.fingerprint(_visit, item.identity)
 	var eligible: bool = (prior.get("version") != str(item.version).sha1_text()
@@ -306,113 +425,132 @@ func _eligibility(item: Dictionary) -> String:
 func refreshed(scope: String) -> void:
 	if not scope.is_empty() and scope == _current_folder():
 		_refresh_scope = scope
+		_ahead_done = []
 
-func _start(item: Dictionary, videos: Array, samples: int) -> void:
+func _start(item: Dictionary, page: Array, samples: int, endpoint: String, ahead := false) -> void:
+	var names: Array[String] = []
+	if item.kind != "folder" and menu.section == menu.Section.LOCAL:
+		for other in page:
+			if other.kind == item.kind: names.append(str(other.name))
 	var request := {"uri": item.uri, "kind": item.kind, "visit": _visit_id,
-		"sample_limit": samples, "videos": videos, "size": item.get("size", -1),
+		"sample_limit": samples, "names": names, "size": item.get("size", -1),
 		"resource": item.get("resource", ""), "sidecar": item.get("sidecar", ""),
 		"sidecar_size": item.get("sidecar_size", -1), "whole": Cache.whole}
 	if item.has("cloud_id"):
 		request.cloud_id = item.cloud_id
 		request.modified = item.modified
+	var now := Time.get_ticks_msec()
 	var id: int = menu.platform.local_thumbnail_request(JSON.stringify(request))
 	if id <= 0:
-		_note_status("worker_busy")
-		_backoff_for_visit().worker_until = Time.get_ticks_msec() + 300
+		if _jobs.is_empty():
+			_note_status("worker_busy")
+			_backoff_for_visit().worker_until = now + 300
+		else:
+			_host_lanes = _jobs.size()
+			_host_full_at = now
 		return
-	_native_id = id
-	_native_host = menu.platform
-	_job = {"item": item, "visit": _visit_id, "scope": _visit, "cache_generation": Cache.generation,
-		"sample_limit": samples, "started": Time.get_ticks_msec(), "source": _source_name()}
+	var job := Job.new()
+	_serial += 1
+	job.id = id
+	job.serial = _serial
+	job.host = menu.platform
+	job.item = item
+	job.visit = _visit_id
+	job.scope = _visit
+	job.source = _source_name()
+	job.endpoint = endpoint
+	job.cache_generation = Cache.generation
+	job.sample_limit = samples
+	job.started = now
+	job.ahead = ahead
+	_jobs.append(job)
 	_attempted[item.ticket] = true
-	var frame_retry := bool(_frame_retries.get(item.ticket, false))
-	if frame_retry: _frame_retries[item.ticket] = false
 	if _refresh_candidates.erase(item.ticket):
 		_refreshed[item.ticket] = true
-		_job.retry = "manual_refresh"
-	elif frame_retry: _job.retry = "frame_recovery"
+		job.retry = "manual_refresh"
 	used += 1
-	if samples > 0 and not frame_retry:
-		_folder_jobs += 1
-		_view_folders += 1
-	_cancelled = false
-	_reading_at = -1
-	_poll_at = 0
+	if job.source == "cloud":
+		_cloud_last_start = now
+		var starts: Array = _cloud_starts.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
+		starts.append(now)
+		_cloud_starts.erase(endpoint)
+		_cloud_starts[endpoint] = starts
+		if _cloud_starts.size() > 32: _cloud_starts.erase(_cloud_starts.keys().front())
 	_note_status("active")
 
-func _drain(choices: Array, now: int, frame_pressure: bool) -> void:
-	if _job.is_empty(): return
-	var current := (not _cancelled and int(_job.cache_generation) == Cache.generation and _visit_id == int(_job.visit)
-		and choices.any(func(item): return item.ticket == _job.item.ticket))
-	if not current: cancel("stale_result")
-	if _writer >= 0:
-		if WorkerThreadPool.is_task_completed(_writer) and (not current or not _job.memory_only or Cache.can_upload()):
-			_finish_write(current)
-		return
-	if not is_instance_valid(_native_host):
-		_record_finished("bridge_lost")
-		_reset_job()
-		return
-	if now < _poll_at: return
-	_poll_at = now + 50
-	var parsed: Variant = JSON.parse_string(str(_native_host.local_thumbnail_state(_native_id)))
+func _drain(now: int) -> void:
+	var wrote := false
+	for job in _jobs.duplicate():
+		if job.writer >= 0:
+			# One new picture a frame.
+			if wrote or not WorkerThreadPool.is_task_completed(job.writer): continue
+			var current := _current(job)
+			if current and job.memory_only and not Cache.can_upload(): continue
+			_finish_write(job, current)
+			wrote = true
+		elif not is_instance_valid(job.host):
+			_record_finished(job, "bridge_lost")
+			_jobs.erase(job)
+		elif now >= job.poll_at: _poll(job, now)
+
+func _current(job: Job) -> bool:
+	return not job.cancelled and job.cache_generation == Cache.generation and _visit_id == job.visit
+
+func _poll(job: Job, now: int) -> void:
+	job.poll_at = now + 50
+	var current := _current(job)
+	if not current: _cancel(job, "stale_result")
+	var parsed: Variant = JSON.parse_string(str(job.host.local_thumbnail_state(job.id)))
 	if not parsed is Dictionary: return
 	var state := str(parsed.get("state", "gone"))
 	if state in ["queued", "reading", "cancelling"]:
-		if current and frame_pressure and state != "cancelling":
-			cancel("frame_budget")
-			return
-		if state == "reading" and current:
-			if _reading_at < 0: _reading_at = now
-			menu._set_thumbnail_reading(now - _reading_at >= INDICATOR_DELAY)
-		else:
-			menu._set_thumbnail_reading(false)
-		if now - int(_job.started) > 2800 and not _cancelled:
-			_temporary()
-			cancel("ui_deadline")
+		if state == "reading" and job.reading_at < 0: job.reading_at = now
+		if now - job.started > 2800 and not job.cancelled:
+			_temporary(job)
+			_cancel(job, "ui_deadline")
 		return
-	if _visit_id == int(_job.visit):
-		used += clampi(int(parsed.get("sampled", 0)), 0, int(_job.sample_limit))
-	var data: PackedByteArray = _native_host.local_thumbnail_take(_native_id)
-	_native_id = -1
-	menu._set_thumbnail_reading(false)
-	if current and state == "ready" and not data.is_empty() and _matches_result(parsed):
-		_backoff_by_scope.erase(_job.scope)
+	if _visit_id == job.visit:
+		used += clampi(int(parsed.get("sampled", 0)), 0, job.sample_limit)
+	var data: PackedByteArray = job.host.local_thumbnail_take(job.id)
+	job.id = -1
+	if current and state in ["ready", "missing"]: _answered(job.endpoint, job.source, now - job.started)
+	if current and state == "ready" and not data.is_empty() and _matches_result(job.item, parsed):
+		_backoff_by_scope.erase(job.scope)
 		# The file's size and rate, learned on the way to its picture, for the list rows.
-		if _job.item.kind != "folder" and parsed.get("facts") is Dictionary:
+		if job.item.kind != "folder" and parsed.get("facts") is Dictionary:
 			var facts: Dictionary = parsed.facts.duplicate()
 			facts.size = int(parsed.get("size", -1)); facts.modified = int(parsed.get("modified", -1))
 			Cache.Facts.remember(str(parsed.uri), facts)
-		if _job.item.kind == "folder" and str(_job.item.uri).begins_with("dlna://"):
+		if job.item.kind == "folder" and str(job.item.uri).begins_with("dlna://"):
 			var child := Artwork.descriptor({"type": "dlna", "server_id": menu._dlna_server}, parsed.entry)
 			parsed.uri = child.uri
-			_job.child = child
+			job.child = child
 		var key := str(parsed.uri)
-		_job.result = parsed.duplicate()
-		_job.memory_only = not Privacy.cache_allowed(key)
-		_encoded_size = data.size()
-		_writer = WorkerThreadPool.add_task(_stage.bind(key, data, not _job.memory_only))
+		job.result = parsed.duplicate()
+		job.memory_only = not Privacy.cache_allowed(key)
+		job.encoded_size = data.size()
+		job.writer = WorkerThreadPool.add_task(_stage.bind(job, key, data))
 		return
 	if current and state == "missing":
-		var item: Dictionary = _job.item
+		var item := job.item
 		var expiry := int(Time.get_unix_time_from_system()) + (FOLDER_NEGATIVE_SECONDS if item.kind == "folder" else FILE_NEGATIVE_SECONDS)
-		References.remember_fingerprint(_job.scope, item.identity, item.uri, item.version, "", expiry, 0,
+		References.remember_fingerprint(job.scope, item.identity, item.uri, item.version, "", expiry, 0,
 			FILE_FAILURE_POLICY if item.kind != "folder" else 0)
 	elif current and state in ["temporary", "cancelled"]:
-		_temporary()
-	if (_job.get("cancel_reason") == "frame_budget" and int(_job.cache_generation) == Cache.generation
-			and _visit_id == int(_job.visit)):
-		var item: Dictionary = _job.item
-		_recover_at = now + FRAME_RECOVERY_MS
-		if not _frame_retries.has(item.ticket): _frame_retries[item.ticket] = true
+		_temporary(job)
 	var outcome := state
 	if not current: outcome = "discarded"
 	elif state == "ready": outcome = "result_rejected"
-	_record_finished(outcome, parsed)
-	_reset_job()
+	_record_finished(job, outcome, parsed)
+	_jobs.erase(job)
 
-func _matches_result(result: Dictionary) -> bool:
-	var item: Dictionary = _job.item
+## The icon speaks for the page in view, not for the next one.
+func _show_reading(choices: Array, now: int) -> void:
+	menu._set_thumbnail_reading(_jobs.any(func(job): return (not job.cancelled and job.writer < 0
+		and job.reading_at >= 0 and now - job.reading_at >= INDICATOR_DELAY
+		and choices.any(func(item): return item.ticket == job.item.ticket))))
+
+func _matches_result(item: Dictionary, result: Dictionary) -> bool:
 	var uri := str(result.get("uri", ""))
 	if item.kind == "folder":
 		if str(item.uri).begins_with("dlna://"):
@@ -424,49 +562,47 @@ func _matches_result(result: Dictionary) -> bool:
 	return (uri == item.uri and (item.get("size", -1) < 0 or int(result.get("size", -1)) == item.size)
 		and (item.get("modified", -1) < 0 or int(result.get("modified", -1)) == item.modified))
 
-func _stage(key: String, bytes: PackedByteArray, disk: bool) -> void:
-	if disk:
-		var path := Cache.stage_prefetch(key, bytes)
-		_writer_lock.lock()
-		var discard := _disposed
-		if not discard: _stage_path = path
-		_writer_lock.unlock()
-		if discard and not path.is_empty(): DirAccess.remove_absolute(path)
-	else:
+func _stage(job: Job, key: String, bytes: PackedByteArray) -> void:
+	if job.memory_only:
 		var image := Image.new()
-		if image.load_jpg_from_buffer(bytes) == OK: _private_image = image
+		if image.load_jpg_from_buffer(bytes) == OK: job.private_image = image
+		return
+	var path := Cache.stage_prefetch(key, bytes)
+	_writer_lock.lock()
+	var discard := _disposed
+	if not discard: job.stage_path = path
+	_writer_lock.unlock()
+	if discard and not path.is_empty(): DirAccess.remove_absolute(path)
 
-func _finish_write(current: bool) -> void:
-	WorkerThreadPool.wait_for_task_completion(_writer)
-	_writer = -1
-	var key := str(_job.result.uri)
+func _finish_write(job: Job, current: bool) -> void:
+	WorkerThreadPool.wait_for_task_completion(job.writer)
+	job.writer = -1
+	var key := str(job.result.uri)
 	var stored := false
 	if current:
-		if not _stage_path.is_empty():
-			stored = Cache.commit_prefetch(key, _stage_path, _encoded_size, _job.cache_generation)
-		elif _private_image:
-			stored = Cache.store_transient(key, _private_image, true)
-	elif not _stage_path.is_empty():
-		DirAccess.remove_absolute(_stage_path)
+		if not job.stage_path.is_empty():
+			stored = Cache.commit_prefetch(key, job.stage_path, job.encoded_size, job.cache_generation)
+		elif job.private_image:
+			stored = Cache.store_transient(key, job.private_image, true)
+	elif not job.stage_path.is_empty():
+		DirAccess.remove_absolute(job.stage_path)
 	if stored:
-		var item: Dictionary = _job.item
+		var item := job.item
 		if item.kind == "folder":
-			var child: Dictionary = _job.get("child", {})
+			var child := job.child
 			if child.is_empty():
 				var path := MediaUri.decode_path(key.trim_prefix("file://"))
 				child = Artwork.descriptor({"type": "local"}, {"uri": key, "id": path, "title": path.get_file(),
-					"kind": "image", "size": int(_job.result.size), "modified": int(_job.result.modified)})
+					"kind": "image", "size": int(job.result.size), "modified": int(job.result.modified)})
 			menu.directory_artwork.remember(item.folder, child)
-			if not _stage_path.is_empty(): menu._update_thumbnail_buttons()
+			if not job.stage_path.is_empty(): menu._update_thumbnail_buttons()
 		else:
-			References.remember_fingerprint(_job.scope, item.identity, key, item.version, key, 0, 0, 0, int(item.get("smb_size", -1)))
-			if item.kind == "image": menu.directory_artwork.remember(_job.scope, item)
-		if _stage_path.is_empty(): menu._update_thumbnail_buttons()
+			References.remember_fingerprint(job.scope, item.identity, key, item.version, key, 0, 0, 0, int(item.get("smb_size", -1)))
+			if item.kind == "image": menu.directory_artwork.remember(job.scope, item)
+		if job.stage_path.is_empty(): menu._update_thumbnail_buttons()
 		else: Cache.texture(key)
-	_record_finished("stored" if stored else ("cache_failed" if current else "discarded"), _job.result)
-	_stage_path = ""
-	_private_image = null
-	_reset_job()
+	_record_finished(job, "stored" if stored else ("cache_failed" if current else "discarded"), job.result)
+	_jobs.erase(job)
 
 func _source_name() -> String:
 	match menu.section:
@@ -479,6 +615,10 @@ func _source_name() -> String:
 static func _diagnostics_allowed() -> bool:
 	return Privacy.mode == Privacy.ALL
 
+## Why nothing more is started; with readers at work the source is simply active.
+func _note_idle(status: String) -> void:
+	if _jobs.is_empty(): _note_status(status)
+
 func _note_status(status: String) -> void:
 	if not _diagnostics_allowed() or not menu.visible: return
 	var source := _source_name()
@@ -488,14 +628,17 @@ func _note_status(status: String) -> void:
 	_diagnostic_status[source] = {"status": status, "used": used}
 	if not budget.policy.is_empty(): _diagnostic_admission = budget.report()
 
-func _record_finished(outcome: String, report: Dictionary = {}) -> void:
+func _record_finished(job: Job, outcome: String, report: Dictionary = {}) -> void:
 	if not _diagnostics_allowed(): return
-	var event := {"source": _job.source, "kind": _job.item.kind, "outcome": outcome,
-		"elapsed_ms": Time.get_ticks_msec() - int(_job.started), "sampled": int(report.get("sampled", 0))}
-	if _job.has("cancel_reason"): event["cancel_reason"] = _job.cancel_reason
-	if _job.has("retry"): event["retry"] = _job.retry
+	var event := {"source": job.source, "kind": job.item.kind, "outcome": outcome,
+		"elapsed_ms": Time.get_ticks_msec() - job.started, "sampled": int(report.get("sampled", 0)), "running": _jobs.size()}
+	if job.ahead: event["ahead"] = true
+	if not job.cancel_reason.is_empty(): event["cancel_reason"] = job.cancel_reason
+	if not job.retry.is_empty(): event["retry"] = job.retry
 	if outcome == "cache_failed":
-		event["cache_phase"] = "stage" if _stage_path.is_empty() else "commit"
+		event["cache_phase"] = "stage" if job.stage_path.is_empty() else "commit"
+	var totals: Dictionary = _diagnostic_totals.get_or_add(job.source, {})
+	totals[outcome] = int(totals.get(outcome, 0)) + 1
 	var diagnostic: Variant = report.get("diagnostic", {})
 	if diagnostic is Dictionary:
 		for key in ["stage", "reason", "transport", "container", "codec"]:
@@ -527,16 +670,16 @@ func diagnostics_snapshot() -> Dictionary:
 	var snapshot := {"enabled": {"local": enabled, "smb": smb_enabled, "dlna": dlna_enabled}, "limit": limit,
 		"frame_protection": budget.protect_preview_frames,
 		"status": _diagnostic_status.duplicate(true), "recent": _diagnostic_recent.duplicate(true),
-		"admission": _diagnostic_admission.duplicate()}
-	if not _job.is_empty():
-		snapshot.active = {"source": _job.source, "kind": _job.item.kind, "cancelled": _cancelled,
-			"phase": "cache_write" if _writer >= 0 else "worker",
-			"elapsed_ms": Time.get_ticks_msec() - int(_job.started)}
+		"totals": _diagnostic_totals.duplicate(true), "admission": _diagnostic_admission.duplicate()}
+	if not _jobs.is_empty():
+		snapshot.active = _jobs.map(func(job): return {"source": job.source, "kind": job.item.kind, "cancelled": job.cancelled,
+			"phase": "cache_write" if job.writer >= 0 else "worker", "elapsed_ms": Time.get_ticks_msec() - job.started})
 	return snapshot
 
 func clear_diagnostics() -> void:
 	_diagnostic_status.clear()
 	_diagnostic_recent.clear()
+	_diagnostic_totals.clear()
 	_diagnostic_admission.clear()
 
 func _backoff_for_visit() -> Dictionary:
@@ -547,8 +690,12 @@ func _backoff_for_visit() -> Dictionary:
 		_backoff_by_scope.erase(_backoff_by_scope.keys().front())
 	return state
 
-func _temporary() -> void:
+func _temporary(job: Job) -> void:
+	if job.source != "local": _retreat(job.endpoint, job.source, RETREAT_MS)
 	var state := _backoff_for_visit()
+	# Two readers failing together tell of one interruption.
+	if job.serial <= int(state.get("counted", 0)): return
+	state.counted = _serial
 	var now := Time.get_ticks_msec()
 	var failures := 1 + (int(state.get("failures", 0)) if now < int(state.get("keep_until", 0)) else 0)
 	state.failures = failures
@@ -559,16 +706,13 @@ func _temporary() -> void:
 
 func cancel(reason: String = "cancelled") -> void:
 	menu._set_thumbnail_reading(false)
-	if _job.is_empty() or _cancelled: return
-	_cancelled = true
-	_job["cancel_reason"] = reason
-	if _native_id > 0 and is_instance_valid(_native_host): _native_host.local_thumbnail_cancel(_native_id)
+	for job in _jobs: _cancel(job, reason)
 
-func _reset_job() -> void:
-	_job = {}
-	_native_host = null
-	_native_id = -1
-	_reading_at = -1
+func _cancel(job: Job, reason: String) -> void:
+	if job.cancelled: return
+	job.cancelled = true
+	job.cancel_reason = reason
+	if job.id > 0 and is_instance_valid(job.host): job.host.local_thumbnail_cancel(job.id)
 
 func attach() -> void:
 	_writer_lock.lock()
@@ -580,9 +724,10 @@ func close() -> void:
 	budget.stop()
 	_writer_lock.lock()
 	_disposed = true
-	var path := _stage_path
-	_stage_path = ""
+	var staged := _jobs.map(func(job): return job.stage_path)
+	for job in _jobs: job.stage_path = ""
 	_writer_lock.unlock()
-	if not path.is_empty(): DirAccess.remove_absolute(path)
-	if _native_id > 0 and Methods.supports(_native_host, "local_thumbnail_abandon"):
-		_native_host.local_thumbnail_abandon(_native_id)
+	for path in staged:
+		if not path.is_empty(): DirAccess.remove_absolute(path)
+	for job in _jobs:
+		if job.id > 0 and Methods.supports(job.host, "local_thumbnail_abandon"): job.host.local_thumbnail_abandon(job.id)

@@ -2,7 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import org.json.JSONObject
 
-/** Insta360 originals (.insv, and the camera's low-resolution .lrv): both lenses stitched while playing. */
+/** Insta360 originals (.insv, and the camera's low-resolution .lrv) and DJI's (.osv): both lenses stitched while playing. */
 internal object InsvPreflight {
     /** [preview]: the .lrv plays in place of its original. [twoFiles]: each lens came from its own file. */
     data class Film(val handle: Long, val panoramaWidth: Int, val camera: String, val tenBit: Boolean,
@@ -12,11 +12,13 @@ internal object InsvPreflight {
     class Refused(val reason: String, val detail: String) : Exception("$reason: $detail")
 
     fun candidate(vararg names: String): Boolean = names.any { name ->
-        name.substringBefore('?').substringBefore('#').lowercase().let { it.endsWith(".insv") || it.endsWith(".lrv") }
+        name.substringBefore('?').substringBefore('#').lowercase().let { it.endsWith(".insv") || it.endsWith(".lrv") || it.endsWith(".osv") }
     }
+    /** What the viewer is told names the camera's maker. */
+    fun dji(name: String): Boolean = name.substringBefore('?').endsWith(".osv", true)
 
-    private val renamedName = Regex("""(?i)^VID_\d{8}_\d{6}_\d\d_\d+\.(mp4|mov)$""")
-    /** A media server or drive that ignores .insv may hold an original renamed to .mp4. The camera names its flat
+    private val renamedName = Regex("""(?i)^(VID_\d{8}_\d{6}_\d\d_\d+|CAM_\d{14}_\d{4}_D(_\d+)?)\.(mp4|mov)$""")
+    /** A media server or drive that ignores .insv or .osv may hold an original renamed to .mp4. The camera names its flat
      * clips the same way, so such a file is only looked into, and plays as any other when it is not a recording. */
     fun renamed(name: String) = renamedName.matches(name)
 
@@ -31,12 +33,14 @@ internal object InsvPreflight {
     }
 
     /** What the player reports for a refusal. A film that cannot be stitched is never shown as raw lens pictures. */
-    fun failure(refused: Refused, remote: Boolean) = PlaybackFailure(when (refused.reason) {
-        "one_lens" -> "insv_one_lens"
-        "second_decoder" -> "insv_decoder"
-        "other_unreadable" -> if (remote) "stream_interrupted" else "insv_one_lens"
+    fun failure(refused: Refused, remote: Boolean, dji: Boolean = false) = PlaybackFailure(when (refused.reason) {
         "unreadable" -> if (remote) "stream_interrupted" else "unknown_format"
-        else -> "insv_unsupported"
+        "second_decoder" -> if (dji) "osv_decoder" else "insv_decoder"
+        else -> if (dji) "osv_unsupported" else when (refused.reason) {
+            "one_lens" -> "insv_one_lens"
+            "other_unreadable" -> if (remote) "stream_interrupted" else "insv_one_lens"
+            else -> "insv_unsupported"
+        }
     }, "parsing", refused.message.orEmpty())
 
     private val original = Regex("""(?i)^VID_(\d{8}_\d{6})_(\d\d)_(\d+)\.(insv|mp4|mov)$""")
@@ -53,6 +57,13 @@ internal object InsvPreflight {
         val part = original.matchEntire(name)?.groups?.get(2) ?: return null
         val other = when (part.value) { "00" -> "10"; "10" -> "00"; else -> return null }
         return name.replaceRange(part.range, other)
+    }
+    /** 8UCFP6QF, VDJC72EW: what was looked for when the other lens stayed missing. Counts and yes or no, never a name. */
+    fun lensSearch(name: String, names: Collection<String>): String {
+        val other = otherLens(name)
+        fun said(yes: Boolean) = if (yes) "yes" else "no"
+        return "camera's name ${said(other != null)}, other listed ${said(other != null && names.any { it.equals(other, true) })}, " +
+            "insv beside ${names.count { it.endsWith(".insv", true) && !it.equals(name, true) }} of ${names.size}"
     }
     /** The file of the second lens. It has no calibration: the film is the other file, with this one beside it. */
     fun secondLens(name: String): Boolean = original.matchEntire(name)?.groupValues?.get(2) == "10"

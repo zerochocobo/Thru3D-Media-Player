@@ -240,6 +240,7 @@ func _pc_default_mode(stated: Dictionary,request: Dictionary) -> bool:
 	if not mode_lock.is_empty() and not stated.has("geometry") and not stated.has("stereo"):
 		var layout := int(mode_lock.layout)
 		geometry = int(mode_lock.geometry)
+		youtube_eac = bool(mode_lock.get("youtube_eac", false))
 		stereo_sbs = layout!=0
 		top_bottom = layout in [2,4]
 		stereo_half = layout in [3,4]
@@ -667,7 +668,9 @@ func _commit_candidate(texture: Texture2D) -> void:
 	_frame_ready = false
 	_candidate.paused = true
 	var remember_before := _remember_file
+	var session_before := media.session_id
 	super._commit_candidate(texture)
+	if switching and is_instance_valid(sources): sources.keep_comments(session_before,media.session_id)
 	if switching: _remember_file = remember_before
 	_pc_recording(texture,switching)
 	_web_handoff = bool(request.metadata.get("web_handoff",false))
@@ -738,7 +741,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		skip_range.begin(local_uri,source_location,request.metadata,true,bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
 			and not request.metadata.get("external_temporary",false) and not local_uri.begins_with("pcvr-room://"))
 		skip_range.open_late(int(request.start_ms))
-		var remembered := _matching_memory(mode_memory.lookup(local_uri)) if _remember_file else {}
+		var remembered := _matching_memory(mode_memory.lookup(local_uri), stated) if _remember_file else {}
 		_match_signature = _matching_key() if remembered.is_empty() else str(remembered.get("auto_match",""))
 		if not remembered.is_empty():
 			_layout_match = null
@@ -1071,11 +1074,9 @@ func alpha_ready() -> bool: return alpha_enabled and (vision.mask_worker.shown i
 func depth_ready() -> bool: return depth_enabled and vision.shown>=0
 
 func set_projection(value: int) -> void:
-	if value < 0 or value > 3: return
-	if value!=geometry: _unlock_mode()
-	if depth_requested and value!=0: set_depth(false)
+	if not _choose_projection(value): return
+	if depth_requested and geometry!=0: set_depth(false)
 	if alpha_requested: vision.clear(self)
-	geometry = value
 	_clear_incompatible_packed_mask()
 	if geometry == Geometry.Geometry.HALF_EQUIRECT and not stereo_sbs:
 		stereo_sbs = true
@@ -1630,8 +1631,8 @@ func _captions_beside(found: Dictionary, epoch: int, scope: int) -> void:
 	_sounds_beside(found.get("sounds",[]))
 	if not first.is_empty(): _update_desktop_state(true)
 	if not str(found.get("comments","")).is_empty():
-		var session: int = media.session_id
-		sources.fetch_comments(found.comments,func(reply: Dictionary): if session==media.session_id: sources.take_comments(reply.get("bytes",PackedByteArray()),session))
+		sources.fetch_comments(found.comments,func(reply: Dictionary):
+			if scope==_bookmark_scope_sequence and _has_desktop_video(): sources.take_comments(reply.get("bytes",PackedByteArray()),media.session_id))
 	if first.is_empty() or not subtitle_auto_load or epoch!=_caption_epoch or _track_restore.has("subtitle"): return
 	sources.fetch_caption(first,func(result: Dictionary): if epoch==_caption_epoch and scope==_bookmark_scope_sequence and _has_desktop_video(): _accept_caption(result,false,false))
 

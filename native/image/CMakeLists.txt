@@ -92,6 +92,7 @@ if(ANDROID)
     target_compile_options(image_core PRIVATE -Wall -Wextra -Werror -fexceptions -O2)
     add_library(quest_image SHARED image_jni.cpp)
     target_compile_features(quest_image PRIVATE cxx_std_17)
+    target_compile_options(quest_image PRIVATE -O2) # a lens photo is stitched here (insv_jpeg.h), in Debug builds too
     target_link_libraries(quest_image PRIVATE image_core jnigraphics log GLESv3 EGL)
     target_link_options(quest_image PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
 else()

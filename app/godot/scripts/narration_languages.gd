@@ -3,6 +3,8 @@ extends RefCounted
 const NAMES := {"zh": "Chinese", "en": "English", "ja": "Japanese", "de": "German", "es": "Spanish", "fr": "French",
 	"it": "Italian", "hu": "Hungarian", "ko": "Korean", "ru": "Russian", "fa": "Persian", "ar": "Arabic",
 	"pl": "Polish", "pt": "Portuguese", "cs": "Czech", "da": "Danish", "sv": "Swedish", "el": "Greek", "tr": "Turkish"}
+## Microsoft and the usual large models translate into these too. There is no voice for them.
+const TRANSLATED_ONLY := {"th": "Thai", "vi": "Vietnamese", "id": "Indonesian"}
 const ALIASES := {"zho": "zh", "chi": "zh", "cmn": "zh", "chs": "zh", "cht": "zh", "eng": "en", "jpn": "ja",
 	"deu": "de", "ger": "de", "spa": "es", "fra": "fr", "fre": "fr", "ita": "it", "hun": "hu", "kor": "ko",
 	"rus": "ru", "fas": "fa", "per": "fa", "ara": "ar", "pol": "pl", "por": "pt", "ces": "cs", "cze": "cs",

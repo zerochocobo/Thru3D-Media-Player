@@ -3,7 +3,32 @@ extends RefCounted
 ## path or display policy changes, or on a seek, so undisturbed playback can be told from the rest:
 ## clean windows have menu "", seeks 0 and mixed false. Drop counts are increments within the window.
 
-# The large capability snapshot runs on the main thread. Keep ordinary
+# Isolate the JSON encoder from live media, XR and user settings. The task
+# only sees data copied from one frame. Every started task is joined, also
+# when a new report, a privacy change or teardown overtakes it.
+class RefreshEncoder:
+	var task := -1
+	var text := ""
+	var capture_us := 0
+	var encode_us := 0
+
+	func start(report: Dictionary) -> bool:
+		task = WorkerThreadPool.add_task(_encode.bind(report.duplicate(true)), false, "Playback report JSON")
+		return task >= 0
+
+	func _encode(copy: Dictionary) -> void:
+		var start_us := Time.get_ticks_usec() if OS.is_debug_build() else 0
+		text = JSON.stringify(copy, "\t")
+		if OS.is_debug_build(): encode_us = Time.get_ticks_usec() - start_us
+
+	func ready() -> bool:
+		return WorkerThreadPool.is_task_completed(task)
+
+	func finish() -> void:
+		WorkerThreadPool.wait_for_task_completion(task)
+		task = -1
+
+# The large snapshot reads the live scene on the main thread. Keep ordinary
 # playback progress in these ten-second windows. Only refresh the full
 # snapshot on a transition or after thirty seconds of unchanged playback.
 const STEADY_REPORT_MS := 30000

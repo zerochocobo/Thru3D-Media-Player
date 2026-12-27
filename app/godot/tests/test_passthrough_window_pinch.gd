@@ -33,6 +33,7 @@ func _run() -> void:
 	root.add_child(app); app.set_process(false)
 	app.recent_menu.dismiss(); app.photo_menu.dismiss(); app.video_menu.dismiss()
 	app.video.local_uri = "file:///clip.mp4"
+	app.video.media.state = "playing"
 	var window := FakeWindow.new(); app.passthrough_window = window
 	window.stage = "drawing"; window.kind = "plane"
 	app._on_pointer_button("trigger_click", "right_hand")
@@ -47,6 +48,7 @@ func _run() -> void:
 	window.calls.clear()
 	app._on_pointer_button("trigger_click", "right_hand")
 	check(window.calls.is_empty() and app.grabs == 1, "With no window being drawn, a pinch is the picture's again")
+	app.video.media.state = "closed"
 	app.video.local_uri = ""
 	app.queue_free(); await process_frame
 	for failure in failures: push_error(failure)

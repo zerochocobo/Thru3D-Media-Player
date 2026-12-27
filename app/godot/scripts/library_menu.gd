@@ -1348,7 +1348,6 @@ func _set_scroll(value: float, user_activity: bool = true) -> void:
 	# An open dropdown follows its field, so a full list still redraws it at each line.
 	var redraw := floori(clamped + 0.001) != _visible_line() and (not _full_list() or not choices.opened.is_empty())
 	scroll = clamped
-	thumbnail_prefetch.cancel()
 	_browse_focus = {}
 	if user_activity: _browse_activity()
 	else:
@@ -5489,10 +5488,13 @@ func _license_rows(page: String) -> Array[Dictionary]:
 	var licenses: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/licenses.json"))
 	if not licenses is Array: return entries
 	for license in licenses:
+		var panorama: bool = license.id == "eso-milky-way"
 		if page == "licenses":
-			entries.append({"title": str(license.name), "detail": str(license.license), "icon": "next", "license_id": str(license.id)})
+			var name := I18n.t("Milky Way panorama") + " · " + I18n.t("Galaxy Concert") if panorama else str(license.name)
+			entries.append({"title": name, "detail": str(license.license), "icon": "next", "license_id": str(license.id)})
 		else:
-			entries.append(_about_info(I18n.t(str(license.name)), str(license.get("credit", license.license))))
+			var title := I18n.t("Galaxy Concert") + " · " + I18n.t("Milky Way recolored and composited") if panorama else I18n.t(str(license.name))
+			entries.append(_about_info(title, str(license.get("credit", license.license))))
 	return entries
 
 func reveal_file_management_setting() -> void:
@@ -5545,8 +5547,9 @@ func _thumbnail_prefetch_rows() -> Array[Dictionary]:
 	var dlna_row := _choice_row("DLNA", "library_thumbnail_dlna", thumbnail_prefetch.dlna_enabled, toggles)
 	dlna_row.info = "Use DLNA server covers first and try capturing a frame to fill in missing video previews."
 	var protection_row := _choice_row("Low frame rate protection during prefetch", "library_thumbnail_frame_protection", thumbnail_prefetch.budget.protect_preview_frames, toggles)
-	protection_row.info = "Pause preview reads when the frame rate drops to reduce stutter. Retry once after it stabilizes."
-	var amounts := ThumbnailPrefetch.LIMITS.map(func(count): return {"value": count, "label": str(count)})
+	protection_row.info = "When reading previews slows this headset down, read them one at a time with pauses. Reading goes on."
+	var amounts := ThumbnailPrefetch.LIMITS.map(func(count): return {"value": count,
+		"label": "No limit" if count == ThumbnailPrefetch.UNLIMITED else str(count)})
 	var amount_row := _choice_row("Prefetch limit", "library_thumbnail_limit", thumbnail_prefetch.limit, amounts)
 	amount_row.info = "Maximum number of files and folders checked for previews per folder visit."
 	var shape_row := _choice_row("Preview shape", "library_thumbnail_fit", "whole" if Thumbnails.whole else "crop",

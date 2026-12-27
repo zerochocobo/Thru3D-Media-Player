@@ -4,6 +4,7 @@ extends SceneTree
 ## into one builds it on the spot, and none of them is compiled along with main.gd again.
 const LateStart := preload("res://scripts/late_start.gd")
 const Late := {
+	"concert_environment": "res://scripts/environments/galaxy_concert/concert.gd",
 	"toolbox": "res://scripts/toolbox/tool_session.gd", "pc_desktop": "res://scripts/toolbox/pc_desktop.gd",
 	"book": "res://scripts/book_reader.gd", "beach_environment": "res://scripts/environments/private_beach_interaction.gd",
 	"scenery_menu": "res://scripts/scenery_menu.gd", "scenery": "res://scripts/scenery_controller.gd",
@@ -29,6 +30,7 @@ func _run() -> void:
 	load("res://scenes/main.tscn")
 	for part in Late: check(not ResourceLoader.has_cached(Late[part]), "main.gd does not compile " + Late[part])
 	check(not ResourceLoader.has_cached("res://environments/magic_cottage/workshop.gd"), "nor the attic")
+	check(not ResourceLoader.has_cached("res://environments/galaxy_concert/venue.gd"), "nor the stadium")
 	await _arrives()
 	await _asked_early()
 	await _starts_in_a_scene()

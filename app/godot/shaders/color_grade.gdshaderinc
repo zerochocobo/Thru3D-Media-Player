@@ -59,12 +59,11 @@ vec3 color_grade(vec3 rgb, vec2 frag) {
 		float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
 		if (!grade_mono) c = clamp(mix(vec3(luma), c, grade_saturation), vec3(0.0), vec3(1.0));
 	}
-	if (display_decode) {
-		c = pow(max(c, vec3(0.0)), vec3(display_gamma));
-		c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-	}
-	if (display_dither) { c = max(c + (fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, vec3(0.0)); }
 	// Every user writes this to ALBEDO, where the engine would turn the darkest decoded levels black.
-	if (display_decode) { c = keep_dark_levels(c); }
+	if (display_decode) {
+		if (display_gamma != 1.0) { c = pow(max(c, vec3(0.0)), vec3(display_gamma)); }
+		float noise = display_dither ? (fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 : 0.0;
+		c = decode_dark_levels(c, noise);
+	}
 	return c;
 }

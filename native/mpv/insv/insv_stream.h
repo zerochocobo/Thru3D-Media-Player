@@ -24,11 +24,17 @@ extern "C" {
 namespace quest::insv {
 
 class SecondLens {
+public:
+    // What the camera wrote beside the pictures, a packet a frame, in front of it in the file. On the reading thread.
+    using Note = std::function<void(int64_t us, const uint8_t* data, size_t size)>;
+private:
     using Clock = std::chrono::steady_clock;
     static constexpr int64_t kSame = 1500;  // microseconds: one presentation time, rounded twice
     static constexpr size_t kReady = 3;     // decoded pictures waiting, beside the one on show
     struct Picture { int64_t pts; AImage* image; };
     std::unique_ptr<Input> input;
+    const int notes;                        // the stream they are in, or -1
+    const Note note;
     Reach reach;
     AVStream* stream = nullptr;
     const char* mime = "video/hevc";
@@ -116,7 +122,12 @@ class SecondLens {
                 if (av_seek_frame(input->format, stream->index, at, AVSEEK_FLAG_BACKWARD) < 0) { fail("seek"); break; }
             }
             const int status = av_read_frame(input->format, packet);
-            if (status >= 0 && packet->stream_index != stream->index) { av_packet_unref(packet); continue; }
+            if (status >= 0 && packet->stream_index != stream->index) {
+                if (packet->stream_index == notes && packet->pts != AV_NOPTS_VALUE && packet->size > 0)
+                    note(av_rescale_q(packet->pts, input->format->streams[notes]->time_base, AV_TIME_BASE_Q) - zero, packet->data, static_cast<size_t>(packet->size));
+                av_packet_unref(packet);
+                continue;
+            }
             std::unique_lock<std::mutex> lock(mutex);
             if (stopping) break;
             if (turn != mine) { av_packet_unref(packet); continue; } // a newer seek
@@ -214,11 +225,12 @@ class SecondLens {
 public:
     std::atomic<uint64_t> matched{0}, missed{0};
     std::atomic<int64_t> longest_wait_ms{0};
-    // `source` is positioned anywhere; `index` is the second lens's stream.
-    SecondLens(std::unique_ptr<Input> source, int index, int64_t start_us, const ReadAhead& ahead) : input(std::move(source)), reach(ahead) {
+    // `source` is positioned anywhere; `index` is the second lens's stream, `notes_index` that of the notes or -1.
+    SecondLens(std::unique_ptr<Input> source, int index, int64_t start_us, const ReadAhead& ahead, int notes_index = -1, Note on_note = {}) :
+        input(std::move(source)), notes(notes_index), note(std::move(on_note)), reach(ahead) {
         stream = input->format->streams[index];
         for (unsigned i = 0; i < input->format->nb_streams; ++i)
-            input->format->streams[i]->discard = static_cast<int>(i) == index ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+            input->format->streams[i]->discard = static_cast<int>(i) == index || static_cast<int>(i) == notes ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
         zero = input->format->start_time == AV_NOPTS_VALUE ? 0 : input->format->start_time;
         for (int i = 0, count = avformat_index_get_entries_count(stream); i < count; ++i) {
             const auto* entry = avformat_index_get_entry(stream, i);

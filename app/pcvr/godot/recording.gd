@@ -1,16 +1,17 @@
 extends RefCounted
-## Insta360 originals: which files belong to one recording, and the order they are tried in. The
+## Insta360 and DJI originals: which files belong to one recording, and the order they are tried in. The
 ## name rules are InsvPreflight.kt's. The decoder stitches both lenses (native/pcvr_insv.h).
 const Naming := preload("res://scripts/media_naming.gd")
 enum { NONE, NAMED, PERHAPS } # PERHAPS: only named like a recording renamed to .mp4
 static var _film := _pattern("^VID_(\\d{8}_\\d{6})_(\\d\\d)_(\\d+)\\.(insv|mp4|mov)$")
+static var _dji := _pattern("^CAM_\\d{14}_\\d{4}_D(_\\d+)?\\.(mp4|mov)$")
 static var _small := _pattern("^LRV_(\\d{8}_\\d{6})_\\d\\d_(\\d+)\\.(lrv|insv)$")
 
 static func _pattern(text: String) -> RegEx: return RegEx.create_from_string("(?i)"+text)
 
 static func kind(name: String) -> int:
 	if Naming.insta360(name): return NAMED
-	return PERHAPS if _film.search(name) else NONE
+	return PERHAPS if _film.search(name) or _dji.search(name) else NONE
 
 ## ONE X2, X3 and ONE RS write each lens to its own file, alike but for 00 and 10 in the name.
 static func other_lens(name: String) -> String:
@@ -114,6 +115,7 @@ static func open(stream: Object, source: Dictionary, name: String, audio: int, g
 			if _lenses(stream,small,{},audio,gpu):
 				stream.set_meta("pcvr_insv_preview","lens" if failure.insv=="one_lens" else "decoder")
 				return true
+	if name.get_extension().to_lower()=="osv": failure.dji = true
 	stream.set_meta("pcvr_insv_failure",failure)
 	return false
 

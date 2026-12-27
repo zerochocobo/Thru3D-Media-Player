@@ -19,7 +19,13 @@ class StreamPage extends RefCounted:
 	func destroy() -> void: pass
 
 class StreamingScreen extends "res://scripts/toolbox/pc_screen.gd":
-	func _target(_stereo: bool) -> bool: return true
+	var returned_to_desktop := false
+	func _target(stereo: bool) -> bool:
+		returned_to_desktop = not stereo
+		return true
+	func _stop_picture_bridge() -> bool:
+		assert(returned_to_desktop)
+		return true
 	func _create_effect(_matte: bool) -> RefCounted: return StreamPage.new()
 	func _create_page(_matte: bool) -> RefCounted: return StreamPage.new()
 
@@ -34,6 +40,9 @@ class TestLayer extends "res://scripts/web_browser_layer.gd":
 		submitted = not fail
 		return submitted
 	func hide() -> void: submitted = false
+	func destroy(_asynchronous := false) -> bool:
+		hide()
+		return true
 
 class TestFallback extends "res://scripts/web_browser_page.gd":
 	var received := Rect2()
@@ -160,6 +169,7 @@ func _run() -> void:
 	assert(pc._buttons.any(func(b): return b.target==pc.SCENERY and b.enabled))
 	assert(pc._buttons.all(func(b): return b.target!=61))
 	_check_gamepad(pc,host)
+	_check_picture(pc,host)
 	pc._activate(75)
 	assert(pc.state=="settings")
 	for i in 4:
@@ -436,6 +446,48 @@ func _check_gamepad(pc,host) -> void:
 	assert(pc._buttons.all(func(b): return b.target!=77))
 	host.data = original
 	host.inputs.clear()
+
+func _check_picture(pc, host) -> void:
+	assert(pc._buttons.any(func(b): return b.target == PC.PICTURE_BUTTON and b.enabled))
+	var before: Vector2i = pc.screen.pixels
+	pc.screen.pixels = Vector2i(1280,720)
+	pc._activate(PC.PICTURE_BUTTON)
+	assert(pc.state=="settings" and pc.tab==PC.PICTURE_TAB and pc.screen.picture_values.is_empty())
+	var select := func(key: String, value: Variant) -> void:
+		for b in pc._buttons:
+			var item: Dictionary = pc.fields.targets.get(b.target,{})
+			if item.get("key")==key and item.get("value")==value:
+				assert(b.enabled and pc.fields.action(b.target))
+				return
+		assert(false, "Missing picture control " + key)
+	select.call("picture_quality",true)
+	assert(host.settings.get_value("pc","picture_quality") and pc.screen.picture_values.size()==19)
+	pc._setting("picture_sharpness",150.0,false)
+	assert(pc.screen.picture_values[0]==1.5 and not host.settings.has_section_key("pc","picture_sharpness"))
+	pc._setting("picture_sharpness",0.0)
+	assert(pc.screen.picture_values.is_empty())
+	select.call("picture_upscale",1)
+	assert(pc.screen.picture_size(pc.screen.picture_level)==Vector2i(2560,1440))
+	assert(pc.screen.picture_values.size()==19 and pc.screen.picture_values[17]==1)
+	pc._setting("picture_denoise",3)
+	assert(is_equal_approx(pc.screen.picture_values[14],PC.Screen.Video.DENOISE[3].y))
+	select.call("picture_upscale",2)
+	assert(pc.screen.picture_size(pc.screen.picture_level)==Vector2i(3840,2160))
+	for mode in ["4k","depth","matte"]:
+		pc.screen.pixels = Vector2i(3840,2160) if mode=="4k" else Vector2i(1280,720)
+		pc.screen.layout = 1 if mode=="depth" else 0
+		pc.screen.matte = mode=="matte"
+		pc.refresh()
+		var levels: Array = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")=="picture_upscale")
+		assert(levels.size()==3 and levels.all(func(b): return not b.enabled))
+		assert(pc.screen.picture_level==2)
+	pc.screen.matte = false
+	pc.screen.pixels = before
+	select.call("picture_quality",false)
+	assert(pc.screen.picture_values.is_empty() and pc.screen.picture_level==0)
+	assert(host.settings.get_value("pc","picture_upscale")==2 and not host.settings.has_section_key("video","picture_upscale"))
+	pc._back()
+	assert(pc.state=="controls")
 
 func _check_shadow_lift(pc, host) -> void:
 	var tab: int = pc.tab
@@ -1053,6 +1105,31 @@ func _check_direct_display(host) -> void:
 	view.resize()
 	assert(view.present()=="" and layer.submitted and view.material_override==view._hole)
 	assert(layer.crop_sent==view.crop and layer.bend_sent==view.shape and layer.bend_sent.mode=="horizontal")
+	# Keep the direct layer until the first enhanced frame. A lost
+	# submission must reattach the decoder before destroying the GL pass.
+	view.picture_level = 2
+	view.picture_values.resize(19)
+	assert(view._present_picture()=="" and view._enhanced==null)
+	view.picture_values[0] = 1.0
+	var processed := TestLayer.new()
+	processed.pixels = view.pixels
+	view._enhanced = processed
+	view._enhanced_attached = true
+	view._enhanced_poll = Time.get_ticks_msec()+6000
+	view._enhanced_deadline = view._enhanced_poll
+	view._enhanced_sent = view.picture_values
+	view.returned_to_desktop = false
+	assert(view._present_picture()=="" and not processed.submitted and layer.submitted)
+	view._enhanced_ready = true
+	assert(view._present_picture()=="" and processed.submitted and not layer.submitted)
+	assert(processed.crop_sent==view.crop and processed.bend_sent==view.shape)
+	view.set_sbs(PC.Screen.SBS.FULL,true)
+	assert(processed.packed_sbs and processed.swap_eyes)
+	view.set_sbs(PC.Screen.SBS.OFF,false)
+	processed.fail = true
+	assert(view._present_picture()=="picture" and view._enhanced==null and view.returned_to_desktop)
+	view.picture_values = PackedFloat32Array()
+	assert(view.present()=="" and layer.submitted)
 	for mode in [1,0]:
 		assert(view.set_mode(mode,mode==0))
 		view.depth.available = true

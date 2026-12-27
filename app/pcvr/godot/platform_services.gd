@@ -159,6 +159,10 @@ func comments_ready(session: int) -> bool:
 	_segments = result.get("segments",{})
 	return not _segments.is_empty()
 
+## The same film goes on under another number, with another sound track or decoder.
+func keep_comments(from: int,to: int) -> void:
+	if from>0 and from==_segment_session: _segment_session = to
+
 func close_comments() -> void:
 	_segment_session = 0
 	_segments.clear()
@@ -440,7 +444,7 @@ func background_resource_policy() -> String:
 	return JSON.stringify({"work":spare>=134217728,"spare_bytes":spare,
 		"retain":spare>=268435456,"cache_limit":mini(134217728,spare/8)})
 
-var _thumbnails := preload("res://pcvr/local_thumbnail.gd").new()
+var _thumbnails := preload("res://pcvr/thumbnail_pool.gd").new()
 func local_thumbnail_request(json: String) -> int: return _thumbnails.start(json)
 func local_thumbnail_state(id: int) -> String: return _thumbnails.poll(id)
 func local_thumbnail_take(id: int) -> PackedByteArray: return _thumbnails.take(id)

@@ -115,7 +115,9 @@ internal object MediaFileMove {
             val file = checked(path)
             val a = try { attributes(file) } catch (_: java.nio.file.NoSuchFileException) { return null }
             check(a.isRegularFile) { CHANGED }
-            return Stamp(a.size(), a.lastModifiedTime().toMillis(), a.fileKey()?.toString().orEmpty())
+            // The time the listing gives: from Android 14 on the attributes stop at whole seconds, and
+            // every move was refused as a changed file.
+            return Stamp(a.size(), file.lastModified(), a.fileKey()?.toString().orEmpty())
         }
         override fun move(from: String, to: String, expected: Stamp) {
             val destination = checked(to)

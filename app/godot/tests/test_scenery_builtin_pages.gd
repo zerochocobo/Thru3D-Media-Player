@@ -70,24 +70,24 @@ func _run() -> void:
 		if op=="select": events.append(value.id))
 	viewport.add_child(menu)
 	menu.open("global")
-	var rooms := ["christmas_cabin","magic_cottage","cinema","private_beach"]
-	check(visible_ids(true)==rooms,"The first row offers the four rooms in seasonal order")
+	var rooms := ["christmas_cabin","galaxy_concert","magic_cottage","cinema"]
+	check(visible_ids(true)==rooms,"The first row includes the concert alongside the seasonal room")
 	check(not button(menu.BUILTIN_PREVIOUS).enabled,"Previous is disabled on the first page")
 	var first: Rect2=button(menu.CARD).rect
 	var top: float=menu._top
 	await shot("global-1")
 	tap(menu.BUILTIN_NEXT)
-	check(visible_ids(true)==["belfast","morning","night","dark"],"The next four backgrounds occupy page two")
+	check(visible_ids(true)==["private_beach","belfast","morning","night"],"The beach and panoramas occupy page two")
 	await shot("global-2")
 	tap(menu.BUILTIN_NEXT)
-	check(visible_ids(true)==["passthrough"] and not button(menu.BUILTIN_NEXT).enabled,"One background remains on the last page")
-	check(button(menu.CARD+8).rect==first and menu._top==top,"The last card keeps the same first slot and panel height")
+	check(visible_ids(true)==["dark","passthrough"] and not button(menu.BUILTIN_NEXT).enabled,"The two plain backgrounds remain on the last page")
+	check(button(menu.CARD+8).rect==first and menu._top==top,"The last page keeps the same first slot and panel height")
 	check(events.is_empty(),"Paging leaves the current scene alone")
 	await shot("global-3")
-	tap(menu.CARD+8)
+	tap(menu.CARD+9)
 	check(events==["passthrough"],"A ray selects the actual card on the last page")
 	active.global="dark"; menu.open("global")
-	check(menu.builtin_page==1 and visible_ids(true).has("dark"),"Reopening reveals the current built-in")
+	check(menu.builtin_page==2 and visible_ids(true).has("dark"),"Reopening reveals the current built-in")
 	menu.open("global", ["christmas_cabin", "passthrough"])
 	await process_frame
 	await process_frame

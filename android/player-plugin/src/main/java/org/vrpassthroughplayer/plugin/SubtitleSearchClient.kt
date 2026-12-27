@@ -70,30 +70,22 @@ internal class SubtitleSearchClient(private val store: DownloadedSubtitleStore, 
         fetch(Request.Builder().url("https://subtitles.example.invalid/v1/subtitles/$action")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build(), limit, active)
 
-    private fun clean(value: String) = value.replace(Regex("""[\p{Cntrl}\p{Cf}]"""), " ").trim().take(150)
-    private fun safeTitle(value: String): String {
-        val text = clean(value)
-        return if (text.any { it in "/\\?&#=@:" } || text.matches(Regex("[a-zA-Z0-9_-]{30,}"))) "" else text
-    }
-    private fun hint(name: String): JSONObject {
-        val base = if (name.contains("://")) "" else name.substringAfterLast('/').substringAfterLast('\\')
-        val number = LocalLibraryNames.episode(base)
-        val query = safeTitle(LocalLibraryNames.title(base))
-        return JSONObject().put("query", query).put("year", LocalLibraryNames.year(base))
-            .put("season", number?.season ?: -1).put("episode", number?.episode ?: -1)
-    }
+    private fun clean(value: String) = SubtitleSearchNames.clean(value)
     private val titleId = Regex("""(?:tt)?[1-9]\d{0,11}|tt0\d{5,11}""")
     private fun titles(input: JSONObject, active: () -> Boolean): JSONObject {
         val query = input.getString("query").trim()
-        require(query.length in 2..150 && query == safeTitle(query))
+        // Any title can be typed ("Face/Off", "Fast & Furious"). An address or a path is not one and never leaves.
+        require(query.length in 2..150 && query == clean(query) && !SubtitleSearchNames.address(query))
+        val year = input.optInt("year")
         val locale = input.optString("locale").takeIf { it in setOf("zh-CN", "zh-TW", "ja-JP", "en-US") } ?: "en-US"
         val url = "https://sub.wyzie.io/api/tmdb/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", query).addQueryParameter("language", locale).build()
         val data = JSONObject(fetch(Request.Builder().url(url).build(), 512 * 1024, active).toString(Charsets.UTF_8))
         val list = data.getJSONArray("results")
         val choices = JSONArray()
-        for (i in 0 until minOf(10, list.length())) {
-            val row = list.getJSONObject(i)
+        // Films of one name differ by their year, which the file often states. It only orders the answer here.
+        val rows = (0 until list.length()).map(list::getJSONObject).sortedByDescending { year > 0 && it.optInt("releaseYear", 0) == year }
+        for (row in rows.take(10)) {
             val id = row.optString("id")
             val type = row.optString("mediaType")
             if (!titleId.matches(id) || type !in setOf("movie", "tv")) continue
@@ -158,7 +150,7 @@ internal class SubtitleSearchClient(private val store: DownloadedSubtitleStore, 
 
     fun run(key: String, input: JSONObject, active: () -> Boolean): JSONObject = try {
         when (input.getString("action")) {
-            "list" -> store.list(key).put("hint", hint(input.optString("name")))
+            "list" -> store.list(key).put("hint", SubtitleSearchNames.hint(input))
             "titles" -> titles(input, active)
             "search" -> search(key, input, active)
             "download" -> {

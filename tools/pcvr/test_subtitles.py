@@ -108,6 +108,13 @@ class SubtitleTest(ServiceTest):
         first = self.run_one("list", name="The.Fixture.Film.1999.1080p.mkv")
         self.assertEqual([], first["files"])
         self.assertEqual(1999, first["hint"]["year"])
+        disc = self.run_one("list", name="VIDEO_TS.IFO", folders=["VIDEO_TS", "Fast & Furious (2009)"])["hint"]
+        self.assertEqual(("Fast & Furious", 2009), (disc["query"], disc["year"]))
+        show = self.run_one("list", name="02.mkv", series="Fixture: Show", season=1, episode=2)["hint"]
+        self.assertEqual(("Fixture: Show", 1, 2), (show["query"], show["season"], show["episode"]))
+        self.assertTrue(self.run_one("titles", query="Fast & Furious", year=2009)["titles"])
+        self.assertEqual("invalid", self.run_one("titles", query="C:\\films\\a.mkv")["error"])
+        self.server.seen.clear()
         self.assertIn("Fixture Film", first["hint"]["query"])
         self.assertEqual([], self.server.seen)      # listing is offline
         titles = self.run_one("titles", query="Fixture Film", locale="zh-CN")["titles"]

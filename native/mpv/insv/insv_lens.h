@@ -20,6 +20,7 @@ inline Matrix transpose(const Matrix& a) {
 // Camera direction -> direction of lens `index`, its small mounting angles included. The yaw and pitch axes turn
 // with the roll's nearest quarter turn; the picture itself does not. The second lens looks backwards.
 inline Matrix lens_turn(const Lens& lens, int index) {
+    if (lens.angular) { Matrix out; std::copy_n(lens.turn, 9, out.m); return out; }
     const double quarter = std::nearbyint(lens.angles[2] / 90);
     static constexpr int kCos[4] = {1, 0, -1, 0}, kSin[4] = {0, 1, 0, -1};
     const int turn = ((1 - static_cast<int>(quarter)) % 4 + 4) % 4;
@@ -39,7 +40,8 @@ inline Matrix lens_turn(const Lens& lens, int index) {
 }
 
 // What the shader gets for one lens, in fractions of the shown picture's side.
-struct LensNumbers { float turn[9], focal[2], centre[2], k[4], xi, radius; };
+// by_angle: the focal length goes with the angle from the axis, not with the place on UCM's plane.
+struct LensNumbers { float turn[9], focal[2], centre[2], k[4], fifth, bent[4], prism[4], xi, by_angle; };
 
 inline LensNumbers lens_numbers(const Recording& file, int index) {
     const Lens& lens = file.lens[index];
@@ -49,10 +51,15 @@ inline LensNumbers lens_numbers(const Recording& file, int index) {
     for (int i = 0; i < 9; ++i) out.turn[i] = static_cast<float>(turn.m[i]);
     out.focal[0] = static_cast<float>(lens.fx * to); out.focal[1] = static_cast<float>(lens.fy * to);
     out.centre[0] = static_cast<float>((lens.cx - edge) * to); out.centre[1] = static_cast<float>((lens.cy - edge) * to);
-    for (int i = 0; i < 4; ++i) out.k[i] = static_cast<float>(lens.k[i]);
+    for (int i = 0; i < 4; ++i) {
+        out.k[i] = static_cast<float>(lens.k[i]);
+        out.bent[i] = static_cast<float>(lens.rest[1 + i]); out.prism[i] = static_cast<float>(lens.rest[5 + i]);
+    }
+    out.fifth = static_cast<float>(lens.rest[0]);
     out.xi = static_cast<float>(lens.xi);
+    out.by_angle = lens.radial || lens.angular ? 1 : 0;
     // ONE X: equidistant, the radius standing for 97 degrees (measured: the seam ring matches best there).
-    out.radius = lens.radial ? static_cast<float>(lens.radius * to / (97 * M_PI / 180)) : 0;
+    if (lens.radial) out.focal[0] = out.focal[1] = static_cast<float>(lens.radius * to / (97 * M_PI / 180));
     return out;
 }
 
@@ -60,14 +67,14 @@ inline LensNumbers lens_numbers(const Recording& file, int index) {
 inline void lens_project(const LensNumbers& n, const double v[3], double* u, double* w) {
     double d[3];
     for (int r = 0; r < 3; ++r) d[r] = n.turn[r * 3] * v[0] + n.turn[r * 3 + 1] * v[1] + n.turn[r * 3 + 2] * v[2];
-    if (n.radius > 0) {
-        const double reach = n.radius * std::acos(std::min(1.0, std::max(-1.0, d[2]))) / std::max(std::hypot(d[0], d[1]), 1e-9);
-        *u = n.centre[0] + reach * d[0]; *w = n.centre[1] + reach * d[1];
-        return;
-    }
-    const double x = d[0] / (d[2] + n.xi), y = d[1] / (d[2] + n.xi), r2 = x * x + y * y;
-    const double scale = 1 + r2 * (n.k[0] + r2 * (n.k[1] + r2 * (n.k[2] + r2 * n.k[3])));
-    *u = n.centre[0] + n.focal[0] * scale * x; *w = n.centre[1] + n.focal[1] * scale * y;
+    const double across = std::hypot(d[0], d[1]);
+    const double to = n.by_angle > 0 ? std::atan2(across, d[2]) / std::max(across, 1e-9) : 1 / (d[2] + n.xi);
+    double x = d[0] * to, y = d[1] * to, r2 = x * x + y * y;
+    double scale = 1 + r2 * (n.k[0] + r2 * (n.k[1] + r2 * (n.k[2] + r2 * (n.k[3] + r2 * n.fifth))));
+    if (n.by_angle > 0) { x *= scale; y *= scale; r2 = x * x + y * y; scale = 1; } // DJI bends what is already there
+    const double a = n.bent[0] + n.bent[2] * r2, b = n.bent[1] + n.bent[3] * r2;
+    *u = n.centre[0] + n.focal[0] * (scale * x + (r2 + 2 * x * x) * a + 2 * x * y * b + r2 * (n.prism[0] + n.prism[2] * r2));
+    *w = n.centre[1] + n.focal[1] * (scale * y + (r2 + 2 * y * y) * b + 2 * x * y * a + r2 * (n.prism[1] + n.prism[3] * r2));
 }
 
 // Picture direction -> camera direction at `pts_us`, holding the world still: upright by the camera's gravity
@@ -82,9 +89,11 @@ inline Matrix steady_view(const Recording& file, int64_t pts_us) {
         double q[4];
         if (next == list.begin() || next == list.end()) std::copy_n((next == list.end() ? list.back() : *next).q, 4, q);
         else {
-            // Neighbours are a frame apart at most: a normalised blend is exact enough.
+            // Neighbours are a frame apart at most: a normalised blend is exact enough. Unless what lies between has not
+            // been read yet (osv_format.h): then the nearer one.
             const Attitude &b = *next, &a = *(next - 1);
-            const double part = static_cast<double>(us - a.us) / static_cast<double>(b.us - a.us);
+            double part = static_cast<double>(us - a.us) / static_cast<double>(b.us - a.us);
+            if (b.us - a.us > 500000) part = part < 0.5 ? 0 : 1;
             double dot = 0;
             for (int i = 0; i < 4; ++i) dot += a.q[i] * b.q[i];
             for (int i = 0; i < 4; ++i) q[i] = a.q[i] * (1 - part) + b.q[i] * (dot < 0 ? -part : part);

@@ -1,5 +1,5 @@
 // Pictures Windows and Godot cannot open or play by themselves: moving GIF, WebP, APNG and AVIF, camera RAW,
-// HEIC with both eyes of a spatial photo, and stills beyond the texture limit, shrunk or packed for the graphics
+// HEIC with both eyes of a spatial photo, Insta360 photos of both lenses, and stills beyond the texture limit, shrunk or packed for the graphics
 // card at their own size. Uses the headset's own decoders.
 // A private process, like the model workers: it never receives names or addresses, and a damaged file cannot
 // take the player down.
@@ -18,6 +18,7 @@
 #include "image_core.h"
 #include "heif.h"
 #include "bc7.h"
+#include "insv_jpeg.h"
 #include "../inference/pipe.h"
 
 namespace thru::pc { void use(const uint8_t* data, size_t size); }
@@ -117,7 +118,7 @@ int wmain() {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     // The player may be waiting on this pipe, or gone. No picture is worth more than this.
     std::thread([] { for (;;) { Sleep(500); const auto limit = deadline.load(); if (limit && GetTickCount64() > limit) TerminateProcess(GetCurrentProcess(), 4); } }).detach();
-    enum { OPEN = 1, NEXT = 2, RESET = 3, FIT = 4, HEIF = 5, PACK = 6 };
+    enum { OPEN = 1, NEXT = 2, RESET = 3, FIT = 4, HEIF = 5, PACK = 6, INSV = 7 };
     Bytes source;
     std::unique_ptr<thru::image::Decoder> decoder;
     for (;;) {
@@ -129,11 +130,11 @@ int wmain() {
         int32_t shape[4] = {}, told = 0;
         bool picture = false;
         try {
-            if (header[0] > 512u * 1024 * 1024 + 8 || header[1] < OPEN || header[1] > PACK) return 3;
+            if (header[0] > 512u * 1024 * 1024 + 8 || header[1] < OPEN || header[1] > INSV) return 3;
             Bytes request(header[0]);
             if (!transfer(input, request.data(), header[0], false)) break;
             uint32_t params[2] = {};
-            if (header[1] == OPEN || header[1] == FIT || header[1] == HEIF || header[1] == PACK) {
+            if (header[1] == OPEN || header[1] == FIT || header[1] == HEIF || header[1] == PACK || header[1] == INSV) {
                 require(request.size() > sizeof(params));
                 std::memcpy(params, request.data(), sizeof(params));
             }
@@ -156,6 +157,8 @@ int wmain() {
                 frame = fit(request, sizeof(params), params[0], params[1], true);
                 told = thru::pc::bc7::levels(frame.width, frame.height);
                 picture = true;
+            } else if (header[1] == INSV) {
+                body = thru::image::insv_panorama(request.data() + sizeof(params), request.size() - sizeof(params), int(params[0]), WORKING, {});
             } else if (header[1] == HEIF) {
                 const thru::pc::Heif file(request.data() + sizeof(params), request.size() - sizeof(params));
                 const bool both = params[1] != 0;

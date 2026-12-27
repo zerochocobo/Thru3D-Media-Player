@@ -43,6 +43,77 @@ class SmbLoopbackTest {
         }
     }
 
+    /** Forwards to the fixture and counts the connections; [delayMs] each way, or nothing at all while [silent]. */
+    private class Relay(target: String, private val delayMs: Long) : AutoCloseable {
+        private val host = target.substringBefore(':'); private val port = target.substringAfter(':').toInt()
+        private val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        private val open = java.util.concurrent.ConcurrentLinkedQueue<java.net.Socket>()
+        val accepted = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var silent = false
+        val address get() = "127.0.0.1:${server.localPort}"
+        init { thread { while (true) {
+            val near = server.accept(); accepted.incrementAndGet()
+            val far = java.net.Socket(host, port)
+            for ((from, to) in listOf(near to far, far to near)) { open.add(from); from.tcpNoDelay = true; thread { pump(from, to) } }
+        } } }
+        private fun thread(work: () -> Unit) = Thread { runCatching(work) }.apply { isDaemon = true; start() }
+        private fun pump(from: java.net.Socket, to: java.net.Socket) = try {
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = from.getInputStream().read(buffer)
+                if (count < 0) break
+                if (delayMs > 0) Thread.sleep(delayMs)
+                while (silent) Thread.sleep(20)
+                to.getOutputStream().write(buffer, 0, count)
+            }
+        } finally { from.close(); to.close() }
+        override fun close() { server.close(); open.forEach { it.close() } }
+    }
+
+    @Test fun aPageOfPreviewsSignsInOnceAndASilentServerEndsAPreviewSoon() {
+        val fixture = System.getenv("VRPP_SMB_PREVIEW_FIXTURE_HOST").orEmpty()
+        assumeTrue(fixture.isNotEmpty())
+        val store = java.io.File.createTempFile("smb-previews", ".json")
+        Relay(fixture, System.getenv("VRPP_SMB_PREVIEW_DELAY_MS")?.toLong() ?: 5).use { relay -> try {
+            store.writeText(org.json.JSONArray().put(org.json.JSONObject().put("id", "nas").put("name", "Fixture")
+                .put("host", relay.address).put("anonymous", true)).toString())
+            val library = SmbLibrary(store, { error("Unexpected discovery") }, { error("Unexpected playback") },
+                identify = { _, _, _ -> null }, find = { _, _ -> null })
+            fun preview(number: Int) = library.thumbnailReader("smb://nas/fixture/clip$number.mp4").use { reader ->
+                for (offset in listOf(0L, 65536L, 131072L)) {
+                    val part = ByteArray(1024)
+                    assertEquals(part.size, reader.read(offset, part, part.size))
+                    assertArrayEquals(ByteArray(1024) { ((offset + it) * 31).toByte() }, part)
+                }
+            }
+            var began = System.nanoTime()
+            fun elapsed() = (System.nanoTime() - began) / 1_000_000
+            repeat(18) { preview(it) }
+            println("SMB previews: 18 in ${elapsed()} ms over ${relay.accepted.get()} connections")
+            assertEquals(1, relay.accepted.get())
+            val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+            began = System.nanoTime()
+            (0..1).map { lane -> Thread { try { repeat(9) { preview(it * 2 + lane) } } catch (error: Throwable) { failures.add(error) } }.apply { start() } }
+                .forEach { it.join() }
+            println("SMB previews: 18 in two lanes in ${elapsed()} ms")
+            assertTrue(failures.toString(), failures.isEmpty())
+            Thread.sleep(3000)
+            preview(3)
+            assertEquals(1, relay.accepted.get())
+            // Silent in the middle of a picture: the reader gives up by itself and the next one starts anew.
+            val stuck = library.thumbnailReader("smb://nas/fixture/clip4.mp4")
+            relay.silent = true
+            began = System.nanoTime()
+            assertThrows(Exception::class.java) { stuck.read(0, ByteArray(4096), 4096) }
+            println("SMB previews: silent server given up after ${elapsed()} ms")
+            assertTrue("${elapsed()} ms", elapsed() < 2400)
+            relay.silent = false
+            runCatching { stuck.close() }
+            preview(5)
+            assertEquals(2, relay.accepted.get())
+        } finally { store.delete() } }
+    }
+
     @Test fun enumeratesSharesAndSeeksWithoutChangingStoredUriFormat() {
         val host = System.getenv("VRPP_SMB_FIXTURE_HOST") ?: ""
         assumeTrue(host.isNotEmpty())

@@ -159,6 +159,20 @@ func _check_disc_menu(video: Node3D, host: Host, menu: Node3D, uri: String) -> v
 			check(host.calls.has(["disc", 100]) and host.calls.any(func(call): return call[0] == "open" and call[2] == case[1]),
 				"%s opens the main title at %d ms" % [case[0], case[1]])
 	bar.queue_free()
+	# 52 is as long as 202 with the same streams, so the list shows one of them. The disc's menu may start the other.
+	check(video.open_disc_menu(), "A disc menu is open again")
+	host.titles = report(100); video.disc.poll(host, 7, 60000)
+	check(not video.disc.titles.any(func(row): return int(row.playlist) == 52), "The copy is not listed")
+	host.menu_state = {"active": true, "version": 10, "title": 2, "playlist": 52, "chapter": 1, "chapter_ms": 0, "menu": false, "seen": true, "buttons": false}
+	host.calls.clear()
+	video._poll_disc_menu(61000); video._poll_disc_menu(61400)
+	check(host.calls.has(["disc", 52]) and not video.disc.menu_session, "A copy the disc's menu starts leaves the menu for ordinary playback too")
+	check(video.open_disc_menu(), "The menu opens once more")
+	host.titles = report(100); video.disc.poll(host, 7, 62000)
+	host.menu_state = {"active": true, "version": 11, "title": 3, "playlist": 900, "chapter": 1, "menu": false, "seen": true, "buttons": false}
+	video._poll_disc_menu(63000); video._poll_disc_menu(63400)
+	check(video.disc.menu_session, "What the disc never listed, such as a warning, stays in the menu")
+	check(video.play_disc_main(true) and not video.disc.menu_session, "The main title can still be chosen from there")
 	host.menu_state = {"active": false}
 
 func _initialize() -> void:

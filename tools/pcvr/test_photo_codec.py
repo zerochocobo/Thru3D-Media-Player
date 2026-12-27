@@ -12,7 +12,7 @@ import zlib
 import photo_codec
 from isolation import ROOT, safe
 
-OPEN, NEXT, RESET, FIT, HEIF, PACK = 1, 2, 3, 4, 5, 6
+OPEN, NEXT, RESET, FIT, HEIF, PACK, INSV = 1, 2, 3, 4, 5, 6, 7
 # One 64x64 HEVC picture each, made with x265: red, green, blue, yellow. They share their settings.
 HVCC = base64.b64decode("AQQIAAAAn6gAAAAAHvAA/P34+AAADwOgAAEAF0ABDAH//wQIAAADAJ+oAAADAAAeugJAoQABACpCAQEECAAAAwCfqAAAAwAAHqAggQWW6kky"
                         "vAW4EBAwIAAAAwAgAAADACGiAAEAB0QBwXKwIkA=")
@@ -125,6 +125,24 @@ def heic(eyes=1, turn=None, mirror=None, crop=None, disparity=None, focal=None, 
         return box(b"meta", *parts)
     head = box(b"ftyp", b"heic", bytes(4), b"mif1heic")
     return head + meta(len(head) + len(meta(0)) + 8) + box(b"mdat", media)
+
+
+def check_insv(program, files):
+    """Insta360 photos: a panorama marked as one, or nothing. Real ones only, from --samples."""
+    def ask(codec, data, edge=1024):
+        return codec.call(INSV, struct.pack("<II", edge, 0) + data)
+    with Codec(program) as codec:
+        assert ask(codec, bytes(4096)) == (1, b"") and ask(codec, b"\xff\xd8" + bytes(4000) + b"8db42d694ccc418790edff439fe026bf") == (1, b"")
+        for path in files:
+            data = path.read_bytes()
+            code, made = ask(codec, data)
+            assert code == 1 and made[:2] == b"\xff\xd8" and b'GPano:ProjectionType="equirectangular"' in made[:70000], path.name
+            assert codec.call(FIT, struct.pack("<II", 1024, 1 << 24) + made)[1][:8] == struct.pack("<ii", 1024, 512), path.name
+            # Its own picture is a panorama already; without its trailer a photo is the picture it is; damage ends nothing.
+            assert ask(codec, made) == (1, b"") and ask(codec, data[:-40]) == (1, b"")
+            broken = bytearray(data)
+            broken[len(data) // 3:len(data) // 3 + 20000] = bytes(20000)
+            assert ask(codec, bytes(broken))[0] in (1, 3)
 
 
 def check_heif(program):
@@ -303,6 +321,8 @@ if __name__ == "__main__":
         for case in (check_moving, check_damage, check_large, check_pack, check_heif):
             case(program)
             print("PASS", case.__name__)
+        check_insv(program, sorted(args.samples.rglob("*.insp")) if args.samples else [])
+        print("PASS check_insv")
         if args.samples:
             check_samples(program, args.samples)
             print("PASS check_samples")

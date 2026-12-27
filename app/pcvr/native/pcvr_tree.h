@@ -137,6 +137,24 @@ String PcvrStorage::folder_stamp(String path) {
     return stamp;
 }
 
+// When each thing in a folder was last changed: name to ms since 1970. One pass, so a share is asked once
+// and what cannot be opened still has its date.
+Dictionary PcvrStorage::folder_dates(String path) {
+    Dictionary dates;
+    if(path.is_empty())return dates;
+    auto pattern=expanded_path(path);
+    if(pattern.back()!=L'\\')pattern+=L'\\';
+    WIN32_FIND_DATAW found{};
+    HANDLE h=FindFirstFileExW((pattern+L"*").c_str(),FindExInfoBasic,&found,FindExSearchNameMatch,nullptr,FIND_FIRST_EX_LARGE_FETCH);
+    if(h==INVALID_HANDLE_VALUE)return dates;
+    do {
+        const int64_t ms=(int64_t(joined(found.ftLastWriteTime.dwHighDateTime,found.ftLastWriteTime.dwLowDateTime))-116444736000000000LL)/10000;
+        if(ms>0)dates[String(found.cFileName)]=ms;
+    } while(FindNextFileW(h,&found));
+    FindClose(h);
+    return dates;
+}
+
 Dictionary PcvrStorage::folder_plan(String path,String expected,String bin) {
     Dictionary plan;
     if(expected.is_empty() || folder_stamp(path)!=expected) {

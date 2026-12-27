@@ -25,7 +25,8 @@ CORE = ROOT / "native/image"
 IMAGE = ROOT / "third_party/image"
 JPEG = ROOT / "third_party/tiff/libjpeg-turbo-3.1.2.tar.gz"
 JPEG_SHA = "560f6338b547544c4f9721b18d8b87685d433ec78b3c644c70d77adad22c55e6"
-INPUTS = ("native/image/CMakeLists.txt", "native/image/image_core.cpp", "native/image/image_core.h",
+INSV = ROOT / "native/mpv/insv"
+INPUTS = ("native/image/CMakeLists.txt", "native/image/image_core.cpp", "native/image/image_core.h", "native/image/insv_jpeg.h", "native/mpv/insv",
           "third_party/image", JPEG.relative_to(ROOT).as_posix(), "third_party/tiff/LIBJPEG-TURBO-LICENSE.md")
 
 
@@ -64,7 +65,8 @@ def cmake_text():
 def fingerprint():
     sha = hashlib.sha256()
     for path in [Path(__file__), *sorted(p for p in SOURCE.iterdir() if p.is_file()), ROOT / "app/pcvr/inference/pipe.h",
-                 CORE / "CMakeLists.txt", CORE / "image_core.cpp", CORE / "image_core.h", IMAGE / "sources.json"]:
+                 CORE / "CMakeLists.txt", CORE / "image_core.cpp", CORE / "image_core.h", CORE / "insv_jpeg.h", IMAGE / "sources.json",
+                 *sorted(INSV.glob("*.h"))]:
         sha.update(path.name.encode() + b"\0" + hashlib.sha256(safe(path).read_bytes().replace(b"\r\n", b"\n")).digest())
     return sha.hexdigest()[:16]
 

@@ -47,7 +47,7 @@ const LANGUAGE_NAMES := {"zh-Hans": "Simplified Chinese", "zh-Hant": "Traditiona
 
 static func language_name(code: String) -> String:
 	if LANGUAGE_NAMES.has(code): return LANGUAGE_NAMES[code]
-	return str(NarrationLanguages.NAMES.get(code, ""))
+	return str(NarrationLanguages.NAMES.get(code, NarrationLanguages.TRANSLATED_ONLY.get(code, "")))
 
 ## Users paste either the base or the whole path; both end at /chat/completions.
 static func endpoint(base: String) -> String:

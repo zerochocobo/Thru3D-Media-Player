@@ -13,8 +13,10 @@ class Page(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        body = b"""<style>body{margin:0}input{display:block;width:95vw;height:40vh}</style>
-        <input oninput="if(this.value=='fixture')location.href='/done'">"""
+        body = b"""<style>body{margin:0}input{display:block;width:95vw;height:40vh}
+        button{position:fixed;right:0;bottom:0;width:20vw;height:20vh}</style>
+        <input oninput="if(this.value=='fixture')location.href='/done'">
+        <button onclick="document.querySelector('input').focus()">Go</button>"""
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -54,8 +56,11 @@ def run(program):
                     if message["editing"] and not typed:
                         typed = True
                         send([{"action":"text", "text":"fixture", "y":0}])
-                    elif frames>1 and not typed:
-                        send([{"action":op,"x":0.4,"y":0.15} for op in ("down","up")])
+                    elif frames==2:
+                        send([{"action":"zoom_in","y":0}]*4)
+                    elif frames>3 and not typed:
+                        # Enlarged, the page must still be pressed where it is pointed at.
+                        send([{"action":op,"x":0.9,"y":0.9} for op in ("down","up")])
                     else:
                         send([])
                 else:

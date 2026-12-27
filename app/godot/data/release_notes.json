@@ -2,6 +2,423 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.12.1",
+      "date": "2026-12-27",
+      "title": {
+        "zh": "Meta 商店维护更新",
+        "zh_Hant": "Meta 商店維護更新",
+        "en": "Meta store maintenance update",
+        "ja": "Metaストア向けメンテナンス更新",
+        "es": "Actualización de mantenimiento para la tienda Meta",
+        "ko": "Meta 스토어 유지보수 업데이트",
+        "de": "Wartungsupdate für den Meta Store"
+      },
+      "items": [
+        {
+          "id": "meta-store-refresh",
+          "scope": [
+            "quest"
+          ],
+          "text": {
+            "zh": "Meta 商店版重新构建，包含 0.20.12 的功能与修复。",
+            "zh_Hant": "Meta 商店版重新建置，包含 0.20.12 的功能與修正。",
+            "en": "Rebuilt the Meta store edition with the features and fixes from 0.20.12.",
+            "ja": "0.20.12の機能と修正を含めて、Metaストア版を再ビルドしました。",
+            "es": "Se ha vuelto a compilar la edición de la tienda Meta con las funciones y correcciones de 0.20.12.",
+            "ko": "0.20.12의 기능과 수정 사항을 포함하여 Meta 스토어 버전을 다시 빌드했습니다.",
+            "de": "Die Meta-Store-Ausgabe wurde mit den Funktionen und Fehlerbehebungen aus 0.20.12 neu erstellt."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.12",
+      "date": "2026-12-27",
+      "title": {
+        "zh": "银河演唱会、大疆全景与播放控制",
+        "zh_Hant": "銀河演唱會、大疆全景與播放控制",
+        "en": "Galaxy Concert, DJI 360° video and playback controls",
+        "ja": "銀河コンサート、DJIの360°動画と再生操作",
+        "es": "Concierto galáctico, vídeos 360° de DJI y controles de reproducción",
+        "ko": "은하수 콘서트, DJI 360° 영상 및 재생 컨트롤",
+        "de": "Galaktisches Konzert, DJI-360°-Videos und Wiedergabesteuerung"
+      },
+      "items": [
+        {
+          "id": "galaxy-concert",
+          "text": {
+            "zh": "新增「银河演唱会」场景。在内场看自己的平面视频，主屏和两侧大屏同步播放，头顶有流动的极光和行星。",
+            "zh_Hant": "新增「銀河演唱會」場景。在內場觀看自己的平面影片，主螢幕與兩側大螢幕同步播放，頭頂有流動的極光與行星。",
+            "en": "Watch your own flat videos in Galaxy Concert. The main and two side screens play in sync under a sky of shifting auroras and planets.",
+            "ja": "新しい「銀河コンサート」では、オーロラや惑星が広がる空の下、アリーナ席からお手持ちの平面動画を正面と左右の3画面で同時に楽しめます。",
+            "es": "En Concierto galáctico, disfruta de tus vídeos planos desde la pista. La pantalla central y las dos laterales se sincronizan bajo un cielo de auroras y planetas.",
+            "ko": "새로운 ‘은하수 콘서트’에서 오로라와 행성이 펼쳐진 하늘 아래 플로어석에서 내 평면 영상을 감상하세요. 중앙과 양옆의 대형 화면이 동시에 재생됩니다.",
+            "de": "Im neuen „Galaktischen Konzert“ laufen deine eigenen flachen Videos auf der Hauptleinwand und beiden Seitenleinwänden synchron. Über dem Innenraum ziehen Polarlichter und Planeten vorbei."
+          }
+        },
+        {
+          "id": "concert-cheering",
+          "text": {
+            "zh": "在场景调整中可开关全场荧光棒，从 8 种应援色中选择或自定义颜色。打开「我来领挥」，左右挥动就能带动全场观众。",
+            "zh_Hant": "在場景調整中可開關全場螢光棒，從 8 種應援色中選擇或自訂顏色。開啟「我來領揮」，左右揮動就能帶動全場觀眾。",
+            "en": "Turn the crowd’s glow sticks on or off in scene settings. Pick one of eight colors or create your own. Enable “Lead the crowd” and wave from side to side to get everyone moving.",
+            "ja": "シーン設定で観客のペンライトをオン・オフできます。色は8色から選ぶか自由に指定できます。「みんなをリード」をオンにして左右に振ると、観客も一緒に振ります。",
+            "es": "En los ajustes de la escena, activa o desactiva las barras luminosas y elige entre ocho colores o personaliza el tuyo. Activa «Guiar al público» y agita la mano de lado a lado para que te sigan.",
+            "ko": "장면 설정에서 관객의 응원봉을 켜거나 끄고 8가지 색 중 하나를 고르거나 직접 색을 지정하세요. ‘응원 주도’를 켜고 좌우로 흔들면 관객이 따라 합니다.",
+            "de": "In den Szeneneinstellungen kannst du die Leuchtstäbe ein- und ausschalten und eine von acht Farben oder eine eigene Farbe wählen. Aktiviere „Publikum anführen“ und winke hin und her, damit die Menge mitmacht."
+          }
+        },
+        {
+          "id": "concert-stage",
+          "text": {
+            "zh": "座位前的控制台可触发火焰、喷花、烟柱和激光，支持叠加。现场人声、欢呼和舞台音效可独立于影片调节音量。",
+            "zh_Hant": "座位前的控制台可觸發火焰、噴花、煙柱和雷射，可同時啟動多種效果。現場人聲、歡呼和舞台音效的音量可與影片分開調整。",
+            "en": "Trigger flames, spark fountains, smoke jets and lasers from the console in front of you. Combine effects and adjust the volume of the crowd, cheers and stage sounds separately from the video.",
+            "ja": "座席の前の操作盤で炎、火花、煙、レーザーを組み合わせて演出できます。観客の声や歓声、舞台効果音の音量は動画と別に調整できます。",
+            "es": "Combina llamas, fuentes de chispas, chorros de humo y láseres desde la consola frente a tu asiento. Ajusta el volumen del público, los vítores y los efectos del escenario por separado del vídeo.",
+            "ko": "좌석 앞 조작대에서 불꽃, 스파크, 연기 기둥, 레이저를 조합해 보세요. 관객 소리와 함성, 무대 효과음의 음량을 영상과 별도로 조절할 수 있습니다.",
+            "de": "Kombiniere Flammen, Funkenfontänen, Rauchsäulen und Laser am Pult vor deinem Platz. Die Lautstärke von Publikum, Jubel und Bühneneffekten lässt sich unabhängig vom Video einstellen."
+          }
+        },
+        {
+          "id": "quest-webxr",
+          "text": {
+            "zh": "Quest 内置浏览器支持 WebXR。在网页设置的「常规」中开启「网页 VR」并重启应用，默认关闭。网站首次进入 VR 时需确认，按左手柄菜单键退出。",
+            "zh_Hant": "Quest 內建瀏覽器支援 WebXR。在網頁設定的「一般」中開啟「網頁 VR」並重新啟動應用程式，預設關閉。網站首次進入 VR 時需確認，按左控制器選單鍵退出。",
+            "en": "Use WebXR in the Quest browser built into Thru3D. Enable “VR websites” under General in browser settings and restart the app. It’s off by default. Approve each site on first use and press the left controller’s menu button to exit VR.",
+            "ja": "Quest版の内蔵ブラウザーがWebXRに対応しました。ブラウザー設定の「一般」で「VR 対応サイト」をオンにしてアプリを再起動してください。初期設定はオフです。サイトごとに初回は許可が必要です。左コントローラーのメニューボタンでVRを終了します。",
+            "es": "El navegador integrado de Quest admite WebXR. Activa «Sitios web en RV» en General en los ajustes del navegador y reinicia la aplicación. Está desactivado por defecto. Autoriza cada sitio la primera vez y pulsa el botón de menú del mando izquierdo para salir de RV.",
+            "ko": "Quest 내장 브라우저에서 WebXR을 지원합니다. 브라우저 설정의 일반에서 ‘VR 웹사이트’를 켜고 앱을 다시 시작하세요. 기본값은 꺼짐입니다. 사이트마다 처음 한 번 허용하고 왼쪽 컨트롤러의 메뉴 버튼으로 VR을 종료하세요.",
+            "de": "Der integrierte Browser auf Quest unterstützt WebXR. Aktiviere „VR-Websites“ in den allgemeinen Browsereinstellungen und starte die App neu. Standardmäßig ist die Option aus. Bestätige jede Website beim ersten Aufruf und verlasse VR mit der Menütaste am linken Controller."
+          },
+          "scope": [
+            "quest"
+          ]
+        },
+        {
+          "id": "dji-osv",
+          "text": {
+            "zh": "支持直接播放大疆 Osmo 360 和 Osmo 360 II 的 .osv 原片。自动将双镜头画面拼成 360° 全景，开启「防抖」可自动扶正并稳定画面。",
+            "zh_Hant": "支援直接播放 DJI Osmo 360 和 Osmo 360 II 的 .osv 原始影片。自動將雙鏡頭畫面拼成 360° 全景，開啟「防震」可自動校正水平並穩定畫面。",
+            "en": "Play original .osv files from DJI Osmo 360 and Osmo 360 II directly. Both lenses are stitched into a 360° view. Turn on stabilization to level the horizon and smooth out camera shake.",
+            "ja": "DJI Osmo 360とOsmo 360 IIの.osv原本を直接再生できます。2つのレンズの映像を360°に合成し、手ブレ補正をオンにすると傾きと揺れを補正します。",
+            "es": "Reproduce directamente archivos .osv de DJI Osmo 360 y Osmo 360 II. Las dos imágenes se unen en una vista de 360°. Activa la estabilización para nivelar el horizonte y reducir las vibraciones.",
+            "ko": "DJI Osmo 360과 Osmo 360 II의 .osv 원본을 바로 재생합니다. 두 렌즈의 영상을 360°로 합치며 흔들림 보정을 켜면 수평도 자동으로 맞춥니다.",
+            "de": "Spiele .osv-Originale der DJI Osmo 360 und Osmo 360 II direkt ab. Beide Objektivbilder werden zu einem 360°-Panorama verbunden. Die Stabilisierung richtet den Horizont aus und gleicht Verwacklungen aus."
+          }
+        },
+        {
+          "id": "insp-photos",
+          "text": {
+            "zh": "支持直接查看影石 ONE X、ONE X2 的 .insp 照片，自动拼成 360° 全景。",
+            "zh_Hant": "支援直接檢視 Insta360 ONE X、ONE X2 的 .insp 照片，自動拼成 360° 全景。",
+            "en": "Insta360 ONE X and ONE X2 .insp photos open directly, stitched into 360° panoramas.",
+            "ja": "Insta360 ONE X・ONE X2の.insp写真をそのまま開けるようになりました。自動で360°パノラマに合成されます。",
+            "es": "Las fotos .insp de Insta360 ONE X y ONE X2 se abren directamente, unidas en panorámicas de 360°.",
+            "ko": "Insta360 ONE X, ONE X2의 .insp 사진을 바로 열 수 있습니다. 360° 파노라마로 자동 합성합니다.",
+            "de": ".insp-Fotos der Insta360 ONE X und ONE X2 lassen sich direkt öffnen und werden zu 360°-Panoramen zusammengesetzt."
+          }
+        },
+        {
+          "id": "youtube-eac",
+          "text": {
+            "zh": "播放本地 YouTube 360°（EAC）视频时，可在播放模式中选择 YouTube，支持 2D、左右 3D 和上下 3D，按影片记忆。",
+            "zh_Hant": "播放本機 YouTube 360°（EAC）影片時，可在播放模式中選擇 YouTube，支援 2D、左右 3D 和上下 3D，依影片記住設定。",
+            "en": "Select YouTube in playback modes for local YouTube 360° (EAC) files. Choose 2D, side-by-side 3D or top-and-bottom 3D. Your choice is saved per video.",
+            "ja": "ローカルのYouTube 360°（EAC）動画は再生モードでYouTubeを選択できます。2D、左右3D、上下3Dに対応し、動画ごとに設定を記憶します。",
+            "es": "Elige YouTube en los modos de reproducción para archivos locales de YouTube 360° (EAC). Se guarda la opción de 2D, 3D lado a lado o 3D arriba y abajo para cada vídeo.",
+            "ko": "로컬 YouTube 360°(EAC) 영상은 재생 모드에서 YouTube를 선택하세요. 2D, 좌우 3D, 상하 3D 설정을 영상별로 기억합니다.",
+            "de": "Wähle für lokale YouTube-360°-Videos (EAC) den Wiedergabemodus YouTube. Die Auswahl zwischen 2D, 3D nebeneinander und 3D übereinander wird pro Video gespeichert."
+          }
+        },
+        {
+          "id": "stream-picture",
+          "text": {
+            "zh": "电脑串流新增独立画质设置，可调锐度、降噪和超级分辨率。2D 转 3D 和 AI 透视时仅支持锐度与降噪。",
+            "zh_Hant": "電腦串流新增獨立畫質設定，可調整銳度、降噪和超級解析度。2D 轉 3D 和 AI 透視時僅支援銳度與降噪。",
+            "en": "PC streaming now has separate sharpness, noise reduction and super resolution controls. Only sharpness and noise reduction are available with 2D-to-3D conversion or AI passthrough.",
+            "ja": "PCストリーミング専用にシャープネス、ノイズ低減、超解像を調整できます。2Dから3Dへの変換中やAI 透過使用時はシャープネスとノイズ低減のみ利用できます。",
+            "es": "La transmisión desde PC tiene ajustes propios de nitidez, reducción de ruido y superresolución. Con la conversión de 2D a 3D o el Passthrough con IA solo se aplican los dos primeros.",
+            "ko": "PC 스트리밍에서 선명도, 노이즈 감소, 초해상도를 별도로 조절할 수 있습니다. 2D를 3D로 변환하거나 AI 패스스루를 사용할 때는 선명도와 노이즈 감소만 지원합니다.",
+            "de": "Für PC-Streaming kannst du Schärfe, Rauschunterdrückung und Super Resolution separat einstellen. Bei 2D-zu-3D-Konvertierung und KI-Passthrough sind nur Schärfe und Rauschunterdrückung verfügbar."
+          }
+        },
+        {
+          "id": "upscale-lock",
+          "text": {
+            "zh": "画质模式新增「锁定超级分辨率」。打开后，帧率下降时也会保持超级分辨率。",
+            "zh_Hant": "畫質模式新增「鎖定超級解析度」。開啟後，幀率下降時也會保持超級解析度。",
+            "en": "Picture quality mode adds Lock super resolution, which keeps super resolution on even if the frame rate drops.",
+            "ja": "画質モードに「超解像を固定」を追加しました。オンにすると、フレームレートが下がっても超解像を維持します。",
+            "es": "El modo de calidad de imagen añade «Fijar superresolución», que mantiene la superresolución aunque bajen los fotogramas por segundo.",
+            "ko": "화질 모드에 '초해상도 고정'이 추가되었습니다. 켜면 프레임 속도가 떨어져도 초해상도를 유지합니다.",
+            "de": "Neu im Bildqualitätsmodus: „Super Resolution fixieren“ hält Super Resolution auch bei sinkender Bildrate aktiv."
+          }
+        },
+        {
+          "id": "library-previews",
+          "text": {
+            "zh": "媒体库可同时加载多张预览图并预读下一页，默认不再限制每个文件夹的张数。取图影响帧率时改为逐张加载，不再反复中断。",
+            "zh_Hant": "媒體庫可同時載入多張預覽圖並預讀下一頁，預設不再限制每個資料夾的張數。若影響畫面更新率，會改為逐張載入，避免反覆中斷。",
+            "en": "The library loads several previews at once and prepares the next page, with no per-folder limit by default. If loading affects the frame rate, previews continue one at a time instead of repeatedly stopping.",
+            "ja": "ライブラリで複数のサムネイルを同時に読み込み、次のページも先読みします。初期設定ではフォルダーごとの枚数制限がなくなり、描画が遅くなると中断を繰り返さず1枚ずつ読み込みます。",
+            "es": "La biblioteca carga varias miniaturas a la vez y prepara la página siguiente, sin límite por carpeta de forma predeterminada. Si baja la frecuencia de fotogramas al cargarlas, continúa de una en una sin interrupciones repetidas.",
+            "ko": "라이브러리에서 여러 미리보기를 동시에 불러오고 다음 페이지를 미리 준비합니다. 기본적으로 폴더별 개수 제한이 없으며 로딩으로 프레임이 떨어지면 계속 중단하지 않고 한 장씩 불러옵니다.",
+            "de": "Die Mediathek lädt mehrere Vorschaubilder gleichzeitig und bereitet die nächste Seite vor. Standardmäßig gibt es keine Begrenzung pro Ordner. Sinkt dadurch die Bildrate, werden die Bilder einzeln weitergeladen, ohne ständig abzubrechen."
+          }
+        },
+        {
+          "id": "menu-scene-resolution",
+          "text": {
+            "zh": "优化动态分辨率。操作菜单后 3 秒内的短暂掉帧不再触发场景降分辨率，减少菜单边缘与文字的相对晃动。",
+            "zh_Hant": "改善動態解析度。操作選單後 3 秒內的短暫掉幀不再觸發場景解析度下降，減少選單邊緣與文字之間的晃動。",
+            "en": "Brief frame drops within 3 seconds of using a menu no longer lower the scene resolution. This helps keep menu edges aligned with the text.",
+            "ja": "メニュー操作後3秒以内に一時的なフレーム落ちが起きても、シーンの解像度を下げないようにしました。メニューの枠と文字のずれを抑えます。",
+            "es": "Las caídas breves de fotogramas durante los 3 segundos posteriores al uso de un menú ya no reducen la resolución de la escena. Así se mantienen mejor alineados los bordes del menú y el texto.",
+            "ko": "메뉴 조작 후 3초 이내에 프레임이 일시적으로 떨어져도 장면 해상도가 낮아지지 않습니다. 메뉴 테두리와 글자가 서로 어긋나며 흔들리는 현상을 줄여 줍니다.",
+            "de": "Kurze Einbrüche der Bildrate in den 3 Sekunden nach einer Menüaktion senken die Szenenauflösung nicht mehr. So verschieben sich Menüränder und Text weniger gegeneinander."
+          }
+        },
+        {
+          "id": "insta360-x5-x6-lens-calibration",
+          "text": {
+            "zh": "改善影石 X5、X6 原片（.insv）的拼接，两个镜头的画面在接缝处对得更齐。",
+            "zh_Hant": "改善 Insta360 X5、X6 原始影片（.insv）的拼接，兩個鏡頭的畫面在接縫處對得更齊。",
+            "en": "Improved stitching for Insta360 X5 and X6 originals (.insv): the views from the two lenses line up more closely at the seams.",
+            "ja": "Insta360 X5・X6の元動画（.insv）の映像合成を改善し、2つのレンズの映像がつなぎ目でより正確に合うようになりました。",
+            "es": "Mejorada la unión de los originales (.insv) de Insta360 X5 y X6: las imágenes de ambas lentes encajan mejor en las costuras.",
+            "ko": "Insta360 X5, X6 원본(.insv)의 스티칭을 개선해 두 렌즈의 영상이 이음새에서 더 정확하게 맞습니다.",
+            "de": "Besseres Stitching für Originale (.insv) der Insta360 X5 und X6: Die Bilder beider Linsen passen an den Nahtstellen genauer zusammen."
+          }
+        },
+        {
+          "id": "one-x-100fps",
+          "text": {
+            "zh": "修正影石 ONE X 的 100 帧原片画面略微放大的问题。",
+            "zh_Hant": "修正 Insta360 ONE X 的 100 fps 原始影片畫面略微放大的問題。",
+            "en": "Fixed a slight zoom in Insta360 ONE X footage recorded at 100 fps.",
+            "ja": "Insta360 ONE Xの100fps動画がわずかに拡大される問題を修正しました。",
+            "es": "Corregimos una ligera ampliación en vídeos de Insta360 ONE X a 100 fps.",
+            "ko": "Insta360 ONE X의 100fps 영상이 약간 확대되던 문제를 해결했습니다.",
+            "de": "Aufnahmen der Insta360 ONE X mit 100 fps werden nicht mehr leicht vergrößert dargestellt."
+          }
+        },
+        {
+          "id": "loop-fine-tune",
+          "text": {
+            "zh": "循环段起点和终点可分别微调，点按每次 0.1 秒，长按每次 0.5 秒，松手即可预览。最短循环段从 2 秒缩短到 1 秒。",
+            "zh_Hant": "循環段起點和終點可分別微調，點按每次 0.1 秒，長按每次 0.5 秒，放開即可預覽。最短循環段從 2 秒縮短到 1 秒。",
+            "en": "Fine-tune either end of a loop in 0.1-second steps, or hold for 0.5-second steps. Release to preview. Loops can now be as short as one second.",
+            "ja": "ループの始点と終点をタップで0.1秒ずつ、長押しで0.5秒ずつ調整できます。離すとプレビューでき、最短1秒のループを作れます。",
+            "es": "Ajusta el inicio o el final del bucle en pasos de 0,1 s o mantén pulsado para avanzar en pasos de 0,5 s. Suelta para previsualizar. Ahora los bucles pueden durar solo un segundo.",
+            "ko": "반복 구간의 시작점과 끝점을 각각 한 번 누르면 0.1초씩, 길게 누르면 0.5초씩 조절합니다. 손을 떼면 미리 볼 수 있고 최소 구간은 1초입니다.",
+            "de": "Passe Anfang und Ende einer Schleife in Schritten von 0,1 Sekunden an. Gedrückt halten ändert die Schrittweite auf 0,5 Sekunden. Beim Loslassen siehst du eine Vorschau. Schleifen sind ab einer Sekunde möglich."
+          }
+        },
+        {
+          "id": "playback-bar-hover",
+          "text": {
+            "zh": "手柄或手势射线停在播放栏按钮上时，播放栏保持显示。射线移开后 5 秒隐藏，静止时最多保留 20 秒。",
+            "zh_Hant": "控制器或手勢射線停在播放列按鈕上時，播放列保持顯示。射線移開後 5 秒隱藏，靜止時最多保留 20 秒。",
+            "en": "Point at a playback button with your controller or hand to keep the bar visible. It hides 5 seconds after you move away or after 20 seconds without movement.",
+            "ja": "コントローラーや手で再生バーのボタンを指している間はバーが表示されます。離すと5秒後、動かさない場合は最大20秒で消えます。",
+            "es": "Apunta a un botón con la mano o el mando para mantener visible la barra de reproducción. Se oculta 5 segundos después de apartar el puntero o tras 20 segundos sin moverlo.",
+            "ko": "손이나 컨트롤러로 재생 바의 버튼을 가리키면 바가 유지됩니다. 포인터를 치우면 5초 후, 움직이지 않으면 최대 20초 후에 사라집니다.",
+            "de": "Zeige mit Hand oder Controller auf eine Wiedergabetaste, damit die Leiste sichtbar bleibt. Sie verschwindet 5 Sekunden nach dem Wegbewegen oder nach 20 Sekunden ohne Bewegung."
+          }
+        },
+        {
+          "id": "immersive-photo-heading",
+          "text": {
+            "zh": "连续浏览沉浸式图片时，下一张沿用上一张的观看方向。从 180° 切到 360° 时保留水平方向。",
+            "zh_Hant": "連續瀏覽沉浸式圖片時，下一張沿用上一張的觀看方向。從 180° 切到 360° 時保留水平方向。",
+            "en": "Keep your viewing direction as you flip through immersive photos. Switching from 180° to 360° preserves your horizontal heading.",
+            "ja": "没入型写真を続けて見るときに前の写真の向きを引き継ぎます。180°から360°に切り替える場合は水平方向を維持します。",
+            "es": "Al pasar de una foto inmersiva a otra se conserva la dirección de la vista. Al cambiar de 180° a 360° se mantiene la orientación horizontal.",
+            "ko": "몰입형 사진을 넘길 때 이전 사진의 시야 방향을 유지합니다. 180°에서 360°로 전환하면 수평 방향을 유지합니다.",
+            "de": "Beim Blättern durch immersive Fotos bleibt die Blickrichtung erhalten. Beim Wechsel von 180° auf 360° wird die horizontale Ausrichtung übernommen."
+          }
+        },
+        {
+          "id": "pip-stereo-photo",
+          "text": {
+            "zh": "画中画图片新增「左右 3D」按钮。文件名标明左右或上下格式时，自动按对应的立体布局显示。",
+            "zh_Hant": "子母畫面圖片新增「左右 3D」按鈕。檔名標明左右或上下格式時，自動以對應的立體配置顯示。",
+            "en": "View side-by-side 3D photos in picture-in-picture with a new button. Side-by-side and top-and-bottom layouts are detected automatically when specified in the filename.",
+            "ja": "ピクチャーインピクチャーの写真に左右3Dボタンを追加しました。ファイル名に左右または上下の指定があれば自動で立体表示します。",
+            "es": "Nuevo botón para fotos 3D lado a lado en imagen en imagen. Si el nombre del archivo indica una disposición lateral o vertical, se aplica automáticamente.",
+            "ko": "화면 속 화면의 사진에 좌우 3D 버튼을 추가했습니다. 파일명에 좌우 또는 상하 배치가 표시되어 있으면 해당 방식으로 자동 표시합니다.",
+            "de": "Fotos im Bild-in-Bild-Modus haben eine neue Taste für 3D nebeneinander. Gibt der Dateiname eine Anordnung neben- oder übereinander an, wird sie automatisch übernommen."
+          }
+        },
+        {
+          "id": "subtitle-search-names",
+          "text": {
+            "zh": "改善字幕搜索：能从更多文件名和文件夹名中认出剧名、季和集，年份相符的影片排在前面。认不出第几集时会先让你填写。",
+            "zh_Hant": "改善字幕搜尋：能從更多檔名和資料夾名稱中辨識劇名、季和集，年份相符的影片排在前面。無法辨識第幾集時會先請你填寫。",
+            "en": "Subtitle search recognizes the title, season and episode from more file and folder names, and lists the film from the matching year first. If the episode is unknown, it asks for it.",
+            "ja": "字幕検索を改善しました。より多くのファイル名やフォルダー名から作品名、シーズン、話数を判別し、年が一致する作品を先に表示します。話数がわからない場合は入力を求めます。",
+            "es": "La búsqueda de subtítulos reconoce el título, la temporada y el episodio en más nombres de archivos y carpetas, y muestra primero la película del mismo año. Si no se sabe el episodio, lo pregunta.",
+            "ko": "자막 검색이 더 많은 파일 이름과 폴더 이름에서 제목, 시즌, 회차를 알아내고, 연도가 일치하는 작품을 먼저 보여 줍니다. 회차를 알 수 없으면 직접 입력하도록 안내합니다.",
+            "de": "Die Untertitelsuche erkennt Titel, Staffel und Folge aus mehr Datei- und Ordnernamen und zeigt den Film mit passendem Jahr zuerst. Ist die Folge unbekannt, fragt sie danach."
+          }
+        },
+        {
+          "id": "external-video-subtitles",
+          "text": {
+            "zh": "从其他应用打开的视频也能搜索字幕，所选字幕仅本次打开有效。",
+            "zh_Hant": "從其他應用程式開啟的影片也能搜尋字幕，選取的字幕僅在本次開啟時有效。",
+            "en": "Search for subtitles when opening a video from another app. Your selection applies only until you close the video.",
+            "ja": "他のアプリから開いた動画でも字幕を検索できます。選んだ字幕は動画を閉じるまで有効です。",
+            "es": "Busca subtítulos en vídeos abiertos desde otras aplicaciones. La selección solo se mantiene hasta que cierres el vídeo.",
+            "ko": "다른 앱에서 연 영상도 자막을 검색할 수 있습니다. 선택한 자막은 영상을 닫을 때까지만 적용됩니다.",
+            "de": "Auch für Videos aus anderen Apps kannst du Untertitel suchen. Die Auswahl gilt, bis du das Video schließt."
+          }
+        },
+        {
+          "id": "disc-menu-playlists",
+          "text": {
+            "zh": "修复部分蓝光从菜单选片后仍停留在菜单模式、无法搜索字幕的问题。",
+            "zh_Hant": "修正部分藍光從選單選片後仍停留在選單模式、無法搜尋字幕的問題。",
+            "en": "Fixed some Blu-ray titles staying in menu mode after selection, which prevented subtitle searches.",
+            "ja": "一部のブルーレイで作品を選んでもメニューモードのままとなり、字幕を検索できない問題を修正しました。",
+            "es": "Corregimos un problema que impedía buscar subtítulos en algunos Blu-ray porque el reproductor seguía en el modo de menú tras elegir un título.",
+            "ko": "일부 블루레이에서 타이틀을 선택해도 메뉴 모드가 유지되어 자막을 검색할 수 없던 문제를 해결했습니다.",
+            "de": "Bei manchen Blu-rays blieb nach der Titelauswahl der Menümodus aktiv und blockierte die Untertitelsuche. Das wurde behoben."
+          }
+        },
+        {
+          "id": "translation-targets",
+          "text": {
+            "zh": "漫画翻译、实时听译和整片字幕翻译新增泰语、越南语和印尼语。这三种语言暂不支持朗读。",
+            "zh_Hant": "漫畫翻譯、即時聽譯和整部影片的字幕翻譯新增泰語、越南語和印尼語。這三種語言暫不支援朗讀。",
+            "en": "Translate comics, live speech and full subtitle tracks into Thai, Vietnamese or Indonesian. Read-aloud voices are unavailable for these languages.",
+            "ja": "漫画翻訳、リアルタイム音声翻訳、字幕の一括翻訳でタイ語、ベトナム語、インドネシア語を訳文に選べます。読み上げには未対応です。",
+            "es": "Traduce cómics, voz en directo y pistas completas de subtítulos al tailandés, vietnamita o indonesio. Estos idiomas aún no tienen voces de lectura.",
+            "ko": "만화, 실시간 음성, 전체 자막을 태국어, 베트남어, 인도네시아어로 번역할 수 있습니다. 이 언어들은 아직 읽어주기를 지원하지 않습니다.",
+            "de": "Übersetze Comics, gesprochene Sprache in Echtzeit und ganze Untertitelspuren ins Thailändische, Vietnamesische oder Indonesische. Für diese Sprachen gibt es noch keine Vorlesestimmen."
+          }
+        },
+        {
+          "id": "mandarin-listening",
+          "text": {
+            "zh": "实时听译选择普通话时，优先推荐「高准确」识别模型。",
+            "zh_Hant": "即時聽譯選擇普通話時，優先推薦「高準確」辨識模型。",
+            "en": "Live translation now recommends the “High accuracy” speech model for Mandarin.",
+            "ja": "リアルタイム翻訳で中国語（普通話）を選ぶと「高精度」の音声認識モデルを推奨します。",
+            "es": "La traducción en directo recomienda el modelo de reconocimiento de «Alta precisión» para el mandarín.",
+            "ko": "실시간 통역에서 중국어 표준어를 선택하면 ‘고정확도’ 음성 인식 모델을 추천합니다.",
+            "de": "Die Live-Übersetzung empfiehlt für Mandarin das Spracherkennungsmodell „Hohe Genauigkeit“."
+          }
+        },
+        {
+          "id": "emby-empty-series-fallback",
+          "text": {
+            "zh": "打开 Emby 剧集或季时，如果列表为空，播放器会自动换一种方式查找季和单集，并保留所选排序。",
+            "zh_Hant": "開啟 Emby 影集或季時，若清單空白，播放器會自動改用其他方式尋找季和單集，並保留所選排序。",
+            "en": "If an Emby series or season opens with an empty list, the player tries another way to find seasons and episodes while keeping your sort order.",
+            "ja": "Embyでシリーズやシーズンの一覧が空の場合、選択した並び順を保ったまま別の方法でシーズンやエピソードを探します。",
+            "es": "Si una serie o temporada de Emby aparece vacía, el reproductor busca las temporadas y los episodios de otra forma y conserva el orden elegido.",
+            "ko": "Emby 시리즈나 시즌 목록이 비어 있으면 선택한 정렬 순서를 유지하면서 다른 방법으로 시즌과 에피소드를 찾습니다.",
+            "de": "Bleibt die Liste einer Emby-Serie oder Staffel leer, sucht der Player auf anderem Weg nach Staffeln und Folgen. Die gewählte Sortierung bleibt erhalten."
+          }
+        },
+        {
+          "id": "busy-open",
+          "text": {
+            "zh": "手机投屏或播放 DLNA 影片时，如果对方服务器正忙，会自动再试一次。115 网盘没有给出下载地址时会直接写明原因。",
+            "zh_Hant": "手機投放或播放 DLNA 影片時，若對方伺服器忙碌，會自動再試一次。115 雲端硬碟沒有提供下載位址時會直接寫明原因。",
+            "en": "If the server is busy when you cast from a phone or open a DLNA video, the player tries once more. When a 115 drive gives no download address, the message now says so.",
+            "ja": "スマホからのキャストやDLNA動画の再生時にサーバーが混み合っている場合、自動でもう一度試します。115クラウドがダウンロード先を返さないときは、その理由を表示します。",
+            "es": "Si el servidor está ocupado al transmitir desde el móvil o abrir un video DLNA, el reproductor lo intenta otra vez. Cuando la nube 115 no da una dirección de descarga, el mensaje ahora lo indica.",
+            "ko": "휴대폰에서 전송하거나 DLNA 동영상을 열 때 서버가 바쁘면 자동으로 한 번 더 시도합니다. 115 클라우드가 다운로드 주소를 주지 않으면 그 이유를 표시합니다.",
+            "de": "Ist der Server beim Streamen vom Handy oder beim Öffnen eines DLNA-Videos ausgelastet, versucht es der Player noch einmal. Liefert ein 115-Laufwerk keine Downloadadresse, steht das jetzt in der Meldung."
+          }
+        },
+        {
+          "id": "network-speed-check",
+          "text": {
+            "zh": "按连续 5 秒的平均读取速度判断网速是否足够播放，减少瞬时峰值造成的误判。",
+            "zh_Hant": "依連續 5 秒的平均讀取速度判斷網速是否足以播放，減少瞬間峰值造成的誤判。",
+            "en": "Network speed checks use a five-second average so a brief spike won’t mask a connection that’s too slow for playback.",
+            "ja": "再生に必要な通信速度を5秒間の平均読み込み速度で判定し、一時的な速度上昇による誤判定を減らしました。",
+            "es": "La comprobación de velocidad usa la media de cinco segundos para que un pico breve no oculte una conexión demasiado lenta.",
+            "ko": "순간적인 속도 상승으로 잘못 판단하지 않도록 5초간 평균 읽기 속도로 재생에 필요한 네트워크 속도를 확인합니다.",
+            "de": "Die Prüfung der Netzwerkgeschwindigkeit nutzt den Durchschnitt über fünf Sekunden, damit kurze Spitzen eine zu langsame Verbindung nicht verdecken."
+          }
+        },
+        {
+          "id": "android-file-times",
+          "text": {
+            "zh": "修复 Android 14 及以上系统本地预览图反复生成，移动、删除或重命名文件时可能误报文件已变更的问题。",
+            "zh_Hant": "修正 Android 14 以上系統重複產生本機預覽圖，以及移動、刪除或重新命名時可能誤報檔案已變更的問題。",
+            "en": "On Android 14 and later, fixed repeated thumbnail generation and false file change warnings when moving, deleting or renaming local files.",
+            "ja": "Android 14以降でサムネイルが繰り返し作られる問題と、端末内のファイルを移動・削除・改名すると変更済みと誤表示される問題を修正しました。",
+            "es": "En Android 14 y posteriores, corregimos la regeneración de miniaturas y los falsos avisos de cambios al mover, eliminar o renombrar archivos locales.",
+            "ko": "Android 14 이상에서 미리보기가 반복 생성되거나 로컬 파일을 이동, 삭제하거나 이름을 바꿀 때 파일이 변경되었다는 경고가 잘못 표시되던 문제를 해결했습니다.",
+            "de": "Ab Android 14 wurden Vorschaubilder wiederholt erstellt und beim Verschieben, Löschen oder Umbenennen lokaler Dateien fälschlich Änderungen gemeldet. Beides wurde behoben."
+          }
+        },
+        {
+          "id": "android-open-errors",
+          "text": {
+            "zh": "空间视频无法区分左右眼，或系统限制访问 Android/data、Android/obb 时，会说明原因和处理方法。",
+            "zh_Hant": "空間影片無法辨別左右眼，或系統限制存取 Android/data、Android/obb 時，會說明原因和處理方式。",
+            "en": "Get clearer guidance when a spatial video lacks left and right eye information or Android blocks access to Android/data or Android/obb.",
+            "ja": "空間ビデオの左右を判別できない場合や、Android/data、Android/obbへのアクセスが制限された場合に原因と対処方法を表示します。",
+            "es": "Verás el motivo y cómo proceder si no se distinguen los ojos de un vídeo espacial o si el sistema bloquea el acceso a Android/data o Android/obb.",
+            "ko": "공간 영상의 좌우 눈을 구분할 수 없거나 시스템이 Android/data 또는 Android/obb 접근을 차단하면 원인과 대처 방법을 안내합니다.",
+            "de": "Wenn die Augen eines räumlichen Videos nicht zugeordnet werden können oder Android den Zugriff auf Android/data oder Android/obb sperrt, erscheinen Hinweise zu Ursache und Abhilfe."
+          }
+        },
+        {
+          "id": "pico-mouse",
+          "text": {
+            "zh": "改善 PICO 4 Ultra 等机型的外接鼠标兼容性，针对播放器和电脑串流中移动、点击和滚轮无响应的问题增加备用输入方式。",
+            "zh_Hant": "改善 PICO 4 Ultra 等機型在播放器與電腦串流中的外接滑鼠相容性，為移動、點擊和捲動加入備用輸入方式。",
+            "en": "Added a fallback for external mouse movement, clicks and scrolling in the player and during PC streaming on PICO 4 Ultra and similar headsets.",
+            "ja": "PICO 4 Ultraなどで、プレーヤーやPCストリーミング中に外付けマウスの移動、クリック、スクロールが効かない場合に別の入力方式を使うようにしました。",
+            "es": "Mejoramos la compatibilidad del ratón externo al moverlo, hacer clic o desplazarse en el reproductor y al transmitir desde el PC en PICO 4 Ultra y modelos similares.",
+            "ko": "PICO 4 Ultra 등에서 플레이어와 PC 스트리밍 중 외장 마우스 이동, 클릭, 스크롤이 작동하지 않을 때 대체 입력 방식을 사용합니다.",
+            "de": "Auf der PICO 4 Ultra und ähnlichen Headsets gibt es für externe Mäuse im Player und beim PC-Streaming einen alternativen Eingabeweg für Bewegungen, Klicks und Scrollen."
+          },
+          "scope": [
+            "pico"
+          ]
+        },
+        {
+          "id": "quest-permission",
+          "text": {
+            "zh": "Quest 版移除了读取手机状态的权限声明。",
+            "zh_Hant": "Quest 版移除了讀取手機狀態的權限宣告。",
+            "en": "The Quest app no longer requests permission to read phone status.",
+            "ja": "Quest版で端末の電話状態を読み取る権限の宣言を削除しました。",
+            "es": "La versión de Quest ya no solicita permiso para leer el estado del teléfono.",
+            "ko": "Quest 버전에서 휴대전화 상태 읽기 권한 선언을 삭제했습니다.",
+            "de": "Die Quest-Version fordert keine Berechtigung zum Lesen des Telefonstatus mehr an."
+          },
+          "scope": [
+            "quest"
+          ]
+        },
+        {
+          "id": "qiyu-performance",
+          "text": {
+            "zh": "降低奇遇头显在 2D 转 3D 时打开菜单的渲染开销。持续掉帧时自动切换到最高性能档。",
+            "zh_Hant": "降低奇遇頭戴裝置在 2D 轉 3D 時開啟選單的渲染負擔。持續掉幀時自動切換到最高效能模式。",
+            "en": "Reduced rendering load with menus open during 2D-to-3D conversion on QIYU. Sustained frame drops trigger the highest performance mode.",
+            "ja": "QIYUで2Dから3Dへの変換中にメニューを表示した際の描画負荷を軽減しました。フレーム落ちが続くと最高性能モードに切り替わります。",
+            "es": "En QIYU, redujimos la carga gráfica con el menú abierto durante la conversión de 2D a 3D. Si se siguen perdiendo fotogramas, se activa el modo de máximo rendimiento.",
+            "ko": "QIYU에서 2D를 3D로 변환하는 동안 메뉴를 열 때 렌더링 부하를 줄였습니다. 프레임 저하가 계속되면 최고 성능 모드로 전환합니다.",
+            "de": "Auf QIYU-Headsets sinkt die Grafiklast bei geöffnetem Menü während der 2D-zu-3D-Konvertierung. Bei anhaltenden Bildaussetzern wird die höchste Leistungsstufe aktiviert."
+          },
+          "scope": [
+            "qiyu"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.20.11",
       "date": "2026-12-26",
       "title": {

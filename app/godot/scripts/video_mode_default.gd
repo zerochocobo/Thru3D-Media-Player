@@ -10,9 +10,13 @@ static func clean(value: Variant) -> Dictionary:
 		if not is_finite(float(value[key])) or float(value[key]) != float(int(value[key])): return {}
 	if int(value.geometry) not in [0, 1, 2, 3] or int(value.layout) not in [0, 1, 2, 3, 4] \
 		or int(value.fisheye_fov) not in [180, 190, 200, 220] or not value.get("swap_eyes", false) is bool: return {}
-	return {"geometry": int(value.geometry), "layout": int(value.layout), "fisheye_fov": int(value.fisheye_fov),
+	var result := {"geometry": int(value.geometry), "layout": int(value.layout), "fisheye_fov": int(value.fisheye_fov),
 		"swap_eyes": bool(value.get("swap_eyes", false)) and int(value.layout) != 0}
+	if result.geometry == 3 and value.get("youtube_eac") == true: result.youtube_eac = true
+	return result
 
 static func naming(mode: Dictionary) -> Dictionary:
-	return {"geometry": mode.geometry, "stereo": int(mode.layout) != 0, "top_bottom": int(mode.layout) in [2, 4],
+	var result := {"geometry": mode.geometry, "stereo": int(mode.layout) != 0, "top_bottom": int(mode.layout) in [2, 4],
 		"stereo_half": int(mode.layout) in [3, 4], "swap": mode.swap_eyes}
+	if mode.get("youtube_eac", false): result.youtube_eac = true
+	return result

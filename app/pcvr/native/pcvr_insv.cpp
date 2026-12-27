@@ -1,7 +1,7 @@
 #define _USE_MATH_DEFINES
 #include "pcvr_insv.h"
 #include "pcvr_stereo.h"
-#include "insv_lens.h"
+#include "osv_format.h"
 #include "insv_seam.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -80,6 +80,7 @@ public:
 
 struct PcvrInsv::Film {
     Recording file;
+    LiveAttitude live;
     LensNumbers lens[2];
     std::unique_ptr<SeamWorker> seam;
     int64_t looked_us = INT64_MIN; // film time of the strips on their way, or used last
@@ -93,6 +94,7 @@ cbuffer Recording : register(b0) {
     float4 view[3], turn[6], shape[2], k[2], part[2], inside[2], area[2], size;
     float4 to_rgb[3], to_yuv[3], strip; // strip: rows of a lens, its middle row, radians for a row and for a column
     float4 meet;                        // x: the lenses are pulled together at the seam
+    float4 bent[2], prism[2], fifth;    // the lenses' other bends; fifth: x for the first lens, y for the second
 };
 Texture2D<float> luma[2] : register(t0);
 Texture2D<float2> chroma[2] : register(t2);
@@ -104,13 +106,15 @@ float4 corners(uint id : SV_VertexID) : SV_Position {
 }
 float2 place(uniform int n, float3 v) {
     float3 d = float3(dot(turn[n * 3].xyz, v), dot(turn[n * 3 + 1].xyz, v), dot(turn[n * 3 + 2].xyz, v));
-    float2 p;
-    if (area[n].w > 0) p = shape[n].zw + area[n].w * acos(clamp(d.z, -1, 1)) / max(length(d.xy), 1e-6) * d.xy;
-    else {
-        float2 q = d.xy / (d.z + area[n].z);
-        float r = dot(q, q);
-        p = shape[n].zw + shape[n].xy * (1 + r * (k[n].x + r * (k[n].y + r * (k[n].z + r * k[n].w)))) * q;
-    }
+    float across = length(d.xy);
+    bool angular = area[n].w > 0;
+    float2 q = angular ? atan2(across, d.z) / max(across, 1e-6) * d.xy : d.xy / (d.z + area[n].z);
+    float r = dot(q, q);
+    float2 p = (1 + r * (k[n].x + r * (k[n].y + r * (k[n].z + r * (k[n].w + r * fifth[n]))))) * q;
+    if (angular) { q = p; r = dot(q, q); }
+    float2 t = bent[n].xy + bent[n].zw * r;
+    p += (r + 2 * q * q) * t + 2 * q.x * q.y * t.yx + r * (prism[n].xy + prism[n].zw * r);
+    p = shape[n].zw + shape[n].xy * p;
     return clamp(p * part[n].xy + part[n].zw, inside[n].xy, inside[n].zw);
 }
 // The seam is the first lens's 90 degree ring, 2 degrees wide. Outside it only one picture is read.
@@ -193,6 +197,7 @@ float4 draw_strip(float4 at : SV_Position) : SV_Target {
 struct Constants {
     float view[3][4], turn[6][4], shape[2][4], k[2][4], part[2][4], inside[2][4], area[2][4], size[4];
     float to_rgb[3][4], to_yuv[3][4], strip[4], meet[4];
+    float bent[2][4], prism[2][4], fifth[4];
 };
 
 // From the numbers in the picture to red, green and blue from 0 to 1, and back.
@@ -385,7 +390,12 @@ PcvrInsv::PcvrInsv() : gpu(new Gpu), film(new Film) {}
 PcvrInsv::~PcvrInsv() = default;
 
 int PcvrInsv::width(bool whole) const { return whole ? side * 2 : std::min(side * 2, 3840); }
-bool PcvrInsv::can_steady() const { return !film->file.attitude.empty(); }
+bool PcvrInsv::can_steady() const { return level; }
+void PcvrInsv::note(const AVPacket *packet, const AVStream *stream) {
+    if (!film->live.follows() || packet->pts == AV_NOPTS_VALUE || packet->size <= 0) return;
+    const int64_t from = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
+    film->live.add(&film->file, av_rescale_q(packet->pts - from, stream->time_base, AV_TIME_BASE_Q), packet->data, size_t(packet->size));
+}
 const char *PcvrInsv::attitude() const { return film->file.attitude_from; }
 
 static int picture_tracks(const AVFormatContext *format, int found[2]) {
@@ -421,7 +431,16 @@ std::unique_ptr<PcvrInsv> PcvrInsv::open(const AVFormatContext *format, int64_t 
     made->pair = !b && square;
     std::string why;
     if (made->pair && !has_other) return refuse("one_lens");
-    if (!parse(size, read, &made->film->file, &why)) return refuse("calibration");
+    // DJI: the calibration is in the first of the notes that go with the frames.
+    for (unsigned i = 0; b && i < format->nb_streams && made->note_track < 0; ++i)
+        if (format->streams[i]->codecpar->codec_tag == MKTAG('d', 'j', 'm', 'd') && avformat_index_get_entry(format->streams[i], 0)) made->note_track = int(i);
+    if (made->note_track >= 0) {
+        const auto *entry = avformat_index_get_entry(format->streams[made->note_track], 0);
+        std::vector<uint8_t> first(size_t(std::clamp(int(entry->size), 0, 1 << 20)));
+        if (!read(entry->pos, first.data(), first.size()) || !parse_osv(first.data(), first.size(), a->width, &made->film->file, &made->film->live.motion, &why))
+            return refuse("calibration");
+    } else if (!parse(size, read, &made->film->file, &why)) return refuse("calibration");
+    made->level = !made->film->file.attitude.empty();
     // The 5.7K cameras write the first lens on the left. The preview of one with two tracks has it on the right.
     if (wide) made->half = made->film->file.two_tracks ? 1 : 0;
     made->side = wide ? a->width / 2 : a->width;
@@ -460,7 +479,7 @@ bool PcvrInsv::stitch(AVFrame *frame, AVFrame *other, int64_t pts_us, bool whole
     {
         Lock guard(hw);
         if (!gpu->build(hw->device)) return give_up();
-        const Matrix view = steady ? steady_view(film->file, pts_us) : Matrix{};
+        const Matrix view = steady ? film->live.view(film->file, pts_us) : Matrix{};
         for (int i = 0; i < 9; ++i) values.view[i / 3][i % 3] = float(view.m[i]);
         for (int n = 0; n < 2; ++n) {
             const LensNumbers &lens = film->lens[n];
@@ -480,9 +499,11 @@ bool PcvrInsv::stitch(AVFrame *frame, AVFrame *other, int64_t pts_us, bool whole
             const float x = 0.5f / sources[n]->width, y = 0.5f / sources[n]->height;
             const float rows[5][4] = {{lens.focal[0], lens.focal[1], lens.centre[0], lens.centre[1]}, {lens.k[0], lens.k[1], lens.k[2], lens.k[3]},
                 {columns, 1, left, 0}, {left + x, y, left + columns - x, 1 - y},
-                {float(sources[n]->width) / copy.sized.Width, float(sources[n]->height) / copy.sized.Height, lens.xi, lens.radius}};
+                {float(sources[n]->width) / copy.sized.Width, float(sources[n]->height) / copy.sized.Height, lens.xi, lens.by_angle}};
             memcpy(values.shape[n], rows[0], 16); memcpy(values.k[n], rows[1], 16); memcpy(values.part[n], rows[2], 16);
             memcpy(values.inside[n], rows[3], 16); memcpy(values.area[n], rows[4], 16);
+            memcpy(values.bent[n], lens.bent, 16); memcpy(values.prism[n], lens.prism, 16);
+            values.fifth[n] = lens.fifth;
         }
         const bool aside = frame->chroma_location != AVCHROMA_LOC_CENTER;
         const float size[4] = {1.0f / wide, 1.0f / high, aside ? 0.5f : 0.0f, aside ? 0.5f / frame->width : 0.0f};

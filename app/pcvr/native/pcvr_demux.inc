@@ -293,7 +293,8 @@ void VideoDecoder::_demux_run() {
         if (result >= 0 && !sound && !picture && !lens && !is_audio(packet)) {
             const auto codec = format_context->streams[packet->stream_index]->codecpar->codec_id;
             graphic = codec == AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec == AV_CODEC_ID_DVD_SUBTITLE || codec == AV_CODEC_ID_DVB_SUBTITLE;
-            if (!graphic) receive_cue(packet);
+            if (film && packet->stream_index == film->notes()) film->note(packet, format_context->streams[packet->stream_index]);
+            else if (!graphic) receive_cue(packet);
         }
         guard.lock();
         demux.reading = false;

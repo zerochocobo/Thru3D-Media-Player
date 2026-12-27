@@ -26,6 +26,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.ByteBuffer
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-/** One optional reader, independent of foreground storage, photo and player executors. */
+/** Optional readers, at most [slots] at a time, independent of foreground storage, photo and player
+ *  executors. A reader keeps its slot until it has really stopped, cancelled or not. */
 internal class LocalThumbnailPrefetch(
     private val context: () -> Context?,
     private val deadlineMs: Long = 2400,
@@ -42,10 +44,11 @@ internal class LocalThumbnailPrefetch(
     private val dlnaChildren: ((String, String, Work) -> JSONArray)? = null,
     /** The reader thread's priority; the media library's background pictures read at the lowest. */
     private val priority: Int = Thread.NORM_PRIORITY,
+    private val slots: Int = 1,
     private val fixture: ((Work) -> Result?)? = null,
 ) : Closeable {
     data class Request(val uri: String, val kind: String, val directoryLimit: Int,
-        val visit: Int, val videoNames: List<String>, val size: Long = -1,
+        val visit: Int, val names: List<String>, val size: Long = -1,
         val resource: String = "", val sidecar: String = "", val sidecarSize: Long = -1, val whole: Boolean = false,
         val cloudId: String = "", val modified: Long = -1)
 
@@ -102,33 +105,38 @@ internal class LocalThumbnailPrefetch(
         }
     }
 
-    private val work = AtomicReference<Work?>()
+    private val jobs = ConcurrentHashMap<Int, Work>()
     private val ids = AtomicInteger()
-    private val reader = Executors.newSingleThreadExecutor { Thread(it, "LocalThumbnail").apply { isDaemon = true; priority = this@LocalThumbnailPrefetch.priority } }
-    private val watchdog = ScheduledThreadPoolExecutor(1) { Thread(it, "LocalThumbnailDeadline").apply { isDaemon = true } }
+    private val reader = Executors.newFixedThreadPool(slots) { Thread(it, "LocalThumbnail").apply { isDaemon = true; priority = this@LocalThumbnailPrefetch.priority } }
+    // Closing a network reader may wait for its server: never in the way of another reader's deadline.
+    private val watchdog = ScheduledThreadPoolExecutor(slots) { Thread(it, "LocalThumbnailDeadline").apply { isDaemon = true } }
         .apply { removeOnCancelPolicy = true }
     @Volatile private var closed = false
+    @Volatile private var lastTrailNs = 0L
+    /** What MediaStore already recorded for a file (it keeps no frame rate), with the picture it can give. */
+    private class Stored(val uri: Uri, val size: Long, val seconds: Long, val facts: JSONObject?)
+    private val storeLock = Any() // guards the two below; a query names the whole page, so the others wait for it
     private var storeFolder = ""
-    private var lastTrailNs = 0L
-    private val videoUris = LinkedHashMap<String, Uri?>()
-    /** The size and length MediaStore already recorded for those names (it keeps no frame rate). */
-    private val videoFacts = HashMap<String, JSONObject>()
+    private val stored = LinkedHashMap<String, Stored?>()
 
     fun request(raw: String): Int {
-        if (closed || raw.length > 24000) return -1
+        if (closed || raw.length > 64000) return -1
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return -1
         val uri = json.optString("uri")
         val kind = json.optString("kind")
         if (uri.isBlank() || uri.length > 8192 || kind !in setOf("image", "video", "folder")) return -1
-        val names = json.optJSONArray("videos")
-        val videos = if (names == null) emptyList() else (0 until minOf(names.length(), 16)).map { names.optString(it) }
-        val request = Request(uri, kind, json.optInt("sample_limit").coerceIn(0, 32), json.optInt("visit"), videos,
+        val listed = json.optJSONArray("names")
+        val names = if (listed == null) emptyList() else (0 until minOf(listed.length(), STORE_NAMES)).map { listed.optString(it) }
+        val request = Request(uri, kind, json.optInt("sample_limit").coerceIn(0, 32), json.optInt("visit"), names,
             json.optLong("size", -1), json.optString("resource"), json.optString("sidecar"), json.optLong("sidecar_size", -1), json.optBoolean("whole"),
             json.optString("cloud_id"), json.optLong("modified", -1))
         val job = Work(ids.incrementAndGet(), request)
-        if (!work.compareAndSet(null, job)) return -1
+        synchronized(jobs) {
+            if (jobs.size >= slots) return -1
+            jobs[job.id] = job
+        }
         try { reader.execute { run(job) } }
-        catch (_: RuntimeException) { work.compareAndSet(job, null); return -1 }
+        catch (_: RuntimeException) { jobs.remove(job.id, job); return -1 }
         return job.id
     }
 
@@ -184,7 +192,7 @@ internal class LocalThumbnailPrefetch(
     }
 
     fun state(id: Int): String {
-        val job = work.get()?.takeIf { it.id == id } ?: return """{"state":"gone"}"""
+        val job = jobs[id] ?: return """{"state":"gone"}"""
         return synchronized(job) {
             val finished = job.finished && !job.closing
             val result = job.result.takeIf { finished && !job.cancelled.get() }
@@ -204,16 +212,16 @@ internal class LocalThumbnailPrefetch(
     }
 
     fun take(id: Int): ByteArray {
-        val job = work.get()?.takeIf { it.id == id } ?: return byteArrayOf()
+        val job = jobs[id] ?: return byteArrayOf()
         return synchronized(job) {
             if (job.finished && job.closing) job.abandoned.set(true)
-            if (!job.finished || job.closing || !work.compareAndSet(job, null) || job.cancelled.get()) byteArrayOf()
+            if (!job.finished || job.closing || !jobs.remove(id, job) || job.cancelled.get()) byteArrayOf()
             else job.result?.jpg ?: byteArrayOf()
         }
     }
 
     fun cancel(id: Int) {
-        val job = work.get()?.takeIf { it.id == id } ?: return
+        val job = jobs[id] ?: return
         if (!beginCancel(job)) return
         if (runCatching { watchdog.execute { closeActive(job) } }.isFailure) {
             synchronized(job) { job.closing = false; releaseAbandoned(job) }
@@ -221,7 +229,7 @@ internal class LocalThumbnailPrefetch(
     }
 
     fun abandon(id: Int) {
-        val job = work.get()?.takeIf { it.id == id } ?: return
+        val job = jobs[id] ?: return
         job.abandoned.set(true)
         cancel(id)
         synchronized(job) { releaseAbandoned(job) }
@@ -237,7 +245,7 @@ internal class LocalThumbnailPrefetch(
     }
 
     private var deadlineTrailNs = 0L
-    private fun deadlineTrailAllowed(): Boolean {
+    @Synchronized private fun deadlineTrailAllowed(): Boolean {
         val now = System.nanoTime()
         if (deadlineTrailNs != 0L && now - deadlineTrailNs < 4_000_000_000L) return false
         deadlineTrailNs = now
@@ -245,7 +253,7 @@ internal class LocalThumbnailPrefetch(
     }
 
     private fun beginCancel(job: Work, timedOut: Boolean = false): Boolean = synchronized(job) {
-        if (work.get() !== job || !job.cancelled.compareAndSet(false, true)) return false
+        if (jobs[job.id] !== job || !job.cancelled.compareAndSet(false, true)) return false
         job.timedOut = timedOut
         job.closing = true
         true
@@ -257,12 +265,12 @@ internal class LocalThumbnailPrefetch(
     }
 
     private fun releaseAbandoned(job: Work) {
-        if (job.abandoned.get() && job.finished && !job.closing) work.compareAndSet(job, null)
+        if (job.abandoned.get() && job.finished && !job.closing) jobs.remove(job.id, job)
     }
 
     override fun close() {
         closed = true
-        work.get()?.let { cancel(it.id) }
+        jobs.keys.toList().forEach(::cancel)
         reader.shutdownNow()
         watchdog.shutdown()
     }
@@ -285,9 +293,7 @@ internal class LocalThumbnailPrefetch(
             job.stage = "media_store"
             if (request.kind == "folder" || uri.authority != MediaStore.AUTHORITY ||
                 uri.pathSegments.firstOrNull() != MediaStore.VOLUME_EXTERNAL_PRIMARY) return null
-            val pixels = try { system(context, uri, job) }
-                catch (_: IOException) { null }
-                catch (_: RuntimeException) { null }
+            val pixels = system(context, uri, job)
             if (pixels != null) return Result(pixels, request.uri)
             val collection = if (request.kind == "video") "video" else "images"
             if (uri.pathSegments.getOrNull(1) != collection) return null
@@ -314,25 +320,38 @@ internal class LocalThumbnailPrefetch(
         else {
             val before = attributes(file) ?: return null
             val pixels = if (request.kind == "video") localVideo(context, root, file, before.size(), job)
-                else photo(file, before.size(), job)
+                else localPhoto(context, root, file, before.size(), job)
             if (pixels == null) null
             else if (changed(file, before)) job.miss("source_changed")
-            else Result(pixels, request.uri, before.size(), before.lastModifiedTime().toMillis())
+            else Result(pixels, request.uri, before.size(), listedTime(file))
         }
     }
 
     private fun localVideo(context: Context, root: File, file: File, size: Long, job: Work): ByteArray? {
         job.stage = "media_store"
-        val systemPicture = try { videoUri(context, root, file, job)?.let { system(context, it, job) } }
-            catch (_: IOException) { null }
-            catch (_: RuntimeException) { null }
-        if (systemPicture != null) { job.facts = videoFacts[file.name]; return systemPicture }
+        val known = stored(context, root, file, job)
+        val systemPicture = known?.let { system(context, it.uri, job) }
+        if (systemPicture != null) { job.facts = known.facts; return systemPicture }
         job.checkActive()
         job.stage = "open"
         job.transport = "file"
         Files.newByteChannel(file.toPath(), NOFOLLOW_LINKS).use { channel ->
             return video(channelReader(channel), size, LOCAL_VIDEO_BYTES, job)
         }
+    }
+
+    /** The system keeps small pictures of the photos it has indexed. Asking for one costs more than decoding
+     *  an ordinary photo (Quest 3: 12 megapixels in 2.4 MB), so only large files do. A file changed since then
+     *  is not that photo any more, and a dual-lens original must be stitched. */
+    private fun localPhoto(context: Context, root: File, file: File, size: Long, job: Work): ByteArray? {
+        if (size >= STORE_PHOTO_BYTES && file.extension.lowercase() in STORE_PHOTOS && !InsvPhoto.candidate(file)) {
+            job.stage = "media_store"
+            val known = stored(context, root, file, job)?.takeIf { it.size == size && it.seconds == file.lastModified() / 1000 }
+            val picture = known?.let { system(context, it.uri, job, STORE_PHOTO_SIZE) }
+            if (picture != null) { job.facts = known.facts; return picture }
+            job.checkActive()
+        }
+        return photo(file, size, job)
     }
 
     private fun channelReader(channel: java.nio.channels.SeekableByteChannel) = object : StreamSource.Reader {
@@ -447,7 +466,8 @@ internal class LocalThumbnailPrefetch(
     }
 
     private fun decodeRemotePhoto(bytes: ByteArray, partial: Boolean, job: Work): ByteArray? {
-        val jpeg = bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()
+        val lenses = !partial && bytes.size > 1024 && InsvPhoto.candidate(bytes, bytes.copyOfRange(bytes.size - 32, bytes.size))
+        val jpeg = bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && !lenses
         val decoded = if (jpeg || (partial && PhotoBitmap.tiffHeader(bytes))) decodePhoto(bytes, partial, job) else null
         if (decoded != null) { job.stage = if (partial) "embedded_photo" else "photo_decode"; return decoded }
         if (partial) return job.miss("no_embedded_photo")
@@ -493,7 +513,7 @@ internal class LocalThumbnailPrefetch(
         val before = attributes(child) ?: return null
         val pixels = photo(child, before.size(), job) ?: return null
         if (changed(child, before)) return null
-        return Result(pixels, Uri.fromFile(child).toString(), before.size(), before.lastModifiedTime().toMillis())
+        return Result(pixels, Uri.fromFile(child).toString(), before.size(), listedTime(child))
     }
 
     private fun attributes(file: File): BasicFileAttributes? {
@@ -506,47 +526,60 @@ internal class LocalThumbnailPrefetch(
         return before.size() != after.size() || before.lastModifiedTime() != after.lastModifiedTime()
     }
 
-    private fun videoUri(context: Context, root: File, file: File, job: Work): Uri? {
+    private fun stored(context: Context, root: File, file: File, job: Work): Stored? {
         if (Build.VERSION.SDK_INT < 29) return null
         val relative = file.parentFile?.relativeTo(root)?.invariantSeparatorsPath ?: return null
-        val directory = if (relative.isEmpty()) "" else "$relative/"
-        val scope = "${job.request.visit}/$directory"
-        if (storeFolder != scope) { storeFolder = scope; videoUris.clear(); videoFacts.clear() }
-        if (videoUris.containsKey(file.name)) return videoUris[file.name]
-        // Batch only names already visible in this directory. No scan of the MediaStore collection.
-        val names = job.request.videoNames.filter { it.length in 1..255 && '/' !in it && '\\' !in it }
-        val wanted = (listOf(file.name) + names).distinct().filterNot(videoUris::containsKey).take(16)
-        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val directory = if (relative.isEmpty()) "/" else "$relative/"
+        val video = job.request.kind == "video"
+        return try { synchronized(storeLock) {
+            job.checkActive()
+            val scope = "${job.request.visit}/$directory"
+            if (storeFolder != scope) { storeFolder = scope; stored.clear() }
+            val key = "${job.request.kind}/"
+            if (!stored.containsKey(key + file.name)) query(context, directory, video, key, file.name, job)
+            stored[key + file.name]
+        } } catch (_: IOException) { null } catch (_: RuntimeException) { null }
+    }
+
+    /** One query for the names the library is about to ask for. No scan of the MediaStore collection. */
+    private fun query(context: Context, directory: String, video: Boolean, key: String, name: String, job: Work) {
+        val names = job.request.names.filter { it.length in 1..255 && '/' !in it && '\\' !in it }
+        val wanted = (listOf(name) + names).distinct().filterNot { stored.containsKey(key + it) }.take(STORE_NAMES)
+        val collection = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.ORIENTATION, MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED) + if (video) arrayOf(MediaStore.MediaColumns.DURATION) else emptyArray()
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME} IN (${wanted.joinToString(",") { "?" }})"
         val cancel = CancellationSignal()
         job.interruptible(cancel::cancel) {
-            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
-                    MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.ORIENTATION),
-                selection, (listOf(directory) + wanted).toTypedArray(), null, cancel)?.use { cursor ->
-                wanted.forEach { videoUris[it] = null }
+            context.contentResolver.query(collection, columns, selection, (listOf(directory) + wanted).toTypedArray(), null, cancel)?.use { cursor ->
+                wanted.forEach { stored[key + it] = null }
                 var count = 0
                 while (count++ < wanted.size && cursor.moveToNext()) {
                     job.checkActive()
-                    val name = cursor.getString(1)
-                    videoUris[name] = ContentUris.withAppendedId(collection, cursor.getLong(0))
-                    val turned = cursor.getInt(5) % 180 != 0
+                    val turned = cursor.getInt(4) % 180 != 0
                     val width = cursor.getInt(2); val height = cursor.getInt(3)
-                    if (width > 0 && height > 0) videoFacts[name] = facts("video", if (turned) height else width, if (turned) width else height)
-                        .apply { if (cursor.getLong(4) > 0) put("duration_ms", cursor.getLong(4)) }
+                    val shown = if (width <= 0 || height <= 0) null
+                        else facts(if (video) "video" else "image", if (turned) height else width, if (turned) width else height)
+                            .apply { if (video && cursor.getLong(7) > 0) put("duration_ms", cursor.getLong(7)) }
+                    stored[key + cursor.getString(1)] = Stored(ContentUris.withAppendedId(collection, cursor.getLong(0)),
+                        cursor.getLong(5), cursor.getLong(6), shown)
                 }
             }
         }
-        while (videoUris.size > 256) { val oldest = videoUris.keys.first(); videoUris.remove(oldest); videoFacts.remove(oldest) }
-        return videoUris[file.name]
+        while (stored.size > 512) stored.remove(stored.keys.first())
     }
 
-    private fun system(context: Context, uri: Uri, job: Work): ByteArray? {
+    private fun system(context: Context, uri: Uri, job: Work, size: Int = 0): ByteArray? {
         if (Build.VERSION.SDK_INT < 29) return null
         val signal = CancellationSignal()
-        val bitmap = job.interruptible(signal::cancel) {
-            context.contentResolver.loadThumbnail(uri, Size(320, 180), signal)
-        }
-        return try { encode(bitmap, 1, job) } finally { bitmap.recycle() }
+        return try {
+            val bitmap = job.interruptible(signal::cancel) {
+                context.contentResolver.loadThumbnail(uri, if (size > 0) Size(size, size) else Size(320, 180), signal)
+            }
+            try { encode(bitmap, 1, job) } finally { bitmap.recycle() }
+        } catch (_: IOException) { null } catch (_: RuntimeException) { null }
     }
 
     private fun photo(file: File, bytes: Long, job: Work): ByteArray? {
@@ -554,7 +587,7 @@ internal class LocalThumbnailPrefetch(
         job.transport = "file"
         if (!supportsPhoto(file)) return job.miss("unsupported_photo")
         if (bytes <= LOCAL_IMAGE_BYTES) return decodePhotoFile(file, job)
-        if (ExtendedPhoto.kind(file) == ExtendedPhoto.RAW) return decodePhotoFile(file, job)
+        if (ExtendedPhoto.kind(file) == ExtendedPhoto.RAW || InsvPhoto.candidate(file)) return decodePhotoFile(file, job)
         val jpeg = file.extension.lowercase() in setOf("jpg", "jpeg")
         if (!jpeg) return job.miss("read_limit")
         val payload = ByteArray(64 * 1024)
@@ -578,6 +611,11 @@ internal class LocalThumbnailPrefetch(
     private fun decodePhotoFile(file: File, job: Work): ByteArray? {
         job.checkActive()
         job.stage = "photo_decode"
+        if (InsvPhoto.candidate(file)) InsvPhoto.thumbnail(file, job::checkActive)?.let { panorama ->
+            val bounds = PhotoBitmap.bounds(file)
+            job.picture(bounds.outWidth, bounds.outHeight, 1)
+            return try { encode(panorama, 1, job) } finally { panorama.recycle() }
+        }
         val picture: Bitmap
         var orientation = 1
         if (ExtendedPhoto.kind(file) != 0) {
@@ -710,8 +748,19 @@ internal class LocalThumbnailPrefetch(
             return if (count == payload.size) payload else payload.copyOf(count)
         }
         private const val NETWORK_VIDEO_BYTES = 4 * 1024 * 1024
+        /** A page of tiles and the next one. */
+        private const val STORE_NAMES = 40
+        private val STORE_PHOTOS = setOf("jpg", "jpeg", "png", "webp")
+        /** Asked at 320x180, the system halves by the shorter side and an upright photo comes back too narrow. */
+        private const val STORE_PHOTO_SIZE = 640
+        private const val STORE_PHOTO_BYTES = 4L * 1024 * 1024
         private const val DLNA_FOLDER_COVER_BYTES = 512 * 1024
         private const val MAX_PHOTO_PIXELS = 128_000_000L
+
+        /** The time the folder listing gives the same file, which the library checks a picture against. From
+         *  Android 14 on, Files.readAttributes stops at whole seconds where File.lastModified has the
+         *  milliseconds, and every finished local preview was thrown away as another file's. */
+        internal fun listedTime(file: File): Long = file.lastModified()
 
         internal fun facts(kind: String, width: Int, height: Int): JSONObject =
             JSONObject().put("kind", kind).put("width", width).put("height", height)

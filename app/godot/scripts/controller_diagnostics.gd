@@ -69,7 +69,7 @@ static func direction(value: Vector2) -> String:
 func external(now: int, data: Dictionary) -> void:
 	if not enabled(): clear(); return
 	var kind := str(data.get("kind", ""))
-	if kind not in ["key", "button", "axis", "mouse", "device"]: return
+	if kind not in ["key", "button", "axis", "mouse", "mouse_capture", "device"]: return
 	var detail: Variant = data.get("code", data.get("axis", data.get("action", data.get("event", ""))))
 	var key := "%s/%s/%s" % [data.get("layer", ""), kind, detail]
 	external_seen[key] = int(external_seen.get(key, 0)) + 1

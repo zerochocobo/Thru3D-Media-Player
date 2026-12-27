@@ -21,6 +21,7 @@ static func target_choices() -> Array:
 			choices.append({"value":"zh-Hans","label":"简体中文","literal":true})
 			choices.append({"value":"zh-Hant","label":"繁體中文","literal":true})
 		else: choices.append({"value":code,"label":NarrationLanguages.NAMES[code]})
+	for code in NarrationLanguages.TRANSLATED_ONLY: choices.append({"value":code,"label":NarrationLanguages.TRANSLATED_ONLY[code]})
 	return choices
 
 static func normalize(value: String, source: String) -> String:

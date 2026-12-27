@@ -97,7 +97,50 @@ func check_two_marker_loop(path: String) -> void:
 	check(menu.bookmarks.editing.b == c.id and video.bookmark_loop.active and host.requests.size() == request_count, "Timeline choice completes the draft without changing active playback")
 	tap(menu, menu.BookmarkMenu.CANCEL_EDIT)
 	check(video.bookmark_store.list_loops(media_id).size() == 1 and video.bookmark_loop.active, "Cancelling timeline endpoint choices preserves the saved playing definition")
+	check_moved_ends(video, menu, host, a, b, c)
 	menu.free(); video._binding.ticket.clear(); video.free()
+
+## The − and + of the loop editor: the draft first, the bookmark on Save.
+func check_moved_ends(video: Node3D, menu: Node3D, host: Host, a: Dictionary, b: Dictionary, c: Dictionary) -> void:
+	var Marks: GDScript = menu.BookmarkMenu
+	var store: RefCounted = video.bookmark_store
+	var media_id: String = video._bookmark_media_id
+	var time := func(id: String) -> int: return store.list_markers(media_id).filter(func(item): return item.id == id)[0].position_ms
+	video.bookmark_loop.stop(); landed(video, 20000, false); menu.refresh()
+	var requests := host.requests.size()
+	tap(menu, Marks.LOOP_EDIT)
+	tap(menu, Marks.NUDGE + 1); landed(video, 20000, false); tap(menu, Marks.NUDGE + 2); landed(video, 20000, false)
+	check(menu.bookmarks.editing.a_ms == 10100 and menu.bookmarks.editing.b_ms == 29900, "Single presses move each end by a tenth of a second")
+	check(host.requests.size() == requests + 2 and host.requests[requests] == [10100, true] and host.requests.back() == [29900, true], "Letting go shows the frame each end now stands on")
+	check(time.call(a.id) == 10000 and time.call(b.id) == 30000, "Bookmarks wait for Save")
+	check(menu._labels.any(func(label): return label.text == "A  00:10.1") or menu._buttons.any(func(button): return button.target == Marks.EDIT_A and button.node.get_child(0).text == "A  00:10.1"), "The editor reads tenths of a second")
+	tap(menu, Marks.CANCEL_EDIT)
+	check(time.call(a.id) == 10000 and menu.bookmarks.editing.is_empty(), "Cancel leaves the bookmarks alone")
+	tap(menu, Marks.LOOP_EDIT)
+	var at := origin(menu, Marks.NUDGE + 1)
+	menu.press_pointer("left_hand", at, -menu.global_basis.z, true)
+	requests = host.requests.size()
+	for step in 3:
+		menu.bookmarks.capture.next_ms = 0
+		menu.bookmarks.update("left_hand", at, -menu.global_basis.z, true)
+	check(menu.bookmarks.editing.a_ms == 11600 and host.requests.size() == requests, "Held, it goes on in half seconds without a jump for each")
+	menu.bookmarks.capture.next_ms = 0
+	menu.bookmarks.update("left_hand", at + Vector3(0.5, 0.5, 0), -menu.global_basis.z, true)
+	check(menu.bookmarks.editing.a_ms == 11600, "Off the button the repeat waits")
+	menu.release_pointer("left_hand", at, -menu.global_basis.z, true); landed(video, 20000, false)
+	tap(menu, Marks.SAVE)
+	check(menu.bookmarks.editing.is_empty() and time.call(a.id) == 11600 and store.list_loops(media_id)[0].a_ms == 11600 and store.list_markers(media_id).size() == 3, "Save moves the bookmark of this loop alone")
+	# A bookmark two loops share stays; the edited loop gets its own.
+	var next: Dictionary = store.save_loop(media_id, b.id, c.id)
+	menu.refresh(); tap(menu, Marks.LOOP_EDIT); tap(menu, Marks.NUDGE + 2); landed(video, 20000, false); tap(menu, Marks.SAVE)
+	var loops: Array = store.list_loops(media_id)
+	check(menu.bookmarks.editing.is_empty() and loops[0].b_ms == 29900 and loops[1].id == next.id and loops[1].a_ms == 30000 and store.list_markers(media_id).size() == 4, "A shared end is not moved under the other loop")
+	# Down to one second, and no further.
+	var short: Dictionary = store.save_loop(media_id, loops[0].a, loops[0].b, loops[0].id, {"b": 12700})
+	check(not short.is_empty() and Store.new(store.directory).list_loops(media_id)[0].b_ms == 12700, "A loop of a second or two survives a restart")
+	menu.refresh(); tap(menu, Marks.LOOP_EDIT); tap(menu, Marks.NUDGE + 2); landed(video, 20000, false)
+	check(menu.bookmarks.editing.b_ms == 12600 and not menu._buttons.filter(func(button): return button.target == Marks.NUDGE + 2)[0].enabled and not menu._buttons.filter(func(button): return button.target == Marks.NUDGE + 1)[0].enabled, "Both ends stop one second apart")
+	tap(menu, Marks.CANCEL_EDIT)
 
 func run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
@@ -119,7 +162,7 @@ func run() -> void:
 	check(store.save_loop(id, a.id, b.id).id == first.id and store.list_loops(id).size() == 1, "Duplicate creation reuses existing range")
 	check(store.save_loop(id, b.id, a.id).is_empty() and store.save_loop(id, a.id, a.id).is_empty(), "Reversed and zero ranges rejected")
 	var near := store.add(uri, "loop-test.mp4", 5000, 11500)
-	check(store.save_loop(id, a.id, near.id).is_empty(), "Sub-two-second loop rejected")
+	check(store.save_loop(id, a.id, near.id, "", {"b": 10999}).is_empty() and store.list_markers(id).any(func(item): return item.position_ms == 11500), "A loop under one second is rejected and moves nothing")
 	check(store.save_loop(id, "missing", b.id).is_empty(), "Dangling endpoint rejected")
 	var second := store.save_loop(id, b.id, c.id)
 	check(store.list_loops(id).size() == 2, "Adjacent segments may share B/A boundary")

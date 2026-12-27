@@ -125,7 +125,8 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	var info: Dictionary = xr.get_system_info() if xr.has_method("get_system_info") else {}
 	wave = wave_runtime(str(info.get("XRRuntimeName", "")), str(info.get("OpenXRSystemName", "")))
 	yvr = PlatformMethods.yvr_openxr()
-	if wave or yvr: climb_enabled = true
+	qiyu = QiyuController.runtime or QiyuController.vr700_runtime(str(info.get("OpenXRSystemName", "")))
+	if wave or yvr or qiyu: climb_enabled = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	for event in ["session_begun", "session_focussed", "session_visible", "session_synchronized", "session_stopping", "session_loss_pending", "instance_exiting"]:
 		if xr.has_signal(event):
@@ -305,7 +306,7 @@ var performance_demand := false
 func set_performance_demand(high: bool) -> void:
 	if high == performance_demand: return
 	performance_demand = high
-	_climb = 0; _short_windows = 0
+	_climb = 0; _short_windows = 0; _scene_short = 0
 	if xr != null and xr.is_initialized(): apply_performance_levels()
 
 ## PICO keeps the requested clocks even while the app misses frames (PICO 4, 2026-12-05, menus
@@ -321,37 +322,55 @@ const CLIMB_WINDOWS := 2
 var climb_enabled := OS.has_feature("pico")
 var _climb := 0
 var _short_windows := 0
+## Short windows in a row that no menu work explains: only these make the picture smaller.
+var _scene_short := 0
+var _menu_quiet_until := 0
 var _window_start := 0
 var _window_frames := 0
 var _last_frame := 0
+
+## The viewer just worked a menu. Rebuilding a page misses frames on the CPU, which a smaller picture
+## does not win back, and each step moves the menu outlines, cut in the eye buffer, against their text
+## (Space Pro G8PZNGBV: 113 steps in one log). In the logs those frames fell within 2.5 s of the press.
+## Clocks still climb: they do help the CPU.
+const MENU_QUIET_USEC := 3000000
+func note_menu_input(now_usec: int) -> void:
+	_menu_quiet_until = now_usec + MENU_QUIET_USEC
 
 ## Once per frame. steady: a frame the app is meant to keep up in (session focused, nothing
 ## compiling); anything else, or a gap of a quarter second, starts the count again.
 func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 	if refresh <= 0.0 or (not climb_enabled and not dynamic_resolution): return
+	if qiyu: refresh = minf(refresh, QIYU_REFRESH)
 	if not steady or _last_frame == 0 or now_usec - _last_frame > 250000:
 		_last_frame = now_usec; _window_start = now_usec; _window_frames = 0
-		if not steady: _short_windows = 0
+		if not steady: _short_windows = 0; _scene_short = 0
 		return
 	_last_frame = now_usec
 	_window_frames += 1
 	var elapsed := now_usec - _window_start
 	if elapsed < CLIMB_WINDOW_USEC: return
 	var fps := _window_frames * 1000000.0 / elapsed
+	var short := fps < refresh * CLIMB_SHORT
+	_short_windows = _short_windows + 1 if short else 0
+	# A window that began while the menu was being worked says nothing about the scene.
+	_scene_short = _scene_short + 1 if short and _window_start >= _menu_quiet_until else 0
 	_window_start = now_usec; _window_frames = 0
-	_short_windows = _short_windows + 1 if fps < refresh * CLIMB_SHORT else 0
 	if fps >= refresh * SCALE_GOOD: _raise_scale(now_usec, fps)
-	if _short_windows < CLIMB_WINDOWS: return
-	_short_windows = 0
 	if not climb_enabled or _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
+		_short_windows = 0
+		if _scene_short < CLIMB_WINDOWS: return
+		_scene_short = 0
 		if dynamic_resolution and scale_allowed and not QiyuController.fixed_eye_buffer(): _lower_scale(now_usec, fps)
 		return
+	if _short_windows < CLIMB_WINDOWS: return
+	_short_windows = 0; _scene_short = 0
 	_climb += 1
 	DiagnosticLog.record("xr_performance_climb", {"fps": snappedf(fps, .1), "refresh": refresh, "level": CLIMB_LEVELS[_base_level() + _climb]})
 	if xr != null and xr.is_initialized(): apply_performance_levels()
 
-## Every headset can reduce scene resolution after two slow seconds. PICO raises clocks
-## to boost first. Godot's OpenXR render region draws into the top-left of each
+## Every headset can reduce scene resolution after two slow seconds with no menu just worked. PICO
+## raises clocks to boost first. Godot's OpenXR render region draws into the top-left of each
 ## swapchain image and the compositor scales it to the full view; nothing is reallocated (a live
 ## render_target_size_multiplier change leaks, see above). Native layers keep their resolution,
 ## but the translucent control bar and coverage masks still depend on the projection.
@@ -381,7 +400,7 @@ var dynamic_resolution := true:
 	set(enabled):
 		if dynamic_resolution == enabled: return
 		dynamic_resolution = enabled
-		_short_windows = 0
+		_short_windows = 0; _scene_short = 0
 		_last_frame = 0
 		_reset_scale()
 
@@ -443,6 +462,13 @@ static func wave_runtime(runtime_name: String, system_name: String) -> bool:
 ## YVR (YVR 1, YVR 2, MR) raises no clocks by itself either: one test device stayed at its 3/3
 ## levels for 16 minutes under sustained-low, the GPU at 94 % and a median of 46 fps. Same rule.
 var yvr := false
+
+## QIYU, on either runtime, climbs too (user, 2026-12-27) from the plain levels: TAKT7PAH (A091, 0.20.5)
+## showed 4K24 2D to 3D at 35 fps for its whole length under sustained-high. No headset here: what boost
+## gains and how warm it gets are unknown until a user's log says (xr_performance_climb). Its runtimes
+## may report 90 Hz while showing 72 (no log ever passed 72 fps), so a steady 72 must not count as short.
+var qiyu := false
+const QIYU_REFRESH := 72.0
 
 func _base_level() -> int:
 	return 1 if performance_demand or wave or yvr else 0

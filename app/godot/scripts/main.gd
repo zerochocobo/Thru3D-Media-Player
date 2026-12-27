@@ -29,6 +29,8 @@ const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const YvrVrLayer := preload("res://scripts/yvr_vr_layer.gd")
 const LayerRoute := preload("res://scripts/layer_route.gd")
 const WebBrowserPage := preload("res://scripts/web_browser_page.gd")
+const WebVr := preload("res://scripts/web_vr.gd")
+var web_vr := WebVr.new()
 const InputVisuals := preload("res://scripts/input_visuals.gd")
 const ControllerDiagnostics := preload("res://scripts/controller_diagnostics.gd")
 var controller_diagnostics := ControllerDiagnostics.new()
@@ -123,6 +125,8 @@ var _cinema_lights_idle_since := 0
 var cinema_environment: Node3D
 var grand_cinema_environment: Node3D
 var beach_environment: Node3D
+var concert_environment: Node3D
+var _concert_light_saved := {}
 var _beach_video := BeachVideo.new()
 var _beach_ambient_saved := {}
 var cinema_screen_border: MeshInstance3D
@@ -223,6 +227,7 @@ var mouse_pointer := MousePointer.new()
 const XRMouse := preload("res://scripts/xr_mouse.gd")
 var xr_mouse := XRMouse.new()
 var _mouse_tracker: XRPositionalTracker
+var _captures_mouse := false
 ## True while an external key drives the controller routing: no tracked controller is required.
 var _external_press := false
 ## Head pointer: with an external keyboard/gamepad in recent use and no controller ray, the view
@@ -290,6 +295,9 @@ var _report_tooling_until := -1
 var _report_due_ms := -1
 var _report_saved_ms := -REPORT_MIN_GAP_MS
 var _reported_playback := []
+var _passive_concert_report := false
+var _queued_capability_refresh := false
+var _report_encoder: PlaybackDiagnostics.RefreshEncoder
 var platform_plugin: Object
 var last_request := 0
 var android_report: Dictionary = {}
@@ -981,6 +989,8 @@ func _ready() -> void:
 			if menu: menu.set_scene_overlay(true)
 	ChineseInput.head_provider = _head_pose
 	ChineseInput.on_open = _on_chinese_keyboard_opened
+	recent_menu.web_browser.web_vr = bool(settings.get_value("web", "webxr", false))
+	WebVr.prepare(recent_menu.web_browser.web_vr)
 	recent_menu.web_browser.configure_quality(low_end_gpu, str(settings.get_value("web", "clarity", recent_menu.web_browser.vendor_clarity(QiyuController.runtime, QiyuController.vr700))))
 	recent_menu.web_browser.picture_quality = bool(settings.get_value("web", "picture_quality", false))
 	recent_menu.web_browser.pause_on_handoff = bool(settings.get_value("web", "pause_on_handoff", false))
@@ -1047,6 +1057,8 @@ func _ready() -> void:
 		cinema_environment.view_relocated.connect(_on_cinema_view_relocated)
 		cinema_environment.changed.connect(_on_cinema_environment_changed)
 		cinema_environment.seat_hovered.connect(_on_cinema_seat_hovered)
+	if CinemaFeature.enabled():
+		_late.add("concert", ["res://scripts/environments/galaxy_concert/concert.gd"], _make_concert, background.choice == "galaxy_concert")
 	if CinemaFeature.enabled() and Background.private_beach_available():
 		_late.add("beach", ["res://scripts/environments/private_beach_interaction.gd"], _make_beach, background.choice == "private_beach")
 	add_child(background)
@@ -1054,7 +1066,7 @@ func _ready() -> void:
 	model_background = Background.new()
 	model_background.directory = "user://model_backgrounds"
 	model_background.choice = str(settings.get_value("model_background", "background", "wireframe"))
-	if model_background.choice in ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]: model_background.choice = "wireframe"
+	if model_background.choice in ["cinema", "private_beach", "galaxy_concert", "magic_cottage", "christmas_cabin"]: model_background.choice = "wireframe"
 	model_background.custom_path = str(settings.get_value("model_background", "custom_path", ""))
 	model_background.custom_title = str(settings.get_value("model_background", "custom_title", ""))
 	model_background.custom_orientation = int(settings.get_value("model_background", "custom_orientation", 1))
@@ -1084,6 +1096,9 @@ func _ready() -> void:
 		# Godot creates trackers at action-set setup, even before a mouse is connected.
 		_mouse_tracker = XRServer.get_tracker(XRMouse.TRACKER) as XRPositionalTracker
 		if OS.has_feature("pico"): Log.record("xr_mouse", {"phase": "start", "tracker": _mouse_tracker != null})
+		# Without that tracker PICO gives an immersive window no mouse events unless it captures the pointer.
+		_captures_mouse = _pico_build and _mouse_tracker == null and not display.on_wrong_package() and PlatformMethods.supports(platform_plugin, "capture_mouse")
+		_sync_mouse_capture()
 		# The eye switch sits on the Gestures tab, and a headset that points with the eyes is used with
 		# bare hands: Controls opens there rather than on the controller tab.
 		if gaze_pinch.offered(): recent_menu.controls_page.mode = 1
@@ -1242,6 +1257,134 @@ func _make_co_watch() -> void:
 		add_child(co_watch)
 		co_watch.setup(self)
 
+func _make_concert() -> void:
+	concert_environment = load("res://scripts/environments/galaxy_concert/concert.gd").new()
+	concert_environment.name = "ConcertEnvironment"
+	add_child(concert_environment)
+	concert_environment.low_end = low_end_gpu
+	concert_environment.seat_posture = _seat_posture
+	concert_environment.configure(xr_origin, xr_camera)
+	concert_environment.view_relocated.connect(_on_cinema_view_relocated)
+	concert_environment.changed.connect(_on_cinema_environment_changed)
+	concert_environment.tracking_paused = not _input_focused()
+	_apply_cheering()
+
+func _concert_active() -> bool:
+	return concert_environment != null and concert_environment.active
+
+func _apply_cheering() -> void:
+	if concert_environment:
+		concert_environment.preview_volume(_concert_volume())
+		concert_environment.configure_cheering(str(settings.get_value("galaxy_concert","color","#37ecfa")),
+			settings.get_value("galaxy_concert","wave",false) == true,
+			settings.get_value("galaxy_concert","lights",true) == true)
+
+## Like the wristwatch, only consume tracked poses. The controller's aim can be
+## stabilised by the runtime and cannot reliably represent a tip moving on an arc.
+func _concert_grip(hand: String) -> Variant:
+	if concert_environment and concert_environment.console_hover.has(hand): return null
+	if hand_lock.blocked(hand) or _watch_owned or _ray_reveal.has(hand): return null
+	var tracker := _hand_tracker(hand)
+	if HandPointer.is_optical(tracker):
+		# The three tracked positions already define the palm plane. A runtime
+		# can still locate the wrist when it has to infer wrist orientation.
+		var space := _watch_space()
+		var world_scale := XRServer.world_scale
+		if not space.is_finite() or not is_finite(world_scale) or world_scale <= 0.: return null
+		var base := XRHandTracker.HAND_JOINT_WRIST
+		var index := XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL
+		var pinky := XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL
+		var flags := HandPointer.POSITION_FLAGS
+		if tracker.get_hand_joint_flags(base) & flags != flags or tracker.get_hand_joint_flags(index) & flags != flags \
+				or tracker.get_hand_joint_flags(pinky) & flags != flags: return null
+		var wrist := space * (tracker.get_hand_joint_transform(base).origin * world_scale)
+		var a := space * (tracker.get_hand_joint_transform(index).origin * world_scale)
+		var b := space * (tracker.get_hand_joint_transform(pinky).origin * world_scale)
+		if not wrist.is_finite() or not a.is_finite() or not b.is_finite() or a.distance_squared_to(b)<.0003: return null
+		var y := (a-b).normalized()
+		var palm := (a+b)*.5
+		var x := y.cross(wrist-palm)
+		if x.length_squared()<.00001: return null
+		x = x.normalized()
+		return Transform3D(Basis(x,y,x.cross(y)),palm)
+	if not _controller_allowed(hand): return null
+	var actions := _hand_action_tracker(hand)
+	if not actions or not actions.has_pose("grip"): return null
+	var grip := actions.get_pose("grip")
+	if not grip.has_tracking_data or grip.tracking_confidence == XRPose.XR_TRACKING_CONFIDENCE_NONE: return null
+	# OpenXR grip -Z runs from little finger to thumb on either controller.
+	# The baton and optical hand poses use +Y along that same axis.
+	var pose: Transform3D = xr_origin.global_transform * grip.get_adjusted_transform()
+	return Transform3D(Basis(pose.basis.x, -pose.basis.z, pose.basis.y), pose.origin)
+
+# This is a fixed object on the mixing rail. It shares the normal scene
+# pointer and has no dependence on grip tracking or the cheer preference.
+func _concert_key(hand: String, ray: Variant) -> Dictionary:
+	if ray == null or not _concert_active(): return {}
+	var hit: Dictionary = concert_environment.console_hit(ray)
+	if hit.is_empty(): return {}
+	if hand != "desktop" and (hand_lock.blocked(hand) or _chord_held(hand)): return {}
+	if _cinema_input_blocked() or _watch_owned or (book and book.active) or (doodle and doodle.active) \
+		or _props_live() or passthrough_window.drawing() or not screen_edit_lock.capture.is_empty() \
+		or (not display.preview and not _head_tracked()) or (pc_desktop and pc_desktop.active): return {}
+	if recent_menu is LibraryMenu and recent_menu.web_browser.active(): return {}
+	if video and (video.disc.menu_session or video.pip.capturing() or video.pip.selecting>0 \
+		or not video.pip.hit(ray[0],ray[1]).is_empty()): return {}
+	if is_instance_valid(airplay_session) and (airplay_session.pip.capturing() \
+		or not airplay_session.pip.hit(ray[0],ray[1]).is_empty()): return {}
+	return hit
+
+func _concert_press(hand: String) -> bool:
+	return _concert_active() and concert_environment.press_console(hand,_concert_key(hand,_ray(hand)))
+
+func _concert_release(hand: String) -> bool:
+	if not concert_environment or not concert_environment.console_presses.has(hand): return false
+	if concert_environment.release_console(hand,_concert_key(hand,_ray(hand))): _scene_target_pulse(hand)
+	_controller_consumed.erase(hand+"/trigger_click")
+	_vr_release_guard.erase(hand)
+	return true
+
+func _concert_desktop_input(event: InputEvent) -> bool:
+	if not display.preview or not _concert_active() or not xr_camera or not event is InputEventMouse: return false
+	var ray := [xr_camera.project_ray_origin(event.position),xr_camera.project_ray_normal(event.position)]
+	var hit := _concert_key("desktop",ray)
+	concert_environment.aim_console("desktop",hit)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed: return concert_environment.press_console("desktop",hit)
+		if concert_environment.console_presses.has("desktop"):
+			concert_environment.release_console("desktop",hit)
+			return true
+	return event is InputEventMouseMotion and concert_environment.console_presses.has("desktop")
+
+func _update_concert_hands(delta: float) -> void:
+	if not _concert_active(): return
+	# Book turns, disc menus and tools can own input even with the transport
+	# hidden. A window that has already been placed still permits cheering.
+	var blocked: bool = _cinema_input_blocked() or (doodle != null and doodle.active) or _props_live() \
+		or (not display.preview and not _head_tracked()) or not screen_edit_lock.capture.is_empty() \
+		or (book and book.active) or passthrough_window.drawing() \
+		or (video and (video.disc.menu_session or video.pip.capturing() or video.pip.selecting > 0)) \
+		or (is_instance_valid(airplay_session) and airplay_session.pip.capturing())
+	if blocked or not concert_environment.lights:
+		concert_environment.cheer(delta,null,null,blocked)
+	else:
+		concert_environment.cheer(delta,_concert_grip("left_hand"),_concert_grip("right_hand"),false)
+
+func _sync_concert_film() -> void:
+	if not _concert_active(): return
+	if pc_desktop and pc_desktop.active:
+		# PC streaming uses its own cinema surface. Suppress the idle image behind its
+		# letterboxing, and never offer the previous film's frame to the side towers.
+		var projected: bool = pc_desktop.screen and pc_desktop.screen.visible and not pc_desktop.screen.cinema.is_empty()
+		concert_environment.sync_movie(null,projected)
+		return
+	var fixed: bool = video != null and not photo_active and not portrait_screen.active and video.geometry == Geometry.Geometry.FLAT
+	# A page on the screen holds it whatever film came before: a closed VR film keeps its projection.
+	var occupied: bool = (video != null and video.browser_screen_owned) or (fixed and (_has_open_media() or video.has_active_presentation()))
+	var mirror: bool = occupied and not video.browser_screen_owned and not video.parked \
+		and not video.alpha_requested and not video.packed_file and not video._cinema_alpha_overlay
+	concert_environment.sync_movie(video if mirror else null,occupied)
+
 func _make_beach() -> void:
 	beach_environment = load("res://scripts/environments/private_beach_interaction.gd").new()
 	add_child(beach_environment)
@@ -1297,6 +1440,7 @@ func _input(event: InputEvent) -> void:
 		var source := external_input.capture_source(event)
 		if not source.is_empty(): recent_menu.controls_page.capture(source)
 		get_viewport().set_input_as_handled(); return
+	if event is InputEventKey and event.pressed and (ChineseInput.active() or _text_editor_focused()): _menu_worked = true
 	# Typing into the in-app keyboard keeps every key.
 	if event is InputEventKey and ChineseInput.active(): return
 	# Android's system IME reaches a focused Godot editor as key events: each edit is replayed as
@@ -1438,6 +1582,7 @@ func _release_external() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _vr_passthrough_active(): return
+	if _concert_desktop_input(event): return
 	if _cabin_gift_desktop_input(event) or _cottage_desktop_input(event) or _cinema_desktop_input(event): return
 	if _screen_rotation_mouse_input(event): return
 	if puzzle_game and puzzle_game.active:
@@ -1572,6 +1717,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 # Menus use ray + trigger. A list row clicks on release unless the ray dragged to scroll.
 # Video triggers select controls or resize flat corners; grips move pictures. Photo/hand dragging is separate.
 func _on_controller_release(action: String, hand: String = "") -> void:
+	if web_vr.released(action, hand): return
 	var context := _controller_input_context(hand) if ControllerDiagnostics.enabled() and action in ControllerDiagnostics.BUTTONS else {}
 	var route := _route_controller_release(action, hand)
 	controller_diagnostics.button(Time.get_ticks_msec(), hand, action, false, route, context)
@@ -1613,6 +1759,8 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if action == "grip_click" and scene_props and scene_props.release(hand):
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.scene_prop_release"
 	if action == "grip_click" and _grip_tap.erase(hand): _reveal_ray(hand)
+	if action == "trigger_click" and _concert_release(hand):
+		controller_bindings.release(hand,action); return "handled.concert_release"
 	if action == "trigger_click" and _release_cabin_gift_press(hand):
 		controller_bindings.release(hand, action); return "handled.cabin_gift_release"
 	if action == "trigger_click" and _cottage_release(hand):
@@ -1688,6 +1836,8 @@ func _finish_interface_move() -> void:
 	interface_move.cancel(); stick_controls.suspend()
 
 func _on_pointer_release(action: String, hand: String) -> void:
+	# Most buttons act on the release.
+	if action == "trigger_click" and _active_menu(): _menu_worked = true
 	if doodle and doodle.active:
 		if action == "trigger_click": doodle.release(hand)
 		return
@@ -1698,6 +1848,7 @@ func _on_pointer_release(action: String, hand: String) -> void:
 	if action == "trigger_click" and _model_viewer_release(hand): return
 	if action == "trigger_click" and passthrough_window.drawing() and passthrough_window.draw_hand == hand:
 		_finish_window_draw(hand); return
+	if action == "trigger_click" and _concert_release(hand): return
 	if action == "trigger_click" and (_release_cabin_gift_press(hand) or _cottage_release(hand) or _beach_prop_release(hand)): return
 	if action == "trigger_click" and beach_environment and beach_environment.scene_held(hand) and beach_environment.scene_input_matches(action) and beach_environment.scene_release(hand):
 		_vr_release_guard.erase(hand); stick_controls.suspend(); return
@@ -2003,6 +2154,7 @@ func _decor_grip(hand: String) -> bool:
 	return scene_props.press(hand)
 
 func _on_controller_button(action: String, hand: String = "") -> void:
+	if web_vr.shown: web_vr.press(action, hand); return
 	if not _external_press and hand != "":
 		controller_presence.touch(hand)
 		if controller_presence.blocks_hand_route(hand):
@@ -2118,6 +2270,8 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	# presses still retrieve the menu; the corresponding release drops the prop.
 	if action == "by_button" and first_press and _cancel_cabin_gift():
 		_controller_consumed[hand + "/" + action] = true; return "handled.cabin_gift_cancel"
+	if action == "trigger_click" and first_press and _concert_press(hand):
+		_controller_consumed[hand+"/"+action] = true; return "handled.concert_key"
 	if action == "trigger_click" and first_press and _cabin_press_gift(hand):
 		_controller_consumed[hand + "/" + action] = true; return "handled.cabin_gift"
 	if action == "trigger_click" and first_press and _cottage_press(hand):
@@ -3261,6 +3415,7 @@ func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) ->
 		return
 	if passthrough_window.drawing(): _pointer_window_draw(action, hand); return
 	if action == "by_button" and _cancel_cabin_gift(): return
+	if action == "trigger_click" and _picture_pinch_allowed(hand) and _concert_press(hand): return
 	if action == "trigger_click" and _picture_pinch_allowed(hand) and (_cabin_press_gift(hand) or _cottage_press(hand) or _beach_prop_press(hand)): return
 	if action == "trigger_click" and _capture_pointer_press(hand): return
 	if action == "trigger_click" and screen_edit_lock.press(hand): return
@@ -3351,7 +3506,8 @@ func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) ->
 		return
 	match action:
 		"trigger_click":
-			if _viewer().local_uri.is_empty():
+			# A closed movie can keep its URI. Match the controller route.
+			if not _has_open_media():
 				_show_recent_menu()
 			else:
 				_begin_grab(hand)
@@ -3378,6 +3534,7 @@ func _on_system_recentered() -> void:
 	if doodle and doodle.active: doodle.suspend()
 	Log.record("system_recentered")
 	if controller_feedback: controller_feedback.rebase()
+	web_vr.recenter()
 	_recenter()
 
 var subtitle_tasks: RefCounted
@@ -3393,13 +3550,27 @@ func _process(delta: float) -> void:
 	FrameTimer.stop("main.process_total", _ft_all)
 
 ## Headset off or a system menu: the scene neither follows that pose nor takes it for a jump.
+func _display_refresh() -> float:
+	return display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
+
 func _sync_scene_tracking_pause() -> void:
 	var paused := not _input_focused()
-	for host in [grand_cinema_environment, beach_environment]:
+	for host in [grand_cinema_environment, beach_environment, concert_environment]:
 		if host: host.tracking_paused = paused
 
 func _process_main(delta: float) -> void:
 	_sync_scene_tracking_pause()
+	if WebVr.running and web_vr.tick(xr_camera, recent_menu != null and recent_menu.web_browser.active(), _input_focused(), _display_refresh()):
+		# A website has the headset: the player draws nothing, hears no controller, and its room is silent.
+		_sync_background_audio()
+		if beach_environment: beach_environment.set_surf(false)
+		if cottage: cottage.ambient_enabled = false
+		if concert_environment: concert_environment.sound_available = false
+		display.request_performance_demand(true, Time.get_ticks_msec())
+		return
+	if _concert_active():
+		concert_environment.sound_available = not _background_app_paused and _ambient_audio_free(true)
+		concert_environment.film_playing = _film_playing()
 	_apply_external(external_input.expire_wheels(Time.get_ticks_msec()))
 	hand_lock.sync_context()
 	# The PC and AirPlay paths submit their layers before normal playback UI.
@@ -3407,6 +3578,7 @@ func _process_main(delta: float) -> void:
 	if view_follow.enabled: _update_floating_windows(_head_pose())
 	preload("res://scripts/session_usage.gd").suspend("xr", not _input_focused())
 	if toolbox and toolbox.visible:
+		if _concert_active(): concert_environment.cheer(delta,null,null,true)
 		_tick_toolbox(delta)
 		return
 	# These rooms finish loading and align to the viewer after a scene change.
@@ -3426,6 +3598,9 @@ func _process_main(delta: float) -> void:
 			_refresh_session_controls()
 		_update_hand_input(delta)
 		pc_desktop.tick(delta)
+		if _concert_active():
+			concert_environment.cheer(delta,null,null,true)
+			_sync_concert_film()
 		if pc_desktop.active:
 			pc_desktop.screen.apply_style(screen_style.pc,pc_desktop.state in ["live","controls","quit_stream","settings","keyboard","scene"])
 			_update_passthrough_relight(delta)
@@ -3438,6 +3613,7 @@ func _process_main(delta: float) -> void:
 		christmas_cabin.tick(delta, background.brightness, _cabin_picture_active() and _film_dark())
 		if _cabin_gifts and not (doodle and doodle.active): _tick_cabin_gifts()
 	if doodle and doodle.active:
+		if _concert_active(): concert_environment.cheer(delta,null,null,true)
 		_tick_doodle(delta)
 		return
 	_tick_photo_autoplay(delta)
@@ -3493,6 +3669,7 @@ func _process_main(delta: float) -> void:
 	_sync_display_policy()
 	_sync_cinema_screen()
 	_update_cinema_film_light(delta)
+	_update_concert_hands(delta)
 	_update_beach_time(delta)
 	_update_beach_handhelds()
 	if beach_environment: beach_environment.set_surf(_beach_surf_audible())
@@ -3618,6 +3795,7 @@ func _sync_display_policy() -> void:
 			if not video.layer_capable() or video.fisheye_overloaded or video.refresh_overloaded: cap = minf(cap, 90.0)
 			# The beach draws its whole world every refresh and measured 10 ms alone: 120 Hz halves the view.
 			if _beach_active(): cap = minf(cap, 72.0 if low_end_gpu else 90.0)
+			if _concert_active(): cap = minf(cap, 72.)
 			# Frame-sequential 3D shows one pair for two source frames: 48 a second is 24 pictures, at home on 72 Hz.
 			if video.picture_interpolating():
 				rate = display.interpolation_refresh_rate(rates, cap)
@@ -3635,12 +3813,14 @@ func _sync_display_policy() -> void:
 	var protect_bar := _quest_build and video_menu != null and video_menu.is_visible_in_tree()
 	# The cinema hall renders in the eye buffers: lighten it while playback runs above 90 Hz.
 	# The beach fills the whole view at every rate: 11.8 -> 9.0 ms from the centre lounger at night.
-	display.set_scene_relief(not protect_bar and _cinema_scene_active() and (display.refresh_preference > 90.5 or _beach_active()))
+	display.set_scene_relief(not protect_bar and _cinema_scene_active() and (display.refresh_preference > 90.5 or _beach_active() or _concert_active()))
 	var refresh_now: float = display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
 	var scenery := _active_background()
 	display.set_scale_allowed(not protect_bar and not (playing and video != null and not video.video_layer_shown) and not (photo_active and photo != null and not photo.layer_shown)
 		and not (pc_desktop != null and pc_desktop.active and pc_desktop.screen.eye_buffer_shown()) and not WebBrowserPage.on_screen(Time.get_ticks_msec()))
 	display.set_scene_key("%d/%s/%s" % [scenery.get_instance_id(), scenery.choice, scenery.custom_path] if scenery else "")
+	var open_menu := _active_menu()
+	_note_menu_work(open_menu)
 	display.note_frame(Time.get_ticks_usec(), refresh_now, display.session_state == "session_focussed" and not (shader_warmup and shader_warmup.busy()))
 	_sample_playback_diagnostics(playing and video.media.state == "playing")
 	var slow: Dictionary = frame_budget.tick(get_viewport(), refresh_now,
@@ -3648,9 +3828,25 @@ func _sync_display_policy() -> void:
 	if not slow.is_empty():
 		slow.merge(_picture_copy_diagnostics())
 		Log.record("frame_budget", slow)
+	var unsteady: Dictionary = menu_steadiness.tick(get_process_delta_time(), null if open_menu == null else _head_pose(), open_menu, not interface_move.capture.is_empty(), view_follow.enabled)
+	if not unsteady.is_empty():
+		unsteady["menu"] = _controller_menu_label(open_menu)
+		Log.record("menu_unsteady", unsteady)
+
+## Opening, closing, pressing, dragging, scrolling and typing in a menu: the frames missed over it are
+## the menu's own and must not lower the scene resolution (xr_display.gd note_menu_input). Hovering
+## and an open menu left alone do not count.
+var _menu_worked := false
+var _worked_menu := 0
+func _note_menu_work(menu: Node3D) -> void:
+	var id := menu.get_instance_id() if menu else 0
+	if _menu_worked or id != _worked_menu or _menu_captured(menu): display.note_menu_input(Time.get_ticks_usec())
+	_menu_worked = false; _worked_menu = id
 
 ## Slow frames only: where the time goes (see frame_diagnostics.gd).
 var frame_budget := preload("res://scripts/frame_diagnostics.gd").new()
+## Whether the head pose jumped or the open menu moved (see menu_steadiness.gd).
+var menu_steadiness := preload("res://scripts/menu_steadiness.gd").new()
 
 ## Once a second: playback windows for the exported log (see playback_diagnostics.gd).
 const PlaybackDiagnostics := preload("res://scripts/playback_diagnostics.gd")
@@ -3871,6 +4067,7 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 			if _web_stick_waiting_for_center.has("right_hand"): right = Vector2.ZERO
 		stick_controls.suspend()
 		# Either stick scrolls a list, never selects or controls playback at the same time.
+		if maxf(left.length(), right.length()) >= 0.3: _menu_worked = true
 		if menu.has_method("stick_scroll_horizontal"):
 			menu.stick_scroll_horizontal(left.x if absf(left.x) > absf(right.x) else right.x, delta)
 		if menu.has_method("stick_scroll") and (menu != player_menu or not player_menu.has_pointer_capture()):
@@ -4016,6 +4213,15 @@ func _immersive_adjustment_sample() -> Array[Dictionary]:
 		if sample.get("locked", false): locked.append(sample)
 	return locked
 
+## A hand or controller ray on a button of the bar is someone deciding. Sight, the head and the
+## mouse are left out: they rest where the bar is without meaning to use it.
+func _ray_rests_on(menu: Node3D) -> bool:
+	if controller_feedback == null: return false
+	for hand in menu._hover:
+		if int(menu._hover[hand]) != menu.NONE and not bool(controller_feedback.beamless.get(hand, false)) \
+			and controller_feedback.activity_age(hand) < CONTROLS_HOLD_SECONDS: return true
+	return false
+
 func _update_controls_visibility(menu: Node3D) -> void:
 	if menu != player_menu or menu == null or not menu.visible: return
 	if player_menu.has_expanded_library(): return
@@ -4028,7 +4234,8 @@ func _update_controls_visibility(menu: Node3D) -> void:
 		_menu_touched_ms = now
 		return
 	# A ray resting on the seek bar is reading the still or chapter shown for that spot.
-	if menu.has_pointer_capture() or not menu._seek_hover.is_empty() or (photo_active and menu._hover.values().any(func(target): return int(target) != menu.NONE)):
+	if menu.has_pointer_capture() or not menu._seek_hover.is_empty() or (photo_active and menu._hover.values().any(func(target): return int(target) != menu.NONE)) \
+		or (not photo_active and _ray_rests_on(menu)):
 		_menu_touched_ms = now
 		return
 	# Keep popups, sliders and pending seeks visible; use media state, not the seek queue's state.
@@ -4520,6 +4727,7 @@ func _cancel_pointer(hand: String) -> void:
 	if doodle and doodle.active: doodle.cancel(hand)
 	_book_trigger.erase(hand)
 	if _cabin_gifts and _cabin_gifts.carrying_hand == hand: _cancel_cabin_gift()
+	if concert_environment: concert_environment.cancel_console(hand)
 	_release_cabin_gift_press(hand)
 	if model_viewer: model_viewer.cancel_space(hand)
 	if cottage: cottage.cancel(hand)
@@ -4547,7 +4755,12 @@ func _cancel_pointer(hand: String) -> void:
 	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, model_viewer_bar, toolbox]:
 		if is_instance_valid(menu) and menu.has_method("cancel_pointer"): menu.cancel_pointer(hand)
 
+## The system panel and the system keyboard need the mouse back while they hold XR focus.
+func _sync_mouse_capture() -> void:
+	if _captures_mouse: platform_plugin.capture_mouse(_input_focused())
+
 func _on_input_session_changed() -> void:
+	_sync_mouse_capture()
 	if not _input_focused(): hand_lock.cancel_candidates()
 	immersive_sticks.suspend()
 	immersive_sticks.clear_feedback()
@@ -4932,8 +5145,8 @@ func _update_controller_feedback(delta: float) -> void:
 			_sync_beach_trigger_release(hand,controller.is_button_pressed("trigger_click"))
 		var ray: Variant = _ray(hand) if focused and (pose != null or photo_active) else null
 		# Optical photo/beach aim does not require a physical controller grip pose.
-		if (photo_active or _beach_active() or joint_mode) and pose == null and focused: ray = _ray(hand)
-		if (photo_active or _beach_active() or joint_mode) and pose == null and ray != null: pose = Transform3D(Basis.IDENTITY, ray[0])
+		if (photo_active or _beach_active() or joint_mode or _concert_active()) and pose == null and focused: ray = _ray(hand)
+		if (photo_active or _beach_active() or joint_mode or _concert_active()) and pose == null and ray != null: pose = Transform3D(Basis.IDENTITY, ray[0])
 		# The hand updates its own arc, including eye aim and the feet cancel zone.
 		# An optical pointer need not have a controller grip pose.
 		if cinema_environment and hand != _scene_pinch.hand:
@@ -4979,6 +5192,10 @@ func _update_controller_feedback(delta: float) -> void:
 		# Beach: with no menu up and nothing playing, a controller aimed at the screen
 		# shows its ray to the exact spot, so corners and the panel can be found.
 		var screen_aim: Variant = _beach_screen_aim(hand, ray, menu)
+		if _concert_active():
+			var pad := _concert_key(hand,ray)
+			concert_environment.aim_console(hand,pad)
+			if not pad.is_empty(): screen_aim = ray[0] + ray[1].normalized()*pad.distance
 		if not room_mouse and _head_dot_hidden(hand): screen_aim = null; world_pointer = false
 		if screen_aim != null: point = screen_aim; world_pointer = true
 		# Decorating: each hand's ray shows what its grip would take, and ends on it.
@@ -5682,7 +5899,7 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 		menu.update_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
 		return true
 	if pressed:
-		_menu_touched_ms = Time.get_ticks_msec()
+		_menu_touched_ms = Time.get_ticks_msec(); _menu_worked = true
 		var handled: bool = menu.press_pointer(hand, origin, direction, tracked)
 		if menu != player_menu or photo_active or not player_menu.allows_playback_sticks():
 			stick_controls.suspend()
@@ -5774,6 +5991,9 @@ func _on_capture_saved(result: Dictionary) -> void:
 	recent_menu._load_section()
 
 const CONTROLS_HIDE_MS := int(ControllerFeedback.IDLE_SECONDS * 1000.0)
+## A ray lying still on the bar holds it this long, then the usual idle time runs: 20 seconds
+## in all, so a controller put down on the lap cannot keep the bar in front of the film.
+const CONTROLS_HOLD_SECONDS := 20.0 - ControllerFeedback.IDLE_SECONDS
 ## Debug A/B only (perf_tune hold_controls): an idle bar stays up for steady-state device samples.
 var _debug_hold_controls := false
 var _menu_touched_ms := 0
@@ -7663,6 +7883,10 @@ func _scenery_settings() -> Dictionary:
 		"cinema_error": cinema_environment.error if cinema_environment else "",
 		"cinema_interaction": cinema_environment.interaction if cinema_environment else "watch",
 		"cinema_seat": str(cinema_environment.snapshot().get("seat", "")) if cinema_environment else "",
+		"concert_color": str(settings.get_value("galaxy_concert","color","#37ecfa")),
+		"concert_wave": settings.get_value("galaxy_concert","wave",false) == true,
+		"concert_lights": settings.get_value("galaxy_concert","lights",true) == true,
+		"concert_volume": _concert_volume(),
 		"beach_time_mode": _beach_time_mode(),
 		"beach_volume": _beach_volume(),
 		"beach_screen_light": float(settings.get_value("private_beach", "screen_light", 1.0)),
@@ -8129,6 +8353,12 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		"web_pause_on_handoff":
 			settings.set_value("web", "pause_on_handoff", bool(value)); settings.save(settings_path)
 			if recent_menu: recent_menu.web_browser.pause_on_handoff = bool(value)
+		"web_webxr":
+			# Gecko starts differently for it: from the next app start.
+			settings.set_value("web", "webxr", bool(value)); settings.save(settings_path)
+			if recent_menu:
+				recent_menu.web_browser.web_vr = bool(value)
+				for window in recent_menu.web_browser.windows.values(): window.refresh()
 		"web_cinema_screen":
 			settings.set_value("web", "cinema_screen", bool(value)); settings.save(settings_path)
 			if recent_menu: recent_menu.web_browser.cinema_screen_default = bool(value)
@@ -8204,6 +8434,19 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				_sync_cinema_lights()
 		"cinema_interaction":
 			_cinema_request_interaction(str(value))
+		"concert_volume":
+			if not (value is float or value is int) or not is_finite(float(value)): return
+			settings.set_value("galaxy_concert", "volume", clampf(float(value), 0., 100.))
+			settings.save(settings_path)
+			if concert_environment: concert_environment.preview_volume(_concert_volume())
+		"concert_color", "concert_wave", "concert_lights":
+			if key == "concert_color":
+				if not value is String or not Color.html_is_valid(value): return
+				value = "#" + Color.html(value).to_html(false)
+			elif not value is bool: return
+			settings.set_value("galaxy_concert",key.trim_prefix("concert_"),value)
+			settings.save(settings_path)
+			_apply_cheering()
 		"beach_hours":
 			# Dragging the sun or moon chooses that time and leaves automatic switching.
 			var night: bool = TimeOfDay.state(float(value)).daylight < .5
@@ -8360,6 +8603,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			_apply_memory_mode(platform_plugin)
 		"history":
 			if recent_menu: recent_menu.checkpoint_browse()
+			_cancel_capability_refresh()
 			Privacy.configure(Privacy.ALL if bool(value) else Privacy.NONE)
 			if recent_menu: recent_menu.browse_policy_changed()
 			video.history_enabled = bool(value)
@@ -8372,6 +8616,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			_clear_private_history(false)
 		"privacy_mode":
 			if recent_menu: recent_menu.checkpoint_browse()
+			_cancel_capability_refresh()
 			Privacy.configure(str(value)); video.history_enabled = Privacy.mode != Privacy.NONE; photo.history_enabled = video.history_enabled
 			if recent_menu: recent_menu.browse_policy_changed()
 			settings.set_value("privacy", "history", Privacy.mode); settings.save(settings_path)
@@ -8550,7 +8795,7 @@ func _on_menu_action(operation: String) -> void:
 		"stereo": video.toggle_stereo()
 		"eyes": video.toggle_eye_order()
 		"projection": video.cycle_projection()
-		"projection_0", "projection_1", "projection_2", "projection_3": video.set_projection(int(operation.right(1)))
+		"projection_0", "projection_1", "projection_2", "projection_3", "projection_4": video.set_projection(int(operation.right(1)))
 		"stereo_2d":
 			if video.frame_sequential:
 				video.set_frame_sequential(false) # reopens as the ordinary track; a revision first would race it
@@ -8615,7 +8860,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		if not photo_active and video: video.set_video_aspect_lock(bool(value))
 		return
 	if screen_edit_lock.guard(key): return
-	if key in ["picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
+	if key in ["picture_quality", "picture_upscale", "picture_upscale_locked", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
 			"picture_mono", "picture_mono_style", "picture_mono_grain"]:
 		if photo_active or not video: return
 		if not _picture_controls_current(): return
@@ -8846,6 +9091,7 @@ func _save_audio_preferences() -> void:
 	settings.save(settings_path)
 
 func _exit_tree() -> void:
+	_cancel_capability_refresh()
 	PointerRay.hand_starts.clear()
 	_cottage_screen.detach(settings, settings_path)
 	ThumbnailCache.finish()
@@ -8967,7 +9213,8 @@ func _menu_state() -> Dictionary:
 		"chroma_similarity": video.chroma.similarity * 100.0,
 		"chroma_smoothness": video.chroma.smoothness * 100.0,
 		"chroma_despill": video.chroma.despill * 100.0,
-		"projection": ["Flat", "VR180", "Fisheye", "360"][video.geometry], "geometry": video.geometry, "profile": video.profile,
+		"youtube_eac": video.eac_active(), "eac_available": video.eac_available(),
+		"projection": "YouTube EAC" if video.eac_active() else ["Flat", "VR180", "Fisheye", "360"][video.geometry], "geometry": video.geometry, "profile": video.profile,
 		"mode_lock": video.mode_lock,
 		"mode_match": video.layout_match_control(),
 		"spatial_video": video.is_spatial_video(),
@@ -9010,10 +9257,10 @@ func _menu_state() -> Dictionary:
 		"screen_scene_locked": _cinema_video_locked(),
 		"cottage_film_limits": _cottage_screen.limits if cottage_film else {},
 		"screen_scene_free": free_picture,
-		"screen_scene_curve": free_picture or cottage_film or _cabin_picture_active() or _current_hall() != CinemaHalls.VHS,
+		"screen_scene_curve": not _concert_active() and (free_picture or cottage_film or _cabin_picture_active() or _current_hall() != CinemaHalls.VHS),
 		"cabin_screen_distance": _cabin_screen_distance(),
 		"cabin_distance_range": _cabin_distance_range() if _cabin_picture_active() else Vector3.ZERO,
-		"screen_scene_picture": not _beach_active() or free_picture,
+		"screen_scene_picture": not _concert_active() and (not _beach_active() or free_picture),
 		"cinema_lights": str(settings.get_value("appearance", "cinema_lights", "auto")),
 		"cinema_picture_size": _cinema_picture_size() * 100.0,
 		"screen_preset": _active_screen_preset(), "screen_dimensions": video.screen_measurement(),
@@ -9048,6 +9295,7 @@ func _menu_state() -> Dictionary:
 		"picture_sharpness": roundf(video.picture_sharpness * 100.0),
 		"picture_upscale": video.picture_upscale, "picture_upscale_available": video.picture_upscale_available(),
 		"picture_upscale_blocker": video.picture_upscale_blocker(),
+		"picture_upscale_locked": video.picture_upscale_locked,
 		"picture_denoise": video.picture_denoise,
 		"picture_interpolation": video.picture_interpolation, "picture_interpolation_blocker": video.picture_interpolation_blocker(),
 		"picture_interpolation_limit": video.picture_interpolation_limit,
@@ -9392,6 +9640,9 @@ func _cinema_scene_active() -> bool:
 	return CinemaFeature.enabled() and cinema_environment != null and cinema_environment.active
 
 func environment_for_background(id: String) -> Node3D:
+	if id == "galaxy_concert":
+		_late.need("concert")
+		return concert_environment
 	if id=="private_beach": _late.need("beach")
 	return beach_environment if id=="private_beach" else grand_cinema_environment if id=="cinema" else null
 
@@ -9416,6 +9667,11 @@ func _update_beach_time(delta: float) -> void:
 	var step := minf(ahead, BEACH_SWEEP_HOURS_PER_SECOND * delta)
 	beach_environment.set_hours(fposmod(current + step, 24.0), ahead - step < .001)
 
+func _concert_volume() -> float:
+	var value: Variant = settings.get_value("galaxy_concert", "volume", 25.)
+	if (value is float or value is int) and is_finite(float(value)): return clampf(float(value), 0., 100.)
+	return 25.
+
 func _beach_volume() -> float:
 	var value: Variant = settings.get_value("private_beach", "ambient_volume", BEACH_SURF_VOLUME)
 	return clampf(float(value), 0.0, 100.0)
@@ -9431,11 +9687,11 @@ func _web_media_playing() -> bool:
 	# browser owns its last snapshot, whose top-level playing flag covers all tabs.
 	return browser.opened and browser.data.get("playing", false)
 
-func _ambient_audio_free() -> bool:
+func _ambient_audio_free(allow_film := false) -> bool:
 	if pc_desktop and pc_desktop.active: return false
 	if photo_active and photo and photo.comic.speech_state in ["preparing", "speaking"]: return false
 	if not _input_focused(): return false
-	if _film_playing() or _web_media_playing(): return false
+	if (not allow_film and _film_playing()) or _web_media_playing(): return false
 	if doodle and doodle.active and background_audio: return background_audio.allows_scene_music()
 	var music: Variant = music_menu.audio if music_menu else null
 	return music == null or music.paused or music.player == null or not music.player.playing
@@ -9814,7 +10070,7 @@ func _on_cinema_environment_changed() -> void:
 		_switching_hall = false
 		shader_warmup.changing_hall(false)
 		_cinema_was_active = false
-	if _cinema_scene_active() and not _beach_active():
+	if _cinema_scene_active() and cinema_environment == grand_cinema_environment:
 		var seat := str(cinema_environment.snapshot().get("seat", ""))
 		if not room_scene_locked and not room_scene_changing and CinemaHalls.record(settings, cinema_environment.hall_id, seat):
 			settings.save(settings_path)
@@ -10148,6 +10404,7 @@ func _sync_cinema_screen() -> void:
 				grand_cinema_environment.set_projecting(_cinema_projecting(page))
 	_sync_cinema_lights()
 	_sync_cinema_transport()
+	_sync_concert_film()
 	if not video: return
 	var cabin_fixed := _cabin_picture_active()
 	if _cabin_winter_picture: _cabin_winter_picture.visible = not cabin_fixed
@@ -10371,6 +10628,7 @@ func _passthrough_relight_page() -> Node:
 	return best
 
 func _cinema_curve_max(width: float = -1.0) -> float:
+	if _concert_active(): return 0.
 	if _free_picture_active() or _cabin_picture_active(): return video.MAX_CURVE
 	if _current_hall() == CinemaHalls.VHS: return 0.0
 	if width < 0.0: width = video._flat.size.x if video else 32.0
@@ -10384,6 +10642,7 @@ func _cinema_curve_presets() -> Array:
 	return [0.0, minf(rad_to_deg(width / 50.0), limit), minf(rad_to_deg(width / 35.0), limit), limit]
 
 func _cinema_curve(width: float = -1.0) -> float:
+	if _concert_active(): return 0.
 	if _free_picture_active(): return _free_screen.arc
 	if width < 0.0: width = video._flat.size.x if video else 32.0
 	var key := _hall_key("cinema_curve_degrees")
@@ -10413,6 +10672,7 @@ func _room_curve(section: String) -> float:
 	return clampf(value, 0., video.MAX_CURVE) if (value is float or value is int) and is_finite(value) else 0.
 
 func _set_cinema_curve(value: float, persist: bool = true) -> void:
+	if _concert_active(): return
 	if not is_finite(value): return
 	if _cabin_picture_active() or _cottage_picture_active():
 		var section := "christmas_cabin" if _cabin_picture_active() else _cottage_screen.SECTION
@@ -10430,6 +10690,7 @@ func _set_cinema_curve(value: float, persist: bool = true) -> void:
 	video.changed.emit()
 
 func _cinema_picture_size() -> float:
+	if _concert_active(): return 1.
 	var fallback := CABIN_DEFAULT_PICTURE if background and background.choice == "christmas_cabin" else 1.0
 	var size: Variant = settings.get_value("appearance", _cinema_picture_key(), fallback)
 	return clampf(float(size), CINEMA_PICTURE_MIN, 1.0) if (size is float or size is int) and is_finite(float(size)) else fallback
@@ -10525,6 +10786,7 @@ func _cinema_picture_resizable() -> bool:
 		and not video.browser_screen_owned
 
 func _set_cinema_picture_size(value: float) -> void:
+	if _concert_active(): return
 	if not is_finite(value): return
 	if _free_picture_active():
 		_change_free_picture(_free_screen.pose.origin, value)
@@ -10568,7 +10830,7 @@ func _film_dark() -> bool:
 
 func _sync_cinema_lights() -> void:
 	if not cinema_environment or not video: return
-	if cinema_environment==beach_environment: return
+	if cinema_environment==beach_environment or _concert_active(): return
 	var settings_preview: bool=recent_menu and recent_menu.is_visible_in_tree() and recent_menu.section==recent_menu.Section.SETTINGS and recent_menu.tab==recent_menu.BACKGROUND_TAB
 	var scene_preview: bool=scenery_menu and scenery_menu.visible and scenery_menu.mode=="global" and scenery_menu.view=="adjust" and scenery_menu.modal.is_empty()
 	if _cinema_viewing_preview and not (_cinema_scene_active() and (settings_preview or scene_preview)):
@@ -10813,6 +11075,7 @@ func _update_background() -> void:
 	if not background or not display.environment or _background_updating: return
 	# Closing the video can signal one last change after the beach has released its sky.
 	if _beach_active() and not beach_environment.beach.is_inside_tree(): return
+	if _concert_active() and not concert_environment.is_inside_tree(): return
 	_background_updating = true
 	portrait_screen.prepare(self)
 	var scenery := _active_background()
@@ -10868,9 +11131,9 @@ func _update_background() -> void:
 			_cabin_aligned = false
 	# Restore level tracking before a cinema or an imported room takes it over.
 	_sync_room_tilt()
-	if background.choice=="private_beach": _late.need("beach")
 	if cinema_environment:
-		var wanted := beach_environment if background.choice=="private_beach" else grand_cinema_environment
+		var wanted := environment_for_background(background.choice)
+		if not wanted: wanted = grand_cinema_environment
 		if wanted and wanted!=cinema_environment:
 			# Restore the old rig/screen before the next scene captures its origin.
 			_suspend_cinema_move_stick()
@@ -10878,10 +11141,29 @@ func _update_background() -> void:
 			_sync_cinema_screen()
 			cinema_environment.set_presented(false)
 			cinema_environment=wanted
-		cinema_environment.select(background.choice in ["cinema", "private_beach"])
+		cinema_environment.select(background.choice in ["cinema", "private_beach", "galaxy_concert"])
 		cinema_environment.set_presented(show_room)
 		_sync_cinema_screen()
-	if _beach_active():
+	# Both scenery paths use the same sky. Do not spend a cube-map pass on a
+	# fixed, distant reflection in the stadium. Restore even on temporary hides.
+	if not _concert_active() and not _concert_light_saved.is_empty():
+		for key in _concert_light_saved: display.environment.set(key,_concert_light_saved[key])
+		_concert_light_saved.clear()
+	if not _beach_active() and not _beach_ambient_saved.is_empty():
+		for key in _beach_ambient_saved: display.environment.set(key, _beach_ambient_saved[key])
+		_beach_ambient_saved.clear()
+	if _concert_active():
+		if _concert_light_saved.is_empty():
+			_apply_cheering()
+			for key in ["ambient_light_source", "ambient_light_color", "ambient_light_energy", "reflected_light_source"]:
+				_concert_light_saved[key]=display.environment.get(key)
+		var sky_host: Node3D = concert_environment.cosmos()
+		display.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+		display.environment.ambient_light_color=Color("636e91")
+		display.environment.ambient_light_energy=.46
+		display.environment.reflected_light_source=Environment.REFLECTION_SOURCE_DISABLED
+		display.set_scenery(sky_host.sky,0.,sky_host.backdrop_material)
+	elif _beach_active():
 		var host: Node3D = beach_environment.beach
 		if _beach_ambient_saved.is_empty():
 			for key in ["ambient_light_source", "ambient_light_color", "ambient_light_energy"]:
@@ -10889,8 +11171,6 @@ func _update_background() -> void:
 		for key in _beach_ambient_saved: display.environment.set(key, host.background_environment.get(key))
 		display.set_scenery(host.background_environment.sky, 0.0, host.backdrop_material)
 	else:
-		for key in _beach_ambient_saved: display.environment.set(key, _beach_ambient_saved[key])
-		_beach_ambient_saved.clear()
 		# A missing sky can also mean a panorama is loading or the scene is hidden.
 		var plain_color := Color.BLACK if scenery.choice == "dark" else DisplayController.FALLBACK_COLOR
 		display.set_scenery(null if hide_scenery or wants_passthrough else scenery.ready_sky(), scenery.yaw, null, plain_color)
@@ -11007,6 +11287,7 @@ func _view_tilt_host() -> Object:
 	if photo_active or _vr_passthrough_active(): return null
 	if scene_import and scene_import.can_tilt(): return scene_import
 	if _seated_room(): return _room_seat
+	if _concert_active() and concert_environment.has_seat(): return concert_environment
 	if grand_cinema_environment and _can_choose_cinema_seat() and grand_cinema_environment.has_seat():
 		return grand_cinema_environment
 	return null
@@ -11016,7 +11297,7 @@ func _set_cinema_view_tilt(degrees: int) -> void:
 	if not host or not _input_focused() or _head_pose() == null: return
 	var previous := xr_origin.global_transform
 	host.set_view_tilt(degrees)
-	if host == grand_cinema_environment: _move_tilt_menus(previous, xr_origin.global_transform)
+	if host == grand_cinema_environment or host == concert_environment: _move_tilt_menus(previous, xr_origin.global_transform)
 	_refresh_session_controls()
 
 ## Rooms also level and restore the view on movement and visibility changes.
@@ -11047,7 +11328,7 @@ func _choose_seat_posture(action: String) -> void:
 		_seat_posture = posture
 		settings.set_value("appearance", "seat_posture", posture)
 		settings.save(settings_path)
-		for host in [grand_cinema_environment, beach_environment]:
+		for host in [grand_cinema_environment, beach_environment, concert_environment]:
 			if host: host.seat_posture = posture
 	if _cinema_scene_active():
 		cinema_environment.apply_seat_posture(posture, false)
@@ -11064,7 +11345,7 @@ func _choose_seat_posture(action: String) -> void:
 
 func _session_controls_state() -> Dictionary:
 	var tilt_host := _view_tilt_host()
-	var cinema_visible := _cinema_scene_active() and not photo_active
+	var cinema_visible := _cinema_scene_active() and not photo_active and not _concert_active()
 	return {"follow": view_follow.enabled, "follow_enabled": (not _cinema_scene_active() and not _cabin_picture_active()) or photo_active,
 		"eye_switch": gaze_pinch.quick_switch and not (doodle and doodle.active), "eye_pointing": gaze_pinch.active(),
 		"passthrough_visible": _active_background() != null and (_active_background().choice != "passthrough" or _vr_video_present()),
@@ -11084,7 +11365,7 @@ func _session_controls_state() -> Dictionary:
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
 		"seat_posture": _seat_posture if _seated_in_scene() else "",
 		"cinema_tilt": tilt_host.view_tilt_degrees if tilt_host else null,
-		"attic_settings": _attic_settings_shortcut(),
+		"attic_settings": _attic_settings_shortcut() or (_concert_active() and not photo_active),
 		"cinema_light_tip": _beach_time_tip() if _beach_active() else _cinema_light_tip(),
 		"cinema_lights": {"auto": "auto", "day": "on", "night": "off"}[_beach_time_mode()] if _beach_active() else str(settings.get_value("appearance", "cinema_lights", "auto"))}
 
@@ -11119,7 +11400,7 @@ func _on_session_control(operation: String) -> void:
 			scenery_menu.show_seats(CinemaHalls.seating_plan(cinema_environment, settings, room_scene_locked or room_scene_changing), direct)
 		return
 	if operation == "cinema_lights_cycle":
-		if not _cinema_scene_active() or photo_active: return
+		if not _cinema_scene_active() or _concert_active() or photo_active: return
 		if _beach_active():
 			var cycle := ["auto", "day", "night"]
 			_on_setting_changed("beach_time_mode", cycle[(cycle.find(_beach_time_mode()) + 1) % cycle.size()])
@@ -11135,7 +11416,7 @@ func _on_session_control(operation: String) -> void:
 		if scene_decor: scene_decor.back()
 		if playback_status_overlay: playback_status_overlay.refresh()
 		_refresh_session_controls(); return
-	if operation == "scene_settings" and _attic_settings_shortcut():
+	if operation == "scene_settings" and (_attic_settings_shortcut() or (_concert_active() and not photo_active)):
 		if scenery and not scenery_menu.visible: scenery.open()
 		if scenery_menu.visible: scenery_menu.show_adjust()
 		return
@@ -11710,8 +11991,15 @@ func _on_report_timer() -> void:
 		_report_due_ms = -1
 		# video.changed also fires on frame delivery. Compare only when the
 		# timer expires, outside the per-frame path and live diagnostics.
-		if PlaybackDiagnostics.report_due(_reported_playback, _report_playback(), now - _report_saved_ms):
+		var current := _report_playback()
+		if PlaybackDiagnostics.report_due(_reported_playback, current, now - _report_saved_ms):
+			# Keep transitions, interactive diagnostics and the PC privacy override synchronous.
+			_passive_concert_report = not current.is_empty() and current == _reported_playback and _concert_active()
+			var start := Time.get_ticks_usec() if OS.is_debug_build() and _passive_concert_report else -1
 			_save_report()
+			_passive_concert_report = false
+			if start >= 0 and _report_encoder:
+				_report_encoder.capture_us = Time.get_ticks_usec() - start
 
 func _report_playback() -> Array:
 	if photo_active or Privacy.mode != Privacy.ALL: return []
@@ -11720,7 +12008,36 @@ func _report_playback() -> Array:
 func _queue_report() -> void:
 	if _report_due_ms < 0: _report_due_ms = _report_saved_ms + REPORT_MIN_GAP_MS
 
+# Never let an older refresh replace the local file after a clear or an explicit report.
+func _cancel_capability_refresh() -> void:
+	if _report_encoder: _join_report_encoder()
+	if not _queued_capability_refresh: return
+	_queued_capability_refresh = false
+	if is_instance_valid(platform_plugin): platform_plugin.cancel_capability_refresh()
+
+func _join_report_encoder() -> void:
+	get_tree().process_frame.disconnect(_finish_concert_report)
+	_report_encoder.finish()
+	_report_encoder = null
+
+func _finish_concert_report() -> void:
+	if not _report_encoder or not _report_encoder.ready(): return
+	var done := _report_encoder
+	_join_report_encoder()
+	if Privacy.mode != Privacy.ALL or _reported_playback != _report_playback() or not _concert_active(): return
+	if not PlatformMethods.supports(platform_plugin, "queue_capability_refresh"): return
+	var start := Time.get_ticks_usec() if OS.is_debug_build() else 0
+	var queued: int = platform_plugin.queue_capability_refresh(done.text)
+	# 0 = retry synchronously. Negative means storage was disabled.
+	_queued_capability_refresh = queued > 0
+	if queued == 0: _write_capability_report(done.text)
+	if OS.is_debug_build():
+		var send_us := Time.get_ticks_usec() - start
+		set_meta(&"concert_refresh", {"queued": _queued_capability_refresh, "us": done.capture_us + send_us,
+			"capture_us": done.capture_us, "encode_us": done.encode_us, "send_us": send_us})
+
 func _save_report() -> void:
+	_cancel_capability_refresh()
 	_report_due_ms = -1
 	_report_saved_ms = Time.get_ticks_msec()
 	_reported_playback = _report_playback()
@@ -11755,7 +12072,16 @@ func _save_report() -> void:
 		"mpv_rvm_device_validation": "pending",
 		"controlled_decode": controlled_report,
 	}
-	var encoded := JSON.stringify(report, "\t")
+	if _passive_concert_report and is_inside_tree() and PlatformMethods.supports(platform_plugin, "queue_capability_refresh") \
+			and PlatformMethods.supports(platform_plugin, "cancel_capability_refresh"):
+		var job := PlaybackDiagnostics.RefreshEncoder.new()
+		if job.start(report):
+			_report_encoder = job
+			get_tree().process_frame.connect(_finish_concert_report)
+	if not _report_encoder: _write_capability_report(JSON.stringify(report, "\t"))
+	_update_status()
+
+func _write_capability_report(encoded: String) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://diagnostics"))
 	var file := FileAccess.open("user://diagnostics/capabilities_latest.json", FileAccess.WRITE)
 	if file:
@@ -11764,7 +12090,6 @@ func _save_report() -> void:
 		var saved_path: String = platform_plugin.save_capability_report(encoded)
 		if saved_path.begins_with("ERROR:"):
 			Log.record("capability_report_save_failed", {"reason": saved_path})
-	_update_status()
 
 func _update_status() -> void:
 	if not status_label:
@@ -12306,9 +12631,14 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 					"beta_available": recent_menu.web_browser.beta_available(recent_menu.web_browser.data),
 					"media_ready": recent_menu.web_browser.beta_media_ready(recent_menu.web_browser.data),
 					"handoff_error": recent_menu.web_browser.handoff_error.get("message", ""),
+					"web_vr": {"running": WebVr.running, "shown": web_vr.shown, "native": WebVr.status()},
 					"handoff": recent_menu.web_browser.handoff,
 					"waiting_pause": recent_menu.web_browser.handoff_waiting_pause, "resolver_pending": recent_menu.web_video.pending,
 					"pause_token": recent_menu.web_browser.handoff_context.get("pause_token", 0)}))
+			"web_vr":
+				# "leave", "" for the real controllers, or web_vr.gd's scripted right hand.
+				if str(command.get("url", "")) == "leave": _on_controller_button("menu_button", "left_hand"); _on_controller_release("menu_button", "left_hand")
+				else: web_vr.scripted = PackedFloat32Array(Array(str(command.get("url", "")).split(",", false)).map(func(part): return float(part)))
 			"handoff": recent_menu.web_browser.action(recent_menu.web_browser.BASE + 6)
 			"close": recent_menu.web_browser.close(); recent_menu.refresh()
 			"click":
@@ -12577,6 +12907,8 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if command.has("render_fraction"): display.set_render_fraction(float(command.render_fraction))
 		if command.has("backdrop_hidden"): display.set_backdrop_hidden(bool(command.backdrop_hidden))
 		if command.has("foveation"): display.set_foveation(int(command.foveation))
+		if command.get("concert_probe") is Dictionary:
+			load("res://scripts/environments/galaxy_concert/probe.gd").run(self,command.concert_probe)
 		if command.has("cinema_probe") and cinema_environment: cinema_environment.set_debug_shader_probe(int(command.cinema_probe))
 		if command.has("beach_probe") and beach_environment and beach_environment.beach: beach_environment.beach.debug_probe(command.beach_probe)
 		if command.has("beach_probe") and beach_environment and command.beach_probe.has("seat"): beach_environment._sit(str(command.beach_probe.seat))
@@ -12832,6 +13164,9 @@ func _notification(what: int) -> void:
 		if photo: photo.autoplay.reset()
 		if photo_menu: photo_menu.online.cancel()
 		_background_app_paused = true
+		if _concert_active():
+			concert_environment.sound_available = false
+			concert_environment._model.sound.silence()
 		_sync_login_window()
 		if is_instance_valid(doodle) and doodle.active:
 			doodle.suspend()
@@ -12875,7 +13210,7 @@ func _photo_menu_state() -> Dictionary:
 		state.merge(photo.comic.preferences.snapshot(video.narration.snapshot().get("narration_personal_voices", [])))
 		state.merge(photo.comic.translation.snapshot())
 		state.narration_models = video.narration.model_cards()
-		state.merge({"comic_enabled": photo.comic.enabled, "comic_supported": photo.comic.supported(), "comic_state": photo.comic.state, "comic_speech": photo.comic.speech_state, "comic_ready_audio": photo.comic.ready_audio, "comic_readable": photo.comic.readable_count(), "comic_candidates": photo.comic.candidate_count()})
+		state.merge({"comic_enabled": photo.comic.enabled, "comic_supported": photo.comic.supported(), "comic_state": photo.comic.state, "comic_voiceless": photo.comic.voiceless(), "comic_speech": photo.comic.speech_state, "comic_ready_audio": photo.comic.ready_audio, "comic_readable": photo.comic.readable_count(), "comic_candidates": photo.comic.candidate_count()})
 	if background_audio: state.merge(background_audio.snapshot())
 	if scenery and photo:
 		state.merge(scenery.current_image_state(photo.background_source()), true)
@@ -12886,7 +13221,7 @@ func _sync_background_audio() -> void:
 	if background_audio:
 		var has_video: bool = video != null and not video.local_uri.is_empty() and video.media.state not in ["closed", "failed"]
 		if puzzle_game and puzzle_game.active and puzzle_game.session!=null: has_video=false
-		if pc_desktop and pc_desktop.active: has_video = true
+		if (pc_desktop and pc_desktop.active) or web_vr.shown: has_video = true
 		var focused := _input_focused() and not _background_app_paused
 		background_audio.set_context(has_video, focused)
 		if is_instance_valid(christmas_cabin):
@@ -12942,11 +13277,11 @@ func _end_book_picture(uri: String) -> void:
 	if not uri.is_empty(): book.choose_picture(uri)
 	book.bar.section = "look"; book.bar.open("settings")
 
-func _on_pip_image_selected(uri: String, _title: String) -> void:
+func _on_pip_image_selected(uri: String, title: String) -> void:
 	if _book_picture_pick: _end_book_picture(uri); return
 	var window: Node3D = _pip_image_target.get_ref() if _pip_image_target else null
 	_pip_image_target = null
-	if is_instance_valid(window) and video and not photo_active: video.pip.load_image(window, uri, recent_menu.selected_pdf.duplicate())
+	if is_instance_valid(window) and video and not photo_active: video.pip.load_image(window, uri, recent_menu.selected_pdf.duplicate(), title)
 	_show_player_menu()
 
 func _on_pip_image_cancelled() -> void:
@@ -13165,6 +13500,7 @@ func _import_legacy_history() -> void:
 	_migrating_favorites = false
 
 func _clear_private_history(network_only: bool) -> void:
+	_cancel_capability_refresh()
 	if recent_menu:
 		if not recent_menu.clear_browse_history(network_only): _privacy_cleanup_failed(); return
 	elif not directory_browse_memory.clear_history(network_only):

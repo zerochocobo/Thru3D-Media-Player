@@ -126,6 +126,7 @@ const MODE := 120
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
 const MODE_PROJECTION := 130
+const MODE_EAC := MODE_PROJECTION + 4
 const MODE_STEREO := 140
 const MODE_LENS := 150
 const MODE_FS3D := MODE_STEREO + 7
@@ -1235,7 +1236,7 @@ func _drop_replaced_picture_controls() -> bool:
 func _picture_key() -> Array:
 	return [_state.get("picture_quality"), _state.get("picture_quality_supported"), _state.get("picture_quality_available"),
 		_state.get("picture_quality_blocker"), _state.get("grade_curves_locked"), _state.get("picture_upscale_sizes"),
-		_state.get("picture_upscale_available"), _state.get("picture_denoise"), _state.get("picture_upscale"), _state.get("picture_upscale_blocker"),
+		_state.get("picture_upscale_locked", false), _state.get("picture_upscale_available"), _state.get("picture_denoise"), _state.get("picture_upscale"), _state.get("picture_upscale_blocker"),
 		_state.get("picture_interpolation"), _state.get("picture_interpolation_limit", true), _state.get("picture_interpolation_blocker"),
 		_state.get("picture_perspective"), _state.get("picture_perspective_blocker"),
 		_state.get("picture_anime4k"), _state.get("picture_anime4k_mode"), _state.get("picture_anime4k_tier"), _state.get("picture_anime4k_blocker"), _state.get("picture_anime4k_tiers"),
@@ -3033,7 +3034,7 @@ func _draw_modes() -> void:
 	var lock: Dictionary = _state.get("mode_lock", {})
 	var locked := {}
 	if not fixed and not lock.is_empty():
-		locked[MODE_PROJECTION + int(lock.geometry)] = true
+		locked[MODE_EAC if lock.get("youtube_eac", false) else MODE_PROJECTION + int(lock.geometry)] = true
 		locked[MODE_STEREO + (3 if lock.depth and not half_choices else [0, 1, 4, 5, 6][int(lock.layout)])] = true
 	var fisheye := not fixed and int(_state.get("geometry", 0)) == 2
 	var native_control := _supports_native_passthrough()
@@ -3057,8 +3058,11 @@ func _draw_modes() -> void:
 		height += 0.08
 		centre_y += 0.04
 	var projection := 0 if fixed else int(_state.get("geometry", 0))
+	var show_eac := half_choices and not fixed and bool(_state.get("eac_available", true))
+	if show_eac and _state.get("youtube_eac", false): projection = 4
 	var chip_width := _passthrough_chip_width()
-	var extra := maxf(0.0, PASSTHROUGH_LEFT + 2.0 * chip_width + 0.01 - 0.58) if chroma_control else 0.0
+	var passthrough_left := PASSTHROUGH_LEFT + (0.2 if show_eac else 0.0)
+	var extra := maxf(0.0, passthrough_left + 2.0 * chip_width + 0.01 - 0.58) if chroma_control else 0.0
 	# Frame-sequential 3D joins the layouts only for files that can be it (and while it is on).
 	var paired_choice: bool = half_choices and not fixed and _state.get("frame_sequential_offered", false)
 	var paired: bool = paired_choice and _state.get("frame_sequential", false)
@@ -3086,9 +3090,12 @@ func _draw_modes() -> void:
 	for column in projection_order.size():
 		var g: int = projection_order[column]
 		_mode_tile(MODE_PROJECTION + g, I18n.t(names[g]), icons[g], Vector2((first_x if aligned else -0.48 if native_control else -0.3) + column * 0.2, top + 0.075), projection == g, not fixed)
+	if show_eac:
+		_mode_tile(MODE_EAC, "YouTube", "cube", Vector2((first_x if aligned else -0.48) + 0.8, top + 0.075), projection == 4)
+		_tips[MODE_EAC] = "YouTube 360° (EAC)"
 	if chroma_control:
-		_decoration(Vector2(0.002, 0.08), Vector2(0.265, top + 0.075), Color(MUTED, 0.35))
-		_draw_passthrough_modes(top, chip_width, projection in [1, 2])
+		_decoration(Vector2(0.002, 0.08), Vector2(passthrough_left - 0.05, top + 0.075), Color(MUTED, 0.35))
+		_draw_passthrough_modes(top, chip_width, projection in [1, 2], passthrough_left)
 	var stereo: bool = fixed or _state.get("stereo", false)
 	var depth: bool = _state.get("depth_requested", false)
 	var tb: bool = stereo and _state.get("top_bottom", false)
@@ -3136,18 +3143,18 @@ const CHROMA_PANEL_SIZE := Vector2(0.62, 0.40)
 func _passthrough_chip_width() -> float:
 	return maxf(0.14, maxf(text_width("Alpha", TEXT_AUX), text_width("ChromaKey", TEXT_AUX)) + 0.04)
 
-func _draw_passthrough_modes(top: float, chip_width: float, packed_projection: bool) -> void:
-	var centre_x := PASSTHROUGH_LEFT + chip_width + 0.005
+func _draw_passthrough_modes(top: float, chip_width: float, packed_projection: bool, left: float) -> void:
+	var centre_x := left + chip_width + 0.005
 	var heading := _label(_fit_title(I18n.t("Native passthrough"), "", 2.0 * chip_width + 0.01, TEXT_BODY), Vector3(centre_x, top + 0.104, 0.004), TEXT_BODY)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var chips_y := top + 0.047
 	var alpha_enabled := packed_projection and bool(_state.get("has_video", false)) and bool(_state.get("packed_mask_available", false))
-	_button(MODE_PACKED, "Alpha", Vector2(PASSTHROUGH_LEFT + chip_width / 2.0, chips_y), Vector2(chip_width, 0.046), alpha_enabled)
+	_button(MODE_PACKED, "Alpha", Vector2(left + chip_width / 2.0, chips_y), Vector2(chip_width, 0.046), alpha_enabled)
 	set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
 	if alpha_enabled and bool(_state.get("packed_mask", false)): _buttons.back().base_color = SELECTED
 	_tips[MODE_PACKED] = I18n.t("Use the video's own Alpha mask" if alpha_enabled else "Requires full side-by-side video")
 	var chroma_enabled := bool(_state.get("chroma_available", false))
-	_button(MODE_CHROMA, "ChromaKey", Vector2(PASSTHROUGH_LEFT + chip_width * 1.5 + 0.01, chips_y), Vector2(chip_width, 0.046), chroma_enabled)
+	_button(MODE_CHROMA, "ChromaKey", Vector2(left + chip_width * 1.5 + 0.01, chips_y), Vector2(chip_width, 0.046), chroma_enabled)
 	set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
 	if bool(_state.get("chroma_requested", false)): _buttons.back().base_color = SELECTED
 	_tips[MODE_CHROMA] = I18n.t("Stop recording to change passthrough" if _state.get("chroma_recording_blocked", false) else "Chroma key passthrough")
@@ -3517,6 +3524,10 @@ func _picture_quality_rows() -> Array:
 	var correction := I18n.t("Unavailable while Perspective correction is on. Turn it off in Plugins first.") if _perspective_on() else ""
 	rows.append(_picture_choice("Super resolution", "picture_upscale", 0 if stopped else int(_state.get("picture_upscale", 0)), levels, on,
 		replaced if not replaced.is_empty() else full if not fits else correction))
+	if on and fits and replaced.is_empty() and correction.is_empty() and int(_state.get("picture_upscale", 0)) > 0:
+		rows.append([func(y: float) -> void:
+			_picture_switch("Lock super resolution", "picture_upscale_locked", _state.get("picture_upscale_locked", false),
+				"Keep super resolution on even if the frame rate drops.", y), 1])
 	rows.append(_picture_choice("Denoise", "picture_denoise", int(_state.get("picture_denoise", 0)),
 		[{"value": 0, "label": "Off"}, {"value": 1, "label": "Low"}, {"value": 2, "label": "Medium"}, {"value": 3, "label": "High"}].map(
 			func(option): option["hint"] = PICTURE_DENOISE_HINT; return option), on, replaced if not replaced.is_empty() else correction))
@@ -3716,7 +3727,7 @@ func _settings_key() -> String:
 		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _alpha_tuning, _depth_expanded,
 		_skip_open, _skip_state().get("available", false), _skip_state().get("enabled", false), _skip_state().get("scope", ""), int(_skip_state().get("intro_here", -1)) >= 0, int(_skip_state().get("outro_here", -1)) >= 0,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
-		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
+		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_locked", false), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
 		_state.get("picture_interpolation", false), _state.get("picture_interpolation_limit", true), _state.get("picture_interpolation_blocker", ""),
 		_state.get("picture_upscale_sizes", {})]) + (MediaInfoPage.page_key(_info_page()) if section == 2 else "")
 
@@ -4077,7 +4088,7 @@ func _activate(target: int) -> void:
 	if _activate_footer(target): return
 	if _activate_slider_reset(target): return
 	if _activate_depth_off(target): return
-	if _state.get("spatial_video", false) and (target in range(MODE_PROJECTION, MODE_PROJECTION + 4) \
+	if _state.get("spatial_video", false) and (target in range(MODE_PROJECTION, MODE_EAC + 1) \
 		or target in [MODE_STEREO, MODE_STEREO + 1, MODE_STEREO + 3, MODE_STEREO + 4, MODE_STEREO + 5, MODE_STEREO + 6, MODE_FS3D] \
 		or target in range(MODE_LENS, MODE_LENS + LENS_FOVS.size()) or target == MODE_PACKED \
 		or target in [MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL]): return
@@ -4250,7 +4261,7 @@ func _activate(target: int) -> void:
 	elif _lit_modes.has(target):
 		action_requested.emit("lock_mode")
 		refresh()
-	elif target >= MODE_PROJECTION and target < MODE_PROJECTION + 4:
+	elif target >= MODE_PROJECTION and target <= MODE_EAC:
 		action_requested.emit("projection_%d" % (target - MODE_PROJECTION))
 		refresh()
 	elif target == MODE_STEREO or target == MODE_STEREO + 1:

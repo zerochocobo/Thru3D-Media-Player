@@ -2,6 +2,7 @@
 #include "insv_gpu.h"
 #include "insv_motion.h"
 #include "insv_stream.h"
+#include "osv_format.h"
 #include <android/hardware_buffer_jni.h>
 #include <jni.h>
 #include <condition_variable>
@@ -70,7 +71,9 @@ public:
 
 class OpenFilm final : public Film {
     Recording file;
+    LiveAttitude live;
     LensNumbers lens[2];
+    const bool can_level;                // before the reading thread adds to the attitude
     std::unique_ptr<SecondLens> second;
     int side = 0, track_width = 0, track_height = 0;
     int half = -1;                       // both lenses in one picture: the side of it the first lens is on
@@ -89,20 +92,24 @@ class OpenFilm final : public Film {
 public:
     // `coded`: the first lens's track. `input` holds the second lens as its track `other`; -1: both are in one picture.
     OpenFilm(const AVCodecParameters* coded, std::unique_ptr<Input> input, Recording recording, int other, bool own_file, int64_t start_us,
-             const ReadAhead& ahead) : file(std::move(recording)), two_files(own_file), seam(stick_direction(file)) {
+             const ReadAhead& ahead, const OsvMotion& motion, int notes) :
+        file(std::move(recording)), can_level(!file.attitude.empty()), two_files(own_file), seam(stick_direction(file)) {
+        live.motion = motion;
         track_width = coded->width; track_height = coded->height;
-        if (other >= 0) second = std::make_unique<SecondLens>(std::move(input), other, start_us, ahead);
+        for (int i = 0; i < 2; ++i) lens[i] = lens_numbers(file, i);
+        side = other >= 0 ? track_width : track_width / 2;
+        for (const char c : file.camera) if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-') name += c;
+        // Last: from here on the reading thread hands the attitude over.
+        if (other >= 0) second = std::make_unique<SecondLens>(std::move(input), other, start_us, ahead, live.follows() ? notes : -1,
+            [this](int64_t us, const uint8_t* data, size_t size) { live.add(&file, us, data, size); });
         // The 5.7K cameras write the first lens on the left; the preview file of one with two tracks has it on the right.
         else half = file.two_tracks ? 1 : 0;
-        side = other >= 0 ? track_width : track_width / 2;
-        for (int i = 0; i < 2; ++i) lens[i] = lens_numbers(file, i);
-        for (const char c : file.camera) if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-') name += c;
     }
     int panorama_width() const override { return side * 2; }
     int width() const { return track_width; }
     int height() const { return track_height; }
     bool two_tracks() const { return second != nullptr; }
-    bool can_steady() const { return !file.attitude.empty(); }
+    bool can_steady() const { return can_level; }
     const std::string& camera() const { return name; }
     // Keeps the two pictures meeting at the seam. The strips are some 15 times a second; the table follows a frame or
     // two behind. After a seek the picture waits for its own, or it would be seen moving into place.
@@ -131,7 +138,7 @@ public:
     bool draw(AHardwareBuffer* first, int64_t pts_us, int width, int height, unsigned framebuffer, int out_width, int out_height, bool flip) override {
         if (!first || ended) return false;
         const auto began = std::chrono::steady_clock::now();
-        const Matrix view = steadied ? steady_view(file, pts_us) : Matrix{};
+        const Matrix view = steadied ? live.view(file, pts_us) : Matrix{};
         AHardwareBuffer *other = nullptr, *stale = nullptr;
         if (second) other = second->match(pts_us, &stale);
         if (ended) return false;
@@ -206,6 +213,13 @@ Tracks video_tracks(const AVFormatContext* format) {
     return out;
 }
 
+// DJI's track of notes, the first where there are two; -1: this is no .osv.
+int notes_track(const AVFormatContext* format) {
+    for (unsigned i = 0; i < format->nb_streams; ++i)
+        if (format->streams[i]->codecpar->codec_tag == MKTAG('d', 'j', 'm', 'd') && avformat_index_get_entry(format->streams[i], 0)) return static_cast<int>(i);
+    return -1;
+}
+
 std::string open_film(const Request& ask, DiscProbe& job) {
     // The probe outlives this call only through the caller: it must not be asked once the film owns a reader.
     struct Opening {
@@ -226,14 +240,28 @@ std::string open_film(const Request& ask, DiscProbe& job) {
     // An exported panorama has the shape of a picture holding both lenses: a file no longer named .insv is not taken for one.
     if (b ? !square || a->width != b->width || a->height != b->height : !square && (!wide || !ask.named)) return refused("layout", shape);
     const bool pair = !b && square;
-    if (pair && ask.other.empty()) return refused("one_lens", shape);
+    if (pair && ask.other.empty()) {
+        // 8UCFP6QF: which camera it is, for the log. A drive is not asked for the end of the film just for that:
+        // the caller may be about to find the other lens there.
+        Recording about;
+        std::string ignored;
+        if (ask.path.rfind("http", 0) != 0) parse(main.input->size(), main.input->reader(), &about, &ignored, false);
+        return refused("one_lens", about.camera.empty() ? shape : shape + " " + about.camera.substr(0, 24));
+    }
     // hvcC: bitDepthLumaMinus8. The stream itself has not been read.
     const bool ten_bit = a->codec_id == AV_CODEC_ID_HEVC && a->extradata_size >= 23 && (a->extradata[17] & 7) == 2;
     Recording recording;
     std::string why;
     const int64_t place = avio_tell(format->pb);
     const auto parsing = std::chrono::steady_clock::now();
-    if (!parse(main.input->size(), main.input->reader(), &recording, &why)) return refused("calibration", why);
+    OsvMotion motion;
+    const int notes = b ? notes_track(format) : -1;
+    if (notes >= 0) {
+        const auto* entry = avformat_index_get_entry(format->streams[notes], 0);
+        std::vector<uint8_t> first(static_cast<size_t>(std::clamp(entry->size, 0, 1 << 20)));
+        if (!main.input->reader()(entry->pos, first.data(), first.size())) return refused("unreadable", "notes");
+        if (!parse_osv(first.data(), first.size(), a->width, &recording, &motion, &why)) return refused("calibration", why);
+    } else if (!parse(main.input->size(), main.input->reader(), &recording, &why)) return refused("calibration", why);
     __android_log_print(ANDROID_LOG_INFO, "QuestInsv", "Attitude %s: %zu, still %d%%, trailer read in %lld ms", recording.attitude_from, recording.attitude.size(),
         recording.still_percent, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - parsing).count()));
     if ((b || pair) && !ask.dual) return refused("second_decoder", "left out on this device");
@@ -258,7 +286,7 @@ std::string open_film(const Request& ask, DiscProbe& job) {
     }
     std::shared_ptr<OpenFilm> film;
     try {
-        film = std::make_shared<OpenFilm>(a, pair ? beside.take() : b ? main.take() : nullptr, std::move(recording), other, pair, ask.start_us, ahead);
+        film = std::make_shared<OpenFilm>(a, pair ? beside.take() : b ? main.take() : nullptr, std::move(recording), other, pair, ask.start_us, ahead, motion, notes);
     } catch (const std::exception& failure) { return refused("second_decoder", failure.what()); }
     std::lock_guard<std::mutex> lock(films_mutex);
     const auto handle = ++films_sequence;

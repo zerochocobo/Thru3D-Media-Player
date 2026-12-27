@@ -52,6 +52,9 @@ var _starving := false
 var _origin_bytes := -1.0
 var _counted_ms := 0
 var _window: Array[float] = []
+## The best rate kept up for SHORTFALL_SECONDS on end.
+var steady := 0.0
+var _steady: Array[float] = []
 var _sample_ms := 0
 var _link_ms := 0
 var _report_ms := 0
@@ -79,6 +82,7 @@ func begin(uri: String, location: Dictionary) -> void:
 	starved = 0; stalls = 0; bitrate = 0.0; _starving = false; idle = -1; meter = "player"
 	rated = 0; _origin_bytes = -1.0; _counted_ms = 0; _window.clear()
 	requests = {}; file_format = ""; interleave = ""
+	_steady.clear(); steady = 0.0
 	_sample_ms = 0; _report_ms = 0; _reported = -1
 	# The link is kept across files; a new file asks again at its first sample.
 	_link_ms = 0
@@ -115,6 +119,7 @@ func step(now_ms: int, details: Dictionary, playing: bool, duration_ms: int, pla
 	if METERS.find(best) > METERS.find(meter):
 		# A closer count arrived: what the other one said until now belongs to another measure.
 		meter = best; reading = 0; total = 0.0; peak = 0.0; rated = 0; _window.clear(); _origin_bytes = -1.0
+		_steady.clear(); steady = 0.0
 	# Bytes per second over this sample, or -1 for no reading.
 	var got := -1.0
 	if meter == "source":
@@ -132,7 +137,7 @@ func step(now_ms: int, details: Dictionary, playing: bool, duration_ms: int, pla
 		last = maxf(0.0, rate.to_float()) if rate.is_valid_float() and is_finite(rate.to_float()) else -1.0
 		got = last
 	if not playing:
-		_starving = false; _window.clear()
+		_starving = false; _window.clear(); _steady.clear()
 		return
 	samples += 1
 	# Waiting for data counts whether or not a rate came with it.
@@ -155,6 +160,12 @@ func _count(got: float, asked: bool) -> void:
 	# does not report the idle state; the proxy reading ahead of mpv on its own schedule).
 	if got > 0 or asked:
 		reading += 1; total += got
+		_steady.append(got)
+		if _steady.size() > SHORTFALL_SECONDS: _steady.pop_front()
+		if _steady.size() == SHORTFALL_SECONDS:
+			var kept := 0.0
+			for value in _steady: kept += value
+			steady = maxf(steady, kept / SHORTFALL_SECONDS)
 		if meter == "proxy":
 			_window.append(got)
 			if _window.size() > PROXY_PEAK_SAMPLES: _window.pop_front()
@@ -175,13 +186,15 @@ func mean() -> float:
 ## {"kind", "read", "need"} in bytes per second when this source never came near the speed the file plays
 ## at (60-140 KB/s for 1.4-2 MB/s), else {}. A file read in many jumps
 ## (an index spread along it) spends its time asking, which is not the source's rate.
+## "Near" is held for SHORTFALL_SECONDS: a drive hands over its first second or two far faster (TAXAGXGP:
+## 4.6 MB/s once, then 0.6 for a film that needs 2.5, and the panel said only that reading timed out).
 const SHORTFALL_SECONDS := 5
 const SHORTFALL_JUMPS := 6
 func shortfall() -> Dictionary:
 	if kind.is_empty() or bitrate <= 0 or reading < SHORTFALL_SECONDS or total <= 0: return {}
 	if _number(requests.get("forward_jumps", 0)) + _number(requests.get("back_jumps", 0)) > SHORTFALL_JUMPS: return {}
 	var need := bitrate / 8.0
-	if mean() >= need * 0.5 or peak >= need: return {}
+	if mean() >= need * 0.5 or (steady if steady > 0 else peak) >= need: return {}
 	return {"kind": kind, "read": roundi(mean()), "need": roundi(need)}
 
 func summary(final: bool) -> Dictionary:

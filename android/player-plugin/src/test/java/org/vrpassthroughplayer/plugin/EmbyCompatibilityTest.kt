@@ -123,7 +123,7 @@ class EmbyCompatibilityTest {
     }
 
     @Test fun manualAndFilteredViewsKeepTheirQueryAndOtherProvidersOptOut() {
-        runClient(answer = { reply(emptyList()) }) { client, req ->
+        runClient(answer = { reply(listOf(row("ep", "Episode"))) }) { client, req ->
             client.browse(season().put("sort", "date"))
             client.browse(season().put("watched", false))
             client.browse(season().put("parent_type", "Folder"))
@@ -138,6 +138,98 @@ class EmbyCompatibilityTest {
             assertFalse(client.capabilities().getBoolean("home_resume"))
             assertThrows(MediaServerFailure::class.java) { client.homeResume() }
             assertTrue(req.isEmpty())
+        }
+    }
+
+    @Test fun episodeNumbersReachTheSubtitleSearchWithoutChangingOtherServersLists() {
+        val item = row("ep", "Episode").put("SeriesName", "Show").put("ParentIndexNumber", 2).put("IndexNumber", 5)
+        for (provider in listOf("jellyfin", "fnos", "emby")) runClient(provider, { reply(listOf(item)) }) { client, _ ->
+            val entry = client.browse(JSONObject().put("page", 1)).getJSONArray("entries").getJSONObject(0)
+            assertEquals("Show", entry.getString("series_title"))
+            // Lists number their titles by episode_number, which only Emby's rows carry.
+            assertEquals(provider, provider == "emby", entry.has("episode_number"))
+            val emby = provider == "emby"
+            assertEquals(provider, listOf(2, 5), listOf(entry.getInt(if (emby) "season_number" else "search_season"),
+                entry.getInt(if (emby) "episode_number" else "search_episode")))
+        }
+    }
+
+    /** "Every series opens empty": the server lists a show only through the requests made for shows. */
+    @Test fun aShowWhoseFolderIsEmptyIsAskedForAnotherWay() {
+        fun ep(n: Int, season: String = "s1", number: Int = 1) = row("ep$n", "Episode").put("IndexNumber", n)
+            .put("SeasonId", season).put("ParentIndexNumber", number).put("PremiereDate", "20${10 + n}-01-01T00:00:00Z")
+        fun series() = season().put("parent_type", "Series").put("parent_id", "show")
+        val seasons = listOf(row("show", "Series"), row("s2", "Season").put("IndexNumber", 2), row("s1", "Season").put("IndexNumber", 1).put("SeriesId", "merged"))
+        // An order picked earlier used to mean the show's own list was never asked for.
+        runClient(answer = { uri -> reply(when {
+            uri.path.endsWith("/Seasons") -> seasons
+            uri.path.endsWith("/Episodes") -> listOf(ep(1), ep(3), ep(2))
+            else -> emptyList()
+        }) }) { client, req ->
+            val sorted = client.browse(series().put("sort", "title").put("direction", "ASC").put("manual_sort", true))
+            assertEquals(listOf("s1", "s2"), sorted.ids()); assertEquals("seasons=2", sorted.getString("show_asked"))
+            assertEquals(2, sorted.getInt("total")); assertEquals(2, req.size)
+            assertEquals(listOf("ep3", "ep2", "ep1"), client.browse(season().put("sort", "date").put("manual_sort", true)).ids())
+            assertEquals(setOf("ep1", "ep2", "ep3"), client.browse(season().put("sort", "random").put("random_seed", 7).put("manual_sort", true)).ids().toSet())
+            // The extra Series row and the other SeriesId made the default order give up too.
+            val rows = client.browse(series()).getJSONArray("entries").objects()
+            assertEquals(listOf("s1", "s2"), rows.map { it.getString("id") })
+            // Each season keeps the series it names: its episodes are listed under that one.
+            assertEquals(listOf("merged", "show"), rows.map { it.getString("series_id") })
+            assertTrue(rows.all { it.getBoolean("container") })
+            // A search or filter that finds nothing stays an empty list.
+            val before = req.size
+            assertEquals(0, client.browse(series().put("watched", false)).getInt("total")); assertEquals(before + 1, req.size)
+        }
+        // The season is ignored and every row is called virtual, though it has a file; a missing episode has none.
+        val whole = listOf(ep(2, "x1"), ep(1, "x1"), ep(5, "x2", 2)).onEach { it.put("LocationType", "Virtual").put("Path", "/a.strm") } +
+            ep(3, "x1").put("LocationType", "Virtual").put("IsMissing", true) + ep(4, "x1").put("LocationType", "Virtual")
+        runClient(answer = { uri -> reply(if (uri.path.endsWith("/Episodes")) whole else emptyList()) }) { client, _ ->
+            val rows = client.browse(season()).getJSONArray("entries").objects()
+            assertEquals(listOf("ep1", "ep2"), rows.map { it.getString("id") })
+            assertTrue(rows.all { it.getString("season_id") == "s1" && it.getString("series_id") == "show" })
+            // No seasons at all: the episodes themselves, in the order of the show.
+            assertEquals(listOf("ep1", "ep2", "ep5"), client.browse(series()).ids())
+        }
+        // Neither request exists, but the series can be searched through.
+        runClient(answer = { uri -> when {
+            "/Shows/" in uri.path -> MediaServerClientTest.Reply(code = 404, body = byteArrayOf())
+            uri.query.contains("Recursive=true") -> reply(listOf(ep(2), ep(1)))
+            else -> reply(emptyList())
+        } }) { client, _ ->
+            val page = client.browse(series())
+            assertEquals(listOf("ep1", "ep2"), page.ids()); assertEquals("seasons=http404 episodes=http404 items=2", page.getString("show_asked"))
+        }
+        // A server that knows only the plain form of the request, refuses the folder, and pages a long season.
+        val long = (1..230).map { ep(it) }
+        for (refusal in listOf(400, 500)) runClient(answer = { uri -> when {
+            uri.path.endsWith("/Items") -> MediaServerClientTest.Reply(code = refusal, body = byteArrayOf())
+            uri.query.contains("EnableTotalRecordCount") -> MediaServerClientTest.Reply(code = 400, body = byteArrayOf())
+            else -> reply(long.drop(Regex("StartIndex=(\\d+)").find(uri.query)?.groupValues?.get(1)?.toInt() ?: 0).take(100), 230)
+        } }) { client, _ ->
+            val page = client.browse(season())
+            assertEquals((1..230).map { "ep$it" }, page.ids()); assertEquals("episodes=230", page.getString("show_asked"))
+        }
+        // Too large to take whole: in pages.
+        val large = MediaServerClientTest.Reply(body = ByteArray(4 * 1024 * 1024 + 1) { ' '.code.toByte() })
+        runClient(answer = { uri -> when {
+            uri.path.endsWith("/Items") || uri.query.contains("EnableTotalRecordCount") -> reply(emptyList())
+            !uri.query.contains("Limit=200") -> large
+            else -> reply(long.drop(Regex("StartIndex=(\\d+)").find(uri.query)?.groupValues?.get(1)?.toInt() ?: 0).take(200), 230)
+        } }) { client, _ -> assertEquals(230, client.browse(season()).getInt("total")) }
+        // Nothing lists it: the folder's own error is what the viewer is told.
+        runClient(answer = { MediaServerClientTest.Reply(code = 500, body = byteArrayOf()) }) { client, _ ->
+            assertEquals(500, assertThrows(MediaServerFailure::class.java) { client.browse(series()) }.httpStatus)
+        }
+        // Really empty: still an empty list, and the log can tell what was asked.
+        runClient(answer = { reply(emptyList()) }) { client, req ->
+            val page = client.browse(series())
+            assertEquals(0, page.getInt("total")); assertEquals("seasons=0 episodes=0 items=0", page.getString("show_asked"))
+            assertEquals(5, req.size)
+        }
+        // Rejected sign-in must surface instead of looking like an empty show.
+        runClient(answer = { uri -> if ("/Shows/" in uri.path) MediaServerClientTest.Reply(code = 401, body = byteArrayOf()) else reply(emptyList()) }) { client, _ ->
+            assertThrows(MediaServerFailure::class.java) { client.browse(series().put("sort", "title").put("manual_sort", true)) }
         }
     }
 

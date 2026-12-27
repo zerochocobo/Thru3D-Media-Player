@@ -146,8 +146,10 @@ func _folder(id: int, key: String, subtitle: bool) -> void:
 				return str(a.title).naturalnocasecmp_to(str(b.title)) < 0)
 			result.entries = partition(rows, path, page)
 			var storage = ClassDB.instantiate("PcvrStorage") if ClassDB.class_exists("PcvrStorage") else null
+			var dates: Dictionary = storage.folder_dates(path) if storage and storage.has_method("folder_dates") else {}
 			for row in result.entries:
 				if _obsolete(id): break
+				if row.container: row.modified = int(dates.get(row.title,-1))
 				if row.container and storage and not subtitle:
 					row.delete_uri = video_uri(row.id)
 					row._stamp = storage.folder_stamp(row.id)

@@ -17,8 +17,14 @@ Godot generates full-size ASTC/BPTC textures with mipmaps; these technical
 format conversions do not change the source JPEG. No crop, AI editing,
 upscaling, exposure or color adjustment is applied to the supplied image.
 
+Galaxy Concert and its preview rotate and color grade the panorama and
+composite it with the venue, atmosphere and animated sky. The source file
+itself stays unchanged.
+
 CC BY 4.0 permits commercial use, modification and redistribution with
 attribution, a license link and an indication of modifications.
-The exact credit is shown with this background in both selection panels.
+The panorama background retains its credit in both selection panels.
+Galaxy Concert and its preview are credited in About, under Credits and
+Open source licenses.
 The image retains its own CC BY 4.0 license; the project's software license
 does not replace it. No endorsement by ESO or the photographer is implied.

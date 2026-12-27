@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
+	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
 
 func TestPlaybackIdentityAndExactPathNeverSearchOrEnumerateMissingTimes(t *testing.T) {
@@ -123,5 +124,35 @@ func TestPlaybackAcceptsTheSameFileUnderAnotherSpellingAndNamesWhatIsWrong(t *te
 	})
 	if _, err := d.PlayerPlaybackTarget(context.Background(), "/other/x.mp4", "9"); !errors.Is(err, errs.ObjectNotFound) || !strings.Contains(err.Error(), "moved") {
 		t.Fatal(err)
+	}
+}
+
+// FZK358S4: an answer without an address is told apart from a refusal and described without its values.
+func TestPlayerLinkSaysWhatAnAnswerWithoutAnAddressHeld(t *testing.T) {
+	for data, want := range map[string]string{
+		`{"9":{"file_name":"private.mp4","file_size":100,"pick_code":"pick","url":{"url":"https://cdn.invalid/film"}}}`: "",
+		`{"9":{"file_name":"private.mp4","file_size":100,"pick_code":"pick","url":{"url":""}}}`:                         "entries=1 own=yes url=empty size=same name=yes code=yes",
+		`{"9":{"url":{}}}`: "entries=1 own=yes url=empty size=zero name=no code=no",
+		`{"8":{"file_name":"private.mp4","file_size":7,"url":{"url":"https://cdn.invalid/other"}}}`: "entries=1 own=no",
+		`{}`: "entries=0 own=no",
+	} {
+		d := listingDriver(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/open/ufile/downurl" || r.Header.Get("User-Agent") != "player" {
+				t.Fatal("unexpected request", r.URL.Path, r.Header.Get("User-Agent"))
+			}
+			return listingResponse(r, `{"state":true,"data":`+data+`}`), nil
+		})
+		link, err := d.PlayerLink(context.Background(), &Obj{Fid: "9", Fn: "film.mp4", FS: 100, Fc: "1", Pc: "pick"},
+			model.LinkArgs{Header: http.Header{"User-Agent": []string{"player"}}})
+		if want == "" {
+			if err != nil || link.URL != "https://cdn.invalid/film" || link.Header.Get("User-Agent") != "player" {
+				t.Fatal(link, err)
+			}
+			continue
+		}
+		var shaped interface{ LinkShape() string }
+		if !errors.As(err, &shaped) || shaped.LinkShape() != want || strings.Contains(err.Error(), "private") {
+			t.Fatal(data, err)
+		}
 	}
 }

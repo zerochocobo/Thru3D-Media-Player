@@ -8,6 +8,7 @@
 #include "insv/nal_units.h"
 #include "insv/insv_seam.h"
 #include "insv/insv_motion.h"
+#include "insv/osv_format.h"
 using namespace quest::insv;
 
 namespace {
@@ -16,10 +17,9 @@ std::string text(int field, const std::string& v) { return varint(field << 3 | 2
 std::string number(int field, uint64_t v) { return varint(field << 3) + varint(v); }
 template<class T> std::string raw(T v) { return {reinterpret_cast<const char*>(&v), sizeof(v)}; }
 std::string lens(double cx, double side) {
-    // xi fx fy cx cy, yaw pitch roll, 3 unused, k0..k3, 10 unused, width height
-    std::string s = "_1.5_2500_2500_" + std::to_string(cx) + "_2010_0.5_-0.25_90_0_0_0_0.1_0.02_0.003_0.0004";
-    for (int i = 0; i < 10; ++i) s += "_0";
-    return s + "_" + std::to_string(side) + "_" + std::to_string(side);
+    // xi fx fy cx cy, yaw pitch roll, 3 unused, k0..k4, four tangential, four of a prism, width height type
+    return "_1.5_2500_2500_" + std::to_string(cx) + "_2010_0.5_-0.25_90_0_0_0_0.1_0.02_0.003_0.0004_0_0_0_0_0_0_0_0_0_" +
+        std::to_string(side) + "_" + std::to_string(side) + "_1";
 }
 std::string metadata(double side = 4000, double centre = 1990) {
     return text(2, "Insta360 Test") + text(3, "v1") + text(27, number(1, 4000) + number(3, 3900)) +
@@ -112,12 +112,195 @@ std::string moving(const std::string& camera, bool numbers, int64_t first, int r
     return text(2, camera) + text(numbers ? 111 : 5, glass) + number(24, static_cast<uint64_t>(numbers ? first : first / 1000)) +
         varint(28 << 3 | 1) + raw<double>(numbers ? 1.6 : -4) + (numbers ? number(62, 1) + text(65, number(1, 32) + number(2, 2000)) : "");
 }
+void results(const Recording& file);
 bool near(double a, double b, double by = 1e-6) { return std::fabs(a - b) <= by; }
+
+// X5 and X6: a lens's 27 numbers. The first block belongs to the second track unless field 80 is 2, previews included
+// (they leave it out). The places are worked out by hand from the published form, term by term.
+void bent_lenses() {
+    const std::string blocks = "2_1.5_2500_2400_1990_2010_0.5_-0.25_90_0_0_0_0.1_0.02_0.003_0.0004_0.05_0.001_0.002_0.003_-0.004_0.005_-0.006_0.007_0.008_4000_4000_1"
+                                "_1.6_2600_2550_6030_1980_-0.4_0.3_89_0_0_-0.03_0.11_0_0_0_0_0_0_0_0_0_0_0_0_4000_4000_1_0";
+    for (const int order : {1, 0, 2}) {
+        Recording file;
+        std::string why;
+        const std::string about = text(2, "Insta360 Test") + text(27, number(1, 4000) + number(3, 4000)) + text(111, blocks) + (order ? number(80, static_cast<uint64_t>(order)) : std::string());
+        assert(load(indexed({{4, raw<int64_t>(61000000) + raw(0.01)}, {1, about}}), &file, &why) && file.two_tracks);
+        const int block = order == 2 ? 0 : 1;
+        const Lens &one = file.lens[block], &two = file.lens[1 - block];
+        assert(near(one.xi, 1.5) && near(one.cx, 1990) && near(one.rest[0], 0.05) && near(one.rest[8], 0.008) && near(two.xi, 1.6) && near(two.cx, 2030));
+        assert(near(one.angles[0], order == 2 ? 0.5 : 0) && near(one.angles[1], order == 2 ? -0.25 : 0) && near(one.angles[2], 90) && near(two.angles[2], 89));
+        if (order == 2) continue;
+        // 60 degrees out, down and to the right of a lens that looks backwards: its own right is the camera's left.
+        const double out = std::sin(M_PI / 3), x = out * 0.6 / 2, y = out * 0.8 / 2, r = x * x + y * y, v[3] = {-out * 0.6, out * 0.8, -0.5};
+        const double straight = 1 + 0.1 * r + 0.02 * r * r + 0.003 * r * r * r + 0.0004 * r * r * r * r + 0.05 * r * r * r * r * r;
+        const double a = 0.001 + 0.003 * r, b = 0.002 - 0.004 * r; // the tangential pair: along the first axis, the second
+        const double across = x * straight + a * (r + 2 * x * x) + b * 2 * x * y + 0.005 * r + 0.007 * r * r;
+        const double down = y * straight + b * (r + 2 * y * y) + a * 2 * x * y - 0.006 * r + 0.008 * r * r;
+        double u, w;
+        lens_project(lens_numbers(file, 1), v, &u, &w);
+        assert(near(u, (1990 + 2500 * across) / 4000, 1e-5) && near(w, (2010 + 2400 * down) / 4000, 1e-5));
+    }
+}
+
+// DJI: messages as an Osmo 360 (1) and an Osmo 360 II (2) write them, one a frame.
+std::string real(int field, double v) { return varint(field << 3 | 5) + raw(static_cast<float>(v)); }
+std::string turned(double w, double x, double y, double z) { return real(1, w) + real(2, x) + real(3, y) + real(4, z); }
+std::string osv_slot(double fx, double cx, const std::string& placed, bool bent = false) {
+    return real(1, fx) + real(2, fx) + real(3, cx) + real(4, 1930) + real(5, 0.07) + real(6, -0.014) + real(7, 0.012) + real(8, -0.007) +
+        real(10, 3840) + real(11, 3840) + real(15, 0.001) + text(20, raw(0.002f) + raw(-0.001f)) + text(28, placed) + (bent ? number(30, 1) : "");
+}
+// `down` and `right`: how far the camera leans, degrees; the batch holds the same attitude but for its first entries.
+std::string osv_frame(int generation, const std::string& turn, bool batch = true) {
+    std::string entries = number(1, 7) + number(2, 9);
+    for (int i = 0; i < 40; ++i) entries += text(3, i < 7 ? turned(0, 1, 0, 0) : turn);
+    return text(3, text(2, text(generation == 1 ? 9 : 22, turn)) + (batch ? text(3, text(2, text(1, entries))) : ""));
+}
+std::string osv_first(int generation, const std::string& turn, double focal = 1061.58, bool opposed = true) {
+    const double half = std::sqrt(0.5);
+    // The first camera's lenses look along its body's -y and +y, the second's along -z and +z.
+    const std::string a = generation == 1 ? turned(0, 0, half, -half) : turned(0, 0, 1, 0), b = generation == 1 ? turned(half, half, 0, 0) : turned(1, 0, 0, 0);
+    const std::string about = text(1, text(1, generation == 1 ? "dvtm_oq101.proto" : "dvtm_OQ102.proto") + text(3, "2.0.5") + text(5, "SECRETSERIAL") + text(10, "Osmo Test"));
+    const std::string& other = opposed ? b : a;
+    const std::string glass = generation == 1 ? text(1, osv_slot(1046, 1921, a)) + text(2, osv_slot(1048, 1911, other)) + text(17, osv_slot(1044, 1921, a)) + text(18, osv_slot(1045, 1911, other)) :
+        text(1, osv_slot(1053, 1918, a, true)) + text(2, osv_slot(1050, 1922, other, true)) + text(11, osv_slot(1046, 1919, a, true)) + text(12, osv_slot(1045, 1924, other, true));
+    return text(1, about.substr(0) + (generation == 1 ? text(8, real(1, focal)) : text(8, number(1, 1000)))) + text(2, text(generation == 1 ? 6 : 5, glass)) + osv_frame(generation, turn);
+}
+void dji() {
+    const auto read = [](const std::string& message, int width, Recording* file, OsvMotion* motion, std::string* why) {
+        *file = {}; why->clear();
+        return parse_osv(reinterpret_cast<const uint8_t*>(message.data()), message.size(), width, file, motion, why);
+    };
+    Recording file;
+    OsvMotion motion;
+    std::string why;
+    const double rad = M_PI / 180;
+    for (const int generation : {1, 2}) {
+        const std::string still = turned(1, 0, 0, 0), first = osv_first(generation, still);
+        assert(read(first, 3840, &file, &motion, &why) && file.camera == "Osmo Test" && file.two_tracks && motion.generation == generation);
+        assert(near(file.lens[0].fx, generation == 1 ? 1044 : 1046) && near(file.lens[1].cx, generation == 1 ? 1911 : 1924) && near(file.shown, 3840));
+        assert(near(file.lens[0].rest[1], generation == 1 ? 0 : 0.002, 1e-6) && stick_direction(file) == 90);
+        assert(file.attitude.size() == 1 && file.attitude_from == std::string("recorded"));
+        // The second lens looks the other way with its picture upright; at 90 degrees out both are still inside.
+        for (int index = 0; index < 2; ++index) {
+            const auto numbers = lens_numbers(file, index);
+            const double sign = index ? -1 : 1, ahead[3] = {0, 0, sign}, below[3] = {0, std::sin(1.0), sign * std::cos(1.0)};
+            double u, w;
+            lens_project(numbers, ahead, &u, &w);
+            assert(near(u, file.lens[index].cx / 3840, 1e-6) && near(w, 1930.0 / 3840, 1e-6));
+            const double t = 1, r = t + 0.07 - 0.014 + 0.012 - 0.007 + 0.001, p = generation == 1 ? 0 : 0.002, q = generation == 1 ? 0 : -0.001;
+            lens_project(numbers, below, &u, &w);
+            assert(near(u, (file.lens[index].cx + file.lens[index].fx * p * r * r) / 3840, 1e-6));
+            assert(near(w, (1930 + file.lens[index].fx * (r + 3 * q * r * r)) / 3840, 1e-6));
+            for (int at = 0; at < 360; at += 5) {
+                const double rim[3] = {std::cos(at * rad), std::sin(at * rad), 0};
+                lens_project(numbers, rim, &u, &w);
+                assert(u > 0 && u < 1 && w > 0 && w < 1);
+            }
+        }
+        // Held level: straight ahead stays ahead and down is down.
+        auto view = steady_view(file, 0);
+        for (int i = 0; i < 9; ++i) assert(near(view.m[i], i % 4 == 0 ? 1 : 0, 1e-6));
+        // Turned 30 degrees about the vertical (z, pointing down) and then tilted: the picture's down stays the world's.
+        LiveAttitude live;
+        live.motion = motion;
+        const double c = std::cos(15 * rad), s = std::sin(15 * rad);
+        const std::string about_z = osv_frame(generation, turned(c, 0, 0, s)), tilted = osv_frame(generation, turned(c, s, 0, 0), false);
+        live.add(&file, 2000000, reinterpret_cast<const uint8_t*>(tilted.data()), tilted.size());
+        live.add(&file, 40000, reinterpret_cast<const uint8_t*>(about_z.data()), about_z.size());
+        live.add(&file, 40000, reinterpret_cast<const uint8_t*>(about_z.data()), about_z.size()); // read again after a seek
+        assert(file.attitude.size() == 3 && file.attitude[1].us == 40000);
+        view = live.view(file, 40000);
+        // Clockwise from above: what was ahead is now 30 degrees to the camera's left.
+        assert(near(view.m[4], 1, 1e-6) && near(view.m[2], -0.5, 1e-6) && near(view.m[8], std::cos(30 * rad), 1e-6));
+        view = live.view(file, 2000000);
+        assert(near(view.m[4], std::cos(30 * rad), 1e-6));
+        // Nothing read in between: the nearer one, no blend across two seconds.
+        assert(near(live.view(file, 300000).m[2], -0.5, 1e-6) && near(live.view(file, 1900000).m[4], std::cos(30 * rad), 1e-6));
+        // A message without attitude, or cut anywhere, costs steadying at most.
+        for (size_t cut = 0; cut < first.size(); ++cut) read(first.substr(0, cut), 3840, &file, &motion, &why);
+        for (size_t at = 0; at < first.size(); ++at) for (const char bit : {'\x01', '\x80', '\xff'}) {
+            auto data = first;
+            data[at] = static_cast<char>(data[at] ^ bit);
+            read(data, 3840, &file, &motion, &why);
+        }
+        const auto plain = first.substr(0, first.size() - osv_frame(generation, still).size());
+        assert(read(plain, 3840, &file, &motion, &why) && file.attitude.empty() && !motion.generation);
+        // Both lenses on one side is no calibration.
+        assert(!read(osv_first(generation, still, 1061.58, false), 3840, &file, &motion, &why));
+        assert(why.find("Osmo Test") != std::string::npos && why.find("SECRET") == std::string::npos);
+    }
+    // 6K: the middle 3776 of 3840. 4K without a focal length of its own: the whole square.
+    assert(read(osv_first(1, turned(1, 0, 0, 0), 829.36), 3000, &file, &motion, &why) && near(file.shown, 3776, 1.5));
+    assert(read(osv_first(1, turned(1, 0, 0, 0), 0), 1920, &file, &motion, &why) && near(file.shown, 3840));
+}
+
+// The samples of a file's first djmd track: just enough of an MP4 reader for the two published clips.
+struct Notes { std::vector<std::pair<int64_t, uint32_t>> samples; double step_us = 0; int width = 0; };
+Notes notes(std::ifstream& in, int64_t size) {
+    auto get = [&](int64_t at, size_t bytes) { std::string s(bytes, 0); in.clear(); in.seekg(at); in.read(s.data(), static_cast<std::streamsize>(bytes)); return s; };
+    auto big = [](const std::string& s, size_t at, int bytes) { uint64_t v = 0; for (int i = 0; i < bytes; ++i) v = v << 8 | static_cast<uint8_t>(s[at + i]); return v; };
+    struct Box { int64_t at, end; };
+    auto boxes = [&](Box in_box, const char* kind) {
+        std::vector<Box> out;
+        for (int64_t at = in_box.at; at + 8 <= in_box.end;) {
+            const auto head = get(at, 16);
+            int64_t length = static_cast<int64_t>(big(head, 0, 4)), skip = 8;
+            if (length == 1) { length = static_cast<int64_t>(big(head, 8, 8)); skip = 16; }
+            if (length < skip) break;
+            if (head.substr(4, 4) == kind) out.push_back({at + skip, at + length});
+            at += length;
+        }
+        return out;
+    };
+    Notes out;
+    const auto moov = boxes({0, size}, "moov");
+    if (moov.empty()) return out;
+    for (const auto& trak : boxes(moov[0], "trak")) {
+        Box box = trak, media{};
+        for (const char* kind : {"mdia", "minf", "stbl"}) { const auto in_it = boxes(box, kind); if (in_it.empty()) return out; box = in_it[0]; if (*kind == 'm' && kind[1] == 'd') media = box; }
+        auto table = [&](const char* kind) { const auto found = boxes(box, kind); return found.empty() ? std::string() : get(found[0].at, static_cast<size_t>(found[0].end - found[0].at)); };
+        const auto about = table("stsd");
+        if (about.substr(12, 4) == "hvc1" && !out.width) out.width = static_cast<int>(big(about, 8 + 32, 2));
+        if (about.substr(12, 4) != "djmd") continue;
+        const auto clock = get(boxes(media, "mdhd")[0].at, 24), times = table("stts"), sizes = table("stsz"), runs = table("stsc");
+        const bool wide = !boxes(box, "co64").empty();
+        const auto chunks = table(wide ? "co64" : "stco");
+        out.step_us = static_cast<double>(big(times, 12, 4)) * 1e6 / static_cast<double>(big(clock, 12, 4));
+        size_t sample = 0;
+        for (size_t chunk = 0, run = 0; chunk < big(chunks, 4, 4); ++chunk) {
+            while (run + 1 < big(runs, 4, 4) && big(runs, 8 + (run + 1) * 12, 4) <= chunk + 1) ++run;
+            int64_t at = static_cast<int64_t>(big(chunks, 8 + chunk * (wide ? 8 : 4), wide ? 8 : 4));
+            for (uint64_t i = 0; i < big(runs, 8 + run * 12 + 4, 4) && sample < big(sizes, 8, 4); ++i, ++sample) {
+                const auto bytes = static_cast<uint32_t>(big(sizes, 4, 4) ? big(sizes, 4, 4) : big(sizes, 12 + sample * 4, 4));
+                out.samples.push_back({at, bytes});
+                at += bytes;
+            }
+        }
+        break;
+    }
+    return out;
+}
 
 void show(const char* path) {
     std::ifstream in(path, std::ios::binary);
     in.seekg(0, std::ios::end);
     const int64_t size = in.tellg();
+    if (const auto beside = notes(in, size); !beside.samples.empty()) {
+        Recording file;
+        LiveAttitude live;
+        std::string why;
+        for (size_t i = 0; i < beside.samples.size(); ++i) {
+            std::vector<uint8_t> data(beside.samples[i].second);
+            in.clear();
+            in.seekg(beside.samples[i].first);
+            in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            if (i) live.add(&file, static_cast<int64_t>(static_cast<double>(i) * beside.step_us), data.data(), data.size());
+            else if (!parse_osv(data.data(), data.size(), beside.width, &file, &live.motion, &why)) { std::printf("FILE refused: %s\n", why.c_str()); return; }
+        }
+        std::printf("FILE %s generation %d side %.0f shown %.0f attitude %zu of %zu\n", file.camera.c_str(), live.motion.generation, file.calibrated, file.shown, file.attitude.size(), beside.samples.size());
+        results(file);
+        return;
+    }
     Recording file;
     std::string why;
     const auto began = std::chrono::steady_clock::now();
@@ -130,6 +313,9 @@ void show(const char* path) {
     if (!ok) { std::printf("FILE refused: %s\n", why.c_str()); return; }
     std::printf("FILE %s side %.0f shown %.0f tracks %d attitude %zu %s still %d%% in %.0f ms\n", file.camera.c_str(), file.calibrated, file.shown, file.two_tracks ? 2 : 1, file.attitude.size(),
                 file.attitude_from, file.still_percent, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    results(file);
+}
+void results(const Recording& file) {
     for (int index = 0; index < 2; ++index) {
         const auto numbers = lens_numbers(file, index);
         for (const auto& d : {std::pair{0.3, 0.2}, {-1.2, 0.4}, {1.5, -0.7}}) {
@@ -279,6 +465,8 @@ void seam() {
 int main(int argc, char** argv) {
     if (argc > 1) { for (int i = 1; i < argc; ++i) show(argv[i]); return 0; }
     units();
+    bent_lenses();
+    dji();
     levelled();
     seam();
     const int64_t first = 61000000;

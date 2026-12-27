@@ -2214,6 +2214,9 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		previous_depth = {}; previous_result.erase("depth_data")
 		if previous_request != int(job.id): _discard_native_depth(previous_request)
 	var previous_flat := _texture != null and geometry == Geometry.Geometry.FLAT and panel.visible
+	# A picture chosen from a wall is a new visit; one paged to follows the picture before it.
+	var previous_sphere: int = geometry if _texture != null and previous_index >= 0 and geometry != Geometry.Geometry.FLAT \
+		and gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES] else Geometry.Geometry.FLAT
 	var old_surface: MeshInstance3D
 	if previous_flat and not had_placeholder and not slideshow.waiting:
 		old_surface = MeshInstance3D.new()
@@ -2300,6 +2303,8 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		and Methods.supports(platform, "prepare_photo_scene_depth"))))
 	if _inspect_turn_pending and can_turn_with_inspect():
 		super.reset_view()
+	elif previous_sphere != Geometry.Geometry.FLAT and geometry != Geometry.Geometry.FLAT:
+		_keep_heading(previous_sphere)
 	else:
 		_reset_projection_view()
 	material.set_shader_parameter("photo_texture", _texture)
@@ -2759,6 +2764,17 @@ func _reset_projection_view() -> void:
 	reset_view()
 	if geometry == Geometry.Geometry.EQUIRECT_360 and view_camera and view_camera.is_inside_tree():
 		_view_basis = Placement._horizontal_basis(view_camera.global_basis)
+
+## The next immersive picture of an album faces where the last one did, not where the head
+## happens to look while pressing next. Recentering stays the viewer's own button.
+func _keep_heading(before: int) -> void:
+	var heading := [_view_basis, view_yaw, view_pitch]
+	reset_view()
+	_view_basis = heading[0]; view_yaw = heading[1]; view_pitch = heading[2]
+	if geometry == Geometry.Geometry.EQUIRECT_360 and before != geometry:
+		# A half dome may have been entered looking up. A full panorama keeps its own horizon.
+		_view_basis = Placement._horizontal_basis(_view_basis); view_pitch = 0.0
+	_center_on_view()
 
 func reset_view(reset_adjustments: bool = true) -> void:
 	super.reset_view(reset_adjustments)

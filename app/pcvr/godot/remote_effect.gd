@@ -109,8 +109,13 @@ func advance(strength: float,position_: float,fill: bool,depth: bool,foreground:
 	_layered = fill
 	page.set_shader_parameter("pc_parallax",Vector2(_shift*0.5,_plane))
 	var app: Node = screen.get_parent().get_parent()
-	return _effect("mask",screen.matte,picture,mask.cpu) \
-		and _effect("depth",depth,picture,app!=null and app.has_method("_depth_backend") and app._depth_backend()=="cpu")
+	if not _effect("mask",screen.matte,picture,mask.cpu) \
+		or not _effect("depth",depth,picture,app!=null and app.has_method("_depth_backend") and app._depth_backend()=="cpu"): return false
+	# Picture quality mode, on what is shown. The models keep reading the plain desktop.
+	var warped: bool = page.get_shader_parameter("pc_desktop")==true
+	page.set_shader_parameter("page",_picture.apply(self,_web_pair.output if warped else frame,screen.picture_values,2 if warped else 1,
+		warped and screen.matte,(picture.frame_number+_web_pair.serial)*2+int(warped)))
+	return true
 
 func _exit_tree() -> void:
 	super()

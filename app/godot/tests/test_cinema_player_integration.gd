@@ -1378,6 +1378,22 @@ func _context_routes() -> void:
 		"Ordinary and auditorium portrait distances are remembered apart")
 	main._recenter()
 	check(is_equal_approx(main._surface_distance(main.video), 2.5), "Recentring the person uses the ordinary distance")
+	# Exercise a live cutout across place changes without starting the other venue workers.
+	for venue in ["galaxy_concert", "private_beach"]:
+		main.background.select(venue)
+		main.portrait_screen.finish(main)
+		check(main.portrait_screen.place_context == venue, "Separate portrait context for " + venue)
+		main.video.set_screen_distance(21.0)
+		main.video.set_screen_scale(8.0)
+		main.portrait_screen.remember(main)
+		check(is_equal_approx(main.settings.get_value("portrait_screen", venue + "_distance", 0.0), 21.0)
+			and is_equal_approx(main.settings.get_value("portrait_screen", venue + "_scale", 0.0), 8.0), "Save manual placement for " + venue)
+		main.background.select("dark")
+		main.portrait_screen.finish(main)
+		check(main.portrait_screen.place_context.is_empty() and is_equal_approx(main._surface_distance(main.video), 2.5)
+			and is_equal_approx(main.video.screen_scale, main.portrait_screen.saved.screen_scale)
+			and is_equal_approx(main.settings.get_value("portrait_screen", "cinema_distance", 0.0), 7.0),
+			"Leaving " + venue + " restores ordinary placement and preserves the cinema")
 	main.video.alpha_requested = false; main._update_background()
 	main.settings.erase_section_key("portrait_screen", "distance")
 	main.background.select("cinema"); main._update_background()

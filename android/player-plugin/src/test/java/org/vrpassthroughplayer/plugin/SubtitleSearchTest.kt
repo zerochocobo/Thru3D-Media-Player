@@ -112,4 +112,104 @@ class SubtitleSearchTest {
         repeat(2) { assertEquals(1, run(download).getJSONArray("files").length()) }
         assertEquals(3, calls)
     }
+
+    // ---- Filling in the search ----
+
+    private fun hint(name: String, vararg folders: String, known: String = "{}"): String {
+        val result = SubtitleSearchNames.hint(JSONObject(known).put("name", name).put("folders", org.json.JSONArray(folders.toList())))
+        return listOf("query", "year", "season", "episode").joinToString("|") { result.get(it).toString() }
+    }
+    @Test fun titlesKeepTheirSignsAndLoseSitesGroupsAndPictureDetails() {
+        for ((name, title) in mapOf(
+            "www.site.com@Avatar.2009.1080p.BluRay.mkv" to "Avatar|2009|-1|-1",
+            "Avatar.2009.1080p.BluRay.x264-CHD@HDSky.mkv" to "Avatar|2009|-1|-1",
+            "Avatar@2009.mkv" to "Avatar|2009|-1|-1",
+            "@TGgroup 流浪地球2.2023.2160p.mkv" to "流浪地球2|2023|-1|-1",
+            "流浪地球2@某某频道.mkv" to "流浪地球2|0|-1|-1",
+            "Fast & Furious (2009).mkv" to "Fast & Furious|2009|-1|-1",
+            "Who Framed Roger Rabbit? (1988).mkv" to "Who Framed Roger Rabbit?|1988|-1|-1",
+            "Love, Death & Robots S01E02.mkv" to "Love, Death & Robots|0|1|2",
+            "aVeryLongSingleWordMovieTitleWithoutSpaces.mkv" to "aVeryLongSingleWordMovieTitleWithoutSpaces|0|-1|-1",
+            "【高清影视之家发布】奥本海默[中文字幕].Oppenheimer.2023.1080p.mkv" to "奥本海默 Oppenheimer|2023|-1|-1",
+            "[www.dygod.net]阿凡达.BD.1280x720.国英双语.mkv" to "阿凡达|0|-1|-1",
+            "Avatar.3D.HSBS.mkv" to "Avatar|0|-1|-1",
+            "阿凡达 3D左右半宽 2009.mkv" to "阿凡达|2009|-1|-1",
+            "《流浪地球》国语中字 2019.mp4" to "流浪地球|2019|-1|-1",
+            "A.Complete.Unknown.2024.1080p.mkv" to "A Complete Unknown|2024|-1|-1",
+            "Blade.Runner.2049.2017.2160p.mkv" to "Blade Runner 2049|2017|-1|-1",
+            "1917.2019.1080p.mkv" to "1917|2019|-1|-1",
+            "1917.mkv" to "1917|0|-1|-1",
+            "[REC] 2007.mkv" to "REC|2007|-1|-1",
+            "国语老师.mkv" to "国语老师|0|-1|-1")) assertEquals(name, title, hint(name))
+    }
+    @Test fun episodesAreReadFromTheFormsReleasesUse() {
+        for ((name, title) in mapOf(
+            "三体.第02集.mkv" to "三体|0|-1|2", "三体 第一季 第十二集.mkv" to "三体|0|1|12", "繁花EP05.mkv" to "繁花|0|-1|5",
+            "繁花.E05.4K.mkv" to "繁花|0|-1|5", "Friends Season 1 Episode 2.mkv" to "Friends|0|1|2", "Friends.1x02.mkv" to "Friends|0|1|2",
+            "[Nekomoe kissaten][Sousou no Frieren][05][1080p][CHS].mkv" to "Sousou no Frieren|0|-1|5",
+            "[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv" to "Sousou no Frieren|0|-1|5",
+            "Frieren S2 - 05 [1080p].mkv" to "Frieren|0|2|5")) assertEquals(name, title, hint(name))
+        // Numbers that are part of a film's name, a picture height or a year.
+        for ((name, title) in mapOf("Star.Wars.Episode.4.A.New.Hope.1977.1080p.mkv" to "Star Wars Episode 4 A New Hope|1977|-1|-1",
+            "海贼王 [1080].mkv" to "海贼王|0|-1|-1", "Alien - 1979.mkv" to "Alien|1979|-1|-1", "Apollo 13 (1995).mkv" to "Apollo 13|1995|-1|-1",
+            "Dune Part 2.mkv" to "Dune Part 2|0|-1|-1")) assertEquals(name, title, hint(name))
+    }
+    @Test fun foldersNameWhatTheFileDoesNot() {
+        assertEquals("Avatar|2009|-1|-1", hint("BDMV", "Avatar (2009)", "Movies"))
+        assertEquals("霸王别姬|1993|-1|-1", hint("VIDEO_TS.IFO", "VIDEO_TS", "霸王别姬 1993"))
+        assertEquals("Avatar|2009|-1|-1", hint("00800.m2ts", "STREAM", "BDMV", "Avatar.2009.BluRay"))
+        assertEquals("三体|0|1|2", hint("02.mkv", "Season 1", "三体"))
+        assertEquals("三体|0|2|2", hint("02.mkv", "三体 第二季", "电视剧"))
+        assertEquals("三体|2023|1|2", hint("S01E02.mkv", "三体 (2023)"))
+        assertEquals("繁花|0|-1|2", hint("第02集.mkv", "繁花 4K 全30集"))
+        assertEquals("300|0|-1|-1", hint("300.mkv", "300 (2006)"))
+        assertEquals("A shared collection is no title", "|0|-1|2", hint("02.mkv", "Movies"))
+        assertEquals("The file's own title wins", "Heat|1995|-1|-1", hint("Heat.1995.mkv", "Michael Mann"))
+    }
+    @Test fun theServersOwnNamesComeFirst() {
+        assertEquals("三体|0|2|5", hint("02.mkv", known = """{"series":"三体","season":2,"episode":5,"year":2025}"""))
+        assertEquals("三体|2023|1|2", hint("x.mkv", known = """{"series":"三体","season":1,"episode":2,"year":2023}"""))
+        assertEquals("The file fills in what the server left out", "Love, Death & Robots|0|1|2", hint("S01E02.mkv", known = """{"series":"Love, Death & Robots"}"""))
+        assertEquals("Mission: Impossible|1996|-1|-1", hint("mi1-x264.mkv", known = """{"title":"Mission: Impossible","year":1996}"""))
+        assertEquals("An unmatched item is named after its file", "Avatar|2009|-1|-1", hint("a.mkv", known = """{"title":"Avatar.2009.1080p.BluRay"}"""))
+    }
+    @Test fun addressesPathsAndFileNumbersAreNeverOffered() {
+        for (name in listOf("https://example.com/v.mp4?token=abc", "d41d8cd98f00b204e9800998ecf8427e.mp4", "1Kd8-9sJH2_77aXz0QpLmNbVcXyZ12345.mp4", "Video"))
+            assertEquals(name, "|0|-1|-1", hint(name))
+        assertEquals("Avatar|2009|-1|-1", hint("/storage/emulated/0/Movies/Avatar.2009.mkv"))
+        assertEquals("AC/DC Live|1991|-1|-1", hint("AC/DC Live 1991"))
+    }
+    @Test fun typedTitlesKeepTheirSignsAndTheYearOnlyOrdersTheAnswer() {
+        val asked = mutableListOf<okhttp3.HttpUrl>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            asked += chain.request().url
+            val rows = (1..12).joinToString(",") { """{"id":$it,"mediaType":"movie","title":"Avatar","releaseYear":${1990 + it}}""" }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body("""{"results":[$rows]}""".toResponseBody()).build()
+        }.build()
+        val client = SubtitleSearchClient(DownloadedSubtitleStore(folder.newFolder()), http)
+        fun find(query: String, year: Int = 0) = client.run("film", JSONObject().put("action", "titles").put("query", query).put("year", year)) { true }
+        for (query in listOf("Fast & Furious", "Mission: Impossible", "Face/Off", "Who Am I?", "#Alive", "name@home", "a=b")) {
+            assertTrue(query, find(query).has("titles"))
+            assertEquals(query, asked.last().queryParameter("q"))
+        }
+        val count = asked.size
+        for (query in listOf("https://example.com/a?key=1", "C:\\Movies\\a.mkv", "/storage/emulated/0/a.mkv", "\\\\nas\\films", "magnet:?xt=1"))
+            assertEquals(query, "invalid", find(query).getString("error"))
+        assertEquals("Nothing was sent", count, asked.size)
+        val plain = find("Avatar").getJSONArray("titles")
+        assertEquals(1991, plain.getJSONObject(0).getInt("year"))
+        val dated = find("Avatar", 2002).getJSONArray("titles") // the twelfth, past the ten shown
+        assertEquals(listOf(2002, 1991, 1992), (0..2).map { dated.getJSONObject(it).getInt("year") })
+        assertEquals(10, dated.length())
+        assertEquals(setOf("q", "language"), asked.last().queryParameterNames)
+    }
+    @Test fun filmsFromOtherAppsHaveTheirOwnSubtitles() {
+        val store = DownloadedSubtitleStore(folder.newFolder())
+        val key = DownloadedSubtitleStore.videoKey("externalvideo://one/video", "", -1)
+        assertNotEquals(key, DownloadedSubtitleStore.videoKey("externalvideo://two/video", "", -1))
+        val uri = store.link(key, item(), srt.toByteArray())
+        assertEquals("中文.srt", store.open(key, uri).title)
+        assertTrue(runCatching { DownloadedSubtitleStore.videoKey("https://example.com/video.mp4", "", -1) }.isFailure)
+    }
 }

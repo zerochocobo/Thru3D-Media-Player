@@ -12,6 +12,7 @@ var matroska: PackedByteArray
 var asked := [] # what the second origin was sent
 var expired := false
 var crowded := 0
+var waits := 0
 var guard := Mutex.new()
 
 func check(ok: bool,label: String) -> void:
@@ -73,6 +74,11 @@ func _answer(peer: StreamPeerTCP,request: String,second: bool) -> void:
 			crowded += 1
 			if path.get_slice("/",1)=="freed" and crowded>3: head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
 		"busy": head = "HTTP/1.1 503 Service Unavailable\r\n"
+		"making","taken": # Busy the first time, or every time.
+			waits += 1
+			if waits==1 or path.begins_with("/taken"): head = "HTTP/1.1 409 Conflict\r\nRetry-After: 1\r\n"
+			else: head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
+		"nowhere": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: no_url\r\n"
 		"refused","expired": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: provider\r\nX-Thru3D-Provider-Code: %s\r\n"%("990043" if path.begins_with("/refused") else "990001")
 		"page":
 			head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
@@ -211,6 +217,20 @@ func run() -> void:
 	check(why(base+"expired/film.mp4","cloud")=="login_required","A sign-in the drive no longer takes")
 	told_full = Time.get_ticks_msec()-told_full
 	check(told_full>12000 and told_full<20000 and crowded<14,"Asked again for a while, not for ever and not all the time: %d ms, %d times"%[told_full,crowded])
+	check(why(base+"nowhere/film.mp4","cloud")=="cloud_no_address","A drive that left the address out")
+	var net: Node = preload("res://pcvr/network.gd").new()
+	root.add_child(net)
+	for again in ["making","taken"]:
+		waits = 0
+		net._cast_token += 1
+		net._cast_address = base+again+"/film.mp4"
+		var got := []
+		var began := Time.get_ticks_msec()
+		check(net.prepare("pcvr-cast://%d"%net._cast_token,-1,func(stream): got.append(stream))!=0,"Cast film asked for")
+		while got.is_empty() and Time.get_ticks_msec()-began<15000: await process_frame
+		var took := Time.get_ticks_msec()-began
+		check(got.size()==1 and (got[0]!=null)==(again=="making") and took>=1900,"A server making room is asked once more: %s %s %d ms, %d requests"%[again,got,took,waits])
+	net.queue_free()
 	crowded = 0
 	row = opened(base+"freed/film.mp4")
 	check(row[0] and crowded>3,"A drive that let go of the last films")

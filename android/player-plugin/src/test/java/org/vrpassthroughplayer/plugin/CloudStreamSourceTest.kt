@@ -450,6 +450,12 @@ class CloudStreamSourceTest {
             exchange.responseHeaders.add("X-Thru3D-Provider-Code",code)
             exchange.sendResponseHeaders(502,0);exchange.close()
         }
+        for ((path, shape) in listOf("/noaddress" to "entries=1 own=yes url=empty size=same name=yes code=yes", "/oddshape" to "entries=1 own=/Movies/private.mkv")) upstream.createContext(path) { exchange ->
+            exchange.responseHeaders.add("X-Thru3D-Read-Step","link")
+            exchange.responseHeaders.add("X-Thru3D-Read-Error","no_url")
+            exchange.responseHeaders.add("X-Thru3D-Link-Shape",shape)
+            exchange.sendResponseHeaders(502,0);exchange.close()
+        }
         upstream.createContext("/refused") { exchange ->
             exchange.responseHeaders.add("X-Thru3D-Read-Step","proxy")
             exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","upstream_error")
@@ -492,6 +498,11 @@ class CloudStreamSourceTest {
             assertEquals(2,declined.cloud!!.getInt("attempts"))
             assertEquals("login_required",failure("/signedout").reason)
             assertEquals("http_error",failed.reason);assertEquals("http_error",failure("/odd").reason)
+            // FZK358S4: the drive answered without an address; what the answer held is kept as counts and yes or no.
+            val empty=failure("/noaddress")
+            assertEquals("cloud_no_address",empty.reason);assertEquals(2,empty.cloud!!.getInt("attempts"))
+            assertEquals("entries=1 own=yes url=empty size=same name=yes code=yes",empty.cloud!!.getString("link_shape"))
+            assertEquals("",failure("/oddshape").cloud!!.getString("link_shape"));assertEquals("",declined.cloud!!.getString("link_shape"))
             // the storage's own code word for a 403.
             assertEquals("AccessDenied/0003-00000903",failure("/refused").cloud!!.getString("refusal"))
         } finally {upstream.stop(0)}

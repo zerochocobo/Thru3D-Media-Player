@@ -105,6 +105,19 @@ func run() -> void:
 	var speech := item.speech_state()
 	check(speech.language == "ja" and speech.versions.map(func(v): return v.id) == ["sensevoice", "moonshine"] and speech.versions.all(func(v): return v.state == "missing"), "Japanese offers both versions")
 	check(speech.versions[0].recommended and not speech.versions[1].recommended and speech.languages.all(func(row): return not row.ready), "The large one is recommended for Japanese")
+	for row in [["zh", ["sensevoice", "moonshine"], [true, false]], ["en", ["moonshine", "sensevoice"], [false, false]], ["ko", ["sensevoice"], [false]]]:
+		item.set_option("listening_source", row[0])
+		speech = item.speech_state()
+		check(speech.language == row[0] and speech.versions.map(func(v): return v.id) == row[1] and speech.versions.map(func(v): return v.recommended) == row[2], "Order and mark of the versions: " + row[0])
+	check(item.version_of("zh") == "sensevoice" and item.version_of("en") == "moonshine", "Mandarin starts with the large one, English with the small one")
+	item._downloaded = ["zh"]
+	check(item.version_of("zh") == "moonshine", "A small Mandarin one already here goes on working")
+	item._installed = true
+	check(item.version_of("zh") == "sensevoice", "With both here and no choice, the recommended one is used")
+	item._versions["zh"] = "moonshine"
+	check(item.version_of("zh") == "moonshine", "A chosen small Mandarin one is kept")
+	item._versions.clear(); item._downloaded = []; item._installed = false
+	item.set_option("listening_source", "ja")
 	check(item.set_option("listening_enabled", true) and not item.enabled and item.speech_state().needed and not packs.busy(), "Captions without a model ask for one and fetch nothing")
 	item.auto_start = "always"; item._auto_mode = "always"; item.try_auto_start()
 	check(not item.enabled and item._auto_mode == "off" and not packs.busy(), "Automatic captions never fetch")

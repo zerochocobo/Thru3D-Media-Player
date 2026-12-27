@@ -29,12 +29,14 @@ static func _reason(facts: Dictionary, source: String) -> String:
 	var unread: bool = facts.get("insv","")=="other_unreadable"
 	if unread and source=="file": return "insv_one_lens"
 	if not str(facts.get("insv","")).is_empty() and not unread:
+		if facts.get("dji",false): return "osv_decoder" if facts.insv=="second_decoder" else "osv_unsupported"
 		return {"one_lens":"insv_one_lens","second_decoder":"insv_decoder"}.get(facts.insv,"insv_unsupported")
 	var cloud := source=="cloud"
 	var status := int(facts.get("status",0))
 	if status>=400:
 		var refusal := str(facts.get("refusal",""))
 		if refusal=="cdn_connections_limited": return "connections_limited"
+		if cloud and refusal=="cloud_no_address": return refusal
 		if cloud and refusal.begins_with(REFUSED): return "login_required" if refusal.trim_prefix(REFUSED) in SIGN_IN else "cloud_refused"
 		if cloud and status in [429,509] or refusal=="cdn_rate_limited": return "download_limited"
 		if status==503: return "http_error" if cloud else "server_busy"
@@ -58,6 +60,7 @@ static func _reason(facts: Dictionary, source: String) -> String:
 static func message(told: Dictionary) -> String:
 	if told.get("reason")=="network_disc": return "DVD unavailable"
 	if told.get("reason")=="insv_decoder": return "This PC could not decode both lenses of this Insta360 video. Play the .lrv file with the same date and time instead."
+	if told.get("reason")=="osv_decoder": return "This PC could not decode both lenses of this DJI video at once. Export it as a 360 video in the DJI Mimo app instead."
 	return PlaybackErrors.MESSAGES.get(told.get("reason"),PlaybackErrors.message(told))
 
 ## A disc image read over the network, which holds no Blu-ray the reader could open.

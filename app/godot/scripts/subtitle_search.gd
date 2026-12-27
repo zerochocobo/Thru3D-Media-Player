@@ -3,6 +3,9 @@ extends RefCounted
 const Methods := preload("res://scripts/platform_methods.gd")
 const Sources := preload("res://scripts/subtitle_sources.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const MediaUri := preload("res://scripts/media_uri.gd")
+## What a media server said about the film. An internal reopen carries none of it.
+var _served := {}
 var video: Node
 var state := {}
 var revision := 0
@@ -21,12 +24,52 @@ func observe() -> void:
 	if id == state.get("session", -1): return
 	reset()
 	if video.cast_token > 0 or video.disc.menu_session or not Methods.supports(video.platform, "mpv_subtitle_search"): return
-	if video.local_uri.get_slice("://", 0) not in ["file", "content", "usb", "smb", "cloud", "medialib", "dlna"]: return
+	if video.local_uri.get_slice("://", 0) not in ["file", "content", "usb", "smb", "cloud", "medialib", "dlna", "externalvideo"]: return
 	if not video.media.playback.get("details", {}).has("subtitle_tracks"): return
 	var langs: Array = video._track_order.subtitle
 	var language := ",".join(langs) if not langs.is_empty() else str(I18n.language).get_slice("_", 0)
 	state = {"session": id, "language": language, "files": [], "busy": "", "error": "", "saved": "", "revision": revision}
-	_send({"action": "list", "name": video.subtitle_picker_filename().left(512)})
+	_send(describe().merged({"action": "list"}))
+
+## The names this film goes by, for filling in the search. They stay on the headset: only a
+## title the viewer sees in the field and searches for is sent.
+func describe() -> Dictionary:
+	var known: Dictionary = video._bookmark_metadata
+	if not str(known.get("series_title", "")).is_empty() or str(known.get("type", "")).to_lower() == "movie":
+		_served = {"uri": video.local_uri, "known": known.duplicate(true)}
+	elif _served.get("uri", "") == video.local_uri: known = _served.known
+	var result := {"name": video.subtitle_picker_filename().left(512), "folders": folders(video.local_uri)}
+	if result.folders.is_empty():
+		# DLNA, media servers and the system's media list have no path: the lists walked through do.
+		var stack: Array = video.source_location.get("stack", video.source_location.get("folder_path", []))
+		for index in range(stack.size() - 1, maxi(-1, stack.size() - 5), -1): result.folders.append(str(stack[index].get("title", "")).left(256))
+	if not str(known.get("series_title", "")).is_empty():
+		result.series = str(known.series_title).left(256)
+		for field in ["season", "episode"]:
+			for key in ["search_" + field, field + "_number"]:
+				if known.has(key): result[field] = int(known[key])
+	# The local library made its titles from the same file names.
+	elif str(known.get("type", "")).to_lower() == "movie" and video.local_uri.begins_with("medialib://"): result.title = str(known.get("title", "")).left(256)
+	if int(known.get("year", 0)) > 0: result.year = int(known.year)
+	return result
+
+## The folders a file lies in, nearest first, without the account or drive in front of them.
+static func folders(uri: String) -> Array:
+	var scheme := uri.get_slice("://", 0)
+	if scheme not in ["file", "smb", "cloud", "usb", "content"]: return []
+	var path := uri.trim_prefix(scheme + "://")
+	if scheme == "content":
+		if not path.contains("/document/"): return []
+		path = MediaUri.decode_path(path.get_slice("/document/", 1))
+		if not path.contains(":"): return []
+		path = path.substr(path.find(":") + 1)
+	# SMB identities carry the literal path.
+	elif scheme != "smb": path = MediaUri.decode_path(path)
+	var parts := Array(path.split("/", false))
+	if scheme in ["smb", "cloud", "usb"]: parts.pop_front()
+	parts.pop_back()
+	parts.reverse()
+	return parts.slice(0, 4).map(func(name): return str(name).left(256))
 
 func _send(data: Dictionary) -> void:
 	if data.action == "search":

@@ -7,6 +7,12 @@ const MediaUri := preload("res://scripts/media_uri.gd")
 const StreamProjection := preload("res://scripts/stream_projection.gd")
 var _stream_projection := {}
 var _stream_mesh: ArrayMesh
+# The fifth projection tile is a UV layout for a full sphere. Keep geometry
+# 3 for the existing 360 controls, and keep the authored web mesh separate.
+const YOUTUBE_EAC := 4
+var youtube_eac := false
+var _eac_mesh: ArrayMesh
+var _eac_layout := Vector3i.ZERO
 
 signal changed
 signal thumbnail_ready(uri: String)
@@ -197,7 +203,7 @@ func capture_cast_view() -> Dictionary:
 	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical, "_depth_manual": _depth_manual}
 	for key in ImmersiveAdjustments.KEYS: result[key] = get(key)
 	for key in VideoAspect.FIELDS: result[key] = get(key)
-	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "stereo_size", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
+	for key in ["geometry", "youtube_eac", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "stereo_size", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
 		result[key] = get(key)
 	result.tracks = _capture_track_choices()
 	return result
@@ -214,6 +220,7 @@ func restore_cast_view(value: Dictionary) -> void:
 func open_cast(uri: String, title: String, token: int, start_ms: int, playing: bool = true) -> bool:
 	if vr_passthrough.active(): return false
 	cast_token = token
+	youtube_eac = false
 	cast_capability_cache = {}
 	cast_navigation = {}
 	geometry = Geometry.Geometry.FLAT; stereo_sbs = false; top_bottom = false; stereo_half = false
@@ -1203,23 +1210,24 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if _web_handoff and not str(metadata.get("bilibili_cid", "")).is_empty():
 		danmaku.open(platform, str(metadata.bilibili_cid))
 	if not mode_transition.reopening: _decoder_retry_uri = ""
+	if restore_mode: youtube_eac = false
 	_stream_projection = StreamProjection.read(platform, uri)
 	_stream_mesh = StreamProjection.mesh(_stream_projection)
 	_capture_layout_pending = restore_mode
-	var saved := _matching_memory(mode_memory.lookup(uri))
+	_layout_basename = basename if not basename.is_empty() else (title if not title.is_empty() else MediaUri.filename(uri))
+	var web_fullscreen := bool(metadata.get("web_fullscreen", false))
+	if web_fullscreen: _layout_basename = "" # Page titles can describe a different video.
+	_insta360_named = Naming.insta360(uri) or Naming.insta360(_layout_basename)
+	var stated := Naming.from_metadata(_layout_basename, metadata, match_filename)
+	var saved := _matching_memory(mode_memory.lookup(uri), stated)
 	# Play (Beta) can resolve another video or quality at the same page URL.
 	# Only reuse deliberate choices and legacy records whose origin is unknown.
 	if _web_handoff and saved.has("auto_match"): saved = {}
-	var web_fullscreen := bool(metadata.get("web_fullscreen", false))
 	if not pip.reopening:
 		_match_excluded = not restore_mode or not _stream_projection.is_empty() or uri.begins_with("airplayvideo://")
 		_match_signature = _matching_key() if restore_mode and saved.is_empty() else str(saved.get("auto_match", ""))
 	_capture_preference_exists = not saved.is_empty()
 	# Alpha-packed and Alpha-wanted files say so in their names (PTMediaServer / DeoVR markers).
-	_layout_basename = basename if not basename.is_empty() else (title if not title.is_empty() else MediaUri.filename(uri))
-	if web_fullscreen: _layout_basename = "" # Page titles can describe a different video.
-	_insta360_named = Naming.insta360(uri) or Naming.insta360(_layout_basename)
-	var stated := Naming.from_metadata(_layout_basename, metadata, match_filename)
 	if stated.get("server_stereo", false): _match_excluded = true
 	if uri.begins_with("medialib://"): stated.erase("alpha")
 	# A transient transport marker is not a recognized video format.
@@ -1256,6 +1264,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 				swap_eyes = bool(stated.get("swap", false))
 		elif not web_fullscreen and not mode_lock.is_empty() and not stated.has("geometry") and not stated.has("stereo"):
 			geometry = int(mode_lock.geometry)
+			youtube_eac = bool(mode_lock.get("youtube_eac", false))
 			stereo_sbs = int(mode_lock.layout) != 0
 			top_bottom = int(mode_lock.layout) in [2, 4]
 			stereo_half = int(mode_lock.layout) in [3, 4]
@@ -1263,6 +1272,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			swap_eyes = false
 		elif not web_fullscreen and reuse_last_mode and not last_mode.is_empty() and unmarked:
 			geometry = int(last_mode.geometry)
+			youtube_eac = bool(last_mode.get("youtube_eac", false))
 			stereo_sbs = int(last_mode.layout) != 0
 			top_bottom = int(last_mode.layout) in [2, 4]
 			stereo_half = int(last_mode.layout) in [3, 4]
@@ -1273,6 +1283,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			_layout_pending.last_mode = last_mode.duplicate()
 		else:
 			geometry = int(stated.get("geometry", Geometry.Geometry.FLAT))
+			youtube_eac = bool(stated.get("youtube_eac", false))
 			stereo_sbs = bool(stated.get("stereo", geometry in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.FISHEYE]))
 			top_bottom = stereo_sbs and bool(stated.get("top_bottom", false))
 			stereo_half = stereo_sbs and bool(stated.get("stereo_half", false))
@@ -1286,6 +1297,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			depth_requested = false
 		auto_depth = depth_requested
 	if not _stream_projection.is_empty():
+		youtube_eac = false
 		_layout_pending = null
 		if web_fullscreen or not restore_mode or saved.is_empty() or StreamProjection.changed_eyes(uri, _stream_projection, saved):
 			geometry = int(_stream_projection.geometry)
@@ -1612,6 +1624,7 @@ func close_video() -> void:
 		platform.close_mpv_video(media.session_id)
 	media.close()
 	_stream_projection = {}; _stream_mesh = null
+	_eac_mesh = null
 	material.set_shader_parameter("projection_mesh", false)
 	material.set_shader_parameter("projection_uv_packed", false)
 	narration.reset_source()
@@ -2548,7 +2561,7 @@ func open_disc_menu() -> bool:
 func _poll_disc_menu(now_ms: int) -> void:
 	if not disc.menu_session or not media.accepts(media.session_id): return
 	if disc_menu.poll(platform, now_ms): changed.emit()
-	var start := disc_menu.handoff(disc.titles, now_ms)
+	var start := disc_menu.handoff(disc.playlists, now_ms)
 	if not start.is_empty(): _open_disc_title(int(start.playlist), int(start.position_ms), start)
 
 ## Screen UV (0..1 from the top left) under a ray on the flat or curved screen, or null.
@@ -3399,7 +3412,9 @@ func mode_action_allowed(operation: String) -> bool:
 
 ## Lock only projection/layout; generated 3D is remembered for the individual file.
 func current_lock() -> Dictionary:
-	return {"geometry": geometry, "layout": stereo_layout(), "depth": false, "fisheye_fov": fisheye_fov}
+	var result := {"geometry": geometry, "layout": stereo_layout(), "depth": false, "fisheye_fov": fisheye_fov}
+	if eac_active(): result.youtube_eac = true
+	return result
 
 ## Locks the current mode, or unlocks when it is the locked one.
 func toggle_mode_lock() -> void:
@@ -3421,6 +3436,8 @@ func load_mode_lock(value: Variant) -> void:
 		return
 	mode_lock = {"geometry": int(value.geometry), "layout": int(value.layout), "depth": false,
 		"fisheye_fov": int(value.fisheye_fov)}
+	if mode_lock.geometry == Geometry.Geometry.EQUIRECT_360 and value.get("youtube_eac") == true:
+		mode_lock.youtube_eac = true
 
 func load_last_mode_preferences(settings: ConfigFile) -> void:
 	match_filename = bool(settings.get_value("video", "match_filename", true))
@@ -3568,13 +3585,25 @@ func set_fisheye_fov(value: int) -> void:
 func cycle_projection() -> void:
 	set_projection((geometry + 1) % 4)
 
-func set_projection(value: int) -> void:
-	if vr_passthrough.active(): return
-	if is_spatial_video(): return
-	if value < 0 or value > 3:
-		return
-	if value != geometry: _unlock_mode()
+func eac_available() -> bool:
+	return _stream_projection.is_empty() and not is_spatial_video() and not frame_sequential and cast_token == 0
+
+func eac_active() -> bool:
+	return youtube_eac and geometry == Geometry.Geometry.EQUIRECT_360 and _stream_projection.is_empty()
+
+func _choose_projection(value: int) -> bool:
+	if value < 0 or value > YOUTUBE_EAC or (value == YOUTUBE_EAC and not eac_available()): return false
+	var eac := value == YOUTUBE_EAC
+	if eac: value = Geometry.Geometry.EQUIRECT_360
+	if value != geometry or eac != youtube_eac: _unlock_mode()
+	youtube_eac = eac
 	geometry = value
+	if eac: _layout_pending = null
+	return true
+
+func set_projection(value: int) -> void:
+	if vr_passthrough.active() or is_spatial_video() or not _choose_projection(value): return
+	value = geometry
 	if _layout_pending is Dictionary and _layout_pending.has("last_mode"): _layout_pending = null
 	if _layout_pending is Dictionary: _layout_pending.geometry = value
 	# Fisheye and 360 are independent of mono/SBS/TB. Preserve the chosen eye layout.
@@ -3822,6 +3851,7 @@ func _restore_capture_layout() -> bool:
 	if not capture_mode.is_empty() and not _capture_preference_exists and not _mode_user_changed:
 		_layout_match = null
 		_match_excluded = true
+		youtube_eac = false
 		geometry = int(capture_mode.geometry)
 		stereo_sbs = bool(capture_mode.stereo_sbs)
 		top_bottom = bool(capture_mode.top_bottom)
@@ -3928,6 +3958,7 @@ func _resolve_layout(width: int, height: int) -> String:
 		_layout_match.extended_review = match_filename and Naming.vr_series_number(_layout_basename)
 		chosen = LayoutMatch.layout(LayoutMatch.Result.VR180_SBS if hint else LayoutMatch.Result.FLAT)
 	_set_layout_choice(chosen)
+	youtube_eac = bool(stated.get("youtube_eac", false))
 	return reuse_decision
 
 func _set_layout_choice(chosen: Dictionary) -> void:
@@ -3942,8 +3973,11 @@ func _set_layout_choice(chosen: Dictionary) -> void:
 func _matching_key() -> String:
 	return "3:%d%d%d" % [int(match_filename), int(match_frames), int(match_ratio)]
 
-func _matching_memory(saved: Dictionary) -> Dictionary:
-	return {} if saved.has("auto_match") and saved.auto_match != _matching_key() else saved
+func _matching_memory(saved: Dictionary, stated: Dictionary = {}) -> Dictionary:
+	if not saved.has("auto_match"): return saved
+	# Earlier versions automatically treated EAC as an ordinary video.
+	if stated.get("youtube_eac", false) and not saved.has("youtube_eac"): return {}
+	return {} if saved.auto_match != _matching_key() else saved
 
 func _clear_layout_match() -> void:
 	_layout_match = null
@@ -3952,7 +3986,7 @@ func _clear_layout_match() -> void:
 	_match_status = ""
 
 func _retry_shape() -> int:
-	if _match_excluded or not media.accepts(media.session_id) or media.last_pair.is_empty() \
+	if eac_active() or _match_excluded or not media.accepts(media.session_id) or media.last_pair.is_empty() \
 			or is_spatial_video() or frame_sequential or cast_token != 0 or not _stream_projection.is_empty() \
 			or _multiview_uri == local_uri or local_uri.is_empty() or disc.menu_session or alpha_requested \
 			or chroma.wanted() or _binding.warped or vr_passthrough.active() or not mode_lock.is_empty():
@@ -4114,6 +4148,7 @@ func _restore_saved_mode(saved: Dictionary) -> void:
 		video_aspect_factor = float(aspect_factor) if VideoAspect.valid({"video_aspect_factor": aspect_factor}) else 1.0
 	for key in ImmersiveAdjustments.KEYS: set(key, float(saved.get(key, 0.0)))
 	geometry = int(saved.geometry)
+	youtube_eac = geometry == Geometry.Geometry.EQUIRECT_360 and saved.get("youtube_eac") == true
 	stereo_sbs = bool(saved.stereo_sbs)
 	top_bottom = stereo_sbs and bool(saved.get("top_bottom", false))
 	stereo_half = stereo_sbs and bool(saved.get("stereo_half", false))
@@ -4240,6 +4275,7 @@ func _remember_mode(user_change: bool = true) -> void:
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
 		"packed_mask": saved_packed}
 	if not _match_signature.is_empty() and not _mode_user_changed: mode.auto_match = _match_signature
+	if eac_active(): mode.youtube_eac = true
 	if stereo_size != 0: mode.stereo_size = stereo_size
 	if auto_vertical: mode.auto_vertical = true
 	if StreamProjection.youtube_vr180(local_uri, _stream_projection):
@@ -5783,7 +5819,7 @@ func _apply_geometry() -> void:
 	if not black_bars.editing and _trim_overlay: _trim_overlay.visible = false
 	super._apply_geometry()
 	var stream_mesh_active := _stream_mesh_active()
-	if stream_mesh_active: panel.mesh = _stream_mesh
+	if stream_mesh_active: panel.mesh = projection_mesh()
 	material.set_shader_parameter("projection_mesh", stream_mesh_active)
 	material.set_shader_parameter("projection_uv_packed", stream_mesh_active and int(_stream_projection.get("stereo_mode", 0)) == 3)
 	if geometry == Geometry.Geometry.FLAT and not ScreenPresets.find(screen_preset).is_empty():
@@ -5826,7 +5862,7 @@ func layout_snapshot() -> Dictionary:
 	playback["active_seek_mode"] = _last_seek_mode
 	playback["bookmark_seek_mode"] = SeekPolicy.bookmark_override(bookmark_seek_mode)
 	playback["source_frame_pts_verified"] = not media.last_pair.is_empty()
-	return {"geometry": ["flat", "half_equirect_180", "fisheye_180", "equirect_360"][geometry], "stereo_sbs": stereo_sbs,
+	return {"geometry": "youtube_eac" if eac_active() else ["flat", "half_equirect_180", "fisheye_180", "equirect_360"][geometry], "stereo_sbs": stereo_sbs,
 		"text_protection_error": str(media.last_pair.get("text_protection_error", "")),
 		"mode_transition": mode_transition.snapshot(),
 		"stream_projection": {"kind": _stream_projection.get("kind", "none"), "mesh_active": _stream_mesh_active(),
@@ -6415,7 +6451,7 @@ func _check_fisheye_load() -> void:
 ## Once a second while super resolution enlarges a playing picture: see UPSCALE_SLOW_RATIO. [rate] is the
 ## panel's refresh rate, [fps] the frames the app drew in the last second.
 func check_upscale_load(now: int = Time.get_ticks_msec(), rate: float = -1.0, fps: float = Engine.get_frames_per_second()) -> void:
-	if upscale_overloaded or now - _upscale_checked_ms < 1000: return
+	if picture_upscale_locked or upscale_overloaded or now - _upscale_checked_ms < 1000: return
 	_upscale_checked_ms = now
 	if rate < 0.0:
 		var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
@@ -6572,7 +6608,7 @@ var _layer_return_attempt := ""
 var _layer_return_refused := ""
 func _layer_return_key() -> String:
 	return str([local_uri, color_grade.snapshot(), alpha_requested, depth_requested, stereo_sbs, top_bottom,
-		geometry, screen_curve, screen_rotation, active_mirror(), packed_file, chroma.wanted(), layer_enabled, pip.video_windows().size(), hdr_to_sdr_mode(),
+		geometry, eac_active(), screen_curve, screen_rotation, active_mirror(), packed_file, chroma.wanted(), layer_enabled, pip.video_windows().size(), hdr_to_sdr_mode(),
 		picture_quality, _feather_needs_eye_buffer()])
 
 ## Alpha may stay on the layer: allowed by the platform, and the runtime blends layers by the mask
@@ -6629,7 +6665,16 @@ func _layer_turns() -> bool:
 	return geometry == Geometry.Geometry.FLAT and screen_curve <= 0.0 and not stereo_sbs
 
 func _stream_mesh_active() -> bool:
-	return _stream_mesh != null and geometry == int(_stream_projection.get("geometry", -1))
+	return eac_active() or (_stream_mesh != null and geometry == int(_stream_projection.get("geometry", -1)))
+
+func projection_mesh() -> ArrayMesh:
+	if not eac_active(): return _stream_mesh if _stream_mesh_active() else null
+	var key := Vector3i(int(media.format.get("width", 0)), int(media.format.get("height", 0)),
+		0 if not stereo_sbs else (2 if top_bottom else 1))
+	if not _eac_mesh or key != _eac_layout:
+		_eac_layout = key
+		_eac_mesh = StreamProjection.youtube_eac(Vector2i(key.x, key.y), stereo_sbs, top_bottom)
+	return _eac_mesh
 
 ## The viewer's choice of layers or eye buffers (layer_route.gd). A video on the layer opens again in the
 ## eye buffers at its place (_update_layer); one opened there goes to the layer once that is wanted again.
@@ -6675,6 +6720,14 @@ static func sharpen_strength(slider: float) -> float:
 ## is the same rule on the frames themselves. Its level: off, moderate (twice the size at most, where EASU
 ## is at its best and the load stays lower) or maximum (all the way to the box).
 enum Upscale { OFF, MODERATE, MAXIMUM }
+var picture_upscale_locked := false:
+	set(value):
+		if picture_upscale_locked == value: return
+		picture_upscale_locked = value
+		_upscale_slow_seconds = 0
+		_upscale_checked_ms = Time.get_ticks_msec()
+		if value: retry_upscale()
+
 var picture_upscale := Upscale.OFF:
 	set(value):
 		picture_upscale = clampi(int(value), Upscale.OFF, Upscale.MAXIMUM)
@@ -6947,6 +7000,7 @@ func load_picture_preferences(settings: ConfigFile) -> void:
 
 func picture_snapshot() -> Dictionary:
 	return {"picture_quality": picture_quality, "picture_sharpness": picture_sharpness,
+		"picture_upscale_locked": picture_upscale_locked,
 		"picture_upscale": picture_upscale, "picture_denoise": picture_denoise, "picture_interpolation": picture_interpolation,
 		"picture_interpolation_limit": picture_interpolation_limit,
 		"picture_perspective": picture_perspective,
@@ -6958,6 +7012,7 @@ func _apply_picture(picture: Dictionary) -> void:
 	if picture_quality != picture.picture_quality: set_picture_quality(picture.picture_quality)
 	picture_sharpness = picture.picture_sharpness
 	picture_upscale = picture.picture_upscale
+	picture_upscale_locked = picture.get("picture_upscale_locked", false)
 	picture_denoise = picture.picture_denoise
 	picture_interpolation = picture.get("picture_interpolation", false)
 	picture_interpolation_limit = picture.get("picture_interpolation_limit", true)
@@ -7050,7 +7105,7 @@ func picture_diagnostic() -> String:
 	var anime4k := "" if not picture_anime4k else " a4k%s%s%s" % ["ABC"[picture_anime4k_mode - 1], ["S", "M", "L", "VL"][picture_anime4k_tier],
 		"" if picture_anime4k_blocker().is_empty() else ":" + picture_anime4k_blocker()]
 	var mono := "" if not picture_mono else " bw%d g%d" % [picture_mono_style, picture_mono_grain]
-	return "on up%d%s dn%d sh%.2f%s%s%s%s" % [picture_upscale, ":load" if upscale_overloaded else "", picture_denoise, picture_sharpness, interpolation, anime4k, mono, "" if blocker.is_empty() else " blocked:" + blocker]
+	return "on up%d%s dn%d sh%.2f%s%s%s%s" % [picture_upscale, ":load" if upscale_overloaded else ":locked" if picture_upscale_locked else "", picture_denoise, picture_sharpness, interpolation, anime4k, mono, "" if blocker.is_empty() else " blocked:" + blocker]
 
 func clear_current_picture() -> void:
 	if picture_source != "file" or not _picture_can_remember(): return

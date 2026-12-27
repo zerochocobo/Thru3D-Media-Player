@@ -1,9 +1,11 @@
 extends RefCounted
 const UiTheme := preload("res://scripts/ui_theme.gd")
+const ColorField := preload("res://scripts/color_field.gd")
 ## One setting per field. Choice actions commit on the owning hand's release.
 signal changed(key: String, value: Variant)
 signal previewed(key: String, value: Variant)
 var sliders: Dictionary = {}
+var color_fields: Dictionary = {}
 const BASE := 8000
 const POPUP_ROWS := 6
 const PITCH := 0.071
@@ -41,10 +43,57 @@ func reset() -> void:
 func begin(context: String, vertical_bounds: Vector2 = Vector2(-0.44, 0.35)) -> void:
 	if scope != context: reset()
 	scope = context; bounds = vertical_bounds; targets.clear(); sliders.clear(); popup.clear()
+	color_fields.clear()
 
 static func same(a: Variant, b: Variant) -> bool:
 	if (a is int or a is float) and (b is int or b is float): return is_equal_approx(float(a), float(b))
 	return a == b
+
+## Inline saturation/brightness plane plus a hue strip. Both belong to one setting
+## and send a single HSV triple through the existing preview/release signals.
+func color_field(key: String, hsv: Vector3, centre: Vector2, size: Vector2, enabled: bool = true) -> void:
+	var pair := {"hsv":hsv}
+	color_fields[key] = pair
+	_fill = menu._card_fill() if _on_card or menu._card_pages() else menu.TILE
+	for strip in [false, true]:
+		var rect := Vector2(size.x, ColorField.STRIP_HEIGHT) if strip else size
+		var at := centre
+		if strip: at.y -= (size.y + rect.y) * 0.5 + ColorField.GAP
+		var item := {"kind":"color_field", "key":key, "strip":strip, "size":rect, "disabled":not enabled}
+		var target := _button(item, "", at, rect)
+		var button: Dictionary = menu._buttons.back()
+		_refuse(item)
+		# Floating hints over this inline picker cover the live swatch or the other control.
+		if not enabled:
+			menu._tips[target] = menu.I18n.t("Hue") if strip else menu.I18n.t("Choose color saturation and brightness")
+		pair["strip" if strip else "field"] = button.node
+		pair["line" if strip else "dot"] = ColorField.decorate(menu, button, rect, strip)
+		if not enabled:
+			button.node.material_override.set_shader_parameter("picker_disabled", true)
+	if capture.get("item", {}).get("key") == key:
+		if not _owns_color():
+			_finish_slider()
+		else:
+			hsv = capture.get("value", hsv)
+	show_color(key, hsv)
+
+func show_color(key: String, hsv: Vector3) -> void:
+	var pair: Dictionary = color_fields.get(key, {})
+	if not is_instance_valid(pair.get("field")) or not is_instance_valid(pair.get("strip")): return
+	pair.hsv = hsv
+	ColorField.show_hsv(pair.field, pair.dot, pair.line, hsv)
+
+func _owns_color() -> bool:
+	var item: Dictionary = targets.get(capture.target, {})
+	return item == capture.item and not item.get("disabled", false) and color_fields.has(item.key)
+
+func _preview_color(point: Vector3) -> void:
+	var item: Dictionary = capture.item
+	var value := ColorField.pick(capture.cancel_value, point, item.size, item.strip)
+	if capture.has("value") and value.is_equal_approx(capture.value): return
+	capture.value = value
+	show_color(item.key, value)
+	previewed.emit(item.key, value)
 
 var _on_card := false
 var _shown := POPUP_ROWS # options of the open list on show at once
@@ -598,9 +647,16 @@ func _preview_slider(point: Vector3) -> void:
 	previewed.emit(str(capture.item.key), _scoped_value(capture.item, value))
 
 func _finish_slider(released: bool = false) -> bool:
-	if capture.get("item", {}).get("kind", "") not in ["slider", "range_slider"]: return false
+	if capture.get("item", {}).get("kind", "") not in ["slider", "range_slider", "color_field"]: return false
 	var request := capture.duplicate(true)
 	capture.clear()
+	if request.item.kind == "color_field":
+		if released and request.has("value"):
+			changed.emit(request.item.key, request.value)
+		else:
+			show_color(request.item.key, request.cancel_value)
+			previewed.emit(request.item.key, request.cancel_value)
+		return true
 	# Most sliders keep their last preview on interruption. A release-only slider
 	# rolls back its controls unless its owner actually released it.
 	if not released and request.has("cancel_value"):
@@ -761,7 +817,10 @@ func press_hit(hand: String, hit: Dictionary) -> bool:
 	if targets[target].get("disabled", false) or (targets[target].get("row", false) and not hit.get("enabled", true)): return true
 	capture = {"hand": hand, "target": target, "scope": scope, "item": targets[target].duplicate(true),
 		"point": menu.control_point(hit), "plane": menu.control_plane(target), "offset": offset, "moved": false}
-	if capture.item.kind in ["slider", "range_slider"]:
+	if capture.item.kind == "color_field":
+		capture.cancel_value = color_fields[capture.item.key].hsv
+		_preview_color(capture.point)
+	elif capture.item.kind in ["slider", "range_slider"]:
 		var slider: Dictionary = sliders[target]
 		capture.left = slider.left
 		capture.width = slider.width
@@ -780,6 +839,10 @@ func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) ->
 	if point == null:
 		if not _finish_slider(): capture.clear()
 		return
+	if capture.item.kind == "color_field":
+		if _owns_color(): _preview_color(point)
+		else: _finish_slider()
+		return
 	if capture.item.kind in ["slider", "range_slider"]:
 		_preview_slider(point)
 		return
@@ -795,6 +858,10 @@ func _capture_point(origin: Vector3, direction: Vector3) -> Variant:
 func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if capture.is_empty() or capture.hand != hand: return
 	var valid_release: bool = tracked and menu.visible and capture.scope == scope
+	if valid_release and capture.item.kind == "color_field":
+		var point: Variant = _capture_point(origin, direction)
+		valid_release = point != null and _owns_color()
+		if valid_release: _preview_color(point)
 	if _finish_slider(valid_release): return
 	var request := capture.duplicate(true)
 	capture.clear()

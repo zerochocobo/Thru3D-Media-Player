@@ -364,6 +364,7 @@ internal class CloudStreamSource(
                 .put("error", request.getHeaderField("X-Thru3D-Read-Error").orEmpty().takeIf { it in readErrors }.orEmpty())
                 .put("provider_code", request.getHeaderField("X-Thru3D-Provider-Code").orEmpty().takeIf { it.matches(providerCode) }.orEmpty())
                 .put("refusal", request.getHeaderField("X-Thru3D-Refusal").orEmpty().takeIf { it.matches(refusalCode) }.orEmpty())
+                .put("link_shape", request.getHeaderField("X-Thru3D-Link-Shape").orEmpty().takeIf { it.matches(linkShape) }.orEmpty())
                 .put("elapsed_ms", (System.nanoTime() - started) / 1_000_000).put("attempts", attempts)
                 .put("from_start", offset == 0L).put("sources_ok", deliveredSources.get())
                 .put("since_ok_s", if (last == 0L) -1 else (System.nanoTime() - last) / 1_000_000_000)
@@ -413,12 +414,16 @@ internal class CloudStreamSource(
         }
         /** YMBRFRTU: 115 answered the request for a download address with a refusal; "the media server returned an error" hid whose. */
         fun refusedLink(step: String?, error: String?, code: String?): String? = when {
+            // FZK358S4: 115 answered normally and left the address out, three films in a row after ten that played.
+            step == "link" && error == "no_url" -> "cloud_no_address"
             step != "link" || error != "provider" || code == null || !code.matches(providerCode) -> null
             code in CloudDiagnostics.signInCodes -> "login_required"
             else -> "cloud_refused"
         }
         /** The number a provider refused a download address with; never its message. */
         val providerCode = Regex("-?[0-9]{1,12}")
+        /** What an answer without a download address did hold: a count and yes or no, never a value of it. */
+        val linkShape = Regex("entries=[0-9]{1,4}(?: [a-z]{2,6}=[a-z]{2,6}){1,6}")
         /** The code word in the page a download server refused with ("AccessDenied/0003-00000903"), or the kind of page. */
         val refusalCode = Regex("[A-Za-z]{2,48}(?:/[0-9]{4}-[0-9]{8})?")
         /** Cloud sources in this process that received their first media response. */
