@@ -23,8 +23,9 @@ void vertex() {
 void fragment() {
 	if (near_side(media_direction)) { discard; }
 	// A pixel centre can lie outside the quad while some MSAA samples are inside.
-	// For a full picture only the rasterizer knows which of those samples to clear.
-	if (video_geometry != 0 || any(notEqual(keep_rect, vec4(0.0, 0.0, 1.0, 1.0)))) {
+	// For a full picture only the rasterizer knows which of those samples to clear. A sphere has such edges too: its
+	// first and last columns meet behind the viewer, and samples left there are a hairline of scenery over the video.
+	if (any(notEqual(keep_rect, vec4(0.0, 0.0, 1.0, 1.0)))) {
 		if (any(lessThan(UV, keep_rect.xy)) || any(greaterThan(UV, keep_rect.xy + keep_rect.zw))) { discard; }
 	}
 	// Uniform branch: the spherical mapping runs only while a stereo alignment offset crops the

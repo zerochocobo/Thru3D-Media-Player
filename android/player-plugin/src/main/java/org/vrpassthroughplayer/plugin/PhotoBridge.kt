@@ -322,18 +322,28 @@ internal class PhotoBridge(
                 if (sample > 1) {
                     // The viewer gets a bounded preview. Scene import must hash and copy the original.
                     metadata.put("background_original", source.path)
-                    val bitmap = fit?.let { decodeFitted(source, it) }
-                        ?: BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
-                    try {
-                        output = File(directory, "preview.t3di")
-                        BitmapTransfer.write(output, bitmap) { checkCurrent(id) }
-                        metadata.put("raw_rgba", true).put("decoded_width", bitmap.width).put("decoded_height", bitmap.height)
-                    } finally { bitmap.recycle() }
+                    output = File(directory, "preview.t3di")
+                    val shrunk = if (bounds.outMimeType != "image/png") null else try { PhotoBands.shrink(source, output, pixelBudget, previewEdge) { checkCurrent(id) } }
+                        catch (error: Exception) { if (error is InterruptedException) throw error; null } // a damaged file shows what Android makes of it
+                    if (shrunk != null) {
+                        CrashTrail.mark("photo.shrunk", "req=$id ${shrunk[0]}x${shrunk[1]}")
+                        metadata.put("raw_rgba", true).put("decoded_width", shrunk[0]).put("decoded_height", shrunk[1])
+                    } else {
+                        val bitmap = fit?.let { decodeFitted(source, it) }
+                            ?: BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
+                        try {
+                            BitmapTransfer.write(output, bitmap) { checkCurrent(id) }
+                            metadata.put("raw_rgba", true).put("decoded_width", bitmap.width).put("decoded_height", bitmap.height)
+                        } finally { bitmap.recycle() }
+                    }
                 }
                 if (preload && !uri.startsWith("pdfpage://")) {
+                    // A large PNG takes seconds to decode whatever the size wanted: from its reduced picture.
+                    val from = if (bounds.outMimeType == "image/png") output else source
+                    val size = PhotoBitmap.bounds(from)
                     var thumbSample = 1
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / thumbSample > 768) thumbSample *= 2
-                    val bitmap = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = thumbSample })
+                    while (maxOf(size.outWidth, size.outHeight) / thumbSample > 768) thumbSample *= 2
+                    val bitmap = PhotoBitmap.decode(from, BitmapFactory.Options().apply { inSampleSize = thumbSample }) { checkCurrent(id) }
                     if (bitmap != null) {
                         val ratio = 384.0 / maxOf(bitmap.width, bitmap.height)
                         var small = bitmap

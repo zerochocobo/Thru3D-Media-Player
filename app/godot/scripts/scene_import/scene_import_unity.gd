@@ -533,7 +533,8 @@ func _material(index: Variant, lightmap: int, has_uv2: bool) -> Material:
 		if scale is Array and offset is Array and scale.size() == 2 and offset.size() == 2:
 			material.set_shader_parameter("albedo_st", Vector4(scale[0], scale[1], offset[0], offset[1]))
 	var tint: Variant = colors.get("_Color", colors.get("_BaseColor", colors.get("_TintColor")))
-	if tint is Array and tint.size() == 4: material.set_shader_parameter("albedo_color", Color(tint[0], tint[1], tint[2], tint[3]))
+	# In the uniform's own type, or it is lost when the scene is saved (see scene_surface.gd).
+	if tint is Array and tint.size() == 4: material.set_shader_parameter("albedo_color", Vector4(tint[0], tint[1], tint[2], tint[3]))
 	if cutout: material.set_shader_parameter("alpha_cutoff", float(floats.get("_Cutoff", 0.5)))
 	var glow: Variant = colors.get("_EmissionColor")
 	if keywords.has("_EMISSION") and glow is Array and glow.size() >= 3:

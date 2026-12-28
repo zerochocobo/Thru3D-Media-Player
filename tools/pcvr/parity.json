@@ -318,6 +318,7 @@
     "photo_cache_usage": "()->String indirect-or-missing",
     "photo_detail_close": "(Int)->Unit indirect-or-missing",
     "photo_detail_open": "(Int,Int)->Int indirect-or-missing",
+    "photo_detail_open_lens": "(Int,Int,Int,Int,Int)->Int indirect-or-missing",
     "photo_detail_status": "(Int)->String indirect-or-missing",
     "photo_detail_upload": "(Int,Int)->Int indirect-or-missing",
     "photo_quality_depth_supported": "()->Boolean indirect-or-missing",
@@ -455,8 +456,10 @@
     "set_mpv_subtitle": "(Int,Int)->Boolean indirect-or-missing",
     "set_mpv_subtitle_delay": "(Int,Double)->Boolean indirect-or-missing",
     "set_mpv_subtitle_encoding": "(Int,Int,Int,String)->Boolean indirect-or-missing",
+    "set_mpv_surround": "(Int,String)->Long indirect-or-missing",
     "set_mpv_video_layer": "(Boolean)->Unit indirect-or-missing",
     "set_mpv_vsync": "(Long,Long,Long)->Boolean indirect-or-missing",
+    "set_music_surround": "(String)->Unit indirect-or-missing",
     "set_photo_animation_depth": "(Int,Boolean)->Boolean indirect-or-missing",
     "set_photo_depth_mode": "(String)->Unit indirect-or-missing",
     "set_photo_edge_steady": "(Boolean)->Unit indirect-or-missing",
@@ -577,11 +580,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "a49baf586d17178ab6fa9000e4f1e555ad42e548",
-    "app/godot": "793d8f23d826067890c4d7855a9609b538cb0002",
-    "native": "6031ac25a4c485c3fef076aa89a01be7e08195e2",
-    "cloud/openlist": "5f548ece8beabe37fac860cd32ff9bd377991503",
-    "tools/Build-Player.ps1": "fdd94d20f2c5ccf6871ec8ac2a5dbfdb4748944e"
+    "android": "e1906d7e602b52aab77edb80d6bcee4937197933",
+    "app/godot": "359ff6987f76c659bfeeb8e394124db134f11037",
+    "native": "248a9845f1ee658f62eeccd33b9afe8429901270",
+    "cloud/openlist": "731dbd281f60bdb5c76a6be007132598e47ffb30",
+    "tools/Build-Player.ps1": "4ea4c7bc5052e7aec4363ab547d063c30de1b0a0"
   },
-  "version": "0.20.12"
+  "version": "0.20.13"
 }

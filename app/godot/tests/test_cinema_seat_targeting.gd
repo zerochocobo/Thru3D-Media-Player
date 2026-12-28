@@ -54,6 +54,11 @@ func run() -> void:
 				var ray := direction.rotated(Vector3.UP, deg_to_rad(yaw))
 				ray = ray.rotated(ray.cross(Vector3.UP).normalized(), deg_to_rad(pitch))
 				var hit: Dictionary = env.ray_hit(source, ray)
+				# Two rows down the deck between hides the cushion; an arc aimed a degree
+				# low lands on that deck, where the viewer is really pointing.
+				if id == "G12" and pitch < 0 and hit.kind == "floor":
+					check(is_equal_approx(float(hit.floor_y), position(env._movement._seats.H12.exit_position).y), "A low arc stops on the row between")
+					continue
 				check(hit.get("id", "") == id, "Cushion acquisition %s yaw=%s pitch=%s got=%s" % [id, yaw, pitch, hit.get("id", hit.kind)])
 				check(hit.points[-1].is_equal_approx(hit.position + Vector3.UP * Targets.MARKER_LIFT), "Seat arc ends on displayed ring")
 	# Every authored seat and edge, without ever expanding horizontally across the
@@ -66,11 +71,14 @@ func run() -> void:
 		if int(seat.row) < 14:
 			var upper: Dictionary = env.ray_hit(marker + Vector3(0, 2, .53), Vector3.DOWN)
 			check(upper.kind == "floor" and upper.valid, "Past the backrest aims at upper row passage " + seat.id)
+			# The low wall behind the chair stops a walker, not an arc on its way to the deck behind it.
+			var over: Dictionary = env.ray_hit(marker + Vector3(0, 1.6, .10), Vector3(0, -1, .55).normalized())
+			check(over.kind == "floor" and over.valid, "An arc over the low wall reaches the deck behind it " + seat.id)
 		var exit_hit: Dictionary = env.ray_hit(position(seat.exit_position) + Vector3.UP * .4, Vector3.DOWN)
 		check(exit_hit.get("kind", "") == "floor" and exit_hit.get("valid", false), "Authored aisle exit stays standing " + seat.id)
 	var high_arc := ballistic(source, env._movement.seat_targets.marker("K12"), true)
 	check(env.ray_hit(source, high_arc).get("id", "") == "K12", "Rising arc crosses foreground chairs without selecting them")
-	var back := position(env._movement._seats.I12.eye_position) + Vector3(0, -.22, .14)
+	var back := position(env._movement._seats.I12.eye_position) + Vector3(0, -.22, .44)
 	for offset in [Vector3(0, .7, 1.2), Vector3(2, .7, .6), Vector3(-2, .7, .6)]:
 		check(env.ray_hit(back + offset, ballistic(back + offset, back)).get("id", "") == "I12",
 			"Backrest can be acquired from behind and both sides " + str(offset))

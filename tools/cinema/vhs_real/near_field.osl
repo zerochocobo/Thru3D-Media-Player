@@ -1,0 +1,140 @@
+// The player's own shaders for the cassette lounge (cinema_near_field.gdshaderinc,
+// cinema_baked_surface.gdshader), so a finished build can be judged without the player.
+// Cycles counts texture rows from the bottom, as Blender does. Nothing here lights anything: colours come from the baked maps and vertices, as on the headset.
+color linear(color v)
+{
+    color c;
+    for (int i = 0; i < 3; i++) c[i] = v[i] <= .04045 ? v[i] / 12.92 : pow((v[i] + .055) / 1.055, 2.4);
+    return c;
+}
+
+float ramp(float a, float b, float x) { return smoothstep(a, b, x); }
+
+shader near_field(
+    string kind = "hall",
+    string surface_texture = "", string detail_texture = "", string light_texture = "", string screen_texture = "",
+    string surroundings = "", string grain_texture = "", string code_texture = "", string grain_alpha = "",
+    float grain_scale = 8, float grain_depth = 1, float house_level = 1, float polish_power = 1.8, float room_glow = .0006,
+    float metal_gain = 1, float haze = 0,
+    color film_left = 0, color film_center = 0, color film_right = 0, color tint = 1,
+    point eye = point(0, 1.12, 1.95), point room_low = point(-1.86, 0, -.74), point room_high = point(1.86, 2.405, 3.28), point room_eye = point(0, 1.12, 1.95),
+    point screen_center = point(0, 1.12, 0), float screen_half_x = .5, float screen_half_y = .4,
+    float open_light = 1,
+    point UV = 0, point UV2 = 0, point UV3 = 0, point UV4 = 0, color Col = 0, float ColA = 0,
+    output closure color Out = 0)
+{
+    if (backfacing()) {
+        Out = transparent();
+        return;
+    }
+    if (kind == "flat") {
+        Out = tint * emission();
+        return;
+    }
+    if (kind == "hall") {
+        color on = linear((color) texture(light_texture, UV2[0], UV2[1]));
+        color zones = linear((color) texture(screen_texture, UV2[0], UV2[1])) + .02;
+        color surface = linear((color) texture(surface_texture, clamp(mod(UV[0], 1), .001, .999), clamp(mod(UV[1], 1), .001, .999), Dx(UV[0]), Dx(UV[1]), Dy(UV[0]), Dy(UV[1])));
+        color film = zones[0] * film_left + zones[1] * film_center + zones[2] * film_right;
+        Out = surface * tint * (on * house_level * 8 + film * room_glow) * emission();
+        return;
+    }
+
+    point near_point = point(P[0], P[2], -P[1]);
+    vector smooth_normal = normalize(vector(N[0], N[2], -N[1]));
+    color house_light = Col * Col * 8 * house_level;
+    color zones = color(UV3[0], 1 - UV3[1], UV4[0]);
+    zones = zones * zones;
+    // How much of the picture this place sees, and how far the room's own faint glow gets in.
+    vector to_set = screen_center - near_point;
+    float whole = 4 * screen_half_x * screen_half_y * max(-to_set[2], .02) / (3.1416 * dot(to_set, to_set) * length(to_set));
+    float screen_open = ramp(.05, .90, (zones[0] + zones[1] + zones[2]) * 8 / (whole * (.16 + max(dot(smooth_normal, normalize(to_set)) * .75 + .25, 0))));
+    zones += room_glow * (.15 + .85 * clamp((Col[0] * Col[0] * .30 + Col[1] * Col[1] * .59 + Col[2] * Col[2] * .11) * 8 / open_light, 0, 1));
+    color film_light = (zones[0] * film_left + zones[1] * film_center + zones[2] * film_right) * 8;
+
+    color surface = linear((color) texture(surface_texture, UV[0], UV[1]));
+    color d = (color) texture(detail_texture, UV[0], UV[1]);
+    float code = texture(code_texture, UV[0], UV[1]);
+    float board = ramp(.63, .67, code);
+    float metal = ramp(.88, .93, code);
+    color g = (color) texture(grain_texture, clamp(mod(UV[0] * grain_scale, 1), .001, .999), clamp(mod(UV[1] * grain_scale, 1), .001, .999), Dx(UV[0]) * grain_scale, Dx(UV[1]) * grain_scale, Dy(UV[0]) * grain_scale, Dy(UV[1]) * grain_scale) - 128.0 / 255.0;
+    float grain_a = texture(grain_alpha, clamp(mod(UV[0] * grain_scale, 1), .001, .999), clamp(mod(UV[1] * grain_scale, 1), .001, .999), Dx(UV[0]) * grain_scale, Dx(UV[1]) * grain_scale, Dy(UV[0]) * grain_scale, Dy(UV[1]) * grain_scale) - 128.0 / 255.0;
+    vector relief = normalize(vector(d[0] * 2 - 1, d[1] * 2 - 1, d[2] * 2 - 1)) - smooth_normal;
+    float trusted = mix(ramp(.010, .040, length(relief)), ramp(.03, .10, length(relief)), board);
+    trusted *= 1 - .6 * ramp(.28, .31, code) * (1 - ramp(.33, .38, code));
+    vector slope = normalize(smooth_normal + relief * trusted);
+    float pile = 1 - ramp(.15, .30, code);
+    float polish = clamp((code - .40) / .45, 0, 1);
+    float hide = ramp(.42, .50, code) * (1 - ramp(.62, .68, code));
+    float cast_ = ramp(.30, .40, code) * (1 - ramp(.46, .52, code));
+    float roughness = metal > .5 ? mix(.46, .07, clamp((code - .92) / .08, 0, 1)) : .05 + .75 * pow(1 - polish, polish_power);
+    float sx = g[0] * hide * 2 + g[2] * (pile * 1.1 + cast_ * .35);
+    float sy = g[1] * hide * 2 + grain_a * (pile * 1.1 + cast_ * .35);
+    vector aside = normalize(cross(vector(.17, .31, .94), slope));
+    slope = normalize(slope - aside * sx * grain_depth - cross(slope, aside) * sy * grain_depth);
+
+    vector view = normalize(eye - near_point);
+    float away = length(eye - near_point);
+    float graze = 1 - clamp(dot(slope, view), 0, 1);
+    float above = .30 + .70 * pow(slope[1] * .5 + .5, 1.6);
+    float above_smooth = .30 + .70 * pow(smooth_normal[1] * .5 + .5, 1.6);
+    vector to_screen = normalize(screen_center - near_point);
+    float ahead = .16 + max(dot(slope, to_screen) * .75 + .25, 0);
+    float ahead_smooth = .16 + max(dot(smooth_normal, to_screen) * .75 + .25, 0);
+    color light = house_light * clamp(above / above_smooth, .25, 1.9) + film_light * clamp(ahead / ahead_smooth, .20, 2.2);
+    color c = surface * light * (1 - .95 * metal);
+    float edge = graze * graze;
+    c *= 1 + pile * (1.9 * edge * graze - .22);
+    c += pile * light * edge * edge * .035;
+
+    float open = clamp((house_light[0] * .30 + house_light[1] * .59 + house_light[2] * .11) / (open_light * max(house_level, .02)), 0, 1);
+    float shade = ramp(0, .55, open) * (1 - .85 * ramp(1.15, 2.25, away));
+    vector mirror = 2 * dot(slope, view) * slope - view;
+    mirror = normalize(mirror + smooth_normal * max(0, .12 - dot(mirror, smooth_normal)));
+    color base = mix(color(.045), surface * metal_gain, metal);
+    float rim = graze * graze;
+    rim = rim * rim * graze;
+    color gleam = base + (max(color(1 - roughness), base) - base) * rim;
+    gleam = min(gleam, max(color(mix(.42, .16, hide)), base)) * (1 - pile) * ramp(.32, .46, code);
+    float far = 1e9;
+    for (int i = 0; i < 3; i++) far = min(far, max((room_high[i] - near_point[i]) / mirror[i], (room_low[i] - near_point[i]) / mirror[i]));
+    vector look = near_point + mirror * max(0, far) - room_eye;
+    float sum = fabs(look[0]) + fabs(look[1]) + fabs(look[2]);
+    float px = look[0] / sum, pz = look[2] / sum;
+    if (look[1] < 0) {
+        float ax = (1 - fabs(pz)) * (px < 0 ? -1 : 1);
+        pz = (1 - fabs(px)) * (pz < 0 ? -1 : 1);
+        px = ax;
+    }
+    // The player blurs by as much of the room as one pixel takes in.
+    float handled = haze * ramp(.42, .50, code) * (1 - .7 * ramp(.80, .84, code) * (1 - metal));
+    // A map's own slope is not to be had here: Dx() of a texture's result is whatever lay in memory, a
+    // different picture from one run to the next. Read the map one pixel over instead.
+    color over = (color) texture(detail_texture, UV[0] + Dx(UV[0]), UV[1] + Dx(UV[1])) - d;
+    color down = (color) texture(detail_texture, UV[0] + Dy(UV[0]), UV[1] + Dy(UV[1])) - d;
+    vector turn_s = fabs(Dx(smooth_normal)) + fabs(Dy(smooth_normal));
+    vector turn_r = 2 * vector(fabs(over[0]) + fabs(down[0]), fabs(over[1]) + fabs(down[1]), fabs(over[2]) + fabs(down[2])) + turn_s;
+    float squeezed = log(1 + 80 * max(length(turn_s), max(metal * 1.6, min(handled, 1)) * length(turn_r)), 2);
+    float level = clamp(max(8.2 * sqrt(roughness) - 1.4, squeezed) + handled, 0, 7);
+    // The picture's smaller sizes lie one above the other in one file, sharpest at the bottom (app_light.py).
+    float low = min(floor(level), 6);
+    float across = clamp(px * .5 + .5, .002, .998), up = clamp(.5 - pz * .5, .002, .998);
+    color root = mix((color) texture(surroundings, across, (low + up) / 8), (color) texture(surroundings, across, (low + 1 + up) / 8), level - low);
+    color room = root * root * 16;
+    room = mix(room, color(room[0] * .30 + room[1] * .59 + room[2] * .11), metal * min(haze, 1) * .45);
+    c += gleam * room * (shade * mix(.02, 1, house_level));
+    float forward = dot(mirror, to_screen) * .5 + .5;
+    c += gleam * (film_left + film_center + film_right) * metal * mix(.15, 1, screen_open) * (.008 + .11 * forward * forward * forward);
+
+    float reach = (screen_center[2] - near_point[2]) / min(mirror[2], -.02);
+    float hx = (near_point[0] + mirror[0] * reach - screen_center[0]) / screen_half_x;
+    float hy = (near_point[1] + mirror[1] * reach - screen_center[1]) / screen_half_y;
+    float spread = .05 + roughness * 2.4;
+    float inside = (1 - ramp(1 - min(spread, 1), 1 + spread, fabs(hx))) * (1 - ramp(1 - min(spread, 1), 1 + spread, fabs(hy)));
+    float side = clamp(hx * 1.5, -1, 1);
+    color picture = film_center * (1 - fabs(side)) + film_left * max(-side, 0) + film_right * max(side, 0);
+    c += gleam * picture * (inside * (mirror[2] < -.02 ? 1 : 0) * ramp(0, .004, near_point[2] - screen_center[2]) * screen_open * mix(.9, .35, clamp(roughness * 1.6, 0, 1)) * (1 - .6 * ramp(1.15, 2.25, away)));
+    // White things right under a lamp keep their folds.
+    for (int i = 0; i < 3; i++) c[i] = min(c[i], .55 + .40 * (1 - exp(-1.8 * max(c[i] - .55, 0))));
+    Out = c * emission();
+}

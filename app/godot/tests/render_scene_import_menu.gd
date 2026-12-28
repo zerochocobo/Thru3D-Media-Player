@@ -118,7 +118,7 @@ func _run() -> void:
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size_coarse", "value": 7}], "So is how large the scene is shown, in coarse stops")
 	menu._choice_changed("scene_size_fine", 80.0)
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size_fine", "value": 80.0}], "and finely")
-	scenes.size_stop = 7
+	scenes.size_stop = 8
 	scenes.size_fine = 0.8
 	scenes.size = 8.0
 	menu.refresh()
@@ -129,7 +129,7 @@ func _run() -> void:
 	menu._activate(menu.SIZE_RESET)
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size", "value": 100.0}], "which sets it to 100%")
 	scenes.size = 1.0
-	scenes.size_stop = 4
+	scenes.size_stop = 5
 	scenes.size_fine = 1.0
 	menu.refresh()
 	_check(menu._buttons.any(func(button): return button.target == menu.SIZE_RESET and not button.enabled), "At its own size there is nothing to put back")

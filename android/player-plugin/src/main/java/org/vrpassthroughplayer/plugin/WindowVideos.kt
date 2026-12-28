@@ -34,6 +34,7 @@ internal object WindowVideos {
             while (rows.moveToNext()) {
                 val path = rows.getString(1) ?: continue
                 val name = rows.getString(2) ?: path.substringAfterLast('/')
+                if (!WindowListing.plays(name)) continue
                 found.add(WindowVideo(ContentUris.withAppendedId(collection, rows.getLong(0)), path, name, path.substringBeforeLast('/'), rows.getLong(3)))
             }
         }

@@ -7,6 +7,7 @@ signal import_requested(destination: String)
 signal destination_selected(destination: String, files: Array)
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
 const StorageView := preload("res://scripts/audio_storage_view.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
 const TextInput := preload("res://scripts/system_text_input.gd")
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
@@ -235,7 +236,7 @@ func _draw() -> void:
 	choices.begin(str([compact, view, playlist_id, modal, filter]), Vector2(-0.39, 0.31))
 	var panel_size := Vector2(1.14, 0.54) if compact else Vector2(1.42, 1.22)
 	if not modal.is_empty(): panel_size = Vector2(1.20, 1.0 if modal == "choose_list" else 0.90)
-	if modal == "settings": panel_size = Vector2(1.14, 0.60)
+	if modal == "settings": panel_size = Vector2(1.14, 0.60 + _surround_room())
 	var panel_offset := Vector2.ZERO
 	if modal == "name":
 		panel_size = Vector2(1.42, 0.49)
@@ -295,6 +296,12 @@ func _draw_video_switch(y: float) -> void:
 	var title := _caption(I18n.t("Play music during video"), Vector2(-width / 2, y), width - 0.15, TEXT_BODY)
 	var switch_x := title.position.x + text_width(title.text, TEXT_BODY) + 0.03 + 0.045
 	choices.field(null, {"key": "audio_play_during_video", "value": _state.audio_play_during_video, "switch": true, "choices": [], "hint": "Play music during video"}, Vector2(switch_x, y), 0.09, 0.05)
+
+func _surround_room() -> float: return 0.12 if _state.get(SoundField.MUSIC_KEY) != null else 0.0
+
+func _draw_surround(y: float) -> void:
+	_caption(I18n.t(SoundField.TITLE), Vector2(-0.48, y), 0.28, TEXT_BODY)
+	choices.field(null, {"key": SoundField.MUSIC_KEY, "value": _state[SoundField.MUSIC_KEY], "choices": SoundField.choices(), "compact": true}, Vector2(0.15, y), 0.66, 0.06)
 
 func _collect_rows() -> void:
 	_rows.clear()
@@ -458,11 +465,13 @@ func _draw_volume(y: float) -> void:
 func _draw_modal() -> void:
 	var heading: String = {"settings": "Settings", "name": "New playlist" if target_playlist.is_empty() else "Rename", "choose_list": "Add to playlist", "confirm_file": "Delete local audio?", "confirm_list": "Delete playlist?", "playlist": "Playlist options", "track": "Track options", "add_source": "Add tracks"}.get(modal, "Music")
 	var top := 0.485 if modal == "name" else (0.425 if modal == "choose_list" else 0.375)
-	if modal == "settings": top = 0.225
+	if modal == "settings": top = 0.225 + _surround_room() * 0.5
 	_label(I18n.t(heading), Vector3(0, top, 0.004), TEXT_TITLE).font = ui_bold_font()
 	if modal == "settings":
-		_draw_video_switch(0.075)
-		_storage_labels = StorageView.draw(self, _state, Vector2(0, -0.09), 0.96, true, true)
+		var room := _surround_room()
+		_draw_video_switch(0.075 + room * 0.5)
+		if room > 0.0: _draw_surround(0.075 - room * 0.5)
+		_storage_labels = StorageView.draw(self, _state, Vector2(0, -0.09 - room * 0.5), 0.96, true, true)
 		return
 	if modal == "name":
 		_button(EDIT_NAME, _fit_title(name_text, "", 1.08, TEXT_BODY), Vector2(0, 0.36), Vector2(1.16, 0.085))
@@ -639,6 +648,7 @@ func _activate(id: int) -> void:
 func _choice_changed(key: String, value: Variant) -> void:
 	if key == "audio_volume": audio.set_volume(value)
 	elif key == "audio_play_during_video": audio.set_play_during_video(bool(value))
+	elif key == SoundField.MUSIC_KEY: audio.set_sound_field(str(value))
 	elif key == "audio_seek" and value is Dictionary and value.source_uri == audio.current: audio.seek(value.value)
 	elif key == "audio_filter": filter = str(value); offset = 0
 	refresh()

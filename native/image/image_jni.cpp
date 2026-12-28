@@ -1,11 +1,15 @@
 #include "image_core.h"
 #include "insv_jpeg.h"
 #include "animation_input.h"
+#include "photo_rows.h"
+#include <android/bitmap.h>
+#include <lcms2.h>
 #include <jni.h>
 #include <GLES3/gl3.h>
 #include <EGL/egl.h>
 #include <atomic>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -83,3 +87,89 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_Extend
 }
 extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedImageNative_releaseFrame(JNIEnv*,jobject,jlong token){std::lock_guard<std::mutex> lock(registry_lock);frames.erase(token);}
 extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_ExtendedImageNative_close(JNIEnv*,jobject,jlong id){std::shared_ptr<Record> item;{std::lock_guard<std::mutex> lock(registry_lock);auto found=decoders.find(id);if(found!=decoders.end()){item=std::move(found->second);decoders.erase(found);}}}
+
+// PhotoRows.kt. Each object belongs to the one thread that opened it, so its address is its handle.
+namespace {
+// A band of rows in an RGBA_8888 Bitmap; none when it is another kind or smaller than asked for.
+struct Band {
+    JNIEnv* env; jobject bitmap; AndroidBitmapInfo info = {}; uint8_t* pixels = nullptr;
+    Band(JNIEnv* env, jobject bitmap, int width, int rows) : env(env), bitmap(bitmap) {
+        void* data = nullptr;
+        if (!bitmap || rows < 0 || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+            || int64_t(info.width) < width || int64_t(info.height) < rows) return;
+        if (AndroidBitmap_lockPixels(env, bitmap, &data) == ANDROID_BITMAP_RESULT_SUCCESS) pixels = static_cast<uint8_t*>(data);
+    }
+    ~Band() { if (pixels) AndroidBitmap_unlockPixels(env, bitmap); }
+};
+// Most profiles in photos are sRGB itself under some name. Anything else is Android's to convert.
+bool profile_is_srgb(const std::vector<uint8_t>& icc) {
+    bool same = false;
+    cmsHPROFILE from = cmsOpenProfileFromMem(icc.data(), cmsUInt32Number(icc.size())), to = cmsCreate_sRGBProfile();
+    if (from && to && cmsGetColorSpace(from) == cmsSigRgbData) {
+        std::vector<uint8_t> colors, shown;
+        for (int r = 0; r <= 255; r += 51) for (int g = 0; g <= 255; g += 51) for (int b = 0; b <= 255; b += 51) for (int v : {r, g, b}) colors.push_back(uint8_t(v));
+        shown.resize(colors.size());
+        if (cmsHTRANSFORM transform = cmsCreateTransform(from, TYPE_RGB_8, to, TYPE_RGB_8, INTENT_RELATIVE_COLORIMETRIC, 0)) {
+            cmsDoTransform(transform, colors.data(), shown.data(), cmsUInt32Number(colors.size() / 3));
+            cmsDeleteTransform(transform);
+            same = true;
+            for (size_t i = 0; i < colors.size(); i++) same = same && std::abs(int(colors[i]) - int(shown[i])) <= 2;
+        }
+    }
+    if (from) cmsCloseProfile(from);
+    if (to) cmsCloseProfile(to);
+    return same;
+}
+}
+#define ROWS(name) Java_org_vrpassthroughplayer_plugin_PhotoRowsNative_##name
+extern "C" JNIEXPORT jlong JNICALL ROWS(open)(JNIEnv* env, jobject, jstring path) {
+    try {
+        auto rows = PngRows::open(text(env, path));
+        return rows && (rows->profile().empty() || profile_is_srgb(rows->profile())) ? reinterpret_cast<jlong>(rows.release()) : 0;
+    } catch (...) { return 0; }
+}
+extern "C" JNIEXPORT jintArray JNICALL ROWS(info)(JNIEnv* env, jobject, jlong id) {
+    const auto* rows = reinterpret_cast<const PngRows*>(id);
+    const jint values[3] = {rows->width(), rows->height(), rows->alpha() ? 1 : 0};
+    auto out = env->NewIntArray(3); if (out) env->SetIntArrayRegion(out, 0, 3, values); return out;
+}
+extern "C" JNIEXPORT jboolean JNICALL ROWS(read)(JNIEnv* env, jobject, jlong id, jobject bitmap, jint count) {
+    auto* rows = reinterpret_cast<PngRows*>(id);
+    const Band band(env, bitmap, rows->width(), count);
+    try { return band.pixels && rows->read(band.pixels, band.info.stride, count); } catch (...) { return JNI_FALSE; }
+}
+extern "C" JNIEXPORT void JNICALL ROWS(close)(JNIEnv*, jobject, jlong id) { delete reinterpret_cast<PngRows*>(id); }
+extern "C" JNIEXPORT jlong JNICALL ROWS(shrinkOpen)(JNIEnv*, jobject, jint source_width, jint source_height, jint width, jint height, jboolean alpha) {
+    try { return reinterpret_cast<jlong>(new Shrinker(source_width, source_height, width, height, alpha)); } catch (...) { return 0; }
+}
+extern "C" JNIEXPORT jint JNICALL ROWS(shrink)(JNIEnv* env, jobject, jlong id, jobject bitmap, jint width, jint count, jbyteArray out) {
+    const Band band(env, bitmap, width, count);
+    if (!band.pixels || !out) return -1;
+    const jsize size = env->GetArrayLength(out);
+    auto* data = static_cast<uint8_t*>(env->GetPrimitiveArrayCritical(out, nullptr));
+    if (!data) return -1;
+    const int made = reinterpret_cast<Shrinker*>(id)->feed(band.pixels, band.info.stride, count, data, size_t(size));
+    env->ReleasePrimitiveArrayCritical(out, data, 0);
+    return made;
+}
+extern "C" JNIEXPORT void JNICALL ROWS(shrinkClose)(JNIEnv*, jobject, jlong id) { delete reinterpret_cast<Shrinker*>(id); }
+extern "C" JNIEXPORT jlong JNICALL ROWS(lensOpen)(JNIEnv*, jobject, jint source_width, jint source_height, jint across, jint down, jint fov, jint width, jint height) {
+    if (source_width < across || source_height < down || across < 1 || down < 1 || width < 1 || height < 1) return 0;
+    try { return reinterpret_cast<jlong>(new FisheyeMap(source_width, source_height, across, down, float(fov), width, height)); } catch (...) { return 0; }
+}
+extern "C" JNIEXPORT jint JNICALL ROWS(lensWindow)(JNIEnv*, jobject, jlong id, jint step, jint chunk) { return reinterpret_cast<const FisheyeMap*>(id)->window(step, chunk); }
+extern "C" JNIEXPORT jboolean JNICALL ROWS(lensHold)(JNIEnv*, jobject, jlong id, jint rows) {
+    try { reinterpret_cast<FisheyeMap*>(id)->hold(rows); return JNI_TRUE; } catch (...) { return JNI_FALSE; }
+}
+extern "C" JNIEXPORT jint JNICALL ROWS(lensNeed)(JNIEnv*, jobject, jlong id, jint row) { return reinterpret_cast<const FisheyeMap*>(id)->need(row); }
+extern "C" JNIEXPORT jboolean JNICALL ROWS(lensFeed)(JNIEnv* env, jobject, jlong id, jobject bitmap, jint count) {
+    const Band band(env, bitmap, 1, count);
+    return band.pixels && reinterpret_cast<FisheyeMap*>(id)->feed(band.pixels, band.info.stride, count);
+}
+extern "C" JNIEXPORT jboolean JNICALL ROWS(lensMake)(JNIEnv* env, jobject, jlong id, jint row, jint count, jobject bitmap, jint y, jint threads) {
+    if (y < 0) return JNI_FALSE;
+    const Band band(env, bitmap, 1, y + count);
+    try { return band.pixels && reinterpret_cast<FisheyeMap*>(id)->make(row, count, band.pixels + size_t(y) * band.info.stride, band.info.stride, threads); }
+    catch (...) { return JNI_FALSE; }
+}
+extern "C" JNIEXPORT void JNICALL ROWS(lensClose)(JNIEnv*, jobject, jlong id) { delete reinterpret_cast<FisheyeMap*>(id); }

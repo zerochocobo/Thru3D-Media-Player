@@ -136,6 +136,9 @@ class QuestPanelActivity : Activity() {
     private var arriving: WindowFilm? = null // from the immersive app, until this window is visible
     private var last: WindowFilm? = null // the film shown last, for the way back
     private var half: Boolean? = null
+    private var handedOver: WindowFilm? = null // the film as the immersive app sent it, for its two views
+    private var joined: Boolean? = null // see WindowStereo.shown
+    private var sequential: Boolean? = null // its frames alternate between the eyes; null: not looked at yet
     private var remember = true
     private var strengthChosen: Float? = null // here, for this film
     private var lease = "" // the address of a network film's stream
@@ -906,8 +909,12 @@ class QuestPanelActivity : Activity() {
         last = from
         video = item
         status = JSONObject()
-        layoutChosen = from?.layout != null
+        // A pair the decoder over there made says nothing about the file: this window's decoder decides. Flat was the viewer's choice.
+        layoutChosen = from?.layout != null && (!from.paired || from.layout == WindowLayout.FLAT)
         half = from?.half
+        handedOver = from
+        joined = null
+        sequential = from?.sequential
         convertChosen = false
         strengthChosen = null
         reopened = false
@@ -937,7 +944,7 @@ class QuestPanelActivity : Activity() {
         film.canvas(captions.width, captions.height)
         attachPicture(film)
         // What the name says already, so a 3D film does not start flat; the picture's shape decides the rest.
-        setLayout((if (WindowStereo.supported) from?.layout else from?.packed ?: from?.layout)
+        setLayout((if (WindowStereo.supported) from?.layout else if (from?.paired == true && from.sequential != true) WindowLayout.FLAT else from?.packed ?: from?.layout)
             ?: WindowStereo.initial(item.name, "", 0, 0, WindowStereo.supported), from?.depth == true)
         stage.visibility = View.VISIBLE
         library.visibility = View.INVISIBLE
@@ -950,7 +957,8 @@ class QuestPanelActivity : Activity() {
         val beside = if (!item.remote) WindowSubtitleFiles(applicationContext, File(item.path), carried)
             else WindowSubtitleFiles(applicationContext, null, carried, { remote.subtitles(item.address, lease) }, { remote.release(listOf(it)) })
         files = beside
-        val film = WindowPlayer(applicationContext, start, sound, beside, { if (files === beside) update(item, it) }) { if (video === item) captions.caption = it }
+        val pairing = WindowPairing(applicationContext, item.address, item.name, sequential, handedOver?.swapped == true)
+        val film = WindowPlayer(applicationContext, start, sound, pairing, beside, { if (files === beside) update(item, it) }) { if (video === item) captions.caption = it }
         player = film
         if (!item.remote) film.source(item.path) else network.execute {
             val answer = remote.open(item.address)
@@ -968,9 +976,14 @@ class QuestPanelActivity : Activity() {
     private fun reopen(item: WindowVideo, before: JSONObject) {
         reopened = true
         Log.i(TAG, "reopening the stream")
+        reopenedAt = restart(item, before)
+    }
+
+    /** Opens the film anew where it is; the position in seconds. */
+    private fun restart(item: WindowVideo, before: JSONObject): Double {
         val choice = subtitles.firstOrNull { it.id == subtitle }.let { WindowSubtitleChoice(if (it?.external == true) 0 else subtitle, it?.source.orEmpty()) }
         val at = if (target >= 0) target else before.optDouble("position", 0.0)
-        val old = player ?: return
+        val old = player ?: return at
         disconnect(old)
         root.removeView(picture)
         frame.removeView(picture)
@@ -980,13 +993,13 @@ class QuestPanelActivity : Activity() {
         subtitles = emptyList()
         subtitle = 0
         subtitleCarried = choice
-        reopenedAt = at
         aim(at)
         val film = makePlayer(item, at, before.optString("audio").toIntOrNull() ?: 0, choice)
         film.canvas(captions.width, captions.height)
         attachPicture(film)
         setLayout(layout, converting)
         film.play(wantsPlay)
+        return at
     }
     private fun giveBack() {
         val url = lease
@@ -1029,7 +1042,7 @@ class QuestPanelActivity : Activity() {
         val made = WindowDepth(applicationContext, window, depthView().let { it.copy(strength = strengthChosen ?: it.strength) },
             { if (player === film) film.audioDelay(it) }, { if (player === film && converting) setLayout(WindowLayout.FLAT) })
         depth = made
-        made.size(status.optInt("width"), status.optInt("height"))
+        made.size(pictureWidth(status), status.optInt("height"))
         film.surface(made.input)
     }
 
@@ -1106,7 +1119,9 @@ class QuestPanelActivity : Activity() {
             layout = WindowLayout.FLAT
             converting = false
         }
-        if (!WindowStereo.supported) film?.oneEye(value)
+        // Of two joined views a flat window shows the left one.
+        film?.oneEye(if (joined == true && (layout == WindowLayout.FLAT || !WindowStereo.supported)) WindowLayout.SIDE_BY_SIDE
+            else if (WindowStereo.supported) WindowLayout.FLAT else value)
         if (rewire) connect(film)
         for (index in 0 until layouts.childCount) (layouts.getChildAt(index) as TextView).apply {
             val current = index == if (converting) 1 else this@QuestPanelActivity.layout.ordinal.let { if (it == 0) 0 else it + 1 }
@@ -1202,9 +1217,12 @@ class QuestPanelActivity : Activity() {
         val width = status.optInt("width")
         val height = status.optInt("height")
         if (width <= 0 || height <= 0) return
-        frame.aspect = WindowStereo.eyeAspect(video?.name.orEmpty(), layout, width, height, half)
+        frame.aspect = if (joined == true) pictureWidth(status).toDouble() / height
+            else WindowStereo.eyeAspect(video?.name.orEmpty(), layout, width, height, half)
         WindowSpace.shape(picture, frame.aspect)
     }
+    /** Of joined views each eye's own picture. */
+    private fun pictureWidth(from: JSONObject) = from.optInt("width").let { if (joined == true) it / 2 else it }
 
     private fun update(item: WindowVideo, next: JSONObject) {
         if (video !== item) return
@@ -1213,17 +1231,30 @@ class QuestPanelActivity : Activity() {
         val state = next.optString("state")
         val width = next.optInt("width")
         val height = next.optInt("height")
-        depth?.size(width, height)
-        if (width > 0 && height > 0 && (width != before.optInt("width") || height != before.optInt("height"))) {
-            val found = if (layoutChosen) layout else WindowStereo.initial(item.name, next.optString("stereo"), width, height, WindowStereo.supported)
-            if (found != layout) setLayout(found) else fitPicture()
+        if (width > 0 && height > 0 && (width != before.optInt("width") || height != before.optInt("height") || next.optBoolean("pair") != before.optBoolean("pair"))) {
+            val had = joined
+            joined = if (next.optBoolean("pair")) true else if (next.optBoolean("single") || handedOver?.paired == true) false else null
+            val found = WindowStereo.shown(layout.takeIf { layoutChosen }, joined, item.name, next.optString("stereo"), width, height, WindowStereo.supported)
+            if (found != layout || joined != had) setLayout(found, converting && found == WindowLayout.FLAT) else fitPicture()
         }
+        depth?.size(pictureWidth(next), height)
         if (state != before.optString("state") || width != before.optInt("width") || next.optInt("buffer_width") != before.optInt("buffer_width")) {
             Log.i(TAG, "state=$state layout=$layout ${width}x$height buffer=${next.optInt("buffer_width")}x${next.optInt("buffer_height")}" +
                 " ${next.optString("codec")} hwdec=${next.optString("hwdec")} fps=${next.optDouble("fps")}")
         }
         findSubtitles(item, next)
         syncOpening()
+        if (sequential == null && joined == null && !item.remote && width > 0) {
+            sequential = false
+            if (!layoutChosen && layout == WindowLayout.FLAT &&
+                WindowPairing.couldAlternate(next.optString("codec"), next.optString("stereo"), next.optDouble("fps", 0.0), width, height))
+                player?.findAlternating {
+                    if (video !== item || converting) return@findAlternating
+                    Log.i(TAG, "frames alternate between the eyes")
+                    sequential = true
+                    restart(item, status)
+                }
+        }
         // A stream that breaks off mostly looks like the end of the film to the player, only too early.
         val cut = state == "ended" && next.optDouble("position", 0.0) < next.optDouble("duration", 0.0) - CUT_SECONDS
         if ((state == "failed" || cut) && item.remote && !reopened && before.optDouble("duration") > 0) {

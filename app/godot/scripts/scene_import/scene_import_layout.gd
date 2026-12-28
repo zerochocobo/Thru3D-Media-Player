@@ -2,6 +2,7 @@ extends RefCounted
 ## Where the viewer stands and where the screen goes. Sources, in priority order:
 ## sidecar JSON, marker nodes (thru3d_spawn / thru3d_screen / thru3d_floor), geometry fallback.
 const Audit := preload("res://scripts/scene_import/scene_import_audit.gd")
+const Data := preload("res://scripts/scene_import/scene_mesh_data.gd")
 const SPAWN := "thru3d_spawn"
 const SCREEN := "thru3d_screen"
 const FLOOR := "thru3d_floor"
@@ -15,6 +16,8 @@ const FLOOR_SLOPE_COSINE := 0.7
 const FLOOR_STEP := 0.4
 const HEADROOM := 1.8
 const MIN_FLOOR_EXTENT := 2.5
+## Under a ceiling a corridor or a lift is a place too.
+const MIN_ROOFED_EXTENT := 0.9
 const CORE_MARGIN := 3.0
 ## The default screen: looked for straight ahead and a little to each side, kept off what it meets.
 const SCREEN_PROBE_ANGLES := [0.0, 0.26, -0.26]
@@ -44,7 +47,7 @@ static func resolve(root: Node3D, bounds: AABB, sidecar: Dictionary = {}) -> Dic
 		layout.screen = Transform3D(Basis(Vector3.UP, _number(screen.get("yaw"), 0.0)), _vector(screen.get("position")))
 		layout.screen_width = clampf(_number(screen.get("width"), 8.0), 0.5, 200.0)
 	var items := Audit.drawables(root)
-	var core := _core(items, bounds)
+	var core := core_of(items, bounds)
 	if not layout.has("spawn"):
 		# A place is stood in, in the middle of its widest stretch of floor; anything without one
 		# (a single object, a wall, a cliff) is looked at from outside, from its low edge.
@@ -119,7 +122,7 @@ static func _quantile(pairs: Array, share: float) -> float:
 	return pairs[-1][0]
 
 ## Where the scene's triangles are: its bounds without what a sky dome or a stray far object adds.
-static func _core(items: Array[Dictionary], bounds: AABB) -> AABB:
+static func core_of(items: Array[Dictionary], bounds: AABB, margin: float = CORE_MARGIN) -> AABB:
 	if items.is_empty(): return bounds
 	var low := Vector3.ZERO
 	var high := Vector3.ZERO
@@ -133,40 +136,32 @@ static func _core(items: Array[Dictionary], bounds: AABB) -> AABB:
 			halves.append([box.size[axis] * 0.5, weight])
 		# Objects reach past their centres by about the size of a typical one; a few steps at least,
 		# since the floor between them carries next to none of the triangles.
-		var reach := maxf(_quantile(halves, 0.5), CORE_MARGIN)
+		var reach := maxf(_quantile(halves, 0.5), margin)
 		low[axis] = maxf(_quantile(centres, 0.02) - reach, bounds.position[axis])
 		high[axis] = minf(_quantile(centres, 0.98) + reach, bounds.end[axis])
 	return AABB(low, (high - low).max(Vector3.ZERO))
 
-## The middle of the widest connected stretch of floor a viewer can stand on: {point}, or empty.
-## Probes a grid of columns over `core`; marked floors, when the scene has any, are the only candidates.
-static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, floor_paths: Array[NodePath]) -> Dictionary:
-	var cell := Vector2(core.size.x, core.size.z) / GRID
-	if cell.x <= 0.0 or cell.y <= 0.0: return {}
-	var marked := {}
-	var probes: Array[Dictionary] = items.duplicate()
-	for path in floor_paths:
-		var node := root.get_node_or_null(path)
-		if not node is MeshInstance3D or node.mesh == null: continue
-		marked[node] = true
-		# Collider-only walk areas are hidden, so they are not among the drawables.
-		if not node.visible: probes.append({"node": node, "mesh": node.mesh, "bounds": Audit.to_root(node, root) * node.get_aabb()})
+## What a grid of plumb lines through `core` meets, line by line (null for nothing), from the top down:
+## [height, whether one could stand on it, the same whichever way it faces]. `step` is how far below a hit the next one is looked for.
+## Marked floors, when the scene has any, are the only ones to stand on.
+static func columns_of(root: Node3D, probes: Array[Dictionary], core: AABB, grid: int, step: float, marked: Dictionary = {}) -> Array:
+	var cell := Vector2(core.size.x, core.size.z) / grid
 	var columns: Array = []
-	columns.resize(GRID * GRID)
+	columns.resize(grid * grid)
 	var top := -INF
-	for item in probes: top = maxf(top, (item.bounds as AABB).end.y + 1.0)
+	for item in probes: top = maxf(top, (item.bounds as AABB).end.y + step)
 	for item in probes:
 		var box: AABB = item.bounds
 		if not item.node is MeshInstance3D or not item.mesh is ArrayMesh: continue
 		var x0 := maxi(ceili((box.position.x - core.position.x) / cell.x - 0.5), 0)
-		var x1 := mini(floori((box.end.x - core.position.x) / cell.x - 0.5), GRID - 1)
+		var x1 := mini(floori((box.end.x - core.position.x) / cell.x - 0.5), grid - 1)
 		var z0 := maxi(ceili((box.position.z - core.position.z) / cell.y - 0.5), 0)
-		var z1 := mini(floori((box.end.z - core.position.z) / cell.y - 0.5), GRID - 1)
+		var z1 := mini(floori((box.end.z - core.position.z) / cell.y - 0.5), grid - 1)
 		if x0 > x1 or z0 > z1: continue
 		var indices := 0
 		for surface in item.mesh.get_surface_count(): indices += item.mesh.surface_get_array_index_len(surface)
 		if indices > MAX_FLOOR_PROBE_INDICES: continue
-		var shape: TriangleMesh = item.mesh.generate_triangle_mesh()
+		var shape := Data.shape(item.mesh)
 		if shape == null or not shape.has_method("intersect_ray"): continue
 		var faces := shape.get_faces()
 		var to_scene := Audit.to_root(item.node, root)
@@ -183,22 +178,47 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 					# The reported normal always faces the ray; winding tells which side was hit (front faces are clockwise).
 					var face := int(hit.face_index) * 3
 					var facing := to_scene.basis * (faces[face + 2] - faces[face]).cross(faces[face + 1] - faces[face])
-					if columns[z * GRID + x] == null: columns[z * GRID + x] = []
-					columns[z * GRID + x].append([point.y, candidate and facing.normalized().y >= FLOOR_SLOPE_COSINE])
-					from = point + Vector3.DOWN * 0.01
+					if columns[z * grid + x] == null: columns[z * grid + x] = []
+					var up := facing.normalized().y
+					columns[z * grid + x].append([point.y, candidate and up >= FLOOR_SLOPE_COSINE, candidate and absf(up) >= FLOOR_SLOPE_COSINE])
+					from = point + Vector3.DOWN * step
+	for index in columns.size():
+		if columns[index] != null: (columns[index] as Array).sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	return columns
+
+## The middle of the widest connected stretch of floor a viewer can stand on: {point}, or empty.
+## Probes a grid of columns over `core`; marked floors, when the scene has any, are the only candidates.
+static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, floor_paths: Array[NodePath]) -> Dictionary:
+	var cell := Vector2(core.size.x, core.size.z) / GRID
+	if cell.x <= 0.0 or cell.y <= 0.0: return {}
+	var marked := {}
+	var probes: Array[Dictionary] = items.duplicate()
+	for path in floor_paths:
+		var node := root.get_node_or_null(path)
+		if not node is MeshInstance3D or node.mesh == null: continue
+		marked[node] = true
+		# Collider-only walk areas are hidden, so they are not among the drawables.
+		if not node.visible: probes.append({"node": node, "mesh": node.mesh, "bounds": Audit.to_root(node, root) * node.get_aabb()})
+	var columns := columns_of(root, probes, core, GRID, 0.01, marked)
 	# What is left of each column: the heights with a floor underfoot and nothing through the body.
 	var floors: Array[PackedFloat32Array] = []
+	var roofed := {}
 	for index in GRID * GRID:
 		var heights := PackedFloat32Array()
 		if columns[index] != null:
 			for hit in columns[index]:
-				if not hit[1] or hit[0] < core.position.y - 0.5 or hit[0] > core.end.y: continue
+				if not hit[2] or hit[0] < core.position.y - 0.5 or hit[0] > core.end.y: continue
+				var covered: bool = columns[index].any(func(other: Array) -> bool: return other[0] > hit[0] + HEADROOM and other[0] <= core.end.y + 0.5)
+				# Rooms are often built with their floor face down; in the open that is an underside.
+				if not hit[1] and not covered: continue
 				var clear := true
 				for other in columns[index]:
 					if other[0] > hit[0] + 0.3 and other[0] < hit[0] + HEADROOM: clear = false
 				for known in heights:
 					if absf(known - hit[0]) < 0.05: clear = false
-				if clear: heights.append(hit[0])
+				if not clear: continue
+				if covered: roofed[index * 32 + heights.size()] = true
+				heights.append(hit[0])
 		floors.append(heights)
 	# Neighbouring columns a step apart or less are one stretch of floor.
 	var seen := {}
@@ -208,6 +228,8 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 			if seen.has(index * 32 + start): continue
 			seen[index * 32 + start] = true
 			var members: Array = [[index, floors[index][start]]]
+			var under_roof := int(roofed.has(index * 32 + start))
+			var over_rooms := 0
 			var cursor := 0
 			var height := 0.0
 			while cursor < members.size():
@@ -215,6 +237,9 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 				var y: float = members[cursor][1]
 				height += y
 				cursor += 1
+				for below in floors[at]: if below < y - HEADROOM:
+					over_rooms += 1
+					break
 				for offset in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					var x: int = at % GRID + offset.x
 					var z: int = at / GRID + offset.y
@@ -224,8 +249,15 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 						if seen.has(next * 32 + other) or absf(floors[next][other] - y) > FLOOR_STEP: continue
 						seen[next * 32 + other] = true
 						members.append([next, floors[next][other]])
-			stretches.append({"members": members, "height": height / members.size()})
+						under_roof += int(roofed.has(next * 32 + other))
+			var covered := under_roof > members.size() * 0.6
+			stretches.append({"members": members, "height": height / members.size(), "roofed": covered, "roof": not covered and over_rooms > members.size() * 0.5})
 	if stretches.is_empty(): return {}
+	# The top of a building is nowhere to begin while there is a floor of some size below or beside it.
+	var widest := 0
+	for stretch in stretches: widest = maxi(widest, stretch.members.size())
+	var indoors := stretches.filter(func(stretch: Dictionary) -> bool: return not stretch.roof)
+	if indoors.any(func(stretch: Dictionary) -> bool: return stretch.members.size() >= widest * 0.2): stretches.assign(indoors)
 	# Roofs are floors too, and often the widest. What the scene's detail sits on lies below the
 	# middle of that detail; of the storeys there, about the same size, the top one.
 	var middle: Array = []
@@ -255,7 +287,7 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 	centre /= chosen.members.size()
 	# Too little floor to be a place: a pedestal, a tabletop, the top of a single object.
 	var extent := Vector2(high - low + Vector2i.ONE) * cell
-	if minf(extent.x, extent.y) < MIN_FLOOR_EXTENT: return {}
+	if minf(extent.x, extent.y) < (MIN_ROOFED_EXTENT if chosen.roofed else MIN_FLOOR_EXTENT): return {}
 	if minf(core.size.x, core.size.z) < ROOM_SIZE and chosen.height - core.position.y > core.size.y * 0.5: return {}
 	var best := INF
 	var point := Vector3.ZERO
@@ -308,27 +340,11 @@ static func free_ahead(jobs: Array[Dictionary], eye: Vector3, heading: Basis, re
 			# Built here and dropped after: Mesh.generate_triangle_mesh would keep a copy as long as the scene.
 			if shape == null:
 				shape = TriangleMesh.new()
-				if not shape.create_from_faces(_faces(job.mesh)): break
+				if not shape.create_from_faces(Data.faces(job.mesh)): break
 			var hit: Dictionary = shape.intersect_segment(job.to_mesh * eye, job.to_mesh * ends[probe])
 			if not hit.is_empty(): nearest[probe] = minf(nearest[probe], ((job.to_scene as Transform3D) * (hit.position as Vector3) - eye).dot(forward))
 	nearest.sort()
 	return nearest[nearest.size() / 2]
-
-## The triangles of a mesh, three corners each.
-static func _faces(mesh: Mesh) -> PackedVector3Array:
-	var faces := PackedVector3Array()
-	for surface in mesh.get_surface_count():
-		if mesh is ArrayMesh and (mesh as ArrayMesh).surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES: continue
-		var arrays := mesh.surface_get_arrays(surface)
-		var corners: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-		if order.is_empty():
-			faces.append_array(corners.slice(0, corners.size() - corners.size() % 3))
-			continue
-		var start := faces.size()
-		faces.resize(start + order.size() - order.size() % 3)
-		for index in faces.size() - start: faces[start + index] = corners[order[index]]
-	return faces
 
 ## Where the screen stands by default, `free` ahead of an eye at `eye` on a floor at `floor`:
 ## the middle of its bottom edge (as Library.screen_pin keeps it), facing back along `heading`.

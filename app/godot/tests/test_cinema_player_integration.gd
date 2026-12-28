@@ -469,10 +469,10 @@ func _viewing_brightness_routes() -> void:
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
 	check(saved.get_value("appearance", "cinema_viewing_brightness") == "soft", "Selected viewing brightness persists to disk")
 	main.scenery_menu.view="scene"; main.scenery_menu.refresh()
-	main._sync_cinema_lights(); main.cinema_environment._process(1.0)
+	main._sync_cinema_lights(); main.cinema_environment._process(2.0)
 	check(not main._cinema_viewing_preview and main.cinema_environment._light_mix == 1,
 		"Leaving background settings ends preview and restores manual on")
-	main._on_setting_changed("cinema_lights", "auto"); main.cinema_environment._process(1.0)
+	main._on_setting_changed("cinema_lights", "auto"); main.cinema_environment._process(2.0)
 	check(main.cinema_environment._light_mix == .2, "Normal automatic playback retains the saved soft viewing level")
 	main.scenery_menu.view="adjust"; main.scenery_menu.refresh()
 	main.video.media.state = "paused"
@@ -488,7 +488,7 @@ func _viewing_brightness_routes() -> void:
 	main._on_setting_changed("cinema_viewing_brightness", "invalid")
 	check(main.settings.get_value("appearance", "cinema_viewing_brightness") == "low", "Unknown brightness cannot overwrite the saved level")
 	main.video.media.state = "playing"
-	_close_menus(); main._sync_cinema_lights(); main.cinema_environment._process(1.0)
+	_close_menus(); main._sync_cinema_lights(); main.cinema_environment._process(2.0)
 	check(main.cinema_environment._light_mix == 0 and not main._cinema_viewing_preview,
 		"Closing settings returns to the exact original darkest playback state")
 
@@ -521,7 +521,11 @@ func _screen_light_routes() -> void:
 			for index in 3:
 				var light: Vector3 = receiver.get_shader_parameter(main.cinema_environment.FILM_UNIFORMS[index])
 				var expected := Vector3.ZERO
-				expected[index] = strength
+				# The hall's own light map keeps screen light on a finer scale than room light.
+				var scale: float = main.cinema_environment.FILM_SHARE.get(main.cinema_environment.hall_id, 1.0)
+				if receiver.shader == main.cinema_environment.Description.SURFACE_SHADER:
+					scale *= float(main.cinema_environment._manifest.get("screen_light_scale", 8.0)) / main.cinema_environment.LIGHT_SCALE
+				expected[index] = strength * scale
 				check(light.is_equal_approx(expected),
 					"Each zone immediately uses the original sample times the new gain " + str(strength))
 	main._on_setting_changed("cinema_screen_light", 0.0)
@@ -802,7 +806,9 @@ func _seat_map(default_eye: Vector3, tracked: Transform3D, screen: Transform3D) 
 	_click_scene_target(menu.SeatMap.SEAT + 3*8 + 3)
 	_click_scene_target(menu.SeatMap.CONFIRM)
 	check(not menu.visible and source.visible and main.cinema_environment.snapshot().seat == "N12", "Scene settings let the viewer take N12 from the chart")
-	check(is_zero_approx(main.xr_camera.global_position.x) and is_equal_approx(main.xr_camera.global_position.y, float(main.cinema_environment.snapshot().screen.position[1])), "The actual level seat is centred horizontally and vertically")
+	var chosen: Dictionary = main.cinema_environment._manifest.seats.filter(func(item): return item.id == "N12")[0]
+	check(is_zero_approx(main.xr_camera.global_position.x) and is_equal_approx(main.xr_camera.global_position.y, float(chosen.eye_position[1])),
+		"The viewer sits in N12 itself, centred on the picture")
 	check(main.xr_camera.transform.is_equal_approx(tracked) and (main.video.global_transform * main.video.flat_pose).is_equal_approx(screen), "Seating preserves head tracking and the world screen")
 	check(main.settings.get_value("appearance","cinema_seat","") == "N12", "Confirm saves N12")
 	main._cinema_request_interaction("move")

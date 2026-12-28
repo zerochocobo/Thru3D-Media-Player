@@ -34,6 +34,7 @@ func TestCloudListFailureMarksMissingFile(t *testing.T) {
 		&sdk.Error{Code: 430004, Message: "文件夹不存在或无权限"},
 		fmt.Errorf("get: %w", errs.ObjectNotFound),
 		errors.New("connection reset"),
+		errors.New("invalid 115 directory entry, check info_area"),
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -45,6 +46,11 @@ func TestCloudListFailureMarksMissingFile(t *testing.T) {
 		want := "cloud_file_missing"
 		if err.Error() == "connection reset" {
 			want = ""
+		} else if strings.Contains(err.Error(), "check info_area") {
+			want = "cloud_answer_unusable"
+			if detail, _ := result["error_detail"].(string); !strings.Contains(detail, "check info_area") {
+				t.Fatal("the failed check was lost", detail)
+			}
 		}
 		if got, _ := result["error_reason"].(string); got != want {
 			t.Fatal(err, "reason", got)

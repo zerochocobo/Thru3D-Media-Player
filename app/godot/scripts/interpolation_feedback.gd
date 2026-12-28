@@ -82,3 +82,23 @@ func preview(now: int, can_show: bool, permanent: bool) -> String:
 	if _remaining == 0 or not can_show or (_rate <= 0 and _state != "stopped"): return ""
 	_shown_since = now
 	return caption()
+
+## Says once, for as long as interpolation's own stop, that a picture function stopped for the load.
+## Only the time on show counts: a menu or a seek in front of the film suspends it.
+class StopNotice:
+	var _open := -1
+	var _stopped := false
+	var _remaining := 0
+	var _shown_since := -1
+
+	## Whether to show it now. [open]: the film, which another one stopped from the start names again.
+	func due(stopped: bool, open: int, now: int, can_show: bool) -> bool:
+		if _shown_since >= 0: _remaining = maxi(0, _remaining - (now - _shown_since))
+		_shown_since = -1
+		if not stopped: _remaining = 0
+		elif not _stopped or open != _open: _remaining = STOP_NOTICE_MS
+		_stopped = stopped
+		_open = open
+		if _remaining == 0 or not can_show: return false
+		_shown_since = now
+		return true

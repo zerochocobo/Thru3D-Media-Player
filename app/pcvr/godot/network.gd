@@ -1631,6 +1631,7 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 	var id := ticket if ticket>0 else _serial
 	var worker := Thread.new()
 	_pending[id] = {"begin_ms":Time.get_ticks_msec(),"op":op,"args":query,"callback":callback,"owner":account.get("id","")}
+	if op=="stream" and query.get("stream"): preload("res://pcvr/surround.gd").mark(query.stream)
 	if op=="folder" and ticket==0: get_tree().create_timer(DISC_MS/1000.0).timeout.connect(_expire_stream.bind(id))
 	if op in ["photo","caption","document"]: get_tree().create_timer(60.0 if op=="photo" else 35.0 if op=="document" else 25.0).timeout.connect(_expire_stream.bind(id))
 	if op in ["stream","photo"] and account.get("kind")=="dlna":
@@ -1765,7 +1766,9 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 				result.failure = Recording.failure(q.stream)
 				if resolved.is_empty(): result.failure = q._why
 				elif OpenFailure.unread_disc(result.failure,int(q.stream.get_meta("pcvr_stereo",0))): result.failure.reason = "network_disc"
-				elif result.failure.get("kind")=="format" and resolved.has("file"): result.failure.incomplete = OpenFailure.incomplete(resolved.file)
+				elif result.failure.get("kind")=="format" and resolved.has("file"):
+					result.failure.incomplete = OpenFailure.incomplete(resolved.file)
+					result.failure.blank = OpenFailure.blank(resolved.file)
 	_finish.call_deferred(id,result)
 
 static func _tidy(result: Dictionary) -> Dictionary:

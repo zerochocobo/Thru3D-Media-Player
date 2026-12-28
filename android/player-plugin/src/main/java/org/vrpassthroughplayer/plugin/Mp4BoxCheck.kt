@@ -13,7 +13,8 @@ internal object Mp4BoxCheck {
         "meta", "pnot", "udta", "pdin", "ssix", "prft", "emsg")
 
     /** [incomplete]: the walk reached the end of the data, or a header that cannot be one, without an index. */
-    data class Result(val line: String, val index: Boolean, val incomplete: Boolean)
+    /** [blank]: the file begins with nothing but zeros, and holds no disc image either. */
+    data class Result(val line: String, val index: Boolean, val incomplete: Boolean, val blank: Boolean = false)
 
     private fun number(data: ByteArray, at: Int, bytes: Int): Long {
         var value = 0L
@@ -77,6 +78,7 @@ internal object Mp4BoxCheck {
     }
 
     private const val HEAD = 4096
+    private const val DISC_AT = 32768L
     private const val HEAD_HEX = 16
 
     /** Signatures of what a file named as video often really is when the parser recognises nothing. */
@@ -106,6 +108,7 @@ internal object Mp4BoxCheck {
      * in hex (container magic, never readable content). Bounded and best-effort: never throws. */
     fun head(source: String, read: (Long, Int) -> DiscVolumeCheck.Read): Result {
         val head = read(0, HEAD)
+        var blank = false
         val line = buildString {
             append("File head check: source=").append(source).append(" size=").append(head.total)
             if (head.error.isNotEmpty() || head.status !in setOf(0, 200, 206) || head.bytes.isEmpty()) {
@@ -116,11 +119,17 @@ internal object Mp4BoxCheck {
             }
             val kind = kind(head.bytes)
             append(" read=").append(head.bytes.size).append(" kind=").append(kind)
+            if (kind == "zero" && head.bytes.size == HEAD) {
+                // A disc image begins with 32 KB of zeros and is no blank file.
+                val disc = read(DISC_AT, HEAD)
+                blank = disc.error.isEmpty() && disc.status in setOf(0, 200, 206) && disc.bytes.isNotEmpty() && disc.bytes.all { it == 0.toByte() }
+                append(" at_32768=").append(if (disc.error.isNotEmpty() || disc.bytes.isEmpty()) "unread" else if (blank) "zero" else "data")
+            }
             append(" zero_percent=").append(head.bytes.count { it == 0.toByte() } * 100 / head.bytes.size)
             if (kind != "text" && kind != "zero")
                 append(" hex=").append(head.bytes.take(HEAD_HEX).joinToString("") { "%02x".format(it.toInt() and 0xff) })
         }
-        return Result(line, false, false)
+        return Result(line, false, false, blank)
     }
 
     internal fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {

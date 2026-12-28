@@ -111,6 +111,7 @@ class EmbyFolderBrowseTest {
             .put("MediaSources", JSONArray().put(JSONObject().put("Id", "source").put("Protocol", "File").put("Path", file)))
         var paths = listOf(file)
         var additional = emptyList<JSONObject>()
+        val second = "/fixture/Disposable Part 3.mp4"
         var revision = "original"
         var deletes = 0
         MediaServerClientTest.Fixture { request, headers, _ ->
@@ -134,39 +135,122 @@ class EmbyFolderBrowseTest {
             MediaServerHttp(account).use { http ->
                 val client = EmbyClient(account, http)
                 val plan = client.detail("123").getJSONObject("delete_plan")
-                assertEquals("Disposable Part 2.mp4", plan.getString("filename"))
+                assertEquals("Disposable Part 2.mp4", plan.getJSONArray("names").getString(0))
+                assertEquals(1, plan.getInt("count")); assertFalse(plan.getBoolean("folder"))
                 assertFalse(plan.toString().contains(file))
                 val request = JSONObject().put("scene_id", "123").put("token", plan.getString("token"))
                 assertThrows(MediaServerFailure::class.java) { client.deleteFile(JSONObject().put("scene_id", "123")) }
-                for (unsafe in listOf(emptyList(), listOf("/fixture"), listOf(file, "$file.srt"))) {
+                // Nothing named, the top of a drive, a file elsewhere, a way out of the folder, or not this film at all.
+                for ((unsafe, reason) in listOf(emptyList<String>() to "empty", listOf("/fixture") to "outside", listOf(file, "/other/a.srt") to "outside",
+                    listOf(file, "/fixture/../other/a.srt") to "path", listOf("relative.mp4") to "path", listOf("$file.srt") to "other")) {
                     paths = unsafe
                     val detail = client.detail("123")
                     assertFalse(detail.has("delete_plan"))
-                    assertTrue(detail.getBoolean("delete_scope_unverified"))
+                    assertEquals(reason, detail.getString("delete_refused"))
                     assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }
                 }
+                // The confirmed list was the film alone: a subtitle added since asks again.
+                paths = listOf(file, "$file.srt")
+                assertEquals("File changed; refresh the folder", assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }.code)
+                // The server names one part only: the rest of the film would be left behind.
                 paths = listOf(file)
-                additional = listOf(JSONObject(item.toString()).put("Id", "124"))
-                assertTrue(client.detail("123").getBoolean("delete_scope_unverified"))
+                additional = listOf(JSONObject(item.toString()).put("Id", "124").put("Path", second))
+                assertEquals("part", client.detail("123").getString("delete_refused"))
                 assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }
-                additional = emptyList()
+                paths = listOf(file, second)
+                assertEquals(2, client.detail("123").getJSONObject("delete_plan").getInt("count"))
+                paths = listOf(file); additional = emptyList()
                 item.put("CanDelete", false)
                 val denied = client.detail("123")
                 assertFalse(denied.has("delete_plan"))
-                assertFalse(denied.has("delete_scope_unverified"))
+                assertFalse(denied.has("delete_refused"))
                 assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }
                 item.put("CanDelete", true)
-                val sources = item.getJSONArray("MediaSources")
-                sources.put(JSONObject().put("Id", "second"))
-                assertFalse(client.detail("123").has("delete_plan"))
-                assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }
-                sources.remove(1)
                 revision = "changed"
                 assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }
                 assertEquals(0, deletes)
                 request.put("token", client.detail("123").getJSONObject("delete_plan").getString("token"))
                 assertTrue(client.deleteFile(request).getBoolean("deleted"))
                 assertEquals(1, deletes)
+            }
+        }
+    }
+
+    /** As Emby 4.10.3 answers: a film in a folder of its own, whatever else lies there, is deleted with the whole folder. */
+    @Test fun deleteNamesWhatTheServerWouldRemoveWithTheFilm() {
+        var film = ""; var paths = emptyList<Any>(); var status = 200; var deletes = 0
+        var inside = listOf<Pair<String, String>>(); var insideTotal: Int? = null
+        MediaServerClientTest.Fixture { request, _, _ ->
+            val path = URI(request.split(' ')[1]).path
+            when {
+                request.startsWith("DELETE ") -> { deletes++; MediaServerClientTest.Reply(204, body = byteArrayOf()) }
+                path.endsWith("/DeleteInfo") -> MediaServerClientTest.Reply(status, body = JSONObject().put("Paths", JSONArray(paths)).toString().toByteArray())
+                path.endsWith("/Images") -> MediaServerClientTest.Reply(body = "[]".toByteArray())
+                path.endsWith("/Items") -> {
+                    assertEquals("folder9", query(request)["ParentId"]); assertEquals("true", query(request)["Recursive"])
+                    val rows = inside.map { JSONObject().put("Id", it.first).put("Type", "Movie").put("Path", it.second) }
+                    MediaServerClientTest.Reply(body = JSONObject().put("Items", JSONArray(rows)).put("TotalRecordCount", insideTotal ?: rows.size).toString().toByteArray())
+                }
+                else -> MediaServerClientTest.Reply(body = JSONObject().put("Id", "7").put("ParentId", "folder9").put("Name", "Film").put("CanDelete", true).put("Type", "Movie")
+                    .put("MediaType", "Video").put("Path", film).put("MediaSources", JSONArray().put(JSONObject().put("Id", "source").put("Protocol", "File")
+                        .put("Path", film))).toString().toByteArray())
+            }
+        }.use { fixture ->
+            val account = MediaServerAccount("test", "Test", fixture.url, "fake", "emby", "user1")
+            MediaServerHttp(account).use { http ->
+                val client = EmbyClient(account, http)
+                fun plan(file: String, vararg listed: Any): JSONObject {
+                    film = file; paths = listed.toList()
+                    val detail = client.detail("7")
+                    assertFalse(detail.optString("delete_refused"), detail.has("delete_refused"))
+                    return detail.getJSONObject("delete_plan")
+                }
+                fun refusal(file: String, vararg listed: Any): String {
+                    film = file; paths = listed.toList()
+                    val detail = client.detail("7")
+                    assertFalse(detail.has("delete_plan"))
+                    return detail.getString("delete_refused")
+                }
+                fun JSONObject.shown() = getJSONArray("names").let { list -> (0 until list.length()).map(list::getString) }
+                for ((file, folder) in listOf("/media/Movies/Film (2003)/Film.mkv" to "/media/Movies/Film (2003)", "/media/Movies/Film (2003)/Film.mkv" to "/media/Movies/Film (2003)/",
+                    "D:\\Movies\\Film (2003)\\Film.mkv" to "D:\\Movies\\Film (2003)", "\\\\nas\\video\\Film (2003)\\Film.mkv" to "\\\\nas\\video\\Film (2003)",
+                    "/media/Movies/Film (2003)/Film.strm" to "/media/Movies/Film (2003)")) {
+                    val whole = plan(file, folder)
+                    assertTrue(whole.getBoolean("folder")); assertEquals(listOf("Film (2003)"), whole.shown())
+                    assertFalse(whole.toString().contains("Movies") || whole.toString().contains("video"))
+                    val request = JSONObject().put("scene_id", "7").put("token", whole.getString("token"))
+                    fun refused(vararg rows: Pair<String, String>, total: Int? = null): String {
+                        inside = rows.toList(); insideTotal = total
+                        return assertThrows(MediaServerFailure::class.java) { client.deleteFile(request) }.code
+                    }
+                    val before = deletes
+                    val shared = "Emby would delete the whole folder, which also holds other videos."
+                    // Another film below the folder, one without a path, more than the answer lists, and a list without this film.
+                    assertEquals(shared, refused("7" to file, "8" to file.substringBeforeLast("Film.") + "Other.mkv"))
+                    assertEquals(shared, refused("7" to file, "8" to ""))
+                    assertEquals(shared, refused("7" to file, total = 2))
+                    assertEquals("Emby did not say which files it would delete.", refused())
+                    assertEquals(before, deletes)
+                    inside = listOf("7" to file); insideTotal = null
+                    assertTrue(client.deleteFile(request).getBoolean("deleted")); assertEquals(before + 1, deletes)
+                }
+                assertEquals(5, deletes)
+                val loose = plan("/media/Movies/Film.mkv", "/media/Movies/Film.zh.srt", "/media/Movies/Film.mkv", "/media/Movies/Film.nfo")
+                assertFalse(loose.getBoolean("folder")); assertEquals(3, loose.getInt("count"))
+                assertEquals(listOf("Film.mkv", "Film.nfo", "Film.zh.srt"), loose.shown())
+                val many = plan("/media/Movies/Film.mkv", "/media/Movies/Film.mkv", *(1..20).map { "/media/Movies/Film-$it.jpg" }.toTypedArray())
+                assertEquals(21, many.getInt("count")); assertEquals("Film.mkv", many.shown()[0]); assertEquals(6, many.shown().size)
+                // The top of a drive, a share or a mount, the folder above, a neighbour, and answers that are not paths.
+                assertEquals("outside", refusal("D:\\Film.mkv", "D:\\"))
+                assertEquals("outside", refusal("\\\\nas\\video\\Film.mkv", "\\\\nas\\video"))
+                assertEquals("outside", refusal("/media/Film.mkv", "/media"))
+                assertEquals("outside", refusal("/media/Movies/Film (2003)/Film.mkv", "/media/Movies"))
+                assertEquals("outside", refusal("/media/Movies/Film (2003)/Film.mkv", "/media/Movies/Film (2003)", "/media/Movies/Film (2003) bonus"))
+                assertEquals("path", refusal("/media/Movies/Film.mkv", 5)); assertEquals("path", refusal("http://host/Film.mkv", "http://host/Film.mkv"))
+                assertEquals("empty", refusal("/media/Movies/Film.mkv"))
+                status = 404
+                assertEquals("http_404", refusal("/media/Movies/Film.mkv", "/media/Movies/Film.mkv"))
+                assertEquals(5, deletes)
             }
         }
     }

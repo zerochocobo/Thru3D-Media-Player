@@ -51,7 +51,7 @@ static func _reason(facts: Dictionary, source: String) -> String:
 	match str(facts.get("kind","")):
 		"timeout": return timed_out
 		"file": return "not_found" if int(facts.get("error",0)) in [ERR_FILE_NOT_FOUND,ERR_FILE_BAD_PATH] else "access_denied"
-		"format": return "media_incomplete" if facts.get("incomplete",false) else "unknown_format"
+		"format": return "media_blank" if facts.get("blank",false) else "media_incomplete" if facts.get("incomplete",false) else "unknown_format"
 		"tracks": return "nothing_to_play"
 		"codec": return "decoder_failed"
 		"read": return "stream_interrupted"
@@ -71,6 +71,17 @@ static func record(told: Dictionary, facts: Dictionary, source: String) -> void:
 	Log.record("pcvr_open_failed",{"reason":told.reason,"stage":told.stage,"source_type":source,"status":int(facts.get("status",0)),
 		"error":int(facts.get("error",0)),"fault":int(facts.get("fault",0)),"codec":str(facts.get("codec","")),
 		"width":int(facts.get("width",0)),"height":int(facts.get("height",0))})
+
+## On a worker. A copy that kept the size and not the data begins with nothing but zeros. So does a disc image,
+## which has its first words at 32 KB.
+static func blank(path: String) -> bool:
+	var file := FileAccess.open(path,FileAccess.READ)
+	if not file or file.get_length()<=32768: return false
+	for at in [0,32768]:
+		file.seek(at)
+		var bytes := file.get_buffer(4096)
+		if bytes.is_empty() or bytes.count(0)!=bytes.size(): return false
+	return true
 
 ## On a worker. An MP4 whose boxes run past its end, or that holds no index, was not copied to the end.
 static func incomplete(path: String) -> bool:

@@ -132,7 +132,7 @@ inline bool lenses(const std::string& text, uint64_t order, Recording* out) {
     }
     if (order != 2 && (per == 27 || out->frame > out->calibrated)) {
         // A camera with a track per lens (X4 and later): the first block is the second track's lens. Previews leave
-        // field 80 out and are the same. On an X5 and X6 things at the seam then meet within 0.04 degrees along it,
+        // field 80 out and are the same. On an X4 Air, X5 and X6 things at the seam then meet within 0.04 degrees along it,
         // 0.1 to 0.5 the other way round: research/insv/lens_model.py. Published for the X4, which nobody has measured.
         std::swap(out->lens[0], out->lens[1]);
         // Seen from behind: yaw and pitch change sign, the roll does not. The X5 and X6 do without them: they are

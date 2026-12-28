@@ -7,7 +7,9 @@ import argparse
 import hashlib
 import json
 import math
+import shutil
 import struct
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -22,9 +24,13 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import build_hall as hall
 import build_sample as study
-import seat_model as seats
+import lounge_seat as seats
+import near_chair
 
 LIGHT_SCALE = 8.0
+# The film lights the hall far more softly than its lamps. Its map has its own range, so the
+# darkest walls still span dozens of codes instead of two or three visible steps.
+SCREEN_LIGHT_SCALE = 8.0  # replaced by the manifest's screen_light_scale
 # Left/centre/right screen strips; packed as R/G/B of the screen light map and
 # as TEXCOORD_2.x, TEXCOORD_2.y, TEXCOORD_3.x on chairs (Godot CUSTOM0.xyz).
 SCREEN_ZONES = 3
@@ -40,7 +46,7 @@ SOURCE = HERE / 'full_hall'
 FINISH_TINTS = {
     'Fabric': (.54, .64, .80),
     'FabricDeep': (.54, .64, .80),
-    'Cloud': (.20, .205, .215),
+    'Cloud': (.36, .33, .30),
     'Carpet': (.47, .60, .79),
     'Tread': (.59, .72, .88),
     'Riser': (.59, .72, .88),
@@ -64,70 +70,20 @@ def shaded_scan(scan, roughness, shade, name):
     return material
 
 
-def tailored(material):
-    """Channel seams and stitching painted into the velour, as the original
-    single-state seat bake had: without them cushions read as moulded foam."""
-    nt = material.node_tree
-    bsdf = nt.nodes.get('Principled BSDF')
-    colour = bsdf.inputs['Base Color'].links[0].from_socket
-    coord = nt.nodes.new('ShaderNodeTexCoord').outputs['Object']
-    xyz = nt.nodes.new('ShaderNodeSeparateXYZ')
-    nt.links.new(coord, xyz.inputs[0])
-    nt.links.new(seats._seams(nt, xyz.outputs['X'], xyz.outputs['Y'], xyz.outputs['Z'], coord, colour), bsdf.inputs['Base Color'])
-    return material
+# Shadow between the parts of a chair, baked into its colour: chairs are lit per
+# vertex, which cannot resolve the joints under a headrest or beside a console.
+CREVICE_DISTANCE = .11
+CREVICE_STRENGTH = .82
 
 
-def walnut_armrest():
-    """Dark walnut armrest tops. The scan's grain already runs along the armrest
-    (chair Y); the leather scan baked into blotchy suede at this size."""
-    return shaded_scan('wood', .4, ARMREST_SHADE, 'Study_armrest')
-
-
-ARMREST_SHADE = .6
-
-
-def kick_plate(material):
-    """Brushed metal band with a shadow line at the foot of each standard. Painted
-    into the shared albedo atlas: 4 mm of relief would cost a megabyte of chair
-    vertices and is invisible at this scale."""
-    nodes, links = material.node_tree.nodes, material.node_tree.links
-    bsdf = nodes.get('Principled BSDF')
-    source = bsdf.inputs['Base Color'].links[0].from_socket
-    height = nodes.new('ShaderNodeSeparateXYZ')
-    links.new(nodes.new('ShaderNodeTexCoord').outputs['Object'], height.inputs[0])
-    colour = source
-    for top, rgb in [(KICK_HEIGHT + KICK_LINE, (.008, .008, .009)), (KICK_HEIGHT, (.034, .035, .037))]:
-        below = nodes.new('ShaderNodeMath'); below.operation = 'LESS_THAN'
-        below.inputs[1].default_value = top
-        links.new(height.outputs['Z'], below.inputs[0])
-        mix = nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'
-        mix.inputs[7].default_value = (*rgb, 1.0)
-        links.new(below.outputs[0], mix.inputs[0]); links.new(colour, mix.inputs[6])
-        colour = mix.outputs[2]
-    links.new(colour, bsdf.inputs['Base Color'])
-    return material
-
-
-KICK_HEIGHT = .075
-BACK_SHADE = .55
-LEG_SHADE = .28
-KICK_LINE = .006
-# Crevice shadow baked into the chair albedo: chairs are lit per vertex, which
-# cannot resolve seams, the cushion/back joint or the gaps around the consoles.
-CREVICE_DISTANCE = .05
-CREVICE_STRENGTH = .7
-
-
-def setup_materials():
-    # Velour front and back (the back darker, so the backs viewers study show a
-    # real weave), dark leather side standards with brushed metal kick plates.
-    chair = [tailored(study.scan('velour', .92)), shaded_scan('velour', .92, BACK_SHADE, 'Study_back'), walnut_armrest(),
-             hall._principled('Study_dark_metal', (.040, .041, .043), .42),
-             hall._principled('Study_cup', (.013, .015, .018), .42),
-             kick_plate(shaded_scan('leather', .5, LEG_SHADE, 'Study_leg'))]
+def setup_materials(carpet=''):
+    """`carpet` names the folder of this hall's own carpet (weave_carpet.py)."""
     scan_names = {'Carpet': 'carpet', 'Tread': 'carpet', 'Riser': 'carpet',
                   'Fabric': 'wall', 'FabricDeep': 'wall', 'Wood': 'wood', 'Door': 'wood'}
     scan_materials = {name: study.scan(name, .95 if name != 'wood' else .52) for name in set(scan_names.values())}
+    own = study.TEXTURES / carpet / 'carpet_color.jpg'
+    for node in scan_materials['carpet'].node_tree.nodes:
+        if node.type == 'TEX_IMAGE': node.image = bpy.data.images.load(str(own), check_existing=True)
     materials = {key: scan_materials[scan_names[key]] if key in scan_names else hall._principled(key, **spec)
                  for key, spec in hall.SURFACES.items()}
     # Keep material keys stable for the runtime and existing authoring utilities.
@@ -137,41 +93,124 @@ def setup_materials():
     data = json.loads((study.TEXTURES / 'sources.json').read_text())
     for key, name in scan_names.items():
         texture_key = 'study_' + name
-        hall.TEXTURES[texture_key] = {'file': str(study.TEXTURES / (name + '_color.jpg')), 'tile_metres': data[name]['tile_metres']}
+        hall.TEXTURES[texture_key] = {'file': str(own if name == 'carpet' else study.TEXTURES / (name + '_color.jpg')), 'tile_metres': data[name]['tile_metres']}
         # Darker risers separate each step from the tread above it.
-        hall.HALL_FINISH[key] = (texture_key, {'FabricDeep': .65, 'Riser': .4, 'Door': .55}.get(key, 1.0))
-    return chair, materials
+        hall.HALL_FINISH[key] = (texture_key, {'FabricDeep': .68, 'Riser': .5, 'Door': .40}.get(key, 1.0))
+    return materials
 
 
-def chair_source(name, lod, materials, end=False):
-    mesh = seats._make_mesh(name, lod, zones=True, parts=seats._end_parts(lod) if end else None)
-    for material in materials: mesh.materials.append(material)
-    for poly in mesh.polygons: poly.material_index = mesh.attributes['seat_zone'].data[poly.index].value
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(obj)
-    seats.smooth_terminator(obj)
+def chair_maps(style):
+    """Tailor the chair outside Blender (it needs SciPy) and load the results."""
+    folder = ROOT / 'build' / 'cinema-seat' / style
+    python = shutil.which('python') or shutil.which('python3')
+    subprocess.run([python, str(HERE / 'lounge_seat.py'), style, str(folder)], check=True)
+    return folder
+
+
+def chair_material(path):
+    material = bpy.data.materials.new('LoungeChair')
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    texture = nodes.new('ShaderNodeTexImage')
+    texture.image = bpy.data.images.load(str(path), check_existing=False)
+    bsdf = nodes['Principled BSDF']
+    bsdf.inputs['Roughness'].default_value = .9
+    links.new(texture.outputs['Color'], bsdf.inputs['Base Color'])
+    return material
+
+
+def chair_source(name, style, lod, material, end=False):
+    obj = seats.build(name, style, lod, end)
+    obj.data.materials.append(material)
     return obj
 
 
-def bake_albedo(obj):
-    image = bpy.data.images.new('SharedChairAlbedo', 2048, 2048, alpha=False, float_buffer=True)
-    for material in obj.data.materials:
-        node = material.node_tree.nodes.new('ShaderNodeTexImage')
-        node.image = image; material.node_tree.nodes.active = node
-    hall.select_only(obj)
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, margin=12, use_clear=True)
-    albedo = np.empty(2048 * 2048 * 4, dtype=np.float32); image.pixels.foreach_get(albedo)
-    world = bpy.context.scene.world or bpy.data.worlds.new('CreviceWorld')
-    bpy.context.scene.world = world
-    world.light_settings.distance = CREVICE_DISTANCE
-    bpy.ops.object.bake(type='AO', margin=12, use_clear=True)
-    occlusion = np.empty_like(albedo); image.pixels.foreach_get(occlusion)
-    albedo = albedo.reshape(-1, 4); occlusion = occlusion.reshape(-1, 4)
-    albedo[:, :3] *= 1 - CREVICE_STRENGTH * (1 - occlusion[:, :1])
-    image.pixels.foreach_set(albedo.ravel())
+def bake_albedo(style, folder):
+    """Tailored colour times the shadow the chair's parts cast on each other."""
+    size = seats.SIZE
+    material = chair_material(folder / 'seat_color.png')
+    target = bpy.data.images.new('SharedChairAlbedo', size, size, alpha=False, float_buffer=True)
+    node = material.node_tree.nodes.new('ShaderNodeTexImage')
+    node.image = target; material.node_tree.nodes.active = node
+    chair = chair_source('SeatSource', style, 0, material)
+    # The neighbour's console closes the right-hand gap; it only casts shadow.
+    end = chair_source('EndSource', style, 0, material, True)
+    end.location.x = seats.PITCH / 2
+    scene = bpy.context.scene
+    # Anything already modelled near the origin would print its shadow on the chair.
+    others = [obj for obj in scene.objects if obj not in (chair, end) and not obj.hide_render]
+    for obj in others: obj.hide_render = True
+    scene.world.light_settings.distance = CREVICE_DISTANCE
+    hall.select_only(chair)
+    bpy.ops.object.bake(type='AO', margin=8, use_clear=True)
+    occlusion = np.empty(size * size * 4, dtype=np.float32); target.pixels.foreach_get(occlusion)
+    # The consoles share one drawing, so what the reclined back shades on the side next to it
+    # would also lie across the open side at the end of a row. Theirs is measured standing alone.
+    chair.hide_render = True
+    hall.select_only(end)
+    bpy.ops.object.bake(type='AO', margin=8, use_clear=True)
+    alone = np.empty_like(occlusion); target.pixels.foreach_get(alone)
+    # Only inside their own drawings: Blender's margin runs on into whatever lies next to them.
+    rects, _ = seats.layout(seats.charts(style))
+    own = np.zeros((size, size, 4), bool)
+    for key in ('body', 'pad', 'deck', 'cup', 'foot'):
+        if key in rects:
+            x, y, w, h, _ = rects[key]
+            own[max(0, y - 4):y + h + 4, max(0, x - 4):x + w + 4] = True
+    own &= alone.reshape(size, size, 4)[..., :1] > 0
+    occlusion = np.where(own.ravel(), alone, occlusion)
+    colour = bpy.data.images.load(str(folder / 'seat_color.png'), check_existing=False)
+    pixels = np.empty_like(occlusion); colour.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(-1, 4); occlusion = occlusion.reshape(-1, 4)
+    rgb = pixels[:, :3]
+    linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+    covered = occlusion[:, 3:] > 0 if occlusion[:, 3].min() < 1 else np.ones((len(rgb), 1), bool)
+    shade = np.where(covered, 1 - CREVICE_STRENGTH * (1 - occlusion[:, :1]), 1)
+    # Unused texels never touched by the bake read as black; leave them alone.
+    shade = np.where(occlusion[:, :1] <= 0, .3, shade)
+    pixels[:, :3] = linear * shade; pixels[:, 3] = 1
+    target.pixels.foreach_set(pixels.ravel())
     path = OUT / 'seat_albedo.png'
-    image.save_render(str(path), scene=bpy.context.scene)
+    target.save_render(str(path), scene=scene)
+    # Full colour resolution: Blender's JPEG halves the chroma, which breaks red cloth into squares.
+    # Exported untouched, because the file is already a JPEG.
+    script = 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], quality=93, subsampling=0, optimize=True)'
+    subprocess.run([shutil.which('python') or shutil.which('python3'), '-c', script, str(path), str(path.with_suffix('.jpg'))], check=True)
+    path = path.with_suffix('.jpg')
+    for obj in (chair, end): bpy.data.objects.remove(obj, do_unlink=True)
+    for obj in others: obj.hide_render = False
     return path
+
+
+def seat_sets(manifest, style, albedo):
+    """Every chair in both levels of detail, joined into runs."""
+    hall.SEAT_PITCH = manifest['design']['seat_pitch']
+    material = chair_material(albedo)
+    sets = []
+    for lod, suffix in [(0, 'near'), (1, 'far')]:
+        source = chair_source('SeatSource', style, lod, material)
+        end = chair_source('EndSource', style, lod, material, True)
+        sets.append(hall.build_seat_chunks(manifest, source, end, suffix))
+        for obj in (source, end): bpy.data.objects.remove(obj, do_unlink=True)
+    return sets
+
+
+def look(folder, h, near, far, views, samples=48):
+    """Path-traced stills of the finished geometry, before spending a full bake."""
+    scene = bpy.context.scene
+    folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
+    camera = bpy.data.objects.new('Look', bpy.data.cameras.new('Look'))
+    scene.collection.objects.link(camera); scene.camera = camera
+    camera.data.clip_start = .05
+    scene.render.resolution_x, scene.render.resolution_y = 1000, 750
+    scene.cycles.samples = samples; scene.cycles.use_denoising = True
+    for obj in far: obj.hide_render = True
+    for name, eye, target, fov in views:
+        a, b = hall.G(*eye), hall.G(*target)
+        camera.location = a; camera.rotation_euler = (b - a).to_track_quat('-Z', 'Y').to_euler()
+        camera.data.angle = math.radians(fov)
+        scene.render.filepath = str((folder / (name + '.png')).resolve())
+        bpy.ops.render.render(write_still=True)
 
 
 def lighting(h, mode):
@@ -198,25 +237,61 @@ def add_lights(h):
     # entering. Like the aisle wash it is absent from off and film-zone bakes.
     for x, z, half_width, drop in h.ceiling_panels():
         y = h.ceiling(z) - drop
-        watts = 52 * half_width
-        light = study.area('HouseFelt', (x, y - 2.4, z), (x, y, z),
-                           watts, 1.6 * half_width, (1., .81, .63), 2.8)
-        light.data.spread = math.radians(85)
+        watts = 300 * half_width
+        light = study.area('HouseFelt', (x, y - 3.4, z), (x, y, z),
+                           watts, 2.1 * half_width, (1., .81, .63), 5.0)
+        light.data.spread = math.radians(110)
         light['house_watts'] = watts
+    # Light spilling over the rafts onto the roof lifts it out of pure black.
+    for x, z, half_width, drop in h.ceiling_panels():
+        y = h.ceiling(z) - drop + .42
+        light = study.area('HouseHalo', (x, y, z), (x, y + 5, z), 26 * half_width, 1.75 * half_width, (1., .80, .60), 4.1)
+        light['house_watts'] = 26 * half_width
     # Repeated ceiling bays use the reviewed study's warm, broad house lighting.
     for row in [2, 5, 8, 11, 14]:
+        floor = h.level(row - 1)
         z = h.first_edge + (row - .5) * h.pitch
-        floor = row * h.riser
         for x in [-10.4, 0, 10.4]:
             obj = study.area('HouseCeiling', (x, min(h.ceiling(z) - 1.3, floor + 5.6), z),
-                             (x, floor, z), 1050, 4, (1, .76, .53), 4)
-            obj['house_watts'] = 1050
+                             (x, floor, z), 600, 4, (1, .84, .68), 4)
+            obj['house_watts'] = 600
         for side in [-1, 1]:
-            for name, x, height, target_x, target_height, energy, size, color, size_y in [
-                ('HouseAisle', 14.5, 4.4, 10, 1.0, 420, 3, (1, .84, .65), 3),
-                ('HouseWash', 16.2, 3.6, 16.7, 2.0, 170, 1.2, (1, .57, .26), .2)]:
-                obj = study.area(name, (side*x, floor+height, z), (side*target_x, floor+target_height, z), energy, size, color, size_y)
-                obj['house_watts'] = energy
+            obj = study.area('HouseAisle', (side*12.5, floor+4.6, z), (side*12.5, floor, z), 300, 1.6, (1, .82, .62), 1.6)
+            obj['house_watts'] = 300
+    # A wash falling down either wall from above, so the panels read in one soft fade.
+    # A lamp aimed at a side wall has its first side along the hall, the second across it.
+    # End to end along the visible housing, or each length would print its own arch on the wall.
+    off_wall, drop, a, b = h.washer
+    lengths = 6
+    for i in range(lengths):
+        z = a + (b - a) * (i + .5) / lengths
+        for side in [-1, 1]:
+            top = h.ceiling(z) - drop - .05
+            obj = study.area('HouseWall', (side*off_wall, top, z), (side*(h.W-.1), top-8.5, z), 560, (b - a) / lengths, (1, .78, .57), .5)
+            obj['house_watts'] = 560
+    # The tall dark front of the seating block and the floor before it.
+    for x in [-7.5, -2.5, 2.5, 7.5]:
+        obj = study.area('HouseFront', (x, 7.2, -2.2), (x, 1.0, h.first_edge), 640, 4.0, (1, .82, .62), 1.6)
+        obj['house_watts'] = 640
+    # A little of the house light reaches the drapery over the screen and the roof before it.
+    # Without any, the empty screen hangs in a black hole.
+    for x in [-9.5, 0, 9.5]:
+        z = h.screen_z + 7.0
+        obj = study.area('HouseHeader', (x, h.ceiling(z) - 5.5, z), (x, h.ceiling(h.screen_z) - 1.5, h.screen_z + .6), 300, 4.5, (1, .82, .62), 2.0)
+        obj['house_watts'] = 300
+    # The foyer in front of the block, by the exits.
+    for side in [-1, 1]:
+        obj = study.area('HouseFoyer', (side*13.2, 6.2, -.6), (side*13.6, 0, .4), 900, 2.6, (1, .82, .62), 2.6)
+        obj['house_watts'] = 900
+    # Every wall lamp throws one pool up and one down from its own column. The
+    # long wash above the balustrade comes from the lit trough itself.
+    for z, y in h.sconces():
+        for side in [-1, 1]:
+            for up in [-1, 1]:
+                x = side * (h.W - .15)
+                obj = study.area('HouseSconce', (x - side * .12, y + up * .40, z), (x + side * .12, y + up * 2.0, z), 15, .14, (1, .66, .36), .14)
+                obj.data.spread = math.radians(165)
+                obj['house_watts'] = 15
 
 
 def unwrap_hall(obj):
@@ -246,18 +321,65 @@ def bake_hall(obj, size, mode):
     print('FULL_HALL_BAKED', mode, flush=True)
 
 
-def bake_chairs(chunks, hidden, mode):
-    for obj in hidden: obj.hide_render = True
+def merged(chunks):
+    """All runs as one object, vertices in order. Cycles rebuilds the whole scene for
+    every object it bakes, which took far longer than the light itself."""
+    name = 'Merged_' + chunks[0].name
+    if name in bpy.data.objects: return bpy.data.objects[name]
+    points, corners, sizes, uvs, base = [], [], [], [], 0
     for obj in chunks:
+        mesh = obj.data
+        co = np.empty(len(mesh.vertices) * 3, dtype=np.float32); mesh.vertices.foreach_get('co', co)
+        loops = np.empty(len(mesh.loops), dtype=np.int32); mesh.loops.foreach_get('vertex_index', loops)
+        count = np.empty(len(mesh.polygons), dtype=np.int32); mesh.polygons.foreach_get('loop_total', count)
+        uv = np.empty(len(mesh.loops) * 2, dtype=np.float32); mesh.uv_layers[seats.UV_NAME].data.foreach_get('uv', uv)
+        points.append(co.reshape(-1, 3) + np.array(obj.location, dtype=np.float32)); corners.append(loops + base)
+        sizes.append(count); uvs.append(uv); base += len(mesh.vertices)
+    corners, sizes = np.concatenate(corners), np.concatenate(sizes)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(base); mesh.vertices.foreach_set('co', np.concatenate(points).ravel())
+    mesh.loops.add(len(corners)); mesh.loops.foreach_set('vertex_index', corners)
+    mesh.polygons.add(len(sizes)); mesh.polygons.foreach_set('loop_start', np.cumsum(sizes) - sizes)
+    mesh.uv_layers.new(name=seats.UV_NAME).data.foreach_set('uv', np.concatenate(uvs))
+    mesh.polygons.foreach_set('use_smooth', [True] * len(sizes))
+    mesh.update(calc_edges=True); mesh.set_sharp_from_angle(angle=seats.SHARP_ANGLE)
+    mesh.materials.append(chunks[0].data.materials[0])
+    obj = bpy.data.objects.new(name, mesh); bpy.context.scene.collection.objects.link(obj)
+    obj.cycles.shadow_terminator_geometry_offset = .6; obj.cycles.shadow_terminator_offset = .1
+    return obj
+
+
+def bake_chairs(chunks, hidden, mode):
+    for obj in hidden + chunks: obj.hide_render = True
+    for obj in bpy.data.objects:
+        if obj.name.startswith('Merged_'): obj.hide_render = True
+    targets = [merged(chunks)] if len(chunks) > 3 else chunks
+    for obj in targets:
         obj.hide_render = False
         attr = obj.data.color_attributes.new('Irradiance_' + mode, 'FLOAT_COLOR', 'POINT')
         obj.data.color_attributes.active_color = attr
-    hall.select_only(*chunks)
+    hall.select_only(*targets)
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, target='VERTEX_COLORS')
+    if targets is not chunks:
+        source = targets[0].data.color_attributes['Irradiance_' + mode].data
+        values = np.empty(len(source) * 4, dtype=np.float32); source.foreach_get('color', values)
+        first = 0
+        for obj in chunks:
+            attr = obj.data.color_attributes.new('Irradiance_' + mode, 'FLOAT_COLOR', 'POINT')
+            size = len(attr.data) * 4
+            attr.data.foreach_set('color', values[first:first + size]); first += size
+        targets[0].hide_render = True
+    for obj in chunks: obj.hide_render = False
     print('FULL_CHAIRS_BAKED', mode, chunks[0].name, flush=True)
 
 
-def bake_screen_zones(architecture, near, far, size):
+def drop_merged():
+    for obj in [o for o in bpy.data.objects if o.name.startswith('Merged_')]:
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True); bpy.data.meshes.remove(mesh)
+
+
+def bake_screen_zones(architecture, near, far, size, fine=None):
     """Each zone alone, everything else dark: house lights, sconces, safety and step glows."""
     lighting(None, 'off')
     glows = {}
@@ -274,14 +396,16 @@ def bake_screen_zones(architecture, near, far, size):
         pixels = np.empty(size * size * 4, dtype=np.float32); image.pixels.foreach_get(pixels)
         channels.append(pixels.reshape(size, size, 4)[..., :3] @ np.array([.2126, .7152, .0722], dtype=np.float32))
         bake_chairs(near, far, 'zone%d' % zone); bake_chairs(far, near, 'zone%d' % zone)
+        if fine: fine.bake('zone%d' % zone)
     for obj in zones: obj.data.energy = 0
     for key, value in glows.items():
         next(n for n in bpy.data.materials[key].node_tree.nodes if n.type == 'EMISSION').inputs['Strength'].default_value = value
     packed = bpy.data.images.new('ScreenZones', size, size, alpha=False, float_buffer=True)
     rgba = np.ones((size, size, 4), dtype=np.float32); rgba[..., :3] = np.stack(channels, axis=-1)
     packed.pixels.foreach_set(rgba.ravel())
-    hall.LIGHT_SCALE = LIGHT_SCALE
+    hall.LIGHT_SCALE = SCREEN_LIGHT_SCALE
     hall.encode_light(packed, str(OUT / 'cinema_screen_light.jpg'))
+    hall.LIGHT_SCALE = LIGHT_SCALE
     print('FULL_SCREEN_ZONES_BAKED', flush=True)
 
 
@@ -323,7 +447,11 @@ def pack_chair_light(obj):
     uv[:, 1] = 1 - uv[:, 1]; layer.data.foreach_set('uv', uv.ravel())
     # Screen zones: TEXCOORD_2 = (left, centre), TEXCOORD_3 = (right, 0); Godot reads
     # both as CUSTOM0.xyzw. V is flipped by the exporter like TEXCOORD_1 above.
-    for name, pair in [('ScreenLC', (zones[0], zones[1])), ('ScreenR', (zones[2], np.zeros(count, dtype=np.float32)))]:
+    # The spare number says which chair of its run a vertex belongs to (cinema_lounge_seat.gdshader).
+    slot = np.zeros(count, dtype=np.float32)
+    if 'Slot' in mesh.attributes:
+        mesh.attributes['Slot'].data.foreach_get('value', slot); mesh.attributes.remove(mesh.attributes['Slot'])
+    for name, pair in [('ScreenLC', (zones[0], zones[1])), ('ScreenR', (zones[2], slot))]:
         layer = mesh.uv_layers.new(name=name)
         uv = np.stack([pair[0][indices], 1 - pair[1][indices]], axis=1).astype(np.float32)
         layer.data.foreach_set('uv', uv.ravel())
@@ -417,46 +545,69 @@ def export_glb(fixtures, image_quality=75):
         export_vertex_color='NAME', export_vertex_color_name='DualLight', export_cameras=False, export_lights=False, export_animations=False, export_yup=True)
 
 
+def triangle_count(obj):
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
+def install_detail(style, folder, destination):
+    """Normals and finish for the chairs within reach, at the colour map's full size."""
+    shutil.copyfile(folder / 'seat_normal.png', destination)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--samples', type=int, default=256)
     parser.add_argument('--atlas', type=int, default=4096)
+    parser.add_argument('--look', default='', help='Only render stills of the geometry into this folder')
+    parser.add_argument('--views', default='')
+    parser.add_argument('--install', action='store_true', help='Copy the model and finished light maps to the app')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     started = time.time(); OUT.mkdir(parents=True, exist_ok=True); SOURCE.mkdir(exist_ok=True)
     manifest_path = ROOT / 'app/godot/environments/grand_cinema/manifest.json'
     manifest = json.loads(manifest_path.read_text())
+    global SCREEN_LIGHT_SCALE
+    SCREEN_LIGHT_SCALE = manifest['screen_light_scale']
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene; hall.setup_cycles(args.samples)
     scene.cycles.max_bounces = 7; scene.cycles.diffuse_bounces = 5; scene.cycles.glossy_bounces = 2
     scene.cycles.seed = 23
     scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'None'
     scene.view_settings.exposure = 0; scene.view_settings.gamma = 1
-    chair_materials, hall_materials = setup_materials()
-    near_source = chair_source('SeatSource', 0, chair_materials)
-    albedo = bake_albedo(near_source)
-    bpy.data.objects.remove(near_source, do_unlink=True)
+    hall_materials = setup_materials()
+    maps = chair_maps('grand')
+    albedo = bake_albedo('grand', maps)
     h = hall.Hall(manifest); h.build()
+    # Hidden under their nosings the lamps left warm blots on the treads that looked like stains.
+    warm, strength, seen = hall.GLOWS['StepLed']
+    hall.GLOWS['StepLed'] = (tuple(.5 * c + .5 * .78 for c in warm), strength * .5, seen)
     architecture = h.hall.to_object(hall_materials)
     fixtures = h.fix.to_object({**{k: hall._emitter(k,c,e) for k,(c,e,_) in hall.GLOWS.items()},
                               **{k: hall._principled(k,c,1) for k,c in hall.FIXED.items()}})
     diffuser_clearances = verify_safety_diffusers(architecture, fixtures)
-    hall.SEAT_PITCH = manifest['design']['seat_pitch']
-    sets = []
-    for lod, suffix in [(0,'near'), (1,'far')]:
-        source = chair_source('SeatSource', lod, chair_materials)
-        end = chair_source('EndSource', lod, chair_materials, True)
-        sets.append(hall.build_seat_chunks(manifest, source, end, suffix))
-        bpy.data.objects.remove(source, do_unlink=True); bpy.data.objects.remove(end, do_unlink=True)
-    near, far = sets
-    add_lights(h); unwrap_hall(architecture)
+    (OUT / 'speakers.json').write_text(json.dumps(h.speakers, indent=2))
+    near, far = seat_sets(manifest, 'grand', albedo)
+    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
+    fine = near_chair.NearChair(sys.modules[__name__], hall, seats, manifest, 'grand', albedo, near, far)
+    add_lights(h)
+    if args.look:
+        half, last = h.platform, h.d['room_back']
+        seat = next(s for s in manifest['seats'] if s['id'] == manifest['default_seat'])['eye_position']
+        stand = lambda x, z, y: (x, y + 1.65, z)
+        views = [
+            ('seat', seat, (0, 11.9, -4), 85), ('down', seat, (0, seat[1] - 1.1, seat[2] - 1.5), 80),
+            ('left', seat, (-9, seat[1] - 1.5, seat[2] - 1), 80), ('behind', seat, (2, seat[1], seat[2] + 5), 85),
+            ('pit', stand(3, -2.6, 0), (2, 8, 14), 85), ('foyer', stand(15.2, -2.4, 0), (12.6, 2.6, 6), 80),
+            ('cross', stand(-10.4, 3.6, h.front_level), (3, 6, 9), 85), ('aisle', stand(12.4, 12, h.level(4) - .1), (12.6, 14.5, 26), 80),
+            ('aisle_down', stand(12.4, 25, h.level(11)), (13.4, 4, 4), 80), ('rear', stand(-12, 31, h.top), (4, 9, -4), 88),
+            ('wall', stand(6, 14.5, h.level(5)), (17, 11, 12), 75), ('front_row', (0, 4.92, 5.7), (0, 3, -4), 95)]
+        wanted = [v for v in args.views.split(',') if v]
+        look(args.look, h, near, far, [v for v in views if not wanted or v[0] in wanted])
+        return
+    unwrap_hall(architecture)
     for obj in far: obj.hide_render = True
     scene['dual_light_scale'] = LIGHT_SCALE
     scene['source_manifest_sha256'] = sha(manifest_path)
     bpy.context.preferences.filepaths.save_version = 0
-    # Only original texture inputs are required to reconstruct; bake targets are unlinked.
-    for material in chair_materials:
-        for node in list(material.node_tree.nodes):
-            if node.type == 'TEX_IMAGE' and node.image and node.image.name == 'SharedChairAlbedo': material.node_tree.nodes.remove(node)
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / 'study.blend'))
     bpy.ops.file.make_paths_relative(); bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / 'study.blend'))
     for mode in ['on', 'off']:
@@ -464,9 +615,13 @@ def main():
         for obj in near: obj.hide_render = False
         for obj in far: obj.hide_render = True
         bake_hall(architecture, args.atlas, mode)
-        bake_chairs(near, far, mode); bake_chairs(far, near, mode)
-    bake_screen_zones(architecture, near, far, args.atlas // 2)
+        bake_chairs(near, far, mode); bake_chairs(far, near, mode); fine.bake(mode)
+        if mode == 'on': fine.surroundings(OUT / 'cinema_surroundings.png')
+    bake_screen_zones(architecture, near, far, args.atlas // 2, fine)
+    drop_merged()
+    fine.export(OUT, fine.gains(coarse))
     # Shared base color; no second copy of geometry and no per-seat light textures.
+    install_detail('grand', maps, OUT / 'cinema_seat_detail.png')
     image = bpy.data.images.load(str(albedo), check_existing=False); image.pack()
     seat_material = hall.unlit_material('SeatDual', image=image, uv=seats.UV_NAME, color_attribute='DualLight')
     for obj in near+far:
@@ -496,10 +651,16 @@ def main():
         assert 'TEXCOORD_2' in primitive['attributes'] and 'TEXCOORD_3' in primitive['attributes'], 'Screen zone channels omitted'
     result = {'samples': args.samples, 'atlas': args.atlas, 'light_scale': LIGHT_SCALE, 'seconds':time.time()-started,
               'safety_diffusers': diffuser_clearances,
-              'manifest_sha256':sha(manifest_path), 'triangles':sum(seats.triangle_count(o) for o in [architecture,fixtures]+near+far),
+              'manifest_sha256':sha(manifest_path), 'triangles':sum(triangle_count(o) for o in [architecture,fixtures]+near+far),
               'chair_encoding':'COLOR_0.rgb=sqrt(on/8); TEXCOORD_1.rg,COLOR_0.a=sqrt(off/8); opaque custom shader',
               'lighting':'Independent Cycles direct+indirect solves; fixed screen and safety lights; warm house area lights on/off',
-              'files':{name: {'bytes':(OUT/name).stat().st_size,'sha256':sha(OUT/name)} for name in ['cinema.glb','cinema_light.jpg','cinema_light_off.jpg','cinema_screen_light.jpg']}}
+              'files':{name: {'bytes':(OUT/name).stat().st_size,'sha256':sha(OUT/name)} for name in ['cinema.glb','cinema_light.jpg','cinema_light_off.jpg','cinema_screen_light.jpg','cinema_seat_detail.png']}}
+    if args.install:
+        from light_atlas import install_light_maps, place
+        install_light_maps(OUT, manifest_path.parent)
+        import far_chairs
+        far_chairs.redraw(OUT / 'cinema.glb', 'grand')
+        for name in ['cinema.glb', 'cinema_seat_detail.png'] + near_chair.FILES: place(OUT / name, manifest_path.parent / name)
     (SOURCE/'build.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print('CINEMA_FULL_LIGHTING_OK',json.dumps(result),flush=True)
 

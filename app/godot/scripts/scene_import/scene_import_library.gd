@@ -109,6 +109,7 @@ func load_catalog() -> void:
 	var saved: Variant = parser.data.get("entries")
 	if not saved is Dictionary: return
 	catalog_loaded = true
+	var added_below := 1 if int(parser.data.get("version", 1)) < 2 else 0
 	for id in saved:
 		var entry: Variant = saved[id]
 		# Only names this library could have written, and only files that are still there.
@@ -125,7 +126,8 @@ func load_catalog() -> void:
 		if entry.get("backdrop") is String and not str(entry.backdrop).is_empty(): entries[str(id)]["backdrop"] = str(entry.backdrop).left(64)
 		if (entry.get("size") is float or entry.get("size") is int) and is_finite(entry.size) and not is_equal_approx(clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y), 1.0):
 			entries[str(id)]["size"] = clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y)
-			if entry.get("size_stop") is float or entry.get("size_stop") is int: entries[str(id)]["size_stop"] = clampi(int(entry.size_stop), 0, SIZE_STOPS.size() - 1)
+			if entry.get("size_stop") is float or entry.get("size_stop") is int: entries[str(id)]["size_stop"] = clampi(int(entry.size_stop) + added_below, 0, SIZE_STOPS.size() - 1)
+		if (entry.get("unit") is float or entry.get("unit") is int) and is_finite(entry.unit) and entry.unit > 0.0: entries[str(id)]["unit"] = float(entry.unit)
 		if entry.get("origin") is String and not str(entry.origin).is_empty(): entries[str(id)]["origin"] = str(entry.origin).left(64)
 		if _screen_valid(entry.get("screen")):
 			entries[str(id)]["screen"] = entry.screen
@@ -139,14 +141,17 @@ func entry(id: String) -> Variant:
 	var saved: Variant = entries.get(id, {}).get("entry")
 	return Transform3D(Basis(Vector3.UP, float(saved[3])), Vector3(saved[0], saved[1], saved[2])) if _entry_valid(saved) else null
 
-## How large the viewer shows a scene, as a share of the size it was modelled at: some arrive
-## with everything far too big or too small for a person standing in them. The size is a coarse
-## stop times a fine share; the stop is kept so the coarse row stays where the viewer left it.
-const SIZE_STOPS: Array[float] = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
-const SIZE_STOP_NAMES: Array[String] = ["1/20", "1/10", "1/5", "1/2", "×1", "×2", "×5", "×10", "×20"]
+## How large the viewer shows a scene, as a share of the size it was modelled at (what its file calls
+## a metre is checked as it is read, see scene_import_units.gd). The size is a coarse stop times a
+## fine share; the stop is kept so the coarse row stays where the viewer left it.
+const SIZE_STOPS: Array[float] = [0.01, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 100.0]
+const SIZE_STOP_NAMES: Array[String] = ["1/100", "1/20", "1/10", "1/5", "1/2", "×1", "×2", "×5", "×10", "×20", "×100"]
 const SIZE_FINE := Vector2(0.5, 2.0)
-const SIZE_RANGE := Vector2(0.025, 40.0)
-const ONE_STOP := 4
+const SIZE_RANGE := Vector2(0.005, 200.0)
+const ONE_STOP := 5
+## The row ended at 1/20 and ×20 in catalogues of version 1, and the sizes at these.
+const SIZE_RANGE_ONCE := Vector2(0.025, 40.0)
+const CATALOG_VERSION := 2
 
 func size(id: String) -> float:
 	return clampf(float(entries.get(id, {}).get("size", 1.0)), SIZE_RANGE.x, SIZE_RANGE.y)
@@ -185,6 +190,30 @@ func set_size(id: String, value: float, stop: int = -1) -> bool:
 	if save_catalog(): return true
 	entries[id] = previous
 	return false
+
+## A scene's file was read and `unit` is what one of its units turned out to be in metres. Places
+## and a size kept from before that was known are brought along, once. Returns how much larger the
+## numbers of its space are now; 1 when nothing changed.
+func take_unit(id: String, unit: float) -> float:
+	if not entries.has(id) or not is_finite(unit) or unit <= 0.0: return 1.0
+	var ratio := unit / float(entries[id].get("unit", 1.0))
+	if is_equal_approx(ratio, 1.0): return 1.0
+	var item: Dictionary = entries[id].duplicate(true)
+	item["unit"] = unit
+	for place in ["entry", "screen"]:
+		if item.has(place): for axis in 3: item[place][axis] = float(item[place][axis]) * ratio
+	if item.has("size"):
+		var before := float(item.size)
+		item.erase("size")
+		item.erase("size_stop")
+		var now := clampf(before / ratio, SIZE_RANGE.x, SIZE_RANGE.y)
+		# At the end of the row the viewer could go no further: that was not the size they wanted.
+		if before > SIZE_RANGE_ONCE.x * 1.01 and before < SIZE_RANGE_ONCE.y * 0.99 and not is_equal_approx(now, 1.0):
+			item["size"] = now
+			item["size_stop"] = nearest_stop(now)
+	entries[id] = item
+	save_catalog()
+	return ratio
 
 ## The panorama the viewer put behind a scene that has no sky of its own; empty for none.
 func backdrop(id: String) -> String:
@@ -251,7 +280,7 @@ func save_catalog() -> bool:
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"version": 1, "entries": catalog_entries()}))
+	file.store_string(JSON.stringify({"version": CATALOG_VERSION, "entries": catalog_entries()}))
 	file.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(partial), ProjectSettings.globalize_path(directory.path_join("library.json"))) == OK
 

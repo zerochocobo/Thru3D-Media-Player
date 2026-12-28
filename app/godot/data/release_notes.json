@@ -2,6 +2,348 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.13",
+      "date": "2026-12-28",
+      "title": {
+        "zh": "四座影厅焕新、环绕立体声与 16K 鱼眼图片",
+        "zh_Hant": "四座影廳翻新、環繞立體聲與 16K 魚眼圖片",
+        "en": "Four redesigned cinemas, virtual surround and 16K fisheye photos",
+        "ja": "4つのシアターを一新、バーチャルサラウンドと16K魚眼写真に対応",
+        "es": "Cuatro salas renovadas, sonido envolvente virtual y fotos de ojo de pez en 16K",
+        "ko": "영화관 4곳 개편, 가상 서라운드 및 16K 어안 사진",
+        "de": "Vier neu gestaltete Kinosäle, virtueller Raumklang und 16K-Fischaugenfotos"
+      },
+      "items": [
+        {
+          "id": "cinema-rebuild",
+          "text": {
+            "zh": "重建四座影厅，重新设计座椅、灯光和地毯。影院银幕在开播前后保留同样的幕布质感，录像厅的皮沙发、电视和桌面摆件也重新制作。",
+            "zh_Hant": "重新打造四座影廳，重新設計座椅、燈光與地毯。影院銀幕在播放前後保留相同的幕布質感，錄影廳的皮沙發、電視和桌面擺設也重新製作。",
+            "en": "All four theaters have new seating, lighting and carpets. Cinema screens keep the same fabric texture when playback starts. The VHS room has a redesigned leather armchair, TV and tabletop décor.",
+            "ja": "4つのシアターの座席、照明、カーペットを一新しました。上映が始まってもスクリーンの生地の質感が保たれます。ビデオ室の革張りソファ、テレビ、卓上の小物も作り直しました。",
+            "es": "Renovamos las butacas, la iluminación y las alfombras de las cuatro salas. Las pantallas conservan su textura de tela al empezar la película. También rediseñamos el sillón de cuero, el televisor y los objetos de la mesa de la Sala VHS.",
+            "ko": "영화관 4곳의 좌석, 조명과 카펫을 새롭게 꾸몄습니다. 상영이 시작되어도 스크린의 천 질감이 유지됩니다. 비디오방의 가죽 소파와 TV, 탁자 위 소품도 새로 만들었습니다.",
+            "de": "Alle vier Säle haben neue Sitze, Beleuchtung und Teppiche. Die Leinwände behalten beim Filmstart ihre Stoffstruktur. Im VHS-Raum wurden Ledersessel, Fernseher und Tischdekoration neu gestaltet."
+          }
+        },
+        {
+          "id": "cinema-sightline",
+          "text": {
+            "zh": "整体抬高座席。在巨幕厅默认座位上，平视就能看到银幕中央，无需仰头。座位号和已保存的选座保持不变。",
+            "zh_Hant": "整體抬高座席。在巨幕廳預設座位上，平視就能看到銀幕中央，無需抬頭。座位號碼與已儲存的座位選擇維持不變。",
+            "en": "Raised the seating so the center of the screen is near eye level from the default seat in the Grand hall. Seat numbers and saved seats are unchanged.",
+            "ja": "客席を高くし、「大型スクリーン」の初期座席から見上げずにスクリーン中央を見られるようにしました。座席番号と保存済みの座席は変わりません。",
+            "es": "Elevamos las butacas para que el centro de la pantalla quede casi a la altura de los ojos desde el asiento predeterminado de la Gran sala. Se conservan la numeración y los asientos guardados.",
+            "ko": "좌석 높이를 올려 대형관 기본 좌석에서 고개를 들지 않고도 스크린 중앙을 볼 수 있습니다. 좌석 번호와 저장한 좌석은 그대로 유지됩니다.",
+            "de": "Die Sitzreihen liegen jetzt höher. Vom Standardplatz im Großen Saal aus ist die Leinwandmitte fast auf Augenhöhe. Sitznummern und gespeicherte Plätze bleiben erhalten."
+          }
+        },
+        {
+          "id": "cinema-seat-detail",
+          "text": {
+            "zh": "调整落座位置，向后靠时更不容易穿进椅背。改善近处座椅的褶皱和反光，修复远处椅背、头枕随头部移动闪动、消失或露出后方墙面的问题。",
+            "zh_Hant": "調整入座位置，向後靠時較不容易穿入椅背。改善近處座椅的皺褶與反光，修正遠處椅背、頭枕隨頭部移動而閃動、消失或露出後方牆面的問題。",
+            "en": "Adjusted seating positions to give you more room to lean back. Nearby seats have more detailed folds and reflections. Fixed distant backrests and headrests flickering, disappearing or showing the wall behind them as you move.",
+            "ja": "背もたれに視点が入り込みにくいよう着席位置を調整し、近くの座席のしわや反射を改善しました。頭を動かすと遠くの背もたれやヘッドレストがちらついたり消えたり、壁が透けて見えたりする問題を修正しました。",
+            "es": "Ajustamos la posición del asiento para que puedas recostarte con más espacio y mejoramos los pliegues y reflejos de las butacas cercanas. Corregimos los parpadeos, desapariciones y transparencias de los respaldos y reposacabezas lejanos al mover la cabeza.",
+            "ko": "뒤로 기댈 때 시야가 등받이 안으로 들어가지 않도록 착석 위치를 조정하고 가까운 좌석의 주름과 반사를 개선했습니다. 머리를 움직이면 먼 좌석의 등받이와 머리 받침이 깜빡이거나 사라지고 벽이 비치던 문제를 해결했습니다.",
+            "de": "Die Sitzposition lässt mehr Platz zum Zurücklehnen. Nahe Sitze zeigen feinere Falten und Reflexionen. Entfernte Rücken- und Kopfstützen flackern oder verschwinden bei Kopfbewegungen nicht mehr und lassen die Wand dahinter nicht mehr durchscheinen."
+          }
+        },
+        {
+          "id": "headphone-surround",
+          "text": {
+            "zh": "新增「环绕立体声」，5.1、7.1 声道的声音从四周传来，默认开启。新增「跟随场景」，在影厅、小屋、阁楼、沙滩和演唱会里，声音从银幕和音箱的位置传来，普通立体声也有效。也可以选「只放立体声」。可设置全局默认值，也可在音频面板按影片记忆，音乐单独设置。窗口模式暂不支持。",
+            "zh_Hant": "新增「環繞立體聲」，5.1、7.1 聲道的聲音從四周傳來，預設開啟。新增「跟隨場景」，在影廳、小屋、閣樓、沙灘和演唱會裡，聲音從銀幕和音箱的位置傳來，普通立體聲也有效。也可以選「只放立體聲」。可設定全域預設值，也可在音訊面板依影片記住選擇，音樂另行設定。視窗模式暫不支援。",
+            "en": "Virtual surround, on by default, lets you hear 5.1 and 7.1 sound from all around you. Match the scene plays sound from the screen and speakers of the cinema, cabin, attic, beach or concert you are in, for plain stereo too. You can also choose Stereo only. Set a global preference, override it per video in the audio panel or choose separately for music. Unavailable in window mode.",
+            "ja": "サラウンド設定の「バーチャル」で5.1ch・7.1ch音声が周囲から聞こえます（初期設定でオン）。「シーンに合わせる」を選ぶと、シアター、山小屋、屋根裏、ビーチ、コンサートでスクリーンとスピーカーの位置から音が聞こえ、通常のステレオにも有効です。「ステレオのみ」も選べます。全体の設定に加え、音声パネルで動画ごとに変更できます。音楽は個別に設定できます。ウィンドウモードでは利用できません。",
+            "es": "La opción «Virtual» del sonido envolvente, activada de forma predeterminada, hace que el sonido 5.1 y 7.1 llegue de tu alrededor. Con «Según la escena», en los cines, la cabaña, el ático, la playa y el concierto el sonido sale de la pantalla y los altavoces, también en estéreo normal. También puedes elegir «Solo estéreo». Elige un ajuste global, cámbialo por vídeo en el panel de audio o configúralo aparte para la música. No está disponible en modo ventana.",
+            "ko": "‘가상 서라운드’로 5.1 및 7.1채널 소리가 사방에서 들립니다(기본으로 켜짐). ‘공간에 맞춤’을 선택하면 영화관, 오두막, 다락방, 해변, 콘서트에서 스크린과 스피커 위치에서 소리가 들리며 일반 스테레오에도 적용됩니다. ‘스테레오만’도 선택할 수 있습니다. 전체 기본값을 정하거나 오디오 패널에서 영상별로 변경할 수 있습니다. 음악은 별도로 설정하며 창 모드에서는 지원하지 않습니다.",
+            "de": "Mit der Raumklang-Einstellung „Virtuell“ kommt 5.1- und 7.1-Ton von allen Seiten (standardmäßig an). Mit „Nach Szene“ kommt der Ton in Kinos, Hütte, Dachboden, am Strand und beim Konzert von Leinwand und Lautsprechern, auch bei normalem Stereo. „Nur Stereo“ ist weiterhin wählbar. Du kannst die Vorgabe global, im Audiomenü pro Video und für Musik separat festlegen. Im Fenstermodus ist die Funktion nicht verfügbar."
+          }
+        },
+        {
+          "id": "concert-crowd",
+          "text": {
+            "zh": "改善「银河演唱会」近处观众的服装、动作和手部细节，握住荧光棒和放松手指时更自然。新增 8 种动物头套，共 17 种。",
+            "zh_Hant": "改善「銀河演唱會」近處觀眾的服裝、動作與手部細節，握住螢光棒和放鬆手指時更自然。新增 8 種動物頭套，共 17 種。",
+            "en": "Nearby fans in Galaxy Concert have more detailed outfits and more natural movements, from gripping glow sticks to relaxing their fingers. Eight new animal hoods bring the total to 17.",
+            "ja": "銀河コンサートで近くの観客の服装や動きを改善し、ペンライトを握る手や力を抜いた指をより自然にしました。動物のかぶり物を8種類追加し、全17種類になりました。",
+            "es": "En Concierto galáctico, el público cercano tiene ropa más detallada y movimientos más naturales al sujetar las barras luminosas y relajar los dedos. Añadimos 8 capuchas de animales, para un total de 17.",
+            "ko": "은하수 콘서트에서 가까운 관객의 의상과 동작을 다듬고 응원봉을 쥐거나 손가락을 펼 때 더 자연스럽게 보이도록 했습니다. 동물 탈 8종을 추가해 총 17종이 되었습니다.",
+            "de": "Beim Galaktischen Konzert sind Kleidung und Bewegungen der Fans in deiner Nähe detaillierter. Die Hände wirken beim Greifen der Leuchtstäbe und in Ruhe natürlicher. Mit 8 neuen Tierkapuzen gibt es jetzt 17 Varianten."
+          }
+        },
+        {
+          "id": "window-stereo",
+          "text": {
+            "zh": "Quest 和 PICO Space Pro 的窗口模式新增 MVC（MKV、逐行 TS／MTS）、逐帧交替 3D（FS3D）和每眼最高 1080p 的空间视频立体播放。PICO OS 5 的窗口仍为单眼平面显示。",
+            "zh_Hant": "Quest 和 PICO Space Pro 的視窗模式新增 MVC（MKV、循序掃描 TS／MTS）、逐幀交替 3D（FS3D）及每眼最高 1080p 的空間影片立體播放。PICO OS 5 的視窗仍為單眼平面顯示。",
+            "en": "Window mode on Quest and PICO Space Pro now plays MVC (MKV and progressive TS/MTS), frame-sequential 3D (FS3D) and spatial videos up to 1080p per eye in stereo. PICO OS 5 windows still show a single view in 2D.",
+            "ja": "QuestとPICO Space Proのウィンドウモードで、MVC（MKV、プログレッシブのTS／MTS）、フレーム順次方式の3D（FS3D）、片目あたり最大1080pの空間ビデオを立体再生できます。PICO OS 5のウィンドウは引き続き片目分の2D表示です。",
+            "es": "El modo ventana de Quest y PICO Space Pro reproduce en 3D vídeos MVC (MKV y TS/MTS progresivos), 3D secuencial (FS3D) y vídeos espaciales de hasta 1080p por ojo. En PICO OS 5 se sigue mostrando una sola vista en 2D.",
+            "ko": "Quest와 PICO Space Pro의 창 모드에서 MVC(MKV, 프로그레시브 TS/MTS), 프레임 순차 3D(FS3D), 한쪽 눈당 최대 1080p 공간 영상을 입체로 재생합니다. PICO OS 5의 창에서는 여전히 한쪽 눈의 화면만 2D로 표시합니다.",
+            "de": "Im Fenstermodus auf Quest und PICO Space Pro laufen MVC (MKV und progressive TS/MTS), sequenzielles 3D (FS3D) und räumliche Videos mit bis zu 1080p pro Auge in 3D. Unter PICO OS 5 zeigt das Fenster weiterhin nur eine Ansicht in 2D."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "window-handoff",
+          "text": {
+            "zh": "修复部分 3D 视频切换到窗口后画面被错误分成两半的问题。播放需要拼接的影石、大疆原片时不再显示窗口模式入口。",
+            "zh_Hant": "修正部分 3D 影片切換至視窗後畫面錯誤分成兩半的問題。播放需要拼接的 Insta360、DJI 原始影片時不再顯示視窗模式入口。",
+            "en": "Fixed some 3D videos splitting in half when switching to a window. The window option is hidden for Insta360 and DJI originals that require stitching.",
+            "ja": "ウィンドウに切り替えると一部の3D動画が二分割される問題を修正しました。合成が必要なInsta360とDJIの元動画ではウィンドウモードを非表示にします。",
+            "es": "Corregimos la división incorrecta de algunos vídeos 3D al pasar a una ventana. La opción se oculta para originales de Insta360 y DJI que requieren unión de imágenes.",
+            "ko": "창으로 전환할 때 일부 3D 영상이 두 쪽으로 나뉘던 문제를 해결했습니다. 스티칭이 필요한 Insta360 및 DJI 원본에서는 창 모드가 표시되지 않습니다.",
+            "de": "Beim Wechsel in ein Fenster werden einige 3D-Videos nicht mehr fälschlich geteilt. Für Originalaufnahmen von Insta360 und DJI, die zusammengefügt werden müssen, wird der Fenstermodus ausgeblendet."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "window-buffer",
+          "text": {
+            "zh": "窗口播放会根据可用内存调整网络缓冲，并向解码器提供影片帧率。改善 Android 10 头显在线播放 1080p 及以下老式 AVI 和 MPEG-4 MKV 的兼容性。",
+            "zh_Hant": "視窗播放會依可用記憶體調整網路緩衝，並向解碼器提供影片影格率。改善 Android 10 頭戴裝置線上播放 1080p 以下（含）的舊版 AVI 和 MPEG-4 MKV 的相容性。",
+            "en": "Window mode adjusts network buffering to available memory and passes the video frame rate to the decoder. Improved streaming of older AVI and MPEG-4 MKV files up to 1080p on Android 10 headsets.",
+            "ja": "ウィンドウモードでは空きメモリに合わせてネットワークバッファを調整し、動画のフレームレートをデコーダーに通知します。Android 10搭載機で1080p以下の古いAVIやMPEG-4 MKVのストリーミング互換性を改善しました。",
+            "es": "El modo ventana adapta el búfer de red a la memoria disponible e indica al decodificador la frecuencia de fotogramas. Mejoramos la reproducción en red de archivos AVI antiguos y MKV con MPEG-4 de hasta 1080p en visores con Android 10.",
+            "ko": "창 모드에서 여유 메모리에 따라 네트워크 버퍼를 조절하고 영상 프레임 속도를 디코더에 전달합니다. Android 10 헤드셋에서 1080p 이하의 구형 AVI 및 MPEG-4 MKV 파일 스트리밍 호환성을 개선했습니다.",
+            "de": "Im Fenstermodus richtet sich der Netzwerkpuffer nach dem freien Speicher und der Decoder erhält die Bildrate des Videos. Auf Android-10-Headsets wurde das Streaming älterer AVI- und MPEG-4-MKV-Dateien bis 1080p verbessert."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "photo-fisheye-16k",
+          "text": {
+            "zh": "鱼眼图片最高支持 16K。先显示预览，停留片刻后自动换成原图。内存或存储空间不足时保留预览。",
+            "zh_Hant": "魚眼圖片最高支援 16K。先顯示預覽，停留片刻後自動換成原圖。記憶體或儲存空間不足時保留預覽。",
+            "en": "View fisheye photos at up to 16K. A preview appears first, and full detail loads when you keep the photo open. The preview stays if memory or storage is low.",
+            "ja": "魚眼画像を最大16Kで表示できます。しばらく表示するとプレビューから原寸に切り替わります。メモリーや空き容量が不足するとプレビューのままです。",
+            "es": "Fotos de ojo de pez hasta 16K. Primero aparece una vista previa y, si dejas la foto abierta, se cargan todos los detalles. Si falta memoria o espacio, se mantiene la vista previa.",
+            "ko": "어안 사진을 최대 16K로 볼 수 있습니다. 미리보기가 먼저 표시되고, 사진을 열어 두면 원본을 불러옵니다. 메모리나 저장 공간이 부족하면 미리보기를 유지합니다.",
+            "de": "Fischaugen-Fotos werden mit bis zu 16K angezeigt. Zuerst erscheint eine Vorschau. Lass das Foto geöffnet, um alle Details zu laden. Bei zu wenig Arbeitsspeicher oder Speicherplatz bleibt die Vorschau sichtbar."
+          }
+        },
+        {
+          "id": "photo-large-png",
+          "text": {
+            "zh": "改善大尺寸 PNG 图片加载，占用内存更少，360° 全景图更快显示细节，并减少同一张图每次打开清晰度不同的情况。",
+            "zh_Hant": "改善大尺寸 PNG 圖片載入，占用記憶體更少，360° 全景圖更快顯示細節，並減少同一張圖每次開啟清晰度不同的情況。",
+            "en": "Large PNG photos now load with less memory, and 360° panoramas show fine detail sooner. The same photo is also less likely to open at a different resolution each time.",
+            "ja": "大きなPNG画像の読み込みを改善しました。メモリー使用量を抑え、360°パノラマの細部をより早く表示します。同じ画像を開くたびに解像度が変わる現象も起こりにくくなりました。",
+            "es": "Las fotos PNG grandes se cargan con menos memoria y los panoramas de 360° muestran antes los detalles. También es menos probable que la misma foto se abra con una resolución distinta cada vez.",
+            "ko": "큰 PNG 사진을 불러올 때 메모리를 덜 사용하고, 360° 파노라마의 세부를 더 빨리 표시합니다. 같은 사진을 열 때마다 해상도가 달라지는 현상도 줄었습니다.",
+            "de": "Große PNG-Fotos werden mit weniger Arbeitsspeicher geladen, und 360°-Panoramen zeigen feine Details früher. Dasselbe Foto wird zudem seltener mit wechselnder Auflösung geöffnet."
+          }
+        },
+        {
+          "id": "comic-tap-turn",
+          "text": {
+            "zh": "看漫画、杂志和 PDF 时，点页面左侧或右侧即可翻页，点中间呼出控制条。普通图片默认仍是点击呼出控制条，可在「调整 → 图片浏览」打开「点两侧换图」。",
+            "zh_Hant": "看漫畫、雜誌和 PDF 時，點頁面左側或右側即可翻頁，點中間顯示控制列。一般圖片預設仍是點擊顯示控制列，可在「調整 → 圖片瀏覽」開啟「點兩側換圖」。",
+            "en": "Turn pages in comics, magazines and PDFs by tapping the left or right side. Tap the middle to show the controls. Ordinary photos still show the controls by default. To switch them the same way, turn on “Tap photo sides to switch” in Adjust image → Photo browsing.",
+            "ja": "漫画、雑誌、PDFは、ページの左側か右側をタップするとめくれます。中央をタップすると操作バーが表示されます。通常の画像は、これまでどおりタップで操作バーが表示されます。「画像調整 → 画像の閲覧」で「画像の左右タップで切り替え」をオンにすると、同じ操作で切り替えられます。",
+            "es": "En cómics, revistas y PDF, toca el lado izquierdo o derecho para pasar la página y el centro para ver los controles. Las fotos normales siguen mostrando los controles al tocarlas. Para cambiarlas igual, activa «Tocar los lados para cambiar» en Ajustar imagen → Ver fotos.",
+            "ko": "만화, 잡지, PDF에서 페이지의 왼쪽이나 오른쪽을 탭해 넘길 수 있습니다. 가운데를 탭하면 컨트롤이 표시됩니다. 일반 사진은 기본적으로 탭하면 컨트롤이 표시되며, \"이미지 조정 → 사진 탐색\"에서 \"양옆을 탭해 사진 넘기기\"를 켜면 같은 방식으로 넘길 수 있습니다.",
+            "de": "In Comics, Magazinen und PDFs blätterst du durch Tippen auf die linke oder rechte Seite. Ein Tipp in die Mitte zeigt die Leiste. Bei normalen Fotos zeigt Tippen weiterhin die Leiste. Zum Wechseln per Tippen aktiviere „Seitlich tippen zum Wechseln“ unter „Bild anpassen → Fotos durchblättern“."
+          }
+        },
+        {
+          "id": "comic-right-to-left",
+          "text": {
+            "zh": "阅读方向选「右至左」后，点击、捏合横滑、摇杆、翻页按钮和换页动画的方向保持一致，压缩包漫画和 PDF 的单页也会跟随。自定义的翻页摇杆保持原设置。",
+            "zh_Hant": "閱讀方向選「右至左」後，點擊、捏合橫滑、搖桿、翻頁按鈕和換頁動畫的方向保持一致，壓縮檔漫畫和 PDF 的單頁也會跟隨。自訂的翻頁搖桿保持原設定。",
+            "en": "With “Right to left” reading order, tapping, pinch swipes, the stick, page buttons and the page animation now all follow the same direction, including single pages of archived comics and PDFs. Custom stick assignments for turning pages stay as you set them.",
+            "ja": "読む方向を「右から左」にすると、タップ、ピンチでの横スワイプ、スティック、ページ送りボタン、切り替えアニメーションの向きがそろうようになりました。圧縮ファイルの漫画とPDFの単ページ表示も同じ向きになります。ページ送りに割り当て直したスティック操作は変わりません。",
+            "es": "Con la lectura «De derecha a izquierda», los toques, el deslizamiento con pellizco, el joystick, los botones de página y la animación siguen ahora la misma dirección, también en las páginas sueltas de cómics comprimidos y PDF. Si personalizaste el joystick para pasar páginas, se mantiene tu ajuste.",
+            "ko": "읽기 방향을 \"오른쪽→왼쪽\"으로 선택하면 탭, 핀치 스와이프, 스틱, 페이지 버튼, 넘김 애니메이션이 모두 같은 방향을 따릅니다. 압축 파일 만화와 PDF의 한 쪽 보기에도 적용됩니다. 직접 지정한 페이지 넘김 스틱 설정은 그대로 유지됩니다.",
+            "de": "Bei der Leserichtung „Rechts nach links“ folgen Tippen, Wischen per Pinch, Stick, Blättertasten und Animation jetzt derselben Richtung, auch bei Einzelseiten aus Comic-Archiven und PDFs. Eine selbst gewählte Stick-Belegung zum Blättern bleibt unverändert."
+          }
+        },
+        {
+          "id": "matting-lite-update",
+          "text": {
+            "zh": "更新 AI 透视的轻量人像抠图模型，保留标准模型供切换。",
+            "zh_Hant": "更新 AI 透視的輕量人像摳圖模型，保留標準模型供切換。",
+            "en": "Updated the lightweight person segmentation models for AI passthrough. You can still switch to the standard model.",
+            "ja": "AI 透過の軽量な人物切り抜きモデルを更新しました。引き続き標準モデルにも切り替えられます。",
+            "es": "Actualizamos los modelos ligeros de recorte de personas para Passthrough con IA. Puedes seguir usando el modelo estándar.",
+            "ko": "AI 패스스루의 경량 인물 분리 모델을 업데이트했습니다. 기존 표준 모델도 계속 선택할 수 있습니다.",
+            "de": "Die leichten Modelle zur Personenfreistellung für KI-Passthrough wurden aktualisiert. Das Standardmodell steht weiterhin zur Auswahl."
+          }
+        },
+        {
+          "id": "passthrough-output-size",
+          "text": {
+            "zh": "第一代 XR2 头显在透视不使用合成层时，按「输出分辨率」渲染。「自动」最高为 4096 像素宽，可选「原尺寸」保留原片分辨率。",
+            "zh_Hant": "第一代 XR2 頭戴裝置在透視未使用合成層時，依「輸出解析度」算繪。「自動」最高為 4096 像素寬，可選「原始」保留原始解析度。",
+            "en": "On XR2 Gen 1 headsets, passthrough without composition layers now follows the output resolution setting. Auto caps the width at 4096 pixels. Choose original size to keep the source resolution.",
+            "ja": "初代XR2搭載機で合成レイヤーを使わずにパススルーを表示する場合、出力解像度の設定が反映されます。自動では横幅が最大4096ピクセルになり、元のサイズを選ぶと元動画の解像度を維持できます。",
+            "es": "En visores XR2 de primera generación, el passthrough sin capas de composición respeta la resolución de salida. El modo automático limita el ancho a 4096 píxeles. Elige el tamaño original para conservar la resolución del vídeo.",
+            "ko": "XR2 1세대 기기에서 합성 레이어를 사용하지 않는 패스스루는 출력 해상도 설정을 따릅니다. 자동 설정은 가로 최대 4096픽셀이며 원본 크기를 선택하면 영상 해상도를 유지합니다.",
+            "de": "Auf XR2-Headsets der ersten Generation richtet sich Passthrough ohne Kompositionsebenen nach der Ausgabeauflösung. Die Automatik begrenzt die Breite auf 4096 Pixel. Mit der Originalgröße bleibt die Quellauflösung erhalten."
+          }
+        },
+        {
+          "id": "upscale-status",
+          "text": {
+            "zh": "画质模式放大画面时，播放栏会在分辨率后写明「超级分辨率」或「Anime4K」。头显跟不上、超级分辨率自动停止时，画面左上角会提示 3 秒。",
+            "zh_Hant": "畫質模式放大畫面時，播放列會在解析度後標明「超級解析度」或「Anime4K」。頭顯跟不上、超級解析度自動停止時，畫面左上角會提示 3 秒。",
+            "en": "When Picture quality mode enlarges a video, the playback bar now shows “Super resolution” or “Anime4K” after the resolution. If super resolution stops because the headset can't keep up, a notice appears at the top left for 3 seconds.",
+            "ja": "画質モードで映像を拡大しているとき、再生バーの解像度の後に「超解像」または「Anime4K」と表示します。ヘッドセットの処理が追いつかず超解像が自動停止した場合は、画面左上に3秒間お知らせが出ます。",
+            "es": "Cuando el modo de calidad de imagen amplía un video, la barra de reproducción indica «Superresolución» o «Anime4K» después de la resolución. Si la superresolución se detiene porque el visor no da abasto, aparece un aviso arriba a la izquierda durante 3 segundos.",
+            "ko": "화질 모드에서 화면을 확대하면 재생 바의 해상도 뒤에 \"초해상도\" 또는 \"Anime4K\"가 표시됩니다. 헤드셋 성능이 부족해 초해상도가 자동으로 중지되면 왼쪽 위에 3초 동안 알림이 나타납니다.",
+            "de": "Wenn der Bildqualitätsmodus ein Video vergrößert, zeigt die Wiedergabeleiste hinter der Auflösung „Super Resolution“ oder „Anime4K“ an. Stoppt Super Resolution, weil das Headset nicht mithält, erscheint oben links 3 Sekunden lang ein Hinweis."
+          }
+        },
+        {
+          "id": "bitmap-subtitle-trim",
+          "text": {
+            "zh": "修复去除画面黑边后，蓝光 PGS、DVD 等图片字幕被压扁或变窄的问题。",
+            "zh_Hant": "修正移除畫面黑邊後，藍光 PGS、DVD 等圖像字幕被壓扁或變窄的問題。",
+            "en": "Fixed Blu-ray PGS and DVD bitmap subtitles appearing squashed or too narrow after cropping black bars.",
+            "ja": "黒帯を取り除くと、ブルーレイのPGSやDVDなどの画像字幕が縦や横につぶれる問題を修正しました。",
+            "es": "Corregimos la deformación de subtítulos de imagen, como los PGS de Blu-ray y los de DVD, al recortar las franjas negras.",
+            "ko": "검은 여백을 제거하면 블루레이 PGS나 DVD 등의 이미지 자막이 위아래 또는 좌우로 눌리던 문제를 해결했습니다.",
+            "de": "Beim Entfernen schwarzer Balken werden Bilduntertitel wie Blu-ray-PGS und DVD-Untertitel nicht mehr in der Höhe oder Breite gestaucht."
+          }
+        },
+        {
+          "id": "emby-delete-scope",
+          "text": {
+            "zh": "Emby 支持删除独立文件夹中的影片和 .strm 条目。确认前会列出要删除的文件或文件夹。若可能连带删除其他影片或无法核实范围，播放器会阻止删除并说明原因。",
+            "zh_Hant": "Emby 支援刪除獨立資料夾中的影片和 .strm 項目。確認前會列出要刪除的檔案或資料夾。若可能連帶刪除其他影片或無法確認範圍，播放器會阻止刪除並說明原因。",
+            "en": "You can now delete Emby movies in their own folders and .strm entries. Review the files or folders before confirming. If another title could be deleted or the list can’t be verified, the player blocks deletion and explains why.",
+            "ja": "Embyで専用フォルダーに入った映画や.strm項目を削除できます。確認前に対象のファイルやフォルダーを表示します。他の作品も消える可能性がある場合や範囲を確認できない場合は、削除を中止して理由を表示します。",
+            "es": "Ahora puedes eliminar películas de Emby con carpeta propia y entradas .strm. Revisa los archivos o carpetas antes de confirmar. Si podría borrarse otro título o no se puede verificar la lista, el reproductor bloquea la eliminación y explica el motivo.",
+            "ko": "Emby에서 개별 폴더에 있는 영화와 .strm 항목을 삭제할 수 있습니다. 확인 전에 삭제할 파일이나 폴더가 표시됩니다. 다른 작품까지 삭제될 수 있거나 범위를 확인할 수 없으면 삭제를 차단하고 이유를 알려 줍니다.",
+            "de": "In Emby kannst du jetzt Filme in eigenen Ordnern und .strm-Einträge löschen. Vor der Bestätigung siehst du die betroffenen Dateien oder Ordner. Könnte ein weiterer Titel betroffen sein oder lässt sich die Liste nicht prüfen, wird der Vorgang mit einer Erklärung abgebrochen."
+          }
+        },
+        {
+          "id": "115-long-folder",
+          "text": {
+            "zh": "修复 115 网盘里文件较多的文件夹中，部分影片打不开的问题。",
+            "zh_Hant": "修正 115 網盤裡檔案較多的資料夾中，部分影片無法開啟的問題。",
+            "en": "Fixed some videos failing to open from folders with many files on 115 Cloud Drive.",
+            "ja": "115クラウドドライブで、ファイル数の多いフォルダーにある動画が開けないことがある問題を修正しました。",
+            "es": "Corregido: en 115, algunos videos no se abrían desde carpetas con muchos archivos.",
+            "ko": "115 클라우드에서 파일이 많은 폴더에 있는 일부 동영상이 열리지 않던 문제를 수정했습니다.",
+            "de": "Behoben: Auf 115 ließen sich einige Videos aus Ordnern mit vielen Dateien nicht öffnen."
+          }
+        },
+        {
+          "id": "cloud-link-renewal",
+          "text": {
+            "zh": "改善夸克网盘播放一段时间后快进或跳转时中断的问题。网盘暂时无法提供新播放地址时，播放器会尝试继续使用原地址。",
+            "zh_Hant": "改善夸克網盤播放一段時間後快轉或跳轉時中斷的問題。雲端硬碟暫時無法提供新播放位址時，播放器會嘗試繼續使用原位址。",
+            "en": "Reduced playback interruptions when seeking in Quark videos. If a cloud drive can’t refresh a playback link, the player tries to keep using the previous link.",
+            "ja": "Quarkで再生中にシークすると再生が止まる問題を軽減しました。クラウドから新しい再生URLを取得できない場合は、以前のURLで再生を続けます。",
+            "es": "Redujimos las interrupciones al saltar a otro punto de un vídeo de Quark. Si el servicio en la nube no puede renovar el enlace de reproducción, el reproductor intenta seguir usando el anterior.",
+            "ko": "Quark에서 영상을 재생하다가 다른 구간으로 이동할 때 재생이 중단되는 현상을 줄였습니다. 클라우드에서 새 재생 주소를 받지 못하면 기존 주소로 계속 재생을 시도합니다.",
+            "de": "Beim Springen in Quark-Videos kommt es seltener zu Unterbrechungen. Liefert ein Cloud-Dienst keinen neuen Wiedergabelink, versucht der Player, den bisherigen weiterzuverwenden."
+          }
+        },
+        {
+          "id": "firefox-extension-install",
+          "text": {
+            "zh": "在内置浏览器中点击 Firefox 官方扩展商店的 .xpi 链接，可直接确认安装。从其他网站下载的 .xpi 仍保存为文件。",
+            "zh_Hant": "在內建瀏覽器中點選 Firefox 官方擴充套件商店的 .xpi 連結，即可直接確認安裝。其他網站的 .xpi 仍會儲存為檔案。",
+            "en": "Selecting an .xpi link in the official Firefox Add-ons store now opens the installation prompt in the built-in browser. Other sites’ .xpi files are still saved as downloads.",
+            "ja": "内蔵ブラウザーでFirefox公式アドオンサイトの.xpiリンクを選ぶと、インストールの確認画面が開きます。他のサイトの.xpiは引き続きファイルとして保存されます。",
+            "es": "Al abrir un enlace .xpi de la tienda oficial de complementos de Firefox en el navegador integrado, se te pide confirmar la instalación. Los archivos .xpi de otros sitios se siguen descargando.",
+            "ko": "내장 브라우저에서 Firefox 공식 부가 기능 스토어의 .xpi 링크를 선택하면 설치 확인 창이 열립니다. 다른 사이트의 .xpi는 파일로 저장됩니다.",
+            "de": "Bei .xpi-Links aus dem offiziellen Firefox-Add-on-Store fragt der integrierte Browser direkt nach der Installation. Von anderen Websites werden .xpi-Dateien weiterhin heruntergeladen."
+          }
+        },
+        {
+          "id": "empty-file-start",
+          "text": {
+            "zh": "文件开头为空时，播放器会提示下载或上传可能不完整，并建议重新传输。",
+            "zh_Hant": "檔案開頭為空時，播放器會提示下載或上傳可能不完整，並建議重新傳輸。",
+            "en": "If the start of a file is empty, the player warns that the download or upload may be incomplete and suggests trying again.",
+            "ja": "ファイルの先頭が空の場合、ダウンロードやアップロードが完了していない可能性を知らせ、再試行を案内します。",
+            "es": "Si el inicio de un archivo está vacío, el reproductor avisa de que la descarga o subida podría estar incompleta y recomienda repetirla.",
+            "ko": "파일 앞부분이 비어 있으면 다운로드나 업로드가 완료되지 않았을 수 있음을 알리고 다시 시도하도록 안내합니다.",
+            "de": "Ist der Dateianfang leer, weist der Player auf einen möglicherweise unvollständigen Download oder Upload hin und empfiehlt, die Übertragung zu wiederholen."
+          }
+        },
+        {
+          "id": "scene-colors",
+          "text": {
+            "zh": "修复部分第三方场景再次打开时，墙面或整个场景变白、丢失原有颜色的问题。",
+            "zh_Hant": "修正部分第三方場景再次開啟時，牆面或整個場景變白、失去原有顏色的問題。",
+            "en": "Fixed walls or entire scenes turning white when reopening some imported scenes.",
+            "ja": "一部の外部シーンを開き直すと、壁やシーン全体が白くなる問題を修正しました。",
+            "es": "Corregimos un problema que hacía que las paredes o toda la escena se volvieran blancas al volver a abrir algunas escenas importadas.",
+            "ko": "일부 외부 장면을 다시 열면 벽이나 장면 전체가 하얗게 변하던 문제를 해결했습니다.",
+            "de": "Beim erneuten Öffnen einiger importierter Szenen wurden Wände oder die gesamte Szene weiß. Die Farben bleiben jetzt erhalten."
+          }
+        },
+        {
+          "id": "scene-geometry",
+          "text": {
+            "zh": "导入复杂场景时优先简化和合并模型，减少家具、墙面等物体缺失的情况。",
+            "zh_Hant": "匯入複雜場景時優先簡化與合併模型，減少家具、牆面等物件缺失的情況。",
+            "en": "Complex scene imports now simplify and merge models first, so fewer objects such as walls and furniture go missing.",
+            "ja": "複雑なシーンを読み込む際はモデルの簡略化と結合を優先し、家具や壁などが欠けにくくなりました。",
+            "es": "Al importar escenas complejas, primero se simplifican y combinan los modelos para conservar más elementos, como muebles y paredes.",
+            "ko": "복잡한 장면을 가져올 때 모델을 먼저 단순화하고 병합해 가구나 벽 등이 누락되는 경우를 줄였습니다.",
+            "de": "Beim Import komplexer Szenen werden Modelle zuerst vereinfacht und zusammengefasst. So bleiben mehr Wände, Möbel und andere Objekte erhalten."
+          }
+        },
+        {
+          "id": "scene-scale",
+          "text": {
+            "zh": "自动识别并换算第三方场景的尺寸，减少导入后过大或过小的问题。手动缩放范围从 1/20–20 倍扩大到 1/100–100 倍。",
+            "zh_Hant": "自動辨識並換算第三方場景的尺寸，減少匯入後過大或過小的問題。手動縮放範圍從 1/20–20 倍擴大至 1/100–100 倍。",
+            "en": "Imported scenes now scale automatically to reduce size mismatches. The manual scale range has expanded from 0.05–20× to 0.01–100×.",
+            "ja": "外部シーンの縮尺を自動調整し、読み込み後に大きすぎたり小さすぎたりする問題を軽減しました。手動調整の範囲も0.05～20倍から0.01～100倍に広げました。",
+            "es": "Las escenas importadas ajustan su escala automáticamente para evitar tamaños desproporcionados. El ajuste manual pasa de 0,05–20× a 0,01–100×.",
+            "ko": "가져온 장면이 너무 크거나 작지 않도록 크기를 자동 조정합니다. 수동 조절 범위도 0.05~20배에서 0.01~100배로 넓혔습니다.",
+            "de": "Importierte Szenen werden automatisch skaliert, damit sie besser zu den tatsächlichen Größenverhältnissen passen. Der manuelle Bereich wurde von 0,05–20× auf 0,01–100× erweitert."
+          }
+        },
+        {
+          "id": "360-wrap-dark-line",
+          "text": {
+            "zh": "修复通过合成层显示 360° 视频和全景图片时，正后方可能出现细黑缝的问题。",
+            "zh_Hant": "修正透過合成層顯示 360° 影片和全景圖片時，正後方可能出現細黑縫的問題。",
+            "en": "Fixed a thin dark seam that could appear directly behind the viewer in 360° videos and panoramic photos displayed through composition layers.",
+            "ja": "合成レイヤーで表示する360°動画やパノラマ写真で、視聴者の真後ろに細い黒い継ぎ目が出ることがある問題を修正しました。",
+            "es": "Corregimos una fina línea oscura que podía aparecer justo detrás del usuario en videos de 360° y fotos panorámicas mostrados mediante capas de composición.",
+            "ko": "합성 레이어로 표시하는 360° 동영상과 파노라마 사진에서 시청자 바로 뒤에 가느다란 검은 이음새가 나타날 수 있는 문제를 수정했습니다.",
+            "de": "Eine dünne dunkle Naht, die bei über Kompositionsebenen angezeigten 360°-Videos und Panoramafotos direkt hinter dem Betrachter erscheinen konnte, wurde behoben."
+          }
+        },
+        {
+          "id": "qiyu-startup",
+          "text": {
+            "zh": "修复奇遇头显自 0.20.11 起可能无法显示网页、网盘登录页和电脑串流画面，以及部分机型透视黑屏的问题。",
+            "zh_Hant": "修正奇遇頭戴裝置自 0.20.11 起可能無法顯示網頁、雲端硬碟登入頁和電腦串流畫面，以及部分機型透視黑畫面的問題。",
+            "en": "Fixed a QIYU startup issue introduced in 0.20.11 that could leave websites, cloud sign-in pages and PC streams blank or cause a black passthrough view on some models.",
+            "ja": "0.20.11以降、QIYUでウェブページ、クラウドのログイン画面、PCストリーミングが表示されず、一部の機種でパススルーが真っ暗になることがある問題を修正しました。",
+            "es": "Corregimos un problema de QIYU introducido en 0.20.11 que podía dejar en blanco las páginas web, el inicio de sesión en la nube y la transmisión del PC, o en negro la vista del entorno en algunos modelos.",
+            "ko": "0.20.11부터 QIYU에서 웹페이지, 클라우드 로그인 화면과 PC 스트리밍이 보이지 않거나 일부 기기의 패스스루 화면이 검게 나오던 문제를 해결했습니다.",
+            "de": "Ein seit 0.20.11 bestehendes Startproblem auf QIYU wurde behoben. Webseiten, Cloud-Anmeldungen und PC-Streams konnten leer bleiben und auf manchen Modellen blieb die Durchsicht schwarz."
+          },
+          "scope": [
+            "qiyu"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.20.12.1",
       "date": "2026-12-27",
       "title": {

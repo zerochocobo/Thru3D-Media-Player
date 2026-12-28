@@ -599,6 +599,11 @@ func _run() -> void:
 	check(damaged.decode_errors == {"video_hardware": 0, "video_software": 41, "audio": 12}, "Only the three counts are kept: " + str(damaged.decode_errors))
 	check(damaged.reason == "output_timeout", "The report keeps the observed reason")
 	check(Errors.message(damaged) == Errors.REASONS.media_damaged, "Undecodable data is named: " + Errors.message(damaged))
+	# 2FUXQT54 (a 115 answer the core could not use) and EJDEV6NH (a file of the right size and nothing in it).
+	for reason in ["cloud_answer_unusable", "media_blank"]:
+		var named := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": reason, "stage": "parsing", "mpv_code": -17})
+		check(Errors.message(named) == Errors.REASONS[reason] and Errors.report_category(named) == "files_network", "Its own message: " + reason)
+		for locale in I18n.translated_ids(): check(I18n.translations[locale].has(Errors.REASONS[reason]), "Translated: %s %s" % [reason, locale])
 	var incomplete := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "media_incomplete", "stage": "parsing", "mpv_code": -17})
 	check(Errors.message(incomplete) == Errors.REASONS.media_incomplete, "An MP4 without its index is named incomplete: " + Errors.message(incomplete))
 	check(Errors.report_category(incomplete) == Errors.report_category({"reason": "disc_incomplete"}), "An incomplete file is filed with reaching the media")

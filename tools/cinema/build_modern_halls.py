@@ -29,94 +29,15 @@ sys.path.insert(0, str(HERE))
 import build_full_lighting as full
 import build_hall as hall
 import build_sample as study
-import seat_model as seats
+import lounge_seat as seats
+import near_chair
 from modern_glb import install_model
-from light_atlas import install_light_maps
+from light_atlas import install_light_maps, place
 import speaker_grille
 
 ROOT = HERE.parents[1]
 OUTPUT = ROOT / 'build' / 'modern-cinema'
 ENVIRONMENTS = ROOT / 'app' / 'godot' / 'environments'
-
-
-def finish(material, rgb):
-    """Dye the original scan using its luminance and preserve seams and stitching."""
-    tree = material.node_tree
-    socket = tree.nodes['Principled BSDF'].inputs['Base Color']
-    luminance = tree.nodes.new('ShaderNodeRGBToBW')
-    tree.links.new(socket.links[0].from_socket, luminance.inputs[0])
-    dye = tree.nodes.new('ShaderNodeVectorMath')
-    dye.operation = 'SCALE'
-    dye.inputs[0].default_value = rgb
-    tree.links.new(luminance.outputs[0], dye.inputs[3])
-    tree.links.new(dye.outputs[0], socket)
-
-
-def upholstery(zone, dye):
-    """Bake the grain, piping and broad reflected ceiling into the shared atlas."""
-    material = study.scan('leather', 0.46)
-    if zone == seats.FABRIC:
-        full.tailored(material)
-    finish(material, dye)
-    tree = material.node_tree
-    socket = tree.nodes['Principled BSDF'].inputs['Base Color']
-    colour = socket.links[0].from_socket
-    pos = tree.nodes.new('ShaderNodeSeparateXYZ')
-    tree.links.new(tree.nodes.new('ShaderNodeTexCoord').outputs['Object'], pos.inputs[0])
-    z = pos.outputs['Z']
-    if zone == seats.PAD:
-        # Rolled welt below the top of the leather-wrapped console.
-        z_seam, z_roll = 0.646, 0.655
-    else:
-        z_seam = 0.852 + seats.HEADREST_LIFT
-        z_roll = z_seam + 0.007
-        # Soft highlights on the rolled shoulders. This stays proportional to
-        # the same house and film lighting, including a completely black frame.
-        normal = tree.nodes.new('ShaderNodeSeparateXYZ')
-        tree.links.new(tree.nodes.new('ShaderNodeNewGeometry').outputs['Normal'], normal.inputs[0])
-        bevel = seats._band(tree, normal.outputs['Z'], 0.62, 0.04, 0.43)
-        colour = seats._mix(tree, bevel, colour, seats._scale_col(tree, colour, 2.4))
-    for centre, factor in [(z_seam, 0.36), (z_roll, 1.85)]:
-        line = seats._band(tree, z, centre, 0.0014, 0.002)
-        colour = seats._mix(tree, line, colour, seats._scale_col(tree, colour, factor))
-    tree.links.new(colour, socket)
-    return material
-
-
-def materials(scope):
-    chair, walls = full.setup_materials()
-    # This builder runs once per room in a fresh Blender process. Tuck the
-    # standard into both console LODs (their undersides are at 600 / 612 mm)
-    # and give the cup a wider, recessed satin metal lip, at the same face count.
-    seats.LEG_RINGS[-1] = (0.620, -0.303, 0.300, 0.090)
-    seats.CUP_R = 0.041
-    seats.CUP_RIM_Z = seats.ARM_TOP_Z - 0.004
-    dye = (1.37, 1.46, 1.57) if scope else (1.62, 1.55, 1.49)
-    for part in [seats.FABRIC, seats.SHELL, seats.PAD]:
-        chair[part] = upholstery(part, dye)
-    chair[seats.METAL] = hall._principled('CupLip', (0.145, 0.15, 0.155), 0.36)
-    return chair, walls
-
-
-def leather_bounce(mesh):
-    """Retain soft reflected light above the headrest seam on the dark side.
-
-    Cycles bakes diffuse irradiance only. Approximate the leather's broader
-    reflection with a small fraction of the local illuminated face per strip.
-    This folds into the existing three vertex weights, never the idle level.
-    """
-    points = np.empty((len(mesh.vertices), 3), dtype=np.float32)
-    mesh.vertices.foreach_get('co', points.ravel())
-    z = points[:, 2]
-    shoulder = np.clip((z - 0.92) / 0.21, 0, 1) ** 2
-    for zone in range(full.SCREEN_ZONES):
-        data = mesh.color_attributes['Irradiance_zone%d' % zone].data
-        values = np.empty((len(data), 4), dtype=np.float32)
-        data.foreach_get('color', values.ravel())
-        rgb = values[:, :3]
-        bounce = np.percentile(rgb[z > 0.92], 95, axis=0) * 0.09
-        rgb += shoulder[:, None] * bounce
-        data.foreach_set('color', values.ravel())
 
 
 def cycles(samples):
@@ -135,60 +56,50 @@ def cycles(samples):
     return scene
 
 
-def bake_tailoring(chair):
-    source = full.chair_source('SeatSource', 0, chair)
-    path = full.bake_albedo(source)
-    bpy.data.objects.remove(source, do_unlink=True)
-    for material in chair:
-        for node in list(material.node_tree.nodes):
-            if node.type == 'TEX_IMAGE' and node.image and node.image.name == 'SharedChairAlbedo':
-                material.node_tree.nodes.remove(node)
-    print('MODERN_UPHOLSTERY', path, flush=True)
-    return path
-
-
 class Modern(hall.Hall):
     def __init__(self, manifest):
         super().__init__(manifest)
         self.scope = manifest['id'] == 'scope_cinema'
-        self.speakers = []
-        self.mounts = []
+        self.mounts, self.rafts = [], []
         self.port_y = self.top + (3.15 if self.scope else 2.72)
         hall.BOOTH_PORT_X = 0.86 if self.scope else 0.68
         # The placement of the emitters changes, but each family still uses
         # one shared draw and the production on/off and film shaders.
-        code = (0.14, 0.60, 1.0) if self.scope else (1.0, 0.59, 0.23)
-        white = (0.58, 0.84, 1.0) if self.scope else (1.0, 0.82, 0.51)
+        # Warm 3000 K lamps in both rooms; the scope hall keeps one line of blue
+        # along the top of its walls.
+        self.trough = 'Star'
+        if self.scope: self.washer_lamp = 'Sconce'
+        self.speaker_scale = speaker_grille.SCALE[manifest['id']]
+        accent = (0.16, 0.42, 1.0) if self.scope else (1.0, 0.62, 0.30)
+        warm = (1.0, 0.76, 0.50)
         hall.GLOWS.update(
-            Sconce=(code, 7.5, code),
-            Star=(white, 5.0, white),
-            StageGlow=(code, 3.2, code),
-            StepLed=(white, 6.0, white),
-            RowLetter=(white, 2.0, white),
+            Sconce=(accent, 2.6 if self.scope else 4.0, (0.05, 0.20, 0.72) if self.scope else (0.95, 0.60, 0.30)),
+            Star=(warm, 7.0, (1.0, 0.78, 0.55)),
         )
         # Screen zone flux scales with the emitting area.
         full.SCREEN_ZONE_WATTS = 14500 / 3 * (self.screen_w * self.screen_h) / (32 * 32 / 1.43)
         self.finish = {
-            'Fabric': (0.45, 0.70, 0.95) if self.scope else (0.83, 0.79, 0.61),
-            'FabricDeep': (0.27, 0.42, 0.75) if self.scope else (0.40, 0.34, 0.31),
-            'Cloud': (0.8, 0.92, 1.0) if self.scope else (1.0, 0.92, 0.82),
-            'Wood': (0.28, 0.46, 0.78) if self.scope else (1.0, 0.98, 0.85),
-            'Metal': (0.42, 0.53, 0.66) if self.scope else (0.62, 0.41, 0.24),
-            'Carpet': (0.42, 0.58, 0.85) if self.scope else (0.65, 0.57, 0.52),
-            'Tread': (0.45, 0.57, 0.80) if self.scope else (0.75, 0.62, 0.5),
-            'Riser': (0.38, 0.55, 0.78) if self.scope else (0.55, 0.5, 0.45),
+            'Fabric': (0.52, 0.57, 0.64) if self.scope else (0.82, 0.72, 0.62),
+            'FabricDeep': (0.34, 0.375, 0.43) if self.scope else (0.42, 0.36, 0.32),
+            'Cloud': (0.62, 0.64, 0.67) if self.scope else (0.95, 0.86, 0.76),
+            'Wood': (0.42, 0.40, 0.39) if self.scope else (1.0, 0.95, 0.85),
+            'Door': (0.42, 0.40, 0.39) if self.scope else (0.9, 0.85, 0.76),
+            'Metal': (0.42, 0.45, 0.49) if self.scope else (0.62, 0.41, 0.24),
+            'Carpet': (0.46, 0.55, 0.70) if self.scope else (0.68, 0.56, 0.47),
+            'Tread': (0.50, 0.60, 0.76) if self.scope else (0.78, 0.64, 0.54),
+            'Riser': (0.44, 0.53, 0.67) if self.scope else (0.62, 0.52, 0.44),
         }
+        # Everything within this distance of the picture is black, so it cannot
+        # light up around the film.
+        self.dark_until = self.screen_z + (5.5 if self.scope else 4.6)
 
     def speaker(self, key, mount, normal, target):
-        # Read the front face back from the actual cabinet so the future
-        # spatial mix and the grille share exactly the same acoustic origin.
-        self.surround_speaker(mount, normal, target)
+        self.surround_speaker(mount, normal, target, key)
         self.mounts.append((hall.G(*mount), hall.G(*normal)))
-        index = self.hall.mats.index('Speaker')
-        face = next(f for f, m in zip(reversed(self.hall.faces), reversed(self.hall.face_mats)) if m == index)
-        centre = sum((self.hall.verts[i] for i in face), Vector()) / len(face)
-        position = [centre.x, centre.z, -centre.y]
-        self.speakers.append(dict(id=key, position=[round(v, 5) for v in position], target=list(target)))
+
+    @property
+    def washer(self):
+        return self.W - 1.02, .78, self.dark_until + .2, self.back - .6
 
     def fit_mounts(self, mesh):
         # Keep the grille aligned to the listener. The bracket begins at
@@ -210,7 +121,7 @@ class Modern(hall.Hall):
                 ear = min((s for s in self.m['seats'] if s['row'] == row), key=lambda s: s['eye_position'][0] * sign)[
                     'eye_position'
                 ]
-                y = row * self.riser + (3.14 if self.scope else 2.68)
+                y = self.level(row - 1) + (3.14 if self.scope else 2.68)
                 self.speaker('side_%s%d' % (side, i + 1), (sign * (w - 0.40), y, ear[2]), (-sign, 0, 0), ear)
             x = sign * (5.4 if self.scope else 2.7)
             s = min(self.m['seats'], key=lambda s: (s['row'], abs(s['eye_position'][0] - x)))
@@ -223,10 +134,6 @@ class Modern(hall.Hall):
                 ]
                 x = sign * (3.9 if self.scope else 2.15)
                 self.speaker('top_%s%d' % (side, i + 1), (x, self.H - 0.67, ear[2]), (0, -1, 0), (0.45 * x, ear[1], ear[2]))
-
-    def build_rails(self):
-        # Both compact floor plans have a single continuous stair per side.
-        pass
 
     def build_drapes(self):
         # A shadow reveal, with deep black returns and a flush dark frame.
@@ -243,24 +150,10 @@ class Modern(hall.Hall):
                 h.box(
                     (x - 0.036, self.screen_bottom, z),
                     (x + 0.036, self.H - 0.4, z + depth),
-                    'Velvet' if self.scope else 'Door',
+                    'Velvet',
                     faces='+x-x+z-y+y',
                 )
         h.box((-e, self.screen_top + 0.025, z - 0.06), (e, self.H, z), 'Speaker', faces='+z-y')
-        if self.scope:
-            for x in (-1, 1):
-                for j in range(3):
-                    a, b = sorted([x * (e - 0.22 - 0.72 * j), x * (e - 0.82 - 0.72 * j)])
-                    y = self.screen_top + 0.72
-                    f.quad_facing(
-                        (a, y, z + 0.03),
-                        (b, y, z + 0.03),
-                        (b, y + 0.025, z + 0.03),
-                        (a, y + 0.025, z + 0.03),
-                        'Star',
-                        (0, 0, 1),
-                    )
-
     def build_rear(self):
         h, f = self.hall, self.fix
         y0, z, w = self.top, self.back, self.W
@@ -342,18 +235,9 @@ class Modern(hall.Hall):
                 for v in builder.verts[index:]:
                     v.y -= door - 1.4
             start_z = door + 1.27
-            for z0, z1 in [(self.screen_z, door - 1.27), (start_z, self.back)]:
-                count = max(1, round((z1 - z0) / 0.8))
-                length = (z1 - z0) / count
-                for i in range(count):
-                    a = z0 + i * length
-                    b = a + length - 0.009
-                    ya, yb = self.floor_line(a), self.floor_line(b)
-                    x = side * (w - 0.095)
-                    h.quad_facing((x, ya - 0.18, a), (x, yb - 0.18, b), (x, yb + 0.93, b), (x, ya + 0.93, a), 'Wood', n)
-                    for y1, y2, d, key in [(0.92, 0.98, 0.12, 'Metal'), (1.02, 1.08, 0.14, 'Wood')]:
-                        x = side * (w - d)
-                        h.quad_facing((x, ya + y1, a), (x, yb + y1, b), (x, yb + y2, b), (x, ya + y2, a), key, n)
+            for a, b, floor in [(self.screen_z, door - 1.27, 0.0), (start_z, self.stair_start, 0.0), (self.stair_end, self.back, self.top)]:
+                if b - a > 0.05:
+                    self.dado(side, a, b, floor)
             # Above the front doors are the first bass traps. The deep folds
             # on the other side of the door follow the seating rake.
             x = side * (w - 0.09)
@@ -365,65 +249,57 @@ class Modern(hall.Hall):
                 'FabricDeep',
                 n,
             )
+            above = lambda z: self.wall_base(z) + 0.14
             if self.scope:
-                for a, b, bottom, count in [
-                    (self.screen_z + 0.12, start_z - 0.05, 3.33, 3),
-                    (start_z, self.back - 0.12, 1.23, 9),
+                for a, b, base, count in [
+                    (self.screen_z + 0.12, start_z - 0.05, lambda z: 3.33, 3),
+                    (start_z, self.back - 0.12, above, 9),
                 ]:
                     unit = (b - a) / count
                     for i in range(count):
                         left = a + i * unit
                         right = left + unit
-                        self.prism(side, left + 0.03, right - 0.03, bottom, i)
+                        self.prism(side, left + 0.03, right - 0.03, base, i, right < self.dark_until)
                 for i in range(8):
                     x = side * (w - 0.25)
                     z = self.screen_z + 0.16 + i * 0.36
-                    h.box((x - 0.06, 1.2, z), (x + 0.06, 3.12, z + 0.15), 'Fabric')
+                    h.box((x - 0.06, 1.0, z), (x + 0.06, 3.12, z + 0.15), 'Velvet')
             else:
-                for a, b, bottom, count in [
-                    (self.screen_z + 0.05, start_z - 0.05, 3.24, 21),
-                    (start_z, self.back - 0.12, 1.22, 67),
+                for a, b, base, count in [
+                    (self.screen_z + 0.05, start_z - 0.05, lambda z: 3.24, 21),
+                    (start_z, self.back - 0.12, above, 67),
                 ]:
                     pitch = (b - a) / count
+                    def crest(z):
+                        height = base(z)
+                        return height + (0.5 + 0.53 * (0.5 + 0.5 * math.cos(z * 1.52))) * (self.H - 0.68 - height) * 0.86
                     for i in range(count):
                         z = a + (i + 0.5) * pitch
-                        height = self.floor_line(z) + bottom
+                        height, top = base(z), crest(z)
                         wave = 0.5 + 0.5 * math.cos(z * 1.52)
-                        crest = height + (0.5 + 0.53 * wave) * (self.H - 0.68 - height) * 0.86
+                        dark = z < self.dark_until
                         # A skyline of staggered slotted oak fins on a fabric bed.
                         depth = 0.14 + 0.018 * (i * i % 7) + 0.095 * wave
                         x1, x2 = sorted((side * (w - 0.056), side * (w - depth)))
                         r = pitch * 0.32
-                        h.box((x1, height, z - r), (x2, crest, z + r), 'Wood', faces='+y-y+z-z' + ('-x' if side > 0 else '+x'))
-                        h.box(
-                            (x1, crest + 0.075, z - r),
-                            (x2, self.H - 0.42, z + r),
-                            'Fabric',
-                            faces='+y-y+z-z' + ('-x' if side > 0 else '+x'),
-                        )
-                        x = side * (w - depth - 0.009)
-                        if i % 3 == 0:
-                            f.quad_facing(
-                                (x, crest - 0.01, z - r),
-                                (x, crest - 0.01, z + r),
-                                (x, crest + 0.05, z + r),
-                                (x, crest + 0.05, z - r),
-                                'Sconce',
-                                n,
-                            )
+                        inner = '-x' if side > 0 else '+x'
+                        h.box((x1, height, z - r), (x2, top, z + r), 'Velvet' if dark else 'Wood', faces='+y-y+z-z' + inner)
+                        h.box((x1, top + 0.10, z - r), (x2, self.H - 0.42, z + r), 'Velvet' if dark else 'Fabric', faces='+y-y+z-z' + inner)
+                        # One unbroken thread of light follows the crest behind the fins.
+                        if not dark:
+                            x = side * (w - 0.075)
+                            for part in range(4):
+                                za, zb = z + pitch * (part / 4 - 0.5), z + pitch * ((part + 1) / 4 - 0.5)
+                                ya, yb = crest(za), crest(zb)
+                                f.quad_facing((x, ya + 0.035, za), (x, yb + 0.035, zb), (x, yb + 0.065, zb), (x, ya + 0.065, za), 'Sconce', n)
                 for i in range(8):
                     x = side * (w - 0.18)
                     z = self.screen_z + 0.13 + i * 0.159
-                    h.box((x - 0.09, 1.2, z), (x + 0.09, 3.14, z + 0.1), 'Wood')
-            x = side * (w - 0.22)
-            f.quad_facing(
-                (x, self.H - 0.27, self.screen_z + 0.4),
-                (x, self.H - 0.27, self.back - 0.44),
-                (x, self.H - 0.22, self.back - 0.44),
-                (x, self.H - 0.22, self.screen_z + 0.4),
-                'Sconce',
-                n,
-            )
+                    h.box((x - 0.09, 1.0, z), (x + 0.09, 3.14, z + 0.1), 'Velvet')
+            if self.scope:
+                x = side * (w - 0.22)
+                y, a, b = self.H - 0.27, self.dark_until, self.back - 0.44
+                f.quad_facing((x, y, a), (x, y, b), (x, y + 0.04, b), (x, y + 0.04, a), 'Sconce', n)
 
     def panel_face(self, points, key, normal):
         a, b, c = points
@@ -431,15 +307,15 @@ class Modern(hall.Hall):
             b, c = c, b
         self.hall.poly([a, b, c], key)
 
-    def prism(self, side, a, b, bottom, bay):
+    def prism(self, side, a, b, floor, bay, dark):
         """Split a bay into four bands of folded textile. Each triangular face
         and alternating bevel is real geometry, including the returns at the ends."""
-        h, f = self.hall, self.fix
+        h = self.hall
         w = self.W
         normal = (-side, 0, 0)
 
         def pt(z, t, d):
-            base = self.floor_line(z) + bottom
+            base = floor(z)
             return Vector((side * (w - d), base + t * (self.H - 0.42 - base), z))
 
         bands = 4
@@ -450,38 +326,33 @@ class Modern(hall.Hall):
             apex = pt(a + (b - a) * (0.68 if peak else 0.32), (t0 + t1) / 2, 0.39 if peak else 0.31)
             for k in range(4):
                 p, q = corners[k], corners[(k + 1) % 4]
-                cloth = 'FabricDeep' if (peak and k == 1) or (not peak and k == 3) else 'Fabric'
+                cloth = 'Velvet' if dark else ('FabricDeep' if (peak and k == 1) or (not peak and k == 3) else 'Fabric')
                 self.panel_face([p, q, apex], cloth, normal)
                 delta = Vector((side * 0.068, 0, 0))
                 outward = (p + q) * 0.5 - apex
                 outward.x = 0
-                h.quad_facing(p, q, q + delta, p + delta, 'Metal', outward)
-            # Narrow light grazes the fold without crossing the surround speaker.
-            if j >= 2 and bay % 2 == 0:
-                p = corners[0 if peak else 3].lerp(apex, 0.04)
-                q = apex.lerp(p, 0.08)
-                thick = Vector((0, 0.026, 0))
-                d = Vector((-side * 0.019, 0, 0))
-                f.quad_facing(p + d - thick, q + d - thick, q + d + thick, p + d + thick, 'Sconce', normal)
+                h.quad_facing(p, q, q + delta, p + delta, 'Velvet' if dark else 'FabricDeep', outward)
 
     def cloud(self, poly, level, material):
         # A suspended absorber with a reveal and a separate perimeter facing.
         h, f = self.hall, self.fix
         centre = sum([Vector((x, level, z)) for x, z in poly], Vector()) / len(poly)
         ring = [Vector((x, level, z)) for x, z in poly]
+        if material != 'Velvet':
+            size = [max(p[k] for p in poly) - min(p[k] for p in poly) for k in (0, 1)]
+            self.rafts.append((centre.x, centre.z, size[0] * .8, size[1] * .8, level))
         for a, b in zip(ring, ring[1:] + ring[:1]):
             outward = (a + b) * 0.5 - centre
             self.panel_face([a, b, centre], material, (0, -1, 0))
-            h.quad_facing(a, b, b + Vector((0, 0.18, 0)), a + Vector((0, 0.18, 0)), 'FabricDeep', outward)
-            if not self.scope:
-                top, low = Vector((0, 0.056, 0)), Vector((0, 0.02, 0))
-                # Adjacent sides must share the same offset at a junction.
-                p = a + (a - centre).normalized() * 0.01
-                q = b + (b - centre).normalized() * 0.01
-                f.quad_facing(p + low, q + low, q + top, p + top, 'Star', outward)
+            h.quad_facing(a, b, b + Vector((0, 0.10, 0)), a + Vector((0, 0.10, 0)), material if material == 'Velvet' else 'FabricDeep', outward)
         for edge in (ring[0], ring[len(poly) // 2]):
             a = edge.lerp(centre, 0.32)
             h.tube(a + Vector((0, 0.01, 0)), (a.x, self.H, a.z), 0.011, 'Metal', segments=5)
+
+    def downlight(self, x, y, z):
+        down = lambda r, lift: [(x + r * math.cos(k * math.tau / 10), y - lift, z + r * math.sin(k * math.tau / 10)) for k in range(10)]
+        self.hall.poly(down(.085, .004), 'Reveal')
+        self.fix.poly(down(.055, .008), 'Star')
 
     def build_ceiling(self):
         w, ht = self.W, self.H
@@ -515,33 +386,29 @@ class Modern(hall.Hall):
                             (a, z + 0.64),
                         ],
                         y,
-                        'Cloud',
+                        'Velvet' if z < self.dark_until else 'Cloud',
                     )
-                    # Linear pin lighting, concentrated at the edges of each raft.
-                    for p, q in [(a + 0.52, mid - 0.41), (mid + 0.41, b - 0.52)]:
-                        f.quad_facing(
-                            (p, y - 0.022, z + 0.67),
-                            (q, y - 0.022, z + 0.67),
-                            (q, y - 0.022, z + 0.715),
-                            (p, y - 0.022, z + 0.715),
-                            'Star',
-                            (0, -1, 0),
-                        )
+                    # Recessed downlights: a warm lens in a black ring.
+                    for x in (a + (b - a) * .28, a + (b - a) * .72):
+                        if z > self.dark_until: self.downlight(x, y, z)
         else:
             # Oak cross battens, textile ellipses, and warm perimeter slots.
             for i in range(43):
                 z = self.screen_z + 0.24 + i * 0.362
                 d = 0.1 + 0.05 * (1 + math.cos(i * 0.64))
-                h.box((-w + 0.36, ht - d, z - 0.05), (w - 0.36, ht, z + 0.05), 'Wood', faces='-y+z-z')
+                h.box((-w + 0.36, ht - d, z - 0.05), (w - 0.36, ht, z + 0.05), 'Velvet' if z < self.dark_until else 'Wood', faces='-y+z-z')
             for i in range(5):
                 z = -2.03 + i * 3.06
                 for x in (-3.96, 0, 3.96):
                     y = ht - (0.58 if x else 0.47)
                     self.cloud(
-                        [(x + 1.37 * math.cos(j * math.tau / 20), z + 1.24 * math.sin(j * math.tau / 20)) for j in range(20)],
+                        [(x + 1.37 * math.cos(j * math.tau / 32), z + 1.24 * math.sin(j * math.tau / 32)) for j in range(32)],
                         y,
-                        'Cloud',
+                        'Velvet' if z < self.dark_until - 1 else 'Cloud',
                     )
+                    if z > self.dark_until - 1:
+                        self.downlight(x, y, z)
+        self.wall_washers()
         self.arrays()
 
     def illuminate(self):
@@ -568,41 +435,47 @@ class Modern(hall.Hall):
             floor = self.floor_line(z)
             y = min(self.H - 1.7, floor + 5.2)
             for x in (-self.W * 0.65, 0, self.W * 0.65):
-                light(
-                    (x, y, z),
-                    (x, floor, z),
-                    930 if self.scope else 430,
-                    3.5,
-                    (0.88, 0.92, 1.0) if self.scope else (1.0, 0.78, 0.55),
-                    3.6,
-                )
+                light((x, y, z), (x, floor, z), 440 if self.scope else 230, 3.5, (1.0, 0.86, 0.72) if self.scope else (1.0, 0.82, 0.63), 3.6)
+        # Down the folds or fins, end to end along the lamp housing that hangs there.
+        off_wall, drop, a, b = self.washer
+        lengths = 6 if self.scope else 4
+        for i in range(lengths):
+            z = a + (b - a) * (i + .5) / lengths
             for side in (-1, 1):
-                w = self.W
-                light(
-                    (side * (w - 1.02), self.H - 1.12, z),
-                    (side * (w - 0.18), floor + 1.4, z),
-                    390 if self.scope else 230,
-                    1.2,
-                    (0.1, 0.48, 1.0) if self.scope else (1.0, 0.64, 0.30),
-                    2.9,
-                )
-                light(
-                    (side * (w - 1.42), floor + 1.47, z),
-                    (side * (w - 0.07), floor + 3.4, z),
-                    168 if self.scope else 125,
-                    0.58,
-                    (0.12, 0.54, 1.0) if self.scope else (1.0, 0.4, 0.11),
-                    1.8,
-                )
-        for z in (4.0, self.back - 3.6):
-            light(
-                (0, self.H - 2.2, z),
-                (0, self.H, z),
-                540 if self.scope else 220,
-                2.7,
-                (0.37, 0.69, 1.0) if self.scope else (1.0, 0.68, 0.42),
-                3.6,
-            )
+                light((side * off_wall, self.H - drop - .05, z), (side * (self.W - .18), self.floor_line(z) + 1.0, z), 300 if self.scope else 210,
+                      (b - a) / lengths, (0.90, 0.95, 1.0) if self.scope else (1.0, 0.70, 0.42), .5)
+        # A trace over the screen and on the roof before it, or the empty screen hangs in a black hole.
+        for x in (-self.W * .45, self.W * .45):
+            light((x, self.H - 3.0, self.screen_z + 5.0), (x, self.H - .4, self.screen_z + .5), 260 if self.scope else 130, 3.0, (1.0, 0.84, 0.66), 1.2)
+        # The front of the seating and the open floor before it.
+        for x in (-self.W * .42, self.W * .42):
+            light((x, 4.4 if self.scope else 3.6, self.first_edge - 3.4), (x, .3, self.first_edge), 210 if self.scope else 90, 2.4, (1.0, 0.84, 0.66), .9)
+        if self.scope:
+            # The accent grazes only the top of the walls.
+            for i in range(6):
+                z = self.dark_until + 1.6 + i * 3.4
+                for side in (-1, 1):
+                    light((side * (self.W - .30), self.H - .30, z), (side * (self.W - .12), self.H - 2.6, z), 60, 3.4, (0.16, 0.42, 1.0), .10)
+        # Lamps on top of the rafts wash the roof; from below only their glow shows.
+        for x, z, width, depth, y in self.rafts:
+            light((x, y + 0.14, z), (x, y + 5, z), 22 if self.scope else 30, width, (1.0, 0.78, 0.54), depth)
+            # A shielded bounce shows the underside, as in the giant hall.
+            felt = study.area('HouseFelt', (x, y - 2.2, z), (x, y, z), 34 * width, width * 1.3, (1.0, 0.82, 0.64), depth * 1.6)
+            felt.data.spread = math.radians(110)
+            felt['house_watts'] = 34 * width
+
+
+def look(args, h, manifest, near, far):
+    seat = next(s for s in manifest['seats'] if s['id'] == manifest['default_seat'])['eye_position']
+    w, side = h.W, (h.platform + h.aisle) / 2
+    last = h.level(h.rows - 1) + 1.12
+    views = [
+        ('seat', seat, (0, h.screen_y, h.screen_z), 85), ('down', seat, (0, seat[1] - 1.1, seat[2] - 1.5), 80),
+        ('left', seat, (-w * .55, seat[1] - 1.1, seat[2] - 1), 80), ('behind', seat, (2, seat[1], seat[2] + 5), 85),
+        ('front', (w * .25, 1.65, -1.2), (0, last * .55, h.back * .5), 85), ('aisle', (side, h.level(1) + 1.6, h.first_z + 1.6), (side, last, h.back), 80),
+        ('rear', (w - 2, h.top + 1.65, h.back - 1.2), (-w * .25, last * .45, h.screen_z), 85), ('ceiling', seat, (0, h.H, seat[2] - 5), 85)]
+    wanted = [v for v in args.views.split(',') if v]
+    full.look(args.look, h, near, far, [v for v in views if not wanted or v[0] in wanted])
 
 
 def build(args):
@@ -611,13 +484,14 @@ def build(args):
     full.OUT = OUTPUT / args.name
     full.OUT.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((src / 'manifest.json').read_text(encoding='utf-8-sig'))
+    full.SCREEN_LIGHT_SCALE = manifest['screen_light_scale']
     scene = cycles(64)
     room = Modern(manifest)
-    chair, walls = materials(room.scope)
-    albedo = full.OUT / 'seat_albedo.png'
-    if not args.reuse_albedo:
-        albedo = bake_tailoring(chair)
-    assert albedo.is_file()
+    walls = full.setup_materials(args.name.split('_')[0])
+    style = args.name.split('_')[0]
+    maps = full.chair_maps(style)
+    albedo = full.bake_albedo(style, maps)
+    full.install_detail(style, maps, full.OUT / 'cinema_seat_detail.png')
     scene.cycles.samples = args.samples
     room.build()
     solids = room.hall.to_object(walls)
@@ -629,16 +503,13 @@ def build(args):
     )
     full.verify_safety_diffusers(solids, fixtures)
     (full.OUT / 'speakers.json').write_text(json.dumps(room.speakers, indent=2))
-    hall.SEAT_PITCH = manifest['design']['seat_pitch']
-    levels = []
-    for lod, suffix in [(0, 'near'), (1, 'far')]:
-        source = full.chair_source('SeatSource', lod, chair)
-        end = full.chair_source('EndSource', lod, chair, True)
-        levels.append(hall.build_seat_chunks(manifest, source, end, suffix))
-        bpy.data.objects.remove(source, do_unlink=True)
-        bpy.data.objects.remove(end, do_unlink=True)
-    near, far = levels
+    near, far = full.seat_sets(manifest, style, albedo)
+    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
+    fine = near_chair.NearChair(full, hall, seats, manifest, style, albedo, near, far)
     room.illuminate()
+    if args.look:
+        look(args, room, manifest, near, far)
+        return
     full.unwrap_hall(solids)
     print('MODERN_GEOMETRY', len(solids.data.polygons), 'faces', time.time() - start, flush=True)
     for mode in ['on', 'off']:
@@ -650,13 +521,17 @@ def build(args):
         full.bake_hall(solids, args.atlas, mode)
         full.bake_chairs(near, far, mode)
         full.bake_chairs(far, near, mode)
-    full.bake_screen_zones(solids, near, far, args.atlas // 2)
+        fine.bake(mode)
+        if mode == 'on':
+            fine.surroundings(full.OUT / 'cinema_surroundings.png')
+    full.bake_screen_zones(solids, near, far, args.atlas // 2, fine)
+    full.drop_merged()
+    fine.export(full.OUT, fine.gains(coarse))
     image = bpy.data.images.load(str(albedo), check_existing=False)
     image.pack()
     material = hall.unlit_material('SeatDual', image=image, uv=seats.UV_NAME, color_attribute='DualLight')
     for obj in near + far:
         obj.hide_render = False
-        leather_bounce(obj.data)
         full.pack_chair_light(obj)
         obj.data.materials.clear()
         obj.data.materials.append(material)
@@ -682,7 +557,7 @@ def build(args):
         samples=args.samples,
         atlas=args.atlas,
         seconds=time.time() - start,
-        triangles=sum(seats.triangle_count(o) for o in [solids, fixtures] + near + far),
+        triangles=sum(full.triangle_count(o) for o in [solids, fixtures] + near + far),
         files={n: full.sha(full.OUT / n) for n in names},
     )
     if args.install:
@@ -690,6 +565,8 @@ def build(args):
         install_model(full.OUT / 'cinema.glb', src / 'cinema.glb')
         result['installed_glb'] = full.sha(src / 'cinema.glb')
         install_light_maps(full.OUT, src)
+        for name in ['cinema_seat_detail.png'] + near_chair.FILES:
+            place(full.OUT / name, src / name)
     (full.OUT / 'build.json').write_text(json.dumps(result, indent=2))
     print('MODERN_COMPLETE', args.name, json.dumps(result), flush=True)
 
@@ -699,6 +576,7 @@ if __name__ == '__main__':
     parser.add_argument('name', choices=['scope_cinema', 'studio_cinema'])
     parser.add_argument('--samples', type=int, default=96)
     parser.add_argument('--atlas', type=int, default=2048)
-    parser.add_argument('--reuse-albedo', action='store_true')
+    parser.add_argument('--look', default='', help='Only render stills of the geometry into this folder')
+    parser.add_argument('--views', default='')
     parser.add_argument('--install', action='store_true', help='Copy final GLB and light maps to the app')
     build(parser.parse_args(sys.argv[sys.argv.index('--') + 1 :]))

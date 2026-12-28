@@ -142,7 +142,16 @@ func run() -> void:
 	copy.merge({"output_width":3840, "output_height":2160, "enlarged":true})
 	video._layer_session = true
 	menu.refresh_values()
-	check(menu._status.text == "1920×1080  24 fps   →   3840×2160  72 fps", "Measured interpolation is visible without the FPS overlay")
+	check(menu._status.text == "1920×1080  24 fps   →   3840×2160  72 fps · Super resolution", "Measured interpolation and what enlarged the film are visible without the FPS overlay")
+	var chapter := "A chapter title long enough"
+	menu.state_provider = func(): return main._menu_state().merged({"timeline_points": [{"position_ms": 0, "title": chapter}]}, true)
+	var room: float = menu.BAR_SEEK
+	while menu.text_width(chapter + "     ·     " + menu._video_caption, menu.TEXT_AUX) <= room: chapter += " and on"
+	menu.refresh_values()
+	if menu.text_width(chapter + "     ·     " + menu._video_sizes, menu.TEXT_AUX) <= room:
+		check(menu._status.text.begins_with(chapter) and menu._status.text.ends_with("72 fps"), "Beside a long chapter only the name goes: " + menu._status.text)
+	else: check(false, "The chapter fixture leaves no room for the sizes")
+	menu.state_provider = main._menu_state
 	video._layer_session = false
 	menu.dismiss(); overlay.refresh()
 	check(overlay.text == rate and overlay.position == Fps.HUD_POSITION and not fps.visible, "Dismissing the player shows the preview at the FPS anchor with the preference off")
@@ -151,6 +160,27 @@ func run() -> void:
 	check(not overlay.visible and fps.text.contains(rate) and fps.text.contains("XR "), "Permanent FPS includes the same measurement in one overlay")
 	fps.set_shown(false); overlay.refresh()
 	check(not overlay.visible, "Switching off constant FPS does not replay the preview")
+	video.picture_upscale = Video.Upscale.MAXIMUM
+	video.upscale_overloaded = true
+	var stopped := "Super resolution stopped"
+	main._show_player_menu(); overlay.refresh()
+	check(not overlay.visible, "The stop waits behind an open menu")
+	menu.dismiss(); overlay.refresh()
+	check(overlay.visible and overlay.text == stopped and overlay.position == Fps.HUD_POSITION, "and shows where the interpolation notice does")
+	fps.set_shown(true); overlay.refresh()
+	check(overlay.text == stopped and overlay.position.y < fps.position.y - 0.02, "beneath the constant FPS readout, which does not name it")
+	fps.set_shown(false)
+	main.settings.set_value("ui", "show_status_info", false); overlay.refresh()
+	check(not overlay.visible, "Status information off hides it")
+	main.settings.set_value("ui", "show_status_info", true); overlay.refresh()
+	check(overlay.text == stopped, "Status information on returns the rest of it")
+	for language in I18n.translated_ids():
+		I18n.use(language); overlay.refresh()
+		check(overlay.text != stopped and not overlay.text.is_empty(), "The notice is translated: " + language)
+	I18n.use("en")
+	main.upscale_notice._remaining = 1; OS.delay_msec(5); overlay.refresh()
+	check(not overlay.visible, "It goes after its three seconds")
+	video.upscale_overloaded = false; video.picture_upscale = Video.Upscale.OFF
 	_output_rate(video, main.interpolation_feedback)
 	video.platform = previous_platform
 	video.changed.disconnect(main._on_video_changed)

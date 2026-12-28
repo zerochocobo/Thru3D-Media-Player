@@ -22,6 +22,7 @@ var _next_dvd: DVDInput
 var _disc_remembered := true # a menu itself leaves no traces
 
 const OpenFailure := preload("res://pcvr/open_failure.gd")
+const Surround := preload("res://pcvr/surround.gd")
 const Recording := preload("res://pcvr/recording.gd")
 
 func _desktop_error(message: String) -> bool:
@@ -128,7 +129,10 @@ func _menu_captions(tracks: Dictionary,bluray: bool) -> void:
 
 func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
 	if reader.feed:
-		_opening = _files.open(reader.feed.address(),ClassDB.instantiate("VideoStreamFFmpeg"),-1,_network_ready.bind(request))
+		var fed = ClassDB.instantiate("VideoStreamFFmpeg")
+		Surround.expect(request.uri,self)
+		Surround.mark(fed)
+		_opening = _files.open(reader.feed.address(),fed,-1,_network_ready.bind(request))
 		_opening_file = true
 		_began("reading_disc")
 		if _opening>0: return true
@@ -139,6 +143,7 @@ func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 	# A damaged disc is one plain stream of both eyes: say so when this computer was too slow for them.
 	if reader.report.has("recovered") and int(request.get("views",two_views.AUTO)): two_views.ask(stream,two_views.FLAT)
+	Surround.expect(request.uri,self)
 	stream.set_meta("pcvr_dvd_map",PackedInt64Array(reader.report.addresses))
 	stream.set_meta("pcvr_dvd_interval",int(reader.report.interval))
 	for title in reader.report.titles:
@@ -476,6 +481,8 @@ func _open_file(request: Dictionary) -> bool:
 	if not _load_decoder(): return false
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
 	stream.set_meta("pcvr_steady",insta360_steady)
+	Surround.expect(request.uri,self)
+	Surround.mark(stream)
 	two_views.ask(stream,int(request.views))
 	if request.has("sound"): stream.set_meta("pcvr_sound",{"id":request.sound.id,"path":path.get_base_dir().path_join(request.sound.name)})
 	_opening = _files.open(path,stream,request.get("audio",-1),_network_ready.bind(request))
@@ -533,6 +540,7 @@ func open_room_stream(uri: String,info: Dictionary,start: int,playing := true,ow
 	var request := {"uri":"pcvr-room://"+str(Time.get_ticks_usec())+"/"+str(int(info.stream)),"title":str(info.get("name","Video")).get_file().left(160),
 		"start_ms":maxi(0,start),"cast_play":playing,"metadata":{"external_temporary":true},"finished":false}
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	Surround.expect(request.uri,self)
 	_opening = sources._dispatch("stream",{"loopback":uri},{"uri":request.uri,"stream":stream,"audio":-1,"gpu":stream.supports_gpu()},_network_ready.bind(request))
 	if _opening>0:
 		_began("connecting")
@@ -546,6 +554,7 @@ func _open_network(request: Dictionary) -> bool:
 	if not request.has("disc_seen") and not request.has("audio") and _network_disc(request.uri,request.title) and _open_network_disc(request): return true
 	if not request.has("views"): request.views = two_views.wanted(self,request.uri,request.title,request.metadata,true)
 	sources.steady = insta360_steady
+	Surround.expect(request.uri,self)
 	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"),request.views,null,request.get("sound",{}))
 	if _opening <= 0:
 		_cancel_candidate()
@@ -738,6 +747,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 			and not local_uri.begins_with("pcvr-room://") and not local_uri.begins_with("cloud://hidden115-") \
 			and ModeMemory.Privacy.settings_allowed(local_uri)
 		_mode_memory_cleared = false
+		film_sound.begin(local_uri,_remember_file)
 		skip_range.begin(local_uri,source_location,request.metadata,true,bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
 			and not request.metadata.get("external_temporary",false) and not local_uri.begins_with("pcvr-room://"))
 		skip_range.open_late(int(request.start_ms))
@@ -1254,6 +1264,7 @@ func _process(_delta: float) -> void:
 			return
 	if _desktop_player.paused and _desktop_player.stream.has_method("publish"): _desktop_player.stream.publish()
 	_update_desktop_state(now >= _desktop_notify_after)
+	if Surround.tell(film_sound,_desktop_texture,media.session_id): changed.emit()
 	subtitle_search.observe()
 	pc_subtitles.deliver()
 	_restore_captions()

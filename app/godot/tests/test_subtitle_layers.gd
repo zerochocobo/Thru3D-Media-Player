@@ -137,6 +137,7 @@ func _run() -> void:
 	_depth_layers(origin)
 	_tint_layers(origin)
 	_immersive_layers(origin)
+	_trimmed_layers(origin)
 	origin.free()
 	print("Subtitle layers: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)
@@ -328,3 +329,87 @@ func _depth_layers(origin: XROrigin3D) -> void:
 		"Turning conversion off retains the current PGS cue on the ordinary video shader")
 	video.free()
 	camera.free()
+
+## Removing black bars makes the screen shorter or narrower; the letters keep their shape and size.
+func _trimmed_layers(origin: XROrigin3D) -> void:
+	var video := Video.new()
+	origin.add_child(video)
+	video.set_process(false)
+	video.platform = Host.new()
+	video.video_layer = Layers.new(null)
+	video.video_layer._flip = true
+	video.local_uri = "file:///bars.mkv"
+	video.media.format = {"width": 1920, "height": 1080, "pixel_aspect": 1.0}
+	video._layer_session = true
+	video._apply_geometry()
+	video.panel.visible = true
+	var cue := _cue(1, 600, 80)
+	_apply(video, cue)
+	var values: PackedFloat32Array = video._subtitle_layer_extras(origin)[0].values
+	var original := Vector2(values[13], values[14])
+	video.caption.text = "Text captions"; video.caption.visible = true
+	video._place_caption()
+	var letters: float = video.caption.pixel_size * video.caption.font_size
+	video.caption.visible = false
+	for margins in [[0.0, 0.128, 0.0, 0.128], [0.0, 0.2, 0.0, 0.0], [0.125, 0.0, 0.125, 0.0], [0.1, 0.15, 0.05, 0.05]]:
+		video.black_bars.restore(margins)
+		video._apply_geometry()
+		_apply(video, cue)
+		var label := str(margins)
+		check(video._trim != Vector4.ZERO, "The picture is trimmed " + label)
+		values = video._subtitle_layer_extras(origin)[0].values
+		check(Vector2(values[13], values[14]).is_equal_approx(original), "A trimmed screen keeps the bitmap caption's size %s: %s vs %s" % [label, Vector2(values[13], values[14]), original])
+		check(Rect2(values[9], values[10], values[11], values[12]).is_equal_approx(Rect2(0, 0, 600, 80)), "The whole caption stays on the trimmed screen " + label)
+		var at: Vector3 = video.flat_subtitle_plane().affine_inverse() * Vector3(values[2], values[3], values[4])
+		var bottom := 0.5 - (at.y - values[14] * 0.5) / video._flat.size.y
+		check(is_equal_approx(bottom, 1000.0 / 1080.0) and absf(at.x) < 0.0001, "The caption is placed on the visible picture %s: %s" % [label, bottom])
+		video._subtitle_on_layer = false
+		video._sync_subtitle_surface()
+		var rect: Vector4 = video._subtitle_material.get_shader_parameter("bitmap_subtitle_rect")
+		check((Vector2(rect.z, rect.w) * video._flat.size).is_equal_approx(original), "The eye-buffer surface keeps it too " + label)
+		video.subtitle_below_screen = true
+		video._sync_subtitle_surface()
+		check(video._depth_subtitles.bitmap.mesh.size.is_equal_approx(original), "So does a caption below the screen " + label)
+		video.subtitle_below_screen = false
+		video._sync_subtitle_surface()
+		video.caption.visible = true; video._place_caption()
+		check(is_equal_approx(video.caption.pixel_size * video.caption.font_size, letters)
+			and is_equal_approx(video.caption.global_basis.x.length(), video.caption.global_basis.y.length()), "Text captions keep their letters " + label)
+		video.caption.visible = false
+		# The position slider still travels the whole visible picture.
+		video.bitmap_subtitles.apply(video.material, cue, 1, PackedByteArray(), 1.0, 1.0)
+		values = video._subtitle_layer_extras(origin)[0].values
+		at = video.flat_subtitle_plane().affine_inverse() * Vector3(values[2], values[3], values[4])
+		check(is_equal_approx(at.y + values[14] * 0.5, video._flat.size.y * 0.5) and Vector2(values[13], values[14]).is_equal_approx(original), "The top position is the visible top " + label)
+	# A sign at the very top, a caption at one side, and one image holding both a sign and dialogue.
+	video.black_bars.restore([0.0, 0.128, 0.0, 0.128])
+	video._apply_geometry()
+	var top := _cue(2, 600, 80); top.y = 0
+	_apply(video, top)
+	values = video._subtitle_layer_extras(origin)[0].values
+	check(Vector2(values[13], values[14]).is_equal_approx(original) and is_equal_approx(values[12], 80.0), "A caption at the top edge is not cut")
+	var tall := _cue(3, 600, 1000); tall.y = 40
+	_apply(video, tall)
+	values = video._subtitle_layer_extras(origin)[0].values
+	check(is_equal_approx(values[13] / values[14], 0.6) and is_equal_approx(values[12], 1000.0) and values[14] <= video._flat.size.y * 1.0001,
+		"An image taller than the visible picture shrinks evenly instead of losing a line")
+	video.black_bars.restore([0.125, 0.0, 0.125, 0.0])
+	video._apply_geometry()
+	var side := _cue(4, 600, 80); side.x = 1320
+	_apply(video, side)
+	values = video._subtitle_layer_extras(origin)[0].values
+	check(Vector2(values[13], values[14]).is_equal_approx(original) and is_equal_approx(values[11], 600.0), "A caption at the side edge is not cut")
+	# Turning the option off restores the authored rectangle exactly.
+	video.black_bars.restore()
+	video._apply_geometry()
+	_apply(video, cue)
+	check(video.material.get_shader_parameter("bitmap_subtitle_rect") == video.BitmapSubtitles.adjusted_rect(cue, 1.0, 0.0)
+		and is_equal_approx(video.material.get_shader_parameter("bitmap_subtitle_rect").w, 80.0 / 1080.0), "The full picture keeps the authored placement")
+	# A file stored turned: its captions lie along the file's own axes.
+	video.black_bars.restore([0.0, 0.2, 0.0, 0.0])
+	video._apply_geometry()
+	video.material.set_shader_parameter("rotation_degrees", 90)
+	_apply(video, cue)
+	var turned: Vector4 = video.material.get_shader_parameter("bitmap_subtitle_rect")
+	check(is_equal_approx(turned.z, 600.0 / 1920.0 / 0.8) and is_equal_approx(turned.w, 80.0 / 1080.0), "A turned file is corrected along its own axes: %s" % turned)
+	video.free()

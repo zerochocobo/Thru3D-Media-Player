@@ -2,20 +2,29 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <mpv/client.h>
+#include <android/api-level.h>
 #include <dlfcn.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include "audio_output_policy.h"
+#include "decoder_memory.h"
 #include "pgs_bitmap.h"
+#include "playback_failure.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 namespace {
 // Player of the Quest system window: libmpv draws into an ordinary Android surface with its own GL
 // context, so it needs neither Godot nor the immersive player's bridge. One Java worker owns it.
+// How a film whose two views only a decoder can join is read, as WindowPairing.kt found it (WindowPairing.Kind).
+// Each gives full side by side, left eye first. The options are those of the immersive player, mpv_source.cpp.
+enum Route { ORDINARY, MVC_MKV, MVC_TS, FRAME_SEQUENTIAL };
+constexpr uint64_t kDecoderHook = 1;
 struct WindowPlayer {
     mpv_handle* core = nullptr;
     jobject surface = nullptr; // global reference, valid while mpv holds it as "wid"
@@ -24,6 +33,14 @@ struct WindowPlayer {
     int redraws = 0; // still owed to a paused picture after a size change
     bool loaded = false, ended = false, failed = false;
     std::string error;
+    std::string path;
+    double start = 0;
+    int route = ORDINARY;
+    bool both_eyes = false; // the window shows a picture to each eye
+    bool prepared = false; // the film is open and its decoder has been set up
+    bool spatial = false, single = false; // both views are decoded, should the film be a spatial video; they could not be joined
+    int64_t track = 0, track_width = 0; // the video track, and the size of its own pictures
+    int refused = 0; // pictures of a spatial video whose eyes the decoder could not tell apart
     quest::PgsImage caption; // of a picture subtitle
     int caption_track = 0, caption_version = 0, caption_read = 0;
 };
@@ -82,6 +99,98 @@ std::string text(JNIEnv* env, jbyteArray data) {
     std::string out(data ? env->GetArrayLength(data) : 0, '\0');
     if (!out.empty()) env->GetByteArrayRegion(data, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
     return out;
+}
+// The film's main video track, before any decoder exists.
+struct Picture { int64_t id = 0, width = 0, height = 0; double fps = 0; std::string codec; };
+Picture main_picture(mpv_handle* core) {
+    Picture found;
+    int64_t count = 0;
+    if (mpv_get_property(core, "track-list/count", MPV_FORMAT_INT64, &count) < 0) return found;
+    for (int64_t i = 0; i < count && i < 64; ++i) {
+        const auto prefix = "track-list/" + std::to_string(i) + "/";
+        if (property(core, (prefix + "type").c_str()) != "video" || flag(core, (prefix + "albumart").c_str())) continue;
+        const auto width = static_cast<int64_t>(number(core, (prefix + "demux-w").c_str()));
+        const auto height = static_cast<int64_t>(number(core, (prefix + "demux-h").c_str()));
+        found.fps = std::max(found.fps, number(core, (prefix + "demux-fps").c_str()));
+        if (width * height <= found.width * found.height) continue;
+        found.id = static_cast<int64_t>(number(core, (prefix + "id").c_str()));
+        found.width = width;
+        found.height = height;
+        found.codec = property(core, (prefix + "codec").c_str());
+    }
+    return found;
+}
+// The film is open, its decoder is not. The hardware decoder gets the film's frame rate (see set_decoder_rate in
+// mpv_source.cpp: without it, it sizes its clocks from the load it happens to see), and a film it cannot play is
+// decoded in software.
+void prepare(WindowPlayer& player) {
+    auto* core = player.core;
+    const auto film = main_picture(core);
+    player.track = film.id;
+    player.track_width = film.width;
+    std::string options = "priority=0";
+    if (film.fps >= 1.0 && film.fps <= 240.0) {
+        char rate[64];
+        snprintf(rate, sizeof(rate), ",operating_rate=%d,frame_rate=%.3f", static_cast<int>(std::ceil(film.fps - 0.01)), film.fps);
+        options += rate;
+    }
+    mpv_set_property_string(core, "file-local-options/vd-lavc-o", options.c_str());
+    if (player.route == ORDINARY) {
+        // Both views of an iPhone's spatial video. MediaCodec hands out one of them, so they are decoded in software;
+        // larger ones would not keep up and stay flat. Every other film is left alone by this option.
+        player.spatial = player.both_eyes && film.codec == "hevc" && quest::software_can_carry(film.width, film.height);
+        mpv_set_property_string(core, "file-local-options/vd-lavc-spatial-video", player.spatial ? "yes" : "no");
+        if (quest::remote_untimed_in_software(player.path, android_get_device_api_level(), property(core, "file-format"),
+                                              film.codec, film.width, film.height)) {
+            mpv_set_property_string(core, "hwdec", "no");
+            __android_log_print(ANDROID_LOG_INFO, "Thru3DWindow", "no display times over the network on Android 10: decoding in software");
+        }
+    }
+    __android_log_print(ANDROID_LOG_INFO, "Thru3DWindow", "route=%d decoder %s", player.route, options.c_str());
+    player.prepared = true;
+}
+void drain(WindowPlayer& player) {
+    auto* core = player.core;
+    for (int i = 0; i < 64; ++i) {
+        const auto* event = mpv_wait_event(core, 0);
+        if (event->event_id == MPV_EVENT_NONE) break;
+        if (event->event_id == MPV_EVENT_HOOK) {
+            if (event->reply_userdata == kDecoderHook) prepare(player);
+            mpv_hook_continue(core, static_cast<const mpv_event_hook*>(event->data)->id);
+        }
+        if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
+            const auto* log = static_cast<const mpv_event_log_message*>(event->data);
+            if (std::string_view(log->prefix) == "vd" && std::string_view(log->text).rfind("Invalid spatial video eye pair", 0) == 0) ++player.refused;
+        }
+        if (event->event_id == MPV_EVENT_FILE_LOADED) {
+            player.loaded = true;
+            // A subtitle file is opened with the options of that moment, and is no Matroska or transport stream.
+            if (player.route == MVC_MKV || player.route == MVC_TS) mpv_set_property_string(core, "demuxer-lavf-format", "");
+        }
+        if (event->event_id == MPV_EVENT_END_FILE) {
+            const auto* end = static_cast<const mpv_event_end_file*>(event->data);
+            if (end->reason == MPV_END_FILE_REASON_ERROR) {
+                player.failed = true;
+                player.error = mpv_error_string(end->error);
+                __android_log_print(ANDROID_LOG_ERROR, "Thru3DWindow", "playback failed: %s", player.error.c_str());
+            }
+        }
+    }
+}
+// Some spatial videos do not say which view belongs to which eye, and the pair decoder then gives no picture at all.
+// One view is always there, flat.
+void show_one_view(WindowPlayer& player) {
+    auto* core = player.core;
+    __android_log_print(ANDROID_LOG_WARN, "Thru3DWindow", "no picture from both views: showing one");
+    player.spatial = false;
+    player.single = true;
+    player.ended = false;
+    mpv_set_property_string(core, "file-local-options/vd-lavc-spatial-video", "no");
+    mpv_set_property_string(core, "vid", "no"); // a new decoder reads the option
+    mpv_set_property_string(core, "vid", std::to_string(player.track).c_str());
+    const auto start = std::to_string(player.start);
+    const char* command[] = {"seek", start.c_str(), "absolute+exact", nullptr};
+    mpv_command_async(core, 0, command);
 }
 struct Track { int64_t id = 0; bool external = false; std::string title, language, codec, file; };
 std::vector<Track> subtitles(mpv_handle* core) {
@@ -179,7 +288,11 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_open(JNIEnv* env, jclass,
         // The window draws the subtitles over the picture: burnt in, a 3D frame would show each eye half of them.
         option("osd-level", "0"); option("sid", "no"); option("sub-auto", "no"); option("sub-visibility", "no");
         option("cache", "auto"); option("demuxer-max-bytes", "64MiB");
+        // A server that answers in parts is asked for the next one; without this the film ends at the first.
+        option("curl-max-request-size", "32MiB");
         check(mpv_initialize(core), "initialize");
+        check(mpv_hook_add(core, kDecoderHook, "on_preloaded", 0), "decoder hook");
+        mpv_request_log_messages(core, "error");
         return reinterpret_cast<jlong>(player.release());
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, "Thru3DWindow", "open failed: %s", error.what());
@@ -204,35 +317,54 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_surface(JNIEnv* env, jcla
     return false;
 }
 // After the first surface: a null output offers no hardware decoder, so the file would start in software.
+// spec: the frame grid of a frame-sequential film. cache: MiB read ahead of a network film, 0 for a file.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_load(JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble start, jint audio) {
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_load(JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble start, jint audio,
+                                                            jint route, jbyteArray spec, jboolean both_eyes, jint cache) {
     auto* player = from(handle);
-    const auto file = text(env, path);
+    const auto file = text(env, path), grid = text(env, spec);
     if (!player || file.empty()) return false;
-    // One film per player, so its opening position and audio track can stay set. An absolute start is exact.
-    if (std::isfinite(start) && start > 0) mpv_set_property_string(player->core, "start", std::to_string(start).c_str());
-    if (audio > 0) mpv_set_property_string(player->core, "aid", std::to_string(audio).c_str());
+    auto* core = player->core;
+    // One film per player, so all of this can stay set.
+    auto set = [&](const char* name, const char* value) {
+        const int result = mpv_set_property_string(core, name, value);
+        if (result < 0) __android_log_print(ANDROID_LOG_ERROR, "Thru3DWindow", "%s refused: %s", name, mpv_error_string(result));
+        return result >= 0;
+    };
+    player->path = file;
+    player->both_eyes = both_eyes;
+    player->route = route;
+    bool ready = true;
+    if (route == MVC_MKV) // the pre-roll: its decoder may need a few pictures after a seek
+        ready = set("demuxer", "lavf") && set("demuxer-lavf-format", "matroska") && set("hr-seek-demuxer-offset", "5") && set("hwdec", "no");
+    else if (route == MVC_TS) ready = set("demuxer", "lavf") && set("demuxer-lavf-format", "thru3d_ts_mvc") && set("hwdec", "no");
+    else if (route == FRAME_SEQUENTIAL) // a decoder that skips a picture leaves its partner without an eye
+        ready = set("vf", ("lavfi=[thru3d_fs3d=" + grid + "]").c_str()) && set("hwdec", "mediacodec-copy") && set("framedrop", "vo");
+    if (!ready) return false;
+    if (cache > 0) set("demuxer-max-bytes", (std::to_string(cache) + "MiB").c_str());
+    // An absolute start is exact.
+    if (std::isfinite(start) && start > 0) {
+        player->start = start;
+        set("start", std::to_string(start).c_str());
+    }
+    if (audio > 0) set("aid", std::to_string(audio).c_str());
     const char* command[] = {"loadfile", file.c_str(), nullptr};
-    return mpv_command(player->core, command) >= 0;
+    return mpv_command(core, command) >= 0;
+}
+// Asked often until it is true: the film waits for its decoder to be set up.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_prepared(JNIEnv*, jclass, jlong handle) {
+    auto* player = from(handle);
+    if (!player) return true;
+    drain(*player);
+    return player->prepared || player->failed;
 }
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclass, jlong handle) {
     auto* player = from(handle);
     if (!player) return bytes(env, "{\"state\":\"failed\"}");
     auto* core = player->core;
-    for (int i = 0; i < 64; ++i) {
-        const auto* event = mpv_wait_event(core, 0);
-        if (event->event_id == MPV_EVENT_NONE) break;
-        if (event->event_id == MPV_EVENT_FILE_LOADED) player->loaded = true;
-        if (event->event_id == MPV_EVENT_END_FILE) {
-            const auto* end = static_cast<const mpv_event_end_file*>(event->data);
-            if (end->reason == MPV_END_FILE_REASON_ERROR) {
-                player->failed = true;
-                player->error = mpv_error_string(end->error);
-                __android_log_print(ANDROID_LOG_ERROR, "Thru3DWindow", "playback failed: %s", player->error.c_str());
-            }
-        }
-    }
+    drain(*player);
     // The first frame after a size change can still land in a buffer of the old size. While paused no
     // other frame follows, so ask for one; panscan does nothing here (keepaspect=no) but redraws.
     if (player->redraws > 0) mpv_set_property_string(core, "panscan", --player->redraws ? "0.01" : "0");
@@ -240,6 +372,10 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclas
     player->ended = flag(core, "eof-reached");
     int width = 0, height = 0;
     displayed(core, width, height);
+    if (player->spatial && width <= 0 && player->refused >= quest::kSpatialRefusalLimit) show_one_view(*player);
+    // The decoder joined both views: its picture holds two of the film's own.
+    const bool pair = width > 0 && (player->route != ORDINARY ||
+        (player->spatial && player->track_width > 0 && static_cast<int64_t>(number(core, "video-dec-params/w")) == player->track_width * 2));
     const char* state = player->failed ? "failed" : !player->loaded ? "loading" : player->ended ? "ended" :
         flag(core, "pause") ? "paused" : "playing";
     std::string tracks;
@@ -250,6 +386,7 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_status(JNIEnv* env, jclas
     const std::string json = std::string("{\"state\":\"") + state + "\",\"position\":" + std::to_string(number(core, "time-pos")) +
         ",\"duration\":" + std::to_string(number(core, "duration")) +
         ",\"buffering\":" + (flag(core, "paused-for-cache") || flag(core, "seeking") ? "true" : "false") +
+        ",\"pair\":" + (pair ? "true" : "false") + ",\"single\":" + (player->single ? "true" : "false") +
         ",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
         ",\"stereo\":" + quote(property(core, "video-out-params/stereo-in")) +
         ",\"hwdec\":" + quote(property(core, "hwdec-current")) + ",\"codec\":" + quote(property(core, "video-format")) +

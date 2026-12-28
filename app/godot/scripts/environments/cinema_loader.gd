@@ -54,10 +54,11 @@ func load_environment(model_path: String, manifest_path: String) -> Dictionary:
 					node.set_surface_override_material(surface, normalized)
 				triangle_count += (arrays[Mesh.ARRAY_INDEX].size() if arrays[Mesh.ARRAY_INDEX] != null and not arrays[Mesh.ARRAY_INDEX].is_empty() else arrays[Mesh.ARRAY_VERTEX].size()) / 3
 		for child in node.get_children(): nodes.append(child)
-	apply_seat_detail(scene)
+	follow_seat_detail(scene)
 	apply_baked_surfaces(scene, load(LIGHT_PATH) as Texture2D, load(LIGHT_OFF_PATH) as Texture2D,
 		load(SCREEN_LIGHT_PATH) as Texture2D if ResourceLoader.exists(SCREEN_LIGHT_PATH) else null)
-	apply_seat_lighting(scene)
+	var detail := Halls.path(Halls.GRAND, SEAT_DETAIL_NAME)
+	apply_seat_lighting(scene, Halls.GRAND, manifest.screen, load(detail) as Texture2D if ResourceLoader.exists(detail) else null)
 	return {"root": scene, "manifest": manifest, "stats": {"bytes": bytes.size(), "meshes": mesh_count,
 		"triangles": triangle_count, "seats": manifest.seats.size(), "runtime_glb": true}}
 
@@ -69,9 +70,26 @@ const LIGHT_OFF_PATH := "res://environments/grand_cinema/cinema_light_off.jpg"
 ## Screen light per strip (R/G/B = left/centre/right), scaled by film colour at runtime.
 const SCREEN_LIGHT_PATH := "res://environments/grand_cinema/cinema_screen_light.jpg"
 const SEAT_SHADER := preload("res://shaders/cinema_baked_seat.gdshader")
+## Chairs within reach also answer to the viewer's angle: sheen, screen and lamp reflections.
+const NEAR_SEAT_SHADER := preload("res://shaders/cinema_lounge_seat.gdshader")
+const SEAT_DETAIL_NAME := "cinema_seat_detail.png"
+## Aisle markers dim with the house instead of going out.
+const AISLE_FIXTURES := ["StepLed", "RowLetter"]
+const AISLE_FILM_LEVEL := 0.5
+const VHS_SHADE_SPAN := Vector2(1.016, 1.30)
+const VHS_SHADE_PLEATS := Vector3(1.254, -.279, 96.) # build_vhs_room.py lamps()
+const VHS_BOWL_SPAN := Vector2(2.105, 2.202) # the opal bowl is brightest underneath
 const VHS_PROP_SHADER := preload("res://shaders/cinema_vhs_props.gdshader")
+## Same surfaces lit by their own relief and mirroring the room, for headsets that can afford it.
+const NearSeats := preload("res://scripts/environments/cinema_near_seats.gd")
+const NEAR_PROP_SHADER := preload("res://shaders/cinema_near_props.gdshader")
+## Detail maps of the lounge's two prop atlases.
+const VHS_PROP_DETAIL := {"SeatDualProps": "cinema_props_detail.png", "SeatDualFurniture": "cinema_furniture_detail.png"}
+## Inner faces of the lounge's walls, floor and ceiling, for reflections that stay put.
+const VHS_ROOM := [Vector3(-1.86, 0, -.74), Vector3(1.86, 2.405, 3.28)]
 const VHS_COUNTER_SHADER := preload("res://shaders/cinema_vhs_counter.gdshader")
 const FIXTURE_SHADER := preload("res://shaders/cinema_house_fixture.gdshader")
+const PICTURE_TUBE_SHADER := preload("res://shaders/cinema_picture_tube.gdshader")
 const PROJECTOR_SHADER := preload("res://shaders/cinema_projector.gdshader")
 const Halls := preload("res://scripts/environments/cinema_halls.gd")
 const VIEWING_LIGHT_LEVELS := {"low": 0.0, "dim": 0.08, "soft": 0.20}
@@ -104,9 +122,11 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 			count += 1
 	return count
 
-static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionary = {}) -> int:
+static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionary = {}, detail: Texture2D = null, near: Dictionary = {}) -> int:
 	var shared := {}
 	var count := 0
+	var place: Array = screen.get("position", [0, CinemaBlueprint.SCREEN_BOTTOM + CinemaBlueprint.SCREEN_HEIGHT * .5, CinemaBlueprint.SCREEN_Z])
+	var centre := Vector3(place[0], place[1], place[2])
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		for index in node.mesh.get_surface_count():
 			var source := node.get_active_material(index) as StandardMaterial3D
@@ -127,52 +147,76 @@ static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionar
 				var glass := ShaderMaterial.new()
 				glass.shader = PROJECTOR_SHADER
 				glass.render_priority = -120 # After layer holes, before controls and subtitles.
-				var centre: Array = screen.get("position", [0, CinemaBlueprint.SCREEN_BOTTOM + CinemaBlueprint.SCREEN_HEIGHT * .5, CinemaBlueprint.SCREEN_Z])
 				glass.set_shader_parameter("lens_center", Halls.LENSES[id])
-				glass.set_shader_parameter("screen_center", Vector3(centre[0], centre[1], centre[2]))
+				glass.set_shader_parameter("screen_center", centre)
 				node.set_surface_override_material(index, glass)
 				count += 1
 				continue
-			# Both colours on the pleated shade belong to the same table lamp.
-			var fixture := base_name in ["Sconce", "Star", "StageGlow"] \
-				or (id == Halls.VHS and base_name in ["Paper", "PaperDark"])
+			# Both colours on the pleated shade belong to the same table lamp; the masking is the tube's glass.
+			var fixture := base_name in ["Sconce", "Star", "StageGlow"] or base_name in AISLE_FIXTURES \
+				or (id == Halls.VHS and base_name in ["Paper", "PaperDark", "Masking"])
 			if not seat and not fixture: continue
-			var key: String = "seat" if seat else base_name
+			var within_reach: bool = detail != null and base_name == "SeatDual" and not str(node.name).ends_with("_far")
+			var key: String = ("seat_near" if within_reach else base_name) if seat else base_name
+			# In the lounge everything is within reach, so the room itself gets the close-up surfaces.
+			var close: Texture2D = near.get(base_name) if id == Halls.VHS else null
+			# Older headsets get the same things without the mirrored room.
+			var plain: bool = close != null and not near.has("surroundings")
 			if not shared.has(key):
 				var material := ShaderMaterial.new()
-				if seat:
-					material.shader = VHS_PROP_SHADER if id == Halls.VHS else SEAT_SHADER
+				if seat and close and not plain:
+					material.shader = NearSeats.SHADER if base_name == "SeatDual" else NEAR_PROP_SHADER
+					NearSeats.share(material, source.albedo_texture, close, near.surroundings, near.grain, screen)
+					material.set_shader_parameter("room_low", VHS_ROOM[0])
+					material.set_shader_parameter("room_high", VHS_ROOM[1])
+					material.set_shader_parameter("room_eye", near.eye)
+					material.set_shader_parameter("open_light", near.open)
+					if VHS_PROP_DETAIL.has(base_name):
+						material.set_shader_parameter("grain_depth", 0.0)
+						material.set_shader_parameter("haze", 0.4)
+						material.set_shader_parameter("metal_gain", NearSeats.METAL_GAIN)
+					else:
+						material.set_shader_parameter("metal_gain", NearSeats.METAL_GAIN)
+						material.set_shader_parameter("worn", 1.0)
+				elif seat:
+					material.shader = NEAR_SEAT_SHADER if within_reach else (VHS_PROP_SHADER if id == Halls.VHS else SEAT_SHADER)
 					material.set_shader_parameter("surface_texture", source.albedo_texture)
+					if within_reach or plain:
+						material.set_shader_parameter("detail_texture", close if plain else detail)
+						material.set_shader_parameter("screen_center", centre)
+						material.set_shader_parameter("screen_half", Vector2(screen.get("width", 26.), screen.get("height", 18.)) * .5)
+				elif id == Halls.VHS and base_name == "Masking":
+					material.shader = PICTURE_TUBE_SHADER
+					material.set_shader_parameter("screen_center", centre)
+					if near.has("surroundings"):
+						material.set_shader_parameter("surroundings", near.surroundings)
+						material.set_shader_parameter("room_low", VHS_ROOM[0])
+						material.set_shader_parameter("room_high", VHS_ROOM[1])
+						material.set_shader_parameter("room_eye", near.eye)
 				else:
 					material.shader = FIXTURE_SHADER
 					material.set_shader_parameter("tint", Color(source.albedo_color, 1.0))
+					if base_name.begins_with("Paper"):
+						material.set_shader_parameter("shade_span", VHS_SHADE_SPAN)
+						material.set_shader_parameter("shade_pleats", VHS_SHADE_PLEATS)
+					if base_name == "Sconce" and id == Halls.VHS: material.set_shader_parameter("shade_span", VHS_BOWL_SPAN)
+					if base_name in AISLE_FIXTURES: material.set_shader_parameter("lights_off_level", AISLE_FILM_LEVEL)
 				shared[key] = material
 			node.set_surface_override_material(index, shared[key]); count += 1
 	return count
 
-## Each run of up to four chairs ships as coincident near/far meshes. With
-## the centred layout, a 4.5 m switch put an extra run in detail at the back.
+## How far from the viewer a run of chairs keeps its round corners (cinema_seat_runs.gd).
 const SEAT_DETAIL_RANGE := 4.3
-# No hysteresis: a remembered visibility state can go stale (state is kept per
-# camera pass, and menu captures render too), leaving neither chair version
-# drawn until the viewer crosses a threshold. Without a margin, near and far
-# are exact complements at every distance.
-const SEAT_DETAIL_MARGIN := 0.0
+## Where the GPU allows, two rows more do.
+const SEAT_DETAIL_FAR := 6.4
+const SeatRuns := preload("res://scripts/environments/cinema_seat_runs.gd")
 
-static func apply_seat_detail(root: Node) -> int:
-	var count := 0
-	for node in root.find_children("Seats_*", "GeometryInstance3D", true, false):
-		var instance := node as GeometryInstance3D
-		if str(instance.name).ends_with("_near"):
-			instance.visibility_range_end = SEAT_DETAIL_RANGE
-			instance.visibility_range_end_margin = SEAT_DETAIL_MARGIN
-		elif str(instance.name).ends_with("_far"):
-			instance.visibility_range_begin = SEAT_DETAIL_RANGE
-			instance.visibility_range_begin_margin = SEAT_DETAIL_MARGIN
-		else:
-			continue
-		instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-		count += 1
+## Shows every run of chairs once, near or far. Returns how many runs there are.
+static func follow_seat_detail(root: Node, reach := SEAT_DETAIL_RANGE, camera: Node3D = null) -> int:
+	var runs := SeatRuns.new()
+	var count := runs.setup(root, reach, camera)
+	if count: root.add_child(runs)
+	else: runs.free()
 	return count
 
 func _validate_manifest(data: Variant) -> String:

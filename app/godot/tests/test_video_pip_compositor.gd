@@ -287,7 +287,8 @@ func run() -> void:
 	check(renderer.prepare(origin, 3).size() == 3, "Prepared transparent main allows all three mono windows")
 	video.swap_eyes = true; video.alignment = Vector2(0.1, 0.05); video.sharpness = 0.8; layer._settings = true
 	var processed_values: PackedFloat32Array = layer.layer_values(video, origin, Layer.PICTURE, Vector2(renderer.main_size), 1, Vector2.ZERO, Vector4(0, 0, 1, 1), Layer.SOURCE_ALPHA, true)
-	check(processed_values[9] == 0 and processed_values[Layer.STRIDE + 9] == 2048 and processed_values[11] == 2048, "Processed eyes are not swapped, cropped or aligned a second time")
+	var kept := Layer.WRAP_INSET # a whole circle keeps its two ends off the picture's edge
+	check(processed_values[9] == kept and processed_values[Layer.STRIDE + 9] == 2048 + kept and processed_values[11] == 2048 - 2 * kept, "Processed eyes are not swapped, cropped or aligned a second time")
 	check(int(processed_values[18]) & (Layer.NORMAL_SHARPENING | Layer.QUALITY_SHARPENING) == 0 and processed_values[20] == 1 and processed_values[23] == 0, "Processed colours and sharpening are not applied twice")
 	video._binding.ticket.frame_id += 1
 	before_main = host.count_calls("draw")

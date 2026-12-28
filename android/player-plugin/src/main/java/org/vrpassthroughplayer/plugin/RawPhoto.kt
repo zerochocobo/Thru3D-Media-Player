@@ -17,14 +17,21 @@ internal object RawPhoto {
     const val MAX_PIXELS = 32L * 1024 * 1024
     fun header(width: Int, height: Int): ByteArray {
         require(width in 1..8192 && height in 1..8192 && width.toLong()*height <= MAX_PIXELS)
-        return ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-            .put(byteArrayOf(84,51,68,73)).putInt(width).putInt(height).putInt(2).array()
+        return words(width,height)
     }
+    private fun words(width: Int, height: Int): ByteArray = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        .put(byteArrayOf(84,51,68,73)).putInt(width).putInt(height).putInt(2).array()
     fun straightAlpha(file: File): Boolean = RandomAccessFile(file,"r").use {
         it.seek(12); Integer.reverseBytes(it.readInt()) == 2
     }
-    fun write(file: File, width: Int, height: Int, check: () -> Unit = {}, body: (OutputStream) -> Unit) {
-        val header = header(width,height)
+    fun write(file: File, width: Int, height: Int, check: () -> Unit = {}, body: (OutputStream) -> Unit) =
+        publish(file,header(width,height),width,height,check,body)
+    /** A whole original too large to hand over, read back in parts only ([PhotoBitmap.region]). */
+    fun writeOriginal(file: File, width: Int, height: Int, check: () -> Unit, body: (OutputStream) -> Unit) {
+        require(width in 1..65535 && height in 1..65535 && width.toLong()*height <= 1_000_000_000L)
+        publish(file,words(width,height),width,height,check,body)
+    }
+    private fun publish(file: File, header: ByteArray, width: Int, height: Int, check: () -> Unit, body: (OutputStream) -> Unit) {
         check()
         require(file.parentFile!!.usableSpace > 16 + width.toLong()*height*4 + 64L*1024*1024) { "PHOTO_TOO_LARGE" }
         val temporary = File.createTempFile(file.name + "-", ".part", file.parentFile)

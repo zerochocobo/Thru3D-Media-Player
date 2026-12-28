@@ -11,6 +11,10 @@ const vec3 FABRIC[8] = vec3[8](
     vec3(.96,.34,.26), vec3(.27,.73,.99), vec3(.99,.71,.24), vec3(.29,.88,.66),
     vec3(.78,.49,.98), vec3(.96,.89,.76), vec3(.99,.39,.64), vec3(.18,.74,.81));
 
+// Trousers are cut separately. Washed blue, black, grey, sand and dark navy.
+const vec3 DENIM[5] = vec3[5](
+    vec3(.31,.41,.60), vec3(.17,.175,.20), vec3(.37,.375,.40), vec3(.47,.41,.31), vec3(.19,.24,.37));
+
 varying flat vec4 guest;
 varying vec3 lighting;
 varying vec2 sheen_terms;
@@ -32,6 +36,7 @@ void vertex() {
         // Only exposed fingers and wrists occupy this strip of the skin.
         p.xz += vec2(.005,-.006)*pulse*clamp((.82-p.y)*14.,0.,1.);
     }
+    vec3 beat = groove(seed);
     fabric_or_light = part == 1 ? p : MODELVIEW_NORMAL_MATRIX * vec3(-.272,.495,-.825);
     bool plush = part >= 21;
     float occlusion = plush ? 1. : COLOR.b;
@@ -51,6 +56,9 @@ void vertex() {
         float glance = sin(clock*(.49+.31*seed.z) + phase);
         float pitch = .031 * pulse - .016 * seed.a + .019*pause + .121*(seed.x-.5);
         glance = (.025+.054*smoothstep(.43,.92,abs(glance)))*glance + .12*(seed.b-.5);
+        // Nod with the knees. Tip the hood back towards the standing leg.
+        pitch -= .050 * beat.y;
+        float tip = .034*beat.z - .026*beat.x*handed;
         vec3 neck = vec3(0., 1.50, -.04);
         vec2 s = vec2(pitch,glance)*COLOR.g;
         // Both head angles are below .15 rad. The small-angle rotation keeps
@@ -59,6 +67,8 @@ void vertex() {
         mat2 lift = mat2(vec2(c.x,s.x),vec2(-s.x,c.x));
         mat2 yaw = mat2(vec2(c.y,s.y),vec2(-s.y,c.y));
         p -= neck;
+        p.xy += tip * COLOR.g * handed * vec2(-p.y,p.x);
+        n.xy += tip * COLOR.g * handed * vec2(-n.y,n.x);
         p.yz = lift * p.yz;
         p.xz = yaw * p.xz;
         n.yz = lift * n.yz;
@@ -78,6 +88,10 @@ void vertex() {
             float bounce = .16 * smoothstep(-.21,.035,height);
             float local = smoothstep(-.048,.042,height);
             stick = COLOR.r * (bounce + local * (.19 + 1.48*up));
+            // The tube starts above the fist. It catches the thumb and the
+            // index finger, and has faded before the heel of the hand.
+            if (part == 0) stick = COLOR.r * (.11*smoothstep(-.12,.03,height)
+                + smoothstep(-.024,.050,height) * (.15 + .58*up));
             if (part == 6) stick += .91 * smoothstep(.038,.066,height);
         }
         if (part == 17 || part == 18) fabric_or_light = n;
@@ -94,11 +108,14 @@ void vertex() {
         p.xy = roll_upper(p.xy - vec2(0.,.84),roll) + vec2(0.,.84);
         n.xy = roll_upper(n.xy,roll);
     }
+    n = dance_normal(n, p.y, beat);
+    p = dance(p, beat);
     p.xy += foot * body_sway(seed, pulse);
     VERTEX = p;
     NORMAL = n;
     vec3 light = normalize(vec3(-.47, .66, -.82));
-    float direct = clamp(.23 + dot(n,light) * .77, .0, 1.);
+    float toward = dot(n,light);
+    float direct = clamp(.23 + toward * .77, .0, 1.);
     float crown = max(0., dot(n, vec3(.61,.79,.0)));
     float low = max(.26,smoothstep(-.3,1.4,p.y));
     float facing = max(0., dot(n,normalize(vec3(-.10,.72,-.69))));
@@ -108,8 +125,17 @@ void vertex() {
         max(0.,-.60*n.z + .65*n.y - .50*handed*n.x);
     // Keep the pit in shadow. The lit edge of a hood and the bounce from
     // a raised rod should separate adjacent guests more than the house fill.
-    lighting = occlusion * (vec3(.058,.066,.096) + direct * (vec3(.14,.113,.102) + screen * .234)
-        + (.34 * stick + .05 * glimmer) * fan + vec3(.076,.097,.17) * max(0., n.y)) * low;
+    vec3 house = vec3(.058,.066,.096) + direct * (vec3(.14,.113,.102) + screen * .234)
+        + vec3(.076,.097,.17) * max(0., n.y);
+    vec3 glow = fan;
+    if (part == 0) {
+        // Skin swallows the green and blue of any lamp and hands back its own
+        // warmth. Red travels a little past the edge of the shadow.
+        house = mix(vec3(dot(house,vec3(.34,.42,.24))), house, vec3(.68,.56,.36));
+        house += vec3(.044,.012,.004) * max(0., 1.-2.3*abs(toward+.17));
+        glow = fan*vec3(1.,.90,.78) + max(fan.r,max(fan.g,fan.b))*vec3(.20,.02,.0);
+    }
+    lighting = occlusion * (house + (.34 * stick + .05 * glimmer) * glow) * low;
     sheen_terms = vec2(.67*crown*crown*low,.078*stick+.017*glimmer);
     if (part == 1) {
         // Mix both seeds so the nearest pair and the guest between them
@@ -121,7 +147,8 @@ void vertex() {
         float bounce = max(0.,.77*n.z+.46*n.y-.32*n.x);
         lighting += occlusion * top * (vec3(.085,.079,.073) + .14*bounce);
     }
-    if (part == 1 || part == 5) {
+    if (part == 2) guest.xyz = DENIM[int(fract(seed.b*3.+seed.g)*5.)];
+    if (part == 1 || part == 2 || part == 5) {
         // Cool light on the back of the legs, warm from the aisle ahead.
         float sky = max(0.,dot(n,vec3(.57,.64,.51)));
         float floor_light = 1.-smoothstep(.07,.89,p.y);
@@ -140,6 +167,7 @@ void fragment() {
     vec3 lit = lighting;
     vec3 reflection = vec3(.11,.14,.24)*sheen_terms.x+fan*sheen_terms.y;
     vec3 shine = reflection;
+    float cloth = 1.;
     if (part >= 21) {
         float pile = dye.r-.50;
         dye = fabric_or_light;
@@ -170,24 +198,22 @@ void fragment() {
         float nh = clamp(dot(half_dir, NORMAL),0.,1.);
         float skin = smoothstep(.02,.32,dye.r);
         float gloss = pow(nh,16.);
-        float glint = gloss * (.035 + .047*gloss*gloss);
-        shine = .33 * shine + mix(vec3(.92,.94,1.),screen,.52) * glint * skin;
-        lit += skin * (vec3(.046,.025,.034) + vec3(.038,.023,.015) * modelling.x);
-    } else if (part == 1) {
-        float weave = dot(dye,vec3(.27,.52,.21));
-        if (UV.y < .5 && UV.x >= .75) {
-            // Keep this shirt's collar and fabric folds but subdue its bright pinstripes.
-            weave = .88 * dot(textureLod(costumes,UV,5.).rgb,vec3(.23,.56,.21)) + .12 * weave;
-        }
-        // Open up the dark knit without bleaching the yoke or white trim.
-        dye = mix(vec3(.25,.30,.40),guest.xyz,smoothstep(.78,.99,fabric_or_light.y))
-            * (weave / (.19+weave) + .32*weave);
-        if (UV.x > .8125 && UV.y > .875) {
+        float glint = gloss * (.036 + .045*gloss*gloss);
+        // A broad soft sheen. It breaks up over the pores and creases.
+        glint += .028 * pow(nh,5.);
+        glint *= .35 + 1.05*dye.r;
+        shine = .45 * shine * dye + mix(vec3(.92,.94,1.),screen,.52) * glint * skin;
+        lit += skin * (vec3(.062,.036,.032) + vec3(.038,.025,.019) * modelling.x);
+    } else if (part == 1 || part == 2) {
+        // The clothes' cells hold folds, seams and knit at half grey. See fabric.py.
+        cloth = 2. * dye.g;
+        dye = guest.xyz * cloth * (part == 1 ? .74 : 1.);
+        if (part == 1 && UV.y > .5 && UV.x > .5 && UV.x < .75) {
             // Only a few guests bought the tour shirt. The rest wear plain tees.
             if (modelling.z > .5) {
                 // Work in the rest pose so the print follows the fabric.
-                bool white_shirt = UV.x > .875 && UV.x < .9375;
-                bool badge = UV.x < .875 || modelling.z < 1.5;
+                bool white_shirt = UV.x > .625 && UV.y < .75;
+                bool badge = (UV.x < .625 && UV.y < .75) || modelling.z < 1.5;
                 vec2 xy = fabric_or_light.xy;
                 vec2 p = badge ? (xy-vec2(-.077,1.302))*3. : (xy-vec2(0.,1.234))*1.22;
                 float width = clamp(fwidth(p.x),.001,.012);
@@ -199,10 +225,11 @@ void fragment() {
                 float mark = min(min(crescent,orbit),dot(spark,vec2(1.,.57))-.011);
                 float coverage = (1.-smoothstep(-width,width,mark))*step(.062,-fabric_or_light.z);
                 vec3 ink = white_shirt ? vec3(.13,.19,.27) : vec3(.80,.75,.65);
-                dye = mix(dye,ink,coverage*.87);
+                dye = mix(dye,ink*min(1.,cloth),coverage*.87);
             }
         }
-        shine *= .50;
+        // The sheen breaks up over the folds. Left smooth it looks like plastic.
+        shine *= .42 * cloth * cloth;
     } else if (part == 5) {
         dye = mix(dye, vec3(dot(dye, vec3(.27,.52,.21))), .69) * (.77 + .48*variation.y);
     } else if (part == 9) {
@@ -234,16 +261,19 @@ void fragment() {
     }
     vec3 col = fitting ? dye : dye * lit + shine;
     float ndv = abs(dot(NORMAL,VIEW));
-    if (!fitting && (part <= 1 || part == 15)) {
+    if (!fitting && (part <= 2 || part == 15)) {
         float rim = max(0.,1.-ndv);
         rim *= rim;
         rim *= rim;
         vec3 warm = mix(vec3(.92,.57,.28), screen, .47);
         vec3 backlight = warm * modelling.x * 1.09 + vec3(.26,.42,.73) * modelling.y;
-        col += backlight * rim * (part == 0 ? .39 : .56);
         if (part == 0) {
+            // A thin cool edge at most. The back of an arm stays flesh.
             float side = modelling.z * modelling.z * (.26 + .74*rim);
-            col += vec3(.34,.52,.93) * side * .38;
+            col += dye * (backlight * vec3(1.,.90,.74) * rim * .30 + vec3(.44,.46,.55) * side * .30);
+        } else {
+            // Capped, or a whole sleeve seen edge on turns white.
+            col += backlight * min(rim,.45) * .56 * cloth;
         }
     }
     if (part == 7) {

@@ -28,6 +28,9 @@ class FakeVideo extends "res://scripts/media_surface.gd":
 	var focus_axis := Vector3.RIGHT
 	var _layer_alpha_allowed := true
 	var _alpha_picture_allowed := false
+	var camera_film := false
+	func insta360_recording() -> bool:
+		return camera_film
 	func stereo_focus_shape() -> Vector2:
 		return focus
 	func stereo_focus_axis() -> Vector3:
@@ -154,6 +157,23 @@ func _run() -> void:
 	video._apply_geometry()
 	values = layer.layer_values(video, origin)
 	_check(_near(_layer(values, 0)[14], TAU), "360 spans the whole circle")
+	# The compositor mixes black in at the edge of a picture of ours: a line straight behind the viewer unless both ends stay
+	# off it. A film on the decoder's surface keeps every pixel, but a camera film we stitch is drawn past its ends.
+	for shape in [[false, false], [true, false], [true, true]]:
+		video.stereo_sbs = shape[0]; video.top_bottom = shape[1]
+		for shift in [Vector2.ZERO, Vector2(0.03, 0.0)]:
+			video.offset = shift
+			for kind in [[VideoLayer.PICTURE, false, VideoLayer.WRAP_INSET], [VideoLayer.SURFACE, true, VideoLayer.WRAP_INSET], [VideoLayer.SURFACE, false, 0.0]]:
+				video.camera_film = kind[1]
+				values = layer.layer_values(video, origin, kind[0], Vector2(7680, 3840))
+				for index in values.size() / VideoLayer.STRIDE:
+					var closed := _layer(values, index)
+					var ends := _rect(closed)
+					var wide := 3840.0 if shape[0] and not shape[1] else 7680.0
+					_check(fposmod(ends.position.x, wide) == kind[2] and ends.size.x == wide - 2 * kind[2] and _near(closed[14], TAU),
+						"A whole circle's ends stay off the edge only where they must: %s" % [kind])
+	video.camera_film = false
+	video.offset = Vector2.ZERO; video.stereo_sbs = false; video.top_bottom = false
 	# All signs, both packed axes, swapped views, portrait/landscape and every layer
 	# shape. Reconstruct UV at the centre to verify cropping did not scale/flip offsets.
 	for projection in [[0, 0.0], [0, 180.0], [1, 0.0], [3, 0.0]]:
@@ -256,6 +276,7 @@ func _run() -> void:
 	values = layer.layer_values(video, origin, VideoLayer.PICTURE, Vector2(4000, 1000), 0, Vector2.ZERO, Vector4(0.5, 0.25, 0.25, 0.5))
 	var pano := _layer(values, 0)
 	_check(_near(pano[14], TAU * 0.25) and _near(pano[15], PI * 0.25) and _near(pano[16], -PI * 0.25), "Panorama window angles")
+	_check(_rect(pano) == Rect2(0, 0, 4000, 1000), "A partial panorama has no ends to close")
 	var turned := Quaternion(pano[5], pano[6], pano[7], pano[8])
 	var expected := Basis(Vector3.UP, -0.125 * TAU).get_rotation_quaternion()
 	_check(turned.is_equal_approx(expected) or turned.is_equal_approx(-expected), "Panorama centre to the right of forward")

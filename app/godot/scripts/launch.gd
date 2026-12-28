@@ -32,7 +32,7 @@ var _loading := false
 
 func _ready() -> void:
 	if not _shows_in_headset():
-		_enter.call_deferred(null)
+		_enter_now()
 		return
 	var world := WorldEnvironment.new()
 	world.environment = Environment.new()
@@ -78,6 +78,13 @@ func _process(delta: float) -> void:
 	_loading = false
 	DiagnosticLog.record("launch_loaded", {"ms": Time.get_ticks_msec(), "ok": status == ResourceLoader.THREAD_LOAD_LOADED})
 	_enter(ResourceLoader.load_threaded_get(PLAYER) if status == ResourceLoader.THREAD_LOAD_LOADED else null)
+
+## Before the engine's first frame, which starts the XR session and reads the head: the player registers its
+## layers, picks its play area and places itself from that pose. Left to that frame, it came seconds after
+## the session had started and QIYU had no web pages. The root takes no children while its first scene is
+## made ready, so the player stays inside this node.
+func _enter_now() -> void:
+	add_child(load(PLAYER).instantiate())
 
 ## Without a loaded scene the player is loaded in one go, as before this scene existed.
 func _enter(player: PackedScene) -> void:

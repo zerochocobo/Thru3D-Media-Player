@@ -65,7 +65,7 @@ sealed class VRBrowser : Form {
         // The child controller needs the full requested raster even on 720p PCs.
         surfaceEpoch++;StopCast();
         view.Size=new Size(w*units/3,h*units/3);
-        ClientSize=view.Size;
+        Fit(view.Size);
         // WebView2 preview captures the controller's pixel bounds. CDP metrics
         // override also clamps the preview to CSS pixels, losing the extra detail.
         Fix(view,units);
@@ -354,6 +354,30 @@ sealed class VRBrowser : Form {
         video=state;
     }
     protected override bool ShowWithoutActivation { get { return true; } }
+    // Windows keeps a window no larger than the desktop. At high clarity a page is 1500 pixels tall, more than a
+    // 1440p or 1080p screen has: cut short, the window was refused for capture and every picture went through the
+    // slow previews. Nobody sees this window, so it may have the size of its page.
+    protected override void WndProc(ref Message m) {
+        base.WndProc(ref m);
+        if(m.Msg!=0x24)return; // WM_GETMINMAXINFO
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam,32,4096); // ptMaxTrackSize
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam,36,4096);
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr handle,IntPtr after,int x,int y,int width,int height,uint flags);
+    // A Form cuts its size to the desktop once more by itself, so Windows is asked directly.
+    void Fit(Size size) {
+        ClientSize=size;
+        SetWindowPos(Handle,IntPtr.Zero,0,0,size.Width,size.Height,0x0002|0x0004|0x0010); // no move, z-order or focus
+    }
+    // Beside the desktop, which grows or shrinks when streaming software adds or removes its own screens. A window
+    // that has come to lie on a screen is not captured either.
+    int row;
+    void Beside() {
+        var bounds=SystemInformation.VirtualScreen;
+        var place=new Point(bounds.Right+8,bounds.Top+3300*row);
+        if(Location!=place)Location=place;
+    }
     [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
     static extern bool SetProp(IntPtr handle,string name,IntPtr value);
     protected override void OnHandleCreated(EventArgs args) {
@@ -398,8 +422,7 @@ sealed class VRBrowser : Form {
         ShowInTaskbar=false;
         FormBorderStyle=FormBorderStyle.None;
         StartPosition=FormStartPosition.Manual;
-        var bounds=SystemInformation.VirtualScreen;
-        Location=new Point(bounds.Right+8,bounds.Top);
+        Beside();
         ClientSize=new Size(1440,900);
         Shown+=Run;
     }
@@ -626,7 +649,7 @@ sealed class VRBrowser : Form {
             // Another window of the player's browser is another process over the same profile. Its tabs have
             // numbers of their own, and its surface does not lie over the others'.
             if(setup.ContainsKey("first"))nextId=downloadId=Convert.ToInt32(setup["first"]);
-            if(setup.ContainsKey("slot"))Location=new Point(Location.X,Location.Y+2000*Convert.ToInt32(setup["slot"]));
+            if(setup.ContainsKey("slot"))row=Convert.ToInt32(setup["slot"]);
             var settings=Route(setup);
             settings.AdditionalBrowserArguments=(settings.AdditionalBrowserArguments??"")+" --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
             // Every browser over this profile must say the same here, or the second one does not start.
@@ -670,6 +693,7 @@ sealed class VRBrowser : Form {
             await OpenTab(row.Key,row.Value,false);
         }
         Revive();
+        Beside();
         ApplyViewport(packet);
         var batch=new List<Map>();
         if(!hung.Contains(current)){batch.AddRange(deferred);deferred.Clear();}
@@ -764,7 +788,7 @@ sealed class VRBrowser : Form {
         current=id;view=tabs[id];web=view.CoreWebView2;
         if(logicalWidth>0){
             view.Size=new Size(logicalWidth*density/3,logicalHeight*density/3);
-            ClientSize=view.Size;
+            Fit(view.Size);
             Fix(view,density);
         }
         Unmeasured();

@@ -39,6 +39,7 @@ vec2 place(int n, vec3 v) {
     static constexpr const char* kVertex = R"(
 uniform highp sampler2D seam;
 uniform mat3 view;
+uniform float ends;
 uniform bool flip, aligned;
 uniform ivec3 net; // columns, rows, first row
 out vec4 where;
@@ -47,7 +48,7 @@ void main() {
     vec2 at = vec2(gl_VertexID >> 1, net.z + gl_InstanceID + (gl_VertexID & 1)) / vec2(net.xy);
     gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);
     if (flip) at.y = 1.0 - at.y;
-    float longitude = (at.x * 2.0 - 1.0) * 3.14159265359, latitude = (0.5 - at.y) * 3.14159265359;
+    float longitude = (at.x * 2.0 - 1.0) * ends, latitude = (0.5 - at.y) * 3.14159265359;
     float level = cos(latitude);
     vec3 v = view * vec3(level * sin(longitude), -sin(latitude), level * cos(longitude));
     vec3 seen[2] = vec3[2](v, v);
@@ -298,8 +299,9 @@ public:
     }
     // `half`: both lenses are in `first`, side by side; -1 no, 0 the first lens on the left, 1 on the right.
     // Without `second` its side of the sphere stays black. Finishes its reads of the buffers before returning.
+    // `spare`: columns at either end past the full circle, for a compositor layer (WRAP_INSET, video_layer.gd).
     bool draw(const LensNumbers lens[2], const Matrix& view, const Source& first, const Source* second, int half,
-              GLuint framebuffer, int width, int height, bool flip) {
+              GLuint framebuffer, int width, int height, bool flip, int spare) {
         while (glGetError() != GL_NO_ERROR) {}
         if (!first.buffer || !ready()) return false;
         bool ok;
@@ -315,6 +317,7 @@ public:
                 glUniform1i(at("flip"), flip); glUniform1i(at("pair"), pair);
                 glUniform1i(at("seam"), 2); glUniform1i(at("aligned"), aligned && pair && table);
                 glUniformMatrix3fv(at("view"), 1, GL_TRUE, rows);
+                glUniform1f(at("ends"), static_cast<float>(M_PI * width / std::max(width - 2 * spare, 1)));
                 glActiveTexture(GL_TEXTURE2);
                 glBindTexture(GL_TEXTURE_2D, table);
                 glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);

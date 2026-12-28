@@ -47,6 +47,25 @@ class WindowStereoTest {
         assertEquals(WindowLayout.FLAT, one("race_FS3D.mkv", 1920, 1080))
     }
 
+    @Test fun theDecoderKnowsBetterThanTheName() {
+        fun shown(joined: Boolean?, chosen: WindowLayout? = null, name: String = "Film.3D.mkv", width: Int = 1920) = WindowStereo.shown(chosen, joined, name, "mono", width, 1080)
+        assertEquals(WindowLayout.SIDE_BY_SIDE, shown(null))
+        // One view of an MVC film, named 3D or not, sent as side by side or not: never cut in two.
+        assertEquals(WindowLayout.FLAT, shown(false))
+        assertEquals(WindowLayout.FLAT, shown(false, WindowLayout.SIDE_BY_SIDE))
+        assertEquals(WindowLayout.SIDE_BY_SIDE, shown(true, name = "Holiday.mkv", width = 3840))
+        assertEquals(WindowLayout.SIDE_BY_SIDE, shown(true, name = "Film_RL.mkv", width = 3840))
+        assertEquals(WindowLayout.SIDE_BY_SIDE, shown(true, name = "race_FS3D.mkv", width = 3840))
+        assertEquals(WindowLayout.FLAT, shown(true, WindowLayout.FLAT, width = 3840))
+        assertEquals(WindowLayout.TOP_BOTTOM, shown(null, WindowLayout.TOP_BOTTOM))
+    }
+
+    @Test fun alternatingFramesAreNoPacking() {
+        assertEquals(true to false, WindowStereo.fromName("race_FS3D.mkv").run { sequential to swapped })
+        assertEquals(true to true, WindowStereo.fromName("race_FS3D_RL.mkv").run { sequential to swapped })
+        assertEquals(false, WindowStereo.fromName("Film.3D.mkv").sequential)
+    }
+
     @Test fun eachEyeKeepsItsShape() {
         aspect(16.0 / 9, "Film.mkv", WindowLayout.FLAT, 1920, 1080)
         aspect(16.0 / 9, "Film.HSBS.mkv", WindowLayout.SIDE_BY_SIDE, 1920, 1080)

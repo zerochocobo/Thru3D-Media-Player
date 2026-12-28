@@ -165,7 +165,8 @@ func call(ctx context.Context, route string, body obj) obj {
 
 // Why a drive did not hand out a film, in the words of the headset's error texts.
 var refusals = map[string]string{"cloud_login_required": "login_required", "cloud_file_missing": "source_missing",
-	"cloud_file_changed": "file_changed", "cloud_location_expired": "location_expired", "cloud_page_expired": "location_expired"}
+	"cloud_file_changed": "file_changed", "cloud_location_expired": "location_expired", "cloud_page_expired": "location_expired",
+	"cloud_answer_unusable": "cloud_answer_unusable"}
 
 func ask(ctx context.Context, route string, body obj) (obj, string) {
 	if ctx.Err() != nil {

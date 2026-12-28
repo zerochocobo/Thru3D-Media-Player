@@ -7,9 +7,9 @@ const STUDIO := "studio_cinema"
 const VHS := "vhs_cinema"
 const PUBLIC := [GRAND, SCOPE, STUDIO]
 const LENSES := {
-	GRAND: Vector3(1.15, CinemaBlueprint.ROW_COUNT * CinemaBlueprint.ROW_RISER + 4.0, CinemaBlueprint.ROOM_BACK + 0.43),
-	SCOPE: Vector3(.86, 7.47, 22.03),
-	STUDIO: Vector3(.68, 4.88, 12.33)
+	GRAND: Vector3(1.15, 20.15, CinemaBlueprint.ROOM_BACK + 0.43),
+	SCOPE: Vector3(.86, 9.04, 22.03),
+	STUDIO: Vector3(.68, 5.57, 12.33)
 }
 const SECTION := "appearance"
 const LAST := "cinema_hall"

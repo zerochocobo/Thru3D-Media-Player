@@ -8,6 +8,10 @@ const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
 const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const FbxNotes := preload("res://scripts/scene_import/scene_import_fbx.gd")
+const GltfViews := preload("res://scripts/scene_import/scene_import_gltf.gd")
+const Data := preload("res://scripts/scene_import/scene_mesh_data.gd")
+const Units := preload("res://scripts/scene_import/scene_import_units.gd")
+const Fit := preload("res://scripts/scene_import/scene_import_fit.gd")
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const MAX_JSON_BYTES := 64 * 1024 * 1024
@@ -62,7 +66,7 @@ func start(path: String, tier: String, options: Dictionary = {}) -> void:
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
 	var entry_key := _cache_key(path, tier, options)
 	if Cache.has(entry_key, cache_dir):
-		var cached: Node3D = await Cache.restore_async(entry_key, cache_dir)
+		var cached := _as_known(await Cache.restore_async(entry_key, cache_dir), options)
 		if cached:
 			finished.emit({"root": cached, "info": cached.get_meta(Cache.META), "cached": true})
 			_release.call_deferred(get_instance_id())
@@ -84,8 +88,18 @@ static func _cache_key(path: String, tier: String, options: Dictionary) -> Strin
 	if not options.get("use_cache", true) or Library.is_gaussian(path): return ""
 	return Cache.key(path, Cache.viewer_tier(tier) if options.get("model_animations", false) else tier)
 
+## A kept scene read with another unit than the one now known has to be read again, and so does one
+## that was told its unit when it is to be worked out.
+static func _as_known(cached: Node3D, options: Dictionary) -> Node3D:
+	if cached == null: return null
+	var info: Dictionary = cached.get_meta(Cache.META, {})
+	if is_equal_approx(float(options.unit), float(info.get("unit", 1.0))) if options.has("unit") else not info.get("unit_told", false): return cached
+	cached.free()
+	return null
+
 ## Returns {root, info, cached} or {error}. `info` is also stored on the root as metadata.
-## Options: limits, cache_dir, use_cache, cull, model_animations (preserve GLB rig and morph tracks).
+## Options: limits, cache_dir, use_cache, cull, model_animations (preserve GLB rig and morph tracks),
+## unit (what one unit of the file is in metres, when that is known and not to be worked out).
 func load_scene(path: String, tier: String, options: Dictionary = {}) -> Dictionary:
 	if Library.is_gaussian(path):
 		_report("Reading model")
@@ -100,11 +114,11 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	if not problem.is_empty(): return {"error": problem}
 	var entry_key := _cache_key(path, tier, options)
 	if use_cache and options.get("restore", true):
-		var cached := Cache.restore(entry_key, cache_dir)
+		var cached := _as_known(Cache.restore(entry_key, cache_dir), options)
 		if cached: return {"root": cached, "info": cached.get_meta(Cache.META), "cached": true}
 	# Each source ends as the same thing: a detached tree plus what was done to fit the tier.
 	_report("Unpacking scene" if unity else "Reading model")
-	var source := Unity.new().read(path, limits, cache_dir.path_join("work")) if unity else _read_model(path, limits, bool(options.get("model_animations", false)))
+	var source := Unity.new().read(path, limits, cache_dir.path_join("work")) if unity else _read_model(path, limits, options)
 	if source.has("error"): return {"error": source.error}
 	_report("Preparing scene")
 	var root: Node3D = source.root
@@ -112,14 +126,22 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	var stats := Audit.audit(root)
 	var layout := Layout.resolve(root, stats.bounds, _sidecar(path))
 	if options.get("cull", true) and _over(stats, limits):
-		actions.meshes_culled += _cull(root, (layout.spawn as Transform3D).origin, limits)
-		stats = Audit.audit(root)
+		var stand := (layout.spawn as Transform3D).origin
+		if not unity:
+			actions.merge(Fit.fit(root, stand, limits, func(done: float) -> void: _report("Preparing scene", done)))
+			stats = Audit.audit(root)
+		# Everything in a scene is shown, slowly if it has to be; only what no headset could draw is left out.
+		var bearable: Dictionary = limits if unity else Budget.bearable(limits)
+		if _over(stats, bearable):
+			actions.meshes_culled += _cull(root, stand, bearable)
+			stats = Audit.audit(root)
+	Data.release(root)
 	var over: Array[String] = []
 	for name in ["triangles", "batches", "texture_bytes"]:
 		if int(stats[name]) > int(limits[name]): over.append(name)
 	var info := {"version": Cache.VERSION, "tier": tier, "name": path.get_file(), "stats": stats,
 		"layout": layout, "actions": actions, "over_budget": over, "source": "unity" if unity else "fbx" if _fbx(path) else "gltf",
-		"sky": source.get("sky"), "warnings": source.get("warnings", [])}
+		"sky": source.get("sky"), "warnings": source.get("warnings", []), "unit": source.get("unit", 1.0), "unit_told": options.has("unit")}
 	root.set_meta(Cache.META, info)
 	if use_cache:
 		_report("Saving scene")
@@ -131,11 +153,13 @@ static func _fbx(path: String) -> bool:
 	return path.get_extension().to_lower() == "fbx"
 
 ## glTF and FBX come through the engine's two readers and leave as the same tree.
-func _read_model(path: String, limits: Dictionary, model_animations: bool = false) -> Dictionary:
+func _read_model(path: String, limits: Dictionary, options: Dictionary = {}) -> Dictionary:
 	var fbx := _fbx(path)
+	var model_animations: bool = options.get("model_animations", false)
 	var document: GLTFDocument = FBXDocument.new() if fbx else GLTFDocument.new()
 	var state: GLTFState = FBXState.new() if fbx else GLTFState.new()
 	state.handle_binary_image = GLTFState.HANDLE_BINARY_EMBED_AS_UNCOMPRESSED
+	if not fbx: GltfViews.attach(state)
 	var result := document.append_from_file(path, state)
 	if result != OK: return {"error": "Model could not be loaded (%s)" % error_string(result)}
 	var root := document.generate_scene(state) as Node3D
@@ -144,6 +168,12 @@ func _read_model(path: String, limits: Dictionary, model_animations: bool = fals
 	if fbx and int(Audit.audit(root).triangles) > MAX_STORED_TRIANGLES:
 		root.free()
 		return {"error": "Scene is too detailed for this headset"}
+	Data.hold(state)
+	# A thing put into a scene is resized as it arrives; a place has to be right from the start.
+	var unit := float(options.get("unit", 1.0))
+	if options.get("cull", true) and not options.has("unit") and _sidecar(path).is_empty() and root.find_children("thru3d_*", "", true, false).is_empty():
+		unit = Units.guess(root, Audit.drawables(root))
+	root = Units.apply(root, unit)
 	var actions := {"lights_removed": _strip(root, int(limits.lights), fbx, model_animations), "meshes_culled": 0}
 	var items := Audit.drawables(root)
 	# The player's own drawings carry their looks in named plain materials (see doodle_effects.gd).
@@ -161,7 +191,7 @@ func _read_model(path: String, limits: Dictionary, model_animations: bool = fals
 	actions.merge(_fit_textures(items, limits))
 	actions.textures_compressed = _compress_textures(items)
 	if not drawing: actions.surfaces = Surface.finish(items, not fbx)
-	return {"root": root, "actions": actions}
+	return {"root": root, "actions": actions, "unit": unit}
 
 ## Metal and roughness the engine's FBX reader leaves out, by material name.
 static func _take_notes(state: GLTFState, notes: Dictionary) -> void:

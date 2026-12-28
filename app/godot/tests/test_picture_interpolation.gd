@@ -76,6 +76,15 @@ func _feedback() -> void:
 	sample.merge({"time": 7000, "total": 451, "between": 224}, true)
 	hud.update(sample, 49000)
 	check(hud.preview(49000, true, false).contains("69 FPS"), "A different film with a remembered setting earns its own preview")
+	var notice := preload("res://scripts/interpolation_feedback.gd").StopNotice.new()
+	check(not notice.due(false, 1, 0, true), "Nothing stopped, nothing to say")
+	check(notice.due(true, 1, 1000, true) and notice.due(true, 1, 3999, true) and not notice.due(true, 1, 4000, true), "A stop shows for three seconds, once")
+	check(not notice.due(true, 1, 9000, true), "and not again while it stays stopped")
+	check(not notice.due(false, 1, 10000, true) and notice.due(true, 1, 11000, true), "A retry that stops again says so again")
+	check(not notice.due(true, 1, 12000, false) and not notice.due(true, 1, 30000, false) and notice.due(true, 1, 31000, true), "A menu in front suspends it")
+	check(notice.due(true, 1, 32999, true) and not notice.due(true, 1, 33000, true), "with the rest of its three seconds left")
+	check(notice.due(true, 2, 40000, true), "Another film stopped from the start names itself")
+	check(not notice.due(false, 2, 41000, true) and not notice.due(false, 2, 41100, true), "Turning the function off clears it at once")
 
 func _memory() -> void:
 	var memory := Video.PictureMemory.new(ProjectSettings.globalize_path("res://../../build/interpolation-test-%s" % Time.get_ticks_usec()))

@@ -36,20 +36,36 @@ func apply(material: ShaderMaterial, bitmap: Dictionary, source_handle: int, pix
 		source = source_handle
 		tint = rgb
 		_opacity = opacity # Decoder supplies tinted/faded premultiplied pixels, once per change.
-	var rect := adjusted_rect(bitmap, size, position)
+	var rect := adjusted_rect(bitmap, size, position, _visible_part(material))
 	material.set_shader_parameter("bitmap_subtitle_texture", texture)
 	material.set_shader_parameter("bitmap_subtitle_rect", rect)
 	material.set_shader_parameter("bitmap_subtitle_enabled", true)
 	return true
 
+## The part of the picture left on screen after removing black bars, along the file's own axes.
+static func _visible_part(material: ShaderMaterial) -> Vector2:
+	var trim: Variant = material.get_shader_parameter("video_trim")
+	if not trim is Vector4 or trim == Vector4.ZERO: return Vector2.ONE
+	var part := Vector2(1.0 - trim.x - trim.z, 1.0 - trim.y - trim.w)
+	return Vector2(part.y, part.x) if material.get_shader_parameter("rotation_degrees") in [90, 270] else part
+
 ## Scale around the cue centre/baseline. Position 0 preserves authored placement;
 ## positive values lift the baseline toward the top, matching the text slider.
-static func adjusted_rect(bitmap: Dictionary, size: float, position: float) -> Vector4:
+## The result is in fractions of the screen, which shows only the [visible] part of the picture:
+## the letters keep their size there, and the cue keeps its relative place.
+static func adjusted_rect(bitmap: Dictionary, size: float, position: float, visible := Vector2.ONE) -> Vector4:
 	var canvas := Vector2(float(bitmap.canvas_width), float(bitmap.canvas_height))
 	var scale := clampf(size, 0.5, 2.0) if is_finite(size) else 1.0
 	var lift := clampf(position, 0.0, 1.0) if is_finite(position) else 0.0
-	var extent := Vector2(float(bitmap.width), float(bitmap.height)) / canvas * scale
+	var whole := Vector2(float(bitmap.width), float(bitmap.height)) / canvas * scale
+	var extent := whole / visible
+	# One image may hold a sign above and dialogue below: shrink it evenly rather than lose a line.
+	var limit := whole.max(Vector2.ONE)
+	extent *= minf(1.0, minf(limit.x / extent.x, limit.y / extent.y))
 	var centre := (float(bitmap.x) + float(bitmap.width) / 2.0) / canvas.x
 	var baseline := (float(bitmap.y) + float(bitmap.height)) / canvas.y
-	var top := lerpf(baseline - extent.y, 0.0, lift)
-	return Vector4(centre - extent.x / 2.0, top, extent.x, extent.y)
+	# What the full picture showed whole stays whole on the trimmed one.
+	var left := maxf(centre - extent.x / 2.0, minf(0.0, centre - whole.x / 2.0))
+	left = minf(left, maxf(1.0, centre + whole.x / 2.0) - extent.x)
+	var top := maxf(baseline - extent.y, minf(0.0, baseline - whole.y))
+	return Vector4(left, lerpf(top, 0.0, lift), extent.x, extent.y)

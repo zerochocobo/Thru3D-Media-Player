@@ -366,9 +366,105 @@ func TestPlaybackDroppedConnectionDiscardsTheTicketForTheRetry(t *testing.T) {
 		if w.Code != 502 || w.Header().Get("X-Thru3D-Read-Step") != "proxy" || !unreachedOriginClass(class) {
 			t.Fatal("dropped connection mislabelled", w.Code, w.Header())
 		}
-		if len(lease.links) != 0 || int(d.links.Load()) != i {
+		if time.Now().Before(lease.links["fixture-player"].expires) || int(d.links.Load()) != i {
 			t.Fatal("retry would reuse the ticket of the server that dropped it", len(lease.links), d.links.Load())
 		}
+	}
+}
+
+// HYK8MYWY, 995388EH, 7VBENBJ4: Quark refused every second ask for the same file (22001), and the
+// film stopped at the first jump after two minutes although its address still worked.
+func TestPlaybackKeepsTheAddressADriveNamesOnlyOnce(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 32)
+	dead := atomic.Bool{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dead.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		http.ServeContent(w, r, "film.mp4", time.Unix(0, 0), bytes.NewReader(payload))
+	}))
+	defer upstream.Close()
+	d := &playbackProxyFixture{origin: upstream.URL, driverName: "QuarkOpen", partSize: 16}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(payload)), Modified: time.Unix(0, 0)}
+	handler, uri, lease := playbackRecoveryHandler(t, d, file)
+	good := func(asks int32, why string) {
+		t.Helper()
+		w := playbackRecoveryRequest(handler, uri)
+		if w.Code != 206 || !bytes.Equal(w.Body.Bytes(), payload[42:104]) || d.links.Load() != asks {
+			t.Fatal(why, w.Code, w.Header(), d.links.Load())
+		}
+	}
+	good(1, "first read")
+	d.refusal = fmt.Errorf("link: %w", playbackCodedRefusal(22001))
+	lease.mu.Lock()
+	held := lease.links[""]
+	held.expires = time.Now().Add(-time.Minute)
+	lease.links[""] = held
+	lease.mu.Unlock()
+	good(1, "asked again although the address was never refused")
+
+	// A part that failed for another reason asks once, and the old address stays in use.
+	lease.renew(http.Header{"User-Agent": []string{"another-reader"}}, held.url)
+	good(2, "the refusal of a new address stopped the film")
+	good(2, "asked again at once after the refusal")
+	if lease.kept.Load() != 1 {
+		t.Fatal("kept address not counted", lease.kept.Load())
+	}
+
+	// The download server refuses the address itself: ask, then leave the provider alone for a while.
+	dead.Store(true)
+	if w := playbackRecoveryRequest(handler, uri); w.Code != 403 {
+		t.Fatal("dead address", w.Code, w.Header())
+	}
+	lease.mu.Lock()
+	lease.refusedAt = time.Now().Add(-cloudLinkRefusalPause)
+	lease.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		w := playbackRecoveryRequest(handler, uri)
+		if w.Code != 502 || w.Header().Get("X-Thru3D-Read-Step") != "link" || w.Header().Get("X-Thru3D-Provider-Code") != "22001" || d.links.Load() != 3 {
+			t.Fatal("refused address asked for on every attempt", w.Code, w.Header(), d.links.Load())
+		}
+	}
+	dead.Store(false)
+	d.refusal = nil
+	lease.mu.Lock()
+	lease.refusedAt = time.Now().Add(-cloudLinkRefusalPause)
+	lease.mu.Unlock()
+	good(4, "did not recover once the drive gave an address again")
+}
+
+// Every other drive still gets a fresh address after two minutes; only when it gives none does the old one stay.
+func TestPlaybackFallsBackToTheOldAddressWhenNoNewOneIsGiven(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 32)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "film.mp4", time.Unix(0, 0), bytes.NewReader(payload))
+	}))
+	defer upstream.Close()
+	d := &playbackProxyFixture{origin: upstream.URL}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(payload)), Modified: time.Unix(0, 0)}
+	handler, uri, lease := playbackRecoveryHandler(t, d, file)
+	if playbackRecoveryRequest(handler, uri).Code != 206 {
+		t.Fatal("first read")
+	}
+	lease.mu.Lock()
+	held := lease.links["fixture-player"]
+	held.expires = time.Now().Add(-time.Second)
+	lease.links["fixture-player"] = held
+	lease.mu.Unlock()
+	d.refusal = errors.New("provider said no")
+	for i := 0; i < 3; i++ {
+		w := playbackRecoveryRequest(handler, uri)
+		if w.Code != 206 || !bytes.Equal(w.Body.Bytes(), payload[42:104]) || d.links.Load() != 2 {
+			t.Fatal("a refused renewal stopped the film", w.Code, w.Header(), d.links.Load())
+		}
+	}
+	// A reader that went away is no answer from the provider.
+	lease.renew(http.Header{"User-Agent": []string{"fixture-player"}}, held.url)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := lease.link(gone, http.Header{"User-Agent": []string{"fixture-player"}}); err == nil || lease.kept.Load() != 1 {
+		t.Fatal("cancelled ask counted as a refusal", err, lease.kept.Load())
 	}
 }
 
@@ -774,7 +870,7 @@ func TestRefusedPartsReportTheUpstreamStatus(t *testing.T) {
 			if w.Code != test.code || w.Header().Get("X-Thru3D-Read-Step") != "first_part" || w.Header().Get("X-Thru3D-Read-Error") != test.kind {
 				t.Fatal("part refusal mislabelled", w.Code, w.Header())
 			}
-			if w.Body.Len() != 0 || len(lease.links) != 0 {
+			if w.Body.Len() != 0 || time.Now().Before(lease.links["fixture-player"].expires) || test.code == 403 && len(lease.links) != 0 {
 				t.Fatal("a refused part sent a body or kept its ticket", w.Body.Len(), len(lease.links))
 			}
 		})

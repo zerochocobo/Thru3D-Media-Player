@@ -14,11 +14,14 @@ void vertex() {
     p.x *= handed;
     float roll = cheer_roll(seed, shoulder_wave);
     p.xy = roll_upper(p.xy - vec2(0.,.84),roll) + vec2(0.,.84);
-    p.xy += body_sway(seed, breathing(seed));
     vec2 up = flex * vec2(0.,1.);
     up = roll_upper(vec2(up.x*handed, up.y),roll);
+    vec3 beat = groove(seed);
+    vec3 along = dance_normal(vec3(up,0.),p.y,beat);
+    p = dance(p,beat);
+    p.xy += body_sway(seed, breathing(seed));
     vec3 origin = (MODELVIEW_MATRIX * vec4(p,1.)).xyz;
-    vec3 axis = mat3(MODELVIEW_MATRIX) * vec3(up,0.);
+    vec3 axis = mat3(MODELVIEW_MATRIX) * along;
     vec3 side = cross(axis,origin);
     if (dot(side, side) < .000001) side = vec3(1.,0.,0.);
     vec3 pos = origin + .39 * axis * VERTEX.y + .18 * normalize(side) * VERTEX.x;

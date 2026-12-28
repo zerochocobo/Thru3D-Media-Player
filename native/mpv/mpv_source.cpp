@@ -52,6 +52,7 @@
 #include <android/data_space.h>
 #include <android/native_window_jni.h>
 #include "whisper_audio.h"
+#include "headphone_surround.h"
 #include "capture_audio_layout.h"
 #include "audio_layout_state.h"
 #include "audio_output_policy.h"
@@ -545,6 +546,8 @@ struct Source final {
     int desired_audio_id = -1; double desired_volume = 100; bool desired_mute = false, audio_dirty = false;
     int desired_file_step = 0; bool desired_whisper = false; uint64_t whisper_request = 0; bool whisper_dirty = false; // commands_mutex
     int whisper_level = 0, file_volume_step = 0; uint64_t whisper_serial = 0; std::string whisper_error; // control thread
+    std::string desired_surround, surround_folder; bool surround_dirty = false; uint64_t surround_request = 0; // commands_mutex
+    bool surround_active = false; uint64_t surround_serial = 0; std::string surround_error, recorded_layout; // control thread
     quest::audio::LayoutState audio_layouts; // control thread, scoped to this file
     int capture_layout_track = 0;
     std::string last_audio_route;
@@ -863,7 +866,7 @@ struct Source final {
         if (!capture_layout_track) return;
         const char* remove[] = {"af", "remove", "@thru_capture_layout", nullptr};
         mpv_command(core, remove);
-        capture_layout_track = 0;
+        capture_layout_track = 0; recorded_layout.clear();
     }
     void snapshot(mpv_handle* core) {
         const auto aid = property(core, "current-tracks/audio/id");
@@ -941,10 +944,11 @@ struct Source final {
                         const auto filter = quest::capture::audio_layout_filter(recorded_mask, count);
                         if (!filter.empty()) {
                             if (!capture_layout_track) {
-                                const char* add[] = {"af", "add", filter.c_str(), nullptr};
+                                // Ahead of every other filter: it names the speakers the rest works on.
+                                const char* add[] = {"af", "pre", filter.c_str(), nullptr};
                                 if (mpv_command(core, add) >= 0) capture_layout_track = active;
                             }
-                            if (capture_layout_track) name = quest::capture::recorded_layout_name(recorded_mask);
+                            if (capture_layout_track) name = recorded_layout = quest::capture::recorded_layout_name(recorded_mask);
                         }
                     }
                     if (current) input_layout = name;
@@ -1074,6 +1078,9 @@ struct Source final {
             ",\"whisper_level\":" + std::to_string(whisper_level) + ",\"whisper_serial\":" + std::to_string(whisper_serial) +
             ",\"file_volume_step\":" + std::to_string(file_volume_step) +
             ",\"whisper_error\":" + quote(whisper_error) +
+            ",\"surround_available\":" + (quest::audio::SurroundRoom::of(recorded_layout.empty() ? decoded_layout : recorded_layout) ? "true" : "false") +
+            ",\"surround_active\":" + (surround_active ? "true" : "false") + ",\"surround_serial\":" + std::to_string(surround_serial) +
+            ",\"surround_error\":" + quote(surround_error) +
             ",\"paused_for_cache\":" + quote(cache_pause) + ",\"cache_speed\":" + quote(property(core, "cache-speed")) + ",\"decoder_frame_drop_count\":" + quote(decoder_drops) +
             ",\"estimated_frame_number\":" + quote(frame_number) + ",\"vo_frame_drop_count\":" + quote(vo_drops) +
             ",\"vo_delayed_frame_count\":" + quote(vo_delayed) + ",\"framedrop\":" + quote(property(core, "framedrop")) +
@@ -1478,12 +1485,15 @@ struct Source final {
             quest::NetworkSeekPattern network_seeks;
             quest::SeekFrameRetry seek_retry;
             auto next_snapshot = std::chrono::steady_clock::now();
-            quest::WhisperAudio whisper([&](const std::vector<std::string>& args) {
+            const auto run_command = [&](const std::vector<std::string>& args) {
                 std::vector<const char*> command;
                 for (const auto& arg : args) command.push_back(arg.c_str());
                 command.push_back(nullptr);
                 return mpv_command(core, command.data());
-            });
+            };
+            quest::WhisperAudio whisper(run_command);
+            quest::audio::HeadphoneSurround surround(run_command);
+            int64_t surround_checked = 0;
             while (!closing.load() && !render_failed.load()) {
                 control_call.enter("commands", startup_us());
                 configure_color_conversion(core);
@@ -1501,6 +1511,7 @@ struct Source final {
                 int subtitle_id = 0; uint64_t subtitle_command = 0;
                 int audio_id = -1; double volume = 100; int64_t seek = -1; int steps = 0;
                 bool set_whisper = false, requested_whisper = false; int requested_step = 0; uint64_t requested_whisper_serial = 0;
+                bool set_surround = false; std::string requested_surround, requested_ears; uint64_t requested_surround_serial = 0;
                 bool set_narration_gain = false;
                 bool set_secondary = false; int secondary_id = 0; double secondary_delay = 0.0; uint64_t secondary_command = 0;
                 SubtitleFile subtitle_file;
@@ -1523,6 +1534,8 @@ struct Source final {
                         set_audio = audio_dirty; audio_dirty = false;
                         set_whisper = whisper_dirty; whisper_dirty = false;
                         requested_step = desired_file_step; requested_whisper = desired_whisper; requested_whisper_serial = whisper_request;
+                        set_surround = surround_dirty; surround_dirty = false;
+                        requested_surround = desired_surround; requested_ears = surround_folder; requested_surround_serial = surround_request;
                         audio_id = desired_audio_id; muted = desired_mute;
                         volume = quest::audio::ducked_volume(desired_volume, narration_gain);
                         set_narration_gain = narration_gain_dirty; narration_gain_dirty = false;
@@ -1594,6 +1607,16 @@ struct Source final {
                     property(core, "paused-for-cache") != "yes" && !property(core, "current-ao").empty());
                 if (whisper_serial != whisper.serial) next_snapshot = std::chrono::steady_clock::now();
                 file_volume_step = whisper.step; whisper_level = whisper.enhanced ? 1 : 0; whisper_serial = whisper.serial; whisper_error = whisper.error;
+                if (set_surround) { surround.request(requested_surround, requested_ears, requested_surround_serial); surround_checked = 0; }
+                if ((surround.wanted || surround.active() || set_surround) && whisper_now - surround_checked >= 100) {
+                    surround_checked = whisper_now;
+                    surround.update(recorded_layout.empty() ? property(core, "audio-params/channels") : recorded_layout,
+                        quest::audio::Layout::number(property(core, "audio-params/samplerate")), whisper_now,
+                        property(core, "pause") != "yes" && property(core, "paused-for-cache") != "yes" && !property(core, "current-ao").empty());
+                    if (surround_serial != surround.serial || surround_active != surround.active() || surround_error != surround.error)
+                        next_snapshot = std::chrono::steady_clock::now();
+                    surround_active = surround.active(); surround_serial = surround.serial; surround_error = surround.error;
+                }
                 for (const auto& [location, title] : extra_audio) {
                     const char* add[] = {"audio-add", location.c_str(), "auto", title.c_str(), nullptr};
                     mpv_command(core, add); // Optional: failure must not fail the video.
@@ -1964,10 +1987,10 @@ struct Source final {
                 }
                 else if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) format(core);
                 else if (event->event_id == MPV_EVENT_SEEK) {
-                    awaiting_seek_event = false; core_eof.store(false); whisper.invalidate(whisper_now);
+                    awaiting_seek_event = false; core_eof.store(false); whisper.invalidate(whisper_now); surround.invalidate(whisper_now);
                     late_frames.interrupted();
                 }
-                else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) whisper.invalidate(whisper_now);
+                else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { whisper.invalidate(whisper_now); surround.invalidate(whisper_now); }
                 else if (event->event_id == MPV_EVENT_PLAYBACK_RESTART) {
                     if (layer() && !awaiting_seek_event) publish_layer(core, true);
                     if (!awaiting_seek_event) { seek_retry.restarted(startup_us()); restoring_until_us = -1; }
@@ -3282,6 +3305,22 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setFileAudio(JNIEnv* env, jc
         if (source->closing.load() || !source->audio) return 0;
         source->desired_file_step = step; source->desired_whisper = enhanced == JNI_TRUE; source->whisper_dirty = true;
         source->wake.notify_one(); return static_cast<jlong>(++source->whisper_request);
+    } catch (const std::exception& failure) { error(env, failure); return 0; }
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSurround(JNIEnv* env, jclass, jlong handle, jstring place, jstring folder) {
+    try {
+        auto text = [&](jstring value) {
+            const char* chars = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+            std::string result = chars ? chars : "";
+            if (chars) env->ReleaseStringUTFChars(value, chars);
+            return result;
+        };
+        const auto wanted = text(place), ears = text(folder);
+        auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
+        if (source->closing.load() || !source->audio) return 0;
+        source->desired_surround = wanted; source->surround_folder = ears; source->surround_dirty = true;
+        source->wake.notify_one(); return static_cast<jlong>(++source->surround_request);
     } catch (const std::exception& failure) { error(env, failure); return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL

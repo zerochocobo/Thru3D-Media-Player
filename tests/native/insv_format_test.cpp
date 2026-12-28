@@ -544,6 +544,9 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // X4 Air: as the X5, with a turn a little off the quarter and an attitude record that is only a stub.
+    file = {}; file.camera = "Insta360 X4 Air"; file.lens[0].angles[2] = 89.85;
+    assert(sensor_mount(file) && (*sensor_mount(file) == Mount{3, 1, 2}));
     // A calibration of another shape says which camera and what shape, never more.
     file = {}; why.clear();
     auto strange = x4(1);

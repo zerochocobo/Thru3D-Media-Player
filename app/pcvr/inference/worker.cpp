@@ -130,7 +130,7 @@ class Vision final : public Engine {
     HMODULE ort;
     std::unique_ptr<Ort::Env> env;
     std::unique_ptr<Ort::Session> session;
-    const bool depth, standard;
+    const bool depth, standard, video512;
     const int photo, adapter;
     bool used = false;
     std::array<Floats,4> states[2];
@@ -141,7 +141,11 @@ class Vision final : public Engine {
     using Attach = OrtStatus* (WINAPI*)(OrtSessionOptions*, int);
     const wchar_t* model() const {
         if (photo && depth) return photo==518 ? L"pcvr-photo-quality.onnx" : L"pcvr-photo-fast.onnx";
-        return depth ? L"pcvr-depth.onnx" : (standard ? L"pcvr-rvm.onnx" : L"pcvr-matte.onnx"); }
+        if (depth) return L"pcvr-depth.onnx";
+        if (standard) return L"pcvr-rvm.onnx";
+        if (video512) return L"pcvr-p512.onnx";
+        return width == 256 ? L"pcvr-a256.onnx" : L"pcvr-p320.onnx";
+    }
 
     void load(bool gpu, int device) {
         session.reset();
@@ -264,13 +268,13 @@ class Vision final : public Engine {
     Bytes frame(uint32_t flags, const Bytes& data) {
         const int eyes = (flags & 2) ? 2 : 1;
         if(photo && depth) require((flags & 20u)==20u);
-        if (!depth && !photo && data.size() != size_t(4 * pixels * eyes)) {
+        if (!depth && !photo && !video512 && data.size() != size_t(4 * pixels * eyes)) {
             const int side = int(std::lround(std::sqrt(data.size() / (4. * eyes))));
             require(side == 256 || side == 320 || side == 384 || side == 512);
             width = height = side;
             pixels = side * side;
             // DirectML prepares a model for the first size it sees. Any other is prepared again at every picture.
-            if (used) load(backend == 2, adapter);
+            if (used || !standard) load(backend == 2, adapter);
             else forget();
         }
         require((!depth || eyes == 1) && data.size() == size_t(4 * pixels * eyes));
@@ -299,9 +303,9 @@ class Vision final : public Engine {
         return packed;
     }
 public:
-    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size)
-        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), photo(photo_size), adapter(device),
-          width(photo ? photo : depth ? 512 : 256), height(photo ? photo : depth ? 288 : 256), pixels(width*height) {
+    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size, bool fixed512)
+        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), video512(fixed512), photo(photo_size), adapter(device),
+          width(photo ? photo : (depth || video512) ? 512 : 256), height(photo ? photo : depth ? 288 : width), pixels(width*height) {
         auto base = symbol<decltype(&OrtGetApiBase)>(ort,"OrtGetApiBase")();
         auto api = base->GetApi(ORT_API_VERSION);
         require(api != nullptr);
@@ -474,10 +478,10 @@ int wmain(int argc, wchar_t** argv) {
                 if (mode == L"panorama") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     engine = std::make_unique<Panorama>(argc>2 && std::wstring(argv[2])==L"cpu", adapter ? _wtoi(adapter) : 0);
-                } else if (photo || mode == L"depth" || mode == L"matte" || mode == L"rvm") {
+                } else if (photo || mode == L"depth" || mode == L"matte" || mode == L"p512" || mode == L"rvm") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     int device = adapter ? _wtoi(adapter) : 0;
-                    engine = std::make_unique<Vision>(mode==L"depth" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo);
+                    engine = std::make_unique<Vision>(mode==L"depth" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,mode==L"p512");
                 } else {
                     const bool sense = mode.rfind(L"sense-", 0) == 0;
                     if (sense) mode.erase(0,6);

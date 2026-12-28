@@ -45,7 +45,9 @@ MODELS = {
                       "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"),
     "pcvr-rvm.onnx": ("models/source/rvm_mobilenetv3_fp32.onnx",
                       "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828"),
-    "pcvr-matte.onnx": ("models/source/matte_lite_h4_u8.onnx", "3bf43e4602fcc4f8633d2bcf8206b104e8cea1a6e6d3f51a56de1d8c45dae307"),
+    "pcvr-p512.onnx": ("models/source/matte_p512.onnx", "991a42aef38695d73a65dd88601530bd8a809b57922beead05006aefff6757b0"),
+    "pcvr-p320.onnx": ("models/source/matte_p320.onnx", "e5ec75412ac1a9b1a64fd870d7b528240845b1359cd8de4773d0934fccce40d1"),
+    "pcvr-a256.onnx": ("models/source/matte_a256.onnx", "378524c393e2ed892c56ecd49a33140293af59a5144e316218eeb7b39a4402fd"),
     # Same frozen exports used by prepare_zipdepth_mnn --photo and prepare_depth_mnn.
     "pcvr-photo-fast.onnx": ("build/models/zipdepth-photo-512/zipdepth.onnx", "577d9609b68576fff8d5cc39a1921b1afeb2b9de358faff48fb4c53264df28a4"),
     "pcvr-photo-quality.onnx": ("build/depth/depth_518x518.onnx", "a422549b57675e0b5f433c7210d6548fd2117e090f5180eda6d27a3a9fd4b6c7"),
@@ -234,7 +236,7 @@ def build(out):
                    "Robust Video Matting / MobileNetV3 by Shanchuan Lin, Linjie Yang and contributors.\n"
                    "https://github.com/PeterL1n/RobustVideoMatting\n"
                    "The standard model is rvm_mobilenetv3_fp32.onnx. The lightweight model is the\n"
-                   "project-trained student matte_lite_h4_u8.onnx. See rvm.txt (GPL-3.0).\n"
+                   "project-trained A256/P320/P512 family. See rvm.txt (GPL-3.0).\n"
                    "ZipDepth wide 512x288 uses the license in ZipDepth-LICENSE.txt beside the EXE.\n"
                    "Photo depth uses ZipDepth 512 and Depth Anything V2 Small 518. See zipdepth.txt and depth.txt.\n"
                    "360 pictures use DA360 Small by the Insta360 Research Team, 1036x518, exported to ONNX.\n"

@@ -6,6 +6,7 @@ signal directory_import_finished(report: Dictionary)
 const Catalog := preload("res://scripts/background_audio_catalog.gd")
 const Importer := preload("res://scripts/background_audio_import.gd")
 const Library := preload("res://scripts/audio_library.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
 const MODES := ["sequence", "list", "single", "shuffle"]
 var library := Library.new()
 var importer := Importer.new()
@@ -23,6 +24,8 @@ var _queue_finished := false
 var paused := true
 var video_active := false
 var play_during_video := false
+var sound_field := SoundField.DEFAULT
+var scene := "" # As in film_sound.gd
 var focused := true
 var error := ""
 var player: AudioStreamPlayer
@@ -83,6 +86,7 @@ func _ready() -> void:
 func load_settings(settings: ConfigFile) -> void:
 	var section := "audio_player"
 	play_during_video = settings.get_value(section, "play_during_video", false) == true
+	sound_field = SoundField.normalize(settings.get_value(section, SoundField.KEY, SoundField.DEFAULT))
 	if settings.has_section(section):
 		current = str(settings.get_value(section, "current", ""))
 		var ids: Variant = settings.get_value(section, "queue", [])
@@ -120,6 +124,7 @@ func duration() -> float:
 func save_settings(settings: ConfigFile) -> void:
 	settings.set_value("audio_player", "mode_selected", _mode_selected)
 	settings.set_value("audio_player", "play_during_video", play_during_video)
+	if sound_field != SoundField.DEFAULT or settings.has_section_key("audio_player", SoundField.KEY): settings.set_value("audio_player", SoundField.KEY, sound_field)
 	for key in ["music", "ambience", "music_volume", "ambience_volume", "paused"]:
 		if settings.has_section_key("background_audio", key): settings.erase_section_key("background_audio", key)
 	for pair in [["current", current], ["queue", queue], ["source", queue_source], ["name", queue_name], ["mode", mode], ["volume", volume], ["position", position()], ["duration", duration()]]:
@@ -140,6 +145,7 @@ func preview_audio(uri: String, title: String) -> bool:
 		_preview_error = "Audio suspended"; _apply_context(); changed.emit(); return false
 	if not Importer.Methods.supports(importer.platform, "preview_background_audio"):
 		_preview_error = "Audio preview unavailable"; _apply_context(); changed.emit(); return false
+	_send_sound_field()
 	_preview_token = int(importer.platform.preview_background_audio(uri))
 	if _preview_token > 0:
 		_preview_uri = uri; _preview_title = title; _preview_loading = true
@@ -239,6 +245,24 @@ func set_play_during_video(enabled: bool) -> void:
 	play_during_video = enabled
 	if video_blocks_audio(): stop_preview(false)
 	_apply_context(); _notify()
+
+func sound_field_supported() -> bool: return Importer.Methods.supports(importer.platform, "set_music_surround")
+
+## The player keeps the wish for every song it opens; stereo needs no word unless surround was on.
+var _surround_sent := ""
+func _send_sound_field() -> void:
+	var wish := SoundField.wanted(sound_field, scene)
+	if wish == _surround_sent or not sound_field_supported(): return
+	importer.platform.set_music_surround(SoundField.order(wish)); _surround_sent = wish
+
+func set_scene(value: String) -> void:
+	if value == scene: return
+	scene = value; _send_sound_field()
+
+func set_sound_field(value: String) -> void:
+	value = SoundField.normalize(value)
+	if value == sound_field: return
+	sound_field = value; _send_sound_field(); _notify()
 
 func set_volume(value: Variant) -> bool:
 	if not (value is int or value is float) or not is_finite(float(value)): return false
@@ -359,6 +383,7 @@ func _request() -> void:
 	if row.is_empty(): return
 	if not str(row.path).begins_with("res://") and Importer.Methods.supports(importer.platform, "load_background_audio"):
 		_native_format = {}
+		_send_sound_field()
 		if directory_track.is_empty(): _native_token = int(importer.platform.load_background_audio(str(row.path), _resume_position))
 		elif Importer.Methods.supports(importer.platform, "load_directory_audio"): _native_token = int(importer.platform.load_directory_audio(str(row.uri), _resume_position))
 		_native_loading = _native_token > 0; _native_ended = false
@@ -493,7 +518,7 @@ func snapshot() -> Dictionary:
 	return {"audio_current": current, "audio_title": str(row.get("label", "Choose audio")), "audio_volume": volume,
 		"audio_directory_uri": str(directory_track.get("uri", "")),
 		"audio_playback_error": error,
-		"audio_play_during_video": play_during_video,
+		"audio_play_during_video": play_during_video, SoundField.MUSIC_KEY: sound_field if sound_field_supported() else null,
 		"audio_storage": storage,
 		"audio_preview_available": Importer.Methods.supports(importer.platform, "preview_background_audio"),
 		"audio_preview_uri": _preview_uri, "audio_preview_title": _preview_title, "audio_preview_loading": _preview_loading, "audio_preview_error": _preview_error,

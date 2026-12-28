@@ -23,6 +23,7 @@ class Host extends RefCounted:
 	func release_photo(_id: int) -> void: pass
 	func cancel_photo(_id: int) -> void: pass
 	func photo_detail_open(id: int, shown: int) -> int: opened.append([id, shown]); next += 1; return next
+	func photo_detail_open_lens(id: int, shown: int, fov: int, across: int, down: int) -> int: opened.append([id, shown, fov, across, down]); next += 1; return next
 	func photo_detail_status(_token: int) -> String: return JSON.stringify(plan.merged({"state":state}))
 	func photo_detail_upload(_token: int, _budget: int) -> int: progress += 400; return mini(progress, 1000)
 	func photo_detail_close(token: int) -> void: closed.append(token); progress = 0
@@ -192,6 +193,71 @@ func check_layer_refusal() -> void:
 	check(photo.detail_parts.layout.is_empty() and host.closed.size() == 1 and host.opened.size() == 1, "And is asked once")
 	photo.close_image(); photo.free()
 
+## A fisheye photo: in the eye buffers until its original is there, turned into equirect eyes.
+func check_fisheye() -> void:
+	var photo := make_photo()
+	var host: Host = photo.platform
+	var layer: Layer = photo.video_layer
+	layer.runtime_layers = 16
+	photo._full_image = null; photo._texture_full = true
+	photo.geometry = Geometry.Geometry.FISHEYE; photo.fisheye_fov = 180; photo._apply_geometry()
+	frames(photo, 3)
+	check(not photo.layer_shown and host.opened.is_empty(), "A fisheye photo opens in the eye buffers")
+	frames(photo, 1, Detail.DWELL_MS + 20)
+	check(host.opened == [[7, 256, 180, 2, 1]], "Its original is asked for with the lens and the layout")
+	host.state = "prepared"
+	frames(photo, 1, Detail.POLL_MS + 10)
+	check(not photo.layer_shown and layer.sent.is_empty(), "Nothing of it is on the layer meanwhile")
+	frames(photo, 4)
+	check(photo.layer_shown and layer.detail_shown and layer.sent.size() == 2 and photo._hole.visible, "Both eyes take its place once they are complete")
+	check(photo.snapshot().source_size == "16384 × 8192", "The information shows the size on show")
+	for i in 2:
+		var sent: PackedFloat32Array = layer.sent[i]
+		check(int(sent[1]) == i + 1 and int(sent[26]) == VideoLayer.DETAIL_SLOT + i and int(layer.orders[i]) == VideoLayer.DETAIL_ORDER, "Each eye has its own part, and nothing lies beneath")
+		check(sent[11] == 8192.0 and sent[12] == 8192.0 and is_equal_approx(sent[14], PI) and is_equal_approx(sent[15], PI * 0.5) and is_equal_approx(sent[16], -PI * 0.5), "All of it over the lens")
+	check(photo.material.get_shader_parameter("layer_cut") == Vector4(0, 0, 1, 1), "The shader leaves the hemisphere to the layer")
+	frames(photo, 3)
+	check(host.opened.size() == 1 and host.closed.is_empty(), "And stays")
+	photo.swap_eyes = true; photo._apply_geometry(); frames(photo, 1)
+	check(photo.layer_shown and host.closed.is_empty() and int(layer.sent[0][26]) == VideoLayer.DETAIL_SLOT + 1, "Swapped eyes need no new work")
+	photo.fisheye_fov = 200; photo._apply_geometry(); frames(photo, 1)
+	check(not photo.layer_shown and not photo._hole.visible and host.closed.size() == 1 and photo.material.get_shader_parameter("layer_cut") == Vector4.ZERO, "Another lens shows in the same frame, in the eye buffers")
+	host.state = "refused"
+	frames(photo, 1, Detail.DWELL_MS + 20); frames(photo, 1, Detail.POLL_MS + 10)
+	check(host.opened[-1] == [7, 256, 200, 2, 1] and host.closed.size() == 2, "Its parts are made anew")
+	frames(photo, 1); frames(photo, 2, Detail.DWELL_MS + 20)
+	check(host.opened.size() == 2, "A refusal is final for that lens")
+	photo.top_bottom = true; photo.fisheye_fov = 220; photo._apply_geometry(); host.state = "prepared"; host.plan = {"across":1, "down":2, "part_width":8192, "part_height":6700}
+	frames(photo, 1); frames(photo, 1, Detail.DWELL_MS + 20)
+	check(host.opened[-1] == [7, 256, 220, 1, 2], "Not for another one, and the eyes may lie above each other")
+	frames(photo, 1, Detail.POLL_MS + 10); frames(photo, 4)
+	check(photo.layer_shown and layer.sent.size() == 2 and is_equal_approx(layer.sent[0][14], deg_to_rad(220.0)) and is_equal_approx(layer.sent[0][15], PI * 0.5), "A wide lens reaches behind the viewer")
+	var cut: Vector4 = photo.material.get_shader_parameter("layer_cut")
+	check(is_equal_approx(cut.z, 220.0 / 360.0) and is_equal_approx(cut.x, (1.0 - cut.z) * 0.5) and photo._hole_material.get_shader_parameter("keep_rect") == cut, "What is beyond the lens stays black")
+	layer.window_mask = PackedFloat32Array([1]); frames(photo, 1)
+	check(not photo.layer_shown and host.closed.size() == 2, "The passthrough window takes it off the layer for a while")
+	layer.window_mask = PackedFloat32Array(); frames(photo, 1)
+	check(photo.layer_shown, "Only for a while")
+	photo.loading = true; frames(photo, 1)
+	check(not photo.layer_shown and host.closed.size() == 3, "The next picture gets the memory")
+	photo.loading = false; layer.refuse_parts = true
+	frames(photo, 1); frames(photo, 1, Detail.DWELL_MS + 20); frames(photo, 1, Detail.POLL_MS + 10); frames(photo, 5)
+	check(not photo.layer_shown and host.closed.size() == 4, "A runtime that refuses the parts keeps the eye buffers")
+	frames(photo, 1); frames(photo, 2, Detail.DWELL_MS + 20)
+	check(host.opened.size() == 4, "And is asked once")
+	photo.geometry = Geometry.Geometry.HALF_EQUIRECT; photo.top_bottom = false; photo.fisheye_fov = 180
+	photo._full_image = Image.create(256, 128, false, Image.FORMAT_RGBA8); layer.refuse_parts = false; photo._apply_geometry()
+	frames(photo, 1); frames(photo, 1, Detail.DWELL_MS + 20)
+	check(host.opened[-1] == [7, 256], "As a 180 picture it is asked for as it is")
+	photo.stereo_sbs = false; photo.geometry = Geometry.Geometry.FISHEYE; photo._apply_geometry()
+	check(Detail.lens(photo) == Vector3i(180, 1, 1), "One circle is one eye")
+	check(photo._fisheye_on_parts(), "It may go on the layer")
+	photo._yvr_openxr = true; check(photo._fisheye_on_parts(), "On YVR 1 as well")
+	photo.fisheye_fov = 200; check(not photo._fisheye_on_parts(), "But not beyond a hemisphere there")
+	photo._yvr_openxr = false; check(photo._fisheye_on_parts(), "Elsewhere yes")
+	photo._presentation_layer_failed = true; check(not photo._fisheye_on_parts(), "Not once the layer has failed")
+	photo.close_image(); photo.free()
+
 func check_wanted() -> void:
 	var photo := make_photo()
 	var detail: Detail = photo.detail_parts
@@ -236,6 +302,7 @@ func run() -> void:
 	check_wanted()
 	check_masked()
 	check_flow()
+	check_fisheye()
 	check_layer_refusal()
 	print("photo detail: %d checks, %d failures" % [checks, failures.size()])
 	quit(failures.size())

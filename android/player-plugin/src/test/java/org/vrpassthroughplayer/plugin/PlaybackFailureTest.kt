@@ -228,6 +228,7 @@ class PlaybackFailureTest {
         val shortcut = StrmFailure("STRM_TARGET_UNAVAILABLE", login)
         assertEquals("login_required", PlaybackFailure.report(shortcut.code, shortcut, "resolving").getString("reason"))
         assertEquals("source_missing", PlaybackFailure.from(CloudFailure("cloud_file_missing")).reason)
+        assertEquals("cloud_answer_unusable", PlaybackFailure.from(CloudFailure("cloud_answer_unusable", "check info_area")).reason)
         assertEquals("location_expired", PlaybackFailure.from(CloudFailure("cloud_location_expired")).reason)
         // the cloud core's file lookup ran out of time; the panel said "no specific cause".
         val lookup = CloudFailure(detail = "OpenList /stat115 · code 500 stat115.lookup Get \"https://x/y\": context deadline exceeded")
@@ -266,6 +267,12 @@ class PlaybackFailureTest {
         val headed = PlaybackFailure.headChecked(unknown, Mp4BoxCheck.Result("File head check: kind=zero", false, false))
         assertEquals("unknown_format", headed.reason)
         assertTrue(headed.detail.endsWith("; File head check: kind=zero"))
+        // EJDEV6NH, J6NSKDNU: the right size and nothing in it.
+        val blank = Mp4BoxCheck.Result("File head check: kind=zero at_32768=zero", false, false, blank = true)
+        assertEquals("media_blank", PlaybackFailure.headChecked(unknown, blank).reason)
+        assertEquals("media_blank", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(PlaybackFailure.headChecked(unknown, blank)),
+            "output", PlaybackFailure("stream_interrupted", "reading", "Stream interrupted")).getString("reason"))
+        assertEquals(other, PlaybackFailure.headChecked(other, blank))
         assertTrue(PlaybackFailure.headChecked(unknown, null).detail.endsWith("File head check unavailable: timeout"))
         assertEquals(other, PlaybackFailure.headChecked(other, null))
         // A confirmed incomplete file is not replaced by an upstream diagnosis; an unconfirmed one still is.

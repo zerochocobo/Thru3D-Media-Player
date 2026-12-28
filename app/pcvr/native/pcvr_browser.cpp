@@ -53,6 +53,11 @@ struct PcvrStorage::Canvas {
     com_ptr<ID3D11DeviceContext> commands;
     Direct3D11::IDirect3DDevice interop{nullptr};
     std::shared_ptr<Share> joined;
+    // The permission to capture the window. A busy Windows refuses it for seconds or minutes, and the window stays the
+    // same through every address, tab and size, so what was given once is kept.
+    GraphicsCaptureItem permit{nullptr};
+    HWND permit_hwnd=nullptr;
+    DWORD permit_pid=0;
     int width=0,height=0;
     std::array<com_ptr<ID3D11RenderTargetView>,4> targets;
     com_ptr<ID3D11VertexShader> corners;
@@ -166,14 +171,21 @@ struct PcvrStorage::Capture {
     Direct3D11CaptureFramePool pool{nullptr};
     GraphicsCaptureSession session{nullptr};
     bool shared=false; // has given at least one picture to OpenGL
+    bool painted=false; // any picture at all
     Capture(std::shared_ptr<Canvas> with,const std::shared_ptr<Share> &share,HWND window,DWORD child,int w,int h,int64_t tag)
         :canvas(with),hwnd(window),pid(child),width(w),height(h),epoch(tag) {
         step=3;
         if (!GraphicsCaptureSession::IsSupported()) throw hresult_not_implemented();
-        auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
-        GraphicsCaptureItem item{nullptr};
         step=4;
-        check_hresult(factory->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(item)));
+        if(!canvas->permit || canvas->permit_hwnd!=hwnd || canvas->permit_pid!=pid) {
+            auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
+            GraphicsCaptureItem fresh{nullptr};
+            check_hresult(factory->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(fresh)));
+            canvas->permit=fresh;
+            canvas->permit_hwnd=hwnd;
+            canvas->permit_pid=pid;
+        }
+        const GraphicsCaptureItem item=canvas->permit;
         step=5;
         // An occluded WebView may not have a compositor size until the
         // first frame. Use the validated client size to allocate the pool.
@@ -195,6 +207,7 @@ struct PcvrStorage::Capture {
     ~Capture(){
         try { if(session) session.Close(); } catch(...) {}
         try { if(pool) pool.Close(); } catch(...) {}
+        if(!painted)canvas->permit=nullptr; // it may have gone bad: ask anew
     }
     PackedByteArray next(bool sharing) {
         step=9;
@@ -213,6 +226,7 @@ struct PcvrStorage::Capture {
         auto frame=pool.TryGetNextFrame();
         if (!frame) return {};
         if (auto latest=pool.TryGetNextFrame()) {frame.Close();frame=latest;}
+        painted=true;
         auto size=frame.ContentSize();
         if(size.Width!=width || size.Height!=height) {
             PackedByteArray mismatch;

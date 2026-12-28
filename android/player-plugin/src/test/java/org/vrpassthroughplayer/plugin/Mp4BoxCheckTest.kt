@@ -20,9 +20,19 @@ class Mp4BoxCheckTest {
         else DiscVolumeCheck.Read(data.copyOfRange(offset.toInt(), minOf(data.size, offset.toInt() + length)), total = data.size.toLong())
     }
 
+    @Test fun onlyAFileThatIsNoDiscImageEitherCountsAsBlank() {
+        val blank = Mp4BoxCheck.head("loopback", memory(ByteArray(100_000)))
+        assertTrue(blank.line, blank.blank && blank.line.contains("kind=zero at_32768=zero zero_percent=100"))
+        val disc = Mp4BoxCheck.head("file", memory(ByteArray(100_000).also { "\u0001CD001".toByteArray().copyInto(it, 32768) }))
+        assertTrue(disc.line, !disc.blank && disc.line.contains("at_32768=data"))
+        for (short in listOf(100, 4096, 10_000)) assertFalse(Mp4BoxCheck.head("file", memory(ByteArray(short))).blank)
+        assertFalse(Mp4BoxCheck.head("http") { offset, length -> if (offset == 0L) DiscVolumeCheck.Read(ByteArray(length)) else DiscVolumeCheck.Read(ByteArray(0), error = "timeout") }.blank)
+        assertFalse(Mp4BoxCheck.head("file", memory(ByteArray(100_000).also { it[4000] = 1 })).blank)
+    }
+
     @Test fun headNamesWhatAnUnrecognisedFileStartsWith() {
         val zero = Mp4BoxCheck.head("loopback", memory(ByteArray(10000))).line
-        assertTrue(zero, zero.contains("source=loopback size=10000 read=4096 kind=zero zero_percent=100") && !zero.contains("hex="))
+        assertTrue(zero, zero.contains("source=loopback size=10000 read=4096 kind=zero at_32768=unread zero_percent=100") && !zero.contains("hex="))
         val rar = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00) + ByteArray(100) { 5 }
         val line = Mp4BoxCheck.head("file", memory(rar)).line
         assertTrue(line, line.contains("kind=rar") && line.contains("hex=526172211a0701000505050505050505"))

@@ -148,6 +148,7 @@ const VOLUME_SPAN := Vector2(0.20, 0.44)
 const VOLUME_CLOSE := 163
 const VOLUME_MUTE := 3
 const FileAudio := preload("res://scripts/file_whisper_memory.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
 const BOOST_HEIGHT := 0.14
 const BOOST_BUTTON_SIZE := Vector2(0.078, 0.052)
 const DepthPosition := preload("res://scripts/depth_position.gd")
@@ -529,6 +530,7 @@ var section := 0
 var _state: Dictionary = {}
 var _status: Label3D
 var _video_caption := ""
+var _video_sizes := "" # the caption without what enlarged the picture
 var _panel_status: Label3D
 var _info: Label3D
 ## The info page's position row, updated in place.
@@ -1032,7 +1034,7 @@ func _refresh_values() -> void:
 			_tips[109] = _volume_tip()
 		if bar and button.target == 112: _tips[112] = _depth_tip()
 	if is_instance_valid(_status):
-		_video_caption = MediaInfoPage.video_bar_caption(_state)
+		_read_video_caption()
 		_refresh_status()
 	if is_instance_valid(_panel_status):
 		_panel_status.text = _status_text()
@@ -1506,7 +1508,7 @@ func _draw_bar() -> void:
 	# Transient seek feedback must leave the bookmark endpoints readable.
 	var has_markers: bool = not _state.get("bookmarks", []).is_empty()
 	_status = _label("", Vector3(0, -0.044 if has_markers else -0.15, 0.004), 14 if has_markers else 20)
-	_video_caption = MediaInfoPage.video_bar_caption(_state)
+	_read_video_caption()
 	_refresh_status()
 	_refresh_seek_card()
 	var show_bookmarks := _cast_allowed("bookmarks")
@@ -1702,11 +1704,24 @@ func danmaku_exclusions() -> Array[Dictionary]:
 		areas.append({"pose": surface.global_transform, "rect": surface.get_meta("menu_surface_bounds", Rect2())})
 	return areas
 
-## Tracks as rows with the playing one checked, then the sync slider.
+## Whether this player can place surround sound around the listener. Where it cannot, there is no row.
+func _surround_offered() -> bool: return _state.get(SoundField.KEY) != null
+
+func _surround_field(point: Vector2, height: float) -> void:
+	var options := SoundField.choices()
+	var chosen: String = _state[SoundField.KEY]
+	for option in options:
+		if option.value == SoundField.SURROUND and not _state.get("surround_available", false): option.disabled = true; option.hint = SoundField.NEEDS_SURROUND
+		elif option.value == chosen and not str(_state.get("surround_error", "")).is_empty(): option.hint = SoundField.FAILED
+	# A track with nothing to put around the viewer plays as plain stereo, and the row says so.
+	if chosen == SoundField.SURROUND and not _state.get("surround_available", false): chosen = SoundField.STEREO
+	choices.field(null, {"key": SoundField.KEY, "value": chosen, "choices": options, "compact": true}, point, 0.64, height)
+
+## Tracks as rows with the playing one checked, then how surround sound is played and the sync slider.
 func _draw_audio_page(tracks: Array, scrolling: bool) -> void:
 	const ROW := 0.078
 	var shown := mini(4, tracks.size())
-	var height: float = 0.105 + shown * ROW + (0.072 if scrolling else 0.0) + (cards.GAP if shown > 0 and not scrolling else 0.0) + 0.09 + 0.03
+	var height: float = 0.105 + shown * ROW + (0.072 if scrolling else 0.0) + (cards.GAP if shown > 0 and not scrolling else 0.0) + (0.18 if _surround_offered() else 0.09) + 0.03
 	var top := _settings_frame(height)
 	cards.open(-0.51, 0.51, ROW)
 	cards.header(I18n.t("Audio"), top - 0.055, AUDIO_CLOSE)
@@ -1730,6 +1745,11 @@ func _draw_audio_page(tracks: Array, scrolling: bool) -> void:
 		_button(AUDIO_DOWN, "↓", Vector2(0.075, y), Vector2(0.13, 0.054), _audio_offset + 4 < tracks.size())
 		y -= 0.036 + 0.045
 	else: y += ROW * 0.5 - 0.045 - (cards.GAP if shown > 0 else 0.0)
+	if _surround_offered():
+		cards.plate(y, 0.09)
+		var name: Label3D = cards.title(I18n.t(SoundField.TITLE), y, 0.26)
+		_surround_field(Vector2(0.162, y), 0.056)
+		y -= 0.09
 	cards.plate(y, 0.09)
 	cards.title(I18n.t("Audio sync"), y, 0.26)
 	choices.field(null, AudioTiming.slider_row(float(_state.get("audio_delay", 0.0)), str(_state.get("source_uri", "")), str(_state.get("audio_timing_key", ""))), Vector2(0.162, y), 0.64, 0.056)
@@ -1744,7 +1764,7 @@ func _draw_audio() -> void:
 	if cards.on():
 		_draw_audio_page(tracks, scrolling)
 		return
-	var height := 0.23 + mini(4, tracks.size()) * 0.075 + (0.06 if scrolling else 0.0)
+	var height := 0.23 + mini(4, tracks.size()) * 0.075 + (0.06 if scrolling else 0.0) + (0.08 if _surround_offered() else 0.0)
 	var top := POPUP_BOTTOM + height
 	var panel := _quad(Vector2(POPUP_WIDTH, height), Vector3(0, POPUP_BOTTOM + height / 2, 0.001), Color(PANEL, 0.96), 10)
 	panel.material_override.set_shader_parameter("corner_radius", 0.025)
@@ -1773,6 +1793,11 @@ func _draw_audio() -> void:
 		_button(AUDIO_UP, "↑", Vector2(-0.07, y + 0.015), Vector2(0.10, 0.05), _audio_offset > 0)
 		_button(AUDIO_DOWN, "↓", Vector2(0.07, y + 0.015), Vector2(0.10, 0.05), _audio_offset + 4 < tracks.size())
 		y -= 0.06
+	if _surround_offered():
+		var name := _label(_fit_title(I18n.t(SoundField.TITLE), "", 0.27, TEXT_BODY), Vector3(-0.48, y - 0.01, 0.004), TEXT_BODY)
+		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_surround_field(Vector2(0.14, y - 0.01), 0.056)
+		y -= 0.08
 	var label := _label(I18n.t("Audio sync"), Vector3(-0.48, y - 0.01, 0.004), TEXT_BODY)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	choices.field(null, AudioTiming.slider_row(float(_state.get("audio_delay", 0.0)), str(_state.get("source_uri", "")), str(_state.get("audio_timing_key", ""))), Vector2(0.14, y - 0.01), 0.64, 0.065)
@@ -3005,6 +3030,7 @@ func _base_bar_key() -> String:
 		_state.get("subtitle_backdrop", false),
 		_state.get("dual_subtitles_available", false), _state.get("dual_subtitles_enabled", false), _state.get("subtitle_edit_secondary", false), _state.get("secondary_subtitle_track", 0), _state.get("secondary_subtitle_delay", 0.0),
 		_state.get("source_uri", ""), disc_titles.available(), _subtitle_tracks(), _state.get("subtitle_track", 0), bookmarks.key(), _state.get("audio_options", []), _state.get("audio_track_id", -1), _state.get("audio_delay", 0.0), _state.get("audio_timing_key", ""),
+		_state.get(SoundField.KEY), _state.get("surround_available", false), _state.get("surround_error", ""),
 		_state.get("subtitle_browse_available", false), _state.get("subtitle_files_available", false), _state.get("subtitle_files_revision", 0), _state.get("subtitle_files_state", "idle"), _state.get("subtitle_file_loading", ""), _state.get("subtitle_file_error", ""), _state.get("subtitle_timing_key", ""),
 		_state.get("subtitle_distance", SubtitleDepth.DEFAULT), _state.get("subtitle_follow_view", false), _state.get("subtitle_distance_measured", false), _state.get("subtitle_direction", 0), _state.get("subtitle_position", SubtitleDepth.DEFAULT_POSITION), _state.get("subtitle_horizontal_position", 0.0), _state.get("subtitle_vertical_position", 0.0), _state.get("subtitle_direction", 0), _state.get("subtitle_size", 100), _state.get("subtitle_transparency", 0.0), _state.get("subtitle_style", SubtitleStyle.DEFAULT), _state.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT), _state.get("subtitle_line", 0), _state.get("subtitle_flat_position", 0), _state.get("subtitle_auto_load", true), _state.get("subtitle_delay", 0.0),
 		_state.get("narration_configurable", false), _state.get("narration_available", false), _state.get("narration_enabled", false), _state.get("narration_source", -1), _state.get("narration_sources", []), _state.get("narration_language", "auto"), _state.get("narration_resolved_language", ""), _state.get("narration_voice", ""), _state.get("narration_status", "off"), _state.get("narration_preview_busy", false), _state.get("narration_missing", 0), _state.get("narration_timing", "continuous"), _state.get("narration_delay", 0), _state.get("narration_progress", -1), _state.get("narration_profile", ""), _state.get("narration_voice_origin", "default"), _state.get("narration_line", 0), _state.get("narration_hide_subtitles", true), _state.get("narration_miss_reason", ""), _state.get("narration_language_required", false), _state.get("narration_preview_progress", -1)])
@@ -3864,6 +3890,10 @@ func _refresh_skip_marks(duration: int) -> float:
 		tick.position.x = BAR_SEEK * (ends[index] - 0.5)
 	return ends[0]
 
+func _read_video_caption() -> void:
+	_video_caption = MediaInfoPage.video_bar_caption(_state)
+	_video_sizes = MediaInfoPage.video_bar_caption(_state, false)
+
 ## Reuse the chapter line and its smaller position above bookmark endpoints. A pointed chapter
 ## or a transient message has the line to itself. Never shorten a chapter to fit video details.
 func _refresh_status() -> void:
@@ -3875,15 +3905,19 @@ func _refresh_status() -> void:
 	if not transient:
 		text = _chapter_caption()
 		if not _video_caption.is_empty() and _pointed_position() < 0:
-			var combined := _video_caption if text.is_empty() else text + "     ·     " + _video_caption
-			var compact := 14 if marked else TEXT_BODY
-			var width := text_width(combined, compact)
-			if not marked and width > BAR_SEEK:
-				compact = TEXT_AUX
-				width = text_width(combined, compact)
-			if width <= BAR_SEEK:
+			var chapter := text
+			# Beside a long chapter the name of what enlarged the picture goes before the sizes do.
+			for caption in [_video_caption, _video_sizes]:
+				var combined: String = caption if chapter.is_empty() else chapter + "     ·     " + caption
+				var compact := 14 if marked else TEXT_BODY
+				var width := text_width(combined, compact)
+				if not marked and width > BAR_SEEK:
+					compact = TEXT_AUX
+					width = text_width(combined, compact)
+				if width > BAR_SEEK: continue
 				text = combined
 				size = compact
+				break
 	if _status.font_size != size * TEXT_RASTER_SCALE: set_label_size(_status, size)
 	_status.text = text
 	_status.visible = not text.is_empty()

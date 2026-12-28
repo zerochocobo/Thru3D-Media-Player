@@ -46,11 +46,11 @@ func _run() -> void:
 func _photograph() -> void:
 	# The lower third sits behind the picker caption. Aim below the screen
 	# centre to keep the room silhouette and the first rows above the caption.
-	await _cover(Halls.GRAND, Vector3(0, 13.61, 31.65), Vector3(0, 8.0, -3), 54.)
+	await _cover(Halls.GRAND, Vector3(0, 19.3, 31.9), Vector3(0, 8.9, -3), 54.)
 	if not await _enter(1, "E08"): return
-	await _cover(Halls.SCOPE, Vector3(7.8, 6.2, 19.4), Vector3(1.08, 3.33, .6), 36.5)
+	await _cover(Halls.SCOPE, Vector3(7.8, 8.5, 20.6), Vector3(1.0, 3.5, .6), 38.)
 	if not await _enter(2, "C04"): return
-	await _cover(Halls.STUDIO, Vector3(-4.75, 4.27, 10.85), Vector3(-.32, 2.30, .6), 34.)
+	await _cover(Halls.STUDIO, Vector3(-4.75, 5.0, 11.4), Vector3(-.2, 2.3, .6), 36.)
 	if not await _enter(3, "A01"): return
 	await _cover(Halls.VHS, Vector3(.47, 1.32, 2.38), Vector3(0, .995, .2), 34.)
 

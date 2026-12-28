@@ -10,6 +10,23 @@ class WebMatteWarmupTest {
     @get:Rule val folder = TemporaryFolder()
     private val tag = "87f1ac2998db4e63"
 
+    @Test fun previousLiteDoesNotWarmEitherNewModel() {
+        for (width in listOf(256, 320, 384, 512)) {
+            val prefix = "mnn_rvm_${width}x${width}_fp16_"
+            folder.newFile("$prefix$tag.cache").writeBytes(ByteArray(4097))
+            val next = if (width == 256) "b6b49deb7ef1d37c" else "3d85c8af9d22af9f"
+            val cache = File(folder.root, "$prefix$next.cache")
+            assertEquals("updated", RvmWarmup.reason(cache, "lite", null))
+            assertEquals("updated", RvmWarmup.reason(cache, "lite", tag))
+            if (width > 256) folder.root.listFiles()!!.filter { it.name.endsWith("$next.cache") }
+                .forEach { it.delete() }
+            RvmWarmup.borrow(cache)
+            assertEquals(false, cache.exists())
+            cache.writeBytes(ByteArray(4097))
+            assertEquals("", RvmWarmup.reason(cache, "lite", tag))
+        }
+    }
+
     @Test fun videoAndPhotoProfilesCanUpgradeEvenAfterTheBrowserIsReady() {
         folder.newFile("mnn_rvm_256x256_fp16_$tag.cache").writeBytes(ByteArray(4097))
         for (profile in listOf("320x320", "512x512")) {

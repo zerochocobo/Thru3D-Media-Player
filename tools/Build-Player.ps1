@@ -755,6 +755,7 @@ try {
     # The single-frame matting net of the "Matting model" setting, in every build.
     $matteLiteManifest = Get-Content (Join-Path $workspace 'models/manifest/matte_lite.json') -Raw | ConvertFrom-Json
     $requiredModels += ,@($matteLiteManifest.asset, $matteLiteManifest.mnn_sha256)
+    $requiredModels += ,@($matteLiteManifest.width256.asset, $matteLiteManifest.width256.mnn_sha256)
     if ($IncludeDiagnostics) { $requiredModels += ,@('rvm-mnn/rvm_quality.mnn', $mnnManifest.quality_mnn_sha256) }
     if ($RvmDistillCandidate) {
         $requiredModels += ,@('rvm-mnn/rvm_candidate.mnn', $rvmCandidateHash)

@@ -44,7 +44,8 @@ def scan(name, roughness, tile=None):
     scale = nt.nodes.new('ShaderNodeVectorMath'); scale.operation = 'SCALE'
     scale.inputs[3].default_value = 1 / (tile or data['tile_metres'])
     nt.links.new(coord.outputs['Object'], scale.inputs[0])
-    for channel in ['color', 'displacement', 'roughness']:
+    # Woven originals ship only their colour; the pile is far below a light-map texel.
+    for channel in ['color', 'displacement', 'roughness'] if 'inputs' in data else ['color']:
         tex = nt.nodes.new('ShaderNodeTexImage')
         tex.image = bpy.data.images.load(str(TEXTURES / (name + '_' + channel + '.jpg')), check_existing=True)
         tex.projection = 'BOX'; tex.projection_blend = .18

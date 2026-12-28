@@ -54,10 +54,27 @@ class PhotoMemoryTest {
         assertEquals(0,odd.width%2);assertEquals(0,odd.height%2)
     }
     @Test fun theFinerDecodeMustFitBesideTheResultOrThePowerOfTwoStays() {
-        // 29.5 MP decode and a 16 MP result need 182 MB: more than half of 300 MiB.
-        assertNull(PhotoMemory.fit(7680,3840,2,16_000_000,8192,300*m))
+        // 29.5 MP decode and a 16 MP result need 182 MB: more than three quarters of 230 MiB.
+        assertNull(PhotoMemory.fit(7680,3840,2,16_000_000,8192,230*m))
+        assertNotNull(PhotoMemory.fit(7680,3840,2,16_000_000,8192,240*m))
         assertNull(PhotoMemory.fit(4000,3000,1,16_000_000,8192,4096*m))
         assertNull(PhotoMemory.fit(7680,3840,2,0,8192,4096*m))
+    }
+    @Test fun anOriginalAboveSixteenThousandKeepsItsSizeWhateverIsFree() {
+        // 2026-12-28: 13888×6944 was 8192×4096 or 6944×3472 from one opening to the next. Wherever the
+        // budget holds the full preview, the decode that leads to it is allowed too.
+        for (native in 805L..3000L step 5) {
+            val budget=minOf(native*m/6,RawPhoto.MAX_PIXELS*4)
+            if(budget/4<8192L*4096)continue
+            assertEquals("$native MiB",PhotoMemory.Fit(1,8192,4096),PhotoMemory.fit(13888,6944,2,budget/4,8192,native*m))
+        }
+    }
+    @Test fun theLargestSizeIsEvenInsideBothLimitsAndNeverAnEnlargement() {
+        assertArrayEquals(intArrayOf(8192,4096),PhotoMemory.largest(13888,6944,33_554_432,8192))
+        val tight=PhotoMemory.largest(13888,6944,25_000_000,8192)!!
+        assertTrue(tight[0]%2==0 && tight[1]%2==0 && tight[0].toLong()*tight[1] in 24_900_000..25_000_000)
+        assertArrayEquals(intArrayOf(500,300),PhotoMemory.largest(500,300,33_554_432,8192))
+        assertNull(PhotoMemory.largest(0,300,1000,8192)); assertNull(PhotoMemory.largest(500,300,0,8192)); assertNull(PhotoMemory.largest(60000,2,1000,8192))
     }
     @Test fun aSmallGainOrTheEdgeAloneKeepsThePowerOfTwoDecode() {
         // 8 MP allows 3998×1998, only 8 % over the half-size 3840×1920.

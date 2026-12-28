@@ -130,9 +130,9 @@ func _run() -> void:
 		gloss.call([1, 1, 1, 1], [0.5, 0.5, 0.5], 0.6, {"diffuseTexture": {"index": 0}}),
 		gloss.call([0.02, 0.02, 0.02, 1], [1, 1, 1], 1.0, {"specularGlossinessTexture": {"index": 1}})],
 		[red, _picture(Color(0.95, 0.95, 0.95, 0.75))])
-	var copper: Color = older[0].get_shader_parameter("albedo_color")
+	var copper: Vector4 = older[0].get_shader_parameter("albedo_color")
 	_check(older[0].get_shader_parameter("metallic") > 0.9 and is_equal_approx(older[0].get_shader_parameter("roughness"), 0.15)
-		and copper.r > copper.g and copper.g > copper.b and copper.r > 0.9, "A bright specular colour over a black one is metal of that colour (%s)" % copper)
+		and copper.x > copper.y and copper.y > copper.z and copper.x > 0.9, "A bright specular colour over a black one is metal of that colour (%s)" % copper)
 	_check(older[1].get_shader_parameter("metallic") < 0.01 and is_equal_approx(older[1].get_shader_parameter("roughness"), 0.3), "Paint stays paint")
 	_check(older[2].get_shader_parameter("albedo_map") is Texture2D and (older[2].get_shader_parameter("glint") as Vector4).x > 0.45, "A picture with one specular colour keeps both")
 	_check(older[3].get_shader_parameter("metallic") > 0.9 and absf(older[3].get_shader_parameter("roughness") - 0.25) < 0.02, "A specular picture alone counts by its average")

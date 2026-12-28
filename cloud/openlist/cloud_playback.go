@@ -54,7 +54,24 @@ type cloudPlaybackLinks struct {
 	// Whether received says what the provider sent: 0 not read yet, 1 yes, 2 no (the driver's
 	// own multi-connection download holds data this proxy never sees arrive).
 	measured atomic.Int32
+	// The latest refusal of a drive that gives an address once (Quark), under mu.
+	refused   error
+	refusedAt time.Time
+	kept      atomic.Int64 // Times a new address was not to be had and the old one stayed in use.
 }
+
+const (
+	cloudLinkPeriod       = 2 * time.Minute
+	cloudLinkRefusalPause = 5 * time.Second
+)
+
+// Quark names the address of a file once and then refuses for some minutes (errno 22001). Asking
+// again after the usual two minutes was refused every time (HYK8MYWY, 995388EH, 7VBENBJ4), while
+// a read on the old address went on. Its address serves until the download server refuses it.
+func addressGivenOnce(storage driver.Driver) bool {
+	return storage != nil && storage.Config().Name == "QuarkOpen"
+}
+
 type cloudPlaybackLink struct {
 	url            string
 	header         http.Header
@@ -122,20 +139,64 @@ func boundPlaybackLeaseURL(storage driver.Driver, mount, remote string, file mod
 func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (*model.Link, error) {
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	ua := header.Get("User-Agent")
-	if cached, ok := lease.links[ua]; ok {
-		expires := cached.expires
-		if header.Get("X-Thru3D-Archive-Read") == "1" {
-			expires = cached.archiveExpires
+	once := addressGivenOnce(lease.storage)
+	key := lease.linkKey(header)
+	held, holding := lease.links[key]
+	if holding {
+		expires := held.expires
+		if once || header.Get("X-Thru3D-Archive-Read") == "1" {
+			expires = held.archiveExpires
 		}
 		if time.Now().Before(expires) {
-			return cached.link(), nil
+			return held.link(), nil
 		}
 	}
+	if lease.refused != nil && time.Since(lease.refusedAt) < cloudLinkRefusalPause {
+		// 7VBENBJ4: 101 asks in 37 s, one per attempt of the player, all refused.
+		if holding {
+			return held.link(), nil
+		}
+		return nil, lease.refused
+	}
+	link, err := lease.ask(ctx, header)
+	if err != nil {
+		if _, coded := providerCode(err); once && coded {
+			lease.refused, lease.refusedAt = err, time.Now()
+		}
+		if !holding || errors.Is(ctx.Err(), context.Canceled) {
+			return nil, err
+		}
+		// Not refused by the download server so far: if it has run out, the read says so and drops it.
+		until := time.Now().Add(cloudLinkPeriod)
+		held.expires = until
+		if held.archiveExpires.Before(until) {
+			held.archiveExpires = until
+		}
+		lease.links[key] = held
+		lease.kept.Add(1)
+		return held.link(), nil
+	}
+	lease.refused = nil
+	if len(lease.links) >= 4 {
+		clear(lease.links)
+	}
+	lease.links[key] = link
+	return link.link(), nil
+}
+
+// Quark is asked without the player's user agent, so one address serves every reader of the file.
+func (lease *cloudPlaybackLease) linkKey(header http.Header) string {
+	if addressGivenOnce(lease.storage) {
+		return ""
+	}
+	return header.Get("User-Agent")
+}
+
+// ask gets a new address from the provider. Called under mu.
+func (lease *cloudPlaybackLease) ask(ctx context.Context, header http.Header) (cached cloudPlaybackLink, err error) {
 	providerHeader := header.Clone()
 	providerHeader.Del("X-Thru3D-Archive-Read")
 	var link *model.Link
-	var err error
 	if recovered, ok := lease.file.(*comicRecoveredSource); ok && recovered.link != nil {
 		if time.Since(recovered.created) < time.Minute {
 			link = recovered.link
@@ -150,17 +211,17 @@ func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (
 		link, err = lease.storage.Link(ctx, lease.file, model.LinkArgs{Header: providerHeader})
 	}
 	if err != nil {
-		return nil, err
+		return cached, err
 	}
 	defer link.Close()
 	if link.URL == "" || link.RangeReader != nil {
-		return nil, errNoPlaybackURL
+		return cached, errNoPlaybackURL
 	}
 	upstream, err := url.Parse(link.URL)
 	if err != nil || upstream.Scheme != "http" && upstream.Scheme != "https" || upstream.Host == "" {
-		return nil, errors.New("invalid native playback origin")
+		return cached, errors.New("invalid native playback origin")
 	}
-	expires := time.Now().Add(2 * time.Minute)
+	expires := time.Now().Add(cloudLinkPeriod)
 	// Archive ranges reuse the ticket for the driver's declared cache lifetime. When
 	// none is supplied, an explicit auth denial invalidates it; the capability
 	// itself remains bounded to 24 hours and its account/object identity.
@@ -168,16 +229,11 @@ func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (
 	if link.Expiration != nil && *link.Expiration < 24*time.Hour {
 		archiveExpires = time.Now().Add(*link.Expiration)
 	}
-	if link.Expiration != nil && *link.Expiration < 2*time.Minute {
+	if link.Expiration != nil && *link.Expiration < cloudLinkPeriod {
 		expires = time.Now().Add(*link.Expiration)
 	}
-	if len(lease.links) >= 4 {
-		clear(lease.links)
-	}
-	cached := cloudPlaybackLink{url: link.URL, header: link.Header.Clone(), expires: expires, archiveExpires: archiveExpires,
-		concurrency: link.Concurrency, partSize: link.PartSize}
-	lease.links[ua] = cached
-	return cached.link(), nil
+	return cloudPlaybackLink{url: link.URL, header: link.Header.Clone(), expires: expires, archiveExpires: archiveExpires,
+		concurrency: link.Concurrency, partSize: link.PartSize}, nil
 }
 
 // playbackReceived answers how many body bytes the provider has sent so far for the file behind
@@ -204,12 +260,25 @@ func playback115Proxy(c *gin.Context) {
 	servePlayback115(c, op.GetStorageAndActualPath)
 }
 
+// invalidate drops an address the download server refused.
 func (lease *cloudPlaybackLease) invalidate(header http.Header, failedURL string) {
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	ua := header.Get("User-Agent")
-	if current, ok := lease.links[ua]; ok && current.url == failedURL {
-		delete(lease.links, ua)
+	key := lease.linkKey(header)
+	if current, ok := lease.links[key]; ok && current.url == failedURL {
+		delete(lease.links, key)
+	}
+}
+
+// renew has the next read ask for another address after one that failed without being refused.
+// The old one stays for when the provider gives none.
+func (lease *cloudPlaybackLease) renew(header http.Header, failedURL string) {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	key := lease.linkKey(header)
+	if current, ok := lease.links[key]; ok && current.url == failedURL {
+		current.expires, current.archiveExpires = time.Time{}, time.Time{}
+		lease.links[key] = current
 	}
 }
 
@@ -358,12 +427,14 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			status = int(upstream)
 		}
 		reason, message := readDenial(err)
-		// Whatever refused a part, drop the ticket and let the client's retry fetch a fresh one.
+		// Whatever failed a part, let the client's retry fetch a fresh ticket.
 		// A seek that abandons the read is not a ticket failure.
 		// A connection the download node reset or never accepted fails the same way
 		// on the same ticket: the client's one retry asks the provider again, which may name another node.
-		if (parted || unreachedOrigin(err)) && c.Request.Context().Err() == nil || (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusGone) && reason != "cdn_connections_limited" && reason != "cdn_rate_limited" {
+		if (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusGone) && reason != "cdn_connections_limited" && reason != "cdn_rate_limited" {
 			lease.invalidate(c.Request.Header, selectedURL)
+		} else if (parted || unreachedOrigin(err)) && c.Request.Context().Err() == nil {
+			lease.renew(c.Request.Header, selectedURL)
 		}
 		c.Writer.Header().Del("Content-Length") // Set for the parted body that never came.
 		c.Writer.Header().Del("Content-Range")

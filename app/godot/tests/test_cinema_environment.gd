@@ -204,16 +204,16 @@ func run() -> void:
 	environment.set_lighting("off", false); check(not environment.lights_on, "Manual off overrides pause")
 	environment.set_lighting("auto", true)
 	for level in ["low", "dim", "soft"]:
-		environment.set_viewing_brightness(level); environment._process(1.0)
+		environment.set_viewing_brightness(level); environment._process(2.0)
 		check(is_equal_approx(environment._light_mix, float(CinemaEnvironment.VIEWING_LIGHT_LEVELS[level])), "Auto playback uses viewing level: " + level)
-	environment.set_lighting("off", true); environment._process(1.0)
+	environment.set_lighting("off", true); environment._process(2.0)
 	check(environment._light_mix == 0, "Manual lights off overrides the selected viewing brightness")
-	environment.set_lighting("off", false); environment._process(1.0)
+	environment.set_lighting("off", false); environment._process(2.0)
 	check(is_equal_approx(environment._light_mix, CinemaEnvironment.OFF_IDLE_LEVEL), "Manual off with no film keeps a little house light")
-	environment.set_lighting("on", false); environment._process(1.0)
+	environment.set_lighting("on", false); environment._process(2.0)
 	environment.set_viewing_brightness("dim", true)
 	check(environment._light_mix == .08, "Preview applies immediately even while manual lights are on")
-	environment.set_viewing_brightness("dim", false); environment._process(1.0)
+	environment.set_viewing_brightness("dim", false); environment._process(2.0)
 	check(environment._light_mix == 1, "Ending preview restores the manual house-light mode")
 	environment.set_viewing_brightness("invalid")
 	check(environment.viewing_brightness == "low", "Invalid viewing level falls back to the original darkest state")
@@ -250,8 +250,8 @@ func run() -> void:
 	check(real_environment.active and real_environment.has_node("GrandCinema"), "Asynchronous completion presents the real auditorium")
 	check(real_environment.snapshot().seat == "I12", "Real auditorium selects the ninth-row centre seat")
 	check(real_environment._manifest.seats.size() == 322, "Expanded auditorium exposes all 14 by 23 seats")
-	var row_riser := (0.7 + 16.0 / 1.43 - 1.12) / 14.0
-	check(camera.global_position.is_equal_approx(Vector3(0, 1.12 + 9 * row_riser, 20.1)), "I12 is on the screen axis at the ninth-row seated eye height")
+	var ninth_row: float = float(real_environment._manifest.design.first_level) + 8 * float(real_environment._manifest.design.row_riser)
+	check(camera.global_position.is_equal_approx(Vector3(0, 1.12 + ninth_row, 19.8)), "I12 is on the screen axis at the ninth-row seated eye height")
 	check(frames > 1, "The main loop remains responsive while cinema navigation is prepared")
 	print("Cinema environment load: select=%dms complete=%dms frames=%d" % [selection_ms, Time.get_ticks_msec() - started, frames])
 	_validate_saved_seats(real_environment, camera)
@@ -303,7 +303,12 @@ func _validate_saved_seats(environment: Node3D, camera: Camera3D) -> void:
 	environment.select(true)
 	var screen := _position(manifest.screen.position)
 	check(environment.snapshot().seat == "N12" and is_equal_approx(camera.global_position.x, screen.x)
-		and is_equal_approx(camera.global_position.y, screen.y), "Restoring N12 puts the tracked eye level with the screen centre")
+		and is_equal_approx(camera.global_position.y, float(manifest.design.top_level) + float(manifest.design.seated_eye_height)),
+		"Restoring N12 puts the tracked eye on the screen axis at the last row's seated height")
+	# Nobody in the rear half should have to look up at the middle of the picture.
+	for seat in manifest.seats:
+		if int(seat.row) >= CinemaBlueprint.DEFAULT_ROW:
+			check(_position(seat.eye_position).y >= screen.y, "Picture centre is at or below eye level from " + str(seat.id))
 
 
 func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> void:
@@ -352,6 +357,6 @@ func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> voi
 	var before: Vector3 = camera.global_position
 	for frame in 30: environment.poll_sticks(Vector2(0, 1), Vector2.ZERO, 1.0 / 60.0)
 	check(camera.global_position.is_equal_approx(before), "Continuous stair walking stays disabled in teleport mode")
-	var rear := Vector3(12.4, manifest.design.row_count * manifest.design.row_riser, 30.0)
+	var rear := Vector3(12.4, manifest.design.top_level, 30.0)
 	hit = environment.ray_hit(rear + Vector3.UP * Locomotion.EYE_HEIGHT, Vector3.DOWN)
 	check(hit.get("valid", false), "Rear walkway remains a connected teleport destination")

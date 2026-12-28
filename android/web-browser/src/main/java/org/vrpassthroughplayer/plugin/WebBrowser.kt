@@ -1170,6 +1170,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
                 if (!ownsSession(tab, session) || closed.get()) { runCatching { response.body?.close() }; return }
+                if (WebBrowserExtensionRules.storeFile(response.uri) && extensions.install(response.uri)) { runCatching { response.body?.close() }; return }
                 val started = downloads.start(response.uri, response.headers, response.body, incognito = tab.incognito)
                 WebBrowserTrail.mark("web.download", "${if (started) "start" else "refused"} tab=${tab.id} host=${hostOf(tab, response.uri)}")
                 if (!started) { operationError = "download_busy"; publish() }

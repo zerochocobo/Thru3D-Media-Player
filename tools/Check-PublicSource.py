@@ -98,7 +98,9 @@ def check_files(files):
         if name.startswith('app/godot/environments/christmas_cabin/') and path.name != 'room.tscn' and path.suffix not in {'.gd', '.gdshader', '.uid'}:
             errors.append(f'{name}: excluded Christmas Cabin payload')
         if name == 'models/manifest/matte_lite.json':
-            if set(json.loads(data)) != {'file', 'sha256', 'mnn', 'mnn_sha256', 'mnn_bytes', 'asset', 'license'}:
+            fields = {'file', 'sha256', 'mnn', 'mnn_sha256', 'mnn_bytes', 'asset'}
+            lite = json.loads(data)
+            if set(lite) != fields | {'license','width256'} or set(lite['width256']) != fields:
                 errors.append(f'{name}: expected only the lightweight matting deployment contract')
         if path.name.lower() in {'voice.json', 'voice.new', 'reference.wav'} or ('narration' in path.parts and 'voices' in path.parts) or data.startswith(b'T3VOICE1'):
             errors.append(f'{name}: excluded personal voice data')

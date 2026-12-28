@@ -30,35 +30,50 @@ func _initialize() -> void:
 		and data.room.height - (float(data.screen.position[1]) + float(data.screen.height) * 0.5) < 3.0,
 		"Tall screen starts near the floor and reaches close to the ceiling")
 	var screen := vector(data.screen.position)
-	var rise := (screen.y - 1.12) / 14.0
+	var rise := Blueprint.ROW_RISER
+	var first_level: float = data.design.first_level
 	check(is_zero_approx(screen.x) and is_zero_approx(data.screen.yaw), "The screen faces the hall centreline")
 	check(data.default_seat == "I12" and data.spawn.seat_id == "I12", "Default seat is the centre of the ninth row")
 	var preferred := vector(_seat(data, "I12").eye_position)
 	var last := vector(_seat(data, "N12").eye_position)
-	check(preferred.is_equal_approx(Vector3(0, 1.12 + 9 * rise, 20.1))
+	check(preferred.is_equal_approx(Vector3(0, 1.12 + first_level + 8 * rise, 19.8))
 		and vector(data.spawn.eye_position).is_equal_approx(preferred) and is_zero_approx(data.spawn.yaw),
 		"Default spawn sits on the screen axis in I12")
-	check(last.is_equal_approx(Vector3(0, screen.y, 29.1)) and (screen - last).normalized().is_equal_approx(Vector3.FORWARD),
-		"N12 looks directly at the screen centre with zero yaw and pitch")
+	check(last.is_equal_approx(Vector3(0, 1.12 + first_level + 13 * rise, 28.8)), "N12 sits on the screen axis in the last row")
+	# Relaxed eyes rest 10-15 degrees below the horizon (SMPTE EG 18, UNIC handbook).
+	# The default seat looks slightly down at the picture centre and never cranes to the top.
+	var pitch_to := func(eye: Vector3, height: float) -> float: return rad_to_deg(atan2(height - eye.y, eye.z - screen.z))
+	var top_edge := screen.y + float(data.screen.height) * .5
+	check(pitch_to.call(preferred, screen.y) < 0.0 and pitch_to.call(preferred, screen.y) > -3.0
+		and pitch_to.call(preferred, top_edge) < 25.0, "I12 looks level at the picture centre and under 25 degrees to its top")
+	check(pitch_to.call(last, screen.y) > -12.0, "The last row stays within the resting gaze")
+	for hall in ["scope_cinema", "studio_cinema"]:
+		var other := Blueprint.manifest(hall)
+		var eye := vector(other.spawn.eye_position)
+		var gaze := rad_to_deg(atan2(float(other.screen.position[1]) - eye.y, eye.z - float(other.screen.position[2])))
+		check(gaze < 0.0 and gaze > -3.0, "%s default seat looks level at the picture: %.2f" % [hall, gaze])
 	var preferred_distance := preferred.z - float(data.screen.position[2])
 	var last_distance := last.z - float(data.screen.position[2])
 	var preferred_fov := rad_to_deg(2.0 * atan(float(data.screen.width) * 0.5 / preferred_distance))
 	var last_fov := rad_to_deg(2.0 * atan(float(data.screen.width) * 0.5 / last_distance))
-	check(preferred_distance > 24.0 and preferred_distance < 24.2 and preferred_fov > 67 and preferred_fov < 68,
-		"Default seat retains an immersive 67 degree horizontal screen coverage")
+	check(preferred_distance > 23.7 and preferred_distance < 23.9 and preferred_fov > 67 and preferred_fov < 69,
+		"Default seat retains an immersive 68 degree horizontal screen coverage")
 	check(preferred_distance / float(data.screen.height) > 1.0 and preferred_distance / float(data.screen.height) < 1.1,
 		"Default viewing distance stays near one screen height")
-	check(last_distance > 33.0 and last_distance < 33.2 and last_fov > 51 and last_fov < 53,
+	check(last_distance > 32.7 and last_distance < 32.9 and last_fov > 51 and last_fov < 53,
 		"Wider rows retain over 51 degrees horizontal coverage at the rear")
 	check(last_distance / float(data.screen.height) < 1.5, "Rear viewing distance stays within 1.5 screen heights")
 	var first_eye := vector(_seat(data, "A12").eye_position)
 	var rake := rad_to_deg(atan2(last.y - first_eye.y, last.z - first_eye.z))
-	check(rake > 23.1 and rake < 23.2 and is_equal_approx(data.design.row_riser, rise)
-		and is_equal_approx(data.design.row_pitch, 1.8), "Uniform 23.14 degree rake preserves the 1.8m row pitch")
+	check(rake > 27.7 and rake < 27.9 and is_equal_approx(data.design.row_riser, rise)
+		and is_equal_approx(data.design.row_pitch, 1.8), "Uniform 27.8 degree giant-screen rake preserves the 1.8m row pitch")
 	check(is_equal_approx(vector(_seat(data, "A02").eye_position).x - vector(_seat(data, "A01").eye_position).x, 0.9),
 		"Premium chairs sharing wide consoles keep a 0.9m pitch")
-	check(data.design.clear_row_passage >= 0.99 and data.design.clear_row_passage <= 1.01,
-		"Each chair shares a full one-metre front footwell/passage with its own deck")
+	check(is_equal_approx(data.design.clear_row_passage, 0.92),
+		"Behind the low wall each deck keeps a 0.92 m footwell and passage")
+	for hall in ["scope_cinema", "studio_cinema"]:
+		check(is_equal_approx(Blueprint.manifest(hall).design.clear_row_passage, 1.0), hall + " keeps a full one-metre passage")
+	_check_row_walls(data, screen)
 	var ids := {}
 	# The picture sits 35 mm in front of the backing. At maximum curvature its
 	# bottom corners are closer than any other point along the bottom edge.
@@ -66,6 +81,9 @@ func _initialize() -> void:
 	var corner_z := flat_z + Resize.Border.at(Resize.MIN_RADIUS, float(data.screen.width) * 0.5 / Resize.MIN_RADIUS, 0.0).z
 	var flat_clearance := INF
 	var curved_clearance := INF
+	# Widescreen films fill the full width; their lower edge is what the maximum
+	# curve brings nearest to the front rows. The 1.43 picture is judged flat.
+	var wide_bottom := screen.y - float(data.screen.width) * 9.0 / 32.0
 	for seat: Dictionary in data.seats:
 		check(not ids.has(seat.id), "Seat %s is unique" % seat.id)
 		ids[seat.id] = true
@@ -75,8 +93,8 @@ func _initialize() -> void:
 		var column := int(seat.column)
 		check(row >= 1 and row <= 14 and column >= 1 and column <= 23
 			and seat.id == "%s%02d" % [String.chr(64 + row), column]
-			and eye.is_equal_approx(Vector3((column - 12) * 0.9, 1.12 + row * rise, 5.7 + (row - 1) * 1.8))
-			and is_equal_approx(exit.y, row * rise) and is_zero_approx(seat.yaw),
+			and eye.is_equal_approx(Vector3((column - 12) * 0.9, 1.12 + first_level + (row - 1) * rise, 5.4 + (row - 1) * 1.8))
+			and is_equal_approx(exit.y, first_level + (row - 1) * rise) and is_zero_approx(seat.yaw),
 			"Seat %s follows the centred layout and deck height" % seat.id)
 		var supported := false
 		for floor: Dictionary in data.walkable:
@@ -101,25 +119,40 @@ func _initialize() -> void:
 		# Conservatively extend the full back height to its front face across the entire row.
 		for previous in range(row - 1):
 			var back_z := Blueprint.FIRST_ROW_Z + previous * Blueprint.ROW_PITCH + Blueprint.SEAT_Z_OFFSET + 0.10
-			var back_y := (previous + 1) * Blueprint.ROW_RISER + Blueprint.SEAT_BACK_TOP
+			var back_y := first_level + previous * Blueprint.ROW_RISER + Blueprint.SEAT_BACK_TOP
 			var flat_y := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, (back_z - flat_z) / (eye.z - flat_z))
-			var curved_y := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, (back_z - corner_z) / (eye.z - corner_z))
+			var curved_y := lerpf(wide_bottom, eye.y, (back_z - corner_z) / (eye.z - corner_z))
 			flat_clearance = minf(flat_clearance, flat_y - back_y)
 			curved_clearance = minf(curved_clearance, curved_y - back_y)
 			check(flat_y > back_y and curved_y > back_y, "Seat %s sees the lower screen over row %d" % [seat.id, previous + 1])
-	check(flat_clearance > 0.11 and curved_clearance > 0.005,
-		"Full-height bottom edge clears chair backs (flat %.4fm, maximum curve %.4fm)" % [flat_clearance, curved_clearance])
+	check(flat_clearance > 0.07 and curved_clearance > 0.05,
+		"Picture bottom clears chair backs (1.43 flat %.4fm, 16:9 at maximum curve %.4fm)" % [flat_clearance, curved_clearance])
+	# Eye-to-eye clearance (C value) over the row ahead: 200 mm rates as good, 150 mm as acceptable.
+	for row in range(2, 15):
+		var eye := vector(_seat(data, "%s12" % String.chr(64 + row)).eye_position)
+		var ahead := vector(_seat(data, "%s12" % String.chr(63 + row)).eye_position)
+		var c := lerpf(wide_bottom, eye.y, (ahead.z - screen.z) / (eye.z - screen.z)) - ahead.y
+		check(c >= (0.20 if row <= 9 else 0.15), "Row %d clears the eyes ahead: %.3f" % [row, c])
+	# The guard and the kerbs ahead of the front row stay under the foot of the picture.
+	for bounds: Dictionary in data.colliders:
+		if not (str(bounds.id).begins_with("guard_") or str(bounds.id).begins_with("kerb_")): continue
+		for seat: Dictionary in data.seats:
+			if absf(float(seat.eye_position[0])) > 9.0 and str(bounds.id).begins_with("kerb_") and int(seat.row) < 3: continue
+			var eye := vector(seat.eye_position)
+			var line := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, (float(bounds.max[2]) - screen.z) / (eye.z - screen.z))
+			if str(bounds.id).begins_with("kerb_") and int(seat.row) < 3: line += 0.25
+			check(line >= float(bounds.max[1]) - 0.005, "%s sees the picture foot over %s: %.3f" % [seat.id, bounds.id, line - float(bounds.max[1])])
 	var rear_sightline_clearance := INF
 	for bounds: Dictionary in data.colliders:
 		if str(bounds.id).begins_with("seat_") and str(bounds.id).ends_with("_back"):
 			var maximum := vector(bounds.max)
 			if maximum.z < last.z:
 				var fraction := (maximum.z - float(data.screen.position[2])) / last_distance
-				var ray_y := lerpf(1.2, last.y, fraction)
+				var ray_y := lerpf(Blueprint.SCREEN_BOTTOM, last.y, fraction)
 				rear_sightline_clearance = minf(rear_sightline_clearance, ray_y - maximum.y)
-	check(rear_sightline_clearance > 0.20, "Rear-row sightline clears preceding chair backs by more than 20cm")
-	check(data.design.steps_per_row == 5 and is_equal_approx(data.design.stair_riser, rise / 5.0)
-		and is_equal_approx(data.design.stair_tread, 0.36), "Each row rises in five 15.4cm steps with 36cm treads")
+	check(rear_sightline_clearance > 0.18, "Rear-row sightline clears preceding seated backs by more than 18cm")
+	check(data.design.steps_per_row == 5 and is_equal_approx(data.design.stair_riser, rise / 5.0) and data.design.stair_riser <= 0.2
+		and is_equal_approx(data.design.stair_tread, 0.36), "Each row rises in five 19cm steps with 36cm treads")
 	for side in ["left", "right"]:
 		var stairs := {}
 		for floor: Dictionary in data.walkable:
@@ -129,7 +162,7 @@ func _initialize() -> void:
 		for step in range(70):
 			var stair_id := "stair_%s_%02d_%d" % [side, step / 5 + 1, step % 5]
 			var start_z := float(data.design.stair_start_z) + step * 0.36
-			check(stairs.has(stair_id) and is_equal_approx(stairs[stair_id].height, (step + 1) * rise / 5.0)
+			check(stairs.has(stair_id) and is_equal_approx(stairs[stair_id].height, data.design.front_level + step * rise / 5.0)
 				and is_equal_approx(stairs[stair_id].min[2], start_z) and is_equal_approx(stairs[stair_id].max[2], start_z + 0.36),
 				"Stair %s follows the uninterrupted five-step rise" % stair_id)
 	var document := GLTFDocument.new()
@@ -153,9 +186,9 @@ func _initialize() -> void:
 			check(near.size() == data.design.row_count * 6 and far.size() == near.size(),
 				"Each row ships five four-seat runs and one three-seat run in both detail levels")
 			_check_seat_runs(chunks, data)
-			check(Loader.apply_seat_detail(loaded) == chunks.size() and near.all(func(item): return is_equal_approx(item.visibility_range_end, Loader.SEAT_DETAIL_RANGE))
-				and far.all(func(item): return is_equal_approx(item.visibility_range_begin, Loader.SEAT_DETAIL_RANGE)),
-				"Runtime switches every run between detailed and distant chairs at the same distance")
+			check(Loader.follow_seat_detail(loaded) == near.size() and chunks.all(func(item): return item.visibility_range_begin == 0. and item.visibility_range_end == 0.),
+				"Runtime shows every run once, near or far, without the engine's own distance ranges")
+			loaded.get_node("SeatRuns").follow(preferred)
 			# Worst case actually drawn from the default seat: all architecture and
 			# distant chairs, plus detailed runs whose centres lie within the switch range.
 			var drawn := 0
@@ -167,13 +200,8 @@ func _initialize() -> void:
 					var indices: int = item.mesh.surface_get_array_index_len(surface)
 					item_triangles += (indices if indices > 0 else item.mesh.surface_get_array_len(surface)) / 3
 				triangles += item_triangles
-				var detailed := item.transform.origin.distance_to(preferred) < Loader.SEAT_DETAIL_RANGE + Loader.SEAT_DETAIL_MARGIN
-				if item in near:
-					near_max = maxi(near_max, item_triangles)
-					if detailed:
-						drawn += item_triangles
-				elif not (item in far and detailed):
-					drawn += item_triangles
+				if item in near: near_max = maxi(near_max, item_triangles)
+				if item.visible: drawn += item_triangles
 			check(near_max <= 9600, "A detailed four-seat run stays within 9,600 triangles: %d" % near_max)
 			check(drawn < 250000, "Default seat draws fewer than 250,000 triangles for Quest 2: %d" % drawn)
 			print("CINEMA_BUDGET drawn=%d near_run_max=%d" % [drawn, near_max])
@@ -260,6 +288,25 @@ func _meshes(node: Node) -> Array:
 		found.append_array(_meshes(child))
 	return found
 
+## Separate flat pieces of a surface: vertices joined by shared triangles.
+func _pieces(vertices: PackedVector3Array, indices: PackedInt32Array) -> Array[PackedVector3Array]:
+	var root := range(vertices.size())
+	var find := func(i: int) -> int:
+		while root[i] != i: i = root[i]
+		return i
+	for t in range(0, indices.size(), 3):
+		var a: int = find.call(indices[t])
+		for k in [1, 2]: root[find.call(indices[t + k])] = a
+	var groups := {}
+	for i in vertices.size():
+		var a: int = find.call(i)
+		var group: PackedVector3Array = groups.get(a, PackedVector3Array())
+		group.append(vertices[i])
+		groups[a] = group
+	var out: Array[PackedVector3Array] = []
+	out.assign(groups.values())
+	return out
+
 # Check the exported surfaces, including the rake, rather than just the builder's parameters.
 func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictionary, flat_z: float, corner_z: float) -> void:
 	var panels := {}
@@ -273,7 +320,20 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 			var arrays: Array = node.mesh.surface_get_arrays(surface)
 			var vertices: PackedVector3Array = node.transform * arrays[Mesh.ARRAY_VERTEX]
 			if key == "Star":
-				check(node.mesh.surface_get_array_index_len(surface) == 20 * 6, "Only twenty rectangular ceiling lights remain")
+				# Three kinds share this draw: strips and can lights in the rafts, and the two
+				# long housings that wash the side walls.
+				var strips := PackedVector3Array()
+				var cans := 0
+				var washers := 0
+				for piece: PackedVector3Array in _pieces(vertices, arrays[Mesh.ARRAY_INDEX]):
+					var box := AABB(piece[0], Vector3.ZERO)
+					for p: Vector3 in piece: box = box.expand(p)
+					if box.size.z > 5.0: washers += 1
+					elif box.size.x < .2: cans += 1
+					else: strips.append_array(piece)
+				check(cans == 30 and washers == 2, "Two can lights in each raft and one lamp housing along either wall %d/%d" % [cans, washers])
+				points.append_array(vertices)
+				vertices = strips
 			else:
 				var fill: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 				var lit := false
@@ -282,7 +342,7 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 					if color.r > .75: lit = true
 					if color.r < .20: shaded = true
 				check(fill.size() == vertices.size() and lit and shaded, "Felt retains lit and shaded bevels after GLB export")
-			points.append_array(vertices)
+				points.append_array(vertices)
 			for p: Vector3 in vertices:
 				var z: float = p.z - data.design.room_front
 				var row := roundi(z / pitch) - 2
@@ -325,6 +385,34 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 		print("Minimum ceiling clearance above sightlines at screen z=%.3f: %.3f m" % [screen_z, clearance])
 		check(clearance > 0.0 and clearance < INF, "All seats see the full upper screen below the suspended panels")
 
+## The low walls behind the chairs. Their size and extent are the user's decision.
+func _check_row_walls(data: Dictionary, screen: Vector3) -> void:
+	var walls: Array = data.colliders.filter(func(bounds: Dictionary) -> bool: return str(bounds.id).begins_with("row_wall_"))
+	check(walls.size() == 13, "Every deck edge from row B to row N carries a low wall")
+	for hall in ["scope_cinema", "studio_cinema"]:
+		check(Blueprint.manifest(hall).colliders.all(func(bounds: Dictionary) -> bool: return not str(bounds.id).begins_with("row_wall_")),
+			hall + " has no low walls")
+	for index in walls.size():
+		var row := index + 2
+		var low := vector(walls[index].min)
+		var high := vector(walls[index].max)
+		var seat := _seat(data, "%s12" % String.chr(64 + row))
+		var ahead := vector(_seat(data, "%s12" % String.chr(63 + row)).eye_position)
+		var eye := vector(seat.eye_position)
+		var level := float(seat.exit_position[1])
+		check(is_equal_approx(high.y, level + 0.45) and is_equal_approx(low.y, level - float(data.design.row_riser)),
+			"Row %d low wall runs from the deck ahead to 0.45 m above its own" % row)
+		check(is_equal_approx(low.x, -11.3) and is_equal_approx(high.x, 11.3) and is_equal_approx(high.z - low.z, 0.08),
+			"Row %d low wall is 0.08 m deep and closes the whole row" % row)
+		check(is_equal_approx(low.z, ahead.z + Blueprint.SEAT_LINE_FROM_EYE + Blueprint.SEAT_REAR),
+			"Row %d low wall starts where the chair backs ahead end" % row)
+		check(float(seat.exit_position[2]) - high.z >= 0.40, "Row %d leaves standing room behind its low wall" % row)
+		for lean in [0.0, 0.10]:
+			var from := eye + Vector3(0, 0, lean)
+			for z in [low.z, high.z]:
+				var line := lerpf(Blueprint.SCREEN_BOTTOM, from.y, (z - screen.z) / (from.z - screen.z))
+				check(line >= high.y, "Row %d sees the foot of the picture over its low wall, leaning %.2f: %.3f" % [row, lean, line - high.y])
+
 func _seat(data: Dictionary, id: String) -> Dictionary:
 	for item: Dictionary in data.seats:
 		if item.id == id: return item
@@ -346,14 +434,14 @@ func _check_seat_runs(chunks: Array, data: Dictionary) -> void:
 				check(chunk != null and chunk.transform.origin.distance_to(origin) < 0.002,
 					"%s switches detail at the centre of its actual seats" % key)
 				if chunk == null: continue
-				# Only the tops of the headrests reach eye height. Measure their
+				# Only the headrests come within 10 cm of eye height. Measure their
 				# actual positions so a correct pivot cannot hide a shifted mesh.
 				var backs := {}
 				for surface in chunk.mesh.get_surface_count():
 					var vertices: PackedVector3Array = chunk.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
 					for local: Vector3 in vertices:
 						var point := chunk.transform * local
-						if point.y < eye.y: continue
+						if point.y < eye.y - 0.10: continue
 						var slot := roundi((point.x - eye.x) / Blueprint.SEAT_PITCH)
 						var bounds: AABB = backs.get(slot, AABB(point, Vector3.ZERO))
 						backs[slot] = bounds.expand(point)

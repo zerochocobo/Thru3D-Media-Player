@@ -20,8 +20,10 @@ inline const Mount* sensor_mount(const Recording& file) {
         {"Insta360 X6", 1, {3, 1, 2}}, {"Insta360 X5", 1, {3, 1, 2}},
         {"Insta360 OneRS", 2, {-3, -1, 2}}, {"Insta360 One2", 0, {-1, 3, 2}}, // One2: the ONE X
         {"Insta360 ONE X2", 2, {-1, -3, -2}},
+        // Two clips on a tripod: the lean agrees with that of the cover the camera made itself.
+        {"Insta360 X4 Air", 1, {3, 1, 2}},
         // Not measured here: published measurements of other people's clips.
-        {"Insta360 X4", 1, {3, 1, 2}}, {"Insta360 X4 Air", 1, {3, 1, 2}},
+        {"Insta360 X4", 1, {3, 1, 2}},
     };
     const int quarter = (static_cast<int>(std::nearbyint(file.lens[0].angles[2] / 90)) % 4 + 4) % 4;
     for (const auto& one : known) if (file.camera == one.camera && quarter == one.quarter) return &one.mount;

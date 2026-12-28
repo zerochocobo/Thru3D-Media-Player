@@ -10,6 +10,17 @@ import org.junit.Test
 class WebBrowserExtensionsTest {
     private val rules = WebBrowserExtensionRules
 
+    /** 9TWAUQV9: "Download file" on the store's page saved the extension instead of installing it. */
+    @Test
+    fun onlyTheStoresOwnFilesAreInstalled() {
+        assertTrue(rules.storeFile("https://addons.mozilla.org/firefox/downloads/file/4412673/ublock_origin-1.62.0.xpi"))
+        assertTrue(rules.storeFile("https://addons.mozilla.org/firefox/downloads/latest/some-id/latest.XPI?src=page"))
+        for (other in listOf("http://addons.mozilla.org/a.xpi", "https://addons.mozilla.org.example.com/a.xpi", "https://example.com/addons.mozilla.org/a.xpi",
+            "https://addons.mozilla.org@example.com/a.xpi", "https://user@addons.mozilla.org/a.xpi", "https://addons.mozilla.org:8443/a.xpi",
+            "https://addons.mozilla.org/firefox/files/source.zip", "https://addons.mozilla.org/get?name=a.xpi", "blob:https://addons.mozilla.org/a.xpi", "", "not an address"))
+            assertFalse(other, rules.storeFile(other))
+    }
+
     @Test
     fun aRefusedInstallSaysNothingAndTheOthersSayWhy() {
         assertEquals("", rules.failure(-100))

@@ -76,6 +76,7 @@ const PHOTO_CACHE_TWO := 436
 const PHOTO_GROUND_VERTICAL_ON := 437
 const PHOTO_GROUND_VERTICAL_OFF := 439
 const PHOTO_ROTATION_RESET := 986079
+const PHOTO_TAP_TURNS := 986082
 const PHOTO_DEPTH_MODE_BASE := 442 # + index in DEPTH_MODES
 const DEPTH_MODES := [
 	["progressive", "Fast, then fine", "Shows 3D right away, then switches to finer depth after a moment. The image shifts slightly when it switches."],
@@ -383,6 +384,12 @@ func _draw_layout_choice(layout: int, text: String, enabled: bool) -> void:
 	var caption := _label(text, Vector3(_bar_action_x(PHOTO_LAYOUT), 0.15, 0.004), 12)
 	caption.modulate = MUTED
 
+## The button on one side of the counter brings the page on that side, as the picture itself does.
+func _turn_button(side: int, swapping: bool) -> void:
+	var next: bool = (side > 0) != bool(_state.get("turns_left", false))
+	_glyph(PHOTO_NEXT if next else PHOTO_PREVIOUS, "next" if side > 0 else "previous", Vector2(0.14 * side, 0.025), 0.085,
+		_state.get("can_next" if next else "can_previous", false) and not swapping, I18n.t("Next image" if next else "Previous image"))
+
 func _draw_bar() -> void:
 	if _state.get("archive_mode", false): _gallery_open = false
 	_set_backdrop(Vector2(1.16, 0.27), Vector2.ZERO)
@@ -401,7 +408,7 @@ func _draw_bar() -> void:
 	_glyph(PHOTO_AUTOPLAY, "photo_autoplay", Vector2(-0.225, 0.025), 0.075,
 		autoplay or (int(_state.get("count", 0)) > 1 and not _state.get("gallery_overview", false) and (has or _state.get("loading", false))),
 		I18n.t("Stop image autoplay" if autoplay else "Start image autoplay"))
-	_glyph(PHOTO_PREVIOUS, "previous", Vector2(-0.14, 0.025), 0.085, _state.get("can_previous", false) and not swapping, I18n.t("Previous image"))
+	_turn_button(-1, swapping)
 	var start := maxi(0, int(_state.get("index", -1)) + 1)
 	var pages := int(_state.get("magazine_pages", 1))
 	var counter := "%d–%d / %d" % [start, start + pages - 1, int(_state.get("count", 0))] if pages > 1 and start > 0 else "%d / %d" % [start, int(_state.get("count", 0))]
@@ -410,7 +417,7 @@ func _draw_bar() -> void:
 		_glyph(PHOTO_ANIMATION, "play" if play else "pause", Vector2(0,0.025),0.075,has and not swapping,I18n.t("Play" if play else "Pause"))
 		_label(counter, Vector3(0,-0.028,0.004),13)
 	else: _label(counter, Vector3(0, 0.025, 0.004), 16 if pages > 1 else 18)
-	_glyph(PHOTO_NEXT, "next", Vector2(0.14, 0.025), 0.085, _state.get("can_next", false) and not swapping, I18n.t("Next image"))
+	_turn_button(1, swapping)
 	_sample_control(PHOTO_PORTRAIT, "alpha", Vector2(0.23, 0.025), 0.075, portrait or _state.get("portrait_available",false),
 		I18n.t("Exit portrait" if portrait else "Portrait passthrough"), I18n.t("Portrait passthrough"))
 	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
@@ -809,6 +816,9 @@ func _photo_browsing_rows() -> Array:
 		"Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.", int(_state.get("cache_each", 1)) == count])
 	return [[func(y: float) -> void: cards.setting(I18n.t("Image transition"), transition, y), 1],
 		[func(y: float) -> void: cards.setting(I18n.t("Autoplay interval"), interval, y), 1],
+		[func(y: float) -> void: _photo_switch("Tap photo sides to switch", PHOTO_TAP_TURNS, PHOTO_TAP_TURNS, bool(_state.get("tap_turns", false)), y,
+			"Tap the left or right side of a photo to switch, or the middle to show the controls. Comics and PDF pages always work this way.",
+			"A tap on a photo shows the controls. Comics and PDF pages still turn when you tap their sides."), 1],
 		[func(y: float) -> void: _photo_choices("Adjacent cache", caches, 0.34, y), 1]]
 
 func _draw_gallery() -> void:
@@ -966,6 +976,8 @@ func _activate(target: int) -> void:
 		setting_requested.emit("photo_edge_steady", target == PHOTO_STEADY_ON); refresh(); return
 	if target in [PHOTO_GROUND_VERTICAL_ON, PHOTO_GROUND_VERTICAL_OFF]:
 		setting_requested.emit("ground_vertical", target == PHOTO_GROUND_VERTICAL_ON); refresh(); return
+	if target == PHOTO_TAP_TURNS:
+		setting_requested.emit("photo_tap_turns", not _state.get("tap_turns", false)); refresh(); return
 	if target in [GRIP_ROTATION_OFF, GRIP_ROTATION_ON]:
 		setting_requested.emit("grip_rotation", target == GRIP_ROTATION_ON); refresh(); return
 	if target == PHOTO_ROTATION_RESET:

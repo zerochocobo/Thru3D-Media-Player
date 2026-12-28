@@ -24,21 +24,27 @@ internal object PhotoMemory {
         return Budget(native, minOf(native/6, heap/2, 8192L*8192*4), minOf(native/6, RawPhoto.MAX_PIXELS*4))
     }
     data class Fit(val sample: Int, val width: Int, val height: Int)
+    /** The largest even size of a picture within [pixels] and [edge]; null when there is none. */
+    fun largest(width: Int, height: Int, pixels: Long, edge: Int): IntArray? {
+        if (width <= 0 || height <= 0 || pixels <= 0 || edge <= 0) return null
+        val scale = minOf(1.0, edge.toDouble() / width, edge.toDouble() / height, sqrt(pixels.toDouble() / width / height))
+        val w = (width * scale).toInt() and 1.inv()
+        val h = (height * scale).toInt() and 1.inv()
+        return if (w < 2 || h < 2) null else intArrayOf(w, h)
+    }
     /** halving until a picture fits the budget can keep a quarter of what the budget allows
      * (7680×3840 under 16 MP became 3840×1920). Decode one power-of-two step finer and scale down to the
      * largest even size within the budget and the edge — only when that gains a quarter or more and the
-     * finer decode and the result together stay within half the native headroom. Null keeps [sample]. */
+     * finer decode and the result together stay within three quarters of the native headroom: at half, a
+     * 13888×6944 picture came out at 6944×3472 or 8192×4096 by what happened to be free. Null keeps [sample]. */
     fun fit(width: Int, height: Int, sample: Int, pixels: Long, edge: Int, native: Long): Fit? {
-        if (sample < 2 || width <= 0 || height <= 0 || pixels <= 0 || edge <= 0) return null
-        val scale = minOf(edge.toDouble() / width, edge.toDouble() / height, sqrt(pixels.toDouble() / width / height))
-        val w = (width * scale).toInt() and 1.inv()
-        val h = (height * scale).toInt() and 1.inv()
-        if (w < 2 || h < 2) return null
+        if (sample < 2) return null
+        val (w, h) = largest(width, height, pixels, edge) ?: return null
         val halved = (width / sample).toLong() * (height / sample)
         if (w.toLong() * h * 4 < halved * 5) return null
         val finer = sample / 2
         val decoded = ((width + finer - 1L) / finer) * ((height + finer - 1L) / finer)
-        if ((decoded + w.toLong() * h) * 4 > native / 2) return null
+        if ((decoded + w.toLong() * h) * 4 > native / 4 * 3) return null
         return Fit(finer, w, h)
     }
     fun snapshot(): Budget = try {

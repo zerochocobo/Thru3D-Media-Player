@@ -253,6 +253,7 @@ BANK_SCRIPTS = {
     'scripts/file_narration_memory.gd',
     'scripts/file_photo_grade_memory.gd',
     'scripts/file_picture_memory.gd',
+    'scripts/file_sound_field_memory.gd',
     'scripts/file_subtitle_encoding.gd',
     'scripts/file_subtitle_layout_memory.gd',
     'scripts/file_subtitle_timing.gd',
@@ -383,6 +384,16 @@ func active() -> bool:""")
             text = change(text, prefix, prefix + '\n\t"windows": "Unavailable on Windows",')
         text = change(text, '"size": "This video is larger than 4K: the headset cannot draw the pictures in between in time."',
                       '"size": "This video is larger than 8K. The pictures in between cannot be drawn in time."')
+    if name == "scripts/film_sound.gd":
+        # The decoder takes the wish from the film's texture (surround.gd), not through a platform object.
+        text = change(text, "return PlatformMethods.supports(platform, METHOD)", 'return ClassDB.class_exists("PcvrRoom")')
+        text = change(text, "var serial := int(platform.set_mpv_surround(session, SoundField.order(_wanted())))", "var serial := 1")
+    if name == "scripts/matte_model.gd":
+        # Only Windows has the dedicated video endpoint. Preserve both old keys.
+        text = change(text, 'return STANDARD if value is String',
+                      'if value is String and value == "p512": return "p512"\n\treturn STANDARD if value is String')
+        text = change(text, '"hint": LITE_HINT}]}',
+                      '"hint": LITE_HINT}, {"value": "p512", "label": "P512", "hint": "512 × 512"}]}')
     if name in ("scripts/depth_backend.gd","scripts/matte_backend.gd"):
         # CPU and DirectML consume the same model on Windows.
         for key, label in {"GPU_LABEL":"GPU","CPU_LABEL":"CPU","GPU_HINT":"DirectML",

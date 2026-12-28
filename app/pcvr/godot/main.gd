@@ -74,6 +74,7 @@ func _update_passthrough_relight(delta: float) -> void:
 
 func _library_settings() -> Dictionary:
 	var state := super._library_settings()
+	if MatteModel.load_value(settings)=="p512": state.alpha_profile = "512x512"
 	if display_quality == Quality.AUTO and display is PcDisplay:
 		state.display_quality_pending = not is_equal_approx(display.render_scale,
 			PcDisplay.startup_scale(display.recommended, display.dynamic_resolution))
@@ -100,7 +101,8 @@ func _on_menu_action(operation: String) -> void:
 
 func _apply_pc_models() -> void:
 	if not video: return
-	var next_matte := "rvm" if MatteModel.load_value(settings)==MatteModel.STANDARD else "matte"
+	var model := MatteModel.load_value(settings)
+	var next_matte := "rvm" if model==MatteModel.STANDARD else ("p512" if model=="p512" else "matte")
 	var matte_cpu := _matte_backend()==MatteBackend.CPU
 	var depth_cpu := _depth_backend()==DepthBackend.CPU
 	var vision: RefCounted = video.vision
@@ -110,10 +112,11 @@ func _apply_pc_models() -> void:
 	vision.matte_model = next_matte
 	vision.matte_cpu = matte_cpu
 	vision.depth_cpu = depth_cpu
-	vision.matte_size = int(_alpha_profile().get_slice("x",0))
+	var light_size := int(_alpha_profile().get_slice("x",0))
+	vision.matte_size = 512 if model=="p512" else light_size
 	vision.matte_interval = ceili(1000.0/clampi(_alpha_fps(),10,60))
 	# Web pages cut people out with the same choices.
-	WebSurface.mask = {"model":next_matte,"cpu":matte_cpu,"size":vision.matte_size,"interval":vision.matte_interval}
+	WebSurface.mask = {"model":"matte" if model=="p512" else next_matte,"cpu":matte_cpu,"size":light_size,"interval":vision.matte_interval}
 	vision.fill = _depth_render_mode()=="fill"
 	vision.fade = DepthEdgeFade.load_enabled(settings)
 	vision.full_size = DepthFullSize.load_enabled(settings,modern_gpu)
@@ -175,6 +178,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		settings.set_value("pcvr",KeyRoom.SETTING,key_room.choice)
 		settings.save(settings_path)
 		return
+	# Changing resolution exits the fixed video preset. Do not overwrite the last
+	# variable resolution when merely selecting or leaving P512.
+	if key=="alpha_profile" and str(value) in video.ALPHA_PROFILES and MatteModel.load_value(settings)=="p512":
+		super._on_setting_changed(MatteModel.KEY,MatteModel.LITE)
 	super._on_setting_changed(key,value)
 	if key in ["alpha_fps","alpha_profile",MatteModel.KEY,MatteBackend.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
 

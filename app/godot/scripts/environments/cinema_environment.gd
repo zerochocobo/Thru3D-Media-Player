@@ -20,6 +20,8 @@ const VIEWING_LIGHT_LEVELS := Description.VIEWING_LIGHT_LEVELS
 ## Manual "off" with no film: a blank screen throws no light, so a little house
 ## light keeps the hall from going pitch black.
 const OFF_IDLE_LEVEL := 0.12
+## How much of the film the room returns to the cloth beside the picture.
+const SCREEN_GLOW := 0.0012
 ## A head cannot travel this far between two frames. A jump this size while seated
 ## is the tracking origin moving (system recenter, headset taken off and put back on).
 const TRACKING_JUMP := 0.25
@@ -33,6 +35,11 @@ var _model_path := MODEL_PATH
 var _light_path := Description.LIGHT_PATH
 var _off_path := Description.LIGHT_OFF_PATH
 var _screen_path := Description.SCREEN_LIGHT_PATH
+var _detail_path := ""
+const NearSeats := preload("res://scripts/environments/cinema_near_seats.gd")
+## Finely built chair, room reflections and surface grain; empty where they are not used.
+var _near_paths: Array[String] = []
+var _near_seats: Node3D
 var is_ready := false
 var loading := false
 var error := ""
@@ -68,6 +75,14 @@ var _playing := false
 var viewing_brightness := "low"
 var _viewing_preview := false
 const FILM_UNIFORMS := ["film_left", "film_center", "film_right"]
+const LIGHT_SCALE := 8.0 # light_scale of cinema_baked_surface.gdshader
+# The film's stray light on every surface, at a film map range of 1 (cinema_baked_surface.gdshader).
+const ROOM_GLOW := 0.18
+## The same light on a lamp shade in the lounge, whose own bulb is out during the film.
+const SHADE_WASH := 0.48
+## Of the baked film light. In the lounge, white things on the table would otherwise outshine the
+## picture itself; the giant screen lit its front walls brighter than the house lamps do.
+const FILM_SHARE := {Halls.VHS: 0.42, Halls.GRAND: 0.62}
 var screen_light := 1.0
 var film_light: Array = [Color.BLACK, Color.BLACK, Color.BLACK]
 var _light_mix := 1.0
@@ -83,6 +98,9 @@ var _projection := 0.0:
 		_projection = value
 		if _projector: _projector.set_shader_parameter("projection", value)
 var _projection_target := 0.0
+const IDLE_SCREEN_SHADER := preload("res://shaders/cinema_idle_screen.gdshader")
+## The screen's cloth: what is seen with no picture open, and around one that does not fill it.
+var _idle_screen: MeshInstance3D
 ## Set by the host while the XR session is not focused (headset off, system menu):
 ## that pose is not the viewer's, so it is neither followed nor compared.
 var tracking_paused := false
@@ -726,6 +744,16 @@ func _load_hall(data: Dictionary) -> void:
 	_light_path = Halls.path(hall_id, "cinema_light.jpg")
 	_off_path = Halls.path(hall_id, "cinema_light_off.jpg")
 	_screen_path = Halls.path(hall_id, "cinema_screen_light.jpg")
+	_detail_path = Halls.path(hall_id, Description.SEAT_DETAIL_NAME)
+	if not ResourceLoader.exists(_detail_path): _detail_path = ""
+	_near_paths.clear()
+	if NearSeats.suits() and not _detail_path.is_empty():
+		var wanted: Array[String] = [Halls.path(hall_id, NearSeats.SURROUNDINGS), NearSeats.GRAIN]
+		if hall_id == Halls.VHS: for part in Description.VHS_PROP_DETAIL.values(): wanted.append(Halls.path(hall_id, part))
+		else: wanted.append(Halls.path(hall_id, NearSeats.MODEL))
+		if wanted.all(func(path): return ResourceLoader.exists(path)): _near_paths = wanted
+	elif hall_id == Halls.VHS:
+		for part in Description.VHS_PROP_DETAIL.values(): _near_paths.append(Halls.path(hall_id, part))
 	var status := ResourceLoader.load_threaded_request(_model_path, "PackedScene")
 	if status != OK:
 		_fail("Cinema model unavailable (%s)" % error_string(status))
@@ -735,6 +763,8 @@ func _load_hall(data: Dictionary) -> void:
 	ResourceLoader.load_threaded_request(_light_path, "Texture2D")
 	ResourceLoader.load_threaded_request(_off_path, "Texture2D")
 	ResourceLoader.load_threaded_request(_screen_path, "Texture2D")
+	if not _detail_path.is_empty(): ResourceLoader.load_threaded_request(_detail_path, "Texture2D")
+	for path in _near_paths: ResourceLoader.load_threaded_request(path)
 	_thread = Thread.new()
 	status = _thread.start(_prepare_movement.bind(_manifest.duplicate(true)))
 	if status != OK:
@@ -753,6 +783,8 @@ func _prepare_movement(manifest: Dictionary) -> RefCounted:
 func set_lighting(mode: String, playing: bool) -> void:
 	light_mode = mode if mode in ["auto", "on", "off"] else "auto"
 	_playing = playing
+	for entry in _light_materials:
+		if entry.material.shader == Description.PICTURE_TUBE_SHADER: entry.material.set_shader_parameter("picture_on", 1.0 if playing else 0.0)
 	lights_on = light_mode == "on" or (light_mode == "auto" and not playing)
 	_update_light_target()
 
@@ -782,6 +814,35 @@ func _update_light_target() -> void:
 	else: _light_target = 0.0 if _playing else OFF_IDLE_LEVEL
 	if not is_equal_approx(_light_mix, _light_target): set_process(true)
 
+## The cassette lounge is one chair and its room; its own model is the finely built one.
+func _lounge_surfaces(chair: Texture2D) -> Dictionary:
+	if hall_id != Halls.VHS or _near_paths.is_empty() or not chair: return {}
+	var parts := _near_paths.map(func(path): return ResourceLoader.load_threaded_get(path))
+	if parts.any(func(part): return part == null): return {}
+	var names := Description.VHS_PROP_DETAIL.keys()
+	var result := {}
+	for index in names.size(): result[names[index]] = parts[parts.size() - names.size() + index]
+	if parts.size() == names.size(): return result
+	var eye: Array = _manifest.spawn.eye_position
+	result.merge({"SeatDual": chair, "surroundings": parts[0], "grain": parts[1], "eye": Vector3(eye[0], eye[1], eye[2]), "open": 1.0})
+	return result
+
+func _add_near_seats() -> void:
+	_near_seats = null
+	if _near_paths.is_empty() or hall_id == Halls.VHS: return
+	var parts := _near_paths.map(func(path): return ResourceLoader.load_threaded_get(path))
+	var light: Variant = JSON.parse_string(FileAccess.get_file_as_string(Halls.path(hall_id, NearSeats.LIGHT)))
+	var ordinary: ShaderMaterial
+	for node in _model.find_children("Seats_*", "MeshInstance3D", true, false):
+		var material := node.get_active_material(0) as ShaderMaterial
+		if material and material.shader == Description.NEAR_SEAT_SHADER: ordinary = material; break
+	if parts.any(func(part): return part == null) or not light is Dictionary: return
+	var seats := NearSeats.new()
+	if seats.setup(_manifest, parts[2], light, ordinary, parts[0], parts[1], _camera):
+		_near_seats = seats
+		_model.add_child(seats)
+	else: seats.free()
+
 func _prepare_light_materials() -> void:
 	_light_materials.clear()
 	_projector = null
@@ -801,15 +862,38 @@ func _prepare_light_materials() -> void:
 				_projector = material
 				_projector.set_shader_parameter("projection", _projection)
 				continue
-			if not material or material.shader not in [Description.SURFACE_SHADER, Description.SEAT_SHADER, Description.FIXTURE_SHADER, Description.VHS_PROP_SHADER]: continue
+			if not material or material.shader not in [Description.SURFACE_SHADER, Description.SEAT_SHADER, Description.NEAR_SEAT_SHADER, NearSeats.SHADER, Description.NEAR_PROP_SHADER, Description.FIXTURE_SHADER, Description.PICTURE_TUBE_SHADER, Description.VHS_PROP_SHADER]: continue
 			if seen.has(material.get_instance_id()): continue
 			seen[material.get_instance_id()] = true
-			if material.shader == Description.VHS_PROP_SHADER:
+			if material.shader in [Description.VHS_PROP_SHADER, Description.NEAR_PROP_SHADER]:
 				_model.add_child(preload("res://scripts/environments/vhs_wall_clock.gd").new(material))
+			if material.shader == Description.PICTURE_TUBE_SHADER: material.set_shader_parameter("picture_on", 1.0 if _playing else 0.0)
 			_light_materials.append({"material": material})
+	if _near_seats:
+		for material in _near_seats.materials: _light_materials.append({"material": material})
+	_hang_idle_screen()
 	_apply_lighting()
 	# A paused picture may never produce another colour sample after a switch.
 	_apply_film_light()
+
+func _hang_idle_screen() -> void:
+	_idle_screen = null
+	if hall_id == Halls.VHS: return # A set that is off is black.
+	var screen: Dictionary = _manifest.screen
+	var quad := QuadMesh.new(); quad.size = Vector2(screen.width, screen.height)
+	var sheet := ArrayMesh.new(); sheet.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, quad.get_mesh_arrays())
+	_idle_screen = MeshInstance3D.new(); _idle_screen.name = "IdleScreen"; _idle_screen.mesh = sheet
+	_idle_screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := ShaderMaterial.new(); material.shader = IDLE_SCREEN_SHADER
+	_idle_screen.material_override = material
+	# Just proud of the baked backing, 6 cm behind the picture's plane.
+	_idle_screen.position = Vector3(screen.position[0], screen.position[1], screen.position[2] - 0.045)
+	_model.add_child(_idle_screen)
+
+## The cloth stays while a film plays: around a picture that does not fill the screen it is the same
+## cloth with the lamps down, never a sudden black.
+func _apply_idle_screen() -> void:
+	if is_instance_valid(_idle_screen): _idle_screen.material_override.set_shader_parameter("level", _light_mix)
 
 ## Segments A–G follow the rim clockwise from the top, then the middle bar.
 const VFD_DIGITS := [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f]
@@ -830,6 +914,7 @@ func set_vhs_position(position_ms: int) -> void:
 
 func _apply_lighting() -> void:
 	_tint_prints()
+	_apply_idle_screen()
 	for entry in _light_materials:
 		entry.material.set_shader_parameter("cinema_light_mix", _light_mix)
 
@@ -850,17 +935,33 @@ func set_film_light(colors: Array) -> void:
 	_apply_film_light()
 
 func _apply_film_light() -> void:
+	# The walls' film map has its own, finer range (SCREEN_LIGHT_SCALE in tools/cinema);
+	# chairs and props carry theirs in the vertices at the common scale.
+	var range_gain := float(_manifest.get("screen_light_scale", LIGHT_SCALE)) / LIGHT_SCALE
+	var share: float = FILM_SHARE.get(hall_id, 1.0)
+	var glow := Color.BLACK
+	for color: Color in film_light: glow += color / 3.0
+	if is_instance_valid(_idle_screen):
+		_idle_screen.material_override.set_shader_parameter("film_glow", Vector3(glow.r, glow.g, glow.b) * screen_light * SCREEN_GLOW)
 	for entry in _light_materials:
-		if entry.material.shader == Description.FIXTURE_SHADER: continue
+		if entry.material.shader == Description.FIXTURE_SHADER:
+			# Lamp shades in the lounge would otherwise stand as black cut-outs before a lit wall.
+			if entry.material.get_shader_parameter("shade_span") != null:
+				entry.material.set_shader_parameter("film_wash", Vector3(glow.r, glow.g, glow.b) * screen_light * SHADE_WASH)
+			continue
+		var gain := screen_light * (range_gain if entry.material.shader == Description.SURFACE_SHADER else 1.0) * share
 		for index in 3:
 			var color: Color = film_light[index]
-			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b) * screen_light)
+			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b) * gain)
+		if entry.material.shader == Description.SURFACE_SHADER:
+			# The big halls have it in their screen map, shaded (FILM_GLOW in tools/cinema/light_atlas.py).
+			entry.material.set_shader_parameter("room_glow", minf(ROOM_GLOW / (range_gain * LIGHT_SCALE), 0.09) / share if hall_id == Halls.VHS else 0.0)
 
 func _process(_delta: float) -> void:
 	if _projection != _projection_target:
 		_projection = move_toward(_projection, _projection_target, _delta * 3.0)
 	if not is_equal_approx(_light_mix, _light_target):
-		_light_mix = move_toward(_light_mix, _light_target, _delta * 1.25)
+		_light_mix = move_toward(_light_mix, _light_target, _delta * 0.7)
 		_apply_lighting()
 	if _thread and not _thread.is_alive():
 		_movement = _thread.wait_to_finish()
@@ -876,7 +977,10 @@ func _process(_delta: float) -> void:
 		if light_status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE] or off_status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
 			_fail("Cinema lighting could not be loaded"); return
 		var lights_loaded := light_status == ResourceLoader.THREAD_LOAD_LOADED and off_status == ResourceLoader.THREAD_LOAD_LOADED
-		if status == ResourceLoader.THREAD_LOAD_LOADED and lights_loaded and screen_status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		var detail_status := ResourceLoader.load_threaded_get_status(_detail_path) if not _detail_path.is_empty() else ResourceLoader.THREAD_LOAD_FAILED
+		if status == ResourceLoader.THREAD_LOAD_LOADED and lights_loaded and screen_status != ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+				and detail_status != ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+				and not _near_paths.any(func(path): return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS):
 			var light := ResourceLoader.load_threaded_get(_light_path) as Texture2D
 			var light_off := ResourceLoader.load_threaded_get(_off_path) as Texture2D
 			# Without the screen map the hall still works, lit by its house states only.
@@ -893,10 +997,13 @@ func _process(_delta: float) -> void:
 				return
 			_model.name = hall_id.to_pascal_case()
 			_normalize_vertex_materials(_model)
-			Description.apply_seat_detail(_model)
+			Description.follow_seat_detail(_model, Description.SEAT_DETAIL_FAR if NearSeats.suits() else Description.SEAT_DETAIL_RANGE, _camera)
 			Description.apply_baked_surfaces(_model, light, light_off, screen, hall_id)
-			Description.apply_seat_lighting(_model, hall_id, _manifest.screen)
+			var detail: Texture2D = null
+			if detail_status == ResourceLoader.THREAD_LOAD_LOADED: detail = ResourceLoader.load_threaded_get(_detail_path) as Texture2D
+			Description.apply_seat_lighting(_model, hall_id, _manifest.screen, detail, _lounge_surfaces(detail))
 			if hall_id == Halls.VHS: set_wall_art(wall_art)
+			_add_near_seats()
 			_prepare_light_materials()
 			_model.visible = false
 			add_child(_model)

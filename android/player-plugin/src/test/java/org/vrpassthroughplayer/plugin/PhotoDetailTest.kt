@@ -28,6 +28,22 @@ class PhotoDetailTest {
         assertNull(plan(8192, 4096, 8192)); assertNull(plan(8192, 4096, 7600)); assertNull(plan(0, 4096, 1)); assertNull(plan(16384, 8192, 8192, 512))
         assertNull(plan(20000, 40, 8192))
     }
+    @Test fun eachLensCircleIsOnePartAsDenseAsItWas() {
+        fun lens(width: Int, height: Int, shown: Int, fov: Int, across: Int, down: Int, limit: Int = 8192) =
+            PhotoDetail.lensPlan(width, height, limit, limit, shown, PhotoDetail.Lens(fov, across, down))
+        // The pictures of 2026-12-28: two circles of 180 degrees.
+        assertEquals(PhotoDetail.Plan(1, 2, 1, 6944, 6944, 9), lens(13888, 6944, 8192, 180, 2, 1))
+        assertEquals(PhotoDetail.Plan(1, 1, 2, 6944, 6944, 9), lens(6944, 13888, 4096, 180, 1, 2))
+        assertEquals(PhotoDetail.Plan(1, 1, 1, 8192, 8192, 9), lens(12000, 9000, 8192, 180, 1, 1))
+        // A wider lens has the same pixels over more degrees; the sphere is still 180 high.
+        val wide = lens(16384, 8192, 8192, 200, 2, 1)!!
+        assertEquals(8192, wide.partWidth); assertEquals(8192 * 180 / 200 / 4 * 4, wide.partHeight)
+        // Padding beside the circles is no detail.
+        assertEquals(6000, lens(16000, 6000, 8192, 180, 2, 1)!!.partWidth)
+        assertNull("nothing to gain", lens(8192, 4096, 8192, 180, 2, 1)); assertNull(lens(9000, 4500, 8192, 180, 2, 1))
+        assertNull("the runtime's limit leaves nothing", lens(13888, 6944, 8192, 180, 2, 1, 4096))
+        assertNull(lens(13888, 6944, 8192, 0, 2, 1)); assertNull(lens(13888, 6944, 8192, 360, 2, 1)); assertNull(lens(13888, 6944, 8192, 180, 0, 1)); assertNull(lens(0, 0, 1, 180, 1, 1))
+    }
     @Test fun partsStayInsideTheSource() {
         for ((width, height) in listOf(16383 to 8191, 13001 to 6501, 20001 to 9999, 11520 to 11520)) {
             val it = plan(width, height, 1024)!!

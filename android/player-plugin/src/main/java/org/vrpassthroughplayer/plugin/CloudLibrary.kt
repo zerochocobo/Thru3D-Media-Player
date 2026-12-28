@@ -308,7 +308,7 @@ internal object CloudLibrary {
                 if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
                 if (Thread.currentThread().isInterrupted || (http as? CloudCancellation)?.cancelled == true) throw CloudFailure()
                 if (!subtitlesOnly) playbackPages.replace(id, identity(account), remote, page.files,
-                    offset == 0 && page.nextOffset < 0 && skippedRows == 0, folderId)
+                    offset == 0 && page.nextOffset < 0 && skippedRows == 0, folderId, offset, actualOrder, refresh)
             }
             // Within the page: what belongs to a file on another page stays in sight.
             val left = page.files.filter { !it.folder }.map { it.name }.let { InsvPreflight.hidden(it) + MediaKinds.macCompanions(it) }

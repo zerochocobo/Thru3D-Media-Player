@@ -6,14 +6,16 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.12** · Android versionCode **194** · PICO China store **195** · Meta store **0.20.12.1** (versionCode **195**)
+**0.20.13** · Android versionCode **196**
+
+Both store builds are 0.20.13. The PICO China store uses versionCode 197 and the Meta store uses 196.
 
 | Target | Start here | Source |
 | --- | --- | --- |
 | Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
 | Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
 
-The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation.
+The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation. Windows also supports Virtual surround, Match the scene and P512, a person segmentation model trained for 512 × 512 video frames.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -21,15 +23,19 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Standalone headset features
 
+- **Virtual surround** is on by default for 5.1 and 7.1 tracks. Choose **Match the scene** to hear sound from the screen and speakers in your cinema, cabin, attic, beach or concert. This works with stereo tracks too. Set a global preference, override it in a film’s audio panel or choose separately for music. **Stereo only** is also available.
+- All four cinemas have redesigned seats, lighting and carpets. The default Grand seat puts the screen center at eye level. Seat numbers and saved choices stay the same.
 - Watch your own flat videos on three synchronized screens in **Galaxy Concert**. Wave a glow stick to lead the crowd or combine flames, spark fountains, smoke jets and lasers at the console in front of you. Also available on Windows PCVR.
 - Use **WebXR** in the built-in Quest browser. Enable “VR websites” under General in browser settings and restart the app. Approve each site on first use and press the left controller’s menu button to exit VR. This option is off by default.
 - Adjust sharpness, denoising and super resolution separately for PC streaming. Sharpness and denoising also work during 2D-to-3D conversion or AI passthrough.
-- **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 and PICO 4 Ultra show one eye until you return to immersive playback. Window mode on PICO 4 Ultra has not been verified on hardware. The generic OpenXR build has no window mode.
+- **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 and PICO 4 Ultra show one eye until you return to immersive playback. Window mode on PICO 4 Ultra has not been verified on hardware. The generic OpenXR build has no window mode. Quest and PICO Space Pro windows also support MVC (MKV and progressive TS/MTS), frame-sequential 3D and spatial video up to 1080p per eye. Insta360 and DJI originals that require stitching play only in immersive mode.
 - Play compatible local and SMB videos **in reverse** from the playback bar or More. To reverse temporarily, hold grip and trigger and push the stick down. Release to return to the previous state. Reverse playback mutes audio and hides subtitles and danmaku. At 8K it runs at reduced resolution and 15 fps.
 - Enable **Auto Vertical Alignment** in Stereo View to correct height differences between the eyes in stereo VR180 videos. It is off by default. Adjusting vertical alignment manually turns it off.
 - Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
 - Configure **Automatic mode matching** in Settings → Video. Filename matching and frame analysis are on by default. Aspect ratio guessing is optional. Recheck the video during playback if the opening was inconclusive. Your manual selection takes priority.
-- View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096. Stereo 180° and 360° photos and mono 180° photos can reach **16K**. Keep the photo open while the full image loads. The preview stays visible if memory or storage runs low.
+- View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096. Fisheye photos, stereo 180° and 360° photos and mono 180° photos can reach **16K**. Keep the photo open while the full image loads. The preview stays visible if memory or storage runs low.
+- Tap either side of a comic, magazine or PDF to turn pages in the selected reading direction. Tap the center for controls. For regular photos, enable **Tap photo sides to switch** in photo browsing settings.
+- The scene importer simplifies and merges complex geometry to preserve walls and furniture. It scales scenes automatically and allows manual adjustments from 0.01× to 100×.
 - Crop scene decorations and soften their edges without changing the original file. Convert opaque pictures to stereo with 10%–200% strength, saved per scene.
 - Hold grip and trigger and push the stick up to play at 1.5×, 2× (default) or 3×. Release to resume normal speed. Set intro and credit skips separately for a folder or season, up to five minutes each.
 - Install Firefox extensions from the browser toolbar after reviewing permissions. Some desktop extensions are incompatible. Private windows leave no history and clear their cookies and sign-ins when the last private window closes.

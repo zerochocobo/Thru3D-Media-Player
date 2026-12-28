@@ -157,6 +157,7 @@ const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
 const SpeedHold := preload("res://scripts/speed_hold.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -5725,6 +5726,9 @@ func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
 		var fallback := TrackLanguage.language(settings.get(second))
 		entries.append(_choice_row("Fallback audio language" if audio else "Fallback subtitle language",
 			second, "" if fallback == current else fallback, TrackLanguage.choices(second, current)))
+	if settings.get(SoundField.KEY) != null:
+		entries.append(_choice_row(SoundField.TITLE, SoundField.KEY, settings[SoundField.KEY], SoundField.choices()))
+		entries.back().info = SoundField.INFO
 	return entries
 
 func _video_output_rows(settings: Dictionary) -> Array[Dictionary]:

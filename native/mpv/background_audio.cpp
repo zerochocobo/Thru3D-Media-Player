@@ -8,6 +8,8 @@
 #include "audio_layout_state.h"
 #include "playback_proxy_jni.h"
 #include "audio_output_policy.h"
+#include "headphone_surround.h"
+#include <chrono>
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 namespace {
@@ -18,7 +20,23 @@ struct Audio {
     uint64_t capture_owner = 0;
     double duration = 0, position = 0;
     quest::audio::LayoutState layouts;
-    std::string format_fields;
+    std::string format_fields, decoded_layout, ears_folder, surround_place;
+    int decoded_rate = 0;
+    bool surround_asked = false, playing = false;
+    quest::audio::HeadphoneSurround surround{[this](const std::vector<std::string>& args) {
+        std::vector<const char*> command;
+        for (const auto& arg : args) command.push_back(arg.c_str());
+        command.push_back(nullptr);
+        return mpv_command(core, command.data());
+    }};
+    static int64_t now_ms() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    // On the worker that owns the player, each time it asks how the song is doing.
+    void update_surround() {
+        if (surround_asked) { surround_asked = false; surround.request(surround_place, ears_folder, 0); }
+        surround.update(decoded_layout, decoded_rate, now_ms(), playing);
+    }
     ~Audio() { quest::live::source_closing(capture_owner); if (core) mpv_terminate_destroy(core); quest::live::source_close(capture_owner); }
 };
 void check(int value) { if (value < 0) throw std::runtime_error("Audio decoder unavailable"); }
@@ -61,6 +79,7 @@ void update_format(Audio& audio) {
     const auto* failure = audio.layouts.failure(id);
     if (failure) audio.failed = true;
     const Params source(core, "audio-params"), output(core, "audio-out-params");
+    if (!failure && source.rate > 0 && !source.layout.empty()) { audio.decoded_layout = source.layout; audio.decoded_rate = source.rate; }
     if (!failure && (source.rate <= 0 || source.count <= 0 || output.count <= 0 || output.layout.empty())) return;
     const auto input = quest::audio::input_layout(decoded, source.layout,
         property(core, "current-tracks/audio/thru-order"), property(core, "current-tracks/audio/demux-channels"));
@@ -127,7 +146,8 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_status(JNIEnv* env, jc
     for (int i = 0; i < 64; ++i) {
         const auto* event = mpv_wait_event(audio->core, 0);
         if (!event || event->event_id == MPV_EVENT_NONE) break;
-        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) refresh = true;
+        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { refresh = true; audio->surround.invalidate(Audio::now_ms()); }
+        if (event->event_id == MPV_EVENT_SEEK) audio->surround.invalidate(Audio::now_ms());
         if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
             const auto* log = static_cast<const mpv_event_log_message*>(event->data);
             if (audio->layouts.observe(log->prefix, log->text)) refresh = true;
@@ -139,6 +159,7 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_status(JNIEnv* env, jc
         }
     }
     if (refresh) update_format(*audio);
+    if (audio->loaded && !audio->ended && !audio->failed) audio->update_surround();
     audio->duration = number(audio->core, "duration", audio->duration);
     audio->position = number(audio->core, "time-pos", audio->position);
     // On natural EOF mpv can close the AO while the last status read waits
@@ -151,6 +172,7 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_status(JNIEnv* env, jc
     const auto state = audio->failed ? "failed" : audio->ended ? "ended" : audio->loaded ? "ready" : "loading";
     std::string json = "{\"state\":\"" + std::string(state) + "\",\"position\":" + std::to_string(audio->position) +
         ",\"duration\":" + std::to_string(audio->duration) + ",\"seekable\":" + (seekable ? "true" : "false") +
+        ",\"surround_active\":" + (audio->surround.active() ? "true" : "false") + ",\"surround_error\":" + quest::json_quote(audio->surround.error) +
         audio->format_fields + "}";
     return env->NewStringUTF(json.c_str());
 }
@@ -165,9 +187,23 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_control(JNIEnv*, jclas
             const char* command[] = {"seek", position.c_str(), "absolute+exact", nullptr};
             check(mpv_command(audio->core, command)); audio->position = seek;
         }
+        audio->playing = playing;
         int pause = playing ? 0 : 1; check(mpv_set_property(audio->core, "pause", MPV_FORMAT_FLAG, &pause));
         return true;
     } catch (...) { return false; }
+}
+// Kept until the decoder has said what the song is; a stereo song never sees the filter.
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_surround(JNIEnv* env, jclass, jlong handle, jstring place, jstring folder) {
+    auto* audio = reinterpret_cast<Audio*>(handle);
+    if (!audio) return;
+    auto text = [&](jstring value) {
+        const char* chars = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+        std::string result = chars ? chars : "";
+        if (chars) env->ReleaseStringUTFChars(value, chars);
+        return result;
+    };
+    audio->surround_place = text(place); audio->ears_folder = text(folder); audio->surround_asked = true;
 }
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_close(JNIEnv*, jclass, jlong handle) {

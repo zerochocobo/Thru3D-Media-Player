@@ -105,6 +105,7 @@ internal data class PlaybackFailure(
                 cloud != null && cloud.httpStatus in 400..599 -> cloudHttp(cloud.httpStatus).reason
                 cloud?.reason == "cloud_file_missing" -> "source_missing"
                 cloud?.reason == "cloud_file_changed" -> "file_changed"
+                cloud?.reason == "cloud_answer_unusable" -> "cloud_answer_unusable"
                 // History opens of a folder the provider can only address by its listed ID.
                 cloud?.reason in setOf("cloud_location_expired", "cloud_page_expired") -> "location_expired"
                 // 115's file lookup gave no answer in 15 s and the panel said "no specific cause".
@@ -200,10 +201,11 @@ internal data class PlaybackFailure(
             return failure.copy(reason = if (check?.incomplete == true) "media_incomplete" else "unknown_format", detail = detail)
         }
 
-        /** The parser recognised no format: keep the reason, add what the file's first bytes look like. */
+        /** The parser recognised no format: add what the file's first bytes look like. Nothing but zeros is no
+         * format question: a download or upload that kept the size and not the data (EJDEV6NH, J6NSKDNU). */
         fun headChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
             if (failure.reason != "unknown_format") return failure
-            return failure.copy(detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
+            return failure.copy(reason = if (check?.blank == true) "media_blank" else failure.reason, detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
                 .filter(String::isNotBlank).joinToString("; "))
         }
 

@@ -109,6 +109,18 @@ func run() -> void:
 	bar.shown_picture = {"size":[1920,1080], "for_3d":true}
 	bar.output_fps = 0
 	check(Page.video_bar_caption(bar) == "1920×1080  23.976 fps   →   Per eye 1920×1080", "Per eye even at full size, with no invented rate")
+	bar.shown_picture = {"size":[3840,2160], "upscaled":true}
+	bar.output_fps = 60
+	check(Page.video_bar_caption(bar) == "1920×1080  23.976 fps   →   3840×2160  60 fps · Super resolution", "The bar names what enlarged the picture")
+	check(Page.video_bar_caption(bar, false) == "1920×1080  23.976 fps   →   3840×2160  60 fps", "and can leave the name out where there is no room")
+	check(rows(Page.video_page(bar)).get("Shown at") == "3840×2160 · Super resolution", "The information page names it alike")
+	bar.merge({"picture_anime4k":true, "picture_anime4k_blocker":""}, true)
+	check(Page.video_bar_caption(bar).ends_with(" · Anime4K") and rows(Page.video_page(bar)).get("Shown at") == "3840×2160 · Anime4K", "Anime4K enlarging is not called super resolution")
+	bar.picture_anime4k_blocker = "load"
+	check(Page.video_bar_caption(bar).ends_with(" · Super resolution"), "Anime4K that stopped enlarges nothing")
+	bar.erase("picture_anime4k"); bar.output_fps = 0
+	bar.shown_picture = {"size":[1920,1080]}
+	check(not Page.video_bar_caption(bar).contains("Super resolution"), "At the film's own size there is nothing to name")
 	bar.shown_picture = {"size":[0,0]}
 	check(Page.video_bar_caption(bar) == "1920×1080  23.976 fps", "Dimensions pending")
 	for patch in [{"cast":{"live_mirror":true}}, {"error":"failed"}, {"has_video":false}, {"picture_quality":false}, {"picture_quality_available":false}]:

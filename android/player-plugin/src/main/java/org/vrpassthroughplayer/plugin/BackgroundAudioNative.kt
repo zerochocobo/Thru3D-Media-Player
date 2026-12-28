@@ -29,7 +29,11 @@ internal object BackgroundAudioNative {
                                  proxyUrl: String = NetworkProxy.playback.proxyUrlFor(path)): Long
     @JvmStatic external fun status(handle: Long): String
     @JvmStatic external fun control(handle: Long, playing: Boolean, volume: Double, seek: Double): Boolean
+    @JvmStatic external fun surround(handle: Long, place: String, folder: String)
     @JvmStatic external fun close(handle: Long)
+    /** Where the native player writes the ear responses it reads while playing. */
+    fun earsFolder(context: Context): String =
+        runCatching { File(context.filesDir, "surround").apply { mkdirs() }.canonicalPath }.getOrDefault("")
     fun validate(context: Context, file: File, cancelled: () -> Boolean) =
         probe(context, file, cancelled) == AudioValidation.PLAYABLE
 

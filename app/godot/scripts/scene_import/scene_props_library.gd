@@ -372,6 +372,13 @@ func set_placed(place: String, rows: Array) -> bool:
 	error = "Could not save decoration"
 	return false
 
+## The space of a place has other numbers than when its things were put down (see the scene library's take_unit).
+func rescale_place(place: String, ratio: float) -> void:
+	if not places.has(place): return
+	for row in places[place]:
+		for index in [0, 1, 2, 7]: row.at[index] = float(row.at[index]) * ratio
+	save_catalog()
+
 ## A scene removed from the scene library takes its arrangement with it.
 func forget_place(place: String) -> void:
 	if places.erase(place): save_catalog()

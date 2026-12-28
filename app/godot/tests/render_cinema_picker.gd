@@ -56,7 +56,11 @@ func _seated(label: String, level: bool = true) -> void:
 	camera.global_basis = Basis.IDENTITY
 	if level:
 		var projected := camera.unproject_position(main.video.panel.global_position)
-		check(projected.distance_to(Vector2(viewport.size)*.5) < 1., "Level screen centre " + label, projected)
+		# Looking straight ahead, the picture sits exactly as far above or below as this seat promises.
+		var eye: Array = room._manifest.seats.filter(func(item): return item.id == room.snapshot().seat)[0].eye_position
+		var rise: float = (float(screen.position[1]) - eye[1]) / (eye[2] - float(screen.position[2]))
+		var expected := Vector2(viewport.size)*.5 - Vector2(0., rise / tan(deg_to_rad(camera.fov)*.5) * viewport.size.y*.5)
+		check(projected.distance_to(expected) < 1., "Screen centre from " + label, [projected, expected])
 	await _capture(label)
 	var pose := camera.global_transform
 	if room.hall_id == Halls.GRAND or room.hall_id == Halls.SCOPE:

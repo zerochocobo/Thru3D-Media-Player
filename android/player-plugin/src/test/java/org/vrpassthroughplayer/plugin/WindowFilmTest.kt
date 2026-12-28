@@ -23,6 +23,15 @@ class WindowFilmTest {
         assertEquals(WindowLayout.FLAT to WindowLayout.SIDE_BY_SIDE, film.layout to film.packed)
     }
 
+    @Test fun aDecodersPairIsNamedAsOne() {
+        val plain = WindowFilm.parse("""{"uri":"file:///sdcard/a.mkv","name":"a.mkv","layout":1}""")!!
+        assertFalse(plain.paired || plain.swapped)
+        assertNull(plain.sequential)
+        val sent = WindowFilm.parse("""{"uri":"file:///sdcard/a.mkv","name":"a.mkv","layout":1,"paired":true,"sequential":true,"swapped":true}""")!!
+        assertTrue(sent.paired && sent.sequential == true && sent.swapped)
+        assertEquals(false, WindowFilm.parse("""{"uri":"file:///sdcard/a.mkv","name":"a","sequential":false}""")!!.sequential)
+    }
+
     @Test fun nothingToCarryIsNoFilm() {
         for (text in listOf(null, "", "{}", "[]", """{"uri":"usb://1/a.mkv","name":"a"}""", """{"uri":"cloud://hidden115-1/a.mkv","name":"a"}""", """{"uri":"https://a/b.mkv","name":"a"}""")) assertNull(WindowFilm.parse(text))
     }

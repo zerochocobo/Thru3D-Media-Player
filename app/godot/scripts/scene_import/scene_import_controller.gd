@@ -286,7 +286,12 @@ func activate(id: String, remember: bool = true) -> void:
 		_selecting = false
 	_loader = Loader.new()
 	_loader.finished.connect(_loaded.bind(id, previous, _loader.get_instance_id()), CONNECT_ONE_SHOT)
-	_loader.start(library.source_path(id), tier(), {"cache_dir": library.directory, "scene_size": library.size(id)})
+	var options := {"cache_dir": library.directory, "scene_size": library.size(id)}
+	var item: Dictionary = library.entries.get(id, {})
+	# Scenes of our own gallery were brought to size by hand; a room's scene is as large as its host has it.
+	if library.visiting.has(id): options["unit"] = float(item.get("unit", 1.0))
+	elif not str(item.get("origin", "")).is_empty(): options["unit"] = 1.0
+	_loader.start(library.source_path(id), tier(), options)
 
 func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int) -> void:
 	var wanted := _loader != null and _loader.get_instance_id() == request and pending_id == id and library.entries.has(id)
@@ -320,6 +325,9 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 		ahead.y = 0.0
 		facing.basis = Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else Basis.IDENTITY
 	_view_right = facing.basis.x
+	var ratio := library.take_unit(id, float(info.get("unit", 1.0)))
+	var decor: Variant = app.get("scene_decor")
+	if ratio != 1.0 and decor != null and not library.visiting.has(id): decor.rescale_scene(id, ratio)
 	# A place the viewer picked for this scene comes before the one the scene or its layout gives.
 	var chosen: Variant = library.entry(id)
 	_spawn = chosen if chosen is Transform3D else (info.layout.spawn as Transform3D).orthonormalized()
@@ -359,8 +367,9 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	var gallery_slug := str(library.entries[id].get("origin", ""))
 	_entry_report = {"id": id.left(8), "origin": gallery_slug if not gallery_slug.is_empty() else "own",
 		"format": library.source_path(id).get_extension().to_lower(), "source": _source, "tier": str(info.get("tier", "")),
-		"cached": bool(result.get("cached", false)), "triangles": int(stats.get("triangles", 0)), "batches": int(stats.get("batches", 0)),
+		"cached": bool(result.get("cached", false)), "unit": snappedf(float(info.get("unit", 1.0)), 0.0001), "triangles": int(stats.get("triangles", 0)), "batches": int(stats.get("batches", 0)),
 		"over_budget": info.get("over_budget", []), "culled": int(actions.get("meshes_culled", 0)),
+		"thinned": int(actions.get("triangles_thinned", 0)), "joined": int(actions.get("meshes_joined", 0)),
 		"bounds": stats.get("bounds", AABB()), "picked_entry": chosen is Transform3D}
 	if _gaussian:
 		_entry_report.merge({"splats": stats.splats, "drawn": stats.drawn, "can_walk": can_walk(), "entry_grounded": _spawn_grounded})

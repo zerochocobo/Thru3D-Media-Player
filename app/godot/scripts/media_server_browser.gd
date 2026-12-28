@@ -16,6 +16,7 @@ const DETAIL_MORE := ACTION + 188
 const DELETE_FILE := ACTION + 189
 const CONFIRM_DELETE := ACTION + 190
 const CANCEL_DELETE := ACTION + 191
+const DELETE_NAMES := 4 # lines of the confirmation that name what goes; the rest is a count
 const AUTO_COVERS := ACTION + 192
 const SKIP_BOOK_DETAILS := ACTION + 194
 const FILTER_NAMES := {"genres": "Genres", "tags": "Tags", "performers": "Performers", "studios": "Studios"}
@@ -598,6 +599,9 @@ func _receive_data(id: int, data: Variant) -> bool:
 					menu.status = "Episode unavailable"; menu.refresh(); return true
 				gallery.detail_page.reset()
 			detail = data.get("detail", {}); view = "detail"
+			# Why a server that allows deletion is not offered it: a fixed word, never a path.
+			if not str(detail.get("delete_refused", "")).is_empty():
+				Log.record("media_server_delete", {"provider": str(server.get("provider", "")), "refused": str(detail.delete_refused).left(16)})
 			if server.get("provider") == "emby" and not expected.get("episode_switch", false):
 				_complete_detail(detail)
 			if local.active(): local.localize(detail)
@@ -953,7 +957,13 @@ func can_delete_detail() -> bool:
 
 func has_detail_actions() -> bool:
 	return view == "detail" and not menu.compact and server.get("provider") == "emby" \
-		and (not detail.get("delete_plan", {}).is_empty() or detail.get("delete_scope_unverified", false))
+		and (not detail.get("delete_plan", {}).is_empty() or not str(detail.get("delete_refused", "")).is_empty())
+
+# What the server listed for this film: its folder, or the film with its subtitles and pictures.
+func _delete_wording() -> Array:
+	var plan: Dictionary = detail.get("delete_plan", {})
+	if plan.get("folder", false): return ["Delete folder", "Permanently deletes the folder and all contents"]
+	return ["Delete file", "Permanently deletes the original file" if int(plan.get("count", 1)) <= 1 else "Permanently deletes these files"]
 
 func _confirm_delete() -> void:
 	if busy or not can_delete_detail(): return
@@ -967,6 +977,11 @@ func _receive_delete(expected: Dictionary, data: Variant) -> void:
 	var current: bool = int(expected.generation) == generation and str(server.get("id", "")) == str(expected.server_id)
 	var valid: bool = data is Dictionary and data.get("server_id") == expected.server_id and int(data.get("generation", -1)) == int(expected.generation)
 	var deleted: bool = valid and data.get("state") == "ready" and data.get("deleted", false) and data.get("scene_id") == expected.scene_id
+	var record := {"provider": "emby", "deleted": deleted}
+	if data is Dictionary and not deleted:
+		record.error = str(data.get("error", "")).left(60)
+		if int(data.get("http_status", 0)) > 0: record.http_status = int(data.http_status)
+	Log.record("media_server_delete", record)
 	if current:
 		busy = false; detail_actions = ""; detail.erase("delete_plan")
 	if deleted:
@@ -2106,24 +2121,40 @@ func draw() -> void:
 	elif not detail_actions.is_empty() and not menu.compact: _draw_detail_actions()
 
 func _draw_detail_actions() -> void:
+	var wording := _delete_wording()
 	if detail_actions == "more":
 		if can_delete_detail():
 			_dialog_panel(Vector2(0.50, 0.13), Vector2(0.62, 0.005), CANCEL_DELETE)
-			_dialog_button(DELETE_FILE, I18n.t("Delete file"), Vector2(0.62, 0.005), Vector2(0.44, 0.075), false, "trash")
+			_dialog_button(DELETE_FILE, I18n.t(wording[0]), Vector2(0.62, 0.005), Vector2(0.44, 0.075), false, "trash")
 		else:
-			_dialog_panel(Vector2(0.87, 0.20), Vector2(0.26, 0.015), CANCEL_DELETE)
-			var label: Label3D = menu._label(I18n.t("Emby did not confirm single-file deletion."), Vector3(0.23, 0.015, 0.043), 18)
+			_dialog_panel(Vector2(0.87, 0.26), Vector2(0.26, 0.015), CANCEL_DELETE)
+			var reason := I18n.t("Emby did not say which files it would delete.") + "\n" + I18n.t("Please delete it on the Emby web page.")
+			match str(detail.get("delete_refused", "")):
+				"outside": reason = I18n.t("Emby would also delete files outside this video's folder.")
+				"part": reason = I18n.t("This video has several parts and Emby would delete only one.")
+			var label: Label3D = menu._label(reason, Vector3(0.23, 0.0, 0.043), 18)
 			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			label.width = 0.70 / label.pixel_size
 			label.render_priority = 32
-			_dialog_button(CANCEL_DELETE, "", Vector2(0.65, 0.065), Vector2(0.055, 0.055), false, "close")
+			_dialog_button(CANCEL_DELETE, "", Vector2(0.65, 0.095), Vector2(0.055, 0.055), false, "close")
 		return
-	_dialog_panel(Vector2(1.02, 0.39), Vector2(0.12, 0.04), CANCEL_DELETE)
-	for line in [[I18n.t("Delete file"), 0.17, 22], [str(detail.get("title", "")), 0.10, 19],
-		[str(detail.get("delete_plan", {}).get("filename", "")), 0.045, 16], [I18n.t("Permanently deletes the original file"), -0.01, 16]]:
+	var plan: Dictionary = detail.get("delete_plan", {})
+	var names: Array = plan.get("names", [])
+	var shown: Array = names.slice(0, DELETE_NAMES)
+	var hidden := int(plan.get("count", names.size())) - shown.size()
+	var extra := maxi(0, shown.size() + (1 if hidden > 0 else 0) - 1) * 0.045
+	_dialog_panel(Vector2(1.02, 0.39 + extra), Vector2(0.12, 0.04), CANCEL_DELETE)
+	var y := 0.17 + extra / 2
+	var lines := [[I18n.t(wording[0]), y, 22], [str(detail.get("title", "")), y - 0.07, 19]]
+	y -= 0.125
+	for name in shown: lines.append([str(name), y, 16]); y -= 0.045
+	if hidden > 0: lines.append([I18n.t("and %d more") % hidden, y, 16]); y -= 0.045
+	lines.append([I18n.t(wording[1]), y - 0.01, 16])
+	for line in lines:
 		var label: Label3D = menu._label(menu._fit_title(line[0], "", 0.91, line[2]), Vector3(0.12, line[1], 0.043), line[2]); label.render_priority = 32
-	_dialog_button(CANCEL_DELETE, I18n.t("Cancel"), Vector2(-0.11, -0.095), Vector2(0.38, 0.065), false, "", not busy)
-	_dialog_button(CONFIRM_DELETE, I18n.t("Delete"), Vector2(0.35, -0.095), Vector2(0.38, 0.065), false, "trash", not busy)
+	var foot := -0.095 - extra / 2
+	_dialog_button(CANCEL_DELETE, I18n.t("Cancel"), Vector2(-0.11, foot), Vector2(0.38, 0.065), false, "", not busy)
+	_dialog_button(CONFIRM_DELETE, I18n.t("Delete"), Vector2(0.35, foot), Vector2(0.38, 0.065), false, "trash", not busy)
 
 func report_interval_ms() -> int:
 	var preferences: Dictionary = menu.settings_provider.call() if menu.settings_provider.is_valid() else {}

@@ -25,6 +25,14 @@ internal object WebBrowserExtensionRules {
     const val UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L
     private const val SCHEME = "moz-extension://"
 
+    /** An extension's file from the store's own host. Where the store shows "Download file" instead of "Add to
+     * Firefox", the answer comes as a download: 9TWAUQV9 ended with files it could do nothing with. */
+    fun storeFile(url: String): Boolean {
+        val address = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        return address.scheme.equals("https", ignoreCase = true) && address.host.equals("addons.mozilla.org", ignoreCase = true) &&
+            address.userInfo == null && address.port in setOf(-1, 443) && address.path.orEmpty().endsWith(".xpi", ignoreCase = true)
+    }
+
     /** The notice for a failed install; empty when the user cancelled or Gecko finishes it later. */
     fun failure(code: Int): String = when (code) {
         WebExtension.InstallException.ErrorCodes.ERROR_USER_CANCELED, WebExtension.InstallException.ErrorCodes.ERROR_POSTPONED -> ""
@@ -110,6 +118,7 @@ internal class WebBrowserExtensions(private val host: Host) {
     private val asks = ArrayDeque<Ask>()
     private var askSerial = 0L
     private var refusedAt = 0L
+    private val fetching = mutableSetOf<String>()
     private var listSerial = 0L
     private var items = JSONArray()
     private var activeSession: GeckoSession? = null
@@ -194,6 +203,20 @@ internal class WebBrowserExtensions(private val host: Host) {
         }
     }
 
+    /** Installs what [WebBrowserExtensionRules.storeFile] recognised, with the question the store's own button leads
+     * to. True when it is taken care of; another click while the file is on its way changes nothing. */
+    fun install(url: String): Boolean {
+        val controller = runtime?.webExtensionController ?: return false
+        if (closed) return false
+        if (!fetching.add(url)) return true
+        WebBrowserTrail.mark("web.extensions", "install from file", force = true)
+        controller.install(url).accept({ fetching.remove(url); refresh() }, { failure ->
+            fetching.remove(url)
+            installFailed((failure as? WebExtension.InstallException)?.code ?: WebExtension.InstallException.ErrorCodes.ERROR_NETWORK_FAILURE)
+        })
+        return true
+    }
+
     /** The browser went away with a question open: the answer is no, and it can be asked again. */
     fun refuseAll() {
         while (asks.isNotEmpty()) asks.removeFirst().answer(false)
@@ -246,11 +269,7 @@ internal class WebBrowserExtensions(private val host: Host) {
             refresh()
         }
         override fun onInstallationFailed(extension: WebExtension?, failure: WebExtension.InstallException) {
-            if (closed || extension?.isBuiltIn == true) return
-            WebBrowserTrail.mark("web.extensions", "install_failed code=${failure.code}", force = true)
-            // Gecko reports an install the user just declined as a failure of its own.
-            val kind = WebBrowserExtensionRules.failure(failure.code)
-            if (kind.isNotEmpty() && System.currentTimeMillis() - refusedAt !in 0..REFUSAL_ECHO_MS) host.notice(kind)
+            if (extension?.isBuiltIn != true) installFailed(failure.code)
         }
         override fun onEnabled(extension: WebExtension) = moved(extension)
         override fun onDisabled(extension: WebExtension) = moved(extension)
@@ -258,6 +277,13 @@ internal class WebBrowserExtensions(private val host: Host) {
         override fun onOptionalPermissionsChanged(extension: WebExtension) = moved(extension)
         /** Its options page and base address are only known once it runs. */
         override fun onReady(extension: WebExtension) = moved(extension)
+    }
+    private fun installFailed(code: Int) {
+        if (closed) return
+        WebBrowserTrail.mark("web.extensions", "install_failed code=$code", force = true)
+        // Gecko reports an install the user just declined as a failure of its own.
+        val kind = WebBrowserExtensionRules.failure(code)
+        if (kind.isNotEmpty() && System.currentTimeMillis() - refusedAt !in 0..REFUSAL_ECHO_MS) host.notice(kind)
     }
     private fun moved(extension: WebExtension) { if (!closed && !extension.isBuiltIn) refresh() }
 

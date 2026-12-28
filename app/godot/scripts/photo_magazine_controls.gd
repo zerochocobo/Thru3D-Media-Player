@@ -114,7 +114,7 @@ func sync(now: int = -1) -> void:
 	var can_next: bool = position >= 0 and photo.magazine.target(1) < photo.queue.size() if _magazine \
 		else photo.queue.size() > 1 and (loop or (position >= 0 and position + 1 < photo.queue.size()))
 	# A pinch and a page turn change availability, not the geometry or icon textures.
-	var key: Array = [photo.magazine.single(photo.index), I18n.language, _magazine, _return, photo.gallery.mode, _gaze]
+	var key: Array = [photo.magazine.single(photo.index), I18n.language, _magazine, _return, photo.gallery.mode, _gaze, photo.turns_left()]
 	var enabled: Array[bool] = [not busy and photo.index > 0, not busy and photo.index + 1 < photo.queue.size(), not busy,
 		not busy and can_previous, not busy, not busy and can_next, not moving, not busy]
 	if key != _state_key:
@@ -280,9 +280,11 @@ func _draw() -> void:
 	var step := HANDLE_GAP if _gaze else 0.15
 	var turn := HANDLE_GAP + ACTION_STEP if _gaze else shift
 	if _gaze: _action(ROTATE_LEFT, "photo_rotate_left", Vector2(-turn, 0), "Rotate counterclockwise")
-	_action(PREVIOUS_IMAGE, "previous", Vector2(shift - step, 0), "Previous image")
+	# The arrow points at the page it brings: right-to-left books have the next one on the left.
+	var leftward: bool = app.photo.turns_left()
+	_action(NEXT_IMAGE if leftward else PREVIOUS_IMAGE, "previous", Vector2(shift - step, 0), "Next image" if leftward else "Previous image")
 	_action(ROTATE_IMAGE, "photo_rotate", Vector2(turn, 0), "Rotate clockwise")
-	_action(NEXT_IMAGE, "next", Vector2(shift + step, 0), "Next image")
+	_action(PREVIOUS_IMAGE if leftward else NEXT_IMAGE, "next", Vector2(shift + step, 0), "Previous image" if leftward else "Next image")
 	if _return:
 		var back := Vector2(0, _last_row()) if _gaze else Vector2(0.275, 0)
 		_action(RETURN_TO_WALL, "arrow_up" if _gaze else "up", back,

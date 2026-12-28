@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import shutil
 
-FILES = ("frame_interp.cpp", "interp_glsl.h", "layer_copy.h", "anime4k.cpp", "anime4k.h", "anime4k_glsl.h")
+FILES = ("frame_interp.cpp", "draw_strips.h", "interp_glsl.h", "layer_copy.h", "anime4k.cpp", "anime4k.h", "anime4k_glsl.h")
 
 # frame_interp.cpp draws into the compositor's image in linear light. Godot's texture keeps the frame's own values.
 DRAW = """
@@ -33,7 +33,7 @@ def apply(src, patch):
     def shared(name):
         text = (here / name).read_text(encoding="utf8")
         # pcvr_gles.h stands in for the Android and GLES headers; the rest of the includes are its own.
-        return re.sub(r'^#(?:include <(?:jni|android|EGL|GLES).*|define EGL_EGLEXT_PROTOTYPES|pragma once|include "(?:interp_glsl|layer_copy|anime4k)\.h")\n',
+        return re.sub(r'^#(?:include <(?:jni|android|EGL|GLES).*|define EGL_EGLEXT_PROTOTYPES|pragma once|include "(?:draw_strips|interp_glsl|layer_copy|anime4k)\.h")\n',
                       "", text, flags=re.M)
 
     def once(text, old, new):
@@ -52,7 +52,7 @@ def apply(src, patch):
     # From there on: the decoder's buffers, over JNI.
     interp = interp[:interp.index(end)] + DRAW
     interp = once(interp, "eglGetProcAddress(\"glGetQueryObjectui64vEXT\")", "wglGetProcAddress(\"glGetQueryObjectui64v\")")
-    (src / "pcvr_interp.inc").write_text(header + shared("interp_glsl.h") + interp, encoding="utf8")
+    (src / "pcvr_interp.inc").write_text(header + shared("draw_strips.h") + shared("interp_glsl.h") + interp, encoding="utf8")
     networks = shared("anime4k.cpp")
     networks = once(networks, '#include "anime4k_glsl.h"\n', shared("anime4k_glsl.h"))
     (src / "pcvr_anime4k.inc").write_text(shared("anime4k.h") + networks, encoding="utf8")

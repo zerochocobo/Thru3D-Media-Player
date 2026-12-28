@@ -38,8 +38,11 @@ func _check_room(host: CinemaHost, id: String) -> void:
 		"screen_texture":"cinema_screen_light.jpg"}
 	for entry in host._light_materials:
 		var mat: ShaderMaterial = entry.material
-		if mat.shader not in [Loader.SURFACE_SHADER, Loader.SEAT_SHADER, Loader.VHS_PROP_SHADER]: continue
-		check(mat.get_shader_parameter("film_center") == Vector3(.2,.3,.4), "Held film light on " + id)
+		if mat.shader not in [Loader.SURFACE_SHADER, Loader.SEAT_SHADER, Loader.VHS_PROP_SHADER, Loader.NEAR_PROP_SHADER]: continue
+		# Walls keep screen light on the hall's own finer scale; chairs and props on the common one.
+		var gain: float = float(host._manifest.get("screen_light_scale", host.LIGHT_SCALE)) / host.LIGHT_SCALE if mat.shader == Loader.SURFACE_SHADER else 1.0
+		gain *= host.FILM_SHARE.get(id, 1.0)
+		check((mat.get_shader_parameter("film_center") as Vector3).is_equal_approx(Vector3(.2,.3,.4) * gain), "Held film light on " + id)
 		var scan := mat.get_shader_parameter("surface_texture") as Texture2D
 		if scan: textures[scan.resource_path] = true
 		if mat.shader != Loader.SURFACE_SHADER: continue
@@ -51,14 +54,15 @@ func _check_room(host: CinemaHost, id: String) -> void:
 	if id != Halls.VHS:
 		check(host._projector != null, id + " has a projection port")
 		check(textures.has(Halls.path(id, "cinema_seat_albedo.jpg")), id + " uses its own seating texture")
-		for scan in ["carpet_color", "wall_color", "wood_color", "metal_brushed", "cloud_felt"]:
+		check(textures.has(Halls.path(id, "cinema_carpet_color.jpg")), id + " has its own carpet")
+		for scan in ["wall_color", "wood_color", "metal_brushed", "cloud_felt"]:
 			check(textures.has(Halls.path(Halls.GRAND, "cinema_%s.jpg" % scan)), "%s uses shared %s" % [id, scan])
 		var trim := Halls.path(Halls.GRAND, "cinema_velvet_black.jpg") if id == Halls.GRAND else "res://environments/cinema_materials/grille.png"
 		check(textures.has(trim), "Correct surround grille on " + id)
 		return
 	check(clock and not clock.is_stopped(), "Clock running while presented")
 	check(host._vhs_counter and host._vhs_counter.shader == Loader.VHS_COUNTER_SHADER, "VCR display loads on the deck")
-	for scan in ["metal_brushed", "wall_fabric", "wood_walnut", "vhs_linen", "vhs_palette"]:
+	for scan in ["wall_fabric", "wood_walnut", "vhs_paper", "vhs_paint", "props_color", "furniture_color"]:
 		check(textures.has(Halls.path(id, "cinema_%s.jpg" % scan)), "VHS room binds " + scan)
 	for art in [1, 2]:
 		host.set_wall_art(art)

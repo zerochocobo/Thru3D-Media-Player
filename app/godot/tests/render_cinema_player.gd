@@ -107,8 +107,12 @@ func _run() -> void:
 	check(main.cinema_environment.snapshot().seat == "N12" and main.xr_camera.global_position.is_equal_approx(_seat_eye("N12")),
 		"Rear view uses the actual N12 seat rather than the standing aisle", main.xr_camera.global_position)
 	var centre: Vector2 = main.xr_camera.unproject_position(main.video.panel.global_position)
-	check(main.xr_camera.global_basis.is_equal_approx(Basis.IDENTITY) and centre.distance_to(Vector2(viewport.size) * .5) < .5,
-		"N12 puts the picture centre straight ahead with the head level", centre)
+	# With the head level the picture centre lies 9.2 degrees down from the back row, never above.
+	var picture: Vector3 = main.video.panel.global_position - main.xr_camera.global_position
+	var drop: float = -picture.y / -picture.z / tan(deg_to_rad(main.xr_camera.fov) * .5) * viewport.size.y * .5
+	check(main.xr_camera.global_basis.is_equal_approx(Basis.IDENTITY) and drop > 0 and rad_to_deg(atan2(-picture.y, -picture.z)) < 10.0
+		and centre.distance_to(Vector2(viewport.size) * .5 + Vector2(0, drop)) < .5,
+		"N12 looks slightly down at the picture with the head level", centre)
 	_record_view("N12-16x9")
 	var rear := await _shot("01-N12-16x9")
 	_check_masking(rear, "N12-16x9")
@@ -283,7 +287,8 @@ func _check_menu_occlusion(menu: Node3D, target: int, label: String) -> void:
 
 func _prepare_cinema_capture() -> void:
 	check(main.cinema_environment._manifest.seats.size() == 322 and main.cinema_environment.snapshot().seat == "I12", "GT fixture has 322 seats and default I12")
-	var expected := Vector3(0, 1.12 + 9 * ((0.7 + 16.0 / 1.43 - 1.12) / 14.0), 20.1)
+	# Row A sits 3.80 m up, every row climbs 0.95 m and a seated eye is 1.12 m above its floor.
+	var expected := Vector3(0, 3.8 + 8 * 0.95 + 1.12, 19.8)
 	check(main.xr_camera.global_position.is_equal_approx(expected), "Default I12 camera is on the screen axis at seated height", main.xr_camera.global_position)
 	# These shots move the camera between rows. Don't let headset tracking
 	# recovery move it straight back to the default seat.
@@ -314,7 +319,8 @@ func _check_masking(frame: Image, label: String, sides := false) -> void:
 	for point in points:
 		var pixel := Vector2i(camera.unproject_position(point))
 		var color := frame.get_pixelv(pixel)
-		check(color == Color.BLACK, "Exposed backing is opaque black: " + label, [pixel, color])
+		# The cloth stays in place during a film, lit by a trace of it: near black, never a hole.
+		check(maxf(color.r, maxf(color.g, color.b)) < .035, "Exposed cloth stays near black during a film: " + label, [pixel, color])
 
 func _background_page() -> void:
 	_close_menus(); main._show_full_library()

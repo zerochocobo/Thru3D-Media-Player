@@ -21,7 +21,9 @@ func _work(id: int, path: String, stream: Object, audio: int, gpu: bool, done: C
 	var why := {}
 	if not (stream.prepare_source("",path,"",audio,gpu,"") if path.begins_with("pcvr-feed://") else Recording.open_file(stream,path,audio,gpu)):
 		why = Recording.failure(stream)
-		if why.get("kind")=="format": why.incomplete = OpenFailure.incomplete(path)
+		if why.get("kind")=="format":
+			why.incomplete = OpenFailure.incomplete(path)
+			why.blank = OpenFailure.blank(path)
 		stream = null
 	_ready.call_deferred(id,stream,why,done)
 

@@ -11,7 +11,7 @@ internal enum class WindowLayout { FLAT, SIDE_BY_SIDE, TOP_BOTTOM }
  *  reduced to what a flat window can show. */
 internal object WindowStereo {
     data class Stated(val layout: WindowLayout?, val half: Boolean?, val swapped: Boolean, val wide: Boolean,
-                      val round: Boolean = false, val generic: Boolean = false)
+                      val round: Boolean = false, val generic: Boolean = false, val sequential: Boolean = false)
 
     private const val SBS = "full[-_ ]?sbs|lrf?|sbsf?|hsbs|3dhf?|half[-_ ]?sbs|left[-_ ]*(?:by[-_ ]*)?right|(?:half[-_ ]*)?side[-_ ]*by[-_ ]*side"
     private const val TB = "full[-_ ]?(?:tb|ou)|tbf?|ouf?|3dvf?|hou|htb|top[-_ ]*(?:by[-_ ]*)?bottom|(?:half[-_ ]*)?over[-_ ]*under|half[-_ ]?(?:ou|tb)"
@@ -36,8 +36,8 @@ internal object WindowStereo {
     fun fromName(file: String): Stated {
         val name = file.substringAfterLast('/').let { if (it.substringAfterLast('.', "").length in 2..4) it.substringBeforeLast('.') else it }
         fun has(marker: Regex) = marker.containsMatchIn(name)
-        // Alternating frames need the pairing filter of the immersive player.
-        if (has(sequential)) return Stated(WindowLayout.FLAT, null, false, false)
+        // Alternating frames are no packing: flat, unless the decoder joins them (WindowPairing).
+        if (has(sequential)) return Stated(WindowLayout.FLAT, null, has(rl), false, sequential = true)
         val layout = when {
             has(tb) || has(bt) -> WindowLayout.TOP_BOTTOM
             has(rl) || has(sbs) -> WindowLayout.SIDE_BY_SIDE
@@ -66,6 +66,14 @@ internal object WindowStereo {
             width >= 2880 && aspect in 0.96..1.04 -> WindowLayout.TOP_BOTTOM // 360 pair
             else -> WindowLayout.FLAT
         }
+    }
+
+    /** The same once the film has a picture. [joined]: its decoder made one picture of two views, or false, gives only one
+     *  of them, whatever the name says; null for every other film. [chosen]: what the viewer picked, here or before. */
+    fun shown(chosen: WindowLayout?, joined: Boolean?, name: String, container: String, width: Int, height: Int, stereo: Boolean = true): WindowLayout = when (joined) {
+        true -> if (chosen == WindowLayout.FLAT) WindowLayout.FLAT else WindowLayout.SIDE_BY_SIDE
+        false -> WindowLayout.FLAT
+        null -> chosen ?: initial(name, container, width, height, stereo)
     }
 
     /** Width over height of the picture one eye sees. [half] is the viewer's own answer to whether each eye is squeezed. */

@@ -1,8 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import org.json.JSONObject
 import java.io.Closeable
@@ -19,6 +17,9 @@ import java.util.concurrent.Executors
  * runtime bounds a single one (Quest 3: 8192 a side). The reduced picture stays on show until all is in
  * place and is shown again whenever something needs it. One photo at a time.
  *
+ * The compositor has no shape for a lens circle, so the eyes of a fisheye photo ([Lens]) are turned into
+ * equirect ones at the density of the original on the way.
+ *
  * [open], [upload] and [close] are called on Godot's render thread; decoding has its own. */
 internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace }) : Closeable {
     /** [across] x [down] equal parts of the source reduced [sample] times, each with [levels] levels. */
@@ -33,7 +34,9 @@ internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace
         fun rowBytes(level: Int): Long = ((maxOf(1, partWidth shr level) + 3) / 4) * 8L
         fun levelOffset(level: Int): Long = (0 until level).sumOf { levelBytes(it) }
     }
-    private class Job(val token: Int, val source: PhotoSource, val limitWidth: Int, val limitHeight: Int, val shownWidth: Int) {
+    /** Lens circles [fov] degrees wide: [across] or [down] is 2 for two eyes. */
+    data class Lens(val fov: Int, val across: Int, val down: Int)
+    private class Job(val token: Int, val source: PhotoSource, val limitWidth: Int, val limitHeight: Int, val shownWidth: Int, val lens: Lens?) {
         @Volatile var state = "preparing"
         @Volatile var reason = ""
         @Volatile var progress = 0
@@ -58,9 +61,9 @@ internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace
     private var tokens = 0
 
     /** Starts preparing [source] (a lease this call takes over); 0 when closed. */
-    fun open(source: PhotoSource, limitWidth: Int, limitHeight: Int, shownWidth: Int): Int {
+    fun open(source: PhotoSource, limitWidth: Int, limitHeight: Int, shownWidth: Int, lens: Lens? = null): Int {
         close(job?.token ?: 0)
-        val next = Job(++tokens, source, limitWidth, limitHeight, shownWidth)
+        val next = Job(++tokens, source, limitWidth, limitHeight, shownWidth, lens)
         job = next
         try {
             worker.execute {
@@ -90,77 +93,120 @@ internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace
 
     private fun prepare(job: Job) {
         val folder = job.source.file.parentFile ?: throw Refused("source")
+        val original = job.source.file
         // A format that only reads front to back has left its pixels here for the panorama regions already.
         val rows = File(folder, "regions.t3di").takeIf { it.isFile }
-        val file = rows ?: job.source.file
-        val native = rows != null || PhotoBitmap.isTiff(file)
+        val tiff = PhotoBitmap.isTiff(original)
         if (rows == null) {
-            if (ExtendedPhoto.kind(file) != 0 || PhotoBitmap.isHdr(file) || PhotoBitmap.rawBounds(file) != null) throw Refused("format")
-            if (native && TiffPhotoNative.inspect(file.path)?.get(3) == 1) throw Refused("format")
-            if (PhotoBitmap.orientation(file) != 1) throw Refused("orientation")
+            if (ExtendedPhoto.kind(original) != 0 || PhotoBitmap.isHdr(original) || PhotoBitmap.rawBounds(original) != null) throw Refused("format")
+            if (tiff && TiffPhotoNative.inspect(original.path)?.get(3) == 1) throw Refused("format")
         }
-        @Suppress("DEPRECATION")
-        val decoder = if (native) null else BitmapRegionDecoder.newInstance(file.path, false)
-        try {
-            val bounds = if (decoder == null) PhotoBitmap.bounds(file) else null
-            val width = decoder?.width ?: bounds!!.outWidth
-            val height = decoder?.height ?: bounds!!.outHeight
-            val plan = plan(width, height, job.limitWidth, job.limitHeight, job.shownWidth) ?: throw Refused("size")
-            if (native && plan.sample != 1) throw Refused("size")
-            val target = File(folder, "detail-${plan.width}x${plan.height}-${plan.across}x${plan.down}.etc2")
-            if (target.length() == plan.bytes) {
-                // Shown before in this viewing (3D or cut-out was on in between).
-                RandomAccessFile(target, "r").use { job.data = it.channel.map(FileChannel.MapMode.READ_ONLY, 0, plan.bytes) }
-                job.plan = plan; job.kept = true; job.progress = 1000
-                return
-            }
-            val coefficients = if (native) 0L else file.inputStream().buffered().use { progressiveBytes(it) }
+        if (PhotoBitmap.orientation(original) != 1) throw Refused("orientation")
+        val bounds = PhotoBitmap.bounds(rows ?: original)
+        val width = bounds.outWidth; val height = bounds.outHeight
+        val plan = (if (job.lens == null) plan(width, height, job.limitWidth, job.limitHeight, job.shownWidth)
+            else lensPlan(width, height, job.limitWidth, job.limitHeight, job.shownWidth, job.lens)) ?: throw Refused("size")
+        // Only Android's own decoder reduces on the way.
+        val file = if (rows != null && (plan.sample == 1 || PhotoBitmap.isNative(original))) rows else original
+        val native = file == rows || tiff
+        if (native && plan.sample != 1) throw Refused("size")
+        val target = File(folder, "detail-${job.lens?.let { "lens${it.fov}-" }.orEmpty()}${plan.width}x${plan.height}-${plan.across}x${plan.down}.etc2")
+        if (target.length() == plan.bytes) {
+            // Shown before in this viewing (3D or cut-out was on in between).
+            RandomAccessFile(target, "r").use { job.data = it.channel.map(FileChannel.MapMode.READ_ONLY, 0, plan.bytes) }
+            job.plan = plan; job.kept = true; job.progress = 1000
+            return
+        }
+        if (usable(folder) < plan.bytes + 256 * MIB) throw Refused("storage")
+        ((if (native || plan.sample != 1) null else PhotoBands.png(file)) ?: PhotoBands.regions(file)).use { bands ->
+            if (bands.width != width || bands.height != height) throw Refused("size")
+            val coefficients = if (native || bands.forward) 0L else file.inputStream().buffered().use { progressiveBytes(it) }
             val free = PhotoMemory.snapshot().native
-            val bandRows = bandRows(plan, free - plan.bytes - coefficients, native)
-            if (bandRows == 0) throw Refused("memory")
-            if (usable(folder) < plan.bytes + 256 * MIB) throw Refused("storage")
-            CrashTrail.mark("photo.detail", "${width}x$height sample=${plan.sample} parts=${plan.across}x${plan.down} rows=$bandRows free=${free / MIB} coefficients=${coefficients / MIB}")
+            val spare = free - plan.bytes - coefficients
             val partial = File(folder, "detail.part")
+            fun mark(rows: Int) = CrashTrail.mark("photo.detail", "${width}x$height sample=${plan.sample} parts=${plan.across}x${plan.down} rows=$rows" +
+                " free=${free / MIB} coefficients=${coefficients / MIB} forward=${bands.forward} lens=${job.lens?.fov ?: 0}")
+            fun output() = RandomAccessFile(partial, "rw").use { it.setLength(plan.bytes); it.channel.map(FileChannel.MapMode.READ_WRITE, 0, plan.bytes) }
             try {
-                val data = RandomAccessFile(partial, "rw").use { it.setLength(plan.bytes); it.channel.map(FileChannel.MapMode.READ_WRITE, 0, plan.bytes) }
-                encode(job, plan, bandRows, data) { rect ->
-                    if (decoder == null) PhotoBitmap.region(file, rect.left, rect.top, rect.width(), rect.height(), 1, { job.check() })
-                    else decoder.decodeRegion(rect, BitmapFactory.Options().apply {
-                        inSampleSize = plan.sample; inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false; inPremultiplied = false
-                    }) ?: throw Refused("decode")
+                job.data = if (job.lens != null) encodeLens(job, plan, job.lens, bands, native, spare, ::mark, ::output) else {
+                    val bandRows = if (bands.forward) (if (spare >= width * 4L * BAND * 5 / 4) BAND else 0) else bandRows(plan, spare, native)
+                    if (bandRows == 0) throw Refused("memory")
+                    mark(bandRows)
+                    output().also { encode(job, plan, bandRows, it, bands) }
                 }
                 check(partial.renameTo(target))
-                job.data = data; job.plan = plan
+                job.plan = plan
             } finally { partial.delete() }
-        } finally { decoder?.recycle() }
+        }
     }
 
-    private fun encode(job: Job, plan: Plan, bandRows: Int, data: MappedByteBuffer, decode: (Rect) -> Bitmap) {
+    private fun encode(job: Job, plan: Plan, bandRows: Int, data: MappedByteBuffer, bands: PhotoBands) {
         // Native formats hand a band over through the Java heap: one part's width at a time.
         val wide = bandRows > 0
         val columns = if (wide) plan.across else 1
         val rows = kotlin.math.abs(bandRows)
         for (partRow in 0 until plan.down) for (y in 0 until plan.partHeight step rows) for (first in 0 until plan.across step columns) {
-            job.check()
             val count = minOf(rows, plan.partHeight - y)
             val left = first * plan.partWidth * plan.sample
             val top = (partRow * plan.partHeight + y) * plan.sample
-            var started = System.nanoTime()
-            val bitmap = decode(Rect(left, top, left + columns * plan.partWidth * plan.sample, top + count * plan.sample))
-            try {
-                job.decodeMs += (System.nanoTime() - started) / 1_000_000
-                if (bitmap.width < columns * plan.partWidth || bitmap.height < count) throw Refused("decode")
-                started = System.nanoTime()
-                for (column in 0 until columns) {
-                    job.check()
-                    val part = partRow * plan.across + first + column
-                    if (!UnityScene.etc2Band(bitmap, column * plan.partWidth, plan.partWidth, plan.partHeight, y, count, plan.levels,
-                            data, part * plan.partBytes)) throw Refused("encode")
-                }
-                job.encodeMs += (System.nanoTime() - started) / 1_000_000
-            } finally { bitmap.recycle() }
-            job.progress = ((partRow * plan.partHeight + y + count) * 1000L / plan.height).toInt()
+            val bitmap = timed({ job.decodeMs += it }) {
+                bands.read(Rect(left, top, if (bands.forward) bands.width else left + columns * plan.partWidth * plan.sample, top + count * plan.sample), plan.sample) { job.check() }
+            }
+            if (bitmap.width < columns * plan.partWidth || bitmap.height < count) throw Refused("decode")
+            compress(job, plan, data, bitmap, partRow, first, columns, y, count)
         }
+    }
+    /** Rows [y, y + count) of [columns] parts side by side, from the top left of [bitmap]. */
+    private fun compress(job: Job, plan: Plan, data: MappedByteBuffer, bitmap: Bitmap, partRow: Int, first: Int, columns: Int, y: Int, count: Int) {
+        timed({ job.encodeMs += it }) {
+            for (column in 0 until columns) {
+                job.check()
+                val part = partRow * plan.across + first + column
+                if (!UnityScene.etc2Band(bitmap, column * plan.partWidth, plan.partWidth, plan.partHeight, y, count, plan.levels,
+                        data, part * plan.partBytes)) throw Refused("encode")
+            }
+        }
+        job.progress = ((partRow * plan.partHeight + y + count) * 1000L / plan.height).toInt()
+    }
+    private inline fun <T> timed(add: (Long) -> Unit, work: () -> T): T {
+        val started = System.nanoTime()
+        try { return work() } finally { add((System.nanoTime() - started) / 1_000_000) }
+    }
+
+    /** The eyes of a fisheye photo: each a part of its own, made from the rows of the original as they come. */
+    private fun encodeLens(job: Job, plan: Plan, lens: Lens, bands: PhotoBands, native: Boolean, spare: Long, mark: (Int) -> Unit,
+                           output: () -> MappedByteBuffer): MappedByteBuffer {
+        val id = PhotoRowsNative.lensOpen(bands.width, bands.height, lens.across, lens.down, lens.fov, plan.partWidth, plan.partHeight)
+        if (id == 0L) throw Refused("memory")
+        var out: Bitmap? = null
+        try {
+            // A decoder that starts over for every part gets larger ones. Java's heap holds a native format's.
+            val chunk = if (bands.forward || native) LENS_ROWS else BAND
+            val held = PhotoRowsNative.lensWindow(id, LENS_STEP, chunk)
+            if (spare < (held + chunk) * 4L * bands.width + plan.width * 4L * BAND + 32 * MIB) throw Refused("memory")
+            mark(held)
+            if (!PhotoRowsNative.lensHold(id, held)) throw Refused("memory")
+            val data = output()
+            out = Bitmap.createBitmap(plan.width, minOf(BAND, plan.partHeight), Bitmap.Config.ARGB_8888)
+            var fed = 0
+            for (partRow in 0 until plan.down) for (y in 0 until plan.partHeight step BAND) {
+                val count = minOf(BAND, plan.partHeight - y)
+                for (step in 0 until count step LENS_STEP) {
+                    val rows = minOf(LENS_STEP, count - step)
+                    val row = partRow * plan.partHeight + y + step
+                    timed({ job.decodeMs += it }) {
+                        while (fed < PhotoRowsNative.lensNeed(id, row + rows)) {
+                            val more = minOf(chunk, bands.height - fed)
+                            if (!PhotoRowsNative.lensFeed(id, bands.read(Rect(0, fed, bands.width, fed + more), 1) { job.check() }, more)) throw Refused("decode")
+                            fed += more
+                        }
+                    }
+                    timed({ job.encodeMs += it }) { if (!PhotoRowsNative.lensMake(id, row, rows, out, step, 3)) throw Refused("lens") }
+                }
+                compress(job, plan, data, out, partRow, 0, plan.across, y, count)
+            }
+            return data
+        } finally { out?.recycle(); PhotoRowsNative.lensClose(id) }
     }
 
     /** Fills the swapchains for about [budgetUs]: the progress in thousandths, 1000 when they can be shown,
@@ -222,6 +268,8 @@ internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace
         const val MAX_PARTS = 4
         const val BAND = 1024 // thru3d_etc2_encode_band's grid
         private const val LEVELS = 9
+        private const val LENS_STEP = 64
+        private const val LENS_ROWS = 256
         private const val SLICE_BYTES = 256 * 1024L
         private const val MIB = PhotoMemory.MIB
         /** Detail nobody would see is not worth the work and the memory. */
@@ -239,13 +287,26 @@ internal class PhotoDetail(private val usable: (File) -> Long = { it.usableSpace
                 if (across * down <= MAX_PARTS) {
                     val w = width / sample / across; val h = height / sample / down
                     if (minOf(w, h) < 64 || w.toLong() * across < shownWidth * GAIN) return null
-                    var levels = 1
-                    while (levels < LEVELS && minOf(w, h) shr levels >= 4) levels++
-                    return Plan(sample, across, down, w, h, levels)
+                    return Plan(sample, across, down, w, h, levels(w, h))
                 }
                 sample *= 2
             }
             return null
+        }
+        private fun levels(width: Int, height: Int): Int {
+            var levels = 1
+            while (levels < LEVELS && minOf(width, height) shr levels >= 4) levels++
+            return levels
+        }
+        /** One part for each eye of a fisheye photo, as many pixels to the degree as its lens circle has: the
+         * circle's diameter is [Lens.fov] degrees, and so is the part's width. At most 180 degrees are high. */
+        fun lensPlan(width: Int, height: Int, limitWidth: Int, limitHeight: Int, shownWidth: Int, lens: Lens): Plan? {
+            if (lens.fov !in 90..240 || lens.across !in 1..2 || lens.down !in 1..2 || lens.across * lens.down > MAX_PARTS || width < 1 || height < 1) return null
+            val circle = minOf(width / lens.across, height / lens.down)
+            val w = minOf(circle, limitWidth, 8192) and 3.inv()
+            val h = (w.toLong() * minOf(180, lens.fov) / lens.fov).toInt() and 3.inv()
+            if (minOf(w, h) < 1024 || h > limitHeight || w < circle * GAIN * shownWidth / width) return null
+            return Plan(1, lens.across, lens.down, w, h, levels(w, h))
         }
         /** Rows decoded at once, 0 when [spare] bytes hold not even the fewest. A decoder starts each band
          * from the top of the file, so more is faster. Negative: one part's width at a time ([native]). */

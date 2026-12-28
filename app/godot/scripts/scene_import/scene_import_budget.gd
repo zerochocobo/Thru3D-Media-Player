@@ -15,6 +15,13 @@ const TIERS := {
 		"texture_size": 2048, "sky_width": 4096, "lights": 2, "file_bytes": 768 * 1024 * 1024},
 }
 
+## A scene is thinned and joined to come within its tier. What still goes over is shown all the same,
+## up to this many times the limits: past that only a few frames a second would be left.
+const BEARABLE := 5
+
+static func bearable(limits: Dictionary) -> Dictionary:
+	return limits.merged({"triangles": int(limits.triangles) * BEARABLE, "batches": int(limits.batches) * BEARABLE}, true)
+
 static func limits(tier: String) -> Dictionary:
 	return TIERS.get(tier, TIERS[LOW])
 

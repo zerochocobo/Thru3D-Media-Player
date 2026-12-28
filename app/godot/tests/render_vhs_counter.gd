@@ -2,6 +2,9 @@ extends "res://tests/render_cinema_player.gd"
 ## Use the imported VFD, actual transport clock and in-engine pixels. A close
 ## camera makes each of the 42 glass segments individually testable.
 const Halls := preload("res://scripts/environments/cinema_halls.gd")
+## counter() in tools/cinema/build_vhs_room.py: the middle of the glass, and DECK, its scale across.
+const DECK := 0.7
+const GLASS := Vector3(.164 * DECK, .445, .1602)
 
 class Page extends Node3D:
 	var window_id := 2
@@ -25,7 +28,7 @@ func _run() -> void:
 	room.tracking_paused = true
 	viewport.size = Vector2i(1440, 640)
 	viewport.msaa_3d = Viewport.MSAA_4X
-	main.xr_camera.global_transform = Transform3D(Basis.IDENTITY, Vector3(.13, .445, .47))
+	main.xr_camera.global_transform = Transform3D(Basis.IDENTITY, GLASS + Vector3(-.024, 0, .378))
 	main.xr_camera.fov = 22.0
 	await _read("idle", "000000")
 	video.local_uri = uri
@@ -73,8 +76,8 @@ func _deck(label: String) -> void:
 	var fov := camera.fov
 	main.cinema_environment.set_lighting("on", false)
 	main.cinema_environment._process(1.0)
-	camera.global_position = Vector3(.27, .51, .75)
-	camera.look_at(Vector3(.06, .426, .09))
+	camera.global_position = Vector3(.27, .53, .82)
+	camera.look_at(Vector3(.06, .445, .16))
 	camera.fov = 28
 	await _shot(label)
 	camera.fov = fov
@@ -90,7 +93,7 @@ func _read(label: String, expected: String) -> void:
 	for i in offsets.size():
 		var glowing := ""
 		for j in segments.size():
-			var point := Vector3(.164 + offsets[i] + segments[j].x*.006, .445 + segments[j].y*.006, .092)
+			var point := GLASS + Vector3((offsets[i] + segments[j].x*.006) * DECK, segments[j].y*.006, 0)
 			var pixel := frame.get_pixelv(Vector2i(main.xr_camera.unproject_position(point)))
 			if pixel.g > .2: glowing += "abcdefg"[j]
 		observed += str(digits.find(glowing))

@@ -83,6 +83,7 @@ func _check_grilles(id: String, sources: Dictionary) -> void:
 		scene.free()
 		return
 	var matches := {}
+	var area := .53 * .83 * (.49 if id == Halls.STUDIO else 1.0)
 	for index in hall.mesh.get_surface_count():
 		if hall.mesh.surface_get_material(index).resource_name != "HallSpeaker": continue
 		var arrays := hall.mesh.surface_get_arrays(index)
@@ -93,8 +94,9 @@ func _check_grilles(id: String, sources: Dictionary) -> void:
 			var b := hall.transform * vertices[indices[i + 1]]
 			var c := hall.transform * vertices[indices[i + 2]]
 			# Each 0.53 x 0.83 m grille consists of two clockwise triangles.
+			# The boutique hall hangs smaller cabinets.
 			var normal := (c - a).cross(b - a)
-			if a.z <= 0 or absf(normal.length() - .53 * .83) > .001: continue
+			if a.z <= 0 or absf(normal.length() - area) > .001: continue
 			# The longest edge is the rectangle's diagonal.
 			var longest := maxf(a.distance_squared_to(b), maxf(a.distance_squared_to(c), b.distance_squared_to(c)))
 			var centre := (a + b) * .5

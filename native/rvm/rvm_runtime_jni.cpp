@@ -51,8 +51,8 @@ std::atomic<int> zero_copy_support{-1}; // -1 untested, 0 no, 1 yes (MnnRvmBacke
 
 // Experimental, off: both stereo display eyes as one batch-2 OpenCL inference (half the kernel
 // dispatches; identical Alpha). On Quest 3 8K AI passthrough it cut inference 67 -> 57 ms but the
-// longer kernels starved rendering: XR 68 -> 50 fps at the same mask rate
-// (docs/design/RVM_STEREO_BATCH2_20261204_CN.md). Decided once per process: the render bridge
+// longer kernels starved rendering: XR 68 -> 50 fps at the same mask rate.
+// Decided once per process: the render bridge
 // stacks its buffers on this same answer. adb shell setprop debug.vrpp.rvm.batch2 1, then restart.
 bool stereo_batch() {
     static const bool enabled = [] {
@@ -76,11 +76,16 @@ const char* model_asset(const std::string& model) {
 #endif
     if (model == "fast") return "rvm-mnn/rvm.mnn";
     // The single-frame net of research/matte_net behind the recurrent model's inputs and outputs (wrap.py).
+    if (model == "lite256") return "rvm-mnn/rvm_lite256.mnn";
     if (model == "lite") return "rvm-mnn/rvm_lite.mnn";
 #if QUEST_DIAGNOSTIC_MODELS
     if (model == "quality") return "rvm-mnn/rvm_quality.mnn";
 #endif
     throw std::runtime_error("Unknown RVM model: " + model);
+}
+// Resolve before looking up the content tag, both when warming and at playback.
+std::string profile_model(const std::string& name, const quest::RvmProfile& profile) {
+    return name == "lite" && profile.rgb.width == 256 ? "lite256" : name;
 }
 std::string current_model() {
     std::lock_guard<std::mutex> guard(config_mutex);
@@ -139,7 +144,8 @@ std::string mnn_cache_path(const std::string& tag, const quest::RvmProfile& prof
 
 // GPU runtimes use MNN OpenCL (ratio=1 upstream branch, pha + states, one dynamic model).
 std::unique_ptr<quest::MnnRvmBackend> make_mnn(AAssetManager* assets, const quest::RvmProfile& profile,
-                                               const std::string& model, int cpu_threads) {
+                                               const std::string& requested, int cpu_threads) {
+    const auto model = profile_model(requested, profile);
     const auto asset = open_mnn_model(assets, model);
     bool fp16;
     {
@@ -456,7 +462,7 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_gpuCachePath(JNIEnv* env, jclass, 
     try {
         if (!assets) throw std::runtime_error("RVM cache path requires assets");
         const auto& profile = quest::find_profile(key_from_java(env, key));
-        const auto name = key_from_java(env, model);
+        const auto name = profile_model(key_from_java(env, model), profile);
         // Only the first query of a model opens it.
         auto tag = cached_model_tag(name);
         if (tag.empty()) tag = model_tag(open_mnn_model(AAssetManager_fromJava(env, assets), name).get(), name);

@@ -47,7 +47,21 @@ func run() -> void:
 				var expected := Color(linear, linear, linear).linear_to_srgb().r
 				samples.append({"shader": shader.resource_path, "mix": mix_value, "actual": actual, "expected": expected})
 				if absf(actual - expected) > .015: failures.append(str(samples.back()))
-	print("CINEMA_LIGHT_COLOR_SPACE checks=9 failures=%d samples=%s" % [failures.size(), str(samples)])
+	# The engine's own curves turn everything below 7/255 black; the hall's encoding makes up for it,
+	# or a hall lit by a film alone closes up into flat black shapes.
+	var dark := ShaderMaterial.new(); dark.shader = Hall; instance.material_override = dark
+	dark.set_shader_parameter("surface_texture", texture(1.0))
+	dark.set_shader_parameter("light_texture", texture(Color(.25, .25, .25).linear_to_srgb().r))
+	dark.set_shader_parameter("light_off_texture", texture(0.0))
+	dark.set_shader_parameter("cinema_light_mix", 1.0)
+	for level in [0, 2, 4, 7, 12, 20, 32]:
+		var wanted: float = Color(level / 255.0, 0, 0).srgb_to_linear().r / 2.0
+		dark.set_shader_parameter("tint", Color.WHITE); dark.set_shader_parameter("linear_tint", Vector3.ONE * wanted)
+		await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+		var shown := view.get_texture().get_image().get_pixel(32, 32).r * 255.0
+		samples.append({"dark": level, "shown": shown})
+		if absf(shown - level) > 1.6: failures.append(str(samples.back()))
+	print("CINEMA_LIGHT_COLOR_SPACE checks=16 failures=%d samples=%s" % [failures.size(), str(samples)])
 	for failure in failures: printerr("FAIL: " + failure)
 	view.queue_free(); await process_frame
 	quit(0 if failures.is_empty() else 1)

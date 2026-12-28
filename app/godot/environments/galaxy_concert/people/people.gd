@@ -56,6 +56,10 @@ static func seats() -> Dictionary:
 				yaw += .13*sin(column*3.89 - row*1.4)
 			p.x += rng.randf_range(-.018,.018)
 			p.z += 38.0 + rng.randf_range(-.065,.065)
+			if row == 0:
+				# They dance now. Keep the whole swing clear of the wing screens.
+				p.x += .085 * signf(column)
+				p.z += .012
 			if row == 0 and absi(column) == 2:
 				# Leave enough room to lean 25 cm and still see the wing screens.
 				p.z += .166
@@ -135,12 +139,12 @@ func _batch(label: String, guests: Array, mesh: Mesh, paint: ShaderMaterial) -> 
 		# Only the arm side of the mirrored mesh can reach the outer edge.
 		# Do not grow the Z range into the player's forward view.
 		var envelope: AABB = (mesh as ArrayMesh).custom_aabb
-		var outer: float = envelope.end.x + .073
+		var outer: float = envelope.end.x + .158
 		var low: float = -minf(.47,outer) if flipped else -outer
 		var high: float = outer if flipped else minf(.47,outer)
 		envelope.position.x = low
 		envelope.size.x = high-low
-		envelope.size.y += .044
+		envelope.size.y += .072
 		var visible_box: AABB = guests[0][0]*envelope
 		for i in range(1,guests.size()):
 			visible_box = visible_box.merge(guests[i][0]*envelope)

@@ -93,6 +93,8 @@ const SpeedHold := preload("res://scripts/speed_hold.gd")
 const ReverseHold := preload("res://scripts/reverse_hold.gd")
 const SkipRange := preload("res://scripts/skip_range.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
+const SceneSound := preload("res://scripts/scene_sound.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekOverlay := preload("res://scripts/seek_overlay.gd")
 const Background := preload("res://scripts/app_background.gd")
@@ -367,6 +369,7 @@ var xr_camera: XRCamera3D
 var fps_overlay: Label3D
 var playback_status_overlay: Label3D
 var interpolation_feedback := preload("res://scripts/interpolation_feedback.gd").new()
+var upscale_notice := preload("res://scripts/interpolation_feedback.gd").StopNotice.new()
 var _next_interpolation_sample := 0
 var capture_overlay: Node3D
 var disc_menu_bar: Node3D
@@ -1662,7 +1665,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				KEY_LEFT, KEY_RIGHT:
 					var next: bool = event.keycode == KEY_RIGHT
 					if not photo.inspect or _shortcut_allowed("photo_next" if next else "photo_previous"):
-						photo.navigate(1 if next else -1)
+						photo.navigate(photo.side_direction(1 if next else -1))
 				KEY_SPACE: _toggle_photo_inspect()
 				KEY_R: _reset_picture()
 				KEY_P: photo.cycle_projection()
@@ -1899,7 +1902,7 @@ func _on_pointer_release(action: String, hand: String) -> void:
 		if not grab.moved:
 			if player_menu.visible:
 				player_menu.dismiss()
-			elif not grab.get("hid_menu", false):
+			elif not grab.get("hid_menu", false) and not (grab.has("origin") and _tap_photo_side([grab.origin, grab.start_direction], hand)):
 				_show_player_menu()
 		return
 	var menu := _active_menu()
@@ -4594,6 +4597,20 @@ func _picture_pinch_allowed(hand: String) -> bool:
 	return not (hand_pointers.has(hand) and hand_pointers[hand].source == "hand") \
 		or controller_bindings.allows_picture_pinch(hand)
 
+## Where each hand's pinch closed on a flat photo, for the tap it may become.
+var _photo_tap_rays := {}
+
+## A tap on the left or right side of a page turns it. True for every such tap: the last page has
+## nothing to turn to, and it does not open the controls instead.
+func _tap_photo_side(ray: Variant, hand: String) -> bool:
+	if ray == null or not photo_active or _active_menu(): return false
+	var side: int = photo.tap_side(ray[0], ray[1])
+	if side == 0: return false
+	var direction: int = photo.side_direction(side)
+	var accepted: bool = photo.navigate(direction)
+	Log.record("photo_tap_turn", {"hand":hand, "side":side, "direction":direction, "accepted":accepted})
+	return true
+
 func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> void:
 	if not _scene_pinch.hand.is_empty():
 		var side := _scene_pinch.hand
@@ -4695,6 +4712,9 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 	var enabled: bool = flat_photo and (photo.panel.visible or photo.placeholder_visible()) and _input_focused() and not _active_menu() and _grab.is_empty() \
 		and (not inspecting or inspect_swipe) and _inspect_blocked.is_empty()
 	var pose := xr_camera.global_basis if xr_camera else Basis.IDENTITY
+	# A tap lands where its pinch closed: the ray moves with the fingers, and the eyes leave, before it opens.
+	for hand in inputs:
+		if inputs[hand].get("pressed", false): _photo_tap_rays[hand] = _ray(hand) if flat_photo else null
 	var result: Dictionary = photo_hands.update(inputs, enabled,
 		photo.screen_scale if flat_photo else 1.0,
 		pose, XRServer.world_scale, photo._serial if photo else -1, _delta)
@@ -4703,10 +4723,13 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		match action.operation:
 			"tap":
 				if inspecting: _close_photo_inspect()
-				elif controller_bindings.allows_picture_pinch(str(action.hand)): _show_player_menu()
+				elif controller_bindings.allows_picture_pinch(str(action.hand)) \
+					and not _tap_photo_side(_photo_tap_rays.get(str(action.hand)), str(action.hand)): _show_player_menu()
 			"navigate":
-				var accepted: bool = photo.navigate(int(action.direction))
-				if action.has("hand"): Log.record("photo_pinch_navigation", {"hand":action.hand, "direction":action.direction, "accepted":accepted})
+				# The gesture reports the side the page is pulled in from.
+				var direction: int = photo.side_direction(int(action.direction))
+				var accepted: bool = photo.navigate(direction)
+				if action.has("hand"): Log.record("photo_pinch_navigation", {"hand":action.hand, "direction":direction, "accepted":accepted})
 			"zoom":
 				photo.finish_transition(); photo.set_hand_scale(float(action.value))
 			"finish":
@@ -5330,7 +5353,7 @@ func _begin_grab(hand: String, keep_controls: bool = false) -> void:
 		return
 	var angles := _ray_angles(ray[1])
 	_grab = {"hand": hand, "start": angles, "last": angles, "moved": false,
-		"start_direction": ray[1], "last_direction": ray[1], "picture_center_identity": _picture_center_identity(_viewer())}
+		"origin": ray[0], "start_direction": ray[1], "last_direction": ray[1], "picture_center_identity": _picture_center_identity(_viewer())}
 	if picture_center_guide: picture_center_guide.clear()
 	# Only the grip turns immersive photos on controllers. Bare hands still turn them by pinching.
 	var immersive_trigger: bool = photo_active and photo.geometry != Geometry.Geometry.FLAT and not _hand_ray(hand)
@@ -6762,6 +6785,11 @@ func _on_photo_adjustment(key: String, value: Variant) -> void:
 		photo.set_cache_each(int(value))
 		settings.set_value("photo", "cache_each", photo.cache_each); settings.save(settings_path)
 		photo_menu.refresh(); return
+	if key == "photo_tap_turns":
+		if not value is bool: return
+		photo.tap_turns = value
+		settings.set_value("photo", "tap_turns", value); settings.save(settings_path)
+		photo_menu.refresh(); return
 	if key == "alpha_keep_background": _on_setting_changed(key, value); return
 	if key.begins_with("translation_"):
 		if photo.comic.translation.option(key, value):
@@ -7941,6 +7969,7 @@ func _library_settings() -> Dictionary:
 		"show_typed_passwords": bool(settings.get_value("privacy", "show_typed_passwords", false)),
 		"seek_mode": video.SeekPolicy.normalize(video.seek_mode),
 		"subtitle_auto_load": video.subtitle_auto_load,
+		SoundField.KEY: video.film_sound.preference if video.film_sound.supported(video.platform) else null,
 		"hdr_to_sdr": video.hdr_to_sdr_mode(),
 		SeekStep.KEY: SeekStep.seconds(settings),
 		SpeedHold.KEY: SpeedHold.load_rate(settings),
@@ -8229,6 +8258,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			TrackLanguage.store(settings, key, value)
 			settings.save(settings_path)
 			_apply_track_languages()
+			if recent_menu: recent_menu.refresh()
+		SoundField.KEY:
+			video.film_sound.set_preference(str(value))
+			settings.set_value("audio", SoundField.KEY, video.film_sound.preference)
+			settings.save(settings_path)
 			if recent_menu: recent_menu.refresh()
 		"hdr_to_sdr":
 			video.set_hdr_to_sdr(str(value))
@@ -8993,6 +9027,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_encoding":
 			if value is Dictionary and not video.set_subtitle_encoding(value):
 				if is_instance_valid(player_menu): player_menu.refresh()
+		SoundField.KEY: video.set_sound_field(str(value))
 		"audio_delay":
 			if value is Dictionary and not video.commit_audio_delay(float(value.value), str(value.source_uri), str(value.audio_key)):
 				if is_instance_valid(player_menu): player_menu.refresh()
@@ -9074,6 +9109,7 @@ func _on_whisper_haptic(hand: String) -> void:
 	if controller is XRController3D: controller.trigger_haptic_pulse("haptic", 0.0, 0.25, 0.04, 0.0)
 
 func _restore_audio_preferences() -> void:
+	video.film_sound.set_preference(SoundField.preference(settings))
 	if video.system_volume.supported():
 		video.system_volume.poll(true); return
 	var level := float(settings.get_value("audio", "volume", 100.0))
@@ -9226,6 +9262,8 @@ func _menu_state() -> Dictionary:
 		"system_volume": video.system_volume.supported(), "unmute_volume": video.system_volume.last_nonzero if video.system_volume.supported() else video.audio_volume,
 		"audio_whisper": video.audio_whisper, "whisper_available": PlatformMethods.supports(video.platform, "set_mpv_file_audio"),
 		"whisper_error": video.whisper_error,
+		SoundField.KEY: video.film_sound.choice if video.film_sound.supported(video.platform) else null,
+		"surround_available": video.film_sound.available, "surround_error": video.film_sound.error,
 		"audio_available": details.get("audio_tracks", []).size() > 0,
 		"audio_options": audio_options, "audio_track_id": video.audio_track_id,
 		"disc_titles": video.disc.titles if video.disc.uri == video.local_uri else [],
@@ -9435,7 +9473,7 @@ static func usb_takeover_offer(pico: bool, uri: String, picker_error: String, er
 	return "LOCAL_DOCUMENT_PROVIDER_FAILED" in [picker_error, error] 		or (picker_error.is_empty() and str(report.get("reason", "")) == "storage_provider_failed")
 
 func _reverse_photo_stick() -> bool:
-	return photo_active and photo.magazine.active() and photo.magazine.right_to_left \
+	return photo_active and photo.turns_left() \
 		and not controller_bindings.overrides.has("photo_previous") and not controller_bindings.overrides.has("photo_next")
 
 func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0) -> void:
@@ -11204,8 +11242,15 @@ func _update_background() -> void:
 		video.pip.compositor.surface_background = display.applied_passthrough and not display.keep_scenery and not display.preview \
 			and not photo_active and not _cinema_scene_active() and not (puzzle_game and puzzle_game.active)
 	if pc_desktop and pc_desktop.active: pc_desktop.sync_scene()
+	_place_sound("" if immersive else str(scenery.choice))
 	_refresh_session_controls()
 	_background_updating = false
+
+## The scene whose speakers "Match the scene" plays from. A camera view opened for a moment does not change it.
+func _place_sound(choice: String) -> void:
+	var place := SceneSound.scene(choice, grand_cinema_environment.hall_id if grand_cinema_environment else CinemaHalls.GRAND)
+	if video and video.get("film_sound") != null: video.film_sound.scene = place
+	if background_audio: background_audio.set_scene(place)
 
 func _connect_session_controls(menu: Node3D) -> void:
 	if menu == recent_menu:
@@ -12354,14 +12399,20 @@ func _playback_status_sample() -> Dictionary:
 		interpolation_feedback.update({}, now)
 		_next_interpolation_sample = 0
 	var status := _playback_status_caption()
-	if not enabled or not interpolation_feedback.preview_pending(): return status
+	var previewing: bool = enabled and interpolation_feedback.preview_pending()
+	var stopped: bool = video != null and not photo_active and video.upscale_stopped()
 	var permanent := fps_overlay != null and fps_overlay.visible
-	var can_show: bool = not permanent and bool(settings.get_value("ui", "show_status_info", true)) and _input_focused() \
+	var can_show: bool = (previewing or stopped) and bool(settings.get_value("ui", "show_status_info", true)) and _input_focused() \
 		and video.requested_play and video.media.state == "playing" and _active_menu() == null and _seek_overlay_sample().is_empty()
-	var preview := interpolation_feedback.preview(now, can_show, permanent)
-	if not preview.is_empty():
-		var other := str(status.get("caption", ""))
-		status["caption"] = preview if other.is_empty() else preview + "\n" + other
+	var lines := PackedStringArray()
+	if previewing: lines.append(interpolation_feedback.preview(now, can_show and not permanent, permanent))
+	# The constant FPS readout names interpolation only, so this one shows beneath it.
+	if upscale_notice.due(stopped, video.picture_open_id if video else -1, now, can_show): lines.append(I18n.t("Super resolution stopped"))
+	lines.append(str(status.get("caption", "")))
+	var caption := "\n".join(Array(lines).filter(func(line): return not line.is_empty()))
+	if caption.is_empty(): return status
+	status["caption"] = caption
+	status["fps_visible"] = permanent
 	return status
 
 func _playback_status_caption() -> Dictionary:
@@ -13489,6 +13540,7 @@ func _video_file_memories() -> Array:
 		video.narration.memory, video.listening.memory]
 	if video.get("chroma_memory") != null: stores.append(video.chroma_memory)
 	if video.get("skip_range") != null: stores.append(video.skip_range.memory)
+	if video.get("film_sound") != null: stores.append(video.film_sound.memory)
 	return stores
 
 func _import_legacy_history() -> void:

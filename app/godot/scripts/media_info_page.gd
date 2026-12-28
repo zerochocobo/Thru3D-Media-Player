@@ -1,6 +1,5 @@
 extends RefCounted
-## The info page of the player and the picture viewer, grouped into cards (2026-12-04, user approved the
-## mockups of docs/design/LIBRARY_MEDIA_FACTS_PLAN_20261204_CN.md section 3). Building the cards is
+## The info page of the player and the picture viewer, grouped into cards. Building the cards is
 ## separate from drawing them, so the tests can read what a page says.
 ## Everything read here may be missing, the wrong type or carry odd characters (a track title from
 ## the file, a camera name from EXIF): every value is checked and cleaned, and a row with nothing to
@@ -210,7 +209,14 @@ static func _bar_format(width: int, height: int, fps: float, per_eye := false) -
 	var rate := Facts.fps_text(fps) + " fps" if is_finite(fps) and fps > 0 else ""
 	return size + ("  " if not size.is_empty() and not rate.is_empty() else "") + rate
 
-static func video_bar_caption(state: Dictionary) -> String:
+## What enlarged the picture on show, or "". Anime4K takes super resolution's place while it runs.
+static func enlarged_by(state: Dictionary) -> String:
+	if not bool(dict(state.get("shown_picture")).get("upscaled", false)): return ""
+	if bool(state.get("picture_anime4k", false)) and str(state.get("picture_anime4k_blocker", "")).is_empty(): return "Anime4K"
+	return I18n.t("Super resolution")
+
+## [named]: with what enlarged the picture, where there is room to say it.
+static func video_bar_caption(state: Dictionary, named := true) -> String:
 	if not state.get("picture_quality", false) or not state.get("picture_quality_available", false): return ""
 	if not state.get("has_video", false) or not str(state.get("error", "")).is_empty() or dict(state.get("cast")).get("live_mirror", false): return ""
 	var source := video_format(state)
@@ -226,7 +232,8 @@ static func video_bar_caption(state: Dictionary) -> String:
 	# A one-second sample can straddle one extra frame. Keep ordinary 23.976/24 fps playback steady.
 	var rate_changed: bool = is_finite(output) and output > 0 and (source.fps <= 0 or absf(output - roundf(source.fps)) > 1.0)
 	if not resized and not rate_changed: return original
-	return original + "   →   " + _bar_format(width, height, output, per_eye)
+	var enlarged := enlarged_by(state) if named else ""
+	return original + "   →   " + _bar_format(width, height, output, per_eye) + ("" if enlarged.is_empty() else " · " + enlarged)
 
 static func _dv_profile(details: Dictionary) -> int:
 	var value := number(details.get("dolby_vision_profile"))
@@ -275,7 +282,7 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var shown_text := ""
 	if shown_size.size() >= 2 and int(number(shown_size[0])) > 0:
 		var note := ""
-		if bool(shown.get("upscaled", false)): note = I18n.t("Super resolution")
+		if bool(shown.get("upscaled", false)): note = enlarged_by(state)
 		elif bool(shown.get("reduced", false)):
 			note = I18n.t("Reduced for 2D to 3D" if bool(shown.get("for_3d", false)) else "Reduced to the output resolution")
 		shown_text = "%d×%d" % [int(number(shown_size[0])), int(number(shown_size[1]))] + ("" if note.is_empty() else " · " + note)

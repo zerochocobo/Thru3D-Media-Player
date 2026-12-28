@@ -161,7 +161,9 @@ internal class MpvVideoBridge(
     @Volatile private var debugNormalDirectDisabled = false
     @Volatile var depthLayerPlatform = ""
     private fun applyDirect(handle: Long, session: Session) {
-        MpvSourceNative.setDirectKeepsCap(handle, !session.alpha)
+        // Debug builds: debug.vrpp.alpha.eye_full 1 hands Alpha the decoder's whole picture again (A/B).
+        MpvSourceNative.setDirectKeepsCap(handle, LayerAlphaPolicy.outputSize(session.alpha, session.layerAlpha,
+            InsvPreflight.firstGeneration && debugInt("debug.vrpp.alpha.eye_full", 0) != 1))
         MpvSourceNative.setDirect(handle, direct(session))
         MpvSourceNative.setOrdered(handle, ordered(session))
     }
@@ -1274,6 +1276,11 @@ internal class MpvVideoBridge(
         val session = sessions[id] ?: return 0
         if (!active(session) || session.host.handle <= 0) return 0
         return MpvSourceNative.setFileAudio(session.host.handle, step, enhanced)
+    }
+    fun setSurround(id: Int, place: String, folder: String): Long {
+        val session = sessions[id] ?: return 0
+        if (!active(session) || session.host.handle <= 0) return 0
+        return MpvSourceNative.setSurround(session.host.handle, place, folder)
     }
     fun setAudioDelay(id: Int, seconds: Double): Boolean {
         if (!seconds.isFinite() || seconds !in -10.0..10.0) return false

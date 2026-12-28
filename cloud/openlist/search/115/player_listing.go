@@ -29,7 +29,7 @@ func (i *id115) UnmarshalJSON(raw []byte) error {
 	}
 	var num json.Number
 	if json.Unmarshal(raw, &num) != nil {
-		return invalidRow
+		return badRow("number")
 	}
 	*i = id115(num)
 	return nil
@@ -43,6 +43,14 @@ type raw115 struct {
 }
 
 var invalidRow = errors.New("invalid 115 directory entry")
+
+// badRow is invalidRow with the check that refused 115's answer. 2FUXQT54 and 9NDR2QD3 failed four times
+// with one text that some forty checks share. A fixed word, never anything out of the answer.
+type badRow string
+
+func (e badRow) Error() string        { return invalidRow.Error() + ", check " + string(e) }
+func (e badRow) Is(target error) bool { return target == invalidRow }
+
 var privateBusy = errors.New("115 hidden mode active")
 var unexpectedHidden = errors.New("115 hidden item locked")
 
@@ -57,15 +65,22 @@ func (item raw115) object(private bool) (*FileObj, error) {
 		id, parent = string(item.CID), string(item.PID)
 	}
 	name := playername.Safe(item.N)
-	if !validID(id) || (parent != "0" && !validID(parent)) || !validName(name) || (item.AID != "" && item.AID != "1") {
-		return nil, invalidRow
+	switch {
+	case !validID(id):
+		return nil, badRow("id")
+	case parent != "0" && !validID(parent):
+		return nil, badRow("parent")
+	case !validName(name):
+		return nil, badRow("name")
+	case item.AID != "" && item.AID != "1":
+		return nil, badRow("area")
 	}
 	if !private && item.marked() {
 		return nil, unexpectedHidden
 	}
 	size, err := item.S.Int64()
 	if size < 0 || (!folder && err != nil) {
-		return nil, invalidRow
+		return nil, badRow("size")
 	}
 	f := &FileObj{sdk.File{FileID: id, ParentID: parent, IsDirectory: folder, Name: name, Size: size, PickCode: item.PC, Sha1: item.Sha}}
 	if sec, _ := item.TE.Int64(); sec > 0 {
@@ -228,13 +243,13 @@ func checked115Path(out result115, id string) (string, error) {
 			continue
 		}
 		if !validName(entry.Name) || !validID(string(entry.CID)) || string(entry.PID) != parent {
-			return "", invalidRow
+			return "", badRow("path_entry")
 		}
 		remote = path.Join(remote, entry.Name)
 		parent = string(entry.CID)
 	}
 	if parent != id {
-		return "", invalidRow
+		return "", badRow("path_end")
 	}
 	return remote, nil
 }
@@ -304,25 +319,36 @@ func (d *Player115) folderID(ctx context.Context, remote string) (string, error)
 }
 func (d *Player115) PlayerLookup(ctx context.Context, remote string) (model.Obj, error) {
 	if !validRemote(remote) {
-		return nil, invalidRow
+		return nil, badRow("request")
 	}
 	if remote == "/" {
 		return d.PlayerFolder(ctx, "/", "")
 	}
+	return d.lookup(ctx, remote, false)
+}
+func (d *Player115) lookup(ctx context.Context, remote string, film bool) (model.Obj, error) {
 	parent, err := d.folderID(ctx, path.Dir(remote))
 	if err != nil {
 		return nil, err
 	}
-	return d.PlayerLookupChild(ctx, &model.Object{ID: parent, IsFolder: true}, path.Base(remote))
+	return d.lookupChild(ctx, &model.Object{ID: parent, IsFolder: true}, path.Base(remote), film)
 }
 func (d *Player115) PlayerLookupChild(ctx context.Context, dir model.Obj, name string) (model.Obj, error) {
+	return d.lookupChild(ctx, dir, name, false)
+}
+
+// lookupChild finds the one entry of this name in a folder. For a film, folders of that name do not count:
+// 115 keeps a download in a folder called like the file.
+func (d *Player115) lookupChild(ctx context.Context, dir model.Obj, name string, film bool) (model.Obj, error) {
 	rows, err := d.PlayerMatches(ctx, dir, name)
-	if err != nil {
+	if errors.Is(err, invalidRow) {
+		rows = nil // A search also answers with entries of other folders; the folder's own listing decides.
+	} else if err != nil {
 		return nil, err
 	}
 	var match model.Obj
 	for _, f := range rows {
-		if f.GetName() == name {
+		if f.GetName() == name && !(film && f.IsDir()) {
 			if match != nil {
 				return nil, errors.New("ambiguous cloud file")
 			}
@@ -348,10 +374,10 @@ func (d *Player115) PlayerLookupChild(ctx context.Context, dir model.Obj, name s
 		count = total
 		for _, f := range rows {
 			if seen[f.GetID()] {
-				return nil, invalidRow
+				return nil, badRow("list_repeat")
 			}
 			seen[f.GetID()] = true
-			if f.GetName() == name {
+			if f.GetName() == name && !(film && f.IsDir()) {
 				if match != nil {
 					return nil, errors.New("ambiguous cloud file")
 				}
@@ -383,16 +409,37 @@ func (d *Player115) info(ctx context.Context, id string) (*FileObj, error) {
 	}
 	var raw []raw115
 	if json.Unmarshal(out.Data, &raw) != nil {
-		return nil, invalidRow
+		return nil, badRow("info_data")
 	}
 	if len(raw) == 0 {
 		return nil, errs.ObjectNotFound
 	}
 	f, err := raw[0].object(false)
-	if err != nil || len(raw) != 1 || f.GetID() != id {
-		return nil, invalidRow
+	var check badRow
+	switch {
+	case errors.As(err, &check):
+		return nil, "info_" + check
+	case err != nil:
+		return nil, badRow("info_hidden")
+	case len(raw) != 1:
+		return nil, badRow("info_rows")
+	case f.GetID() != id:
+		return nil, badRow("info_other")
 	}
 	return f, nil
+}
+
+// unplayable names what keeps an entry from playing; empty when nothing does.
+func (o *FileObj) unplayable() badRow {
+	switch {
+	case o.IsDir():
+		return "folder"
+	case o.GetSize() <= 0:
+		return "empty"
+	case o.PickCode == "":
+		return "pick"
+	}
+	return ""
 }
 func (d *Player115) PlayerObjectExists(ctx context.Context, id string) (bool, error) {
 	_, err := d.info(ctx, id)
@@ -419,24 +466,51 @@ func (d *Player115) PlayerVerifyTarget(ctx context.Context, p, id string) (model
 	return f, nil
 }
 func (d *Player115) PlayerPlaybackTarget(ctx context.Context, p, id string) (model.Obj, error) {
-	if id == "" {
-		obj, err := d.PlayerLookup(ctx, p)
+	if !validRemote(p) || p == "/" {
+		return nil, badRow("request")
+	}
+	var listed *FileObj // The film's row in its own folder.
+	find := func() error {
+		obj, err := d.lookup(ctx, p, true)
 		if err != nil {
+			return err
+		}
+		row, ok := obj.(*FileObj)
+		if !ok {
+			return badRow("row")
+		}
+		listed = row
+		return nil
+	}
+	if id == "" {
+		if err := find(); err != nil {
 			return nil, err
 		}
-		id = obj.GetID()
-	}
-	if !validRemote(p) || p == "/" {
-		return nil, invalidRow
+		id = listed.FileID
 	}
 	f, err := d.info(ctx, id)
+	if err == nil {
+		if why := f.unplayable(); why != "" {
+			err = "info_" + why
+		}
+	}
+	if errors.Is(err, invalidRow) && err != badRow("info_hidden") {
+		// 2FUXQT54, 9NDR2QD3: the folder listed the film and 115's answer about it alone was refused. The
+		// row has all that playing takes, and was found under this very path.
+		if listed == nil && find() != nil || listed.FileID != id || listed.unplayable() != "" {
+			return nil, err
+		}
+		listed.Name = path.Base(p)
+		return listed, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
-	if f.IsDir() || f.GetSize() <= 0 || f.PickCode == "" {
-		return nil, invalidRow
-	}
 	parent, err := d.PlayerSearchParent(ctx, f.ParentID)
+	if errors.Is(err, invalidRow) {
+		// Only says where the film lies. The film itself answered to its ID, and its name is checked below.
+		parent, err = path.Dir(p), nil
+	}
 	if err != nil {
 		return nil, err
 	}

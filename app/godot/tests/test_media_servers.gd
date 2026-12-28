@@ -232,7 +232,7 @@ func _test_emby_actions(menu: Node, platform: Platform) -> void:
 	check(platform.requests[platform.next].page == 2 and int(platform.requests[platform.next].random_seed) == seed, "next page preserves the seed")
 	platform.answer(platform.next, {"state": "error", "error": "Server unavailable"})
 	b.choose({"scene": movies[5]})
-	var allowed: Dictionary = movies[5].merged({"delete_plan": {"token": "fixture-token", "filename": "disposable.mp4"}})
+	var allowed: Dictionary = movies[5].merged({"delete_plan": {"token": "fixture-token", "folder": false, "count": 1, "names": ["disposable.mp4"]}})
 	platform.answer(platform.next, {"detail": allowed})
 	check(menu._buttons.any(func(button): return button.target == Browser.DETAIL_MORE), "authorized detail offers More")
 	var deleted: Array = []
@@ -240,7 +240,7 @@ func _test_emby_actions(menu: Node, platform: Platform) -> void:
 	menu._activate(Browser.DETAIL_MORE); menu._activate(Browser.DELETE_FILE)
 	var before: int = platform.next
 	check(b.detail_actions == "confirm" and not b.busy, "choosing Delete file only opens confirmation")
-	check(menu.text_snapshot().contains("Permanently deletes the original file"), "confirmation explains server file deletion")
+	check(menu.text_snapshot().contains("Permanently deletes the original file") and menu.text_snapshot().contains("disposable.mp4"), "confirmation explains server file deletion")
 	var origin: Vector3 = menu.to_global(Vector3(0.35, -0.095, 1.0))
 	var ray: Vector3 = -menu.global_basis.z
 	check(menu.ray_hit(origin, ray).target == Browser.CONFIRM_DELETE, "confirmation button is the top ray target")
@@ -261,11 +261,31 @@ func _test_emby_actions(menu: Node, platform: Platform) -> void:
 	check(b.end_reached and b.entries.size() == 47 and menu.status == "Server query unsupported", "unstable random pages are detected rather than silently dropping duplicates")
 	b.cancel(); b.view = "detail"; b.detail = movies[0].duplicate(); menu.refresh()
 	check(not menu._buttons.any(func(button): return button.target == Browser.DETAIL_MORE), "details without delete permission hide the menu")
-	b.detail.delete_scope_unverified = true; menu.refresh()
-	check(menu._buttons.any(func(button): return button.target == Browser.DETAIL_MORE), "an authorized item with an unverified scope explains the limitation in More")
+	# A film in its own folder goes with that folder, a loose one with its companions: both are named before confirming.
+	for sample in [[{"token": "t", "folder": true, "count": 1, "names": ["Film (2003)"]}, "Delete folder", "Permanently deletes the folder and all contents", ["Film (2003)"], ""],
+			[{"token": "t", "folder": false, "count": 2, "names": ["Film.mkv", "Film.srt"]}, "Delete file", "Permanently deletes these files", ["Film.mkv", "Film.srt"], ""],
+			[{"token": "t", "folder": false, "count": 21, "names": ["Film.mkv", "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]}, "Delete file", "Permanently deletes these files", ["Film.mkv", "a.jpg", "b.jpg", "c.jpg"], "and 17 more"]]:
+		b.detail.delete_plan = sample[0]; menu.refresh()
+		menu._activate(Browser.DETAIL_MORE)
+		check(menu.text_snapshot().contains(sample[1]), "More names the action: " + sample[1])
+		menu._activate(Browser.DELETE_FILE)
+		var text: String = menu.text_snapshot()
+		check(text.contains(sample[2]) and sample[3].all(func(name): return text.contains(name)), "the confirmation lists what goes: " + sample[2])
+		check(sample[4].is_empty() or (text.contains(sample[4]) and not text.contains("d.jpg")), "a long list ends in a count")
+		var confirm: Dictionary = menu._buttons.filter(func(button): return button.target == Browser.CONFIRM_DELETE)[0]
+		var at: Vector3 = menu.to_global(Vector3(confirm.node.position.x, confirm.node.position.y, 1.0))
+		check(menu.ray_hit(at, -menu.global_basis.z).target == Browser.CONFIRM_DELETE, "the delete button stays on top of the longer dialog")
+		menu._activate(Browser.CANCEL_DELETE)
+	b.detail.erase("delete_plan")
+	for sample in [["reply", "Emby did not say which files it would delete."], ["http_404", "Emby did not say which files it would delete."],
+			["outside", "Emby would also delete files outside this video's folder."], ["part", "This video has several parts and Emby would delete only one."]]:
+		b.detail.delete_refused = sample[0]; menu.refresh()
+		check(menu._buttons.any(func(button): return button.target == Browser.DETAIL_MORE), "an item the server lets delete keeps More")
+		menu._activate(Browser.DETAIL_MORE)
+		check(menu.text_snapshot().contains(sample[1]) and menu.text_snapshot().contains("Please delete it on the Emby web page.") == (sample[0] not in ["outside", "part"]), "More says why and what to do: " + sample[0])
+		check(not menu._buttons.any(func(button): return button.target in [Browser.DELETE_FILE, Browser.CONFIRM_DELETE]), "an unknown scope has no deletion action")
+		menu._activate(Browser.CANCEL_DELETE)
 	menu._activate(Browser.DETAIL_MORE)
-	check("Emby did not confirm single-file deletion." in menu.text_snapshot(), "More explains why the app cannot delete this item")
-	check(not menu._buttons.any(func(button): return button.target in [Browser.DELETE_FILE, Browser.CONFIRM_DELETE]), "unverified scope has no deletion action")
 	before = platform.next
 	menu._activate(Browser.DELETE_FILE); menu._activate(Browser.CONFIRM_DELETE)
 	check(platform.next == before, "unverified scope cannot submit a deletion")

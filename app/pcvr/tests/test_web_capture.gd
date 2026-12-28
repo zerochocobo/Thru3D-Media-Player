@@ -26,10 +26,12 @@ class FakeDriver extends RefCounted:
 	var limit := -1 # pictures this page paints before it comes to rest
 	var given := 0
 	var sharing := false
+	var shows := PackedByteArray() # what the window shows, when set
 	func browser_share(_pages: Object,now: bool) -> void: sharing = now
 	func browser_pixels(window: int,_pid: int,w: int,h: int,_tag: int) -> PackedByteArray:
 		if window==0: return PackedByteArray()
 		calls += 1
+		if not shows.is_empty(): return shows
 		if limit>=0:
 			OS.delay_msec(2)
 			if given>=limit: return PackedByteArray()
@@ -169,6 +171,59 @@ func fallback_rules() -> void:
 		check(capture.covers()==(3 if code==4 else -1),"Refused for a moment: tried again" if code==4 else "Not supported here: not tried again")
 	capture.stop()
 
+# A window picture is held against the preview before the first use. A page being scrolled differs from its own
+# preview; that must not send it down the slow way for as long as it stays open. A blank stand-in is still refused.
+func compare_rules() -> void:
+	var chance := RandomNumberGenerator.new()
+	chance.seed = 31
+	var noise := func() -> Image:
+		var made := Image.create(18,18,false,Image.FORMAT_RGBA8)
+		for y in 18:
+			for x in 18: made.set_pixel(x,y,Color8(255*chance.randi_range(0,1),255*chance.randi_range(0,1),255*chance.randi_range(0,1)))
+		return made
+	var blank := Image.create(18,18,false,Image.FORMAT_RGBA8)
+	blank.fill(Color.BLACK)
+	var still: Image = noise.call()
+	var other: Image = still.duplicate()
+	for y in 18:
+		for x in 18: other.set_pixel(x,y,still.get_pixel(x,y).inverted())
+	# Shows a window picture until it is taken, for so long at most. Previews of a moving page come seldom.
+	var taken := func(capture: Object,moving: bool,shown: Image,limit: int) -> bool:
+		capture.driver.driver.shows = shown.get_data()
+		var start := Time.get_ticks_msec()
+		var next := 0
+		var preview := still
+		while capture.covers()!=3 and Time.get_ticks_msec()-start<limit:
+			var reply := {"success":true,"surface":3,"window":5,"pixel_width":18,"pixel_height":18,"state":{"loading":false,"tab_id":1,"navigation":2}}
+			if Time.get_ticks_msec()>=next:
+				next = Time.get_ticks_msec()+300
+				if moving:
+					# As far from the window as a page can be, and from the preview before.
+					preview = still if preview==other else other
+				reply.image = preview
+			capture.accept(reply)
+			OS.delay_msec(4)
+		return capture.covers()==3
+	var fresh := func() -> Object:
+		var capture := Web.Capture.new(6)
+		capture.driver.driver = FakeDriver.new()
+		return capture
+	var moving: Object = fresh.call()
+	var mixed: Image = noise.call()
+	# Unlike both previews of the page in most places: grey between their black and white.
+	for y in 18:
+		for x in 18: mixed.set_pixel(x,y,Color8(110+(x%3)*20,110+(y%3)*20,128))
+	check(taken.call(moving,true,mixed,2500),"A moving page is not held against its old preview")
+	moving.stop()
+	var hidden: Object = fresh.call()
+	check(not taken.call(hidden,true,blank,2500) and hidden.reason=="mismatch","A blank stand-in is refused, also for a moving page")
+	check(taken.call(hidden,true,mixed,7000),"The window is asked again after a blank stand-in")
+	hidden.stop()
+	var rest: Object = fresh.call()
+	check(not taken.call(rest,false,other,2000) and rest.reason=="mismatch","A page at rest must look like its preview")
+	check(taken.call(rest,false,still,7000),"The window is asked again once it shows the page")
+	rest.stop()
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -264,6 +319,7 @@ func run() -> void:
 		reader_rules()
 		switch_rules()
 		fallback_rules()
+		compare_rules()
 	check(http.listen(0,"127.0.0.1")==OK,"Loopback HTTP")
 	web = Web.new()
 	var url := "http://127.0.0.1:%d/"%http.get_local_port()
@@ -272,7 +328,8 @@ func run() -> void:
 	web.action("navigate",url)
 	var first := await until(func(): return web.state.get("title")=="Moving" and web.frame!=null,20000)
 	check(first>=0,"First page pixels")
-	var cold := await window_after(0,15000) # previews carry the page meanwhile
+	# Previews carry the page meanwhile. A busy shell took 40 s to know a new window; until then Windows refuses it.
+	var cold := await window_after(0,120000)
 	check(cold>=0,"Verified window capture starts")
 	var active := await rate(2.0)
 	uploads.sort()
@@ -318,6 +375,16 @@ func run() -> void:
 	check(stale.is_empty(),"A page at rest shows its last picture %s"%str(stale))
 	web.action("navigate",url+"second")
 	check(await until(func(): return web.state.get("title")=="Second" and web.frame!=null,6000)>=0,"Moving page again")
+	# Taller than the desktop here, as the usual page is on a 1440p screen. Windows used to cut the hidden window
+	# short, and a window that does not have the size of its page is not captured.
+	web.set_viewport(Vector2i(675,1920),5)
+	check(await until(func(): return web.frame!=null and web.frame.get_size()==Vector2(1125,3200),8000)>=0,"A page taller than the desktop")
+	var tall := await window_after(0,20000)
+	print("PCVR_CAPTURE tall_window_ms=",tall," ",web.capture_stats)
+	check(tall>=0 and web.frame.get_size()==Vector2(1125,3200),"Window capture of a page taller than the desktop")
+	web.set_viewport(Vector2i(1440,900),5)
+	check(await until(func(): return web.frame!=null and web.frame.get_size()==Vector2(2400,1500),8000)>=0,"Back to the usual page")
+	check(await window_after(0,20000)>=0,"Window capture of the usual page again")
 	web.action("hibernate")
 	await create_timer(0.8).timeout
 	if web._stream.shared: check(web._stream.upload.page_held()==0,"A browser put away holds no graphics memory")

@@ -1,5 +1,6 @@
 extends "res://tests/render_cinema_player.gd"
 ## Exercise the production picker, saved state and film surface in one session.
+const Acoustics := preload("res://scripts/environments/cinema_acoustics.gd")
 const Halls := preload("res://scripts/environments/cinema_halls.gd")
 const Map := preload("res://scripts/environments/cinema_seat_map.gd")
 const Walk := preload("res://scripts/environments/cinema_locomotion.gd")
@@ -19,7 +20,7 @@ func _run() -> void:
 	check(not main._switch_cinema_hall(Halls.SCOPE, "E08"), "Guests cannot change shared seating geometry")
 	main.room_scene_locked = false
 	if not await _enter(1, "E08"): await _finish(); return
-	await _views("scope", Vector3(7.8,5.8,20), Vector3(-1,3.6,5.5))
+	await _views("scope", Vector3(7.8,7.3,20), Vector3(-1,3.6,5.5))
 	check(not Halls.unlocked(main.settings), "Two actual visits still hide the secret")
 	if _open_picker():
 		main.scenery_menu._activate(Map.AREA+4)
@@ -30,12 +31,12 @@ func _run() -> void:
 	main._set_cinema_curve(6.0)
 	if not await _enter(2, "C04"): await _finish(); return
 	check(is_equal_approx(main._cinema_picture_size(),1.0) and is_zero_approx(main._cinema_curve()), "Studio has independent settings")
-	await _views("studio", Vector3(4.6,3.8,11), Vector3(-1,2.5,2))
+	await _views("studio", Vector3(4.6,4.4,11), Vector3(-1,2.5,2))
 	check(Halls.unlocked(main.settings) and not main.settings.get_value("appearance", Halls.REVEALED, false), "All three visits reveal only a question mark")
 	if not await _enter(3, "A01"): await _finish(); return
 	check(main.scene_decor.available() and main.scene_decor.place == Halls.VHS, "Private props stored in VHS coordinates")
 	var triangles: int = main.scene_decor.drawn().scene
-	check(triangles > 0 and triangles < 80000, "Include the base room in decoration cost", triangles)
+	check(triangles > 0 and triangles < 100000, "Include the base room in decoration cost", triangles)
 	check(is_zero_approx(main._cinema_curve_max()), "CRT remains flat")
 	check(not main._menu_state().screen_scene_curve, "Hide the curvature slider for the TV")
 	await _views("vhs", Vector3(1.23,1.60,2.52), Vector3(-.20,.96,.64))
@@ -74,7 +75,7 @@ func _check_table_lamp() -> void:
 		var auto: bool = level in ["low", "dim", "soft"]
 		if auto: main._on_setting_changed("cinema_viewing_brightness", level)
 		main._on_setting_changed("cinema_lights", "auto" if auto else level)
-		room._process(1.)
+		room._process(2.)
 		var frame := await _shot("vhs-lamp-" + level)
 		var intensity := frame.get_pixelv(shade).r
 		if level in ["low", "off"]:
@@ -216,7 +217,7 @@ func _views(label: String, location: Vector3, target: Vector3) -> void:
 		check(walk.select_seat(seat.id) and walk.set_moving(true) and walk.set_moving(false), label + " stand at " + seat.id)
 	if label == "vhs":
 		check(walk.select_seat("A01") and walk.set_moving(true) and walk.eye_position.x < -.8, "Stand beside the chair with a clear route past the coffee table")
-		for point in [Vector3(-1.1,0,.78), Vector3(0,0,2.70), Vector3(1.15,0,.78)]:
+		for point in [Vector3(-1.1,0,.78), Vector3(0,0,2.90), Vector3(1.15,0,.78)]:
 			check(walk.teleport_floor(point), "Reach the aisle around the chair", point)
 		for point in [Vector3(0,0,.1), Vector3(0,0,1.1), Vector3(0,0,1.95)]:
 			check(not walk.teleport_floor(point), "Reject TV cabinet, coffee table and chair", point)
@@ -250,7 +251,9 @@ func _views(label: String, location: Vector3, target: Vector3) -> void:
 				point[axis] += direction * (fit[axis]+extent[axis])*.25
 				var p := Vector2i(camera.unproject_position(point))
 				var pixel := frame.get_pixelv(p) if Rect2i(Vector2i.ZERO,frame.get_size()).has_point(p) else Color.MAGENTA
-				check(pixel.v <= 1./255., "%s matte %s at %s" % [label,size,p],pixel)
+				# The cloth, or the set's glass, stays faintly there around a picture. In the lit lounge the
+				# glass is grey, but the ceiling lamp must not shine out of the bar above the film.
+				check(pixel.v <= (.15 if label == "vhs" else .10), "%s matte %s at %s" % [label,size,p],pixel)
 	_set_video_source(Vector2i(640,480) if label=="vhs" else Vector2i(640,360))
 	room.set_lighting("on",true)
 	room._process(1.)
@@ -260,7 +263,7 @@ func _views(label: String, location: Vector3, target: Vector3) -> void:
 	if label in ["scope", "studio"]:
 		# Side arrays, second left enclosure. Keep the eye just off axis so
 		# the rim, grille, cabinet depth and wall finish are all visible.
-		var centre := Vector3(-9.94331,4.70476,9.4) if label == "scope" else Vector3(-5.06705,4.20868,6.9)
+		var centre: Vector3 = Acoustics.GRILLES[Halls.SCOPE if label == "scope" else Halls.STUDIO][1][1]
 		camera.global_position = centre + Vector3(1.30,-.28,.52)
 		camera.look_at(centre)
 		camera.fov = 48

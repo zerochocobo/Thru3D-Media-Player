@@ -321,12 +321,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun panorama_regions_close(id: Int) { if (!closed.get()) panoramaRegions.release(id) }
     // A VR photo at its own resolution on the compositor: see [PhotoDetail]. Godot's render thread.
     private val photoDetail = PhotoDetail()
-    @UsedByGodot fun photo_detail_open(id: Int, shownWidth: Int): Int {
+    @UsedByGodot fun photo_detail_open(id: Int, shownWidth: Int): Int = openPhotoDetail(id, shownWidth, null)
+    @UsedByGodot fun photo_detail_open_lens(id: Int, shownWidth: Int, fov: Int, across: Int, down: Int): Int =
+        openPhotoDetail(id, shownWidth, PhotoDetail.Lens(fov, across, down))
+    private fun openPhotoDetail(id: Int, shownWidth: Int, lens: PhotoDetail.Lens?): Int {
         if (closed.get() || !UnityScene.available()) return 0
         if (!runCatching { VideoLayerNative.compressedOffered() }.getOrDefault(false)) return 0
         val limits = runCatching { VideoLayerNative.compositorLimits() }.getOrDefault("").split(' ').mapNotNull { it.toIntOrNull() }
         if (limits.size != 3) return 0
-        return photoDetail.open(photos.lease(id) ?: return 0, limits[1], limits[2], shownWidth)
+        return photoDetail.open(photos.lease(id) ?: return 0, limits[1], limits[2], shownWidth, lens)
     }
     @UsedByGodot fun photo_detail_status(token: Int): String = photoDetail.snapshot(token)
     @UsedByGodot fun photo_detail_upload(token: Int, budgetUs: Int): Int = photoDetail.upload(token, budgetUs)
@@ -511,6 +514,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun seek_audio_preview(id: Int, position: Double): Boolean = musicPreview.seekTo(id, position)
     @UsedByGodot fun audio_preview_status(): String = musicPreview.status()
     @UsedByGodot fun stop_audio_preview() = musicPreview.stop()
+
+    @UsedByGodot fun set_music_surround(place: String) { musicPlayback.surround(place); musicPreview.surround(place) }
 
     private val pdfs = PdfBridge({ activity?.applicationContext }, { uri, cancel, hint ->
         if (uri.substringBefore(':') in setOf("dlna","http","https")) sources.bookSource(uri, cancel)
@@ -1462,6 +1467,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         !closed.get() && mpv.setAudio(id, trackId, volume, muted)
     /** Stops a paused network video reading ahead, so an internet speed test has the line to itself. */
     @UsedByGodot fun set_mpv_read_hold(id: Int, hold: Boolean): Boolean = !closed.get() && mpv.setReadHold(id, hold)
+    /** Empty for plain stereo, "surround" for a ring of speakers, else a scene as scene_sound.gd describes it. */
+    @UsedByGodot fun set_mpv_surround(id: Int, place: String): Long {
+        val app = activity?.applicationContext ?: return 0
+        return if (closed.get()) 0 else mpv.setSurround(id, place, BackgroundAudioNative.earsFolder(app))
+    }
     @UsedByGodot fun mpv_file_audio_identity(id: Int): String = if (closed.get()) "" else mpv.fileAudioIdentity(id)
     @UsedByGodot fun set_mpv_file_audio(id: Int, step: Int, enhanced: Boolean): Long = if (closed.get()) 0 else mpv.setFileAudio(id, step, enhanced)
     /** Compositor cadence for layer playback: a predicted display time (OpenXR clock), the refresh

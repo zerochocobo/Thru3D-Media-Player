@@ -388,6 +388,89 @@ func TestClient115AmbiguityAndScope(t *testing.T) {
 		}
 	}
 }
+
+// 2FUXQT54, 9NDR2QD3: a film found by its path was refused by what 115 said about the file, four times.
+func TestClient115PlaysWithTheFoldersOwnRow(t *testing.T) {
+	ctx := context.Background()
+	const where = `"path":[{"cid":"0","name":"root"},{"cid":9,"pid":0,"name":"ISO"}]`
+	const nested = `{"cid":"44","pid":"9","n":"Demo.iso"}` // A folder called like the film beside it.
+	good := `{"state":true,"data":[` + row115 + `]}`
+	info, search, parent := good, `{"state":true,"count":2,"offset":0,`+where+`,"data":[`+nested+`,`+row115+`]}`, page115
+	list := search
+	var asked []string
+	d := mock115(t, func(r *http.Request) string {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/files/getid":
+			return `{"state":true,"id":"9"}`
+		case "/files/search":
+			return search
+		case "/files/get_info":
+			return info
+		}
+		if r.URL.Query().Get("limit") == "1" {
+			return parent
+		}
+		return list
+	})
+	play := func(id string) (string, error) {
+		asked = nil
+		obj, err := d.PlayerPlaybackTarget(ctx, "/ISO/Demo.iso", id)
+		if err != nil {
+			return "", err
+		}
+		return obj.GetID() + obj.(*FileObj).PickCode, nil
+	}
+	const id, film = "90071992547409931", "90071992547409931test"
+	for _, given := range []string{id, ""} {
+		if got, err := play(given); got != film || err != nil || given != "" && len(asked) != 2 {
+			t.Fatal("beside a folder of its name", given, got, err, asked)
+		}
+	}
+	for name, answer := range map[string]string{
+		"info_pick": `{"state":true,"data":[{"fid":"90071992547409931","cid":"9","n":"Demo.iso","s":"99999999999"}]}`,
+		"info_area": `{"state":true,"data":[{"fid":"90071992547409931","cid":"9","aid":"7","n":"Demo.iso","s":"9","pc":"test"}]}`,
+		"info_rows": `{"state":true,"data":[` + row115 + `,` + row115 + `]}`,
+		"info_data": `{"state":true,"data":{"n":"Demo.iso"}}`,
+	} {
+		info = answer
+		for _, given := range []string{id, ""} {
+			if got, err := play(given); got != film || err != nil {
+				t.Fatal(name, given, got, err, asked)
+			}
+		}
+		if _, err := d.PlayerVerifyTarget(ctx, "/ISO/Demo.iso", id); err == nil && name != "info_pick" { // Only playing takes a pick code.
+			t.Fatal("relaxed write identity", name)
+		}
+		// Without the film in its folder the check that failed is what the log needs.
+		row, page := search, list
+		search = `{"state":true,"count":0,"offset":0,"data":[]}`
+		list = `{"state":true,"count":1,"offset":0,"data":[` + nested + `]}`
+		if _, err := play(id); err == nil || !errors.Is(err, invalidRow) || !strings.HasSuffix(err.Error(), "check "+name) {
+			t.Fatal("unnamed check", name, err)
+		}
+		search, list = row, page
+	}
+	info = strings.Replace(good, `"pc"`, `"hdf":1,"pc"`, 1)
+	if _, err := play(id); err == nil || !strings.HasSuffix(err.Error(), "check info_hidden") {
+		t.Fatal("a hidden file was played", err)
+	}
+	info = good
+	parent = strings.Replace(page115, `"pid":0`, `"pid":6`, 1) // Where the film lies, spelled in a way not known here.
+	if got, err := play(id); got != film || err != nil {
+		t.Fatal("folder path", got, err)
+	}
+	parent = strings.Replace(page115, `"name":"ISO"`, `"name":"Other"`, 1)
+	if _, err := play(id); err == nil || !strings.Contains(err.Error(), "cloud file changed") {
+		t.Fatal("a moved film was played", err)
+	}
+	parent = page115
+	search = strings.Replace(search, `"pid":"9"`, `"pid":""`, 1) // One entry no use to anyone among the matches.
+	if got, err := play(""); got != film || err != nil {
+		t.Fatal("search with an unusable entry", got, err, asked)
+	}
+}
+
 func TestClient115LookupIndexLag(t *testing.T) {
 	ctx := context.Background()
 	folder := &model.Object{ID: "9", IsFolder: true}

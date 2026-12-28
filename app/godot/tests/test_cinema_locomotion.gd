@@ -169,6 +169,14 @@ func run() -> void:
 	check(movement.last_teleport_ms < 100, "Static navigation preparation keeps the first long teleport below 100ms on the test host")
 	print("Full cinema navigation: prepare=%dms first_teleport=%dms" % [movement.navigation_prepare_ms, movement.last_teleport_ms])
 
+	# A chair back that reaches the seated head leaves its viewer standing at the origin.
+	for hall in ["scope_cinema", "studio_cinema", "vhs_cinema"]:
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://environments/%s/manifest.json" % hall))
+		var room := Locomotion.new()
+		room.configure(data)
+		check(room.selected_seat == str(data.default_seat), hall + " starts in its default seat")
+		check(data.seats.all(func(seat): return room.can_select_seat(str(seat.id))), "Every seat in " + hall + " can be taken")
+
 	for failure in failures:
 		push_error(failure)
 	print("Cinema locomotion: %d checks, %d failures" % [checks, failures.size()])

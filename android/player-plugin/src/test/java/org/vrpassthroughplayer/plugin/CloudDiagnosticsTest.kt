@@ -71,6 +71,13 @@ class CloudDiagnosticsTest {
         }
         assertEquals("cloud_file_missing", missing.reason)
         assertTrue(missing.detail.contains("stat115.lookup"))
+        // 2FUXQT54: the check that refused 115's answer stays in the report.
+        val unusable = assertThrows(CloudFailure::class.java) {
+            CloudDiagnostics.checkCore(JSONObject().put("code", 500).put("message", "Cloud request failed").put("error_reason", "cloud_answer_unusable")
+                .put("error_detail", "stat115.lookup\ninvalid 115 directory entry, check info_area"), "/stat115")
+        }
+        assertEquals("cloud_answer_unusable", unusable.reason)
+        assertTrue(unusable.detail.contains("check info_area"))
     }
     @Test fun expiredDirectoryCursorsRemainActionableInTheBrowseDto() {
         for (reason in listOf("cloud_page_expired", "cloud_location_expired")) {

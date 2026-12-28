@@ -6,6 +6,8 @@ const Menu := preload("res://scripts/player_menu.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var failures: Array[String] = []
+class NoticePlatform extends RefCounted:
+	func set_layer_picture_quality(_enabled: bool) -> void: pass
 func check(value: bool, message: String) -> void:
 	if not value: failures.append(message)
 func _initialize() -> void: call_deferred("_run")
@@ -41,6 +43,17 @@ func _load() -> void:
 	check(not video.upscale_overloaded, "It looks once a second, not every frame")
 	video.check_upscale_load(1000 * Video.UPSCALE_SLOW_SECONDS + 1000, 72.0, 20.0)
 	check(video.upscale_overloaded and video.picture_upscale_blocker() == "load", "Slow seconds in a row stop it")
+	var layer: Variant = video.video_layer
+	video.platform = NoticePlatform.new()
+	video.video_layer = preload("res://scripts/video_layer.gd").new(null)
+	video.video_layer.bound = true; video.video_layer._flip = true; video.video_layer.picture_quality = true
+	check(video.picture_quality_available() and video.upscale_stopped(), "The stop is there to be told")
+	video.picture_quality = false
+	check(not video.upscale_stopped(), "but not with the mode off")
+	video.picture_quality = true; video.picture_upscale = Video.Upscale.OFF
+	check(not video.upscale_stopped(), "nor with super resolution turned off")
+	video.picture_upscale = Video.Upscale.MAXIMUM
+	video.video_layer = layer; video.platform = null
 	check(video._picture_values()[13] == 0.0, "The copy then shows the picture at its own size")
 	check(video.picture_upscale == Video.Upscale.MAXIMUM, "The level chosen stays as it was, for the next video")
 	check(video.picture_diagnostic().begins_with("on up2:load"), "The exported log says it stopped")

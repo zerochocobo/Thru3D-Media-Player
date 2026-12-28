@@ -24,7 +24,7 @@ const SHOWN := {
 	"private_beach": ["view"],
 	"scene_import": ["active"],
 }
-const SCENE_KEYS: Array[String] = ["title", "name", "size", "size_stop", "entry", "backdrop", "screen", "screen_pinned"]
+const SCENE_KEYS: Array[String] = ["title", "name", "size", "size_stop", "unit", "entry", "backdrop", "screen", "screen_pinned"]
 const ITEM_KEYS: Array[String] = ["title", "name", "kind", "up"]
 const PANORAMA_KEYS: Array[String] = ["title", "sha256", "recipe", "orientation", "geometry"]
 const SCENE_TYPES: Array[String] = ["glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission"]
@@ -248,6 +248,8 @@ static func read(text: String) -> Dictionary:
 	if value.has("scene"):
 		var scene: Variant = value.scene
 		if not scene is Dictionary or not _hex(scene.get("id"), 0) or not shas.has(str(scene.get("file"))) or not str(scene.get("ext")) in SCENE_TYPES:
+			return {}
+		if scene.has("unit") and not (_numbers([scene.unit], 1) and float(scene.unit) > 0.0):
 			return {}
 		if scene.has("entry") and not _numbers(scene.entry, 5):
 			return {}

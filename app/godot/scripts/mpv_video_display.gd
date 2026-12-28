@@ -288,6 +288,7 @@ signal audio_options_changed(volume: float, muted: bool)
 var audio_muted := false
 const WhisperMemory := preload("res://scripts/file_whisper_memory.gd")
 var whisper_memory := WhisperMemory.new()
+var film_sound := preload("res://scripts/film_sound.gd").new()
 var audio_whisper := 0
 var file_volume_step := 0
 var _file_audio_touched := false
@@ -781,6 +782,7 @@ func _ready() -> void:
 	subtitle_encoding.load_saved()
 	audio_timing.load_saved()
 	whisper_memory.load_saved()
+	film_sound.memory.load_saved()
 	narration.memory.load_saved()
 	listening.memory.load_saved()
 	recent_files.load_saved()
@@ -1334,6 +1336,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	preload("res://scripts/local_media_library.gd").set_playing(platform, true)
 	_file_audio_touched = false
 	_restore_file_audio(whisper_memory.lookup(uri) if restore_mode else {})
+	film_sound.begin(uri, restore_mode)
 	_whisper_command = 0
 	_whisper_remember = false
 	_whisper_restore_remember = false
@@ -1587,6 +1590,7 @@ func close_video() -> void:
 	if subtitle_encoding.dirty: subtitle_encoding.save()
 	if audio_timing.dirty: audio_timing.save()
 	if whisper_memory.dirty: whisper_memory.save()
+	if film_sound.memory.dirty: film_sound.memory.save()
 	if narration.memory.dirty: narration.memory.save()
 	if listening.memory.dirty: listening.memory.save()
 	if recent_files.dirty:
@@ -2353,6 +2357,7 @@ func _set_backend_playing(id: int, playing: bool) -> void:
 	if playing and not vr_passthrough.active():
 		if _remember_file and local_uri.begins_with("usb://") and not _file_audio_touched and PlatformMethods.supports(platform, "mpv_file_audio_identity"):
 			_register_audio_identity(platform.mpv_file_audio_identity(id))
+		film_sound.send(platform, id)
 		# Native processes the signed mix request before unpausing in the same command batch.
 		if _whisper_restore_pending and PlatformMethods.supports(platform, "set_mpv_file_audio") and not _apply_file_audio():
 			_file_audio_resume = true
@@ -2418,6 +2423,7 @@ func _restore_file_audio(saved: Dictionary) -> void:
 	_whisper_restore_pending = audio_whisper > 0 or file_volume_step != 0
 
 func _register_audio_identity(identity: String) -> void:
+	film_sound.identify(identity, _remember_file)
 	var early := whisper_memory.lookup(local_uri)
 	if not whisper_memory.register_usb_identity(local_uri, identity): return
 	if _file_audio_touched:
@@ -2453,6 +2459,11 @@ func set_file_audio(step: int, enhanced: bool, remember: bool = true, user_actio
 func change_file_volume(delta: int) -> void:
 	var step := clampi(file_volume_step + delta, -WhisperMemory.LIMIT_STEP, WhisperMemory.LIMIT_STEP)
 	if step != file_volume_step: set_file_audio(step, audio_whisper == 1)
+
+func set_sound_field(value: String) -> void:
+	film_sound.choose(value, _remember_file)
+	if media.accepts(media.session_id): film_sound.send(platform, media.session_id)
+	changed.emit()
 
 func _confirm_audio_whisper(details: Dictionary) -> void:
 	if _whisper_command == 0:
@@ -4465,6 +4476,7 @@ func _on_state(id: int, payload: String) -> void:
 	_accept_source_rotation(int(report.get("source_rotation_degrees", 0)))
 	var details: Dictionary = report.get("details", {})
 	_confirm_audio_whisper(details)
+	if film_sound.observe(details): changed.emit()
 	var size := str(details.get("file_size", ""))
 	if not BookmarkStore.integer(_bookmark_metadata.get("size", -1), 1, 9007199254740991) and size.is_valid_int() and BookmarkStore.integer(int(size), 1, 9007199254740991):
 		# Native metadata fills gaps for recent/SAF opens, without hashing or reading the video.
@@ -5190,7 +5202,7 @@ func _on_debug_command(id: int, payload: String) -> void:
 		# User-media diagnostics require explicit shell opt-in; never save preferences.
 		command["accepted"] = local_uri.get_base_dir().ends_with("/files/fixtures") or bool(command.get("allow_user_media", false))
 		if command.accepted:
-			var tasks: RefCounted = get_tree().current_scene.get("subtitle_tasks") if get_tree().current_scene else null
+			var tasks: RefCounted = get_parent().get("subtitle_tasks")
 			for key in command.get("options", {}):
 				var value: Variant = command.options[key]
 				if key == "translation_legacy": preload("res://scripts/translation_work_gate.gd").legacy = bool(value)
@@ -5993,6 +6005,7 @@ func _process_frame(_delta: float) -> void:
 	if not _tracks_settled():
 		_restore_tracks()
 		_sync_audio_timing()
+	if media.accepts(media.session_id): film_sound.send(platform, media.session_id)
 	if _whisper_restore_pending and PlatformMethods.supports(platform, "set_mpv_file_audio"):
 		_apply_file_audio()
 	if _file_audio_resume and not _whisper_restore_pending:
@@ -6477,6 +6490,10 @@ func retry_upscale() -> void:
 ## Why super resolution does not run on the picture now, for the menu: "" or "load" (stopped for the load).
 func picture_upscale_blocker() -> String:
 	return "load" if upscale_overloaded else ""
+
+## Super resolution is chosen for the picture on show and the load stopped it: the notice over the film.
+func upscale_stopped() -> bool:
+	return upscale_overloaded and picture_quality and picture_upscale > Upscale.OFF and picture_quality_available() and not _anime4k_running()
 
 func _fisheye_fail(stage: String, size: Vector2i) -> bool:
 	_fisheye_failed = true

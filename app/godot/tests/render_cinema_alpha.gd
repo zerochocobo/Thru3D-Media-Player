@@ -179,9 +179,12 @@ func run() -> void:
 	while main.cinema_environment.loading and Time.get_ticks_msec() < deadline: await create_timer(.01).timeout
 	main._update_background(); main._sync_cinema_screen()
 	check(main._cinema_scene_active(), "Production auditorium loads")
+	# A first visit waits behind the shader veil; pixels compared during it only show the veil.
+	while (main.ShaderWarmup.covering(main.cinema_environment._model) or main.shader_warmup.busy()) and Time.get_ticks_msec() < deadline: await process_frame
+	check(not main.shader_warmup.busy() and not main.ShaderWarmup.covering(main.cinema_environment._model), "The shader veil is gone before pixels are compared")
 	var screen: Dictionary = main.cinema_environment.snapshot().screen
 	main.xr_camera.look_at(Vector3(screen.position[0],screen.position[1],screen.position[2]),Vector3.UP)
-	# The auditorium screen is above the eye. Restoring a small portrait must keep
+	# The auditorium screen is off the eye line. Restoring a small portrait must keep
 	# its viewed centre, not bring that elevated world position straight toward us.
 	main.settings.set_value("portrait_screen","cinema_distance",2.0); main.settings.set_value("portrait_screen","cinema_scale",1.0)
 	main.video.alpha_requested = true; main.video.alpha_enabled = true

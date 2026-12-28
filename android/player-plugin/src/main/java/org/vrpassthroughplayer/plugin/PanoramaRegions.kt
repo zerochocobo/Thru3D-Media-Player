@@ -47,18 +47,20 @@ internal class PanoramaRegions(private val context: () -> Context?) {
                 val app = context() ?: error("No context")
                 val file = File(path).canonicalFile
                 require(file.path.startsWith(app.cacheDir.canonicalPath + File.separator))
-                val raw = PhotoBitmap.rawBounds(file)
-                require(file.isFile && (raw!=null || file.length() <= PhotoBridge.MAX_BYTES))
+                require(file.isFile && (PhotoBitmap.rawBounds(file)!=null || file.length() <= PhotoBridge.MAX_BYTES))
+                orientation = if (stereo == null) 1 else PhotoBitmap.orientation(file)
+                // Every tile of a PNG would be decoded from its first row again, two seconds each at 16K.
+                val source = if (orientation != 1) file else PhotoBands.unpacked(file) { if (closed || token != epoch.get()) throw InterruptedException() }
+                val raw = PhotoBitmap.rawBounds(source)
                 @Suppress("DEPRECATION")
-                val region = if (PhotoBitmap.isNative(file) || raw!=null) null else (BitmapRegionDecoder.newInstance(file.path, false) ?: error("Unsupported image"))
+                val region = if (PhotoBitmap.isNative(source) || raw!=null) null else (BitmapRegionDecoder.newInstance(source.path, false) ?: error("Unsupported image"))
                 decoder = region
-                val info = if (region == null) PhotoBitmap.bounds(file) else null
+                val info = if (region == null) PhotoBitmap.bounds(source) else null
                 val w = region?.width ?: info!!.outWidth
                 val h = region?.height ?: info!!.outHeight
                 require(w in 1..65535 && h in 1..65535)
                 if (closed || token != epoch.get()) return@execute
-                tiff = if (region == null) file else null
-                orientation = if (stereo == null) 1 else PhotoBitmap.orientation(file)
+                tiff = if (region == null) source else null
                 width = if (orientation >= 5) h else w
                 height = if (orientation >= 5) w else h
                 require(if (stereo == null) width >= 8192 else width > 4096 && PanoramaDepth.shape(width, height))

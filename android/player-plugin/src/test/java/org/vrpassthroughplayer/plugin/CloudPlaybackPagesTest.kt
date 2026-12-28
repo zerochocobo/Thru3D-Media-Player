@@ -31,6 +31,34 @@ class CloudPlaybackPagesTest {
         assertNull(id(listOf(folder)))
         assertNull("Two films of one name stay ambiguous", id(listOf(film, CloudFile("film.mp4", false, 90, path, objectId = "79"))))
     }
+    /** 2FUXQT54, 9NDR2QD3: six pages of a 115 folder were on screen and only the last one's IDs were known. */
+    @Test fun everyLoadedPageOfTheOpenFolderKeepsItsIds() {
+        val cache = CloudPlaybackPages()
+        fun film(name: String, id: String) = CloudFile(name, false, 100, "/movies/$name", objectId = id)
+        fun load(offset: Int, vararg files: CloudFile, order: String = "created_desc", refresh: Boolean = false, directory: String = "/movies") =
+            cache.replace("a", "i", directory, files.toList(), folderId = "7", offset = offset, order = order, refresh = refresh)
+        fun id(name: String) = cache.forVideo("a", "i", "/movies/$name").files.singleOrNull { it.name == name && !it.folder }?.objectId
+        load(0, film("one.mp4", "1"), film("one.srt", "2")); load(48, film("two.mp4", "3")); load(96, film("three.mp4", "4"),
+            CloudFile("BDMV", true, 0, "/movies/BDMV", objectId = "5"))
+        assertEquals(listOf("1", "3", "4"), listOf("one.mp4", "two.mp4", "three.mp4").map(::id))
+        // The film's own page, as when it was the only one: what lies beside it there is offered.
+        assertEquals(listOf("one.srt"), CloudPlaybackPages.Playback("/movies/one.mp4", "i", cache.forVideo("a", "i", "/movies/one.mp4")).subtitleNames())
+        assertEquals("7", cache.forVideo("a", "i", "/movies/two.mp4").folderId)
+        load(0, film("one.mp4", "1")) // Page one again, from the listing's own memory: the others stay.
+        assertEquals("3", id("two.mp4")); assertEquals("5", cache.childFolderId("a", "i", "/movies/BDMV"))
+        // The folder grew by one between two pages: the same film twice is one film, two films of one name are none.
+        load(144, film("three.mp4", "4"), film("four.mp4", "6")); assertEquals("4", id("three.mp4"))
+        load(192, film("four.mp4", "8")); assertNull(id("four.mp4"))
+        load(0, film("new.mp4", "9"), refresh = true); assertNull(id("two.mp4")); assertEquals("9", id("new.mp4"))
+        load(48, film("two.mp4", "3")); load(0, film("a.mp4", "10"), order = "name_asc"); assertNull(id("two.mp4"))
+        load(48, film("b.mp4", "11"), order = "name_asc"); load(0, film("c.mp4", "12"), directory = "/other"); assertNull(id("a.mp4"))
+    }
+    @Test fun aVeryLongFolderKeepsItsLatestPages() {
+        val cache = CloudPlaybackPages()
+        for (page in 0 until 6) cache.replace("a", "i", "/movies", (0 until 1000).map { file("film${page * 1000 + it}.mp4") }, offset = page * 1000)
+        assertTrue(cache.forVideo("a", "i", "/movies/film1999.mp4").files.isEmpty())
+        for (kept in listOf(2000, 5999)) assertEquals(1000, cache.forVideo("a", "i", "/movies/film$kept.mp4").files.size)
+    }
     @Test fun aListedFolderGivesItsOwnObjectId() {
         // A BDMV folder is opened from its film folder's page; drives that list by ID need BDMV's own ID.
         val cache = CloudPlaybackPages()

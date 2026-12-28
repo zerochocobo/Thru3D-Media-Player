@@ -931,7 +931,6 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val result = playableDetail(data).put("description", data.optString("Overview"))
             .put("images", artwork).put("backdrops", backdrops(data, artwork))
             .put("preview_backdrops", JSONArray(artwork.objects().filter { it.optString("image_type") == "Backdrop" }))
-        var hasAdditionalParts = false
         var partsUnknown = false
         val additional = if (account.provider != "fnos" && (result.optInt("part_count") > 1 || partMarker.containsMatchIn(result.optString("basename")))) {
             try { additionalParts(id).onEach { appId(it) } } catch (error: Exception) {
@@ -944,7 +943,6 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             }
         } else null
         if (additional != null) {
-            hasAdditionalParts = additional.any { it.getString("Id") != rawId(id) }
             val parts = (listOf(data) + additional).distinctBy { it.getString("Id") }.map { raw ->
                 playableDetail(raw).apply {
                     val thumb = raw.optJSONObject("ImageTags")?.optString("Thumb").orEmpty()
@@ -966,16 +964,21 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             result.put("parts", JSONArray(ordered)).put("part_count", ordered.size)
         }
         if (account.provider == "emby" && data.opt("CanDelete") == true && result.optString("kind") == "video") {
-            try {
+            val refused = try {
                 // Deleting one file of an unknown set is never offered.
-                val plan = if (partsUnknown) null else deletePlan(id, data, hasAdditionalParts)
-                if (plan != null) result.put("delete_plan", JSONObject().put("token", plan.first).put("filename", plan.second))
+                val plan = if (partsUnknown) throw DeleteScope("parts") else deletePlan(id, data, additional)
+                result.put("delete_plan", plan.view)
+                null
+            } catch (error: DeleteScope) {
+                error.reason
             } catch (error: MediaServerFailure) {
                 if (error.code == "Request cancelled") throw error
+                if (error.httpStatus > 0) "http_${error.httpStatus}" else "request"
             } catch (_: org.json.JSONException) {
                 // An unknown DeleteInfo response cannot authorize deletion.
+                "reply"
             }
-            if (!result.has("delete_plan")) result.put("delete_scope_unverified", true)
+            if (refused != null) result.put("delete_refused", refused)
         }
         return result.put("actors", JSONArray(result.getJSONArray("performers").objects().filter { it.optString("type") in setOf("", "Actor", "GuestStar") }))
     }
@@ -986,28 +989,62 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return parts
     }
 
-    /** A wrapped id never equals the server's, so an item named in such a way is never offered for deletion. */
-    private fun deletePlan(id: String, data: JSONObject, hasAdditionalParts: Boolean? = null): Pair<String, String>? {
-        if (account.provider != "emby" || data.optString("Id") != id || data.opt("CanDelete") != true ||
-            data.optBoolean("IsFolder") || data.optString("Type") !in setOf("Movie", "Episode", "Video") ||
-            data.optString("MediaType") != "Video" || data.optString("VideoType") !in setOf("", "VideoFile") ||
-            data.optInt("PartCount", 1) > 1) return null
-        val sources = data.optJSONArray("MediaSources") ?: return null
-        if (sources.length() != 1) return null
-        val source = sources.getJSONObject(0)
+    /** Why deletion is not offered, as a fixed word for the menu and the log; never a path. */
+    private class DeleteScope(val reason: String) : Exception(reason)
+    private class DeletePlan(val token: String, val folder: String?, val view: JSONObject)
+
+    /** What the server says it would delete with this item, for the person to read before confirming, as Emby's own
+     * page does. A film in a folder of its own goes with the whole folder, a loose one with its subtitles and pictures.
+     * Only the film's folder and what is inside it are accepted, and the token stands for exactly that list.
+     * A wrapped id never equals the server's, so an item named in such a way is never offered for deletion. */
+    private fun deletePlan(id: String, data: JSONObject, parts: List<JSONObject>? = null): DeletePlan {
+        fun check(allowed: Boolean, reason: String) { if (!allowed) throw DeleteScope(reason) }
+        check(account.provider == "emby" && data.optString("Id") == id && data.opt("CanDelete") == true, "item")
+        check(!data.optBoolean("IsFolder") && data.optString("Type") in setOf("Movie", "Episode", "Video") &&
+            data.optString("MediaType") == "Video", "type")
         val path = data.optString("Path")
-        val filename = basename(path)
-        if (source.optString("Protocol") != "File" || source.optBoolean("IsRemote") ||
-            source.optString("Path") != path || filename.substringAfterLast('.', "").lowercase() !in fileVideoExtensions ||
-            !(path.startsWith('/') || path.startsWith("\\\\") || Regex("^[A-Za-z]:[/\\\\]").containsMatchIn(path))) return null
-        val paths = get("Items/${mediaId(id)}/DeleteInfo", mapOf("UserId" to user())).optJSONArray("Paths") ?: return null
-        if (paths.length() != 1 || paths.optString(0) != path) return null
-        if (hasAdditionalParts ?: (partMarker.containsMatchIn(filename) && additionalParts(id).any { it.getString("Id") != id })) return null
-        val identity = JSONArray(listOf(account.id, account.base, user(), id, path, source.optString("Id"),
-            data.optString("Etag"), data.optString("DateModified"))).toString()
+        val item = deletePath(path) ?: throw DeleteScope("path")
+        val folder = item.substringBeforeLast('/')
+        val answer = get("Items/${mediaId(id)}/DeleteInfo", mapOf("UserId" to user())).optJSONArray("Paths") ?: throw DeleteScope("reply")
+        check(answer.length() in 1..DELETE_PATHS_MAX, if (answer.length() == 0) "empty" else "many")
+        val paths = (0 until answer.length()).map { index ->
+            deletePath(answer.opt(index) as? String ?: "") ?: throw DeleteScope("path")
+        }.distinct().sorted()
+        // The top of a drive or a share is never one film's own folder.
+        val whole = folder in paths && folder.trimStart('/').split('/').size > if (folder.startsWith("//")) 2 else 1
+        check(paths.all { it == item || (it == folder && whole) || it.startsWith("$folder/") }, "outside")
+        check(whole || item in paths, "other")
+        // Of a film in parts, loose among others, Emby deletes the first part only.
+        if (!whole && (data.optInt("PartCount", 1) > 1 || partMarker.containsMatchIn(basename(path))))
+            check((parts ?: additionalParts(id)).all { it.optString("Id") == id || deletePath(it.optString("Path")) in paths }, "part")
+        val names = if (whole) listOf(folder.substringAfterLast('/')) else
+            (listOf(item) + (paths - item)).map { it.removePrefix("$folder/") }
+        val identity = JSONArray(listOf(account.id, account.base, user(), id, path,
+            data.optString("Etag"), data.optString("DateModified")) + paths).toString()
         val token = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return token to filename.take(256)
+        return DeletePlan(token, folder.takeIf { whole }, JSONObject().put("token", token).put("folder", whole).put("count", names.size)
+            .put("names", JSONArray(names.take(DELETE_NAMES_SHOWN).map { it.take(256) })))
+    }
+    /** Emby counts a folder as a film's own even when other films lie in folders inside it, and would delete them all.
+     * The film's parent is that folder; versions, parts and trailers of the film itself are not listed in it. */
+    private fun requireOnlyItem(id: String, data: JSONObject, folder: String) {
+        val parent = data.text("ParentId")
+        val listed = if (parent.isBlank()) null else get("Users/${user()}/Items", mapOf("ParentId" to parent, "Recursive" to true,
+            "IsFolder" to false, "Fields" to "Path", "Limit" to DELETE_PATHS_MAX))
+        val rows = listed?.optJSONArray("Items").records()
+        mediaRequire(rows.any { it.text("Id") == id }, "Emby did not say which files it would delete.")
+        mediaRequire(listed!!.optInt("TotalRecordCount", rows.size) <= rows.size && rows.none { row ->
+            row.text("Id") != id && row.text("Path").let { it.isBlank() || deletePath(it)?.startsWith("$folder/") != false }
+        }, "Emby would delete the whole folder, which also holds other videos.")
+    }
+    /** An absolute path with plain separators, or null for anything that cannot be compared safely. */
+    private fun deletePath(path: String): String? {
+        val absolute = path.startsWith('/') || path.startsWith("\\\\") || Regex("^[A-Za-z]:[/\\\\]").containsMatchIn(path)
+        val windows = !path.startsWith('/')
+        val plain = (if (windows) path.replace('\\', '/') else path).trimEnd('/')
+        if (!absolute || plain.any { it.isISOControl() } || plain.trimStart('/').split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        return plain
     }
 
     override fun deleteFile(request: JSONObject): JSONObject {
@@ -1015,12 +1052,15 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val id = mediaId(request.getString("scene_id"))
         val token = request.optString("token")
         mediaRequire(token.matches(Regex("[a-f0-9]{64}")), "File deletion failed")
-        val plan = try { deletePlan(id, item(id)) } catch (error: MediaServerFailure) {
+        val plan = try {
+            val data = item(id)
+            deletePlan(id, data).also { if (it.token == token && it.folder != null) requireOnlyItem(id, data, it.folder) }
+        } catch (_: DeleteScope) { null } catch (error: MediaServerFailure) {
             if (error.httpStatus == 403) throw MediaServerFailure("File deletion permission denied")
             if (error.httpStatus != 404) throw error
             null
         }
-        mediaRequire(plan?.first == token, "File changed; refresh the folder")
+        mediaRequire(plan?.token == token, "File changed; refresh the folder")
         try {
             http.release(http.open(account.endpoint("Items/$id"), method = "DELETE"))
         } catch (error: MediaServerFailure) {
@@ -1064,7 +1104,6 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
     })
     private val partMarker = Regex("(?:^|[ ._-])((?:cd|part|pt|disc|disk)[ ._-]?([0-9]{1,9}))(?=[ ._-]|$)", RegexOption.IGNORE_CASE)
-    private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp", "insv", "lrv", "osv")
     private fun imageNode(id: String, type: String, index: Int, tag: String = "") = JSONObject()
         .put("id", id).put("image_type", type).put("image_index", index).put("image_tag", tag.take(256))
     private fun backdrops(data: JSONObject, artwork: JSONArray): JSONArray {
@@ -1346,5 +1385,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val slowFolders: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         /** Servers that gave their first pictures only without a number, for this run of the app. */
         val plainImages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        const val DELETE_PATHS_MAX = 512
+        const val DELETE_NAMES_SHOWN = 6
     }
 }

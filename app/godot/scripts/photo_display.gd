@@ -331,6 +331,8 @@ func restore_view_settings(settings: ConfigFile) -> void:
 	autoplay.set_effect(settings.get_value("photo", "autoplay_effect", "slide"))
 	ground_vertical = bool(settings.get_value("photo_screen", "ground_vertical", false))
 	cache_each = clampi(int(settings.get_value("photo", "cache_each", 1)), 1, 2)
+	var taps: Variant = settings.get_value("photo", "tap_turns", false)
+	tap_turns = taps is bool and taps
 	var saved_mode := str(settings.get_value("photo", "depth_mode", ""))
 	if saved_mode.is_empty() or saved_mode in DEPTH_MODES:
 		_depth_preference = saved_mode
@@ -357,6 +359,7 @@ func save_layout_settings(settings: ConfigFile) -> void:
 	settings.set_value("photo", "autoplay_effect", autoplay.effect)
 	settings.set_value("photo_screen", "ground_vertical", ground_vertical)
 	settings.set_value("photo", "cache_each", cache_each)
+	settings.set_value("photo", "tap_turns", tap_turns)
 	gallery.save_settings(settings)
 	# The temporary container layout must not replace the ordinary photo layout on disk.
 	if archive_mode: settings.set_value("photo_screen", "layout", _archive_previous_layout)
@@ -724,6 +727,51 @@ func navigate(direction: int) -> bool:
 	var accepted := select_image(target, 1 if direction > 0 else -1, interval)
 	if accepted and manual_flat: _note_manual_turn(now)
 	return accepted
+
+## Pages read like a book: the magazine spread, and the single pages of an archive or a PDF.
+func reading() -> bool:
+	return geometry == Geometry.Geometry.FLAT and (magazine.active() or archive_mode)
+
+## In a right-to-left book the next page lies on the left, whichever way it is turned.
+func turns_left() -> bool:
+	return reading() and magazine.right_to_left
+
+## Queue direction of a turn toward one side of the picture: -1 is its left, 1 its right.
+func side_direction(side: int) -> int:
+	return -side if turns_left() else side
+
+## Share of the width at either end where a tap turns the page. The middle keeps the controls.
+const TAP_SIDE := 0.3
+## Pages turn by tapping at all times; ordinary photos only when the user asks for it.
+var tap_turns := false
+
+## The side of the picture a tap lands on: -1 left, 1 right, 0 for the middle, beside it, or no turning here.
+func tap_side(origin: Vector3, direction: Vector3) -> int:
+	if queue.size() < 2 or inspect or geometry != Geometry.Geometry.FLAT or not (tap_turns or reading()) \
+		or gallery.mode not in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES, Gallery.Layout.MAGAZINE]: return 0
+	var waiting := (loading or _presentation_pending) and placeholder_visible()
+	if not waiting and not panel.visible: return 0
+	var size: Vector2 = _placeholder_size if waiting else slideshow.content_size()
+	var turned := _placeholder_rotation if waiting else deg_to_rad(screen_rotation)
+	# Against the resting page, seen upright: the page still sliding in takes the next tap too.
+	var inverse := (global_transform * flat_pose).affine_inverse()
+	var start := inverse * origin
+	var ray := inverse.basis * direction
+	var across := 0.0
+	if screen_curve > 0.0:
+		var radius := _placeholder_shape.z if waiting else _curve_radius()
+		var distance := hit_cylinder(size, radius, turned, start.rotated(Vector3.FORWARD, -turned), ray.rotated(Vector3.FORWARD, -turned))
+		if not is_finite(distance): return 0
+		var point := start + ray * distance
+		across = atan2(point.x, radius - point.z) * radius
+	else:
+		if absf(ray.z) < 0.00001 or start.z / ray.z >= 0.0: return 0
+		var point := start - ray * (start.z / ray.z)
+		var flat := point.rotated(Vector3.FORWARD, -turned)
+		if absf(flat.x) > size.x * 0.5 or absf(flat.y) > size.y * 0.5: return 0
+		across = point.x
+	var width := absf(cos(turned)) * size.x + absf(sin(turned)) * size.y
+	return 0 if absf(across) < width * (0.5 - TAP_SIDE) else (1 if across > 0.0 else -1)
 
 func can_rotate_image() -> bool:
 	return geometry == Geometry.Geometry.FLAT and not loading and not _presentation_pending and not _transition_active \
@@ -1239,7 +1287,7 @@ func _show_placeholder(target: int, info: Dictionary, outgoing: MeshInstance3D =
 	material.set_shader_parameter("presentation_opacity", 0.0)
 	material.set_shader_parameter("reveal_progress", 1.0)
 	_reveal_seconds = 0.0; _swipe_offset = 0.0
-	_transition_direction = _requested_direction
+	_transition_direction = side_direction(_requested_direction)
 	_transition_width = _placeholder_size.x
 	_transition_time = 0.0
 	_transition_active = true
@@ -2351,7 +2399,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		_departing.material_override.render_priority = -11
 		add_child(_departing)
 		_departing_pose = _departing.transform
-		_transition_direction = int(job.get("direction", 1 if index > previous_index else -1))
+		_transition_direction = side_direction(int(job.get("direction", 1 if index > previous_index else -1)))
 		_transition_width = _flat.size.x
 		_transition_time = 0.0
 		_transition_active = true
@@ -3364,7 +3412,7 @@ func snapshot() -> Dictionary:
 		"spatial_preferred":spatial_preferred,"spatial_requested":spatial_requested,"spatial_ready":_spatial.prepared if is_instance_valid(_spatial) else false,"spatial_available":can_spatial(),"spatial_error":spatial_error,
 		"spatial_report":_spatial.report if is_instance_valid(_spatial) else {},"has_image": _texture != null, "loading": loading or preparing, "loading_caption": Loading.caption(progress) if loading else "", "placeholder": placeholder_visible(), "preparing_depth": preparing or not _pending_display.is_empty(), "title": title, "index": position, "count": queue.size(),
 		"smart_depth_choice":_space_pro,
-		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left,
+		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left, "turns_left": turns_left(), "tap_turns": tap_turns,
 		"info_source": _info_source(position),
 		"archive_mode": archive_mode, "source_uri": local_uri, "layout": gallery.mode, "gallery_overview": gallery.overview(), "wall_rows": gallery.wall_rows, "gallery_scale": gallery.view_scale, "gallery_distance": gallery.view_distance, "gallery_swapping": gallery._swap_phase != 0, "gallery_focus": gallery.focus, "directory_loading": directory.loading, "directory_error": directory_error, "queue_complete": queue_complete,
 		"can_save_pictures":can_save_pictures(), "pictures_save":pictures_status(),
@@ -4012,12 +4060,21 @@ func _layer_source() -> Dictionary:
 
 ## The layer can show the photo as the shader would now: no shader-only effects or transitions.
 func _layer_eligible(preparing: bool = false) -> bool:
+	return _layer_presentable(preparing) and _layer_possible(geometry) and video_layer.grades(color_grade)
+
+## A fisheye photo stays in the eye buffers until its original is there as equirect parts (photo_detail.gd).
+## Not on YVR 1 beyond a hemisphere, see _yvr_panorama().
+func _fisheye_on_parts() -> bool:
+	return geometry == Geometry.Geometry.FISHEYE and not (_yvr_openxr and fisheye_fov > 180) and not _presentation_layer_failed \
+		and layer_enabled and video_layer != null and video_layer.available() \
+		and video_layer.supports(Geometry.Geometry.HALF_EQUIRECT, false) and _layer_presentable(false) and video_layer.grades(color_grade)
+
+func _layer_presentable(preparing: bool) -> bool:
 	if slideshow.busy() or not slideshow.layer_compatible(): return false
 	return not animation.available() and not spatial_requested and _display_request > 0 and _texture != null and panel.visible and not loading and error.is_empty() \
 		and not _rotation_preview and not (geometry == 0 and screen_curve > 0.0 and absf(sin(_curve_rotation())) > 0.00001) \
 		and not gallery.overview() and ((_presentation_pending and preparing and _presentation_effects_ready()) or \
-		(not _presentation_pending and not _transition_active and _reveal_seconds == 0 and not placeholder_visible())) \
-		and _layer_possible(geometry) and video_layer.grades(color_grade)
+		(not _presentation_pending and not _transition_active and _reveal_seconds == 0 and not placeholder_visible()))
 
 ## A spatial photo's disparity as the layer's per-eye UV shift: the photo shader's own shift of each
 ## source eye, in the video's alignment convention (the left eye moves by -offset / 2).
@@ -4034,6 +4091,8 @@ var _diagnosed_request := 0
 func _process_layer() -> void:
 	detail_parts.platform = platform; detail_parts.layer = video_layer
 	detail_parts.follow(self, video_layer.generation if video_layer else 0)
+	# The parts are all a fisheye photo has on the layer: without them the eye buffers show it in this frame.
+	if layer_shown and geometry == Geometry.Geometry.FISHEYE and detail_parts.layout.is_empty(): _hide_layer()
 	# Until selection accepts new pixels, leave the old native picture submitted.
 	if slideshow.waiting and loading and not _yvr_panorama(geometry):
 		var held := _layer_source()
@@ -4099,7 +4158,22 @@ func _process_layer() -> void:
 			_hole.visible = true
 			material.set_shader_parameter("layer_cut", cut if flat else Vector4(0, 0, 1, 1))
 		_show_magnifier_hole(magnifier.window if shown else Rect2())
-	detail_parts.advance(self, shown and not _presentation_pending, video_layer.generation if video_layer else 0)
+	var fisheye := origin != null and _fisheye_on_parts()
+	if fisheye and not detail_parts.layout.is_empty():
+		shown = video_layer.show_parts(self, origin, detail_parts.layout)
+		if shown:
+			# A lens wider than 180 degrees lies on a whole sphere, black behind it.
+			var across := clampf(fisheye_fov / 360.0, 0.0, 1.0) if fisheye_fov > 180 else 1.0
+			var lens := Vector4((1.0 - across) * 0.5, 0, across, 1)
+			_hole.mesh = panel.mesh; _hole.transform = panel.transform
+			_hole_material.set_shader_parameter("keep_rect", lens)
+			_hole_material.set_shader_parameter("content_rect", Vector4(0, 0, 1, 1))
+			_hole_material.set_shader_parameter("stereo_sbs", false)
+			_hole_material.set_shader_parameter("stereo_offset", Vector2.ZERO)
+			_hole.visible = true
+			material.set_shader_parameter("layer_cut", lens)
+		elif video_layer.window_mask.is_empty(): detail_parts.reject()
+	detail_parts.advance(self, (shown or fisheye) and not _presentation_pending, video_layer.generation if video_layer else 0)
 	if not shown:
 		_hide_layer()
 		# Off the layer the shader shows the photo: the full picture, once nothing transient is on.

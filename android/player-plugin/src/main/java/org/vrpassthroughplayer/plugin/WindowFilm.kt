@@ -14,6 +14,9 @@ internal data class WindowFilm(
     val strength: Float? = null, // of 2D to 3D, chosen in the window
     val passed: List<Passed> = emptyList(), // the films shown before it in the window
     val packed: WindowLayout? = null, // [layout], also where the right eye comes first
+    val paired: Boolean = false, // [layout] is how the decoder there joined two views; the file itself holds no such picture
+    val sequential: Boolean? = null, // its frames alternate between the eyes; null: nobody looked
+    val swapped: Boolean = false, // with the right eye first, of those only
 ) {
     data class Passed(val uri: String, val positionMs: Long, val durationMs: Long)
 
@@ -46,7 +49,8 @@ internal data class WindowFilm(
                 WindowSubtitleChoice.parse(film.optJSONObject("subtitle")), if (film.has("depth")) film.getBoolean("depth") else null,
                 film.optDouble("depth_strength").takeIf(Double::isFinite)?.toFloat(),
                 film.optJSONArray("passed")?.let { rows -> (0 until rows.length()).map(rows::getJSONObject).map { Passed(it.getString("uri"), it.optLong("position_ms"), it.optLong("duration_ms")) } }.orEmpty(),
-                WindowLayout.entries.getOrNull(film.optInt("packed", -1)))
+                WindowLayout.entries.getOrNull(film.optInt("packed", -1)), film.optBoolean("paired"),
+                if (film.has("sequential")) film.getBoolean("sequential") else null, film.optBoolean("swapped"))
         }.getOrNull()
 
         /** Empty without one. A switch that never arrived must not start a film much later. */

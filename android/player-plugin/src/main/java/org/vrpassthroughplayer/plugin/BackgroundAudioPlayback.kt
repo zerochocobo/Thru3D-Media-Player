@@ -20,6 +20,8 @@ internal class BackgroundAudioPlayback(private val context: () -> Context?,
     private var volume = 0.0
     private var seek = -1.0
     private var closed = false
+    @Volatile private var surround = ""
+    private var appliedSurround = "" // worker only
     private var handle = 0L // worker only
     private var resolved = "" // worker only; preview owns a separate remote lease
     private var loadedGeneration = -1
@@ -53,6 +55,8 @@ internal class BackgroundAudioPlayback(private val context: () -> Context?,
     }
     @Synchronized fun stop() { generation++; path = ""; playing = false; snapshot = "{}" }
     @Synchronized fun foreground(value: Boolean) { foreground = value }
+    /** How songs are placed around the listener, empty for plain stereo. Holds for every song until it is changed. */
+    fun surround(place: String) { surround = place }
     fun status() = snapshot
     private data class Desired(val id: Int, val path: String, val resolveUri: Boolean)
     private fun releaseResolved() {
@@ -79,8 +83,13 @@ internal class BackgroundAudioPlayback(private val context: () -> Context?,
                 val ca = if (desired.resolveUri) MpvTlsTrust.prepare(app) else ""
                 handle = BackgroundAudioNative.open(app, input, false, ca)
                 check(handle != 0L); loadDeadline = System.nanoTime() + 15_000_000_000L
+                appliedSurround = ""
             }
             if (handle == 0L) return
+            if (surround != appliedSurround) {
+                appliedSurround = surround
+                context()?.let { BackgroundAudioNative.surround(handle, appliedSurround, BackgroundAudioNative.earsFolder(it)) }
+            }
             val state = JSONObject(BackgroundAudioNative.status(handle))
             if (state.optString("state") == "loading") check(System.nanoTime() < loadDeadline)
             if (state.optString("state") == "ready") {

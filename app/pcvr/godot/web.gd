@@ -421,6 +421,9 @@ class Capture:
 	var count := 0
 	var pending := {}
 	var reason := "init"
+	var seen := PackedColorArray() # the last preview of this surface
+	var seen_tag := -1
+	var moved := 0 # when two previews in a row last had little in common
 
 	func _init(pid: int,pages: Object = null) -> void:
 		child_pid = pid
@@ -437,6 +440,26 @@ class Capture:
 		epoch = -1
 		reference = null
 		pending = {}
+
+	static func dots(image: Image) -> PackedColorArray:
+		var found := PackedColorArray()
+		for y in range(1,9):
+			for x in range(1,9): found.append(image.get_pixel(x*image.get_width()/9,y*image.get_height()/9))
+		return found
+
+	static func apart(a: PackedColorArray,b: PackedColorArray) -> int:
+		var found := 0
+		for i in mini(a.size(),b.size()):
+			if absf(a[i].r-b[i].r)+absf(a[i].g-b[i].g)+absf(a[i].b-b[i].b)>0.5: found+=1
+		return found
+
+	# A page being scrolled, or playing a film, looks different in every preview, and so in the window too.
+	func watch(tag: int,preview: Image) -> void:
+		var now_seen := dots(preview)
+		if tag!=seen_tag: moved = 0
+		elif apart(seen,now_seen)>16: moved = Time.get_ticks_msec()
+		seen = now_seen
+		seen_tag = tag
 
 	# Tells the browser which surface no longer needs JPEG previews.
 	func covers() -> int:
@@ -458,10 +481,11 @@ class Capture:
 
 	func accept(reply: Dictionary) -> void:
 		if not driver: return
+		var tag := int(reply.get("surface",-1))
+		if reply.get("image"): watch(tag,reply.image)
 		# The HWND can change independently after the response is sent.
 		# Only publish the previous pull if the host still owns this page.
 		confirm(reply)
-		var tag := int(reply.get("surface",-1))
 		var hwnd := int(reply.get("window",0))
 		if epoch!=tag or not hwnd: reset()
 		if not hwnd or tag<0:
@@ -504,19 +528,16 @@ class Capture:
 		if reference:
 			# Some compositors supply a solid black/white placeholder for an
 			# occluded window. Do not replace a valid WebView frame with it.
-			var mismatch := 0
-			for y in range(1,9):
-				for x in range(1,9):
-					var a := reference.get_pixel(x*w/9,y*h/9)
-					var b := image.get_pixel(x*w/9,y*h/9)
-					if absf(a.r-b.r)+absf(a.g-b.g)+absf(a.b-b.b)>0.5: mismatch+=1
-			if mismatch>42:
-				if now-last>650:
+			var taken := dots(image)
+			if apart(dots(reference),taken)>42:
+				if now-last<=650: return
+				# The preview of a moving page is up to seconds old and proves nothing against a real picture.
+				if moved==0 or now-moved>5000 or taken.count(taken[0])==taken.size():
 					reason = "mismatch"
-					retry_at = 0
 					disabled = tag
+					retry_at = now+(5000 if tag==retried else 1500)
 					reset()
-				return
+					return
 			reference = null
 		last = now
 		pending = {"image":image,"ticket":ticket,"size":Vector2i(w,h),"hwnd":hwnd,"epoch":tag,"tab":reply.state.tab_id,"nav":reply.state.navigation}

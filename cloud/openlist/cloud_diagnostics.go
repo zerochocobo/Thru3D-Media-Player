@@ -68,6 +68,10 @@ func cloudListError(c *gin.Context, stage string, err error) {
 	if strings.Contains(detail, "sign in required") {
 		result["error_reason"] = "cloud_login_required"
 	}
+	// 2FUXQT54: the driver could not use what the drive said about the file; the panel named no cause.
+	if strings.Contains(detail, "invalid 115 directory entry") {
+		result["error_reason"] = "cloud_answer_unusable"
+	}
 	// A moved or deleted file is not a connection failure: let the player say so.
 	if errors.Is(err, sdk.ErrObjectNotFound) || errors.Is(err, errs.ObjectNotFound) {
 		result["error_reason"] = "cloud_file_missing"

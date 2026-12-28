@@ -42,7 +42,7 @@ func run() -> void:
 		check(down.get("valid", false), "Downward step stays selectable " + area.id)
 	for row in [3, 6, 10]:
 		var z: float = float(env._manifest.design.stair_start_z) + row * Blueprint.ROW_PITCH + .3
-		var y: float = (row * Blueprint.STEPS_PER_ROW + 1) * Blueprint.STAIR_RISER
+		var y: float = float(env._manifest.design.front_level) + row * Blueprint.ROW_RISER
 		for side in [-1.0, 1.0]:
 			for forward in [-1.0, 1.0]:
 				for pitch in [-.1, 0.0, .1]:
@@ -53,7 +53,7 @@ func run() -> void:
 	# margins. The raw centres can be too close to a chair or the next tier edge.
 	for row in 14:
 		var z := Blueprint.FIRST_ROW_Z + row * Blueprint.ROW_PITCH
-		var y := (row + 1) * Blueprint.ROW_RISER
+		var y: float = float(env._manifest.design.first_level) + row * Blueprint.ROW_RISER
 		var deck: Dictionary = env._manifest.walkable.filter(func(a): return a.id == "row_%02d" % (row + 1))[0]
 		var previous_back := z - Blueprint.ROW_PITCH + Blueprint.SEAT_Z_OFFSET + Blueprint.SEAT_REAR
 		check(is_equal_approx(float(deck.min[2]), previous_back), "Own deck extends to the preceding chair back")
@@ -70,14 +70,14 @@ func run() -> void:
 					else:
 						check(hit.kind != "seat" and env._valid_destination(hit.position), "Passage retains full body support without attracting the preceding row")
 	var sample_us := Time.get_ticks_usec() - started
-	# An actual chair, tall tier face, outer wall and rail must remain blocked.
-	# The rail probe starts above the handrail, which rises with the stairs.
-	for point in [Vector3(0, .2, 5.1), Vector3(16.7, 1, 0), Vector3(14.1, 3, 6)]:
+	# An actual chair, tall tier face, outer wall, balustrade and front guard
+	# must remain blocked.
+	for point in [Vector3(0, .2, 5.1), Vector3(16.7, 1, 0), Vector3(14.1, 3, 6), Vector3(0, 4.5, 2.9)]:
 		check(not env.ray_hit(point, Vector3.DOWN).get("valid", false), "Obstruction cannot become a landing: " + str(point))
-	var chair: Dictionary = env.ray_hit(Vector3(-.45, 2.5, 5.6), Vector3.DOWN)
+	var chair: Dictionary = env.ray_hit(Vector3(-.45, float(env._manifest.design.first_level) + 1.7, 5.6), Vector3.DOWN)
 	# Aiming at a chair sits there; it is never a standing landing on the chair.
 	check(chair.get("kind", "") == "seat" and chair.get("valid", false), "Chair top targets that seat for sitting: %s" % chair)
-	var tall: Dictionary = env._arc_segment(Vector3(0, .1, 4.03), Vector3(0, .1, 4.28))
+	var tall: Dictionary = env._arc_segment(Vector3(0, float(env._manifest.design.front_level) + .1, 4.03), Vector3(0, float(env._manifest.design.front_level) + .1, 4.28))
 	check(tall.get("kind") == "blocked" and not env._landing_destination(tall).is_finite(), "High platform side stays blocked")
 	# Snap cannot cross a thin wall even when both sides share a route elsewhere.
 	env._movement._add_collider(AABB(Vector3(0, 0, 1), Vector3(.03, 3, 1)))

@@ -36,6 +36,13 @@ internal object LayerAlphaPolicy {
         else -> spaceProDecember(manufacturer, brand, device, incremental)
     }
 
+    /** Whether a frame wider than the output size setting is scaled to it before it is shown. Alpha used to take
+     * the decoder's whole picture on every headset. On an XR2 Gen 1 that left 8K60 VR180 at 9-12 headset and 2-10
+     * video frames a second, 83 ms of GPU a frame (PICO 4 Pro, 4CANA2DB), so those keep the size they use
+     * everywhere else in the eye buffers. On the layer the decoder's picture never passes through here. */
+    fun outputSize(alpha: Boolean, layerAlpha: Boolean, firstGeneration: Boolean): Boolean =
+        !alpha || firstGeneration && !layerAlpha
+
     private fun property() = if (BuildConfig.DEBUG) runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.layer.alpha") as String
     }.getOrDefault("") else ""

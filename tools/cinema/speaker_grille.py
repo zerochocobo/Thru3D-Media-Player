@@ -6,6 +6,8 @@ WIDTH, HEIGHT = 576, 928
 # outside the opening for black masking and enough bleed for the mip chain.
 OPENING = np.array([530, 830])
 URI = '../cinema_materials/grille.png'
+# Cabinet size against the drawing: the small room hangs smaller speakers.
+SCALE = {'scope_cinema': 1.0, 'studio_cinema': .7}
 
 
 def bind(data, blob, hall):
@@ -42,13 +44,13 @@ def bind(data, blob, hall):
     # The same primitive includes the black screen reveal and exit signs.
     # Give those faces the plain swatch below the grille, never a tiled cone.
     uv[:] = (.5, .98)
-    count = 0
+    count, opening = 0, OPENING * SCALE[hall]
     for pair in indices:
         quad = np.unique(pair)
         assert len(quad) == 4
         points = pos[quad]
         offsets = points - points[0]
-        if not np.allclose(np.sort(np.linalg.norm(offsets, axis=1))[1:3], OPENING * .001, atol=1e-5):
+        if not np.allclose(np.sort(np.linalg.norm(offsets, axis=1))[1:3], opening * .001, atol=1e-5):
             continue
         a, b, c = pos[pair[:3]]
         normal = np.cross(b-a, c-a)
@@ -57,8 +59,8 @@ def bind(data, blob, hall):
         right /= np.linalg.norm(right)
         up = np.cross(normal, right)
         xy = (points - points.mean(axis=0)) @ np.stack([right, up], axis=1)
-        assert np.allclose(np.abs(xy), OPENING * .0005, atol=1e-5)
-        uv[quad] = .5 + xy * [1000. / WIDTH, -1000. / HEIGHT]
+        assert np.allclose(np.abs(xy), opening * .0005, atol=1e-5)
+        uv[quad] = .5 + xy * [1000. / SCALE[hall] / WIDTH, -1000. / SCALE[hall] / HEIGHT]
         count += 1
     assert count == {'scope_cinema': 16, 'studio_cinema': 10}[hall], count
 

@@ -61,6 +61,7 @@ const REASONS := {
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
 	"cloud_no_address": "The cloud drive did not give a download address for this file. Try again later.",
+	"cloud_answer_unusable": "The cloud drive returned incomplete file information. Refresh the folder and try again.",
 	"not_media": "The server returned non-media content.",
 	"range_unsupported": "The server does not support the required byte-range requests.",
 	"invalid_range": "The server returned an invalid byte range.",
@@ -68,6 +69,7 @@ const REASONS := {
 	"redirect_failed": "The media link redirected too many times.",
 	"stream_interrupted": "The media stream was interrupted.",
 	"unknown_format": "Cannot recognize the media format. It may be unsupported or damaged.",
+	"media_blank": "The beginning of this file is empty, so it was probably not fully downloaded or uploaded. Download or upload it again.",
 	"insv_unsupported": "The player does not recognize the two-lens parameters in this Insta360 file. Please send a sample clip or a download link to ffskyteam@gmail.com so this camera can be supported. For now, export it as a 360 video in the Insta360 app.",
 	"insv_one_lens": "This Insta360 camera saves each lens in its own file. Keep the _00_ and _10_ files in the same folder, with their original names.",
 	"insv_decoder": "This headset could not decode both lenses of this Insta360 video at once. Play the .lrv file with the same date and time instead.",
@@ -99,8 +101,8 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
-	"download_limited", "cloud_refused", "cloud_no_address", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "media_blank", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
+	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 

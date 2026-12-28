@@ -274,6 +274,7 @@ func stop_audio_preview() -> void: _preview.stop()
 func control_audio_preview(id: int,playing: bool,volume: float) -> bool: return _preview.control(id,playing,volume)
 func seek_audio_preview(id: int,position: float) -> bool: return _preview.seek_to(id,position)
 func audio_preview_status() -> String: return _preview.snapshot()
+func set_music_surround(order: String) -> void: preload("res://pcvr/surround.gd").songs(order)
 
 signal book_ready(id: int, payload: String)
 signal book_page(id: int, index: int, path: String)

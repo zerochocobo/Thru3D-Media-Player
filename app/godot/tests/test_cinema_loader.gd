@@ -135,7 +135,7 @@ func _colored_surfaces_normalized(node: Node) -> bool:
 				var arrays: Array = current.mesh.surface_get_arrays(surface)
 				if arrays[Mesh.ARRAY_COLOR] != null and not arrays[Mesh.ARRAY_COLOR].is_empty():
 					var active: Material = current.get_active_material(surface)
-					if active is ShaderMaterial and active.shader == Loader.SEAT_SHADER:
+					if active is ShaderMaterial and active.shader in [Loader.SEAT_SHADER, Loader.NEAR_SEAT_SHADER]:
 						seats = true
 						continue
 					if active is ShaderMaterial and active.shader == Loader.SURFACE_SHADER:

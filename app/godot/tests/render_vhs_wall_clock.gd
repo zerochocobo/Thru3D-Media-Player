@@ -33,12 +33,13 @@ func _run() -> void:
 	if not clock: await _finish(); return
 	var props := room._model.get_node("Seats_Props") as MeshInstance3D
 	var mat := props.get_active_material(0) as ShaderMaterial
-	check(props.mesh.get_surface_count() == 1 and mat.shader == room.Description.VHS_PROP_SHADER, "Shared prop surface")
-	check(room.decor_base_triangles == 28040, "Room with the thinner VFD segments", room.decor_base_triangles)
+	check(props.mesh.get_surface_count() == 2 and mat.shader == room.Description.NEAR_PROP_SHADER, "Props and furniture are one surface each")
+	# Everything here is within arm's reach, so it carries what the big halls spend on their near chairs.
+	check(room.decor_base_triangles <= 98000, "Lounge triangles", room.decor_base_triangles)
 	room.set_lighting("on", false)
 	await _shot("A01")
 	var draws := viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
-	check(draws > 0 and draws <= 19, "A01 draws against the original 19", draws)
+	check(draws > 0 and draws <= 20, "A01 draws: the original 19 and the near armchair's own shader", draws)
 	var first: Vector2 = mat.get_shader_parameter("second_hand")
 	check(room.set_interaction("move"), "Stand up")
 	await create_timer(1.2).timeout

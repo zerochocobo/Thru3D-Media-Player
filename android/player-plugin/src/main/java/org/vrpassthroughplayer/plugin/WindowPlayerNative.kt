@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
 internal object WindowPlayerNative {
     init { System.loadLibrary("quest_mpv") }
     @JvmStatic external fun open(context: Context): Long
-    @JvmStatic external fun load(handle: Long, path: ByteArray, start: Double, audio: Int): Boolean
+    @JvmStatic external fun load(handle: Long, path: ByteArray, start: Double, audio: Int, route: Int, spec: ByteArray, bothEyes: Boolean, cacheMiB: Int): Boolean
+    @JvmStatic external fun prepared(handle: Long): Boolean
     @JvmStatic external fun surface(handle: Long, surface: Surface?): Boolean
     @JvmStatic external fun status(handle: Long): ByteArray
     @JvmStatic external fun play(handle: Long, playing: Boolean)
@@ -34,13 +35,14 @@ internal object WindowPlayerNative {
 
 /** One film. Every native call runs on its own thread; [onStatus] and [onCaption] arrive on the main thread. */
 internal class WindowPlayer(private val context: Context, private val start: Double, private val audio: Int,
-                            private val files: WindowSubtitleFiles, private val onStatus: (JSONObject) -> Unit, private val onCaption: (WindowCaption) -> Unit) {
+                            private val pairing: WindowPairing, private val files: WindowSubtitleFiles, private val onStatus: (JSONObject) -> Unit, private val onCaption: (WindowCaption) -> Unit) {
     private val thread = HandlerThread("WindowPlayer").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var handle = 0L // worker thread
     private var loaded = false // worker thread
     private var path = "" // worker thread; a network film has none until its source has answered
+    private var route = WindowPairing.Route() // worker thread; known before [path]
     private var attached = false // worker thread
     private var playing = false // worker thread; asked for before the film is open
     private var packed = WindowLayout.FLAT // worker thread; the 3D film of which only one eye is drawn
@@ -56,6 +58,7 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
             val status = runCatching { JSONObject(WindowPlayerNative.status(handle).toString(Charsets.UTF_8)) }.getOrNull()
             // This status was read before the files went in; the next one lists them.
             status?.put("subtitles_ready", added && ready.isEmpty())
+            if (route.single) status?.put("single", true)
             if (searched && status != null && status.optString("state") !in setOf("loading", "failed")) {
                 for (file in ready) WindowPlayerNative.addSubtitle(handle, file.location.toByteArray(), file.title.toByteArray())
                 ready = emptyList()
@@ -66,10 +69,25 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
         }
     }
 
+    private val opening = object : Runnable {
+        override fun run() { if (handle != 0L && !WindowPlayerNative.prepared(handle)) worker.postDelayed(this, OPENING_MS) }
+    }
+
     /** What mpv reads. The film starts once there is a surface as well. */
     fun source(location: String) {
-        worker.post { path = location; begin() }
+        Thread({
+            val found = pairing.find(location)
+            worker.post { path = location; route = found; begin() }
+        }, "WindowPairing").start()
         findSubtitles()
+    }
+
+    /** Looks into the film itself whether its frames alternate between the eyes; [found] on the main thread if so. */
+    fun findAlternating(found: () -> Unit) {
+        worker.post {
+            val location = path
+            Thread({ if (pairing.alternates(location)) main.post { if (!closed) found() } }, "WindowPairing").start()
+        }
     }
 
     /** Again after the user allowed access to the files. */
@@ -89,7 +107,7 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
         pictures = picture
         if (id > 0) worker.post(captions)
     }
-    /** Where the window cannot show a picture to each eye: draws the left or upper one alone, or all of it when flat. */
+    /** For a window that shows both eyes the same: draws the left or upper picture alone, or all of it when flat. */
     fun oneEye(layout: WindowLayout) {
         worker.post {
             if (packed == layout) return@post
@@ -153,8 +171,11 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
 
     private fun begin() {
         if (attached && !loaded && path.isNotEmpty() && !closed) {
-            loaded = WindowPlayerNative.load(handle, path.toByteArray(), start, audio)
+            if (route.kind != WindowPairing.Kind.ORDINARY || route.single) Log.i(TAG, "two views: $route")
+            loaded = WindowPlayerNative.load(handle, path.toByteArray(), start, audio, route.kind.ordinal, route.spec.toByteArray(), WindowStereo.supported,
+                if (path.startsWith("http")) WindowPairing.cacheMiB(context) else 0)
             WindowPlayerNative.play(handle, playing)
+            if (loaded) worker.post(opening)
             worker.removeCallbacks(poll)
             worker.post(poll)
             if (!loaded) main.post { if (!closed) onStatus(JSONObject().put("state", "failed")) }
@@ -175,8 +196,10 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
     fun close() {
         if (closed) return
         closed = true
+        pairing.close()
         worker.post {
             worker.removeCallbacks(poll)
+            worker.removeCallbacks(opening)
             worker.removeCallbacks(captions)
             if (handle != 0L) WindowPlayerNative.close(handle)
             handle = 0L
@@ -185,5 +208,5 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
         }
     }
 
-    private companion object { const val TAG = "Thru3DWindow"; const val POLL_MS = 250L; const val CAPTION_MS = 50L }
+    private companion object { const val TAG = "Thru3DWindow"; const val POLL_MS = 250L; const val OPENING_MS = 15L; const val CAPTION_MS = 50L }
 }

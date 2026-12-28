@@ -697,6 +697,9 @@ func rename(id: String, title: String) -> bool:
 func forget_scenes(ids: Array) -> void:
 	for id in ids: library.forget_place("scene:" + str(id))
 
+func rescale_scene(id: String, ratio: float) -> void:
+	library.rescale_place("scene:" + id, ratio)
+
 ## A model becomes the scene itself: its file joins My scenes and opens.
 func enter(id: String) -> bool:
 	var scenes: Variant = app.get("scene_import")

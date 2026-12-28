@@ -68,7 +68,7 @@ func (d *Player115) matches(ctx context.Context, dir model.Obj, query string, li
 		}
 		for _, row := range rows {
 			if seen[row.GetID()] {
-				return nil, false, invalidRow
+				return nil, false, badRow("search_repeat")
 			}
 			seen[row.GetID()] = true
 			if row.(*FileObj).ParentID == dir.GetID() && strings.Contains(strings.ToLower(row.GetName()), strings.ToLower(query)) {

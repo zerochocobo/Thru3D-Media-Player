@@ -93,7 +93,10 @@ void fragment() {
 	vec2 photo_uv = video_geometry == 0 ? slideshow_uv(UV, slideshow_mapping) : UV;
 	vec4 comic = comic_overlay_enabled ? texture(comic_overlay_texture, photo_uv) : vec4(0.0);
 	bool translated = comic.a > 0.5;
-	if (!translated && layer_cut.z > 0.0 && all(greaterThanEqual(UV, layer_cut.xy)) && all(lessThanEqual(UV, layer_cut.xy + layer_cut.zw))) { discard; }
+	// A layer showing all of it leaves nothing here, even where a multisampled edge carries UV past the picture: the two
+	// ends of a sphere meet behind the viewer, and the samples drawn there were a hairline (video_layer_hole.gdshader).
+	if (!translated && (layer_cut == vec4(0.0, 0.0, 1.0, 1.0) ||
+		(layer_cut.z > 0.0 && all(greaterThanEqual(UV, layer_cut.xy)) && all(lessThanEqual(UV, layer_cut.xy + layer_cut.zw))))) { discard; }
 	vec3 direction = media_direction;
 	if (detail_projection) {
 		// Match the 0.8 x 0.5 m window at 1.4 m: 1x shows its natural angular coverage.

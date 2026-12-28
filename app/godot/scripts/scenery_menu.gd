@@ -1063,7 +1063,7 @@ func _scene_adjust_rows() -> Array:
 	var names: Array=[]
 	rows.append({"key":"scene_play_dim","value":scenes.get("play_dim",1.0),"choices":[{"value":1.0,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
 	# Some scenes arrive with everything too big or too small for a person standing in them.
-	# A coarse row steps from 1/20 to ×20; the fine row scales that stop by 50%–200%.
+	# A coarse row steps from 1/100 to ×100; the fine row scales that stop by 50%–200%.
 	var stops: Array[String]=SceneLibrary.SIZE_STOP_NAMES
 	rows.append({"key":"scene_size_coarse","value":int(scenes.get("size_stop",SceneLibrary.ONE_STOP)),"slider":true,"span":Vector3(0,stops.size()-1,1),"unit":"","decimals":0,
 		"nudge_step":1,"nudge_sides":true,"value_labels":stops,"ticks":[SceneLibrary.ONE_STOP]})

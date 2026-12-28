@@ -45,6 +45,14 @@ class LayerAlphaPolicyTest {
         assertTrue(LayerAlphaPolicy.allowed("Pico", "Pico", "PICOA8110", "5.13.7", "1", 29))
     }
 
+    @Test fun onlyFirstGenerationEyeBufferAlphaFollowsTheOutputSize() {
+        for (first in listOf(true, false)) for (layer in listOf(true, false))
+            assertTrue(LayerAlphaPolicy.outputSize(alpha = false, layerAlpha = layer, firstGeneration = first)) // unchanged
+        assertTrue(LayerAlphaPolicy.outputSize(alpha = true, layerAlpha = false, firstGeneration = true)) // 4CANA2DB
+        assertFalse(LayerAlphaPolicy.outputSize(alpha = true, layerAlpha = true, firstGeneration = true)) // Quest 2's mask layer
+        assertFalse(LayerAlphaPolicy.outputSize(alpha = true, layerAlpha = false, firstGeneration = false))
+    }
+
     @Test fun onlySpaceProsDecemberSystemTakesItsOwnPicture() {
         assertTrue(LayerAlphaPolicy.picture("Pico", "Pico", "swan", "20261204022939"))
         assertFalse(LayerAlphaPolicy.picture("Pico", "Pico", "swan", "20261128140327"))

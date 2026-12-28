@@ -50,6 +50,14 @@ func white_pixels(image: Image) -> int:
 				count += 1
 	return count
 
+func bounds(mask: PackedInt32Array, width: int) -> Rect2i:
+	var low := Vector2i(1 << 20, 1 << 20)
+	var high := Vector2i(-1, -1)
+	for index in mask:
+		var at := Vector2i(index % width, index / width)
+		low = low.min(at); high = high.max(at)
+	return Rect2i(low, high - low + Vector2i.ONE)
+
 func _run() -> void:
 	var output := OS.get_environment("QUEST_SUBTITLE_PREVIEW_DIR")
 	if output.is_empty():
@@ -94,7 +102,7 @@ func _run() -> void:
 	video.material.set_shader_parameter("stereo_sbs", false)
 	var counts := {}
 	var masks := {}
-	for mode in ["normal", "unchanged", "small", "large", "lifted", "adjustment_reset", "rotation90", "rotation90_lifted", "rotation-90", "restored",
+	for mode in ["normal", "unchanged", "small", "large", "lifted", "adjustment_reset", "rotation90", "rotation90_lifted", "rotation-90", "restored", "trimmed", "trimmed_surface", "untrimmed",
 		"depth_shader", "depth_warped", "depth_layer_fallback", "depth_return", "alpha_zero", "gap", "vr", "off"]:
 		video.subtitle_size = 0.5 if mode == "small" else (1.25 if mode == "large" else 1.0)
 		video.subtitle_flat_position = 0.5 if mode in ["lifted", "rotation90_lifted"] else 0.0
@@ -103,11 +111,19 @@ func _run() -> void:
 		video.material.set_shader_parameter("depth_enabled", mode == "depth_shader")
 		video.material.set_shader_parameter("stereo_sbs", mode == "depth_warped")
 		video.material.set_shader_parameter("source_size", Vector2(3840 if mode == "depth_warped" else 1920, 1080))
-		video.video_layer_shown = mode == "depth_layer_fallback"
+		video.video_layer_shown = mode in ["depth_layer_fallback", "trimmed_surface"]
 		video.panel.material_override = video._hole_material if video.video_layer_shown else video.material
 		if mode == "rotation90": video.set_screen_rotation(90)
 		if mode == "rotation-90": video.set_screen_rotation(-90)
 		if mode == "restored": video.set_screen_rotation(0)
+		if mode == "trimmed":
+			video.local_uri = "file:///bars.mkv"
+			video.black_bars.restore([0.0, 0.128, 0.0, 0.128])
+			video._apply_geometry()
+		if mode == "untrimmed":
+			video.black_bars.restore()
+			video._apply_geometry()
+			video.local_uri = ""
 		if mode == "gap": host.gap = true
 		if mode == "vr":
 			host.gap = false
@@ -147,6 +163,14 @@ func _run() -> void:
 			failures.append("PGS texture dimensions/render layer must be reported correctly")
 		if mode == "alpha_zero" and host.reads != 1:
 			failures.append("Unchanged/paused PGS crop must upload only once")
+	# Removing black bars shortens the screen, never the letters: drawn on the film and on their own surface.
+	for pair in [["trimmed", "normal"], ["trimmed_surface", "depth_layer_fallback"]]:
+		var mode: String = pair[0]
+		var shown := bounds(masks[mode], viewport.size.x)
+		var letters := bounds(masks[pair[1]], viewport.size.x)
+		if absi(shown.size.x - letters.size.x) > 1 or absi(shown.size.y - letters.size.y) > 1:
+			failures.append("Removing black bars must not flatten PGS (%s): %s, full picture %s" % [mode, shown.size, letters.size])
+	if masks.untrimmed != masks.normal: failures.append("The full picture must restore the original PGS pixels")
 	if counts.small >= counts.normal * 0.4 or counts.large <= counts.normal * 1.3:
 		failures.append("PGS size slider must change the actual rendered bitmap area")
 	if masks.adjustment_reset != masks.normal:

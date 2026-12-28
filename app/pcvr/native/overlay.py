@@ -14,6 +14,7 @@ import opening
 import fel_hook
 import insv_hook
 import picture_gl
+import surround_hook
 
 
 def patch(src, name, edits):
@@ -191,8 +192,6 @@ def main(src):
     opening.apply(src, patch)
     # The engine takes six channels as L C R Ls Rs LFE. FFmpeg hands them over as L R C LFE Ls Rs, so a
     # film's voices came from the right ear alone. More than two are folded down here, by name.
-    patch(src, "video_decoder.h", [("    SwrContext *swr_context = nullptr;",
-        "    SwrContext *swr_context = nullptr;\n    mutable std::atomic<int> heard_channels{ 0 };")])
     sound = (src / "video_decoder.cpp").read_text(encoding="utf-8")
     start = sound.index("AVFrame *VideoDecoder::_ensure_frame_audio_format(")
     end = sound.index("void VideoDecoder::seek(", start)
@@ -203,16 +202,11 @@ def main(src):
             return channels;
         default:
             return 2;
-    }""", """    // The engine asks once, when a film starts. It must hold when the sound changes on the way.
-    int count = heard_channels.load();
-    if (!count) {
-        count = audio_codec_context->ch_layout.nb_channels == 1 ? 1 : 2;
-        heard_channels.store(count);
-    }
-    return count;"""),
+    }""", """    // The engine asks once, when a film starts. It must hold when the sound changes on the way, and one
+    // channel placed in a scene reaches both ears differently.
+    return 2;"""),
         (sound[start:end], """AVFrame *VideoDecoder::_ensure_frame_audio_format(AVFrame *p_frame, AVSampleFormat p_target_audio_format) {
-    const AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO, stereo = AV_CHANNEL_LAYOUT_STEREO;
-    const AVChannelLayout &ears = get_audio_channel_count() == 1 ? mono : stereo;
+    const AVChannelLayout ears = AV_CHANNEL_LAYOUT_STEREO;
     // Uncompressed sound often does not name its channels. The converter names them for itself and
     // would then take every further packet for a change of input, which left such films silent.
     const int held = p_frame->ch_layout.nb_channels;
@@ -233,6 +227,12 @@ def main(src):
             sides[held] = 0.5;
             sides[held + 1] = -0.5;
             result = swr_set_matrix(swr_context, sides, held);
+            if (result < 0) break;
+        }
+        if (held == 1 && !swr_is_initialized(swr_context)) {
+            // As loud in either ear as the one channel is; the converter alone would take 3 dB off.
+            const double both[2] = { 1, 1 };
+            result = swr_set_matrix(swr_context, both, 1);
             if (result < 0) break;
         }
         AVFrame *out_frame = av_frame_alloc();
@@ -257,6 +257,7 @@ def main(src):
     insv_hook.apply(src, patch)
     fel_hook.apply(src, patch)
     picture_gl.apply(src, patch)
+    surround_hook.apply(src, patch)
 
 
 if __name__ == "__main__":

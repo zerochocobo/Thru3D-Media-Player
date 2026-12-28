@@ -34,6 +34,11 @@ const DETAIL_ORDER := -31 # above the picture they sharpen
 ## Pixels a part keeps back where the next one joins it. The compositor filters across a swapchain's edge
 ## into black, blended or not: a dark hairline on Quest 3. The picture beneath shows through this gap instead.
 const DETAIL_JOIN := 2.0
+## The same black where the two ends of a whole 360 picture of ours meet is a dark line straight behind the viewer. The
+## outermost pixels stay out and the rest closes the circle. Panoramas we stitch from a camera's own film go to the
+## decoder's surface drawn that much longer (Stitcher, insv_gpu.h), so their ends meet exactly. Any other film on that
+## surface keeps every pixel: it shows no black there (Quest 3) and would miss the columns, 7 of 7680.
+const WRAP_INSET := 2.0
 const PIP_ORDER := -29 # Three adjacent mask/video pairs: -29/-28, -27/-26, -25/-24.
 ## XR_FB_composition_layer_alpha_blend (values[27] bits 2 and 3): a mask layer beneath the video writes
 ## destination colour x (1 - m) and destination alpha m; the video above adds its colour x m.
@@ -443,6 +448,20 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 			_side_rejected_generation = generation
 	return _apply(values.size() / STRIDE, values, orders)
 
+## A picture that is on the layer in its parts alone, nothing beneath them: a fisheye photo, which the
+## decoded picture's own slot cannot show.
+func show_parts(surface: Node3D, origin: XROrigin3D, parts: Dictionary) -> bool:
+	detail = {}; detail_shown = false
+	if parts.is_empty() or not surface.cylinder_layer_compatible() or not window_mask.is_empty(): return false
+	var values := detail_layers(layer_values(surface, origin, PICTURE, Vector2(Vector2i(int(parts.across), int(parts.down)) * parts.part)), parts)
+	if values.is_empty() or values.size() / STRIDE > capacity(): return false
+	var orders := PackedInt32Array()
+	for i in values.size() / STRIDE: orders.append(DETAIL_ORDER)
+	_owner = surface
+	window_mask_applied = false
+	detail_shown = _apply(orders.size(), values, orders)
+	return detail_shown
+
 ## [values] (equirect layers over a picture of the parts' joint size) as one layer per part each eye sees.
 static func detail_layers(values: PackedFloat32Array, parts: Dictionary) -> PackedFloat32Array:
 	var part := Vector2(parts.part)
@@ -593,6 +612,8 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 	var shape := PackedFloat32Array()
 	var type := 0
 	var source_trim := Rect2(0, 0, 1, 1)
+	var whole_circle: bool = surface.geometry == Geometry.Geometry.EQUIRECT_360 and pano == Vector4(0, 0, 1, 1)
+	var overdrawn: bool = surface.has_method("insta360_recording") and surface.insta360_recording()
 	if surface.geometry == Geometry.Geometry.FLAT:
 		var size: Vector2 = surface._flat.size * Vector2(scale.x, scale.y) * (Vector2.ONE - 2.0 * inset)
 		if surface.has_method("layer_trim"):
@@ -672,6 +693,7 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		var eye_bounds := rect
 		var aligned := _aligned_layer(rect, shift, type, shape, pose, surface.geometry == Geometry.Geometry.EQUIRECT_360)
 		rect = aligned.rect
+		if whole_circle and rect.size.x > 256.0 and (source_kind == PICTURE or overdrawn): rect = rect.grow_individual(-WRAP_INSET, 0, -WRAP_INSET, 0)
 		var eye_pose: Transform3D = aligned.pose
 		if encoded_mirror.x != 0:
 			rect.position.x = eye_bounds.position.x + eye_bounds.end.x - rect.end.x

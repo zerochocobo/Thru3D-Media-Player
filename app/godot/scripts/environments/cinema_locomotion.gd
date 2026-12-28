@@ -36,7 +36,7 @@ var _design: Dictionary = {}
 var _walkable: Array[Dictionary] = []
 var _floor_hash: Dictionary = {}
 var _colliders: Array[AABB] = []
-# Chair colliders block bodies, not the teleport arc (it passes over seat backs).
+# Chairs and the low walls behind them block bodies, not the teleport arc: it passes over them.
 var _chair_colliders: Dictionary = {}
 var _collider_hash: Dictionary = {}
 var _nav_cache: Dictionary = {}
@@ -88,7 +88,8 @@ func configure(manifest: Dictionary) -> void:
 		var minimum := _vector(value.min)
 		var maximum := _vector(value.max)
 		if minimum.is_finite() and maximum.is_finite() and maximum.x > minimum.x and maximum.y > minimum.y and maximum.z > minimum.z:
-			if str(value.get("id", "")).begins_with("seat_"):
+			var id := str(value.get("id", ""))
+			if id.begins_with("seat_") or id.begins_with("row_wall_"):
 				_chair_colliders[_colliders.size()] = true
 			_add_collider(AABB(minimum, maximum - minimum))
 	seat_targets.configure(_seats, _design)

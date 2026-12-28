@@ -8,7 +8,8 @@ Normal playback expects:
 
 ```text
 external-model-assets/
-  rvm-mnn/rvm_lite.mnn  lightweight portrait model, New (test)
+  rvm-mnn/rvm_lite.mnn  lightweight portrait model, P320
+  rvm-mnn/rvm_lite256.mnn  lightweight portrait model, A256
   rvm-mnn/rvm.mnn       modified/distilled RVM, RGBA uint8-range input
   depth-mnn/depth_compat.mnn   ZipDepth video graph for GPU inference, 384×224 input
   depth-mnn/depth_cpu.mnn   the same network for CPU inference, 320×192 input

@@ -177,7 +177,7 @@ func load_saved() -> void:
 ## The different audio/subtitle timing stores share a field but not a filename.
 func _paged() -> bool:
 	return _page_enabled and _value_field() in ["mode", "video_picture", "tracks", "subtitle_layout", "timing",
-		"subtitle_encoding", "whisper", "listening", "narration", "chroma_key"]
+		"subtitle_encoding", "whisper", "listening", "narration", "chroma_key", "sound_field"]
 
 func _page_root() -> String:
 	return directory.path_join("pages").path_join(_bank_path(0).get_file().trim_suffix("_0.json"))

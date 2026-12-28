@@ -90,6 +90,7 @@ internal object MpvSourceNative {
     @JvmStatic external fun setAudio(handle: Long, trackId: Int, volume: Double, muted: Boolean): Boolean
     /** One serial covers both controls. Step -100..100 maps to a linear gain of 0.2..5. */
     @JvmStatic external fun setFileAudio(handle: Long, step: Int, enhanced: Boolean): Long
+    @JvmStatic external fun setSurround(handle: Long, place: String, folder: String): Long
     /** Independent temporary multiplier; never changes the selected track or saved volume. */
     @JvmStatic external fun setNarrationGain(handle: Long, gain: Double): Boolean
     /** 0 rejected; positive coalesced command serial. -1 auto, 0 off, actual subtitle id. */
@@ -119,7 +120,7 @@ internal object MpvSourceNative {
     @JvmStatic external fun setOrdered(handle: Long, enabled: Boolean)
     /** Direct mode: publish MediaCodec images; Profile 5 always retains converted SDR RGBA. */
     @JvmStatic external fun setDirect(handle: Long, enabled: Boolean)
-    /** Direct mode falls back to MPV's scaled RGBA for frames the output width cap would shrink (normal playback). */
+    /** Direct mode falls back to MPV's scaled RGBA for frames the output width cap would shrink (LayerAlphaPolicy.outputSize). */
     @JvmStatic external fun setDirectKeepsCap(handle: Long, enabled: Boolean)
     /** Re-render a retained paused frame; its original frame ID/PTS/epoch remain unchanged. */
     @JvmStatic external fun requestFrame(handle: Long)

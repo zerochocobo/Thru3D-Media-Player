@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include "draw_strips.h"
 #include "interp_glsl.h"
 #include "layer_copy.h"
 
@@ -104,12 +105,12 @@ struct Timed {
 
 /** What these draws change on Godot's context, put back afterwards (Godot keeps its own GL state cache). */
 struct Saved {
-    GLint draw = 0, read = 0, program = 0, array = 0, active = 0, viewport[4] = {}, textures[5] = {}, samplers[5] = {};
+    GLint draw = 0, read = 0, program = 0, array = 0, active = 0, viewport[4] = {}, scissor_box[4] = {}, textures[5] = {}, samplers[5] = {};
     GLboolean blend, scissor, depth, cull, stencil, dither, mask[4] = {};
     Saved() {
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
         glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &array);
-        glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_VIEWPORT, viewport); glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
         for (int i = 0; i < 5; ++i) {
             glActiveTexture(GL_TEXTURE0 + i);
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]); glGetIntegerv(GL_SAMPLER_BINDING, &samplers[i]);
@@ -132,6 +133,7 @@ struct Saved {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw)); glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read));
         glUseProgram(static_cast<GLuint>(program)); glBindVertexArray(static_cast<GLuint>(array));
         glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
         set(GL_BLEND, blend); set(GL_SCISSOR_TEST, scissor); set(GL_DEPTH_TEST, depth);
         set(GL_CULL_FACE, cull); set(GL_STENCIL_TEST, stencil); set(GL_DITHER, dither);
         glColorMask(mask[0], mask[1], mask[2], mask[3]);
@@ -305,6 +307,11 @@ void target(GLuint texture, int w, int h) {
     glViewport(0, 0, w, h);
 }
 
+/** Ends a submission, so the headset's compositor can run before the next one (draw_strips.h). Estimating a
+ * pair is the longest work here (Quest 3: 6 ms, against 2 for a 4K picture in between), each pass of it over
+ * a small texture: it goes in a few submissions by its stages, where the picture in between goes in strips. */
+void submit() { glFlush(); }
+
 GLuint luma_held(const Engine& e, jlong id) {
     for (const Luma& luma : e.lumas) if (luma.id == id) return luma.texture;
     return 0;
@@ -326,6 +333,7 @@ GLuint luma_of(Engine& e, jlong id, GLuint frame, int buffer_width, int buffer_h
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindTexture(e.frame_target(), 0);
     glBindTexture(GL_TEXTURE_2D, luma.texture); glGenerateMipmap(GL_TEXTURE_2D);
+    submit();
     return luma.texture;
 }
 
@@ -344,6 +352,7 @@ void estimate(Engine& e, Field& field, GLuint from, GLuint to) {
         glBindTexture(GL_TEXTURE_2D, level == e.top ? 0 : field.level[level + 1]);
         target(field.level[level], e.field_width[level], e.field_height[level]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (level <= 1) submit(); // the two finest share a grid and are most of the search; the rest go with the second
     }
     glUseProgram(e.refine_program);
     glUniform2f(glGetUniformLocation(e.refine_program, "size"), static_cast<float>(e.luma_width), static_cast<float>(e.luma_height));
@@ -368,6 +377,7 @@ void estimate(Engine& e, Field& field, GLuint from, GLuint to) {
     }
     field.result = field.work[source];
     glBindTexture(GL_TEXTURE_2D, field.result); glGenerateMipmap(GL_TEXTURE_2D);
+    submit();
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, 0);
@@ -447,7 +457,7 @@ bool between(Engine& e, GLuint first, GLuint second, const Pair* pair, float pha
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, pair ? pair->forward.result : 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(e.frame_target(), second);
     glActiveTexture(GL_TEXTURE0); glBindTexture(e.frame_target(), first);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_strips(e.width, e.height, 1); // about a sharpening pass's GPU time a pixel
     glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, 0);

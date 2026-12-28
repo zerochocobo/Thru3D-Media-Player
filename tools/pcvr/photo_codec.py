@@ -56,6 +56,8 @@ def cmake_text():
     text = swap(text, "${CMAKE_CURRENT_LIST_DIR}/../../third_party/image", IMAGE.as_posix())
     text = swap(text, "list(APPEND IMAGE_DAV1D_OPTIONS -Denable_asm=false)", "list(APPEND IMAGE_DAV1D_OPTIONS -Denable_asm=false -Db_vscrt=mt)")
     text = swap(text, "    find_package(JPEG REQUIRED)\n    find_package(ZLIB REQUIRED)\n", "")
+    # Rows of a large PNG are the headset's way to its own layers. Windows decodes the whole picture.
+    text = swap(text, "STATIC image_core.cpp photo_rows.cpp)", "STATIC image_core.cpp)")
     at = text.index("    add_executable(image_probe ")
     if text[at:].count("endif()") != 1:
         raise ValueError("Review the shared picture decoder targets")

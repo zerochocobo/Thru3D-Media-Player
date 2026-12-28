@@ -18,7 +18,7 @@ var root := "user://co_watch/files"
 var _known: Dictionary = {}
 var _known_path := "user://co_watch/hashes.json"
 var _used: Dictionary = {}
-## sha -> {task, out}: whole-file checks running on a worker
+## sha -> {task, out}: whole-file checks running on a worker; task is -1 once it was waited for
 var _finishing := {}
 
 
@@ -28,6 +28,18 @@ func _init(directory := "user://co_watch") -> void:
 	DirAccess.make_dir_recursive_absolute(root)
 	_known = _read_json(_known_path)
 	_used = _read_json(root.path_join("index.json"))
+
+
+## The engine crashes on quitting when a task was never waited for, and one still reading would keep
+## its file from being moved: a check still running when the room is left is told to stop.
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE:
+		return
+	for job: Dictionary in _finishing.values():
+		job.out.stop = true
+	for job: Dictionary in _finishing.values():
+		if job.task >= 0:
+			WorkerThreadPool.wait_for_task_completion(job.task)
 
 
 static func _read_json(path: String) -> Dictionary:
@@ -177,22 +189,23 @@ func finish(sha: String, bytes: int) -> void:
 	if _finishing.has(sha) or has(sha):
 		return
 	var part := path_of(sha) + ".part"
-	var out := {"ok": false}
-	var task := WorkerThreadPool.add_task(func() -> void: out.ok = _whole_matches(part, sha, bytes))
-	_finishing[sha] = {"task": task, "out": out}
+	var out := {"ok": false, "stop": false}
+	_finishing[sha] = {"task": WorkerThreadPool.add_task(_check_whole.bind(part, sha, bytes, out)), "out": out}
 
 
-static func _whole_matches(part: String, sha: String, bytes: int) -> bool:
+static func _check_whole(part: String, sha: String, bytes: int, out: Dictionary) -> void:
 	var file := FileAccess.open(part, FileAccess.READ)
 	if file == null:
-		return false
+		return
 	var whole := HashingContext.new()
 	whole.start(HashingContext.HASH_SHA256)
 	while file.get_position() < file.get_length():
+		if out.stop:
+			return
 		whole.update(file.get_buffer(PIECE))
 	var length := file.get_length()
 	file.close()
-	return length == bytes and whole.finish().hex_encode() == sha
+	out.ok = length == bytes and whole.finish().hex_encode() == sha
 
 
 ## Whether whole-file checks are still running.
@@ -205,11 +218,12 @@ func settle() -> Array[String]:
 	var failed: Array[String] = []
 	for sha: String in _finishing.keys():
 		var job: Dictionary = _finishing[sha]
-		if not WorkerThreadPool.is_task_completed(job.task):
-			continue
-		if not job.get("waited", false):
+		# The pool forgets a task once it was waited for: asked again, it would never be completed.
+		if job.task >= 0:
+			if not WorkerThreadPool.is_task_completed(job.task):
+				continue
 			WorkerThreadPool.wait_for_task_completion(job.task)
-			job.waited = true
+			job.task = -1
 		if not job.out.ok:
 			_finishing.erase(sha)
 			# Every piece checked out, so only a disk fault gets here: start the file over.

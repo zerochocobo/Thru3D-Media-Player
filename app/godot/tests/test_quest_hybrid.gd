@@ -28,6 +28,7 @@ class Video extends RefCounted:
 	class Media extends RefCounted:
 		var session_id := 7
 		var frame_counter := 40
+		var format := {}
 		var playback := {"details": {"audio_track_id": "2", "audio_tracks": [{"id": 1.0}, {"id": 2.0, "external": false}]}}
 	class Clock extends RefCounted:
 		var duration_ms := 90000
@@ -79,6 +80,11 @@ class Video extends RefCounted:
 	func set_depth_strength(value: float) -> bool: depth_strength = value; log.append(["strength", value]); return true
 	func _remember_mode() -> void: log.append("remembered")
 	var frame_sequential := false
+	var insta360 := false
+	func insta360_recording() -> bool: return insta360
+	var spatial := false
+	func is_spatial_video() -> bool: return spatial
+	var _multiview_uri := ""
 	var layout := 0
 	var swap_eyes := false
 	var requested_play := true
@@ -221,7 +227,9 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	video.swap_eyes = true
 	check(hybrid.playing_film().layout == 0, "exchanged eyes start flat")
 	check(hybrid.playing_film().packed == 2, "a window with one eye still knows how they are packed")
-	video.swap_eyes = false; video.layout = 0
+	video.swap_eyes = false
+	check_pairs_sent(video, hybrid)
+	video.layout = 0
 	video.media.frame_counter = 0; video.control.at = 0; video._open_start_ms = 4000
 	check(hybrid.playing_film().position_ms == 4000, "still opening: where it opens")
 	video.media.frame_counter = 40; video.control.at = 61250
@@ -234,7 +242,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 		check(hybrid.playing_film().uri == uri, "a network film goes along %s" % uri)
 		video.local_uri = here
 	for change in [["local_uri", "webvideo://capture/1"], ["local_uri", "https://a/b.mp4"], ["local_uri", "usb://1/a.mp4"], ["local_uri", "cloud://hidden115-1/a.mp4"], ["_web_handoff", true],
-		["local_uri", "file:///sdcard/a.ISO"], ["_layout_basename", "a.iso"], ["cast_token", 3], ["frame_sequential", true]]:
+		["local_uri", "file:///sdcard/a.ISO"], ["_layout_basename", "a.iso"], ["cast_token", 3], ["insta360", true]]:
 		var before = video.get(change[0])
 		video.set(change[0], change[1])
 		bar.refresh_session_controls()
@@ -247,6 +255,31 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	check(has(bar, bar.SWITCH_QUEST_MODE), "switch back with an ordinary film")
 	check_head_led(host, hybrid, bridge)
 	bar.quest_hybrid = null
+
+## Two views joined while decoding: the window must not cut the picture of one view in two.
+func check_pairs_sent(video: Video, hybrid: Node) -> void:
+	video.layout = 1
+	var plain: Dictionary = hybrid.playing_film()
+	check(not plain.paired and not plain.sequential and not plain.swapped, "a side-by-side file is no decoder's pair")
+	video.media.format = {"stereo_mode": "sbs2l"}
+	check(not hybrid.playing_film().paired, "nor is one whose container says so")
+	video.media.format = {"stereo_mode": "sbsl"}
+	check(hybrid.playing_film().paired and hybrid.playing_film().layout == 1, "MVC")
+	video.media.format = {}
+	video.spatial = true
+	check(hybrid.playing_film().paired, "spatial video")
+	video.swap_eyes = true
+	check(hybrid.playing_film().paired and hybrid.playing_film().layout == 0, "with exchanged eyes flat")
+	video.swap_eyes = false; video.spatial = false
+	video._multiview_uri = video.local_uri
+	check(hybrid.playing_film().paired, "both views from the headset's decoder")
+	video._multiview_uri = ""
+	video.frame_sequential = true
+	for swap in [false, true]:
+		video.swap_eyes = swap
+		var film: Dictionary = hybrid.playing_film()
+		check(film.paired and film.sequential and film.layout == 1 and film.swapped == swap, "alternating frames keep their eyes, exchanged: %s" % swap)
+	video.frame_sequential = false; video.swap_eyes = false
 
 func check_subtitles_sent(video: Video, hybrid: Node) -> void:
 	var tracks := [{"id": 1.0, "external": false}, {"id": 2.0, "external": true, "title": "a.srt", "source_file": "a.srt", "encoding": "Big5"},

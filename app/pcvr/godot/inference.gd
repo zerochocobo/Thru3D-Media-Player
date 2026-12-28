@@ -1,7 +1,7 @@
 extends RefCounted
 ## One request at a time per worker, and for films a second one that is already on its way. The render thread
 ## never waits for a model run.
-const MODES := ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
+const MODES := ["p512","matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
 	"sense-en","sense-zh","sense-ja","sense-ko","sense-yue","thumbnail","picture","clip","moss"]
 var task: Thread
 var child := {}
@@ -78,7 +78,7 @@ func stop() -> void:
 	mode = ""
 
 func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind := false) -> bool:
-	if (full() if behind else busy()) or wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
+	if (full() if behind else busy()) or wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"p512":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
 	var request_cpu := _policy()
 	if not keeps(wanted) or mode.is_empty():
 		stop()
@@ -142,7 +142,7 @@ static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> 
 func _timeout_ms() -> int:
 	if mode=="clip": return 1800000
 	if film or mode in ["moss","photo-quality","panorama"]: return 60000
-	if mode in ["depth","matte","rvm","photo-fast","photo-matte"] and not verified: return 150000 if patient else 45000
+	if mode in ["depth","matte","p512","rvm","photo-fast","photo-matte"] and not verified: return 150000 if patient else 45000
 	return 15000
 
 func poll() -> Dictionary:
@@ -163,7 +163,7 @@ func poll() -> Dictionary:
 		_following = {}
 	if reply.is_empty():
 		_close()
-		var fall: bool = mode in ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"] and not cpu
+		var fall: bool = mode in ["matte","p512","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"] and not cpu
 		if fall: cpu = true
 		if asked!=epoch: return {}
 		return {"retry":true} if fall else {"error":true}

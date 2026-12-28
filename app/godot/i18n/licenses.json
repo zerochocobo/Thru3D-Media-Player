@@ -170,6 +170,15 @@
     ]
   },
   {
+    "id": "resonance-audio-ears",
+    "name": "SADIE HRTF database (headphone surround)",
+    "license": "Apache-2.0",
+    "credit": "Google Inc., Resonance Audio · Apache-2.0",
+    "assets": [
+      "player-licenses/resonance-audio-ears.txt"
+    ]
+  },
+  {
     "id": "media3",
     "name": "AndroidX Media3 1.11.1",
     "license": "Apache-2.0",

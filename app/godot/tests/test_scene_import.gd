@@ -6,6 +6,7 @@ const Surface := preload("res://scripts/scene_import/scene_surface.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const SkyLoader := preload("res://scripts/scene_import/scene_import_sky.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
+const SceneData := preload("res://scripts/scene_import/scene_mesh_data.gd")
 var checks: Array[Dictionary] = []
 var failures: Array[String] = []
 var output := ProjectSettings.globalize_path("res://../../build/output/scene-import")
@@ -216,18 +217,18 @@ func _run() -> void:
 	var tight := Budget.limits(Budget.LOW).duplicate()
 	tight.triangles = 9000
 	var culled := loader.load_scene(marked, Budget.LOW, {"use_cache": false, "limits": tight})
-	_check(culled.has("root") and culled.info.actions.meshes_culled > 0 and culled.info.stats.triangles <= 9000,
-		"Over-budget scene loses far geometry until it fits (%d culled)" % culled.get("info", {}).get("actions", {}).get("meshes_culled", -1))
+	_check(culled.has("root") and culled.info.actions.meshes_culled == 0 and culled.info.stats.triangles <= 9000 and culled.info.over_budget.is_empty(),
+		"Over-budget scene is thinned until it fits (%d triangles)" % culled.get("info", {}).get("stats", {}).get("triangles", -1))
 	if culled.has("root"):
-		_check(culled.root.find_child("Tower0", true, false) != null and culled.root.find_child("Tower5", true, false) == null,
-			"Culling removes the farthest objects first")
+		_check(culled.info.stats.meshes == 8 and culled.root.find_child("Tower0", true, false) != null and culled.root.find_child("Tower5", true, false) != null,
+			"with nothing left out, near or far")
 		culled.root.free()
 	var tiny := Budget.limits(Budget.LOW).duplicate()
 	tiny.triangles = 10
 	tiny.texture_bytes = 3 * 1024 * 1024
 	var crowded := loader.load_scene(marked, Budget.LOW, {"use_cache": false, "limits": tiny})
-	_check(crowded.has("root") and crowded.info.stats.meshes == 1 and crowded.info.over_budget.has("triangles"),
-		"A scene that cannot fit keeps its nearest object and is reported over budget")
+	_check(crowded.has("root") and crowded.info.stats.triangles <= 10 * Budget.BEARABLE and crowded.info.actions.meshes_culled > 0 and crowded.info.over_budget.has("triangles")
+		and crowded.root.find_child("Tower5", true, false) == null, "A scene far past what can be drawn keeps what is nearest and is reported over budget")
 	_check(crowded.has("root") and crowded.info.stats.largest_texture < 1024 and crowded.info.actions.texture_size < 1024,
 		"Textures step down further when their total is over budget (edge %d)" % crowded.get("info", {}).get("actions", {}).get("texture_size", -1))
 	if crowded.has("root"): crowded.root.free()
@@ -426,16 +427,16 @@ Connections:  {
 	shelf.load_catalog()
 	var kept: Variant = shelf.entry("abc123")
 	_check(kept is Transform3D and (kept as Transform3D).is_equal_approx(stood), "The entry point comes back with the catalog (%s)" % kept)
-	_check(is_equal_approx(shelf.size("abc123"), 1.0) and shelf.set_size("abc123", 99.0) and is_equal_approx(shelf.size("abc123"), shelf.SIZE_RANGE.y) and not shelf.set_size("missing", 0.5), "A scene is shown at its own size until the viewer changes it, within limits")
+	_check(is_equal_approx(shelf.size("abc123"), 1.0) and shelf.set_size("abc123", 999.0) and is_equal_approx(shelf.size("abc123"), shelf.SIZE_RANGE.y) and not shelf.set_size("missing", 0.5), "A scene is shown at its own size until the viewer changes it, within limits")
 	_check(shelf.set_size("abc123", 0.5), "A size is saved for a scene")
 	shelf.load_catalog()
 	_check(is_equal_approx(shelf.size("abc123"), 0.5) and shelf.entry("abc123") is Transform3D, "and comes back with the catalog, beside its entry point")
 	# The coarse stop it was set from comes back with it, even where another stop is nearer.
-	_check(shelf.set_size("abc123", 4.0, 5) and shelf.size_stop("abc123") == 5 and is_equal_approx(shelf.size_fine("abc123"), 2.0), "A size keeps the coarse stop it was set from")
+	_check(shelf.set_size("abc123", 4.0, 6) and shelf.size_stop("abc123") == 6 and is_equal_approx(shelf.size_fine("abc123"), 2.0), "A size keeps the coarse stop it was set from")
 	shelf.load_catalog()
-	_check(shelf.size_stop("abc123") == 5 and is_equal_approx(shelf.size("abc123"), 4.0), "and the stop comes back with the catalog")
-	_check(shelf.set_size("abc123", 0.25) and shelf.size_stop("abc123") == 2 and is_equal_approx(shelf.size_fine("abc123"), 1.25), "A size from before the stops sits on the nearest one (1/5 · 125%)")
-	_check(shelf.set_size("abc123", 0.01) and is_equal_approx(shelf.size("abc123"), shelf.SIZE_RANGE.x) and shelf.size_stop("abc123") == 0, "1/20 at 50% is the smallest")
+	_check(shelf.size_stop("abc123") == 6 and is_equal_approx(shelf.size("abc123"), 4.0), "and the stop comes back with the catalog")
+	_check(shelf.set_size("abc123", 0.25) and shelf.size_stop("abc123") == 3 and is_equal_approx(shelf.size_fine("abc123"), 1.25), "A size from before the stops sits on the nearest one (1/5 · 125%)")
+	_check(shelf.set_size("abc123", 0.001) and is_equal_approx(shelf.size("abc123"), shelf.SIZE_RANGE.x) and shelf.size_stop("abc123") == 0, "1/100 at 50% is the smallest")
 	_check(shelf.set_size("abc123", 1.0) and not shelf.entries["abc123"].has("size") and not shelf.entries["abc123"].has("size_stop"), "Its own size is not written down")
 	var moved := Node3D.new()
 	get_root().add_child(moved)
@@ -477,7 +478,7 @@ Connections:  {
 	probe_jobs = Layout.probe_jobs(small_room, probe_eye, Basis.IDENTITY, 8.3)
 	free_room = Layout.free_ahead(probe_jobs, probe_eye, Basis.IDENTITY, 8.3)
 	_check(probe_jobs.size() == 2 and absf(free_room - 2.45) < 0.02, "One thing in the way does not pull the screen up to the face (%.2f)" % free_room)
-	_check(Layout._faces(probe_jobs[0].mesh).size() == 36, "A box gives its twelve triangles")
+	_check(SceneData.faces(probe_jobs[0].mesh).size() == 36, "A box gives its twelve triangles")
 	small_room.free()
 
 	loader.finished.connect(_threaded)

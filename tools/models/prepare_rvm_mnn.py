@@ -151,6 +151,10 @@ def install():
     lite = json.loads(LITE_MANIFEST.read_text(encoding='utf-8'))
     if sha(ROOT / lite['file']) != lite['sha256'] or sha(ROOT / lite['mnn']) != lite['mnn_sha256']:
         raise SystemExit('Single-frame matting model differs from models/manifest/matte_lite.json')
+    small = lite['width256']
+    if sha(ROOT / small['file']) != small['sha256'] or sha(ROOT / small['mnn']) != small['mnn_sha256']:
+        raise SystemExit('A256 model differs from models/manifest/matte_lite.json')
+    (ASSETS / 'rvm_lite256.mnn').write_bytes((ROOT / small['mnn']).read_bytes())
     (ASSETS / 'rvm_lite.mnn').write_bytes((ROOT / lite['mnn']).read_bytes())
     print(f'Installed MNN RVM model {manifest["mnn_sha256"][:12]} -> {ASSETS}')
 

@@ -60,13 +60,16 @@ static func materials(items: Array[Dictionary]) -> Array[Material]:
 
 static func textures(items: Array[Dictionary]) -> Array[Texture2D]:
 	var seen := {}
+	# What a shader has to be given is the renderer's to say: asked once for each.
+	var given := {}
 	for material in materials(items):
 		if material is BaseMaterial3D:
 			for slot in BaseMaterial3D.TEXTURE_MAX:
 				var texture: Texture2D = material.get_texture(slot)
 				if texture: seen[texture] = true
 		elif material is ShaderMaterial and material.shader:
-			for uniform in material.shader.get_shader_uniform_list():
+			if not given.has(material.shader): given[material.shader] = material.shader.get_shader_uniform_list()
+			for uniform in given[material.shader]:
 				var value: Variant = material.get_shader_parameter(uniform.name)
 				if value is Texture2D: seen[value] = true
 	var list: Array[Texture2D] = []

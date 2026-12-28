@@ -7,29 +7,29 @@ const Halls := preload("res://scripts/environments/cinema_halls.gd")
 # exports. test_cinema_acoustics checks all three against their shipped meshes.
 const GRILLES := {
 	Halls.GRAND: [
-		["side_L1", Vector3(-16.31561, 7.34304, 7.03011), Vector3(9.9, 2.658402, 7.5)],
-		["side_L2", Vector3(-16.31532, 9.62662, 12.37401), Vector3(9.9, 4.966004, 12.9)],
-		["side_L3", Vector3(-16.31505, 11.91019, 17.71791), Vector3(9.9, 7.273606, 18.3)],
-		["side_L4", Vector3(-16.31477, 14.19377, 23.06181), Vector3(9.9, 9.581209, 23.7)],
-		["side_L5", Vector3(-16.31723, 16.28781, 28.40564), Vector3(9.9, 11.888811, 29.1)],
-		["rear_L", Vector3(-6.3, 14.88462, 31.82861), Vector3(-6.3, 1.889201, 5.7)]
+		["side_L1", Vector3(-16.32374, 10.22063, 7.02461), Vector3(9.9, 5.87, 7.2)],
+		["side_L2", Vector3(-16.32353, 13.04097, 12.36849), Vector3(9.9, 8.72, 12.6)],
+		["side_L3", Vector3(-16.32333, 15.86132, 17.71237), Vector3(9.9, 11.57, 18)],
+		["side_L4", Vector3(-16.32313, 18.68167, 23.05625), Vector3(9.9, 14.42, 23.4)],
+		["side_L5", Vector3(-16.32914, 21.08158, 28.40004), Vector3(9.9, 17.27, 28.8)],
+		["rear_L", Vector3(-6.3, 20.21035, 31.81328), Vector3(-6.3, 4.92, 5.4)]
 	],
 	Halls.SCOPE: [
-		["side_L1", Vector3(-9.94331, 3.62476, 5.8), Vector3(6.3, 1.66, 5.8)],
-		["side_L2", Vector3(-9.94331, 4.70476, 9.4), Vector3(6.3, 2.74, 9.4)],
-		["side_L3", Vector3(-9.94331, 5.78476, 13.0), Vector3(6.3, 3.82, 13.0)],
-		["side_L4", Vector3(-9.94331, 6.86476, 16.6), Vector3(6.3, 4.9, 16.6)],
-		["rear_L", Vector3(-5.4, 7.26736, 20.79799), Vector3(-5.4, 1.66, 5.8)],
-		["top_L1", Vector3(-3.77198, 9.62447, 5.8), Vector3(-1.755, 1.66, 5.8)],
-		["top_L2", Vector3(-3.73572, 9.60538, 11.2), Vector3(-1.755, 3.28, 11.2)],
-		["top_L3", Vector3(-3.67383, 9.57855, 16.6), Vector3(-1.755, 4.9, 16.6)]
+		["side_L1", Vector3(-9.94331, 3.65476, 5.5), Vector3(6.3, 1.69, 5.5)],
+		["side_L2", Vector3(-9.94331, 5.17476, 9.1), Vector3(6.3, 3.21, 9.1)],
+		["side_L3", Vector3(-9.94331, 6.69476, 12.7), Vector3(6.3, 4.73, 12.7)],
+		["side_L4", Vector3(-9.94331, 8.21476, 16.3), Vector3(6.3, 6.25, 16.3)],
+		["rear_L", Vector3(-5.4, 8.77819, 20.77578), Vector3(-5.4, 1.69, 5.5)],
+		["top_L1", Vector3(-3.77145, 9.62417, 5.5), Vector3(-1.755, 1.69, 5.5)],
+		["top_L2", Vector3(-3.71374, 9.59509, 10.9), Vector3(-1.755, 3.97, 10.9)],
+		["top_L3", Vector3(-3.57817, 9.54785, 16.3), Vector3(-1.755, 6.25, 16.3)]
 	],
 	Halls.STUDIO: [
-		["side_L1", Vector3(-5.06705, 3.12868, 3.3), Vector3(2.7, 1.66, 3.3)],
-		["side_L2", Vector3(-5.06705, 4.20868, 6.9), Vector3(2.7, 2.74, 6.9)],
-		["rear_L", Vector3(-2.7, 4.66948, 11.09473), Vector3(-2.7, 1.66, 3.3)],
-		["top_L1", Vector3(-2.01528, 5.62072, 3.3), Vector3(-.9675, 1.66, 3.3)],
-		["top_L2", Vector3(-1.92070, 5.57736, 8.7), Vector3(-.9675, 3.28, 8.7)]
+		["side_L1", Vector3(-5.09213, 3.16342, 3), Vector3(2.7, 1.69, 3)],
+		["side_L2", Vector3(-5.09213, 4.68342, 6.6), Vector3(2.7, 3.21, 6.6)],
+		["rear_L", Vector3(-2.7, 5.34298, 11.13448), Vector3(-2.7, 1.69, 3)],
+		["top_L1", Vector3(-2.02346, 5.65488, 3), Vector3(-0.9675, 1.69, 3)],
+		["top_L2", Vector3(-1.86733, 5.61366, 8.4), Vector3(-0.9675, 3.97, 8.4)]
 	],
 	Halls.VHS: [
 		["tv_L", Vector3(-.603, 1.165, .010), Vector3(0, 1.12, 1.95)]
@@ -38,9 +38,9 @@ const GRILLES := {
 
 # Reference ear position, screen centre and width. No manifest I/O or model load.
 const ROOMS := {
-	Halls.GRAND: ["I12", Vector3(0, 8.042807, 20.1), Vector3(0, 11.888811, -4), 32.0],
-	Halls.SCOPE: ["E08", Vector3(0, 3.82, 13.0), Vector3(0, 4.36, -4), 18.0],
-	Halls.STUDIO: ["C04", Vector3(0, 2.74, 6.9), Vector3(0, 2.74, -4), 8.0],
+	Halls.GRAND: ["I12", Vector3(0, 12.52, 19.8), Vector3(0, 11.88881, -4), 32.0],
+	Halls.SCOPE: ["E08", Vector3(0, 4.73, 12.7), Vector3(0, 4.36, -4), 18.0],
+	Halls.STUDIO: ["C04", Vector3(0, 3.21, 6.6), Vector3(0, 2.74, -4), 8.0],
 	Halls.VHS: ["A01", Vector3(0, 1.12, 1.95), Vector3.ZERO, 0.0]
 }
 

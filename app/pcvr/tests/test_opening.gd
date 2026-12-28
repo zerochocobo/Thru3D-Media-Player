@@ -245,9 +245,12 @@ func run() -> void:
 	for piece in {"cut.mp4":film.slice(0,film.size()*2/3),"noise.mp4":Crypto.new().generate_random_bytes(20000),"empty.mkv":PackedByteArray()}:
 		var bytes: PackedByteArray = {"cut.mp4":film.slice(0,film.size()*2/3),"noise.mp4":Crypto.new().generate_random_bytes(20000),"empty.mkv":PackedByteArray()}[piece]
 		FileAccess.open(folder.path_join(piece),FileAccess.WRITE).store_buffer(bytes)
+	var zeros := PackedByteArray()
+	zeros.resize(200000)
+	FileAccess.open(folder.path_join("zeros.mp4"),FileAccess.WRITE).store_buffer(zeros)
 	var opener := preload("res://pcvr/film_opener.gd").new()
 	var results := {}
-	for piece in ["cut.mp4","noise.mp4","empty.mkv","none.mp4"]:
+	for piece in ["cut.mp4","noise.mp4","zeros.mp4","empty.mkv","none.mp4"]:
 		var done := [false]
 		opener.open(folder.path_join(piece),ClassDB.instantiate("VideoStreamFFmpeg"),-1,func(stream): done[0] = true; results[piece] = "opened" if stream else Failure.report(opener.facts,"file").reason)
 		while not done[0]: await process_frame
@@ -255,6 +258,7 @@ func run() -> void:
 	while not results.has("sound"): await process_frame
 	print("PCVR_OPENING files ",results)
 	check(results["noise.mp4"]=="unknown_format" and results["none.mp4"]=="not_found" and results.sound=="nothing_to_play","Files that are no film")
+	check(results["zeros.mp4"]=="media_blank","A copy that kept the size and not the data")
 	var index_first: bool = film.slice(0,2000).get_string_from_ascii().contains("moov") # a cut copy may still play its first part
 	check(results["cut.mp4"] in (["opened","media_incomplete"] if index_first else ["media_incomplete"]),"A file that was not copied to the end")
 	# Only the last request counts, and closing waits for what is still being read.

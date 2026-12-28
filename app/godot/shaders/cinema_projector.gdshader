@@ -45,8 +45,8 @@ void vertex() {
 vec3 glass_color() {
 	float r2 = dot(offset_m, offset_m);
 	float pupil = 1.0 - smoothstep(0.0008, 0.0060, r2);
-	// Smoked glass, with a blue-grey reflection in the unlit lens.
-	vec3 glass = vec3(0.085, 0.115, 0.155) * (1.0 + offset_m.y);
+	// Dark coated glass: seen from the hall a booth at rest is nearly black.
+	vec3 glass = vec3(0.052, 0.054, 0.058) * (1.0 + offset_m.y);
 	glass *= 1.0 - 0.65 * pupil;
 	// Bound the bloom to the port, leaving the inspection window dark.
 	float halo = (1.0 - smoothstep(0.0, 0.075, r2)) / (1.0 + 110.0 * r2);

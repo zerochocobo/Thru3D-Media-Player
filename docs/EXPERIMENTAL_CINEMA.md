@@ -12,7 +12,7 @@ Movement uses the current in-app controller bindings and `cinema_locomotion.gd`,
 
 ## Prepare complete scene resources
 
-Generated GLBs, baked textures, authoring .blend files and raw/derived scan images are excluded from public Git. Source blueprints, material shaders, authoring scripts and source/hash metadata are included. Normal Debug/Release packaging requires the complete locally prepared scene and `Assert-CinemaPackaged.ps1` fails if navigation, scene, both light states, ten mobile textures or runtime shaders/scripts are missing. The public build does not silently disable the feature to bypass that check.
+Generated GLBs, baked textures, authoring .blend files and raw/derived scan images are excluded from public Git. Source blueprints, material shaders, authoring scripts and source/hash metadata are included. Normal Debug/Release packaging requires the complete locally prepared scene and `Assert-CinemaPackaged.ps1` fails if navigation, scene, both light states, eleven mobile textures or runtime shaders/scripts are missing. The public build does not silently disable the feature to bypass that check.
 
 Obtain the CC0 ambientCG sets named by `tools/cinema/textures/textures.json` and `tools/cinema/sample/textures/sources.json`. The latter also pins raw Color/Displacement/Roughness inputs. Place each original JPG set under `tmp/textures/raw/<asset-id>/`; original downloads remain external. With NumPy/Pillow and Blender 5.2:
 

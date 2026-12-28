@@ -135,7 +135,7 @@ class EmbyUnusualItemsTest {
                         val detail = client.detail("clip")
                         assertEquals("$index", "clip", detail.getString("id")); assertFalse(detail.has("parts"))
                         // Nothing says whether other files belong to it, so deleting stays unavailable.
-                        assertFalse(detail.has("delete_plan")); assertTrue(detail.getBoolean("delete_scope_unverified"))
+                        assertFalse(detail.has("delete_plan")); assertEquals("parts", detail.getString("delete_refused"))
                         assertEquals(1, asked.count { it.endsWith("/AdditionalParts") })
                         assertTrue(asked.none { it.endsWith("/DeleteInfo") })
                         assertEquals("/Videos/clip/stream", client.stream("clip").url.path)
