@@ -7,7 +7,7 @@ if (-not $VerifyOnly -and -not $FromDirectory) { throw 'Pass -FromDirectory with
 $sourceRoot = if ($VerifyOnly) { $assetRoot } else { (Resolve-Path -LiteralPath $FromDirectory).Path }
 # Verify the complete input before copying any file. The catalog is committed metadata.
 foreach ($asset in $catalog.assets) {
-    if ($asset.path -notmatch '^(rvm-mnn/(rvm|rvm_lite|rvm_lite256)\.mnn|depth-mnn/(depth_compat|depth_cpu|photo_depth|photo_fast|pano_depth|pano_depth_vulkan)\.mnn)$') { throw 'Unexpected model asset path.' }
+    if ($asset.path -notmatch '^(rvm-mnn/(rvm|rvm_lite|rvm_lite256)\.mnn|depth-mnn/(thru3d_depth|thru3d_depth_cpu|depth_compat|depth_cpu|photo_depth|photo_fast|pano_depth|pano_depth_vulkan)\.mnn)$') { throw 'Unexpected model asset path.' }
     $source = Join-Path $sourceRoot $asset.path
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing model: $($asset.path). See docs/MODELS.md." }
     if ((Get-Item -LiteralPath $source).Length -ne $asset.bytes -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.sha256) {
@@ -15,6 +15,12 @@ foreach ($asset in $catalog.assets) {
     }
 }
 if ($VerifyOnly) {
+    foreach ($variant in @('thru3d', 'thru3d_cpu')) {
+        $graph = if ($variant -eq 'thru3d') { 'thru3d_depth' } else { 'thru3d_depth_cpu' }
+        $metadata = Get-Content -LiteralPath (Join-Path $assetRoot "depth-mnn/$($variant)_manifest.json") -Raw | ConvertFrom-Json
+        $expected = @($catalog.assets | Where-Object { $_.path -eq "depth-mnn/$graph.mnn" })
+        if ($expected.Count -ne 1 -or $metadata.mnn_sha256 -ne $expected[0].sha256) { throw 'Thru3D depth manifest mismatch.' }
+    }
     $header = Join-Path $workspace 'build/rvm/include/rvm_profiles.generated.h'
     $contract = Join-Path $workspace 'models/contracts/rvm_profiles.generated.h'
     if (-not (Test-Path -LiteralPath $header) -or (Get-FileHash -LiteralPath $header).Hash -ne (Get-FileHash -LiteralPath $contract).Hash) {
@@ -53,6 +59,8 @@ $catalog.manifests.'photo-fast-mnn' | ConvertTo-Json -Depth 20 | Set-Content -Li
 $catalog.manifests.'pano-depth-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/pano_manifest.json') -Encoding utf8
 $catalog.manifests.'pano-depth-vulkan-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/pano_vulkan_manifest.json') -Encoding utf8
 $catalog.manifests.'depth-compat-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/compat_manifest.json') -Encoding utf8
+$catalog.manifests.'thru3d-depth-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/thru3d_manifest.json') -Encoding utf8
+$catalog.manifests.'thru3d-depth-cpu-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/thru3d_cpu_manifest.json') -Encoding utf8
 $catalog.manifests.'depth-cpu-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/cpu_manifest.json') -Encoding utf8
 $rvmLicense = Join-Path $workspace 'models/licenses/RVM_GPL-3.0.txt'
 $rvmRoot = Join-Path $assetRoot 'rvm'

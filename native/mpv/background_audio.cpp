@@ -9,6 +9,7 @@
 #include "playback_proxy_jni.h"
 #include "audio_output_policy.h"
 #include "headphone_surround.h"
+#include "room_output.h"
 #include <chrono>
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
@@ -35,9 +36,13 @@ struct Audio {
     // On the worker that owns the player, each time it asks how the song is doing.
     void update_surround() {
         if (surround_asked) { surround_asked = false; surround.request(surround_place, ears_folder, 0); }
-        surround.update(decoded_layout, decoded_rate, now_ms(), playing);
+        surround.update(decoded_layout, decoded_rate, now_ms(), playing && room);
     }
-    ~Audio() { quest::live::source_closing(capture_owner); if (core) mpv_terminate_destroy(core); quest::live::source_close(capture_owner); }
+    ~Audio() {
+        quest::live::source_closing(capture_owner); if (core) mpv_terminate_destroy(core);
+        quest::audio::RoomOutputs::close(capture_owner); quest::live::source_close(capture_owner);
+    }
+    std::shared_ptr<quest::audio::Stage> room;
 };
 void check(int value) { if (value < 0) throw std::runtime_error("Audio decoder unavailable"); }
 double number(mpv_handle* core, const char* key, double fallback = 0) {
@@ -93,11 +98,12 @@ void update_format(Audio& audio) {
         audio.loaded = true;
     }
     if (audio.ended && !audio.format_fields.empty() && !failure) return;
+    const bool in_room = audio.room && audio.room->state().renders; // It takes every channel and leaves two for the ears.
     audio.format_fields = ",\"codec\":" + quest::json_quote(codec) +
-        ",\"channels\":" + quest::json_quote(output.layout) + // existing probe and diagnostics
+        ",\"channels\":" + quest::json_quote(in_room ? "stereo" : output.layout) + // existing probe and diagnostics
         ",\"sample_rate\":" + std::to_string(source.rate) +
-        ",\"input_channels\":" + std::to_string(source.count) +
-        ",\"output_channels\":" + std::to_string(output.count) +
+        ",\"input_channels\":" + std::to_string(decoded && decoded->field() ? decoded->channels : source.count) +
+        ",\"output_channels\":" + std::to_string(in_room ? 2 : output.count) +
         ",\"input_layout\":" + quest::json_quote(input) +
         ",\"layout_status\":" + quest::json_quote(decoded ? decoded->status : "") +
         ",\"audio_failure\":" + audio.layouts.failure_json(id);
@@ -130,6 +136,10 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jcla
         check(mpv_request_log_messages(audio->core, "info"));
         check(mpv_initialize(audio->core));
         audio->capture_owner = quest::live::source_open(audio->core);
+        // The output asks the room what to do with each layout, so mpv must not mix it down before.
+        if (!probe && property(audio->core, "audio-channels") == "stereo") audio->room = quest::audio::RoomOutputs::open(audio->capture_owner, quest::audio::music_turn);
+        if (audio->room) check(mpv_set_property_string(audio->core, "audio-channels", "auto"));
+        audio->surround.attach(audio->room);
         const char* raw = env->GetStringUTFChars(path, nullptr);
         if (!raw) return 0;
         std::string source(raw); env->ReleaseStringUTFChars(path, raw);
@@ -146,8 +156,8 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_status(JNIEnv* env, jc
     for (int i = 0; i < 64; ++i) {
         const auto* event = mpv_wait_event(audio->core, 0);
         if (!event || event->event_id == MPV_EVENT_NONE) break;
-        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { refresh = true; audio->surround.invalidate(Audio::now_ms()); }
-        if (event->event_id == MPV_EVENT_SEEK) audio->surround.invalidate(Audio::now_ms());
+        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { refresh = true; audio->surround.invalidate(); }
+        if (event->event_id == MPV_EVENT_SEEK) audio->surround.invalidate();
         if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
             const auto* log = static_cast<const mpv_event_log_message*>(event->data);
             if (audio->layouts.observe(log->prefix, log->text)) refresh = true;

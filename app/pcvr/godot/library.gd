@@ -1,6 +1,16 @@
 extends "res://scripts/modern_ui/library.gd"
 ## Both layouts share the same restricted navigation and the existing directory stack.
 var pc_secondary_picker := false
+const Controls := preload("res://pcvr/controls.gd")
+
+func _init() -> void:
+	super()
+	controls_page = Controls.new(self)
+
+## Two settings of the mouse stand above the key list.
+func _mapping_page() -> bool: return controls_page.active() and controls_page.mode == Controls.MAPPING
+func _lines() -> int: return Controls.LINES if _mapping_page() else super()
+func _bar_span() -> Vector2: return Vector2(Controls.TOP + 0.05, Controls.LINES * 0.10) if _mapping_page() else super()
 
 func _visible_media_row(row: Dictionary) -> bool:
 	if subtitle_picker_mode and not row.get("folder",false) and row.get("kind")=="subtitle" \

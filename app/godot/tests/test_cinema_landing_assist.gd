@@ -72,7 +72,7 @@ func run() -> void:
 	var sample_us := Time.get_ticks_usec() - started
 	# An actual chair, tall tier face, outer wall, balustrade and front guard
 	# must remain blocked.
-	for point in [Vector3(0, .2, 5.1), Vector3(16.7, 1, 0), Vector3(14.1, 3, 6), Vector3(0, 4.5, 2.9)]:
+	for point in [Vector3(0, .2, 5.1), Vector3(16.7, 1, 0), Vector3(14.1, 3, 6), Vector3(0, 4.5, 3.08)]:
 		check(not env.ray_hit(point, Vector3.DOWN).get("valid", false), "Obstruction cannot become a landing: " + str(point))
 	var chair: Dictionary = env.ray_hit(Vector3(-.45, float(env._manifest.design.first_level) + 1.7, 5.6), Vector3.DOWN)
 	# Aiming at a chair sits there; it is never a standing landing on the chair.

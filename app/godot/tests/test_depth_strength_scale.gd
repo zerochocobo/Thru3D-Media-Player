@@ -58,6 +58,16 @@ func _initialize() -> void:
 	check("depth_backend" in menu.DEPTH_GROUP_SETTINGS and "depth_backend" in menu.OPERATIONS[1] and menu._enabled("depth_backend")
 		and backend.get("value", "") == "cpu" and backend.choices.map(func(o): return o.value) == ["gpu", "cpu"]
 		and menu._caption_text("depth_backend") == DepthBackend.CPU_LABEL, "Player settings offer where the depth model runs")
+	# Which model it is (depth_model.gd): the project's own until ZipDepth is chosen.
+	const DepthModel := preload("res://scripts/depth_model.gd")
+	var model: Dictionary = menu._setting_choices("depth_model")
+	check("depth_model" in menu.DEPTH_GROUP_SETTINGS and "depth_model" in menu.OPERATIONS[1] and menu._enabled("depth_model")
+		and model.get("value", "") == "thru3d" and model.choices.map(func(o): return o.value) == ["thru3d", "zipdepth"]
+		and menu._caption_text("depth_model") == "Thru3D", "Player settings offer the depth models, the project's own first")
+	var model_file := ConfigFile.new()
+	check(DepthModel.load_value(model_file) == DepthModel.OWN and DepthModel.normalize(3) == DepthModel.OWN, "Nobody who chose nothing is left on the old model")
+	model_file.set_value("video", DepthModel.KEY, DepthModel.ZIP)
+	check(DepthModel.load_value(model_file) == DepthModel.ZIP, "ZipDepth stays once chosen")
 	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size(), "Every setting has its heading")
 	var backend_file := ConfigFile.new()
 	check(DepthBackend.load_value(backend_file, false) == "cpu" and DepthBackend.load_value(backend_file, true) == "gpu",

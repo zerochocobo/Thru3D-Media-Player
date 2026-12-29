@@ -323,6 +323,8 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory)
 	var config:=ConfigFile.new(); config.set_value("appearance","background","dark"); config.set_value("ui","language","zh")
 	var modern := OS.get_cmdline_user_args().has("modern")
+	# Upgrade from the cabin release, before the concert and terrace arrived.
+	config.set_value("ui", "seen_builtin_scenes", preload("res://scripts/scenery_controller.gd").PRE_NOTICE_BUILTINS + ["christmas_cabin"])
 	config.set_value("ui", "layout", "modern" if modern else "classic")
 	var settings_path:=directory.path_join("settings.cfg"); config.save(settings_path)
 	var main:=Main.new(); main.settings_path=settings_path; root.add_child(main)
@@ -359,7 +361,7 @@ func _run() -> void:
 	check(not has_notice(main.recent_menu, main.recent_menu.SCENERY) and main.background.choice == "dark",
 		"Viewing a page clears the footer without changing scenes")
 	var disk := ConfigFile.new()
-	check(disk.load(settings_path) == OK and "christmas_cabin" in disk.get_value("ui", "seen_builtin_scenes", [])
+	check(disk.load(settings_path) == OK and "aegean_terrace" in disk.get_value("ui", "seen_builtin_scenes", [])
 		and "galaxy_concert" in disk.get_value("ui", "seen_builtin_scenes", [])
 		and disk.get_value("appearance", "background") == "dark", "Save acknowledgement independently of scene selection")
 	scenery._load_builtin_notices(false)

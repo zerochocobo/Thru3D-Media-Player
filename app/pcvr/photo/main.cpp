@@ -18,6 +18,8 @@
 #include "image_core.h"
 #include "heif.h"
 #include "bc7.h"
+// The Windows SDK defines near as an empty macro. The shared seam code uses it as a pixel offset.
+#undef near
 #include "insv_jpeg.h"
 #include "../inference/pipe.h"
 

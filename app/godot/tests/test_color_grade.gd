@@ -154,7 +154,7 @@ func _run() -> void:
 	hold.call()
 	check(restored.call(), "Without the app's word that the trigger is down the menu stays")
 	var held := [true]
-	menu.pointer_held = func(hand: String) -> bool: return held[0] and hand == "right"
+	menu.press_held = func(hand: String) -> bool: return held[0] and hand == "right"
 	menu.update_pointer("right", exposure_origin, forward, true)
 	check(cleared.call(), "A held picture slider clears the menu")
 	exposure_row = menu._adjust_rows.values().filter(func(row): return row.key == "exposure")[0]

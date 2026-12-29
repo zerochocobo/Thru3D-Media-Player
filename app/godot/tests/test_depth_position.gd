@@ -135,7 +135,7 @@ func run() -> void:
 				var f: Vector3 = menu.to_global(Vector3(foreground_row.left, foreground_row.button.node.position.y, 1))
 				check(menu.press_pointer("right_hand", f, -menu.global_basis.z, true), "Settings ray captures foreground slider")
 				# Held past the tap time, the slider clears the menu down to its own row.
-				menu.pointer_held = func(_hand): return true
+				menu.press_held = func(_hand): return true
 				menu._adjust_pressed_ms -= 1000
 				menu.update_pointer("right_hand", f, -menu.global_basis.z, true)
 				check(not menu._backdrop.visible and foreground_row.knob.visible, "Held foreground slider clears the menu, keeps its row")
@@ -152,7 +152,7 @@ func run() -> void:
 			check(not menu._backdrop.visible and rail_button.node.visible and menu._depth_rail_nodes.all(func(n): return n.visible), "Held strength rail clears the menu, keeps the rail")
 			menu.release_pointer("left_hand", r, -menu.global_basis.z, true)
 			check(menu._backdrop.visible and menu._depth_hand.is_empty(), "Rail release brings the menu back")
-			menu.pointer_held = Callable()
+			menu.press_held = Callable()
 			main._on_player_setting(Position.KEY, -45)
 			menu.free()
 			continue

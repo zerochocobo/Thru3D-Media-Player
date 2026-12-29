@@ -40,7 +40,7 @@ func run() -> void:
 
 	var menu := Menu.new(); root.add_child(menu); menu.set_process(false)
 	menu.state_provider = func(): return state.duplicate(true)
-	menu.pointer_held = func(_hand): return held
+	menu.press_held = func(_hand): return held
 	menu.adjustment_requested.connect(func(key, value): state[key] = value)
 	menu.adjustment_committed.connect(func(): commits += 1)
 	menu.screen_lock_blocked.connect(func(_hand): blocked += 1)

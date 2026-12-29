@@ -39,7 +39,7 @@ func run() -> void:
 	var seat_material: Material = seats.get_active_material(0) if seats else null
 	check(seat_material is ShaderMaterial and seat_material.shader == preload("res://shaders/cinema_lounge_seat.gdshader"), "Seats in reach retain baked vertex lighting")
 	check(cinema.motion.selected_seat == "I12", "Default central GT seat from manifest")
-	check(cinema.camera.global_position.is_equal_approx(Vector3(0, 3.8 + 8 * 0.95 + 1.12, 19.8)),
+	check(cinema.camera.global_position.is_equal_approx(Vector3(0, 3.61 + 8 * 0.76 + 1.12, 19.8)),
 		"Default I12 camera is on the screen axis at seated height")
 	check(cinema.movie != null, "Real Theora motion clip is attached")
 	await create_timer(0.6).timeout

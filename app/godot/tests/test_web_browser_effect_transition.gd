@@ -86,7 +86,7 @@ func run() -> void:
 	check(producer.layer!=idle and producer.created==created+1 and producer._stopping.is_empty(),"The reopened window gets a new layer once cleanup completes")
 	# The depth model moved to the CPU while the page converts (depth_backend.gd): the effect restarts on a new layer.
 	var converting:=FakeLayer.new();converting.stereo=true;converting.stop_ready=true
-	producer.layer=converting;producer.attached=true;producer._layer_backend=browser.depth_backend;created=producer.created
+	producer.layer=converting;producer.attached=true;producer._layer_backend=browser.depth_backend;producer._layer_model=browser.depth_model;created=producer.created
 	for frame in 3: producer.retry_at=0;producer._process(0)
 	check(producer.layer==converting and converting.destroy_calls==0 and producer.created==created,"An unchanged depth model setting keeps the converting layer")
 	browser.set_depth_backend("cpu")
@@ -95,6 +95,13 @@ func run() -> void:
 		transfer.acknowledged=producer.generation;producer.retry_at=0;producer._process(0)
 	check(converting.destroy_calls>0 and producer.layer!=converting and producer.created==created+1 and producer._layer_backend=="cpu",
 		"A changed depth model setting restarts the page's effect on a new layer")
+	converting=FakeLayer.new();converting.stereo=true;converting.stop_ready=true
+	producer.layer=converting;producer.attached=true;created=producer.created
+	browser.set_depth_model("zipdepth")
+	for frame in 5:
+		if producer.created>created: break
+		transfer.acknowledged=producer.generation;producer.retry_at=0;producer._process(0)
+	check(producer.layer!=converting and producer.created==created+1 and producer._layer_model=="zipdepth","So does another depth model")
 	producer._package_kind = "pico"
 	browser.low_end = true
 	host.depth.matte = true

@@ -61,6 +61,9 @@ internal class PcConnection(private val storage: WindowsRemote) {
     conn=edit(conn,"load(app,trace)","load()")
     conn=conn.replace("save(app, id,","save(id,").replace("save(app,id,","save(id,")
     conn=conn.replace("PcNative.attach(null); ","").replace("            PcNative.attach(null)\n","")
+    # The headset keeps its Wi-Fi awake while it streams. Windows sees to its own.
+    conn=edit(conn,"        radio.release()\n","")
+    conn=edit(conn,'                trace?.note("wifi_lock ${radio.hold()}")\n',"")
     conn=re.sub(r'^ +(?:Log\.[iw]\(|main\.post \{|trace\?\.checkpoint\().*\n','',conn,flags=re.M)
     conn=edit(conn,"private fun save(id: String, record: JSONObject?)","private fun save(epoch: Int, id: String, record: JSONObject?)")
     conn=conn.replace("save(id,","save(epoch,id,").replace("storage.save(updated.toString(),generation.get())","storage.save(updated.toString(),epoch)")

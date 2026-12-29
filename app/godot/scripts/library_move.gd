@@ -2,6 +2,8 @@ extends RefCounted
 ## Single-flight, same-volume moves. The two playback commands never enter the delete dispatcher.
 signal completed(row: Dictionary, result: Dictionary, operation: String)
 const BIN := ".thru3d_deleted"
+const FAILED := "Move failed. Check the folder"
+const UNKNOWN := "Move result unknown. Check both folders"
 const OPEN := 9130
 const DELETED := 9131
 const UP := 9132
@@ -39,13 +41,14 @@ func available() -> bool:
 
 static func supported(item: Dictionary) -> bool:
 	var uri := str(item.get("uri", ""))
-	return not item.get("folder", false) and not item.get("container", false) and (uri.begins_with("file:///") or \
+	return not item.get("folder", false) and not item.get("container", false) and not item.get("move_blocked", false) and (uri.begins_with("file:///") or \
 		(uri.begins_with("smb://") and not str(item.get("move_scope", "")).is_empty())) and item.get("can_delete", false) \
 		and int(item.get("size", -1)) > 0 and int(item.get("modified", -1)) > 0 \
 		and str(item.get("title", "")).get_extension().to_lower() not in ["ifo", "bdmv", "iso", "img", "strm"]
 
 func start(row: Dictionary, op: String, dest: String = "", original: String = "") -> bool:
-	if pending or not menu.file_actions.idle() or not supported(row) or not menu.PlatformMethods.supports(menu.platform, "media_file_move"): return false
+	# A batch checked this when it began, and goes on whatever page is open by now.
+	if pending or not (menu.file_actions.idle() or menu.file_actions.discarding) or not supported(row) or not menu.PlatformMethods.supports(menu.platform, "media_file_move"): return false
 	var request := {"operation":op, "destination":dest}
 	for key in ["uri","title","size","modified","move_scope","move_key"]:
 		if row.has(key): request[key] = row[key]
@@ -153,7 +156,8 @@ func receive(id: int, payload: String) -> bool:
 		menu.file_actions.selection.erase(menu.file_actions.row_key(row))
 		menu.remove_file_rows(row)
 	completed.emit(row, result, operation)
-	if menu.file_actions.modal == "move" and not batch.is_empty():
+	if menu.file_actions.discarding: menu.file_actions.discarded(result)
+	elif menu.file_actions.modal == "move" and not batch.is_empty():
 		if ok:
 			progress += 1
 			batch.pop_front()

@@ -1,13 +1,28 @@
-SADIE HRTF database, subject 002 (ear responses behind "Headphone surround")
+SADIE and SADIE II databases, University of York (ear responses behind surround sound)
+
+1. SADIE HRTF database, subject 002: the ordinary ears
 Published by Google Inc. with Resonance Audio
 https://github.com/resonance-audio/resonance-audio
 Revision: 4556a46afd4ffae092aa281bfd072eb0279d3a29
 third_party/SADIE_hrtf_database/WAV/Subject_002/DFC/48K_24bit
 License: Apache-2.0, as shipped with the database; the full text follows.
 
-Changes: the player carries the responses for 0, 30, 90, 110, 150 and 180 degrees at ear height
-only. They are stored as 16-bit numbers sharing one scale, and the right side mirrors the left.
+Changes: the player carries the 153 responses for angles from 0 to 180 degrees. They are stored as
+16-bit numbers sharing one scale, and the right side mirrors the left.
 tools/media/build_surround_ears.py makes this conversion.
+
+2. SADIE II database, subjects H11, H12, H13 and H14: the ears A to D
+Copyright 2018, University of York
+https://www.york.ac.uk/sadie-project/database.html
+Taken from https://sofacoustics.org/data/database/sadie/ (files of 13 May 2020)
+H11_48K_24bit_256tap_FIR_SOFA.sofa and the same for H12, H13 and H14
+License: Apache-2.0, as stated in each file; the full text follows.
+Armstrong, C.; Thresh, L.; Murphy, D.; Kearney, G. A Perceptual Evaluation of Individual and
+Non-Individual HRTFs: A Case Study of the SADIE II Database. Applied Sciences 2018, 8, 2029.
+
+Changes: one ear of each person stands for both sides. The responses were read at the 153 directions
+above, matched to the ordinary ears in tone and below 200 Hz, shortened to 128 values without their
+arrival times, and stored as 16-bit numbers. tools/media/build_people_ears.py makes this conversion.
 
 Apache License
 

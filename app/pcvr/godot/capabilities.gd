@@ -8,7 +8,7 @@ const UNAVAILABLE := ["clone_voice", "capabilities", "calibration",
 
 static func allows(operation: String) -> bool:
 	if operation == "alpha_keep_background": return true
-	if operation in ["alpha","depth","depth_strength","depth_position","depth_foreground","depth_render","depth_edge_fade","depth_full_size","depth_backend","video_auto_3d"]: return preload("res://pcvr/inference.gd").available()
+	if operation in ["alpha","depth","depth_strength","depth_position","depth_foreground","depth_render","depth_edge_fade","depth_full_size","depth_model","depth_backend","video_auto_3d"]: return preload("res://pcvr/inference.gd").available()
 	if operation in LAYOUT or operation in ["audio", "subtitles", "subtitle_next", "subtitle_browse", "subtitle_delay"]: return true
 	for prefix in ["alpha", "depth", "subtitle", "stereo", "projection", "fov"]:
 		if operation.begins_with(prefix): return false

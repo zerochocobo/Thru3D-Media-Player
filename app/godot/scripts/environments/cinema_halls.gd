@@ -7,9 +7,32 @@ const STUDIO := "studio_cinema"
 const VHS := "vhs_cinema"
 const PUBLIC := [GRAND, SCOPE, STUDIO]
 const LENSES := {
-	GRAND: Vector3(1.15, 20.15, CinemaBlueprint.ROOM_BACK + 0.43),
+	GRAND: Vector3(1.15, 17.49, CinemaBlueprint.ROOM_BACK + 0.43),
 	SCOPE: Vector3(.86, 9.04, 22.03),
 	STUDIO: Vector3(.68, 5.57, 12.33)
+}
+## Extra light and a little colour for the walls, floor and ceiling while the house lights are up.
+## Red, green and blue on top of the bake; nothing changes while a film plays (cinema_baked_surface).
+const HOUSE_LIFT := {
+	GRAND: {
+		"Fabric": Vector3(2.0, 1.6, 1.25), "FabricDeep": Vector3(2.0, 1.6, 1.25), "Velvet": Vector3(1.6, 1.2, 1.0),
+		"Cloud": Vector3(1.6, 1.45, 1.2), "Ceiling": Vector3(1.0, 1.1, 1.5), "Wood": Vector3(1.3, .95, .6), "Door": Vector3(1.6, 1.2, .8),
+		"Carpet": Vector3(.75, 1.15, 1.9), "Tread": Vector3(.75, 1.15, 1.9), "Riser": Vector3(.75, 1.15, 1.9), "Rail": Vector3(1.0, .8, .4),
+	},
+	SCOPE: {
+		"Fabric": Vector3(1.0, 1.55, 2.2), "FabricDeep": Vector3(1.1, 1.6, 2.2), "Velvet": Vector3(1.0, 1.3, 1.8), "Reveal": Vector3(1.4, 1.3, 1.2),
+		"Cloud": Vector3(2.3, 1.95, 1.5), "Ceiling": Vector3(1.0, 1.3, 1.9), "Wood": Vector3(2.4, 1.7, 1.1), "Door": Vector3(2.4, 1.7, 1.1),
+		"Carpet": Vector3(1.1, 1.6, 2.4), "Tread": Vector3(1.1, 1.6, 2.4), "Riser": Vector3(1.1, 1.6, 2.4),
+	},
+	STUDIO: {
+		"Fabric": Vector3(1.8, 1.35, .95), "FabricDeep": Vector3(1.9, 1.4, 1.0), "Velvet": Vector3(1.9, 1.3, .95), "Reveal": Vector3(1.2, .9, .6),
+		"Cloud": Vector3(1.7, 1.45, 1.05), "Ceiling": Vector3(1.4, 1.0, .7), "Wood": Vector3(.85, .6, .3), "Door": Vector3(1.3, .95, .55),
+		"Carpet": Vector3(1.9, 1.35, 1.0), "Tread": Vector3(1.9, 1.35, 1.0), "Riser": Vector3(1.9, 1.35, 1.0),
+	},
+	VHS: {
+		"Plaster": Vector3(.40, .32, .16), "Ceiling": Vector3(.30, .26, .18), "Veneer": Vector3(.9, .65, .4), "DarkWood": Vector3(.9, .65, .4),
+		"Walnut": Vector3(.35, .25, .12), "Cord": Vector3(.7, 1.3, 1.5), "Rug": Vector3(.4, .25, .15), "Drape": Vector3(.35, .12, .08),
+	},
 }
 const SECTION := "appearance"
 const LAST := "cinema_hall"

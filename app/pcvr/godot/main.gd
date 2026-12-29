@@ -5,6 +5,8 @@ const PcDisplay := preload("res://pcvr/display.gd")
 const KeyRoom := preload("res://pcvr/key_room.gd")
 const LocalFiles := preload("res://pcvr/files.gd")
 const WebSurface := preload("res://pcvr/web_surface.gd")
+const Inference := preload("res://pcvr/inference.gd")
+const DeskInput := preload("res://pcvr/desk_input.gd")
 var _xr_seen := false
 var _xr_closed := false
 var _pc_mirror_detached := false
@@ -13,6 +15,11 @@ var log_upload: Node
 var _log_sending := false
 var _decor_stereo: Node
 var key_room: Node
+var desk: DeskInput
+
+func _init() -> void:
+	super()
+	external_input = preload("res://pcvr/desk_keys.gd").new()
 
 # The room needs a setting in the streaming app first, so the selected scene stays behind cut-outs by default.
 func _alpha_keep_background() -> bool:
@@ -105,10 +112,12 @@ func _apply_pc_models() -> void:
 	var next_matte := "rvm" if model==MatteModel.STANDARD else ("p512" if model=="p512" else "matte")
 	var matte_cpu := _matte_backend()==MatteBackend.CPU
 	var depth_cpu := _depth_backend()==DepthBackend.CPU
+	var depth_model := DepthModel.load_value(settings)
 	var vision: RefCounted = video.vision
 	if (video.alpha_requested and (next_matte!=vision.matte_model or matte_cpu!=vision.matte_cpu)) \
-			or (video.depth_requested and depth_cpu!=vision.depth_cpu):
+			or (video.depth_requested and (depth_cpu!=vision.depth_cpu or depth_model!=Inference.depth_model)):
 		vision.clear(video,true)
+	Inference.depth_model = depth_model # The next start of a worker reads it.
 	vision.matte_model = next_matte
 	vision.matte_cpu = matte_cpu
 	vision.depth_cpu = depth_cpu
@@ -160,7 +169,13 @@ func quick_diagnostic(identity: String,action: String,report: Dictionary) -> voi
 		_answer_log("quick",preload("res://pcvr/diagnostics.gd").collect("save",bool(diagnostic_state.get("full",false)),self))
 	else: _send_log("quick",report)
 
+func _stands_in(event: InputEvent) -> bool:
+	return event is InputEventKey and desk != null and desk.takes(event)
+
 func _on_setting_changed(key: String, value: Variant) -> void:
+	if desk and desk.change(key,value):
+		Log.record("setting_changed",{"key":key,"value":value})
+		return
 	if key=="diagnostic_log" and str(value) in ["save","recent"]:
 		var answer := preload("res://pcvr/diagnostics.gd").collect(str(value),bool(diagnostic_state.get("full",false)),self)
 		_answer_log("settings",answer)
@@ -183,7 +198,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 	if key=="alpha_profile" and str(value) in video.ALPHA_PROFILES and MatteModel.load_value(settings)=="p512":
 		super._on_setting_changed(MatteModel.KEY,MatteModel.LITE)
 	super._on_setting_changed(key,value)
-	if key in ["alpha_fps","alpha_profile",MatteModel.KEY,MatteBackend.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
+	if key in ["alpha_fps","alpha_profile",MatteModel.KEY,MatteBackend.KEY,DepthModel.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
 
 func _sync_airplay_password() -> void:
 	if video and is_instance_valid(video.sources) and is_instance_valid(video.sources.mirror):
@@ -203,6 +218,9 @@ func _ready() -> void:
 		add_child(_decor_stereo)
 		scene_decor.set_picture_platform(_decor_stereo)
 	_apply_pc_models()
+	desk = DeskInput.new(self)
+	recent_menu.controls_page.desk = desk
+	add_child(desk)
 	var files: Node
 	var decoder: bool = video._load_decoder()
 	if key_room:
@@ -329,7 +347,7 @@ func _notification(what: int) -> void: # after the shared one
 		if background_audio: _sync_background_audio()
 
 func _on_controller_button(action: String, hand: String = "") -> void:
-	if action=="primary_click":
+	if action=="primary_click" and not _external_press:
 		var tracker := _hand_action_tracker(hand)
 		if tracker and str(tracker.get_tracker_profile()).ends_with("/htc/vive_controller"): return
 	super._on_controller_button(action,hand)

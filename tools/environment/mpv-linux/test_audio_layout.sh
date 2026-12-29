@@ -5,7 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 work=${THRU3D_MPV_WORK:-"$HOME/.cache/thru3d-mpv"}
 src="$work/mpv-android/buildscripts/deps"
-mpv=$src/mpv
+mpv=${MPV_TREE:-$src/mpv}
 out=$repo/build/multichannel
 if [[ -z "${FF_BUILD:-}" ]]; then
     mkdir -p "$work/build"
@@ -17,8 +17,8 @@ if [[ -z "${FF_BUILD:-}" ]]; then
         "$src"/ffmpeg/configure --disable-everything --disable-doc --disable-programs \
             --disable-debug --disable-x86asm --disable-autodetect --disable-network \
             --disable-avdevice --disable-avfilter --disable-swscale \
-            --enable-decoder=pcm_s24le,opus --enable-demuxer=mov,wav,ogg \
-            --enable-protocol=file --enable-parser=opus > configure.log
+            --enable-decoder=pcm_s24le,pcm_s24be,pcm_s16le,opus,aac --enable-demuxer=mov,wav,ogg,matroska \
+            --enable-protocol=file --enable-parser=opus,aac > configure.log
         make -j6 > make.log
     )
 fi

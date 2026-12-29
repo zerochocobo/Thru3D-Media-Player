@@ -130,7 +130,7 @@ class Vision final : public Engine {
     HMODULE ort;
     std::unique_ptr<Ort::Env> env;
     std::unique_ptr<Ort::Session> session;
-    const bool depth, standard, video512;
+    const bool depth, standard, video512, zip;
     const int photo, adapter;
     bool used = false;
     std::array<Floats,4> states[2];
@@ -141,7 +141,7 @@ class Vision final : public Engine {
     using Attach = OrtStatus* (WINAPI*)(OrtSessionOptions*, int);
     const wchar_t* model() const {
         if (photo && depth) return photo==518 ? L"pcvr-photo-quality.onnx" : L"pcvr-photo-fast.onnx";
-        if (depth) return L"pcvr-depth.onnx";
+        if (depth) return zip ? L"pcvr-depth.onnx" : L"pcvr-depth-thru3d.onnx";
         if (standard) return L"pcvr-rvm.onnx";
         if (video512) return L"pcvr-p512.onnx";
         return width == 256 ? L"pcvr-a256.onnx" : L"pcvr-p320.onnx";
@@ -189,7 +189,7 @@ class Vision final : public Engine {
         tensor(src, depth || standard ? 3 : 4, 1);
         Floats result(pixels);
         if (depth) {
-            const char* in[] = {photo ? "src" : "image"};
+            const char* in[] = {!photo && zip ? "image" : "src"};
             const char* out[] = {"depth"};
             auto values = session->Run(Ort::RunOptions{nullptr}, in, inputs.data(), 1, out, 1);
             require(values[0].GetTensorTypeAndShapeInfo().GetElementCount() == pixels);
@@ -303,8 +303,8 @@ class Vision final : public Engine {
         return packed;
     }
 public:
-    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size, bool fixed512)
-        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), video512(fixed512), photo(photo_size), adapter(device),
+    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size, bool fixed512, bool is_zip)
+        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), video512(fixed512), zip(is_zip), photo(photo_size), adapter(device),
           width(photo ? photo : (depth || video512) ? 512 : 256), height(photo ? photo : depth ? 288 : width), pixels(width*height) {
         auto base = symbol<decltype(&OrtGetApiBase)>(ort,"OrtGetApiBase")();
         auto api = base->GetApi(ORT_API_VERSION);
@@ -478,10 +478,10 @@ int wmain(int argc, wchar_t** argv) {
                 if (mode == L"panorama") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     engine = std::make_unique<Panorama>(argc>2 && std::wstring(argv[2])==L"cpu", adapter ? _wtoi(adapter) : 0);
-                } else if (photo || mode == L"depth" || mode == L"matte" || mode == L"p512" || mode == L"rvm") {
+                } else if (photo || mode == L"depth" || mode == L"depth-zip" || mode == L"matte" || mode == L"p512" || mode == L"rvm") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     int device = adapter ? _wtoi(adapter) : 0;
-                    engine = std::make_unique<Vision>(mode==L"depth" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,mode==L"p512");
+                    engine = std::make_unique<Vision>(mode==L"depth" || mode==L"depth-zip" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,mode==L"p512",mode==L"depth-zip");
                 } else {
                     const bool sense = mode.rfind(L"sense-", 0) == 0;
                     if (sense) mode.erase(0,6);

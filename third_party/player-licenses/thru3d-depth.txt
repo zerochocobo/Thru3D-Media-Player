@@ -1,0 +1,13 @@
+Thru3D depth
+Trained by the Thru3D Media Player project.
+
+Encoder: MobileNetV4 Conv Small, architecture and starting weights from PyTorch Image Models (timm)
+Copyright 2019 Ross Wightman
+https://github.com/huggingface/pytorch-image-models
+License: Apache-2.0; the text is in depth.txt.
+
+Made with the help of:
+Depth Anything 3, DA3MONO-LARGE (Apache-2.0) - ByteDance Ltd. and its affiliates
+Fast-FoundationStereo (NVIDIA Open Model Agreement) - NVIDIA Corporation
+SynthHuman synthetic portraits (CDLA-Permissive-2.0) - Microsoft
+Open Images V7 (pictures CC BY 2.0 by their authors, annotations CC BY 4.0) - Google LLC

@@ -70,15 +70,15 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_progress(JNIEnv*,jclass,j
     return found == jobs.end() ? -1 : found->second->progress.load();
 }
 extern "C" JNIEXPORT jobject JNICALL
-Java_org_vrpassthroughplayer_plugin_OriginalClipNative_frame(JNIEnv* env,jclass,jint id,jstring source,jlong position,jstring ca) {
+Java_org_vrpassthroughplayer_plugin_OriginalClipNative_frame(JNIEnv* env,jclass,jint id,jstring source,jlong position,jstring ca,jboolean keyframe,jint divide) {
     try {
         std::shared_ptr<quest::capture::Control> control;
         { std::lock_guard<std::mutex> lock(jobs_mutex); auto found=jobs.find(id); if(found!=jobs.end())control=found->second; }
         if (!control) throw std::runtime_error("Could not capture source frame");
         control->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-        auto decoded = quest::capture::source_frame(text(env,source),position,text(env,ca),*control,quest::playback_proxy(env,source));
+        auto decoded = quest::capture::source_frame(text(env,source),position,text(env,ca),*control,quest::playback_proxy(env,source),keyframe==JNI_TRUE);
         if (quest::capture::Control::interrupt(control.get())) throw std::runtime_error("Could not capture source frame");
-        return render_bitmap(env, *decoded, decoded->width, decoded->height);
+        return render_bitmap(env, *decoded, decoded->width / std::max(1, int(divide)), decoded->height / std::max(1, int(divide)));
     } catch (const std::exception& failure) {
         if (!env->ExceptionCheck()) {
             const char* message = dynamic_cast<const std::bad_alloc*>(&failure) ||

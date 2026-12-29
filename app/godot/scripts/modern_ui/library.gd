@@ -157,6 +157,8 @@ func _shape_settings_row(button: Dictionary, index: int) -> void:
 	var bottom: bool = index == rows.size() - 1 or rows[index + 1].get("section", false)
 	Chrome.card_row(button, top, bottom)
 func _footer_left() -> float: return _left() if _normal_library() else super()
+func _select_all_place() -> Rect2:
+	return Rect2(_left(), -0.5475, 0.26 if _wide() else 0.21, 0.065) if _normal_library() else super()
 func _pager_slots() -> Vector3:
 	return Vector3(_left() + 0.045, _left() + 0.15, _left() + 0.255) if _normal_library() else super()
 func _pager_needed(pages: int) -> bool: return pages > 1 if _normal_library() else super(pages)

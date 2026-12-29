@@ -18,7 +18,7 @@ func connect_player(player: Node, library: Node) -> void:
 	menu.file_deleted.connect(_forget)
 
 func _forget(uri: String) -> void:
-	history = history.filter(func(entry): return entry.trash.uri != uri and not entry.trash.uri.begins_with(uri.trim_suffix("/") + "/"))
+	history = history.filter(func(entry): return entry.trash.uri != uri and not preload("res://scripts/media_uri.gd").inside(entry.trash.uri, uri))
 
 func _notice(text: String, undo_id: String = "") -> void:
 	caption = I18n.t(text)

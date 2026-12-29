@@ -57,6 +57,18 @@ class MediaFileMoveTest {
         assertEquals(1, fs.writes)
     }
 
+    @Test fun putsAsideWhateverTheListsShowExceptDiscsAndLinks() {
+        fun put(title: String): Int {
+            val fs = Store()
+            fs.files.clear(); fs.files["share/day/$title"] = MediaFileMove.Stamp(123, 16)
+            runCatching { MediaFileMove.run(fs, "share/day/$title", request().put("title", title)) {} }
+            if (fs.writes > 0) assertEquals(setOf("share/day/.thru3d_deleted/$title"), fs.files.keys)
+            return fs.writes
+        }
+        for (title in listOf("song.mp3", "book.epub", "comic.cbz", "film.mkv", "photo.jpg")) assertEquals(title, 1, put(title))
+        for (title in listOf("disc.iso", "link.strm", "VIDEO_TS.ifo", "disc.img", "index.bdmv", "notes.docx")) assertEquals(title, 0, put(title))
+    }
+
     @Test fun updatesOnlyScannedFoldersWhenRestoringOrMoving() {
         val library = LocalLibraryData.EMPTY.copy(locations = listOf(LocalLocation("share")),
             directories = mapOf("share/day" to 1L, "share/keep" to 2L))

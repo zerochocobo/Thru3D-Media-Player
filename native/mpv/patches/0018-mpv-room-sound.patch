@@ -1,0 +1,275 @@
+--- a/audio/out/ao_aaudio.c
++++ b/audio/out/ao_aaudio.c
+@@ -30,6 +30,7 @@
+ #include <time.h>
+ #include "common/global.h"
+ #include "mpv/quest_capture.h"
++#include "mpv/quest_room.h"
+ #include "audio/format.h"
+ #include "common/common.h"
+ #include "common/msg.h"
+@@ -56,6 +57,12 @@
+     void *lib_handle;
+     int32_t (*capture_get_xruns)(AAudioStream *);
+     int32_t capture_xruns;
++
++    // Every channel of the track goes to the player's room, which gives back two (quest_room.h).
++    const struct quest_room_api *room_api;
++    void *room;
++    int room_delay;
++    float *room_in, *room_kept;
+ 
+ #define AAUDIO_FUNCTION(name, ret, ...) ret (*name)(__VA_ARGS__);
+ #include "aaudio_functions26.inc"
+@@ -197,6 +204,45 @@
+     1   /* FCC_1  */
+ };
+ 
++static _Atomic(const struct quest_room_api *) quest_room_provided;
++MPV_EXPORT uint32_t mpv_quest_room_api_version(void) { return QUEST_MPV_ROOM_API_VERSION; }
++MPV_EXPORT void mpv_quest_room_provide(const struct quest_room_api *api) { atomic_store(&quest_room_provided, api); }
++
++// Frames of every channel read at a time.
++#define ROOM_FRAMES 256
++
++static void leave_room(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    if (p->room)
++        p->room_api->close(p->room);
++    p->room = NULL;
++    p->room_delay = 0;
++    TA_FREEP(&p->room_in);
++    TA_FREEP(&p->room_kept);
++}
++
++// Asks the player what this output is to be. mpv offers the track's own channels, so without a room
++// they are mixed to stereo by the converter in front of us, as if that had been asked for.
++static void enter_room(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    p->room_api = atomic_load(&quest_room_provided);
++    if (!p->room_api || !af_fmt_is_pcm(ao->format))
++        return;
++    int answer = p->room_api->open(atomic_load(&ao->global->quest_capture_id),
++                                   mp_chmap_to_str(&ao->channels), &p->room, &p->room_delay);
++    if (answer == QUEST_MPV_ROOM_RENDER) {
++        p->room_in = talloc_array(p, float, ROOM_FRAMES * ao->channels.num);
++        p->room_kept = talloc_array(p, float, ROOM_FRAMES * 2);
++        ao->samplerate = QUEST_MPV_ROOM_RATE;
++        ao->format = AF_FORMAT_FLOAT;
++    } else if (answer == QUEST_MPV_ROOM_STEREO) {
++        ao->channels = (struct mp_chmap)MP_CHMAP_INIT_STEREO;
++    }
++    MP_VERBOSE(ao, "Thru3D room: %d\n", answer);
++}
++
+ static bool load_lib_functions(struct ao *ao)
+ {
+     struct priv *p = ao->priv;
+@@ -235,6 +281,29 @@
+     ao_request_reload(ao);
+ }
+ 
++// What the device and a recording get.
++static int heard_channels(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    return p->room ? 2 : ao->channels.num;
++}
++
++// The room turns with the head, so each piece is worked out only now.
++static void play_room(struct ao *ao, float *data, int nframes, int64_t end_time, int64_t written)
++{
++    struct priv *p = ao->priv;
++    for (int done = 0; done < nframes;) {
++        int count = MPMIN(nframes - done, ROOM_FRAMES);
++        void *in = p->room_in;
++        ao_read_data(ao, &in, count, end_time -
++            MP_TIME_S_TO_NS(nframes - done - count) / ao->samplerate, NULL, true, true);
++        p->room_api->render(p->room, p->room_in, count, data + done * 2, p->room_kept);
++        mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), p->room_kept, count,
++            ao->samplerate, 2, 1, written + done, 0);
++        done += count;
++    }
++}
++
+ #define MAX_TIMESTAMP_PROJECTION_NS INT64_C(200000000)
+ 
+ static int64_t monotonic_ns(void)
+@@ -282,7 +351,7 @@
+ 
+     int64_t end_time = mp_time_ns();
+     end_time += MP_TIME_S_TO_NS(nframes) / ao->samplerate;
+-    end_time += MP_TIME_S_TO_NS(written - (played + p->discarded)) / ao->samplerate;
++    end_time += MP_TIME_S_TO_NS(written - (played + p->discarded) + p->room_delay) / ao->samplerate;
+ 
+     int capture_format = ao->format == AF_FORMAT_FLOAT ? 1 :
+                          ao->format == AF_FORMAT_S16 ? 2 : ao->format == AF_FORMAT_S32 ? 3 : 0;
+@@ -292,16 +361,20 @@
+         if (xruns >= 0 && xruns != p->capture_xruns) {
+             p->capture_xruns = xruns;
+             mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, -2,
+-                ao->samplerate, ao->channels.num, capture_format, 0, 0);
++                ao->samplerate, heard_channels(ao), capture_format, 0, 0);
+         }
+     }
+     // Only the presentation watermark releases submitted samples to a recording.
+     mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, 0,
+-        ao->samplerate, ao->channels.num, capture_format,
++        ao->samplerate, heard_channels(ao), capture_format,
+         presented + p->discarded, present_time);
++    if (p->room) {
++        play_room(ao, data, nframes, end_time, written);
++        return AAUDIO_CALLBACK_RESULT_CONTINUE;
++    }
+     ao_read_data(ao, &data, nframes, end_time, NULL, true, true);
+     mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), data, nframes,
+-        ao->samplerate, ao->channels.num, capture_format, written, 0);
++        ao->samplerate, heard_channels(ao), capture_format, written, 0);
+ 
+     return AAUDIO_CALLBACK_RESULT_CONTINUE;
+ }
+@@ -318,11 +391,12 @@
+         // The callback has now joined. Never let close/flush expose an unheard tail.
+         if (capture_valid)
+             mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, 0,
+-                ao->samplerate, ao->channels.num, 0, capture_frame + p->discarded, capture_ns);
++                ao->samplerate, heard_channels(ao), 0, capture_frame + p->discarded, capture_ns);
+         mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, -1,
+-            ao->samplerate, ao->channels.num, 0, 0, 0);
++            ao->samplerate, heard_channels(ao), 0, 0, 0);
+         p->stream = NULL;
+     }
++    leave_room(ao);
+ 
+     if (p->lib_handle) {
+         dlclose(p->lib_handle);
+@@ -340,9 +414,14 @@
+     aaudio_result_t result;
+     AAudioStreamBuilder *builder;
+ 
++    enter_room(ao);
++    void (*set_channels)(AAudioStreamBuilder *, int32_t) = dlsym(p->lib_handle, "AAudioStreamBuilder_setChannelCount");
++
++open:
+     if ((result = p->AAudio_createStreamBuilder(&builder)) < 0) {
+         MP_ERR(ao, "AAudio_createStreamBuilder() returned %s\n",
+                p->AAudio_convertResultToText(result));
++        leave_room(ao);
+         return -1;
+     }
+ 
+@@ -391,7 +470,21 @@
+         p->AAudioStreamBuilder_setSessionId(builder, p->session_id);
+     }
+ 
+-    if (p->device_api >= 32) {
++    if (p->room) {
++        if (set_channels)
++            set_channels(builder, 2);
++        result = p->AAudioStreamBuilder_openStream(builder, &p->stream);
++        if (result < 0 || p->AAudioStream_getChannelCount(p->stream) != 2) {
++            MP_WARN(ao, "No stereo output for the room: %s\n", p->AAudio_convertResultToText(result));
++            if (result >= 0)
++                p->AAudioStream_close(p->stream);
++            p->stream = NULL;
++            p->AAudioStreamBuilder_delete(builder);
++            leave_room(ao);
++            ao->channels = (struct mp_chmap)MP_CHMAP_INIT_STEREO;
++            goto open;
++        }
++    } else if (p->device_api >= 32) {
+         uint8_t i = 0;
+         struct mp_chmap channels = ao->channels;
+ 
+@@ -435,7 +528,7 @@
+         goto err;
+     }
+ 
+-    if (p->device_api < 32) {
++    if (p->device_api < 32 && !p->room) {
+         int32_t channel_count = p->AAudioStream_getChannelCount(p->stream);
+ 
+         if (channel_count >= MP_ARRAY_SIZE(aaudio_default_chmaps) ||
+@@ -452,6 +545,7 @@
+     return 1;
+ err:
+     p->AAudioStreamBuilder_delete(builder);
++    leave_room(ao);
+     return -1;
+ }
+ 
+@@ -534,14 +628,16 @@
+     int64_t capture_frame = 0, capture_ns = 0;
+     if (p->AAudioStream_getTimestamp(p->stream, CLOCK_MONOTONIC, &capture_frame, &capture_ns) >= 0)
+         mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, 0,
+-            ao->samplerate, ao->channels.num, 0, capture_frame + p->discarded, capture_ns);
++            ao->samplerate, heard_channels(ao), 0, capture_frame + p->discarded, capture_ns);
+     mpv_quest_capture_audio_feed(atomic_load(&ao->global->quest_capture_id), NULL, -1,
+-        ao->samplerate, ao->channels.num, 0, 0, 0);
++        ao->samplerate, heard_channels(ao), 0, 0, 0);
+     if ((result = p->AAudioStream_requestFlush(p->stream)) < 0) {
+         MP_ERR(ao, "AAudioStream_requestFlush() returned %s\n",
+                p->AAudio_convertResultToText(result));
+         return ao_request_reload(ao);
+     }
++    if (p->room)
++        p->room_api->reset(p->room);
+ }
+ 
+ #define OPT_BASE_STRUCT struct priv
+--- a/filters/f_swresample.c
++++ b/filters/f_swresample.c
+@@ -238,7 +238,13 @@
+         mp_aframe_set_chmap(p->pool_fmt, &map_out);
+ 
+     AVChannelLayout in_layout, out_layout;
+-    mp_chmap_to_av_layout_custom(&in_layout, &map_in);
++    // The same channels on both sides stay as they are. Unspecified, libswresample would guess an order
++    // for the input that differs from the made-up one of the output, and mix one into the other.
++    if (mp_chmap_is_unknown(&map_in)) {
++        mp_chmap_to_av_layout(&in_layout, &in_lavc);
++    } else {
++        mp_chmap_to_av_layout_custom(&in_layout, &map_in);
++    }
+     mp_chmap_to_av_layout(&out_layout, &out_lavc);
+     av_opt_set_chlayout(p->avrctx, "in_chlayout",  &in_layout, 0);
+     av_opt_set_chlayout(p->avrctx, "out_chlayout", &out_layout, 0);
+--- /dev/null
++++ b/include/mpv/quest_room.h
+@@ -0,0 +1,34 @@
++/* Private ABI: the player turns the speakers of a track into sound for two ears inside the
++ * device callback, the last place before the device where it still follows the head. */
++#ifndef QUEST_MPV_ROOM_H
++#define QUEST_MPV_ROOM_H
++#include <stdint.h>
++#include "client.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define QUEST_MPV_ROOM_API_VERSION 1u
++#define QUEST_MPV_ROOM_RATE 48000
++/* Answers of open(). */
++#define QUEST_MPV_ROOM_ORDINARY 0 /* not a player that asked for this: open what mpv wants */
++#define QUEST_MPV_ROOM_STEREO 1   /* mpv mixes the track to stereo itself */
++#define QUEST_MPV_ROOM_RENDER 2   /* *room takes every channel, as float at QUEST_MPV_ROOM_RATE */
++struct quest_room_api {
++    /* While an output is opened, not on its callback. owner is mpv_quest_capture_owner(),
++     * layout is mpv's name for the channels, delay the frames that render() is behind. */
++    int (*open)(uint64_t owner, const char *layout, void **room, int *delay);
++    /* On the device callback: never waits, allocates or calls mpv. in is interleaved; out is
++     * what the ears get, recorded the same moment as plain stereo that does not turn. */
++    void (*render)(void *room, const float *in, int frames, float *out, float *recorded);
++    /* The device was flushed. render() is not running. */
++    void (*reset)(void *room);
++    /* The device is closed or was never opened. */
++    void (*close)(void *room);
++};
++MPV_EXPORT uint32_t mpv_quest_room_api_version(void);
++/* Once for the process, before the first player opens. The table is kept, not copied. */
++MPV_EXPORT void mpv_quest_room_provide(const struct quest_room_api *api);
++#ifdef __cplusplus
++}
++#endif
++#endif

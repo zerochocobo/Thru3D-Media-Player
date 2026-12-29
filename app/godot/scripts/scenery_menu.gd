@@ -12,11 +12,11 @@ const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd"
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 const RoomView := preload("res://scripts/co_watch/room_view.gd")
-const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["galaxy_concert","Galaxy Concert"],["magic_cottage","Wizard's Attic"],["cinema","Cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
+const BUILTINS := [["wireframe","Wireframe space"],["aegean_terrace","Santorini Terrace"],["galaxy_concert","Galaxy Concert"],["magic_cottage","Wizard's Attic"],["cinema","Cinema"],["christmas_cabin","Christmas Cabin"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
-const PREVIEWS := ["magic_cottage","christmas_cabin","galaxy_concert","cinema","private_beach","belfast","morning","night"]
+const PREVIEWS := ["magic_cottage","christmas_cabin","galaxy_concert","aegean_terrace","cinema","private_beach","belfast","morning","night"]
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
-const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin","galaxy_concert"]
+const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin","galaxy_concert","aegean_terrace"]
 const BUILTIN_PLAIN := ["dark","passthrough","wireframe"]
 const SCREEN_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.5,"label":"Low"},{"value":1.0,"label":"Medium"},{"value":1.6,"label":"High"}]
 const IMPORT_LIGHT_LEVELS := [{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]
@@ -179,7 +179,7 @@ func _scene_active() -> bool:
 	return mode=="global" and not str(_scene_state().get("active","")).is_empty()
 
 func _uses_scene_light() -> bool:
-	return _state.get("choice","") in ["cinema","private_beach"] and not _scene_active()
+	return _state.get("choice","") in ["cinema","private_beach","aegean_terrace"] and not _scene_active()
 
 ## Everything the viewer added, newest first: panoramas, and 3D scenes where they can be used
 ## (the model viewer only offers panoramas).
@@ -309,11 +309,11 @@ func _choice_previewed(key: String, value: Variant) -> void:
 			composition_nodes_changed.emit([volume.node, volume.nudges[0].node, volume.nudges[1].node])
 			break
 		return
-	if key in ["background_yaw", "beach_volume"]:
+	if key in ["background_yaw", "beach_volume", "terrace_volume"]:
 		var slider: Dictionary = choices.sliders.get(choices.capture.target, {})
 		if slider.is_empty(): return
 		composition_nodes_changed.emit([slider.node])
-		if key == "beach_volume": command.emit("preview_beach_volume", value)
+		if key != "background_yaw": command.emit("preview_" + key, value)
 		else: command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
@@ -941,7 +941,7 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 		var inset:=_quad(size-Vector2.ONE*.005,Vector3(0,0,.003),TILE,11)
 		inset.material_override.set_shader_parameter("corner_radius",.012); node.add_child(inset)
 	# Keep optional previews with their scene assets.
-	var preview_path: String="res://environments/"+id+"/preview.jpg" if id in ["private_beach","christmas_cabin","galaxy_concert"] else "res://backgrounds/previews/"+id+".jpg"
+	var preview_path: String="res://environments/"+id+"/preview.jpg" if id in ["private_beach","christmas_cabin","galaxy_concert","aegean_terrace"] else "res://backgrounds/previews/"+id+".jpg"
 	var texture: Texture2D = load(preview_path) if item.get("builtin",false) and id in PREVIEWS else library.texture(id)
 	if scene: texture = scene_import.thumbnail(id) if item.get("thumb",false) and is_instance_valid(scene_import) else null
 	if texture:
@@ -1081,6 +1081,7 @@ func _scene_adjust_rows() -> Array:
 	if not scenes.get("own_sky",true):
 		# A scene that came without a sky can have any panorama behind it.
 		var skies: Array=[{"value":"","label":"Dark background"}]
+		if scenes.get("daylight",false): skies=[{"value":"","label":"Daylight"},{"value":"dark","label":"Dark background"}]
 		for item in BUILTINS:
 			if item[0] in ["belfast","morning","night"]: skies.append({"value":item[0],"label":item[1]})
 		for row in library.rows(): skies.append({"value":str(row.id),"label":str(row.title)})
@@ -1164,6 +1165,15 @@ func _draw_adjust() -> void:
 		if not _state.get("cinema_free_screen",false) and not _state.get("photo_active",false):
 			_button(BEACH_SCREEN,I18n.t("Screen placement"),Vector2(-.22,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
+	elif choice=="aegean_terrace":
+		var terrace: Dictionary = _state.get("terrace",{})
+		names=["Time of day","Pool reflection","Ambient sound"]
+		rows=[{"key":"terrace_time","value":terrace.get("time","auto"),"choices":[{"value":"auto","label":"Auto"},{"value":"dusk","label":"Dusk"},{"value":"night","label":"Nightfall"}]},
+			{"key":"terrace_pool","value":terrace.get("pool",true),"choices":[],"switch":true,"hint":"Pool reflection"},
+			_volume_row("terrace_volume",terrace.get("volume",0.))]
+		if not _state.get("photo_active",false):
+			_button(FREE_RESET,I18n.t("Reset picture"),Vector2(-.04,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
+		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 	elif choice in ["magic_cottage","christmas_cabin"]:
 		rows=[{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
 		names=["Brightness"]
@@ -1218,7 +1228,7 @@ func _draw_adjust() -> void:
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
 			{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
 	if _uses_scene_light() and not _state.get("photo_active",false):
-		var key := "cinema_screen_light" if choice=="cinema" else "beach_screen_light"
+		var key := "beach_screen_light" if choice=="private_beach" else "cinema_screen_light"
 		rows.append({"key":key,"value":_state.get(key,1.0),"choices":SCREEN_LIGHT_LEVELS})
 		names.append("Reflected screen light")
 	elif not _scene_active() and _state.has("cottage_screen") and not _state.get("photo_active", false):

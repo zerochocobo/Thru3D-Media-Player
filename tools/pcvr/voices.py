@@ -14,7 +14,7 @@ PROGRAM = "Thru3D-Voice.exe"
 EXPECTED = {PROGRAM} | set(MODEL["files"])
 SHARED = ("voice_encoder.cpp", "voice_scan.cpp", "voice_segment.cpp", "subtitle_reader.cpp")
 INPUTS = ["app/pcvr/pdf/source.h", "third_party/narration/clone_model.json", "third_party/narration/vad_model.json",
-          *("native/narration/" + name for name in (*SHARED, "voice_io.h", "voice_jobs.h", "voice_vad.h"))]
+          *("native/narration/" + name for name in (*SHARED, "voice_io.h", "voice_jobs.h", "voice_vad.h", "sound_field.h"))]
 
 
 def change(text, old, new, count=1):

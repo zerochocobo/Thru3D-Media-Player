@@ -22,14 +22,16 @@ inline void frame_size(int width, int height) {
     if (width <= 0 || height <= 0 || int64_t(width) * height > 40LL * 1024 * 1024)
         throw std::runtime_error("Full resolution capture unavailable");
 }
+/** keyframe: the key picture nearest to [position], decoded alone. An 8K film then takes one picture's time and
+ * two pictures' memory, where the exact frame needs everything since the last key picture. */
 inline Frame source_frame(const std::string& path, int64_t position, const std::string& ca, Control& control,
-                          const std::string& proxy = {}) {
+                          const std::string& proxy = {}, bool keyframe = false) {
     if (position < 0) throw std::runtime_error("Could not capture source frame");
     Input input;
     input.open(path, ca, control, proxy);
     const int video = av_find_best_stream(input.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     frame_check(video);
-    const auto* stream = input.ctx->streams[video];
+    auto* stream = input.ctx->streams[video];
     frame_size(stream->codecpar->width, stream->codecpar->height);
     const auto* codec = avcodec_find_decoder(stream->codecpar->codec_id);
     if (!codec) throw std::runtime_error("Could not capture source frame");
@@ -45,8 +47,16 @@ inline Frame source_frame(const std::string& path, int64_t position, const std::
     frame_check(avcodec_open2(decoder.ctx, codec, nullptr));
     if (position > std::numeric_limits<int64_t>::max() - std::max<int64_t>(0, input.origin()))
         throw std::runtime_error("Could not capture source frame");
-    frame_check(av_seek_frame(input.ctx, video,
-        av_rescale_q(position + input.origin(), AV_TIME_BASE_Q, stream->time_base), AVSEEK_FLAG_BACKWARD));
+    const int64_t target = av_rescale_q(position + input.origin(), AV_TIME_BASE_Q, stream->time_base);
+    frame_check(av_seek_frame(input.ctx, video, target, AVSEEK_FLAG_BACKWARD));
+    if (keyframe) { // the index (read by now) may hold a nearer one ahead
+        const auto* before = avformat_index_get_entry_from_timestamp(stream, target, AVSEEK_FLAG_BACKWARD);
+        const int64_t earlier = before ? before->timestamp : AV_NOPTS_VALUE;
+        const auto* after = avformat_index_get_entry_from_timestamp(stream, target, 0);
+        if (after && earlier != AV_NOPTS_VALUE && after->timestamp > target && after->timestamp - target < target - earlier &&
+            av_seek_frame(input.ctx, video, target, 0) < 0) // not to its timestamp: an MP4 index holds decode times
+            frame_check(av_seek_frame(input.ctx, video, target, AVSEEK_FLAG_BACKWARD));
+    }
     auto current = frame(), previous = frame();
     auto packet_value = packet();
     if (!current || !previous || !packet_value) throw std::bad_alloc();
@@ -63,6 +73,7 @@ inline Frame source_frame(const std::string& path, int64_t position, const std::
             if (timestamp == AV_NOPTS_VALUE) throw std::runtime_error("Could not capture source frame");
             const int64_t time = timestamp - input.origin();
             current->pts = time; // Result PTS is relative microseconds, for validation/diagnostics.
+            if (keyframe) return current;
             // Decode forwards from the preceding keyframe, including reordered B frames.
             // Choose the nearest decoded frame at the requested time, never just that keyframe.
             if (time >= position) {
@@ -91,11 +102,12 @@ inline Frame source_frame(const std::string& path, int64_t position, const std::
             av_packet_unref(packet_value.get());
             if (Control::interrupt(&control)) throw std::runtime_error("Could not capture source frame");
             read = av_read_frame(input.ctx, packet_value.get());
-        } while (read >= 0 && packet_value->stream_index != video);
+        } while (read >= 0 && (packet_value->stream_index != video || (keyframe && !(packet_value->flags & AV_PKT_FLAG_KEY))));
         if (read == AVERROR_EOF) {
             frame_check(avcodec_send_packet(decoder.ctx, nullptr)); flushing = true;
         } else {
             frame_check(read); frame_check(avcodec_send_packet(decoder.ctx, packet_value.get()));
+            if (keyframe) { frame_check(avcodec_send_packet(decoder.ctx, nullptr)); flushing = true; } // nothing else to wait for
         }
     }
 }

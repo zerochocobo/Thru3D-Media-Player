@@ -7,12 +7,12 @@ const Halls := preload("res://scripts/environments/cinema_halls.gd")
 # exports. test_cinema_acoustics checks all three against their shipped meshes.
 const GRILLES := {
 	Halls.GRAND: [
-		["side_L1", Vector3(-16.32374, 10.22063, 7.02461), Vector3(9.9, 5.87, 7.2)],
-		["side_L2", Vector3(-16.32353, 13.04097, 12.36849), Vector3(9.9, 8.72, 12.6)],
-		["side_L3", Vector3(-16.32333, 15.86132, 17.71237), Vector3(9.9, 11.57, 18)],
-		["side_L4", Vector3(-16.32313, 18.68167, 23.05625), Vector3(9.9, 14.42, 23.4)],
-		["side_L5", Vector3(-16.32914, 21.08158, 28.40004), Vector3(9.9, 17.27, 28.8)],
-		["rear_L", Vector3(-6.3, 20.21035, 31.81328), Vector3(-6.3, 4.92, 5.4)]
+		["side_L1", Vector3(-16.3253, 9.73291, 7.0246), Vector3(9.9, 5.49, 7.2)],
+		["side_L2", Vector3(-16.32502, 11.98917, 12.36848), Vector3(9.9, 7.77, 12.6)],
+		["side_L3", Vector3(-16.32473, 14.24543, 17.71236), Vector3(9.9, 10.05, 18)],
+		["side_L4", Vector3(-16.32445, 16.50168, 23.05623), Vector3(9.9, 12.33, 23.4)],
+		["side_L5", Vector3(-16.32914, 18.42158, 28.40004), Vector3(9.9, 14.61, 28.8)],
+		["rear_L", Vector3(-6.3, 17.61252, 31.83069), Vector3(-6.3, 4.73, 5.4)]
 	],
 	Halls.SCOPE: [
 		["side_L1", Vector3(-9.94331, 3.65476, 5.5), Vector3(6.3, 1.69, 5.5)],
@@ -38,15 +38,15 @@ const GRILLES := {
 
 # Reference ear position, screen centre and width. No manifest I/O or model load.
 const ROOMS := {
-	Halls.GRAND: ["I12", Vector3(0, 12.52, 19.8), Vector3(0, 11.88881, -4), 32.0],
+	Halls.GRAND: ["I12", Vector3(0, 10.81, 19.8), Vector3(0, 11.88881, -4), 32.0],
 	Halls.SCOPE: ["E08", Vector3(0, 4.73, 12.7), Vector3(0, 4.36, -4), 18.0],
 	Halls.STUDIO: ["C04", Vector3(0, 3.21, 6.6), Vector3(0, 2.74, -4), 8.0],
 	Halls.VHS: ["A01", Vector3(0, 1.12, 1.95), Vector3.ZERO, 0.0]
 }
 
-static func layout(hall_id: String) -> Dictionary:
-	if not ROOMS.has(hall_id): return {}
-	var room: Array = ROOMS[hall_id]
+## The hall as built, or with another listener and other grilles than its own.
+static func layout(hall_id: String, room: Array = ROOMS.get(hall_id, []), grilles: Array = GRILLES.get(hall_id, [])) -> Dictionary:
+	if room.is_empty(): return {}
 	var listener: Vector3 = room[1]
 	var speakers: Array[Dictionary] = []
 	if hall_id != Halls.VHS:
@@ -56,7 +56,7 @@ static func layout(hall_id: String) -> Dictionary:
 			var offset := lerpf(-.4, .4, float(i) / (channels.size() - 1))
 			var position: Vector3 = room[2] + Vector3(room[3] * offset, 0, -.35)
 			speakers.append(_source("screen_" + channels[i], position, listener))
-	for grille in GRILLES[hall_id]:
+	for grille in grilles:
 		var id: String = grille[0]
 		var mirror := Vector3(-1, 1, 1)
 		speakers.append(_source(id, grille[1], grille[2]))

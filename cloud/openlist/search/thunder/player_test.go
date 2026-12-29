@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -300,6 +301,67 @@ func TestPlayerThunderSplitsNativeBatchAndRejectsChangedContinuation(t *testing.
 	changed = true
 	if _, _, _, err := d.PlayerPageSized(context.Background(), root, next, "source", 2); err == nil || !strings.Contains(err.Error(), "directory page expired") {
 		t.Fatal("changed page was silently reused", err)
+	}
+}
+
+func TestPlayerThunderNamesComeInNumberOrder(t *testing.T) {
+	asked := 0
+	playerFixture(t, func(r *http.Request) (string, error) {
+		if strings.HasSuffix(r.URL.Path, "/auth/token") {
+			return `{"access_token":"a","refresh_token":"r","token_type":"Bearer"}`, nil
+		}
+		asked++
+		start, _ := strconv.Atoi(r.URL.Query().Get("page_token"))
+		var files []map[string]any
+		for i := start; i < min(start+100, 201); i++ {
+			files = append(files, map[string]any{"id": fmt.Sprintf("f%d", i), "kind": "drive#file", "name": fmt.Sprintf("%d.mp4", i*80%201+1)})
+		}
+		next := ""
+		if start+100 < 201 {
+			next = strconv.Itoa(start + 100)
+		}
+		body, err := json.Marshal(map[string]any{"files": files, "next_page_token": next})
+		return string(body), err
+	})
+	d := &PlayerThunder{PlayerCredential: PlayerCredential{RefreshToken: "r", DeviceID: strings.Repeat("a", 32)}}
+	if err := d.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir := &model.Object{ID: "numbered", IsFolder: true}
+	for _, size := range []int{48, 100} {
+		for _, order := range []string{"name_asc", "name_desc"} {
+			var names []string
+			for cursor := ""; ; {
+				rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, order, size)
+				if err != nil {
+					t.Fatal(size, order, cursor, err)
+				}
+				for _, row := range rows {
+					names = append(names, row.GetName())
+				}
+				if cursor = next; cursor == "" {
+					break
+				}
+			}
+			if len(names) != 201 {
+				t.Fatal(size, order, len(names))
+			}
+			for i, name := range names {
+				number := i + 1
+				if order == "name_desc" {
+					number = 201 - i
+				}
+				if name != fmt.Sprintf("%d.mp4", number) {
+					t.Fatal(size, order, i, name)
+				}
+			}
+		}
+	}
+	if asked != 3 {
+		t.Fatal("the list and the play queue should share one reading", asked)
+	}
+	if _, _, _, err := d.PlayerPageSized(context.Background(), dir, "", "modified_desc", 48); err == nil {
+		t.Fatal("an order the player does not offer was accepted")
 	}
 }
 

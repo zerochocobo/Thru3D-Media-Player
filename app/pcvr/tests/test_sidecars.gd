@@ -68,7 +68,7 @@ func _sound(video: Node,samples: String,folder: String) -> void:
 	var own := int(video.media.playback.details.audio_track_id)
 	check(own==video._audio_tracks[0].id and await near(440),"Its own sound first")
 	var other: int = video._audio_tracks[1].id
-	check(video.set_audio_options(other,100,false),"Accepts the other one")
+	check(video.select_audio_track(other),"Accepts the other one")
 	var shown := func() -> bool: return not video._waiting_audio and int(video.media.playback.details.audio_track_id)==other
 	check(await until(shown),"Changes over")
 	check(video._audio_tracks.size()==3 and await near(1000),"The file beside it is heard")
@@ -79,10 +79,10 @@ func _sound(video: Node,samples: String,folder: String) -> void:
 	for i in 4: await process_frame
 	check(video.open_library(video.sources.video_uri(film),"Dubbed.mp4",{},true),"Opens again")
 	check(await until(shown) and await near(1000),"Remembered")
-	check(await until(func(): return not video._waiting_audio) and video.set_audio_options(video._audio_tracks[0].id,100,false),"Back to its own")
+	check(await until(func(): return not video._waiting_audio) and video.select_audio_track(video._audio_tracks[0].id),"Back to its own")
 	check(await until(func(): return not video._waiting_audio and int(video.media.playback.details.audio_track_id)==own) and await near(440),"Its own again")
 	DirAccess.remove_absolute(folder.path_join("Dubbed.si.mix.m4a"))
-	video.set_audio_options(other,100,false)
+	video.select_audio_track(other)
 	check(await until(func(): return not video._waiting_audio) and video._has_desktop_video() and int(video.media.playback.details.audio_track_id)==own,"A file that is gone leaves the film as it is")
 
 class Drive extends "res://pcvr/cloud.gd":

@@ -193,6 +193,8 @@ internal class CloudDrive(val provider: String, private val cookie: String, priv
         const val BITQIU = "bitqiu"
         const val MOBILE139 = "mobile139"
         fun isWebSession(provider: String) = provider == BITQIU || provider == MOBILE139
+        /** Services that list in an order of their own and take no other: the core reads a folder whole to list it by name. */
+        fun namedByCore(provider: String) = isWebSession(provider) || provider in setOf(OPEN123, PIKPAK, THUNDER)
         val PROVIDERS = linkedMapOf(OPEN115 to "115", CLIENT115 to "115 Client", BAIDU to "百度网盘", ALIYUN to "阿里云盘", QUARK to "夸克网盘", OPEN123 to "123云盘", ONEDRIVE to "OneDrive", WEBDAV to "WebDAV", THUNDER to "迅雷云盘（测试版）", GUANGYA to "光鸭云盘", PIKPAK to "PikPak（测试版）",
             BITQIU to "比特球云盘（测试版）", MOBILE139 to "移动云盘（测试版）")
         // Candidate providers remain outside the Release provider list.

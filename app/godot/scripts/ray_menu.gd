@@ -160,6 +160,8 @@ var miss_points: Dictionary = {}
 ## Whether a hand's trigger is down, from the app: a release routed elsewhere never reaches this
 ## menu. Without an answer a held control keeps the menu, and tooltips show as usual.
 var pointer_held: Callable
+## The same, but true for a pinch as well: pointer_held knows the trigger only.
+var press_held: Callable
 var _pointers: Dictionary = {}
 var _decorations: Array[Node3D] = []
 ## Modal surfaces stop rays in the gaps between their controls.
@@ -600,7 +602,7 @@ func _gaze_button_hit(hand: String, origin: Vector3, direction: Vector3) -> Dict
 	_tip_covers[hand] = not tip.is_empty() and not hit.is_empty() and hit.get("target") != tip.get("target")
 	if tip.is_empty(): return hit
 	if hit.is_empty(): return tip
-	if not (pointer_held.is_valid() and pointer_held.call(hand)): _tooltip_gaze_ms = Time.get_ticks_msec()
+	if not (press_held.is_valid() and press_held.call(hand)): _tooltip_gaze_ms = Time.get_ticks_msec()
 	return hit
 
 ## Not enabled, so no click path can fire from it; the margin covers the gap above the button.
@@ -644,6 +646,7 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 			pointer.dot.position = tip
 
 func cancel_pointer(hand: String) -> void:
+	if _hold: _hold.release(hand)
 	app_actions.cancel_hand(hand)
 	_tilt_fields.cancel(hand)
 	update_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
@@ -652,6 +655,7 @@ func footer_captured(hand: String = "") -> bool:
 	return not _tilt_fields.capture.is_empty() and (hand.is_empty() or _tilt_fields.capture.hand == hand)
 
 func _release_footer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	if _hold: _hold.release(hand)
 	app_actions.release(hand)
 	_tilt_fields.release(hand, origin, direction, tracked)
 
@@ -681,6 +685,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 
 func _activate_hit(hit: Dictionary) -> void:
 	if not hit.get("enabled", true): return
+	if _hold and _hold.press(hit): return
 	if _tilt_fields.targets.has(int(hit.target)):
 		_tilt_fields.press_hit(str(hit.hand), hit)
 		return
@@ -729,7 +734,7 @@ func _activate_footer(target: int) -> bool:
 	if target not in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS]: return false
 	var state := _session_controls()
 	if target == CINEMA_LIGHTS:
-		if state.get("cinema_visible", false): session_control_requested.emit("cinema_lights_cycle")
+		if state.get("cinema_visible", false) or state.get("terrace_visible", false): session_control_requested.emit("cinema_lights_cycle")
 	elif target == FREE_MOVEMENT:
 		if state.get("cinema_visible", false): session_control_requested.emit("cinema_move_toggle")
 		elif not str(state.get("scene_move", "")).is_empty(): _toggle_stances()
@@ -836,6 +841,16 @@ func _button(target: int, text: String, centre: Vector2, size: Vector2, enabled:
 	if not _captions_queued:
 		_captions_queued = true
 		_grow_captions.call_deferred()
+
+## The button just drawn acts only after being held down (hold_confirm.gd).
+var _hold: Node
+func _hold_button(done: Callable) -> void:
+	if not _hold:
+		_hold = preload("res://scripts/hold_confirm.gd").new(self)
+		add_child(_hold)
+	_hold.arm(_buttons.back(), done)
+
+func holding() -> bool: return _hold != null and _hold.active()
 
 ## Enables or disables a drawn button in place, with the inks _button gives it. A button whose
 ## icon keeps its own ink (fixed_ink) changes only its caption.
@@ -1091,9 +1106,7 @@ func refresh_session_controls(force: bool = false) -> void:
 		# Keep cinema controls beside Scene, clear of the music entry on the left.
 		var cinema_left:=scene_centre.x+.09+FOOTER_GAP
 		var pitch:=FOOTER_DIAMETER+FOOTER_GAP
-		var lights:=str(state.get("cinema_lights","auto"))
-		_footer_button(CINEMA_LIGHTS,LIGHT_ICONS.get(lights,"light_auto"),Vector2(cinema_left+FOOTER_DIAMETER*.5,_footer_centre.y),
-			false,true,I18n.t(state.get("cinema_light_tip",LIGHT_TIPS.get(lights,LIGHT_TIPS.auto))))
+		_light_button(state,cinema_left+FOOTER_DIAMETER*.5)
 		# Walking the auditorium, it turns into the way back to the seat.
 		var seat_return: bool = state.get("cinema_seat_return",false)
 		_footer_button(FREE_MOVEMENT,str(state.get("cinema_return_icon","seated")) if seat_return else "standing",Vector2(cinema_left+pitch+FOOTER_DIAMETER*.5,_footer_centre.y),
@@ -1143,8 +1156,12 @@ func refresh_session_controls(force: bool = false) -> void:
 				if grouped: _buttons.back().node.add_child(_quad(Vector2(.003,FOOTER_DIAMETER*.6),Vector3(-pitch*.5-FOOTER_GAP,0,0),UiTheme.color("divider"),11))
 				x+=pitch
 	else:
+		var next := scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5
+		if state.get("terrace_visible",false):
+			_light_button(state,next)
+			next += FOOTER_DIAMETER+FOOTER_GAP
 		if state.get("attic_settings",false):
-			_footer_button(SCENE_SETTINGS,"adjust",Vector2(scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y),false,true,I18n.t("Scene settings"))
+			_footer_button(SCENE_SETTINGS,"adjust",Vector2(next,_footer_centre.y),false,true,I18n.t("Scene settings"))
 	# Append to the actual right edge, including the localised hall picker.
 	if not posture.is_empty():
 		var pitch := FOOTER_DIAMETER + FOOTER_GAP
@@ -1199,6 +1216,12 @@ func refresh_session_controls(force: bool = false) -> void:
 	_buttons_generation += 1
 	_update_highlights()
 	composition_layout_changed.emit()
+
+## The house lights, or the hour outside where a scene has one.
+func _light_button(state: Dictionary, x: float) -> void:
+	var lights := str(state.get("cinema_lights","auto"))
+	_footer_button(CINEMA_LIGHTS,LIGHT_ICONS.get(lights,"light_auto"),Vector2(x,_footer_centre.y),
+		false,true,I18n.t(state.get("cinema_light_tip",LIGHT_TIPS.get(lights,LIGHT_TIPS.auto))))
 
 # An unclickable child of the existing control, with a rim for bright thumbnails.
 func _scene_notice_dot(parent: Node3D, at: Vector3) -> void:
@@ -1636,14 +1659,14 @@ func _update_tooltip() -> void:
 	var shown := {}
 	var tip := ""
 	# Cheap checks first: only a hovered button's tip is translated (same result, far less work).
-	# A hand holding its trigger is using the control under it, not reading about it.
+	# A hand holding its trigger, or a pinch, is using the control under it, not reading about it.
 	var hovered_targets: Array = []
 	var now := Time.get_ticks_msec()
 	for hand in _hover:
 		if _hover[hand] == NONE:
 			_tip_dwell.erase(hand)
 			continue
-		if pointer_held.is_valid() and pointer_held.call(hand): continue
+		if press_held.is_valid() and press_held.call(hand): continue
 		if bool(head_pointers.get(hand, false)):
 			if _tip_covers.get(hand, false): _tip_dwell.erase(hand); continue
 			var dwell: Dictionary = _tip_dwell.get(hand, {})
@@ -1791,7 +1814,7 @@ func _tooltip_gaze_grace(now: int) -> bool:
 	var node: Variant = _tooltip_owner.get("node")
 	if not is_instance_valid(node) or not (node as Node3D).is_visible_in_tree(): return false
 	for hand in head_pointers:
-		if head_pointers[hand] and pointer_held.is_valid() and pointer_held.call(hand): return false
+		if head_pointers[hand] and press_held.is_valid() and press_held.call(hand): return false
 	return true
 
 func _hide_tooltip() -> void:

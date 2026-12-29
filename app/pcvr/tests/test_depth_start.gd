@@ -96,7 +96,7 @@ func run() -> void:
 		return v.vision.standin==null and v.vision._live().backend=="DirectML",8000),"The graphics card takes over")
 	check(await wait_until(func(): return v.depth_ready() and v.vision.worker.mode=="depth",4000),"3D goes on")
 	check(not dark[0],"Without going flat in between")
-	check(not alive(helper) and alive(pid),"Only its own process is left")
+	check(await wait_until(func(): return not alive(helper),2000) and alive(pid),"Only its own process is left")
 	check(v.vision.seen("depth") and not v.vision.seen("matte"),"Remembered for this card and driver")
 	# Off and on, and another film
 	check(v.set_depth(false) and not v.depth_enabled and alive(pid),"The model stays loaded")
@@ -106,6 +106,16 @@ func run() -> void:
 	check(await wait_until(func(): play.call(); return v.depth_ready(),4000) and int(v.vision.worker.child.get("pid",0))==pid,"The same process")
 	print("PCVR_START again after ms=",Time.get_ticks_msec()-at)
 	check(Time.get_ticks_msec()-at<1500 and v.loading_caption().is_empty(),"At once")
+	# The other depth model: its own process and its own compile, and back again
+	app._on_setting_changed("depth_model","zipdepth")
+	check(await wait_until(func(): play.call(); return v.vision.standin==null and v.depth_ready() and v.vision.worker._depth_model=="zipdepth" and v.vision.worker.verified,15000),"ZipDepth instead")
+	check(not alive(pid) and v.vision._live().backend=="DirectML" and v.vision.seen("depth"),"Its own process, remembered by itself")
+	check(v.vision.worker.keeps("depth"),"Nothing to change now")
+	pid = int(v.vision.worker.child.get("pid",0))
+	app._on_setting_changed("depth_model","thru3d")
+	check(not v.vision.worker.keeps("depth") or v.vision.worker._depth_model=="thru3d","Not that one any more")
+	check(await wait_until(func(): play.call(); return v.vision.standin==null and v.depth_ready() and v.vision.worker._depth_model=="thru3d" and not alive(pid),15000),"And the project's own again")
+	pid = int(v.vision.worker.child.get("pid",0))
 	v.set_depth(false)
 	v.vision.rest(false)
 	v.vision._rest_until = 1

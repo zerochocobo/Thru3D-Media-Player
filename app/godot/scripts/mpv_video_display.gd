@@ -196,6 +196,32 @@ var cast_capability_cache := {}
 var cast_navigation := {}
 const CastCapabilities := preload("res://scripts/cast_capabilities.gd")
 
+## A film larger than the 8192x4320 GPU slots: only PICO Space Pro's HEVC decoder takes one (native
+## quest::source_dimensions_supported). The layer shows it whole. AI passthrough, 2D to 3D, picture quality mode
+## and reverse playback work on copies made for the smaller size, so they stay off for it (user, 2026-12-29).
+var _oversized_uri := ""
+
+func oversized_source() -> bool: return not local_uri.is_empty() and local_uri == _oversized_uri
+
+static func exceeds_slots(width: int, height: int) -> bool:
+	return width > 8192 or height > 8192 or width * height > 8192 * 4320
+
+## The first picture names the film's size, after a session may have opened with an effect from the file's
+## memory or name. The saved choices stay as they are: they are for a size this film may be replaced with.
+func _follow_oversized(claimed: Dictionary) -> void:
+	if bool(claimed.get("insv", false)) or not exceeds_slots(int(claimed.get("source_width", claimed.width)), int(claimed.get("source_height", claimed.height))): return
+	if not oversized_source():
+		_oversized_uri = local_uri
+		Log.record("oversized_source", {"width": int(claimed.get("source_width", claimed.width)), "height": int(claimed.get("source_height", claimed.height)),
+			"layer": _layer_session, "alpha": alpha_requested, "depth": depth_requested, "quality": picture_quality})
+	if _drop_oversized_effects(): _request_revision(-1, "", false, true)
+
+## True when a session with one of them has to be made again without it.
+func _drop_oversized_effects() -> bool:
+	var working := alpha_requested or depth_requested
+	alpha_requested = false; depth_requested = false; auto_depth = false; _default_depth_pending = false
+	return working
+
 func cast_allows(operation: String) -> bool:
 	return cast_token == 0 or CastCapabilities.allows(CastCapabilities.capabilities(self), operation)
 
@@ -275,6 +301,8 @@ var _clone_applied := false
 ## Snapshot at open so a changed global preference never switches the current movie.
 var track_preferences: Dictionary = {}
 var _track_order := {"audio": [], "subtitle": [], "script": ""}
+var _preferred_audio := 0 # The track a language preference started, as opposed to one the user picked.
+var _title_audio := false # The next reopen is another title of the disc, with tracks of its own.
 var loop_enabled := false
 var requested_play := true:
 	get:
@@ -698,8 +726,16 @@ var _fisheye_generation := -1
 ## Quest 3 (1680 px over ~100 degrees); sampling the 8K lens at full size cost twice the pixels for
 ## detail the eye-buffer path never showed, and made the remap the frame's bottleneck.
 const FISHEYE_PIXELS_PER_DEGREE := VideoLayer.FISHEYE_PIXELS_PER_DEGREE
-## Debug A/B only (0 = FISHEYE_PIXELS_PER_DEGREE).
+## The density in use (main.gd): Quest 3 has the detail to show, and the time to draw, nearly all an 8K lens
+## holds (about 21 pixels a degree; it kept 72 of 72 frames at 22, 2026-12-28). PICO's newer ones were not measured.
+const FISHEYE_FINE_PIXELS_PER_DEGREE := 20.0
+var fisheye_density := FISHEYE_PIXELS_PER_DEGREE
+## Debug A/B only (0 = fisheye_density).
 var debug_fisheye_density := 0.0
+## Passthrough needs the frame rate more than its last detail. 8K60 on Quest 3, 2026-12-28: AI at 16 kept 72 headset
+## frames, never under 70, with 19 masks a second, at 20 it had 69, down to 55, and 15; a film's own mask 68 against 62.
+func _lens_density() -> float:
+	return debug_fisheye_density if debug_fisheye_density > 0.0 else FISHEYE_PIXELS_PER_DEGREE if alpha_requested or packed_mask_on() else fisheye_density
 ## The remap rides on the app's frames. A source too heavy for the fast panel (8K60 AV1 at 115 Mbit/s
 ## kept Quest 3 near 80 of 120 frames) moves this session to the slower rates: once, never back.
 const FISHEYE_SLOW_RATIO := 0.9
@@ -1332,6 +1368,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			chroma.suspended_session = {"valid": true, "uri": uri, "alpha_requested": alpha_requested,
 				"depth_requested": depth_requested, "auto_depth": auto_depth, "packed_alpha": packed_alpha}
 			alpha_requested = false; depth_requested = false; auto_depth = false; packed_alpha = false
+	if oversized_source(): _drop_oversized_effects()
 	server_playback.begin(uri)
 	preload("res://scripts/local_media_library.gd").set_playing(platform, true)
 	_file_audio_touched = false
@@ -1373,7 +1410,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if PlatformMethods.supports(platform, "set_mpv_silent_output"):
 		platform.set_mpv_silent_output(uri == _silent_uri)
 	if software: _layer_blocked_uri = uri # software frames cannot enter the layer's decoder surface
-	var layer := _layer_wanted() and not _eye_buffer_only and uri != _layer_blocked_uri and not disc_menu_open
+	var layer := _layer_wanted() and not _eye_buffer_only and uri != _layer_blocked_uri and not disc_menu_open \
+		and (geometry != Geometry.Geometry.FISHEYE or alpha_requested) # only Alpha's layer copy unrolls a lens
 	_layer_alpha_host = layer and alpha_requested and _layer_alpha()
 	# Opened in the eye buffers only for a setting of the moment (colour grade, 3D, Alpha): go to the
 	# layer once that setting is undone, as a session moved off the layer does.
@@ -1421,6 +1459,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if PlatformMethods.supports(platform, "set_layer_picture_quality"): platform.set_layer_picture_quality(_quality_requested)
 	_copy_picture = PackedFloat32Array(); _copy_focus = []
 	_sync_copy_picture()
+	_sync_layer_lens(true)
 	var id: int = platform.open_mpv_video(uri, maxi(start_ms, 0), stereo_sbs, profile, alpha_requested, true, depth_requested,
 		stereo_sbs and top_bottom, _last_seek_mode == SeekPolicy.EXACT)
 	media.begin(id)
@@ -1440,6 +1479,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_remember_file = restore_mode and id > 0
 	if restore_mode or cast_token > 0:
 		_track_order = TrackLanguage.resolve(track_preferences, I18n.choice, OS.get_locale())
+		_preferred_audio = 0; _title_audio = false
 	_history_started = false
 	_file_permission_persisted = false
 	audio_track_id = -1
@@ -1882,6 +1922,13 @@ func _try_revision() -> void:
 	if int(_pending_revision.position_ms) >= 0 and Time.get_ticks_msec() < _debug_seek_delay_until_ms:
 		return
 	var request := _pending_revision
+	# A lens film plays off the layer until Alpha's copy unrolls it there: at once, not by way of the eye buffers.
+	var to_lens: bool = not _layer_session and not _layer_requested and bool(request.alpha) and geometry == Geometry.Geometry.FISHEYE \
+		and local_uri != _layer_blocked_uri and captures.recording.is_empty() and not disc.menu_session and _layer_wanted()
+	# Asked for while the player is still setting the film up: a layer opened without the effect would take the request
+	# and then show the plain picture for good. The first report says whether there is a layer, and where the film started.
+	if media.frame_counter == 0 and not media.playback.has("layer_active") and (to_lens or (_layer_requested \
+		and not _layer_session and ((bool(request.alpha) and not _layer_alpha_host) or bool(request.depth)))): return
 	if _layer_session and ((bool(request.alpha) and not _layer_alpha()) or bool(request.depth)):
 		_pending_revision = {}
 		_reopen_on_eye_buffer(int(request.position_ms), "revision_effect", not initial_layout)
@@ -1890,6 +1937,10 @@ func _try_revision() -> void:
 		# Alpha on a layer session opened without it: its decoder has no frame fan-out for the model.
 		_pending_revision = {}
 		_reopen_at(int(request.position_ms), true, "revision_alpha_host")
+		return
+	if to_lens:
+		_pending_revision = {}
+		_reopen_at(int(request.position_ms), true, "revision_lens")
 		return
 	var id: int = platform.revise_mpv_video(media.session_id, request.stereo, request.alpha, request.profile, request.position_ms,
 		request.depth, request.top_bottom, request.seek_mode == SeekPolicy.EXACT, bool(request.get("forward_keyframe", false)))
@@ -2082,7 +2133,7 @@ func set_packed_mask(enabled: bool) -> void:
 	changed.emit()
 
 func set_alpha(enabled: bool) -> bool:
-	if enabled and not cast_allows("alpha"): return false
+	if enabled and (not cast_allows("alpha") or oversized_source() and not packed_file): return false
 	if enabled and chroma.wanted(): _yield_chroma_to_other_mode()
 	if packed_file:
 		_suppressed_packed_mask = false
@@ -2114,7 +2165,7 @@ func set_depth(enabled: bool) -> bool:
 		var applied := set_depth_strength(1.0 if enabled else 0.0)
 		_remember_mode()
 		return applied
-	if enabled and not cast_allows("depth"): return false
+	if enabled and (not cast_allows("depth") or oversized_source()): return false
 	if is_spatial_video(): return false
 	if enabled and (stereo_sbs or geometry != Geometry.Geometry.FLAT):
 		return false
@@ -2523,6 +2574,7 @@ func select_disc_title(playlist: int) -> bool:
 
 func _open_disc_title(playlist: int, position_ms: int, disc_tracks: Dictionary = {}) -> void:
 	disc.request(local_uri, playlist)
+	_title_audio = true
 	# A menu session ran in the eye buffers; a title may return to the compositor layer.
 	_reopen_at(position_ms, true if disc.menu_session else (_layer_session or _layer_requested), "disc_title")
 	# The disc menu's language choice replaces the menu session's own track state.
@@ -2603,7 +2655,7 @@ func select_audio_track(track_id: int) -> bool:
 ## Keep the user's choice on disk. A decoder fallback belongs to this playback only.
 func _check_audio_failure(details: Dictionary) -> void:
 	if not media.accepts(media.session_id) or media.state == "ended": return
-	var event := _audio_recovery.observe(details, audio_track_id, _track_order.audio, _subtitle_language)
+	var event := _audio_recovery.observe(details, audio_track_id, _audio_order(), _subtitle_language)
 	if event.is_empty(): return
 	var session := media.session_id
 	if not captures.recording.is_empty(): captures.stop()
@@ -3063,17 +3115,37 @@ func subtitle_selection_pending() -> bool:
 	return not media.playback.get("details", {}).has("subtitle_tracks") or _subtitle_load_request > 0 \
 		or not _encoding_pending.is_empty() or (_track_restore.has("subtitle") and subtitle_search.state.get("busy") == "list")
 
+## Automatic audio only chooses on a disc: other files name their own default track. The report of
+## a disc's titles also covers sources whose address does not end in ".iso". Its menu keeps its own sound.
+func _automatic_audio() -> bool:
+	return _track_order.get("automatic", false) and not disc.menu_session and (disc.playing >= 0 or skip_range.disc(local_uri))
+
+func _audio_order() -> Array:
+	if not _automatic_audio(): return _track_order.audio
+	return TrackLanguage.disc_order(_raw_tracks("audio"), _track_order.reading, _subtitle_language)
+
 ## The default audio id remains eligible while tracks arrive, including after an internal reopen.
 func _prefer_audio_language() -> void:
-	if not (_remember_file or cast_token > 0) or _track_order.audio.is_empty() or audio_track_id != -1: return
+	if not (_remember_file or cast_token > 0) or audio_track_id != -1: return
+	var languages := _audio_order()
+	if languages.is_empty(): return
 	if _clone_applied or _track_choices.has("audio") or _disc_tracks.has("audio"): return
 	# A first state report may already include the refusal. Let recovery filter the programme
 	# and disposition before applying the preferred language, instead of re-requesting the bad aid.
 	var failure: Variant = media.playback.get("details", {}).get("audio_failure")
 	if failure is Dictionary and not failure.is_empty(): return
-	var audio := TrackLanguage.pick_audio(_raw_tracks("audio"), _track_order.audio, _subtitle_language)
+	var tracks := _raw_tracks("audio")
+	var automatic := _automatic_audio()
+	if automatic: tracks = tracks.filter(func(track): return track.get("layout_supported", true))
+	var audio := TrackLanguage.pick_audio(tracks, languages, _subtitle_language)
+	if automatic:
+		# Leave a disc alone when what it plays by itself is already the choice.
+		var playing := int(media.playback.get("details", {}).get("audio_track_id", 0))
+		if playing <= 0 and not _raw_tracks("audio").is_empty(): playing = int(_raw_tracks("audio")[0].get("id", 0))
+		if audio == playing: return
 	if audio > 0 and set_audio_options(audio, audio_volume, audio_muted):
-		Log.record("track_language", {"channel": "audio", "session_id": media.session_id})
+		_preferred_audio = audio
+		Log.record("track_language", {"channel": "audio", "session_id": media.session_id, "automatic": automatic})
 
 func audio_timing_key() -> String: return _audio_timing_key
 
@@ -3929,7 +4001,7 @@ func _resolve_default_depth(width: int, height: int) -> void:
 	if not _default_depth_pending: return
 	_default_depth_pending = false
 	var eligible := geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested \
-		and Auto3D.fits_default(width, height)
+		and Auto3D.fits_default(width, height) and not oversized_source()
 	if chroma.wanted():
 		chroma.suspended_session.auto_depth = eligible
 		chroma.suspended_session.depth_requested = eligible
@@ -4407,6 +4479,7 @@ func _present_pending() -> void:
 	else:
 		control.observe(int(int(claimed.pts_us) / 1000), control.duration_ms)
 	frame_step.presented(int(claimed.pts_us))
+	_follow_oversized(claimed)
 	_follow_frame_sequential()
 	if media.frame_counter == 1:
 		_open_trace.append({"stage": "first_pair_bound", "time_ms": Time.get_ticks_msec(), "pts_us": int(claimed.pts_us)})
@@ -6252,6 +6325,10 @@ func _tick_autofocus(delta: float) -> void:
 	if not lens.is_empty():
 		frame = Vector2i(lens.size)
 		span = VideoLayer.fisheye_span(float(fisheye_fov)).x
+	elif measured and lens_on_layer():
+		frame = Vector2i(shown_picture().size[0], shown_picture().size[1]) # the unrolled picture on the surface
+		span = VideoLayer.fisheye_span(float(fisheye_fov)).x
+		measured = frame.x > 0 and PlatformMethods.supports(platform, "request_mpv_stereo_focus")
 	elif measured and geometry in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.EQUIRECT_360] and _layer_session and layer_rotation == 0 \
 		and not media.last_pair.is_empty() and PlatformMethods.supports(platform, "request_mpv_stereo_focus"):
 		frame = Vector2i(int(media.last_pair.width), int(media.last_pair.height))
@@ -6322,7 +6399,7 @@ func toggle_pip_slot(slot: int, head: Transform3D) -> void:
 ## Fisheye settings the remapped picture layer can show exactly (the layer applies eyes, alignment,
 ## grading and filters); anything else stays in the eye buffers.
 func _fisheye_layer_config() -> bool:
-	return geometry == Geometry.Geometry.FISHEYE and not _fisheye_failed and layer_enabled and video_layer != null \
+	return (geometry == Geometry.Geometry.FISHEYE or _packed_equirect()) and not _fisheye_failed and layer_enabled and video_layer != null \
 		and video_layer.available() and video_layer.supports_surface(self, Geometry.Geometry.HALF_EQUIRECT) \
 		and not alpha_requested and not depth_requested and not chroma.wanted() and _fisheye_packed_layer() and (_fisheye_quality() or video_layer.grades(color_grade)) \
 		and int(media.format.get("source_rotation_degrees", 0)) == 0 and PlatformMethods.supports(platform, "remap_layer_fisheye")
@@ -6335,6 +6412,43 @@ func _fisheye_packed_layer() -> bool:
 	if not packed_file: return true
 	if not packed_mask_on(): return true # the mask unused: a plain fisheye picture
 	return not alpha_over_scenery and not _fisheye_quality()
+
+## A VR180 film with its own mask in the frame takes the same draw, without a lens to unroll: from the
+## decoder's surface the compositor could neither cut it out nor leave the mask's blocks away.
+func _packed_equirect() -> bool:
+	return packed_file and geometry == Geometry.Geometry.HALF_EQUIRECT and packed_mask_available()
+
+## How the layer copy (Alpha) unrolls a lens film onto the decoder's compositor surface: layout, half-width
+## eyes, fov degrees, span across and down (radians), pixels a degree. Empty for other pictures.
+var _layer_lens := PackedFloat32Array()
+
+func _lens_values() -> PackedFloat32Array:
+	if geometry != Geometry.Geometry.FISHEYE: return PackedFloat32Array()
+	var span := VideoLayer.fisheye_span(float(fisheye_fov))
+	return PackedFloat32Array([0.0 if not stereo_sbs else (2.0 if top_bottom else 1.0), 1.0 if stereo_sbs and stereo_half else 0.0,
+		float(fisheye_fov), span.x, span.y, _lens_density()])
+
+## No layer has a lens's shape, but Alpha's layer copy draws every frame anyway and can unroll it as the
+## remap does; the film then keeps its own rate, whatever the matting model's (in the eye buffers each frame
+## waits for its mask: 19 of 60 frames on Quest 3, 2026-12-28). Alpha off again, the open session stays.
+## It needs the mask layer: PICO Space Pro, whose compositor does not blend by one, keeps drawing its own cut-out
+## picture (VideoPipCompositor.alpha_picture), older PICO headsets the eye buffers.
+func _lens_layer() -> bool:
+	return geometry == Geometry.Geometry.FISHEYE and (_layer_alpha() if alpha_requested else _layer_session and _layer_alpha_host) \
+		and video_layer != null and video_layer.supports_surface(self, Geometry.Geometry.HALF_EQUIRECT) \
+		and PlatformMethods.supports(platform, "set_mpv_layer_lens")
+
+## The film on show is unrolled on the layer surface.
+func lens_on_layer() -> bool: return _layer_session and geometry == Geometry.Geometry.FISHEYE and not _layer_lens.is_empty()
+
+func _sync_layer_lens(opening := false) -> void:
+	if not PlatformMethods.supports(platform, "set_mpv_layer_lens"): return
+	var wanted := _lens_values() if _layer_session or _layer_requested else PackedFloat32Array()
+	if wanted == _layer_lens and not opening: return
+	_layer_lens = wanted
+	platform.set_mpv_layer_lens(wanted)
+	# A paused picture is drawn again by decoding it again.
+	if not opening and not requested_play and media.state in ["paused", "ended"]: seek_absolute(control.display_position_ms(), SeekPolicy.EXACT)
 
 ## The source's six-block mask cuts the picture out (see _apply_packed).
 func _packed_mask_shown() -> bool:
@@ -6379,8 +6493,9 @@ func _source_focus(at: Vector2) -> Vector2:
 func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var ticket := _binding.ticket
 	var size := Vector2i(int(ticket.width), int(ticket.height))
-	var span := VideoLayer.fisheye_span(float(fisheye_fov))
-	var remapped := fisheye_picture_size(size, span, stereo_sbs, top_bottom, debug_fisheye_density if debug_fisheye_density > 0.0 else FISHEYE_PIXELS_PER_DEGREE)
+	var equirect := geometry != Geometry.Geometry.FISHEYE # a VR180 film with its own mask
+	var span := Vector2(PI, PI) if equirect else VideoLayer.fisheye_span(float(fisheye_fov))
+	var remapped := fisheye_picture_size(size, span, stereo_sbs, top_bottom, _lens_density())
 	var quality := _fisheye_quality()
 	var values := _picture_values() if quality else PackedFloat32Array()
 	# Super resolution treats the remapped picture as a VR180 one, which it is once drawn.
@@ -6394,7 +6509,7 @@ func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var token := int(ticket.get("slot_token", 0))
 	var scale: Array = ticket.get("color_uv_scale", [1.0, 1.0])
 	var layout := 0 if not stereo_sbs else (2 if top_bottom else 1)
-	var params := PackedFloat32Array([layout, 1.0 if stereo_sbs and stereo_half else 0.0, float(fisheye_fov),
+	var params := PackedFloat32Array([layout, 2.0 if equirect else (1.0 if stereo_sbs and stereo_half else 0.0), float(fisheye_fov),
 		span.x, span.y, size.x, size.y, float(scale[0]), float(scale[1])])
 	var cut_out := _packed_mask_shown() and not quality
 	if cut_out:
@@ -6421,7 +6536,7 @@ func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 		_fisheye_parameters = params; _fisheye_generation = video_layer.generation
 		if _fisheye_session != media.session_id:
 			_fisheye_session = media.session_id
-			DiagnosticLog.record("fisheye_picture", {"source": [size.x, size.y], "picture": [picture.x, picture.y], "fov": fisheye_fov, "external": external})
+			DiagnosticLog.record("fisheye_picture", {"source": [size.x, size.y], "picture": [picture.x, picture.y], "fov": 0 if equirect else fisheye_fov, "external": external, "mask": cut_out})
 	# Until this session's first remap is on the layer, the eye buffers show the lens.
 	if _fisheye_session != media.session_id: return false
 	_check_fisheye_load()
@@ -6521,7 +6636,7 @@ func _chroma_picture_wanted() -> bool:
 
 func _chroma_picture_size(source: Vector2i, span: Vector2) -> Vector2i:
 	var target := fisheye_picture_size(source, span, stereo_sbs, top_bottom,
-		debug_fisheye_density if debug_fisheye_density > 0.0 else FISHEYE_PIXELS_PER_DEGREE) if geometry == Geometry.Geometry.FISHEYE else source
+		_lens_density()) if geometry == Geometry.Geometry.FISHEYE else source
 	var limit: Vector2i = video_layer.runtime_image_size if video_layer else Vector2i.ZERO
 	return _chroma_fit(_chroma_fit(target, limit), _chroma_picture_cap)
 
@@ -6605,7 +6720,7 @@ func _layer_presentation() -> bool:
 	return pip_ready and layer_enabled and video_layer != null and (not alpha_requested or _layer_alpha()) and not depth_requested and not packed_file and not chroma.wanted() \
 		and video_layer.capacity() >= (2 if stereo_sbs else 1) + 1 \
 		and (local_uri.is_empty() or local_uri != _layer_blocked_uri) \
-		and (_quality_wanted() or video_layer.grades(color_grade)) and video_layer.supports_surface(self) \
+		and (_quality_wanted() or video_layer.grades(color_grade)) and (video_layer.supports_surface(self) or _lens_layer()) \
 		and (int(media.format.get("source_rotation_degrees", 0)) == 0 or _layer_turns())
 
 ## _layer_presentation() term by term, for the exported log when a layer session falls back.
@@ -6616,7 +6731,7 @@ func _layer_presentation_terms() -> Dictionary:
 		"packed": packed_file, "chroma": chroma.wanted(), "capacity": video_layer.capacity() if video_layer else -1, "stereo": stereo_sbs,
 		"blocked_uri": not local_uri.is_empty() and local_uri == _layer_blocked_uri,
 		"grades": video_layer != null and video_layer.grades(color_grade), "quality": _quality_wanted(),
-		"surface": video_layer != null and video_layer.supports_surface(self),
+		"surface": video_layer != null and (video_layer.supports_surface(self) or _lens_layer()),
 		"rotation": int(media.format.get("source_rotation_degrees", 0)), "turns": _layer_turns()}
 
 ## The settings a failed return to the layer was tried with. Another return waits until one changes:
@@ -6652,7 +6767,7 @@ func set_insta360_steady(enabled: bool) -> void:
 func layer_block_reason() -> String:
 	if video_layer_shown: return ""
 	if portrait_requested(): return "portrait"
-	if (alpha_requested or chroma.wanted()) and alpha_over_scenery: return "background"
+	if (alpha_requested or chroma.wanted() or packed_mask_on()) and alpha_over_scenery: return "background"
 	if not pip.video_windows().is_empty(): return "pip"
 	if LayerRoute.eye_buffer: return "setting"
 	if video_layer == null or not video_layer.available(): return "xr"
@@ -6662,12 +6777,18 @@ func layer_block_reason() -> String:
 	if alpha_requested and not _layer_alpha_allowed: return "alpha"
 	if alpha_requested and not video_layer.alpha_blend: return "blend" # runtime without XR_FB_composition_layer_alpha_blend
 	if depth_requested: return "3d"
-	if packed_file: return "packed"
+	if packed_file: return "packed_quality" if packed_mask_on() and _fisheye_quality() else "packed"
 	if not local_uri.is_empty() and local_uri == _layer_blocked_uri:
 		return "hdr" if local_uri == _hdr_blocked_uri else "decoder"
 	if not _quality_wanted() and not video_layer.grades(color_grade): return "color"
-	if not video_layer.supports_surface(self): return "shape"
+	if not (video_layer.supports_surface(self) or _lens_layer()): return "shape"
 	return "wait"
+
+## The shape and the cut-out for the exported log's playback windows: what the shown path was chosen for.
+func view_diagnostic() -> String:
+	var shape: String = ["flat", "180", "fisheye%d" % fisheye_fov, "360"][geometry]
+	var eyes := "" if not stereo_sbs else (" tb" if top_bottom else " lr") + ("-half" if stereo_half else "")
+	return shape + eyes + (" own_mask" if packed_mask_on() else " ai" if alpha_requested else " chroma" if chroma.wanted() else "")
 
 ## RGBA frames already have their file orientation baked by MPV. Keep manual rotation as an
 ## extra adjustment. A flat, uncurved, mono screen shows a rotated source on the decoder surface by
@@ -6737,6 +6858,11 @@ static func sharpen_strength(slider: float) -> float:
 ## is the same rule on the frames themselves. Its level: off, moderate (twice the size at most, where EASU
 ## is at its best and the load stays lower) or maximum (all the way to the box).
 enum Upscale { OFF, MODERATE, MAXIMUM }
+## Keep it through dropped frames (check_upscale_load): one switch for every video, in the app's settings and
+## not with a film's look (user request, 2026-12-28).
+const UPSCALE_LOCK_KEY := "upscale_locked"
+signal upscale_lock_changed(locked: bool)
+var _upscale_lock_chosen := false # saved already: an old film's own lock no longer decides
 var picture_upscale_locked := false:
 	set(value):
 		if picture_upscale_locked == value: return
@@ -6744,6 +6870,12 @@ var picture_upscale_locked := false:
 		_upscale_slow_seconds = 0
 		_upscale_checked_ms = Time.get_ticks_msec()
 		if value: retry_upscale()
+
+func set_upscale_lock(enabled: bool) -> void:
+	_upscale_lock_chosen = true
+	picture_upscale_locked = enabled
+	Log.record("upscale_lock", {"locked": enabled})
+	upscale_lock_changed.emit(enabled)
 
 var picture_upscale := Upscale.OFF:
 	set(value):
@@ -6985,7 +7117,7 @@ func shown_picture() -> Dictionary:
 		if _binding.warped: size.x /= 2
 		for_3d = _binding.warped
 	# A remapped fisheye picture differs from the source by its projection, not by being reduced.
-	var remapped := _fisheye_picture or (_chroma_picture and geometry == Geometry.Geometry.FISHEYE)
+	var remapped := _fisheye_picture or lens_on_layer() or (_chroma_picture and geometry == Geometry.Geometry.FISHEYE)
 	var reduced := not upscaled and not remapped and size.x > 0 and source.x > 0 and size.x < source.x
 	var shown := {"size": [size.x, size.y], "upscaled": upscaled, "reduced": reduced, "for_3d": for_3d}
 	# Use the bound image, including while paused. The decoder may already be
@@ -7013,11 +7145,12 @@ func load_picture_preferences(settings: ConfigFile) -> void:
 		preference.network = preference == _web_reuse or bool(stored.get("network", false))
 	chroma.start = chroma_memory.clean(settings.get_value("video", "chroma_start", {}))
 	if not chroma.wanted(): chroma.reset_parameters()
+	_upscale_lock_chosen = settings.has_section_key("video", UPSCALE_LOCK_KEY)
+	picture_upscale_locked = bool(settings.get_value("video", UPSCALE_LOCK_KEY, false))
 	_apply_picture(picture_defaults)
 
 func picture_snapshot() -> Dictionary:
 	return {"picture_quality": picture_quality, "picture_sharpness": picture_sharpness,
-		"picture_upscale_locked": picture_upscale_locked,
 		"picture_upscale": picture_upscale, "picture_denoise": picture_denoise, "picture_interpolation": picture_interpolation,
 		"picture_interpolation_limit": picture_interpolation_limit,
 		"picture_perspective": picture_perspective,
@@ -7029,7 +7162,8 @@ func _apply_picture(picture: Dictionary) -> void:
 	if picture_quality != picture.picture_quality: set_picture_quality(picture.picture_quality)
 	picture_sharpness = picture.picture_sharpness
 	picture_upscale = picture.picture_upscale
-	picture_upscale_locked = picture.get("picture_upscale_locked", false)
+	# A film locked by itself in 0.20.12 or 0.20.13 turns the lock on for every video, until the user has chosen.
+	if picture.get("picture_upscale_locked", false) and not _upscale_lock_chosen: set_upscale_lock(true)
 	picture_denoise = picture.picture_denoise
 	picture_interpolation = picture.get("picture_interpolation", false)
 	picture_interpolation_limit = picture.get("picture_interpolation_limit", true)
@@ -7160,6 +7294,7 @@ func set_picture_quality(enabled: bool) -> void:
 func picture_quality_blocker() -> String:
 	if picture_quality_available(): return ""
 	if chroma.wanted(): return "chroma"
+	if oversized_source(): return "size"
 	if insta360_recording(): return "source"
 	if alpha_requested and _layer_alpha() and alpha_copy_packed: return "alpha_memory"
 	if alpha_requested and not _eye_quality_possible():
@@ -7304,7 +7439,7 @@ func picture_quality_available(uri: String = "") -> bool:
 	if not _layer_session and _feather_needs_eye_buffer() and not _eye_quality_possible(): return false
 	return picture_quality_supported() and (not alpha_requested or (not alpha_copy_packed if _layer_alpha() else _eye_quality_possible())) \
 		and (not depth_requested or (_eye_quality_possible() and PlatformMethods.supports(platform, "enhance_layer_texture"))) \
-		and not packed_file and not chroma.wanted() and not insta360_recording() \
+		and not packed_file and not chroma.wanted() and not insta360_recording() and not oversized_source() \
 		and (geometry != Geometry.Geometry.FISHEYE or _fisheye_quality_possible()) and (uri.is_empty() or (uri != _quality_refused_uri \
 		and (uri != _layer_blocked_uri or PlatformMethods.supports(platform, "enhance_layer_texture"))))
 
@@ -7446,9 +7581,10 @@ func _sync_copy_focus() -> void:
 		var inside := toward * toward - from.length_squared() + SPHERE_RADIUS * SPHERE_RADIUS
 		if inside < 0.0: return
 		var hit := from + along * (sqrt(inside) - toward)
-		var span := TAU if geometry == Geometry.Geometry.EQUIRECT_360 else PI
-		at = Vector2(0.5 + atan2(hit.x, -hit.z) / span, 0.5 - asin(clampf(hit.y / SPHERE_RADIUS, -1.0, 1.0)) / PI)
-		per_degree = Vector2(deg_to_rad(1.0) / span, 1.0 / 180.0)
+		var span := Vector2(TAU if geometry == Geometry.Geometry.EQUIRECT_360 else PI, PI)
+		if geometry == Geometry.Geometry.FISHEYE: span = VideoLayer.fisheye_span(float(fisheye_fov))
+		at = Vector2(0.5 + atan2(hit.x, -hit.z) / span.x, 0.5 - asin(clampf(hit.y / SPHERE_RADIUS, -1.0, 1.0)) / span.y)
+		per_degree = Vector2(deg_to_rad(1.0) / span.x, deg_to_rad(1.0) / span.y)
 	at = _source_focus(at)
 	var layout := (2 if top_bottom else 1) if stereo_sbs else 0
 	var wraps := geometry == Geometry.Geometry.EQUIRECT_360
@@ -7622,6 +7758,7 @@ func _update_layer() -> void:
 		_layer_return_attempt = local_uri
 		_reopen_at(-1, true, "layer_return")
 		return
+	if layer_settled: _sync_layer_lens() # another angle or eye layout: the copy unrolls the next frame by it
 	var origin := _origin()
 	if _layer_seek_hold and not _waiting_first: _layer_seek_hold = false
 	var layer_size := layer_surface_size()
@@ -8480,6 +8617,10 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	var tilt := wrist_tilt
 	var speed := playback_speed
 	var tracks := _capture_track_choices()
+	if _title_audio and _preferred_audio > 0 and int(tracks.get("audio", {}).get("id", 0)) == _preferred_audio:
+		tracks.erase("audio") # The language was preferred, not this very track: ask the new title for it.
+		_preferred_audio = 0
+	_title_audio = false
 	var narration_state := narration.capture_reopen()
 	var encoding_state := _encoding_choices.duplicate()
 	var listening_state := listening.capture_reopen()

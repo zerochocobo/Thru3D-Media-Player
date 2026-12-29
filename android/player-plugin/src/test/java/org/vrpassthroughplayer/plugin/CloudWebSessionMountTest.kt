@@ -96,11 +96,13 @@ class CloudWebSessionMountTest {
         assertFalse(detail.contains("private"))
     }
 
-    @Test fun directoryUsesSourceOrderAndCannotSearchOrWrite() {
+    @Test fun directoryListsBySourceOrNameAndCannotSearchOrWrite() {
         for ((provider, size) in mapOf(CloudDrive.BITQIU to 48, CloudDrive.MOBILE139 to 100)) {
             assertEquals(0, CloudLibrary.searchScopes(provider).length())
-            assertEquals("[\"source\"]", CloudLibrary.sortOrders(provider).toString())
+            assertEquals("[\"name_asc\",\"name_desc\",\"source\"]", CloudLibrary.sortOrders(provider).toString())
             assertEquals("source", CloudLibrary.effectiveOrder(provider, "size_desc"))
+            assertEquals("name_desc", CloudLibrary.effectiveOrder(provider, "name_desc"))
+            var asked = ""
             assertEquals(100, CloudPaging.size(provider, 100))
             assertFalse(CloudPaging.direct(provider))
             val client = OpenListBackend.Client(mount, provider, "parent-id") { method, route, body ->
@@ -110,16 +112,19 @@ class CloudWebSessionMountTest {
                 assertEquals("/folder", body.getString("path"))
                 assertEquals(size, body.getInt("offset"))
                 assertEquals(size, body.getInt("page_size"))
-                assertEquals("source", body.getString("order"))
+                asked = body.getString("order")
                 val item = JSONObject().put("name", "movie.mp4").put("id", "file-id").put("size", 2000)
                     .put("is_dir", false).put("can_rename", true).put("can_delete", true)
                 JSONObject().put("data", JSONObject().put("total", size + 1).put("next_offset", -1).put("content", JSONArray().put(item)))
             }
             val file = client.sizedPage("/folder", size, false, "source", 0).files.single()
             assertEquals("file-id", file.objectId)
+            assertEquals("source", asked)
+            client.sizedPage("/folder", size, false, "name_asc", 0)
+            assertEquals("name_asc", asked)
             assertFalse(client.canDelete || client.canRename || file.canDelete || file.canRename)
             assertThrows(IllegalArgumentException::class.java) { client.sizedPage("/", 0, false, "source", 101) }
-            assertThrows(IllegalArgumentException::class.java) { client.orderedPage("/", 0, false, "name_asc") }
+            assertThrows(IllegalArgumentException::class.java) { client.orderedPage("/", 0, false, "modified_desc") }
             assertThrows(IllegalArgumentException::class.java) { client.search("/", "test", "current", "all", "", false) }
             assertThrows(IllegalArgumentException::class.java) { client.resolveSearch("/", "token") }
             assertThrows(IllegalStateException::class.java) { client.remove(file.id, file) }

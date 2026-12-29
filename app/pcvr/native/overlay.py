@@ -218,7 +218,7 @@ def main(src):
     for (const bool again : { false, true }) {
         // A broadcast may go from two channels to six and back: start over with what comes now.
         if (again) swr_free(&swr_context);
-        result = swr_alloc_set_opts2(&swr_context, &ears, p_target_audio_format, audio_codec_context->sample_rate,
+        result = swr_alloc_set_opts2(&swr_context, &ears, p_target_audio_format, p_frame->sample_rate,
                 &p_frame->ch_layout, (AVSampleFormat)p_frame->format, p_frame->sample_rate, 0, nullptr);
         if (result < 0) break;
         if (p_frame->ch_layout.order == AV_CHANNEL_ORDER_AMBISONIC && held >= 4 && held <= 64 && !swr_is_initialized(swr_context)) {
@@ -241,7 +241,7 @@ def main(src):
             return nullptr;
         }
         out_frame->format = p_target_audio_format;
-        out_frame->sample_rate = audio_codec_context->sample_rate;
+        out_frame->sample_rate = p_frame->sample_rate;
         out_frame->nb_samples = p_frame->nb_samples;
         result = av_frame_get_buffer(out_frame, 0);
         if (result >= 0) result = swr_convert_frame(swr_context, out_frame, p_frame);

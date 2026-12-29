@@ -387,6 +387,8 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     override fun readSnapshot(): Map<String,Long> = source.readSnapshot() + (cache?.readSnapshot()?.mapKeys {"view_"+it.key} ?: emptyMap())
     @Volatile private var cache: InterleaveReadCache? = null
     @Volatile private var closed = false
+    /** Where each read is a request of its own (SMB), a film's readers do not wait out a round trip for each. */
+    private val ahead: StreamSource = if (source.requestPerRead) ReadAheadSource(source) else source
     // MPV curl ends a bounded request every 32 MiB (about 2.5 s of 100 Mbit/s
     // video). A cloud reader released exactly there continues the same upstream
     // range for the next request instead of a new proxy/CDN connection with TLS
@@ -394,13 +396,12 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     private class Parked(val reader: StreamSource.Reader, val next: Long, val at: Long)
     private val parked = ArrayList<Parked>(PARKED_READERS)
     private var continuedReads = 0L
-    /** [windowBytes]: how far apart two readers may be and still share what is fetched. [readAhead]: do not let the
-     * cache's small reads wait out a round trip each, where the source answers one request at a time. */
-    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList(), windowBytes: Int = WINDOW_BYTES, readAhead: Boolean = false, paired: Boolean = false): Boolean {
+    /** [windowBytes]: how far apart two readers may be and still share what is fetched. */
+    @Synchronized fun enable(audioChunks: List<AudioReadSpan> = emptyList(), windowBytes: Int = WINDOW_BYTES, paired: Boolean = false): Boolean {
         if (closed) return false
         if (cache == null) {
             releaseParked()
-            cache = InterleaveReadCache(if (readAhead && source.requestPerRead) ReadAheadSource(source) else source, windowBytes, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks, paired = paired)
+            cache = InterleaveReadCache(ahead, windowBytes, onRead = { if (!source.sharedReadAheadActive) meter?.add(it) }, audioChunks = audioChunks, paired = paired)
         }
         return true
     }
@@ -416,7 +417,7 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
         cache?.let { return it.open() }
         val continueBody = (source as? CloudStreamSource)?.continuable == true ||
             (source as? HttpRangeStreamSource)?.wholeFileResponse == true
-        return if (continueBody) ContinuingReader() else source.open()
+        return if (continueBody) ContinuingReader() else ahead.open()
     }
     override fun openAudio(): StreamSource.Reader {check(!closed);return cache?.openAudio() ?: source.openAudio()}
     override fun close() {

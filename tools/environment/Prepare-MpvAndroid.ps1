@@ -49,6 +49,8 @@ if ($Candidate -eq 'SourceFrame') {
         $sourceManifest.audio_layout_manifest_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\audio-layout-manifest.json')).Hash.ToLowerInvariant() -or
         $sourceManifest.stereo_peak_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0014-mpv-stereo-peak.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.stereo_peak_manifest_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\stereo-peak-manifest.json')).Hash.ToLowerInvariant() -or
+        $sourceManifest.room_sound_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0018-mpv-room-sound.patch')).Hash.ToLowerInvariant() -or
+        $sourceManifest.room_sound_header_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\include\mpv\quest_room.h')).Hash.ToLowerInvariant() -or
         $sourceManifest.dovi_rpu_patch_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\patches\0002-ffmpeg-profile5-rpu.patch')).Hash.ToLowerInvariant() -or
         $sourceManifest.source_lock_sha256 -ne (Get-FileHash (Join-Path $workspace 'third_party\mpv\source-lock.json')).Hash.ToLowerInvariant() -or
         $sourceManifest.private_header_sha256 -ne (Get-FileHash (Join-Path $workspace 'native\mpv\include\mpv\quest_frame.h')).Hash.ToLowerInvariant()) {

@@ -5,6 +5,7 @@ const Surface := preload("res://scripts/web_browser_surface.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const Bend := preload("res://scripts/web_browser_bend.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthModel := preload("res://scripts/depth_model.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const RECT := Rect2(-0.59, -0.48, 1.44, 0.90)
 const HEADER := Rect2(-0.60, 0.42, 1.46, 0.416)
@@ -921,7 +922,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_webxr", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthBackend.KEY, DepthMotion.KEY]:
+	if key in ["web_clarity", "web_webxr", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthModel.KEY, DepthBackend.KEY, DepthMotion.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -986,6 +987,7 @@ func _draw_depth_settings() -> void:
 			"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
 			"hint":"Automatically enable 2D to 3D when browser menus are hidden."}],
 		[DepthMotion.TITLE, DepthMotion.choice(browser.depth_motion)],
+		[DepthModel.TITLE, DepthModel.choice(browser.depth_model)],
 		[DepthBackend.TITLE, DepthBackend.choice(browser.depth_backend)]]
 	var page_fields := [["Screen curve", {"key": "web_curve", "value": roundf(browser.curve), "slider": true, "span": Vector3(0, Bend.MAX_DEGREES, 1),
 		"unit": "°", "decimals": 0, "ticks": Bend.TICKS}]]

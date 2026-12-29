@@ -154,6 +154,18 @@ func _run() -> void:
 			bar._observe_detail_fps(20, now + 3300)
 			check(not bar._warning(now + 3300), "missing or unrelated later samples cannot alert")
 			bar.reset_animation_input()
+			state.id += "-lowered"
+			state.gaussian_limit = 0
+			state.point_limit = 100000
+			bar.refresh()
+			bar.tell_lowered()
+			check(bar._showing_warning and bar._detail_heading.text == I18n.t("Low FPS. Lowered to %s points") % bar._count_label(100000)
+				and not "…" in bar._detail_heading.text, "lowered hint fits " + language)
+			await shot(layout + "-" + language + "-lowered")
+			drag(.95)
+			check(bar._warned_id == state.id and bar._detail_heading.text == I18n.t("High point count may reduce FPS"),
+				"raising it at once replaces the hint " + language)
+			bar.reset_animation_input()
 			state.id += "-boundary"
 			state.gaussian_limit = 0
 			state.point_limit = 100000

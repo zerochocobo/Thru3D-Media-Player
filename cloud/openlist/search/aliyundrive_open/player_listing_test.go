@@ -27,7 +27,7 @@ func TestPlayerAliyunDirectoryUsesOpaqueMarkerAndServerSort(t *testing.T) {
 	d.OrderDirection = "ASC"
 	d.limiter = getLimiterForUser("paging-fixture")
 	defer d.limiter.free()
-	orders := map[string]string{"source": "name", "name_asc": "name", "name_desc": "name", "size_asc": "size", "size_desc": "size", "modified_asc": "updated_at", "modified_desc": "updated_at"}
+	orders := map[string]string{"source": "name", "name_asc": "name_enhanced", "name_desc": "name_enhanced", "size_asc": "size", "size_desc": "size", "modified_asc": "updated_at", "modified_desc": "updated_at"}
 	for order, field := range orders {
 		calls := 0
 		base.RestyClient.SetTransport(playerListingTransport(func(r *http.Request) (*http.Response, error) {

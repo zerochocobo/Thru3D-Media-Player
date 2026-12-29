@@ -434,7 +434,21 @@ void seam() {
     // Nothing at all to go by: cut as if far away.
     SeamFinder blank(90);
     const auto nothing = blank.feed(strips([](int) { return 0.0; }, [](int) { return true; }).data(), 0, true);
-    for (const float v : nothing.values) assert(near(v, 0, 0.05));
+    for (size_t i = 0; i < nothing.values.size(); ++i) assert(near(nothing.values[i], i / 4 >= SeamTable::kColumns && i % 4 == 3 ? 1 : 0, 0.05));
+    // A hand round the camera from 200 to 300 degrees: neither half goes on in the other picture, so they pass into each
+    // other over more than the usual degree. Where the pictures agree the cut stays sharp, and beside the stick always.
+    auto held = strips(wall, textured);
+    for (int lens = 0; lens < 2; ++lens) for (int r = 0; r < SeamFinder::kRows; ++r) for (int c = 0; c < SeamFinder::kColumns; ++c)
+        if ((c >= 400 && c < 600) || away(c) < 8) for (int k = 0; k < 3; ++k)
+            held[((lens * SeamFinder::kRows + r) * SeamFinder::kColumns + c) * 4 + k] = static_cast<uint8_t>(lens ? 210 - r / 4 : 40 + r / 4);
+    SeamFinder hand(90);
+    const auto gripped = hand.feed(held.data(), 0, true);
+    auto wide = [&](int c) { return gripped.values[(SeamTable::kColumns + c) * 4 + 3]; };
+    for (int c = 420; c < 580; ++c) assert(wide(c) > 4);
+    for (int c = 0; c < SeamTable::kColumns; ++c) {
+        assert(wide(c) >= 1 && wide(c) <= SeamFinder::kWidest + 0.01);
+        if (away(c) < 6 || (c > 640 && c < 710)) assert(wide(c) < 1.3);
+    }
     // A curtain with hardly a pattern between two hems, each a dark edge beside a bright one: both lenses see it in the
     // same place, however alike the hems are. Taking one for the other bent the window frame around it.
     auto curtain = strips([](int) { return 0.0; }, textured);

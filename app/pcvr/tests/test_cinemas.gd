@@ -20,6 +20,9 @@ func look(image: Image) -> Vector2:
 			count += 1
 	return Vector2(colours.size(),light/count)
 
+## The lights take more than a second to come up or to go down.
+func settled(hall: Node3D) -> bool: return is_equal_approx(hall._light_mix,hall._light_target)
+
 func run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://pcvr-cinemas.cfg"))
 	app = Harness.new()
@@ -48,6 +51,7 @@ func run() -> void:
 		app.recent_menu.visible = false
 		app.video_menu.visible = false
 		var ahead: Basis = app.xr_camera.basis
+		await until(func(): return settled(app.grand_cinema_environment),5.0)
 		var idle := look(await shot(id+"-idle"))
 		app.xr_camera.rotate_object_local(Vector3.UP,deg_to_rad(38))
 		app.xr_camera.rotate_object_local(Vector3.RIGHT,deg_to_rad(-34))
@@ -61,6 +65,7 @@ func run() -> void:
 		check(await until(func(): return int(video._desktop_texture.get_meta("pcvr_surround_state",0))&2!=0,6.0),"Heard from the loudspeakers of "+id)
 		await create_timer(0.6).timeout
 		app.video_menu.visible = false
+		await until(func(): return settled(app.grand_cinema_environment),5.0)
 		var playing := look(await shot(id+"-film"))
 		print("PCVR_CINEMA ",id," idle=",idle," chair=",chair," film=",playing)
 		check(idle.x>60 and idle.y>0.01,"A lit hall: "+id)

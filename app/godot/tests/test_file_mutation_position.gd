@@ -3,6 +3,7 @@ extends SceneTree
 const Library := preload("res://scripts/library_menu.gd")
 const CountedLibrary := preload("res://tests/test_large_playback_list.gd").CountedLibrary
 const Actions := preload("res://scripts/library_file_actions.gd")
+const Press := preload("res://tests/hold_press.gd")
 var checks := 0
 var failures: Array[String] = []
 var measurements: Array[Dictionary] = []
@@ -54,7 +55,7 @@ func dispose(menu: Node3D) -> void:
 func delete_selected(menu: Node3D) -> void:
 	menu._activate(Actions.DELETE_FILE)
 	check(menu.file_actions.modal == "delete" and menu.file_actions.plan_ready, "Deletion still requires the existing confirmation")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 
 func respond_delete(menu: Node3D) -> void:
 	menu.platform.respond(menu.platform.calls.size(), "ready", {"deleted": true})

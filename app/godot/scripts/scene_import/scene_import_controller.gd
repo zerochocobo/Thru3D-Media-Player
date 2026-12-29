@@ -12,8 +12,10 @@ const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
 const Surface := preload("res://scripts/scene_import/scene_surface.gd")
+const Light := preload("res://scripts/scene_import/scene_light.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const Motion := preload("res://scripts/scene_import/scene_import_motion.gd")
+const Sound := preload("res://scripts/scene_import/scene_import_sound.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
 const Audit := preload("res://scripts/scene_import/scene_import_audit.gd")
 const Gallery := preload("res://scripts/scene_import/scene_gallery.gd")
@@ -88,9 +90,13 @@ var _surfaces: Array[ShaderMaterial] = []
 var _studio := Surface.ROOM
 var _thrown := Color.BLACK
 var _backdrop: ShaderMaterial
+## The daylight outside a scene that had its light worked out (scene_light.gd), shown unless the viewer chose something else.
+var _day: Sky
+var _day_backdrop: ShaderMaterial
 var _loader: RefCounted
 var _layout := {}
 var motion := Motion.new()
+var sound := Sound.new()
 var gallery := Gallery.new()
 ## The gallery scene asked for last: the one to open when it arrives. Earlier ones only land in the library.
 var _gallery_wanted := ""
@@ -184,7 +190,7 @@ func snapshot() -> Dictionary:
 		"stage": stage, "stage_progress": snappedf(fraction, 0.01) if fraction >= 0.0 else -1.0,
 		"error": error if not error.is_empty() else library.error, "bake": bake, "tier": tier(), "screen_light": screen_light,
 		"gallery": {"rows": gallery.snapshot(library.origins()), "anchor": str(app.settings.get_value(SECTION, "gallery_anchor", ""))},
-		"gaussian": _gaussian != null, "can_walk": can_walk(), "baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": _gaussian != null or motion.prepared or motion.mode == Motion.FIXED}
+		"gaussian": _gaussian != null, "can_walk": can_walk(), "baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "daylight": _day != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": _gaussian != null or motion.prepared or motion.mode == Motion.FIXED}
 
 func add(uri: String, title: String, bytes: int = -1) -> void:
 	error = ""
@@ -291,6 +297,9 @@ func activate(id: String, remember: bool = true) -> void:
 	# Scenes of our own gallery were brought to size by hand; a room's scene is as large as its host has it.
 	if library.visiting.has(id): options["unit"] = float(item.get("unit", 1.0))
 	elif not str(item.get("origin", "")).is_empty(): options["unit"] = 1.0
+	# Scenes read before rooms had a sound are read again only for someone who listens for it.
+	if app.has_method("scene_sound_wanted"): options["room"] = app.scene_sound_wanted()
+	if library.entry(id) is Transform3D: options["entry"] = (library.entry(id) as Transform3D).origin
 	_loader.start(library.source_path(id), tier(), options)
 
 func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int) -> void:
@@ -307,6 +316,10 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	_root = result.root
 	_sky = info.get("sky") as Sky
 	_backdrop = Unity.sky_backdrop(_sky)
+	if _sky == null and info.get("light", {}).has("surfaces"):
+		_day = Light.day()
+		_day_backdrop = Light.day_backdrop()
+		RenderingServer.frame_pre_draw.connect(_place_light)
 	_layout = info.layout
 	_source = str(info.get("source", ""))
 	if _source == "gaussian": _gaussian = _root.get_node("Splats") as Gaussian
@@ -348,6 +361,7 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	_pin = library.screen_pin(id)
 	_enter_pose(id)
 	if library.screen_pin(id) == null: _probe_screen(id)
+	sound.enter(info.get("room", {}), _spawn.origin + Vector3.UP * eye_height() / size, size)
 	_load_backdrop(library.backdrop(id) if _sky == null else "")
 	active_id = id
 	app.settings.set_value(SECTION, "active", id)
@@ -461,6 +475,7 @@ func _release() -> void:
 	_ambient(false)
 	_stop_screen_light()
 	motion.detach()
+	sound.leave()
 	if _root: _root.queue_free()
 	_root = null
 	_gaussian = null
@@ -471,6 +486,9 @@ func _release() -> void:
 	_lights.clear()
 	_surfaces.clear()
 	_backdrop = null
+	if _day: RenderingServer.frame_pre_draw.disconnect(_place_light)
+	_day = null
+	_day_backdrop = null
 	_layout = {}
 	_source = ""
 	_shown = false
@@ -566,6 +584,11 @@ func _exit_tree() -> void:
 	if _level_rig != null and is_instance_valid(app.xr_origin) and app.xr_origin.is_inside_tree():
 		app.xr_origin.global_transform = _level_rig
 	if _screen_task >= 0: WorkerThreadPool.wait_for_task_completion(_screen_task)
+	sound.leave()
+
+## Straight on for someone who has just entered, wherever the scene was turned to since: songs come from there.
+func front() -> Basis:
+	return SeatPlacement.upright((_root.global_transform * _spawn).basis) if _root else Basis.IDENTITY
 
 ## Whether the flat video stays where the viewer fixed it in this scene, rather than in front of them.
 func screen_pinned() -> bool:
@@ -854,6 +877,8 @@ func _apply_dim() -> void:
 		if _sky_tint is Vector3:
 			for material in [_sky.sky_material, _backdrop]:
 				if material: (material as ShaderMaterial).set_shader_parameter("tint", (_sky_tint as Vector3) * _dimmed)
+	elif _daytime():
+		for material in [_day.sky_material, _day_backdrop]: (material as ShaderMaterial).set_shader_parameter("tint", Vector3.ONE * _dimmed)
 	elif _panorama.choice != "dark":
 		_panorama._material.energy_multiplier = _dimmed
 		# The display copies a panorama's brightness when it is handed the sky.
@@ -933,7 +958,9 @@ func _process(delta: float) -> void:
 	if _pending_thumbnail and _shown and _gaussian and _gaussian.multimesh:
 		_pending_thumbnail = false
 		_capture_thumbnail(active_id, true)
-	if _shown: _fade(delta)
+	if _shown:
+		_fade(delta)
+		sound.follow(_root.global_transform.affine_inverse() * _eye_pose().origin, size())
 	Surface.set_turn(_root.global_basis.get_euler().y if _shown and not _surfaces.is_empty() else 0.0)
 	# Walking, a new film, a resize or anything that put the screen elsewhere: back to its place.
 	if screen_pinned() and not _pin_held(app.video): _place_screen()
@@ -991,7 +1018,14 @@ func set_screen_light(level: float) -> void:
 	if screen_light <= 0.0: _stop_screen_light()
 
 func sky() -> Sky:
-	return _sky if _shown else null
+	return null if not _shown else _day if _daytime() else _sky
+
+## Once everything has moved for the frame about to be drawn.
+func _place_light() -> void:
+	if _root and _root.is_inside_tree(): Light.set_place(_root.global_transform)
+
+func _daytime() -> bool:
+	return _day != null and _panorama.choice == "dark" and library.backdrop(active_id) != "dark"
 
 ## The viewer's panorama for a scene without a sky; null when there is none or the scene has its own.
 func panorama() -> Sky:
@@ -1017,7 +1051,7 @@ func _load_backdrop(id: String) -> void:
 
 ## The scene's sky for the display's layer backdrop; null when the display can show the sky itself.
 func backdrop() -> ShaderMaterial:
-	return _backdrop if _shown else null
+	return null if not _shown else _day_backdrop if _daytime() else _backdrop
 
 ## The picture on a scene's card; null until the scene has been shown once.
 func thumbnail(id: String) -> Texture2D:
@@ -1048,9 +1082,9 @@ func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	camera.fov = 80.0
 	camera.far = 4000.0
 	var surroundings := Environment.new()
-	if _sky:
+	if sky():
 		surroundings.background_mode = Environment.BG_SKY
-		surroundings.sky = _sky
+		surroundings.sky = sky()
 	elif panorama():
 		# Turned as the display turns a panorama: its centre faces forward.
 		surroundings.background_mode = Environment.BG_SKY

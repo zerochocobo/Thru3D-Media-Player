@@ -95,6 +95,9 @@ const SkipRange := preload("res://scripts/skip_range.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const SoundField := preload("res://scripts/sound_field.gd")
 const SceneSound := preload("res://scripts/scene_sound.gd")
+const SoundStage := preload("res://scripts/sound_stage.gd")
+const SoundEars := preload("res://scripts/sound_ears.gd")
+const SoundEarsPage := preload("res://scripts/sound_ears_page.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekOverlay := preload("res://scripts/seek_overlay.gd")
 const Background := preload("res://scripts/app_background.gd")
@@ -128,6 +131,7 @@ var cinema_environment: Node3D
 var grand_cinema_environment: Node3D
 var beach_environment: Node3D
 var concert_environment: Node3D
+var terrace_environment: Node3D
 var _concert_light_saved := {}
 var _beach_video := BeachVideo.new()
 var _beach_ambient_saved := {}
@@ -138,6 +142,7 @@ var _film_light_receiver: Node3D
 var passthrough_relight: Node
 var _cinema_screen_saved := {}
 const FreeScreen := preload("res://scripts/environments/cinema_free_screen.gd")
+const TerraceOptions := preload("res://scripts/environments/aegean_terrace_options.gd")
 var _free_screen := FreeScreen.new()
 const AtticSeat := preload("res://environments/magic_cottage/seat.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
@@ -689,6 +694,7 @@ func _ready() -> void:
 	video.pip.load_settings(settings)
 	video.pip.compositor.density = 20.0 if low_end_gpu else 26.0
 	video.anime4k_low_end = low_end_gpu
+	if modern_gpu and _quest_build: video.fisheye_density = video.FISHEYE_FINE_PIXELS_PER_DEGREE
 	video.pip.image_requested.connect(_begin_pip_image)
 	video.pip.zoom_changed.connect(_on_pip_zoom_changed)
 	video.pip.window_opened.connect(func(window):
@@ -712,6 +718,7 @@ func _ready() -> void:
 	video.alpha_copy_packed = memory_saver
 	video.load_picture_preferences(settings)
 	video.picture_reuse_changed.connect(_on_picture_reuse_changed)
+	video.upscale_lock_changed.connect(_on_upscale_lock_changed)
 	video.chroma_start_changed.connect(func(style: Dictionary) -> void:
 		settings.set_value("video", "chroma_start", style)
 		settings.save(settings_path))
@@ -897,7 +904,7 @@ func _ready() -> void:
 	player_menu.state_provider = _menu_state
 	video.listening.auto_started.connect(player_menu.on_listening_auto_started)
 	player_menu.point_pictures.platform = video.platform
-	player_menu.pointer_held = _trigger_held
+	player_menu.press_held = _press_held
 	player_menu.favorite_provider = _favorite_state
 	player_menu.favorite_requested.connect(_toggle_favorite)
 	player_menu.action_requested.connect(_on_menu_action)
@@ -933,7 +940,7 @@ func _ready() -> void:
 	photo_menu.ui_prefs = ui_prefs
 	photo.animation.app_focused = func(): return _input_focused() and not _background_app_paused
 	photo_menu.state_provider = _photo_menu_state
-	photo_menu.pointer_held = _trigger_held
+	photo_menu.press_held = _press_held
 	photo_menu.favorite_provider = _favorite_state
 	photo_menu.favorite_requested.connect(_toggle_favorite)
 	photo_menu.queue_provider = func(): return photo.queue
@@ -1000,6 +1007,7 @@ func _ready() -> void:
 	recent_menu.web_browser.cinema_screen_default = bool(settings.get_value("web", "cinema_screen", false))
 	recent_menu.web_browser.keep_background = _alpha_keep_background()
 	recent_menu.web_browser.depth_backend = _depth_backend()
+	recent_menu.web_browser.depth_model = DepthModel.load_value(settings)
 	recent_menu.web_browser.depth_motion = DepthMotion.load_value(settings)
 	recent_menu.web_browser.curve = WebBrowserBend.normalize_degrees(settings.get_value("web", "curve_degrees", 0.0))
 	# The browser keeps its own look where the player's old shared defaults were saved; videos no longer read it.
@@ -1030,8 +1038,8 @@ func _ready() -> void:
 	mono_menu_capture.configure(camera, menu_composition, _mono_playback_menu, low_end_gpu, false, QiyuController.vr700)
 	background = Background.new()
 	if not settings.has_section_key("appearance", "background"):
-		# Only a new profile adopts the seasonal default. Older profiles keep their original cinema.
-		settings.set_value("appearance", "background", Background.normalize_choice("christmas_cabin") if load_result == ERR_FILE_NOT_FOUND else "cinema")
+		# Only a new profile adopts the terrace default. Older profiles keep their original cinema.
+		settings.set_value("appearance", "background", Background.normalize_choice("aegean_terrace") if load_result == ERR_FILE_NOT_FOUND else "cinema")
 		settings.save(settings_path)
 	background.choice = Background.normalize_choice(str(settings.get_value("appearance", "background", "cinema")))
 	background.custom_path = str(settings.get_value("appearance", "custom_path", ""))
@@ -1062,6 +1070,8 @@ func _ready() -> void:
 		cinema_environment.seat_hovered.connect(_on_cinema_seat_hovered)
 	if CinemaFeature.enabled():
 		_late.add("concert", ["res://scripts/environments/galaxy_concert/concert.gd"], _make_concert, background.choice == "galaxy_concert")
+	if CinemaFeature.enabled() and ResourceLoader.exists(Background.TERRACE):
+		_late.add("terrace", ["res://scripts/environments/aegean_terrace.gd"], _make_terrace, background.choice == "aegean_terrace")
 	if CinemaFeature.enabled() and Background.private_beach_available():
 		_late.add("beach", ["res://scripts/environments/private_beach_interaction.gd"], _make_beach, background.choice == "private_beach")
 	add_child(background)
@@ -1069,7 +1079,7 @@ func _ready() -> void:
 	model_background = Background.new()
 	model_background.directory = "user://model_backgrounds"
 	model_background.choice = str(settings.get_value("model_background", "background", "wireframe"))
-	if model_background.choice in ["cinema", "private_beach", "galaxy_concert", "magic_cottage", "christmas_cabin"]: model_background.choice = "wireframe"
+	if model_background.choice in ["cinema", "private_beach", "galaxy_concert", "aegean_terrace", "magic_cottage", "christmas_cabin"]: model_background.choice = "wireframe"
 	model_background.custom_path = str(settings.get_value("model_background", "custom_path", ""))
 	model_background.custom_title = str(settings.get_value("model_background", "custom_title", ""))
 	model_background.custom_orientation = int(settings.get_value("model_background", "custom_orientation", 1))
@@ -1230,6 +1240,7 @@ func _make_scenes() -> void:
 		scene_import = scene_import_script.new()
 		add_child(scene_import)
 		scene_import.view_relocated.connect(_on_room_view_relocated)
+		scene_import.sound.changed.connect(func() -> void: _place_sound(_sound_choice))
 		scene_import.setup(self)
 		scenery.watch_scene_library(scene_import.library)
 		scenery_menu.scene_import = scene_import
@@ -1274,6 +1285,37 @@ func _make_concert() -> void:
 
 func _concert_active() -> bool:
 	return concert_environment != null and concert_environment.active
+
+func _make_terrace() -> void:
+	terrace_environment = load("res://scripts/environments/aegean_terrace.gd").new()
+	terrace_environment.name = "TerraceEnvironment"
+	add_child(terrace_environment)
+	terrace_environment.low_end = low_end_gpu
+	terrace_environment.seat_posture = _seat_posture
+	terrace_environment.set_screen_light(_cinema_screen_light())
+	_apply_terrace_settings()
+	terrace_environment.configure(xr_origin, xr_camera)
+	terrace_environment.view_relocated.connect(_on_cinema_view_relocated)
+	terrace_environment.changed.connect(_on_cinema_environment_changed)
+	terrace_environment.tracking_paused = not _input_focused()
+
+func _apply_terrace_settings() -> void:
+	if not terrace_environment: return
+	var chosen := _terrace_options()
+	terrace_environment.time_mode = chosen.time
+	terrace_environment.pool_reflection = chosen.pool
+	terrace_environment.volume = chosen.volume
+
+## Read by the scene menu whether or not the terrace has been prepared.
+func _terrace_options() -> Dictionary:
+	return TerraceOptions.read(settings)
+
+func _terrace_active() -> bool:
+	return terrace_environment != null and terrace_environment.active
+
+## Scenes with a single seat before a screen that is neither moved nor bent.
+func _one_seat_scene() -> bool:
+	return _concert_active() or _terrace_active()
 
 func _apply_cheering() -> void:
 	if concert_environment:
@@ -1373,20 +1415,23 @@ func _update_concert_hands(delta: float) -> void:
 	else:
 		concert_environment.cheer(delta,_concert_grip("left_hand"),_concert_grip("right_hand"),false)
 
-func _sync_concert_film() -> void:
-	if not _concert_active(): return
+## Tells a one-seat scene whether its screen is in use, and shows the concert the film for its side screens.
+func _sync_scene_film() -> void:
+	if not _one_seat_scene(): return
+	var host := concert_environment if _concert_active() else terrace_environment
 	if pc_desktop and pc_desktop.active:
 		# PC streaming uses its own cinema surface. Suppress the idle image behind its
 		# letterboxing, and never offer the previous film's frame to the side towers.
 		var projected: bool = pc_desktop.screen and pc_desktop.screen.visible and not pc_desktop.screen.cinema.is_empty()
-		concert_environment.sync_movie(null,projected)
+		host.sync_movie(null,projected)
 		return
 	var fixed: bool = video != null and not photo_active and not portrait_screen.active and video.geometry == Geometry.Geometry.FLAT
 	# A page on the screen holds it whatever film came before: a closed VR film keeps its projection.
 	var occupied: bool = (video != null and video.browser_screen_owned) or (fixed and (_has_open_media() or video.has_active_presentation()))
 	var mirror: bool = occupied and not video.browser_screen_owned and not video.parked \
 		and not video.alpha_requested and not video.packed_file and not video._cinema_alpha_overlay
-	concert_environment.sync_movie(video if mirror else null,occupied)
+	host.sync_movie(video if mirror else null,occupied)
+	if fixed and host == terrace_environment: host.place_picture(video.global_transform * video.flat_pose, video._flat.size, video.screen_rotation)
 
 func _make_beach() -> void:
 	beach_environment = load("res://scripts/environments/private_beach_interaction.gd").new()
@@ -1428,12 +1473,15 @@ func _open_scenery(source: Node3D = null) -> void:
 ## Evidence for external keyboards/gamepads only; desktop builds use the keyboard as a dev tool.
 ## External keyboards and gamepads stand in for the standard controllers on the headset.
 ## Desktop builds keep the keyboard as a development tool.
+func _stands_in(event: InputEvent) -> bool:
+	return OS.get_name() == "Android" and (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion)
+
 func _input(event: InputEvent) -> void:
 	# On the headset the Android probe drives the mouse cursor (_on_external_mouse). Godot's own
 	# mouse events carry flat window positions, which the desktop preview handlers would misread.
 	if OS.get_name() == "Android" and event is InputEventMouse and event.device != InputEvent.DEVICE_ID_EMULATION:
 		get_viewport().set_input_as_handled(); return
-	if OS.get_name() != "Android" or not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion): return
+	if not _stands_in(event): return
 	# Android owns the forwarded gamepad. Never map duplicate engine events to VR buttons.
 	if pc_desktop and pc_desktop.consumes_gamepad(event):
 		get_viewport().set_input_as_handled()
@@ -2740,7 +2788,7 @@ func _space_lock_toggle_allowed() -> bool:
 ## Controller combinations remain limited to freely placed pictures.
 func _quarter_turn_allowed() -> bool:
 	if photo_active or video == null or video.geometry != Geometry.Geometry.FLAT or video.local_uri.is_empty(): return false
-	return not video.cinema.active(video) and not _cinema_video_locked() and video.cast_allows("screen_rotation")
+	return not video.cinema.active(video) and (not _cinema_video_locked() or _free_picture_turns()) and video.cast_allows("screen_rotation")
 
 ## Grip and trigger both down on a hand that has a combination configured.
 func _chord_held(hand: String) -> bool:
@@ -2893,8 +2941,8 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {},
 			target["distance_limits"] = photo.PHOTO_DISTANCE_LIMITS if photo_active else video.DISTANCE_LIMITS
 			target["cinema"] = target.node == video and video.cinema.active(video)
 			if free_picture:
-				target.cinema = true
-				target["scene_plane"] = true
+				target.cinema = not _free_screen.orbit
+				target["scene_orbit" if _free_screen.orbit else "scene_plane"] = true
 				target.distance_limits = _free_screen.range_at(_eye())
 			# Floating photos and videos share the same yaw/pitch constraint.
 			# Shortest-arc transport banks a raised screen during sideways grabs.
@@ -2918,7 +2966,7 @@ func _wrist_turn_allowed(surface: Node3D) -> bool:
 	if not surface or not surface.panel.visible or not surface.allows_wrist_tilt(): return false
 	if photo_active:
 		return photo.can_rotate_image() and not photo.inspect and not photo.magazine.active() and not photo.slideshow.locked()
-	return not _cinema_video_locked() and not _scene_screen_pinned() and not video.pip.blocked() and video.cast_allows("screen_rotation")
+	return (not _cinema_video_locked() or _free_picture_turns()) and not _scene_screen_pinned() and not video.pip.blocked() and video.cast_allows("screen_rotation")
 
 func _update_wrist_turn() -> void:
 	var capture := interface_move.capture
@@ -3345,7 +3393,7 @@ func _update_interface_move() -> void:
 		pose = interface_move.capture.last_pose
 		interface_move.push(pinch_reach.pushed(str(interface_move.capture.hand)) * REACH_PANEL_GAIN)
 	if interface_move.update(pose, head, view_follow):
-		if _free_picture_active() and interface_move.capture.targets.any(func(target): return target.has("scene_plane")):
+		if _free_picture_active() and interface_move.capture.targets.any(func(target): return target.has("scene_plane") or target.has("scene_orbit")):
 			_change_free_picture((video.global_transform * video.flat_pose).origin, _free_screen.factor)
 		stick_controls.suspend(); _menu_touched_ms = Time.get_ticks_msec()
 		if photo_active and photo.inspect:
@@ -3558,22 +3606,25 @@ func _display_refresh() -> float:
 
 func _sync_scene_tracking_pause() -> void:
 	var paused := not _input_focused()
-	for host in [grand_cinema_environment, beach_environment, concert_environment]:
+	for host in [grand_cinema_environment, beach_environment, concert_environment, terrace_environment]:
 		if host: host.tracking_paused = paused
 
 func _process_main(delta: float) -> void:
 	_sync_scene_tracking_pause()
+	_turn_sound()
 	if WebVr.running and web_vr.tick(xr_camera, recent_menu != null and recent_menu.web_browser.active(), _input_focused(), _display_refresh()):
 		# A website has the headset: the player draws nothing, hears no controller, and its room is silent.
 		_sync_background_audio()
 		if beach_environment: beach_environment.set_surf(false)
 		if cottage: cottage.ambient_enabled = false
 		if concert_environment: concert_environment.sound_available = false
+		if terrace_environment: terrace_environment.sound_available = false
 		display.request_performance_demand(true, Time.get_ticks_msec())
 		return
 	if _concert_active():
 		concert_environment.sound_available = not _background_app_paused and _ambient_audio_free(true)
 		concert_environment.film_playing = _film_playing()
+	if terrace_environment: terrace_environment.sound_available = _terrace_active() and not _background_app_paused and _ambient_audio_free()
 	_apply_external(external_input.expire_wheels(Time.get_ticks_msec()))
 	hand_lock.sync_context()
 	# The PC and AirPlay paths submit their layers before normal playback UI.
@@ -3601,9 +3652,8 @@ func _process_main(delta: float) -> void:
 			_refresh_session_controls()
 		_update_hand_input(delta)
 		pc_desktop.tick(delta)
-		if _concert_active():
-			concert_environment.cheer(delta,null,null,true)
-			_sync_concert_film()
+		if _concert_active(): concert_environment.cheer(delta,null,null,true)
+		_sync_scene_film()
 		if pc_desktop.active:
 			pc_desktop.screen.apply_style(screen_style.pc,pc_desktop.state in ["live","controls","quit_stream","settings","keyboard","scene"])
 			_update_passthrough_relight(delta)
@@ -3798,7 +3848,7 @@ func _sync_display_policy() -> void:
 			if not video.layer_capable() or video.fisheye_overloaded or video.refresh_overloaded: cap = minf(cap, 90.0)
 			# The beach draws its whole world every refresh and measured 10 ms alone: 120 Hz halves the view.
 			if _beach_active(): cap = minf(cap, 72.0 if low_end_gpu else 90.0)
-			if _concert_active(): cap = minf(cap, 72.)
+			if _one_seat_scene(): cap = minf(cap, 72.)
 			# Frame-sequential 3D shows one pair for two source frames: 48 a second is 24 pictures, at home on 72 Hz.
 			if video.picture_interpolating():
 				rate = display.interpolation_refresh_rate(rates, cap)
@@ -3816,7 +3866,7 @@ func _sync_display_policy() -> void:
 	var protect_bar := _quest_build and video_menu != null and video_menu.is_visible_in_tree()
 	# The cinema hall renders in the eye buffers: lighten it while playback runs above 90 Hz.
 	# The beach fills the whole view at every rate: 11.8 -> 9.0 ms from the centre lounger at night.
-	display.set_scene_relief(not protect_bar and _cinema_scene_active() and (display.refresh_preference > 90.5 or _beach_active() or _concert_active()))
+	display.set_scene_relief(not protect_bar and _cinema_scene_active() and (display.refresh_preference > 90.5 or _beach_active() or _one_seat_scene()))
 	var refresh_now: float = display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
 	var scenery := _active_background()
 	display.set_scale_allowed(not protect_bar and not (playing and video != null and not video.video_layer_shown) and not (photo_active and photo != null and not photo.layer_shown)
@@ -3873,7 +3923,7 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"avsync": str(details.get("avsync_seconds", "")), "cache": str(details.get("paused_for_cache", "")) in ["yes", "true"],
 		"decoder": video.media.decoder, "framedrop": str(details.get("framedrop", "")),
 		"container_fps": str(details.get("container_fps", "")), "seek_serial": video.server_playback.seek_serial,
-		"path": "L" if video.video_layer_shown else "E:" + video.layer_block_reason(),
+		"path": "L" if video.video_layer_shown else "E:" + video.layer_block_reason(), "view": video.view_diagnostic(),
 		"menu": "" if menu == null else "player" if menu == player_menu else "library" if recent_menu and recent_menu.visible else "other",
 		"menu_layers": display.menu_layers, "menu_layer_repaints": (menu_composition.repaints if is_instance_valid(menu_composition) else 0) + (mono_menu_capture.captures if is_instance_valid(mono_menu_capture) else 0),
 		"menu_redraws": player_menu.redraws if player_menu is PlayerMenu else 0,
@@ -4893,7 +4943,7 @@ func _screen_rotation_allowed() -> bool:
 	if _viewer().local_uri.is_empty() or not _viewer().panel.visible: return false
 	if photo_active:
 		if not photo or not photo.can_rotate_image() or photo.inspect: return false
-	elif (_cinema_video_locked() and not _cabin_picture_active()) or video.pip.blocked(): return false
+	elif (_cinema_video_locked() and not _cabin_picture_active() and not _free_picture_turns()) or video.pip.blocked(): return false
 	if not interface_move.capture.is_empty(): return false
 	var menu := _active_menu()
 	return (menu == null or menu == player_menu) and not _menu_captured(menu) and (photo_active or video.cast_allows("screen_rotation"))
@@ -4929,6 +4979,8 @@ func _try_screen_rotation(hand: String) -> bool:
 	if screen_edit_lock.deny(hand, "rotate"): return true
 	_grab = screen_rotation_control.begin(_viewer(), hand, ray)
 	if _grab.is_empty(): return false
+	# Turned on its foot, the picture's centre rises under a hand that keeps still.
+	if _free_picture_turns(): _grab.rotate.inverse = (video.global_transform * video.flat_pose).affine_inverse()
 	_grab["photo"] = photo_active
 	if photo_active: photo.begin_screen_rotation()
 	_video_control_tap.clear(); stick_controls.suspend()
@@ -4947,7 +4999,7 @@ func _finish_screen_rotation(cancelled: bool = false) -> void:
 		elif rotated and _cabin_picture_active():
 			_set_cabin_screen_rotation(video.screen_rotation)
 			_save_background_preferences()
-		elif rotated and not _cinema_video_locked():
+		elif rotated and (not _cinema_video_locked() or _free_picture_turns()):
 			video.stage_file_rotation()
 			_save_playback_adjustments()
 	elif surface == photo and photo and grab.get("uri", "") == photo.local_uri and grab.get("session", -1) == photo.rotation_epoch():
@@ -5374,7 +5426,7 @@ func _begin_grab(hand: String, keep_controls: bool = false) -> void:
 				_grab.resize["cottage_plane"] = cottage.room.global_transform.affine_inverse() * capture.plane
 				_grab.resize["cottage_picture"] = capture
 		elif _free_picture_active():
-			var capture := CinemaPictureResize.begin(video, corner, ray, _free_screen.factor, 0., _free_screen.arc, true)
+			var capture := CinemaPictureResize.begin(video, corner, ray, _free_screen.factor, 0., _free_screen.arc, true, _free_screen.rise if _free_screen.orbit else 0.)
 			if capture.is_empty(): _grab.erase("resize")
 			else: _grab.resize["scene_picture"] = capture
 		elif _cinema_picture_resizable():
@@ -5412,6 +5464,7 @@ func _update_grab() -> void:
 			# Input runs after room placement. Fit the new angle before drawing this frame.
 			if before != _viewer().screen_rotation and _cabin_picture_active():
 				_set_cabin_screen_rotation(video.screen_rotation)
+			elif _free_picture_turns(): _sync_free_picture()
 		return
 	if view_follow.enabled and _head_pose() == null:
 		_grab.clear()
@@ -5504,6 +5557,13 @@ static func _ray_angles(direction: Vector3) -> Vector2:
 ## at its distance and keeps facing the eyes.
 func _turn_picture(yaw: float, pitch: float) -> void:
 	if (not is_zero_approx(yaw) or not is_zero_approx(pitch)) and screen_edit_lock.deny("", "drag"): return
+	if _free_picture_turns():
+		var from := _eye()
+		var offset: Vector3 = _free_screen.pose.origin - from
+		var angles := _ray_angles(offset) + Vector2(yaw, pitch)
+		var aim := Basis(Vector3.UP, angles.x) * Basis(Vector3.RIGHT, clampf(angles.y, -1.3, 1.3))
+		_change_free_picture(from - aim.z * offset.length(), _free_screen.factor)
+		return
 	if _free_picture_active():
 		var plane := _free_screen.pose
 		var shift := (plane.basis.y * pitch - plane.basis.x * yaw) * _free_screen.distance(_eye())
@@ -5564,6 +5624,10 @@ func _push_screen(amount: float) -> void:
 		var limits := _free_screen.range_at(_eye())
 		var before := _free_screen.distance(_eye())
 		var delta_depth := clampf(before + amount, limits.x, limits.y) - before
+		if _free_screen.orbit:
+			var from := _eye()
+			_change_free_picture(from + (_free_screen.pose.origin - from).normalized() * (before + delta_depth), _free_screen.factor)
+			return
 		_change_free_picture(_free_screen.pose.origin - _free_screen.pose.basis.z * delta_depth, _free_screen.factor)
 		return
 	if _cabin_picture_active():
@@ -5831,7 +5895,7 @@ func _resize_gripped_media(stick: Vector2, delta: float) -> bool:
 		else: _zoom_video(amount, capture.hand)
 		# Upright screens resize about their bottom edge. Keep the grip's original
 		# movement baseline in step so its next update cannot undo that placement.
-		if target.get("cinema", false): target.pose.origin += (surface.global_transform * surface.flat_pose).origin - before.origin
+		if target.get("cinema", false) or target.has("scene_orbit"): target.pose.origin += (surface.global_transform * surface.flat_pose).origin - before.origin
 		capture.moved = true
 		return true
 	return false
@@ -5892,6 +5956,10 @@ func _reset_picture() -> void:
 func _trigger_held(hand: String) -> bool:
 	return controller_bindings.down.get(hand, {}).has("trigger_click")
 
+## The same for whatever points: a pinch, by hand or by eye, is no controller button.
+func _press_held(hand: String) -> bool:
+	return _trigger_held(hand) or (hand_pointers.has(hand) and hand_pointers[hand].down)
+
 func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 	var menu := _active_menu()
 	# Playback controls forward both hands to their attached library. Clearing the
@@ -5908,6 +5976,8 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 	if attached_library: _aim_menu(recent_menu, hand)
 	menu.idle_dot = true
 	menu.pointer_held = _trigger_held
+	menu.press_held = _press_held
+	if attached_library: recent_menu.press_held = _press_held
 	var tracked := ray != null
 	var origin: Vector3 = ray[0] if tracked else Vector3.ZERO
 	var direction: Vector3 = ray[1] if tracked else Vector3.ZERO
@@ -6462,11 +6532,11 @@ func _relocate_file_records(old_uri: String, new_uri: String, title: String, siz
 
 func _prepare_file_delete(uri: String) -> void:
 	# The book being read lets go of its file (the library is already up when files are deleted).
-	if book and book.active and (book.uri == uri or book.uri.begins_with(uri.trim_suffix("/") + "/")):
+	if book and book.active and (book.uri == uri or MediaUri.inside(book.uri, uri)):
 		_close_book_quietly()
 	if background_audio:
 		var song := str(background_audio.directory_track.get("uri", ""))
-		if not song.is_empty() and (song == uri or song.begins_with(uri.trim_suffix("/") + "/")):
+		if not song.is_empty() and (song == uri or MediaUri.inside(song, uri)):
 			background_audio.release_directory_source()
 	# Retain known child identities before closing readers clears their queues.
 	if recent_menu and recent_menu.file_actions.modal == "rename" and recent_menu.file_actions.target.get("folder", false):
@@ -6474,8 +6544,8 @@ func _prepare_file_delete(uri: String) -> void:
 		for surface in [video, photo]:
 			if not surface.local_uri.is_empty(): known.append({"uri":surface.local_uri, "title":MediaUri.filename(surface.local_uri), "size":-1})
 		recent_menu.file_actions.target["affected_media"] = known.duplicate(true)
-	if video.local_uri == uri or video.local_uri.begins_with(uri.trim_suffix("/") + "/"): video.close_video()
-	if photo.local_uri == uri or photo.local_uri.begins_with(uri.trim_suffix("/") + "/") or photo.queue.any(func(item): return str(item.get("uri", "")) == uri or str(item.get("uri", "")).begins_with(uri.trim_suffix("/") + "/")):
+	if video.local_uri == uri or MediaUri.inside(video.local_uri, uri): video.close_video()
+	if photo.local_uri == uri or MediaUri.inside(photo.local_uri, uri) or photo.queue.any(func(item): return str(item.get("uri", "")) == uri or MediaUri.inside(str(item.get("uri", "")), uri)):
 		# The library hangs under the photo bar, and putting the bar away resets its file operation.
 		# The request is not with the platform yet, so the library moves out once it is.
 		var attached: bool = _library_is_attached() and recent_menu.get_parent() == photo_menu
@@ -6493,13 +6563,13 @@ func _detach_photo_library() -> void:
 
 func _forget_deleted_file(uri: String) -> void:
 	ThumbnailCache.forget(uri)
-	video_queue = video_queue.filter(func(item): return str(item.get("uri", "")) != uri and not str(item.get("uri", "")).begins_with(uri.trim_suffix("/") + "/"))
+	video_queue = video_queue.filter(func(item): return str(item.get("uri", "")) != uri and not MediaUri.inside(str(item.get("uri", "")), uri))
 	# Photo preload readers must be released before removing a queued image.
 	if photo.queue.any(func(item): return str(item.get("uri", "")) == uri):
 		photo.close_image(); photo_active = false; player_menu = video_menu
 		_update_background()
 	for entry in video.recent_files.list_recent():
-		if str(entry.uri) == uri or str(entry.uri).begins_with(uri.trim_suffix("/") + "/"):
+		if str(entry.uri) == uri or MediaUri.inside(str(entry.uri), uri):
 			if str(entry.uri) != uri: ThumbnailCache.forget(str(entry.uri))
 			video.recent_files.forget(str(entry.uri))
 	video.recent_files.save()
@@ -7709,6 +7779,7 @@ const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthModel := preload("res://scripts/depth_model.gd")
 ## Where the 2D to 3D depth model runs: the user's choice, else the CPU, on PICO Space Pro the GPU.
 var depth_gpu_default := false
 var _depth_gpu_default_read := false
@@ -7735,6 +7806,7 @@ func _apply_model_settings(plugin: Object) -> void:
 		plugin.set_rvm_fp32(Quality.alpha_fp32(Quality.load_alpha_precision(settings)))
 	var depth_cpu := _depth_backend() == DepthBackend.CPU
 	if PlatformMethods.supports(plugin, "set_depth_backend"): plugin.set_depth_backend(depth_cpu)
+	if PlatformMethods.supports(plugin, "set_depth_model"): plugin.set_depth_model(DepthModel.load_value(settings) == DepthModel.OWN)
 	if PlatformMethods.supports(plugin, "set_matte_backend"):
 		plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
 	if not depth_cpu and PlatformMethods.supports(plugin, "warm_depth"): plugin.warm_depth()
@@ -7757,7 +7829,7 @@ var _diagnostic_origins: Array[String] = []
 func _diagnostic_header() -> String:
 	var xr: Dictionary = display.capabilities() if display.has_method("capabilities") else {}
 	var info := {"version": str(ProjectSettings.get_setting("application/config/version", "")), "debug": OS.is_debug_build(),
-		"gpu": gpu_adapter, "package": display.package_kind(), "wrong_package": display.on_wrong_package(), "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), MatteModel.KEY: MatteModel.load_value(settings), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
+		"gpu": gpu_adapter, "package": display.package_kind(), "wrong_package": display.on_wrong_package(), "low_end_gpu": low_end_gpu, DepthModel.KEY: DepthModel.load_value(settings), DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), MatteModel.KEY: MatteModel.load_value(settings), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
 		"render_scale": display.render_scale, "refresh_cap": _refresh_cap(xr.get("refresh_rates", [])), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "ui_language": I18n.language, "system_locale": OS.get_locale(), "xr": xr, "ui_layout": ui_prefs.diagnostics(_active_menu()),
@@ -7915,6 +7987,7 @@ func _scenery_settings() -> Dictionary:
 		"concert_wave": settings.get_value("galaxy_concert","wave",false) == true,
 		"concert_lights": settings.get_value("galaxy_concert","lights",true) == true,
 		"concert_volume": _concert_volume(),
+		"terrace": _terrace_options(),
 		"beach_time_mode": _beach_time_mode(),
 		"beach_volume": _beach_volume(),
 		"beach_screen_light": float(settings.get_value("private_beach", "screen_light", 1.0)),
@@ -7970,6 +8043,8 @@ func _library_settings() -> Dictionary:
 		"seek_mode": video.SeekPolicy.normalize(video.seek_mode),
 		"subtitle_auto_load": video.subtitle_auto_load,
 		SoundField.KEY: video.film_sound.preference if video.film_sound.supported(video.platform) else null,
+		SoundStage.KEY: sound_stage.enabled if SoundStage.supported(video.platform) else null,
+		SoundEars.KEY: sound_ears.ears if SoundEars.supported(video.platform) else null,
 		"hdr_to_sdr": video.hdr_to_sdr_mode(),
 		SeekStep.KEY: SeekStep.seconds(settings),
 		SpeedHold.KEY: SpeedHold.load_rate(settings),
@@ -7979,6 +8054,7 @@ func _library_settings() -> Dictionary:
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
 		DepthMotion.KEY: DepthMotion.load_value(settings),
 		DepthFullSize.KEY: DepthFullSize.load_enabled(settings, modern_gpu),
+		DepthModel.KEY: DepthModel.load_value(settings),
 		DepthBackend.KEY: _depth_backend(),
 		MatteBackend.KEY: _matte_backend(),
 		MatteModel.KEY: MatteModel.load_value(settings),
@@ -8083,6 +8159,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		return
 	if key in ["cinema_free_screen", "cinema_free_reset"]:
 		var scene := _free_screen_scene()
+		if scene == FreeScreen.TERRACE and key == "cinema_free_screen": return
 		if scene.is_empty() or not cinema_environment.is_ready or screen_edit_lock.deny("", key): return
 		if key == "cinema_free_reset":
 			_reset_free_screen()
@@ -8264,6 +8341,17 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			settings.set_value("audio", SoundField.KEY, video.film_sound.preference)
 			settings.save(settings_path)
 			if recent_menu: recent_menu.refresh()
+		SoundStage.KEY:
+			sound_stage.enabled = bool(value)
+			settings.set_value("audio", SoundStage.KEY, sound_stage.enabled)
+			settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
+		SoundEars.KEY:
+			sound_ears.choose(video.platform, value)
+			settings.set_value("audio", SoundEars.KEY, sound_ears.ears)
+			settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
+		SoundEarsPage.KEY: _quiet_for_ears(bool(value))
 		"hdr_to_sdr":
 			video.set_hdr_to_sdr(str(value))
 			settings.set_value("video", "hdr_to_sdr", video.hdr_to_sdr)
@@ -8351,6 +8439,19 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				# A playing AI passthrough reopens with it; a model never compiled on this GPU starts compiling.
 				video.reload_rvm()
 				if recent_menu: recent_menu.refresh()
+				if is_instance_valid(player_menu): player_menu.refresh()
+		DepthModel.KEY:
+			var depth_model := DepthModel.normalize(value)
+			if depth_model != DepthModel.load_value(settings):
+				settings.set_value("video", DepthModel.KEY, depth_model); settings.save(settings_path)
+				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_model"):
+					platform_plugin.set_depth_model(depth_model == DepthModel.OWN)
+				DiagnosticLog.record("depth_model", {"model": depth_model, "backend": _depth_backend()})
+				# As a move between the GPU and the CPU: what converts now goes on with it.
+				video.restart_depth_model()
+				if recent_menu:
+					recent_menu.web_browser.set_depth_model(depth_model)
+					recent_menu.refresh()
 				if is_instance_valid(player_menu): player_menu.refresh()
 		DepthBackend.KEY:
 			var backend := DepthBackend.normalize(value, depth_gpu_default)
@@ -8481,6 +8582,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			settings.set_value("galaxy_concert",key.trim_prefix("concert_"),value)
 			settings.save(settings_path)
 			_apply_cheering()
+		"terrace_time", "terrace_pool", "terrace_volume":
+			if TerraceOptions.write(settings, key, value):
+				settings.save(settings_path)
+				_apply_terrace_settings()
 		"beach_hours":
 			# Dragging the sun or moon chooses that time and leaves automatic switching.
 			var night: bool = TimeOfDay.state(float(value)).daylight < .5
@@ -8502,7 +8607,8 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			var strength := float(value)
 			if strength not in [0.0, 0.5, 1.0, 1.6]: return
 			settings.set_value("appearance", "cinema_screen_light", strength); settings.save(settings_path)
-			if grand_cinema_environment: grand_cinema_environment.set_screen_light(strength)
+			for host in [grand_cinema_environment, terrace_environment]:
+				if host: host.set_screen_light(strength)
 			_update_cinema_film_light(0.0)
 		"cinema_home":
 			if cinema_environment and cinema_environment.home():
@@ -8894,7 +9000,10 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		if not photo_active and video: video.set_video_aspect_lock(bool(value))
 		return
 	if screen_edit_lock.guard(key): return
-	if key in ["picture_quality", "picture_upscale", "picture_upscale_locked", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
+	if key == "picture_upscale_locked": # for every video, not part of this one's look
+		if not photo_active and video: video.set_upscale_lock(bool(value))
+		return
+	if key in ["picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective", "picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier",
 			"picture_mono", "picture_mono_style", "picture_mono_grain"]:
 		if photo_active or not video: return
 		if not _picture_controls_current(): return
@@ -9034,7 +9143,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthModel.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"auto_vertical": video.set_auto_vertical(bool(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
@@ -9110,6 +9219,8 @@ func _on_whisper_haptic(hand: String) -> void:
 
 func _restore_audio_preferences() -> void:
 	video.film_sound.set_preference(SoundField.preference(settings))
+	sound_stage.enabled = SoundStage.preference(settings)
+	sound_ears.ears = SoundEars.preference(settings)
 	if video.system_volume.supported():
 		video.system_volume.poll(true); return
 	var level := float(settings.get_value("audio", "volume", 100.0))
@@ -9176,6 +9287,10 @@ func _on_last_video_mode_changed(mode: Dictionary) -> void:
 
 func _on_picture_reuse_changed(preference: Video.PictureReuse) -> void:
 	preference.store(settings)
+	settings.save(settings_path)
+
+func _on_upscale_lock_changed(locked: bool) -> void:
+	settings.set_value("video", Video.UPSCALE_LOCK_KEY, locked)
 	settings.save(settings_path)
 
 func _on_last_photo_mode_changed(mode: Dictionary) -> void:
@@ -9295,12 +9410,13 @@ func _menu_state() -> Dictionary:
 		"screen_scene_locked": _cinema_video_locked(),
 		"cottage_film_limits": _cottage_screen.limits if cottage_film else {},
 		"screen_scene_free": free_picture,
-		"screen_scene_curve": not _concert_active() and (free_picture or cottage_film or _cabin_picture_active() or _current_hall() != CinemaHalls.VHS),
+		"screen_scene_curve": free_picture or not _one_seat_scene() and (cottage_film or _cabin_picture_active() or _current_hall() != CinemaHalls.VHS),
 		"cabin_screen_distance": _cabin_screen_distance(),
 		"cabin_distance_range": _cabin_distance_range() if _cabin_picture_active() else Vector3.ZERO,
-		"screen_scene_picture": not _concert_active() and (not _beach_active() or free_picture),
+		"screen_scene_picture": free_picture or not (_one_seat_scene() or _beach_active()),
 		"cinema_lights": str(settings.get_value("appearance", "cinema_lights", "auto")),
 		"cinema_picture_size": _cinema_picture_size() * 100.0,
+		"screen_scene_turns": _free_picture_turns(),
 		"screen_preset": _active_screen_preset(), "screen_dimensions": video.screen_measurement(),
 		"screen_eye_level": video.cinema.eye_level(video, _eye()),
 		"screen_scale": (_free_screen.factor if free_picture else _cottage_screen.factor if cottage_film else video.screen_scale) * 100., "screen_rotation": video.screen_rotation, "playback_speed": video.playback_speed,
@@ -9328,6 +9444,7 @@ func _menu_state() -> Dictionary:
 		"subtitle_vertical_position": video.subtitle_vertical_position,
 		"subtitle_direction": video.subtitle_direction,
 		"grade_values": video.color_grade.values(true), "grade_curves_locked": video.color_grade.curves_locked,
+		"oversized": video.oversized_source(),
 		"picture_quality": video.picture_quality, "picture_quality_supported": video.picture_quality_supported(),
 		"picture_quality_available": video.picture_quality_available(), "picture_quality_blocker": video.picture_quality_blocker(),
 		"picture_sharpness": roundf(video.picture_sharpness * 100.0),
@@ -9375,6 +9492,9 @@ func _menu_state() -> Dictionary:
 		result.screen_distance = _free_screen.distance(_eye())
 		result["free_screen_range"] = _free_screen.range_at(_eye())
 		result["free_screen_size"] = Vector2(FreeScreen.MIN_SIZE, FreeScreen.MAX_SIZE) * 100.
+		if _free_screen.orbit:
+			result["screen_distance_default"] = _free_screen.home.distance_to(_free_screen.seat)
+			result["screen_scale_default"] = terrace_environment.USUAL_SIZE * 100.
 	if not str(result.error).is_empty() and str(quick_upload.get("identity", "")) == _failure_identity():
 		result["diagnostic_upload"] = quick_upload.duplicate()
 	result.merge(video.bookmarks_snapshot())
@@ -9387,6 +9507,7 @@ func _menu_state() -> Dictionary:
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
 	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, modern_gpu)
+	result[DepthModel.KEY] = DepthModel.load_value(settings)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
 	result[MatteModel.KEY] = MatteModel.load_value(settings)
@@ -9681,6 +9802,9 @@ func environment_for_background(id: String) -> Node3D:
 	if id == "galaxy_concert":
 		_late.need("concert")
 		return concert_environment
+	if id == "aegean_terrace":
+		_late.need("terrace")
+		return terrace_environment
 	if id=="private_beach": _late.need("beach")
 	return beach_environment if id=="private_beach" else grand_cinema_environment if id=="cinema" else null
 
@@ -9726,6 +9850,7 @@ func _web_media_playing() -> bool:
 	return browser.opened and browser.data.get("playing", false)
 
 func _ambient_audio_free(allow_film := false) -> bool:
+	if _ears_quiet: return false
 	if pc_desktop and pc_desktop.active: return false
 	if photo_active and photo and photo.comic.speech_state in ["preparing", "speaking"]: return false
 	if not _input_focused(): return false
@@ -10294,16 +10419,22 @@ func _log_attic_screen(why: String, room_turn: Variant = null) -> void:
 func _free_screen_scene() -> String:
 	if not cinema_environment or not background: return ""
 	if background.choice == "private_beach" and cinema_environment == beach_environment: return FreeScreen.BEACH
+	if background.choice == FreeScreen.TERRACE and cinema_environment == terrace_environment: return FreeScreen.TERRACE
 	if background.choice == "cinema" and _current_hall() == CinemaHalls.VHS: return FreeScreen.VHS
 	return ""
 
 func _free_screen_enabled(scene: String) -> bool:
 	if scene == FreeScreen.BEACH: return beach_environment.beach.screen_hidden
+	if scene == FreeScreen.TERRACE: return true # Nothing on the terrace holds a screen.
 	return scene == FreeScreen.VHS and settings.get_value(scene, "free_screen", false) == true
 
 func _free_picture_active() -> bool:
 	return not _free_screen.scene.is_empty() and _cinema_scene_active() and not photo_active and not portrait_screen.active \
 		and video != null and video.geometry == Geometry.Geometry.FLAT and not video.browser_screen_owned
+
+## Where the picture is carried around the seat, the film may be turned on its side as well.
+func _free_picture_turns() -> bool:
+	return _free_screen.orbit and _free_picture_active()
 
 func _save_free_screen_mode(enabled: bool, scene: String) -> void:
 	settings.set_value(scene, "free_screen", enabled)
@@ -10425,6 +10556,9 @@ func _sync_cinema_screen() -> void:
 			var screen: Dictionary = cinema_environment.snapshot().screen
 			var radius: float = beach_environment.beach.screen_layout.radius if beach else 0.
 			_free_screen.attach(scene, screen, settings, video._screen_base, 1. if beach else _cinema_picture_size(), CINEMA_PICTURE_DROP, radius)
+			# Coming straight from a hall, which holds every film level.
+			if _free_screen.orbit and not _cinema_screen_saved.is_empty() and video.geometry == Geometry.Geometry.FLAT:
+				video.screen_rotation = _cinema_screen_saved.screen_rotation if _cinema_screen_saved.source == video.local_uri else video.file_rotation
 	else: _free_screen.scene = ""
 	var beach_fixed: bool = not free and _beach_active() and not photo_active and video != null and video.geometry==Geometry.Geometry.FLAT and not portrait_screen.active
 	# Portrait placement already captured the ordinary preferences and now owns
@@ -10442,7 +10576,7 @@ func _sync_cinema_screen() -> void:
 				grand_cinema_environment.set_projecting(_cinema_projecting(page))
 	_sync_cinema_lights()
 	_sync_cinema_transport()
-	_sync_concert_film()
+	_sync_scene_film()
 	if not video: return
 	var cabin_fixed := _cabin_picture_active()
 	if _cabin_winter_picture: _cabin_winter_picture.visible = not cabin_fixed
@@ -10490,6 +10624,7 @@ func _sync_cinema_screen() -> void:
 	if free:
 		if cinema_screen_border: cinema_screen_border.update(Vector2.ZERO, 0.)
 		_sync_free_picture()
+		if _free_screen.orbit: _cinema_screen_saved.screen_rotation = video.base_screen_rotation
 		return
 	if beach_fixed:
 		_beach_video.sync(beach_environment.beach, video)
@@ -10532,7 +10667,8 @@ func _sync_cinema_screen() -> void:
 	else:
 		# A smaller picture settles a little below the screen centre: 30% of the freed
 		# height above it, 70% below, which is easier on the neck from the seats.
-		anchor.origin -= anchor.basis.y * (dimensions.y * (fit - scale) * CINEMA_PICTURE_DROP)
+		var lower: float = dimensions.y * (fit - scale) * CINEMA_PICTURE_DROP
+		anchor.origin -= anchor.basis.y * lower
 		var width := dimensions.x * scale
 		curve = _cinema_curve(width)
 		if curve > 0.: radius = maxf(CinemaPictureResize.MIN_RADIUS, width / deg_to_rad(curve))
@@ -10562,7 +10698,7 @@ func _update_cinema_film_light(delta: float) -> void:
 		cinema_film_light.fast_layer = modern_gpu
 	var strength: float = beach_environment.beach.screen_light if _beach_active() else cinema_environment.screen_light
 	# A paused picture may never produce a new sample after switching scenes.
-	if cinema_film_light.set_enabled(strength > 0.0) or _film_light_receiver != cinema_environment:
+	if cinema_film_light.set_enabled(strength > 0.0 or _terrace_active() and terrace_environment.wants_film()) or _film_light_receiver != cinema_environment:
 		_film_light_receiver = cinema_environment
 		cinema_environment.set_film_light(cinema_film_light.colors)
 	if not cinema_film_light.enabled: return
@@ -10572,6 +10708,7 @@ func _update_cinema_film_light(delta: float) -> void:
 		# The picture lights the room in proportion to how much of the screen it fills.
 		var area := maxf(float(screen.width) * float(screen.height), 0.01)
 		fraction = clampf(video._flat.size.x * video._flat.size.y / area, 0.0, 1.0)
+		if _terrace_active(): fraction = terrace_environment.film_share()
 	if cinema_film_light.update(delta, video, _cinema_scene_active() and not photo_active, fraction):
 		cinema_environment.set_film_light(cinema_film_light.colors)
 
@@ -10666,8 +10803,8 @@ func _passthrough_relight_page() -> Node:
 	return best
 
 func _cinema_curve_max(width: float = -1.0) -> float:
-	if _concert_active(): return 0.
 	if _free_picture_active() or _cabin_picture_active(): return video.MAX_CURVE
+	if _one_seat_scene(): return 0.
 	if _current_hall() == CinemaHalls.VHS: return 0.0
 	if width < 0.0: width = video._flat.size.x if video else 32.0
 	# Never bend more tightly than the old Full radius, even with a smaller picture.
@@ -10680,8 +10817,8 @@ func _cinema_curve_presets() -> Array:
 	return [0.0, minf(rad_to_deg(width / 50.0), limit), minf(rad_to_deg(width / 35.0), limit), limit]
 
 func _cinema_curve(width: float = -1.0) -> float:
-	if _concert_active(): return 0.
 	if _free_picture_active(): return _free_screen.arc
+	if _one_seat_scene(): return 0.
 	if width < 0.0: width = video._flat.size.x if video else 32.0
 	var key := _hall_key("cinema_curve_degrees")
 	if key == "cinema_curve_degrees" and not settings.has_section_key("appearance", key):
@@ -10710,7 +10847,7 @@ func _room_curve(section: String) -> float:
 	return clampf(value, 0., video.MAX_CURVE) if (value is float or value is int) and is_finite(value) else 0.
 
 func _set_cinema_curve(value: float, persist: bool = true) -> void:
-	if _concert_active(): return
+	if _one_seat_scene() and not _free_picture_active(): return
 	if not is_finite(value): return
 	if _cabin_picture_active() or _cottage_picture_active():
 		var section := "christmas_cabin" if _cabin_picture_active() else _cottage_screen.SECTION
@@ -10729,7 +10866,8 @@ func _set_cinema_curve(value: float, persist: bool = true) -> void:
 
 func _cinema_picture_size() -> float:
 	if _concert_active(): return 1.
-	var fallback := CABIN_DEFAULT_PICTURE if background and background.choice == "christmas_cabin" else 1.0
+	if _terrace_active(): return _free_screen.factor if _free_screen.scene == FreeScreen.TERRACE else terrace_environment.USUAL_SIZE
+	var fallback: float = CABIN_DEFAULT_PICTURE if background and background.choice == "christmas_cabin" else 1.0
 	var size: Variant = settings.get_value("appearance", _cinema_picture_key(), fallback)
 	return clampf(float(size), CINEMA_PICTURE_MIN, 1.0) if (size is float or size is int) and is_finite(float(size)) else fallback
 
@@ -10829,6 +10967,7 @@ func _set_cinema_picture_size(value: float) -> void:
 	if _free_picture_active():
 		_change_free_picture(_free_screen.pose.origin, value)
 		return
+	if _terrace_active(): return
 	settings.set_value("appearance", _cinema_picture_key(), clampf(value, CINEMA_PICTURE_MIN, 1.0))
 	if _cabin_picture_active(): _background_save_after = Time.get_ticks_msec() + 350
 	_sync_cinema_screen()
@@ -11179,7 +11318,7 @@ func _update_background() -> void:
 			_sync_cinema_screen()
 			cinema_environment.set_presented(false)
 			cinema_environment=wanted
-		cinema_environment.select(background.choice in ["cinema", "private_beach", "galaxy_concert"])
+		cinema_environment.select(background.choice in ["cinema", "private_beach", "galaxy_concert", "aegean_terrace"])
 		cinema_environment.set_presented(show_room)
 		_sync_cinema_screen()
 	# Both scenery paths use the same sky. Do not spend a cube-map pass on a
@@ -11246,11 +11385,58 @@ func _update_background() -> void:
 	_refresh_session_controls()
 	_background_updating = false
 
+var sound_stage := SoundStage.new()
+var sound_ears := SoundEars.new()
+var _sound_choice := ""
+
 ## The scene whose speakers "Match the scene" plays from. A camera view opened for a moment does not change it.
 func _place_sound(choice: String) -> void:
-	var place := SceneSound.scene(choice, grand_cinema_environment.hall_id if grand_cinema_environment else CinemaHalls.GRAND)
+	var hall := grand_cinema_environment
+	var place := SceneSound.scene(choice, hall.hall_id if hall else CinemaHalls.GRAND, hall.seat_eye() if hall else Vector3.INF)
+	if choice == "dark" and scene_import: place = scene_import.sound.place # Empty on the plain dark background.
+	_sound_choice = choice
 	if video and video.get("film_sound") != null: video.film_sound.scene = place
 	if background_audio: background_audio.set_scene(place)
+
+## Ears are compared in silence. Afterwards a film that was playing goes on, with the ears just chosen.
+var _ears_over := 0
+var _ears_quiet := false
+func _quiet_for_ears(quiet: bool) -> void:
+	_ears_quiet = quiet
+	if background_audio: background_audio.set_hushed(quiet)
+	if quiet:
+		_ears_over = video.media.session_id if video.requested_play and video.media.state not in ["ended", "failed", "closed"] else 0
+		if _ears_over: video.pause_playback()
+	elif _ears_over:
+		if video.media.session_id == _ears_over and not video.requested_play: video.toggle_play()
+		_ears_over = 0
+
+func scene_sound_wanted() -> bool:
+	return (video != null and SoundField.SCENE in [video.film_sound.preference, video.film_sound.choice]) \
+		or (background_audio != null and background_audio.sound_field == SoundField.SCENE)
+
+## In every frame, whatever menu or tool is open over the film. Without a tracked head the last direction stays.
+func _turn_sound() -> void:
+	var film: bool = video != null and video.get("film_sound") != null and video.film_sound.placed(video.media.session_id)
+	var music: bool = background_audio != null and background_audio.placed()
+	if not film and not music: return
+	sound_ears.send(video.platform if film else background_audio.importer.platform)
+	var head: Variant = _head_pose()
+	if head == null: return
+	if film:
+		var picture: Transform3D = video.subtitle_transform()
+		sound_stage.turn(video.platform, false, SoundStage.facing(head.origin, picture, video.film_sound.in_scene()) \
+			if video.geometry == Geometry.Geometry.FLAT else picture.basis.orthonormalized(), head.basis)
+	if music: sound_stage.turn(background_audio.importer.platform, true, _music_ahead().orthonormalized(), head.basis)
+
+## The attic and the cabin turn around the viewer, in the other scenes the viewer is moved. Without a scene
+## songs keep to the headset's own front.
+func _music_ahead() -> Basis:
+	var room: Node3D = {"magic_cottage": cottage, "christmas_cabin": christmas_cabin}.get(_sound_choice)
+	if room: return room.global_basis
+	if background_audio.scene.is_empty() and xr_origin: return xr_origin.global_basis
+	if _sound_choice == "dark" and scene_import: return scene_import.front()
+	return Basis(Vector3.UP, deg_to_rad(-SceneSound.front(background_audio.scene))) # From a side seat the screen is not straight on.
 
 func _connect_session_controls(menu: Node3D) -> void:
 	if menu == recent_menu:
@@ -11332,7 +11518,7 @@ func _view_tilt_host() -> Object:
 	if photo_active or _vr_passthrough_active(): return null
 	if scene_import and scene_import.can_tilt(): return scene_import
 	if _seated_room(): return _room_seat
-	if _concert_active() and concert_environment.has_seat(): return concert_environment
+	if _one_seat_scene() and cinema_environment.has_seat(): return cinema_environment
 	if grand_cinema_environment and _can_choose_cinema_seat() and grand_cinema_environment.has_seat():
 		return grand_cinema_environment
 	return null
@@ -11342,7 +11528,7 @@ func _set_cinema_view_tilt(degrees: int) -> void:
 	if not host or not _input_focused() or _head_pose() == null: return
 	var previous := xr_origin.global_transform
 	host.set_view_tilt(degrees)
-	if host == grand_cinema_environment or host == concert_environment: _move_tilt_menus(previous, xr_origin.global_transform)
+	if host in [grand_cinema_environment, concert_environment, terrace_environment]: _move_tilt_menus(previous, xr_origin.global_transform)
 	_refresh_session_controls()
 
 ## Rooms also level and restore the view on movement and visibility changes.
@@ -11373,7 +11559,7 @@ func _choose_seat_posture(action: String) -> void:
 		_seat_posture = posture
 		settings.set_value("appearance", "seat_posture", posture)
 		settings.save(settings_path)
-		for host in [grand_cinema_environment, beach_environment, concert_environment]:
+		for host in [grand_cinema_environment, beach_environment, concert_environment, terrace_environment]:
 			if host: host.seat_posture = posture
 	if _cinema_scene_active():
 		cinema_environment.apply_seat_posture(posture, false)
@@ -11390,7 +11576,7 @@ func _choose_seat_posture(action: String) -> void:
 
 func _session_controls_state() -> Dictionary:
 	var tilt_host := _view_tilt_host()
-	var cinema_visible := _cinema_scene_active() and not photo_active and not _concert_active()
+	var cinema_visible := _cinema_scene_active() and not photo_active and not _one_seat_scene()
 	return {"follow": view_follow.enabled, "follow_enabled": (not _cinema_scene_active() and not _cabin_picture_active()) or photo_active,
 		"eye_switch": gaze_pinch.quick_switch and not (doodle and doodle.active), "eye_pointing": gaze_pinch.active(),
 		"passthrough_visible": _active_background() != null and (_active_background().choice != "passthrough" or _vr_video_present()),
@@ -11410,9 +11596,12 @@ func _session_controls_state() -> Dictionary:
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
 		"seat_posture": _seat_posture if _seated_in_scene() else "",
 		"cinema_tilt": tilt_host.view_tilt_degrees if tilt_host else null,
-		"attic_settings": _attic_settings_shortcut() or (_concert_active() and not photo_active),
-		"cinema_light_tip": _beach_time_tip() if _beach_active() else _cinema_light_tip(),
-		"cinema_lights": {"auto": "auto", "day": "on", "night": "off"}[_beach_time_mode()] if _beach_active() else str(settings.get_value("appearance", "cinema_lights", "auto"))}
+		"attic_settings": _attic_settings_shortcut() or (_one_seat_scene() and not photo_active),
+		"terrace_visible": _terrace_active() and not photo_active,
+		"cinema_light_tip": _beach_time_tip() if _beach_active() else _terrace_time_tip() if _terrace_active() else _cinema_light_tip(),
+		"cinema_lights": {"auto": "auto", "day": "on", "night": "off"}[_beach_time_mode()] if _beach_active() \
+			else {"auto": "auto", "dusk": "on", "night": "off"}[_terrace_options().time] if _terrace_active() \
+			else str(settings.get_value("appearance", "cinema_lights", "auto"))}
 
 ## Both seated rooms keep their settings one press away next to the scene picker.
 func _attic_settings_shortcut() -> bool:
@@ -11420,6 +11609,9 @@ func _attic_settings_shortcut() -> bool:
 
 func _beach_time_tip() -> String:
 	return {"auto": "Auto: night while a film plays, day when it stops", "day": "Day", "night": "Night"}[_beach_time_mode()]
+
+func _terrace_time_tip() -> String:
+	return {"auto": "Auto: night falls while a film plays, dusk when it stops", "dusk": "Dusk", "night": "Nightfall"}[_terrace_options().time]
 
 func _cinema_light_tip() -> String:
 	return {"auto":"Auto lights: off while a film plays, on when it stops", "on":"Lights on", "off":"Lights off"}.get(str(settings.get_value("appearance", "cinema_lights", "auto")), "Auto lights: off while a film plays, on when it stops")
@@ -11446,6 +11638,10 @@ func _on_session_control(operation: String) -> void:
 		return
 	if operation == "cinema_lights_cycle":
 		if not _cinema_scene_active() or _concert_active() or photo_active: return
+		if _terrace_active():
+			var hours := TerraceOptions.TIMES
+			_on_setting_changed("terrace_time", hours[(hours.find(_terrace_options().time) + 1) % hours.size()])
+			_refresh_session_controls(); return
 		if _beach_active():
 			var cycle := ["auto", "day", "night"]
 			_on_setting_changed("beach_time_mode", cycle[(cycle.find(_beach_time_mode()) + 1) % cycle.size()])
@@ -11461,7 +11657,7 @@ func _on_session_control(operation: String) -> void:
 		if scene_decor: scene_decor.back()
 		if playback_status_overlay: playback_status_overlay.refresh()
 		_refresh_session_controls(); return
-	if operation == "scene_settings" and (_attic_settings_shortcut() or (_concert_active() and not photo_active)):
+	if operation == "scene_settings" and (_attic_settings_shortcut() or (_one_seat_scene() and not photo_active)):
 		if scenery and not scenery_menu.visible: scenery.open()
 		if scenery_menu.visible: scenery_menu.show_adjust()
 		return
@@ -12222,7 +12418,7 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 		if _cinema_video_locked() or _cottage_picture_active(): _set_cinema_curve(float(value), false)
 		else: video.set_screen_curve(float(value))
 		return
-	if _cinema_video_locked() and key.begins_with("screen_"): return
+	if _cinema_video_locked() and key.begins_with("screen_") and not (key == "screen_rotation" and _free_picture_turns()): return
 	if key.begins_with("narration_"):
 		video.narration.set_option(key, value)
 		return
@@ -12929,6 +13125,10 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 			# Debug: where the matting model runs, as the settings row does it.
 			_on_setting_changed(MatteBackend.KEY, str(command.matte_backend))
 			print("VP_MATTE_BACKEND %s chosen=%s" % [_matte_backend(), settings.has_section_key("alpha", MatteBackend.KEY)])
+		if command.has("depth_model"):
+			# Debug: which depth model runs, as the settings row does it.
+			_on_setting_changed(DepthModel.KEY, str(command.depth_model))
+			print("VP_DEPTH_MODEL %s cold=%s" % [DepthModel.load_value(settings), video.model_cold()])
 		if command.has("depth_backend"):
 			# The one exception: where the depth model runs, switched and saved exactly as the settings do it.
 			_on_setting_changed(DepthBackend.KEY, str(command.depth_backend))

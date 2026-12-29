@@ -21,7 +21,7 @@ const SECTION := "portrait_screen"
 ## and size, so an ordinary room never receives a person standing outside its walls.
 static func context(host: Node) -> String:
 	var choice := str(host.background.choice) if host.get("background") != null else ""
-	return choice if choice in ["cinema", "private_beach", "galaxy_concert"] and host.environment_for_background(choice) != null else ""
+	return choice if choice in ["cinema", "private_beach", "galaxy_concert", "aegean_terrace"] and host.environment_for_background(choice) != null else ""
 
 static func keys(place: String) -> PackedStringArray:
 	return PackedStringArray(["distance", "scale"] if place.is_empty() else [place + "_distance", place + "_scale"])

@@ -92,11 +92,14 @@ func _run() -> void:
 	tap(menu, Library.BACK)
 	tap(menu, page_target(menu, "depth"))
 	check(setting_row(menu, "depth_render").compact
-			and menu.rows.filter(func(row): return row.has("key")).map(func(row): return row.key) == ["video_auto_3d", "depth_sweep", "depth_render", "depth_position_default", "depth_foreground_default", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend"],
+			and menu.rows.filter(func(row): return row.has("key")).map(func(row): return row.key) == ["video_auto_3d", "depth_sweep", "depth_render", "depth_position_default", "depth_foreground_default", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"],
 			"2D to 3D leads with what changes the picture; edge treatment and where the model runs follow as advanced")
 	var sweep := setting_row(menu, "depth_sweep")
 	check(sweep.value == true and sweep.choices.map(func(o): return o.value) == [false, true] and not str(sweep.info).is_empty(),
 		"The 3D sweep-in is on until the viewer turns it off")
+	var depth_model := setting_row(menu, "depth_model")
+	check(depth_model.value == "thru3d" and depth_model.choices.map(func(o): return o.label) == ["Thru3D", "ZipDepth"] and depth_model.choices.all(func(o): return not str(o.hint).is_empty())
+		and not str(depth_model.info).is_empty(), "The project's own depth model unless the one before it is chosen, each explained")
 	var backend := setting_row(menu, "depth_backend")
 	check(backend.choices.map(func(o): return o.value) == ["gpu", "cpu"] and backend.choices.all(func(o): return not str(o.hint).is_empty())
 		and not str(backend.info).is_empty(), "The depth model runs on the GPU or the CPU, each choice saying which model it uses")
@@ -166,15 +169,15 @@ func _run() -> void:
 	tap(menu, page_target(menu, "subtitles"))
 	check(menu.settings_page == "subtitles", "Audio and subtitles open as their own page")
 	var saved_events := events.size()
-	check(setting_row(menu, "audio_language").value == "" and setting_row(menu, "subtitle_language").value == "auto"
+	check(setting_row(menu, "audio_language").value == "auto" and setting_row(menu, "subtitle_language").value == "auto"
 		and not menu.rows.any(func(row): return row.get("key", "") == "audio_language_second"),
-		"Audio defaults to the video, subtitles are automatic and video default needs no audio fallback")
+		"Audio and subtitles are automatic, and automatic audio needs no fallback")
 	check(menu.rows.any(func(row): return row.get("section", false) and row.title == I18n.t("Subtitle style")) and not menu.rows.any(func(row): return row.get("key", "") == "alpha_profile"),
 		"Subtitle style follows the languages on the same page")
 	check(events.size() == saved_events, "Opening the section did not edit a language")
 	menu._set_scroll(menu.rows.find(setting_row(menu, "subtitle_auto_load")))
 	tap(menu, target(menu, "audio_language", null, "open"))
-	check(menu.choices.popup.choices.size() == 30, "Audio dropdown includes default, original, system and all languages")
+	check(menu.choices.popup.choices.size() == 31, "Audio dropdown includes automatic, default, original, system and all languages")
 	tap(menu, target(menu, "audio_language", "original"))
 	tap(menu, target(menu, "subtitle_language", null, "open"))
 	tap(menu, target(menu, "subtitle_language", "zh"))

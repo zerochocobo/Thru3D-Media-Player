@@ -2,6 +2,11 @@ extends RefCounted
 
 # Keep the common catalog authoritative. Add the Windows-only messages here.
 const STRINGS := {
+	"Click here to use\nthe mouse and keyboard":["点一下这里\n用鼠标和键盘操作","點一下這裡\n用滑鼠和鍵盤操作","ここをクリックして\nマウスとキーボードで操作","Haz clic aquí para usar\nel ratón y el teclado","여기를 클릭하면\n마우스와 키보드로 조작","Hier klicken, um Maus\nund Tastatur zu nutzen"],
+	"Using the mouse\nAlt+Tab to release":["正在用鼠标操作\n按 Alt+Tab 放开","正在用滑鼠操作\n按 Alt+Tab 放開","マウスで操作中\nAlt+Tab で解除","Usando el ratón\nAlt+Tab para soltarlo","마우스로 조작 중\nAlt+Tab으로 해제","Maus wird verwendet\nAlt+Tab gibt sie frei"],
+	"Mouse speed":["鼠标灵敏度","滑鼠靈敏度","マウスの感度","Velocidad del ratón","마우스 감도","Mausgeschwindigkeit"],
+	"Use the mouse right after starting":["启动后直接使用鼠标","啟動後直接使用滑鼠","起動後すぐにマウスを使う","Usar el ratón al iniciar","시작 후 바로 마우스 사용","Maus gleich nach dem Start nutzen"],
+	"Off: click the player's window on the desktop to use the mouse":["关闭时，点一下桌面上的播放器窗口才用鼠标","關閉時，點一下桌面上的播放器視窗才用滑鼠","オフのときは、デスクトップのプレーヤーのウィンドウをクリックするとマウスを使えます","Desactivado: haz clic en la ventana del reproductor en el escritorio para usar el ratón","끄면 바탕화면의 플레이어 창을 클릭해야 마우스를 사용합니다","Aus: Klicke auf dem Desktop auf das Playerfenster, um die Maus zu nutzen"],
 	"Add from folder":["从文件夹安装","從資料夾安裝","フォルダーから追加","Añadir desde carpeta","폴더에서 추가","Aus Ordner hinzufügen"],
 	"Choose the extension's folder":["选择扩展所在的文件夹","選擇擴充套件所在的資料夾","拡張機能のフォルダーを選択","Elige la carpeta de la extensión","확장 기능 폴더 선택","Ordner der Erweiterung wählen"],
 	"To use extensions, set “%s” to “%s”.":["要使用扩展，请把“%s”设为“%s”","要使用擴充套件，請將「%s」設為「%s」","拡張機能を使うには「%s」を「%s」にしてください","Para usar extensiones, pon “%s” en “%s”.","확장 기능을 사용하려면 “%s”을(를) “%s”(으)로 설정하세요","Für Erweiterungen „%s“ auf „%s“ stellen."],

@@ -16,6 +16,9 @@ struct Layout {
     std::string status, order, roles, format, reason;
 
     bool rejected() const { return status == "rejected"; }
+    // The sound around a 360 camera, already mixed to a ring of speakers. The
+    // track itself has directions, no speakers to name.
+    bool field() const { return status == "field"; }
     bool speakers() const { return order == "native" || order == "custom"; }
 
     static int number(std::string_view field) {
@@ -63,7 +66,8 @@ struct Layout {
         } else if (result.reason != "none" ||
                    !((result.status == "native" && result.order == "native") ||
                      (result.status == "unspecified" && result.order == "unspec") ||
-                     (result.status == "reordered" && result.order == "custom"))) {
+                     (result.status == "reordered" && result.order == "custom") ||
+                     (result.field() && result.order == "ambisonic"))) {
             return {};
         }
         return result;

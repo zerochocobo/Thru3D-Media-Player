@@ -45,6 +45,13 @@ var _title := -1
 func set_mpv_disc_title(playlist: int) -> void:
 	_title = playlist
 
+## What the disc calls its tracks, by the stream's own id: the stream does not carry it.
+func track_names() -> Dictionary:
+	var named := {}
+	for row: Array in report.get("tracks",[]):
+		named[int(row[0])] = {"language":str(row[1]),"lang":str(row[1]),"visual_impaired":int(row[2])==1,"commentary":int(row[2])==2}
+	return named
+
 func mpv_disc_titles(_session: int) -> String:
 	return JSON.stringify({"menu":report.menu,"titles":report.titles,"playlist":report.playlist,"mvc":report.get("stereo",false)})
 
@@ -154,7 +161,7 @@ func _again(first: PackedByteArray,meta: PackedByteArray) -> FileAccess:
 		for old: Dictionary in ([next] if over else [last]):
 			if OS.is_process_running(old.pid): preload("res://pcvr/children.gd").end(old.pid)
 		if over: return null
-		var told := _call(next.stdio,first,256*1024)
+		var told := _call(next.stdio,first,264*1024)
 		if not told.is_empty(): return next.stdio if told==meta else null
 	return null
 
@@ -177,7 +184,7 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	first.encode_u32(0,raw.size())
 	first.encode_s32(4,playlist)
 	first.append_array(raw)
-	var meta := _call(pipe,first,256*1024)
+	var meta := _call(pipe,first,264*1024)
 	if meta.is_empty() and playlist==-1 and not feed and failure.is_empty(): meta = _recover(path)
 	elif DirAccess.dir_exists_absolute(path.path_join("BDMV")):
 		var told = JSON.parse_string(meta.get_string_from_utf8())

@@ -1,5 +1,6 @@
 #include "jni_text.h"
 #include "reader_network.h"
+#include "sound_field.h"
 #include "moonshine-c-api.h"
 #include <algorithm>
 #include <atomic>
@@ -88,6 +89,7 @@ struct AudioReader {
     int64_t cursor=0, pendingAt=0;
     size_t pendingUsed=0;
     std::vector<float> pending;
+    std::vector<double> field;
     bool draining=false, eof=false, yieldingRead=false;
     explicit AudioReader(std::atomic<bool>* flag):cancelled(flag) {}
     ~AudioReader(){av_frame_free(&frame);av_packet_free(&packet);swr_free(&swr);avcodec_free_context(&codec);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}}
@@ -144,6 +146,7 @@ struct AudioReader {
         // preserves delayed audio and nonzero timestamps without probing video
         // again. Standalone readers still need FFmpeg's normal timing probe.
         auto* described=unsigned(track)<format->nb_streams?format->streams[track]->codecpar:nullptr;
+        if(described)field=quest::field_voice(described->ch_layout);
         if(!std::isfinite(mediaOrigin)||!described||described->codec_id==AV_CODEC_ID_NONE||
            described->sample_rate<=0||described->ch_layout.nb_channels<=0){
             std::vector<AVDictionary*> probeOptions(format->nb_streams,nullptr);
@@ -189,7 +192,7 @@ struct AudioReader {
                 double at=frame->best_effort_timestamp==AV_NOPTS_VALUE?next:frame->best_effort_timestamp*av_q2d(format->streams[index]->time_base)-origin;
                 if(!std::isfinite(at)||frame->sample_rate<=0)throw std::runtime_error("listening_timestamp");
                 if(!swr){AVChannelLayout mono=AV_CHANNEL_LAYOUT_MONO;
-                    if(swr_alloc_set_opts2(&swr,&mono,AV_SAMPLE_FMT_FLT,16000,&frame->ch_layout,AVSampleFormat(frame->format),frame->sample_rate,0,nullptr)<0||swr_init(swr)<0)throw std::runtime_error("listening_resample");}
+                    if(!quest::open_voice_mix(&swr,mono,16000,*frame,field)||swr_init(swr)<0)throw std::runtime_error("listening_resample");}
                 at-=swr_get_delay(swr,frame->sample_rate)/double(frame->sample_rate);
                 int count=int(av_rescale_rnd(swr_get_delay(swr,frame->sample_rate)+frame->nb_samples,16000,frame->sample_rate,AV_ROUND_UP));
                 if(count<0||count>192000)throw std::runtime_error("listening_frame_limit");

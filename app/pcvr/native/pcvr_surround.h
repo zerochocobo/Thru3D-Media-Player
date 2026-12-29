@@ -1,7 +1,9 @@
 #pragma once
 // Surround sound for two ears, and film sound placed in the player's own scenes. What is heard is the headset's
-// (native/mpv/headphone_surround.h and scene_sound.h: the same ears, rooms and levels). There FFmpeg's filters do the
-// work inside mpv; here the decoder hands over whole packets of any length and wants as much back at once.
+// (native/mpv/room_sound.h and scene_sound.h: the same ears, rooms, low bass and levels). There mpv does the rest
+// of the work; here the decoder hands over whole packets of any length, some time before they are played. A scene's
+// echo is worked out then. The speakers are placed as late as this player can, when a packet goes to the engine, so
+// that they stay where they are when the head turns.
 // Windows has made macros of two words the shared files use as names.
 #pragma push_macro("near")
 #pragma push_macro("far")
@@ -15,7 +17,6 @@
 #include <future>
 #include <memory>
 #include <mutex>
-#include <numeric>
 
 namespace pcvr {
 
@@ -55,7 +56,7 @@ public:
 
 struct Spectrum { std::vector<float> re, im; };
 
-// How one kind of sound track is heard in one place. Never changes, so films may share it.
+// What a scene gives back of one kind of sound track. Never changes, so films may share it.
 class SoundPlan {
 public:
     // The response is cut in three: short pieces answer at once, the long echo is worked out in large ones.
@@ -64,40 +65,18 @@ public:
     std::vector<Stage> stages;
     size_t tracks = 0;
 
-    // place: "surround" or a scene's description. Nothing where the ordinary mix is to play.
-    static std::shared_ptr<const SoundPlan> of(const std::string &place, const std::string &layout, int rate) {
+    // Nothing for a track with loudspeakers the scene does not have.
+    static std::shared_ptr<const SoundPlan> of(const quest::audio::SceneRoom &scene, const std::vector<std::string> &names) {
         using namespace quest::audio;
-        const auto names = track_channels(layout);
-        if (names.empty() || rate < 8000 || rate > 384000) return {};
+        const auto heard = scene.heard(names);
+        if (heard.empty()) return {};
         auto plan = std::make_shared<SoundPlan>();
         plan->tracks = names.size();
-        std::vector<float> ears;
-        int taps = 0;
-        const auto scene = place == HeadphoneSurround::kAround ? std::optional<SceneRoom>() : SceneRoom::parse(place);
-        if (scene) {
-            const auto heard = scene->heard(names);
-            if (heard.empty()) return {};
-            for (const auto &name : heard) plan->channels.push_back(int(std::find(names.begin(), names.end(), name) - names.begin()));
-            ears = scene->ears(names);
-            taps = scene->taps();
-        } else {
-            const auto room = SurroundRoom::of(layout);
-            if (!room) return {};
-            const auto wav = room.ears();
-            std::vector<float> all((wav.size() - 44) / 4);
-            std::memcpy(all.data(), wav.data() + 44, all.size() * 4);
-            taps = kEarTaps;
-            const size_t wide = room.speakers.size() * 2;
-            // The filter lets the low bass through by 20 dB less, straight to both ears.
-            for (size_t i = 0; i < room.speakers.size(); ++i) {
-                plan->channels.push_back(int(i));
-                if (room.speakers[i].angle == SurroundRoom::kLowBass) all[i * 2] = all[i * 2 + 1] = 0.1f;
-            }
-            if (all.size() == wide * taps) ears = std::move(all);
-        }
+        for (const auto &name : heard) plan->channels.push_back(int(std::find(names.begin(), names.end(), name) - names.begin()));
+        const auto ears = scene.echo(names);
+        const int taps = scene.taps();
         const size_t wide = plan->channels.size() * 2;
         if (ears.size() != wide * taps) return {};
-        if (rate != SceneRoom::kRate) { ears = at_rate(ears, wide, taps, rate); taps = int(ears.size() / wide); }
         for (const auto &[block, offset, end] : {std::array<int, 3>{128, 0, 1024}, {1024, 1024, 8192}, {8192, 8192, taps}}) {
             const int last = std::min(end, taps);
             if (last <= offset) break;
@@ -117,75 +96,9 @@ public:
         }
         return plan;
     }
-
-private:
-    // The ears are brought to the track's rate, never the other way round. Whole response as loud as before.
-    static std::vector<float> at_rate(const std::vector<float> &from, size_t wide, int taps, int rate) {
-        const int base = quest::audio::SceneRoom::kRate, phases = rate / std::gcd(rate, base), step = base / std::gcd(rate, base);
-        const double low = std::min(1.0, double(rate) / base) * 0.97, pi = 3.14159265358979323846;
-        const int reach = int(std::ceil(24 / low));
-        std::vector<double> table(size_t(phases) * reach * 2);
-        for (int phase = 0; phase < phases; ++phase) for (int i = 0; i < reach * 2; ++i) {
-            const double x = double(phase) / phases - (i - reach + 1), w = x / reach;
-            if (std::abs(w) >= 1) continue;
-            const double wave = x == 0 ? low : std::sin(pi * low * x) / (pi * x);
-            table[size_t(phase) * reach * 2 + i] = wave * (.42 + .5 * std::cos(pi * w) + .08 * std::cos(2 * pi * w)) * base / rate;
-        }
-        const int count = int(int64_t(taps) * rate / base);
-        std::vector<float> result(size_t(count) * wide);
-        for (int at = 0; at < count; ++at) {
-            const int64_t exact = int64_t(at) * step;
-            const int whole = int(exact / phases);
-            const double *row = &table[size_t(exact % phases) * reach * 2];
-            for (int i = 0; i < reach * 2; ++i) {
-                const int source = whole + i - reach + 1;
-                if (source < 0 || source >= taps) continue;
-                for (size_t ear = 0; ear < wide; ++ear) result[at * wide + ear] += float(from[source * wide + ear] * row[i]);
-            }
-        }
-        return result;
-    }
 };
 
-// The filter chain ends in FFmpeg's alimiter at 0.86. This one looks ahead 5 ms and lets go over 80.
-class Ceiling {
-    static constexpr float kLimit = 0.86f;
-    int ahead;
-    float ease;
-    std::vector<float> held, wait_l, wait_r, need;
-    std::vector<int> queue; // rising needs of the last stretch, by place in need
-    size_t first = 0, used = 0;
-    int at = 0;
-    double sum;
-    float gain = 1;
-public:
-    explicit Ceiling(int rate) : ahead(std::max(8, rate / 200)), ease(1 - std::exp(-1.f / (rate * 0.08f))), held(ahead, 1.f), wait_l(ahead), wait_r(ahead),
-            need(ahead + 1, 1.f), queue(ahead + 2), sum(ahead) {}
-    int delay() const { return ahead; }
-    void run(float *left, float *right, int count) {
-        const int slots = ahead + 1, room = int(queue.size());
-        for (int i = 0; i < count; ++i, ++clock) {
-            const int slot = int(clock % slots);
-            const float peak = std::max(std::abs(left[i]), std::abs(right[i]));
-            if (used && queue[first] == slot) { first = (first + 1) % room; --used; } // it has left the stretch
-            need[slot] = peak > kLimit ? kLimit / peak : 1.f;
-            while (used && need[queue[(first + used - 1) % room]] >= need[slot]) --used;
-            queue[(first + used++) % room] = slot;
-            gain = std::min(need[queue[first]], gain + (1 - gain) * ease);
-            sum += gain - held[at];
-            held[at] = gain;
-            const float level = std::min(1.f, float(sum / ahead));
-            std::swap(left[i], wait_l[at]);
-            std::swap(right[i], wait_r[at]);
-            left[i] *= level; right[i] *= level;
-            if (++at == ahead) at = 0;
-        }
-    }
-private:
-    int64_t clock = 0;
-};
-
-// One film's sound on its way through a plan. One thread at a time; nothing is allocated after it was made.
+// One sound on its way through a plan. One thread at a time; nothing is allocated after it was made.
 class SoundRun {
     struct State {
         std::vector<std::vector<float>> input; // by channel, one block
@@ -196,7 +109,6 @@ class SoundRun {
     };
     std::shared_ptr<const SoundPlan> plan;
     std::vector<State> states;
-    Ceiling ceiling;
 
     static void add(const Spectrum &a, const Spectrum &b, Spectrum &to) {
         const float *ar = a.re.data(), *ai = a.im.data(), *br = b.re.data(), *bi = b.im.data();
@@ -217,7 +129,7 @@ class SoundRun {
     }
 
 public:
-    SoundRun(std::shared_ptr<const SoundPlan> made, int rate) : plan(std::move(made)), ceiling(rate) {
+    explicit SoundRun(std::shared_ptr<const SoundPlan> made) : plan(std::move(made)) {
         for (const auto &stage : plan->stages) {
             State state;
             const std::vector<float> empty(stage.block);
@@ -230,7 +142,7 @@ public:
         }
     }
     size_t tracks() const { return plan->tracks; }
-    // from: every channel of the track in its own order. The answer begins with the first sample, 5 ms late.
+    // from: every channel of the track in its own order. The answer begins with the first sample.
     void run(const float *const *from, int count, float *left, float *right) {
         for (int done = 0; done < count;) {
             auto &first = states[0];
@@ -287,115 +199,221 @@ public:
             }
             done += n;
         }
-        ceiling.run(left, right, count);
+    }
+};
+
+// One kind of sound track in one place: its speakers, which are placed at the end, and the echo. Never changes.
+struct SoundPlace {
+    static constexpr int kRate = quest::audio::Room::kRate; // The rooms know no other.
+    quest::audio::RoomPlan room;
+    std::shared_ptr<const SoundPlan> echo; // of a scene
+    size_t tracks = 0;
+    // place: "surround" or a scene's description. Nothing where the ordinary mix is to play.
+    static std::shared_ptr<const SoundPlace> of(const std::string &place, const std::string &layout) {
+        using namespace quest::audio;
+        const auto names = track_channels(layout);
+        const auto scene = place == HeadphoneSurround::kAround ? std::optional<SceneRoom>() : SceneRoom::parse(place);
+        if (names.empty() || (!scene && place != HeadphoneSurround::kAround)) return {};
+        quest::audio::Stage stage(nullptr);
+        stage.ask(place, scene);
+        auto room = stage.open(scene ? layout + "-dl-dr" : layout);
+        if (!room) return {};
+        auto made = std::make_shared<SoundPlace>();
+        made->room = std::move(*room);
+        made->tracks = names.size();
+        if (scene && !(made->echo = SoundPlan::of(*scene, names))) return {};
+        EarMap::now(); // Their first use takes some milliseconds, which the picture need not wait for.
+        return made;
     }
 };
 
 // Working out a hall takes a tenth of a second, so the last few are kept, and only a film that has not been heard yet waits.
-class SoundPlans {
+class SoundPlaces {
     std::mutex lock;
-    std::vector<std::pair<std::string, std::shared_ptr<const SoundPlan>>> kept;
+    std::vector<std::pair<std::string, std::shared_ptr<const SoundPlace>>> kept;
 public:
-    static SoundPlans &shared() { static SoundPlans one; return one; }
-    static std::string key(const std::string &place, const std::string &layout, int rate) { return layout + "@" + std::to_string(rate) + "\n" + place; }
-    std::shared_ptr<const SoundPlan> known(const std::string &key) {
+    static SoundPlaces &shared() { static SoundPlaces one; return one; }
+    static std::string key(const std::string &place, const std::string &layout) { return layout + "\n" + place; }
+    std::shared_ptr<const SoundPlace> known(const std::string &key) {
         std::lock_guard<std::mutex> hold(lock);
-        for (const auto &[name, plan] : kept) if (name == key) return plan;
+        for (const auto &[name, made] : kept) if (name == key) return made;
         return {};
     }
     // Nothing when it cannot be had, short memory included: the ordinary mix plays on.
-    std::shared_ptr<const SoundPlan> get(const std::string &place, const std::string &layout, int rate) noexcept {
+    std::shared_ptr<const SoundPlace> get(const std::string &place, const std::string &layout) noexcept {
         try {
-            const auto name = key(place, layout, rate);
-            if (auto plan = known(name)) return plan;
-            auto plan = SoundPlan::of(place, layout, rate);
-            if (!plan) return {};
+            const auto name = key(place, layout);
+            if (auto made = known(name)) return made;
+            auto made = SoundPlace::of(place, layout);
+            if (!made) return {};
             std::lock_guard<std::mutex> hold(lock);
             if (kept.size() >= 4) kept.erase(kept.begin());
-            kept.emplace_back(name, plan);
-            return plan;
+            kept.emplace_back(name, made);
+            return made;
         } catch (...) { return {}; }
     }
 };
 
-// What a film's decoder plays: the ordinary mix of two channels, or that mix replaced by a run.
+// How the head is turned against the film, and against the room that songs play in. The scripts say so in every frame.
+inline const std::shared_ptr<quest::audio::HeadTurn> &head_turn(bool music) {
+    static const std::shared_ptr<quest::audio::HeadTurn> turns[2] = {std::make_shared<quest::audio::HeadTurn>(), std::make_shared<quest::audio::HeadTurn>()};
+    return turns[music];
+}
+
+// One packet on its way to its place: every channel of the track and then the echo's two, one row after the other.
+// For a moment after a change it goes to the place it leaves as well, so that one can fade into the other.
+struct PlacedSound {
+    std::shared_ptr<const SoundPlace> place, leaving; // none: the ordinary mix
+    std::vector<float> rows, leaving_rows;
+};
+
+// Fills packets for a place, the same one until it is told to go to another.
+class PlaceFeed {
+    struct One { std::shared_ptr<const SoundPlace> place; std::unique_ptr<SoundRun> echo; int risen = 0; } now, before;
+    static constexpr int kRise = 256; // A sound that starts in mid-wave would leave a tick in every echo.
+    int left = 0;
+    std::vector<const float *> own;
+    // A place made for another number of channels is on its way out: it gets those it knows, front left and right first.
+    void fill(One &one, const float *const *channels, size_t given, int count, std::vector<float> &rows) {
+        const size_t tracks = one.place->tracks;
+        rows.resize(one.place->room.channels.size() * count);
+        own.clear();
+        for (size_t track = 0; track < tracks; ++track) {
+            float *row = rows.data() + track * count;
+            if (track < given) std::copy_n(channels[track], count, row);
+            else std::fill_n(row, count, 0.f);
+            for (int at = 0; at < count && one.risen + at < kRise; ++at) row[at] *= float(one.risen + at) / kRise;
+            own.push_back(row);
+        }
+        one.risen = std::min(kRise, one.risen + count);
+        if (one.echo) one.echo->run(own.data(), count, rows.data() + tracks * count, rows.data() + (tracks + 1) * count);
+        else std::fill(rows.begin() + tracks * count, rows.end(), 0.f);
+    }
+public:
+    static constexpr int kOverlap = 2048;
+    const std::shared_ptr<const SoundPlace> &place() const { return now.place; }
+    bool resting() const { return !now.place && !before.place; }
+    static std::unique_ptr<SoundRun> echo(const std::shared_ptr<const SoundPlace> &place) { return place && place->echo ? std::make_unique<SoundRun>(place->echo) : nullptr; }
+    void go(std::shared_ptr<const SoundPlace> place, std::unique_ptr<SoundRun> its_echo) {
+        before = std::move(now); left = kOverlap;
+        now = {std::move(place), std::move(its_echo)};
+    }
+    void clear() { now = {}; before = {}; }
+    void apply(const float *const *channels, int tracks, int count, PlacedSound &to) {
+        to.place = now.place; to.leaving = before.place;
+        if (now.place) fill(now, channels, size_t(tracks), count, to.rows);
+        if (before.place) { fill(before, channels, size_t(tracks), count, to.leaving_rows); if ((left -= count) <= 0) before = {}; }
+    }
+};
+
+// What a film's decoder adds to its packets for the place that was asked for.
 class FilmSound {
     std::mutex lock;
     std::string asked; // from the scripts
     std::atomic<int> orders{0};
     std::atomic<int> told{0};
     int seen = 0;
-    std::string place, layout, key, refused, tried;
-    int rate = 0;
+    std::string wish, key, refused, tried;
     bool heard = false;
-    std::unique_ptr<SoundRun> run;
-    std::future<std::shared_ptr<const SoundPlan>> coming;
-    std::vector<float> left, right;
+    PlaceFeed feed;
+    std::future<std::shared_ptr<const SoundPlace>> coming;
 
 public:
     enum { AVAILABLE = 1, ACTIVE = 2, FAILED = 4 };
     int state() const { return told.load(); }
-    void ask(const std::string &wish) {
+    void ask(const std::string &place) {
         std::lock_guard<std::mutex> hold(lock);
-        if (wish == asked) return;
-        asked = wish;
+        if (place == asked) return;
+        asked = place;
         ++orders;
     }
     // After a jump nothing of what was heard before may ring on.
-    void flush() { if (run) { run.reset(); key.clear(); } heard = false; }
+    void flush() { feed.clear(); key.clear(); heard = false; }
 
-    // channels: the packet as it was decoded. mix: the ordinary mix, two by two, which this may replace.
-    void apply(const std::string &name, int hertz, const float *const *channels, int tracks, float *mix, int count) {
+    // channels: the packet as it was decoded, at the rooms' rate.
+    void apply(const std::string &layout, const float *const *channels, int tracks, int count, PlacedSound &to) {
         if (count < 1) return;
-        if (run && run->tracks() != size_t(tracks)) flush(); // a broadcast going from six channels to two
-        if (const int now = orders.load(); now != seen) {
+        const bool changed = feed.place() && feed.place()->tracks != size_t(tracks); // a broadcast going from six channels to two
+        if (const int order = orders.load(); order != seen) {
             std::lock_guard<std::mutex> hold(lock);
-            seen = now; place = asked; refused.clear(); tried.clear();
+            seen = order; wish = asked; refused.clear(); tried.clear();
         }
-        layout = name; rate = hertz;
-        const bool around = bool(quest::audio::SurroundRoom::of(layout));
-        const bool scene = !place.empty() && place != quest::audio::HeadphoneSurround::kAround;
+        const bool around = quest::audio::HeadphoneSurround::available(layout);
+        const bool scene = !wish.empty() && wish != quest::audio::HeadphoneSurround::kAround;
         std::string wanted;
-        if (!place.empty() && (around || scene) && !quest::audio::track_channels(layout).empty()) wanted = SoundPlans::key(place, layout, rate);
+        if (!wish.empty() && (around || scene) && !quest::audio::track_channels(layout).empty()) wanted = SoundPlaces::key(wish, layout);
         if (wanted == refused) wanted.clear();
-        std::unique_ptr<SoundRun> next;
-        bool change = wanted.empty() && run;
-        if (!wanted.empty() && wanted != key) {
-            auto plan = SoundPlans::shared().known(wanted);
+        if (wanted.empty()) { if (feed.place()) feed.go({}, {}); key.clear(); }
+        else if (wanted != key) {
+            auto next = SoundPlaces::shared().known(wanted);
             if (coming.valid() && coming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 const auto made = coming.get();
-                if (!plan && tried == wanted) plan = made;
+                if (!next && tried == wanted) next = made;
             }
-            if (!plan && !heard) { plan = SoundPlans::shared().get(place, layout, rate); tried = wanted; }
-            else if (!plan && tried != wanted && !coming.valid()) {
+            if (!next && (!heard || changed)) { next = SoundPlaces::shared().get(wish, layout); tried = wanted; }
+            else if (!next && tried != wanted && !coming.valid()) {
                 tried = wanted;
-                coming = std::async(std::launch::async, [](std::string at, std::string speakers, int hz) { return SoundPlans::shared().get(at, speakers, hz); }, place, layout, rate);
+                coming = std::async(std::launch::async, [](std::string place, std::string speakers) { return SoundPlaces::shared().get(place, speakers); }, wish, layout);
             }
-            if (plan) { next = std::make_unique<SoundRun>(plan, rate); change = true; }
-            else if (tried == wanted && !coming.valid()) refused = wanted;
+            if (next) {
+                feed.go(next, PlaceFeed::echo(next)); key = wanted;
+            } else if (tried == wanted && !coming.valid()) refused = wanted;
         }
-        if (run || next) { left.resize(count); right.resize(count); }
-        if (run) {
-            run->run(channels, count, left.data(), right.data());
-            blend(mix, count, change, true);
-        }
-        if (change) { run = std::move(next); key = run ? wanted : std::string(); }
-        if (change && run) {
-            run->run(channels, count, left.data(), right.data());
-            blend(mix, count, heard, false);
+        if (changed && key != wanted) feed.go({}, {}); // None could be made for it.
+        feed.apply(channels, tracks, count, to);
+        heard = true;
+        told = (around ? AVAILABLE : 0) | (feed.place() ? ACTIVE : 0) | (!refused.empty() ? FAILED : 0);
+    }
+};
+
+// The last step: packets become sound for two ears. A room is 8 ms late and its ears ring a little, so when a place
+// changes the old one plays on until the new one is all there, and then gives way.
+class PlacedMix {
+    struct Playing { std::shared_ptr<const SoundPlace> place; std::unique_ptr<quest::audio::Room> room; } now, before;
+    std::shared_ptr<const quest::audio::HeadTurn> head;
+    static constexpr int kSettle = quest::audio::Room::kDelay + quest::audio::Spectrum::kSize, kFade = 512;
+    static_assert(kSettle + kFade <= PlaceFeed::kOverlap);
+    int since = kSettle + kFade; // the last change
+    bool heard = false;
+    std::vector<float> woven, one, other;
+
+    // What the ears get of a packet in one of the two: the ordinary mix where there is no room.
+    const float *hear(Playing &in, const std::shared_ptr<const SoundPlace> &place, const std::vector<float> &rows, int count, const float *mix, std::vector<float> &to) {
+        if (!in.room) return mix;
+        const size_t wide = in.place->room.channels.size();
+        woven.assign(wide * count, 0.f); to.resize(size_t(count) * 2);
+        if (place == in.place) for (size_t channel = 0; channel < wide; ++channel)
+            for (int at = 0; at < count; ++at) woven[at * wide + channel] = rows[channel * count + at];
+        in.room->render(woven.data(), count, to.data(), nullptr);
+        return to.data();
+    }
+    bool changing() const { return since < kSettle + kFade; }
+
+public:
+    explicit PlacedMix(bool music) : head(head_turn(music)) {}
+    void jump() { now = {}; before = {}; heard = false; since = kSettle + kFade; }
+    bool resting() const { return !now.room && !changing(); }
+    // The packet stays the ordinary mix it is, and play() need not be called.
+    bool passes(const PlacedSound &from) { if (from.place != now.place || !resting()) return false; return heard = true; }
+    // mix: the ordinary mix of the packet, two by two. What the ears get takes its place.
+    void play(const PlacedSound &from, int count, float *mix) {
+        if (from.place != now.place) {
+            before = std::move(now);
+            if (heard) since = 0;
+            now = {from.place, from.place ? std::make_unique<quest::audio::Room>(from.place->room, head) : nullptr};
         }
         heard = true;
-        told = (around ? AVAILABLE : 0) | (run ? ACTIVE : 0) | (!refused.empty() ? FAILED : 0);
-    }
-
-private:
-    // over: across this packet, away from the run or towards it. Otherwise the run is all there is.
-    void blend(float *mix, int count, bool over, bool away) const {
-        for (int i = 0; i < count; ++i) {
-            const float part = !over ? 1.f : away ? 1.f - (i + 1.f) / count : (i + 1.f) / count;
-            mix[i * 2] += (left[i] - mix[i * 2]) * part;
-            mix[i * 2 + 1] += (right[i] - mix[i * 2 + 1]) * part;
+        if (resting()) return;
+        const float *next = hear(now, from.place, from.rows, count, mix, one);
+        if (!changing()) { std::copy_n(next, count * 2, mix); return; }
+        const float *last = hear(before, from.leaving, from.leaving_rows, count, mix, other);
+        const int settled = now.room ? kSettle : 0; // the ordinary mix is there at once
+        for (int at = 0; at < count; ++at) {
+            const float part = std::clamp((since + at - settled) / float(kFade), 0.f, 1.f);
+            for (int ear = 0; ear < 2; ++ear) { const int i = at * 2 + ear; mix[i] = last[i] + (next[i] - last[i]) * part; }
         }
+        since += count;
+        if (!changing()) before = {};
     }
 };
 } // namespace pcvr

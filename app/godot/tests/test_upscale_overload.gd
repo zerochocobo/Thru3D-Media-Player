@@ -2,6 +2,7 @@ extends SceneTree
 ## Super resolution the headset cannot carry stops for the video (PICO 4): the slow seconds
 ## it takes, what resets them, what the copy is then told, the retry and the menu row.
 const Grade := preload("res://scripts/color_grade.gd")
+const Main := preload("res://scripts/main.gd")
 const Menu := preload("res://scripts/player_menu.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const I18n := preload("res://scripts/i18n.gd")
@@ -14,6 +15,8 @@ func _initialize() -> void: call_deferred("_run")
 
 func _run() -> void:
 	_load()
+	_lock_for_all()
+	_press()
 	_menu()
 	print("upscale overload tests: %d failures" % failures.size())
 	for failure in failures: print("  " + failure)
@@ -57,15 +60,12 @@ func _load() -> void:
 	check(video._picture_values()[13] == 0.0, "The copy then shows the picture at its own size")
 	check(video.picture_upscale == Video.Upscale.MAXIMUM, "The level chosen stays as it was, for the next video")
 	check(video.picture_diagnostic().begins_with("on up2:load"), "The exported log says it stopped")
-	video.preview_picture("picture_upscale_locked", true)
+	video.set_upscale_lock(true)
 	check(video.picture_upscale_locked and not video.upscale_overloaded and video._picture_values()[13] == 2.0, "Lock resumes the stopped level")
-	var saved := Video.PictureMemory.new().clean(video.picture_snapshot())
-	check(saved.picture_upscale_locked, "Saved with the picture")
+	check(not video.picture_snapshot().has("picture_upscale_locked"), "A film's look does not carry the lock")
 	_seconds(video, 10000, 10, 20.0)
 	check(not video.upscale_overloaded, "Lock tolerates sustained dropped frames")
-	saved.erase("picture_upscale_locked")
-	video._apply_picture(Video.PictureMemory.new().clean(saved))
-	check(not video.picture_upscale_locked, "Old files default to automatic protection")
+	video.set_upscale_lock(false)
 	_seconds(video, 20000, Video.UPSCALE_SLOW_SECONDS, 20.0)
 	check(video.upscale_overloaded, "Protection resumes after unlocking")
 	video.retry_upscale()
@@ -93,6 +93,109 @@ func _load() -> void:
 	_seconds(video, 100000, Video.UPSCALE_SLOW_SECONDS * 2, 20.0)
 	check(not video.upscale_overloaded, "Nor with super resolution off")
 	video.free()
+
+## One switch for every video: another film's look, saved or not, leaves it as the user set it.
+func _lock_for_all() -> void:
+	var memory := Video.PictureMemory.new()
+	var video := _enlarging()
+	var told := []
+	video.upscale_lock_changed.connect(func(locked: bool) -> void: told.append(locked))
+	var settings := ConfigFile.new()
+	video.load_picture_preferences(settings)
+	check(not video.picture_upscale_locked, "Off until the user turns it on")
+	var look := memory.clean(_enlarging_look(video))
+	video.set_upscale_lock(true)
+	check(told == [true], "The settings are told to keep it: %s" % [told])
+	var films := [look, video.picture_defaults, look]
+	for index in films.size():
+		video.local_uri = "file:///film-%d.mp4" % index
+		video._apply_picture(films[index])
+		check(video.picture_upscale_locked, "Another film keeps the lock")
+	video.requested_play = true
+	_seconds(video, 10000, Video.UPSCALE_SLOW_SECONDS * 3, 20.0)
+	check(not video.upscale_overloaded and video._picture_values()[13] == 2.0, "and its super resolution stays through dropped frames")
+	video.free()
+
+	# After a restart, from the settings.
+	settings.set_value("video", Video.UPSCALE_LOCK_KEY, true)
+	video = _enlarging()
+	video.load_picture_preferences(settings)
+	check(video.picture_upscale_locked, "Kept over a restart")
+	video.free()
+
+	# 0.20.12 and 0.20.13 saved the lock with the film.
+	var old := look.duplicate(true)
+	old["picture_upscale_locked"] = true
+	check(memory.clean(old).get("picture_upscale_locked", false), "A film's own lock from before is still read")
+	old["picture_upscale_locked"] = "yes"
+	check(not memory.clean(old).is_empty() and not memory.clean(old).has("picture_upscale_locked"), "A malformed one costs only itself")
+	old["picture_upscale_locked"] = false
+	check(not memory.clean(old).has("picture_upscale_locked"), "An unlocked one says nothing")
+	old["picture_upscale_locked"] = true
+	video = _enlarging()
+	told = []
+	video.upscale_lock_changed.connect(func(locked: bool) -> void: told.append(locked))
+	video.load_picture_preferences(ConfigFile.new())
+	video._apply_picture(memory.clean(old))
+	video._apply_picture(memory.clean(old))
+	check(video.picture_upscale_locked and told == [true], "It turns the lock on for every video, once: %s" % [told])
+	video.set_upscale_lock(false)
+	video._apply_picture(memory.clean(old))
+	check(not video.picture_upscale_locked, "but not again once the user has turned that off")
+	video.free()
+	settings.set_value("video", Video.UPSCALE_LOCK_KEY, false)
+	video = _enlarging()
+	video.load_picture_preferences(settings)
+	video._apply_picture(memory.clean(old))
+	check(not video.picture_upscale_locked, "nor after a restart")
+	video.free()
+
+func _enlarging_look(video: Node) -> Dictionary:
+	var look: Dictionary = video.picture_snapshot()
+	look.picture_quality = true; look.picture_upscale = Video.Upscale.MAXIMUM
+	return look
+
+## The row pressed with the ray, through the app into the settings file, and read back by the next start.
+func _press() -> void:
+	const PATH := "user://test_upscale_lock.cfg"
+	I18n.use("zh")
+	var main := Main.new()
+	main.settings_path = PATH
+	var video := _enlarging()
+	main.video = video
+	video.upscale_lock_changed.connect(main._on_upscale_lock_changed)
+	var menu := Menu.new()
+	main.player_menu = menu
+	menu.state_provider = func(): return {"has_video": true, "picture_quality_supported": true, "picture_quality_available": true,
+		"picture_quality": true, "picture_upscale": video.picture_upscale, "picture_upscale_available": true,
+		"picture_upscale_locked": video.picture_upscale_locked, "picture_upscale_blocker": video.picture_upscale_blocker(),
+		"picture_upscale_sizes": {"source": Vector2i(1080, 1920), "moderate": Vector2i(1728, 3840), "maximum": Vector2i(1728, 3840), "vr": false}}
+	menu.setting_requested.connect(main._on_player_setting)
+	root.add_child(menu)
+	menu.toggle()
+	menu._open_picture_controls()
+	var press := func() -> void:
+		var button: Dictionary = menu._buttons.filter(func(b): return menu.choices.targets.get(b.target, {}).get("key") == "picture_upscale_locked")[0]
+		check("所有视频" in menu._tips[button.target], "The hint says it is for every video: " + menu._tips[button.target])
+		var origin: Vector3 = button.node.global_position + menu.global_basis.z * 0.2
+		menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
+		menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
+		menu.refresh_values()
+	for expected in [true, false, true]:
+		press.call()
+		var stored := ConfigFile.new()
+		stored.load(PATH)
+		check(video.picture_upscale_locked == expected and stored.get_value("video", Video.UPSCALE_LOCK_KEY, null) == expected,
+			"One press switches it to %s and saves that" % expected)
+		var next := Video.new()
+		next.load_picture_preferences(stored)
+		check(next.picture_upscale_locked == expected, "The next start reads it back")
+		next.free()
+	DirAccess.remove_absolute(PATH)
+	I18n.use("en")
+	menu.free()
+	video.free()
+	main.free()
 
 func _menu() -> void:
 	I18n.use("en")

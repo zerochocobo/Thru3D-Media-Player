@@ -9,6 +9,8 @@ const SUBTITLE_SECOND := "subtitle_language_second"
 const AUTO := "auto"
 const SYSTEM := "system"
 const ORIGINAL := "original"
+# A disc names no default track, so its first one plays, often a dub. In these languages the first is usually the original.
+const DISC_ORIGINALS := ["en", "ja", "ko"]
 # Keep the most frequently used languages near the top of the controller dropdown.
 const LANGUAGES := ["zh", "en", "ja", "ko", "yue", "fr", "de", "es", "it", "pt", "ru", "th", "vi",
 	"hi", "id", "ms", "ar", "tr", "nl", "pl", "uk", "cs", "sv", "da", "el", "hu", "fa"]
@@ -30,9 +32,14 @@ static func language(value: Variant) -> String:
 	return value if value is String and value in LANGUAGES else ""
 
 static func normalize(key: String, value: Variant) -> String:
-	if key == AUDIO and value is String and value in [SYSTEM, ORIGINAL]: return value
+	# "" is the video's own default, chosen by the user. Never chosen is AUTO.
+	if key == AUDIO and value is String and value in ["", SYSTEM, ORIGINAL]: return value
 	var code := language(value)
-	return AUTO if key == SUBTITLE and code.is_empty() else code
+	return AUTO if key in [AUDIO, SUBTITLE] and code.is_empty() else code
+
+## Whether a second language can follow [value] as the first.
+static func has_second(key: String, value: String) -> bool:
+	return value not in ["", ORIGINAL] and not (key == AUDIO and value == AUTO)
 
 ## Older installations shared one order. Import it independently until the user edits each pair.
 static func preferences(settings: ConfigFile) -> Dictionary:
@@ -40,10 +47,10 @@ static func preferences(settings: ConfigFile) -> Dictionary:
 	for first in [AUDIO, SUBTITLE]:
 		var second: String = AUDIO_SECOND if first == AUDIO else SUBTITLE_SECOND
 		var legacy := not settings.has_section_key("video", first)
-		var primary := normalize(first, settings.get_value("video", "track_language" if legacy else first, ""))
+		var primary := normalize(first, settings.get_value("video", "track_language" if legacy else first, AUTO))
 		var fallback := language(settings.get_value("video", "track_language_second" if legacy else second, ""))
 		result[first] = primary
-		result[second] = "" if primary == fallback or primary in ["", ORIGINAL] else fallback
+		result[second] = "" if primary == fallback or not has_second(first, primary) else fallback
 	return result
 
 static func store(settings: ConfigFile, key: String, value: Variant) -> void:
@@ -51,14 +58,14 @@ static func store(settings: ConfigFile, key: String, value: Variant) -> void:
 	var first := AUDIO if key in [AUDIO, AUDIO_SECOND] else SUBTITLE
 	var second := AUDIO_SECOND if first == AUDIO else SUBTITLE_SECOND
 	pair[key] = normalize(key, value)
-	if pair[first] == pair[second] or pair[first] in ["", ORIGINAL]: pair[second] = ""
+	if pair[first] == pair[second] or not has_second(first, pair[first]): pair[second] = ""
 	settings.set_value("video", first, pair[first])
 	settings.set_value("video", second, pair[second])
 
 static func choices(key: String, exclude := "") -> Array:
 	var result := []
 	if key == AUDIO:
-		result.append_array([{"value": "", "label": "Video default"}, {"value": ORIGINAL, "label": "Prefer original audio"},
+		result.append_array([{"value": AUTO, "label": "Automatic"}, {"value": "", "label": "Video default"}, {"value": ORIGINAL, "label": "Prefer original audio"},
 			{"value": SYSTEM, "label": "System"}])
 	elif key == SUBTITLE:
 		result.append({"value": AUTO, "label": "Automatic"})
@@ -86,7 +93,7 @@ static func order(first: String, second: String) -> Array[String]:
 
 ## Resolve each new movie against the real OS locale, not the UI's English translation fallback.
 static func resolve(prefs: Dictionary, ui: String, locale: String) -> Dictionary:
-	var audio := str(prefs.get(AUDIO, ""))
+	var audio := str(prefs.get(AUDIO, AUTO))
 	var subtitle := str(prefs.get(SUBTITLE, AUTO))
 	var reading := locale if ui == AUTO else ui
 	var script := I18n.resolve_locale(reading)
@@ -94,14 +101,31 @@ static func resolve(prefs: Dictionary, ui: String, locale: String) -> Dictionary
 	var audio_order: Array[String] = []
 	if audio == ORIGINAL:
 		audio_order.append(ORIGINAL)
-	elif not audio.is_empty():
+	elif audio not in ["", AUTO]:
 		audio_order = order(canonical(locale) if audio == SYSTEM else audio, prefs.get(AUDIO_SECOND, ""))
-	return {"audio": audio_order, "subtitle": order(canonical(reading) if subtitle == AUTO else subtitle,
+	# Automatic audio has no order of its own: a disc's follows the tracks it has (disc_order).
+	return {"audio": audio_order, "automatic": audio == AUTO, "reading": canonical(reading), "subtitle": order(canonical(reading) if subtitle == AUTO else subtitle,
 		prefs.get(SUBTITLE_SECOND, "")), "script": script}
+
+static func _programme(tracks: Array) -> Array:
+	return tracks.filter(func(t): return not t.get("commentary", false) and not t.get("visual_impaired", false))
+
+## The languages an automatic start tries on a disc, limited to those it has. A first track that is
+## probably the original, or already in the app's language ([reading]), stays; otherwise English,
+## then the app's language. The first track's own language comes last, should those fail to play.
+static func disc_order(tracks: Array, reading: String, language_of: Callable) -> Array[String]:
+	var spoken := _programme(tracks).map(func(t): return str(language_of.call(t)).get_slice("_", 0))
+	var result: Array[String] = []
+	if spoken.is_empty(): return result
+	var first: String = spoken[0]
+	var stays: bool = first in DISC_ORIGINALS or first == reading or (first == "yue" and reading == "zh")
+	for code in ([first] if stays else []) + ["en", reading, first]:
+		if not code.is_empty() and code in spoken and code not in result: result.append(code)
+	return result
 
 ## Only trust explicit original-audio metadata on a main programme track.
 static func pick_audio(tracks: Array, languages: Array, language_of: Callable) -> int:
-	var main := tracks.filter(func(t): return not t.get("commentary", false) and not t.get("visual_impaired", false))
+	var main := _programme(tracks)
 	if ORIGINAL in languages:
 		for track in main:
 			if track.get("original", false): return int(track.id)

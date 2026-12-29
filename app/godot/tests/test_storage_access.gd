@@ -21,8 +21,8 @@ class Platform extends Fixture.FakePlatform:
 	var empty_after_grant := false
 	func storage_volumes() -> Array:
 		return [{"id":"/storage/emulated/0","title":"Internal storage","container":true,"volume":true},
-			{"id":DOCROOT if document_only else SYS,"uuid":"1234-ABCD","title":"EXFAT","container":true,"volume":true,"removable":true,"storage_access":"system","read_only":true,"document_only":document_only},
-			{"id":"/storage/9876-DCBA","uuid":"9876-DCBA","title":"FAT32","container":true,"volume":true,"removable":true,"storage_access":"system","read_only":true},
+			{"id":DOCROOT if document_only else SYS,"uuid":"1234-ABCD","title":"EXFAT","container":true,"volume":true,"removable":true,"storage_access":"system","read_only":false,"document_only":document_only},
+			{"id":"/storage/9876-DCBA","uuid":"9876-DCBA","title":"FAT32","container":true,"volume":true,"removable":true,"storage_access":"system","read_only":false},
 			{"id":RAW,"title":"Disk model","container":true,"volume":true,"removable":true,"managed_usb":true,"storage_access":"usb","read_only":true}]
 	func media_local_browse(path: String) -> int:
 		var reply := {"source":"local","state":"ready","path":path,"all_files":legacy_all_files,"volumes":storage_volumes(),"entries":[]}
@@ -74,9 +74,9 @@ func _run() -> void:
 	# Debug builds list the local media library after the experience content.
 	var o := 1 # the local media library row
 	check(menu.rows.size() == 5+o, "Both system partitions and the direct USB entry remain explicit")
-	check(menu.rows[2+o].detail == "USB drive · Read-only" and menu.rows[3+o].detail == menu.rows[2+o].detail, "System partition rows identify access and read-only state")
+	check(menu.rows[2+o].detail == "USB drive" and menu.rows[3+o].detail == menu.rows[2+o].detail, "System partition rows identify access; only a drive that takes no changes says so")
 	check(menu.rows[4+o].detail == "App managed · Read-only", "Hardware entry identifies app management")
-	check(menu.Presentation.info(menu.rows[2+o]).card_detail == "USB drive · Read-only" and menu.Presentation.info(menu.rows[4+o]).subtitle == "App managed · Read-only", "Grid and compact presentation keep the source distinction")
+	check(menu.Presentation.info(menu.rows[2+o]).card_detail == "USB drive" and menu.Presentation.info(menu.rows[4+o]).subtitle == "App managed · Read-only", "Grid and compact presentation keep the source distinction")
 	check(not menu._buttons.any(func(b): return b.target == Menu.ALL_FILES), "Discovery does not show an irrelevant global grant")
 	menu._activate(Menu.ROW_BASE+2+o); await settle()
 	check(menu.status == "Folder access needed" and menu._local_access_mode() == "directory", "A mounted-volume denial requests folder access")

@@ -330,8 +330,9 @@ const SKIP_INTRO_HERE := 663
 const SKIP_OUTRO_HERE := 664
 const ALPHA_TUNING := 658
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthModel := preload("res://scripts/depth_model.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
@@ -339,11 +340,13 @@ const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjustable. Uses more battery and the headset runs warmer. Turn off 2D to 3D first. The picture pauses briefly when switching."
+## Such a film plays as it is; what works on copies of its pictures does not (mpv_video_display.oversized_source).
+const OVERSIZED := "Unavailable for video larger than 8192×4320"
 const PICTURE_QUALITY_BLOCKERS := {"alpha": "Unavailable while AI portrait passthrough is on", "3d": "Unavailable while 2D to 3D is on",
 	"chroma": "Unavailable while Chroma key passthrough is on",
 	"alpha_background": "Unavailable for AI portrait passthrough while Keep background during passthrough is on", "alpha_flat": "Unavailable for AI portrait passthrough on flat video", "alpha_memory": "Unavailable for AI portrait passthrough while Memory is set to Saver",
 	"alpha_fisheye": "Unavailable for AI portrait passthrough on fisheye video",
-	"source": "Unavailable for this video"}
+	"source": "Unavailable for this video", "size": OVERSIZED}
 const PICTURE_LOCKED_HINT := "Turn on Picture quality mode to adjust"
 ## Super resolution describes what it does to the video on show: its size and the size it becomes.
 const PICTURE_UPSCALE_HINT := "Shows low-resolution video enlarged, with cleaner edges: flat video below 4K to 4K, VR video below 6K to 6K. Uses more battery and the headset runs warmer; sharpening then covers the centre of your view only."
@@ -419,10 +422,10 @@ const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
 	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"depth_motion", "depth_full_size", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
+		"depth_motion", "depth_full_size", "depth_model", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	DepthMotion.TITLE, DepthFullSize.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
@@ -1497,7 +1500,7 @@ func _draw_bar() -> void:
 	if _cast_allowed("next_video"): _glyph(103, "next_video", Vector2(0.13, row), 0.08, _enabled("next_video"), I18n.t("Next video"))
 	var spatial := bool(_state.get("spatial_video", false))
 	if spatial: _close_depth_slider()
-	_sample_control(104, "alpha", Vector2(0.26 if spatial else 0.23, row), 0.075, _enabled("alpha"), I18n.t("AI portrait passthrough"), I18n.t("AI portrait passthrough"))
+	_sample_control(104, "alpha", Vector2(0.26 if spatial else 0.23, row), 0.075, _enabled("alpha"), I18n.t(OVERSIZED if _state.get("oversized", false) and not _state.get("packed_mask", false) else "AI portrait passthrough"), I18n.t("AI portrait passthrough"))
 	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
 	if not spatial:
 		_sample_control(112, "depth", Vector2(0.32, row), 0.075, _enabled("depth"), _depth_tip(), I18n.t("2D to 3D"))
@@ -2461,7 +2464,7 @@ func _scroll_subtitle_files(rows: int) -> void:
 		_subtitle_files_offset = offset; refresh()
 
 func _can_depth() -> bool:
-	if not _cast_allowed("depth"): return false
+	if not _cast_allowed("depth") or _state.get("oversized", false): return false
 	return _state.get("has_video", false) and not _state.get("spatial_video", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("stereo", false)
 
 func _toggle_depth_slider() -> void:
@@ -2485,6 +2488,7 @@ func _depth_icon_target() -> int:
 
 func _depth_tip() -> String:
 	if not _cast_allowed("depth"): return I18n.t("Available for seekable videos")
+	if _state.get("oversized", false): return I18n.t(OVERSIZED)
 	return I18n.t("Click to adjust 3D")
 
 func _volume_tip() -> String:
@@ -3020,7 +3024,7 @@ func _bar_key() -> String:
 	return str(_state.get("subtitle_search_revision", 0)) + ":" + _bar_content_key()
 
 func _bar_content_key() -> String:
-	return str([_quality_on(), _state.get("danmaku", {}), _state.get("hand_lock_available", false), _state.get("subtitle_encoding_row", {}), _state.get("audio_play_during_video", false), _state.get("audio_current", ""), _state.get("audio_title", ""), _state.get("audio_paused", true), _state.get("audio_active", false),
+	return str([_quality_on(), _state.get("oversized", false), _state.get("danmaku", {}), _state.get("hand_lock_available", false), _state.get("subtitle_encoding_row", {}), _state.get("audio_play_during_video", false), _state.get("audio_current", ""), _state.get("audio_title", ""), _state.get("audio_paused", true), _state.get("audio_active", false),
 		_state.get("narration_voice_kind", "preset"), _state.get("narration_custom_voice", ""), _state.get("narration_personal_voices", []), _state.get("narration_voice_warning", ""), _state.get("narration_preview_status", ""), _state.get("narration_clone_state", {}).get("revision", 0)]) + _base_bar_key()
 
 func _base_bar_key() -> String:
@@ -3144,7 +3148,7 @@ func _draw_modes() -> void:
 	var controls_y := top - (0.15 if half_choices else 0.09)
 	# Photos retain their existing controls; video depth is on the bar, eye order in Settings.
 	if not half_choices:
-		_mode_tile(MODE_STEREO + 3, I18n.t("Auto 3D"), "depth", Vector2(0.2, controls_y), depth, not stereo and projection == 0)
+		_mode_tile(MODE_STEREO + 3, I18n.t("Auto 3D"), "depth", Vector2(0.2, controls_y), depth, not stereo and projection == 0 and not _state.get("oversized", false))
 		_mode_tile(MODE_STEREO + 2, _caption("eyes"), "eyes", Vector2(0.4, controls_y), false, stereo)
 	if fisheye:
 		var lens_y := layouts_y - 0.11 if half_choices else controls_y - 0.145
@@ -3553,7 +3557,7 @@ func _picture_quality_rows() -> Array:
 	if on and fits and replaced.is_empty() and correction.is_empty() and int(_state.get("picture_upscale", 0)) > 0:
 		rows.append([func(y: float) -> void:
 			_picture_switch("Lock super resolution", "picture_upscale_locked", _state.get("picture_upscale_locked", false),
-				"Keep super resolution on even if the frame rate drops.", y), 1])
+				"Applies to every video: super resolution stays on even if the frame rate drops.", y), 1])
 	rows.append(_picture_choice("Denoise", "picture_denoise", int(_state.get("picture_denoise", 0)),
 		[{"value": 0, "label": "Off"}, {"value": 1, "label": "Low"}, {"value": 2, "label": "Medium"}, {"value": 3, "label": "High"}].map(
 			func(option): option["hint"] = PICTURE_DENOISE_HINT; return option), on, replaced if not replaced.is_empty() else correction))
@@ -3740,7 +3744,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("alpha_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("auto_vertical_available", false), _state.get("auto_vertical", false),
@@ -3748,7 +3752,7 @@ func _settings_key() -> String:
 		_state.get("recenter_with_head", false), _state.get("insta360_steady_available", false), _state.get("insta360_steady", true),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("grip_rotation", false),
-		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
+		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_scene_turns", false), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false), trim_panel.key(),
 		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _alpha_tuning, _depth_expanded,
 		_skip_open, _skip_state().get("available", false), _skip_state().get("enabled", false), _skip_state().get("scope", ""), int(_skip_state().get("intro_here", -1)) >= 0, int(_skip_state().get("outro_here", -1)) >= 0,
@@ -3796,6 +3800,8 @@ func _setting_choices(operation: String) -> Dictionary:
 		"depth_full_size":
 			if not DepthFullSize.applies(_state.get("media_format")): return {}
 			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
+		"depth_model":
+			return DepthModel.choice(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
 		"depth_backend":
 			return DepthBackend.choice(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"depth_render":
@@ -4499,20 +4505,20 @@ func _enabled(operation: String) -> bool:
 		"play", "loop", "stop": return has_video
 		"previous_video", "next_video": return has_video and _state.get("has_" + operation, false)
 		# The video's own mask replaces live passthrough matting: one passthrough control at a time.
-		"alpha": return has_video and not _state.get("packed_mask", false) and (_state.get("spatial_video", false) or int(_state.get("geometry", 0)) in [0, 1, 2, 3])
+		"alpha": return has_video and not _state.get("packed_mask", false) and not _state.get("oversized", false) and (_state.get("spatial_video", false) or int(_state.get("geometry", 0)) in [0, 1, 2, 3])
 		"eyes", "stereo_view": return has_video and _state.get("stereo", false)
 		"volume_down", "volume_up": return has_video and _state.get("audio_available", false) and _state.get("volume_writable", true)
 		"mute": return has_video and _state.get("audio_available", false)
 		"audio", "color_grade": return has_video
 		"clone_voice": return has_video and _state.get("clone_voice", false)
-		"depth": return has_video and not _state.get("spatial_video", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("stereo", false)
+		"depth": return has_video and not _state.get("oversized", false) and not _state.get("spatial_video", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("stereo", false)
 		"depth_strength": return _can_depth()
 		"depth_render": return has_video
 		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
 		"depth_edge_fade": return has_video
 		"depth_motion": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
-		"depth_backend": return has_video
+		"depth_model", "depth_backend": return has_video
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -4550,6 +4556,7 @@ func _caption_text(operation: String) -> String:
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
 		"depth_motion": return DepthMotion.caption(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
+		"depth_model": return DepthModel.caption(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
 		"depth_backend": return DepthBackend.caption(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
 		"depth_render": return "Layered fill" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
@@ -4673,7 +4680,7 @@ func _apply_held_choice() -> void:
 	if _choice_hold.is_empty() or _choice_hold.applied: return
 	var capture: Dictionary = choices.capture
 	if capture.get("hand", "") != _choice_hold.hand or int(capture.get("target", -1)) != int(_choice_hold.target) or capture.get("moved", false) \
-		or not pointer_held.is_valid() or not pointer_held.call(_choice_hold.hand):
+		or not press_held.is_valid() or not press_held.call(_choice_hold.hand):
 		_choice_hold.clear(); return
 	if Time.get_ticks_msec() - _adjust_pressed_ms < ADJUST_CLEAR_MS: return
 	_choice_hold.applied = true
@@ -4712,7 +4719,7 @@ func _sync_adjust_clear() -> void:
 	var now := Time.get_ticks_msec()
 	if not is_visible_in_tree() or _adjust_keep_menu or hold.is_empty() \
 		or now - _adjust_pressed_ms < ADJUST_CLEAR_MS or now - _adjust_seen_ms > ADJUST_CLEAR_LOST_MS \
-		or not pointer_held.is_valid() or not pointer_held.call(hold.hand):
+		or not press_held.is_valid() or not press_held.call(hold.hand):
 		_restore_after_adjustment()
 		return
 	# A redraw under the held slider brings new nodes: they leave as well.
@@ -4875,8 +4882,9 @@ func _flat_screen_groups() -> Dictionary:
 	groups[SCREEN_SHAPE_GROUP] = {"title": "Ratio & curve" if curve else ratio, "icon": "aspect",
 		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW, "draw": _draw_screen_shape.bind(curve, modes)}
 
-	var rotate := (not fixed or cabin != Vector3.ZERO) and _cast_allowed("screen_rotation")
-	var wrist: bool = rotate and not fixed and not upright and (not free_screen or not _state.get("portrait_requested", false))
+	var turns := bool(_state.get("screen_scene_turns", false))
+	var rotate := (not fixed or cabin != Vector3.ZERO or turns) and _cast_allowed("screen_rotation")
+	var wrist: bool = rotate and (not fixed or turns) and not upright and (not free_screen or not _state.get("portrait_requested", false))
 	var mirror := not bool(_state.get("disc_menu_session", false))
 	if rotate or mirror:
 		groups[SCREEN_ROTATION_GROUP] = {"title": "Rotation & flip" if rotate and mirror else "Rotation" if rotate else "Flip picture",
@@ -5342,7 +5350,8 @@ func _nudge_slider(target: int) -> bool:
 
 func _repeat_nudge() -> void:
 	if _nudge.is_empty(): return
-	if not visible or not pointer_held.is_valid() or not pointer_held.call(_nudge.hand):
+	# press_held: a pinch, by hand or by eye, repeats as a trigger does.
+	if not visible or not press_held.is_valid() or not press_held.call(_nudge.hand):
 		_end_nudge(); return
 	var now := Time.get_ticks_msec()
 	if not _nudge.get("on", true) or now < int(_nudge.next_ms): return
@@ -5365,13 +5374,15 @@ func _leaves_layer(key: String) -> bool:
 func _adjustment_default(key: String) -> Variant:
 	if key == "cabin_screen_distance": return _state.cabin_distance_range.y
 	if key == "cinema_picture_size" and _state.get("cabin_distance_range", Vector3.ZERO) != Vector3.ZERO: return 85.0
+	if key == "cinema_picture_size": return 100.0
+	if key in ["screen_distance", "screen_scale"] and _state.get("screen_scene_turns", false): return snappedf(_state[key + "_default"], .1)
 	if key in [DepthPosition.KEY, DepthForeground.KEY]: return 0.0
 	if key in SkipRange.LENGTHS: return 0.0
 	if key == "bar_transparency": return 14.0
 	if key == "danmaku_transparency": return 0.0
 	if key == "picture_sharpness": return 50.0
 	if Grade.DEFAULTS.has(key): return Grade.DEFAULTS[key]
-	return {"screen_distance": Surface.SCREEN_DISTANCE, "screen_scale": 100.0, "cinema_picture_size": 100.0, "video_aspect_factor": 1.0,
+	return {"screen_distance": Surface.SCREEN_DISTANCE, "screen_scale": 100.0, "video_aspect_factor": 1.0,
 		"screen_curve": 0.0,
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
 		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0,
@@ -5475,7 +5486,7 @@ func _refresh_adjustments() -> void:
 	for row in _adjust_rows.values():
 		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "cabin_screen_distance", "portrait_distance"]
 		var position: bool = row.key == "subtitle_position"
-		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": 100.0, "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
+		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": _adjustment_default("cinema_picture_size"), "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
 		defaults["bar_transparency"] = 14.0
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0

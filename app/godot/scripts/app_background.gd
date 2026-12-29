@@ -15,8 +15,9 @@ const NIGHT := "res://backgrounds/eso0932a.jpg"
 const BUILTINS := {"belfast": BELFAST, "morning": MORNING, "night": NIGHT}
 const CABIN_ROOM := "res://environments/christmas_cabin/room.tscn"
 const CONCERT_VENUE := "res://environments/galaxy_concert/assets.tres"
+const TERRACE := "res://environments/aegean_terrace/assets.tres"
 ## "wireframe" is the model viewer's line-drawn space: no picture at all, its floor is drawn by the viewer.
-const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage", "christmas_cabin", "galaxy_concert", "wireframe"]
+const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage", "christmas_cabin", "galaxy_concert", "aegean_terrace", "wireframe"]
 var directory := "user://backgrounds"
 var library_directory := "user://background_library"
 var choice := "belfast"
@@ -51,6 +52,7 @@ static func magic_cottage_available() -> bool:
 
 static func normalize_choice(value: String) -> String:
 	if value == "galaxy_concert" and not ResourceLoader.exists(CONCERT_VENUE): value = "cinema"
+	if value == "aegean_terrace" and not ResourceLoader.exists(TERRACE): value = "cinema"
 	if value == "christmas_cabin" and not ResourceLoader.exists(CABIN_ROOM): value = "magic_cottage"
 	if value == "magic_cottage" and not magic_cottage_available(): value = "cinema"
 	if value == "private_beach" and not private_beach_available(): value = "cinema"
@@ -59,6 +61,7 @@ static func normalize_choice(value: String) -> String:
 func select(value: String) -> bool:
 	if value not in CHOICES: return false
 	if value == "galaxy_concert" and not ResourceLoader.exists(CONCERT_VENUE): return false
+	if value == "aegean_terrace" and not ResourceLoader.exists(TERRACE): return false
 	if value == "christmas_cabin" and not ResourceLoader.exists(CABIN_ROOM): return false
 	if value == "magic_cottage" and not magic_cottage_available(): return false
 	if value == "private_beach" and not private_beach_available(): return false

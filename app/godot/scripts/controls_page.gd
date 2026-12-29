@@ -93,6 +93,10 @@ func capture(source: String) -> bool:
 	external.assign(capture_slot, source); save(); reset(); menu.refresh()
 	return true
 
+## The tabs along the top, and the kinds of device whose signs show beside the mapping.
+func tabs() -> Array: return [0, 1, MAPPING]
+func device_kinds() -> Array: return ["keyboard", "gamepad", "mouse"]
+
 func items() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if mode == 1: result.assign(GESTURES)
@@ -344,11 +348,11 @@ func draw() -> void:
 			else: draw_selection()
 			menu._update_highlights(); return
 		selection.clear()
-	var tabs := [0, 1, MAPPING]
-	for i in tabs.size():
-		menu._button(MODE + tabs[i], I18n.t("Gestures / Eyes" if tabs[i] == 1 and gesture_drop() > 0.0 else MODES[tabs[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == tabs[i])
+	var shown := tabs()
+	for i in shown.size():
+		menu._button(MODE + shown[i], I18n.t("Gestures / Eyes" if shown[i] == 1 and gesture_drop() > 0.0 else MODES[shown[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == shown[i])
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
-	menu._style_tabs(menu._buttons.slice(-tabs.size()), true)
+	menu._style_tabs(menu._buttons.slice(-shown.size()), true)
 	if mode != 1: menu._glyph(RESET_ALL, "refresh", Vector2(0.77, 0.35), 0.065, true, I18n.t("Restore defaults"))
 	if mode == 0:
 		draw_controllers()
@@ -366,35 +370,20 @@ func draw() -> void:
 			menu._tips[PINCH_HAND + i] = I18n.t("Pinch to move the picture or show controls")
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 		menu._style_tabs(menu._buttons.slice(-PINCH_HANDS.size()), true)
-	else:
-		# Connected keyboards, gamepads and mice light up; the list itself always shows the mapping.
-		for index in 3:
-			var kind: String = ["keyboard", "gamepad", "mouse"][index]
-			menu._icon(kind, Vector3(0.495 + index * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
-		header("Standard controller", Vector2(-0.365, 0.235), 0.42)
-		header("External input", Vector2(0.24, 0.235), 0.49)
+	else: draw_mapping_head()
 	var rows := items()
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list)
 	for slot in mini(menu._drawn_slots(), rows.size() - menu._first_line()):
 		var row: Dictionary = rows[menu._first_line() + slot]
 		var target: int = menu.ROW_BASE + slot
-		var y := 0.15 - slot * 0.10 - (gesture_drop() if mode == 1 else 0.0)
+		var y := (0.15 - gesture_drop() if mode == 1 else mapping_top()) - slot * 0.10
 		if mode == 1:
 			menu._button(target, "", Vector2(-0.29, y), Vector2(0.46, 0.087), true, "", selected_gesture == menu._first_line() + slot, menu._list)
 			var node: Node3D = menu._buttons.back().node
 			var selected: bool = selected_gesture == menu._first_line() + slot
 			label(row.title, Vector2(-0.205, 0.015), 18, menu._buttons.back().foreground if selected else INK, node, 0.41)
 			label(row.scope, Vector2(-0.205, -0.020), 16, menu._buttons.back().foreground if selected else INK, node, 0.41)
-		else:
-			# A mapping row is not a dropdown: choosing it waits for the next external key.
-			menu._text_button(target, "", Vector2(0.12, y), Vector2(1.28, 0.087), not modal(), menu._list)
-			var button: Dictionary = menu._buttons.back()
-			label(I18n.t(row.scope), Vector2(-0.60, 0), 18, INK, button.node, 0.19, false)
-			label(row.title, Vector2(-0.365, 0), 18, INK, button.node, 0.39)
-			var text: String = external.summary(row.slot)
-			var value := label(text, Vector2(0.12, 0), menu.TEXT_BODY, INK, button.node, 0.49, false)
-			button.hover_labels.append(value)
-			if value.text != text: menu._tips[target] = text
+		else: draw_mapping(row, target, y)
 	if mode == 1: draw_gesture()
 	elif not notice.is_empty() and pending.is_empty():
 		label(notice, Vector2(-0.48, -0.50), menu.TEXT_AUX, menu.ACCENT, menu, 0.64)
@@ -407,6 +396,29 @@ func draw() -> void:
 	menu.choices.finish()
 	if not capture_slot.is_empty(): draw_capture()
 	menu._update_highlights()
+
+## The first mapping row's middle; what stands above the rows ends at its headings.
+func mapping_top() -> float: return 0.15
+
+func draw_mapping_head() -> void:
+	# Connected keyboards, gamepads and mice light up; the list itself always shows the mapping.
+	var kinds := device_kinds()
+	for index in kinds.size():
+		var kind: String = kinds[index]
+		menu._icon(kind, Vector3(0.665 - (kinds.size() - 1 - index) * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
+	header("Standard controller", Vector2(-0.365, mapping_top() + 0.085), 0.42)
+	header("External input", Vector2(0.24, mapping_top() + 0.085), 0.49)
+
+## A mapping row is not a dropdown: choosing it waits for the next external key.
+func draw_mapping(row: Dictionary, target: int, y: float) -> void:
+	menu._text_button(target, "", Vector2(0.12, y), Vector2(1.28, 0.087), not modal(), menu._list)
+	var button: Dictionary = menu._buttons.back()
+	label(I18n.t(row.scope), Vector2(-0.60, 0), 18, INK, button.node, 0.19, false)
+	label(row.title, Vector2(-0.365, 0), 18, INK, button.node, 0.39)
+	var text: String = external.summary(row.slot)
+	var value := label(text, Vector2(0.12, 0), menu.TEXT_BODY, INK, button.node, 0.49, false)
+	button.hover_labels.append(value)
+	if value.text != text: menu._tips[target] = text
 
 ## Scene first, then both controllers, then what each key does there.
 func draw_controllers() -> void:

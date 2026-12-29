@@ -1,11 +1,14 @@
 extends SceneTree
 const Menu := preload("res://scripts/library_menu.gd")
 const Actions := preload("res://scripts/library_file_actions.gd")
+const DRIVE := "content://com.android.externalstorage.documents/tree/1234-ABCD%3A/document/1234-ABCD%3A"
 var checks := 0
 var failures: Array[String] = []
 
 class Platform extends "res://tests/test_library_file_actions.gd".Platform:
 	var reads: Array[Dictionary] = []
+	var grants: Array[String] = []
+	func media_local_grant_directory(path: String) -> void: grants.append(path)
 	func media_local_browse(path: String) -> int:
 		reads.append({"path": path, "id": 10000 + reads.size()}); return reads.back().id
 
@@ -114,11 +117,44 @@ func run() -> void:
 	for path in ["usb://session/Movies", "content://provider/tree/Movies", "/disk"]:
 		fixture(menu, Menu.Section.LOCAL, false, "grid")
 		menu._local_stack[0].id = path
-		if path == "/disk":
-			for entry in menu._local_entries: entry.management_available = false
+		if path != "usb://session/Movies":
+			for entry in menu._local_entries: entry.management_available = false; entry.read_only = path != "/disk"
 		menu.refresh(); point(menu, Actions.EDIT_MODE, "left_hand", true)
 		check(menu.section == Menu.Section.LOCAL and not button(menu, Actions.EDIT_MODE).enabled, "Read-only or permission-denied directory cannot navigate to opt-in: " + path)
 		check(not menu._tooltip.get_child(0).text.contains(Menu.I18n.t("Allow file management")), "Unavailable reason does not promise enabling fixes access")
+	# A drive the system mounted, opened by path or by its folder grant (2026-12-29).
+	for path in ["/storage/1234-ABCD/Movies", DRIVE + "Movies"]:
+		for view in ["grid", "list"]:
+			for compact in [false, true]:
+				var context := "%s/%s/%s " % [path.left(12), view, compact]
+				fixture(menu, Menu.Section.LOCAL, compact, view)
+				menu._local_stack[0].id = path; menu._local_all_files = false
+				menu._local_volumes = [{"id": "/storage/1234-ABCD", "uuid": "1234-ABCD", "removable": true, "volume": true}]
+				menu.refresh(); point(menu, Actions.EDIT_MODE, "left_hand", true)
+				check(menu.section == Menu.Section.SETTINGS and not menu.file_actions.enabled, context + "a drive follows the opt-in")
+				menu.file_actions.return_from_settings()
+				# Its grant is for reading only: from before, or not given for writing.
+				for entry in menu._local_entries: entry.management_available = false; entry.write_grant_needed = true
+				menu.refresh(); point(menu, Actions.EDIT_MODE, "left_hand", true)
+				check(menu.section == Menu.Section.SETTINGS and platform.grants.is_empty(), context + "the opt-in comes before the grant")
+				menu.file_actions.return_from_settings()
+				menu.file_actions.set_enabled(true); menu.refresh(); point(menu, Actions.EDIT_MODE, "left_hand", true)
+				check(platform.grants == [path] and menu.section == Menu.Section.LOCAL and not menu.file_actions.editing, context + "then the drive is chosen once more")
+				check(menu._tips.get(Actions.EDIT_MODE, "") == Menu.I18n.t("Choose this drive again to delete and rename files on it"), context + "and the button says so")
+				check(not button(menu, Actions.EDIT_MODE).enabled, context + "one request at a time")
+				platform.grants.clear(); var reads := platform.reads.size()
+				platform.media_list.emit(0, JSON.stringify({"source": "local_access", "state": "granted", "path": path}))
+				check(platform.reads.size() == reads + 1, context + "the folder is read again with the new grant")
+				var entries: Array = menu._local_entries.duplicate(true)
+				for entry in entries: entry.management_available = true; entry.write_grant_needed = false; entry.can_delete = true
+				platform.media_list.emit(platform.reads.back().id, JSON.stringify({"state": "ready", "path": path, "entries": entries}))
+				check(menu.file_actions.entry_state() == "available", context + "files can be edited")
+				# The switch on the drive itself, then a drive mounted for reading: no grant would change either.
+				for entry in menu._local_entries: entry.management_available = false; entry.can_delete = false; entry.read_only = true
+				check(menu.file_actions.entry_state() == "read_only", context + "a locked drive is read-only")
+				menu._local_volumes[0].read_only = true
+				for entry in menu._local_entries: entry.write_grant_needed = true
+				check(menu.file_actions.entry_state() == "read_only", context + "so is one mounted for reading")
 	for source in [Menu.Section.SMB, Menu.Section.CLOUD, Menu.Section.DLNA, Menu.Section.RECENT]:
 		fixture(menu, source, false, "grid")
 		for entry in menu._smb_entries + menu._cloud_entries: entry.management_available = false; entry.can_delete = false

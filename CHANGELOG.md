@@ -4,6 +4,62 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.14 — 2026-12-29
+
+### Standalone headsets
+
+- 2D-to-3D conversion for videos and web pages now defaults to Thru3D’s own depth model. It runs faster and gives people more natural contours. For landscapes and interiors, ZipDepth can better distinguish near from far. Switch back under “Depth model”. Photo conversion is unchanged.
+- New scene: Santorini Terrace. Watch films by the Aegean Sea at dusk. Move the screen around your seat, resize or rotate it, and choose dusk or night.
+- Choose Auto, Dusk or Night on the terrace and enjoy island music. Pool reflections are on by default and can be turned off in scene settings.
+- With Virtual surround or Match the scene, sound now stays where it is when you turn your head, so dialogue keeps coming from the screen. You can turn off “Sound stays put when you turn” in Settings.
+- You can now hear the bass channel of 5.1 and 7.1 videos. If sound from the front seems to come from behind, try other ears with the new setting “Fit surround sound to your ears”.
+- Not sure which ears to choose? Let the player find them: in about two minutes you hear 28 knocks and only say whether each is in front or behind. Or choose yourself between Standard and the ears of four real people; press one to use it and hear it.
+- Match the scene adjusts sound direction and distance to your cinema seat. Imported 3D scenes can now simulate reflections based on the room’s size and layout.
+- Directional sound recorded in 360° videos (Ambisonics) now plays correctly and matches the picture. Subtitles can also be generated for these videos.
+- The Grand hall now has gentler seating tiers and no low walls between rows, giving you a more natural view from the back.
+- Disc audio now defaults to Automatic. It keeps the likely original soundtrack where possible, then tries English and your interface language. Existing preferences and manual track choices still take priority.
+- Cinema walls, floors and ceilings are brighter with the lights on. The view during playback is unchanged.
+- Imported indoor scenes that come without lights now get sunlight through the windows, shadows and reflections automatically.
+- Select one file to select all deletable files that match the current filter in this folder. Hold for 2 seconds to confirm bulk deletion. You can stop it while it runs. Eligible local and SMB files move to Deleted by default and can be restored.
+- Select all skips folders and only selects loaded files on cloud drives. Files moved to Deleted files can be restored and still take up space.
+- Enable file management to rename files or permanently delete files and folders on USB drives mounted by the system. You may need to select the drive again to grant access. Drives managed directly by the player remain read-only.
+- Sorting by name in Baidu, Aliyun Drive, 123, Thunder and PikPak now follows the numbers in file names: 1 is followed by 2 instead of 10.
+- Fixed missing second-lens files when playing paired Insta360 originals from USB. Improved SMB read-ahead for both regular videos and Insta360 footage.
+- Improved close-up stitching in Insta360 panoramas so nearby objects, such as the hand holding the camera, look less fragmented at the seam.
+- Improved playback of fisheye videos with AI passthrough and VR180 videos with built-in masks. Fixed passthrough or 2D-to-3D conversion sometimes failing to activate when a video first opens.
+- Taking snapshots of high-resolution videos now uses less memory to reduce crashes. Snapshots may have a lower resolution when memory is low.
+- Lock super resolution is now a global switch for all videos that use super resolution. You no longer need to lock it per video.
+- PC streaming requests low-latency Wi-Fi to reduce stutters caused by power saving.
+- Fixed the exit menu closing unexpectedly and the disconnect reason being replaced by a generic message when a PC stream ended.
+- With hand or eye tracking, pinch and hold + or − to adjust screen size or distance continuously. Menus and tooltips hide while you drag sliders or adjust picture quality.
+- Floating lights and sparks no longer drift across the pages of books and comics.
+- Gaussian splat models open with your last point count, capped for your device. The player reduces the count if the frame rate stays below 10 fps.
+
+### Windows PCVR beta
+
+- 2D-to-3D conversion for videos and web pages now defaults to Thru3D’s own depth model. It runs faster and gives people more natural contours. For landscapes and interiors, ZipDepth can better distinguish near from far. Switch back under “Depth model”. Photo conversion is unchanged.
+- Watch movies by the pool overlooking the Aegean Sea on the new Santorini Terrace. Move the screen around your seat, resize it or rotate it while it stays upright.
+- New installations start on Santorini Terrace. Existing users keep their current scene. Christmas Cabin is now on the second page of built-in scenes.
+- Choose Auto, Dusk or Night on the terrace and enjoy island music. Pool reflections are on by default and can be turned off in scene settings.
+- You can now use a mouse and keyboard. Click the player's window on the desktop to point and select in the headset with the mouse, and press Alt+Tab to release it. Change the keys and mouse speed in Settings → Controls → Key mapping.
+- “Preferred audio language” and “Preferred subtitle language” in Settings now take effect as soon as a video opens. With audio set to Automatic, discs start in the original language or English where possible, instead of always playing the first track.
+- With Virtual surround or Match the scene, sound now stays where it is when you turn your head, so dialogue keeps coming from the screen. You can turn off “Sound stays put when you turn” in Settings.
+- You can now hear the bass channel of 5.1 and 7.1 videos. If sound from the front seems to come from behind, try other ears with the new setting “Fit surround sound to your ears”.
+- Not sure which ears to choose? Let the player find them: in about two minutes you hear 28 knocks and only say whether each is in front or behind. Or choose yourself between Standard and the ears of four real people; press one to use it and hear it.
+- Match the scene adjusts sound direction and distance to your cinema seat. Imported 3D scenes can now simulate reflections based on the room’s size and layout.
+- Directional sound recorded in 360° videos (Ambisonics) now plays correctly and matches the picture. Subtitles can also be generated for these videos.
+- The Grand hall now has gentler seating tiers and no low walls between rows, giving you a more natural view from the back.
+- Cinema walls, floors and ceilings are brighter with the lights on. The view during playback is unchanged.
+- Imported indoor scenes that come without lights now get sunlight through the windows, shadows and reflections automatically.
+- Select one file to select all deletable files that match the current filter in this folder. Hold for 2 seconds to confirm bulk deletion. You can stop it while it runs. Files on this PC go to the Recycle Bin; eligible SMB files move to Deleted files by default and can be restored.
+- Select all skips folders and only selects loaded files on cloud drives. Files moved to Deleted files can be restored and still take up space.
+- Sorting by name in Baidu, Aliyun Drive, 123, Thunder and PikPak now follows the numbers in file names: 1 is followed by 2 instead of 10.
+- Improved close-up stitching in Insta360 panoramas so nearby objects, such as the hand holding the camera, look less fragmented at the seam.
+- Lock super resolution is now a global switch for all videos that use super resolution. You no longer need to lock it per video.
+- Fixed the exit menu closing unexpectedly and the disconnect reason being replaced by a generic message when a PC stream ended.
+- With hand or eye tracking, pinch and hold + or − to adjust screen size or distance continuously. Menus and tooltips hide while you drag sliders or adjust picture quality.
+- Floating lights and sparks no longer drift across the pages of books and comics.
+
 ## 0.20.13 — 2026-12-28
 
 ### Standalone headsets

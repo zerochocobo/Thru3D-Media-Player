@@ -65,6 +65,7 @@ def apply(src, patch):
             pending->dvd_offsets = get_meta("pcvr_dvd_map");
             pending->dvd_interval_ms = int64_t(get_meta("pcvr_dvd_interval"));
         }
+        pending->choose_sound = get_meta("pcvr_choose_sound", Callable());
         return pending->prime(gpu);
     }
     Ref<VideoStreamPlayback> _instantiate_playback() override {

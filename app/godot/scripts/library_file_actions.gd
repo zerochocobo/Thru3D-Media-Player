@@ -1,6 +1,7 @@
 extends RefCounted
 ## Opt-in list checkboxes and serial confirmed mutations. Requests outlive dismissal.
 const Order := preload("res://scripts/library_order.gd")
+const MediaUri := preload("res://scripts/media_uri.gd")
 const SORT := 9100
 const EDIT_MODE := 9101
 const DELETE_FILE := 9102
@@ -10,6 +11,8 @@ const CHECK_STATUS := 9105
 const FOLDERS_FIRST := 9106
 const SUBTITLES := 9107
 const FOLLOW_DEFAULT := 9108
+const SELECT_ALL := 9109
+const TRASH := 9110
 const SELECT_BASE := 9200
 const ORDER_BASE := 9120
 var menu: Node3D
@@ -18,6 +21,8 @@ var enabled := false
 var settings_return := {}
 var selection := {}
 var _row_indices := {} # Identity -> row indices, rebuilt with directory data, not on each tick/click.
+var _rows_moved := false # A batch left the indices behind the rows; whoever needs them next rebuilds them.
+var _movable := 0
 var selected: String:
 	get: return str(selection.values()[0].get("uri", "")) if selection.size() == 1 else ""
 	set(value):
@@ -33,6 +38,12 @@ var deletions: Array[Dictionary] = []
 var delete_index := 0
 var prepare_index := 0
 var batch_running := false
+var batch_done := 0
+var batch_total := 0
+var _counting_discards := false
+var discarding := false # The running batch moves its files into Deleted files.
+var stopping := false # Nothing more is sent once the item under way has answered.
+var problem := "" # The item a batch could not deal with.
 var deleted_count := 0
 var modal := ""
 var target: Dictionary = {}
@@ -131,7 +142,7 @@ func entry_state() -> String:
 	if not folder() or menu.audio_import_mode or menu.subtitle_picker_mode or menu.image_picker_mode or menu.cloud_search.active: return ""
 	if menu.section == menu.Section.LOCAL:
 		var volume: Dictionary = menu._local_volume()
-		if menu._local_path().begins_with("usb://") or menu._local_path().begins_with("content://") or volume.get("removable", false) or volume.get("read_only", false): return "read_only"
+		if menu._local_path().begins_with("usb://") or volume.get("read_only", false): return "read_only"
 	var entries: Array = {menu.Section.LOCAL: menu._local_entries, menu.Section.SMB: menu._smb_entries, menu.Section.CLOUD: menu._cloud_entries}.get(menu.section, [])
 	# A cloud page reloading has no entries yet; its folder keeps the state it had, so the edit
 	# button stays where it is (disabled while loading) instead of leaving and coming back.
@@ -149,6 +160,9 @@ func _entry_state(entries: Array) -> String:
 	var supported: bool = menu.PlatformMethods.supports(menu.platform, "media_file_delete") or \
 		(menu.PlatformMethods.supports(menu.platform, "media_file_rename_prepare") and menu.PlatformMethods.supports(menu.platform, "media_file_rename"))
 	if not supported: return ""
+	# A drive opened with a grant for reading only: the folder has to be chosen once more. The opt-in comes first.
+	if entries.any(func(row): return row.get("write_grant_needed", false)): return "grant" if enabled else "available"
+	if not entries.is_empty() and entries.all(func(row): return row.get("read_only", false)): return "read_only"
 	if entries.any(func(row): return row.get("management_available", false) or row.get("can_delete", false) or row.get("can_rename", false)): return "available"
 	return "unavailable" if menu.section == menu.Section.LOCAL and not entries.is_empty() else ""
 
@@ -218,8 +232,8 @@ func reset() -> void:
 	editing = false; selection.clear(); modal = ""
 	_row_indices.clear()
 	cloud_requested_order = ""; cloud_rollback = {}
-	if pending == 0 and not uncertain:
-		target = {}; deletions.clear(); batch_running = false
+	if not background():
+		target = {}; deletions.clear(); batch_running = false; discarding = false
 
 func selected_row() -> Dictionary:
 	var rows := selected_rows()
@@ -228,18 +242,19 @@ func selected_row() -> Dictionary:
 func row_key(row: Dictionary) -> String:
 	return JSON.stringify([row_uri(row), str(row.get("cloud_id", ""))])
 
-func selected_rows() -> Array[Dictionary]:
+## [copies] is off where the rows are only looked at: a long folder ticked whole is drawn with this.
+func selected_rows(copies: bool = true) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if selection.is_empty(): return result
 	var indices: Array[int] = []
 	for key in selection:
-		for index: int in _row_indices.get(key, []):
+		for index: int in _indices().get(key, []):
 			if index < menu.rows.size() and row_key(menu.rows[index]) == key: indices.append(index)
 	indices.sort()
 	for index in indices:
 		var row: Dictionary = menu.rows[index]
-		var copy: Dictionary = row.duplicate(true); copy.uri = row_uri(row)
-		result.append(copy)
+		if copies or row.get("folder", false): row = row.duplicate(true); row.uri = row_uri(row)
+		result.append(row)
 	return result
 
 func list_management() -> bool:
@@ -252,11 +267,16 @@ func has_selection() -> bool:
 	return false
 
 func _current_index(key: String) -> int:
-	for index: int in _row_indices.get(key, []):
+	for index: int in _indices().get(key, []):
 		if index < menu.rows.size() and row_key(menu.rows[index]) == key: return index
 	return -1
 
+func _indices() -> Dictionary:
+	if _rows_moved: _index_rows()
+	return _row_indices
+
 func _index_rows() -> void:
+	_rows_moved = false
 	_row_indices.clear()
 	for index in menu.rows.size():
 		var key := row_key(menu.rows[index])
@@ -264,7 +284,11 @@ func _index_rows() -> void:
 		_row_indices[key].append(index)
 
 func needs_footer() -> bool:
-	return has_selection() or pending > 0 or uncertain
+	return has_selection() or background()
+
+## Deleting goes on after its dialog or the whole menu was closed.
+func background() -> bool:
+	return pending > 0 or uncertain or batch_running
 
 func is_selected(row: Dictionary) -> bool:
 	return selection.has(row_key(row))
@@ -273,6 +297,11 @@ func reconcile() -> void:
 	var context := str([menu.section, menu._local_path(), menu._smb_server, menu._smb_path, menu._cloud_path(), menu._cloud_page, menu.media_filter, menu.cloud_search.active])
 	if selection_scope != context:
 		selection.clear(); selection_scope = context
+	# A batch takes each file off the selection itself. Going through a long folder after every
+	# one of them would hold up the picture.
+	if batch_running or not mover.batch.is_empty():
+		_rows_moved = true
+		return
 	if enabled or not selection.is_empty(): _index_rows()
 	else: _row_indices.clear()
 	for key in selection.keys():
@@ -291,8 +320,44 @@ func delete_supported(row: Dictionary) -> bool:
 	return row.get("can_delete", false) and menu.PlatformMethods.supports(menu.platform, "media_file_delete")
 
 func can_delete_selection() -> bool:
-	var rows := selected_rows()
-	return idle() and not rows.is_empty() and rows.all(func(row): return delete_supported(row))
+	var rows := selected_rows(false)
+	return idle() and not rows.is_empty() and rows.all(delete_supported)
+
+## What Select all ticks: the files of this folder as listed, never a folder or a disc made of one.
+## Files that can only be renamed or copied would take Delete away from all the others.
+func whole_folder() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not enabled or not folder() or menu.local_library.listing() or menu.cloud_search.active: return result
+	var files: Array = menu.rows.filter(func(row): return not row.get("folder", false) and not row.get("container", false) \
+		and row.get("icon") != "disc" and not menu.DiscTitles.folder_index(str(row.get("title", ""))))
+	var kept: Array = files.filter(delete_supported)
+	result.assign(kept if not kept.is_empty() else files.filter(selectable))
+	return result
+
+func _all_selected(rows: Array) -> bool:
+	return rows.size() <= selection.size() and rows.all(is_selected)
+
+func _select_all() -> void:
+	if not idle(): return
+	var rows := whole_folder()
+	if rows.is_empty(): return
+	if _all_selected(rows): selection.clear()
+	else:
+		for row in rows:
+			var copy: Dictionary = row.duplicate(true); copy.uri = row_uri(copy)
+			selection[row_key(row)] = copy
+	menu.status = ""; menu.refresh_file_selection()
+
+func _select_all_name(all: bool) -> String:
+	if all: return "Deselect all"
+	if menu.section != menu.Section.CLOUD: return "Select all"
+	# Only what the list holds can be ticked, so a long cloud folder says so.
+	if menu.cloud_pagination.mode == "partial": return "Select loaded"
+	return "Select this page" if menu.cloud_pagination.mode == "paged" and (menu._cloud_page > 0 or menu._cloud_next >= 0) else "Select all"
+
+## A file that can be put aside and brought back: on the headset itself or a share, not in the bin yet.
+func trashable(row: Dictionary) -> bool:
+	return Move.supported(row) and not str(row.get("uri", "")).contains("/.") and menu.PlatformMethods.supports(menu.platform, "media_file_move")
 
 func draw_checkbox(row_target: int, row: Dictionary, centre: Vector2) -> void:
 	if not list_management(): return
@@ -325,7 +390,7 @@ func select(row: Dictionary) -> bool:
 
 func toggle(row: Dictionary) -> void:
 	if not idle(): return
-	if _row_indices.is_empty(): _index_rows()
+	if _row_indices.is_empty(): _rows_moved = true
 	var key := row_key(row)
 	var index := _current_index(key)
 	if index < 0 or not selectable(menu.rows[index]): return
@@ -396,12 +461,15 @@ func action(id: int) -> bool:
 		if modal == "move": mover.action(id); return true
 		if modal == "copy": copier.action(id); return true
 		if modal == "rename": rename.action(id); return true
-		if id == CANCEL: modal = ""; menu.refresh_file_selection()
+		if id == CANCEL:
+			# Between two items a batch can be stopped; the one already sent cannot be called back.
+			if modal == "delete" and batch_running and not stopping and delete_index + 1 < deletions.size(): stopping = true
+			else: modal = ""
+			menu.refresh_file_selection()
 		elif modal == "sort" and id == FOLLOW_DEFAULT: follow_default()
 		elif modal == "sort" and id == FOLDERS_FIRST: choose_order(order(), not folders_first())
 		elif modal == "sort" and id >= ORDER_BASE and id < ORDER_BASE + Order.ORDERS.size(): choose_order(Order.ORDERS[id - ORDER_BASE])
-		elif modal == "delete" and id == CONFIRM and idle() and plan_ready:
-			batch_running = true; dispatch(false)
+		elif modal == "delete" and id in [CONFIRM, TRASH] and not several(): _begin(id == TRASH)
 		elif id == CHECK_STATUS and uncertain and pending == 0: dispatch(true)
 		return true
 	if id in [Move.OPEN, Move.DELETED]:
@@ -413,6 +481,9 @@ func action(id: int) -> bool:
 		return true
 	if id == SORT and sortable() and not editing and pending == 0:
 		modal = "sort"; menu.refresh_file_selection(); return true
+	if id == EDIT_MODE and entry_state() == "grant":
+		if grantable(): menu._grant_local_access()
+		return true
 	if id == EDIT_MODE:
 		if (entry_state() == "available" or (enabled and editing and folder())) and pending == 0 and not uncertain and not (menu.section == menu.Section.CLOUD and menu._cloud_busy):
 			if not enabled: open_settings()
@@ -420,11 +491,14 @@ func action(id: int) -> bool:
 		return true
 	if id == DELETE_FILE:
 		if can_delete_selection():
-			deletions = selected_rows().duplicate(true); delete_index = 0; prepare_index = 0
+			deletions = selected_rows(); delete_index = 0; prepare_index = 0
 			deleted_count = 0; batch_running = false; failed = false; plan_ready = false; modal = "delete"
+			discarding = false; stopping = false; problem = ""
 			prepare_folder()
 			menu.refresh_file_selection()
 		return true
+	if id == SELECT_ALL:
+		_select_all(); return true
 	if id == Copy.OPEN:
 		copier.open()
 		return true
@@ -439,7 +513,7 @@ func action(id: int) -> bool:
 		var row := selected_row()
 		if rename.can_rename(row): rename.open(row)
 		return true
-	if id == CHECK_STATUS and uncertain:
+	if id == CHECK_STATUS and (uncertain or batch_running):
 		modal = "delete"; menu.refresh_file_selection(); return true
 	return false
 
@@ -457,9 +531,72 @@ func prepare_folder() -> void:
 	preparing = false; plan_ready = true
 	if delete_index < deletions.size(): target = deletions[delete_index]
 
+## More than one file goes: the button then has to be held.
+func several() -> bool:
+	var files := 0
+	for item in deletions.slice(delete_index):
+		if not item.get("folder", false): files += 1
+		elif item.get("counts_known", true): files += int(item.get("files", 0))
+		else: return true
+	return files > 1 or deletions.size() - delete_index > 1
+
+func _begin(discard: bool) -> void:
+	if modal != "delete" or not idle() or not plan_ready or delete_index >= deletions.size(): return
+	if discard:
+		# What cannot be put aside stays ticked for a decision of its own.
+		var movable: Array[Dictionary] = []
+		movable.assign(deletions.slice(delete_index).filter(trashable))
+		if movable.is_empty(): return
+		deletions = movable; delete_index = 0
+	if discard != _counting_discards: deleted_count = 0
+	_counting_discards = discard
+	discarding = discard; batch_running = true; stopping = false; problem = ""; failed = false
+	target = deletions[delete_index]
+	batch_done = 0; batch_total = deletions.size() - delete_index
+	dispatch(false)
+
+func _next() -> void:
+	delete_index += 1; deleted_count += 1; batch_done += 1; checking = false
+	if batch_running and enabled and not stopping and delete_index < deletions.size():
+		target = deletions[delete_index]; dispatch(false); return
+	var words: String = "Moved to Deleted files" if discarding else "File deleted"
+	if deleted_count > 1: words = menu.I18n.t("%d items moved to Deleted files" if discarding else "%d items deleted") % deleted_count
+	if stopping and delete_index < deletions.size(): words = menu.I18n.t("Stopped") + " · " + menu.I18n.t(words)
+	menu.status = words
+	batch_running = false; discarding = false; stopping = false; target = {}; deletions.clear(); delete_index = 0
+	if modal == "delete": modal = ""
+	# Refresh cloud pages after the entire batch; do not disturb snapshots mid-batch.
+	if menu.section == menu.Section.CLOUD and enabled:
+		menu.refresh_cloud_mutation()
+
+## One bad file must not stand in front of all the others: it stays in the folder and ticked, and the
+## next press goes on with the rest. A lone one can be tried again unless its outcome is unknown.
+func _stopped(message: String, again: bool = true) -> void:
+	failed = true; batch_running = false; discarding = false; stopping = false
+	menu.status = message
+	if again and deletions.size() - delete_index <= 1: return
+	problem = str(target.get("title", ""))
+	if delete_index < deletions.size(): deletions.remove_at(delete_index)
+	if delete_index < deletions.size(): target = deletions[delete_index]
+	else:
+		target = {}; deletions.clear(); delete_index = 0
+		if modal == "delete": modal = ""
+
+## library_move.gd has the answer for a file of this batch; its row is gone from the list already.
+func discarded(result: Dictionary) -> void:
+	if result.get("state") == "ready": _next()
+	else: _stopped(str(result.get("error", Move.FAILED)), result.get("error") != Move.UNKNOWN)
+	# Sending the next one has drawn the dialog already.
+	if menu.visible and mover.pending == 0: menu.refresh_file_selection()
+
 func dispatch(inspect: bool) -> void:
 	if target.is_empty() or pending > 0 or (not inspect and not enabled): return
 	checking = inspect
+	if discarding and not inspect:
+		menu.file_delete_preparing.emit(str(target.uri))
+		if not mover.start(target, "trash"): _stopped(Move.FAILED)
+		menu.refresh_file_selection()
+		return
 	var method := "media_file_delete_status" if inspect else "media_file_delete"
 	if not menu.PlatformMethods.supports(menu.platform, method): return
 	# Close readers only for the item about to be written, after final confirmation.
@@ -476,12 +613,13 @@ func receive(id: int, payload: String) -> bool:
 	pending = 0
 	var result: Variant = JSON.parse_string(payload)
 	if not result is Dictionary or str(result.get("uri", "")) != str(target.get("uri", "")):
-		uncertain = not preparing; failed = true; batch_running = false; preparing = false
+		uncertain = not preparing; failed = true; batch_running = false; stopping = false; preparing = false
 		menu.status = "Delete result needs checking"
 	elif preparing:
 		preparing = false
 		if result.get("state") == "ready" and result.get("preview", false):
 			for key in ["plan", "files", "folders", "recycled"]: target[key] = result.get(key, 0)
+			target["bytes"] = result.get("bytes", -1)
 			target["counts_known"] = result.get("counts_known", true)
 			prepare_index += 1; prepare_folder()
 		else:
@@ -491,14 +629,8 @@ func receive(id: int, payload: String) -> bool:
 		uncertain = false; failed = false; selection.erase(row_key(target))
 		menu.remove_file_rows(target)
 		menu.file_deleted.emit(uri)
-		deleted_count += 1; delete_index += 1; checking = false
-		if batch_running and enabled and delete_index < deletions.size():
-			target = deletions[delete_index]; dispatch(false); return true
-		batch_running = false; modal = ""; target = {}; deletions.clear()
-		menu.status = "File deleted" if deleted_count == 1 else menu.I18n.t("%d items deleted") % deleted_count
-		# Refresh cloud pages after the entire batch; do not disturb snapshots mid-batch.
-		if menu.section == menu.Section.CLOUD and enabled:
-			menu.refresh_cloud_mutation()
+		_next()
+		if pending > 0: return true
 	elif checking and result.get("state") == "ready" and result.get("changed", false):
 		uncertain = false; failed = true; batch_running = false; modal = ""; selection.clear(); target = {}; deletions.clear()
 		menu.status = "Cloud file changed. Refresh the folder"
@@ -506,10 +638,10 @@ func receive(id: int, payload: String) -> bool:
 		uncertain = false; failed = true; batch_running = false; menu.status = "File still exists"
 		if target.get("folder", false):
 			plan_ready = false; prepare_index = delete_index; prepare_folder()
-	else:
-		uncertain = checking or result.get("state") == "uncertain"
-		failed = true; batch_running = false
-		menu.status = str(result.get("error", "Delete result needs checking" if uncertain else "File deletion failed"))
+	elif checking or result.get("state") == "uncertain":
+		uncertain = true; failed = true; batch_running = false; stopping = false
+		menu.status = str(result.get("error", "Delete result needs checking"))
+	else: _stopped(str(result.get("error", "File deletion failed")))
 	checking = false
 	if menu.visible: menu.refresh_file_selection()
 	return true
@@ -529,9 +661,20 @@ func sort_enabled() -> bool:
 func edit_enabled(available: bool) -> bool:
 	return available and pending == 0 and not uncertain and not (menu.section == menu.Section.CLOUD and menu._cloud_busy)
 
+func grantable() -> bool:
+	return pending == 0 and not uncertain and not menu._local_grant_pending
+
+func entry_enabled(state: String) -> bool:
+	return grantable() if state == "grant" else edit_enabled(state == "available")
+
 func draw_entry(position: Vector2) -> void:
 	if menu.directory_music.selecting: return
 	var state := entry_state()
+	if state == "grant":
+		menu._button(EDIT_MODE, "", position, Vector2(0.09, 0.065), entry_enabled(state), "unlock")
+		menu._buttons.back().hover_disabled = true
+		menu._tips[EDIT_MODE] = menu.I18n.t("Choose this drive again to delete and rename files on it")
+		return
 	if enabled and editing and folder(): state = "available"
 	if state.is_empty() or list_management(): return
 	var available := state == "available"
@@ -555,13 +698,16 @@ func draw_entry(position: Vector2) -> void:
 		menu._tips[EDIT_MODE] = menu.I18n.t("Done" if editing else "Edit files")
 
 func draw_footer() -> void:
-	var rows := selected_rows()
+	var rows := selected_rows(false)
 	var compact: bool = menu.compact
 	if not compact and copier.phase == "copy": return
 	if compact and copier.phase == "copy":
 		menu._button(Copy.OPEN, menu.I18n.t("Copying file"), Vector2(0.27, -0.285), Vector2(0.46, 0.065))
 		return
-	if compact and (pending > 0 or uncertain):
+	if compact and background():
+		if batch_running:
+			menu._button(CHECK_STATUS, menu.I18n.t(pending_text()), Vector2(0.32, -0.285), Vector2(0.36, 0.065), true, "trash")
+			return
 		var status_label: Label3D = menu._label(menu.I18n.t(pending_text()), Vector3(-0.49, -0.285, 0.004), 16)
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if uncertain: menu._button(CHECK_STATUS, menu.I18n.t("Check status"), Vector2(0.32, -0.285), Vector2(0.36, 0.065), pending == 0, "refresh")
@@ -569,23 +715,53 @@ func draw_footer() -> void:
 	if rows.is_empty(): return
 	var y := -0.285 if compact else -0.515
 	var left := -0.49 if compact else -0.43
-	var label: Label3D = menu._label(menu.I18n.t("%d selected") % rows.size(), Vector3(left, y, 0.004), 16 if compact else 18)
+	var whole := whole_folder()
+	if not whole.is_empty():
+		var all := _all_selected(whole)
+		var name: String = menu.I18n.t(_select_all_name(all))
+		var place: Rect2 = menu._select_all_place()
+		menu._button(SELECT_ALL, "" if compact else name, place.get_center(), place.size, idle(), ("check" if all else "checkbox") if compact else "", compact and all)
+		if compact: menu._tips[SELECT_ALL] = name
+		left = place.end.x + 0.02
+	var label: Label3D = menu._label(menu.I18n.t("%d items selected") % rows.size(), Vector3(left, y, 0.004), 16 if compact else 18)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	menu._fit_label(label, (-0.33 if compact else -0.175) - left)
 	var row: Dictionary = rows[0] if rows.size() == 1 else {}
 	if not compact and rows.all(subtitle_film) and menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request"):
 		menu._button(SUBTITLES, "", Vector2(-0.12, y), Vector2(0.09, 0.065), idle(), "subtitle")
 		menu._tips[SUBTITLES] = menu.I18n.t("Generate subtitles")
-	var movable: bool = mover.available() and rows.all(Move.supported)
+	var movable: bool = mover.available() and _offered(rows, Move.supported)
 	if movable:
 		var restore: bool = mover.folder().get_file() == Move.BIN
 		menu._button(Move.OPEN, menu.I18n.t("Restore files" if restore else "Move to"), Vector2(-0.245 if compact else 0.045, y), Vector2(0.155, 0.065), idle())
-	if rows.all(copier.supported):
+		_name_misfits(rows, Move.supported, "Cannot be moved: %s")
+	if _offered(rows, copier.supported):
 		var x := (-0.075 if compact else 0.215) if movable else (-0.175 if compact else 0.106)
 		menu._button(Copy.OPEN, menu.I18n.t("Copy to"), Vector2(x, y), Vector2(0.155 if movable else 0.23, 0.065), idle())
+		_name_misfits(rows, copier.supported, "Cannot be copied: %s")
 	if rename.supported(row) and rows.size() == 1:
 		menu._button(Rename.OPEN, menu.I18n.t("Rename"), Vector2(0.125 if compact else 0.415, y), Vector2(0.21, 0.065), rename.can_rename(row), "edit")
-	if rows.all(func(item): return delete_supported(item)):
+	if rows.all(delete_supported):
 		menu._button(DELETE_FILE, menu.I18n.t("Delete"), Vector2(0.37 if compact else 0.68, y), Vector2(0.24 if compact else 0.28, 0.065), idle(), "trash")
+
+## Among the files of a whole folder one may not go along, a disc image say. Its button stays then,
+## greyed, and names it; with folders ticked the button is not there at all, as before.
+func _offered(rows: Array, fits: Callable) -> bool:
+	return rows.all(fits) or (rows.any(fits) and not rows.any(func(row): return row.get("folder", false) or row.get("container", false)))
+
+func _name_misfits(rows: Array, fits: Callable, reason: String) -> void:
+	var names := []
+	for row in rows:
+		if not fits.call(row): names.append(str(row.get("title", "")))
+	if names.is_empty(): return
+	var button: Dictionary = menu._buttons.back()
+	menu._set_button_enabled(button, false)
+	button["hover_disabled"] = true
+	menu._tips[button.target] = menu.I18n.t(reason) % (" · ".join(names.slice(0, 3)) + (" …" if names.size() > 3 else ""))
+
+## The system's name for a file on a drive says nothing to a person; the path in it does.
+func _shown_location(uri: String) -> String:
+	return MediaUri.decode_path(uri.get_slice("/document/", 1)).get_slice(":", 1) if uri.begins_with("content://") else uri
 
 func subtitle_film(row: Dictionary) -> bool:
 	var uri := row_uri(row)
@@ -594,7 +770,8 @@ func subtitle_film(row: Dictionary) -> bool:
 func pending_text() -> String:
 	if uncertain: return "Check status"
 	if rename.request_id > 0: return "Checking…" if rename.phase == "input" else "Renaming…"
-	return "Reading folder contents…" if preparing else "Checking…" if checking else "Deleting…"
+	if stopping: return "Stopping…"
+	return "Reading folder contents…" if preparing else "Checking…" if checking else "Moving…" if discarding else "Deleting…"
 
 func _draw_sort() -> void:
 	var cloud: bool = menu.section == menu.Section.CLOUD and not menu.archives.browsing
@@ -634,38 +811,93 @@ func draw_modal() -> void:
 	if modal == "copy": copier.draw(); return
 	if modal == "rename": rename.draw(); return
 	if modal == "sort": _draw_sort(); return
-	menu._set_backdrop(Vector2(1.12, 0.94 if modal == "delete" else 0.86), Vector2(0.13, 0))
-	var remaining := maxi(1, deletions.size() - delete_index)
-	var heading := "Delete folder" if target.get("folder", false) else "Delete file"
-	menu._label(menu.I18n.t("Delete %d items?") % remaining if modal == "delete" and remaining > 1 else menu.I18n.t(heading), Vector3(0.13, 0.34, 0.004), 25)
-	var title: Label3D = menu._label(menu._fit_title(str(target.get("title", "")), "", 0.96, 22), Vector3(0.13, 0.21, 0.004), 22)
-	title.modulate = menu.ACCENT
-	var names := []
-	for item in deletions.slice(delete_index): names.append(str(item.get("title", "")))
-	menu._label(menu._fit_title(" · ".join(names) if remaining > 1 else str(target.get("uri", "")), "", 0.96, 16), Vector3(0.13, 0.11, 0.004), 16).modulate = menu.MUTED
+	_draw_delete()
+
+func _draw_delete() -> void:
 	var items: Array = deletions.slice(delete_index) if not deletions.is_empty() else [target]
-	var recycle: bool = target.get("delete_effect", "") == "recycle"
-	var folders := 0; var files := 0; var current_affected := false
-	var has_folders := items.any(func(item): return item.get("folder", false))
+	var remaining := items.size()
+	var many := remaining > 1
+	var running := batch_running or pending > 0
+	var names := []
+	for item in items.slice(0, 12): names.append(str(item.get("title", "")))
+	# Drawn again for every file of a batch: then only the one under way is looked at.
+	var counting := batch_running and batch_total > 1
+	if counting: items = [target]
+	else: _movable = items.filter(trashable).size()
+	var movable := _movable
+	# Putting aside comes first and is the wide button; both stand clear of the footer that opened this.
+	var aside := movable > 0
+	menu._set_backdrop(Vector2(1.12, 1.07 if aside else 0.94), Vector2(0.13, -0.065 if aside else 0.0))
+	var folders := 0; var files := 0; var bytes := 0; var recycled := 0; var current_affected := false
 	var current := str(menu.current_file_provider.call()) if menu.current_file_provider.is_valid() else ""
 	for item in items:
-		folders += (int(item.get("folders", 0)) + (1 if remaining > 1 else 0)) if item.get("folder", false) else 0
-		files += int(item.get("files", 0)) if item.get("folder", false) else 1
+		var is_folder: bool = item.get("folder", false)
+		var size := int(item.get("bytes" if is_folder else "size", -1)) if not is_folder or item.get("counts_known", true) else -1
+		bytes = -1 if bytes < 0 or size < 0 else bytes + size
+		folders += int(item.get("folders", 0)) + (1 if many else 0) if is_folder else 0
+		files += int(item.get("files", 0)) if is_folder else 1
+		recycled += int(item.get("recycled", 0))
 		var uri := str(item.get("uri", ""))
-		current_affected = current_affected or (not current.is_empty() and (current == uri or (item.get("folder", false) and current.begins_with(uri.trim_suffix("/") + "/"))))
+		current_affected = current_affected or (not current.is_empty() and (current == uri or (is_folder and MediaUri.inside(current, uri))))
+	var has_folders := items.any(func(item): return item.get("folder", false))
+	var counted := plan_ready and items.all(func(item): return item.get("counts_known", true))
+	var amount: String = menu.I18n.t("%d files · %d folders") % [files, folders] if has_folders else menu.I18n.t("%d files") % files
+	if bytes > 0: amount += " · " + menu.Presentation.size(bytes)
+	var heading: String = menu.I18n.t("Delete %d items?") % remaining if many else menu.I18n.t("Delete folder" if target.get("folder", false) else "Delete file")
+	# Once it runs there is nothing left to ask.
+	if counting: heading = _progress()
+	menu._label(heading, Vector3(0.13, 0.34, 0.004), 25)
+	# How much goes, until it starts going; then which file it is at.
+	var subject := amount if many and counted and not running and not uncertain else str(target.get("title", ""))
+	var title: Label3D = menu._label(menu._fit_title(subject, "", 0.96, 22), Vector3(0.13, 0.21, 0.004), 22)
+	title.modulate = menu.ACCENT
+	menu._label(menu._fit_title(" · ".join(names) if many else _shown_location(str(target.get("uri", ""))), "", 0.96, 16), Vector3(0.13, 0.11, 0.004), 16).modulate = menu.MUTED
+	var recycle: bool = target.get("delete_effect", "") == "recycle"
 	var effect := "Moves the folder and all contents to the cloud recycle bin" if has_folders else "Moves the original file to the cloud recycle bin"
 	if not recycle: effect = "Permanently deletes the folder and all contents" if has_folders else "Permanently deletes the original file"
-	if remaining > 1: effect = "Moves selected items to the cloud recycle bin" if recycle else "Permanently deletes selected items"
+	if many: effect = "Moves selected items to the cloud recycle bin" if recycle else "Permanently deletes selected items"
+	if aside: effect = "Anything in Deleted files can be restored but still takes up space"
 	menu._label(menu.I18n.t(effect), Vector3(0.13, -0.01, 0.004), 18)
-	if current_affected:
-		menu._label(menu.I18n.t("Playback will stop before deletion"), Vector3(0.13, -0.075, 0.004), 17).modulate = menu.ACCENT
-	if has_folders and plan_ready and items.all(func(item): return not item.get("folder", false) or item.get("counts_known", true)):
-		menu._label(menu.I18n.t("%d files · %d folders") % [files, folders], Vector3(0.13, -0.13 if current_affected else -0.10, 0.004), 17)
-		var recycled := 0
-		for item in items: recycled += int(item.get("recycled", 0))
-		if recycled and not failed and pending == 0 and not uncertain:
-			menu._label(menu.I18n.t("Includes %d files in Deleted files") % recycled, Vector3(0.13, -0.21, 0.004), 17).modulate = menu.ACCENT
-	menu._label(menu.I18n.t(pending_text()) if pending > 0 else menu.I18n.t(menu.status) if failed or uncertain else "", Vector3(0.13, -0.21, 0.004), 16)
-	menu._button(CANCEL, menu.I18n.t("Hide" if pending > 0 else "Cancel"), Vector2(-0.12, -0.38), Vector2(0.40, 0.08))
-	menu._button(CHECK_STATUS if uncertain else CONFIRM, menu.I18n.t("Check status" if uncertain else "Delete"), Vector2(0.38, -0.38), Vector2(0.40, 0.08), pending == 0 and (uncertain or (enabled and plan_ready)), "refresh" if uncertain else "trash")
+	var line := _DialogLines.new(menu, -0.075)
+	if current_affected: line.add(menu.I18n.t("Playback will stop before deletion"), 17, menu.ACCENT)
+	if has_folders and counted and not many: line.add(amount, 17)
+	if recycled and not failed and not running and not uncertain:
+		line.add(menu.I18n.t("Includes %d files in Deleted files") % recycled, 17, menu.ACCENT)
+	if aside and movable < remaining and not running:
+		line.add(menu.I18n.t("%d items cannot be moved there and stay selected") % (remaining - movable), 17)
+	if (running and not counting) or uncertain: line.add(_progress(), 16)
+	elif failed: line.add((problem + " · " if not problem.is_empty() else "") + menu.I18n.t(menu.status), 16)
+	var held := several() and not uncertain
+	if held and not running and plan_ready: line.add(menu.I18n.t("Hold for 2 seconds to confirm"), 16, menu.ACCENT)
+	var ready := pending == 0 and not batch_running and enabled and plan_ready
+	var low := -0.515 if aside else -0.38
+	var left := "Cancel"
+	if running: left = "Stop" if batch_running and not stopping and delete_index + 1 < deletions.size() else "Hide"
+	var size := Vector2(0.36 if aside else 0.40, 0.08)
+	menu._button(CANCEL, menu.I18n.t(left), Vector2(-0.095 if aside else -0.12, low), size)
+	if uncertain:
+		menu._button(CHECK_STATUS, menu.I18n.t("Check status"), Vector2(0.355 if aside else 0.38, low), size, pending == 0, "refresh")
+		return
 	# Confirmation is separate from either footer opener and requires a fresh press.
+	menu._button(CONFIRM, menu.I18n.t("Delete permanently" if aside else "Delete"), Vector2(0.355 if aside else 0.38, low), size, ready, "trash")
+	if held: menu._hold_button(_begin.bind(false))
+	if aside:
+		menu._button(TRASH, menu.I18n.t("Move to Deleted files"), Vector2(0.13, -0.405), Vector2(0.81, 0.085), ready, "history", true)
+		if held: menu._hold_button(_begin.bind(true))
+
+func _progress() -> String:
+	if stopping: return menu.I18n.t("Stopping…")
+	if batch_running and batch_total > 1:
+		return menu.I18n.t("Moving %d of %d" if discarding else "Deleting %d of %d") % [mini(batch_done + 1, batch_total), batch_total]
+	return menu.I18n.t(pending_text() if pending > 0 or batch_running else menu.status)
+
+## Lines of a dialog that are only there sometimes, one under the other.
+class _DialogLines:
+	var menu: Node3D
+	var y: float
+	func _init(owner: Node3D, top: float) -> void: menu = owner; y = top
+	func add(text: String, size: int, color: Variant = null) -> void:
+		var label: Label3D = menu._label(text, Vector3(0.13, y, 0.004), size)
+		menu._fit_label(label, 1.02)
+		if color != null: label.modulate = color
+		y -= 0.062

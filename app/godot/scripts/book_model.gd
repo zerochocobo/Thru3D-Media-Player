@@ -2,6 +2,8 @@ extends Node3D
 ## A physical open book: boards, two blocks of leaves whose thickness follows the reading position,
 ## two facing pages that dip into the gutter, and one leaf that bends as it turns.
 ## Local frame: origin at the spine on the page surface, +x right, +y up the page, +z towards the reader.
+## Nothing about it moves but its leaves: lights adrift around the tome and sparks off a turning leaf
+## drew the eye off the page, and were taken out (user 2026-12-28). Do not bring them back.
 
 const PAGE_SHADER := """
 shader_type spatial;
@@ -56,8 +58,8 @@ void vertex() { local = VERTEX; facing = NORMAL; }
 void fragment() {
 	// The cut edges of a block of leaves read as fine lines along its thickness.
 	float lines = mix(1.0, 0.86 + 0.14 * step(0.5, fract(local.z * 900.0)), leaves * (1.0 - abs(facing.z)));
-	// Gilded edges: the cut sides of the leaves catch the light.
-	vec3 base = mix(colour, gilt * (0.75 + 0.25 * sin(local.y * 40.0 + TIME * 0.6)), leaves * (1.0 - abs(facing.z)) * 0.85);
+	// Gilded edges: the cut sides of the leaves catch the light, and hold still beside the text.
+	vec3 base = mix(colour, gilt * (0.75 + 0.25 * sin(local.y * 40.0)), leaves * (1.0 - abs(facing.z)) * 0.85);
 	ALBEDO = base * lines * (0.78 + 0.22 * max(facing.z, 0.0));
 }
 """
@@ -139,8 +141,6 @@ var _sound := AudioStreamPlayer3D.new()
 var _mark := MeshInstance3D.new()
 ## Bookmark tabs over the top edge of a marked page: [left, right].
 var _tabs: Array[MeshInstance3D] = []
-var _motes: CPUParticles3D
-var _sparks: CPUParticles3D
 var _page_shader := Shader.new()
 var _body_shader := Shader.new()
 
@@ -162,7 +162,7 @@ func _init() -> void:
 		_riffle.append(flutter); add_child(flutter)
 	_sound.stream = rustle(); _sound.volume_db = -8.0; _sound.unit_size = 2.5; _sound.max_polyphony = 3
 	add_child(_sound)
-	# Light behind the tome, a ribbon marker, dust adrift around it and sparks off a turning leaf.
+	# A faint still light behind the tome, and a ribbon marker.
 	_aura.mesh = QuadMesh.new(); _aura.material_override = Wand.glow_material(Color(1.0, 0.78, 0.42), 0.16, -2); add_child(_aura)
 	_mark.mesh = QuadMesh.new()
 	var silk := StandardMaterial3D.new(); silk.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; silk.albedo_color = Color(0.60, 0.09, 0.12); silk.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -171,18 +171,7 @@ func _init() -> void:
 		var tab := MeshInstance3D.new(); tab.mesh = QuadMesh.new(); tab.material_override = silk; tab.visible = false
 		tab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_tabs.append(tab); add_child(tab)
-	_motes = Wand.sparks(60, 8.0, 0.035, Color(1.0, 0.86, 0.55))
-	_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING; _motes.emission_ring_axis = Vector3(0, 0, 1)
-	_motes.gravity = Vector3(0, 0.01, 0); _motes.initial_velocity_min = 0.01; _motes.initial_velocity_max = 0.06
-	_motes.preprocess = 6.0
-	add_child(_motes)
-	_sparks = Wand.sparks(90, 0.9, 0.04, Color(1.0, 0.82, 0.45))
-	_sparks.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX; _sparks.gravity = Vector3(0, -0.25, 0); _sparks.initial_velocity_max = 0.5
-	add_child(_sparks)
 	rebuild()
-
-func _ready() -> void:
-	_motes.emitting = true
 
 func _body(leaves: bool) -> ShaderMaterial:
 	var material := ShaderMaterial.new(); material.shader = _body_shader
@@ -223,10 +212,6 @@ func rebuild() -> void:
 		(_tabs[side].mesh as QuadMesh).size = Vector2(0.024, 0.06)
 		# Out over the top edge near the outer corner, a hair in front of the paper and its sharp layer.
 		_tabs[side].position = Vector3((-1.0 if side == 0 else 1.0) * page_size.x * 0.82, page_size.y * 0.5 + 0.012, 0.004)
-	_motes.emission_ring_inner_radius = Vector2(page_size.x, page_size.y * 0.5).length() * 1.12
-	_motes.emission_ring_radius = _motes.emission_ring_inner_radius * 1.55
-	_motes.emission_ring_height = 0.3
-	_sparks.emission_box_extents = Vector3(0.004, page_size.y * 0.5, 0.004)
 	_left.mesh = _sheet(-1.0, 0.0)
 	_right.mesh = _sheet(1.0, 0.0)
 	for sheet in [_left, _right, _leaf] + _riffle:
@@ -294,15 +279,13 @@ func set_leaf(front: Texture2D, back: Texture2D) -> void:
 func turn(amount: float) -> void:
 	if amount <= 0.0 or amount >= 1.0:
 		leaf_side = 0
-		_leaf.visible = false; _sparks.emitting = false
+		_leaf.visible = false
 		for sheet in [_left, _right]: sheet.material_override.set_shader_parameter("shadow", 0.0)
 		return
 	var section := _bend(amount)
 	_leaf.mesh = _ribbon(section, false, true)
 	var tip := section[section.size() - 1]
 	leaf_side = 1 if tip.x > 0.0 else -1
-	_sparks.position = Vector3(tip.x, 0, tip.y)
-	_sparks.emitting = true
 	_leaf.material_override.set_shader_parameter("light", _rgb(light) * (1.0 - 0.06 * sin(PI * amount)))
 	_leaf.visible = true
 	# The leaf darkens the page it is leaving or landing on, just beyond its free edge.
@@ -380,11 +363,6 @@ func sound(pitch: float, loud: float = 0.0) -> void:
 	if quiet: return
 	_sound.pitch_scale = pitch; _sound.volume_db = -8.0 + loud
 	_sound.play()
-
-## A spray of light off the new page, for the first page of a chapter.
-func flare() -> void:
-	_sparks.position = Vector3(page_size.x * 0.5, 0, 0.01)
-	_sparks.restart(); _sparks.emitting = true
 
 ## Where a ray meets the open pages: {"side": -1 | 1, "uv": Vector2} or empty. [margin] widens the
 ## pages for gestures that may stray a little past their edges.

@@ -47,7 +47,7 @@ static func report_due(previous: Array, current: Array, age_ms: int) -> bool:
 const WINDOW_MS := 10000
 ## Changes inside a shorter window join it and mark it mixed: held seeks must not flood the log.
 const MIN_WINDOW_MS := 2000
-const STATE_KEYS := ["path", "menu", "menu_layers", "refresh", "cap", "performance", "foveation", "relief", "render_scale", "render_fraction", "inference", "picture"]
+const STATE_KEYS := ["path", "view", "menu", "menu_layers", "refresh", "cap", "performance", "foveation", "relief", "render_scale", "render_fraction", "inference", "picture"]
 const COUNTERS := ["decoder_drops", "vo_drops", "vo_late", "menu_layer_repaints", "menu_redraws", "menu_redraw_us", "menu_values_us", "copy_failed"]
 ## The layer copy's last size and cost (picture quality mode): what each video frame cost on the GPU.
 const LATEST_KEYS := ["copy_out", "copy_gpu_ms", "copy_draw_ms", "copy_window", "copy_deep"]

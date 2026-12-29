@@ -5,6 +5,7 @@ extends RefCounted
 ## The scene's realtime lights are worked out in the same shader, the way Unity's built-in
 ## pipeline does in gamma space, rather than handed to the engine as lights.
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
+const Data := preload("res://scripts/scene_import/scene_mesh_data.gd")
 const CONTAINER_MAGIC := "T3DSCENE"
 const MAX_JSON_BYTES := 64 * 1024 * 1024
 const FORMATS := {
@@ -452,12 +453,15 @@ func _arrays(surface: Dictionary, shaded: bool) -> Array:
 ## `materials` pairs with `surfaces`; an empty list builds bare collision geometry.
 func _mesh(surfaces: Array, materials: Array, lightmap: int) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
+	var kept: Array[Array] = []
 	for index in surfaces.size():
 		var arrays := _arrays(_item("surfaces", surfaces[index]), not materials.is_empty())
 		if arrays.is_empty(): continue
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		kept.append(arrays)
 		if not materials.is_empty():
 			mesh.surface_set_material(mesh.get_surface_count() - 1, _material(materials[index], lightmap, arrays[Mesh.ARRAY_TEX_UV2] != null))
+	mesh.set_meta(Data.HELD, kept) # Until the scene is read (scene_mesh_data.gd).
 	return mesh if mesh.get_surface_count() > 0 else null
 
 func _instance(renderer: Dictionary) -> MeshInstance3D:

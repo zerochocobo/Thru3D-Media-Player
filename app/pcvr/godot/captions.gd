@@ -51,6 +51,7 @@ static func decode(bytes: PackedByteArray,charset := "auto",language := "") -> S
 	return reply.get("text","")
 
 # Run in an isolated worker, never traverse a mapped network folder in the render loop.
+var order: Callable ## which of the files beside a film to read, the best first
 func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 	var paths := PackedStringArray()
 	var sounds := []
@@ -62,7 +63,7 @@ func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 		paths.append(path)
 	var result := {"files": paths, "path": "", "rows": [], "sounds": sounds}
 	if auto_select:
-		for name in paths:
+		for name: String in order.call(paths) if discover and order.is_valid() else Array(paths):
 			var file := FileAccess.open(name, FileAccess.READ)
 			if not file: continue
 			var ext := name.get_extension().to_lower()

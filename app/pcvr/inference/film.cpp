@@ -11,6 +11,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 #include "insv/insv_format.h"
+#include "sound_field.h"
 
 static void put(Bytes& out,uint32_t data) {
     for (unsigned i=0;i<4;i++) out.push_back(uint8_t(data>>(8*i)));
@@ -31,6 +32,7 @@ class Movie {
     bool flush = false;
     double duration = 0, offset = 0, origin = 0, decoded = 0;
     AVChannelLayout layout{};
+    std::vector<double> declared; // what the file says of a sound field, see field_voice()
     int rate = 0, format = -1;
     uint64_t samples = 0;
     bool first = true;
@@ -208,7 +210,11 @@ private:
             "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,avi,flv,asf,ogg,wav,mp3,flac,rm",0);
         int status=avformat_open_input(&fmt,nullptr,nullptr,&options);
         av_dict_free(&options);
-        require(status>=0 && avformat_find_stream_info(fmt,nullptr)>=0);
+        require(status>=0);
+        // Probing makes AAC forget that the file calls its channels directions around the camera.
+        std::vector<std::vector<double>> fields;
+        for (unsigned i=0;i<fmt->nb_streams;i++) fields.push_back(quest::field_voice(fmt->streams[i]->codecpar->ch_layout));
+        require(avformat_find_stream_info(fmt,nullptr)>=0);
         int video=av_find_best_stream(fmt,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
         require(music || video>=0);
         const auto *picture=video>=0?fmt->streams[video]:nullptr;
@@ -226,6 +232,7 @@ private:
             require(params->width>0 && params->height>0 && int64_t(params->width)*params->height<=40000000);
         }
         require(stream>=0 && (track<=0 || stream==track-1));
+        if (size_t(stream)<fields.size()) declared=fields[stream];
         auto params=fmt->streams[stream]->codecpar;
         auto decoder=avcodec_find_decoder(params->codec_id);
         require(decoder!=nullptr);
@@ -246,7 +253,15 @@ private:
             require(frame->sample_rate>=8000 && frame->sample_rate<=384000 && frame->ch_layout.nb_channels>0);
             auto channels=target;
             require(swr_alloc_set_opts2(&resample,&channels,output,hz,&frame->ch_layout,
-                    AVSampleFormat(frame->format),frame->sample_rate,0,nullptr)>=0 && swr_init(resample)>=0);
+                    AVSampleFormat(frame->format),frame->sample_rate,0,nullptr)>=0);
+            auto voice=quest::field_voice(frame->ch_layout);
+            if (voice.empty() && int(declared.size())==frame->ch_layout.nb_channels) voice=declared;
+            if (!voice.empty()) {
+                const int from=int(voice.size());
+                for (int i=from;i<from*target.nb_channels;i++) voice.push_back(voice[i-from]);
+                require(swr_set_matrix(resample,voice.data(),from)>=0);
+            }
+            require(swr_init(resample)>=0);
             require(av_channel_layout_copy(&layout,&frame->ch_layout)>=0);
             rate=frame->sample_rate;
             format=frame->format;

@@ -5,7 +5,8 @@ extends RefCounted
 ## 6: a scene's own lights kept, rescaled. 7: Unity surfaces work out realtime lights.
 ## 8: fewer lights per tier. 9: glTF and FBX surfaces keep metal, gloss, normals, glass and bakes (scene_surface.gd).
 ## 10: plain colours were lost on the way into the cache; nothing left out (scene_import_fit.gd); metres (scene_import_units.gd).
-const VERSION := 10
+## 11: rooms without lamps have their light worked out (scene_light.gd).
+const VERSION := 11
 const ROOT := "user://scene_import"
 const META := "scene_import"
 const SAMPLE_BYTES := 1024 * 1024

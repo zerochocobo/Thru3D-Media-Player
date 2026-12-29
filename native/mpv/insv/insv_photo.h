@@ -87,6 +87,7 @@ class PhotoStitcher {
             const double around = std::atan2(v[1], v[0]) / (2 * M_PI);
             found(around, 0, first); found(around, 1, second);
             apart = first[0];
+            out.ahead /= std::max(second[3], 1.0f);
             for (int k = 0; k < 3; ++k) { out.dim[k] = std::exp(first[1 + k] * out.beside * -0.5f); out.haze[k] = second[k] * out.beside * 0.5f; }
         }
         for (int n = 0; n < 2; ++n) {
@@ -157,7 +158,7 @@ public:
                         for (int k = 0; k < 3; ++k) out[k] = static_cast<uint8_t>(one[k]);
                         continue;
                     }
-                    // The seam is the first lens's 90 degree ring, 2 degrees wide.
+                    // The seam is the first lens's 90 degree ring, 2 degrees wide; wider where `ahead` was divided.
                     const float front = smooth((forward + 0.0174524) / 0.0349048);
                     float sum[3] = {};
                     for (int n = 0; n < 2; ++n) {

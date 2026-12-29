@@ -1,5 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
+import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.ContentUris
 import android.content.Context
@@ -34,9 +35,41 @@ internal object OriginalClipNative {
     @JvmStatic external fun forget(id: Int)
     @JvmStatic external fun progress(id: Int): Int
     @JvmStatic external fun cover(id: Int, source: String, caFile: String): ByteArray
-    @JvmStatic external fun frame(id: Int, source: String, positionUs: Long, caFile: String): Bitmap?
+    @JvmStatic external fun frame(id: Int, source: String, positionUs: Long, caFile: String, keyframe: Boolean, divide: Int): Bitmap?
     @JvmStatic external fun thumbnail(input: ThumbnailVideoReader, size: Long, byteLimit: Int, maxPixels: Long, seekable: Boolean): Bitmap?
     @JvmStatic external fun thumbnailImageInput(bytes: ByteArray): Int
+}
+
+/** Which decoder takes a still. Android's own opens a second hardware decoder with its full set of output pictures:
+ * beside an 8K film with AI passthrough that emptied Quest 3's memory within two screenshots, the system killed the
+ * programs around the player and then the player (log TUEJR9JP, reproduced 2026-12-28). The software decoder holds
+ * one picture for a key frame, and the film's reference pictures for an exact one. */
+internal object StillDecoder {
+    const val SYSTEM = "system"
+    const val SOFTWARE = "software"
+    const val SOFTWARE_KEYFRAME = "software_keyframe"
+    private const val DEEP_PICTURE = 3L // bytes a pixel of a 10-bit picture; the depth is not known here
+    private const val SYSTEM_PICTURES = 20L
+    private const val REFERENCE_PICTURES = 8L
+    private const val BITMAP = 4L // bytes a pixel of the picture handed to the JPEG encoder
+    private const val MARGIN = 512L * 1024 * 1024 // for the film itself, and the system's own low-memory killing
+
+    fun choose(pixels: Long, exact: Boolean, available: Long): String = when {
+        pixels <= 0 || available <= 0 || available >= pixels * (DEEP_PICTURE * SYSTEM_PICTURES + BITMAP) + MARGIN -> SYSTEM
+        exact && available >= pixels * (DEEP_PICTURE * REFERENCE_PICTURES + BITMAP) + MARGIN / 2 -> SOFTWARE
+        else -> SOFTWARE_KEYFRAME
+    }
+
+    /** What the still's sides are divided by: 2 where even one decoded picture and its full-size bitmap would leave
+     * the player short (a 10-bit 8K film with matting at 512 leaves Quest 3 some 500 MB). */
+    fun divide(pixels: Long, choice: String, available: Long): Int =
+        if (choice == SOFTWARE_KEYFRAME && available < pixels * (DEEP_PICTURE + BITMAP) + MARGIN) 2 else 1
+
+    fun available(context: Context): Long = runCatching {
+        val memory = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+        memory.availMem
+    }.getOrDefault(0L)
 }
 
 /** One independent source lease per request; no access to the decoder or headset eye buffers. */
@@ -212,20 +245,28 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                         // Playing: fast independent sync frame. User-paused: the displayed PTS first.
                         val exact = request.optBoolean("exact_frame", false)
                         var selection = if (exact) "closest_frame" else "keyframe"
-                        bitmap = systemFrame(if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        if (bitmap == null && exact && !closed) {
+                        val available = StillDecoder.available(app)
+                        val choice = StillDecoder.choose(width.toLong() * height, exact, available)
+                        val system = choice == StillDecoder.SYSTEM
+                        val divide = StillDecoder.divide(width.toLong() * height, choice, available)
+                        // Before the decoder opens: a player killed for memory leaves nothing after it.
+                        android.util.Log.i("Thru3DCapture", "still ${width}x$height decoder=$choice divide=$divide exact=$exact memory_mb=${available shr 20}")
+                        if (system) bitmap = systemFrame(if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (system && bitmap == null && exact && !closed) {
                             bitmap = systemFrame(MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                             selection = "keyframe"
                         }
                         val software = bitmap == null
                         if (software) {
-                            selection = "closest_frame"
+                            // Without memory for more, or for a playing film: one key picture, as the system's would be.
+                            val single = choice == StillDecoder.SOFTWARE_KEYFRAME || !system && !exact
+                            selection = if (single) "keyframe" else "closest_frame"
                             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                             // Release the system decoder before allocating the independent fallback.
                             retriever.release()
                             retrieverOpen = false
                             check(!closed)
-                            bitmap = OriginalClipNative.frame(id, path, request.getLong("position_us"), MpvTlsTrust.prepare(app))
+                            bitmap = OriginalClipNative.frame(id, path, position, MpvTlsTrust.prepare(app), single, divide)
                                 ?: error("Could not capture source frame")
                             if (rotation % 360 != 0) {
                                 val original = bitmap
@@ -235,7 +276,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                             }
                         }
                         val captured = bitmap ?: error("Could not capture source frame")
-                        check(captured.width.toLong() * captured.height == width.toLong() * height) { "Full resolution capture unavailable" }
+                        check(captured.width.toLong() * captured.height == (width / divide).toLong() * (height / divide)) { "Full resolution capture unavailable" }
                         timings.put("frame_ms", SystemClock.elapsedRealtime() - decodeAt)
                         val encodeAt = SystemClock.elapsedRealtime()
                         if (composition?.hasWindows() == true) {
@@ -256,6 +297,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                         JSONObject().put("state", "saved").put("extension", "jpg").put("width", captured.width).put("height", captured.height)
                             .put("bytes", bytes).put("jpeg_quality", 100).put("timings_ms", timings)
                             .put("frame_decoder", if (software) "ffmpeg" else "android").put("frame_selection", selection)
+                            .put("memory_mb", available shr 20)
                     } finally { bitmap?.recycle(); if (retrieverOpen) runCatching { retriever.release() } }
                 }
                 check(!closed)
@@ -277,7 +319,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                         .put("total_ms", SystemClock.elapsedRealtime() - requestedAt)
                     if (BuildConfig.DEBUG && !movie) {
                         val diagnostic = JSONObject()
-                        for (key in listOf("width", "height", "bytes", "jpeg_quality", "frame_decoder", "frame_selection", "timings_ms"))
+                        for (key in listOf("width", "height", "bytes", "jpeg_quality", "frame_decoder", "frame_selection", "memory_mb", "timings_ms"))
                             diagnostic.put(key, report.get(key))
                         android.util.Log.i("Thru3DCapture", diagnostic.toString())
                     }

@@ -222,7 +222,7 @@ internal object OpenListBackend {
             require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
             val byCreation = order.removePrefix("mixed_") in CloudSortedPages.CREATION_ORDERS
             require(!byCreation || provider == CloudDrive.CLIENT115) { "directory.request: creation time order unavailable" }
-            require(!CloudDrive.isWebSession(provider) || order == "source") { "directory.request: invalid sort order" }
+            require(!CloudDrive.namedByCore(provider) || order == "source" || order in CloudSortedPages.NAME_ORDERS) { "directory.request: invalid sort order" }
             absolutePath(path)
             val started = System.nanoTime()
             val data = if (canDelete) call("POST", "/list115", JSONObject().put("mount", mount).put("path", path)

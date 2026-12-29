@@ -47,6 +47,17 @@ $around = '0.1*sin(2*PI*500*t)+0.1*sin(2*PI*700*t)|0.1*sin(2*PI*500*t)-0.1*sin(2
 & ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'testsrc2=size=320x180:rate=30:duration=8' -f lavfi -i "aevalsrc=exprs='$around':c=4.0:s=48000:d=8" `
     -filter_complex '[1:a]channelmap=map=0|1|2|3:channel_layout=ambisonic 1[a]' -map 0:v -map '[a]' -c:v libx264 -preset ultrafast -c:a libopus -mapping_family 2 -b:a 256k (Join-Path $samples 'pcvr-sides-around.mkv')
 if ($LASTEXITCODE) { throw 'Ambisonic sample generation failed' }
+# The same as AAC in an MP4, whose header alone knows that these are not four loudspeakers. And six channels at another rate.
+$plain = Join-Path $samples 'sides-four.mp4'
+if (-not (Test-Path -LiteralPath (Join-Path $samples 'pcvr-sides-declared.mp4'))) {
+    & ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=320x180:rate=30:duration=8' -f lavfi -i "aevalsrc=exprs='$around':c=4.0:s=48000:d=8" `
+        -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 384k $plain
+    if ($LASTEXITCODE) { throw 'Declared sample generation failed' }
+    & python -B (Join-Path $PSScriptRoot '../../tests/pcvr/sound_field_clip.py') $plain (Join-Path $samples 'pcvr-sides-declared.mp4')
+    if ($LASTEXITCODE) { throw 'Declared sample generation failed' }
+}
+& ffmpeg -nostdin -hide_banner -loglevel error -n -i (Join-Path $samples 'pcvr-sides-51.mkv') -c:v copy -c:a pcm_s16le -ar 44100 (Join-Path $samples 'pcvr-sides-441.mkv')
+if ($LASTEXITCODE) { throw 'Rate sample generation failed' }
 # A film that carries its own cover, and a server's moving one.
 $cover = Join-Path $samples 'cover.png'
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=0x20a040:size=320x180' -frames:v 1 $cover

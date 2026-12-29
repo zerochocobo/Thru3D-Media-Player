@@ -15,3 +15,9 @@ Host checks cover search-only ancestors, UTF-8, files/directories, symlink escap
 ## Copy to a network destination
 
 Select local files, choose **Copy** and select an SMB share or a connected account on 115 Open, 115 Client, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive or WebDAV. Choose an existing folder or create one at the destination. The destination account must allow writes. The local originals stay in place.
+
+## Selection and USB access
+
+Select all applies to eligible files in the current filtered folder. It skips folders and includes only loaded cloud items. Hold for two seconds to confirm a batch deletion. You can stop remaining operations. Recoverable local and SMB files move to Deleted by default and continue to occupy space. Windows uses its Recycle Bin for local files.
+
+With write permission on system-mounted USB storage, you can rename files and permanently delete files or folders. Select the drive again if the old grant is read-only. Drives managed directly by the player still use read-only access.

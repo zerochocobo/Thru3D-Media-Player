@@ -3,6 +3,7 @@ extends SceneTree
 const Menu := preload("res://pcvr/library.gd")
 const Actions := preload("res://scripts/library_file_actions.gd")
 const Network := preload("res://pcvr/network.gd")
+const Press := preload("res://tests/hold_press.gd")
 var failures := 0
 var checks := 0
 
@@ -97,8 +98,8 @@ func layout(modern: bool) -> void:
 	menu._activate(Actions.DELETE_FILE)
 	check(drive.writes.is_empty() and drive.calls.size()==1,"Confirmation requires preview")
 	await tick()
-	menu._activate(Actions.CONFIRM)
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu,Actions.CONFIRM)
+	Press.on(menu,Actions.CONFIRM)
 	await tick()
 	check(drive.writes.size()==1 and drive.writes[0].folder and drive.writes[0].plan=="exact-folder","Folder plan and single write")
 	check(menu.rows.size()==1 and menu.rows[0].title=="Movie.mp4","Reload after a folder deletion")
@@ -106,9 +107,9 @@ func layout(modern: bool) -> void:
 		if not menu.file_actions.editing: menu._activate(Actions.EDIT_MODE)
 		menu._choose(menu.rows[0])
 		menu._activate(Actions.DELETE_FILE)
-		menu._activate(Actions.CONFIRM)
+		Press.on(menu,Actions.CONFIRM)
 		await tick()
-		menu._activate(Actions.CONFIRM)
+		Press.on(menu,Actions.CONFIRM)
 		check(drive.writes.size()==2 and menu.file_actions.uncertain,"Unknown result prevents duplicate write")
 		menu._activate(Actions.CHECK_STATUS)
 		await tick()

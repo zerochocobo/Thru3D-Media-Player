@@ -408,7 +408,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             }
             val raw=JSONArray(listed.toString(Charsets.UTF_8))
             val all=(0 until raw.length()).map(raw::getJSONObject)
-            val previews=InsvPreflight.hidden(all.map { it.getString("name") })
+            val previews=if(mediaOnly) InsvPreflight.hidden(all.map { it.getString("name") }) else emptySet()
             val rows=all.filter { !it.getString("name").startsWith('.') && it.getString("name") !in previews && (it.getBoolean("directory") || !mediaOnly || MediaKinds.listedFileName(it.getString("name"))) }
                 .sortedWith(compareBy({ !it.getBoolean("directory") },{ it.getString("name").lowercase() }))
             JSONArray().apply { for(row in rows) {

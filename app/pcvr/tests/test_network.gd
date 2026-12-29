@@ -92,7 +92,7 @@ func sound() -> void:
 	# The second time the film is opened, the player puts it on by itself.
 	while (player._opening or player._candidate or player._waiting_audio) and Time.get_ticks_msec()<due: await process_frame
 	if player.audio_track_id!=others[0].id:
-		check(player.set_audio_options(others[0].id,100,true),"Accepts it "+str([player.media.state,player.control.in_flight,player._opening]))
+		check(player.select_audio_track(others[0].id),"Accepts it "+str([player.media.state,player.control.in_flight,player._opening]))
 	while player._waiting_audio and Time.get_ticks_msec()<due: await process_frame
 	check(int(player.media.playback.details.audio_track_id)==others[0].id,"Changes over "+str(player.picker_error))
 

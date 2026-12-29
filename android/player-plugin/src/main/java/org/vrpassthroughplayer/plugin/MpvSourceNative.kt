@@ -91,6 +91,15 @@ internal object MpvSourceNative {
     /** One serial covers both controls. Step -100..100 maps to a linear gain of 0.2..5. */
     @JvmStatic external fun setFileAudio(handle: Long, step: Int, enhanced: Boolean): Long
     @JvmStatic external fun setSurround(handle: Long, place: String, folder: String): Long
+    /** The rotation that takes a direction beside the picture, or beside the scene the music plays in, to the
+     * same direction beside the viewer's head. Read by the sound callback; cheap enough for every frame. */
+    @JvmStatic external fun setSoundTurn(music: Boolean, x: Float, y: Float, z: Float, w: Float)
+    /** Whose ears all surround sound is made for: 0 ordinary ones, from 1 those of the people the player carries.
+     * Not on the main thread: the first use of a person's takes a moment to work out. */
+    @JvmStatic external fun setSoundEars(whose: Int)
+    /** A knock from each of 24 directions as someone's ears hear it, one after the other from straight ahead on to
+     * the right: stereo, 16 bits, 48000 frames a second. As slow. */
+    @JvmStatic external fun soundEarsKnocks(whose: Int): ByteArray?
     /** Independent temporary multiplier; never changes the selected track or saved volume. */
     @JvmStatic external fun setNarrationGain(handle: Long, gain: Double): Boolean
     /** 0 rejected; positive coalesced command serial. -1 auto, 0 off, actual subtitle id. */

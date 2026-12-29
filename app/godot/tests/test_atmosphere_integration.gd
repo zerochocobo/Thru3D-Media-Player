@@ -3,6 +3,15 @@ extends SceneTree
 ## picture's folder and its keep-out rectangle.
 const Main := preload("res://scripts/main.gd")
 const Memory := preload("res://scripts/atmosphere/atmosphere_memory.gd")
+
+## Stands in for the plugin: a book asked for opens as request 7.
+class Platform extends Object:
+	signal book_ready(id: int, payload: String)
+	signal book_page(id: int, page: int, path: String)
+	func book_open(_uri: String, _style: String) -> int: return 7
+	func book_close(_session: int) -> void: pass
+	func book_render(_session: int, _page: int, _edge: int) -> bool: return true
+
 var checks := 0
 var failures: Array = []
 
@@ -111,6 +120,36 @@ func _run() -> void:
 	check(host.session != null and not host.session.spherical and air.last.keep == "puzzle" and air.last.theme == "snow", "The puzzle shows the picture's theme", air.last)
 	check(air.field.layers[0].material.get_shader_parameter("screen_half") == host.session.frame_size() * 0.5, "The puzzle board is kept clear",
 		air.field.layers[0].material.get_shader_parameter("screen_half") if not air.field.layers.is_empty() else null)
+
+	# A book or a comic: its open pages are kept clear, in metres, wherever and however large it hangs.
+	host.finish()
+	air.command("global", "theme", "snow")
+	var platform := Platform.new()
+	var plugin: Object = main.platform_plugin
+	main.platform_plugin = platform
+	main._open_book("file:///comic.epub", "comic.epub")
+	var book: Node3D = main.book
+	for single in [false, true]:
+		book.single = single; book._layout()
+		for size_step in [0, book.SIZES.size() - 1]:
+			book.set_size_step(size_step)
+			book._arrive = 1.0; book._pose()
+			air._process(0.1)
+			var material: ShaderMaterial = air.field.layers[0].material if not air.field.layers.is_empty() else null
+			check(air.last.keep == "book" and air.last.theme == "snow" and material != null, "A theme shows around the open book", air.last)
+			if material == null: continue
+			var inverse: Transform3D = Transform3D(material.get_shader_parameter("screen_inverse") as Projection)
+			var reach: Vector2 = material.get_shader_parameter("screen_half")
+			check(is_equal_approx(inverse.basis.get_scale().x, 1.0), "The margin round the book is in metres", inverse.basis.get_scale())
+			for corner in [Vector2(-1, -0.5), Vector2(1, -0.5), Vector2(-1, 0.5), Vector2(1, 0.5)]:
+				var page: Vector3 = book.model.to_global(Vector3(corner.x * book.model.page_size.x, corner.y * book.model.page_size.y, 0))
+				var seen: Vector3 = inverse * page
+				check(absf(absf(seen.x) - reach.x) < 0.001 and absf(absf(seen.y) - reach.y) < 0.001 and absf(seen.z) < 0.001,
+					"The corners of the open pages are the corners kept clear", [seen, reach])
+	main._close_book_quietly()
+	air._process(0.1)
+	check(air.last.keep == "", "Nothing is kept clear once the book is closed", air.last)
+	main.platform_plugin = plugin; book.platform = plugin; platform.free()
 
 	print("Atmosphere integration: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

@@ -9,7 +9,7 @@ const Background := preload("res://scripts/app_background.gd")
 const Info := preload("res://scripts/image_info.gd")
 const Rules := preload("res://scripts/panorama_background_rules.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
-const MODES := [{"id":"global", "label":"Global", "default":"christmas_cabin", "hidden":false,"section":"appearance","cinema":true},
+const MODES := [{"id":"global", "label":"Global", "default":"aegean_terrace", "hidden":false,"section":"appearance","cinema":true},
 	{"id":"reading", "label":"Reading mode", "default":"", "hidden":true,"section":"reading_background","cinema":false},
 	# Only the model viewer keeps a separate environment.
 	{"id":"model", "label":"Model viewer", "default":"wireframe", "hidden":false,"section":"model_background","cinema":false}]
@@ -174,6 +174,7 @@ func bind(mode: String, id: String, yaw: float = 0, brightness: float = 1) -> bo
 
 func allowed(mode: String, id: String) -> bool:
 	if id == "galaxy_concert": return mode == "global" and ResourceLoader.exists(Background.CONCERT_VENUE)
+	if id == "aegean_terrace": return mode == "global" and ResourceLoader.exists(Background.TERRACE)
 	if id == "magic_cottage" and not Background.magic_cottage_available(): return false
 	if id == "christmas_cabin" and not ResourceLoader.exists(Background.CABIN_ROOM): return false
 	if id == "private_beach" and not Background.private_beach_available(): return false

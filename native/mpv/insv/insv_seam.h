@@ -11,7 +11,8 @@
 
 namespace quest::insv {
 // What the shader gets for each direction round the ring, a row of each: the angle the lenses are apart (degrees)
-// and, per colour, the logarithm of how much brighter the first lens is; then what it still has on top (0 to 1).
+// and, per colour, the logarithm of how much brighter the first lens is; then what it still has on top (0 to 1) and
+// over how many degrees to either side the one picture passes into the other.
 struct SeamTable {
     static constexpr int kColumns = 720;
     std::array<float, kColumns * 8> values{};
@@ -23,6 +24,7 @@ public:
     static constexpr double kStep = 0.15;             // degrees from row to row
     static constexpr int kRows = 135;                 // of each lens, 90 degrees from its axis of view in the middle one
     static constexpr int kStrip = kColumns * kRows * 2 * 4;
+    static constexpr float kWidest = 5;               // degrees the pictures pass over to either side; 1 where they agree
     // Where the camera's body and the stick are, degrees round the ring from the first picture's right by way of its
     // bottom. They are in the way of both lenses there. The cut at 90 degrees is what hides the stick: it stays in
     // that direction, and what may be pulled across grows with the distance from it, as the body's outline does.
@@ -51,6 +53,7 @@ public:
         tint(rgba, slow);
         for (int c = 0; c < kColumns; ++c) {
             table.values[c * 4] = apart[c];
+            table.values[(kColumns + c) * 4 + 3] = wide[c];
             for (int k = 0; k < 3; ++k) { table.values[c * 4 + 1 + k] = colour[c * 3 + k]; table.values[(kColumns + c) * 4 + k] = haze[c * 3 + k]; }
         }
         return table;
@@ -65,7 +68,7 @@ private:
     static constexpr int kBeside = 3, kBox = 2 * kBeside + 1; // and neighbours
     static constexpr int kMiddle = kRows / 2;
     std::vector<float> now, cost, path, total;        // kShifts x kColumns; path and total the other way round
-    std::array<float, kColumns> limit{}, best{}, weight{}, settled{}, found{}, apart{};
+    std::array<float, kColumns> limit{}, best{}, weight{}, settled{}, found{}, apart{}, wide{};
     std::array<float, kColumns * 3> colour{}, haze{};
     SeamTable table;
 
@@ -255,6 +258,28 @@ private:
             auto lit = [](float v, float by) { v /= 255; return v + (by - 1) * v * (1 - v * v * v * v); };
             rest[c * 3 + k] = limit[c] > 3 ? std::clamp(lit(light[0][c * 3 + k], 1 / half) - lit(light[1][c * 3 + k], half), -0.15f, 0.15f) : 0;
         }
+        // A hand round the camera touches both lenses: no angle makes its two halves meet, and a sharp cut slices it.
+        // Where the pictures do not show the same thing they pass into each other slowly instead. Not beside the stick,
+        // which only the sharp cut hides.
+        std::array<float, kColumns> soft;
+        for (int c = 0; c < kColumns; ++c) {
+            // Of a colour over 1.5 degrees, on this side of the cut and on that: a fine pattern hardly out of place is
+            // the same thing, and passing over it slowly would only smear it.
+            float off = 0;
+            for (int half = 0; half < 2; ++half) for (int k = 0; k < 3; ++k) {
+                float mean[2] = {};
+                for (int lens = 0; lens < 2; ++lens) for (int i = 0; i < samples / 2; ++i) {
+                    const float row = kMiddle + ((i + (half ? 1 : -samples / 2)) * 0.3f + (lens ? -0.5f : 0.5f) * apart[c]) / static_cast<float>(kStep);
+                    const size_t at = static_cast<size_t>(lens) * kRows + std::clamp(static_cast<int>(std::lround(row)), 0, kRows - 1);
+                    for (int near = -kBeside; near <= kBeside; ++near) mean[lens] += rgba[(at * kColumns + wrap(c + near)) * 4 + k];
+                }
+                const float by = std::exp(0.5f * colour[c * 3 + k]);
+                off = std::max(off, std::abs(mean[0] / by - mean[1] * by) / (255.0f * (samples / 2) * kBox));
+            }
+            soft[c] = 1 + std::min(kWidest - 1, limit[c]) * std::clamp((off - 0.06f) / 0.1f, 0.0f, 1.0f);
+        }
+        blur(soft.data(), 1, 4);
+        for (int c = 0; c < kColumns; ++c) wide[c] = wide[c] * hold + soft[c] * (1 - hold);
         for (int k = 0; k < 3; ++k) blur(rest.data() + k, 3, 5);
         for (size_t i = 0; i < haze.size(); ++i) haze[i] = haze[i] * hold + rest[i] * (1 - hold);
     }

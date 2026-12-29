@@ -234,7 +234,8 @@ func update(pose: Transform3D, head: Variant, follow: RefCounted) -> bool:
 				if target.kind == "menu" and head is Transform3D and target.node.has_method("set_layout_viewer") and target.node._layout_eye != null:
 					target.node.set_layout_viewer(head, follow.enabled)
 					world = target.node.global_transform
-			if head is Transform3D and not target.get("cinema", false):
+			# A picture carried around a scene is that scene's to remember.
+			if head is Transform3D and not target.get("cinema", false) and not target.has("scene_orbit"):
 				if target.kind == "detail":
 					var session: RefCounted = target.node.get("window_follow")
 					if session: session.capture_window(target.node, head)

@@ -179,7 +179,8 @@ var _auto_elapsed := 0.0
 var message := ""
 var model := Model.new()
 var bar := Bar.new()
-var wand := Wand.new()
+## No trail: its sparks would hang between the eyes and the page.
+var wand := Wand.new(false)
 ## Sharp pages on compositor layers while they lie still; main configures it once XR is up.
 var layers := PageLayers.new()
 var narration := Narration.new(self)
@@ -843,14 +844,14 @@ func _process(delta: float) -> void:
 		var next := _queued; _queued = 0
 		turn(next)
 
-## The leaf has come down. The first page of a chapter greets the reader with a spray of light.
+## The leaf has come down; the first page of a chapter is felt a little more in the hand.
 func _landed() -> void:
 	felt.emit(0.08)
 	var chapters: Array = info.get("chapter", [])
 	var shown := first_page() if single else page
 	for index in [shown - 1, shown]:
 		if index > 0 and index < chapters.size() and int(chapters[index]) != int(chapters[index - 1]):
-			model.flare(); felt.emit(0.25); return
+			felt.emit(0.25); return
 
 ## The tome sails in from the distance and swells to its place when a book is opened.
 func _pose() -> void:
@@ -1201,6 +1202,13 @@ func _sync_layers() -> void:
 		pages.append({"texture": texture, "transform": Transform3D(facing, centre), "size": size, "light": model.light,
 			"mark": _reading_rect(index)})
 	layers.show_pages(pages, true)
+
+## The open book as one flat rectangle in the world, in metres, for what drifts through the scene to keep
+## clear of. Both sides count when one page is read at a time: the other lies open beside it.
+func spread_frame() -> Dictionary:
+	var place: Transform3D = model.global_transform
+	return {"transform": Transform3D(place.basis.orthonormalized(), place.origin),
+		"size": Vector2(model.page_size.x * 2.0, model.page_size.y) * place.basis.get_scale().x}
 
 ## The reading position a page starts at ("chapter/block/character"), or "" past the pages laid out.
 func place_of(index: int) -> String:

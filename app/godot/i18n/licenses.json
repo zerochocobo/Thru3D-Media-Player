@@ -150,6 +150,16 @@
     ]
   },
   {
+    "id": "thru3d-depth",
+    "name": "Thru3D depth",
+    "license": "Project model / Apache-2.0 (encoder)",
+    "credit": "Thru3D · Ross Wightman and timm contributors",
+    "assets": [
+      "player-licenses/thru3d-depth.txt",
+      "player-licenses/depth.txt"
+    ]
+  },
+  {
     "id": "zipdepth",
     "name": "ZipDepth",
     "license": "MIT",
@@ -171,9 +181,9 @@
   },
   {
     "id": "resonance-audio-ears",
-    "name": "SADIE HRTF database (headphone surround)",
+    "name": "SADIE and SADIE II HRTF databases (surround sound)",
     "license": "Apache-2.0",
-    "credit": "Google Inc., Resonance Audio · Apache-2.0",
+    "credit": "University of York; Google Inc., Resonance Audio · Apache-2.0",
     "assets": [
       "player-licenses/resonance-audio-ears.txt"
     ]
@@ -778,6 +788,15 @@
     "license": "MIT",
     "assets": [
       "image/lcms-LICENSE.txt"
+    ]
+  },
+  {
+    "id": "aegean-terrace",
+    "name": "Santorini Terrace landscape (Copernicus DEM, OpenStreetMap)",
+    "license": "Copernicus DEM licence / ODbL 1.0",
+    "credit": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA · © OpenStreetMap contributors",
+    "assets": [
+      "player-licenses/aegean-terrace.txt"
     ]
   },
   {

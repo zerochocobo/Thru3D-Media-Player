@@ -47,6 +47,20 @@ func run() -> void:
 				var expected := Color(linear, linear, linear).linear_to_srgb().r
 				samples.append({"shader": shader.resource_path, "mix": mix_value, "actual": actual, "expected": expected})
 				if absf(actual - expected) > .015: failures.append(str(samples.back()))
+	# The lift belongs to the house lights: none of it up to the brightest viewing preset, all of it at full light.
+	var lively := ShaderMaterial.new(); lively.shader = Hall; instance.material_override = lively
+	lively.set_shader_parameter("surface_texture", texture(.5))
+	lively.set_shader_parameter("light_texture", texture(Color(.25, .25, .25).linear_to_srgb().r))
+	lively.set_shader_parameter("light_off_texture", texture(Color(.25 / 8, .25 / 8, .25 / 8).linear_to_srgb().r))
+	for mix_value in [0.0, .08, .2, 1.0]:
+		lively.set_shader_parameter("cinema_light_mix", mix_value)
+		var seen := []
+		for lift in [0.0, 1.0]:
+			lively.set_shader_parameter("house_lift", Vector3.ONE * lift)
+			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+			seen.append(Color(view.get_texture().get_image().get_pixel(32, 32).r, 0, 0).srgb_to_linear().r)
+		samples.append({"lift at": mix_value, "seen": seen})
+		if absf(seen[1] / seen[0] - (2.0 if mix_value == 1.0 else 1.0)) > .06: failures.append(str(samples.back()))
 	# The engine's own curves turn everything below 7/255 black; the hall's encoding makes up for it,
 	# or a hall lit by a film alone closes up into flat black shapes.
 	var dark := ShaderMaterial.new(); dark.shader = Hall; instance.material_override = dark
@@ -61,7 +75,7 @@ func run() -> void:
 		var shown := view.get_texture().get_image().get_pixel(32, 32).r * 255.0
 		samples.append({"dark": level, "shown": shown})
 		if absf(shown - level) > 1.6: failures.append(str(samples.back()))
-	print("CINEMA_LIGHT_COLOR_SPACE checks=16 failures=%d samples=%s" % [failures.size(), str(samples)])
+	print("CINEMA_LIGHT_COLOR_SPACE checks=20 failures=%d samples=%s" % [failures.size(), str(samples)])
 	for failure in failures: printerr("FAIL: " + failure)
 	view.queue_free(); await process_frame
 	quit(0 if failures.is_empty() else 1)

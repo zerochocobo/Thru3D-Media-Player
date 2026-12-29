@@ -53,11 +53,13 @@ func run() -> void:
 		if body.mesh: _check_solid(body.mesh, style)
 	check(Wand.valid_style("sparkly") == Wand.DEFAULT_STYLE, "an unknown setting falls back to walnut")
 	check(wand.tip.position.is_equal_approx(Vector3(0, 0, -Wand.LENGTH)), "spells still leave from the tip")
+	check(not wand.find_children("*", "CPUParticles3D", true, false).is_empty(), "a wand in the attic still trails sparks")
 
 	var settings := ConfigFile.new()
 	settings.set_value("book", "wand", "ash")
 	var reader := BookReader.new()
 	root.add_child(reader)
+	check(reader.wand.find_children("*", "CPUParticles3D", true, false).is_empty(), "the wand that reads books leaves none before the page")
 	reader.restore_settings(settings)
 	check(reader.wand.style == "ash" and reader.shown_wand() == "ash", "the reading wand comes back from settings")
 	var chosen: Array = []

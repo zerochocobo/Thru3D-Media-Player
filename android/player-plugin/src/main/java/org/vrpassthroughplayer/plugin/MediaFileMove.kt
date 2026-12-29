@@ -38,8 +38,8 @@ internal object MediaFileMove {
         require(root.isNotEmpty() && root.split('/').none { it.startsWith('.') }) { CHANGED }
         val target = when (op) {
             "trash" -> {
-                require(MediaKinds.fileNameKind(name) in setOf("video", "image") &&
-                    name.substringAfterLast('.').lowercase() !in setOf("iso", "strm", "ifo", "img", "bdmv")) { CHANGED }
+                // Whatever the lists can delete one by one. Discs and link files are left where they are.
+                require(name.substringAfterLast('.').lowercase() !in setOf("iso", "strm", "ifo", "img", "bdmv")) { CHANGED }
                 "$parent/$BIN"
             }
             "restore" -> root

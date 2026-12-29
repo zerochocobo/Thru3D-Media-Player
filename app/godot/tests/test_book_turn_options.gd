@@ -85,7 +85,20 @@ func _run() -> void:
 	book.set_turn_style(Model.CURL)
 	book.turn(1); book._process(0.016)
 	check(book.page == 15 and not book._turn.is_empty(), "With the curl the leaf takes its time")
+	# Nothing drifts over or around the page (user 2026-12-28): not at rest, with a leaf in the air, as a
+	# chapter begins, or behind the wand.
+	var adrift := func() -> Array:
+		return book.find_children("*", "", true, false).filter(func(node): return node is CPUParticles3D or node is GPUParticles3D)
+	check(adrift.call().is_empty(), "No sparks while a leaf is in the air")
 	book._turn = {}; book.model.turn(0.0)
+	book.info["chapter"] = range(20)
+	var touches: Array = []
+	var felt := func(strength: float) -> void: touches.append(strength)
+	book.felt.connect(felt)
+	book._landed()
+	check(adrift.call().is_empty() and touches.max() == 0.25, "A new chapter is felt in the hand, not lit up")
+	book.felt.disconnect(felt); book.info.erase("chapter")
+	check(not "TIME" in Model.BODY_SHADER and not "TIME" in Model.PAGE_SHADER, "The book itself holds still")
 
 	# Where it would hang reaches into the floor: nearer and smaller together, above the floor.
 	book.size_step = book.DEFAULT_SIZE; book.reach_step = book.DEFAULT_REACH; book._carried = null

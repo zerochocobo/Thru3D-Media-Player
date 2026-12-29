@@ -325,10 +325,10 @@ func reflow_planes(recent: RefCounted, view: String) -> void:
 		# As on the headset: the ray rests on the icon and its tooltip shows; holding the trigger
 		# puts the tip away. Both regather before the release switches the file type.
 		var icon: Node3D = menu._buttons.filter(func(button): return button.target == Library.FILTER_BASE + value)[0].node
-		menu.pointer_held = Callable()
+		menu.press_held = Callable()
 		menu.update_pointer("right_hand", icon.to_global(Vector3(0, 0, 1)), -icon.global_basis.z, true)
 		capture.update()
-		menu.pointer_held = func(_hand: String) -> bool: return true
+		menu.press_held = func(_hand: String) -> bool: return true
 		menu.update_pointer("right_hand", icon.to_global(Vector3(0, 0, 1)), -icon.global_basis.z, true)
 		capture.update()
 		var list: Node3D = menu._list

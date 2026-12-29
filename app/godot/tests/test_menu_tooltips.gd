@@ -82,7 +82,7 @@ func check_gaze_tooltips() -> void:
 	menu.update_pointer(hand, away[0], away[1], true)
 	menu._tooltip_gaze_ms = -1; menu._hide_tooltip()
 	check(menu.press_pointer(hand, on_button[0], on_button[1], true) and menu.activated == [20], "Looking at a button and pinching still clicks it")
-	menu.pointer_held = func(_hand: String) -> bool: return true
+	menu.press_held = func(_hand: String) -> bool: return true
 	menu.update_pointer(hand, on_button[0], on_button[1], true)
 	check(not menu._tooltip.visible, "A held pinch hides the tip as before")
 	menu.update_pointer(hand, away[0], away[1], true)
@@ -101,7 +101,7 @@ func run() -> void:
 	menu.update_pointer("right_hand", menu.to_global(Vector3(0, 0, 1)), -menu.global_basis.z, true)
 	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == "A real filename", "Normal tooltip still shows trimmed text")
 	var held_queries: Array[String] = []
-	menu.pointer_held = func(hand: String) -> bool:
+	menu.press_held = func(hand: String) -> bool:
 		held_queries.append(hand)
 		return false
 	menu.update_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
@@ -110,7 +110,7 @@ func run() -> void:
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 	for frame in 3: menu._update_tooltip()
 	check(held_queries.is_empty() and not menu._tooltip.visible and menu._tooltip_owner.is_empty(), "Idle hands release the tooltip once without polling triggers")
-	menu.pointer_held = Callable()
+	menu.press_held = Callable()
 	menu.update_pointer("right_hand", menu.to_global(Vector3(0, 0, 1)), -menu.global_basis.z, true)
 	for empty in [null, "", " \t\n", "\u200b\u3000", {}]:
 		menu._tips[11] = empty

@@ -1,0 +1,13 @@
+{
+  "purpose": "Every channel of a track handed to the player inside the AAudio callback, so that surround sound follows the head without the queue delay; the converter leaves equal layouts alone",
+  "base_files_sha256": {
+    "audio/out/ao_aaudio.c": "545ce49612b289b2271edc23c10362b1bf61c7caa498493f74dbea6ed8c9df74",
+    "filters/f_swresample.c": "b798b2e0960aa34c488119347a17ca8c743be540f7be319062c148818a0e85ff"
+  },
+  "patched_files_sha256": {
+    "audio/out/ao_aaudio.c": "67073b2a53365c313f2d48b5ba680a03afb6cd36d5e70d7ec9df70c976764410",
+    "filters/f_swresample.c": "07f7f8ea6dd44f621f36c5c93b842f21eb5eee4bef51f4b697f81780891ae638",
+    "include/mpv/quest_room.h": "d0b3fe2fed762d991e1627a1266c177da7cd3f10c5cd09f6fb27942d7bf099f8"
+  },
+  "patch_sha256": "16e8dc9fe3e8257b091ddef491953e4bfa5f3fdc904aca7c227603738894b9ab"
+}

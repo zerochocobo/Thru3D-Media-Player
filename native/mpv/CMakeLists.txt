@@ -12,14 +12,15 @@ add_library(avutil_candidate SHARED IMPORTED GLOBAL)
 set_target_properties(avutil_candidate PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libavutil.so")
 add_library(swscale_candidate SHARED IMPORTED GLOBAL)
 set_target_properties(swscale_candidate PROPERTIES IMPORTED_LOCATION "${MPV_LIB_DIR}/libswscale.so")
-add_library(quest_mpv SHARED mpv_core_probe.cpp mpv_gpu_probe.cpp mpv_source.cpp pgs_tint.cpp background_audio.cpp window_player.cpp original_clip.cpp live/live_capture.cpp pip_screenshot.cpp pip_clip.cpp insv/insv_film.cpp reverse/reverse_player.cpp)
+add_library(quest_mpv SHARED mpv_core_probe.cpp mpv_gpu_probe.cpp mpv_source.cpp pgs_tint.cpp background_audio.cpp room_output.cpp window_player.cpp original_clip.cpp live/live_capture.cpp pip_screenshot.cpp pip_clip.cpp insv/insv_film.cpp reverse/reverse_player.cpp)
 target_compile_features(quest_mpv PRIVATE cxx_std_17)
 target_include_directories(quest_mpv PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include" "${CMAKE_CURRENT_LIST_DIR}/include/ffmpeg")
 target_compile_options(quest_mpv PRIVATE -Wall -Wextra -Werror)
 set_source_files_properties(pip_screenshot.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
 set_source_files_properties(pip_clip.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
 set_source_files_properties(insv/insv_film.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math") # finds the seam while playing
-# Pixel processing stays optimized in ordinary Debug builds as well.
+# Pixel and sound processing stay optimized in ordinary Debug builds as well.
+set_source_files_properties(room_output.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
 set_source_files_properties(pgs_tint.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 target_link_libraries(quest_mpv PRIVATE mpv_candidate avcodec_candidate avformat_candidate avutil_candidate swscale_candidate JPEG::JPEG log android EGL GLESv3 dl nativewindow mediandk jnigraphics z)
 target_link_options(quest_mpv PRIVATE "-Wl,-z,max-page-size=16384")

@@ -10,9 +10,11 @@ const HIGH := "high"  # Quest 3, PICO 4 Ultra
 ## Quest 3 a 676k-triangle cafe held 72 fps with two lamps and fell to 69 with four (2026-11-17).
 const TIERS := {
 	LOW: {"triangles": 300000, "batches": 100, "texture_bytes": 128 * 1024 * 1024,
-		"texture_size": 1024, "sky_width": 4096, "lights": 1, "file_bytes": 256 * 1024 * 1024, "normal_maps": false},
+		"texture_size": 1024, "sky_width": 4096, "lights": 1, "file_bytes": 256 * 1024 * 1024, "normal_maps": false,
+		"light": {"cells": 30000, "rays": 32, "sun": 1024, "mirror": 32, "eye": 1.5}},
 	HIGH: {"triangles": 800000, "batches": 200, "texture_bytes": 384 * 1024 * 1024,
-		"texture_size": 2048, "sky_width": 4096, "lights": 2, "file_bytes": 768 * 1024 * 1024},
+		"texture_size": 2048, "sky_width": 4096, "lights": 2, "file_bytes": 768 * 1024 * 1024,
+		"light": {"cells": 70000, "rays": 48, "sun": 2048, "mirror": 128, "eye": 1.5, "fine": true}},
 }
 
 ## A scene is thinned and joined to come within its tier. What still goes over is shown all the same,

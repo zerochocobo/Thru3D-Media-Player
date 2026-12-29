@@ -71,9 +71,9 @@ func run() -> void:
 		if int(seat.row) < 14:
 			var upper: Dictionary = env.ray_hit(marker + Vector3(0, 2, .53), Vector3.DOWN)
 			check(upper.kind == "floor" and upper.valid, "Past the backrest aims at upper row passage " + seat.id)
-			# The low wall behind the chair stops a walker, not an arc on its way to the deck behind it.
+			# An arc over the headrest reaches the deck behind it.
 			var over: Dictionary = env.ray_hit(marker + Vector3(0, 1.6, .10), Vector3(0, -1, .55).normalized())
-			check(over.kind == "floor" and over.valid, "An arc over the low wall reaches the deck behind it " + seat.id)
+			check(over.kind == "floor" and over.valid, "An arc over the backrest reaches the deck behind it " + seat.id)
 		var exit_hit: Dictionary = env.ray_hit(position(seat.exit_position) + Vector3.UP * .4, Vector3.DOWN)
 		check(exit_hit.get("kind", "") == "floor" and exit_hit.get("valid", false), "Authored aisle exit stays standing " + seat.id)
 	var high_arc := ballistic(source, env._movement.seat_targets.marker("K12"), true)

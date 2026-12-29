@@ -119,3 +119,7 @@ godot --headless --path app/godot --xr-mode off --script "$PWD/tools/scene_impor
 ```
 
 The packer writes `app/godot/environments/model_light/studio.res`. Keep this generated resource in your local build copy.
+
+## Santorini Terrace
+
+The default terrace uses `app/godot/environments/aegean_terrace/assets.tres` and its companion meshes, textures, preview and audio. Supply this matching resource set separately before building the full scene. The repository includes the scripts, shaders and [source credits](../third_party/player-licenses/aegean-terrace.txt).

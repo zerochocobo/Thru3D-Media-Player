@@ -214,6 +214,46 @@ static int movie_objects_valid(BLURAY *bd){
     return 0;
 }
 
+// What the disc's own tables call the tracks of the film to play, which its stream does not say: the stream's id, the
+// language, and who a sound track is for (1 those who cannot see the picture, 2 a commentary).
+static char spoken[8192];
+static int spoken_size;
+static void track(int id,const char *lang,int use){
+    int size=0;
+    while(size<3 && islower((unsigned char)lang[size]))size++;
+    if(size<2 || spoken_size>(int)sizeof(spoken)-64)return;
+    spoken_size+=snprintf(spoken+spoken_size,sizeof(spoken)-spoken_size,"%s[%d,\"%.*s\",%d]",spoken_size?",":"",id,size,lang,use);
+}
+
+static void name_bd(BLURAY *bd,int title){
+    BLURAY_TITLE_INFO *t=bd_get_title_info(bd,title,0);
+    if(t && t->clip_count){
+        const BLURAY_CLIP_INFO *clip=t->clips;
+        for(int i=0;i<clip->audio_stream_count;i++)track(clip->audio_streams[i].pid,(const char*)clip->audio_streams[i].lang,0);
+        for(int i=0;i<clip->pg_stream_count;i++)track(clip->pg_streams[i].pid,(const char*)clip->pg_streams[i].lang,0);
+    }
+    if(t)bd_free_title_info(t);
+}
+
+static void name_dvd(ifo_handle_t *v,int pgcn){
+    static const int first[]={0x80,0,0x1c0,0x1c0,0xa0,0,0x88,0}; // by the format of the sound
+    if(!v || !v->vtsi_mat || !v->vts_pgcit || pgcn<1 || pgcn>v->vts_pgcit->nr_of_pgci_srp)return;
+    const pgc_t *pg=v->vts_pgcit->pgci_srp[pgcn-1].pgc;
+    if(!pg)return;
+    for(int i=0;i<v->vtsi_mat->nr_of_vts_audio_streams && i<8;i++){
+        const audio_attr_t *a=&v->vtsi_mat->vts_audio_attr[i];
+        const char lang[]={(char)(a->lang_code>>8),(char)a->lang_code,0};
+        if((pg->audio_control[i]&0x8000) && first[a->audio_format] && a->lang_type==1)
+            track(first[a->audio_format]+((pg->audio_control[i]>>8)&7),lang,a->code_extension==2?1:a->code_extension==3 || a->code_extension==4?2:0);
+    }
+    const int wide=v->vtsi_mat->vts_video_attr.display_aspect_ratio==3;
+    for(int i=0;i<v->vtsi_mat->nr_of_vts_subp_streams && i<32;i++){
+        const subp_attr_t *s=&v->vtsi_mat->vts_subp_attr[i];
+        const char lang[]={(char)(s->lang_code>>8),(char)s->lang_code,0};
+        if((pg->subp_control[i]&0x80000000u) && s->type==1)track(0x20+((pg->subp_control[i]>>(wide?16:24))&31),lang,0);
+    }
+}
+
 static int stream_bd(BLURAY *bd,int request){
     static const int heights[]={0,480,576,480,1080,720,1080,576,2160};
     const BLURAY_DISC_INFO *info=bd_get_disc_info(bd);
@@ -223,7 +263,7 @@ static int stream_bd(BLURAY *bd,int request){
     int selected=-1,playlist=-1,at=0,clips=0,stereo=0;
     uint64_t duration=0;
     list_pairs(bd);
-    static char titles[250*1024],meta[256*1024];
+    static char titles[250*1024],meta[264*1024];
     for(uint32_t i=0;i<count;i++){
         BLURAY_TITLE_INFO *t=bd_get_title_info(bd,i,0);
         if(!t)continue;
@@ -251,8 +291,9 @@ static int stream_bd(BLURAY *bd,int request){
     const char *kind=!info->top_menu_supported || !info->top_menu ? (info->bdj_detected?"bdj":"none") : info->top_menu->bdj?"bdj":movie_objects_valid(bd)?"hdmv":"none";
     int64_t size=bd_select_title(bd,selected) ? (int64_t)bd_get_title_size(bd) : 0;
     if(size<=0 && !info->content_exist_3D)return 3;
+    name_bd(bd,selected);
     int n=snprintf(meta,sizeof(meta),"{\"menu\":\"%s\",\"bluray\":true,\"stereo\":%s,\"clips\":%d,\"size\":%lld,\"playlist\":%d,"
-        "\"titles\":[%s],\"interval\":0,\"addresses\":[0]}",kind,stereo?"true":"false",clips,size,playlist,titles);
+        "\"titles\":[%s],\"tracks\":[%s],\"interval\":0,\"addresses\":[0]}",kind,stereo?"true":"false",clips,size,playlist,titles,spoken);
     if(size<0 || n<=0 || n>=sizeof(meta))return 5;
     // Opened before the answer: the player's first question comes at once, and must not meet one of ours.
     if(menu && (strcmp(kind,"hdmv") || !bd_menu_open(bd)))return 6;
@@ -298,7 +339,7 @@ int main(void){
     Range r={0};
     dvd_file_t *file=open_title(&d,t,&r);
     if(!file)return 3;
-    static char meta[256*1024];
+    static char meta[264*1024];
     int at=snprintf(meta,sizeof(meta),"{\"menu\":\"%s\",\"size\":%lld,\"playlist\":%d,\"titles\":[",d.has_menu?"dvd":"none",r.blocks*2048,t->number);
     int included=0;
     for(int i=0;i<d.count;i++){
@@ -318,7 +359,9 @@ int main(void){
     ifo_handle_t *v=ifoOpen(d.reader,t->vts);
     vts_tmap_t *map=(v && v->vts_tmapt && v->vts_tmapt->tmap && r.pgcn<=v->vts_tmapt->nr_of_tmaps)
         ? &v->vts_tmapt->tmap[r.pgcn-1] : NULL;
-    at+=snprintf(meta+at,sizeof(meta)-at,"],\"interval\":%d,\"addresses\":[0",map?1000*map->tmu:0);
+    name_dvd(v,r.pgcn);
+    if(at>sizeof(meta)-sizeof(spoken)-300)return 4;
+    at+=snprintf(meta+at,sizeof(meta)-at,"],\"tracks\":[%s],\"interval\":%d,\"addresses\":[0",spoken,map?1000*map->tmu:0);
     if(map && map->tmu && map->map_ent && map->nr_of_entries<=14000){
         for(int i=0;i<map->nr_of_entries;i++){
             uint32_t sector=map->map_ent[i]&0x7fffffff;

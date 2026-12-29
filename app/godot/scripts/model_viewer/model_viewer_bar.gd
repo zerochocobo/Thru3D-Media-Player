@@ -85,7 +85,9 @@ var _detail_heading: Label3D
 var _warned_id: Variant = null
 var _warn_until := 0
 var _showing_warning := false
-var _low_fps_warning := false
+## The hint over the title: which model it is about, and what it says.
+var _hint_id: Variant = null
+var _hint_text := ""
 var _watch_fps_until := 0
 var _slow_since := -1
 var _limit_label: Label3D
@@ -134,9 +136,21 @@ func _stop_load_watch() -> void:
 
 func _warn_once(now: int, low_fps := false) -> void:
 	if _warned_id == _state.id: return
-	_low_fps_warning = low_fps
 	_warned_id = _state.id
+	_hint(now, I18n.t("Low FPS. Try fewer points") if low_fps else I18n.t("High point count may reduce FPS"))
+
+func _hint(now: int, text: String) -> void:
+	_hint_id = _state.id
+	_hint_text = text
 	_warn_until = now + 3500
+	_showing_warning = false # One hint can follow another before the title is back.
+
+## The model was too slow with the points it opened with and now has these. Not one of the warnings
+## about raising them, which may still come once.
+func tell_lowered() -> void:
+	if not _has_levels(): return
+	_hint(Time.get_ticks_msec(), I18n.t("Low FPS. Lowered to %s points") % _count_label(int(_state.point_limit)))
+	_show_load_hint()
 
 # The initial view may already be below 40 FPS. Only monitor an upward
 # edit and the short delay needed for the new selection and frame rate.
@@ -153,16 +167,13 @@ func _observe_detail_fps(fps: int, now: int) -> void:
 		_warn_once(now, true)
 
 func _warning(now: int) -> bool:
-	return _warned_id == _state.get("id", "") and now < _warn_until
+	return _hint_id == _state.get("id", "") and now < _warn_until
 
 func _show_load_hint() -> void:
 	var visible_now := _warning(Time.get_ticks_msec())
 	if not is_instance_valid(_detail_heading) or _showing_warning == visible_now: return
 	_showing_warning = visible_now
-	var caption := str(_state.get("title", ""))
-	if visible_now:
-		caption = I18n.t("Low FPS. Try fewer points") if _low_fps_warning else I18n.t("High point count may reduce FPS")
-	_detail_heading.text = caption
+	_detail_heading.text = _hint_text if visible_now else str(_state.get("title", ""))
 	set_label_size(_detail_heading, TEXT_TITLE)
 	_fit_label(_detail_heading, 0.365)
 	_detail_heading.modulate = UiTheme.color("warning" if visible_now else "label")

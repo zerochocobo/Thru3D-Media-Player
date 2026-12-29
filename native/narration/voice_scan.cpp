@@ -1,5 +1,6 @@
 #include "jni_text.h"
 #include "reader_network.h"
+#include "sound_field.h"
 #include "voice_jobs.h"
 #include "voice_vad.h"
 #include <cmath>
@@ -102,6 +103,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_VoiceClone
             }
         };
         double next=std::numeric_limits<double>::quiet_NaN();
+        const auto field=quest::field_voice(params->ch_layout);
         auto receive=[&](){
             while(keep&&cursor<wanted){
                 int result=avcodec_receive_frame(a.codec,a.frame);if(result==AVERROR(EAGAIN)||result==AVERROR_EOF)break;
@@ -110,7 +112,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_VoiceClone
                 if(!std::isfinite(at)||f->sample_rate<=0)throw std::runtime_error("voice_timestamp");
                 if(!a.swr){
                     AVChannelLayout mono=AV_CHANNEL_LAYOUT_MONO;
-                    if(swr_alloc_set_opts2(&a.swr,&mono,AV_SAMPLE_FMT_FLT,16000,&f->ch_layout,AVSampleFormat(f->format),f->sample_rate,0,nullptr)<0||swr_init(a.swr)<0)throw std::runtime_error("voice_resample");
+                    if(!quest::open_voice_mix(&a.swr,mono,16000,*f,field)||swr_init(a.swr)<0)throw std::runtime_error("voice_resample");
                 }
                 at-=swr_get_delay(a.swr,f->sample_rate)/double(f->sample_rate);
                 int capacity=int(av_rescale_rnd(swr_get_delay(a.swr,f->sample_rate)+f->nb_samples,16000,f->sample_rate,AV_ROUND_UP));

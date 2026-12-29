@@ -134,6 +134,8 @@ func _pc_source(filename: String) -> String:
     elif name == "scene_import_unity":
         text = change(text,'work_dir.path_join("unpack-%d-%d.t3ds"','work_dir.path_join("pcvr-unpack-%d-%d.t3ds"')
         text = change(text,'var problem := _unpack(path, container,','if FileAccess.file_exists(container): return {"error":"Scene import unavailable"}\n\tvar problem := _unpack(path, container,')
+    elif name == "scene_light":
+        text = change(text,'var name := "light-%d-%d"','var name := "pcvr-light-%d-%d"')
     elif name == "scene_import_platform":
         text = change(text,'elif Unity.unpacker_executable.is_empty() and not OS.has_feature("template"):','elif Unity.unpacker_executable.is_empty():')
         text = change(text,'ProjectSettings.globalize_path(DESKTOP_TOOL)','preload("res://pcvr/inference.gd").program().get_base_dir().path_join("Thru3D-Scene.exe")')
@@ -388,6 +390,15 @@ func active() -> bool:""")
         # The decoder takes the wish from the film's texture (surround.gd), not through a platform object.
         text = change(text, "return PlatformMethods.supports(platform, METHOD)", 'return ClassDB.class_exists("PcvrRoom")')
         text = change(text, "var serial := int(platform.set_mpv_surround(session, SoundField.order(_wanted())))", "var serial := 1")
+    if name in ("scripts/sound_stage.gd", "scripts/sound_ears.gd"):
+        # The decoder is told directly (surround.gd): neither the film nor the songs have a platform object for it.
+        text = change(text, "return PlatformMethods.supports(platform, METHOD)", 'return ClassDB.class_exists("PcvrRoom")')
+    if name == "scripts/sound_stage.gd":
+        text = change(text, "platform.set_sound_turn(music, now.x, now.y, now.z, now.w)", 'preload("res://pcvr/surround.gd").turn(music, now)')
+    if name == "scripts/sound_ears.gd":
+        text = change(text, "platform.set_sound_ears(EARS.find(ears))", 'preload("res://pcvr/surround.gd").ears(EARS.find(ears))')
+        text = change(text, "platform.prepare_sound_ears(whose)", 'preload("res://pcvr/surround.gd").prepare_ears(whose)')
+        text = change(text, "platform.take_sound_ears(whose)", 'preload("res://pcvr/surround.gd").take_ears(whose)')
     if name == "scripts/matte_model.gd":
         # Only Windows has the dedicated video endpoint. Preserve both old keys.
         text = change(text, 'return STANDARD if value is String',
@@ -419,8 +430,6 @@ func active() -> bool:""")
         text = change(text, 'and not video._binding.ticket.is_empty()', 'and (video.has_method("pc_eye_light") or not video._binding.ticket.is_empty())')
         text = change(text, 'if not Methods.supports(video.platform, method): return false', 'if not video.has_method("pc_eye_light") and not Methods.supports(video.platform, method): return false')
         text = change(text, '\telse:\n\t\tvideo._freeze_sequence += 1', '\telif video.has_method("pc_eye_light"): _show()\n\telse:\n\t\tvideo._freeze_sequence += 1')
-    if name == "scripts/controls_page.gd":
-        text = change(text, 'var tabs := [0, 1, MAPPING]', 'mode = 0\n\tvar tabs := [0]')
     if name == "scripts/chinese_input.gd":
         # The Windows desktop IME is not visible inside the headset.
         text = change(text, "return QiyuController.runtime or QiyuController.vr700", "return true")
@@ -612,6 +621,10 @@ func active() -> bool:""")
         if name in ("scripts/audio_library.gd","scripts/background_audio.gd"):
             text = change(text, '"user://background_audio"', '"user://"')
         if name == "scripts/background_audio.gd":
+            # Every song goes through the bus that places it, not only those a native player reads.
+            text = change(text, "return _native_token > 0 and not paused and", "return (_native_token > 0 or player.playing) and not paused and")
+            # A song's two channels are not placed around the head, only in a scene (surround.gd).
+            text = change(text, "not paused and not _surround_sent.is_empty()", 'not paused and _surround_sent not in ["", SoundField.SURROUND]')
             # A song of a folder elsewhere is fetched first; the player here opens files only.
             text = change(text, '\t_job = current; _job_generation = _generation; _thread = Thread.new()\n\tif _thread.start(Catalog.load_audio.bind(str(row.path))) != OK:',
                           """\tvar place := str(row.path)
@@ -862,10 +875,9 @@ static func owned(path: String, verify := false) -> bool:
                       'var bytes := pc_bytes if not pc_bytes.is_empty() else FileAccess.get_file_as_bytes(path)')
         text = change(text, 'if orientation >= 5 and orientation <= 8 and int(header.width)',
                       'if pc_bytes.is_empty() and orientation >= 5 and orientation <= 8 and int(header.width)')
-    if name in ("scripts/main.gd", "scripts/library_file_actions.gd", "scripts/quick_media_move.gd"):
+    if name == "scripts/media_uri.gd":
         # What a deleted folder held is told by how its address begins.
-        text, found = re.subn(r'\buri\.trim_suffix\("/"\) \+ "/"', 'preload("res://pcvr/files.gd").below(uri)', text)
-        if not found: raise ValueError(name + ": folder contents")
+        text = change(text, 'else folder.trim_suffix("/") + "/"', 'else preload("res://pcvr/files.gd").below(folder)')
     if name == "scripts/quick_media_move.gd":
         text = change(text, 'uri.get_base_dir().get_file().to_lower()', '_pc_folder(uri).get_file().to_lower()')
         text = change(text, 'entry.row.uri.get_base_dir() == uri.get_base_dir()', '_pc_folder(entry.row.uri) == _pc_folder(uri)')
@@ -883,7 +895,8 @@ static func _pc_folder(uri: String) -> String:
     if name == "scripts/library_file_actions.gd":
         text = change(text, 'menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request")',
                       'menu.settings_provider.is_valid() and menu.settings_provider.call().get("subtitle_defaults", {}).get("subtitle_task_supported", false)')
-        # Files of this PC go to its own Recycle Bin.
+        # Files of this PC go to its own Recycle Bin, so putting them aside is only offered on a share.
+        text = change(text, 'return Move.supported(row) and not', 'return Move.supported(row) and not str(row.get("uri", "")).begins_with("file://") and not')
         text = change(text, '\tmenu._label(menu.I18n.t(effect), Vector3(0.13, -0.01, 0.004), 18)',
                       '\tif items.all(func(item): return str(item.get("uri", "")).begins_with("file://")): effect = "Moves to the Recycle Bin"\n'
                       '\tmenu._label(menu.I18n.t(effect), Vector3(0.13, -0.01, 0.004), 18)')

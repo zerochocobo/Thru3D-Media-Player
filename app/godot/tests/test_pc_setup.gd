@@ -124,6 +124,44 @@ func _reply(phase: String, extra := {}) -> void:
 	host.status.merge(extra)
 	pc._poll(Time.get_ticks_msec())
 
+# Android keeps answering "idle" with the same epoch after a stream has ended. The page shown for
+# it must stay as it is: a redraw closes the exit popup under the status pill (user, 2026-12-29).
+func _check_ended_stream(stats: Array, message: String) -> void:
+	if not menu.visible: menu.toggle()
+	if menu.section != Menu.Section.TOOLBOX: _press(Menu.NAV_BASE+Menu.Section.TOOLBOX)
+	_press(Menu.ToolCards.BASE)
+	_reply("list",{"hosts":[HOST]})
+	_press(BASE+100)
+	_reply("apps",{"name":HOST.name,"running":0,"apps":[{"id":1,"name":"Desktop"}]})
+	_press(BASE+100)
+	_reply("playing",{"name":HOST.name,"running":1})
+	_check(pc.active and not menu.visible,"Stream started")
+	host.status.stats = stats
+	pc._poll(Time.get_ticks_msec()+9000)
+	_check(host.op=="stop" and pc.state=="checking","Release the ended stream")
+	_reply("idle")
+	_check(menu.visible and pc.state=="error" and pc._warn==message,"Say why it ended: "+message)
+	var actions: Node = menu.app_actions
+	_press(actions.STATUS)
+	_check(actions.expanded,"Open the exit popup")
+	for i in 5: pc._poll(Time.get_ticks_msec())
+	_check(actions.expanded,"Exit popup stays open while Android reports idle")
+	_check(pc._warn==message,"The reason stays on the page: "+message)
+	if actions.expanded:
+		_press(actions.QUIT)
+		pc._poll(Time.get_ticks_msec())
+		_check(actions.armed=="quit_app","Exit asks for a second press")
+		var asked := []
+		var note := func(operation): asked.append(operation)
+		menu.app_action_requested.connect(note)
+		_press(actions.QUIT)
+		menu.app_action_requested.disconnect(note)
+		_check(asked==["quit_app"],"Exit can be confirmed")
+		actions.reset()
+	_press(BASE+7)
+	_check(host.op=="probe" and host.args.ip==HOST.ip,"Retry after the stream ended")
+	menu.dismiss()
+
 func _shot(page: String) -> void:
 	if not render: return
 	for frame in 3: await RenderingServer.frame_post_draw
@@ -387,5 +425,7 @@ func _run() -> void:
 	_press(Menu.ToolCards.BASE)
 	menu.dismiss()
 	_check(not menu.visible and not menu.pc_setup and not pc.active and host.op=="stop","Close library")
+	_check_ended_stream([9,9,0,-1,0],PC.ERRORS.stream)
+	_check_ended_stream([0,0,0,0,0],PC.ERRORS.display)
 	print("PC setup ray and navigation checks: ",errors," errors")
 	quit(1 if errors else 0)

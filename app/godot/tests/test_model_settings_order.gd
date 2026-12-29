@@ -15,6 +15,7 @@ class Plugin extends RefCounted:
 	func set_rvm_model(value: String) -> bool: calls.append(["model", value]); return true
 	func set_rvm_fp32(value: bool) -> void: calls.append(["fp32", value])
 	func set_depth_backend(cpu: bool) -> void: calls.append(["depth_cpu", cpu])
+	func set_depth_model(own: bool) -> void: calls.append(["depth_own", own])
 	func set_matte_backend(cpu: bool) -> void: calls.append(["matte_cpu", cpu])
 	func warm_depth() -> void: calls.append(["warm_depth"])
 
@@ -46,6 +47,8 @@ func _run() -> void:
 	var chosen := _apply(true, false, {"alpha/" + Backend.KEY: Backend.GPU, "video/" + Depth.KEY: Depth.GPU, "alpha/matte_model": "fast"})
 	check(["matte_cpu", false] in chosen and ["depth_cpu", false] in chosen and ["model", "fast"] in chosen and chosen.back() == ["warm_depth"],
 		"The user's own choices win: %s" % [chosen])
+	check(["depth_own", true] in old and ["depth_own", true] in pro and pro.find(["depth_own", true]) < pro.find(["warm_depth"]), "The project's own depth model by default, known before its compile")
+	check(["depth_own", false] in _apply(false, true, {"video/depth_model": "zipdepth"}), "ZipDepth when it was chosen")
 	# The order in the launch itself: nothing asks for a model before the settings are applied, and nothing sets one later.
 	var source: String = (Main as GDScript).source_code
 	var ready := source.substr(source.find("func _ready()"))
@@ -53,7 +56,7 @@ func _run() -> void:
 	var applied := ready.find("_apply_model_settings(")
 	check(applied > 0 and applied < ready.find("_create_video_display()") and applied < ready.find(".select_profile("),
 		"The launch applies the model settings before the video display and its warm-up")
-	for name in ["set_rvm_model", "set_rvm_fp32", "set_depth_backend", "set_matte_backend"]:
+	for name in ["set_rvm_model", "set_rvm_fp32", "set_depth_backend", "set_depth_model", "set_matte_backend"]:
 		check(ready.find("." + name + "(") < 0, name + " is not set again later in the launch")
 	print("Model settings order checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

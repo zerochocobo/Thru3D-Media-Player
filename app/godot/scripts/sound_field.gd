@@ -20,7 +20,7 @@ static func normalize(value: Variant) -> String:
 static func choices() -> Array:
 	return [{"value": STEREO, "label": "Stereo only", "hint": "All channels are mixed into left and right."},
 		{"value": SURROUND, "label": "Virtual surround", "hint": "5.1 and 7.1 sound comes from around you."},
-		{"value": SCENE, "label": "Match the scene", "hint": "Sound comes from the screen and speakers of the cinema, cabin, attic, beach or concert you are in, plain stereo too. Elsewhere it plays as virtual surround."}]
+		{"value": SCENE, "label": "Match the scene", "hint": "Sound comes from the screen and speakers of the scene you are in, plain stereo too. For scenes you imported, the size of the room is estimated. Elsewhere it plays as virtual surround."}]
 
 static func preference(settings: ConfigFile) -> String:
 	return normalize(settings.get_value("audio", KEY, DEFAULT))

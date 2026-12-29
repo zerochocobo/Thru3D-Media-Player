@@ -2,6 +2,333 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.14",
+      "date": "2026-12-29",
+      "title": {
+        "zh": "自研 2D 转 3D 模型、圣托里尼露台与空间音效",
+        "zh_Hant": "自研 2D 轉 3D 模型、聖托里尼露台與空間音效",
+        "en": "Thru3D’s new 2D-to-3D model, Santorini Terrace and spatial audio",
+        "ja": "独自の2Dから3Dへの変換モデル、サントリーニ島のテラスと空間オーディオ",
+        "es": "Nuevo modelo de Thru3D para convertir 2D en 3D, terraza en Santorini y audio espacial",
+        "ko": "자체 개발한 2D→3D 변환 모델, 산토리니 테라스 및 공간 음향",
+        "de": "Neues 2D-zu-3D-Modell von Thru3D, Terrasse auf Santorin und räumlicher Klang"
+      },
+      "items": [
+        {
+          "id": "thru3d-video-depth",
+          "text": {
+            "zh": "视频和网页的 2D 转 3D 默认使用 Thru3D 自研深度模型，计算更快，人物轮廓更有立体感。观看风景或室内画面时，可在「深度模型」中切回更擅长区分远近的 ZipDepth。照片处理不变。",
+            "zh_Hant": "影片和網頁的 2D 轉 3D 預設使用 Thru3D 自研深度模型，運算更快，人物輪廓更有立體感。觀看風景或室內畫面時，可在「深度模型」中切回更擅長分辨遠近的 ZipDepth。相片處理不變。",
+            "en": "2D-to-3D conversion for videos and web pages now defaults to Thru3D’s own depth model. It runs faster and gives people more natural contours. For landscapes and interiors, ZipDepth can better distinguish near from far. Switch back under “Depth model”. Photo conversion is unchanged.",
+            "ja": "動画とウェブページの2Dから3Dへの変換に、標準でThru3D独自の深度モデルを使用します。処理が速くなり、人物の立体感が増します。風景や室内の遠近をより細かく捉えたい場合は「深度モデル」でZipDepthに戻せます。写真の処理は従来どおりです。",
+            "es": "La conversión de 2D a 3D en videos y páginas web usa por defecto el modelo de profundidad de Thru3D. Es más rápido y da más volumen a las personas. Para paisajes e interiores, puedes volver a ZipDepth en «Modelo de profundidad» para distinguir mejor las distancias. La conversión de fotos no cambia.",
+            "ko": "동영상과 웹 페이지의 2D→3D 변환에 Thru3D 자체 깊이 모델을 기본으로 사용합니다. 처리 속도가 빨라지고 인물의 입체감이 살아납니다. 풍경과 실내의 원근감을 더 잘 살리려면 ‘깊이 모델’에서 ZipDepth로 돌아갈 수 있습니다. 사진 변환은 그대로입니다.",
+            "de": "Für Videos und Webseiten nutzt die 2D-zu-3D-Umwandlung standardmäßig das eigene Tiefenmodell von Thru3D. Es arbeitet schneller und lässt Personen plastischer wirken. Unter „Tiefenmodell“ kannst du zu ZipDepth zurückwechseln, das Entfernungen in Landschaften und Innenräumen besser erkennt. Fotos bleiben davon unberührt."
+          }
+        },
+        {
+          "id": "santorini-terrace",
+          "text": {
+            "zh": "新增“圣托里尼露台”场景，黄昏时面朝爱琴海看片。银幕可以绕着座位移动、放大和旋转，天色可选黄昏或入夜。",
+            "zh_Hant": "新增「聖托里尼露台」場景，黃昏時面朝愛琴海看片。銀幕可以繞著座位移動、放大和旋轉，天色可選黃昏或入夜。",
+            "en": "New scene: Santorini Terrace. Watch films by the Aegean Sea at dusk. Move the screen around your seat, resize or rotate it, and choose dusk or night.",
+            "ja": "新しいシーン「サントリーニ島のテラス」を追加しました。夕暮れのエーゲ海を眺めながら動画を楽しめます。スクリーンは座席のまわりで移動、拡大、回転でき、空は夕暮れか夜を選べます。",
+            "es": "Nueva escena: Terraza en Santorini, para ver películas frente al mar Egeo al atardecer. Puedes mover la pantalla alrededor de tu asiento, ampliarla y girarla, y elegir entre atardecer y noche.",
+            "ko": "새로운 공간 ‘산토리니 테라스’를 추가했습니다. 해 질 녘 에게해를 바라보며 영상을 감상할 수 있습니다. 스크린을 좌석 주위로 옮기고, 키우고, 돌릴 수 있으며 하늘은 해 질 녘이나 밤으로 고를 수 있습니다.",
+            "de": "Neue Szene: Terrasse auf Santorin. Schau Filme in der Abenddämmerung mit Blick auf die Ägäis. Die Leinwand lässt sich um deinen Platz bewegen, vergrößern und drehen, der Himmel auf Abenddämmerung oder Nacht stellen."
+          }
+        },
+        {
+          "id": "terrace-atmosphere",
+          "text": {
+            "zh": "露台天色可选自动、黄昏或入夜，配有海岛背景音乐。泳池倒影默认开启，可在场景设置中关闭。",
+            "zh_Hant": "露台天色可選自動、黃昏或入夜，搭配海島背景音樂。泳池倒影預設開啟，可在場景設定中關閉。",
+            "en": "Choose Auto, Dusk or Night on the terrace and enjoy island music. Pool reflections are on by default and can be turned off in scene settings.",
+            "ja": "テラスの空は自動、夕暮れ、夜から選べ、島の音楽も楽しめます。プールへの映り込みは初期設定でオンで、シーン設定からオフにできます。",
+            "es": "Elige entre cielo automático, atardecer o noche y disfruta de la música de la isla. Los reflejos de la piscina están activados por defecto y se pueden desactivar en los ajustes de la escena.",
+            "ko": "테라스의 하늘을 자동, 황혼, 밤 중에서 선택하고 섬의 음악을 즐길 수 있습니다. 수영장 반사는 기본적으로 켜져 있으며 장면 설정에서 끌 수 있습니다.",
+            "de": "Wähle auf der Terrasse zwischen Automatik, Abenddämmerung und Nacht und genieße die Inselmusik. Spiegelungen im Pool sind standardmäßig aktiv und lassen sich in den Szeneneinstellungen ausschalten."
+          }
+        },
+        {
+          "id": "sound-stays-put",
+          "text": {
+            "zh": "使用“环绕立体声”或“跟随场景”时，转头后声音仍留在原处，对白始终从银幕方向传来。可在设置中关闭“转头时声音留在原处”。",
+            "zh_Hant": "使用「環繞立體聲」或「跟隨場景」時，轉頭後聲音仍留在原處，對白始終從銀幕方向傳來。可在設定中關閉「轉頭時聲音留在原處」。",
+            "en": "With Virtual surround or Match the scene, sound now stays where it is when you turn your head, so dialogue keeps coming from the screen. You can turn off “Sound stays put when you turn” in Settings.",
+            "ja": "サラウンドの「バーチャル」または「シーンに合わせる」では、頭の向きを変えても音の位置が変わらず、セリフは常にスクリーンの方向から聞こえます。設定の「頭を動かしても音の位置を固定」でオフにできます。",
+            "es": "Con las opciones «Virtual» o «Según la escena», el sonido ya no se mueve al girar la cabeza y los diálogos siguen viniendo de la pantalla. Puedes desactivar «El sonido no se mueve al girar la cabeza» en los ajustes.",
+            "ko": "‘가상 서라운드’나 ‘공간에 맞춤’을 사용하면 고개를 돌려도 소리가 제자리에 머물러 대사가 항상 스크린 쪽에서 들립니다. 설정에서 ‘고개를 돌려도 소리 위치 유지’를 끌 수 있습니다.",
+            "de": "Mit „Virtuell“ oder „Nach Szene“ bleibt der Klang beim Kopfdrehen an seinem Ort, und Dialoge kommen weiter von der Leinwand. In den Einstellungen lässt sich „Klang bleibt beim Kopfdrehen am Ort“ ausschalten."
+          }
+        },
+        {
+          "id": "surround-bass-and-ears",
+          "text": {
+            "zh": "5.1 和 7.1 影片的低音声道现在可以听到。设置中新增“让环绕声适合你的耳朵”：觉得前面的声音像在后面时，可以换一副耳朵试试。",
+            "zh_Hant": "5.1 和 7.1 影片的低音聲道現在可以聽到。設定中新增「讓環繞聲適合你的耳朵」：覺得前面的聲音像在後面時，可以換一副耳朵試試。",
+            "en": "You can now hear the bass channel of 5.1 and 7.1 videos. If sound from the front seems to come from behind, try other ears with the new setting “Fit surround sound to your ears”.",
+            "ja": "5.1chと7.1chの動画で低音チャンネルが聞こえるようになりました。前の音が後ろから聞こえるときは、新しい設定「サラウンドを自分の耳に合わせる」で別の耳を試せます。",
+            "es": "Ahora se oye el canal de graves de los videos 5.1 y 7.1. Si lo que suena delante parece venir de detrás, prueba otros oídos en el nuevo ajuste «Adapta el envolvente a tus oídos».",
+            "ko": "이제 5.1 및 7.1 동영상의 저음 채널이 들립니다. 앞에서 나는 소리가 뒤에서 들린다면 새 설정 ‘서라운드를 내 귀에 맞추기’에서 다른 귀로 바꿔 보세요.",
+            "de": "Der Basskanal von 5.1- und 7.1-Videos ist jetzt zu hören. Klingt es von vorn, als käme es von hinten, probiere mit der neuen Einstellung „Raumklang an deine Ohren anpassen“ andere Ohren."
+          }
+        },
+        {
+          "id": "ears-listening-test",
+          "text": {
+            "zh": "不知道选哪副耳朵，可以让播放器帮你找：约两分钟，听 28 次敲击声，每次只答在前面还是在后面。也可以自己挑，标准和四位真人的耳朵，点一下就换上并放给你听。",
+            "zh_Hant": "不知道選哪副耳朵，可以讓播放器幫你找：約兩分鐘，聽 28 次敲擊聲，每次只答在前面還是在後面。也可以自己挑，標準和四位真人的耳朵，點一下就換上並放給你聽。",
+            "en": "Not sure which ears to choose? Let the player find them: in about two minutes you hear 28 knocks and only say whether each is in front or behind. Or choose yourself between Standard and the ears of four real people; press one to use it and hear it.",
+            "ja": "どの耳がよいか分からないときは、プレーヤーに探してもらえます。約2分でノック音を28回聞き、前か後ろかを答えるだけです。「標準」と実在する4人の耳から自分で選ぶこともでき、押すとその耳に替わって音が鳴ります。",
+            "es": "¿No sabes qué oídos elegir? Deja que el reproductor los busque: en unos dos minutos oyes 28 golpes y solo dices si suenan delante o detrás. También puedes elegir tú entre «Estándar» y los oídos de cuatro personas reales: pulsa unos para usarlos y escucharlos.",
+            "ko": "어떤 귀를 골라야 할지 모르겠다면 플레이어에게 맡기세요. 약 2분 동안 두드리는 소리를 28번 듣고 앞인지 뒤인지만 답하면 됩니다. ‘표준’과 실제 네 사람의 귀 중에서 직접 고를 수도 있으며, 누르면 그 귀로 바뀌고 소리가 납니다.",
+            "de": "Du weißt nicht, welche Ohren du wählen sollst? Lass den Player suchen: In etwa zwei Minuten hörst du 28-mal ein Klopfen und sagst nur, ob es vorn oder hinten ist. Oder wähle selbst zwischen Standard und den Ohren von vier echten Menschen; ein Antippen genügt zum Verwenden und Anhören."
+          }
+        },
+        {
+          "id": "scene-acoustics",
+          "text": {
+            "zh": "「跟随场景」会根据影厅座位调整声音方向和距离。导入的 3D 场景也可根据房间大小和布局自动模拟回声。",
+            "zh_Hant": "「跟隨場景」會依影廳座位調整聲音方向和距離。匯入的 3D 場景也可依房間大小與配置自動模擬回音。",
+            "en": "Match the scene adjusts sound direction and distance to your cinema seat. Imported 3D scenes can now simulate reflections based on the room’s size and layout.",
+            "ja": "シーンに合わせる設定では座席に応じて音の方向と距離が変わります。読み込んだ3Dシーンでも部屋の広さや配置に応じて音の反射を再現します。",
+            "es": "Al adaptar el sonido a la escena, la dirección y la distancia dependen de tu butaca. Las escenas 3D importadas también simulan las reflexiones del sonido según el tamaño y la distribución de la sala.",
+            "ko": "장면에 맞추면 영화관 좌석에 따라 소리의 방향과 거리가 달라집니다. 가져온 3D 장면에서도 방의 크기와 구조에 따라 소리의 반사를 재현합니다.",
+            "de": "Bei der Anpassung an die Szene richten sich Klangrichtung und Entfernung nach deinem Sitzplatz. Importierte 3D-Szenen simulieren Schallreflexionen passend zu Raumgröße und Grundriss."
+          }
+        },
+        {
+          "id": "ambisonic-sound",
+          "text": {
+            "zh": "360 影片自带的方向声音现在能正确播放，声音与画面中的位置对应。整片字幕也能识别这类影片。",
+            "zh_Hant": "360 影片自帶的方向聲音現在能正確播放，聲音與畫面中的位置對應。整片字幕也能辨識這類影片。",
+            "en": "Directional sound recorded in 360° videos (Ambisonics) now plays correctly and matches the picture. Subtitles can also be generated for these videos.",
+            "ja": "360度動画に収録された方向付きの音声（アンビソニックス）を正しく再生し、映像の位置に合わせて聞こえるようにしました。こうした動画の字幕生成にも対応しました。",
+            "es": "El sonido direccional de los videos 360° (Ambisonics) ahora se reproduce correctamente y coincide con la imagen. También se pueden generar subtítulos para estos videos.",
+            "ko": "360° 동영상에 담긴 방향성 사운드(앰비소닉)가 이제 올바르게 재생되어 화면 속 위치와 맞게 들립니다. 이런 동영상의 자막도 생성할 수 있습니다.",
+            "de": "Richtungsabhängiger Ton in 360°-Videos (Ambisonics) wird jetzt richtig wiedergegeben und passt zum Bild. Auch für diese Videos lassen sich Untertitel erstellen."
+          }
+        },
+        {
+          "id": "grand-hall-sightlines",
+          "text": {
+            "zh": "巨幕厅放缓座位坡度，移除排间矮墙，后排看银幕的视角更自然。",
+            "zh_Hant": "巨幕廳放緩座位坡度，移除排間矮牆，後排看銀幕的視角更自然。",
+            "en": "The Grand hall now has gentler seating tiers and no low walls between rows, giving you a more natural view from the back.",
+            "ja": "「大型スクリーン」の客席の傾斜を緩め、列の間の低い壁を取り除きました。後方の席からも自然な角度でスクリーンを見られます。",
+            "es": "En la Gran sala, las filas tienen menos pendiente y ya no hay muros bajos entre ellas. Desde las últimas filas se ve la pantalla con un ángulo más natural.",
+            "ko": "대형관의 좌석 경사를 완만하게 조정하고 줄 사이의 낮은 벽을 없애 뒷자리에서도 더 자연스러운 각도로 화면을 볼 수 있습니다.",
+            "de": "Im großen Saal steigen die Sitzreihen flacher an. Die niedrigen Trennwände sind weg und der Blickwinkel auf die Leinwand ist von hinten natürlicher."
+          }
+        },
+        {
+          "id": "disc-auto-audio",
+          "text": {
+            "zh": "光盘音轨新增默认的「自动」选项，优先保留可能的原声，否则优先选英语，再选界面语言。已有的语言偏好和手动选轨不变。",
+            "zh_Hant": "光碟音軌新增預設的「自動」選項，優先保留可能的原聲，否則優先選英語，再選介面語言。既有的語言偏好和手動選軌不變。",
+            "en": "Disc audio now defaults to Automatic. It keeps the likely original soundtrack where possible, then tries English and your interface language. Existing preferences and manual track choices still take priority.",
+            "ja": "ディスク音声の初期設定に「自動」を追加しました。原音と思われる音声を優先し、それ以外は英語、表示言語の順に選びます。設定済みの言語や手動で選んだ音声が優先されます。",
+            "es": "El audio de los discos usa «Automático» por defecto. Intenta conservar la pista original y, si no, busca primero una en inglés y luego una en el idioma de la interfaz. Tus preferencias y las pistas elegidas a mano tienen prioridad.",
+            "ko": "디스크 오디오의 기본값이 ‘자동’으로 바뀌었습니다. 원음으로 추정되는 트랙을 유지하고, 그렇지 않으면 영어와 화면 언어 순으로 선택합니다. 기존 언어 설정과 직접 선택한 트랙이 우선합니다.",
+            "de": "Für Discs ist jetzt „Automatisch“ voreingestellt. Der Player behält die vermutete Originaltonspur bei oder sucht zuerst nach Englisch und dann nach der Sprache der Oberfläche. Gespeicherte Sprachwünsche und manuell gewählte Tonspuren haben Vorrang."
+          }
+        },
+        {
+          "id": "cinema-house-lights",
+          "text": {
+            "zh": "影厅开灯时，墙面、地面和天花板更明亮，放片时画面保持不变。",
+            "zh_Hant": "影廳開燈時，牆面、地板和天花板更明亮，播放影片時畫面維持不變。",
+            "en": "Cinema walls, floors and ceilings are brighter with the lights on. The view during playback is unchanged.",
+            "ja": "映画館の照明をつけたときに、壁や床、天井がより明るくなりました。上映中の見え方は変わりません。",
+            "es": "Las paredes, el suelo y el techo del cine se ven más claros con las luces encendidas. La imagen durante la reproducción no cambia.",
+            "ko": "영화관의 조명을 켜면 벽과 바닥, 천장이 더 밝아집니다. 영상 재생 중에는 화면이 그대로 유지됩니다.",
+            "de": "Bei eingeschaltetem Licht sind Wände, Boden und Decke im Kinosaal heller. Während der Wiedergabe bleibt die Ansicht unverändert."
+          }
+        },
+        {
+          "id": "scene-room-light",
+          "text": {
+            "zh": "导入没有灯光的室内场景时，会自动算出从窗户照进来的阳光、阴影和反光。",
+            "zh_Hant": "匯入沒有燈光的室內場景時，會自動算出從窗戶照進來的陽光、陰影和反光。",
+            "en": "Imported indoor scenes that come without lights now get sunlight through the windows, shadows and reflections automatically.",
+            "ja": "照明のない室内シーンを読み込むと、窓から差し込む日光、影、反射を自動で計算します。",
+            "es": "Las escenas de interior importadas sin luces ahora reciben automáticamente luz del sol por las ventanas, sombras y reflejos.",
+            "ko": "조명이 없는 실내 공간을 가져오면 창문으로 들어오는 햇빛과 그림자, 반사가 자동으로 계산됩니다.",
+            "de": "Importierte Innenräume ohne eigene Lichter erhalten jetzt automatisch Sonnenlicht durch die Fenster, Schatten und Spiegelungen."
+          }
+        },
+        {
+          "id": "file-select-all-and-delete",
+          "text": {
+            "zh": "勾选一个文件后，可全选当前文件夹中符合筛选条件且可删除的文件。批量删除需按住 2 秒确认，执行中可停止。本机和 SMB 上可恢复的文件默认移到「已删除」。",
+            "zh_Hant": "勾選一個檔案後，可全選目前資料夾中符合篩選條件且可刪除的檔案。批次刪除需按住 2 秒確認，執行中可停止。本機和 SMB 上可還原的檔案預設移至「已刪除」。",
+            "en": "Select one file to select all deletable files that match the current filter in this folder. Hold for 2 seconds to confirm bulk deletion. You can stop it while it runs. Eligible local and SMB files move to Deleted by default and can be restored.",
+            "ja": "ファイルを1つ選ぶと、現在のフォルダーで絞り込み条件に合う削除可能なファイルをすべて選択できます。2秒間長押しすると一括削除が始まり、途中で停止できます。ローカルとSMBで復元可能なファイルは、標準で「削除済み」に移動します。",
+            "es": "Tras marcar un archivo, puedes seleccionar todos los archivos de la carpeta actual que coincidan con el filtro y se puedan eliminar. Mantén pulsado 2 segundos para confirmar la eliminación en grupo. Puedes detenerla en cualquier momento. Los archivos recuperables locales y de SMB se mueven a Eliminados de forma predeterminada.",
+            "ko": "파일 하나를 선택하면 현재 폴더에서 필터에 맞고 삭제할 수 있는 파일을 모두 선택할 수 있습니다. 2초간 길게 누르면 일괄 삭제가 시작되며 도중에 중지할 수 있습니다. 로컬 및 SMB에서 복원할 수 있는 파일은 기본적으로 삭제된 항목으로 이동합니다.",
+            "de": "Markiere eine Datei, um im aktuellen Ordner alle löschbaren Dateien auswählen zu können, die dem Filter entsprechen. Halte die Taste zur Bestätigung 2 Sekunden lang gedrückt. Du kannst den Löschvorgang jederzeit stoppen. Wiederherstellbare lokale und SMB-Dateien werden standardmäßig nach „Gelöscht“ verschoben."
+          }
+        },
+        {
+          "id": "select-all-scope",
+          "text": {
+            "zh": "全选不勾选文件夹，网盘只选已加载的文件。移到「已删除」的文件可以还原，仍占用存储空间。",
+            "zh_Hant": "全選不勾選資料夾，雲端硬碟只選取已載入的檔案。移到「已刪除」的檔案可以還原，仍會占用儲存空間。",
+            "en": "Select all skips folders and only selects loaded files on cloud drives. Files moved to Deleted files can be restored and still take up space.",
+            "ja": "全選択ではフォルダーを除外し、クラウドでは読み込み済みのファイルだけを選択します。削除済みに移したファイルは復元できますが、容量は消費したままです。",
+            "es": "Seleccionar todo excluye las carpetas y solo incluye los archivos ya cargados en la nube. Los archivos movidos a Eliminados se pueden restaurar y siguen ocupando espacio.",
+            "ko": "모두 선택에서 폴더는 제외되며 클라우드에서는 불러온 파일만 선택됩니다. 삭제된 파일로 이동한 항목은 복원할 수 있으며 저장 공간은 계속 차지합니다.",
+            "de": "„Alles auswählen“ überspringt Ordner und erfasst in der Cloud nur bereits geladene Dateien. In „Gelöschte Dateien“ verschobene Dateien lassen sich wiederherstellen und belegen weiterhin Speicherplatz."
+          }
+        },
+        {
+          "id": "usb-management",
+          "text": {
+            "zh": "开启文件管理后，可在系统挂载的 U 盘上重命名文件、永久删除文件或文件夹。旧授权可能需要重新选择 U 盘。由播放器接管的 U 盘仍为只读。",
+            "zh_Hant": "開啟檔案管理後，可在系統掛載的 USB 隨身碟上重新命名檔案、永久刪除檔案或資料夾。舊授權可能需要重新選取隨身碟。由播放器接管的隨身碟仍為唯讀。",
+            "en": "Enable file management to rename files or permanently delete files and folders on USB drives mounted by the system. You may need to select the drive again to grant access. Drives managed directly by the player remain read-only.",
+            "ja": "ファイル管理を有効にすると、システムがマウントしたUSBドライブでファイル名の変更やファイルとフォルダーの完全削除ができます。権限の更新には再選択が必要な場合があります。プレーヤーが直接管理するドライブは読み取り専用です。",
+            "es": "Activa la gestión de archivos para renombrar archivos o eliminar archivos y carpetas permanentemente en unidades USB montadas por el sistema. Puede que debas volver a seleccionar la unidad. Las que gestiona el reproductor siguen siendo de solo lectura.",
+            "ko": "파일 관리를 켜면 시스템에 마운트된 USB 드라이브에서 파일 이름을 바꾸거나 파일과 폴더를 영구 삭제할 수 있습니다. 권한을 갱신하려면 드라이브를 다시 선택해야 할 수 있습니다. 플레이어가 직접 관리하는 드라이브는 읽기 전용입니다.",
+            "de": "Bei aktivierter Dateiverwaltung kannst du auf vom System eingebundenen USB-Laufwerken Dateien umbenennen und Dateien oder Ordner endgültig löschen. Eventuell musst du das Laufwerk erneut auswählen. Vom Player verwaltete Laufwerke bleiben schreibgeschützt."
+          }
+        },
+        {
+          "id": "cloud-number-order",
+          "text": {
+            "zh": "百度网盘、阿里云盘、123 云盘、迅雷云盘和 PikPak 按名称排序时，文件名里的数字按大小排列，1 之后是 2，不再是 10。",
+            "zh_Hant": "百度網盤、阿里雲盤、123 雲盤、迅雷雲盤和 PikPak 按名稱排序時，檔名裡的數字依大小排列，1 之後是 2，不再是 10。",
+            "en": "Sorting by name in Baidu, Aliyun Drive, 123, Thunder and PikPak now follows the numbers in file names: 1 is followed by 2 instead of 10.",
+            "ja": "Baidu、Aliyun Drive、123、Thunder、PikPakで名前順に並べると、ファイル名の数字が大きさの順になります。1の次は10ではなく2です。",
+            "es": "Al ordenar por nombre en Baidu, Aliyun Drive, 123, Thunder y PikPak, los números de los nombres siguen su valor: después del 1 viene el 2, no el 10.",
+            "ko": "Baidu, Aliyun Drive, 123, Thunder, PikPak에서 이름순으로 정렬하면 파일 이름의 숫자가 크기 순서대로 표시됩니다. 1 다음에 10이 아니라 2가 나옵니다.",
+            "de": "Beim Sortieren nach Namen in Baidu, Aliyun Drive, 123, Thunder und PikPak zählen Zahlen im Dateinamen jetzt nach ihrem Wert: Auf 1 folgt 2, nicht 10."
+          }
+        },
+        {
+          "id": "insv-usb-smb",
+          "text": {
+            "zh": "修复从 U 盘播放影石双文件原片时找不到另一枚镜头对应文件的问题。优化 SMB 预读，普通影片和影石原片均可用。",
+            "zh_Hant": "修正從 USB 隨身碟播放 Insta360 雙檔原始影片時找不到另一個鏡頭檔案的問題。改善一般影片與 Insta360 原始影片的 SMB 預讀。",
+            "en": "Fixed missing second-lens files when playing paired Insta360 originals from USB. Improved SMB read-ahead for both regular videos and Insta360 footage.",
+            "ja": "USBのInsta360分割動画で、もう一方のレンズのファイルが見つからない問題を修正しました。通常の動画とInsta360動画のSMB先読みも改善しました。",
+            "es": "Corregimos la detección del segundo archivo de lente en grabaciones de Insta360 divididas en dos archivos en USB. Mejoramos la lectura anticipada por SMB para vídeos normales y de Insta360.",
+            "ko": "USB에서 두 파일로 저장된 Insta360 원본의 두 번째 렌즈 파일을 찾지 못하던 문제를 해결했습니다. 일반 영상과 Insta360 원본의 SMB 미리 읽기도 개선했습니다.",
+            "de": "Bei zweiteiligen Insta360-Aufnahmen auf USB wird die Datei des zweiten Objektivs wieder gefunden. Das Vorauslesen über SMB wurde für normale Videos und Insta360-Aufnahmen verbessert."
+          }
+        },
+        {
+          "id": "insv-close-seam",
+          "text": {
+            "zh": "改善影石全景原片的近距离拼接，减轻握相机的手等物体在接缝处被切开的现象。",
+            "zh_Hant": "改善 Insta360 全景原始影片的近距離拼接，減少握住相機的手等物體在接縫處被切開的情況。",
+            "en": "Improved close-up stitching in Insta360 panoramas so nearby objects, such as the hand holding the camera, look less fragmented at the seam.",
+            "ja": "Insta360のパノラマ映像で、カメラを持つ手など近くの被写体がつなぎ目で分断されにくくなりました。",
+            "es": "Mejoramos la unión de panorámicas de Insta360 para que los objetos cercanos, como la mano que sujeta la cámara, se vean menos cortados.",
+            "ko": "Insta360 파노라마 스티칭을 개선해 카메라를 잡은 손 등 가까운 물체가 이음새에서 잘려 보이는 현상을 줄였습니다.",
+            "de": "Bei Insta360-Panoramen werden nahe Objekte wie die Hand an der Kamera an der Naht weniger stark zerschnitten."
+          }
+        },
+        {
+          "id": "passthrough-lens",
+          "text": {
+            "zh": "改善鱼眼视频开启 AI 透视及自带遮罩的 VR180 视频播放。修复影片刚打开时启用透视或 2D 转 3D 可能不生效的问题。",
+            "zh_Hant": "改善魚眼影片開啟 AI 透視及自帶遮罩的 VR180 影片播放。修正剛開啟影片時啟用透視或 2D 轉 3D 可能不生效的問題。",
+            "en": "Improved playback of fisheye videos with AI passthrough and VR180 videos with built-in masks. Fixed passthrough or 2D-to-3D conversion sometimes failing to activate when a video first opens.",
+            "ja": "AI 透過を使う魚眼動画とマスク付きVR180動画の再生を改善しました。動画を開いた直後に透過や2Dから3Dへの変換が有効にならないことがある問題を修正しました。",
+            "es": "Mejoramos los vídeos de ojo de pez con passthrough con IA y los VR180 con máscara integrada. Corregimos fallos al activar el passthrough o la conversión de 2D a 3D justo al abrir un vídeo.",
+            "ko": "AI 패스스루를 켠 어안 영상과 마스크가 포함된 VR180 영상의 재생을 개선했습니다. 영상을 열자마자 패스스루나 2D에서 3D로 변환을 켜면 적용되지 않던 문제를 해결했습니다.",
+            "de": "Verbesserte Wiedergabe von Fischaugenvideos mit KI-Passthrough und VR180-Videos mit eingebetteter Maske. Passthrough und 2D-zu-3D-Konvertierung lassen sich jetzt auch direkt beim Öffnen zuverlässig einschalten."
+          }
+        },
+        {
+          "id": "snapshot-memory",
+          "text": {
+            "zh": "优化高分辨率视频截图，减少因额外开启解码器、内存不足而闪退的情况。内存紧张时截图分辨率可能降低。",
+            "zh_Hant": "改善高解析度影片截圖，減少額外啟動解碼器導致記憶體不足而閃退的情況。記憶體不足時截圖解析度可能降低。",
+            "en": "Taking snapshots of high-resolution videos now uses less memory to reduce crashes. Snapshots may have a lower resolution when memory is low.",
+            "ja": "高解像度動画のスクリーンショット撮影時のメモリ消費を抑え、異常終了を減らしました。空きメモリが少ないときは画像の解像度が下がる場合があります。",
+            "es": "Las capturas de vídeos de alta resolución consumen menos memoria para evitar cierres inesperados. Si queda poca memoria, la captura puede tener menor resolución.",
+            "ko": "고해상도 영상 캡처 시 메모리 사용량을 줄여 앱이 종료되는 현상을 완화했습니다. 메모리가 부족하면 캡처 해상도가 낮아질 수 있습니다.",
+            "de": "Schnappschüsse aus hochauflösenden Videos benötigen weniger Speicher, um Abstürze zu vermeiden. Bei knappem Speicher kann die Auflösung des Bildes sinken."
+          }
+        },
+        {
+          "id": "upscale-global-lock",
+          "text": {
+            "zh": "「锁定超级分辨率」改为全局开关，所有已启用超级分辨率的影片共用，不再需要逐片锁定。",
+            "zh_Hant": "「鎖定超級解析度」改為全域開關，所有已啟用超級解析度的影片共用，無須逐部鎖定。",
+            "en": "Lock super resolution is now a global switch for all videos that use super resolution. You no longer need to lock it per video.",
+            "ja": "超解像のロックは超解像を使うすべての動画に共通となり、動画ごとに設定する必要がなくなりました。",
+            "es": "El bloqueo de superresolución ahora se aplica a todos los vídeos que la usan. Ya no hay que bloquearla para cada vídeo.",
+            "ko": "초해상도 잠금이 초해상도를 사용하는 모든 영상에 공통으로 적용됩니다. 영상마다 따로 잠글 필요가 없습니다.",
+            "de": "Die Sperre für Super Resolution gilt jetzt für alle Videos, die Super Resolution nutzen. Sie muss nicht mehr für jedes Video einzeln gesetzt werden."
+          }
+        },
+        {
+          "id": "stream-wifi",
+          "text": {
+            "zh": "电脑串流期间尽量保持 Wi-Fi 低延迟，减少无线省电引起的卡顿。",
+            "zh_Hant": "電腦串流期間盡量維持 Wi-Fi 低延遲，減少無線網路省電造成的卡頓。",
+            "en": "PC streaming requests low-latency Wi-Fi to reduce stutters caused by power saving.",
+            "ja": "PCストリーミング中はWi-Fiの低遅延モードを要求し、省電力動作による途切れを抑えます。",
+            "es": "La transmisión desde PC solicita Wi-Fi de baja latencia para reducir los tirones por ahorro de energía.",
+            "ko": "PC 스트리밍 중 Wi-Fi 저지연 모드를 요청해 절전으로 인한 끊김을 줄입니다.",
+            "de": "Beim PC-Streaming fordert der Player einen WLAN-Modus mit geringer Latenz an, um Ruckler durch Energiesparen zu reduzieren."
+          }
+        },
+        {
+          "id": "stream-disconnect",
+          "text": {
+            "zh": "修复电脑串流断开后退出菜单自动关闭、具体断开原因被通用提示覆盖的问题。",
+            "zh_Hant": "修正電腦串流中斷後退出選單自動關閉、中斷原因被一般提示覆蓋的問題。",
+            "en": "Fixed the exit menu closing unexpectedly and the disconnect reason being replaced by a generic message when a PC stream ended.",
+            "ja": "PCストリーミング切断後に終了メニューが閉じ、切断理由が一般的なメッセージに置き換わる問題を修正しました。",
+            "es": "Corregimos el cierre inesperado del menú de salida y la sustitución del motivo de desconexión por un mensaje genérico al terminar la transmisión desde PC.",
+            "ko": "PC 스트리밍이 끊긴 후 종료 메뉴가 닫히고 연결 해제 사유가 일반 메시지로 바뀌던 문제를 해결했습니다.",
+            "de": "Nach dem Ende eines PC-Streams bleibt das Beenden-Menü geöffnet und der genaue Trennungsgrund wird nicht mehr durch eine allgemeine Meldung ersetzt."
+          }
+        },
+        {
+          "id": "pinch-adjust",
+          "text": {
+            "zh": "手势或眼动配合捏合时，按住屏幕距离、大小的加减按钮可连续调节。拖动滑杆或调整画质时，菜单和提示会暂时隐藏。",
+            "zh_Hant": "以手勢或眼動搭配捏合時，按住螢幕距離、大小的加減按鈕可連續調整。拖曳滑桿或調整畫質時，選單與提示會暫時隱藏。",
+            "en": "With hand or eye tracking, pinch and hold + or − to adjust screen size or distance continuously. Menus and tooltips hide while you drag sliders or adjust picture quality.",
+            "ja": "ハンドトラッキングや視線操作で＋／−をつまみ続けると画面の大きさや距離を連続調整できます。スライダー操作や画質調整中はメニューとヒントが一時的に隠れます。",
+            "es": "Con seguimiento de manos u ojos, mantén el gesto de pinza en + o − para cambiar de forma continua el tamaño o la distancia de la pantalla. Los menús y las ayudas se ocultan al mover los controles deslizantes o ajustar la imagen.",
+            "ko": "손 또는 시선 추적에서 +나 −를 집은 채 유지하면 화면 크기와 거리를 연속 조절할 수 있습니다. 슬라이더를 끌거나 화질을 조절할 때 메뉴와 도움말이 잠시 숨겨집니다.",
+            "de": "Bei Hand- oder Blicksteuerung kannst du + oder − mit einer gehaltenen Pinch-Geste zur stufenlosen Anpassung von Bildgröße und Abstand nutzen. Beim Verschieben von Reglern und Anpassen der Bildqualität verschwinden Menüs und Hinweise vorübergehend."
+          }
+        },
+        {
+          "id": "reading-particles",
+          "text": {
+            "zh": "阅读书籍和漫画时，场景中的光点和火花不再飘到书页前。",
+            "zh_Hant": "閱讀書籍和漫畫時，場景中的光點與火花不再飄到書頁前。",
+            "en": "Floating lights and sparks no longer drift across the pages of books and comics.",
+            "ja": "読書中に光の粒や火花が本や漫画のページを横切らなくなりました。",
+            "es": "Las luces y chispas de la escena ya no pasan por delante de las páginas de libros y cómics.",
+            "ko": "책이나 만화를 읽을 때 빛 입자와 불꽃이 페이지를 가리지 않습니다.",
+            "de": "Lichtpunkte und Funken ziehen beim Lesen nicht mehr vor den Seiten von Büchern und Comics vorbei."
+          }
+        },
+        {
+          "id": "splat-point-limit",
+          "text": {
+            "zh": "打开高斯模型时沿用上次设置的点数，并按设备能力限制上限。帧率持续低于 10 帧时自动减少点数。",
+            "zh_Hant": "開啟高斯模型時沿用上次設定的點數，並依裝置能力限制上限。畫面更新率持續低於每秒 10 幀時自動減少點數。",
+            "en": "Gaussian splat models open with your last point count, capped for your device. The player reduces the count if the frame rate stays below 10 fps.",
+            "ja": "3Dガウシアンスプラッティングのモデルを開くと、端末の上限内で前回の点数を使用します。10fps未満が続くと点数を自動で減らします。",
+            "es": "Los modelos de Gaussian Splatting usan el último número de puntos elegido, dentro del límite del dispositivo. Si la frecuencia se mantiene por debajo de 10 fps, se reduce el número de puntos.",
+            "ko": "가우시안 스플래팅 모델을 열면 기기 한도 내에서 마지막으로 설정한 포인트 수가 적용됩니다. 10fps 미만이 지속되면 포인트 수가 자동으로 줄어듭니다.",
+            "de": "Gaussian-Splatting-Modelle öffnen mit der zuletzt gewählten Punktzahl, begrenzt durch die Geräteleistung. Bleibt die Bildrate unter 10 fps, wird die Punktzahl automatisch reduziert."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.13",
       "date": "2026-12-28",
       "title": {

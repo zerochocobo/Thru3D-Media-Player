@@ -16,7 +16,6 @@ func _valid_value(value: Variant) -> bool:
 	for key in ["picture_sharpness", "picture_upscale", "picture_denoise"]:
 		if not (value.get(key) is int or value.get(key) is float) or not is_finite(float(value[key])): return false
 	# Absent in what versions before frame interpolation saved: off.
-	if value.has("picture_upscale_locked") and not value.picture_upscale_locked is bool: return false
 	if value.has("picture_interpolation") and not value.picture_interpolation is bool: return false
 	if value.has("picture_interpolation_limit") and not value.picture_interpolation_limit is bool: return false
 	if value.has("picture_perspective") and not value.picture_perspective is bool: return false
@@ -35,9 +34,8 @@ func _valid_value(value: Variant) -> bool:
 func _normalize_value(value: Dictionary) -> Dictionary:
 	var grade := Grade.new()
 	grade.restore(value.color_grade)
-	return {"picture_quality": value.picture_quality,
+	var result := {"picture_quality": value.picture_quality,
 		"picture_sharpness": clampf(float(value.picture_sharpness), 0.0, SHARPNESS_MAX),
-		"picture_upscale_locked": bool(value.get("picture_upscale_locked", false)),
 		"picture_upscale": clampi(int(value.picture_upscale), 0, 2),
 		"picture_denoise": clampi(int(value.picture_denoise), 0, 3),
 		"picture_interpolation": bool(value.get("picture_interpolation", false)),
@@ -50,6 +48,10 @@ func _normalize_value(value: Dictionary) -> Dictionary:
 		"picture_mono_style": clampi(int(value.get("picture_mono_style", 0)), 0, 2),
 		"picture_mono_grain": clampi(int(value.get("picture_mono_grain", MONO_GRAIN_DEFAULT)), 0, 3),
 		"color_grade": grade.snapshot()}
+	# 0.20.12 and 0.20.13 kept the super resolution lock with each film. It is one switch for every video now
+	# (mpv_video_display.gd): a lock saved then is read to turn that on, and goes when the look is saved again.
+	if value.get("picture_upscale_locked") is bool and value.picture_upscale_locked: result["picture_upscale_locked"] = true
+	return result
 
 ## Anime4K's mode as its first test build saved it (picture_anime4k 1 to 3), or A.
 static func _first_build_mode(value: Dictionary) -> int:
@@ -71,7 +73,7 @@ func load_defaults(settings: ConfigFile) -> Dictionary:
 		"picture_denoise": int(settings.get_value("video", "picture_denoise", 0)), "color_grade": grade.snapshot()})
 
 static func is_adjustment(key: String) -> bool:
-	return key in ["picture_sharpness", "picture_quality", "picture_upscale", "picture_upscale_locked", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective",
+	return key in ["picture_sharpness", "picture_quality", "picture_upscale", "picture_denoise", "picture_interpolation", "picture_interpolation_limit", "picture_perspective",
 		"picture_anime4k", "picture_anime4k_mode", "picture_anime4k_tier", "picture_mono", "picture_mono_style", "picture_mono_grain",
 		"grade_preset", "grade_reset", "grade_reset_page"] or Grade.DEFAULTS.has(key)
 
@@ -83,7 +85,7 @@ func edited(picture: Dictionary, key: String, value: Variant) -> Dictionary:
 			# preference must respect a later manual switch back to direct playback.
 			result.picture_perspective = bool(value)
 			if result.picture_perspective: result.picture_quality = true
-		"picture_quality", "picture_upscale_locked", "picture_interpolation", "picture_interpolation_limit", "picture_anime4k", "picture_mono": result[key] = bool(value)
+		"picture_quality", "picture_interpolation", "picture_interpolation_limit", "picture_anime4k", "picture_mono": result[key] = bool(value)
 		"picture_sharpness":
 			if not is_finite(float(value)): return picture
 			result[key] = float(value) / 100.0

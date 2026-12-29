@@ -2,13 +2,21 @@ package cloudcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/baidu_netdisk"
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/go-resty/resty/v2"
 )
 
 type cursorFixture struct {
@@ -178,5 +186,60 @@ func TestDisconnectDropsDirectorySessionsAndProviderSnapshots(t *testing.T) {
 	dropCursorStorage(7)
 	if len(cursorCloudSessions) != 0 || !d.dropped {
 		t.Fatal("disconnected account retained directory sessions")
+	}
+}
+
+// A listener's folder of films named 1 to 200: Baidu sends 1, 10, 100, 101, and "next" after 1 went to 10.
+// The list asks for 1000 rows and the play queue for 48; both have to say 2.
+func TestBaiduListAndPlayQueueAgreeOnNumberOrder(t *testing.T) {
+	resetCursorFixtures(t)
+	names := []string{}
+	for i := 1; i <= 200; i++ {
+		names = append(names, fmt.Sprintf("%d.mp4", i))
+	}
+	sort.Strings(names)
+	requests := 0
+	original := base.RestyClient
+	base.RestyClient = resty.New()
+	defer func() { base.RestyClient = original }()
+	base.RestyClient.SetTransport(baiduTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		start, _ := strconv.Atoi(r.URL.Query().Get("start"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		rows := []map[string]any{}
+		for i := start; i < min(start+limit, len(names)); i++ {
+			rows = append(rows, map[string]any{"fs_id": i + 1, "path": "/Show/" + names[i], "server_filename": names[i]})
+		}
+		body, _ := json.Marshal(map[string]any{"errno": 0, "list": rows})
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: r}, nil
+	}))
+	d := &baidu_netdisk.BaiduNetdisk{}
+	d.Storage.ID, d.RootFolderPath = 7, "/"
+	defer dropCursorStorage(7)
+	for _, size := range []int{1000, 48} {
+		seen := 0
+		for offset := 0; offset >= 0; {
+			page, err := readCursorDirectory(context.Background(), d, d, "/mount", "/Show", "", offset, "name_asc", false, size)
+			if err != nil || page.total != 200 || page.cacheHit != (size == 48 || offset > 0) {
+				t.Fatal(size, offset, err, page.total, page.cacheHit)
+			}
+			for _, row := range page.objects {
+				seen++
+				if row.GetName() != fmt.Sprintf("%d.mp4", seen) {
+					t.Fatal(size, "place", seen, "holds", row.GetName())
+				}
+			}
+			offset = page.next
+		}
+		if seen != 200 {
+			t.Fatal(size, seen)
+		}
+	}
+	if requests != 1 {
+		t.Fatal("requests", requests)
+	}
+	dropCursorStorage(7)
+	if page, err := readCursorDirectory(context.Background(), d, d, "/mount", "/Show", "", 0, "name_asc", false, 48); err != nil || page.cacheHit || requests != 2 {
+		t.Fatal("a removed account kept its folder", err, requests)
 	}
 }

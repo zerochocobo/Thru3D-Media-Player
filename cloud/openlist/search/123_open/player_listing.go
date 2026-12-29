@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/go-resty/resty/v2"
 )
@@ -82,12 +83,21 @@ func (d *Open123) PlayerPage(ctx context.Context, dir model.Obj, cursor, order s
 	return d.PlayerPageSized(ctx, dir, cursor, order, 48)
 }
 
+// 123 pages by file ID and offers no sort. Up to this many entries are read whole, a hundred to
+// a request, to list a folder by name.
+const playerNamedRows = 1000
+
 func (d *Open123) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, order string, pageSize int) ([]model.Obj, string, int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", 0, err
 	}
-	if pageSize < 1 || pageSize > 100 || order != "source" {
+	if pageSize < 1 || pageSize > 100 || order != "source" && !playerorder.ByName(order) {
 		return nil, "", 0, errors.New("unsupported 123 directory page size or order")
+	}
+	if playerorder.ByName(order) {
+		return playerorder.Cursor(ctx, d, dir.GetID(), cursor, order, pageSize, 100, playerNamedRows, func(ctx context.Context, cursor string, size int) ([]model.Obj, string, int64, error) {
+			return d.PlayerPageSized(ctx, dir, cursor, "source", size)
+		})
 	}
 	parent, err := player123ID(dir.GetID())
 	if err != nil {

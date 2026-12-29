@@ -3,10 +3,12 @@ package _139
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -229,7 +231,7 @@ func TestPlayerMobile139ColdPath(t *testing.T) {
 	if _, _, _, err := d.PlayerPageSized(t.Context(), dir, "", "source", 101); err == nil {
 		t.Error("oversized page accepted")
 	}
-	if _, _, _, err := d.PlayerPage(t.Context(), dir, "", "name_asc"); err == nil {
+	if _, _, _, err := d.PlayerPage(t.Context(), dir, "", "modified_asc"); err == nil {
 		t.Error("unsupported sort accepted")
 	}
 	if calls != before {
@@ -290,5 +292,54 @@ func TestPlayerMobile139Download(t *testing.T) {
 		} else if err != nil || link.URL != tc.want || len(link.Header) > 0 || link.Expiration == nil {
 			t.Error("wrong original URL or headers")
 		}
+	}
+}
+
+// The list comes newest change first: here 201 down to 1.
+func TestPlayerMobile139NamesComeInNumberOrder(t *testing.T) {
+	asked := 0
+	d := playerTestDrive(func(r *http.Request) (*http.Response, error) {
+		asked++
+		var request struct {
+			PageInfo struct {
+				PageCursor string
+				PageSize   int
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		start, _ := strconv.Atoi(strings.TrimPrefix(request.PageInfo.PageCursor, "after "))
+		rows, next := []map[string]any{}, ""
+		for i := start; i < min(start+request.PageInfo.PageSize, 201); i++ {
+			rows = append(rows, map[string]any{"type": "file", "fileId": fmt.Sprintf("f%d", i), "name": fmt.Sprintf("%d.mp4", 201-i), "size": 1})
+		}
+		if end := start + request.PageInfo.PageSize; end < 201 {
+			next = fmt.Sprintf("after %d", end)
+		}
+		reply, _ := json.Marshal(map[string]any{"success": true, "data": map[string]any{"items": rows, "nextPageCursor": next}})
+		return playerResponse(r, 200, string(reply))
+	})
+	dir := &model.Object{ID: "folder1", IsFolder: true}
+	for _, size := range []int{48, 100} {
+		var names []string
+		for cursor := ""; ; {
+			rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, "name_asc", size)
+			if err != nil {
+				t.Fatal(size, cursor, err)
+			}
+			for _, row := range rows {
+				names = append(names, row.GetName())
+			}
+			if cursor = next; cursor == "" {
+				break
+			}
+		}
+		if len(names) != 201 || names[0] != "1.mp4" || names[1] != "2.mp4" || names[9] != "10.mp4" || names[200] != "201.mp4" {
+			t.Fatal(size, len(names), names[:min(len(names), 12)])
+		}
+	}
+	if asked != 3 {
+		t.Fatal("the list and the play queue should share one reading", asked)
 	}
 }

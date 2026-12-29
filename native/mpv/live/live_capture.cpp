@@ -1,5 +1,6 @@
 #include "live_capture_core.h"
 #include "live_capture.h"
+#include "../room_output.h"
 #include <mpv/quest_capture.h>
 #include <jni.h>
 #include <dlfcn.h>
@@ -102,6 +103,9 @@ public:
         // remove() shares jobs_mutex, so the borrowed core stays alive here.
         for(auto& history:histories)if(history.owner.load()==owner) {
             if(!history.core)throw std::runtime_error("Capture source unavailable");
+            // Sound that a room places around the head reaches us as plain stereo (quest_room.h).
+            const auto room=quest::audio::RoomOutputs::find(owner);
+            if(room&&room->state().renders){history.layout.store(3);break;}
             char* raw=mpv_get_property_string(history.core,"audio-out-params/channels");
             if(!raw||!*raw){mpv_free(raw);raw=mpv_get_property_string(history.core,"audio-params/channels");}
             if(raw&&*raw) {

@@ -3,9 +3,12 @@ package bitqiu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -158,5 +161,49 @@ func TestPlayerBitQiuDownloadBoundary(t *testing.T) {
 	link, err := d.Link(ctx, obj, model.LinkArgs{})
 	if err != nil || len(link.Header) != 1 || link.Header.Get("User-Agent") != "fixture" {
 		t.Fatal("unexpected CDN credentials", err)
+	}
+}
+
+// The list comes in order of change: here 201 down to 1.
+func TestPlayerBitQiuNamesComeInNumberOrder(t *testing.T) {
+	asked := 0
+	d := fixtureDriver(t, func(r *http.Request) (int, string) {
+		if r.URL.Path == "/user/getInfo" {
+			return 200, rootResponse
+		}
+		asked++
+		page, _ := strconv.Atoi(r.Form.Get("currentPage"))
+		limit, _ := strconv.Atoi(r.Form.Get("limit"))
+		rows := []map[string]any{}
+		for i := (page - 1) * limit; i < min(page*limit, 201); i++ {
+			rows = append(rows, map[string]any{"resourceId": fmt.Sprintf("f%d", i), "name": fmt.Sprintf("%d.mp4", 201-i), "size": 1, "resourceType": 2})
+		}
+		reply, _ := json.Marshal(map[string]any{"code": 10200, "data": map[string]any{"currentPage": page, "totalCount": 201, "hasNext": page*limit < 201, "data": rows}})
+		return 200, string(reply)
+	})
+	if err := d.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir := &model.Object{ID: "folder1", IsFolder: true}
+	for _, size := range []int{48, 100} {
+		var names []string
+		for cursor := ""; ; {
+			rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, "name_asc", size)
+			if err != nil {
+				t.Fatal(size, cursor, err)
+			}
+			for _, row := range rows {
+				names = append(names, row.GetName())
+			}
+			if cursor = next; cursor == "" {
+				break
+			}
+		}
+		if len(names) != 201 || names[0] != "1.mp4" || names[1] != "2.mp4" || names[9] != "10.mp4" || names[200] != "201.mp4" {
+			t.Fatal(size, len(names), names[:min(len(names), 12)])
+		}
+	}
+	if asked != 3 {
+		t.Fatal("the list and the play queue should share one reading", asked)
 	}
 }

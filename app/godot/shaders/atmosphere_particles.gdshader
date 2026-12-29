@@ -76,7 +76,8 @@ void vertex() {
 			float along = -eye.z / ray.z;
 			if (along > 0.0) {
 				vec2 outside = abs(eye.xy + ray.xy * along) - screen_half;
-				float pad = max(extent.x, extent.y) * 0.5;
+				// Nearer than the picture, a particle covers more of it than its own length.
+				float pad = max(extent.x, extent.y) * 0.5 * max(along, 1.0);
 				fade *= smoothstep(pad, pad + screen_margin, max(outside.x, outside.y));
 			}
 		}

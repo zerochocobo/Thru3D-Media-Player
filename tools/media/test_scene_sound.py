@@ -2,8 +2,9 @@
 
 python tools/media/test_scene_sound.py --scenes <file with the line test_scene_sound.gd prints> [--clips a.wav b.wav] [--calibrate]
 Without clips it plays noise with the balance of a film. Every scene must be as loud as plain stereo, no duller,
-even on both sides, in step with the picture, and the same at 44.1 kHz. --calibrate prints the LEVEL lines for
-scene_sound.gd instead (start from zeros there). Needs the program that test_headphone_surround.py builds.
+even on both sides, in step with the picture, with its low bass, and the same at 44.1 kHz. --calibrate prints the LEVEL lines for
+scene_sound.gd instead (start from zeros there). --seats takes the far seats of the halls instead of the scenes.
+Needs the program that test_headphone_surround.py builds.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -65,27 +66,30 @@ def main():
     parser.add_argument("--scenes", type=Path, required=True)
     parser.add_argument("--clips", type=Path, nargs="*", default=[])
     parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--seats", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--compiler", default=shutil.which("cl") or shutil.which("clang++") or shutil.which("g++") or "c++")
     parser.add_argument("--output", type=Path, default=ROOT / "build/output/scene-sound")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    text = next(line for line in args.scenes.read_text(encoding="utf-8").splitlines() if line.startswith("SCENES "))
-    scenes = json.loads(text[7:])
+    start = "SEATS " if args.seats else "SCENES "
+    text = next(line for line in args.scenes.read_text(encoding="utf-8").splitlines() if line.startswith(start))
+    scenes = json.loads(text[len(start):])
     program = build(args.compiler, args.output)
     for name, lines in scenes.items():
         (args.output / f"{name}.txt").write_text(lines, encoding="utf-8", newline="\n")
 
-    def play(scene, names, x, rate=RATE):
-        folder = scene or "ring"  # Each its own: the filter keeps only the last few files of a folder.
-        (args.output / folder).mkdir(exist_ok=True)
-        command = [program, folder, LAYOUT[names]] + ([f"{scene}.txt"] if scene else []) + ([str(rate)] if rate != RATE else [])
-        graph = subprocess.run(command, cwd=args.output, check=True, capture_output=True, text=True).stdout
-        graph = graph.split("lavfi=[", 1)[1].rsplit("]:o=", 1)[0]
-        graph = graph.replace("pan=", "[0:a]pan=", 1) if scene else graph.replace("anull", "[0:a]anull", 1)
-        done = subprocess.run([args.ffmpeg, "-hide_banner", "-loglevel", "error", "-filter_complex_threads", "1", "-f", "f32le", "-ar", str(rate), "-ch_layout",
-                               LAYOUT[names], "-i", "pipe:0", "-filter_complex", graph, "-f", "f32le", "pipe:1"],
-                              cwd=args.output, input=x.astype("<f4").tobytes(), capture_output=True, check=True)
+    def play(scene, names, x, rate=RATE, turned=0):
+        sound, layout = x.astype("<f4").tobytes(), "-".join(names).lower()
+        if scene:  # Its echo behind the channels of the track, by FFmpeg as in the player.
+            (args.output / scene).mkdir(exist_ok=True)  # Each its own: only the last few files of a folder are kept.
+            graph = subprocess.run([program, "graph", scene, LAYOUT[names], f"{scene}.txt", str(rate)], cwd=args.output, check=True, capture_output=True, text=True).stdout
+            graph = graph.split("lavfi=[", 1)[1].rsplit("]:o=", 1)[0].replace("asplit", "[0:a]asplit", 1)
+            sound = subprocess.run([args.ffmpeg, "-hide_banner", "-loglevel", "error", "-filter_complex_threads", "1", "-f", "f32le", "-ar", str(rate), "-ch_layout",
+                                    LAYOUT[names], "-i", "pipe:0", "-filter_complex", graph, "-ar", str(RATE), "-f", "f32le", "pipe:1"],
+                                   cwd=args.output, input=sound, capture_output=True, check=True).stdout
+            layout += "-dl-dr"
+        done = subprocess.run([program, "play", layout, f"{scene}.txt" if scene else "ring", str(turned)], cwd=args.output, input=sound, capture_output=True, check=True)
         return np.frombuffer(done.stdout, "<f4").reshape(-1, 2).astype(float)
 
     clips = []
@@ -106,7 +110,14 @@ def main():
             assert y.shape == (len(x), 2), (scene, names, y.shape)
             rows.append((loudness(y) - loud, treble(y) - bright, np.abs(y).max()))
         rows = np.array(rows)
-        if not scene: return rows, (0, 0), 0, 0
+        deep = np.fft.rfft(np.random.default_rng(1).standard_normal(RATE * 3))
+        deep[:90] = deep[330:] = 0  # 30 to 110 Hz.
+        deep = np.fft.irfft(deep)
+        hum = [np.zeros((RATE * 3, 6)) for _ in range(2)]
+        for x, name in zip(hum, ("LFE", "FC")): x[:, FIVE.index(name)] = .02 * deep / deep.std()
+        low, front = (np.sqrt((play(scene, FIVE, x)[RATE // 2:] ** 2).mean()) for x in hum)
+        bass = 20 * np.log10(low / front + 1e-9)
+        if not scene: return rows, (0, 0), 0, 0, bass
         click = np.zeros((RATE * 2, 2))
         click[RATE // 2] = .5
         ears = play(scene, ("FL", "FR"), click)
@@ -115,16 +126,20 @@ def main():
         tone = .1 * np.sin(2 * np.pi * 440 * np.arange(RATE * 2) / RATE)[:, None].repeat(2, 1)
         level = [np.sqrt((play(scene, ("FL", "FR"), t, r)[RATE:RATE + 44100 // 2] ** 2).mean())
                  for r, t in ((RATE, tone), (44100, .1 * np.sin(2 * np.pi * 440 * np.arange(RATE * 2) / 44100)[:, None].repeat(2, 1)))]
-        return rows, first, 10 * np.log10(power[0] / power[1]), 20 * np.log10(level[1] / level[0])
+        return rows, first, 10 * np.log10(power[0] / power[1]), 20 * np.log10(level[1] / level[0]), bass
 
     with ThreadPoolExecutor(3) as pool: results = dict(zip(["", *scenes], pool.map(measure, ["", *scenes])))
     failed = []
-    for scene, (rows, first, sides, rate) in results.items():
+    for scene, (rows, first, sides, rate, bass) in results.items():
         loud, bright, peak = rows.T
         print(f"{scene or 'ring':14}", "loud", *(f"{v:+.1f}" for v in loud), "| treble", *(f"{v:+.1f}" for v in bright),
-              f"| peak {peak.max():.2f} | first {first[0]:.2f}/{first[1]:.2f} ms | left-right {sides:+.2f} dB | 44.1 kHz {rate:+.2f} dB")
-        if args.calibrate and scene: print(f"    LEVEL [{np.clip(-bright.mean(), 0, 3):.1f}, {-loud.mean():.1f}]")
-        elif scene and (abs(loud.mean()) > 1 or np.abs(loud).max() > 2.5 or bright.mean() < -2.5 or max(first) > 2 or abs(sides) > .6 or peak.max() > .9): failed.append(scene)
+              f"| peak {peak.max():.2f} | first {first[0]:.2f}/{first[1]:.2f} ms | left-right {sides:+.2f} dB | 44.1 kHz {rate:+.2f} dB | bass {bass:+.1f} dB")
+        if args.calibrate and scene: print(f"    LEVEL [{np.clip(-bright.mean(), 0, 3):.1f}, {-loud.mean():.1f}, {max(0, 6 - bass) if bass > -30 else 0:.1f}]")
+        # From a side seat one half of the picture is nearer, and the walls beside it do more to the low end.
+        elif scene and (abs(loud.mean()) > 1 or np.abs(loud).max() > 2.5 or bright.mean() < -2.5 or max(first) > 2 or abs(sides) > (2 if args.seats else .6) or peak.max() > .9): failed.append(scene)
+        # The television in the video hall has no bass. Away from the usual seat floor and walls add to the voice's own low
+        # end, or take from it: the middle of the giant hall's last row is the lowest, at 4.9.
+        if not (bass < -30 if scene == "vhs_cinema" else 4.5 < bass < 9 if args.seats else 5 < bass < 7): failed.append(f"{scene} bass")
     if not args.calibrate:
         assert not failed, failed
         print("Scene sound passed")

@@ -1,5 +1,6 @@
 extends Node3D
-## The reader's wand: it follows the controller ray, its tip glows, and a quick swish leaves a trail.
+## The wand: it follows the controller ray and its tip glows. In the Wizard's Attic a quick swish leaves
+## a trail of sparks; the one that reads books has none.
 ## Local frame: the handle at the origin, the tip along -z.
 
 const GLOW := """
@@ -56,7 +57,7 @@ static func sparks(amount: int, lifetime: float, size: float, colour: Color) -> 
 	particles.mesh = quad; particles.material_override = glow_material(colour, 1.4)
 	return particles
 
-func _init() -> void:
+func _init(trailing: bool = true) -> void:
 	_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_body)
 	set_style(DEFAULT_STYLE)
@@ -66,8 +67,9 @@ func _init() -> void:
 	var halo := QuadMesh.new(); halo.size = Vector2.ONE * 0.035
 	_halo.mesh = halo; _halo.material_override = glow_material(DEFAULT_GLOW, 1.0)
 	tip.add_child(_halo)
-	_trail = sparks(48, 0.7, 0.014, Color(1.0, 0.80, 0.42))
-	tip.add_child(_trail)
+	if trailing:
+		_trail = sparks(48, 0.7, 0.014, Color(1.0, 0.80, 0.42))
+		tip.add_child(_trail)
 	visible = false
 
 ## A known style id, or the default for anything else (an old or hand-edited setting).
@@ -106,6 +108,7 @@ func tint(colour: Color) -> void:
 	_halo.material_override.set_shader_parameter("colour",colour)
 
 func _process(delta: float) -> void:
+	if _trail == null: return
 	if not visible or delta <= 0.0: _trail.emitting = false; return
 	var now := tip.global_position
 	_speed = lerpf(_speed, now.distance_to(_last) / delta, 0.4)

@@ -9,11 +9,76 @@ static void pcvr_rows(const AVFrame *from, int tracks, int count, double level, 
     }
 }
 
-void VideoDecoder::_place_sound(const AVFrame *p_heard, const AVFrame *p_mixed, float *p_to) {
-    const int tracks = p_heard->ch_layout.nb_channels, count = p_mixed->nb_samples, rate = p_mixed->sample_rate;
-    if (p_mixed->ch_layout.nb_channels != 2 || p_heard->nb_samples != count || p_heard->sample_rate != rate || tracks < 1 || tracks > 16 || count < 1) return;
-    char layout[160] = {};
-    if (av_channel_layout_describe(&p_heard->ch_layout, layout, sizeof(layout)) < 0) return;
+// Sound around the camera (Ambisonics) is made of directions, not speakers: how much of each goes to every speaker of
+// 7.1, as on the headset (quest_field_matrix in native/mpv/patches/0013-mpv-audio-layout.patch). The pairs stand at 30,
+// 90 and 150 degrees, where the ring has them, the middle and the low bass stay silent, and height is heard all around.
+static bool pcvr_field(const AVChannelLayout &from, std::vector<double> &to) {
+    static const int angles[8] = { 30, -30, 0, 0, 150, -150, 90, -90 };
+    static const double scale[] = { 1, 2, 2 / 0.86602540378443865, 1 / 0.79056941504209483 };
+    const int count = from.nb_channels;
+    if ((from.order != AV_CHANNEL_ORDER_AMBISONIC && from.order != AV_CHANNEL_ORDER_CUSTOM) || count > 64 || !av_channel_layout_check(&from)) return false;
+    std::vector<int> parts(count, -1);
+    int order = -1;
+    for (int i = 0; i < count; ++i) {
+        const auto id = av_channel_layout_channel_from_index(&from, i);
+        if (id == AV_CHAN_FRONT_LEFT || id == AV_CHAN_FRONT_RIGHT) continue; // a pair that stays with the head
+        if (id < AV_CHAN_AMBISONIC_BASE || id > AV_CHAN_AMBISONIC_END) return false;
+        parts[i] = id - AV_CHAN_AMBISONIC_BASE;
+        order = std::max(order, int(std::sqrt(parts[i])));
+    }
+    if (order < 0) return false;
+    order = std::min(order, 3);
+    to.assign(size_t(count) * 8, 0);
+    for (int i = 0; i < count; ++i) {
+        if (parts[i] < 0) { to[(av_channel_layout_channel_from_index(&from, i) == AV_CHAN_FRONT_LEFT ? 0 : count) + i] = 1; continue; }
+        const int degree = int(std::sqrt(parts[i])), index = parts[i] - degree * degree - degree;
+        if (degree > 3 || std::abs(index) != degree) continue;
+        const double pi = 3.14159265358979323846, weight = (1 + std::cos(degree * pi / (2 * order + 2))) / 2;
+        for (int out = 0; out < 8; ++out) if (angles[out]) {
+            const double turn = degree * angles[out] * pi / 180;
+            to[size_t(out) * count + i] = 2.0 / 6 * weight * scale[degree] * (index < 0 ? std::sin(turn) : std::cos(turn));
+        }
+    }
+    return true;
+}
+
+// Names the channels, and brings every track to the one rate the rooms were measured at. The engine asks for the rate
+// once, before anything was decoded, and an AAC track or a broadcast may turn out to have another.
+AVFrame *VideoDecoder::_steady_sound(AVFrame *p_from) {
+    const int tracks = p_from->ch_layout.nb_channels, rate = p_from->sample_rate, steady = pcvr::SoundPlace::kRate;
+    const size_t stream = audio_stream ? size_t(audio_stream->index) : SIZE_MAX; // of this file, not of one beside it
+    if (stream < declared_fields.size() && declared_fields[stream].nb_channels == tracks && stream < format_context->nb_streams
+            && format_context->streams[stream] == audio_stream) av_channel_layout_copy(&p_from->ch_layout, &declared_fields[stream]);
+    if (p_from->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&p_from->ch_layout, tracks);
+    if (rate < 1000 || rate > 768000) return nullptr; // Only a damaged header says so, and a packet would become minutes.
+    if (rate == steady || tracks < 1) return p_from;
+    const std::array<int, 3> kind{ rate, tracks, p_from->format };
+    if (!rate_context || kind != rate_kind) {
+        swr_free(&rate_context);
+        AVChannelLayout any{}; // The converter need not know what they are.
+        any.order = AV_CHANNEL_ORDER_UNSPEC;
+        any.nb_channels = tracks;
+        if (swr_alloc_set_opts2(&rate_context, &any, AV_SAMPLE_FMT_FLT, steady, &any, AVSampleFormat(p_from->format), rate, 0, nullptr) < 0
+                || swr_init(rate_context) < 0) { swr_free(&rate_context); return nullptr; }
+        rate_kind = kind;
+    }
+    AVFrame *to = av_frame_alloc();
+    if (!to) return nullptr;
+    to->format = AV_SAMPLE_FMT_FLT;
+    to->sample_rate = steady;
+    to->nb_samples = std::max(1, swr_get_out_samples(rate_context, p_from->nb_samples));
+    if (av_channel_layout_copy(&to->ch_layout, &p_from->ch_layout) >= 0 && av_frame_get_buffer(to, 0) >= 0) {
+        const int count = swr_convert(rate_context, to->extended_data, to->nb_samples, const_cast<const uint8_t **>(p_from->extended_data), p_from->nb_samples);
+        if (count >= 0) { to->nb_samples = count; return to; }
+    }
+    av_frame_free(&to);
+    return nullptr;
+}
+
+void VideoDecoder::_place_sound(const AVFrame *p_heard, const AVFrame *p_mixed, pcvr::PlacedSound &p_to) {
+    int tracks = p_heard->ch_layout.nb_channels;
+    const int count = p_mixed->nb_samples;
+    if (p_mixed->ch_layout.nb_channels != 2 || p_heard->nb_samples != count || p_heard->sample_rate != pcvr::SoundPlace::kRate || tracks < 1 || tracks > 64 || count < 1) return;
     packet_sound.resize(size_t(tracks) * count);
     float *rows = packet_sound.data();
     switch (av_get_packed_sample_fmt((AVSampleFormat)p_heard->format)) {
@@ -25,7 +90,21 @@ void VideoDecoder::_place_sound(const AVFrame *p_heard, const AVFrame *p_mixed, 
         case AV_SAMPLE_FMT_DBL: pcvr_rows<double>(p_heard, tracks, count, 1, 0, rows); break;
         default: return;
     }
+    char layout[160] = {};
+    std::vector<double> field;
+    if (pcvr_field(p_heard->ch_layout, field)) {
+        std::vector<float> ring(size_t(8) * count);
+        for (int out = 0; out < 8; ++out) for (int track = 0; track < tracks; ++track) {
+            const float part = float(field[size_t(out) * tracks + track]);
+            if (part) for (int i = 0; i < count; ++i) ring[size_t(out) * count + i] += rows[size_t(track) * count + i] * part;
+        }
+        packet_sound = std::move(ring);
+        rows = packet_sound.data();
+        tracks = 8;
+        std::snprintf(layout, sizeof(layout), "7.1");
+    } else if (av_channel_layout_describe(&p_heard->ch_layout, layout, sizeof(layout)) < 0) return;
+    if (tracks > 16) return;
     packet_channels.clear();
     for (int track = 0; track < tracks; ++track) packet_channels.push_back(rows + size_t(track) * count);
-    surround.apply(layout, rate, packet_channels.data(), tracks, p_to, count);
+    surround.apply(layout, packet_channels.data(), tracks, count, p_to);
 }

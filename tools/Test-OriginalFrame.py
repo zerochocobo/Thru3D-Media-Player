@@ -13,6 +13,9 @@ OUT = ROOT / 'build/output/screenshot-20261024/host'
 CASES = [('avc-before', 'avc', 1015000, 30), ('avc-after', 'avc', 1023000, 31),
          ('offset', 'offset', 1023000, 31), ('hevc10', 'hevc10', 1023000, 31),
          ('first', 'avc', 0, 0), ('last', 'avc', 1980000, 59)]
+# The nearest key picture alone: the one behind, the one ahead, and the only one there is.
+KEY_CASES = [('key-behind', 'keys', 600000, 15), ('key-ahead', 'keys', 900000, 30),
+             ('key-hevc10', 'hevc10', 1023000, 0), ('key-last', 'keys', 1980000, 45)]
 VIDEO_FIXTURES = [('video.mov', 'copy', 'mov'), ('video.m4v', 'copy', 'mp4'),
                   ('stereo.mk3d', 'copy', 'matroska'), ('video.webm', 'libvpx-vp9', 'webm'),
                   ('video.ts', 'copy', 'mpegts'), ('video.m2ts', 'copy', 'mpegts'),
@@ -31,6 +34,9 @@ def prepare():
         run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x320:rate=30',
              '-t', '2', '-an', '-c:v', codec, '-threads', '2', '-pix_fmt', pix, '-g', '60', '-bf', '3',
              '-colorspace', 'bt709', '-color_range', 'tv', *extra, OUT / (name + '.mp4')])
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x320:rate=30', '-t', '2', '-an', '-c:v', 'libx264',
+         '-threads', '2', '-pix_fmt', 'yuv420p', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0', '-bf', '3',
+         '-colorspace', 'bt709', '-color_range', 'tv', OUT / 'keys.mp4'])
     run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / 'avc.mp4', '-c', 'copy', '-output_ts_offset', '5', OUT / 'offset.mp4'])
     run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / 'avc.mp4', '-c', 'copy', OUT / 'no-cover-avc.mkv'])
     run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / 'hevc10.mp4', '-c', 'copy', OUT / 'no-cover-hevc.mkv'])
@@ -46,7 +52,7 @@ def prepare():
          '-frames:v', '1', '-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le',
          '-x265-params', 'pools=2:frame-threads=1', OUT / 'video-8k.mkv'])
     (OUT / 'invalid.mp4').write_bytes(b'not a video')
-    for name, fixture, _, frame in CASES:
+    for name, fixture, _, frame in CASES + KEY_CASES:
         run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / (fixture + '.mp4'),
              '-vf', f'select=eq(n\\,{frame}),scale=iw:ih:flags=bilinear:in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgba',
              '-frames:v', '1', '-pix_fmt', 'rgba', '-f', 'rawvideo', OUT / (name + '.expected.rgba')])
@@ -55,8 +61,9 @@ def prepare():
 
 def execute():
     reports = []
-    for name, fixture, position, frame in CASES:
-        result = json.loads(run([OUT / 'frame-host', OUT / (fixture + '.mp4'), position, OUT / (name + '.rgba')]).stdout)
+    for name, fixture, position, frame in CASES + KEY_CASES:
+        only = ['keyframe'] if (name, fixture, position, frame) in KEY_CASES else []
+        result = json.loads(run([OUT / 'frame-host', OUT / (fixture + '.mp4'), position, OUT / (name + '.rgba'), *only]).stdout)
         result.update(name=name, requested_us=position, expected_frame=frame)
         reports.append(result)
     for name, fixture, position, extra in [('cancelled', 'avc', 1000000, ['cancel']),
@@ -89,7 +96,7 @@ def execute():
     assert not embedded['decoded'] and embedded['cover_bytes'] == (OUT / 'cover.jpg').stat().st_size, embedded
     print(f'Embedded image selected without video decoding: {embedded}')
     (OUT / 'reports.json').write_text(json.dumps(reports, indent=2))
-    print('Decoded six full-size stills; rejected cancellation, invalid input and out-of-range time')
+    print(f'Decoded {len(CASES + KEY_CASES)} full-size stills; rejected cancellation, invalid input and out-of-range time')
 
 
 def verify():

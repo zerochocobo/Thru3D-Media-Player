@@ -141,6 +141,8 @@ func run() -> void:
 		check(not v._desktop_texture.has_meta("pcvr_mixed_ms"), "delayed stream silent before offset")
 		check(v.set_playback_speed(1.5), "speed")
 		v.toggle_play()
+		# The film goes on by the length of the frame before, which was a long one: count from the next.
+		for i in 3: await process_frame
 		var before := Time.get_ticks_msec()
 		var initial: int = v.control.observed_position_ms
 		check(await until(func(): return v._desktop_texture.has_meta("pcvr_mixed_ms")), "decoder delivered audio to mixer")

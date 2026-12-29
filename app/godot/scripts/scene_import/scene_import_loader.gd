@@ -12,6 +12,8 @@ const GltfViews := preload("res://scripts/scene_import/scene_import_gltf.gd")
 const Data := preload("res://scripts/scene_import/scene_mesh_data.gd")
 const Units := preload("res://scripts/scene_import/scene_import_units.gd")
 const Fit := preload("res://scripts/scene_import/scene_import_fit.gd")
+const Room := preload("res://scripts/scene_import/scene_import_room.gd")
+const Light := preload("res://scripts/scene_import/scene_light.gd")
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const MAX_JSON_BYTES := 64 * 1024 * 1024
@@ -89,17 +91,21 @@ static func _cache_key(path: String, tier: String, options: Dictionary) -> Strin
 	return Cache.key(path, Cache.viewer_tier(tier) if options.get("model_animations", false) else tier)
 
 ## A kept scene read with another unit than the one now known has to be read again, and so does one
-## that was told its unit when it is to be worked out.
+## that was told its unit when it is to be worked out, or that knows nothing of its room when that is wanted.
 static func _as_known(cached: Node3D, options: Dictionary) -> Node3D:
 	if cached == null: return null
 	var info: Dictionary = cached.get_meta(Cache.META, {})
-	if is_equal_approx(float(options.unit), float(info.get("unit", 1.0))) if options.has("unit") else not info.get("unit_told", false): return cached
+	var known: bool = is_equal_approx(float(options.unit), float(info.get("unit", 1.0))) if options.has("unit") else not info.get("unit_told", false)
+	if known and (info.has("room") or not options.get("room", false)):
+		Light.apply(cached)
+		return cached
 	cached.free()
 	return null
 
 ## Returns {root, info, cached} or {error}. `info` is also stored on the root as metadata.
 ## Options: limits, cache_dir, use_cache, cull, model_animations (preserve GLB rig and morph tracks),
-## unit (what one unit of the file is in metres, when that is known and not to be worked out).
+## unit (what one unit of the file is in metres, when that is known and not to be worked out),
+## entry (where the viewer enters instead of the spot found here), room (a kept scene has to know its room).
 func load_scene(path: String, tier: String, options: Dictionary = {}) -> Dictionary:
 	if Library.is_gaussian(path):
 		_report("Reading model")
@@ -135,18 +141,29 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 		if _over(stats, bearable):
 			actions.meshes_culled += _cull(root, stand, bearable)
 			stats = Audit.audit(root)
+	var room := {}
+	if options.get("cull", true):
+		var core := Layout.core_of(Audit.drawables(root), stats.bounds)
+		var entry: Vector3 = options.get("entry", Vector3.INF)
+		room = Room.solid(root, entry if core.grow(Layout.CORE_MARGIN).has_point(entry) else (layout.spawn as Transform3D).origin, core)
+	var light := {}
+	if source.get("lightless", false) and options.get("cull", true) and layout.source != "outside":
+		_report("Lighting scene")
+		light = Light.light(root, layout, Layout.core_of(Audit.drawables(root), stats.bounds), limits.light, cache_dir.path_join("work"), Unity.unpacker_executable)
+	Light.release(root)
 	Data.release(root)
 	var over: Array[String] = []
 	for name in ["triangles", "batches", "texture_bytes"]:
 		if int(stats[name]) > int(limits[name]): over.append(name)
 	var info := {"version": Cache.VERSION, "tier": tier, "name": path.get_file(), "stats": stats,
 		"layout": layout, "actions": actions, "over_budget": over, "source": "unity" if unity else "fbx" if _fbx(path) else "gltf",
-		"sky": source.get("sky"), "warnings": source.get("warnings", []), "unit": source.get("unit", 1.0), "unit_told": options.has("unit")}
+		"sky": source.get("sky"), "warnings": source.get("warnings", []), "unit": source.get("unit", 1.0), "unit_told": options.has("unit"), "room": room, "light": light}
 	root.set_meta(Cache.META, info)
 	if use_cache:
 		_report("Saving scene")
 		Cache.store(entry_key, root, {"name": info.name, "tier": tier, "triangles": stats.triangles,
 			"batches": stats.batches, "texture_bytes": stats.texture_bytes, "over_budget": over}, cache_dir)
+	Light.apply(root)
 	return {"root": root, "info": info, "cached": false}
 
 static func _fbx(path: String) -> bool:
@@ -175,6 +192,7 @@ func _read_model(path: String, limits: Dictionary, options: Dictionary = {}) -> 
 		unit = Units.guess(root, Audit.drawables(root))
 	root = Units.apply(root, unit)
 	var actions := {"lights_removed": _strip(root, int(limits.lights), fbx, model_animations), "meshes_culled": 0}
+	var lightless := false
 	var items := Audit.drawables(root)
 	# The player's own drawings carry their looks in named plain materials (see doodle_effects.gd).
 	var drawing := not fbx and str(Surface._dictionary(state.json, "asset").get("generator", "")).begins_with("Thru3D Drawing")
@@ -187,11 +205,14 @@ func _read_model(path: String, limits: Dictionary, options: Dictionary = {}) -> 
 		for lamp in lamps if baked else ([] as Array[Node]):
 			_detach(lamp)
 			actions.lights_removed += 1
+		# Neither painted on nor put in by its maker: the light has to be worked out.
+		lightless = not baked and lamps.is_empty() and options.get("cull", true) and limits.has("light") and Light.available(Unity.unpacker_executable)
+		if lightless: Light.note(items, Surface.RECIPE)
 	_report("Processing textures")
 	actions.merge(_fit_textures(items, limits))
 	actions.textures_compressed = _compress_textures(items)
 	if not drawing: actions.surfaces = Surface.finish(items, not fbx)
-	return {"root": root, "actions": actions, "unit": unit}
+	return {"root": root, "actions": actions, "unit": unit, "lightless": lightless}
 
 ## Metal and roughness the engine's FBX reader leaves out, by material name.
 static func _take_notes(state: GLTFState, notes: Dictionary) -> void:

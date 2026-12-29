@@ -33,6 +33,7 @@
 #include "layer_layout.h"
 #include "pip_feather_shader.h"
 #include "layer_extensions.h"
+#include "fisheye_lens_glsl.h"
 #include "pico_camera.h"
 #include "pip_shader_sources.h"
 #include "draw_strips.h"
@@ -202,7 +203,9 @@ GLuint masked_copy_program() {
  * A frame between two masks shows them mixed by blend (0: the first alone), each through its own window.
  * With motion_on the two were made through one window and motion (two bytes a quarter-size pixel, quarter
  * model pixels around 128: where the later mask's picture was in the earlier one's) moves each along its
- * share first (native/rvm/mask_motion_jni.cpp). */
+ * share first (native/rvm/mask_motion_jni.cpp).
+ * With lens_on the model saw a lens frame while the video layer shows it unrolled (layer_copy.cpp's
+ * blitLens): the mask is unrolled the same way, nothing outside the lens. */
 GLuint mask_program = 0;
 GLuint mask_motion_texture = 0;
 GLuint mask_draw_program() {
@@ -215,7 +218,9 @@ GLuint mask_draw_program() {
         "uniform sampler2D next_mask; uniform vec4 next_rect; uniform float blend;\n"
         "uniform sampler2D motion; uniform float motion_on;\n"
         "uniform vec2 edge; // the player's edge feather/shrink: mask values remapped from [edge.x, edge.y] to [0, 1]\n"
+        "uniform int lens_on; uniform vec2 span; uniform vec2 source_size; uniform float fov; uniform int half_eyes;\n"
         "out vec4 result;\n"
+        FISHEYE_LENS_GLSL
         "float cutout(sampler2D source, vec4 window, vec2 local, float eye, float share) {\n"
         "  vec2 model_p = window.xy + local * window.zw;\n"
         "  if (any(lessThan(model_p, vec2(0.0))) || any(greaterThan(model_p, vec2(1.0)))) return 0.0;\n"
@@ -233,6 +238,10 @@ GLuint mask_draw_program() {
         "  float eye = 0.0; vec2 local = uv;\n"
         "  if (frame_layout == 1) { eye = step(0.5, uv.x); local.x = uv.x * 2.0 - eye; }\n"
         "  else if (frame_layout == 2) { eye = step(0.5, uv.y); local.y = uv.y * 2.0 - eye; }\n"
+        "  if (lens_on == 1) {\n"
+        "    vec2 p; if (!lens_point((local.x - 0.5) * span.x, (0.5 - local.y) * span.y, eye, p)) { result = vec4(0.0); return; }\n"
+        "    local = frame_layout == 1 ? vec2(p.x * 2.0 - eye, p.y) : frame_layout == 2 ? vec2(p.x, p.y * 2.0 - eye) : p;\n"
+        "  }\n"
         "  float m = cutout(mask, rect, local, eye, blend);\n"
         "  if (blend > 0.0) m = mix(m, cutout(next_mask, next_rect, local, eye, blend - 1.0), blend);\n"
         "  result = vec4(0.0, 0.0, 0.0, m);\n"
@@ -1300,17 +1309,6 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_pipMainSamples(JNIEnv* env,
  * its place in the frame (layout 0 mono, 1 side by side, 2 top-bottom); one view spans span.x radians
  * across and span.y high. Same lens mapping as video_coordinates.gdshaderinc (equidistant, padded
  * circle, or the whole eye rectangle for half-width stereo); outside the lens is black. */
-/** Frame point p of the direction (longitude, latitude) as source eye [eye] sees it. */
-const char* const kFisheyeLens =
-        "  vec3 d = vec3(cos(latitude) * sin(longitude), sin(latitude), -cos(latitude) * cos(longitude));\n"
-        "  float radial = acos(clamp(-d.z, -1.0, 1.0)) / radians(fov * 0.5);\n"
-        "  if (radial > 1.0) { result = vec4(0.0, 0.0, 0.0, 1.0); return; }\n"
-        "  float transverse = length(d.xy);\n"
-        "  vec2 axis = transverse > 0.000001 ? vec2(d.x, -d.y) / transverse : vec2(0.0);\n"
-        "  vec2 eye_size = vec2(source_size.x * (frame_layout == 1 ? 0.5 : 1.0), source_size.y * (frame_layout == 2 ? 0.5 : 1.0));\n"
-        "  vec2 p = half_eyes == 1 ? vec2(0.5) + 0.5 * radial * axis : vec2(0.5) + 0.5 * radial * axis * min(eye_size.x, eye_size.y) / eye_size;\n"
-        "  p = clamp(p, vec2(0.5) / eye_size, vec2(1.0) - vec2(0.5) / eye_size);\n"
-        "  if (frame_layout == 1) { p.x = (p.x + eye) * 0.5; } else if (frame_layout == 2) { p.y = (p.y + eye) * 0.5; }\n";
 GLuint fisheye_programs[2] = {0, 0};
 GLuint fisheye_sampler = 0;
 /** Picture quality mode with denoising or super resolution: the remap goes to this texture first, and
@@ -1358,6 +1356,7 @@ GLuint fisheye_program(bool external) {
         // full size in pixels, alpha_edge the player's feather/shrink remap ((0, 1): unchanged).
         "uniform int packed; uniform vec2 packed_size; uniform vec2 alpha_edge;\n"
         "out vec4 result;\n"
+        FISHEYE_LENS_GLSL
         GRADE_GLSL
         RCAS_GLSL
         "vec3 to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n"
@@ -1394,7 +1393,8 @@ GLuint fisheye_program(bool external) {
         "}\n"
         "void lens(float longitude, float latitude, float eye, out vec3 colour, out float alpha) {\n"
         // Outside the lens: black, and transparent when cut out by the source's mask.
-        "  vec4 result; colour = vec3(0.0); alpha = packed == 1 ? 0.0 : 1.0;\n" + kFisheyeLens +
+        "  vec2 p; colour = vec3(0.0); alpha = packed == 1 ? 0.0 : 1.0;\n"
+        "  if (!lens_point(longitude, latitude, eye, p)) return;\n"
         // The mask first: most of a cut-out picture is transparent and needs no colour read.
         "  if (packed == 1) {\n"
         "    if (reserved_color(p)) return;\n"
@@ -1433,7 +1433,7 @@ GLuint fisheye_program(bool external) {
 }
 
 /** Draws the fisheye frame [texture] (GL_TEXTURE_2D, or the decoder's external image) remapped into the
- * whole acquired image of [slot]. params: layout, half_eyes, fov degrees, span x, span y (radians),
+ * whole acquired image of [slot]. params: layout, half_eyes (2: a VR180 frame, taken as it is), fov degrees, span x, span y (radians),
  * source width, source height, UV scale x, UV scale y; optionally then native passthrough: 1 to cut the
  * picture out by the source's six-block mask, the mask's width and height, and the edge remap's low and high
  * (the picture then carries premultiplied alpha, transparent outside the lens).
@@ -1593,11 +1593,13 @@ GLuint lens_probe_program(bool external) {
         "uniform vec2 target; uniform vec2 source_size; uniform vec2 gaze; uniform vec2 reach; uniform vec2 uv_scale;\n"
         "uniform float fov; uniform int frame_layout; uniform int half_eyes; uniform int swap_eyes;\n"
         "out vec4 result;\n"
+        FISHEYE_LENS_GLSL
         "void main() {\n"
         "  vec2 uv = gl_FragCoord.xy / target; // row 0 is the top; the shown left eye fills the left half\n"
         "  float shown = step(0.5, uv.x); vec2 local = vec2(uv.x * 2.0 - shown, uv.y);\n"
         "  float eye = swap_eyes == 1 ? 1.0 - shown : shown;\n"
-        "  float longitude = gaze.x + (local.x - 0.5) * 2.0 * reach.x; float latitude = gaze.y + (0.5 - local.y) * 2.0 * reach.y;\n" + kFisheyeLens +
+        "  float longitude = gaze.x + (local.x - 0.5) * 2.0 * reach.x; float latitude = gaze.y + (0.5 - local.y) * 2.0 * reach.y;\n"
+        "  vec2 p; if (!lens_point(longitude, latitude, eye, p)) { result = vec4(0.0, 0.0, 0.0, 1.0); return; }\n"
         "  result = vec4(vec3(dot(texture(source, p * uv_scale).rgb, vec3(0.299, 0.587, 0.114))), 1.0);\n"
         "}\n";
     const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment.c_str());
@@ -2251,11 +2253,14 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_destroyEnhancer(JNIEnv*, jc
  * to model UV (the pair's model_content_rect). next_mask (0: none) is the following mask with its own
  * next_rect; blend in (0, 1] mixes it in for a frame between the two. motion (null: none; a direct buffer of
  * 2 x motion_width by motion_height two-byte pixels, RvmNative.maskMotionField) moves the two masks along
- * the motion between their pictures before they mix; motion_id names its content (uploaded when it changes). */
+ * the motion between their pictures before they mix; motion_id names its content (uploaded when it changes).
+ * lens (null: none) unrolls the mask as the video's own frame: half_eyes, fov degrees, span x, span y
+ * (radians), source width, source height. */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclass, jint slot, jint mask, jfloatArray rect,
         jint frame_layout, jint model_width, jint model_height, jfloat edge_low, jfloat edge_high,
-        jint next_mask, jfloatArray next_rect, jfloat blend, jobject motion, jint motion_width, jint motion_height, jlong motion_id) {
+        jint next_mask, jfloatArray next_rect, jfloat blend, jobject motion, jint motion_width, jint motion_height, jlong motion_id,
+        jfloatArray lens) {
     std::lock_guard<std::mutex> lock(mutex);
     static jlong motion_uploaded = 0; // mutex: motion_id of the field in mask_motion_texture
     Picture* target = picture(slot);
@@ -2263,6 +2268,9 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclas
         || !glIsTexture(static_cast<GLuint>(mask))) return JNI_FALSE;
     std::array<float, 4> window{}; env->GetFloatArrayRegion(rect, 0, 4, window.data());
     for (float value : window) if (!std::isfinite(value)) return JNI_FALSE;
+    float unrolled[6] = {0.0f, 180.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    const bool through_lens = lens && env->GetArrayLength(lens) >= 6;
+    if (through_lens) env->GetFloatArrayRegion(lens, 0, 6, unrolled);
     // A second mask that cannot be used leaves the first alone: never a failed draw.
     std::array<float, 4> next_window = window;
     bool mixed = next_mask > 0 && next_rect && env->GetArrayLength(next_rect) == 4 && std::isfinite(blend) && blend > 0.0f
@@ -2320,6 +2328,11 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclas
             glUniform1i(glGetUniformLocation(program, "motion"), 2);
             glUniform1f(glGetUniformLocation(program, "motion_on"), field ? 1.0f : 0.0f);
             glUniform1i(glGetUniformLocation(program, "frame_layout"), frame_layout);
+            glUniform1i(glGetUniformLocation(program, "lens_on"), through_lens ? 1 : 0);
+            glUniform1i(glGetUniformLocation(program, "half_eyes"), static_cast<int>(unrolled[0]));
+            glUniform1f(glGetUniformLocation(program, "fov"), unrolled[1]);
+            glUniform2f(glGetUniformLocation(program, "span"), unrolled[2], unrolled[3]);
+            glUniform2f(glGetUniformLocation(program, "source_size"), unrolled[4], unrolled[5]);
             glUniform2f(glGetUniformLocation(program, "model_size"), static_cast<float>(model_width), static_cast<float>(model_height));
             glUniform2f(glGetUniformLocation(program, "target"), static_cast<float>(p.width), static_cast<float>(p.height));
             glUniform2f(glGetUniformLocation(program, "edge"), std::isfinite(edge_low) ? edge_low : 0.0f, std::isfinite(edge_high) ? edge_high : 1.0f);

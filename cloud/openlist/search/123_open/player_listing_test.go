@@ -2,9 +2,11 @@ package _123_open
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -84,7 +86,7 @@ func TestPlayer123CursorPages(t *testing.T) {
 			t.Error("invalid size accepted")
 		}
 	}
-	if _, _, _, err := d.PlayerPage(context.Background(), root, "", "name_asc"); err == nil {
+	if _, _, _, err := d.PlayerPage(context.Background(), root, "", "modified_asc"); err == nil {
 		t.Error("unsupported sort accepted")
 	}
 	before := calls
@@ -162,5 +164,53 @@ func TestPlayer123HungRequestDoesNotHoldTheNextAccountsQuota(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("slow request did not return")
+	}
+}
+
+// 123 hands files out by ID, so in the order of the upload: here 201 down to 1.
+func TestPlayer123NamesComeInNumberOrder(t *testing.T) {
+	originalClient, old := base.RestyClient, FileList
+	base.RestyClient = resty.New()
+	defer func() { base.RestyClient, FileList = originalClient, old }()
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		last, _ := strconv.Atoi(r.URL.Query().Get("lastFileId"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		rows := []map[string]any{}
+		for id := last + 1; id <= min(last+limit, 201); id++ {
+			rows = append(rows, map[string]any{"fileId": id, "filename": fmt.Sprintf("%d.mp4", 202-id)})
+		}
+		next := last + limit
+		if next >= 201 {
+			next = -1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"lastFileId": next, "fileList": rows}})
+	}))
+	defer server.Close()
+	FileList = InitApiInfo(server.URL, 0)
+	d := &Open123{Addition: Addition{AccessToken: "fixture"}, tm: &tokenManager{expiredAt: time.Now().Add(time.Hour)}}
+	dir := &model.Object{ID: "9", IsFolder: true}
+	for _, size := range []int{48, 100} {
+		var names []string
+		for cursor := ""; ; {
+			rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, "name_asc", size)
+			if err != nil {
+				t.Fatal(size, cursor, err)
+			}
+			for _, row := range rows {
+				names = append(names, row.GetName())
+			}
+			if cursor = next; cursor == "" {
+				break
+			}
+		}
+		if len(names) != 201 || names[0] != "1.mp4" || names[1] != "2.mp4" || names[9] != "10.mp4" || names[200] != "201.mp4" {
+			t.Fatal(size, len(names), names[:min(len(names), 12)])
+		}
+	}
+	if asked != 3 {
+		t.Fatal("the list and the play queue should share one reading", asked)
 	}
 }

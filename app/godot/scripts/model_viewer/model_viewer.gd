@@ -27,6 +27,7 @@ const ModelPose := preload("res://scripts/model_viewer/model_pose.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const SplatPoints := preload("res://scripts/model_viewer/splat_points.gd")
 ## What a model is shown at, by the size button's name.
 const SCALES := {"10x": 10.0, "real": 1.0, "10": 0.1, "100": 0.01}
 ## Actual size is chosen on opening for models between these lengths (longest side, metres).
@@ -65,6 +66,9 @@ var space: Node3D = Space.new()
 var bar: Node3D = Bar.new()
 var animation := ModelAnimation.new()
 var joints := ModelPose.new()
+var splat_points := SplatPoints.new()
+## Put back to fewer splats for being too slow, and the menu has not said so yet.
+var _tell_lowered := false
 var _pose_name := ""
 var _entry_pose_name := ""
 var _entry_playing := false
@@ -121,6 +125,7 @@ var _studio_clay: ShaderMaterial
 
 func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	app = owner
+	splat_points.app = owner
 	library = props_library
 	decor = decorating
 	props.name = "ViewerProps"
@@ -194,6 +199,8 @@ func _show(row: Dictionary) -> void:
 	_photo_saved = false
 	_pose_name = ""
 	bar.cancel_pose_name()
+	splat_points.stop()
+	_tell_lowered = false
 	_loading = false
 	_gaussian_token += 1
 	_gaussian_request.clear()
@@ -219,6 +226,7 @@ func _show(row: Dictionary) -> void:
 		_photo_raster = GaussianRaster.new()
 		var display: Dictionary = model.get("display", model)
 		_photo_raster.prepare_viewer(display, _head)
+		_open_points(_photo_raster, int(display.get("resident", model.points.size())))
 		# GLES readback on Space Pro clamps signed float positions to [0,1]
 		# and rounds the small covariances to zero. Keep the original CPU image
 		# until close or navigation. The worker holds its own reference on save.
@@ -299,6 +307,7 @@ func _poll_gaussian() -> void:
 			else:
 				var visual := GaussianRaster.new()
 				visual.prepare_viewer(result, _head)
+				_open_points(visual, int(result.get("resident", 0)))
 				props.show_gaussian(visual, result.bounds, _head(), current, result)
 	if _gaussian_request.is_empty():
 		return
@@ -314,6 +323,11 @@ func _poll_gaussian() -> void:
 		_gaussian_thread = null
 		props.error = "Could not read Gaussian splats"
 		_props_changed()
+
+func _open_points(visual: MultiMeshInstance3D, available: int) -> void:
+	var points := splat_points.open(visual, available, tier())
+	if points > 0:
+		Log.record("model_viewer", {"stage": "splat_points", "opened": points, "kept": splat_points.kept(), "resident": available})
 
 func _exit_tree() -> void:
 	if _photo_save: _photo_save.wait_to_finish()
@@ -579,7 +593,11 @@ func command(operation: String, value: Variant) -> void:
 		"gaussian_quality", "gaussian_preview":
 			if not entry.has("gaussian") or not value is Dictionary or value.get("source_uri") != current: return
 			entry.gaussian.set_viewer_limit(int(value.value))
-			if operation == "gaussian_preview": return
+			_tell_lowered = false
+			if operation == "gaussian_preview":
+				splat_points.stop()
+				return
+			splat_points.keep(entry.gaussian, int(value.value), int(entry.resident))
 			_count_at = 0
 		"gaussian_place", "gaussian_enter":
 			_use_gaussian(operation == "gaussian_enter")
@@ -956,6 +974,7 @@ func _process(delta: float) -> void:
 	space.show_floor(shown_floor, floor_y())
 	space.measure(node, Vector3.ZERO, entry.extent, eye, {"box": box, "person": person, "floor": shown_floor}, floor_y())
 	joints.update_view(eye)
+	if entry.has("gaussian"): _watch_points(entry)
 	if entry.has("gaussian") and Time.get_ticks_msec() >= _count_at:
 		_count_at = Time.get_ticks_msec() + 750
 		_shown_count = int(entry.gaussian.drawn_count())
@@ -966,7 +985,21 @@ func _process(delta: float) -> void:
 		if _bar_signature() != _signature: _refresh()
 		elif entry.has("gaussian"):
 			bar.update_gaussian_measurements(scale_now, _drawn_count(entry), _viewer_fps(), entry.gaussian.point_limit())
+		if _tell_lowered and bar.view == "bar":
+			_tell_lowered = false
+			bar.tell_lowered()
 		bar.update_animation_clock(animation.position())
+
+func _watch_points(entry: Dictionary) -> void:
+	if app != null and app.has_method("_input_focused") and not app._input_focused():
+		splat_points.pause()
+		return
+	var before: int = entry.gaussian.point_limit()
+	if not splat_points.lowered(Time.get_ticks_usec()): return
+	Log.record("model_viewer", {"stage": "splat_lowered", "from": before, "to": entry.gaussian.point_limit(), "fps": _viewer_fps()})
+	_count_at = 0
+	_tell_lowered = true
+	_refresh()
 
 var _signature := ""
 var _count_at := 0

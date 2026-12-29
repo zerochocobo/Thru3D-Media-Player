@@ -2,6 +2,8 @@
 
 No model weights are stored in this Git repository. `models/manifest/runtime-assets.json` records the exact runtime MNN files, their sizes, SHA256 and conversion manifests. Model licenses remain in `models/licenses`.
 
+The default video and web model is Thru3D depth. ZipDepth remains selectable. Still images use independent models. Supply both Thru3D graphs separately. See the [model notices](../third_party/player-licenses/thru3d-depth.txt) and the checked metadata in `models/manifest/`.
+
 ## Version-matched assets
 
 Normal playback expects:
@@ -11,6 +13,8 @@ external-model-assets/
   rvm-mnn/rvm_lite.mnn  lightweight portrait model, P320
   rvm-mnn/rvm_lite256.mnn  lightweight portrait model, A256
   rvm-mnn/rvm.mnn       modified/distilled RVM, RGBA uint8-range input
+  depth-mnn/thru3d_depth.mnn   default video and web graph for GPU inference, 384×224 input
+  depth-mnn/thru3d_depth_cpu.mnn   default CPU graph, 320×192 input
   depth-mnn/depth_compat.mnn   ZipDepth video graph for GPU inference, 384×224 input
   depth-mnn/depth_cpu.mnn   the same network for CPU inference, 320×192 input
   depth-mnn/photo_depth.mnn   Independent still-photo Depth Anything V2 Small, 518×518 input

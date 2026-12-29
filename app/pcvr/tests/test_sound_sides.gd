@@ -5,7 +5,7 @@ const LEFT := [500,1300,1700]
 const RIGHT := [700,1500,1900]
 const MIDDLE := 900
 const TONES := {"stereo":[500,700],"51":[500,700,900,1300,1500],"71":[500,700,900,1300,1500,1700,1900],
-	"ac3":[500,700,900,1300,1500],"40":[500,700,900,1300],"change":[500,700,900,1300,1500],"less":[500],"around":[500,700]}
+	"ac3":[500,700,900,1300,1500],"40":[500,700,900,1300],"change":[500,700,900,1300,1500],"less":[500],"around":[500,700],"declared":[500,700],"441":[500,700,900,1300,1500]}
 var failed := false
 var checks := 0
 
@@ -44,7 +44,7 @@ func _run() -> void:
 		player.bus = "Sides"
 		root.add_child(player)
 		var stream := ClassDB.instantiate("VideoStreamFFmpeg") as VideoStream
-		stream.file = folder.path_join("pcvr-sides-%s.mkv" % name)
+		stream.file = folder.path_join("pcvr-sides-%s.%s" % [name,"mp4" if name=="declared" else "mkv"])
 		_check(FileAccess.file_exists(stream.file),"Missing clip "+name)
 		player.stream = stream
 		player.play()

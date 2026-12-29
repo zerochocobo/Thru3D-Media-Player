@@ -235,6 +235,12 @@ func _saved_seat_id() -> String:
 		return saved_seat.left(1) + "23"
 	return saved_seat
 
+## Where the eyes are in the viewer's seat, or in the one left last to walk about. Known while the hall loads.
+func seat_eye() -> Vector3:
+	for seat in _manifest.get("seats", []):
+		if seat.id == saved_seat: return _vector(seat.eye_position)
+	return Vector3.INF
+
 func _restore_saved_seat() -> void:
 	if _movement and not saved_seat.is_empty() and _movement.select_seat(_saved_seat_id()):
 		saved_seat = str(_movement.selected_seat)

@@ -1,4 +1,4 @@
-// Video 2D->3D and portrait depth: ZipDepth base on MNN OpenCL. Still photos use DA2 Small, with a
+// Video 2D->3D and portrait depth: the project's own model or ZipDepth base on MNN OpenCL. Still photos use DA2 Small, with a
 // 512x512 ZipDepth graph for the fast first map (and the fast-only photo setting).
 // The render bridge stages the
 // frame as float32 CHW RGB in [0, 1]; the model returns relative inverse depth (larger = nearer).
@@ -47,6 +47,9 @@ constexpr const char* kCompatibleModelAsset = "depth-mnn/depth_compat.mnn";
 constexpr const char* kPhotoModelAsset = "depth-mnn/photo_depth.mnn";
 // Convolutional, so one graph serves OpenCL and Vulkan (prepare_zipdepth_mnn.py --photo).
 constexpr const char* kCpuModelAsset = "depth-mnn/depth_cpu.mnn"; // 320x192, for CPU sessions
+// The project's own video model (VideoDepthProfiles.kt), with the same picture and map sizes as the two above.
+constexpr const char* kOwnModelAsset = "depth-mnn/thru3d_depth.mnn"; // 384x224, for GPU sessions
+constexpr const char* kOwnCpuModelAsset = "depth-mnn/thru3d_depth_cpu.mnn"; // 320x192, for CPU sessions
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
 // 360 panoramas: DA360 Small, a whole 2:1 picture at 1036x518, 8-bit weights (prepare_pano_depth_mnn.py).
 // A download, not in the package (PanoramaModel.kt): one graph for OpenCL headsets and one for Vulkan ones
@@ -82,7 +85,8 @@ std::string text(JNIEnv* env, jstring value) {
 
 std::string video_asset(JNIEnv* env, jstring value) {
     auto path = text(env, value);
-    require(path == kCompatibleModelAsset || path == kCpuModelAsset, "Unknown video depth profile");
+    require(path == kOwnModelAsset || path == kOwnCpuModelAsset || path == kCompatibleModelAsset || path == kCpuModelAsset,
+            "Unknown video depth profile");
     return path;
 }
 
@@ -191,6 +195,7 @@ struct Depth final {
     bool vit = false; // DA2 photo graph; the fast photo graph is ZipDepth
     int mode = 0;
     int cpu = 0; // threads of a CPU session (cpu_threads); 0: the GPU
+    bool own = false; // the project's own video model, for the diagnostics
 
     Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false, int threads = 0)
         : photo(for_photo), vit(for_vit) {
@@ -407,10 +412,12 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_cachePathAsset(JNIEnv* env, jcla
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass, jobject assets, jstring directory, jstring modelAsset, jint threads) {
     try {
-        const auto model = open_model(env, assets, video_asset(env, modelAsset).c_str());
+        const auto path = video_asset(env, modelAsset);
+        const auto model = open_model(env, assets, path.c_str());
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
         auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory)), false, false, threads);
+        depth->own = path == kOwnModelAsset || path == kOwnCpuModelAsset;
         std::lock_guard<std::mutex> guard(registry_mutex);
         const jlong handle = next_handle++;
         registry.emplace_back(handle, std::move(depth));
@@ -458,7 +465,7 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_describe(JNIEnv* env, jclass, jl
         const auto depth = find(handle);
         std::ostringstream json;
         json << "{\"width\":" << depth->width << ",\"height\":" << depth->height << ",\"gpu_mode\":" << depth->mode << ",\"priority\":" << depth_priority(depth->photo) << ",\"prepare_ms\":" << depth->prepare_ms
-             << ",\"model\":\"" << (depth->vit ? "DA2 Small" : "ZipDepth base") << "\",\"precision\":\"" << (quest::mnn_uses_vulkan() ? "fp32" : "fp16") << "\""
+             << ",\"model\":\"" << (depth->vit ? "DA2 Small" : depth->own ? "Thru3D" : "ZipDepth base") << "\",\"precision\":\"" << (quest::mnn_uses_vulkan() ? "fp32" : "fp16") << "\""
              << ",\"backend\":\"" << (depth->cpu > 0 ? "MNN_CPU" : quest::mnn_uses_vulkan() ? "MNN_Vulkan" : "MNN_OpenCL") << "\",\"cpu_threads\":" << depth->cpu
              << ",\"gpu_ops\":" << depth->gpu_ops << ",\"cpu_fallback_ops\":" << depth->host_ops.size() << '}';
         return env->NewStringUTF(json.str().c_str());

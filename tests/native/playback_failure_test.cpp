@@ -51,6 +51,13 @@ int main() {
            playback_exception_failure(kSpatialEyesUnknown).stage == "decoding");
     assert(source_dimensions_supported(7680, 4320) && source_dimensions_supported(8192, 4320) && source_dimensions_supported(5760, 5760));
     assert(!source_dimensions_supported(7680, 7680) && !source_dimensions_supported(8200, 100) && !source_dimensions_supported(0, 1080));
+    // Space Pro's HEVC (GF7AJMCB, VRTTERYJ, EQPH2QNW); wider than 8192 stays refused there too.
+    assert(source_dimensions_supported(7680, 5760, true) && source_dimensions_supported(7680, 7680, true) && source_dimensions_supported(8192, 8192, true));
+    assert(!source_dimensions_supported(12288, 6144, true) && !source_dimensions_supported(8192, 8208, true) && !source_dimensions_supported(0, 1080, true));
+    assert(tall_hevc_device("Pico", "Pico", "swan") && tall_hevc_device("PICO", "", "Swan"));
+    // Quest 3, PICO 4 Ultra and PICO 4 keep the limit, whatever their decoders say of themselves.
+    assert(!tall_hevc_device("Oculus", "oculus", "eureka") && !tall_hevc_device("Pico", "Pico", "sparrow") &&
+           !tall_hevc_device("Pico", "Pico", "PICOA8110") && !tall_hevc_device("other", "other", "swan"));
     for (const char* change : {kSourceSizeChanged, kSourceRotationChanged, kSourceFrameFormatChanged})
         assert(source_format_changed(change) && playback_exception_failure(change).reason == "source_format_changed");
     assert(!source_format_changed("MPV immutable color render: something happened"));

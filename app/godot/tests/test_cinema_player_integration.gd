@@ -390,6 +390,8 @@ func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	var tracked: Transform3D = main.xr_camera.transform
 	main._show_player_menu()
 	main._on_menu_action("recenter")
+	var seat_sound: String = main.SceneSound.scene("cinema", "grand_cinema", seat_eye)
+	check(seat_sound != "grand_cinema" and main.video.film_sound.scene == seat_sound, "The hall sounds as it does from the chosen seat", main.video.film_sound.scene)
 	# Seated, recentring puts the eye back on the seat: headset off and on may have moved the head anywhere.
 	check(main.xr_camera.global_position.is_equal_approx(seat_eye) and main.cinema_environment.snapshot().seat == "N10",
 		"Player recenter returns to the chosen seat's eye position")
@@ -412,6 +414,7 @@ func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	check(saved.get_value("appearance", "cinema_seat", "") == "N10", "Last seated position is saved globally to disk")
 	_close_menus(); main._cinema_request_interaction("move")
 	check(main.settings.get_value("appearance", "cinema_seat", "") == "N10", "Roaming never erases the last seated location")
+	check(main.video.film_sound.scene == seat_sound, "Walking about keeps the sound of the last seat", main.video.film_sound.scene)
 	main.background.select("dark"); main._update_background()
 	main.background.select("cinema"); main._update_background()
 	check(main.cinema_environment.snapshot().seat == "N10", "Re-entering cinema keeps the saved seat")
@@ -438,6 +441,7 @@ func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	var default_eye := Vector3(float(default_seat.eye_position[0]), float(default_seat.eye_position[1]), float(default_seat.eye_position[2]))
 	check(main.xr_camera.global_position.is_equal_approx(default_eye), "Global Return to start restores the default seat's full position and height")
 	check(main.settings.get_value("appearance", "cinema_seat", "") == "I12", "Explicit Return to start updates the remembered seat")
+	check(main.video.film_sound.scene == "grand_cinema", "The default seat is the hall as it always sounded", main.video.film_sound.scene)
 	_seat_map(default_eye, tracked, world_screen)
 	_close_menus(); main._cinema_request_interaction("move"); _neutral()
 	eye = main.xr_camera.global_position

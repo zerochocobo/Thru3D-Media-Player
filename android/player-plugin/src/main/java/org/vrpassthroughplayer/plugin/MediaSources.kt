@@ -370,6 +370,7 @@ internal class MediaSources(
                             if (from != null && to != null) runCatching { localLibrary.fileChanged(from, to) }
                         }
                     }
+                    uri.startsWith("content://") -> local.renameFile(request, prepare)
                     uri.startsWith("smb://") -> smb.renameFile(request, prepare)
                     uri.startsWith("cloud://") -> {
                         CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -392,7 +393,7 @@ internal class MediaSources(
             val result = try {
                 request = JSONObject(json)
                 val uri = request.getString("uri")
-                require(uri.startsWith("file://") || uri.startsWith("smb://") || uri.startsWith("cloud://"))
+                require(uri.startsWith("file://") || uri.startsWith("content://") || uri.startsWith("smb://") || uri.startsWith("cloud://"))
                 if (!inspect) check(fileManagementEnabled) { "File management is off" }
                 if (!inspect && !prepare) { beforeMutation(uri); check(fileManagementEnabled) { "File management is off" } }
                 // CloudDeletion handles uncertainty after its single write; exceptions here precede it.
@@ -401,6 +402,7 @@ internal class MediaSources(
                     uri.startsWith("file://") -> local.deleteFile(request, inspect, prepare).also { done ->
                         if (done.optBoolean("deleted")) Uri.parse(uri).path?.let { runCatching { localLibrary.fileChanged(it, null, request.optBoolean("folder")) } }
                     }
+                    uri.startsWith("content://") -> local.deleteFile(request, inspect, prepare)
                     uri.startsWith("smb://") -> smb.deleteFile(request, inspect, prepare)
                     else -> {
                         CloudLibrary.start(context() ?: error("Activity unavailable"))

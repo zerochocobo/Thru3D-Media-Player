@@ -1,5 +1,6 @@
-"""Build the production surround filter, run its unit test, then measure every speaker of the ring in each ear with FFmpeg."""
+"""Build the player's surround sound, run its unit tests, then measure every speaker of the ring in each ear."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -14,36 +15,32 @@ ROOMS = {"5.1": [LEFT, RIGHT, BOTH, SILENT, LEFT, RIGHT], "5.1(side)": [LEFT, RI
          "7.1": [LEFT, RIGHT, BOTH, SILENT, LEFT, RIGHT, LEFT, RIGHT]}
 
 
-def build(compiler, output):
-    program = output / ("surround.exe" if os.name == "nt" else "surround")
-    source = ROOT / "tests/native/test_headphone_surround.cpp"
+def build(compiler, output, name="headphone_surround"):
+    program = output / (name + (".exe" if os.name == "nt" else ""))
+    source = ROOT / f"tests/native/test_{name}.cpp"
     if Path(compiler).stem.lower() == "cl":
-        command = [compiler, "-nologo", "-std:c++17", "-EHsc", "-O1", "-utf-8", "-D_CRT_SECURE_NO_WARNINGS", str(source), f"-Fe:{program}", f"-Fo:{output}\\"]
+        command = [compiler, "-nologo", "-std:c++17", "-EHsc", "-O2", "-utf-8", "-D_CRT_SECURE_NO_WARNINGS", str(source), f"-Fe:{program}", f"-Fo:{output}\\"]
     else:
-        command = [compiler, "-std=c++17", "-O1", str(source), "-o", str(program)]
+        command = [compiler, "-std=c++17", "-O2", str(source), "-o", str(program)]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     return program
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--compiler", default=shutil.which("cl") or shutil.which("clang++") or shutil.which("g++") or "c++")
     parser.add_argument("--output", type=Path, default=ROOT / "build/output/headphone-surround")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    program = build(args.compiler, args.output)
+    with ThreadPoolExecutor(2) as pool:
+        program, room = pool.map(lambda name: build(args.compiler, args.output, name), ("headphone_surround", "room_sound"))
+    print(subprocess.run([room], cwd=args.output, check=True, capture_output=True, text=True).stdout.strip())
     print(subprocess.run([program, "."], cwd=args.output, check=True, capture_output=True, text=True).stdout.strip())
     time = np.arange(RATE * 2) / RATE
     for layout, sides in ROOMS.items():
-        graph = subprocess.run([program, ".", layout], cwd=args.output, check=True, capture_output=True, text=True).stdout
-        assert graph.endswith("]:o=[threads=1]")  # More threads slow every seek down.
-        graph = graph.split("lavfi=[", 1)[1].rsplit("]:o=", 1)[0].replace("anull[film]", "[0:a]anull[film]")
         tones = [300 + 200 * index for index in range(len(sides))]
         film = np.stack([0.1 * np.sin(2 * np.pi * tone * time) for tone in tones], axis=1).astype("<f4")
-        done = subprocess.run([args.ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "f32le", "-ar", str(RATE), "-ch_layout", layout,
-                               "-i", "pipe:0", "-filter_complex", graph, "-f", "f32le", "pipe:1"],
-                              cwd=args.output, input=film.tobytes(), capture_output=True, check=True)
+        done = subprocess.run([program, "play", layout, "ring", "0"], cwd=args.output, input=film.tobytes(), capture_output=True, check=True)
         ears = np.frombuffer(done.stdout, "<f4").reshape(-1, 2)[RATE // 2:RATE // 2 + RATE]
         level = 2 * np.abs(np.fft.rfft(ears, axis=0)) / len(ears)
         assert np.abs(ears).max() < 0.9, layout

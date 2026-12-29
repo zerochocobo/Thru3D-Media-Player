@@ -42,7 +42,7 @@ class PikpakWebLoginTest {
         assertEquals("PikPak（测试版）", CloudDrive.PROVIDERS[CloudDrive.PIKPAK])
         assertTrue(OpenListBackend.supported(CloudDrive.PIKPAK))
         val orders = CloudLibrary.sortOrders(CloudDrive.PIKPAK)
-        assertEquals(listOf("source"), (0 until orders.length()).map { orders.getString(it) })
+        assertEquals(listOf("name_asc", "name_desc", "source"), (0 until orders.length()).map { orders.getString(it) })
         assertEquals(100, CloudPaging.defaultSize(CloudDrive.PIKPAK))
     }
 }

@@ -14,6 +14,7 @@ class DeleteTreeTest {
             val first = DeleteTree.local(root)
             assertEquals(4, first.summary().getInt("files"))
             assertEquals(1, first.summary().getInt("folders"))
+            assertEquals(5L + 8 + 7 + 5, first.summary().getLong("bytes"))
             first.verify(first.summary())
             root.resolve("sub/notes.txt").appendText("changed")
             val next = DeleteTree.local(root)

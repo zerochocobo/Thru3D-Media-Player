@@ -2,8 +2,11 @@ package pikpak_open
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -188,5 +191,67 @@ func TestPlayerPikPakWithdrawnAccess(t *testing.T) {
 	if _, _, _, err := d.PlayerPageSized(context.Background(), &model.Object{IsFolder: true}, "", "source", 10); err == nil ||
 		!strings.Contains(err.Error(), "sign in required") {
 		t.Fatalf("withdrawn %v", err)
+	}
+}
+
+// Seen with a real account: the files of one numbered series come as 671, 580, 747, 426.
+func TestPlayerPikPakNamesComeInNumberOrder(t *testing.T) {
+	asked := 0
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/token" {
+			w.Write([]byte(`{"access_token":"token","refresh_token":"r2","expires_in":7200}`))
+			return
+		}
+		asked++
+		start, _ := strconv.Atoi(r.URL.Query().Get("page_token"))
+		var files []map[string]any
+		for i := start; i < min(start+100, 201); i++ {
+			files = append(files, map[string]any{"id": fmt.Sprintf("f%d", i), "kind": "drive#file", "name": fmt.Sprintf("%d.mp4", i*80%201+1), "size": "1"})
+		}
+		next := ""
+		if start+100 < 201 {
+			next = strconv.Itoa(start + 100)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"files": files, "next_page_token": next})
+	})
+	d := &PlayerPikPak{PlayerCredential: PlayerCredential{RefreshToken: "r1"}}
+	if err := d.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir := &model.Object{ID: "numbered", IsFolder: true}
+	for _, size := range []int{48, 100} {
+		for _, order := range []string{"name_asc", "name_desc"} {
+			var names []string
+			for cursor := ""; ; {
+				rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, order, size)
+				if err != nil {
+					t.Fatal(size, order, cursor, err)
+				}
+				for _, row := range rows {
+					names = append(names, row.GetName())
+				}
+				if cursor = next; cursor == "" {
+					break
+				}
+			}
+			if len(names) != 201 {
+				t.Fatal(size, order, len(names))
+			}
+			for i, name := range names {
+				number := i + 1
+				if order == "name_desc" {
+					number = 201 - i
+				}
+				if name != fmt.Sprintf("%d.mp4", number) {
+					t.Fatal(size, order, i, name)
+				}
+			}
+		}
+	}
+	if asked != 3 {
+		t.Fatal("the list and the play queue should share one reading", asked)
+	}
+	if _, _, _, err := d.PlayerPageSized(context.Background(), dir, "", "modified_desc", 48); err == nil {
+		t.Fatal("an order PikPak cannot give was accepted")
 	}
 }

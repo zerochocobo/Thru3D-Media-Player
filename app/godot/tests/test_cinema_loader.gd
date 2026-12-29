@@ -108,7 +108,29 @@ func _run() -> void:
 		_check(rejected.has("error") and not rejected.has("root"), probe[0] + " rejected through real GLB entry point")
 	_check(is_instance_valid(retained) and retained.is_inside_tree(), "All failed loads retain existing scene")
 	retained.free()
+	_check_house_lift()
 	_finish()
+
+## The livelier walls belong to the house lights alone: every named finish exists in its hall, and the
+## lift starts no lower than the brightest light a film is ever watched in.
+func _check_house_lift() -> void:
+	var white := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGB8))
+	_check(Loader.Halls.HOUSE_LIFT.keys() == [Loader.Halls.GRAND, Loader.Halls.SCOPE, Loader.Halls.STUDIO, Loader.Halls.VHS], "All four halls have their lift")
+	for id: String in Loader.Halls.HOUSE_LIFT:
+		var lifts: Dictionary = Loader.Halls.HOUSE_LIFT[id]
+		var room: Node3D = (load(Loader.Halls.path(id, "cinema.glb")) as PackedScene).instantiate()
+		Loader.apply_baked_surfaces(room, white, white, null, id)
+		var hall: MeshInstance3D = room.find_children("Hall", "MeshInstance3D", true, false)[0]
+		var found := {}
+		for surface in hall.mesh.get_surface_count():
+			var finish := hall.mesh.surface_get_material(surface).resource_name.get_slice(".", 0).trim_prefix("Hall")
+			var active := hall.get_active_material(surface) as ShaderMaterial
+			_check(active.get_shader_parameter("house_lift") == lifts.get(finish), "%s %s gets its own lift" % [id, finish])
+			_check(not lifts.has(finish) or active.get_shader_parameter("house_lift_start") == Loader.VIEWING_LIGHT_LEVELS.values().max(), "%s %s is not lifted for any viewing preset" % [id, finish])
+			found[finish] = true
+		_check(lifts.keys().all(func(key): return found.has(key)), "%s names only finishes it has" % id)
+		_check(lifts.values().all(func(v: Vector3): return minf(v.x, minf(v.y, v.z)) >= 0. and v[v.max_axis_index()] <= 2.5), "%s stays within reason" % id)
+		room.free()
 
 func _reject_manifest(manifest: Dictionary, label: String, retained: Node3D) -> void:
 	var path := fixture_dir.path_join(label + ".json")

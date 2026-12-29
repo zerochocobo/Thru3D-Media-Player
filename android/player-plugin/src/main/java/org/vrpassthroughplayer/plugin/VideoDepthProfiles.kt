@@ -8,7 +8,14 @@ internal object VideoDepthProfiles {
     val COMPATIBLE = Profile("384x224", "depth-mnn/depth_compat.mnn")
     val CPU = Profile("320x192", "depth-mnn/depth_cpu.mnn", 2)
 
-    fun forBackend(cpu: Boolean): Profile = if (cpu) CPU else COMPATIBLE
+    /** The project's own model, the default since 2026-12-29 (depth_model.gd offers ZipDepth beside it). It takes and
+     * gives maps of ZipDepth's sizes, so everything behind the model works on the same numbers, and enlarges the
+     * picture inside (512x288 on the GPU, 480x288 on the CPU), where that network keeps the curves of bodies. It
+     * still takes less time: on a Quest 3 7.5 ms for 10.8 on the GPU, 17.0 for 22.1 on two threads. */
+    val OWN = Profile("384x224", "depth-mnn/thru3d_depth.mnn")
+    val OWN_CPU = Profile("320x192", "depth-mnn/thru3d_depth_cpu.mnn", 2)
+
+    fun forBackend(cpu: Boolean, own: Boolean): Profile = if (own) (if (cpu) OWN_CPU else OWN) else if (cpu) CPU else COMPATIBLE
 
     /** PICO Neo 3, 4, 4 Pro and Quest 2 can spend GPU time on the stereo pair when depth runs on
      * the CPU. Use the playing session's thread count, including while a backend switch is pending. */

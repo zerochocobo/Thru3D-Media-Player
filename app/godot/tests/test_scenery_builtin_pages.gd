@@ -10,7 +10,7 @@ var menu := Menu.new()
 var library := FilteredLibrary.new()
 var viewport := SubViewport.new()
 var camera := Camera3D.new()
-var active := {"global":"christmas_cabin","model":"wireframe"}
+var active := {"global":"aegean_terrace","model":"wireframe"}
 var events: Array = []
 var seen: Array = []
 var failures: Array = []
@@ -70,37 +70,37 @@ func _run() -> void:
 		if op=="select": events.append(value.id))
 	viewport.add_child(menu)
 	menu.open("global")
-	var rooms := ["christmas_cabin","galaxy_concert","magic_cottage","cinema"]
-	check(visible_ids(true)==rooms,"The first row includes the concert alongside the seasonal room")
+	var rooms := ["aegean_terrace","galaxy_concert","magic_cottage","cinema"]
+	check(visible_ids(true)==rooms,"The first row includes the concert alongside the terrace")
 	check(not button(menu.BUILTIN_PREVIOUS).enabled,"Previous is disabled on the first page")
 	var first: Rect2=button(menu.CARD).rect
 	var top: float=menu._top
 	await shot("global-1")
 	tap(menu.BUILTIN_NEXT)
-	check(visible_ids(true)==["private_beach","belfast","morning","night"],"The beach and panoramas occupy page two")
+	check(visible_ids(true)==["christmas_cabin","private_beach","belfast","morning"],"The cabin, the beach and panoramas occupy page two")
 	await shot("global-2")
 	tap(menu.BUILTIN_NEXT)
-	check(visible_ids(true)==["dark","passthrough"] and not button(menu.BUILTIN_NEXT).enabled,"The two plain backgrounds remain on the last page")
+	check(visible_ids(true)==["night","dark","passthrough"] and not button(menu.BUILTIN_NEXT).enabled,"The two plain backgrounds remain on the last page")
 	check(button(menu.CARD+8).rect==first and menu._top==top,"The last page keeps the same first slot and panel height")
 	check(events.is_empty(),"Paging leaves the current scene alone")
 	await shot("global-3")
-	tap(menu.CARD+9)
+	tap(menu.CARD+10)
 	check(events==["passthrough"],"A ray selects the actual card on the last page")
 	active.global="dark"; menu.open("global")
 	check(menu.builtin_page==2 and visible_ids(true).has("dark"),"Reopening reveals the current built-in")
-	menu.open("global", ["christmas_cabin", "passthrough"])
+	menu.open("global", ["aegean_terrace", "passthrough"])
 	await process_frame
 	await process_frame
-	check(menu.builtin_page == 0 and seen == ["christmas_cabin"], "Only the displayed new card is acknowledged")
+	check(menu.builtin_page == 0 and seen == ["aegean_terrace"], "Only the displayed new card is acknowledged")
 	await shot("global-new")
 	tap(menu.BUILTIN_NEXT)
 	await process_frame
-	check(seen == ["christmas_cabin"], "Passing an old page does not mark unseen cards")
+	check(seen == ["aegean_terrace"], "Passing an old page does not mark unseen cards")
 	tap(menu.BUILTIN_NEXT)
 	await process_frame
 	await process_frame
-	check(seen == ["christmas_cabin","passthrough"], "Another page acknowledges its own new scene")
-	menu.open("image", ["christmas_cabin"])
+	check(seen == ["aegean_terrace","passthrough"], "Another page acknowledges its own new scene")
+	menu.open("image", ["aegean_terrace"])
 	check(menu.mode=="global" and visible_ids(true)==rooms,"An old image entry opens all shared rooms")
 	menu.open("model")
 	check(visible_ids(true)==["wireframe","belfast","morning","night"],"The model viewer retains its own first card")
@@ -114,9 +114,9 @@ func _run() -> void:
 	check(menu.page==1 and visible_ids(false).has("personal0"),"Turning built-ins keeps the personal page")
 	tap(menu.PREVIOUS)
 	check(menu.builtin_page==1 and menu.page==0,"Turning personal scenes keeps the built-in page")
-	library.collection.favorites=["builtin:christmas_cabin"]
+	library.collection.favorites=["builtin:aegean_terrace"]
 	library.collection.filters={"global":"favorites"}; menu.refresh()
-	check(not visible_ids(true).has("christmas_cabin") and visible_ids(false)==["christmas_cabin"],"An off-page built-in remains in personal favourites")
+	check(not visible_ids(true).has("aegean_terrace") and visible_ids(false)==["aegean_terrace"],"An off-page built-in remains in personal favourites")
 	var index: int=menu._cards.find_custom(func(item): return item.id=="belfast")
 	var target: int=menu.CARD+index
 	var rect: Rect2=button(target).rect
@@ -125,7 +125,7 @@ func _run() -> void:
 	menu.update_pointer("left_hand",origin+Vector3.UP*.19,-menu.global_basis.z,true)
 	menu.release_pointer("left_hand",origin+Vector3.UP*.19,-menu.global_basis.z,true)
 	check(menu.builtin_page==2 and events==["passthrough"],"Dragging the upper row turns that row without choosing a card")
-	active.global="christmas_cabin"; library.collection.filters={}; menu.open("global")
+	active.global="aegean_terrace"; library.collection.filters={}; menu.open("global")
 	menu.update_pointer("left_hand",menu.to_global(Vector3(first.get_center().x,first.get_center().y,.6)),-menu.global_basis.z,true)
 	menu.stick_scroll(-1, .4)
 	check(menu.builtin_page==1 and menu.page==0,"The stick turns the pointed-at built-in row")

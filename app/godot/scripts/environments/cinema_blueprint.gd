@@ -23,11 +23,12 @@ const ROW_PITCH := 1.8
 const SEATED_EYE_HEIGHT := 1.12
 # Seated viewers rest their eyes 10-15 degrees below the horizon (SMPTE EG 18, UNIC),
 # so each hall's default seat looks very slightly down at the picture centre. Every
-# stair everywhere rises 190 mm: five to a row rake the giant hall at 28 degrees,
-# four rake the other two at 23 and keep every row clear of the one ahead.
+# stair everywhere rises 190 mm, four to a row: a rake of 23 degrees in all three halls keeps
+# every row clear of the one ahead. Five to a row (28 degrees) put the giant hall's last row at
+# the top of the picture and a blank riser behind every viewer (user, 2026-12-29).
 const STAIR_RISER := 0.19
 const STAIR_TREAD := 0.36
-const STEPS_PER_ROW := 5
+const STEPS_PER_ROW := 4
 const ROW_RISER := STAIR_RISER * STEPS_PER_ROW
 # The giant block stands on a front cross-aisle reached by one flight from the exits.
 const FRONT_STEPS := 16
@@ -36,18 +37,16 @@ const GUARD_HEIGHT := 0.68
 const KERB_HEIGHT := 0.37
 const GUARD_DEPTH := 0.08
 const FRONT_TREAD := 0.28
-const LANDING_Z := 1.9
+const LANDING_Z := 2.4
 const FLIGHT_START := LANDING_Z - (FRONT_STEPS - 1) * FRONT_TREAD
 # In the middle the guard stands further back, below the line from the front row to
 # the foot of the picture. Low kerbs close the two ends, open to the landings.
-const GUARD_Z := 2.95
+const GUARD_Z := 3.12
 const GUARD_X := 10.0
-# Giant hall: an upholstered low wall stands on the edge of every deck from row B up, right
-# behind the chairs of the row ahead. Without it nothing but air is behind the viewer's head,
-# because the next deck is only 0.17 m below the eyes. Height, depth and extent are the
-# user's (2026-12-28); ask before changing them.
-const ROW_WALL_HEIGHT := 0.45
-const ROW_WALL_DEPTH := 0.08
+# No low wall behind the rows. One of 0.45 m stood there for a day, while the decks rose 0.95 m
+# (user, 2026-12-28): it closed the view of every row ahead. Its height is the user's to decide.
+const ROW_WALL_HEIGHT := 0.0
+const ROW_WALL_DEPTH := 0.0
 # Premium lounge chairs: roomier than a real auditorium, because VR rewards
 # presence. Neighbours share one wide armrest console, as real halls do.
 const SEAT_PITCH := 0.90
@@ -69,10 +68,10 @@ const SEAT_HALF_WIDTH := 0.45
 const TIER_FRONT_OFFSET := -ROW_PITCH + SEAT_Z_OFFSET + SEAT_REAR
 const PLATFORM_HALF_WIDTH := 11.3
 const AISLE_OUTER_X := 13.7
-const CEILING_REAR_CLEARANCE := 7.5
+const CEILING_REAR_CLEARANCE := 9.8
 const DEFAULT_ROW := 9
 const DEFAULT_COLUMN := (COLUMN_COUNT + 1) / 2
-const SOURCE_VERSION := 12
+const SOURCE_VERSION := 13
 
 # Keep the original public constants for tools which measure the giant hall.
 # All three floor plans use the same chair envelope and collision rules.
@@ -133,7 +132,7 @@ static func manifest(hall := "grand_cinema") -> Dictionary:
 		var level := first_level + row * row_riser
 		walkable.append(_floor("row_%02d" % (row + 1), -platform_half_width, z + TIER_FRONT_OFFSET,
 			platform_half_width, z + TIER_FRONT_OFFSET + ROW_PITCH, level))
-		if grand and row:
+		if grand and row and ROW_WALL_DEPTH > 0.0:
 			var edge := z + TIER_FRONT_OFFSET
 			colliders.append(_box_bounds("row_wall_%s" % String.chr(65 + row), Vector3(-platform_half_width, level - row_riser, edge),
 				Vector3(platform_half_width, level + ROW_WALL_HEIGHT, edge + ROW_WALL_DEPTH)))

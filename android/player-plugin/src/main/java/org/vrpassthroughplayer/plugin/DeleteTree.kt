@@ -14,7 +14,7 @@ internal class DeleteTree(val entries: List<Entry>) {
             .put("size", it.size).put("modified", it.modified).toString() }.toByteArray()).joinToString("") { "%02x".format(it) }
     fun summary() = JSONObject().put("plan", fingerprint).put("files", entries.count { !it.folder })
         .put("recycled", entries.count { !it.folder && it.path.split('/').any { part -> part.equals(MediaFileMove.BIN, true) } })
-        .put("folders", entries.count { it.folder } - 1).put("preview", true)
+        .put("folders", entries.count { it.folder } - 1).put("bytes", entries.sumOf { it.size.coerceAtLeast(0) }).put("preview", true)
     fun verify(request: JSONObject) { check(request.optString("plan") == fingerprint) { "Folder changed; check its contents again" } }
     companion object {
         const val LIMIT = 20_000

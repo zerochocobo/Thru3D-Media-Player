@@ -349,6 +349,7 @@
     "prepare_preloaded_photo_portrait": "(Int,Int,Double)->Boolean indirect-or-missing",
     "prepare_preloaded_photo_portrait_rotated": "(Int,Int,Double,Int)->Boolean indirect-or-missing",
     "prepare_qiyu_sxr": "()->Boolean indirect-or-missing",
+    "prepare_sound_ears": "(Int)->Unit indirect-or-missing",
     "preview_background_audio": "(String)->Int direct",
     "probe_sound_output": "(Int)->Unit indirect-or-missing",
     "qiyu_sxr_room_failed": "()->Boolean indirect-or-missing",
@@ -404,6 +405,7 @@
     "save_narration_test_status": "(Int,String)->String indirect-or-missing",
     "save_photo_splat": "(ByteArray)->Boolean indirect-or-missing",
     "scene_file_import_progress": "(Int)->Double indirect-or-missing",
+    "scene_light": "(String,String)->String indirect-or-missing",
     "scene_normal_etc2": "(ByteArray,Int,Int)->ByteArray indirect-or-missing",
     "scene_texture_etc2": "(ByteArray,Int,Int,Boolean)->ByteArray indirect-or-missing",
     "seek_audio_preview": "(Int,Double)->Boolean direct",
@@ -415,6 +417,7 @@
     "set_depth_edge_steady": "(Boolean)->Unit indirect-or-missing",
     "set_depth_full_size": "(Boolean)->Unit indirect-or-missing",
     "set_depth_layer_platform": "(String)->Unit indirect-or-missing",
+    "set_depth_model": "(Boolean)->Unit indirect-or-missing",
     "set_depth_motion": "(Int)->Unit indirect-or-missing",
     "set_depth_render_mode": "(String)->Boolean indirect-or-missing",
     "set_depth_text_protection": "(Boolean)->Unit indirect-or-missing",
@@ -439,6 +442,7 @@
     "set_mpv_insv_output_width": "(Int)->Unit indirect-or-missing",
     "set_mpv_insv_steady": "(Boolean)->Unit indirect-or-missing",
     "set_mpv_interleave_compat": "(Boolean)->Unit indirect-or-missing",
+    "set_mpv_layer_lens": "(FloatArray)->Unit indirect-or-missing",
     "set_mpv_listening": "(Int,String)->Boolean indirect-or-missing",
     "set_mpv_memory_saver": "(Boolean)->Unit indirect-or-missing",
     "set_mpv_multiview": "(String)->Unit indirect-or-missing",
@@ -468,6 +472,8 @@
     "set_playback_privacy": "(String,Boolean)->Unit direct",
     "set_rvm_fp32": "(Boolean)->Unit indirect-or-missing",
     "set_rvm_model": "(String)->Boolean indirect-or-missing",
+    "set_sound_ears": "(Int)->Unit indirect-or-missing",
+    "set_sound_turn": "(Boolean,Double,Double,Double,Double)->Unit indirect-or-missing",
     "set_system_media_volume": "(Double,Boolean)->Long direct",
     "set_ui_language": "(String)->Unit indirect-or-missing",
     "set_video_layers": "(Int,FloatArray)->Boolean indirect-or-missing",
@@ -489,6 +495,7 @@
     "take_fisheye_readback": "()->ByteArray indirect-or-missing",
     "take_mpv_eye_light": "(Int,Int)->ByteArray indirect-or-missing",
     "take_mpv_layer_thumbnail": "(Int)->ByteArray indirect-or-missing",
+    "take_sound_ears": "(Int)->ByteArray indirect-or-missing",
     "toolbox_camera_save": "(ByteArray,Int,Int,Boolean)->Unit indirect-or-missing",
     "toolbox_camera_start": "(Boolean)->Unit indirect-or-missing",
     "toolbox_camera_start_panorama": "(Boolean)->Unit indirect-or-missing",
@@ -552,7 +559,7 @@
     "web_video_resolve_selected": "(String,String)->Int direct",
     "web_video_status": "()->String direct"
   },
-  "pc_action_policy": "ac514e0a8b94094a3a79cfeb7f4a6650960bea5594647a16de74c39f3ce222d5",
+  "pc_action_policy": "28fa25e3ae0cff6fcc28e9f34f31eea1a87987a5ff27fd7f9008ae54c7d6bbcd",
   "pc_blocked_prefixes": [
     "alpha",
     "depth",
@@ -580,11 +587,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "e1906d7e602b52aab77edb80d6bcee4937197933",
-    "app/godot": "359ff6987f76c659bfeeb8e394124db134f11037",
-    "native": "248a9845f1ee658f62eeccd33b9afe8429901270",
-    "cloud/openlist": "731dbd281f60bdb5c76a6be007132598e47ffb30",
-    "tools/Build-Player.ps1": "4ea4c7bc5052e7aec4363ab547d063c30de1b0a0"
+    "android": "92b90de14fdd32cd9d529ada18eae3302feb4ba9",
+    "app/godot": "8af90a0b7c23c0021f73de0435263314edcef842",
+    "native": "263d9f6a73d93f9ec12fa0eccfa32984943c0ec1",
+    "cloud/openlist": "dabe516e4d8992f0cad03b11aefd294c50e24ffc",
+    "tools/Build-Player.ps1": "87267c2b15267312d5a04be133d14488810acc5a"
   },
-  "version": "0.20.13"
+  "version": "0.20.14"
 }

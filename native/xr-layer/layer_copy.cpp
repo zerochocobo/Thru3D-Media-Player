@@ -21,6 +21,7 @@
 #include "draw_strips.h"
 #include "picture_glsl.h"
 #include "perspective_grid.h"
+#include "fisheye_lens_glsl.h"
 
 namespace {
 
@@ -490,6 +491,57 @@ GLuint link(const char* vertex, const char* fragment) {
     return id;
 }
 
+// A lens (fisheye) frame drawn as the VR180-like picture the compositor's sphere layer shows: the whole draw,
+// or the two planes of a packed copy. The same mapping as the picture layer's remap (video_layer.cpp).
+struct LensProgram { GLuint program = 0; GLint scale = -1, flip = -1, source_size = -1, span = -1, fov = -1, layout = -1, half = -1; };
+LensProgram lens_programs[3]; // colour, luma, chroma
+GLuint unrolled = 0, unrolled_fbo = 0; // picture quality mode's passes take the unrolled frame from here
+int unrolled_width = 0, unrolled_height = 0;
+/** [values]: layout (0 one picture, 1 side by side, 2 top and bottom), half_eyes, fov degrees, span x, span y
+ * (radians). Leaves the program in use with the frame's [width] x [height] and the buffer's scale set. */
+bool use_lens(int kind, const jfloat* values, int width, int height, float sx, float sy, bool flip) {
+    static const char* const ends[3] = {
+        "void main() { vec2 p; if (!seen(p)) { result = vec4(0.0, 0.0, 0.0, 1.0); return; }\n"
+        "  result = vec4(texture(frame, p * scale).rgb, 1.0); }\n",
+        "void main() { vec2 p; if (!seen(p)) { result = vec4(0.0, 0.0, 0.0, 1.0); return; }\n"
+        "  result = vec4(dot(texture(frame, p * scale).rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 0.0, 1.0); }\n",
+        "void main() { vec2 p; if (!seen(p)) { result = vec4(0.5, 0.5, 0.0, 1.0); return; }\n"
+        "  vec3 c = texture(frame, p * scale).rgb; float y = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+        "  result = vec4((c.b - y) / 1.8556 + 0.5, (c.r - y) / 1.5748 + 0.5, 0.0, 1.0); }\n"};
+    LensProgram& lens = lens_programs[kind];
+    if (!lens.program) {
+        static const char* vertex = "#version 300 es\n"
+            "uniform bool flip; out vec2 uv;\n"
+            "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+            "  uv = vec2(p.x, flip ? 1.0 - p.y : p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+        const std::string fragment = std::string("#version 300 es\n"
+            "#extension GL_OES_EGL_image_external_essl3 : require\n"
+            "precision highp float;\n"
+            "uniform samplerExternalOES frame; uniform vec2 scale; in vec2 uv; out vec4 result;\n"
+            "uniform vec2 source_size; uniform vec2 span; uniform float fov; uniform int frame_layout; uniform int half_eyes;\n"
+            FISHEYE_LENS_GLSL
+            "bool seen(out vec2 p) {\n"
+            "  float eye = 0.0; vec2 local = uv;\n"
+            "  if (frame_layout == 1) { eye = step(0.5, uv.x); local.x = uv.x * 2.0 - eye; }\n"
+            "  else if (frame_layout == 2) { eye = step(0.5, uv.y); local.y = uv.y * 2.0 - eye; }\n"
+            "  return lens_point((local.x - 0.5) * span.x, (0.5 - local.y) * span.y, eye, p);\n"
+            "}\n") + ends[kind];
+        lens.program = link(vertex, fragment.c_str());
+        if (!lens.program) return false;
+        lens.scale = glGetUniformLocation(lens.program, "scale"); lens.flip = glGetUniformLocation(lens.program, "flip");
+        lens.source_size = glGetUniformLocation(lens.program, "source_size"); lens.span = glGetUniformLocation(lens.program, "span");
+        lens.fov = glGetUniformLocation(lens.program, "fov"); lens.layout = glGetUniformLocation(lens.program, "frame_layout");
+        lens.half = glGetUniformLocation(lens.program, "half_eyes");
+        glUseProgram(lens.program); glUniform1i(glGetUniformLocation(lens.program, "frame"), 0);
+    }
+    glUseProgram(lens.program);
+    glUniform2f(lens.scale, sx, sy); glUniform1i(lens.flip, flip ? 1 : 0);
+    glUniform2f(lens.source_size, static_cast<float>(width), static_cast<float>(height));
+    glUniform1i(lens.layout, static_cast<int>(values[0])); glUniform1i(lens.half, static_cast<int>(values[1]));
+    glUniform1f(lens.fov, values[2]); glUniform2f(lens.span, values[3], values[4]);
+    return true;
+}
+
 bool ensure_pack_programs() {
     if (pack_luma && pack_chroma && unpack) return true;
     static const char* vertex = "#version 300 es\n"
@@ -806,6 +858,36 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitBuffer(JNIEnv* env, jcl
         out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance, plugin, frame, zoom) ? JNI_TRUE : JNI_FALSE;
 }
 
+/** blitBuffer for a lens frame ([lens]: see use_lens): unrolled to width x height, which picture quality mode then
+ * enlarges, denoises, sharpens and grades as it does any other picture. source_width x source_height is the
+ * frame's visible size. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitLens(JNIEnv* env, jclass, jobject hardware_buffer, jint source_width, jint source_height,
+        jint buffer_width, jint buffer_height, jfloatArray lens, jint width, jint height, jint out_width, jint out_height, jboolean flip,
+        jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance) {
+    if (!hardware_buffer || !lens || env->GetArrayLength(lens) < 5 || source_width <= 0 || source_height <= 0 || buffer_width < source_width ||
+        buffer_height < source_height || width <= 0 || height <= 0 || out_width <= 0 || out_height <= 0) return JNI_FALSE;
+    const GLuint input = layer_copy::texture(AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer));
+    if (!input) return JNI_FALSE;
+    jfloat values[5]; env->GetFloatArrayRegion(lens, 0, 5, values);
+    while (glGetError() != GL_NO_ERROR) {}
+    const bool passes = quality == JNI_TRUE;
+    if (passes && !ensure_target(unrolled, unrolled_fbo, unrolled_width, unrolled_height, width, height)) return JNI_FALSE;
+    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, passes ? unrolled_fbo : 0);
+    glViewport(0, 0, passes ? width : out_width, passes ? height : out_height);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_EXTERNAL_OES, input);
+    if (!use_lens(0, values, source_width, source_height, static_cast<float>(source_width) / buffer_width,
+                  static_cast<float>(source_height) / buffer_height, !passes && flip == JNI_TRUE)) return JNI_FALSE;
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (passes) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const GLenum error = glGetError();
+    if (error != GL_NO_ERROR) { log(ANDROID_LOG_WARN, "lens GL error " + std::to_string(error)); return JNI_FALSE; }
+    if (!passes) return JNI_TRUE;
+    return interpolated_programs.blit(env, unrolled, width, height, width, height, out_width, out_height, flip, quality, sharpen, window, grade,
+        denoise_step, denoise_tolerance, nullptr, -1) ? JNI_TRUE : JNI_FALSE;
+}
+
 // MV-HEVC hardware decoding (research/mvhevc_probe): the views a decoder image carries, and
 // both of them side by side on the window. Copy thread, its context current.
 namespace { quest::MvhevcViews probe_views; }
@@ -845,10 +927,11 @@ extern "C" JNIEXPORT jdouble JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitGpuMs(JNIEnv*, jclass) { return timer.ms; }
 
 /** Memory saver: copies one decoder buffer into packed [slot] at out_width x out_height (copy thread),
- * so the buffer can go back to the decoder while the frame waits for its mask. */
+ * so the buffer can go back to the decoder while the frame waits for its mask. lens (null: none): a lens frame,
+ * packed unrolled (use_lens). */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_packBuffer(JNIEnv* env, jclass, jobject hardware_buffer, jint width, jint height,
-        jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jint slot) {
+        jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jint slot, jfloatArray lens) {
     if (!hardware_buffer || width <= 0 || height <= 0 || buffer_width < width || buffer_height < height ||
         out_width <= 0 || out_height <= 0 || !api().ready()) return JNI_FALSE;
     AHardwareBuffer* buffer = AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer);
@@ -864,11 +947,17 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_packBuffer(JNIEnv* env, jcl
     const float sx = static_cast<float>(width) / buffer_width, sy = static_cast<float>(height) / buffer_height;
     glBindFramebuffer(GL_FRAMEBUFFER, target->luma_fbo);
     glViewport(0, 0, target->width, target->height);
-    glUseProgram(pack_luma); glUniform2f(pack_luma_scale, sx, sy); glUniform1i(pack_luma_flip, flip == JNI_TRUE ? 1 : 0);
+    jfloat values[5];
+    const bool through_lens = lens && env->GetArrayLength(lens) >= 5;
+    if (through_lens) {
+        env->GetFloatArrayRegion(lens, 0, 5, values);
+        if (!use_lens(1, values, width, height, sx, sy, flip == JNI_TRUE)) return JNI_FALSE;
+    } else { glUseProgram(pack_luma); glUniform2f(pack_luma_scale, sx, sy); glUniform1i(pack_luma_flip, flip == JNI_TRUE ? 1 : 0); }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, target->chroma_fbo);
     glViewport(0, 0, (target->width + 1) / 2, (target->height + 1) / 2);
-    glUseProgram(pack_chroma); glUniform2f(pack_chroma_scale, sx, sy); glUniform1i(pack_chroma_flip, flip == JNI_TRUE ? 1 : 0);
+    if (through_lens) { if (!use_lens(2, values, width, height, sx, sy, flip == JNI_TRUE)) return JNI_FALSE; }
+    else { glUseProgram(pack_chroma); glUniform2f(pack_chroma_scale, sx, sy); glUniform1i(pack_chroma_flip, flip == JNI_TRUE ? 1 : 0); }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     // The decoder may refill the buffer once it is released: the copy must have read it by then.
@@ -919,6 +1008,10 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseBlit(JNIEnv*, jclass
     if (denoised_fbo) { glDeleteFramebuffers(1, &denoised_fbo); denoised_fbo = 0; }
     if (denoised) { glDeleteTextures(1, &denoised); denoised = 0; }
     denoised_width = denoised_height = 0;
+    if (unrolled_fbo) { glDeleteFramebuffers(1, &unrolled_fbo); unrolled_fbo = 0; }
+    if (unrolled) { glDeleteTextures(1, &unrolled); unrolled = 0; }
+    unrolled_width = unrolled_height = 0;
+    for (LensProgram& lens : lens_programs) { if (lens.program) glDeleteProgram(lens.program); lens = LensProgram{}; }
     decoder_programs.release();
     interpolated_programs.release();
     for (GLuint* id : {&pack_luma, &pack_chroma, &unpack}) if (*id) { glDeleteProgram(*id); *id = 0; }

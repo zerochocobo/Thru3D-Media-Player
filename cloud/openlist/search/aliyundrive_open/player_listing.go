@@ -106,7 +106,8 @@ func (d *AliyundriveOpen) PlayerPageSized(ctx context.Context, dir model.Obj, cu
 	switch order {
 	case "source":
 	case "name_asc", "name_desc":
-		field = "name"
+		// "name" compares text, 1 10 11 2; this is the documented value for numbered files, 1 2 3 10.
+		field = "name_enhanced"
 	case "size_asc", "size_desc":
 		field = "size"
 	case "modified_asc", "modified_desc":

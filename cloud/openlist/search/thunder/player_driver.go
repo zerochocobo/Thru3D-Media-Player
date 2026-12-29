@@ -17,6 +17,7 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
@@ -148,7 +149,17 @@ func playerCursorText(value playerCursor) string {
 	raw, _ := json.Marshal(value)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
+
+// The listing request names no order and nothing says which one Thunder follows. Up to this many
+// entries are read whole, a hundred to a request, to list a folder by name.
+const playerNamedRows = 1000
+
 func (d *PlayerThunder) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, order string, size int) ([]model.Obj, string, int64, error) {
+	if playerorder.ByName(order) && size >= 1 && size <= 100 && playerObjectID(dir.GetID(), true) {
+		return playerorder.Cursor(ctx, d, dir.GetID(), cursor, order, size, 100, playerNamedRows, func(ctx context.Context, cursor string, size int) ([]model.Obj, string, int64, error) {
+			return d.PlayerPageSized(ctx, dir, cursor, "source", size)
+		})
+	}
 	if size < 1 || size > 100 || order != "source" || len(cursor) > 16384 || !playerObjectID(dir.GetID(), true) {
 		return nil, "", 0, errors.New("unsupported thunder page")
 	}

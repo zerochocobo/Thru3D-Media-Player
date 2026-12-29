@@ -5,12 +5,13 @@ import android.content.res.AssetManager
 import java.io.File
 import java.nio.ByteBuffer
 
-/** Video/portrait ZipDepth and independent photo DA2 (plus a fast photo ZipDepth), MNN OpenCL. Not thread-safe per handle. */
+/** Video/portrait depth (VideoDepthProfiles) and independent photo DA2 (plus a fast photo ZipDepth), MNN OpenCL. Not thread-safe per handle. */
 internal object DepthNative {
     // Loads libquest_rvm on first use of this object.
     val unavailable: String? = RvmNative.unavailable
-    /** Compiled-program cache of the GPU video model under [cacheDirectory] (a CPU session compiles nothing). */
-    fun cachePath(assets: AssetManager, cacheDirectory: String?): String = cachePathAsset(assets, cacheDirectory, VideoDepthProfiles.COMPATIBLE.asset)
+    /** Compiled-program cache of a GPU video model under [cacheDirectory] (a CPU session compiles nothing). */
+    fun cachePath(assets: AssetManager, cacheDirectory: String?, own: Boolean): String =
+        cachePathAsset(assets, cacheDirectory, VideoDepthProfiles.forBackend(cpu = false, own).asset)
     @JvmStatic private external fun cachePathAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String): String
     /** Builds the session: OpenCL/Vulkan (a cold cache compiles for tens of seconds), or [threads] > 0 CPU threads. */
     @JvmStatic private external fun createAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String, threads: Int): Long
@@ -81,21 +82,24 @@ internal object DepthNative {
     /** Where video-model sessions created from now on run (the user's setting, by default the chip:
      * set_depth_backend): CPU threads with the smaller graph instead of the GPU. A running session keeps its own. */
     @Volatile var cpu = false
+    /** Which video model they use (set_depth_model): the Thru3D one, or ZipDepth when the user chose it. */
+    @Volatile var own = true
 
-    /** The video graph of one session (ZipDepth base, multiples of 32 with aspect-preserving staging;
-     * prepare_zipdepth_mnn.py). Taken once per session, which sizes its buffers by it and creates its model
+    /** The video graph of one session (multiples of 32 with aspect-preserving staging). Taken once per session, which sizes its buffers by it and creates its model
      * from it, so a setting changed meanwhile cannot leave the two apart. */
-    data class VideoModel(val shape: String, val threads: Int, private val asset: String) {
+    data class VideoModel(val shape: String, val threads: Int, private val asset: String, val own: Boolean) {
         val width = shape.substringBefore('x').toInt()
         val height = shape.substringAfter('x').toInt()
+        /** For logs and reports: which model, its size and where it runs. */
+        val tag get() = (if (own) "thru3d:" else "zipdepth:") + shape + if (threads > 0) "@cpu$threads" else ""
         /** Blocks: a GPU session with a cold cache compiles for tens of seconds. */
         fun create(context: Context): Long {
             val cache = DepthWarmup.cacheDirectory(context).absolutePath
             return videoModelFile(context)?.let { createFromFile(it.path, cache, threads) } ?: createAsset(context.assets, cache, asset, threads)
         }
     }
-    fun videoModel(onCpu: Boolean = cpu): VideoModel {
-        val profile = VideoDepthProfiles.forBackend(onCpu)
-        return VideoModel(videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: profile.shape, profile.threads, profile.asset)
+    fun videoModel(onCpu: Boolean = cpu, ofOwn: Boolean = own): VideoModel {
+        val profile = VideoDepthProfiles.forBackend(onCpu, ofOwn)
+        return VideoModel(videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: profile.shape, profile.threads, profile.asset, ofOwn)
     }
 }

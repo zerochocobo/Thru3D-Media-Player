@@ -78,7 +78,7 @@ def build(package, head, mode):
               "native/narration/sense_voice.h", "native/narration/voice_vad.h", "native/narration/speech_segmenter.h",
               "native/narration/ort_environment.h", "native/narration/moss_runtime.h", "native/narration/narration_jni.cpp",
               "native/narration/pcg64.h", "third_party/narration", "models/narration/moss-nano-int8-kv-penalty-20261204", *inference.voices.INPUTS,
-              "third_party/player-licenses/rvm.txt", "third_party/player-licenses/depth.txt", "third_party/player-licenses/zipdepth.txt",
+              "third_party/player-licenses/rvm.txt", "third_party/player-licenses/depth.txt", "third_party/player-licenses/zipdepth.txt", "third_party/player-licenses/thru3d-depth.txt",
               "third_party/player-licenses/sensevoice.txt", "third_party/player-licenses/da360.txt", "app/godot/i18n/listening_packs.json", vault.APACHE, *vault.SHARED, *services.SHARED, *web_video.INPUTS, *photo_codec.INPUTS,
               *("android/web-browser/src/main/assets/web-browser/"+p.name for p in web_adapters.inputs() if p.parent==web_adapters.SHARED))
     if mode == "Revision" and (git("diff","--name-only",head,"--",*inputs) or

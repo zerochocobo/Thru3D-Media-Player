@@ -214,7 +214,7 @@ func _process(_delta: float) -> void:
 	page.set_shader_parameter("page_size",frame.get_size())
 	page.set_shader_parameter("crop",Vector4(crop.position.x,crop.position.y,crop.size.x,crop.size.y))
 	var depth: RefCounted = menu.depth
-	var key := str([web.state.get("navigation",-1),frame.get_size(),menu.browser.depth_backend])
+	var key := str([web.state.get("navigation",-1),frame.get_size(),menu.browser.depth_backend,menu.browser.depth_model])
 	if key!=_identity:
 		_clear_effects()
 		_identity = key

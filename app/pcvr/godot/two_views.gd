@@ -46,7 +46,7 @@ func disc(video: Node, reader: Object, request: Dictionary) -> bool:
 	var stereo: bool = reader.report.get("stereo",false)
 	if reader.image.is_empty() or _plain.has(title) or not (stereo or int(reader.report.get("clips",1))>1): return false
 	var views := DISC if stereo and int(request.get("views",AUTO))!=FLAT and not _flat.has(request.uri) else TITLE
-	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	var stream = video._track_stream(request,reader)
 	ask(stream,views,title[1])
 	video._opening = video.sources.prepare(request.uri,request.get("audio",-1),_disc_ready.bind(video,reader,request,views),false,views,stream) \
 		if reader.image.has("network") else video.sources._dispatch("stream",reader.image,{"uri":request.uri,"stream":stream,
@@ -126,7 +126,7 @@ func _settle(video: Node, request: Dictionary, switching: bool, saved: Dictionar
 ## Another route lists the same tracks in the same order, but can number them differently.
 static func _renumber(video: Node) -> void:
 	var now := {"audio":[],"sub":[]}
-	for row: Dictionary in video._desktop_texture.get_meta("pcvr_tracks",[]): now[row.type].append(row)
+	for row: Dictionary in video._desktop_texture.get_meta("pcvr_tracks",[]): now[row.type].append(video._track_start.named(row))
 	video._audio_tracks.assign(now.audio+video._audio_tracks.filter(func(row): return row.get("external",false)))
 	var shown: Array = video._captions.tracks.filter(func(row): return not row.has("path"))
 	if shown.size()!=now.sub.size(): return

@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
 
@@ -59,7 +60,16 @@ func (d *BitQiu) PlayerPage(ctx context.Context, dir model.Obj, cursor, order st
 	return d.PlayerPageSized(ctx, dir, cursor, order, 48)
 }
 
+// The list comes in order of change. Up to this many entries are read whole, a hundred to
+// a request, to list a folder by name.
+const playerNamedRows = 1000
+
 func (d *BitQiu) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, order string, limit int) ([]model.Obj, string, int64, error) {
+	if playerorder.ByName(order) && dir != nil && limit >= 1 && limit <= 100 {
+		return playerorder.Cursor(ctx, d, dir.GetID(), cursor, order, limit, 100, playerNamedRows, func(ctx context.Context, cursor string, limit int) ([]model.Obj, string, int64, error) {
+			return d.PlayerPageSized(ctx, dir, cursor, "source", limit)
+		})
+	}
 	page := 1
 	if cursor != "" {
 		var err error

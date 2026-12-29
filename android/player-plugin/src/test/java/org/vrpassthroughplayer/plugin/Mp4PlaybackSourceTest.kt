@@ -272,7 +272,7 @@ class Mp4PlaybackSourceTest {
             local.revoke(parent);asked.clear()
             val expected=layout.header+layout.chunks.fold(ByteArray(0)) { a,c -> a+bytes.copyOfRange(c.origin.toInt(),(c.origin+c.length).toInt()) }
             assertArrayEquals(expected,all(view))
-            assertTrue("$asked",asked.size<layout.chunks.size && asked.max()>=256*1024)
+            assertTrue("$asked",asked.size<=bytes.size/(60*1024)+3 && asked.count { it==60*1024 }>=asked.size-3) // whole requests, not a frame at a time
             // Backwards it is read from the film itself, as before.
             assertArrayEquals(bytes,all(local.reverseView(view)!!))
         }

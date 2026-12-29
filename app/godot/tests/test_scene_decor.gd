@@ -210,7 +210,7 @@ func _run() -> void:
 	_check(decor.props.items.size() == 1 and decor.props.items[0].node == kept and decor.props.visible, "Hidden for a moment, nothing is read again")
 	# A film may hide the previous layout until after the new venue is loaded.
 	decor.present(true, false)
-	for venue in ["galaxy_concert", "private_beach", "magic_cottage", "christmas_cabin", "cinema"]:
+	for venue in ["galaxy_concert", "aegean_terrace", "private_beach", "magic_cottage", "christmas_cabin", "cinema"]:
 		app.background.choice = venue
 		decor.present(false, false)
 		_check(decor.place.is_empty() and decor.props.items.is_empty() and not decor.available(), venue + " releases the hidden layout")

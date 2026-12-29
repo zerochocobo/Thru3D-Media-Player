@@ -66,6 +66,83 @@ func player(path: String) -> Node:
 	video.set_process(false)
 	return video
 
+func disc_tracks(tags: String, codec := "ac3") -> Array:
+	var tracks: Array = []
+	for tag in tags.split(","): tracks.append({"id": tracks.size() + 1, "title": "", "language": tag, "codec": codec, "external": false})
+	return tracks
+
+## An ISO or a disc folder with no language chosen: no default is marked, so the first track would play.
+func _discs() -> void:
+	var video := player(directory.path_join("discs"))
+	var host: Host = video.platform
+	var ui := preload("res://scripts/i18n.gd")
+	ui.use("zh")
+	video.track_preferences = {"audio_language": "auto", "audio_language_second": "", "subtitle_language": "auto", "subtitle_language_second": ""}
+	var opened := 0
+	for case in [["rus,eng,fra", 2], ["rus,eng,zho", 2], ["rus,zho", 2], ["eng,zho", -1], ["jpn,eng", -1], ["rus,fra", -1], ["und,und", -1]]:
+		for address in ["smb://server/share/film%d.iso", "file:///sdcard/film%d/BDMV", "smb://server/share/film%d/VIDEO_TS/VIDEO_TS.IFO"]:
+			opened += 1
+			var uri: String = address % opened
+			check(video.open_local(uri, "disc"), "A disc opens: " + uri)
+			var before := host.calls.size()
+			state(video, disc_tracks(case[0]), [])
+			check(video.audio_track_id == case[1], "%s starts with %d: %s" % [case[0], case[1], uri])
+			check((case[1] > 0) == host.calls.slice(before).any(func(c): return c[0] == "audio" and c[2] > 0), "A disc whose first track stays is not touched: " + str(case[0]))
+			check(video.track_memory.lookup(uri).is_empty(), "An automatic choice is not saved: " + uri)
+	video.open_local("smb://server/share/plain.mkv", "plain.mkv")
+	state(video, disc_tracks("rus,eng,zho"), [])
+	check(video.audio_track_id == -1, "An ordinary file keeps its own default track")
+	# A media server's disc has no ".iso" in its address; the title report names it.
+	video.open_local("medialib://server/item/9", "Server disc")
+	state(video, disc_tracks("rus,eng"), [])
+	check(video.audio_track_id == -1, "Not known to be a disc yet")
+	video.disc.playing = 800; video._restore_tracks()
+	check(video.audio_track_id == 2, "The title report makes it one")
+	video.track_preferences = {"audio_language": "", "subtitle_language": "auto"}
+	video.open_local("smb://server/share/chosen.iso", "chosen.iso")
+	state(video, disc_tracks("rus,eng"), [])
+	check(video.audio_track_id == -1, "Video default chosen by the user holds on a disc")
+	video.track_preferences = {"audio_language": "auto"}
+	video.open_local("smb://server/share/manual.iso", "manual.iso")
+	state(video, disc_tracks("rus,eng"), [])
+	check(video.audio_track_id == 2 and video.select_audio_track(1), "The first track can still be picked")
+	video.open_local("smb://server/share/manual.iso", "manual.iso")
+	state(video, disc_tracks("rus,eng"), [])
+	check(video.audio_track_id == 1, "And is remembered for this disc")
+	# The disc's own menu keeps its sound.
+	video.open_local("smb://server/share/menu.iso", "menu.iso")
+	video.disc.menu_session = true
+	state(video, disc_tracks("rus,eng"), [])
+	check(video.audio_track_id == -1, "The disc menu is left alone")
+	video.disc.menu_session = false
+	# Another title has tracks of its own: English again, even when it is not the same track.
+	for wanted in ["auto", "en"]:
+		video.track_preferences = {"audio_language": wanted}
+		var uri := "smb://server/share/series_%s.iso" % wanted
+		video.open_local(uri, "series.iso")
+		state(video, disc_tracks("rus,eng"), [])
+		video.disc.titles = [{"playlist": 1}, {"playlist": 2}]; video.disc.main = 1; video.disc.playing = 1
+		video._reopen_at(0, false)
+		state(video, disc_tracks("rus,eng"), [])
+		check(video.audio_track_id == 2, "A reopened title keeps English: " + wanted)
+		check(video.select_disc_title(2), "The next title opens: " + wanted)
+		state(video, disc_tracks("rus,fra,eng", "dts"), [])
+		check(video.audio_track_id == 3, "The next title starts in English too: " + wanted)
+		check(video.track_memory.lookup(uri).is_empty(), "Nothing was saved for the disc: " + wanted)
+	# The chosen track cannot be played: back to the one that would have played.
+	video.track_preferences = {"audio_language": "auto"}
+	video.open_local("smb://server/share/refused.iso", "refused.iso")
+	state(video, disc_tracks("rus,eng"), [])
+	video._on_state(video.media.session_id, JSON.stringify({"state": "ready", "details": {"audio_tracks": disc_tracks("rus,eng"), "subtitle_tracks": [],
+		"audio_track_id": 0, "audio_failure": {"track_id": 2, "serial": 1, "reason": "unsupported"}}}))
+	check(video.audio_track_id == 1, "A refused English track falls back to the disc's first")
+	var tracks := disc_tracks("rus,eng,eng"); tracks[1].layout_supported = false
+	video.open_local("smb://server/share/layout.iso", "layout.iso")
+	state(video, tracks, [])
+	check(video.audio_track_id == 3, "A layout known not to play is passed over")
+	ui.use("en")
+	video.queue_free(); await process_frame
+
 func _initialize() -> void: call_deferred("_run")
 
 func _run() -> void:
@@ -302,6 +379,7 @@ func _run() -> void:
 	state(preferred, voices, captions)
 	check(preferred.audio_track_id == 3 and preferred.subtitles.requested_track == 0, "Disabling automatic captions keeps audio preferences")
 	preferred.queue_free(); await process_frame
+	await _discs()
 	print("File track preferences: %d checks, %d failures" % [checks, failures.size()])
 	var report := FileAccess.open(directory.path_join("verification.json"), FileAccess.WRITE)
 	report.store_string(JSON.stringify({"checks": checks, "failures": failures,

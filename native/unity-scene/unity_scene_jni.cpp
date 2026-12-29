@@ -3,6 +3,7 @@
 #include <jni.h>
 
 #include "etc2_encoder.h"
+#include "scene_light.h"
 #include "unity_scene.h"
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -15,6 +16,19 @@ Java_org_vrpassthroughplayer_plugin_UnityScene_unpack(JNIEnv* env, jobject, jstr
     if (bundle_path) env->ReleaseStringUTFChars(bundle, bundle_path);
     if (output_path) env->ReleaseStringUTFChars(output, output_path);
     return result == 0 ? nullptr : env->NewStringUTF(error[0] ? error : "scene could not be read");
+}
+
+// Light for a scene that came without any: see scene_light.h.
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_vrpassthroughplayer_plugin_UnityScene_light(JNIEnv* env, jobject, jstring input, jstring output, jint threads) {
+    const char* input_path = env->GetStringUTFChars(input, nullptr);
+    const char* output_path = env->GetStringUTFChars(output, nullptr);
+    char error[256] = {};
+    int result = 1;
+    if (input_path && output_path) result = thru3d_scene_light(input_path, output_path, threads, error, sizeof error);
+    if (input_path) env->ReleaseStringUTFChars(input, input_path);
+    if (output_path) env->ReleaseStringUTFChars(output, output_path);
+    return result == 0 ? nullptr : env->NewStringUTF(error[0] ? error : "light could not be worked out");
 }
 
 // RGBA8 pixels (a full mip chain when `chain`) to ETC2; null when the input does not fit its size.

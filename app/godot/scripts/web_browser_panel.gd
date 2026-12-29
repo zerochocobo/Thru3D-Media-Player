@@ -215,6 +215,12 @@ func set_depth_backend(value: String) -> void:
 	depth_backend = value
 	for item in windows.values(): item.refresh()
 	effects_changed.emit()
+## Which depth model (depth_model.gd), the same way.
+var depth_model := "thru3d"
+func set_depth_model(value: String) -> void:
+	depth_model = value
+	for item in windows.values(): item.refresh()
+	effects_changed.emit()
 ## Depth interpolation (depth_motion.gd), one setting with the player's; the native side reads it per frame.
 var depth_motion := "blend"
 func set_depth_motion(value: String) -> void:

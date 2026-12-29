@@ -13,6 +13,7 @@ const FAILED_NOTICE := "This video cannot be played in reverse"
 const ELSEWHERE := "For files on this headset or an SMB share only"
 const EFFECTS := "Turn off 2D to 3D, AI portrait passthrough, live captions and narration first"
 const OTHERWISE := "Unavailable for this video"
+const OVERSIZED := "Unavailable for video larger than 8192×4320"
 enum Phase { OFF, STARTING, SHOWING, BEGINNING, FAILED }
 enum Command { START = 1, PLAY = 2, SEEK = 3 }
 const STATE_FIELDS := 10
@@ -58,6 +59,7 @@ func reason() -> String:
 	if not PlatformMethods.supports(video.platform, "mpv_reverse") or not video.media.accepts(video.media.session_id) \
 		or video.media.frame_counter <= 0 or video.media.state in ["failed", "closed"]: return OTHERWISE
 	if not _own_file(): return ELSEWHERE
+	if video.oversized_source(): return OVERSIZED
 	if _effects(): return EFFECTS
 	if _failed_uri == video.local_uri or video.vr_passthrough.active() \
 		or not video.frame_step.seekable(): return OTHERWISE

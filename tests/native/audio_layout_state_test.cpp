@@ -53,5 +53,21 @@ int main() {
     assert(state.observe("ad", "THRU3D_AUDIO_LAYOUT track=5 status=rejected order=unspec roles=NONE "
                          "channels=99 rate=44100 format=fltp reason=too_many"));
     assert(state.failure(5));
+    // A sound field that plays: no failure, and the ring it was mixed to is not the track's own layout.
+    constexpr auto field = "THRU3D_AUDIO_LAYOUT track=5 status=field order=ambisonic roles=NONE "
+                           "channels=4 rate=48000 format=fltp reason=none\n";
+    assert(state.observe("ad", field) && !state.failure(5));
+    const auto* around = state.track(5);
+    assert(around->field() && !around->rejected() && !around->speakers() && around->channels == 4);
+    assert(input_layout(around, "7.1", "ambisonic", "").empty());
+    // MP4 declares the field, its AAC decoder still names four speakers.
+    assert(state.observe("ad", "THRU3D_AUDIO_LAYOUT track=5 status=field order=ambisonic roles=FL+FR+FC+BC "
+                         "channels=4 rate=48000 format=fltp reason=none"));
+    assert(!state.observe("ad", "THRU3D_AUDIO_LAYOUT track=5 status=field order=native roles=FL+FR+FC+BC "
+                          "channels=4 rate=48000 format=fltp reason=none"));
+    assert(!state.observe("ad", "THRU3D_AUDIO_LAYOUT track=5 status=field order=ambisonic roles=NONE "
+                          "channels=4 rate=48000 format=fltp reason=ambisonic"));
+    assert(!state.observe("ad", "THRU3D_AUDIO_LAYOUT track=5 status=native order=ambisonic roles=NONE "
+                          "channels=4 rate=48000 format=fltp reason=none"));
     std::cout << "Audio layout events passed\n";
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/playername"
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
@@ -29,10 +30,19 @@ func (d *PlayerMobile139) PlayerPage(ctx context.Context, dir model.Obj, cursor,
 	return d.PlayerPageSized(ctx, dir, cursor, order, playerPageSize)
 }
 
+// The list comes newest change first. Up to this many entries are read whole, a hundred to
+// a request, to list a folder by name.
+const playerNamedRows = 1000
+
 func (d *PlayerMobile139) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, order string, size int) ([]model.Obj, string, int64, error) {
-	if size < 1 || size > playerPageSize || order != "source" || !playerCursor(cursor) || dir == nil || !dir.IsDir() ||
+	if size < 1 || size > playerPageSize || order != "source" && !playerorder.ByName(order) || !playerCursor(cursor) || dir == nil || !dir.IsDir() ||
 		dir.GetID() != "/" && !playerSegment(dir.GetID()) {
 		return nil, "", 0, errors.New("unsupported mobile139 page")
+	}
+	if playerorder.ByName(order) {
+		return playerorder.Cursor(ctx, d, dir.GetID(), cursor, order, size, playerPageSize, playerNamedRows, func(ctx context.Context, cursor string, size int) ([]model.Obj, string, int64, error) {
+			return d.PlayerPageSized(ctx, dir, cursor, "source", size)
+		})
 	}
 	var reply PersonalListResp
 	err := d.fileRequest(ctx, "/file/list", map[string]any{

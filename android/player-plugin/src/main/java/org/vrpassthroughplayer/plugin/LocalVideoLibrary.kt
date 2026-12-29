@@ -34,7 +34,7 @@ internal class LocalVideoLibrary(
 ) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "QuestLocalLibrary") }
     private val browseEpoch = AtomicInteger()
-    val documents = LocalStorageDocuments { host()?.applicationContext }
+    val documents = LocalStorageDocuments({ fileManagementEnabled }) { host()?.applicationContext }
     private var directoryRequest = 0x5400
     private var directoryWaiting: Pair<String, String>? = null // requested path, expected volume UUID
     @Volatile private var directoryValidating = false
@@ -179,7 +179,7 @@ internal class LocalVideoLibrary(
         } else openAccessSettings(activity)
     }
 
-    /** Mounted USB volumes use a read-only SAF grant, independent of media/all-files access. */
+    /** Mounted USB volumes use a SAF grant, independent of media/all-files access. It covers writing for file management. */
     fun grantDirectory(path: String) {
         if (closed || directoryWaiting != null || directoryValidating) return
         val activity = host() ?: return accessEvent("error", "Folder picker unavailable", path)
@@ -190,7 +190,7 @@ internal class LocalVideoLibrary(
         val uuid = volume.getString("uuid")
         directoryRequest = if (directoryRequest == 0x54ff) 0x5400 else directoryRequest + 1
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
             putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, documents.initialUri(uuid))
         }
         directoryWaiting = path to uuid
@@ -298,15 +298,16 @@ internal class LocalVideoLibrary(
         // Scanned paths are real (the scan never follows links), so a prefix test is enough here.
         val removable = (0 until volumes.length()).map { volumes.getJSONObject(it) }.filter { it.optBoolean("removable") }
             .map { it.optString("id").trimEnd('/') + "/" }.filter { it.startsWith("/") }
+        val readOnly = removable.filterNot { File(it).canWrite() }
         val result = JSONArray()
         for (file in files.sortedByDescending { it.added }.take(LIBRARY_LIMIT)) {
             val name = file.path.substringAfterLast('/')
-            val editable = !(file.path + "/").contains("/Android/") && removable.none { file.path.startsWith(it) }
+            val editable = !(file.path + "/").contains("/Android/") && readOnly.none { file.path.startsWith(it) }
             val uri = Uri.fromFile(File(file.path)).toString()
             result.put(JSONObject().put("id", file.path).put("title", name).put("container", false)
                 .put("management_available", editable).put("modified", if (file.modified > 0) file.modified else -1)
                 .put("delete_uri", uri).put("uri", uri).put("size", file.size).put("kind", MediaKinds.fileNameKind(name))
-                .put("added", file.added).put("can_delete", canWrite && editable)
+                .put("added", file.added).put("can_delete", canWrite && editable).put("move_blocked", removable.any { file.path.startsWith(it) })
                 .put("library_cover", file.cover)
                 .put("can_rename", canWrite && editable && MediaKinds.renameableFileName(name))
                 .put("delete_reason", "File deletion permission denied")
@@ -320,7 +321,7 @@ internal class LocalVideoLibrary(
         usb?.roots()?.let { extra -> for (i in 0 until extra.length()) volumes.put(extra.get(i)) }
     }
 
-    /** Internal storage can opt into file management; removable volumes remain read-only. */
+    /** Opt-in, for internal storage and for drives the system mounted (user decision 2026-12-29). A drive this app reads by itself (UsbStorage) stays read-only. */
     private fun writable(): Boolean = fileManagementEnabled && if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else Environment.isExternalStorageLegacy() && host()?.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
@@ -383,12 +384,12 @@ internal class LocalVideoLibrary(
     }
 
     fun renameFile(request: JSONObject, prepare: Boolean): JSONObject {
+        if (request.getString("uri").startsWith("content://")) return documents.tree.rename(request, prepare)
         val activity = host() ?: error("Storage device unavailable")
         val uri = Uri.parse(request.getString("uri"))
         require(uri.scheme == "file" && uri.authority.isNullOrEmpty())
         val roots = LocalStorageVolumes.roots(activity)
         val file = MediaDeletePolicy.local(File(uri.path ?: ""), fileRoots(roots), forRename = true)
-        check(!removable(file)) { "USB storage is read-only" }
         check(writable() && MediaDeletePolicy.regular(file) && file.parentFile?.canWrite() == true) { "File deletion permission denied" }
         MediaDeletePolicy.unchanged(file.length(), file.lastModified(), request.getLong("size"), listedTime(file, request))
         val parent = file.parentFile!!
@@ -426,13 +427,13 @@ internal class LocalVideoLibrary(
     }
 
     fun deleteFile(request: JSONObject, inspect: Boolean, prepare: Boolean = false): JSONObject {
+        if (request.getString("uri").startsWith("content://")) return documents.tree.delete(request, inspect, prepare)
         val activity = host() ?: error("Storage device unavailable")
         val uri = Uri.parse(request.getString("uri"))
         require(uri.scheme == "file" && uri.authority.isNullOrEmpty())
         val roots = LocalStorageVolumes.roots(activity)
         val folder = request.optBoolean("folder")
         val file = MediaDeletePolicy.local(File(uri.path ?: ""), fileRoots(roots), folder)
-        check(!removable(file)) { "USB storage is read-only" }
         if (inspect) {
             val exists = try {
                 java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
@@ -480,19 +481,22 @@ internal class LocalVideoLibrary(
         val children = Files.newDirectoryStream(directory.toPath()).use { entries -> entries.map {
             check(alive()) { "Storage access stopped" }; it.toFile()
         } }
-        val editableVolume = !removable(directory)
         if (hidden != null && !subtitlesOnly) LocalListingTrail.countHidden(children.filter { !it.isDirectory }.map { it.name }, hidden)
         val result = JSONArray()
+        // Android 10 hands a drive's files out for reading only; the system's own folder grant still covers writing.
+        val removable = removable(directory)
+        val writeGrant = removable && !directory.canWrite()
         val previews = InsvPreflight.hidden(children.map { it.name })
         children.filter { !it.name.startsWith(".") && it.name !in previews && (it.isDirectory || if (subtitlesOnly) SidecarSubtitles.supportedFile(it.name) else MediaKinds.listedFileName(it.name)) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             .forEach {
-                val editablePath = editableVolume && !(it.absolutePath.replace('\\', '/') + "/").contains("/Android/")
+                val editablePath = !(it.absolutePath.replace('\\', '/') + "/").contains("/Android/")
                 // Discovery is independent of the opt-in write gate; never request a grant here.
                 val managementAvailable = editablePath && directory.canWrite() && it.canonicalPath == it.absolutePath &&
                     (it.isDirectory || MediaDeletePolicy.regular(it))
                 val entry = JSONObject().put("id", it.absolutePath).put("title", it.name).put("container", it.isDirectory)
                     .put("management_available", managementAvailable)
+                    .put("write_grant_needed", writeGrant && editablePath).put("move_blocked", removable)
                     .put("modified", it.lastModified().takeIf { time -> time > 0 } ?: -1)
                     .put("delete_uri", Uri.fromFile(it).toString()).put("can_delete", writable() && editablePath && directory.canWrite() && it.canonicalPath == it.absolutePath)
                     .put("delete_reason", "File deletion permission denied")

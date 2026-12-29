@@ -73,6 +73,8 @@ func _run() -> void:
 		var result := Controller.decide(base.merged(quiet, true))
 		check(result.shown and not result.audible, "Silent but still shown", quiet)
 	check(not Controller.decide(base.merged({"theme_global": ""}, true)).shown, "Off shows nothing")
+	var book := Controller.decide(base.merged({"book": true}, true))
+	check(book.theme == "rain" and book.keep == "book" and book.audible, "An open book keeps its pages clear, with the theme around it", book)
 
 	# Folder keys.
 	check(Memory.folder_of("file:///sdcard/Pictures/trip/a.jpg") == "file:///sdcard/Pictures/trip", "File folder")

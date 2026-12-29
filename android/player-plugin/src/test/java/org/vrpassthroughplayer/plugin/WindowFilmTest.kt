@@ -78,6 +78,7 @@ class WindowFilmTest {
     @Test fun conversionSettings() {
         val sent = """{"depth_view":{"strength":1.5,"convergence":0.32,"foreground":-0.2,"stretch":false,"steady":false,"fade":true,"motion":1,"cpu":false}}"""
         assertEquals(WindowDepthView(1.5f, .32f, -.2f, false, false, true, 1, false), WindowDepthView.parse(sent))
+        assertEquals(false, WindowDepthView.parse(sent.replace("\"cpu\":false", "\"cpu\":false,\"own\":false"))!!.own)
         for (text in listOf(null, "", "{}", """{"depth_view":{"strength":1}}""")) assertNull(WindowDepthView.parse(text))
         assertEquals(2.5f, WindowDepthView.parse(sent.replace("1.5", "99"))!!.strength, 0f)
     }

@@ -160,6 +160,10 @@ func _views(id: String, centre: Vector3, screen: Dictionary) -> Array:
 		extra.append(["spot", eye + Vector3(spot[0], spot[1], spot[2]), eye + Vector3(spot[3], spot[4], spot[5]), spot[6], both])
 	if id == "vhs_cinema":
 		return extra + [
+			["turn-left", eye, eye + Vector3(-1., .0, -.45), 95., lit],
+			["turn-right", eye, eye + Vector3(1., .0, -.45), 95., lit],
+			["turn-back", eye, eye + Vector3(.35, 0., 1.), 95., lit],
+			["turn-up", eye, eye + Vector3(0., .75, -1.), 95., lit],
 			["seat-screen", eye, centre, 80., both],
 			["seat-down", eye, eye + Vector3(0, -.8, -.75), 75., both],
 			["seat-left", eye, eye + Vector3(-1.2, -.35, -.35), 80., both],
@@ -197,6 +201,13 @@ func _views(id: String, centre: Vector3, screen: Dictionary) -> Array:
 				var at := from + Vector3(0, 0, lean[1])
 				sight.append(["sight-%s-%s" % [str(id_).to_lower(), lean[0]], at, Vector3(0, centre.y, centre.z), 70., ["film"]])
 	return extra + sight + [
+		# What the hall itself looks like: the first glance around from the seat.
+		["turn-left", eye, eye + Vector3(-1., .06, -.45), 95., lit],
+		["turn-right", eye, eye + Vector3(1., .06, -.45), 95., lit],
+		["turn-back", eye, eye + Vector3(.35, 0., 1.), 95., lit],
+		["turn-up", eye, eye + Vector3(0., .75, -1.), 95., lit],
+		["last-screen", last, Vector3(0, centre.y, centre.z), 95., both],
+		["last-level", last, last + Vector3.FORWARD, 95., both],
 		["seat-screen", eye, centre, 80., both],
 		# The screen with nothing on it, as the hall is entered.
 		["seat-bare", eye, centre, 80., lit],

@@ -208,6 +208,7 @@ func _run() -> void:
 	menu.queue_free(); await process_frame; platform.free()
 	if FileAccess.file_exists(preference_path): DirAccess.remove_absolute(preference_path)
 	await thunder_browse_cases()
+	await name_order_cases()
 	for host in [Menu, preload("res://scripts/modern_ui/library.gd")]:
 		await thunder_nested_folders(host)
 	await web_login_browse_case("bitqiu", 48)
@@ -299,3 +300,22 @@ func thunder_browse_cases() -> void:
 		check(platform.calls.back().page_size == 48, "An unresolved account uses the legacy 48-row size every provider accepts")
 		platform.respond({"next_offset": -1})
 	menu.queue_free(); await process_frame; platform.free()
+
+## Services that sort by nothing themselves: the core lists them by name, and no other order is on offer.
+func name_order_cases() -> void:
+	for provider in ["123_open", "pikpak", "thunder", "bitqiu", "mobile139"]:
+		var platform := Platform.new()
+		var menu := make_menu(platform)
+		menu.visible = true; menu.section = Menu.Section.CLOUD
+		menu.cloud_pagination.preferences.path = "user://test-name-order-%d.cfg" % Time.get_ticks_usec()
+		var account := {"container": {"id": "/drive", "title": "Drive", "provider": provider, "sort_orders": ["name_asc", "name_desc", "source"]}}
+		menu._choose(account)
+		check(platform.calls.back().order == "name_asc", "A drive that sorts by nothing opens by name: " + provider)
+		platform.respond({"next_offset": -1})
+		check(menu.file_actions.supports_order("name_desc") and menu.file_actions.supports_order("source") and not menu.file_actions.supports_order("modified_desc"),
+			"Only the names and the service's own order are offered: " + provider)
+		menu.file_actions.orders = {"default": {"order": "modified_desc", "folders_first": true}}
+		menu._load_cloud()
+		check(platform.calls.back().order == "name_asc", "An order the drive cannot give falls back to the names: " + provider)
+		platform.respond({"next_offset": -1})
+		menu.queue_free(); await process_frame; platform.free()

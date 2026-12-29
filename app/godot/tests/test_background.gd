@@ -206,16 +206,16 @@ func check_panorama_direction() -> void:
 	viewport.queue_free(); await process_frame
 
 func check_first_run_backgrounds() -> void:
-	# A new install opens in the Christmas cabin and keeps that as its own choice.
+	# A new install opens in Santorini Terrace and keeps that as its own choice.
 	var fresh := Main.new()
 	fresh.settings_path = folder.path_join("first-run.cfg")
 	root.add_child(fresh)
 	fresh.set_process(false)
 	fresh.report_timer.stop()
-	check(fresh.background.choice == "christmas_cabin", "A new install starts in the Christmas cabin")
+	check(fresh.background.choice == "aegean_terrace", "A new install starts in Santorini Terrace")
 	var saved := ConfigFile.new()
-	check(saved.load(fresh.settings_path) == OK and saved.get_value("appearance", "background", "") == "christmas_cabin", "The cabin is written as the new install's own choice")
-	check(not fresh.scenery.show_builtin_notice(fresh.recent_menu) and "christmas_cabin" in saved.get_value("ui", "seen_builtin_scenes", []),
+	check(saved.load(fresh.settings_path) == OK and saved.get_value("appearance", "background", "") == "aegean_terrace", "The terrace is written as the new install's own choice")
+	check(not fresh.scenery.show_builtin_notice(fresh.recent_menu) and "aegean_terrace" in saved.get_value("ui", "seen_builtin_scenes", []),
 		"New installs do not announce the starting room later")
 	fresh.queue_free()
 	await process_frame

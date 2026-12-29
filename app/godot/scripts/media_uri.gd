@@ -15,6 +15,13 @@ static func decode_path(value: String) -> String:
 			index += 1
 	return normalized.uri_decode()
 
+## Whether a location is in a folder, at any depth. A drive opened by the system's grant names its files in one escaped piece.
+static func inside(uri: String, folder: String) -> bool:
+	return uri.begins_with(child_prefix(folder))
+
+static func child_prefix(folder: String) -> String:
+	return folder + "%2F" if folder.begins_with("content://") else folder.trim_suffix("/") + "/"
+
 static func filename(location: String) -> String:
 	# Ordinary SMB library identities carry the literal path. The manual subtitle
 	# picker uses encoded URIs and parses those through SubtitleSources instead.

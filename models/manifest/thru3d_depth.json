@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "backend": "MNN 3.6.1 OpenCL/Vulkan",
+  "model": "Thru3D depth r4",
+  "weights_sha256_start": "e2b5f433",
+  "architecture": "MobileNetV4-Conv-Small encoder, project decoder",
+  "license": "project model; notices for its encoder and training material in third_party/player-licenses/thru3d-depth.txt",
+  "input": "src float32 1x3x224x384 RGB 0..1 (normalization inside)",
+  "output": "depth float32 1x1x224x384 relative inverse depth (larger = nearer)",
+  "width": 384,
+  "height": 224,
+  "network_size": [
+    512,
+    288
+  ],
+  "usage": "video",
+  "mnn_file": "thru3d_depth.mnn",
+  "compute_precision": "fp16",
+  "weight_precision": "fp16",
+  "gpu_mode": 16,
+  "frozen_onnx_sha256": "b8f05b542a9472b402c2adff84ebb975140308886715dee421a37121223c1dc6",
+  "mnn_sha256": "fc55c12533a713b83042c4f42aa3c65dc8a42c843225bf5daf0c7dbf0f6d735b",
+  "validation": [
+    {
+      "input": "person0.png",
+      "relative_max": 0.005521406885236502
+    },
+    {
+      "input": "person1.png",
+      "relative_max": 0.0060484884306788445
+    },
+    {
+      "input": "person2.png",
+      "relative_max": 0.007800549268722534
+    },
+    {
+      "input": "diode20.jpg",
+      "relative_max": 0.011406484059989452
+    },
+    {
+      "input": "seed42-noise",
+      "relative_max": 0.005085068754851818
+    }
+  ]
+}

@@ -28,6 +28,9 @@ var _manager_import := false
 var _current_request := {}
 var use_native_dialogs := not Engine.has_singleton("QuestPlayer")
 
+## Scenes with a host of their own, loaded on selection and given up when the selection changes on the way.
+const STAGED := ["galaxy_concert", "aegean_terrace"]
+
 # The catalogue before the first scene notice. Future additions are discovered
 # by ID from the actual picker, independent of app versions and card order.
 const PRE_NOTICE_BUILTINS := ["magic_cottage", "cinema", "private_beach", "belfast", "morning", "night", "dark", "passthrough"]
@@ -237,14 +240,14 @@ func _process(_delta: float) -> void:
 		if candidate.loading and not timed_out: continue
 		var environment := _environment(str(job.id))
 		if str(job.id)!=str(job.next):
-			if job.id == "galaxy_concert" and environment: environment.cancel_prepare()
+			if job.id in STAGED and environment: environment.cancel_prepare()
 			candidate.queue_free(); _pending.erase(mode); select(mode,str(job.next),false); continue
 		var wanted: String="custom" if library.assets.has(str(job.id)) else str(job.id)
 		var failed: bool=not candidate.error.is_empty() or timed_out or candidate.choice!=wanted
 		if environment:
 			if environment.loading and not timed_out: continue
 			failed=failed or not environment.is_ready
-		elif job.id == "galaxy_concert":
+		elif job.id in STAGED:
 			failed = true
 		if Time.get_ticks_msec()-int(job.started)>60000: failed=true
 		var committed:=false
@@ -259,7 +262,7 @@ func _process(_delta: float) -> void:
 			_background(mode).adopt(candidate); _persist(mode)
 			app._update_background(); committed=true
 		else: _error="Could not save background"; _delete.clear()
-		if not committed and job.id == "galaxy_concert" and environment: environment.cancel_prepare()
+		if not committed and job.id in STAGED and environment: environment.cancel_prepare()
 		if mode == "global" and _current_request.get("id","") == job.id: _current_request.error = "" if committed else _error
 		candidate.queue_free(); _pending.erase(mode)
 		if menu.visible: menu.refresh()
@@ -336,7 +339,8 @@ func snapshot(mode: String) -> Dictionary:
 	var concert: bool = mode == "global" and background.choice == "galaxy_concert"
 	if mode == "global" and not concert and not app.photo_active and app.has_method("_free_screen_scene"):
 		var scene: String = app._free_screen_scene()
-		if not scene.is_empty():
+		if scene == app.FreeScreen.TERRACE: state["free_screen_locked"] = app.screen_edit_lock.locked()
+		elif not scene.is_empty():
 			state["cinema_free_screen"] = app._free_screen_enabled(scene)
 			state["free_screen_locked"] = app.screen_edit_lock.locked()
 	if mode == "global" and background.choice == "cinema" and app.has_method("_can_choose_cinema_seat"):
@@ -363,7 +367,7 @@ func snapshot(mode: String) -> Dictionary:
 		state["seat_forward"] = app._seat_forward_cm
 	var selected: String=str(library.bindings.get(mode,{}).get("id",background.choice))
 	var status:=_error if not _error.is_empty() else library.error
-	var host := _environment("galaxy_concert") if concert else null
+	var host := _environment(background.choice) if mode == "global" and background.choice in STAGED else null
 	if library.busy or _pending.has(mode): status="Loading…"
 	elif host and host.loading: status="Loading…"
 	elif host and not host.error.is_empty(): status="Background unavailable"
@@ -409,6 +413,8 @@ func _command(operation: String,value: Variant) -> void:
 			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
 		"preview_beach_volume":
 			if app.beach_environment: app.beach_environment.beach.surf_volume = float(value)
+		"preview_terrace_volume":
+			if app.terrace_environment: app.terrace_environment.volume = float(value)
 		"preview_concert_color", "preview_concert_volume":
 			if app.background.choice == "galaxy_concert":
 				var host := _environment("galaxy_concert")
@@ -516,6 +522,8 @@ func _command(operation: String,value: Variant) -> void:
 			elif key in ["concert_wave", "concert_lights", "concert_color", "concert_volume"]:
 				if mode == "global" and app.background.choice == "galaxy_concert": app._on_setting_changed(key, value.value)
 			elif key in ["attic_wand","attic_style","attic_lift","attic_time","attic_weather","attic_volume","attic_screen_light"]: app._on_setting_changed(key,value.value)
+			elif key.begins_with("terrace_"):
+				if mode=="global" and _background(mode).choice=="aegean_terrace": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cabin_") and mode=="global" and _background(mode).choice=="christmas_cabin": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)
 			elif key=="cinema_picture_size" and mode=="global" and _background(mode).choice=="christmas_cabin":

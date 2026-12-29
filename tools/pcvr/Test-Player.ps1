@@ -86,6 +86,10 @@ if ($LASTEXITCODE) { throw 'Online subtitle rules failed' }
 if ($LASTEXITCODE) { throw 'PDF page rules failed' }
 & python -B (Join-Path $PSScriptRoot 'test_comic.py') (Join-Path $Stage 'inference/Thru3D-Comic.exe')
 if ($LASTEXITCODE) { throw 'Comic page rules failed' }
+if (Get-Command cl.exe -ErrorAction SilentlyContinue) {
+    & python -B (Join-Path $PSScriptRoot '../../tests/pcvr/placed_sound.py')
+    if ($LASTEXITCODE) { throw 'Changing the place of the sound failed' }
+}
 & python -B (Join-Path $PSScriptRoot 'test_surround.py') $Stage $Engine
 if ($LASTEXITCODE) { throw 'Surround output failed' }
 $oldProfile = $env:APPDATA
@@ -119,6 +123,17 @@ try {
             -not (Select-String -LiteralPath $roomLog -Pattern '^PCVR_TEST checks=[1-9][0-9]* failed=false$')) {
             throw "Room passthrough ($blend) failed. See $roomLog"
         }
+    }
+    # What the desktop window says while the headset has the picture.
+    $signLog = Join-Path $OutputDirectory 'test_desk_sign.log'
+    $env:APPDATA = Join-Path $Stage ('sign-profile-' + [Guid]::NewGuid().ToString('N'))
+    $ErrorActionPreference = 'Continue'
+    & $Engine --path $project --xr-mode on --audio-driver Dummy --position -2400,-1200 --quit-after 3000 --script res://pcvr_tests/test_desk_sign.gd *> $signLog
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -or (Select-String -LiteralPath $signLog -Pattern 'ERROR: PCVR_TEST|SCRIPT ERROR') -or
+        -not (Select-String -LiteralPath $signLog -Pattern '^PCVR_TEST checks=[1-9][0-9]* failed=false$')) {
+        throw "Desktop window message failed. See $signLog"
     }
 } finally { $env:APPDATA,$env:XR_RUNTIME_JSON,$env:THRU3D_XR_LOG,$env:THRU3D_XR_BLEND = $oldXr }
 & python -B (Join-Path $PSScriptRoot 'vault.py') (Join-Path $Stage 'inference')
@@ -165,6 +180,13 @@ if ($LASTEXITCODE -or (Select-String -LiteralPath $keyboardLog -Pattern 'ERROR:|
     throw "PCVR Windows input regression failed. See $keyboardLog"
 }
 Select-String -LiteralPath $keyboardLog -Pattern '^PCVR_SYSTEM_INPUT' | ForEach-Object { Write-Output $_.Line }
+$deskLog = Join-Path $OutputDirectory 'test_desk_input.log'
+& $Engine --path $project --xr-mode off --audio-driver Dummy --position -2400,-1200 --max-fps 60 --quit-after 3600 --script res://pcvr_tests/test_desk_input.gd *> $deskLog
+if ($LASTEXITCODE -or (Select-String -LiteralPath $deskLog -Pattern 'ERROR:|SCRIPT ERROR|ObjectDB instances leaked') -or
+    -not (Select-String -LiteralPath $deskLog -Pattern '^PCVR_DESK_INPUT passed=[1-9][0-9]* failed=0$')) {
+    throw "PCVR mouse and keyboard regression failed. See $deskLog"
+}
+Select-String -LiteralPath $deskLog -Pattern '^PCVR_DESK_INPUT' | ForEach-Object { Write-Output $_.Line }
 $networkLog = Join-Path $OutputDirectory 'test_network.log'
 & python -B (Join-Path $PSScriptRoot 'test_network.py') $Engine $project $rangeSample *> $networkLog
 if ($LASTEXITCODE) { throw "PCVR network regression failed. See $networkLog" }
@@ -186,7 +208,7 @@ try {
         if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo' }
         if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
         if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private','test_web_extensions' }
-        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_strm','test_folder_order','test_concert','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
+        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
         # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_MENU) { $cases += 'test_disc_menu' }
@@ -214,6 +236,7 @@ try {
             if ($test -eq 'test_photo') { $options[11] = '9000' }
             if ($test -in 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo') { $options[11] = '9000' }
             if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert') { $options[11] = '9000' }
+            if ($test -in 'test_cinemas','test_terrace') { $options[11] = '30000' }
             if ($test -in 'test_seek_depth','test_depth_start') {
                 $options[11] = '9000'
                 $options[-1] = Join-Path (Split-Path -Parent $sample) 'pcvr-speech.mp4'
@@ -245,15 +268,28 @@ try {
             # Lists and refusals only. With a DVD's VIDEO_TS.IFO the folder is also played from a WebDAV server.
             $served = $null
             if ($test -in 'test_disc_folder','test_share_moved') { $options = $options[0..($options.Count-2)] }
+            $share = ''
             if ($test -eq 'test_disc_folder' -and $env:THRU3D_PCVR_TEST_DVD -like '*VIDEO_TS.IFO') {
                 $film = Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $env:THRU3D_PCVR_TEST_DVD -ErrorAction Stop).Path)
-                $start = New-Object Diagnostics.ProcessStartInfo 'python',"-B `"$PSScriptRoot\disc_server.py`" `"dvd=$film`""
+                $share = "dvd=$film"
+            }
+            # Films and discs in several languages, made here and played from this PC and from a WebDAV server.
+            if ($test -eq 'test_track_language') {
+                $spoken = Join-Path $Stage 'build\output\languages'
+                & python -B (Join-Path $PSScriptRoot 'disc_media.py') (Split-Path -Parent $sample) $spoken
+                if ($LASTEXITCODE) { throw 'Films in several languages could not be made' }
+                $options[-1] = $spoken
+                $share = "media=$spoken"
+            }
+            if ($share) {
+                $start = New-Object Diagnostics.ProcessStartInfo 'python',"-B `"$PSScriptRoot\disc_server.py`" `"$share`""
                 $start.UseShellExecute = $false
                 $start.RedirectStandardOutput = $true
                 $start.CreateNoWindow = $true
                 $served = [Diagnostics.Process]::Start($start)
                 $options[11] = '20000'
-                $options += "http://127.0.0.1:$($served.StandardOutput.ReadLine().Trim())",'dvd','dvd'
+                $options += "http://127.0.0.1:$($served.StandardOutput.ReadLine().Trim())"
+                if ($test -eq 'test_disc_folder') { $options += 'dvd','dvd' }
             }
             # Codec libraries print harmless notes to stderr. Judge the exit code, the
             # result line and engine errors, not the stream a line arrived on.

@@ -46,6 +46,7 @@ internal class PcConnection(private val context: () -> Context?) {
     private var result = JSONObject().put("state","idle")
     private var browser: NsdManager.DiscoveryListener? = null
     private var multicast: WifiManager.MulticastLock? = null
+    private val radio = PcRadio(context) // io thread only
     private var manager: NsdManager? = null
     @Volatile private var current: PcHost? = null
     @Volatile private var playing = false
@@ -223,6 +224,7 @@ internal class PcConnection(private val context: () -> Context?) {
             PcNative.attach(null)
             nativeOpen = false
         }
+        radio.release()
     }
 
     @Synchronized fun command(operation: String, args: String): Int {
@@ -327,6 +329,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 if (appId <= 0) throw PcProblem("launch")
                 if (epoch != generation.get()) return@execute
                 nativeOpen = true
+                trace?.note("wifi_lock ${radio.hold()}")
                 starting = true
                 val rc = try {
                     host.launch(info,appId,profile.width,profile.height,profile.kbps,

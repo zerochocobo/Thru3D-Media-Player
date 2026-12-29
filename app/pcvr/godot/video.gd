@@ -23,6 +23,7 @@ var _disc_remembered := true # a menu itself leaves no traces
 
 const OpenFailure := preload("res://pcvr/open_failure.gd")
 const Surround := preload("res://pcvr/surround.gd")
+const TrackChoice := preload("res://pcvr/track_choice.gd")
 const Recording := preload("res://pcvr/recording.gd")
 
 func _desktop_error(message: String) -> bool:
@@ -139,11 +140,11 @@ func _dvd_stream(reader: DVDInput,request: Dictionary) -> bool:
 		_cancel_candidate()
 		return false
 	if request.has("disc_tracks"): request.audio = _menu_sound(request.disc_tracks,reader.report.get("bluray",false))
+	Surround.expect(request.uri,self)
 	if two_views.disc(self,reader,request): return true
-	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	var stream = _track_stream(request,reader)
 	# A damaged disc is one plain stream of both eyes: say so when this computer was too slow for them.
 	if reader.report.has("recovered") and int(request.get("views",two_views.AUTO)): two_views.ask(stream,two_views.FLAT)
-	Surround.expect(request.uri,self)
 	stream.set_meta("pcvr_dvd_map",PackedInt64Array(reader.report.addresses))
 	stream.set_meta("pcvr_dvd_interval",int(reader.report.interval))
 	for title in reader.report.titles:
@@ -479,7 +480,7 @@ func _open_file(request: Dictionary) -> bool:
 		_cancel_candidate()
 		return _open_failed({"kind":"file","error":ERR_FILE_NOT_FOUND},request.uri)
 	if not _load_decoder(): return false
-	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
+	var stream = _track_stream(request)
 	stream.set_meta("pcvr_steady",insta360_steady)
 	Surround.expect(request.uri,self)
 	Surround.mark(stream)
@@ -555,7 +556,7 @@ func _open_network(request: Dictionary) -> bool:
 	if not request.has("views"): request.views = two_views.wanted(self,request.uri,request.title,request.metadata,true)
 	sources.steady = insta360_steady
 	Surround.expect(request.uri,self)
-	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"),request.views,null,request.get("sound",{}))
+	_opening = sources.prepare(request.uri,request.get("audio",-1),_network_ready.bind(request),request.has("audio"),request.views,_track_stream(request),request.get("sound",{}))
 	if _opening <= 0:
 		_cancel_candidate()
 		return _desktop_error("Server unavailable")
@@ -742,10 +743,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		swap_eyes = false
 		if not _pc_default_mode(stated,request): _resolve_layout(texture.get_width(), texture.get_height())
 		preload("res://pcvr/page_view.gd").take(self)
-		_remember_file = bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
-			and not request.metadata.get("external_temporary",false) and not request.metadata.get("web_fullscreen",false) \
-			and not local_uri.begins_with("pcvr-room://") and not local_uri.begins_with("cloud://hidden115-") \
-			and ModeMemory.Privacy.settings_allowed(local_uri)
+		_remember_file = _keeps_choices(request)
 		_mode_memory_cleared = false
 		film_sound.begin(local_uri,_remember_file)
 		skip_range.begin(local_uri,source_location,request.metadata,true,bool(request.get("restore",true)) and cast_token==0 and not _web_handoff \
@@ -764,22 +762,27 @@ func _commit_candidate(texture: Texture2D) -> void:
 		var path := _local_path(local_uri)
 		_bookmark_metadata = request.metadata.duplicate(true)
 		_bookmark_metadata.basename = path.get_file() if not path.is_empty() else str(request.metadata.get("basename",_layout_basename))
-		_bookmark_metadata.size = FileAccess.get_size(path) if not path.is_empty() else int(request.metadata.get("size",0))
+		_bookmark_metadata.size = int(request.metadata.get("size",0)) if path.is_empty() else -1 if DirAccess.dir_exists_absolute(path) else FileAccess.get_size(path)
 		_bookmark_resolve()
 		_request_timeline_points(local_uri)
 		if not request.get("disc_change",false): recent_files.suppressed.erase(ModeMemory.key_for(local_uri))
 		if local_uri.begins_with("airplayvideo://"):
 			_audio_tracks.append({"type":"audio","id":1,"title":"AirPlay"})
+		_track_start = request.get("tracks",TrackChoice.new())
+		_track_order = _track_start.order
 		for item in texture.get_meta("pcvr_tracks", []):
-			if item.type == "audio": _audio_tracks.append(item)
-			else: _captions.tracks.append(item)
+			if item.type == "audio": _audio_tracks.append(_track_start.named(item))
+			else: _captions.tracks.append(_track_start.named(item))
 		if subtitle_auto_load:
-			for track in _captions.tracks:
-				if track.get("forced", false) or track.get("default", false):
-					subtitles.select(track.id)
-					break
+			var preferred := _track_start.caption(_captions.tracks)
+			if preferred>0: subtitles.select(preferred)
+			else:
+				for track in _captions.tracks:
+					if track.get("forced", false) or track.get("default", false):
+						subtitles.select(track.id)
+						break
 		if not path.is_empty(): _read_captions(path, true)
-		elif is_instance_valid(sources): sources.find_captions(local_uri,_captions_beside.bind(_caption_epoch,_bookmark_scope_sequence))
+		elif is_instance_valid(sources): sources.find_captions(local_uri,_captions_beside.bind(_bookmark_scope_sequence))
 		if is_instance_valid(sources):
 			if _web_handoff and not str(request.metadata.get("bilibili_cid","")).is_empty(): danmaku.open(sources,str(request.metadata.bilibili_cid))
 			elif not path.is_empty(): sources.read_comments(path,media.session_id)
@@ -822,25 +825,31 @@ func _commit_candidate(texture: Texture2D) -> void:
 		_mode_user_changed = false
 		_restore_capture_layout()
 	if switching:
-		_remember_track("audio",audio_track_id)
-	elif _remember_file:
-		var prefs := track_memory.lookup(local_uri)
+		if request.get("chosen",false): _remember_sound(audio_track_id)
+	elif request.has("tracks"):
+		var prefs: Dictionary = _track_start.kept.duplicate()
 		var chosen: Dictionary = request.get("disc_tracks",{})
 		if int(chosen.get("audio_index",-1))>=0: prefs.erase("audio")
 		if int(chosen.get("subtitle_index",-1))!=-1: prefs.erase("subtitle")
 		_queue_track_restore(prefs)
-		var selected := TrackMemory.resolve(prefs.subtitle,_captions.tracks) if prefs.has("subtitle") else subtitles.requested_track
-		# Nothing chosen yet: leave the sidecar search below its first find.
+		var selected := _track_start.resolve(prefs.subtitle,_captions.tracks) if prefs.has("subtitle") else subtitles.requested_track
 		if selected!=TrackMemory.UNRESOLVED and (selected>0 or prefs.has("subtitle")): set_subtitle_track(selected,false)
-		if not request.get("pcvr_alpha",false):
+		if _remember_file and not request.get("pcvr_alpha",false):
 			chroma.apply_saved(chroma_memory.lookup(local_uri))
 			if chroma.wanted():
 				chroma.requested = false
 				set_chroma_key(true)
+		var playing := int(texture.get_meta("pcvr_audio",0))
 		if prefs.has("audio"):
-			var audio := TrackMemory.resolve(prefs.audio,_audio_tracks)
-			if audio!=TrackMemory.UNRESOLVED: set_audio_options(audio,audio_volume,audio_muted)
+			var audio := _track_start.resolve(prefs.audio,_audio_tracks)
+			if audio!=TrackMemory.UNRESOLVED and set_audio_options(audio,audio_volume,audio_muted): _track_restore.erase("audio")
+		# Already playing. Named here, so that the menu shows it and both eyes or one keep it.
+		elif playing>0 and (_track_start.picked==playing or int(chosen.get("audio_index",-1))>=0):
+			if _track_start.picked==playing:
+				preload("res://scripts/diagnostic_log.gd").record("track_language",{"channel":"audio","session_id":media.session_id,"automatic":_track_start.order.automatic})
+			set_audio_options(playing,audio_volume,audio_muted)
 	if not switching and _dvd and request.has("disc_tracks"): _menu_captions(request.disc_tracks,_dvd.report.get("bluray",false))
+	if not switching: _captions_open = -1 if _track_choices.has("subtitle") or int(request.get("disc_tracks",{}).get("subtitle_index",-1))!=-1 else _caption_epoch
 
 func pip_available(count: int = 1) -> bool:
 	return not _suspended and not cast_token and not _dvd and captures.recording.is_empty() and super.pip_available(count)
@@ -1477,8 +1486,44 @@ func _on_desktop_finished(player: VideoStreamPlayer) -> void:
 		_record_history(true)
 		_clear_caption()
 
+## Only this is a choice of the viewer's, kept for the film. The volume, a remembered track and a preferred language are not.
+var _choosing_audio := false
 func select_audio_track(track_id: int) -> bool:
-	return set_audio_options(track_id, audio_volume, audio_muted)
+	_choosing_audio = true
+	var taken := set_audio_options(track_id, audio_volume, audio_muted)
+	_choosing_audio = false
+	return taken
+
+## "Automatic" would later be the language preferred then. What it is for this film now is what was chosen.
+func _remember_sound(id: int) -> void:
+	if id<0: id = int(_desktop_texture.get_meta("pcvr_audio",0))
+	if id>0 or audio_track_id==0: _remember_track("audio",id)
+
+var _track_start := TrackChoice.new()
+var _captions_open := -1 # the state of _caption_epoch in which a file beside the film may still go on by itself
+
+func _keeps_choices(request: Dictionary) -> bool:
+	return bool(request.get("restore",true)) and cast_token==0 and not request.metadata.get("web_handoff",false) \
+		and not request.metadata.get("external_temporary",false) and not request.metadata.get("web_fullscreen",false) \
+		and not request.uri.begins_with("pcvr-room://") and not request.uri.begins_with("cloud://hidden115-") \
+		and ModeMemory.Privacy.settings_allowed(request.uri)
+
+## A stream that knows which sound to start with. One that is only opened again is told.
+func _track_stream(request: Dictionary,reader: DVDInput = null) -> Object:
+	var stream: Object = ClassDB.instantiate("VideoStreamFFmpeg")
+	request.erase("tracks")
+	if _waiting_audio or not (request.get("restore",true) or cast_token>0): return stream
+	var start := TrackChoice.new()
+	start.order = TrackLanguage.resolve(track_preferences,I18n.choice,OS.get_locale())
+	start.disc = reader!=null or skip_range.disc(request.uri) or two_views.remote_disc(request.uri,request.title)
+	if reader: start.names = reader.track_names()
+	if _keeps_choices(request): start.kept = track_memory.lookup(request.uri)
+	elif request.get("disc_change",false): start.kept = _track_choices.duplicate(true) # until it is closed
+	# Changing the volume used to be taken for a choice of the film's own sound.
+	if int(start.kept.get("audio",{}).get("id",0))==-1: start.kept.erase("audio")
+	request.tracks = start
+	stream.set_meta(TrackChoice.META,func(found: Array) -> int: return start.sound(found)) # keeps it while a worker asks
+	return stream
 
 ## The same file at the same place through another stream: a different sound track, or its eyes paired or not.
 func _pc_reopen(track_id: int, volume: float, muted: bool, how: Dictionary) -> bool:
@@ -1499,7 +1544,7 @@ func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	if not local_uri.begins_with("airplayvideo://") and track_id != audio_track_id and track_id != 0 and (track_id == -1 or track_id != int(_desktop_texture.get_meta("pcvr_audio", 0))):
 		# The menu itself chooses the sound of what it shows.
 		if control.in_flight or _candidate or _opening or _next_dvd or media.state == "ended" or (_dvd and _dvd.feed): return false
-		return _pc_reopen(track_id,volume,muted,{"views":_views})
+		return _pc_reopen(track_id,volume,muted,{"views":_views,"chosen":_choosing_audio})
 	if _waiting_audio: _cancel_candidate()
 	audio_track_id = track_id
 	audio_volume = volume
@@ -1507,7 +1552,7 @@ func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	_apply_desktop_audio()
 	audio_options_changed.emit(audio_volume, audio_muted)
 	_update_desktop_state(true)
-	_remember_track("audio",track_id)
+	if _choosing_audio: _remember_sound(track_id)
 	_sync_audio_timing()
 	return true
 
@@ -1517,7 +1562,7 @@ func set_subtitle_track(track_id: int, _remember: bool = true) -> bool:
 		var index := _captions.tracks.find_custom(func(t): return t.id == track_id)
 		if index < 0: return false
 		var track := _captions.tracks[index]
-		if track.has("path") and not _captions.loaded(track_id): return select_subtitle_uri(track.path)
+		if track.has("path") and not _captions.loaded(track_id): return _load_caption(track.path,false,_remember)
 	if dual_subtitles.enabled and (track_id<=0 or track_id==dual_subtitles.state.requested_track):
 		dual_subtitles.reset()
 	listening.subtitle_selected(track_id,_remember)
@@ -1549,11 +1594,14 @@ func set_subtitle_delay(seconds: float) -> bool:
 	return true
 
 func select_subtitle_uri(uri: String, _restoring: bool = false, secondary: bool = false) -> bool:
+	return _load_caption(uri,secondary,true)
+
+func _load_caption(uri: String,secondary: bool,remember: bool) -> bool:
 	if not _has_desktop_video() or (secondary and not dual_subtitles.enabled): return false
 	if uri.get_slice("://",0) in ["smb","cloud","sidecar"]:
 		if not is_instance_valid(sources): return false
 		_caption_epoch += 1
-		if sources.fetch_caption(uri,_remote_caption.bind(_caption_epoch,_bookmark_scope_sequence,secondary))<=0: return false
+		if sources.fetch_caption(uri,_remote_caption.bind(_caption_epoch,_bookmark_scope_sequence,secondary,remember))<=0: return false
 		subtitle_file_loading = MediaUri.filename(uri)
 		for track in _captions.tracks: if track.get("path","")==uri and uri.begins_with("sidecar://"): subtitle_file_loading = str(track.title)
 		subtitle_file_error = ""
@@ -1561,13 +1609,13 @@ func select_subtitle_uri(uri: String, _restoring: bool = false, secondary: bool 
 		return true
 	if uri.begins_with("substore://"):
 		for row in subtitle_search.state.get("files",[]):
-			if row.uri==uri: return _start_captions(uri,false,secondary,row)
+			if row.uri==uri: return _start_captions(uri,false,secondary,row,remember)
 		return false
 	var path := _local_path(uri)
 	var ext := path.get_extension().to_lower()
 	if not path.is_absolute_path() or path.contains("://"): return false
 	if not _captions.CODECS.has(ext) and (secondary or not _captions.BITMAP.has(ext)): return false
-	return _start_captions(path,false,secondary)
+	return _start_captions(path,false,secondary,{},remember)
 
 func _accept_caption(result: Dictionary, secondary: bool, remember := true) -> bool:
 	if secondary and not dual_subtitles.enabled: return false
@@ -1624,28 +1672,40 @@ func _encoding_completed(job: Dictionary, result: Dictionary) -> void:
 	if ok: _poll_subtitles()
 	else: changed.emit()
 
-func _remote_caption(result: Dictionary, epoch: int, scope: int, secondary: bool) -> void:
+func _remote_caption(result: Dictionary, epoch: int, scope: int, secondary: bool, remember: bool) -> void:
 	if epoch!=_caption_epoch or scope!=_bookmark_scope_sequence or not _has_desktop_video(): return
 	subtitle_file_loading = ""
-	if not _accept_caption(result,secondary):
+	if not _accept_caption(result,secondary,remember):
 		subtitle_file_error = "Unable to load subtitles"
 		changed.emit()
 
 ## The files beside a film elsewhere become tracks; as with a film of this PC the first one goes on by itself.
-func _captions_beside(found: Dictionary, epoch: int, scope: int) -> void:
+func _captions_beside(found: Dictionary, scope: int) -> void:
 	if scope!=_bookmark_scope_sequence or not _has_desktop_video(): return
-	var first := ""
+	var beside := []
 	for row in found.get("tracks",[]):
 		var id := _captions.register(row.uri)
 		for item in _captions.tracks: if item.id==id: item.merge({"title":row.title,"language":row.get("language","")},true)
-		if id>0 and first.is_empty() and not _captions.BITMAP.has(str(row.uri).get_extension()): first = row.uri
+		if id>0 and not _captions.BITMAP.has(str(row.uri).get_extension()): beside.append({"title":row.title,"language":row.get("language",""),"uri":row.uri})
 	_sounds_beside(found.get("sounds",[]))
-	if not first.is_empty(): _update_desktop_state(true)
+	if not beside.is_empty(): _update_desktop_state(true)
 	if not str(found.get("comments","")).is_empty():
 		sources.fetch_comments(found.comments,func(reply: Dictionary):
 			if scope==_bookmark_scope_sequence and _has_desktop_video(): sources.take_comments(reply.get("bytes",PackedByteArray()),media.session_id))
-	if first.is_empty() or not subtitle_auto_load or epoch!=_caption_epoch or _track_restore.has("subtitle"): return
-	sources.fetch_caption(first,func(result: Dictionary): if epoch==_caption_epoch and scope==_bookmark_scope_sequence and _has_desktop_video(): _accept_caption(result,false,false))
+	var order := _track_start.beside(beside,_own_captions(),subtitles.requested_track)
+	if order.is_empty() or not subtitle_auto_load or _captions_open!=_caption_epoch or _track_restore.has("subtitle"): return
+	sources.fetch_caption(beside[order[0]].uri,func(result: Dictionary): if _captions_open==_caption_epoch and scope==_bookmark_scope_sequence and _has_desktop_video(): _accept_caption(result,false,false))
+
+## Turned on while the film plays.
+func _auto_select_subtitle() -> void:
+	if subtitle_auto_load and _subtitle_auto_pending and not _track_restore.has("subtitle") and not _track_choices.has("subtitle"):
+		var track := _track_start.caption(_captions.tracks)
+		if track>0:
+			if set_subtitle_track(track,false): _subtitle_auto_pending = false
+			return
+	super()
+
+func _own_captions() -> Array: return _captions.tracks.filter(func(track): return not track.has("path"))
 
 const Sidecars := preload("res://pcvr/sidecars.gd")
 ## Sound files beside the film are tracks to choose; none goes on by itself, unless it was chosen before.
@@ -1666,15 +1726,16 @@ func _restore_sound() -> void:
 func _read_captions(path: String, discover: bool) -> bool:
 	return _start_captions(path,discover,false)
 
-func _start_captions(path: String, discover: bool, secondary: bool, stored := {}) -> bool:
+func _start_captions(path: String, discover: bool, secondary: bool, stored := {}, remember := true) -> bool:
 	if _caption_jobs.size() >= 4: return false
 	var task := Thread.new()
 	var reader := preload("res://pcvr/captions.gd").new()
+	if discover: reader.order = _track_start.beside_names.bind(_own_captions(),subtitles.requested_track)
 	var work: Callable = reader.read_files.bind(path, discover, not discover or subtitle_auto_load)
 	if not stored.is_empty(): work = pc_subtitles.read.bind(reader,stored.duplicate())
 	if task.start(work) != OK: return false
 	_caption_epoch += 1
-	_caption_jobs.append({"thread":task, "reader":reader, "epoch":_caption_epoch, "secondary":secondary, "discover":discover, "scope":_bookmark_scope_sequence})
+	_caption_jobs.append({"thread":task, "reader":reader, "epoch":_caption_epoch, "secondary":secondary, "discover":discover, "remember":remember and not discover, "scope":_bookmark_scope_sequence})
 	if not discover:
 		subtitle_file_error = ""
 		subtitle_file_loading = path.get_file()
@@ -1697,9 +1758,9 @@ func _finish_captions() -> void:
 			_update_desktop_state(true)
 			# The remembered file goes back on instead of the first one found.
 			if _track_restore.has("subtitle"): continue
-		if job.epoch != _caption_epoch: continue
+		if (_captions_open if job.discover else job.epoch) != _caption_epoch: continue
 		subtitle_file_loading = ""
-		if not _accept_caption(result,job.secondary,not job.discover) and not job.discover:
+		if not _accept_caption(result,job.secondary,job.remember) and not job.discover:
 			subtitle_file_error = "Unable to load subtitles"
 			changed.emit()
 

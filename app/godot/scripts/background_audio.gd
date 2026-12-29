@@ -132,11 +132,17 @@ func save_settings(settings: ConfigFile) -> void:
 		settings.set_value("audio_player", pair[0], pair[1])
 
 func allows_scene_music() -> bool:
-	return focused and not video_active and paused and _preview_token == 0
+	return focused and not video_active and paused and _preview_token == 0 and not _hushed
 
 func video_blocks_audio() -> bool: return video_active and not play_during_video
 
-func blocked() -> bool: return paused or video_blocks_audio() or not focused or _preview_token > 0
+func blocked() -> bool: return paused or video_blocks_audio() or not focused or _preview_token > 0 or _hushed
+
+## While something else has to be listened to closely.
+var _hushed := false
+func set_hushed(value: bool) -> void:
+	if value == _hushed: return
+	_hushed = value; _apply_context(); changed.emit()
 
 func preview_audio(uri: String, title: String) -> bool:
 	if _preview_token > 0 and uri == _preview_uri: stop_preview(); return true
@@ -254,6 +260,9 @@ func _send_sound_field() -> void:
 	var wish := SoundField.wanted(sound_field, scene)
 	if wish == _surround_sent or not sound_field_supported(): return
 	importer.platform.set_music_surround(SoundField.order(wish)); _surround_sent = wish
+
+## Whether the song playing has places around the listener.
+func placed() -> bool: return _native_token > 0 and not paused and not _surround_sent.is_empty()
 
 func set_scene(value: String) -> void:
 	if value == scene: return

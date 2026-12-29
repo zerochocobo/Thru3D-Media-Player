@@ -50,15 +50,16 @@ class ThunderAuthTest {
         assertEquals("迅雷云盘（测试版）", CloudDrive.providerName(CloudDrive.THUNDER))
         assertFalse(OpenListAuth.supported(CloudDrive.THUNDER))
         assertEquals(100, CloudPaging.defaultSize(CloudDrive.THUNDER))
-        assertEquals("[\"source\"]", CloudLibrary.sortOrders(CloudDrive.THUNDER).toString())
+        assertEquals("[\"name_asc\",\"name_desc\",\"source\"]", CloudLibrary.sortOrders(CloudDrive.THUNDER).toString())
+        assertEquals("source", CloudLibrary.effectiveOrder(CloudDrive.THUNDER, "size_desc"))
     }
-    @Test fun browseUsesSupportedSizesAndSourceOrderAcrossFoldersAndContinuation() {
+    @Test fun browseUsesSupportedSizesAndNameOrderAcrossFoldersAndContinuation() {
         val requests = mutableListOf<JSONObject>()
         val client = OpenListBackend.Client("/12345678-1234-1234-1234-123456789abc", CloudDrive.THUNDER,
             call = { method, route, body ->
                 assertEquals("POST", method); assertEquals("/directory", route)
                 requests.add(body!!)
-                assertEquals("source", body.getString("order"))
+                assertEquals("name_asc", body.getString("order"))
                 val size = body.getInt("page_size")
                 assertTrue(size in listOf(48, 100))
                 JSONObject().put("data", JSONObject().put("total", -1).put("next_offset", body.getInt("offset") + size)

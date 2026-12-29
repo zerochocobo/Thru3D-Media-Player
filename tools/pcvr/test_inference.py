@@ -67,7 +67,7 @@ def check_panorama(folder):
 def check(folder):
     check_photos(folder)
     check_panorama(folder)
-    for mode, width, height in (("matte",256,256),("rvm",256,256),("depth",512,288)):
+    for mode, width, height in (("matte",256,256),("rvm",256,256),("depth",512,288),("depth-zip",512,288)):
         rgb = random.Random(23).randbytes(width*height*4)
         request = (257,rgb)
         cpu = exercise(folder,mode,[request,(256,rgb),request])
@@ -75,7 +75,7 @@ def check(folder):
         assert len(reference) == width*height*2 and reference == cpu[-1][1]
         assert all(reference[i:i+width] == reference[i+width:i+2*width]
                    for i in range(0,len(reference),width*2))
-        if mode == "depth":
+        if mode.startswith("depth"):
             assert max(reference)-min(reference) > 10
             for flags in (4, 8):
                 field = exercise(folder,mode,[(257 | flags,rgb)])[0][1]
@@ -84,7 +84,7 @@ def check(folder):
                 peak = max(abs(a-b) for i in range(0,len(field),width*2)
                            for a,b in zip(field[i:i+width-1],field[i+1:i+width]))
                 assert peak <= 13, (flags, peak)
-                print("PCVR_AI depth flags", flags, "max horizontal gradient", peak)
+                print("PCVR_AI",mode,"flags", flags, "max horizontal gradient", peak)
         else:
             pair = exercise(folder,mode,[(259,rgb*2)])[0][1]
             assert len(pair) == len(reference)

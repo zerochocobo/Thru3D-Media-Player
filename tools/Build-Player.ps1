@@ -735,6 +735,12 @@ try {
     $cpuDepthManifest = Get-Content (Join-Path $workspace 'models/manifest/zipdepth_video_cpu.json') -Raw | ConvertFrom-Json
     if ($cpuDepthManifest.width -ne 320 -or $cpuDepthManifest.height -ne 192 -or $cpuDepthManifest.usage -ne 'video' -or $cpuDepthManifest.mnn_file -ne 'depth_cpu.mnn') { throw 'CPU video depth model profile differs.' }
     $requiredModels += ,@('depth-mnn/depth_cpu.mnn', $cpuDepthManifest.mnn_sha256)
+    # The project's own video depth model, the default since 2026-12-29; ZipDepth above stays as the other choice.
+    foreach ($ownDepth in @('thru3d_depth', 'thru3d_depth_cpu')) {
+        $ownDepthManifest = Get-Content (Join-Path $workspace "models/manifest/$ownDepth.json") -Raw | ConvertFrom-Json
+        if ($ownDepthManifest.usage -ne 'video' -or $ownDepthManifest.mnn_file -ne "$ownDepth.mnn") { throw "Thru3D depth model profile differs: $ownDepth" }
+        $requiredModels += ,@("depth-mnn/$ownDepth.mnn", $ownDepthManifest.mnn_sha256)
+    }
     # Headsets without OpenCL (Quest 2) convert photos with the fast model only: the Vulkan DA2 graph stays out (2026-12-05).
     if ($apkArchive.Entries | Where-Object { $_.FullName -in @('assets/depth-mnn/photo_depth_vulkan.mnn', 'assets/depth-mnn/photo_vulkan_manifest.json') }) {
         throw 'APK contains the retired Vulkan photo depth model.'

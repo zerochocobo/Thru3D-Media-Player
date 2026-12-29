@@ -46,7 +46,10 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
                          /** MV-HEVC probe: draw both views of a decoder image that carries two ([drawViews]). */
                          private val viewProbe: Boolean = false,
                          /** Insta360 recording: every frame is drawn as its panorama, [insvWidth] wide ([drawInsv]). */
-                         private val insv: Long = 0L, private val insvWidth: Int = 0) : LayerFrames {
+                         private val insv: Long = 0L, private val insvWidth: Int = 0,
+                         /** A fisheye film: how to unroll its frames for the compositor's sphere layer, or null
+                          * ([lensSize]). Read at each draw, so a corrected angle or layout applies to the next frame. */
+                         private val lens: () -> FloatArray? = { null }) : LayerFrames {
     /** Views per frame on the compositor surface: 2 once the MV-HEVC probe has drawn a pair. */
     @Volatile var views = 1; private set
     private val thread = HandlerThread("LayerCopy").apply { start() }
@@ -77,6 +80,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     private var shown: Held? = null
     private var shownLook: FloatArray? = null
     private var shownFocus: FloatArray? = null
+    private var shownLens: FloatArray? = null
     private val redraw = Runnable { redrawShown() }
     @Volatile private var scaledDown = false
     @Volatile private var enlarged = false
@@ -280,7 +284,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         // Half a degree: less is the head's tremor, and the window's edge is a soft one.
         val moved = now != null && (before == null || before.size != now.size || now.indices.any { it >= 4 && now[it] != before[it] } ||
             Math.abs(now[0] - before[0]) > now[2] * 0.5f || Math.abs(now[1] - before[1]) > now[3] * 0.5f)
-        return picture !== shownLook || (moved && working) || (now != null && before == null) || anime4kWaiting
+        return picture !== shownLook || lens() !== shownLens || (moved && working) || (now != null && before == null) || anime4kWaiting
     }
 
     /** Draws the frame on show again if what it was drawn with has changed, and looks again later. */
@@ -308,7 +312,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         val crop = image.cropRect
         val w = crop.width().takeIf { it > 0 } ?: image.width
         val h = crop.height().takeIf { it > 0 } ?: image.height
-        if (!quality || unsupported || overloaded || look == null || look.size < 20 || look[19] < 0.5f || pace == null || now - pace[3] > CADENCE_STALE_NS ||
+        if (!quality || lens() != null || unsupported || overloaded || look == null || look.size < 20 || look[19] < 0.5f || pace == null || now - pace[3] > CADENCE_STALE_NS ||
             !stepFits(sourceStep, rate) || w.toLong() * h > MAX_INTERPOLATED_PIXELS) { stopInterpolation(); return false }
         // The delay and the clocks' offset are the old speed's: the picture starts again from this frame.
         if (rate != pacedRate) { pacedRate = rate; stopInterpolation(); return false }
@@ -417,20 +421,23 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         handler.postDelayed(tick, maxOf(0L, (wait + 500_000L) / 1_000_000L))
     }
 
-    /** The visible size of [image] and the window size it is drawn at. */
-    private fun sizes(image: Image): IntArray {
+    /** The picture size of [image] (what is visible of it, unrolled with [bent]) and the window size it is drawn at. */
+    private fun sizes(image: Image, bent: FloatArray? = null): IntArray {
         val crop = image.cropRect
-        val w = crop.width().takeIf { it > 0 } ?: image.width
-        val h = crop.height().takeIf { it > 0 } ?: image.height
+        var w = crop.width().takeIf { it > 0 } ?: image.width
+        var h = crop.height().takeIf { it > 0 } ?: image.height
+        if (bent != null) lensSize(w, h, bent, maxOutputWidth).let { w = it.first; h = it.second }
         // The compositor surface may be narrower than the video (memory): the copy scales it down.
         var outW = if (maxOutputWidth in 1 until w) maxOutputWidth else w
         var outH = if (outW == w) h else (h.toLong() * outW / w).toInt() and 1.inv()
         // Super resolution: picture quality mode enlarges a low-resolution source; the draw then runs EASU
         // before RCAS. Never past the output cap, which is there for this headset's memory. Anime4K takes
         // its place, at the size its doublings make.
-        val networks = anime4k(image, w, h)
+        val networks = if (bent == null) anime4k(image, w, h) else null
         if (networks != null) { outW = w shl networks[2].toInt(); outH = h shl networks[2].toInt() }
         else if (outW == w && quality) picture?.let { enlargedSize(w, h, it, maxOutputWidth) }?.let { outW = it.first; outH = it.second }
+        // A film larger than the GPU slots (Space Pro's HEVC): no copy of it is drawn whole.
+        fitSlots(outW, outH).let { outW = it.first; outH = it.second }
         scaledDown = outW < w; enlarged = outW > w
         outputSize = outW to outH
         return intArrayOf(w, h, outW, outH)
@@ -456,15 +463,18 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         var keep = false
         try {
             if (closed || context == EGL14.EGL_NO_CONTEXT) return
-            val (w, h, outW, outH) = sizes(image)
-            lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH packed"
+            val bent = lens()
+            val (_, _, outW, outH) = sizes(image, bent)
+            val w = image.cropRect.width().takeIf { it > 0 } ?: image.width
+            val h = image.cropRect.height().takeIf { it > 0 } ?: image.height
+            lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH packed" + if (bent != null) " lens" else ""
             if (!ensureWindow(outW, outH)) return
             if (freeSlots.isEmpty() && packedSlots < packedLimit()) freeSlots.addFirst(packedSlots++)
             if (freeSlots.isEmpty() && held.isNotEmpty()) { early.incrementAndGet(); draw(held.removeFirst()) }
             val slot = freeSlots.pollFirst() ?: return
             val buffer = image.hardwareBuffer
             val packed = try {
-                buffer != null && VideoLayerNative.packBuffer(buffer, w, h, image.width, image.height, outW, outH, flip, slot)
+                buffer != null && VideoLayerNative.packBuffer(buffer, w, h, image.width, image.height, outW, outH, flip, slot, bent)
             } finally { buffer?.close() }
             if (!packed) { failed.incrementAndGet(); freeSlots.addFirst(slot); return }
             if (keepFrames) runCatching { image.hardwareBuffer }.getOrNull()?.let { frameBuffer ->
@@ -513,8 +523,9 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     private fun render(image: Image, sequence: Long, after: Image? = null, afterSequence: Long = 0L, phase: Float = 0f) {
         if (closed || context == EGL14.EGL_NO_CONTEXT) return
         if (insv != 0L) { drawInsv(image, sequence); return }
-        val (w, h, outW, outH) = sizes(image)
-        lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH"
+        val bent = if (after == null) lens() else null
+        val (w, h, outW, outH) = sizes(image, bent)
+        lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH" + if (bent != null) " lens" else ""
         if (viewProbe && after == null && drawViews(image, sequence, w, h, outW, outH)) return
         if (!ensureWindow(outW, outH)) return
         if (deep || quality) tagDataSpace(image)
@@ -527,7 +538,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         try {
             if (android.os.Build.VERSION.SDK_INT >= 31) bufferIds.add(buffer.id)
             val look = picture
-            shownLook = look; shownFocus = focus
+            shownLook = look; shownFocus = focus; shownLens = bent
             // Without a direction yet the whole 8K frame would be worked on: a negative strength waits for one.
             val amount = if (sharpen > 0f) sharpen else if (!quality) 0f else if (focus == null) -1f else look?.get(0) ?: 0f
             val denoising = quality && look != null && look.size >= 19 && look[18] > 0f
@@ -545,10 +556,14 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             if (second != null && !done) unsupported = true
             // Anime4K on single frames (the menu keeps it and interpolation apart); its result is kept by
             // the frame's sequence, so a redraw of the frame on show does not run the networks again.
-            val networks = if (second == null) anime4k(image, w, h) else null
-            zoom = if (quality && !holdable && second == null && w == outW && h == outH &&
+            val networks = if (second == null && bent == null) anime4k(image, w, h) else null
+            zoom = if (quality && !holdable && bent == null && second == null && w == outW && h == outH &&
                 !denoising && networks == null) look?.getOrNull(MONO_AT + MONO_FLOATS) ?: 0f else 0f
-            if (!done) done = VideoLayerNative.blitBuffer(if (second != null && phase >= 0.5f) second else buffer, w, h, image.width, image.height,
+            if (bent != null) {
+                val crop = image.cropRect
+                done = VideoLayerNative.blitLens(buffer, crop.width().takeIf { it > 0 } ?: image.width, crop.height().takeIf { it > 0 } ?: image.height,
+                    image.width, image.height, bent, w, h, outW, outH, flip, quality || amount > 0f, amount, area, graded, step, tolerance)
+            } else if (!done) done = VideoLayerNative.blitBuffer(if (second != null && phase >= 0.5f) second else buffer, w, h, image.width, image.height,
                 outW, outH, flip, quality || amount > 0f, amount, area, graded, step, tolerance, networks, sequence, zoom)
             if (!done) { failed.incrementAndGet(); return }
             gpuMs = VideoLayerNative.blitGpuMs()
@@ -862,6 +877,31 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         private const val VR360_EYE_HEIGHT = 2880.0
         private const val FRAME_PIXELS = 8192.0 * 4096.0
         private const val MIN_ENLARGEMENT = 1.15 // less than this is not worth a second pass
+
+        /** More than the GPU slots hold: 8192 on a side, 8192 x 4320 pixels (native quest::exceeds_slots). */
+        internal fun exceedsSlots(w: Int, h: Int) = w > 8192 || h > 8192 || w.toLong() * h > 8192L * 4320
+
+        /** [w] x [h], or the largest even size of its shape the slots hold. */
+        internal fun fitSlots(w: Int, h: Int): Pair<Int, Int> {
+            if (!exceedsSlots(w, h)) return w to h
+            val scale = minOf(8192.0 / w, 8192.0 / h, Math.sqrt(8192.0 * 4320 / (w.toDouble() * h)))
+            return ((w * scale).toInt() and 1.inv()) to ((h * scale).toInt() and 1.inv())
+        }
+
+        /** The size a [w] x [h] lens frame unrolls to with [lens]: layout (0 one picture, 1 side by side, 2 top and
+         * bottom), 1 for half-width eyes, fov degrees, span across and down (radians), pixels a degree. The
+         * same rule as VideoLayer.fisheye_picture_size, with half-width eyes at their full width and the whole
+         * within [maxWidth] (the output cap, 0: none). */
+        internal fun lensSize(w: Int, h: Int, lens: FloatArray, maxWidth: Int): Pair<Int, Int> {
+            val across = if (lens[0] == 1f) 2 else 1
+            val down = if (lens[0] == 2f) 2 else 1
+            val finest = maxOf(w / across, h / down).toDouble()
+            var view = minOf(Math.toDegrees(lens[3].toDouble()) * lens[5], finest)
+            if (maxWidth > 0) view = minOf(view, maxWidth.toDouble() / across)
+            val wide = Math.ceil(view / 16 - 0.001).toInt() * 16
+            val high = Math.ceil(view * lens[4] / lens[3] / 16 - 0.001).toInt() * 16
+            return maxOf(16, wide) * across to maxOf(16, high) * down
+        }
 
         /** The size super resolution shows a [w] x [h] frame at under the settings [look], or null to leave
          * it (mpv_video_display.gd's upscale_size holds the same rule for the menu). Each eye's picture grows

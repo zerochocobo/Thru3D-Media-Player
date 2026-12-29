@@ -1,6 +1,7 @@
 extends RefCounted
 ## How a film and the songs are heard: plain stereo, a ring of loudspeakers or those of the scene. The choice and its
 ## memory are the shared ones (sound_field.gd, film_sound.gd); the decoder does the work (pcvr_surround.h).
+## So are the switch for sound that stays when the head turns (sound_stage.gd) and the choice of ears (sound_ears.gd).
 const SoundField := preload("res://scripts/sound_field.gd")
 const META := "pcvr_surround"
 const PLACE := "pcvr_surround_place"
@@ -26,6 +27,11 @@ static func tell(sound: RefCounted,texture: Texture2D,session: int) -> bool:
 	var state := int(texture.get_meta("pcvr_surround_state",0))
 	return sound.observe({"surround_available":state&AVAILABLE!=0,"surround_active":state&ACTIVE!=0,"surround_serial":1,
 		"surround_error":"surround_filter_unavailable" if state&FAILED else ""})
+
+static func turn(music: bool,head: Quaternion) -> void: ClassDB.class_call_static("PcvrRoom","turn",music,head)
+static func ears(whose: int) -> void: ClassDB.class_call_static("PcvrRoom","ears",whose)
+static func prepare_ears(whose: int) -> void: ClassDB.class_call_static("PcvrRoom","prepare",whose)
+static func take_ears(whose: int) -> PackedByteArray: return ClassDB.class_call_static("PcvrRoom","take",whose)
 
 ## Songs reach the loudspeakers as two channels, so only a scene changes them.
 static func songs(order: String) -> void:

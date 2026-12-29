@@ -18,7 +18,7 @@ var _aims := {}
 
 func _ready() -> void:
 	_connect_theme()
-	pointer_held = _owns
+	press_held = _owns
 	visible = false
 	fields.previewed.connect(_change.bind(false))
 	fields.changed.connect(_change.bind(true))

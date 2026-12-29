@@ -212,7 +212,8 @@ static func dav_search_page(q: Dictionary,found: Array,key: String,offset: int) 
 		"entries":rows,"next_cursor":key+":"+str(end) if end<found.size() else "","limited":false,"search_scopes":scopes("webdav")}
 
 static func orders(provider: String) -> Array:
-	if provider in ["123_open","thunder","guangya","pikpak"]: return ["source"]
+	if provider == "guangya": return ["source"]
+	if provider in ["123_open","pikpak","thunder"]: return ["source","name_asc","name_desc"]
 	var values := ["source","name_asc","name_desc","modified_desc","modified_asc"]
 	if provider=="webdav":
 		values.append_array(["size_desc","size_asc"])

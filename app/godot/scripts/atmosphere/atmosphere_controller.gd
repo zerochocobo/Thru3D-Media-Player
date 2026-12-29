@@ -51,6 +51,7 @@ static func decide(state: Dictionary) -> Dictionary:
 	var keep := ""
 	# A flat puzzle's board is kept clear like a picture; a spherical one is all around.
 	if shown and puzzle: keep = "puzzle" if state.get("puzzle_flat", false) else ""
+	elif shown and state.get("book", false): keep = "book"
 	elif shown and picture and state.get("photo_flat", false): keep = "photo"
 	elif shown and film: keep = "video"
 	var audible: bool = shown and state.get("sound_on", true) and not film and state.get("focused", true) \
@@ -79,6 +80,7 @@ func _state() -> Dictionary:
 	return {"photo": not photo_uri.is_empty(), "photo_flat": app.photo != null and app.photo.geometry == 0 and not app.photo.gallery.overview(),
 		"video": video != null and video.has_active_presentation(), "video_flat": video != null and video.geometry == 0,
 		"web_playing": app._web_media_playing(),
+		"book": _book() != null,
 		"puzzle": _puzzle() != null, "puzzle_flat": _puzzle() != null and not _puzzle().spherical,
 		"music": audio != null and not audio.blocked(),
 		"speaking": app.photo_active and app.photo != null and app.photo.comic.speech_state == "speaking",
@@ -90,7 +92,15 @@ func _puzzle() -> Node3D:
 	var game: Node = app.puzzle_game
 	return game.session if game != null and game.active and is_instance_valid(game.session) else null
 
+## The book or comic being read, or null.
+func _book() -> Node3D:
+	var book: Node3D = app.book
+	return book if book != null and book.active and book.is_visible_in_tree() else null
+
 func _screen(keep: String) -> Dictionary:
+	if keep == "book":
+		var book := _book()
+		return book.spread_frame() if book != null else {}
 	if keep == "puzzle":
 		var session := _puzzle()
 		if session == null or not is_instance_valid(session.board) or not session.board.is_visible_in_tree(): return {}

@@ -654,10 +654,10 @@ func _perspective_probe() -> void:
 ## Each setting that keeps Alpha off the layer has its own explanation on the switch.
 func _alpha_blockers() -> void:
 	var texts := {}
-	for key in ["alpha", "alpha_background", "alpha_flat", "alpha_memory", "alpha_fisheye", "3d", "source"]:
+	for key in ["alpha", "alpha_background", "alpha_flat", "alpha_memory", "alpha_fisheye", "3d", "size", "source"]:
 		check(Menu.PICTURE_QUALITY_BLOCKERS.has(key), "The switch explains " + key)
 		texts[Menu.PICTURE_QUALITY_BLOCKERS.get(key, "")] = true
-	check(texts.size() == 7, "Each reason reads differently")
+	check(texts.size() == 8, "Each reason reads differently")
 
 ## The plugin's eye buffer draw, and no layers: what Qiyu's sharp display has.
 class EyeHost extends RefCounted:

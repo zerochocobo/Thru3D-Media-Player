@@ -287,8 +287,8 @@ func _check_menu_occlusion(menu: Node3D, target: int, label: String) -> void:
 
 func _prepare_cinema_capture() -> void:
 	check(main.cinema_environment._manifest.seats.size() == 322 and main.cinema_environment.snapshot().seat == "I12", "GT fixture has 322 seats and default I12")
-	# Row A sits 3.80 m up, every row climbs 0.95 m and a seated eye is 1.12 m above its floor.
-	var expected := Vector3(0, 3.8 + 8 * 0.95 + 1.12, 19.8)
+	# Row A sits 3.61 m up, every row climbs 0.76 m and a seated eye is 1.12 m above its floor.
+	var expected := Vector3(0, 3.61 + 8 * 0.76 + 1.12, 19.8)
 	check(main.xr_camera.global_position.is_equal_approx(expected), "Default I12 camera is on the screen axis at seated height", main.xr_camera.global_position)
 	# These shots move the camera between rows. Don't let headset tracking
 	# recovery move it straight back to the default seat.

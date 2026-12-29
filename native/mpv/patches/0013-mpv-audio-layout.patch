@@ -32,7 +32,7 @@
      ctx->skip_samples = 0;
      ctx->trim_samples = 0;
      ctx->preroll_done = false;
-@@ -223,7 +227,43 @@
+@@ -223,7 +227,50 @@
          return ret;
  
      mp_codec_info_from_av(avctx, priv->codec);
@@ -44,10 +44,16 @@
 +        av_frame_unref(frame);
 +        return ret;
 +    }
-+    quest_configure(s, frame);
++    quest_configure(s, frame, priv->codec->lav_codecpar ? &priv->codec->lav_codecpar->ch_layout : NULL);
 +    char roles[QUEST_ROLES_SIZE];
 +    const char *original = s->reported ? NULL : quest_roles(&frame->ch_layout, roles);
-+    if (!s->reject && s->order == AV_CHANNEL_ORDER_CUSTOM) {
++    if (s->field) {
++        if (!quest_field_convert(s, frame)) {
++            MP_ERR(da, "Sound field conversion failed.\n");
++            av_frame_unref(frame);
++            return ret;
++        }
++    } else if (!s->reject && s->order == AV_CHANNEL_ORDER_CUSTOM) {
 +        bool already_dropped = s->dropped_matrix;
 +        if (!quest_reorder(s, frame)) {
 +            MP_ERR(da, "Audio layout conversion failed.\n");
@@ -59,13 +65,13 @@
 +    }
 +    if (quest_should_report(s)) {
 +        const char *fmt = av_get_sample_fmt_name(s->format);
-+        const char *status = s->reject ? "rejected" :
++        const char *status = s->reject ? "rejected" : s->field ? "field" :
 +            s->order == AV_CHANNEL_ORDER_CUSTOM ? "reordered" :
 +            s->order == AV_CHANNEL_ORDER_UNSPEC ? "unspecified" : "native";
 +        MP_MSG(da, s->reject ? MSGL_WARN : MSGL_INFO,
 +               "THRU3D_AUDIO_LAYOUT track=%d status=%s order=%s roles=%s "
 +               "channels=%d rate=%d format=%s reason=%s\n",
-+               priv->public.quest_track_id, status, quest_order_name(s->order),
++               priv->public.quest_track_id, status, quest_order_name(s->field ? AV_CHANNEL_ORDER_AMBISONIC : s->order),
 +               original, s->channels, s->rate, fmt ? fmt : "unknown",
 +               s->reject ? s->reject : "none");
 +    }
@@ -73,11 +79,12 @@
 +        av_frame_unref(frame);
 +        return ret;
 +    }
-+    mp_chmap_from_av_layout(&priv->codec->channels, &frame->ch_layout);
++    if (!s->field) // the track itself has no speakers to name
++        mp_chmap_from_av_layout(&priv->codec->channels, &frame->ch_layout);
  
      double out_pts = mp_pts_from_av(priv->avframe->pts, &priv->codec_timebase);
  
-@@ -320,7 +360,7 @@
+@@ -320,7 +367,7 @@
      }
  
      codec->codec_desc = priv->avctx->codec_descriptor->long_name;
@@ -88,13 +95,16 @@
  }
 --- /dev/null
 +++ b/audio/quest_layout.h
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,389 @@
 +// Thru3D: translate known speaker permutations before mpv imports decoded
-+// frames. Never treat Ambisonic components as loudspeaker positions.
++// frames. Ambisonic components are not loudspeaker positions. They are mixed
++// to a ring of speakers instead, see quest_field_matrix().
 +#pragma once
 +
++#include <math.h>
 +#include <stdbool.h>
 +#include <stdint.h>
++#include <stdlib.h>
 +#include <string.h>
 +#include <libavutil/buffer.h>
 +#include <libavutil/channel_layout.h>
@@ -102,9 +112,11 @@
 +#include <libavutil/downmix_info.h>
 +#include <libavutil/frame.h>
 +#include <libavutil/samplefmt.h>
++#include <libswresample/swresample.h>
 +#include "audio/chmap_avchannel.h"
 +
 +#define QUEST_MAX_ROLES 8
++#define QUEST_MAX_FIELD 64 // seventh order, also libswresample's limit
 +#define QUEST_ROLES_SIZE 64
 +
 +static inline const char *quest_order_name(enum AVChannelOrder order)
@@ -122,6 +134,76 @@
 +    // mpv's named WAVE/FFmpeg speakers. No anonymous numbered positions.
 +    return (id >= AV_CHAN_FRONT_LEFT && id <= AV_CHAN_TOP_BACK_RIGHT) ||
 +           (id >= AV_CHAN_STEREO_LEFT && id <= AV_CHAN_BOTTOM_FRONT_RIGHT);
++}
++
++static inline bool quest_component(enum AVChannel id)
++{
++    return id >= AV_CHAN_AMBISONIC_BASE && id <= AV_CHAN_AMBISONIC_END;
++}
++
++// Does the layout describe the sound around the camera, possibly with a
++// stereo pair that stays with the head?
++static inline bool quest_is_field(const AVChannelLayout *src)
++{
++    if (!src || (src->order != AV_CHANNEL_ORDER_AMBISONIC && src->order != AV_CHANNEL_ORDER_CUSTOM) ||
++        !av_channel_layout_check(src))
++        return false;
++    for (int i = 0; i < src->nb_channels; i++)
++        if (quest_component(av_channel_layout_channel_from_index(src, i)))
++            return true;
++    return false;
++}
++
++// Weight of every input channel in every speaker of AV_CH_LAYOUT_7POINT1, for
++// AmbiX components (ACN order, SN3D scale, as Opus and the MP4 SA3D box
++// define). The front, side and back pairs stand at 30, 90 and 150 degrees, the
++// same places the player's surround sound gives them, and form an even ring.
++// The middle speaker and the low bass stay silent. Height cannot be placed on
++// a ring: what comes from above or below is heard from all around.
++static inline bool quest_field_matrix(const AVChannelLayout *src, double *matrix)
++{
++    static const int angles[QUEST_MAX_ROLES] = {30, -30, 0, 0, 150, -150, 90, -90};
++    // From SN3D to a plain cosine, by degree. Six speakers carry three degrees
++    // and only half of the last one.
++    static const double scale[] = {1, 2, 2 / 0.86602540378443865, 1 / 0.79056941504209483};
++    const int count = src->nb_channels;
++    if (count > QUEST_MAX_FIELD || !quest_is_field(src))
++        return false;
++    memset(matrix, 0, QUEST_MAX_ROLES * count * sizeof(*matrix));
++    int order = 0;
++    for (int i = 0; i < count; i++) {
++        enum AVChannel id = av_channel_layout_channel_from_index(src, i);
++        if (quest_component(id))
++            order = FFMAX(order, (int)sqrt(id - AV_CHAN_AMBISONIC_BASE));
++    }
++    order = FFMIN(order, 3);
++    for (int i = 0; i < count; i++) {
++        enum AVChannel id = av_channel_layout_channel_from_index(src, i);
++        if (id == AV_CHAN_FRONT_LEFT || id == AV_CHAN_FRONT_RIGHT) {
++            matrix[(id == AV_CHAN_FRONT_LEFT ? 0 : 1) * count + i] = 1;
++            continue;
++        }
++        if (!quest_component(id))
++            return false;
++        int acn = id - AV_CHAN_AMBISONIC_BASE;
++        int degree = sqrt(acn), index = acn - degree * degree - degree;
++        if (degree > 3 || abs(index) != degree)
++            continue; // beyond the ring's resolution, or nothing but height
++        // Halfway between the exact and the smoothest pattern: sideways sound
++        // keeps its level and arrival difference, with next to no opposite
++        // phase in the other ear when the ring is mixed down to stereo.
++        double weight = (1 + cos(degree * M_PI / (2 * order + 2))) / 2;
++        for (int out = 0; out < QUEST_MAX_ROLES; out++) {
++            if (!angles[out])
++                continue;
++            double turn = degree * angles[out] * M_PI / 180;
++            // Twice the even share: a full-scale voice in front then reaches
++            // both ears at full scale, as it does from a stereo track.
++            matrix[out * count + i] = 2.0 / 6 * weight * scale[degree] *
++                                      (index < 0 ? sin(turn) : cos(turn));
++        }
++    }
++    return true;
 +}
 +
 +static inline const char *quest_roles(const AVChannelLayout *src, char *roles)
@@ -151,6 +233,8 @@
 +    enum AVChannel ids[QUEST_MAX_ROLES];
 +    uint8_t take[QUEST_MAX_ROLES];
 +    const char *reject;
++    bool field; // a sound field, converted by swr
++    struct SwrContext *swr;
 +    bool reported, pending, dropped_matrix;
 +    AVFrame *scratch;
 +    AVBufferPool *pool;
@@ -161,6 +245,7 @@
 +{
 +    av_buffer_pool_uninit(&s->pool);
 +    av_frame_free(&s->scratch);
++    swr_free(&s->swr);
 +    *s = (struct quest_audio_layout){0};
 +}
 +
@@ -174,7 +259,7 @@
 +        s->ids[i] = src->u.map[i].id;
 +    for (int i = 0; i < src->nb_channels; i++) {
 +        enum AVChannel id = s->ids[i];
-+        if (id >= AV_CHAN_AMBISONIC_BASE && id <= AV_CHAN_AMBISONIC_END)
++        if (quest_component(id))
 +            return "ambisonic";
 +        if (!quest_speaker(id))
 +            return "unknown";
@@ -222,7 +307,21 @@
 +    return true;
 +}
 +
-+static inline void quest_configure(struct quest_audio_layout *s, const AVFrame *frame)
++static inline bool quest_field_open(struct quest_audio_layout *s, const AVFrame *frame,
++                                    const AVChannelLayout *field)
++{
++    double matrix[QUEST_MAX_ROLES * QUEST_MAX_FIELD];
++    const AVChannelLayout ring = AV_CHANNEL_LAYOUT_7POINT1;
++    return quest_field_matrix(field, matrix) &&
++           swr_alloc_set_opts2(&s->swr, &ring, AV_SAMPLE_FMT_FLTP, frame->sample_rate, &frame->ch_layout,
++                               frame->format, frame->sample_rate, 0, NULL) >= 0 &&
++           swr_set_matrix(s->swr, matrix, field->nb_channels) >= 0 && swr_init(s->swr) >= 0;
++}
++
++// The declared layout is the file's own. AAC has no way to say that its four
++// channels are a sound field, the MP4 header does.
++static inline void quest_configure(struct quest_audio_layout *s, const AVFrame *frame,
++                                   const AVChannelLayout *declared)
 +{
 +    const AVChannelLayout *src = &frame->ch_layout;
 +    if (quest_matches(s, frame))
@@ -232,15 +331,21 @@
 +    s->rate = frame->sample_rate;
 +    s->format = frame->format;
 +    s->order = src->order;
-+    if (s->order == AV_CHANNEL_ORDER_CUSTOM) {
-+        s->reject = quest_permutation(s, src);
-+    } else {
-+        if (s->order != AV_CHANNEL_ORDER_UNSPEC)
-+            s->mask = src->u.mask;
-+        if (s->order == AV_CHANNEL_ORDER_AMBISONIC)
++    const AVChannelLayout *field = quest_is_field(src) ? src :
++        quest_is_field(declared) && declared->nb_channels == src->nb_channels ? declared : NULL;
++    if (s->order != AV_CHANNEL_ORDER_UNSPEC && s->order != AV_CHANNEL_ORDER_CUSTOM)
++        s->mask = src->u.mask; // quest_matches() compares it
++    if (field) {
++        if (s->order == AV_CHANNEL_ORDER_CUSTOM)
++            for (int i = 0; i < FFMIN(s->channels, QUEST_MAX_ROLES); i++)
++                s->ids[i] = src->u.map[i].id;
++        s->field = quest_field_open(s, frame, field);
++        if (!s->field)
 +            s->reject = "ambisonic";
-+        else if (s->channels > MP_NUM_CHANNELS)
-+            s->reject = "too_many";
++    } else if (s->order == AV_CHANNEL_ORDER_CUSTOM) {
++        s->reject = quest_permutation(s, src);
++    } else if (s->channels > MP_NUM_CHANNELS) {
++        s->reject = "too_many";
 +    }
 +}
 +
@@ -277,15 +382,74 @@
 +    return true;
 +}
 +
-+// Run on the decoder thread only. The pool may outlive the decoder or a format
-+// change while an earlier reference is still being consumed by a filter.
++// An empty frame with the properties of src. The pool may outlive the decoder
++// or a format change while an earlier reference is still being consumed by a
++// filter.
++static inline AVFrame *quest_output(struct quest_audio_layout *s, const AVFrame *src,
++                                    enum AVSampleFormat format, int channels, uint64_t mask)
++{
++    int size = av_samples_get_buffer_size(NULL, channels, src->nb_samples, format, 0);
++    if (size < 1)
++        return NULL;
++    if (s->capacity < size) {
++        av_buffer_pool_uninit(&s->pool);
++        s->capacity = 0;
++        s->pool = av_buffer_pool_init((size_t)size + 64, NULL);
++        if (!s->pool)
++            return NULL;
++        s->capacity = size;
++    }
++    if (!s->scratch)
++        s->scratch = av_frame_alloc();
++    AVFrame *out = s->scratch;
++    if (!out)
++        return NULL;
++    av_frame_unref(out);
++    out->buf[0] = av_buffer_pool_get(s->pool);
++    if (!out->buf[0])
++        return NULL;
++    if (av_samples_fill_arrays(out->data, out->linesize, out->buf[0]->data,
++                               channels, src->nb_samples, format, 0) < 0 ||
++        av_frame_copy_props(out, src) < 0 ||
++        av_channel_layout_from_mask(&out->ch_layout, mask) < 0)
++        return NULL;
++    out->nb_samples = src->nb_samples;
++    out->format = format;
++    out->sample_rate = src->sample_rate;
++    memset(out->buf[0]->data + size, 0, 64);
++    return out;
++}
++
++static inline void quest_replace(AVFrame *src, AVFrame *out)
++{
++    av_frame_unref(src);
++    av_frame_move_ref(src, out);
++}
++
++// From a sound field to the ring of speakers. Decoder thread only.
++static inline bool quest_field_convert(struct quest_audio_layout *s, AVFrame *src)
++{
++    if (!s->field || src->ch_layout.nb_channels != s->channels || !src->extended_data)
++        return false;
++    AVFrame *out = quest_output(s, src, AV_SAMPLE_FMT_FLTP, QUEST_MAX_ROLES, AV_CH_LAYOUT_7POINT1);
++    // Same rate, so that every sample comes back at once.
++    if (!out || swr_convert(s->swr, out->extended_data, out->nb_samples,
++                            (const uint8_t **)src->extended_data, src->nb_samples) != src->nb_samples)
++        return false;
++    // Written for the channels that are gone.
++    av_frame_remove_side_data(out, AV_FRAME_DATA_DOWNMIX_MATRIX);
++    av_frame_remove_side_data(out, AV_FRAME_DATA_DOWNMIX_INFO);
++    quest_replace(src, out);
++    return true;
++}
++
++// Run on the decoder thread only.
 +static inline bool quest_reorder(struct quest_audio_layout *s, AVFrame *src)
 +{
 +    int count = src->nb_samples;
 +    int channels = src->ch_layout.nb_channels;
 +    int bps = av_get_bytes_per_sample(src->format);
-+    int size = av_samples_get_buffer_size(NULL, channels, count, src->format, 0);
-+    if (size < 1 || bps < 1 || s->reject || channels != s->channels ||
++    if (bps < 1 || s->reject || channels != s->channels ||
 +        channels > QUEST_MAX_ROLES || !src->extended_data)
 +        return false;
 +    int planes = av_sample_fmt_is_planar(src->format) ? channels : 1;
@@ -295,31 +459,9 @@
 +    for (int i = 0; i < planes; i++)
 +        if (!src->extended_data[i])
 +            return false;
-+    if (s->capacity < size) {
-+        av_buffer_pool_uninit(&s->pool);
-+        s->capacity = 0;
-+        s->pool = av_buffer_pool_init((size_t)size + 64, NULL);
-+        if (!s->pool)
-+            return false;
-+        s->capacity = size;
-+    }
-+    if (!s->scratch)
-+        s->scratch = av_frame_alloc();
-+    AVFrame *out = s->scratch;
++    AVFrame *out = quest_output(s, src, src->format, channels, s->mask);
 +    if (!out)
 +        return false;
-+    av_frame_unref(out);
-+    out->buf[0] = av_buffer_pool_get(s->pool);
-+    if (!out->buf[0])
-+        return false;
-+    if (av_samples_fill_arrays(out->data, out->linesize, out->buf[0]->data,
-+                               channels, count, src->format, 0) < 0 ||
-+        av_frame_copy_props(out, src) < 0 ||
-+        av_channel_layout_from_mask(&out->ch_layout, s->mask) < 0)
-+        return false;
-+    out->nb_samples = count;
-+    out->format = src->format;
-+    out->sample_rate = src->sample_rate;
 +    for (int i = 0; i < out->nb_side_data; i++) {
 +        AVFrameSideData *sd = out->side_data[i];
 +        if (sd->type == AV_FRAME_DATA_DOWNMIX_MATRIX && !quest_remap_matrix(sd, s)) {
@@ -340,9 +482,7 @@
 +                       src->extended_data[0] + offset + s->take[i] * bps, bps);
 +        }
 +    }
-+    memset(out->buf[0]->data + size, 0, 64);
-+    av_frame_unref(src);
-+    av_frame_move_ref(src, out);
++    quest_replace(src, out);
 +    return true;
 +}
 --- a/demux/demux_lavf.c
@@ -355,7 +495,7 @@
  
  #include "common/common.h"
  #include "common/msg.h"
-@@ -721,14 +722,9 @@
+@@ -728,14 +729,9 @@
      switch (codec->codec_type) {
      case AVMEDIA_TYPE_AUDIO: {
          sh = demux_alloc_sh_stream(STREAM_AUDIO);
@@ -373,6 +513,30 @@
  
          sh->codec->samplerate = codec->sample_rate;
          sh->codec->bitrate = codec->bit_rate;
+@@ -1597,9 +1593,22 @@
+                 av_dict_set(&opts[i], "request_sample_fmt", "dsd", 0);
+         }
+ #endif
++        // Probing opens the AAC decoder, which names four speakers where the
++        // file header declares a sound field. The header is right.
++        AVChannelLayout *fields = talloc_zero_array(NULL, AVChannelLayout, nb_streams);
++        for (int i = 0; i < nb_streams; i++) {
++            if (quest_is_field(&avfc->streams[i]->codecpar->ch_layout))
++                av_channel_layout_copy(&fields[i], &avfc->streams[i]->codecpar->ch_layout);
++        }
+         int r = avformat_find_stream_info(avfc, opts);
+-        for (int i = 0; i < nb_streams; i++)
++        for (int i = 0; i < nb_streams; i++) {
++            AVChannelLayout *layout = &avfc->streams[i]->codecpar->ch_layout;
++            if (quest_is_field(&fields[i]) && fields[i].nb_channels == layout->nb_channels)
++                av_channel_layout_copy(layout, &fields[i]);
++            av_channel_layout_uninit(&fields[i]);
+             av_dict_free(&opts[i]);
++        }
++        talloc_free(fields);
+         talloc_free(opts);
+         if (r < 0) {
+             MP_ERR(demuxer, "av_find_stream_info() failed\n");
 --- a/filters/f_decoder_wrapper.c
 +++ b/filters/f_decoder_wrapper.c
 @@ -487,6 +487,7 @@

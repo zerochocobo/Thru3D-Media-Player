@@ -133,7 +133,9 @@ Spot spot(float2 at) {
     [branch] if (s.near > 0) {
         float around = atan2(v.y, v.x) / 6.28318530718, across = length(v.xy);
         float4 found = seam.SampleLevel(ring, float2(around, 0.25), 0);
-        s.haze = seam.SampleLevel(ring, float2(around, 0.75), 0).rgb * s.near * 0.5;
+        const float4 rest = seam.SampleLevel(ring, float2(around, 0.75), 0);
+        s.haze = rest.rgb * s.near * 0.5;
+        s.front = smoothstep(-0.0174524, 0.0174524, v.z / max(rest.a, 1.0));
         s.dim = exp(found.gba * s.near * -0.5);
         float a = (v.z > 0 ? s.near : 1) * found.r * 0.00872664626, b = (v.z < 0 ? s.near : 1) * found.r * -0.00872664626;
         one = float3(v.xy * (cos(a) + v.z / across * sin(a)), v.z * cos(a) - across * sin(a));

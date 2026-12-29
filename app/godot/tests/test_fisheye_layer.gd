@@ -1,13 +1,133 @@
 extends SceneTree
-## Fisheye on the equirect picture layer: lens span and remapped picture size.
+## Fisheye on the equirect picture layer: lens span and remapped picture size, and which headsets show a lens film
+## with AI passthrough, or a film's own mask, on the compositor.
 const VideoLayer := preload("res://scripts/video_layer.gd")
 const Display := preload("res://scripts/mpv_video_display.gd")
+const Existing := preload("res://tests/test_subtitle_layers.gd")
+const Frames := preload("res://tests/test_frame_picture_layer.gd")
+const VR180 := Display.Geometry.Geometry.HALF_EQUIRECT
+const FISHEYE := Display.Geometry.Geometry.FISHEYE
+
+class Layers extends Existing.Layers:
+	func supports(geometry: int, _curved: bool) -> bool: return geometry != FISHEYE # as VideoLayer.supports
+
+class Host extends Existing.Host:
+	var lenses: Array = []
+	func set_mpv_layer_lens(values: PackedFloat32Array) -> void: lenses.append(values)
+	func remap_layer_fisheye(_slot: int, _texture: int, _external: bool, _params: PackedFloat32Array) -> bool: return true
+	var revised := 0
+	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _at: int, _depth: bool, _tb: bool, _exact: bool, _forward_keyframe: bool = false) -> int:
+		revised += 1
+		return 9
+	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
+
 var failures: Array[String] = []
 var checks := 0
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
-func _initialize() -> void:
+func _initialize() -> void: call_deferred("run")
+
+func film(host: Object, geometry: int, kind: Script = Display) -> Node3D:
+	var video: Node3D = kind.new(); root.add_child(video); video.set_process(false)
+	video.platform = host
+	video.video_layer = Layers.new(null); video.video_layer._flip = true; video.video_layer.alpha_blend = true
+	video.geometry = geometry; video.fisheye_fov = 190; video.stereo_sbs = true; video.local_uri = "file:///film.mp4"
+	video._layer_alpha_allowed = true
+	return video
+
+## A lens film with AI passthrough: the layer copy unrolls it where the mask layer works.
+func lens_with_alpha() -> void:
+	var host := Host.new()
+	var video := film(host, FISHEYE)
+	check(not video._layer_wanted() and video.layer_block_reason() == "shape", "Without passthrough a lens film has no layer of its shape for the decoder")
+	video.alpha_requested = true
+	check(video._layer_wanted() and video.layer_capable(), "With AI passthrough the layer copy unrolls it")
+	video._layer_requested = true; video._sync_layer_lens(true)
+	var sent: PackedFloat32Array = host.lenses[-1]
+	check(sent.size() == 6 and sent[0] == 1.0 and sent[1] == 0.0 and sent[2] == 190.0 and is_equal_approx(sent[3], deg_to_rad(190.0))
+		and is_equal_approx(sent[4], PI) and sent[5] == 16.0, "The copy is told layout, angle, span and density: %s" % sent)
+	video._layer_session = true; video._layer_requested = false; video._layer_alpha_host = true; video.requested_play = true
+	check(video.lens_on_layer(), "The film on show is the unrolled one")
+	var count := host.lenses.size()
+	video._sync_layer_lens()
+	check(host.lenses.size() == count, "Unchanged, nothing is sent again")
+	video.fisheye_fov = 200; video._sync_layer_lens()
+	check(host.lenses.size() == count + 1 and host.lenses[-1][2] == 200.0, "Another angle applies to the open film")
+	video.top_bottom = true; video._sync_layer_lens()
+	check(host.lenses[-1][0] == 2.0, "And another eye layout")
+	video.top_bottom = false; video.fisheye_density = 20.0; video._sync_layer_lens()
+	check(host.lenses[-1][5] == 16.0, "The matting model keeps the GPU a finer picture would take")
+	video.alpha_requested = false; video._sync_layer_lens()
+	check(video._layer_wanted() and host.lenses[-1][5] == 20.0, "Passthrough off again, the open session keeps showing it, finer")
+	video.alpha_requested = true; video.alpha_over_scenery = true
+	check(not video._layer_wanted() and not video._lens_layer(), "Alpha over a scene stays in the eye buffers")
+	video.alpha_over_scenery = false
+	video.geometry = VR180; video._sync_layer_lens()
+	check(host.lenses[-1].is_empty() and not video.lens_on_layer(), "A VR180 film is not unrolled")
+	video.free()
+	var older := film(Existing.Host.new(), FISHEYE); older.alpha_requested = true
+	check(not older._layer_wanted(), "A plugin without the lens copy keeps the eye buffers")
+	older.free()
+
+## Passthrough switched on before the film's first report: the request waits for it, and is not lost.
+func early_request() -> void:
+	for geometry in [VR180, FISHEYE]:
+		var host := Host.new()
+		var video := film(host, geometry, Frames.Reopen)
+		video.media.begin(5)
+		video._layer_requested = geometry == VR180; video.alpha_requested = true
+		video._request_revision()
+		check(video.opens.is_empty() and host.revised == 0 and not video._pending_revision.is_empty(), "While the film is being set up the request waits, shape %d" % geometry)
+		video.media.playback = {"layer_active": geometry == VR180, "source_start_ms": 61000}
+		video._layer_session = geometry == VR180
+		video._try_revision()
+		check(video.opens.size() == 1 and host.revised == 0 and not video.opens[0].eye_buffer, "Then the film opens with the matting copy, shape %d: %s" % [geometry, video.opens])
+		check(video.opens.size() == 1 and video.opens[0].position == 61000, "Where it was to start, shape %d" % geometry)
+		video.free()
+
+## PICO Space Pro blends no layer by a mask layer: it keeps drawing its own cut-out picture.
+func space_pro() -> void:
+	for geometry in [VR180, FISHEYE]:
+		var host := Host.new()
+		var video := film(host, geometry)
+		video._layer_alpha_allowed = false; video._alpha_picture_allowed = true; video.alpha_requested = true
+		check(not video._lens_layer() and not video._layer_wanted(), "Space Pro never opens AI passthrough on the mask layer, shape %d" % geometry)
+		check(video.pip.compositor.alpha_picture(), "Space Pro draws its own cut-out picture, shape %d" % geometry)
+		video._layer_requested = false; video._sync_layer_lens(true)
+		check(host.lenses.all(func(lens): return lens.is_empty()), "And no lens is handed to a layer copy, shape %d" % geometry)
+		video.alpha_requested = false; video.packed_file = true; video.packed_alpha = true
+		check(video._fisheye_layer_config() and not video.pip.compositor.alpha_picture(),
+			"A film's own mask is one picture with its own alpha there too, shape %d" % geometry)
+		video.free()
+		# PICO 4 and older: AI passthrough in the eye buffers, whatever the shape.
+		var first := film(Host.new(), geometry)
+		first._layer_alpha_allowed = false; first.alpha_requested = true
+		check(not first._layer_wanted() and not first.pip.compositor.alpha_picture(), "Older PICO headsets keep the eye buffers, shape %d" % geometry)
+		first.free()
+
+## A film whose frame carries its own mask, VR180 as well as fisheye.
+func own_mask() -> void:
+	var video := film(Host.new(), VR180)
+	check(not video._fisheye_layer_config(), "A plain VR180 film stays on the decoder's own surface")
+	video.packed_file = true; video.packed_alpha = true
+	check(video._fisheye_layer_config() and video.layer_capable(), "With its own mask it takes the picture layer")
+	video.fisheye_density = 20.0
+	check(video._lens_density() == 16.0, "At the lighter density, as every passthrough")
+	video.packed_alpha = false
+	check(video._fisheye_layer_config(), "The mask switched off, the picture layer still leaves its blocks away")
+	video.packed_alpha = true; video.alpha_over_scenery = true
+	check(not video._fisheye_layer_config() and video.layer_block_reason() == "background", "Over a scene it stays in the eye buffers, and the log says so")
+	check(video.view_diagnostic() == "180 lr own_mask", "The log names shape, eyes and cut-out: %s" % video.view_diagnostic())
+	video.alpha_over_scenery = false; video.top_bottom = true
+	check(not video._fisheye_layer_config(), "Only a full side by side frame carries the mask")
+	video.free()
+
+func run() -> void:
+	lens_with_alpha()
+	early_request()
+	space_pro()
+	own_mask()
 	var span180 := VideoLayer.fisheye_span(180.0)
 	var span190 := VideoLayer.fisheye_span(190.0)
 	check(is_equal_approx(span180.x, PI) and is_equal_approx(span180.y, PI), "180 lens spans 180 x 180")

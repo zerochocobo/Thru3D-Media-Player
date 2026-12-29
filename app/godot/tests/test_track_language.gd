@@ -25,7 +25,7 @@ func _init() -> void:
 	check(TrackLanguage.pick([{"id": 7, "language": "en-US"}, {"id": 8, "language": "und"}], ["en"], language) == 7, "Regional tags match their language")
 	var audio := TrackLanguage.choices(TrackLanguage.AUDIO)
 	var captions := TrackLanguage.choices(TrackLanguage.SUBTITLE)
-	check(audio.size() == TrackLanguage.LANGUAGES.size() + 3 and captions.size() == TrackLanguage.LANGUAGES.size() + 1,
+	check(audio.size() == TrackLanguage.LANGUAGES.size() + 4 and audio[0].value == "auto" and captions.size() == TrackLanguage.LANGUAGES.size() + 1,
 		"Only audio offers original, video default and system")
 	for item in captions.slice(1):
 		check(not str(item.label).is_empty() and language.call({"language": item.value}) == item.value, "Track codes round-trip: " + str(item.value))
@@ -39,6 +39,31 @@ func _init() -> void:
 	var prefs := TrackLanguage.preferences(cfg)
 	var initial := TrackLanguage.resolve(prefs, "auto", "ko_KR")
 	check(initial.audio.is_empty() and initial.subtitle == ["ko"], "System Korean is independent of the English UI fallback")
+	check(prefs.audio_language == "auto" and initial.automatic and initial.reading == "ko" and TrackLanguage.resolve(prefs, "zh_Hant", "en_US").reading == "zh",
+		"Audio nobody chose is automatic and knows the app's language")
+	var kept := ConfigFile.new()
+	kept.set_value("video", "track_language", "")
+	check(TrackLanguage.preferences(kept).audio_language == "" and not TrackLanguage.resolve(TrackLanguage.preferences(kept), "zh", "zh_CN").automatic,
+		"Video default chosen in an older version stays")
+	kept = ConfigFile.new()
+	TrackLanguage.store(kept, TrackLanguage.AUDIO, "")
+	check(TrackLanguage.preferences(kept).audio_language == "", "Video default chosen here stays")
+	TrackLanguage.store(kept, TrackLanguage.AUDIO, "fr"); TrackLanguage.store(kept, TrackLanguage.AUDIO_SECOND, "en")
+	TrackLanguage.store(kept, TrackLanguage.AUDIO, "auto")
+	check(TrackLanguage.preferences(kept).audio_language == "auto" and TrackLanguage.preferences(kept).audio_language_second == "", "Automatic audio has no second language")
+	kept = ConfigFile.new()
+	TrackLanguage.store(kept, TrackLanguage.SUBTITLE, "zh")
+	check(TrackLanguage.preferences(kept).audio_language == "auto", "Choosing a subtitle language leaves audio automatic")
+	# What a disc starts with, by the order of its tracks and the app's language.
+	for case in [["rus,eng,fra", "zh", "en,ru"], ["rus,eng,zho", "zh", "en,zh,ru"], ["rus,zho", "zh", "zh,ru"], ["rus,fra", "zh", "ru"],
+			["eng,zho", "zh", "en,zh"], ["jpn,eng", "zh", "ja,en"], ["kor,eng,zho", "zh", "ko,en,zh"], ["zho,eng", "zh", "zh,en"],
+			["yue,zho,eng", "zh", "yue,en,zh"], ["rus,eng", "ru", "ru,en"], ["fra,eng", "de", "en,fr"], ["fra,deu", "de", "de,fr"],
+			["und,und", "zh", ""], ["und,eng", "zh", "en"], ["", "zh", ""]]:
+		var spoken: Array = []
+		for tag in str(case[0]).split(",", false): spoken.append({"id": spoken.size() + 1, "language": tag})
+		check(",".join(PackedStringArray(TrackLanguage.disc_order(spoken, case[1], language))) == case[2], "Disc order: %s in %s" % [case[0], case[1]])
+	check(TrackLanguage.disc_order([{"id": 1, "language": "eng", "commentary": true}, {"id": 2, "language": "rus"}, {"id": 3, "language": "eng"}], "zh", language) == ["en", "ru"],
+		"A commentary is not a disc's first track")
 	check(TrackLanguage.resolve(prefs, "zh_Hant", "ja_JP").script == "zh_Hant", "Explicit UI script overrides the headset locale for subtitles")
 	cfg.set_value("video", "track_language", "zh"); cfg.set_value("video", "track_language_second", "en")
 	prefs = TrackLanguage.preferences(cfg)
@@ -57,7 +82,7 @@ func _init() -> void:
 	check(TrackLanguage.resolve(TrackLanguage.preferences(cfg), "auto", "es_MX").audio == ["es"], "Resolved duplicates are removed")
 	cfg.set_value("video", "audio_language", 7); cfg.set_value("video", "subtitle_language", "original")
 	prefs = TrackLanguage.preferences(cfg)
-	check(prefs.audio_language == "" and prefs.subtitle_language == "auto", "Invalid preferences fall back to channel defaults")
+	check(prefs.audio_language == "auto" and prefs.subtitle_language == "auto", "Invalid preferences fall back to channel defaults")
 	var voices := [{"id": 1, "language":"en", "original":true, "commentary":true}, {"id": 2, "language":"en", "original":true, "visual_impaired":true}, {"id": 3, "title":"Original", "language":"zh"}]
 	check(TrackLanguage.pick_audio(voices, ["original"], language) == 0, "No guessing by track number, title or commentary flag")
 	voices.append({"id":4, "language":"ja", "original":true})

@@ -102,7 +102,7 @@ static func _graphics() -> String:
 ## The driver keeps what it compiled. Only the first start on this card and driver takes long.
 static func seen(model: String) -> bool:
 	var file := ConfigFile.new()
-	return file.load(SEEN)==OK and str(file.get_value("ready",model,""))==_graphics()
+	return file.load(SEEN)==OK and str(file.get_value("ready",Inference.ready_name(model),""))==_graphics()
 
 func _dismiss() -> void:
 	if standin: standin.stop()
@@ -120,7 +120,7 @@ func _answer() -> Dictionary:
 		if worker.backend=="DirectML" and not seen(worker.mode):
 			var file := ConfigFile.new()
 			file.load(SEEN)
-			file.set_value("ready",worker.mode,_graphics())
+			file.set_value("ready",Inference.ready_name(worker.mode),_graphics())
 			file.save(SEEN)
 	if not standin:
 		if mask_only or _standin_failed or worker.verified or worker.cpu or not worker.busy() \

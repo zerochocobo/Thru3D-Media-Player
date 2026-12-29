@@ -132,7 +132,7 @@ func receive(id: int, payload: String) -> bool:
 					destination = new_uri; renamed_title = title
 				elif not entry.get("container", false) and uri.get_base_dir() == old_uri.get_base_dir():
 					for move in moves:
-						if str(entry.get("title", "")) == str(move.from):
+						if uri == str(move.old_uri) if move.has("old_uri") else str(entry.get("title", "")) == str(move.from):
 							destination = str(move.get("new_uri", new_uri.get_base_dir() + "/" + str(move.to).uri_encode())); renamed_title = str(move.to)
 				if destination.is_empty(): continue
 				var key := JSON.stringify([uri, str(entry.get("cloud_id", ""))])

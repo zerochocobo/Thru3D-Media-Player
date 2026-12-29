@@ -305,10 +305,11 @@ func _validate_saved_seats(environment: Node3D, camera: Camera3D) -> void:
 	check(environment.snapshot().seat == "N12" and is_equal_approx(camera.global_position.x, screen.x)
 		and is_equal_approx(camera.global_position.y, float(manifest.design.top_level) + float(manifest.design.seated_eye_height)),
 		"Restoring N12 puts the tracked eye on the screen axis at the last row's seated height")
-	# Nobody in the rear half should have to look up at the middle of the picture.
+	# Nobody in the rear half should have to look up at the middle of the picture. Three degrees read as level.
 	for seat in manifest.seats:
 		if int(seat.row) >= CinemaBlueprint.DEFAULT_ROW:
-			check(_position(seat.eye_position).y >= screen.y, "Picture centre is at or below eye level from " + str(seat.id))
+			var eye := _position(seat.eye_position)
+			check(screen.y - eye.y <= tan(deg_to_rad(3.0)) * (eye.z - screen.z), "Picture centre is level with the eyes from " + str(seat.id))
 
 
 func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> void:

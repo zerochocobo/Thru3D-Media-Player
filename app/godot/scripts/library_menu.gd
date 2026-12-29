@@ -158,11 +158,16 @@ const SeekStep := preload("res://scripts/seek_step.gd")
 const SpeedHold := preload("res://scripts/speed_hold.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const SoundField := preload("res://scripts/sound_field.gd")
+const SoundStage := preload("res://scripts/sound_stage.gd")
+const SoundEars := preload("res://scripts/sound_ears.gd")
+const SoundEarsPage := preload("res://scripts/sound_ears_page.gd")
+var ears_page := SoundEarsPage.new(self)
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthModel := preload("res://scripts/depth_model.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
@@ -213,6 +218,7 @@ const SETTING_PAGES := {
 	"output": [VIDEO_TAB, "Picture quality and performance"], "depth": [VIDEO_TAB, "2D to 3D"],
 	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
 	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
+	"ears": [VIDEO_TAB, SoundEars.TITLE],
 	"speech": [VIDEO_TAB, "Speech language"], "voices": [VIDEO_TAB, "Narration models"],
 	"builds": [ABOUT_TAB, "Latest development builds"], "credits": [ABOUT_TAB, "Credits"],
 	"licenses": [ABOUT_TAB, "Open source licenses"]}
@@ -598,7 +604,7 @@ func _align_playback_panel() -> void:
 	transform = Transform3D(Basis.IDENTITY, Vector3(0, top + 0.08 - bottom, 0))
 
 func has_pointer_capture() -> bool:
-	return footer_captured() or (path_menu.present and path_menu.open) or not release_notes.capture.is_empty() or not theme_editor.capture.is_empty() or not web_browser.hand.is_empty() or not _voice_drag.is_empty() or not audio_preview_seek.capture.is_empty() or not _drag.is_empty() or not choices.capture.is_empty() or not account_panel.web_hand.is_empty()
+	return holding() or footer_captured() or (path_menu.present and path_menu.open) or not release_notes.capture.is_empty() or not theme_editor.capture.is_empty() or not web_browser.hand.is_empty() or not _voice_drag.is_empty() or not audio_preview_seek.capture.is_empty() or not _drag.is_empty() or not choices.capture.is_empty() or not account_panel.web_hand.is_empty()
 
 func _place_device_status(centre: Vector2) -> void:
 	if release_notes.opened or theme_editor.opened or compact or playback_expanded:
@@ -913,6 +919,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 	if voice_manager.sample.choose(key, value): return
 	if controls_page.choose(key, value): return
 	if network_settings.choose(key, value): return
+	if ears_page.choose(key, value): return
 	if translation_settings.choose(key, value): return
 	setting_changed.emit(key, value)
 	if key.begins_with("listening_") and section == Section.TOOLBOX and speech_page(): translation_settings.home.speech_chosen()
@@ -1293,6 +1300,7 @@ func _process(delta: float) -> void:
 	_folder_covers.tick()
 	web_video.tick()
 	web_browser.tick()
+	ears_page.tick(delta)
 	if release_notes.opened: return
 	if visible and section == Section.SETTINGS and tab == NETWORK_TAB: network_settings.tick()
 	if visible and section == Section.TOOLBOX: translation_settings.tick()
@@ -1649,6 +1657,9 @@ func _row_reach() -> float: return 0.0
 ## How much further left a recent file's box and row start.
 func _row_lead() -> float: return 0.0
 func _footer_left() -> float: return -0.45
+## Select all stands left of the number of ticked files.
+func _select_all_place() -> Rect2:
+	return Rect2(-0.535, -0.3175, 0.065, 0.065) if compact else Rect2(-0.565, -0.5475, 0.21, 0.065)
 ## Previous, count and next of the pager.
 func _pager_slots() -> Vector3: return Vector3(-0.45, -0.27, -0.09)
 func _pager_needed(_pages: int) -> bool: return true
@@ -2004,7 +2015,7 @@ func _sync_cloud_busy() -> void:
 		match int(button.target):
 			CloudSearch.OPEN: _set_button_enabled(button, not _cloud_busy)
 			FileActions.SORT: _set_button_enabled(button, file_actions.sort_enabled())
-			FileActions.EDIT_MODE: _set_button_enabled(button, file_actions.edit_enabled(file_actions.entry_state() == "available"))
+			FileActions.EDIT_MODE: _set_button_enabled(button, file_actions.entry_enabled(file_actions.entry_state()))
 
 ## What the footer's status line says.
 func _footer_status() -> String:
@@ -3345,7 +3356,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
-	for field in ["size", "modified", "created", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
+	for field in ["size", "modified", "created", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "move_blocked", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)
@@ -3973,7 +3984,7 @@ func navigate_back() -> bool:
 	if collections.active(): collections.close(); return true
 	if section == Section.SETTINGS and not settings_page.is_empty() and not account_panel.active() and file_actions.modal.is_empty():
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
-		if file_actions.return_from_settings() or close_settings_page(): return true
+		if ears_page.back() or file_actions.return_from_settings() or close_settings_page(): return true
 	if collections.has_selection(): collections.selection.clear(); refresh(); return true
 	if has_pointer_capture() or not server_browser.gallery.capture.is_empty():
 		for hand in ["left_hand", "right_hand"]: cancel_pointer(hand)
@@ -4834,7 +4845,8 @@ func _draw() -> void:
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint.width = 1.16 / hint.pixel_size
 		hint.modulate = MUTED
-	if section == Section.SETTINGS:
+	# Not under the choice of ears, where Restart and Exit would be taken for the test's own.
+	if section == Section.SETTINGS and settings_page != SoundEarsPage.PAGE:
 		var place := _session_action(0)
 		_button(RESTART_APP, I18n.t("Restart app"), place.get_center(), place.size, true, "refresh")
 		_style_action(_buttons.back(), app_actions.titles("restart_app"))
@@ -4897,8 +4909,9 @@ func _draw() -> void:
 	line.modulate = UiTheme.color("danger") if has_cloud_error else MUTED
 	if file_actions.copier.phase == "copy":
 		_button(FileActions.Copy.OPEN, I18n.t("Copying file"), Vector2(0.58, -0.59), Vector2(0.44, 0.06))
-	elif file_actions.uncertain or file_actions.pending > 0:
-		_button(FileActions.CHECK_STATUS, I18n.t(file_actions.pending_text()), Vector2(0.66, -0.59), Vector2(0.30, 0.06), file_actions.pending == 0, "refresh")
+	elif file_actions.background():
+		_button(FileActions.CHECK_STATUS, I18n.t(file_actions.pending_text()), Vector2(0.66, -0.59), Vector2(0.30, 0.06),
+			file_actions.pending == 0 or file_actions.batch_running, "trash" if file_actions.batch_running else "refresh")
 	directory_music.draw_notice()
 	path_menu.draw_popup()
 	_drawn_chrome = _page_chrome()
@@ -5021,6 +5034,7 @@ func _draw_voices() -> void:
 
 func _draw_rows() -> void:
 	if section == Section.SETTINGS and settings_page == "voices" and not archives.browsing: _draw_voices(); return
+	if ears_page.shown(): ears_page.draw(); return
 	if local_library.listing(): server_browser.prune_home_waits()
 	if speech_page(): _draw_speech(); return
 	if _subtitle_home(): translation_settings.home.draw(); return
@@ -5255,6 +5269,7 @@ func _settings_row(i: int, centre: Vector2, target: int) -> void:
 			second = detail
 		edge = _row_ending(button, row, right, second.is_empty())
 		if row.has("tip"): _tips[target] = I18n.t(str(row.tip))
+		if row.has("under"): second = I18n.t(str(row.under))
 		if not enabled: button.enabled = false
 	var room := edge - 0.03 - left
 	var mark := control and not explained.is_empty() and (row.has("info") or not ChoiceFields.toggle_options(row).is_empty())
@@ -5393,6 +5408,7 @@ func open_settings_page(page: String, key: String = "") -> void:
 
 func close_settings_page() -> bool:
 	if settings_page.is_empty(): return false
+	if ears_page.back(): return true
 	var from := _settings_from
 	_leave_settings_page()
 	choices.reset(); _drag.clear(); _fling = 0.0
@@ -5438,6 +5454,7 @@ func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 		"placement": return [_section_row("VR subtitle position")] + _subtitle_group_rows(settings, "vr") \
 			+ [_section_row("3D subtitles")] + _subtitle_group_rows(settings, "stereo")
 		"listening": return _subtitle_group_rows(settings, "listening")
+		"ears": return [{"title": "", "speech": true, "enabled": false}] if settings.get(SoundEars.KEY) != null else [] # Drawn by ears_page.
 		"speech", "voices": return [{"title": "", "speech": true, "enabled": false}] # Drawn by _draw_speech and _draw_voices.
 		"builds": return _build_rows()
 		"credits", "licenses": return _license_rows(page)
@@ -5719,9 +5736,12 @@ func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
 		var current := TrackLanguage.normalize(first, settings.get(first))
 		var row := _choice_row("Preferred audio language" if audio else "Preferred subtitle language",
 			first, current, TrackLanguage.choices(first))
-		row.info = "Prefer tracks marked as original, otherwise keep the video default." if audio else "Automatic uses the app language, or the headset language when set to System."
+		if audio:
+			for option in row.choices:
+				if option.value == TrackLanguage.ORIGINAL: option.hint = "Prefer tracks marked as original, otherwise keep the video default."
+		row.info = "Automatic only affects discs (ISO, Blu-ray, DVD): it keeps a first track that is probably the original, otherwise uses English, then the app language." if audio else "Automatic uses the app language, or the headset language when set to System."
 		entries.append(row)
-		if current in ["", TrackLanguage.ORIGINAL]: continue
+		if not TrackLanguage.has_second(first, current): continue
 		var second := TrackLanguage.AUDIO_SECOND if audio else TrackLanguage.SUBTITLE_SECOND
 		var fallback := TrackLanguage.language(settings.get(second))
 		entries.append(_choice_row("Fallback audio language" if audio else "Fallback subtitle language",
@@ -5729,6 +5749,11 @@ func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
 	if settings.get(SoundField.KEY) != null:
 		entries.append(_choice_row(SoundField.TITLE, SoundField.KEY, settings[SoundField.KEY], SoundField.choices()))
 		entries.back().info = SoundField.INFO
+	if settings.get(SoundStage.KEY) != null:
+		entries.append({"title": I18n.t(SoundStage.TITLE), "key": SoundStage.KEY,
+			"switch": true, "choices": [], "value": bool(settings[SoundStage.KEY]), "hint": SoundStage.HINT})
+	if settings.get(SoundEars.KEY) != null:
+		entries.append(SoundEarsPage.link(settings))
 	return entries
 
 func _video_output_rows(settings: Dictionary) -> Array[Dictionary]:
@@ -5811,6 +5836,9 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var full_size := DepthFullSize.choice(bool(settings.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 	full_size.title = I18n.t(DepthFullSize.TITLE); full_size.info = DepthFullSize.HINT
 	entries.append(full_size)
+	var model := DepthModel.choice(str(settings.get(DepthModel.KEY, DepthModel.OWN)))
+	model.title = I18n.t(DepthModel.TITLE); model.info = DepthModel.INFO
+	entries.append(model)
 	var backend := DepthBackend.choice(str(settings.get(DepthBackend.KEY, DepthBackend.GPU)))
 	backend.title = I18n.t(DepthBackend.TITLE); backend.info = DepthBackend.INFO
 	entries.append(backend)

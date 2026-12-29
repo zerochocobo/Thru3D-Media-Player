@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_geometry.h"
 #include <string>
 #include <string_view>
 
@@ -87,9 +88,22 @@ inline PlaybackFailure playback_end_failure(int code, const PlaybackFailure& hin
 }
 
 // The shared GPU slots hold at most 8192 on a side and 8192x4320 pixels, whatever the decoder.
-constexpr long long kSourceMaxSide = 8192, kSourceMaxPixels = 8192LL * 4320;
-inline bool source_dimensions_supported(long long width, long long height) {
-    return width > 0 && height > 0 && width <= kSourceMaxSide && height <= kSourceMaxSide && width * height <= kSourceMaxPixels;
+// [tall]: PICO Space Pro's HEVC decoder takes pictures up to 8192x8192 (7680x7680 at 90 a second, 8192x8192 at
+// 80; research/decode_limit_probe). The layer shows them whole; a copy is made at a size the slots hold.
+constexpr long long kTallMaxPixels = 8192LL * 8192;
+inline bool source_dimensions_supported(long long width, long long height, bool tall = false) {
+    return width > 0 && height > 0 && (!exceeds_slots(width, height) ||
+        (tall && width <= kSlotMaxSide && height <= kSlotMaxSide && width * height <= kTallMaxPixels));
+}
+// Measured on that headset only. Quest 3 refuses such pictures, and its and Space Pro's AV1 decoders do too;
+// the decoder's own claims are no guide (Space Pro says it does not take them). PICO 4 Ultra counts as Quest 3.
+inline bool tall_hevc_device(std::string_view manufacturer, std::string_view brand, std::string_view device) {
+    const auto equal = [](std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) if ((a[i] >= 'A' && a[i] <= 'Z' ? a[i] + 32 : a[i]) != b[i]) return false;
+        return true;
+    };
+    return (equal(manufacturer, "pico") || equal(brand, "pico")) && equal(device, "swan");
 }
 constexpr const char* kSourceDimensionsExceeded = "MPV source dimensions exceed the current GPU slot contract";
 

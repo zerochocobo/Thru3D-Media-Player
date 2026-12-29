@@ -1,6 +1,7 @@
 extends SceneTree
 const Menu := preload("res://scripts/modern_ui/library.gd")
 const Actions := preload("res://scripts/library_file_actions.gd")
+const Press := preload("res://tests/hold_press.gd")
 var checks := 0
 var failures: Array[String] = []
 class Platform extends Object:
@@ -69,14 +70,14 @@ func _run() -> void:
 	check(menu.section == Menu.Section.LOCAL, "Modal blocks underlying navigation")
 	menu._activate(Actions.CANCEL)
 	check(menu._local_entries.size() == 4, "Cancel preserves file")
-	menu._activate(Actions.DELETE_FILE); menu._activate(Actions.CONFIRM); menu._activate(Actions.CONFIRM)
+	menu._activate(Actions.DELETE_FILE); Press.on(menu, Actions.CONFIRM); Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.size() == 1 and preparing.size() == 1, "One confirmed delete; duplicate trigger ignored")
 	check(menu._local_entries.size() == 4, "Pending delete retains row")
 	platform.respond(1, "error")
 	check(menu._local_entries.size() == 4 and deleted.is_empty(), "Permission failure retains row")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	platform.respond(2, "uncertain")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.size() == 2 and menu.file_actions.uncertain, "Ambiguous result cannot reissue delete")
 	menu._activate(Actions.CHECK_STATUS)
 	check(platform.calls.back().operation == "check", "Checking status only reads state")
@@ -100,11 +101,11 @@ func _run() -> void:
 	menu._local_entries = [{"id": "/storage/test/folder", "title": "folder", "container": true, "delete_uri": "file:///storage/test/folder", "can_delete": true}]
 	menu.refresh(); menu._activate(Actions.EDIT_MODE); menu._choose(menu.rows[0]); menu._activate(Actions.DELETE_FILE)
 	check(platform.calls.back().operation == "prepare" and preparing.size() == 2, "Folder confirmation first reads complete tree; does not stop playback")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.size() == 6, "Cannot confirm folder before content plan arrives")
 	platform.respond(6, "ready", {"preview": true, "plan": "tree-hash", "files": 3, "folders": 1})
 	check(menu.file_actions.plan_ready and menu.text_snapshot().contains("3 files · 1 folders"), "Folder confirmation includes all content counts")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.size() == 7 and platform.calls.back().target.plan == "tree-hash", "Confirmed folder uses inspected tree plan")
 	platform.respond(7, "uncertain", {"partial": true, "error": "Some contents were deleted; check the folder"})
 	check(menu._local_entries.size() == 1 and menu.status.contains("Some contents"), "Partial folder deletion retains folder and precise result")
@@ -147,10 +148,10 @@ func _run() -> void:
 	platform.respond(11,"ready",{"preview":true,"plan":"cloud-target","counts_known":false})
 	check(menu.text_snapshot().contains("cloud recycle bin") and not menu.text_snapshot().contains("Permanently"), "Cloud confirmation explains recycle-bin deletion")
 	check(menu.file_actions.plan_ready and not menu.text_snapshot().contains("0 files") and not menu.text_snapshot().contains("3 files"), "Cloud directory confirmation is ready without recursive or invented counts")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.back().target.plan == "cloud-target" and platform.calls.back().target.delete_effect == "recycle", "Cloud folder confirms the selected identity and provider effect")
 	platform.respond(12,"uncertain")
-	menu._activate(Actions.CONFIRM)
+	Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.size() == 12, "Ambiguous cloud delete does not replay")
 	menu._activate(Actions.CHECK_STATUS)
 	platform.respond(13,"ready",{"exists":true,"changed":true})
@@ -174,12 +175,46 @@ func _run() -> void:
 	check(platform.calls.back().target.uri == prefix + original and platform.calls.back().target.plan == "smb-literal", "SMB rename confirmation keeps the same literal path")
 	platform.respond(platform.calls.size(), "ready", {"renamed":true,"new_uri":prefix + replacement,"new_title":replacement})
 	menu._choose(menu.rows.filter(func(row): return row.uri == prefix + replacement)[0])
-	menu._activate(Actions.DELETE_FILE); menu._activate(Actions.CONFIRM)
+	menu._activate(Actions.DELETE_FILE); Press.on(menu, Actions.CONFIRM)
 	check(platform.calls.back().operation == "delete" and platform.calls.back().target.uri == prefix + replacement, "SMB delete targets the renamed literal path")
 	platform.respond(platform.calls.size(), "uncertain"); menu._activate(Actions.CHECK_STATUS)
 	check(platform.calls.back().operation == "check" and platform.calls.back().target.uri == prefix + replacement, "SMB delete read-back keeps the same literal path")
 	platform.respond(platform.calls.size(), "ready", {"exists":false})
 	check(menu._smb_entries.size() == 1 and menu._smb_entries[0].uri == prefix + neighbor, "SMB delete preserves the similarly named neighbor")
+	# A film on a drive opened by the system's folder grant: its files are told apart by the escaped path.
+	const DRIVE := "content://com.android.externalstorage.documents/tree/1234-ABCD%3A/document/1234-ABCD%3A"
+	menu.file_actions.reset(); menu.section = Menu.Section.LOCAL; menu.subtitle_filter.enabled = false
+	menu._local_volumes = [{"id":"/storage/1234-ABCD","uuid":"1234-ABCD","removable":true}]
+	menu._local_stack = [{"id":DRIVE + "Movies","title":"Movies"}]; menu._local_entries = []
+	for title in ["片 1.mkv", "片 1.nfo.mp4", "other.mkv", "Trip"]:
+		var at: String = DRIVE + "Movies%2F" + title.uri_encode(); var is_folder: bool = title == "Trip"
+		var made := {"id":at,"title":title,"delete_uri":at,"container":is_folder,"size":10,"modified":1,"can_delete":true,"can_rename":not is_folder,"move_blocked":true}
+		if not is_folder: made.merge({"uri":at,"kind":"video"})
+		menu._local_entries.append(made)
+	menu.refresh()
+	var row_of := func(title: String): return menu.rows.filter(func(row): return row.title == title)[0]
+	check(menu.file_actions.entry_state() == "available" and not Actions.Move.supported(row_of.call("other.mkv")), "A drive can be edited; moving stays with the headset's own storage")
+	menu.file_actions.selection.clear(); menu.file_actions.toggle(row_of.call("片 1.mkv"))
+	menu._activate(Actions.Rename.OPEN)
+	menu.system_text_input.set_text("file_rename", "新 名"); menu._activate(Actions.Rename.PREVIEW)
+	var film: String = DRIVE + "Movies%2F" + "片 1.mkv".uri_encode(); var film_now: String = DRIVE + "Movies%2F" + "新 名.mkv".uri_encode()
+	check(platform.calls.back().operation == "rename_prepare" and platform.calls.back().target.uri == film, "A drive's film is renamed by its own address")
+	platform.respond(platform.calls.size(), "ready", {"preview":true,"plan":"drive","moves":[{"from":"片 1.mkv","to":"新 名.mkv","old_uri":film,"new_uri":film_now}]})
+	menu._activate(Actions.Rename.APPLY)
+	check(platform.calls.back().target.related_uris == [film], "Readers are closed by the same address")
+	platform.respond(platform.calls.size(), "ready", {"renamed":true,"new_uri":film_now,"new_title":"新 名.mkv"})
+	check(menu._local_entries[0].uri == film_now and menu._local_entries[2].uri.ends_with("other.mkv"), "Only the renamed row changes")
+	menu.file_actions.selection.clear(); menu.file_actions.toggle(row_of.call("Trip"))
+	menu.current_file_provider = func(): return DRIVE + "Movies%2FTrip%2Fday%201.mp4"
+	menu._activate(Actions.DELETE_FILE)
+	check(platform.calls.back().operation == "prepare" and platform.calls.back().target.uri == DRIVE + "Movies%2FTrip", "A drive's folder is counted before it is deleted")
+	platform.respond(platform.calls.size(), "ready", {"preview":true,"plan":"p","files":2,"folders":0})
+	check(menu.text_snapshot().contains("Playback will stop before deletion"), "A film playing from inside the folder is known")
+	check(menu.text_snapshot().contains("Movies/Trip") and not menu.text_snapshot().contains("content://"), "The question shows the path on the drive")
+	Press.on(menu, Actions.CONFIRM); platform.respond(platform.calls.size(), "ready", {"deleted":true})
+	check(menu._local_entries.size() == 3, "The deleted folder leaves the list")
+	var Uri := preload("res://scripts/media_uri.gd")
+	check(Uri.inside("smb://n/a/b.mp4", "smb://n/a") and not Uri.inside("smb://n/ab.mp4", "smb://n/a") and Uri.inside("file:///a/b", "file:///a/") and not Uri.inside(DRIVE + "Movies2%2Fa", DRIVE + "Movies"), "A folder holds what is below it only")
 	# Ticked films can be sent to whole-film subtitles without playing them; folders and discs cannot.
 	var actions: RefCounted = menu.file_actions
 	check(actions.subtitle_film({"kind": "video", "uri": "smb://nas/a.mkv"}) and not actions.subtitle_film({"kind": "video", "uri": "smb://nas/a.ISO"}) and not actions.subtitle_film({"kind": "video", "uri": "usb://d/a.mkv"}) and not actions.subtitle_film({"kind": "image", "uri": "smb://nas/a.jpg"}) and not actions.subtitle_film({"kind": "video", "uri": "smb://nas/d", "container": true}), "only playable films from sources that can be read unattended")

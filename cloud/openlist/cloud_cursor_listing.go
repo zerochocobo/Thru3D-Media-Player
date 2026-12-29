@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/drivers/webdav"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -150,6 +151,7 @@ func readCursorDirectory(ctx context.Context, storage driver.Driver, native curs
 		if resetter, ok := native.(interface{ PlayerForget(string) }); ok {
 			resetter.PlayerForget(remote)
 		}
+		playerorder.Forget(storage, session.folder)
 	}
 	session.expires = time.Now().Add(5 * time.Minute)
 	cached, wasCached := session.pages[offset]
@@ -170,7 +172,7 @@ func readCursorDirectory(ctx context.Context, storage driver.Driver, native curs
 	var next string
 	var total int64
 	var err error
-	driverCacheHit := false
+	driverCacheHit := playerorder.ByName(order) && playerorder.Kept(storage, session.folder)
 	if cache, ok := native.(interface{ PlayerPageCacheHit(model.Obj) bool }); ok {
 		driverCacheHit = cache.PlayerPageCacheHit(session.folder)
 	}
@@ -316,10 +318,11 @@ func trimCursorPages(session *cursorCloudSession, offset int) {
 }
 
 func dropCursorStorage(id int) {
-	// DAV snapshots may outlive an evicted directory session.
+	// Whole-folder snapshots may outlive an evicted directory session.
 	cursorMu.Lock()
 	defer cursorMu.Unlock()
 	webdav.PlayerDropStorage(uint(id))
+	playerorder.DropStorage(uint(id))
 	for key, session := range cursorCloudSessions {
 		if uint(id) == session.storage.GetStorage().ID {
 			if dropper, ok := session.storage.(interface{ PlayerDropPages() }); ok {

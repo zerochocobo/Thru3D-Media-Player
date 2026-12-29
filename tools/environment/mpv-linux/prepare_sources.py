@@ -51,8 +51,8 @@ def apply_dovi_patch(ffmpeg):
 
 
 # Lift the audio layers in reverse order before checking earlier layers.
-# 0013 shares decoder_wrapper with 0001 and demux_lavf with 0011.
-AUDIO_PATCHES = (('0013', 'audio-layout'), ('0014', 'stereo-peak'))
+# 0013 shares decoder_wrapper with 0001 and demux_lavf with 0011, 0018 shares ao_aaudio with 0004 and 0005.
+AUDIO_PATCHES = (('0013', 'audio-layout'), ('0014', 'stereo-peak'), ('0018', 'room-sound'))
 
 
 def audio_patch(mpv, number, layer, *, reverse):

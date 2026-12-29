@@ -10,6 +10,7 @@ const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthModel := preload("res://scripts/depth_model.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
 ## The very end would finish the film again on arrival.
 const END_MARGIN_MS := 1500
@@ -292,7 +293,8 @@ func _depth_view() -> Dictionary:
 	return {"strength": video.depth_strength, "convergence": DepthPosition.convergence(video.depth_position),
 		"foreground": DepthForeground.scale(video.depth_foreground), "stretch": app._depth_render_mode() == "stretch",
 		"steady": DepthEdgeSteady.load_enabled(app.settings), "fade": DepthEdgeFade.load_enabled(app.settings),
-		"motion": DepthMotion.mode(DepthMotion.load_value(app.settings)), "cpu": app._depth_backend() == DepthBackend.CPU}
+		"motion": DepthMotion.mode(DepthMotion.load_value(app.settings)), "cpu": app._depth_backend() == DepthBackend.CPU,
+		"own": DepthModel.load_value(app.settings) == DepthModel.OWN}
 
 ## The system keeps this app's last picture behind the window until its home is loaded, 15 seconds on
 ## one Quest 3. It must not be the scene and the menu.

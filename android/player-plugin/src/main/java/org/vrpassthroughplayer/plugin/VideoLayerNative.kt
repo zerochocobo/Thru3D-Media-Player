@@ -70,10 +70,12 @@ internal object VideoLayerNative {
     /** Alpha plan B: RVM's packed R8 mask drawn over the frame layout (0 mono, 1 SBS, 2 TB) into the
      * acquired image of [slot] as alpha; rect maps eye UV to model UV (the pair's model_content_rect).
      * [motion] (MaskMotionFields; null: none) moves the two masks along the motion between their pictures
-     * before they mix; [motionId] names its content. */
+     * before they mix; [motionId] names its content. [lens] (null: none) unrolls the mask as [blitLens] does
+     * the frame: half-width eyes, fov degrees, span across and down (radians), the frame's width and height. */
     @JvmStatic external fun drawMask(slot: Int, mask: Int, rect: FloatArray, layout: Int, modelWidth: Int, modelHeight: Int,
                                      edgeLow: Float, edgeHigh: Float, nextMask: Int, nextRect: FloatArray?, blend: Float,
-                                     motion: java.nio.ByteBuffer?, motionWidth: Int, motionHeight: Int, motionId: Long): Boolean
+                                     motion: java.nio.ByteBuffer?, motionWidth: Int, motionHeight: Int, motionId: Long,
+                                     lens: FloatArray?): Boolean
     /** Counts a released mask; [maskVersion] is what Godot polls before it shows the mask layer. */
     @JvmStatic external fun maskDrawn(): Long
     @JvmStatic external fun maskVersion(): Long
@@ -100,6 +102,12 @@ internal object VideoLayerNative {
                                        outWidth: Int, outHeight: Int, flip: Boolean, quality: Boolean, sharpen: Float,
                                        window: FloatArray?, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float,
                                        plugin: FloatArray?, frame: Long, perspectiveZoom: Float): Boolean
+    /** [blitBuffer] for a lens frame of [sourceWidth] x [sourceHeight], unrolled to [width] x [height] first; [lens]:
+     * layout (0 one picture, 1 side by side, 2 top and bottom), 1 for half-width eyes, fov degrees, span across
+     * and down (radians). Anime4K does not apply. */
+    @JvmStatic external fun blitLens(buffer: android.hardware.HardwareBuffer, sourceWidth: Int, sourceHeight: Int, bufferWidth: Int, bufferHeight: Int,
+                                     lens: FloatArray, width: Int, height: Int, outWidth: Int, outHeight: Int, flip: Boolean, quality: Boolean,
+                                     sharpen: Float, window: FloatArray?, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float): Boolean
     /** Anime4K could not run on the copy thread's GL (no half-float targets, a program refused). */
     @JvmStatic external fun anime4kRefused(): Boolean
     /** The last [blitBuffer] went without Anime4K while its networks are being linked on another thread. */
@@ -136,9 +144,9 @@ internal object VideoLayerNative {
     /** Smoothed GPU milliseconds of one [blitBuffer]; 0 without a timer or before its first result. */
     @JvmStatic external fun blitGpuMs(): Double
     /** Memory saver: copies a decoder buffer into packed [slot] (luma + half-size chroma) at [outWidth] x
-     * [outHeight] on the copy thread; the buffer is free for the decoder when this returns. */
+     * [outHeight] on the copy thread; the buffer is free for the decoder when this returns. [lens]: as for [blitLens]. */
     @JvmStatic external fun packBuffer(buffer: android.hardware.HardwareBuffer, width: Int, height: Int, bufferWidth: Int, bufferHeight: Int,
-                                       outWidth: Int, outHeight: Int, flip: Boolean, slot: Int): Boolean
+                                       outWidth: Int, outHeight: Int, flip: Boolean, slot: Int, lens: FloatArray?): Boolean
     /** Draws packed [slot] over the current EGL surface (the layer window). */
     @JvmStatic external fun drawPacked(slot: Int): Boolean
     @JvmStatic external fun releaseBlit()

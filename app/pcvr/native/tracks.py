@@ -52,6 +52,7 @@ def apply(src, patch):
         return rate.num > 0 && rate.den > 0 ? double(rate.num) / rate.den : 0.0;
     }
     int selected_audio = 0;
+    Callable choose_sound; // track_choice.gd
     void publish_bitmap(const Ref<ImageTexture>& output,double time);
     void publish_cues(const Ref<ImageTexture> &output);
 private:
@@ -130,8 +131,20 @@ TRACKS = r"""
         track["lang"] = track["language"];
         track["default"] = bool(s->disposition & AV_DISPOSITION_DEFAULT);
         track["forced"] = bool(s->disposition & AV_DISPOSITION_FORCED);
+        track["original"] = bool(s->disposition & AV_DISPOSITION_ORIGINAL);
+        track["commentary"] = bool(s->disposition & AV_DISPOSITION_COMMENT);
+        track["visual_impaired"] = bool(s->disposition & AV_DISPOSITION_VISUAL_IMPAIRED);
         if (audio) track["channels"] = params->ch_layout.nb_channels;
         tracks.push_back(track);
+    }
+    // Nothing was asked for: the scripts know the sound kept for this film and the languages preferred.
+    // Before any is opened, on the worker that read the headers.
+    if (preferred_audio == -1 && choose_sound.is_valid() && web_audio.is_empty() && sound_file.is_empty()) {
+        const int wanted = int(choose_sound.callv(Array::make(tracks)));
+        for (int i = 0; i < tracks.size(); ++i) {
+            const Dictionary track = tracks[i];
+            if (int(track["id"]) == wanted && String(track["type"]) == "audio") audio_stream_index = wanted - 1;
+        }
     }
     if (audio_stream_index >= 0) {"""
 

@@ -1,4 +1,5 @@
 // Desktop front end: unity_scene_unpack <bundle> <output> [max_texture] [max_sky_texture]
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -6,12 +7,17 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "etc2_encoder.h"
+#include "scene_light.h"
 #include "unity_scene.h"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 static std::string utf8(const wchar_t* text) {
@@ -55,6 +61,20 @@ int main(int argc, char** argv) {
         return out ? 0 : 1;
     }
     char error[256] = {};
+    // light <description> <output> [threads]: how light falls in an imported scene (scene_light.h).
+    if (input == "light" && argc >= 4) {
+#ifdef _WIN32
+        std::string source = utf8(argv[2]), target = utf8(argv[3]);
+        int threads = argc > 4 ? _wtoi(argv[4]) : 0;
+#else
+        std::string source = argv[2], target = argv[3];
+        int threads = argc > 4 ? std::atoi(argv[4]) : 0;
+#endif
+        if (threads < 1) threads = std::max(int(std::thread::hardware_concurrency()) - 1, 1);
+        int failed = thru3d_scene_light(source.c_str(), target.c_str(), threads, error, sizeof error);
+        if (failed) std::fprintf(stderr, "%s\n", error);
+        return failed;
+    }
     int result = thru3d_unity_scene_unpack(input.c_str(), output.c_str(), max_texture, max_sky, error, sizeof error);
     if (result != 0) std::fprintf(stderr, "%s\n", error);
     return result;

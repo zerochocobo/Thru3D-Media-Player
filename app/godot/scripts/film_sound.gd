@@ -58,6 +58,10 @@ func send(platform: Object, session: int) -> void:
 	_sent = _wanted(); _serial = serial
 	Log.record("surround_sound", {"place": _sent if not _sent.is_empty() else SoundField.STEREO, "own": _own})
 
+## Whether this session's sound has places around the viewer.
+func placed(session: int) -> bool: return session > 0 and session == _session and not _sent.is_empty()
+func in_scene() -> bool: return not _sent.is_empty() and _sent == scene
+
 func observe(details: Dictionary) -> bool:
 	if not details.has("surround_available"): return false
 	var before := [available, active, error]

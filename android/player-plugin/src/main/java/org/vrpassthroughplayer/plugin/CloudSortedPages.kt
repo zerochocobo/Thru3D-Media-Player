@@ -2,7 +2,8 @@ package org.vrpassthroughplayer.plugin
 
 /** Browse in the provider's directory-wide order, one requested API page at a time.
  * Preserve every returned file type; UI and companion consumers apply their own filters.
- * A missing native order must not silently trigger a full-directory metadata crawl. */
+ * A missing native order must not silently trigger a full-directory metadata crawl. By name, the core
+ * itself reads folders of a bounded size whole where the service cannot count: see playerorder. */
 internal class CloudSortedPages {
     fun page(client: CloudClient, path: String, offset: Int, refresh: Boolean, order: String): CloudPage {
         require(validOrder(order) && offset >= 0) { "directory.sort: invalid order or offset" }
@@ -12,7 +13,8 @@ internal class CloudSortedPages {
     }
 
     companion object {
-        val ORDERS = setOf("name_asc", "name_desc", "modified_desc", "modified_asc", "size_desc", "size_asc")
+        val NAME_ORDERS = setOf("name_asc", "name_desc")
+        val ORDERS = NAME_ORDERS + setOf("modified_desc", "modified_asc", "size_desc", "size_asc")
         val CREATION_ORDERS = setOf("created_desc", "created_asc")
         fun validOrder(order: String): Boolean = order.removePrefix("mixed_").let { it in ORDERS || it in CREATION_ORDERS || it == "source" }
         // Used only for bounded legacy search results, never for directory browsing.

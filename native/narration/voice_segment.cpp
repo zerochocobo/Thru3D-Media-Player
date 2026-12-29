@@ -1,5 +1,6 @@
 #include "jni_text.h"
 #include "reader_network.h"
+#include "sound_field.h"
 #include <algorithm>
 #include "voice_io.h"
 #include "voice_jobs.h"
@@ -77,18 +78,19 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_VoiceClone
             if(seek<0)throw AudioError("Audio seek failed",seek);}
         avcodec_flush_buffers(a.codec);
         const int wanted=int(std::llround((end-start)*48000));std::vector<float> pcm(wanted*2,0),center;int first=wanted,last=0;double next_time=std::numeric_limits<double>::quiet_NaN();
+        const auto declared=quest::field_voice(parameters->ch_layout);
         auto receive=[&](){
             for(;;){int r=avcodec_receive_frame(a.codec,a.frame);if(r==AVERROR(EAGAIN)||r==AVERROR_EOF)break;if(r<0)throw std::runtime_error("Audio decode failed");
                 if(Job::interrupt(job.get()))throw std::runtime_error("Cancelled");
                 auto* f=a.frame;double at=f->best_effort_timestamp==AV_NOPTS_VALUE?next_time:f->best_effort_timestamp*av_q2d(stream->time_base)-origin;
                 if(!std::isfinite(at)||f->sample_rate<=0||f->nb_samples<=0)throw std::runtime_error("Audio timestamp unavailable");
-                if(!a.swr){AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;
-                    if(swr_alloc_set_opts2(&a.swr,&stereo,AV_SAMPLE_FMT_FLT,48000,&f->ch_layout,AVSampleFormat(f->format),f->sample_rate,0,nullptr)<0)throw std::runtime_error("Audio conversion failed");
+                if(!a.swr){AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;bool field=false;
+                    if(!quest::open_voice_mix(&a.swr,stereo,48000,*f,declared,&field))throw std::runtime_error("Audio conversion failed");
                     // Match the tokenizer's mono duplication, without the default -3dB pan law.
                     if(f->ch_layout.nb_channels==1){const double matrix[]{1.,1.};if(swr_set_matrix(a.swr,matrix,1)<0)throw std::runtime_error("Audio conversion failed");}
                     if(swr_init(a.swr)<0)throw std::runtime_error("Audio conversion failed");
                     const int ci=av_channel_layout_index_from_channel(&f->ch_layout,AV_CHAN_FRONT_CENTER);
-                    if(f->ch_layout.nb_channels>=3&&ci>=0){
+                    if(!field&&f->ch_layout.nb_channels>=3&&ci>=0){
                         if(swr_alloc_set_opts2(&a.center_swr,&stereo,AV_SAMPLE_FMT_FLT,48000,&f->ch_layout,AVSampleFormat(f->format),f->sample_rate,0,nullptr)<0)throw std::runtime_error("Audio conversion failed");
                         std::vector<double> matrix(f->ch_layout.nb_channels*2,0.);matrix[ci]=matrix[f->ch_layout.nb_channels+ci]=1.;
                         if(swr_set_matrix(a.center_swr,matrix.data(),f->ch_layout.nb_channels)<0||swr_init(a.center_swr)<0)throw std::runtime_error("Audio conversion failed");

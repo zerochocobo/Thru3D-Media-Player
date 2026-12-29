@@ -7,10 +7,13 @@ import kotlin.concurrent.withLock
 
 /** For a source that answers one request at a time (SMB): each read waits out a round trip, 13 to 27 ms on a headset's
  * Wi-Fi, so 64 KiB at a time come to 2 to 4 MB/s of a recording that needs 25. A reader that moves on through the file
- * is kept [lanes] blocks ahead, each asked for on a handle of its own. One that jumps about asks for little. */
-internal class ReadAheadSource(private val source: StreamSource, private val blockBytes: Int = 1 shl 20,
-                               private val lanes: Int = 3, private val firstBytes: Int = 256 * 1024) : StreamSource by source {
-    init { require(lanes in 1..8 && firstBytes in 1..blockBytes) }
+ * is kept [lanes] blocks ahead, each asked for on a handle of its own. One that jumps about asks for little.
+ * The SMB client splits every read into requests of at most 64,866 bytes, one after the other: what counts is how many
+ * blocks are on their way at once, not how large they are, and 64 KiB take two round trips where 60 KiB take one.
+ * Three blocks of 1 MiB still came to 10 MB/s at 13 ms and 5 at 30 ms. */
+internal class ReadAheadSource(private val source: StreamSource, private val blockBytes: Int = 4 * REQUEST_BYTES,
+                               private val lanes: Int = 12, private val firstBytes: Int = blockBytes) : StreamSource by source {
+    init { require(lanes in 1..16 && firstBytes in 1..blockBytes) }
     override val requestPerRead get() = false
     override fun fork(): StreamSource? = source.fork()?.let { ReadAheadSource(it, blockBytes, lanes, firstBytes) }
     override fun openAudio(): StreamSource.Reader = open()
@@ -24,7 +27,7 @@ internal class ReadAheadSource(private val source: StreamSource, private val blo
         val end get() = start + wanted
     }
 
-    private inner class Reader : StreamSource.Reader {
+    private inner class Reader : BoundedStreamReader {
         private val lock = ReentrantLock()
         private val arrived = lock.newCondition()
         private val blocks = ArrayDeque<Block>()
@@ -32,7 +35,9 @@ internal class ReadAheadSource(private val source: StreamSource, private val blo
         private val spare = ArrayList<ByteArray>()
         private var from = -1L // where this run through the file began
         private var next = 0L
+        private var last = size // what lies past the end of a request is another reader's
         private var closed = false
+        override fun setRangeEnd(endInclusive: Long) = lock.withLock { last = minOf(size, endInclusive + 1) }
 
         override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
             require(offset in 0 until size && length in 1..buffer.size)
@@ -66,10 +71,13 @@ internal class ReadAheadSource(private val source: StreamSource, private val blo
             if (Thread.interrupted()) Thread.currentThread().interrupt()
             return IOException("Request cancelled")
         }
-        /** Caller holds the lock. Ahead only once a whole first block was used: a jump may be for a few bytes. */
+        /** Caller holds the lock. Ahead only once a whole first block was used, and further the longer the run is: a
+         * jump may be for a few bytes. */
         private fun fill(offset: Long) {
-            val running = offset - from >= firstBytes
-            while (!closed && next < size && blocks.size < if (running) lanes else 1) {
+            val used = offset - from
+            val running = used >= firstBytes
+            val most = if (running) minOf(lanes.toLong(), 2 * used / firstBytes).toInt() else 1
+            while (!closed && next < maxOf(last, offset + 1) && blocks.size < most) {
                 val bytes = spare.removeLastOrNull() ?: ByteArray(blockBytes)
                 val block = Block(next, minOf(size - next, (if (running) blockBytes else firstBytes).toLong()).toInt(), bytes)
                 blocks.addLast(block); next = block.end
@@ -82,7 +90,7 @@ internal class ReadAheadSource(private val source: StreamSource, private val blo
                 lane = lock.withLock { if (closed || block.dropped) return else idle.removeLastOrNull() } ?: source.open()
                 var part: ByteArray? = null
                 while (block.filled < block.wanted) {
-                    val left = block.wanted - block.filled
+                    val left = minOf(block.wanted - block.filled, REQUEST_BYTES) // hand on each request's bytes as they come
                     val into = if (block.filled == 0) block.bytes else part ?: ByteArray(left).also { part = it }
                     val count = lane.read(block.start + block.filled, into, left)
                     if (count <= 0) break
@@ -118,6 +126,7 @@ internal class ReadAheadSource(private val source: StreamSource, private val blo
         }
     }
     private companion object {
+        const val REQUEST_BYTES = 60 * 1024
         val workers = Executors.newCachedThreadPool { Thread(it, "QuestReadAhead").apply { isDaemon = true } }
     }
 }

@@ -8,9 +8,65 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/playerorder"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/go-resty/resty/v2"
 )
+
+// Baidu compares names as plain text, so 10 comes before 2, and its documentation leaves episode order to
+// the app. The two name orders therefore read a folder of up to playerNamedRows entries whole and sort it
+// here. A larger folder keeps Baidu's own order, one page to a request.
+const (
+	playerBatchRows = 1000
+	playerNamedRows = 5000
+)
+
+// playerRows is one request of Baidu's own list.
+func (d *BaiduNetdisk) playerRows(ctx context.Context, folder string, start int64, limit int, field string, desc bool) ([]File, error) {
+	params := map[string]string{"method": "list", "dir": folder, "start": strconv.FormatInt(start, 10), "limit": strconv.Itoa(limit), "order": field, "desc": "0", "web": "web"}
+	if desc {
+		params["desc"] = "1"
+	}
+	var resp ListResp
+	_, err := d.request("https://pan.baidu.com/rest/2.0/xpan/file", http.MethodGet, func(r *resty.Request) { r.SetContext(ctx).SetQueryParams(params) }, &resp)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Errno != 0 || len(resp.List) > limit {
+		return nil, errors.New("invalid Baidu directory response")
+	}
+	return resp.List, nil
+}
+
+// playerFolderRows reads the folder whole, or finds that it is too large for that.
+func (d *BaiduNetdisk) playerFolderRows(ctx context.Context, folder string) ([]model.Obj, bool, error) {
+	var objects []model.Obj
+	for start := int64(0); ; start += playerBatchRows {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if start == playerBatchRows {
+			// Ask once whether the limit is passed, rather than read up to it for nothing. An answer
+			// that fails settles nothing: the count below still does.
+			if rest, err := d.playerRows(ctx, folder, playerNamedRows, 1, "name", false); err == nil && len(rest) > 0 {
+				return nil, false, nil
+			}
+		}
+		rows, err := d.playerRows(ctx, folder, start, playerBatchRows, "name", false)
+		if err != nil {
+			return nil, false, err
+		}
+		if start+int64(len(rows)) > playerNamedRows {
+			return nil, false, nil
+		}
+		for _, file := range rows {
+			objects = append(objects, fileToObj(file))
+		}
+		if len(rows) < playerBatchRows {
+			return objects, true, nil
+		}
+	}
+}
 
 func (d *BaiduNetdisk) PlayerFolder(_ context.Context, remote, id string) (model.Obj, error) {
 	if !strings.HasPrefix(remote, "/") || path.Clean(remote) != remote || strings.ContainsAny(remote, "\x00\\") {
@@ -54,24 +110,27 @@ func (d *BaiduNetdisk) PlayerPageSized(ctx context.Context, dir model.Obj, curso
 	default:
 		return nil, "", 0, errors.New("invalid directory sort order")
 	}
-	params := map[string]string{"method": "list", "dir": dir.GetPath(), "start": strconv.FormatInt(start, 10), "limit": strconv.Itoa(pageSize), "order": field, "desc": "0", "web": "web"}
-	if desc {
-		params["desc"] = "1"
+	if playerorder.ByName(order) {
+		names, err := playerorder.Folder(ctx, d, dir.GetPath(), func(ctx context.Context) ([]model.Obj, bool, error) {
+			return d.playerFolderRows(ctx, dir.GetPath())
+		})
+		if err != nil {
+			return nil, "", 0, err
+		}
+		if names != nil {
+			return names.Page(start, pageSize, desc)
+		}
 	}
-	var resp ListResp
-	_, err := d.request("https://pan.baidu.com/rest/2.0/xpan/file", http.MethodGet, func(r *resty.Request) { r.SetContext(ctx).SetQueryParams(params) }, &resp)
+	rows, err := d.playerRows(ctx, dir.GetPath(), start, pageSize, field, desc)
 	if err != nil {
 		return nil, "", 0, err
 	}
-	if resp.Errno != 0 || len(resp.List) > pageSize {
-		return nil, "", 0, errors.New("invalid Baidu directory response")
-	}
-	objects := make([]model.Obj, 0, len(resp.List))
-	for _, file := range resp.List {
+	objects := make([]model.Obj, 0, len(rows))
+	for _, file := range rows {
 		objects = append(objects, fileToObj(file))
 	}
-	next := start + int64(len(resp.List))
-	if len(resp.List) == pageSize {
+	next := start + int64(len(rows))
+	if len(rows) == pageSize {
 		return objects, strconv.FormatInt(next, 10), -1, nil
 	}
 	if len(objects) == 0 && start > 0 {

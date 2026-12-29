@@ -98,7 +98,7 @@ internal object LocalStorageVolumes {
                 .put("container",true).put("volume",true).put("uuid",volume.uuid ?: "")
                 .put("removable",removable).put("document_only",access.documentOnly)
                 .put("storage_access","system").put("managed_usb",false)
-                .put("read_only",volume.isRemovable || volume.state == Environment.MEDIA_MOUNTED_READ_ONLY))
+                .put("read_only",volume.state == Environment.MEDIA_MOUNTED_READ_ONLY))
         }
         // Counts only: no volume labels, UUIDs, device serials or media paths. Log changed snapshots.
         if (PlaybackPrivacy.diagnostics) {

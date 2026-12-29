@@ -15,6 +15,10 @@ uniform mediump float cinema_light_mix : hint_range(0.0, 1.0) = 1.0;
 // Only the Grand felt material opts in. COLOR.rgb stores half the linear fill
 // on the underside and on each bevel. Film light never receives this gain.
 uniform mediump float panel_fill_start = 1.0;
+// How much livelier walls, floor and ceiling look under the full house lights than in the bake
+// (cinema_halls.gd). It starts above the brightest viewing preset: a film sees the bake alone.
+uniform mediump vec3 house_lift = vec3(0.0);
+uniform mediump float house_lift_start = 0.2;
 // Screen light baked per zone (R/G/B = left/centre/right strip, same encoding
 // as the house maps) and the film's current linear colour for each strip.
 uniform sampler2D screen_texture : source_color, hint_default_black, filter_linear_mipmap, repeat_disable;
@@ -63,6 +67,7 @@ void fragment() {
 				// Subdue the baked hot spots and keep just a faint edge on the felt.
 				on = mix(on, on * 0.55 + COLOR.rgb * 0.26, fade);
 			}
+			if (cinema_light_mix > house_lift_start) on += on * house_lift * smoothstep(house_lift_start, 1.0, cinema_light_mix);
 		}
 		if (cinema_light_mix < 1.0) {
 			off = texture(light_off_texture, UV2).rgb;

@@ -414,6 +414,9 @@ func _poll(now: int) -> void:
 		if phase == "idle" and screen.desktop: _stop("stream")
 		return
 	if phase == "idle":
+		# Android keeps answering idle after the stream has ended. Its page is already up: drawing it
+		# again on every poll closed the exit popup under the pointer and lost the reason shown.
+		if state == "error": return
 		screen.close()
 		_sync_room()
 		var next := _closing
@@ -434,7 +437,11 @@ func _poll(now: int) -> void:
 			_mode(1,screen.matte,true)
 		var stats: Array = result.get("stats", [])
 		if stats.size() < 5: return
-		if int(stats[3]) != 0: _stop("stream"); return
+		if int(stats[3]) != 0:
+			# Moonlight's own reason: -1 is an orderly end by the PC, anything else a fault.
+			DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":"stream_ended","code":int(stats[3])})
+			_stop("stream")
+			return
 		if info.sample(now,stats,platform): _refresh_info()
 		if int(stats[1]) != _output_frames:
 			_output_frames = int(stats[1])

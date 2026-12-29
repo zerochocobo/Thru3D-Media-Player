@@ -1,10 +1,12 @@
 package org.vrpassthroughplayer.plugin
 
-/** Scene import natives (native/unity-scene), built into libquest_rvm: Unity bundle unpacker and ETC2 encoder. Blocking; call off the main thread. */
+/** Scene import natives (native/unity-scene), built into libquest_rvm: Unity bundle unpacker, ETC2 encoder and scene light. Blocking; call off the main thread. */
 internal object UnityScene {
     private const val NORMAL = 2
     private val loaded = try { System.loadLibrary("quest_rvm"); true } catch (_: UnsatisfiedLinkError) { false }
     private external fun unpack(bundle: String, output: String, maxTexture: Int, maxSkyTexture: Int): String?
+
+    private external fun light(input: String, output: String, threads: Int): String?
 
     /** [alpha]: 0 opaque, 1 with alpha, [NORMAL] for a normal map (thru3d_etc2_encode). */
     private external fun encodeEtc2(rgba: ByteArray, width: Int, height: Int, alpha: Int, chain: Boolean, threads: Int): ByteArray?
@@ -33,4 +35,8 @@ internal object UnityScene {
     /** Empty on success, otherwise a short reason. */
     fun run(bundle: String, output: String, maxTexture: Int, maxSkyTexture: Int): String =
         if (!loaded) "Unity scenes are not supported on this build" else unpack(bundle, output, maxTexture, maxSkyTexture).orEmpty()
+
+    /** Works out light for a described scene (scene_light.gd). Empty on success, otherwise a short reason. */
+    fun lightUp(input: String, output: String): String =
+        if (!loaded) "Scene light is not supported on this build" else light(input, output, 3).orEmpty()
 }

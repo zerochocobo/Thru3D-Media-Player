@@ -19,6 +19,9 @@ var timestamp := 0
 var verified := false
 var patient := false # Something else serves meanwhile, so a slow start may take its time.
 var film := false
+## Which depth model turns flat pictures into 3D (depth_model.gd), one choice for videos, pages and desktops.
+static var depth_model := "thru3d"
+var _depth_model := ""
 var after := Callable() # Work on an answer that belongs on the same thread. Returns what to add to it.
 var _following := {}
 var _turn := Mutex.new()
@@ -65,7 +68,10 @@ func _close() -> void:
 func _policy() -> bool: return force_cpu or OS.get_environment("THRU3D_PCVR_AI").to_lower()=="cpu"
 
 ## False: what runs now is for something else and has to go first.
-func keeps(wanted: String) -> bool: return mode.is_empty() or (mode==wanted and _policy()==_requested_cpu)
+func keeps(wanted: String) -> bool: return mode.is_empty() or (mode==wanted and _policy()==_requested_cpu and (mode!="depth" or _depth_model==depth_model))
+
+## What the driver compiled is remembered by model (vision.gd): the two depth models are two compiles.
+static func ready_name(name: String) -> String: return "depth-thru3d" if name=="depth" and depth_model=="thru3d" else name
 
 ## A processor worker started to stand in takes the place of a graphics card that never answered.
 func take_over() -> void:
@@ -85,11 +91,12 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 		mode = wanted
 		_requested_cpu = request_cpu
 		cpu = request_cpu
+		_depth_model = depth_model
 	if child.is_empty():
 		if not available(): return false
 		var exe := program().get_base_dir().path_join("Thru3D-Film.exe") if film else program()
 		if wanted=="moss": exe = program().get_base_dir().path_join("Thru3D-Speech.exe")
-		child = preload("res://pcvr/children.gd").start(exe,PackedStringArray([mode,"cpu" if cpu else "auto"]))
+		child = preload("res://pcvr/children.gd").start(exe,PackedStringArray(["depth-zip" if mode=="depth" and _depth_model=="zipdepth" else mode,"cpu" if cpu else "auto"]))
 		if child.is_empty(): return false
 		started = Time.get_ticks_msec()
 	var request := PackedByteArray()

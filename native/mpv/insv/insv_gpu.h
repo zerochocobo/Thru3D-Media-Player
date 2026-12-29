@@ -57,7 +57,9 @@ void main() {
     if (aligned && near > 0.0) {
         float around = atan(v.y, v.x) / 6.28318530718, across = length(v.xy);
         vec4 found = textureLod(seam, vec2(around, 0.25), 0.0);
-        haze.rgb = textureLod(seam, vec2(around, 0.75), 0.0).rgb * near * 0.5;
+        vec4 rest = textureLod(seam, vec2(around, 0.75), 0.0);
+        haze.rgb = rest.rgb * near * 0.5;
+        dim.w /= max(rest.a, 1.0);
         dim.rgb = exp(found.gba * near * -0.5);
         for (int n = 0; n < 2; ++n) {
             bool own = n == 0 ? v.z > 0.0 : v.z < 0.0;
@@ -67,7 +69,7 @@ void main() {
     }
     where = vec4(place(0, seen[0]), place(1, seen[1]));
 })";
-    // The seam is the first lens's 90 degree ring, 2 degrees wide. Outside it only one picture is read, and away from
+    // The seam is the first lens's 90 degree ring, 2 degrees wide, wider where the pictures disagree. Outside it only one picture is read, and away from
     // it that is all: this runs 1.5 billion times a second for 50 pictures of 7680x3840.
     static constexpr const char* kFragment = R"(
 uniform mediump samplerExternalOES first, second;

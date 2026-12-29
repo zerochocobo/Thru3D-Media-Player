@@ -84,6 +84,117 @@ class StorageDocumentTreeTest {
         assertEquals(1, nested.length())
         assertEquals("字幕.ass", SidecarSubtitles.sourceName(nested.getJSONObject(0).getString("uri")))
     }
+    /** A drive as the system's provider answers for it: names decide, a taken name gets a number, a folder goes with its contents. */
+    private class Drive(vararg files: Pair<String, Long>) : StorageDocumentTree.Provider {
+        val root = "1234-ABCD:"
+        val files = sortedMapOf<String, Long?>().apply { put("Movies", null); files.forEach { put(it.first, it.second) } }
+        var writes = true; var takes = true; var failAt = ""; val deleted = mutableListOf<String>()
+        override fun grants() = listOf(StorageDocumentPolicy.tree(StorageDocumentPolicy.id(root)))
+        override fun writable(tree: String) = writes && tree in grants()
+        private fun path(uri: String) = StorageDocumentPolicy.parse(uri).document.path
+        private fun entry(path: String) = StorageDocumentTree.Entry(root + path, path.substringAfterLast('/'), files[path] == null,
+            files[path] ?: -1, 1000, takes, takes)
+        override fun query(uri: String, children: Boolean): List<StorageDocumentTree.Entry> {
+            val at = path(uri)
+            if (at.isNotEmpty() && at !in files) throw NoSuchFileException("fixture")
+            return if (!children) listOf(entry(at)) else files.keys.filter { it.substringBeforeLast('/', "") == at }.map(::entry)
+        }
+        override fun delete(uri: String) {
+            val at = path(uri); if (at == failAt) throw java.io.FileNotFoundException("fixture")
+            files.keys.filter { it == at || it.startsWith("$at/") }.forEach { files.remove(it); deleted.add(it) }
+        }
+        override fun rename(uri: String, name: String): String {
+            val from = path(uri); if (from == failAt) throw java.io.FileNotFoundException("fixture")
+            var to = from.substringBeforeLast('/', "") + "/" + name
+            if (to in files) to = to.replaceAfterLast('.', "1").let { "$it (1)" }
+            files[to] = files.remove(from)
+            return StorageDocumentPolicy.document(StorageDocumentPolicy.id(root), StorageDocumentPolicy.id(root + to))
+        }
+        fun uri(path: String) = StorageDocumentPolicy.document(StorageDocumentPolicy.id(root), StorageDocumentPolicy.id(root + path))
+        fun row(tree: StorageDocumentTree, path: String) = tree.directory(uri(path.substringBeforeLast('/', "")), false).let { rows ->
+            (0 until rows.length()).map(rows::getJSONObject).single { it.getString("title") == path.substringAfterLast('/') } }
+        fun request(path: String) = org.json.JSONObject().put("uri", uri(path)).put("size", files[path] ?: -1).put("modified", 1000).put("folder", files[path] == null)
+    }
+    private fun refused(message: String, action: () -> Unit) = try { action(); fail("Not refused") }
+        catch (error: Exception) { assertEquals(message, error.message) }
+    private val denied = "File deletion permission denied"
+
+    @Test fun aDriveCanBeChangedOnlyWithManagementOnAWritingGrantAndAWritableDrive() {
+        val drive = Drive("Movies/a.mkv" to 5L, "Android/data/x.mp4" to 1L, "Movies/notes.nfo" to 2L); drive.files["Android"] = null; drive.files["Android/data"] = null
+        var managed = true; val tree = StorageDocumentTree(drive) { managed }
+        fun flags(path: String) = drive.row(tree, path).let { row -> listOf("can_delete", "can_rename", "management_available", "write_grant_needed", "read_only").map(row::getBoolean) }
+        assertEquals(listOf(true, true, true, false, false), flags("Movies/a.mkv"))
+        assertEquals(listOf(true, false, true, false, false), flags("Movies"))
+        assertEquals(listOf(false, false, false, false, true), flags("Android/data/x.mp4"))
+        managed = false
+        assertEquals(listOf(false, false, true, false, false), flags("Movies/a.mkv"))
+        refused(denied) { tree.delete(drive.request("Movies/a.mkv"), false) }
+        managed = true; drive.writes = false // a grant from before, for reading only
+        assertEquals(listOf(false, false, false, true, false), flags("Movies/a.mkv"))
+        refused(denied) { tree.delete(drive.request("Movies/a.mkv"), false) }
+        refused(denied) { tree.rename(drive.request("Movies/a.mkv").put("new_name", "b"), true) }
+        drive.writes = true; drive.takes = false // a drive with its lock on
+        assertEquals(listOf(false, false, false, false, true), flags("Movies/a.mkv"))
+        refused(denied) { tree.delete(drive.request("Movies/a.mkv"), false) }
+        drive.takes = true
+        refused("File deletion unavailable for this source") { tree.delete(drive.request("Android/data/x.mp4"), false) }
+        refused("File deletion unavailable for this source") { tree.delete(drive.request("Movies").put("uri", drive.uri("")), false) }
+        assertTrue(drive.deleted.isEmpty())
+    }
+    @Test fun aFileIsDeletedAsItWasListedAndNothingElse() {
+        val drive = Drive("Movies/a b.mkv" to 5L, "Movies/c.mkv" to 6L); val tree = StorageDocumentTree(drive) { true }
+        refused("File changed; refresh the folder") { tree.delete(drive.request("Movies/a b.mkv").put("size", 4), false) }
+        assertTrue(tree.delete(drive.request("Movies/a b.mkv"), false).getBoolean("deleted"))
+        assertEquals(listOf("Movies/a b.mkv"), drive.deleted)
+        assertFalse(tree.delete(drive.request("Movies/a b.mkv"), true).getBoolean("exists"))
+        assertTrue(tree.delete(drive.request("Movies/c.mkv"), true).getBoolean("exists"))
+        refused("File changed; refresh the folder") { tree.delete(drive.request("Movies/a b.mkv").put("folder", false), false) }
+    }
+    @Test fun aFolderIsCountedFirstAndOnlyWhatWasCountedGoes() {
+        val drive = Drive("Movies/F" to 0L, "Movies/F/a.mkv" to 5L, "Movies/F/.hidden" to 1L, "Movies/F/sub/b.srt" to 2L, "Movies/keep.mkv" to 9L)
+        drive.files["Movies/F"] = null; drive.files["Movies/F/sub"] = null
+        val tree = StorageDocumentTree(drive) { true }; val request = drive.request("Movies/F")
+        val plan = tree.delete(request, false, prepare = true)
+        assertEquals(3, plan.getInt("files")); assertEquals(1, plan.getInt("folders")); assertTrue(drive.deleted.isEmpty())
+        refused("Folder changed; check its contents again") { tree.delete(request, false) }
+        request.put("plan", plan.getString("plan")); drive.files["Movies/F/new.mkv"] = 7L
+        refused("Folder changed; check its contents again") { tree.delete(request, false) }
+        assertTrue(drive.deleted.isEmpty())
+        drive.files.remove("Movies/F/new.mkv"); drive.failAt = "Movies/F/a.mkv"
+        val partly = tree.delete(request, false)
+        assertEquals("uncertain", partly.getString("state")); assertTrue("Movies/F/a.mkv" in drive.files)
+        drive.failAt = ""
+        request.put("plan", tree.delete(request, false, prepare = true).getString("plan"))
+        assertTrue(tree.delete(request, false).getBoolean("deleted"))
+        assertEquals(setOf("Movies", "Movies/keep.mkv"), drive.files.keys)
+    }
+    @Test fun aFilmIsRenamedWithItsSubtitlesAndPutBackWhenOneFails() {
+        val drive = Drive("Movies/片 1.mkv" to 5L, "Movies/片 1.srt" to 2L, "Movies/other.mkv" to 6L); val tree = StorageDocumentTree(drive) { true }
+        val request = drive.request("Movies/片 1.mkv").put("new_name", "OTHER")
+        refused("A file with that name already exists") { tree.rename(request, true) }
+        val plan = tree.rename(request.put("new_name", "新 名"), true)
+        assertEquals(2, plan.getJSONArray("moves").length())
+        assertEquals(drive.uri("Movies/新 名.mkv"), plan.getJSONArray("moves").getJSONObject(0).getString("new_uri"))
+        request.put("plan", plan.getString("plan")); val before = drive.files.toMap()
+        drive.failAt = "Movies/片 1.srt"
+        val failed = tree.rename(request, false)
+        assertFalse(failed.getBoolean("renamed")); assertFalse(failed.getBoolean("partial")); assertEquals(before, drive.files.toMap())
+        drive.failAt = ""
+        val done = tree.rename(request, false)
+        assertTrue(done.getBoolean("renamed")); assertEquals(drive.uri("Movies/新 名.mkv"), done.getString("new_uri")); assertEquals("新 名.mkv", done.getString("new_title"))
+        assertEquals(setOf("Movies", "Movies/other.mkv", "Movies/新 名.mkv", "Movies/新 名.srt"), drive.files.keys)
+    }
+    /** CZ4TUZ3R: a ONE X2 recording on a USB drive said its other file was missing, because the list hides that one. */
+    @Test fun theOtherLensIsLeftOutOfTheListAndFoundByWhoeverPlaysTheRecording() {
+        val provider = Provider(); val root = "1234-ABCD:"
+        provider.allowed.add(uri(root))
+        val names = listOf("VID_20230501_101010_00_001.insv", "VID_20230501_101010_10_001.insv", "LRV_20230501_101010_11_001.insv")
+        provider.rows[uri(root) to true] = names.map { StorageDocumentTree.Entry(root + it, it, false, 100) }
+        val tree = StorageDocumentTree(provider)
+        fun titles(rows: org.json.JSONArray) = (0 until rows.length()).map { rows.getJSONObject(it).getString("title") }
+        assertEquals(names.take(1), titles(tree.root("1234-ABCD")))
+        assertEquals(names.toSet(), titles(tree.filePath("/storage/1234-ABCD", "/storage/1234-ABCD", "1234-ABCD", false)).toSet())
+    }
     @Test fun selectedSubfolderIsShownExplicitlyAndNestedGrantsStillWork() {
         val provider = Provider(); provider.allowed.add(uri("1234-ABCD:Movies/中文"))
         provider.rows[uri("1234-ABCD:Movies/中文") to false] = listOf(StorageDocumentTree.Entry("1234-ABCD:Movies/中文", "中文", true))

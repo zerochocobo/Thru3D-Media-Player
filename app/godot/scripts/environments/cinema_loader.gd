@@ -99,6 +99,7 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 	if light == null:
 		return 0
 	var count := 0
+	var lifts: Dictionary = Halls.HOUSE_LIFT.get(hall_id, {})
 	for node in root.find_children("Hall", "MeshInstance3D", true, false):
 		var instance := node as MeshInstance3D
 		for surface in instance.mesh.get_surface_count():
@@ -109,8 +110,12 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 			material.shader = SURFACE_SHADER
 			# Only Grand's suspended felt has per-face fill. It starts above
 			# the brightest viewing preset, leaving all playback bakes intact.
-			if hall_id == Halls.GRAND and source.resource_name.get_slice(".", 0) == "HallCloud":
+			var finish := source.resource_name.get_slice(".", 0).trim_prefix("Hall")
+			if hall_id == Halls.GRAND and finish == "Cloud":
 				material.set_shader_parameter("panel_fill_start", VIEWING_LIGHT_LEVELS.soft)
+			if lifts.has(finish):
+				material.set_shader_parameter("house_lift", lifts[finish])
+				material.set_shader_parameter("house_lift_start", VIEWING_LIGHT_LEVELS.soft)
 			material.set_shader_parameter("surface_texture", source.albedo_texture)
 			material.set_shader_parameter("light_texture", light)
 			material.set_shader_parameter("light_off_texture", light_off if light_off else light)

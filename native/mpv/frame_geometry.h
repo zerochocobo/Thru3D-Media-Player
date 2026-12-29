@@ -12,6 +12,11 @@ inline int frame_rotation(int degrees) {
 }
 inline bool quarter_turn(int rotation) { return rotation == 90 || rotation == 270; }
 struct ColorSize { int width, height; };
+// The shared GPU slots a picture is copied into hold at most 8192 on a side and 8192x4320 pixels.
+constexpr long long kSlotMaxSide = 8192, kSlotMaxPixels = 8192LL * 4320;
+inline bool exceeds_slots(long long width, long long height) {
+    return width > kSlotMaxSide || height > kSlotMaxSide || width * height > kSlotMaxPixels;
+}
 // libmpv's GPU renderer applies the source rotation. Its target must have the
 // displayed dimensions, rather than stretching the rotated image into the raw size.
 inline ColorSize frame_color_size(int width, int height, int rotation, int width_cap) {
@@ -20,6 +25,13 @@ inline ColorSize frame_color_size(int width, int height, int rotation, int width
         const int scaled_width = width_cap & ~1;
         height = std::max(2, static_cast<int>(std::lround(static_cast<double>(height) * scaled_width / width)) & ~1);
         width = scaled_width;
+    }
+    // A larger film (source_dimensions_supported) is drawn at the largest size of its shape that fits.
+    if (exceeds_slots(width, height)) {
+        const double scale = std::min({static_cast<double>(kSlotMaxSide) / width, static_cast<double>(kSlotMaxSide) / height,
+            std::sqrt(static_cast<double>(kSlotMaxPixels) / (static_cast<double>(width) * height))});
+        width = std::max(2, static_cast<int>(width * scale) & ~1);
+        height = std::max(2, static_cast<int>(height * scale) & ~1);
     }
     return {width, height};
 }

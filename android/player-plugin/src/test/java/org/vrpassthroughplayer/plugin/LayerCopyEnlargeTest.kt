@@ -22,6 +22,19 @@ class LayerCopyEnlargeTest {
         assertNull(LayerCopy.enlargedSize(3840, 1920, look(2, 1, across = 2), 4096))
     }
 
+    /** Space Pro's HEVC may be larger than the GPU slots: a copy of it is drawn at a size they hold. */
+    @Test fun aCopyStaysWithinTheSlots() {
+        assertEquals(5948 to 5948, LayerCopy.fitSlots(8192, 8192))
+        assertEquals(5948 to 5948, LayerCopy.fitSlots(7680, 7680))
+        val (w, h) = LayerCopy.fitSlots(7680, 5760)
+        assertFalse(LayerCopy.exceedsSlots(w, h))
+        assertEquals(7680.0 / 5760, w.toDouble() / h, 0.001)
+        for ((width, height) in listOf(8192 to 4320, 8192 to 4096, 5760 to 5760, 3840 to 2160))
+            assertEquals(width to height, LayerCopy.fitSlots(width, height))
+        assertTrue(LayerCopy.exceedsSlots(7680, 7680))
+        assertFalse(LayerCopy.exceedsSlots(8192, 4320))
+    }
+
     @Test fun leavesTheFrameWhenOffOrAlreadyLarge() {
         assertNull(LayerCopy.enlargedSize(1920, 1080, look(0, 0), 0))
         assertNull(LayerCopy.enlargedSize(8192, 4096, look(2, 1, across = 2), 0))

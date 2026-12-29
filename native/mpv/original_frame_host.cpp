@@ -46,8 +46,9 @@ int main(int argc,char** argv) {
         }
         quest::capture::Control control;
         control.deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
-        if(argc==5)control.cancelled.store(true);
-        auto frame=quest::capture::source_frame(argv[1],std::stoll(argv[2]),"",control);
+        const bool keyframe=argc==5&&std::string(argv[4])=="keyframe";
+        if(argc==5&&!keyframe)control.cancelled.store(true);
+        auto frame=quest::capture::source_frame(argv[1],std::stoll(argv[2]),"",control,{},keyframe);
         std::vector<uint8_t> rgba(size_t(frame->width)*frame->height*4);
         quest::capture::frame_rgba(*frame,rgba.data(),frame->width*4);
         std::ofstream output(argv[3],std::ios::binary);

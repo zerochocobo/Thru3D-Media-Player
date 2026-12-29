@@ -110,7 +110,7 @@ internal class DepthVideoProbe(
     private val dims = listOf(model.width, model.height)
     private val flat = flatPlanes(model.width * model.height)
     /** Diagnostic log: the graph and where it runs (384x224 on the GPU, 320x192@cpu2 on two CPU threads). */
-    private val profileTag = if (model.threads > 0) "${model.shape}@cpu${model.threads}" else model.shape
+    private val profileTag = model.tag
     private val plane = dims[0] * dims[1]
     @Volatile var processMs = 0.0; private set   // inference + stabilizer wall time per map
     @Volatile private var inferMs = 0.0          // GPU stage: upload, run, readback wait
@@ -552,11 +552,12 @@ internal object DepthWarmup {
 
     /** A session started now opens without a long compile: a CPU session has none, a GPU one needs its cache. */
     fun ready(context: Context): Boolean = DepthNative.unavailable == null && (DepthNative.cpu || (DepthNative.videoModelFile(context)?.isFile
-        ?: (gpuCache(context).length() > 4096)))
-    /** The GPU graph's program cache. Its name hashes the model's bytes (a moment), and the menus ask while
-     * 3D starts (the first-use note), so it is found once. */
-    @Volatile private var cache: File? = null
-    private fun gpuCache(context: Context) = cache ?: File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath)).also { cache = it }
+        ?: (gpuCache(context, DepthNative.own).length() > 4096)))
+    /** A GPU graph's program cache. Its name hashes the model's bytes (a moment), and the menus ask while
+     * 3D starts (the first-use note), so each is found once. */
+    private val caches = java.util.concurrent.ConcurrentHashMap<Boolean, File>()
+    private fun gpuCache(context: Context, own: Boolean) =
+        caches.getOrPut(own) { File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath, own)) }
 
     /** The latest scheduled warm-up; open until it is over. */
     @Volatile private var pending: CountDownLatch? = null
@@ -573,8 +574,9 @@ internal object DepthWarmup {
         DepthWorker.handler.post {
             val base = JSONObject().put("profile_key", "depth").put("model", "depth")
             try {
-                val keep = gpuCache(app)
-                cacheDirectory(app).listFiles { file -> file != keep }?.forEach { it.delete() }
+                // Both models keep theirs: going back to the other one must not compile it again.
+                val keep = listOf(true, false).map { gpuCache(app, it) }
+                cacheDirectory(app).listFiles { file -> file !in keep }?.forEach { it.delete() }
                 if (ready(app)) { report(base.put("state", "cached")); return@post }
                 report(JSONObject(base.toString()).put("state", "warming"))
                 val started = System.nanoTime()
