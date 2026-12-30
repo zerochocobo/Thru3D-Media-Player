@@ -280,6 +280,41 @@ func same_offer(menu: Node3D, name: String, visit: Callable, ignored: Array) -> 
 	var extra: Array = seen.modern.keys().filter(func(id): return not seen.classic.has(id))
 	check(seen.classic.size() > 3 and lost.is_empty() and extra.is_empty(), "%s offers the same in both layouts: lost %s, extra %s" % [name, lost, extra])
 
+## No page under the settings' tabs may run out of the panel, however many of its rows are on offer: the
+## 2D to 3D page did when it got one more (0.20.14, reported 2026-12-30). A row too many has to share a line
+## or open a page: the lines may close up to 0.06 m (Playback with everything on offer has 0.063), not further.
+func settings_room(script: GDScript = Player) -> void:
+	var state := Demo.video_state().merged({"depth_available": true, "depth_requested": true, "alpha_available": true, "flat_passthrough_requested": true,
+		"portrait_requested": true, "screen_curve_modes_available": true, "screen_curve_available": true, "can_mirror": true, "skip_range": {"available": true},
+		"danmaku": {"api": true}, "media_format": {"width": 3840, "height": 2160}, "depth_steady": true}, true)
+	var menu: Node3D = script.new()
+	menu.state_provider = func(): return state
+	root.add_child(menu)
+	menu.visible = true; menu.set_process(false)
+	menu._layout_eye = Vector3(0, 0, 1.6)
+	for layout in ["classic", "modern"]:
+		menu.ui_prefs.layout = layout
+		for page in ["playback", "depth stretch", "depth fill", "alpha", "screen", "screen vr"]:
+			state.geometry = int(page == "screen vr"); state.stereo = page == "screen vr"
+			state.depth_render = "fill" if page == "depth fill" else "stretch"
+			menu._reset_navigation(); menu.section = 1
+			menu._depth_expanded = page.begins_with("depth"); menu._alpha_expanded = page == "alpha"
+			if page.begins_with("screen"): menu._activate(menu.SCREEN_SETTINGS)
+			menu.refresh()
+			var meshes: Array[Node] = menu.find_children("*", "MeshInstance3D", true, false).filter(func(node): return node.mesh is QuadMesh and not node.is_queued_for_deletion())
+			var panels := meshes.filter(func(node): return node.mesh.size.is_equal_approx(Vector2(menu.POPUP_WIDTH, menu.SETTINGS_HEIGHT)))
+			check(panels.size() == 1, "%s %s: one settings panel" % [layout, page])
+			if panels.size() != 1: continue
+			var rows := meshes.filter(func(node): return node.has_meta("card_row") or menu._buttons.any(func(button): return button.node == node and button.has("card_row")))
+			var low := INF; var least := INF
+			for row in rows:
+				low = minf(low, (panels[0].global_transform.affine_inverse() * row.global_position).y - row.mesh.size.y * 0.5 + menu.SETTINGS_HEIGHT * 0.5)
+				least = minf(least, row.mesh.size.y + menu.cards.SEAM)
+			var foot := 0.015 if page.begins_with("screen") else 0.040 # the other pages keep the status line under their rows
+			check(rows.size() > 3 and low >= foot, "%s %s: the last row ends %.3f m above the panel's edge, needs %.3f" % [layout, page, low, foot])
+			check(least >= 0.06, "%s %s: rows closed up to %.4f m" % [layout, page, least])
+	menu.free()
+
 func panel_parity() -> void:
 	var state := Demo.video_state().merged(Demo.extra_actions(), true)
 	state.merge({"picture_quality_supported": true, "picture_anime4k": true, "picture_mono": true, "picture_anime4k_tiers": [true, true, true, true],
@@ -1569,6 +1604,7 @@ func run() -> void:
 		stereo_size()
 		video_popups()
 		panel_parity()
+		settings_room()
 		panel_rules()
 		danmaku_placement()
 		conditional_shortcuts()

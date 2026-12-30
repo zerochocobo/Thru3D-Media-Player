@@ -67,7 +67,7 @@ internal class AccountManager(private val host: () -> Activity?) {
     }
 
     @Synchronized fun open(kind: String, provider: String, accountId: String, raw: String): Int {
-        if (closed || kind !in setOf("cloud", "server", "dav", "discover") || raw.length > 4096) return -1
+        if (closed || kind !in setOf("cloud", "server", "dav", "discover", "ps5") || raw.length > 4096) return -1
         if (kind == "cloud" && provider !in CloudDrive.PROVIDERS && !(BuildConfig.DEBUG && provider in CloudDrive.TRIAL_PROVIDERS) && !(provider == CloudDrive.P115 && accountId.isNotEmpty())) return -1
         if (kind == "server" && provider !in setOf("emby", "jellyfin", "fnos", "stash", "xbvr", "plex", "komga")) return -1
         cancel(session?.id ?: 0)
@@ -100,6 +100,21 @@ internal class AccountManager(private val host: () -> Activity?) {
                     s.set("username", metadata.optString("username", data.optString("username")))
                     s.savedWebDavLogin = metadata
                 }
+            }
+            if (kind == "ps5") {
+                require(provider == "psn")
+                s.state = "web"
+                lateinit var login: Ps5Login
+                login = Ps5Login { code ->
+                    task(s) {
+                        val id = login.account(code)
+                        // Save before reporting success: the headset can sleep before the next UI poll.
+                        if (!Ps5Hosts.rememberAccount(app, id)) throw Ps5Login.RequestError("PSN-STORAGE")
+                        commit(s) { s.result.put("ps5_id", id); s.state = "done" }
+                    }
+                }
+                s.web = InAppWebLogin(host, provider, { false }, psn = login)
+                s.web!!.open()
             }
             if (kind == "dav") task(s) { dav(s, app) }
             if (kind == "discover") task(s) { discover(s, app) }
@@ -386,6 +401,10 @@ internal class AccountManager(private val host: () -> Activity?) {
                 synchronized(s) { if (!s.cancelled) {
                     if (e is MediaServerFailure && e.httpStatus > 0) s.result.put("http_status", e.httpStatus)
                     if (e is MediaServerFailure) s.errorDetail = e.serverMessage
+                    if (s.kind == "ps5") {
+                        s.errorCode = (e as? Ps5Login.RequestError)?.stage ?: "PSN"
+                        if (BuildConfig.DEBUG) android.util.Log.i("Ps5Web", "stage=account_error code=" + s.errorCode)
+                    }
                     if (e is CloudLoginFailure) s.errorCode = e.code
                     s.connect?.takeIf { it.failure === e }?.let { s.errorCode = it.errorCode(e) }
                     s.error = when (e) {
@@ -624,8 +643,8 @@ internal class AccountManager(private val host: () -> Activity?) {
     fun webAction(id: Int, action: String, x: Float, y: Float, text: String) {
         val s = session?.takeIf { it.id == id && !it.cancelled } ?: return
         synchronized(s) {
-            if (CloudDrive.isWebSession(s.provider) && s.busy) return
-            if ((action == "reload" && s.web is CloudWebLogin) ||
+            if ((s.kind == "ps5" || CloudDrive.isWebSession(s.provider)) && s.busy) return
+            if ((action == "reload" && (s.web is CloudWebLogin || s.kind == "ps5")) ||
                 (CloudDrive.isWebSession(s.provider) && action in setOf("reload", "finish"))) {
                 if (s.busy) return
                 s.error = ""; s.errorCode = ""; s.revision++

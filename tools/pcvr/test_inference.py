@@ -5,10 +5,12 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
 import struct
 import subprocess
+import tempfile
 
-from isolation import safe
+from isolation import ROOT, safe
 
 
 def exercise(folder, mode, requests, backend="cpu", adapter=None, profile=False):
@@ -64,7 +66,95 @@ def check_panorama(folder):
         print("PCVR_AI panorama",provider,rows[0][0],flush=True)
     assert max(abs(a-b) for a,b in zip(maps["cpu"],maps["auto"])) < 0.05
 
+def check_portrait(folder,mode,side):
+    # Use an odd width to exercise the asymmetric pad. Cropped replies must
+    # agree with a full square containing short mirrored margins on black.
+    w = side*9//16+1
+    left = (side-w)//2
+    rgb = random.Random(side+1).randbytes(w*side*4)
+    def centered(row):
+        band=min(side//16,w-1)
+        pixels=[row[i:i+4] for i in range(0,len(row),4)]
+        right=side-w-left
+        a,b=min(left,band),min(right,band)
+        return (bytes(4*(left-a))+b"".join(reversed(pixels[1:a+1]))+row+
+                b"".join(reversed(pixels[w-1-b:w-1]))+bytes(4*(right-b)))
+    full=b"".join(centered(rgb[i:i+4*w]) for i in range(0,len(rgb),4*w))
+    for backend in ("cpu","auto"):
+        flags = (side<<16)|256
+        rows = exercise(folder,mode,[(257,full),(flags,rgb),(flags|1,rgb),(256,full)],backend)
+        assert rows[0]==rows[3] and rows[1]==rows[2]
+        ref=rows[0][1]
+        trimmed=b"".join(ref[i+left:i+left+w] for i in range(0,len(ref),side))
+        assert rows[1][1]==trimmed
+    for length,flags in ((len(rgb)-1,flags),(len(rgb),flags|2),(len(full),flags)):
+        result=subprocess.run([str(folder/"Thru3D-Inference.exe"),mode,"cpu"],
+                              input=struct.pack("<II",length,flags),capture_output=True,cwd=folder,timeout=15)
+        assert result.returncode==3 and result.stdout==bytes(8)
+
+
+def check_lite_video(folder):
+    # The first payload can be an odd-width portrait. Its square and model
+    # must come from that request even if the 256 file is not on disk.
+    side, width = 320, 181
+    data = random.Random(17).randbytes(width*side*4)
+    first = ((side<<16) | 257, data)
+    again = ((side<<16) | 256, data)
+    sizes = [first, (258,bytes(2*384*384*4)), (256,bytes(256*256*4)),
+             (256,bytes(512*512*4)), again]
+    expected = {}
+    for backend in ("cpu", "auto"):
+        answers = exercise(folder, "matte", sizes, backend)
+        assert [len(reply) for _, reply in answers] == [
+            2*width*side, 2*384*384, 2*256*256, 2*512*512, 2*width*side]
+        assert answers[0] == answers[-1]
+        expected[backend] = answers[0]
+    parent = safe(ROOT/"build/pcvr")
+    parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=parent, prefix="matte-first-") as tmp:
+        isolated = safe(Path(tmp))
+        for name in ("Thru3D-Inference.exe", "pcvr-ort.dll", "DirectML.dll", "pcvr-p320.onnx"):
+            shutil.copyfile(safe(folder/name), isolated/name)
+        for backend, reference in expected.items():
+            assert exercise(isolated, "matte", [first], backend)[0] == reference
+        assert exercise(isolated, "matte", [first], "auto", 9999)[0] == expected["cpu"]
+    print("PCVR_AI light portrait first, resize, stereo, CPU fallback OK", flush=True)
+
+
+def check_fixed_video(folder, sides=(512,640,768)):
+    for side in sides:
+        mode = "p%d" % side
+        check_portrait(folder,mode,side)
+        rgb = random.Random(side).randbytes(side*side*4)
+        blank = bytes(len(rgb))
+        # Stereo input is row-interleaved. Distinct eyes exercise the two
+        # independent hold states. Explicit reset must repeat the first result.
+        pair = b"".join(rgb[i:i+side*4]+blank[i:i+side*4] for i in range(0,len(rgb),side*4))
+        for backend in ("cpu","auto"):
+            rows = exercise(folder,mode,[(257,rgb),(259,pair),(258,pair),(259,pair),(257,blank)],backend)
+            assert all(len(value)==side*side*2 for _,value in rows)
+            assert rows[1]==rows[3]
+            if backend == "cpu":
+                assert exercise(folder,mode,[(257,rgb)],"auto",9999)[0] == rows[0]
+            mono, stereo, black = rows[0][1], rows[1][1], rows[-1][1]
+            for i in range(0,len(mono),side*2):
+                assert mono[i:i+side]==mono[i+side:i+side*2]==stereo[i:i+side]
+                assert black[i:i+side]==stereo[i+side:i+side*2]
+            print("PCVR_AI",mode,backend,rows[0][0],"mono, stereo, reset",flush=True)
+        # Incorrect eye count, variable size and oversized requests must be
+        # rejected from the header alone, without allocating a frame.
+        for size,flags in ((len(rgb),259),(320*320*4,257),(2*len(rgb)+4,259)):
+            result = subprocess.run([str(folder/"Thru3D-Inference.exe"),mode,"cpu"],
+                                    input=struct.pack("<II",size,flags),capture_output=True,
+                                    cwd=folder,timeout=15)
+            assert result.returncode==3 and result.stdout==bytes(8)
+
+
 def check(folder):
+    check_fixed_video(folder)
+    check_lite_video(folder)
+    for side in (256,320,384,512):
+        check_portrait(folder,"matte",side)
     check_photos(folder)
     check_panorama(folder)
     for mode, width, height in (("matte",256,256),("rvm",256,256),("depth",512,288),("depth-zip",512,288)):
@@ -116,5 +206,6 @@ def check(folder):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("directory",type=Path)
+    p.add_argument("--video-only",action="store_true")
     args = p.parse_args()
-    check(safe(args.directory.resolve()))
+    (check_fixed_video if args.video_only else check)(safe(args.directory.resolve()))

@@ -6,6 +6,8 @@ const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
 const LayerProviders := preload("res://scripts/layer_providers.gd")
 const StartupLogo := preload("res://scripts/startup_logo.gd")
+const MainLogo := preload("res://scripts/main_logo.gd")
+const LogoLayer := preload("res://scripts/logo_layer.gd")
 var failures: Array[String] = []
 var checks := 0
 
@@ -41,6 +43,7 @@ func _run() -> void:
 	_layers()
 	await _session()
 	await _logo()
+	await _logo_layer()
 	await _hand_over()
 	print("LAUNCH_SCENE ", checks, " checks, ", failures.size(), " failures")
 	quit(1 if failures else 0)
@@ -119,6 +122,37 @@ func _logo() -> void:
 		check(done[0] == row[1], "logo ends at once only when it was seen, %s s" % row[0])
 		check(shown[0] == row[1], "the logo stays while the menu is built, %s s" % row[0])
 		if is_instance_valid(logo): logo.queue_free()
+
+## The logo is drawn by the compositor, at its full sharpness, and by the eye buffers wherever that fails.
+func _logo_layer() -> void:
+	var origin := XROrigin3D.new()
+	var board := Node3D.new()
+	var logo := MainLogo.new()
+	root.add_child(origin)
+	root.add_child(board)
+	board.add_child(logo)
+	origin.position = Vector3(3, 0, 1)
+	board.position = Vector3(0, 1.6, -1.8)
+	check(LogoLayer.over(logo, origin, MainLogo.TEXTURE, true) == null and logo.layers == 1 and origin.get_child_count() == 0, "no layer unless the launch scene asked for it (QIYU)")
+	LogoLayer.wanted = true
+	check(LogoLayer.over(logo, origin, MainLogo.TEXTURE) == null and logo.layers == 1 and origin.get_child_count() == 0, "without quad layers the logo stays in the eye buffers")
+	var layer := LogoLayer.over(logo, origin, MainLogo.TEXTURE, true)
+	check(layer != null and layer.get_parent() == origin and logo.layers == 1 and layer.layer_viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "the eye buffers draw the logo until they have been drawn once")
+	check(layer.quad_size == (logo.mesh as QuadMesh).size and layer.global_transform.is_equal_approx(logo.global_transform), "same size, same place")
+	board.transform = Transform3D(Basis(Vector3.UP, 1.0), Vector3(1, 1.2, 0.5))
+	await process_frame
+	check(layer.global_transform.is_equal_approx(logo.global_transform), "it follows the logo")
+	check(not layer.drawn and logo.layers == 1, "nor does it take over without a session")
+	layer.draw()
+	check(layer.layer_viewport.render_target_update_mode == SubViewport.UPDATE_ONCE and logo.layers == 0, "then it is drawn once, in the logo's place")
+	check(layer.layer_viewport.size * 2 == Vector2i(MainLogo.TEXTURE.get_size()), "half the picture, one whole mipmap down")
+	check(layer.alpha_blend and layer.sort_order > 0 and layer.sort_order < 100, "over the eye buffers, under a website in VR")
+	layer.give_back()
+	await process_frame
+	check(not is_instance_valid(layer) and logo.layers == 1 and origin.get_child_count() == 0, "when the session stops the eye buffers draw it again")
+	board.queue_free()
+	origin.queue_free()
+	LogoLayer.wanted = false
 
 func _hand_over() -> void:
 	Launch.presented = 0.0

@@ -840,6 +840,14 @@
     ]
   },
   {
+    "id": "ps5-stream",
+    "name": "Chiaki · GF-Complete · Jerasure · nanopb",
+    "license": "AGPL-3.0-only with OpenSSL exception / BSD / Zlib",
+    "assets": [
+      "player-licenses/ps5-stream.txt"
+    ]
+  },
+  {
     "id": "pc-stream",
     "name": "Moonlight Common C · ENet · nanors · Expat · Opus",
     "license": "GPL-3.0 / MIT / BSD-3-Clause",

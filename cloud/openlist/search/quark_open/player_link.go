@@ -11,9 +11,16 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
-// PlayerLinkError is Quark's refusal of a download URL, kept as numbers: request() reduces it
-// to the message text, which the player's failure report never carries.
-type PlayerLinkError struct{ Errno, Status int }
+// PlayerLinkError is Quark's refusal of a download URL. Its text form keeps the numbers only:
+// request() reduces a refusal to its message, which can name the file.
+type PlayerLinkError struct {
+	Errno, Status int
+	info          string
+}
+
+// ProviderMessage is Quark's own sentence. The core passes on a short plain one and drops the rest
+// (providerWords): 22001 is listed nowhere, and films asked for the first time get it too.
+func (e *PlayerLinkError) ProviderMessage() string { return e.info }
 
 func (e *PlayerLinkError) Error() string {
 	return fmt.Sprintf("quark download url refused: errno %d, status %d", e.Errno, e.Status)
@@ -55,7 +62,7 @@ func (d *QuarkOpen) PlayerLink(ctx context.Context, file model.Obj, args model.L
 		if status == 0 {
 			status = res.StatusCode()
 		}
-		return nil, &PlayerLinkError{Errno: refused.Errno, Status: status}
+		return nil, &PlayerLinkError{Errno: refused.Errno, Status: status, info: refused.ErrorInfo}
 	}
 	return &model.Link{URL: resp.Data.DownloadURL, Header: http.Header{"Cookie": []string{d.generateAuthCookie()}},
 		Concurrency: 3, PartSize: 10 * utils.MB}, nil

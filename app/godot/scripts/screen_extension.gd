@@ -221,6 +221,7 @@ func place(frame: Dictionary, distance_in_short_sides: float, opacity: float, jo
 		_display.set_shader_parameter("half_size", half)
 		_display.set_shader_parameter("reach", reach)
 	_display.set_shader_parameter("wrap_view", wrap_view)
+	_display.set_shader_parameter("surround_beyond", float(frame.get("beyond", 0.0)))
 	_display.set_shader_parameter("strength", opacity)
 	if not _radial:
 		_display.set_shader_parameter("spread", spread)

@@ -1734,6 +1734,7 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 			elif q.action!="delete_file" or _writable(q.get("_epoch",-1)): result = _server_call(a,q)
 		"stream":
 			q._why = {}
+			var begun := Time.get_ticks_msec()
 			var resolved := {"file":a.path} if a.has("path") else {"url":a.loopback,"headers":a.get("web_headers","")} if a.has("loopback") else (_server_call(a,q,"stream") if a.get("kind")=="server" else Sources.resolve(a,q.uri,null,q._why))
 			var direct := Sources.direct_media(resolved) if a.get("kind")=="server" else ""
 			# Retry the same selected source through its media server on open failure.
@@ -1757,6 +1758,11 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 				and int(Recording.failure(q.stream).get("status",0)) in [409,503]:
 				OS.delay_msec(2000)
 				opened = Recording.open(q.stream,source,name,q.audio,q.gpu,beside,names)
+			# One that told the film's size and closed without sending any of it: again after one second, and after two more.
+			for pause in [1000,2000]:
+				if opened or OpenFailure.source_of(q.uri) not in ["dlna","server"] or not Recording.failure(q.stream).get("cut",false): break
+				OS.delay_msec(pause)
+				opened = Recording.open(q.stream,source,name,q.audio,q.gpu,beside,names)
 			if opened:
 				result.sounds = resolved.get("sounds",[]).map(func(s): return str(s.title))
 				result.captions = q.get("captions",resolved.get("captions",[]).map(func(c): return c.merged({"headers":resolved.get("headers","")})))
@@ -1766,9 +1772,16 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 				result.failure = Recording.failure(q.stream)
 				if resolved.is_empty(): result.failure = q._why
 				elif OpenFailure.unread_disc(result.failure,int(q.stream.get_meta("pcvr_stereo",0))): result.failure.reason = "network_disc"
-				elif result.failure.get("kind")=="format" and resolved.has("file"):
-					result.failure.incomplete = OpenFailure.incomplete(resolved.file)
-					result.failure.blank = OpenFailure.blank(resolved.file)
+				elif result.failure.get("kind") in ["format","tracks"]:
+					var file := str(source.file)
+					if not file.is_empty():
+						if result.failure.kind=="format": result.failure.incomplete = OpenFailure.incomplete(file)
+						OpenFailure.look(result.failure,OpenFailure.pieces(FileAccess.open(file,FileAccess.READ)))
+					# The request is given up after 25 s, and the reason with it.
+					elif OpenFailure.source_of(q.uri)!="web" and Time.get_ticks_msec()-begun<10000:
+						var film: Object = ClassDB.instantiate("PcvrSource")
+						if film.open(source.url,source.headers,source.proxy): OpenFailure.look(result.failure,OpenFailure.pieces(film))
+						film.close()
 	_finish.call_deferred(id,result)
 
 static func _tidy(result: Dictionary) -> Dictionary:

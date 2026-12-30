@@ -25,4 +25,5 @@ target_include_directories(quest_pc_stream PRIVATE "${ML}/src" "${ML}/enet/inclu
     "${ML}/nanors/deps" "${ML}/nanors/deps/obl" "${PC_CRYPTO}/include"
     "${PC_ROOT}/expat/expat/lib" "${PC_ROOT}/opus/include")
 target_link_libraries(quest_pc_stream PRIVATE enet expat opus "${PC_CRYPTO}/lib/libcrypto.a" mediandk aaudio android log m)
+add_subdirectory("../ps5-stream" ps5-stream)
 target_link_options(quest_pc_stream PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")

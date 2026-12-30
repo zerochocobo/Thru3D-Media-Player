@@ -159,6 +159,7 @@ internal data class LocalLibraryData(
     /** Per folder: a hash of the names that matter (videos, NFO, pictures, sub-folders). */
     val signatures: Map<String, Int> = emptyMap(),
     val items: List<LocalItem> = emptyList(),
+    val version: Int = VERSION,
 ) {
     /** Only insert into folders actually visited by the scanner. The next scan rebuilds film details. */
     fun moved(old: String, to: String?, size: Long, modified: Long): LocalLibraryData {
@@ -192,7 +193,7 @@ internal data class LocalLibraryData(
             items = items.filterNot { it.path == old || it.path == renamed } + listOfNotNull(moved))
     }
 
-    fun json(): JSONObject = JSONObject().put("version", VERSION).put("built", built).put("unsupported", unsupported)
+    fun json(): JSONObject = JSONObject().put("version", version).put("built", built).put("unsupported", unsupported)
         .put("locations", JSONArray(locations.map { it.json() }))
         .put("directories", JSONObject().apply { directories.forEach { (path, time) -> put(path, time) } })
         .put("signatures", JSONObject().apply { signatures.forEach { (path, value) -> put(path, value) } })
@@ -201,10 +202,11 @@ internal data class LocalLibraryData(
         .put("items", JSONArray(items.map { it.json() }))
     companion object {
         /** 2: pictures, music, books and models are listed too (2026-12-04). */
-        const val VERSION = 2
+        const val VERSION = 3 // CBZ and CBR. Keep the previous index usable during the upgrade scan.
         val EMPTY = LocalLibraryData(0, emptyList(), emptyMap(), emptyList(), emptyList())
         fun from(o: JSONObject): LocalLibraryData? {
-            if (o.optInt("version") != VERSION) return null
+            val version = o.optInt("version")
+            if (version !in 2..VERSION) return null
             val directories = o.optJSONObject("directories") ?: JSONObject()
             val signatures = o.optJSONObject("signatures") ?: JSONObject()
             return LocalLibraryData(o.optLong("built"),
@@ -213,7 +215,7 @@ internal data class LocalLibraryData(
                 objects(o.optJSONArray("entries")).map(LocalEntry::from),
                 objects(o.optJSONArray("groups")).map(LocalGroup::from), o.optInt("unsupported"),
                 signatures.keys().asSequence().associateWith { signatures.optInt(it) },
-                objects(o.optJSONArray("items")).map(LocalItem::from))
+                objects(o.optJSONArray("items")).map(LocalItem::from), version)
         }
     }
 }

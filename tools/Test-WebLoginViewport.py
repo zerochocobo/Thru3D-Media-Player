@@ -36,6 +36,7 @@ cases = [
     ('fixed-160', 160, 1.0, False, False),
     ('fixed-480', 480, 1.8, False, False),
     ('fixed-640-portrait', 640, 2.0, True, False),
+    ('mobile', 480, 1.8, True, False),
 ]
 reports = {}
 try:
@@ -47,7 +48,7 @@ try:
         run('shell', 'run-as', package, 'rm', '-f', 'files/report.json')
         run('shell', 'am', 'start', '-S', '-n', activity, '--ei', 'density', str(density),
             '--ef', 'font_scale', str(font_scale), '--ez', 'portrait', str(portrait).lower(),
-            '--ez', 'legacy', str(legacy).lower())
+            '--ez', 'legacy', str(legacy).lower(), '--ez', 'mobile', str(name == 'mobile').lower())
         deadline = time.monotonic() + 45
         report = None
         while time.monotonic() < deadline:

@@ -4,6 +4,50 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.15 — 2026-12-30
+
+### Standalone headsets
+
+- Try PS5 streaming (beta) in the Toolbox. Enable Remote Play on your PS5, sign in to PSN on your headset and pair with a console on the same local network. Stream at up to 1080p60.
+- PS5 streaming starts in “No controller” mode so you can adjust the screen with your VR controllers. To play, select VR controllers or a gamepad connected to the headset via Bluetooth or USB. This version does not yet support VR controller vibration.
+- The controller map opens the first time you choose VR controllers to play. Reopen it from the menu at any time. Point and click the D-pad, Create, touchpad, PS and Options shortcuts below the stream.
+- For PC and PS5 streams, choose 4K upscaling on the headset in picture quality mode. The source resolution stays the same.
+- Paste your full LogVar server address under Settings → Video → Danmaku. After a successful connection test, the first save enables automatic loading of scrolling comments for local, SMB, DLNA, cloud drive and media server videos.
+- Pick an episode manually and the player uses the same provider for later episodes of that series. It asks you to confirm uncertain matches. Titles of hidden 115 files and locked favorites are never sent automatically to the danmaku service.
+- Emby, Jellyfin, FN Media and Plex now show season and episode numbers on the home screen, in episode lists, on detail pages and in playback controls. Specials are labeled too.
+- In window mode, videos opened from Jellyfin and Emby lists resume where you left off. Progress sync is more reliable when you pause, close right after seeking or switch back to immersive mode.
+- Network videos are less likely to time out while data is still arriving. Improved cloud drive retries and initial reads on PikPak. When a drive denies playback, the player shows the reason it returns.
+- When a video will not open, the player now says more clearly why: the download is incomplete, the file is a renamed archive, or the .iso is not a disc image. Ordinary videos named .iso now play.
+- If a casting device sends a video address without a play command, the headset asks whether to start playback after about 3 seconds.
+- Find CBZ and CBR comics under Books in both local library views. Filtering by Books no longer hides the pages inside a comic.
+- The local library shows CBZ and CBR covers using a cover image named “cover” in the same or parent folder, or the first page in reading order. Encrypted and solid RAR archives have no preview. Drives offline during an update are scanned when reconnected.
+- Santorini Terrace now offers soft screen edges and ambient lighting. The pool reflects your movie. Enjoy more natural waves, less shimmer on the horizon, boat reflections and updated ferries, rooftop flags and side streets.
+- Each imported scene remembers your choice of sunlight, moonlight or warm light and the brightness you set. These settings are applied automatically when you return.
+- Each scene remembers the fill light direction. Choose Auto, Front, Back, Left or Right. Lighting updates to account for walls and openings. Overlapping surfaces also flicker less.
+- The library now holds up to 1000 imported scenes.
+- Thru3D’s real-time 2D-to-3D conversion reduces depth flicker in still details.
+- Improved AI passthrough reduces missing areas inside people in videos. For regular 2D photos, the player now checks two image scales to fill gaps in the cutout.
+- Fixed the bottom options in 2D-to-3D settings extending past the panel during flat-screen playback.
+- With eye tracking, buttons and media cards highlight when your gaze rests on them briefly, reducing flicker as you scan menus. Clicks still respond immediately.
+- Improved startup logo clarity. QIYU keeps its existing startup display.
+
+### Windows PCVR beta
+
+- Paste your full LogVar server address under Settings → Video → Danmaku. After a successful connection test, the first save enables automatic loading of scrolling comments for local, SMB, DLNA, cloud drive and media server videos.
+- Pick an episode manually and the player uses the same provider for later episodes of that series. It asks you to confirm uncertain matches. Titles of hidden 115 files and locked favorites are never sent automatically to the danmaku service.
+- Emby, Jellyfin, FN Media and Plex now show season and episode numbers on the home screen, in episode lists, on detail pages and in playback controls. Specials are labeled too.
+- When a video will not open, the player now says more clearly why: the download is incomplete, the file is a renamed archive, or the .iso is not a disc image. Ordinary videos named .iso now play.
+- Fixed the keyboard not appearing for the verification code when signing in to Thunder Cloud Drive.
+- Find CBZ and CBR comics under Books in both local library views. Filtering by Books no longer hides the pages inside a comic.
+- The local library’s media server view shows CBZ and CBR covers using an image named “cover” in the same or parent folder, or the first page. Encrypted and solid RAR archives have no preview.
+- Santorini Terrace now offers soft screen edges and ambient lighting. The pool reflects your movie. Enjoy more natural waves, less shimmer on the horizon, boat reflections and updated ferries, rooftop flags and side streets.
+- Each imported scene remembers your choice of sunlight, moonlight or warm light and the brightness you set. These settings are applied automatically when you return.
+- Each scene remembers the fill light direction. Choose Auto, Front, Back, Left or Right. Lighting updates to account for walls and openings. Overlapping surfaces also flicker less.
+- The library now holds up to 5000 imported scenes.
+- Thru3D’s real-time 2D-to-3D conversion reduces depth flicker in still details.
+- Improved high-resolution cutouts and portrait video proportions in AI passthrough. Seeking is less likely to briefly misalign people and their outlines.
+- Fixed the bottom options in 2D-to-3D settings extending past the panel during flat-screen playback.
+
 ## 0.20.14 — 2026-12-29
 
 ### Standalone headsets

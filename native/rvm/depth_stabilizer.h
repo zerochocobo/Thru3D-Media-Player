@@ -1,5 +1,7 @@
 #pragma once
 
+#include "depth_growth.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -19,6 +21,8 @@ namespace quest {
  *     moves all of it) and blended per tile by the motion-compensated gray
  *     residual (evidence gate), after a bounded affine match;
  *  4. foreground dilated by round(w/512) px (soft_shift hole fill).
+ *  5. For Thru3D video, steady the reintroduced detail where the RGB neighbourhood
+ *     is still. This final output is never fed back into the scene anchor.
  * Beyond PTMediaServer, the scene is the unit of depth (set_still_hold, on by default). Inside a
  * shot the model's answer for a picture that does not change wanders within a second or two, in
  * scale and in which part it takes for nearer; filtering frame to frame follows it. Instead:
@@ -51,10 +55,27 @@ public:
     float last_residual() const { return mc_residual_; }
     float last_distance() const { return hist_distance_; }
     float residual_level() const { return residual_level_; }
-    struct Timing { double scene_ms = 0, band_ms = 0, box_ms = 0, motion_ms = 0, blend_ms = 0, stabilize_ms = 0, dilation_ms = 0; };
+    struct Timing { double scene_ms = 0, band_ms = 0, box_ms = 0, motion_ms = 0, blend_ms = 0, stabilize_ms = 0, dilation_ms = 0, detail_ms = 0, growth_ms = 0; };
     const Timing& last_timing() const { return timing_; }
     /** Foreground dilation radius in model pixels; negative restores the default round(w/512), >= 1. */
-    void set_dilation(int radius) { dilation_ = radius; }
+    void set_dilation(int radius) {
+        if (radius != dilation_) previous_rgb_.clear();
+        dilation_ = radius;
+    }
+    void set_detail_hold(bool enabled) {
+        if (!enabled) previous_rgb_.clear();
+        detail_hold_ = enabled;
+    }
+    /** Off by default, a trial of 2026-12-30. Still parts keep their depth longer (2 s sway on long real film 1.41 -> 1.04 px
+     * at 4K and 50 %), and a surface that is seen to grow or shrink in the picture is moved nearer or farther by that much
+     * instead of waiting for the model, whose own direction was wrong in 26 of 60 such places of real stereo films.
+     * A change starts the scene again. */
+    void set_grow(bool enabled) {
+        if (enabled == grow_) return;
+        grow_ = enabled;
+        reset();
+    }
+    const growth::Field& growth() const { return growth_; }
     /** Temporal smoothing speed: per-frame rates of the depth base and of the near band are multiplied
      * by speed (1 = PTMediaServer defaults, 2 = settles twice as fast, at most rate 1). */
     void set_speed(float speed) { speed_ = speed > 0 ? speed : 1.f; }
@@ -73,7 +94,9 @@ public:
      * (empty or invalid: the whole map). */
     void set_content(int x, int y, int width, int height) {
         const bool valid = width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= w_ && y + height <= h_;
-        cx_ = valid ? x : 0; cy_ = valid ? y : 0; cw_ = valid ? width : w_; ch_ = valid ? height : h_;
+        if (!valid) { x = y = 0; width = w_; height = h_; }
+        if (cx_ != x || cy_ != y || cw_ != width || ch_ != height) previous_rgb_.clear();
+        cx_ = x; cy_ = y; cw_ = width; ch_ = height;
     }
 
     // Scene lock. Foundation S01E02 4:58-14:00, 12,996 frames, 4K px of disparity at strength 50%:
@@ -82,7 +105,7 @@ public:
     // (at 0.01, with kCutMinResidual: 1.48, worst 5% 4.9, 8% above 4 px). The step between what moves
     // and the still picture beside it differs from the model's by 0.74 px before and 0.77 / 0.82 / 0.85
     // after. Depth edges are 13% lower (2.62 -> 2.27 px per model pixel): frames are no longer stretched
-    // to their own band (research/video_depth_replay/hold_eval.py, general_eval.py).
+    // to their own band.
     static constexpr float kSceneHold = 0.01f;
     // Scene anchor: the model must agree this well with the scene's map where the picture holds
     // still, and its scale stay within this factor of the band's, to be fitted; else the scene's last
@@ -95,8 +118,12 @@ public:
     // its layout: Foundation S01E02 4:58-14:00, still tiles 1.48 -> 1.17 px in 2 s (worst 5% 4.92 -> 4.00),
     // the whole picture 0.95 -> 0.53, worst window 22.4 -> 14.0 px. On 3,404 pan frames depth edges stay as
     // close to the model's own as on still frames (+0.07 px both); carrying nowhere left them behind
-    // (+0.32, worst 5% 6.7 -> 8.1). (research/video_depth_replay/stab_variants.py g3c, pan_follow.py)
+    // (+0.32, worst 5% 6.7 -> 8.1).
     static constexpr float kCarryFull = 3.0f;
+    // grow_: how much slower the base follows where nothing changes; how fast detail kept from the last frame is given up;
+    // how fast the base may follow the model along a growing surface, and how far beyond the growth itself; depth of the far end of the
+    // 0..1 map, whose zero is not infinity; how far past the front limit the base is remembered.
+    static constexpr float kQuietLock = 0.92f, kDetailLeave = 0.035f, kGrowthFollow = 0.25f, kGrowthLimit = 3.f, kNearOffset = 0.25f, kFront = 1.6f;
     // A band narrower than this share of the shot's band is a failed frame, not a flat scene.
     static constexpr float kFlatBand = 0.02f;
     // Parameters (PTMediaServer defaults).
@@ -150,6 +177,10 @@ private:
     std::vector<float> small_cur_, small_prev_, resid_small_;
     std::vector<float> ref_small_; // still hold: gray the held base belongs to
     std::vector<float> last_near_; // previous output, repeated by a flat frame
+    bool detail_hold_ = false, grow_ = false;
+    growth::Field growth_;
+    std::vector<float> open_, surface_; // grow_: growth at each pixel (empty: none), the near map on the small grid
+    std::vector<float> previous_rgb_; // picture corresponding to last_near_, only for detail hold
     std::vector<float> held_;      // scene anchor: the scene's map so far (before dilation)
     // Scene cut detector.
     std::vector<float> ref_hist_, hist_;
@@ -173,6 +204,8 @@ private:
     void band(const float* inv, int frame_step);
     bool anchor(const float* inv, int frame_step);
     void stabilize(int frame_step);
+    void hold_detail(const float* rgb, int frame_step, float* near);
+    void measure_growth(int frame_step);
     void carry_where_moved(); // base_warp_ back towards base_prev_ where the picture shows no movement
 };
 

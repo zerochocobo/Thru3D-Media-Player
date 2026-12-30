@@ -7,6 +7,19 @@ const BASE := Menu.PcSetup.BASE
 const HOST := {"name":"Studio PC","ip":"192.168.1.6","port":47989,"paired":true}
 
 class Host extends Camera3D:
+	var signed_in := false
+	var stored_psn := ""
+	func ps5_saved_account() -> String: return stored_psn
+	# On a headset the plugin's own list decides, not Object.has_method.
+	var unlisted := []
+	func has_java_method(method: String) -> bool: return has_method(method) and method not in unlisted
+	var cancelled := 0
+	func account_open(kind: String, provider: String, _id: String, _data: String) -> int:
+		return 23 if kind == "ps5" and provider == "psn" else -1
+	func account_snapshot(_id: int) -> String:
+		return JSON.stringify({"state":"done","result":{"ps5_id":"AQIDBAUGBwg="}} if signed_in else {"state":"web","web":{}})
+	func account_cancel(id: int) -> void: cancelled = id
+	func account_web_frame(_id: int) -> PackedByteArray: return PackedByteArray()
 	var settings := ConfigFile.new()
 	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/pc-setup-test.cfg")
 	var epoch := 0
@@ -191,9 +204,131 @@ func _run() -> void:
 	pc.screen = Surface.new()
 	host.add_child(pc.screen)
 	menu.tool_requested.connect(func(kind):
-		if kind == "pc": pc.begin(host,false,menu))
+		if kind in ["pc","ps5"]: pc.begin(host,false,menu,kind=="ps5"))
 	menu.toggle()
 	_press(Menu.NAV_BASE+Menu.Section.TOOLBOX)
+	var game_card := _button(Menu.ToolCards.BASE+1)
+	var beta := Menu.I18n.t("Beta")
+	_check(game_card.node.get_children().any(func(child): return child is Label3D and child.text==beta and child.visible),"Visible localized PS5 beta badge")
+	await _shot("ps5-toolbox")
+	_press(Menu.ToolCards.BASE+1)
+	_check(host.op == "ps5_scan","PS5 follows PC")
+	_reply("list",{"hosts":[HOST]})
+	_press(BASE+403)
+	_check(pc.state == "manual","PS5 link device")
+	await _shot("ps5-pair")
+	pc.clipboard = HOST.ip
+	_press(BASE+405)
+	_press(BASE+437)
+	_check(_button(BASE+450).is_empty() and _button(BASE+416).is_empty(),"No keyboard on PSN choice")
+	await _shot("ps5-account")
+	var previous_platform: Object = menu.platform
+	menu.platform = host
+	_press(BASE+434)
+	_check(menu.account_panel.view=="web","PSN in the account browser")
+	_press(menu.AccountPanel.BASE)
+	_check(host.cancelled==23 and pc.ps_fields==[HOST.ip,"",""],"Cancel login keeps PS5 address")
+	_press(BASE+434)
+	host.signed_in = true
+	menu.account_panel.poll()
+	_check(not menu.account_panel.active() and pc.ps_fields==[HOST.ip,"AQIDBAUGBwg=",""] and pc.ps_focus==2,"Login fills Base64 and selects link code")
+	menu.platform = previous_platform
+	host.stored_psn = pc.ps_fields[1]
+	pc.ps_fields[2] = "87654321"
+	_press(Menu.BACK)
+	_press(Menu.BACK)
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[HOST.merged({"paired":false},true)]})
+	_press(BASE+100)
+	_check(pc.state=="manual" and pc.ps_fields==[HOST.ip,host.stored_psn,""] and pc.ps_focus==2,"Reopen a detected PS5 directly at a fresh code")
+	_press(Menu.BACK)
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[]})
+	_press(BASE+403)
+	_check(pc.ps_focus==0 and pc.ps_fields==["",host.stored_psn,""],"Manual IP also reuses the account")
+	host.unlisted.append("ps5_saved_account")
+	pc._ps_open_form(HOST.ip)
+	_check(pc.ps_fields==[HOST.ip,"",""],"The saved account is found through the plugin's Java method list")
+	host.unlisted.clear()
+	pc._ps_open_form("")
+	pc.clipboard = HOST.ip
+	_press(BASE+405)
+	_press(BASE+437)
+	_check(pc.ps_focus==2 and _button(BASE+434).is_empty(),"IP entry skips PSN when saved")
+	_press(BASE+401)
+	await _shot("ps5-keyboard")
+	_press(BASE+404)
+	_press(BASE+450)
+	_check(_button(BASE+401).node.get_child(0).text=="1","One account digit shown as entered")
+	_press(BASE+404)
+	for key in "a+/=":
+		_press(BASE+450+pc.PS_KEYS.find(key))
+	_press(BASE+435)
+	_press(BASE+450+pc.PS_KEYS.find("b"))
+	_check(pc.ps_fields[1]=="a+/=B","Account keyboard preserves case and Base64 punctuation")
+	_press(BASE+436)
+	_check(pc.ps_fields[1]=="a+/=","Account backspace")
+	pc.clipboard = "aB+/cD1234g="
+	_press(BASE+405)
+	_press(BASE+437)
+	_check(_button(BASE+434).is_empty() and not _button(BASE+406).enabled,"Only link code needed")
+	pc.clipboard = "0123 4567"
+	_press(BASE+405)
+	_check(pc.ps_fields[2]=="01234567","Pasted pairing code preserves leading zero")
+	_press(BASE+400)
+	_press(BASE+437)
+	_check(pc.ps_focus==2 and pc.ps_fields[2]=="01234567","Editing IP keeps previous link code")
+	for i in 8: _press(BASE+427)
+	pc.clipboard = "aB+/cD1234g="
+	for i in 8: _press(BASE+416+i)
+	_check(_button(BASE+401).node.get_child(0).text==pc.clipboard,"Show account ID")
+	_check(_button(BASE+402).node.get_child(0).text=="1234   5678","Show PS5 link code")
+	await _shot("ps5-link-values")
+	_press(BASE+406)
+	_check(host.op=="ps5_pair" and host.args.account==pc.clipboard and host.args.pin=="12345678" and host.args.ip==HOST.ip,"PS5 pairing")
+	_check(pc.ps_fields[2].is_empty(),"Drop pairing code as soon as sent")
+	_reply("error",{"error":"pair"})
+	_press(BASE+415)
+	_check(pc.state=="manual" and pc.ps_focus==2 and pc.ps_fields==[HOST.ip,pc.clipboard,""],"Retry without a second PSN sign-in")
+	pc.clipboard = "12345678"
+	_press(BASE+405)
+	_press(BASE+406)
+	_reply("list",{"hosts":[HOST]})
+	_check(pc.ps_fields==["","",""],"Drop temporary account after success")
+	host.stored_psn = ""
+	_press(BASE+100)
+	await _shot("ps5-connect")
+	_press(BASE+428)
+	for i in 4: _press(BASE+416+i)
+	_press(BASE+429)
+	_check(_button(BASE+428).node.get_child(0).text=="1234","Show optional login code")
+	_press(BASE+411)
+	_press(BASE+412)
+	_press(BASE+412)
+	_check(pc.ps_hevc,"Quality stays selected")
+	_press(BASE+433)
+	_press(BASE+433)
+	_check(not pc.ps_hevc,"Compatibility stays selected")
+	await _shot("ps5-compatibility")
+	_press(BASE+414)
+	_press(BASE+407)
+	_check(host.op=="ps5_start" and not host.args.hevc and host.args.login=="1234" and pc.ps_login.is_empty() and host.args.profile==1 and host.args.ip==HOST.ip,"PS5 launch")
+	_reply("error",{"error":"stream"})
+	_press(BASE+415)
+	_reply("list",{"hosts":[HOST]})
+	_press(BASE+100)
+	_press(BASE+408)
+	await _shot("ps5-remove")
+	_press(BASE+432)
+	_check(pc.state=="confirm" and host.op=="ps5_scan","Cancel keeps the selected PS5")
+	_press(BASE+408)
+	_press(Menu.BACK)
+	_check(pc.state=="confirm" and host.op=="ps5_scan","Back keeps pairing")
+	_press(BASE+408)
+	_press(BASE+409)
+	_check(host.op=="ps5_forget","Forget PS5")
+	_reply("list",{"hosts":[]})
+	_press(Menu.BACK)
 	_press(Menu.ToolCards.BASE)
 	_check(menu.visible and not pc.visible and not pc.active and host.op=="scan","Entry keeps library")
 	_reply("list",{"hosts":[]})

@@ -48,7 +48,7 @@ void vertex() {
 		peripheral.a = min(1.0, wrap_view.x) * smoothstep(0.0, soft_span, UV2.x);
 		peripheral.a = max(peripheral.a, spread * smoothstep(0.0, 0.65 * short_side, UV2.x));
 	}
-	POSITION = surround_position(PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)), overlay_peak > 0.0);
+	POSITION = surround_position(PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)), overlay_peak > 0.0, PROJECTION_MATRIX);
 }
 
 // Smooth between neighbouring columns of the low-resolution strips. Far

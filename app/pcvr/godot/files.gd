@@ -1,6 +1,7 @@
 extends "res://scripts/environments/cinema_desktop_files.gd"
 ## Windows owns drive authentication. Editing requires a verified snapshot.
 const BOOK_FORMATS := preload("res://scripts/book_reader.gd").EXTENSIONS
+const COMIC_FORMATS := ["cbz", "cbr"]
 const MUSIC := preload("res://scripts/background_audio_catalog.gd").EXTENSIONS
 const IMAGE_EXTENSIONS := preload("res://scripts/image_info.gd").EXTENSIONS
 const Scenes := preload("res://scripts/scene_import/scene_import_library.gd")
@@ -44,6 +45,11 @@ static func shortcuts(value: String) -> Array:
 ## How the address of everything in a folder begins. Windows paths are encoded whole.
 static func below(uri: String) -> String:
 	return uri+"%2F" if uri.begins_with("file://") else uri.trim_suffix("/")+"/"
+
+static func library_kind(name: String) -> String:
+	var kind := media_kind(name)
+	if kind == "archive" and name.get_extension().to_lower() in COMIC_FORMATS: return "book"
+	return kind
 
 static func media_kind(name: String) -> String:
 	var ext := name.get_extension().to_lower()

@@ -162,6 +162,8 @@ const SoundStage := preload("res://scripts/sound_stage.gd")
 const SoundEars := preload("res://scripts/sound_ears.gd")
 const SoundEarsPage := preload("res://scripts/sound_ears_page.gd")
 var ears_page := SoundEarsPage.new(self)
+const DanmakuForm := preload("res://scripts/danmaku_form.gd")
+var danmaku_form := DanmakuForm.new(self)
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -219,6 +221,7 @@ const SETTING_PAGES := {
 	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
 	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
 	"ears": [VIDEO_TAB, SoundEars.TITLE],
+	"danmaku": [VIDEO_TAB, "Danmaku"], "danmaku_service": [VIDEO_TAB, "Danmaku API"],
 	"speech": [VIDEO_TAB, "Speech language"], "voices": [VIDEO_TAB, "Narration models"],
 	"builds": [ABOUT_TAB, "Latest development builds"], "credits": [ABOUT_TAB, "Credits"],
 	"licenses": [ABOUT_TAB, "Open source licenses"]}
@@ -680,6 +683,7 @@ func dismiss() -> void:
 	_voice_drag.clear()
 	network_settings.leave()
 	system_text_input.cancel()
+	if settings_page == DanmakuForm.PAGE: danmaku_form.shut()
 	_stop_audio_preview()
 	var cancel_audio := audio_import_mode
 	var cancel_subtitle := subtitle_picker_mode
@@ -2332,7 +2336,7 @@ func _update_highlights() -> void:
 	super._update_highlights()
 	var changed: Array[Node] = []
 	var focused_artwork := {}
-	var hovered_targets := _hover.values()
+	var hovered_targets := highlighted_targets()
 	for button in _buttons:
 		var hovered: bool = media and button.enabled and hovered_targets.has(button.target)
 		if hovered and button.has("artwork") and focused_artwork.is_empty():
@@ -3014,6 +3018,7 @@ func _rebuild_rows() -> void:
 				rows.append(_page_link("alpha"))
 				rows.append(_page_link("subtitles"))
 				rows.append(_page_link("placement"))
+				if settings.has("danmaku_enabled"): rows.append(_page_link("danmaku"))
 				rows.append(_page_link("listening"))
 				if settings.get("voice_manager", {}).get("narration_clone_supported", false):
 					rows.append({"title": I18n.t("Subtitle narration"), "detail": I18n.t("My cloned voices"), "icon": "next", "voice_manager": true})
@@ -3583,6 +3588,7 @@ func _activate(target: int) -> void:
 		setting_changed.emit("subtitle_task_command", _subtitle_task_buttons[target].duplicate()); return
 	if _subtitle_home() and translation_settings.home.action(target): return
 	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.action(target): return
+	if danmaku_form.action(target): return
 	if _audio_preview_rows.has(target):
 		var row: Dictionary = _audio_preview_rows[target]
 		_audio_preview_scope = _audio_preview_scope_key()
@@ -3763,6 +3769,7 @@ func _choose(row: Dictionary) -> void:
 		row = row.duplicate(true)
 		row.reading.mode = "single"
 	if not book_pdf and (not image_picker_mode or pdf_file) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
+		if section == Section.MEDIA_SERVER and server_browser.local.gone(row): return
 		_save_folder_position(row); archives.open(row); return
 	_browse_return_restore = false
 	_browse_activity()
@@ -3951,6 +3958,7 @@ func navigate_back() -> bool:
 		directory_music.cancel_selection(); refresh_file_selection(); return true
 	if path_menu.present and path_menu.open: path_menu.close(); return true
 	if release_notes.opened: release_notes.close(self); return true
+	if pc_setup and account_panel.view == "web": account_panel.action(AccountPanel.BASE); return true
 	if pc_setup: pc_setup._back(); return true
 	if translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
@@ -4034,6 +4042,7 @@ func _retire_directory_reads() -> void:
 		if _pending[id] in reads: _pending.erase(id)
 
 func _go_back() -> void:
+	if pc_setup and account_panel.view == "web": account_panel.action(AccountPanel.BASE); return
 	if pc_setup: pc_setup._back(); return
 	if archives.browsing: archives.back(); return
 	if section == Section.TOOLBOX and translation_settings.back(): return
@@ -4846,7 +4855,8 @@ func _draw() -> void:
 		hint.width = 1.16 / hint.pixel_size
 		hint.modulate = MUTED
 	# Not under the choice of ears, where Restart and Exit would be taken for the test's own.
-	if section == Section.SETTINGS and settings_page != SoundEarsPage.PAGE:
+	# Nor under the danmaku service's form, whose own buttons stand there.
+	if section == Section.SETTINGS and settings_page != SoundEarsPage.PAGE and not danmaku_form.shown():
 		var place := _session_action(0)
 		_button(RESTART_APP, I18n.t("Restart app"), place.get_center(), place.size, true, "refresh")
 		_style_action(_buttons.back(), app_actions.titles("restart_app"))
@@ -5035,6 +5045,7 @@ func _draw_voices() -> void:
 func _draw_rows() -> void:
 	if section == Section.SETTINGS and settings_page == "voices" and not archives.browsing: _draw_voices(); return
 	if ears_page.shown(): ears_page.draw(); return
+	if danmaku_form.shown(): danmaku_form.draw(); return
 	if local_library.listing(): server_browser.prune_home_waits()
 	if speech_page(): _draw_speech(); return
 	if _subtitle_home(): translation_settings.home.draw(); return
@@ -5401,6 +5412,7 @@ func open_settings_page(page: String, key: String = "") -> void:
 	_settings_from = {"tab": tab, "page": settings_page, "scroll": scroll}
 	tab = SETTING_PAGES[page][0]; settings_page = page; scroll = 0.0
 	if page == "report": setting_changed.emit("diagnostic_log", "recent")
+	if page == DanmakuForm.PAGE: danmaku_form.open()
 	refresh()
 	if key.is_empty(): return
 	var index := rows.find_custom(func(row): return row.get("key") == key)
@@ -5432,6 +5444,7 @@ func _return_to_settings_place(place: Dictionary) -> void:
 func _leave_settings_page() -> void:
 	var left := settings_page
 	if left == "report": system_text_input.cancel("diagnostic_note")
+	if left == DanmakuForm.PAGE: danmaku_form.shut()
 	settings_page = ""; _settings_from = {}; _confirm = ""
 	if left == "speech": setting_changed.emit("listening_model", "dismiss") # Looking at a language ends with its page.
 	if left == "voices": setting_changed.emit(NarrationModels.KEY, "dismiss")
@@ -5456,9 +5469,40 @@ func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 		"listening": return _subtitle_group_rows(settings, "listening")
 		"ears": return [{"title": "", "speech": true, "enabled": false}] if settings.get(SoundEars.KEY) != null else [] # Drawn by ears_page.
 		"speech", "voices": return [{"title": "", "speech": true, "enabled": false}] # Drawn by _draw_speech and _draw_voices.
+		"danmaku": return _danmaku_rows(settings)
+		"danmaku_service": return [{"title": "", "speech": true, "enabled": false}] # Drawn by danmaku_form.
 		"builds": return _build_rows()
 		"credits", "licenses": return _license_rows(page)
 	return []
+
+## The same choices as the player's danmaku panel, for the next film as well as the one that is open.
+func _danmaku_rows(settings: Dictionary) -> Array[Dictionary]:
+	if not settings.has("danmaku_enabled"): return []
+	var switch: Array = [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]
+	var host := str(settings.danmaku_api_host)
+	var entries: Array[Dictionary] = [_section_row("Danmaku API")]
+	var service := _page_link("danmaku_service", host if not host.is_empty() else I18n.t("Not set"))
+	service.title = I18n.t("API address"); service.under = "Supports LogVar danmaku API servers"
+	entries.append(service)
+	var auto := _choice_row("Auto-load API danmaku", "danmaku_api_auto", bool(settings.danmaku_api_auto), switch.duplicate(true))
+	auto.enabled = not host.is_empty(); auto.info = "Finds a film's danmaku by its title and episode when it starts playing"
+	entries.append(auto)
+	entries.append(_section_row("Display"))
+	entries.append(_choice_row("Danmaku", "danmaku_enabled", bool(settings.danmaku_enabled), switch.duplicate(true)))
+	entries.append(_choice_row("Style", "danmaku_mode", int(settings.danmaku_mode), [{"value": 0, "label": "360° surround"}, {"value": 1, "label": "Vertical rain"}]))
+	entries.append(_choice_row("Danmaku density", "danmaku_density", int(settings.danmaku_density),
+		[{"value": 0, "label": "Low"}, {"value": 1, "label": "Medium"}, {"value": 2, "label": "High"}]))
+	entries.append(_choice_row("Allow covering the picture", "danmaku_cover_screen", bool(settings.danmaku_cover_screen), switch.duplicate(true)))
+	# Where they go beside the picture only matters while they may not cover it.
+	if not settings.danmaku_cover_screen and int(settings.danmaku_mode) == 0:
+		entries.append(_choice_row("Placement", "danmaku_ring_position", str(settings.danmaku_ring_position), [{"value": "around", "label": "Around the picture"},
+			{"value": "both", "label": "Above and below"}, {"value": "above", "label": "Above only"}, {"value": "below", "label": "Below only"}]))
+		entries.back().dropdown = true
+	elif not settings.danmaku_cover_screen:
+		entries.append(_choice_row("Only outside the picture", "danmaku_outside_only", bool(settings.danmaku_outside_only), switch.duplicate(true)))
+	entries.append({"title": I18n.t("Transparency"), "key": "danmaku_transparency", "value": float(settings.danmaku_transparency),
+		"slider": true, "span": Vector3(0, 90, 5), "unit": "%", "decimals": 0, "reset_value": 0.0})
+	return entries
 
 func _privacy_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = [_section_row("Playback records")]

@@ -2,6 +2,189 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.15",
+      "date": "2026-12-30",
+      "title": {
+        "zh": "自动弹幕、场景补光与人像透视改进",
+        "zh_Hant": "自動彈幕、場景補光與人像透視改善",
+        "en": "Automatic danmaku, scene lighting and improved AI passthrough",
+        "ja": "弾幕の自動読み込み、シーン照明とAIパススルーの改善",
+        "es": "Danmaku automático, iluminación de escenas y mejoras del passthrough con IA",
+        "ko": "자동 탄막, 장면 조명 및 AI 패스스루 개선",
+        "de": "Automatische Danmaku, Szenenbeleuchtung und besseres KI-Passthrough"
+      },
+      "items": [
+        {
+          "id": "danmaku-api",
+          "text": {
+            "zh": "新增 LogVar 弹幕 API 支持。在「设置 → 视频 → 弹幕」粘贴完整服务地址，测试通过并首次保存后开启自动加载，支持本地、SMB、DLNA、网盘和媒体服务器影片。",
+            "zh_Hant": "新增 LogVar 彈幕 API 支援。在「設定 → 影片 → 彈幕」貼上完整服務位址，測試通過並首次儲存後即開啟自動載入，支援本機、SMB、DLNA、雲端硬碟及媒體伺服器影片。",
+            "en": "Paste your full LogVar server address under Settings → Video → Danmaku. After a successful connection test, the first save enables automatic loading of scrolling comments for local, SMB, DLNA, cloud drive and media server videos.",
+            "ja": "設定 → 動画 → 弾幕でLogVarのサーバーアドレス全体を貼り付けてください。接続テストに成功して初めて保存すると、端末内、SMB、DLNA、クラウド、メディアサーバーの動画で弾幕の自動読み込みが有効になります。",
+            "es": "Pega la dirección completa de tu servidor LogVar en Ajustes → Video → Danmaku. Tras probar la conexión y guardar por primera vez, se activa la carga automática de comentarios flotantes en videos locales, SMB, DLNA, unidades en la nube y servidores multimedia.",
+            "ko": "설정 → 동영상 → 탄막 댓글에 LogVar 서버 주소 전체를 붙여 넣으세요. 연결 테스트를 통과하고 처음 저장하면 로컬, SMB, DLNA, 클라우드 드라이브 및 미디어 서버 영상에서 탄막 자동 로드가 켜집니다.",
+            "de": "Füge unter Einstellungen → Video → Danmaku die vollständige LogVar-Serveradresse ein. Nach erfolgreichem Verbindungstest aktiviert das erste Speichern das automatische Laden von Laufkommentaren für lokale Videos, SMB, DLNA, Cloud-Laufwerke und Medienserver."
+          }
+        },
+        {
+          "id": "danmaku-series",
+          "text": {
+            "zh": "手动选集后，同一部剧会沿用所选平台匹配后续集数。匹配不确定时会请你确认。115 隐藏文件和上锁收藏的片名不会自动发送给弹幕服务。",
+            "zh_Hant": "手動選集後，同一部劇會沿用所選平台配對後續集數。配對不確定時會請你確認。115 隱藏檔案和已上鎖收藏的片名不會自動傳送至彈幕服務。",
+            "en": "Pick an episode manually and the player uses the same provider for later episodes of that series. It asks you to confirm uncertain matches. Titles of hidden 115 files and locked favorites are never sent automatically to the danmaku service.",
+            "ja": "手動で話数を選ぶと、同じシリーズの続きも同じ配信元で照合します。候補が曖昧な場合は確認を求めます。115の非表示ファイルやロックしたお気に入りのタイトルは弾幕サービスへ自動送信しません。",
+            "es": "Al elegir un episodio manualmente, se usa el mismo proveedor para los siguientes. Si hay dudas, se pide confirmación. Los títulos de archivos ocultos de 115 y favoritos bloqueados no se envían automáticamente al servicio de danmaku.",
+            "ko": "회차를 직접 선택하면 같은 시리즈의 다음 회차도 같은 제공처에서 찾습니다. 일치 여부가 불확실하면 확인을 요청합니다. 115 숨김 파일과 잠긴 즐겨찾기의 제목은 탄막 서비스로 자동 전송하지 않습니다.",
+            "de": "Wählst du eine Folge manuell aus, nutzt der Player denselben Anbieter für weitere Folgen der Serie. Bei unklaren Treffern fragt er nach. Titel versteckter Dateien auf 115 und gesperrter Favoriten werden nicht automatisch an den Danmaku-Dienst gesendet."
+          }
+        },
+        {
+          "id": "episode-numbers",
+          "text": {
+            "zh": "Emby、Jellyfin、飞牛和 Plex 的首页、剧集列表、详情页及播放栏会显示季数和集数，特别篇也有标记。",
+            "zh_Hant": "Emby、Jellyfin、飛牛和 Plex 的首頁、劇集清單、詳細資料頁及播放列會顯示季數和集數，特別篇也有標記。",
+            "en": "Emby, Jellyfin, FN Media and Plex now show season and episode numbers on the home screen, in episode lists, on detail pages and in playback controls. Specials are labeled too.",
+            "ja": "Emby、Jellyfin、飛牛メディア、Plexのホーム、エピソード一覧、詳細画面、再生バーにシーズンと話数を表示し、特別編も区別します。",
+            "es": "Emby, Jellyfin, FN Media y Plex muestran la temporada y el episodio en el inicio, las listas, las fichas y los controles de reproducción. También se identifican los especiales.",
+            "ko": "Emby, Jellyfin, FN Media, Plex의 홈, 회차 목록, 상세 페이지와 재생 막대에 시즌과 회차를 표시합니다. 특별편도 구분합니다.",
+            "de": "Bei Emby, Jellyfin, FN Media und Plex siehst du Staffel und Folge auf der Startseite, in Folgenlisten, auf Detailseiten und in der Wiedergabeleiste. Specials sind ebenfalls gekennzeichnet."
+          }
+        },
+        {
+          "id": "film-open-reasons",
+          "text": {
+            "zh": "影片打不开时会说明更具体的原因，例如文件没有下载完整、是改了名的压缩包，或 .iso 不是光盘镜像。扩展名为 .iso 的普通影片可以直接播放。",
+            "zh_Hant": "影片無法開啟時會說明更具體的原因，例如檔案沒有下載完整、是改了名的壓縮檔，或 .iso 不是光碟映像檔。副檔名為 .iso 的一般影片可以直接播放。",
+            "en": "When a video will not open, the player now says more clearly why: the download is incomplete, the file is a renamed archive, or the .iso is not a disc image. Ordinary videos named .iso now play.",
+            "ja": "動画を開けないとき、理由をより具体的に表示します。ダウンロードが不完全、名前を変えた圧縮ファイル、ディスクイメージではない .iso などです。拡張子が .iso の普通の動画も再生できます。",
+            "es": "Cuando un video no se abre, el reproductor explica mejor el motivo: la descarga está incompleta, es un archivo comprimido con otro nombre o el .iso no es una imagen de disco. Los videos normales con extensión .iso ya se reproducen.",
+            "ko": "동영상이 열리지 않을 때 이유를 더 구체적으로 알려 줍니다. 다운로드가 불완전하거나, 이름을 바꾼 압축 파일이거나, .iso가 디스크 이미지가 아닌 경우 등입니다. 확장자가 .iso인 일반 동영상도 재생됩니다.",
+            "de": "Lässt sich ein Video nicht öffnen, nennt der Player den Grund genauer: Der Download ist unvollständig, es ist ein umbenanntes Archiv oder die .iso-Datei ist kein Disc-Abbild. Normale Videos mit der Endung .iso werden jetzt abgespielt."
+          }
+        },
+        {
+          "id": "xunlei-code-keyboard",
+          "text": {
+            "zh": "修复登录迅雷云盘时，点验证码输入框不弹出键盘的问题。",
+            "zh_Hant": "修正登入迅雷雲盤時，點選驗證碼輸入框沒有出現鍵盤的問題。",
+            "en": "Fixed the keyboard not appearing for the verification code when signing in to Thunder Cloud Drive.",
+            "ja": "迅雷クラウドドライブへのログイン時に、認証コードの入力欄を選んでもキーボードが表示されない問題を修正しました。",
+            "es": "Se corrigió que el teclado no apareciera al introducir el código de verificación para iniciar sesión en Thunder Cloud Drive.",
+            "ko": "Thunder Cloud Drive 로그인 시 인증 코드 입력란을 눌러도 키보드가 나타나지 않던 문제를 수정했습니다.",
+            "de": "Behoben: Beim Anmelden bei Thunder Cloud Drive erschien für den Bestätigungscode keine Tastatur."
+          }
+        },
+        {
+          "id": "comic-library",
+          "text": {
+            "zh": "本地媒体库的平铺和媒体服务器两种视图都能在「书籍」中找到 CBZ、CBR 漫画。修复筛选书籍后无法浏览漫画内页的问题。",
+            "zh_Hant": "本機媒體庫的平鋪與媒體伺服器兩種檢視都能在「書籍」中找到 CBZ、CBR 漫畫。修正篩選書籍後無法瀏覽漫畫內頁的問題。",
+            "en": "Find CBZ and CBR comics under Books in both local library views. Filtering by Books no longer hides the pages inside a comic.",
+            "ja": "ローカルライブラリのどちらの表示でも「書籍」にCBZ・CBR漫画が並びます。書籍で絞り込むと漫画のページが見られなくなる問題を修正しました。",
+            "es": "Los cómics CBZ y CBR aparecen en Libros en ambas vistas de la biblioteca local. Filtrar por libros ya no oculta las páginas del cómic.",
+            "ko": "로컬 라이브러리의 두 보기 모두에서 책 항목에 CBZ와 CBR 만화가 표시됩니다. 책으로 필터링하면 만화 페이지가 보이지 않던 문제를 수정했습니다.",
+            "de": "CBZ- und CBR-Comics findest du in beiden Ansichten der lokalen Bibliothek unter „Bücher“. Der Bücherfilter blendet die Comicseiten nicht mehr aus."
+          }
+        },
+        {
+          "id": "comic-covers",
+          "text": {
+            "zh": "本地媒体库的媒体服务器视图可显示 CBZ、CBR 封面，优先用同目录或上一级的 cover 图片，否则取第一页。加密或固实压缩的 RAR 暂无封面。",
+            "zh_Hant": "本機媒體庫的媒體伺服器檢視可顯示 CBZ、CBR 封面，優先用同資料夾或上一層的 cover 圖片，否則取第一頁。加密或固實壓縮的 RAR 暫無封面。",
+            "en": "The local library’s media server view shows CBZ and CBR covers using an image named “cover” in the same or parent folder, or the first page. Encrypted and solid RAR archives have no preview.",
+            "ja": "ローカルライブラリのメディアサーバー表示では、CBZ・CBRの表紙に同じフォルダーか親フォルダーの「cover」画像、なければ最初のページを使います。暗号化・ソリッド圧縮されたRARは対象外です。",
+            "es": "La vista de servidor multimedia de la biblioteca local muestra portadas CBZ y CBR con la imagen «cover» de la misma carpeta o la superior, o la primera página. Los RAR cifrados o sólidos no tienen vista previa.",
+            "ko": "로컬 라이브러리의 미디어 서버 보기에서 CBZ와 CBR 표지로 같은 폴더나 상위 폴더의 ‘cover’ 이미지 또는 첫 페이지를 사용합니다. 암호화 또는 솔리드 압축된 RAR은 제외됩니다.",
+            "de": "Die Medienserveransicht der lokalen Bibliothek nutzt für CBZ und CBR das Bild „cover“ im selben oder übergeordneten Ordner, sonst die erste Seite. Verschlüsselte und solid komprimierte RAR-Dateien haben keine Vorschau."
+          }
+        },
+        {
+          "id": "terrace-scenery",
+          "text": {
+            "zh": "圣托里尼露台支持银幕羽化和氛围光，泳池可倒映正在播放的影片。改善海浪和地平线闪烁，重做渡轮、屋顶旗帜和侧后方街景，补上船只倒影。",
+            "zh_Hant": "聖托里尼露台支援銀幕羽化和氛圍光，泳池可映出正在播放的影片。改善海浪和地平線閃爍，重製渡輪、屋頂旗幟和側後方街景，補上船隻倒影。",
+            "en": "Santorini Terrace now offers soft screen edges and ambient lighting. The pool reflects your movie. Enjoy more natural waves, less shimmer on the horizon, boat reflections and updated ferries, rooftop flags and side streets.",
+            "ja": "サントリーニ島のテラスでスクリーンの縁をぼかしたり、間接光を使ったりできます。プールに上映中の映像が映り込みます。波と水平線のちらつきを改善し、船の反射を追加。フェリー、屋上の旗、横や後ろの街並みも一新しました。",
+            "es": "La terraza en Santorini admite bordes suaves y luz ambiental. La piscina refleja la película. Mejoramos las olas, redujimos el parpadeo del horizonte, añadimos reflejos de barcos y renovamos los ferris, las banderas y las calles laterales.",
+            "ko": "산토리니 테라스에서 화면 가장자리를 부드럽게 하고 주변 조명을 켤 수 있습니다. 수영장에는 재생 중인 영상이 비칩니다. 파도와 수평선 깜박임을 개선하고 배의 반사를 추가했으며 여객선, 옥상 깃발과 주변 거리를 새롭게 꾸몄습니다.",
+            "de": "Auf der Terrasse auf Santorin gibt es weiche Leinwandränder und Umgebungslicht. Der Film spiegelt sich im Pool. Die Wellen wirken natürlicher, der Horizont flimmert weniger und Boote spiegeln sich im Meer. Fähren, Dachflaggen und Seitenstraßen wurden überarbeitet."
+          }
+        },
+        {
+          "id": "scene-fill-light-memory",
+          "text": {
+            "zh": "导入的每个场景都会记住你选择的补光类型（日光、月光或暖光）和亮度。再次进入时自动沿用。",
+            "zh_Hant": "每個匯入的場景都會記住你選擇的補光類型（日光、月光或暖光）和亮度。再次進入時會自動套用。",
+            "en": "Each imported scene remembers your choice of sunlight, moonlight or warm light and the brightness you set. These settings are applied automatically when you return.",
+            "ja": "インポートしたシーンごとに、選んだ補助光（日光、月光、暖色光）と明るさを保存し、次回そのシーンを開くと自動で適用します。",
+            "es": "Cada escena importada recuerda el tipo de luz que elegiste (luz solar, luz lunar o luz cálida) y el brillo. Estos ajustes se aplican automáticamente cuando vuelves a la escena.",
+            "ko": "가져온 장면마다 선택한 보조 조명(햇빛, 달빛 또는 따뜻한 빛)과 밝기를 저장합니다. 장면을 다시 열면 이 설정이 자동으로 적용됩니다.",
+            "de": "Jede importierte Szene speichert die gewählte Lichtart (Sonnenlicht, Mondlicht oder warmes Licht) und die Helligkeit. Beim nächsten Öffnen der Szene werden diese Einstellungen automatisch angewendet."
+          }
+        },
+        {
+          "id": "scene-light-direction",
+          "text": {
+            "zh": "补光方向可选自动、前、后、左、右，按场景记忆。调整后会根据墙壁和开口重新计算光照，减少重叠表面的闪烁。",
+            "zh_Hant": "補光方向可選自動、前、後、左、右，依場景記憶。調整後會依牆壁與開口重新計算光照，減少重疊表面的閃爍。",
+            "en": "Each scene remembers the fill light direction. Choose Auto, Front, Back, Left or Right. Lighting updates to account for walls and openings. Overlapping surfaces also flicker less.",
+            "ja": "補助光の方向は自動、前、後、左、右から選べ、シーンごとに保存されます。壁や開口部に応じて光を再計算します。重なる面のちらつきも軽減しました。",
+            "es": "Cada escena recuerda la dirección de la luz de relleno. Elige automática, frontal, trasera, izquierda o derecha. La luz se recalcula según las paredes y aberturas. También se reduce el parpadeo de superficies superpuestas.",
+            "ko": "보조 조명 방향을 자동, 앞, 뒤, 왼쪽, 오른쪽 중에서 선택하면 장면별로 저장됩니다. 벽과 개구부에 맞춰 조명을 다시 계산합니다. 겹친 표면의 깜박임도 줄였습니다.",
+            "de": "Jede Szene merkt sich die Richtung des Aufhelllichts. Wähle Automatisch, Vorne, Hinten, Links oder Rechts. Wände und Öffnungen bestimmen den Lichtverlauf. Überlappende Flächen flimmern zudem weniger."
+          }
+        },
+        {
+          "id": "scene-library-capacity",
+          "text": {
+            "zh": "导入场景库容量提升至 5000 个场景。",
+            "zh_Hant": "匯入場景庫容量提高至 5000 個場景。",
+            "en": "The library now holds up to 5000 imported scenes.",
+            "ja": "インポートしたシーンを最大5000件までライブラリに保存できます。",
+            "es": "La biblioteca admite hasta 5000 escenas importadas.",
+            "ko": "라이브러리에 가져온 장면을 최대 5000개까지 저장할 수 있습니다.",
+            "de": "Die Bibliothek fasst jetzt bis zu 5000 importierte Szenen."
+          }
+        },
+        {
+          "id": "video-depth-stability",
+          "text": {
+            "zh": "改善 Thru3D 模型实时 2D 转 3D 的深度稳定性，减少静止细节抖动。",
+            "zh_Hant": "改善 Thru3D 模型即時 2D 轉 3D 的深度穩定性，減少靜止細節抖動。",
+            "en": "Thru3D’s real-time 2D-to-3D conversion reduces depth flicker in still details.",
+            "ja": "Thru3Dのリアルタイム2Dから3Dへの変換で、静止部分の奥行きの揺れを抑えます。",
+            "es": "La conversión de 2D a 3D en tiempo real de Thru3D reduce las oscilaciones de profundidad en detalles fijos.",
+            "ko": "Thru3D 실시간 2D→3D 변환 시 정지된 부분의 깊이 떨림을 줄입니다.",
+            "de": "Die Echtzeitumwandlung von 2D in 3D mit Thru3D reduziert Tiefenschwankungen bei ruhenden Details."
+          }
+        },
+        {
+          "id": "portrait-video",
+          "text": {
+            "zh": "改进 AI 人像透视的高清抠图和竖屏人物比例，减少跳转时人物与背景短暂错位。",
+            "zh_Hant": "改善 AI 人像透視的高畫質去背與直式影片人物比例，減少跳轉時人物與背景短暫錯位。",
+            "en": "Improved high-resolution cutouts and portrait video proportions in AI passthrough. Seeking is less likely to briefly misalign people and their outlines.",
+            "ja": "AIパススルーで高解像度の切り抜きと縦動画の人物の比率を改善し、シーク時に人物と輪郭が一瞬ずれる現象を軽減しました。",
+            "es": "Mejoran el recorte de alta resolución y las proporciones en videos verticales con passthrough con IA. Al saltar en el video, la silueta se desajusta con menos frecuencia.",
+            "ko": "AI 패스스루에서 고해상도 인물 분리와 세로 영상의 인물 비율을 개선하고 탐색 시 인물과 윤곽이 잠시 어긋나는 현상을 줄였습니다.",
+            "de": "KI-Passthrough stellt Personen in hoher Auflösung genauer frei und erhält ihre Proportionen in Hochkantvideos besser. Beim Springen im Video verrutschen die Konturen seltener."
+          }
+        },
+        {
+          "id": "depth-panel-fit",
+          "text": {
+            "zh": "修复平面播放时「2D 转 3D」设置底部选项超出面板的问题。",
+            "zh_Hant": "修正平面播放時「2D 轉 3D」設定底部選項超出面板的問題。",
+            "en": "Fixed the bottom options in 2D-to-3D settings extending past the panel during flat-screen playback.",
+            "ja": "平面再生中に2Dから3Dへの変換設定の下部がパネルからはみ出す問題を修正しました。",
+            "es": "Corregimos las opciones inferiores de conversión de 2D a 3D que quedaban fuera del panel al reproducir en pantalla plana.",
+            "ko": "평면 재생 시 2D→3D 설정 아래쪽 옵션이 패널 밖으로 벗어나는 문제를 수정했습니다.",
+            "de": "Bei der Wiedergabe auf einer flachen Leinwand passen die unteren Optionen für die 2D-zu-3D-Umwandlung wieder ins Einstellungsfenster."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.14",
       "date": "2026-12-29",
       "title": {

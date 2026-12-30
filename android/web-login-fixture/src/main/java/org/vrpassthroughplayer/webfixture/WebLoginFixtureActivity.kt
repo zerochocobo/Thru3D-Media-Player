@@ -38,9 +38,11 @@ class WebLoginFixtureActivity : Activity() {
     private val checks = JSONObject()
     private var started = false
     private var fixed = true
+    private var mobile = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        mobile = intent.getBooleanExtra("mobile", false)
         fixed = !intent.getBooleanExtra("legacy", false)
         val density = intent.getIntExtra("density", 480).coerceIn(160, 640)
         val fontScale = intent.getFloatExtra("font_scale", 1.8f).coerceIn(1f, 2f)
@@ -52,8 +54,8 @@ class WebLoginFixtureActivity : Activity() {
                 orientation = if (portrait) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE
             })
         }
-        val context = if (fixed) WebLoginViewport.context(host) else host
-        geometry = WebLoginViewport.Geometry(this)
+        val context = if (fixed) WebLoginViewport.context(host, mobile) else host
+        geometry = WebLoginViewport.Geometry(this, mobile)
         web = FixtureView(context, window)
         viewport = if (fixed) WebLoginViewport.container(context, geometry) else FrameLayout(context)
         viewport.addView(web, FrameLayout.LayoutParams(if (fixed) geometry.width else WebLoginViewport.WIDTH,
@@ -63,7 +65,7 @@ class WebLoginFixtureActivity : Activity() {
         setContentView(root)
         layoutViewport(600, 240)
         web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        WebLoginViewport.configure(web, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+        WebLoginViewport.configure(web, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", mobile)
         if (!fixed) { web.setInitialScale(0); web.settings.textZoom = (fontScale * 100).toInt() }
         report.put("fixed", fixed).put("host_density", density).put("host_font_scale", fontScale).put("host_portrait", portrait)
             .put("render_density", context.resources.configuration.densityDpi).put("display_density", geometry.density)
@@ -74,7 +76,8 @@ class WebLoginFixtureActivity : Activity() {
                 handler.postDelayed({ inspect("initial") { testInput() } }, 500)
             }
         }
-        web.loadDataWithBaseURL(null, assets.open("login.html").bufferedReader().use { it.readText() }, "text/html", "UTF-8", null)
+        val html = assets.open("login.html").bufferedReader().use { it.readText() }
+        web.loadDataWithBaseURL(null, if (mobile) html.replace("width:480px", "width:94%") else html, "text/html", "UTF-8", null)
     }
 
     private fun inspect(phase: String, next: () -> Unit) {
@@ -84,14 +87,17 @@ class WebLoginFixtureActivity : Activity() {
                 .put("container_width", viewport.width).put("container_height", viewport.height)
             report.put(phase, geometry)
             if (phase == "initial") {
-                checks.put("desktop_css_viewport", geometry.getInt("width") == 1200 && geometry.getInt("height") == 720)
+                if (mobile) {
+                    checks.put("phone_css_viewport", geometry.getInt("width") in 418..422 && geometry.getInt("height") in 558..562)
+                    checks.put("phone_scale", kotlin.math.abs(geometry.getDouble("scale") - 1.0) < 0.02)
+                } else checks.put("desktop_css_viewport", geometry.getInt("width") == 1200 && kotlin.math.abs(geometry.getInt("height") - this.geometry.cssHeight) <= 2)
                 checks.put("full_container_despite_small_host", viewport.width == this.geometry.width && viewport.height == this.geometry.height)
                 checks.put("login_controls_visible", visible(geometry, setOf("phone", "password", "login")))
             } else if (phase == "captcha") {
                 checks.put("captcha_confirm_visible", visible(geometry, setOf("code", "confirm")))
             } else if (phase == "resized") {
                 checks.put("viewport_survives_host_resize", web.width == this.geometry.width && web.height == this.geometry.height &&
-                    viewport.width == this.geometry.width && viewport.height == this.geometry.height && geometry.getInt("height") == 720)
+                    viewport.width == this.geometry.width && viewport.height == this.geometry.height && kotlin.math.abs(geometry.getInt("height") - this.geometry.cssHeight) <= 2)
                 checks.put("captcha_after_resize", visible(geometry, setOf("code", "confirm")))
             }
             var ready = false
@@ -171,7 +177,8 @@ class WebLoginFixtureActivity : Activity() {
             val point = JSONObject(org.json.JSONTokener(raw).nextValue() as String)
             val time = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, point.getDouble("x").toFloat(), point.getDouble("y").toFloat(), 0)
+                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, geometry.touchX(point.getDouble("x").toFloat()/web.width),
+                    geometry.touchY(point.getDouble("y").toFloat()/web.height), 0)
                 try { web.dispatchTouchEvent(event) } finally { event.recycle() }
             }
             handler.postDelayed(next, 150)
@@ -179,7 +186,7 @@ class WebLoginFixtureActivity : Activity() {
     }
 
     private fun snapshot(phase: String) {
-        val bitmap = Bitmap.createBitmap(1200, 720, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(geometry.cssWidth, geometry.cssHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         if (fixed) canvas.scale(1f / geometry.density, 1f / geometry.density)
         viewport.draw(canvas)

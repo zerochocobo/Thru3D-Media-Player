@@ -93,10 +93,15 @@ func _present_offer() -> void:
 			platform.dlna_receiver_reject(int(pending.token)); pending = {}
 		return
 	_presented = int(pending.token)
-	DiagnosticLog.record("cast_offer", {"token": _presented, "busy": busy(), "follow_up": from_token > 0})
+	var idle := not busy()
+	# The sender handed over an address and never pressed play: the user decides, even with nothing open.
+	var ask: bool = pending.get("ask", false)
+	pending["idle"] = idle
+	DiagnosticLog.record("cast_offer", {"token": _presented, "busy": not idle, "follow_up": from_token > 0, "ask": ask})
 	# A sender stepping through its gallery replaces the picture it put there itself.
-	if not busy() or (photo_cast and token > 0): accept()
-	elif host.photo_active: host._show_full_library()
+	if not ask and (idle or (photo_cast and token > 0)): accept()
+	elif idle and host.recent_menu.visible: pass # The open library draws the question itself.
+	elif idle or host.photo_active: host._show_full_library()
 	else: host._show_player_menu()
 
 func tick() -> void:
@@ -113,7 +118,10 @@ func tick() -> void:
 	for event in data.get("events", []):
 		if not event is Dictionary: continue
 		if event.get("action") == "request":
-			if int(event.get("token", 0)) == int(data.get("pending_token", 0)): pending = event
+			if int(event.get("token", 0)) == int(data.get("pending_token", 0)):
+				# The sender pressed play after all: no longer a question, but a request like any other.
+				if pending.get("ask", false) and not event.get("ask", false) and int(pending.get("token", 0)) == int(event.token): _presented = 0
+				pending = event
 		elif int(event.get("token", 0)) == token and token > 0:
 			var video: Node = host.video
 			if photo_cast:

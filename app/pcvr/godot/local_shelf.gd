@@ -4,6 +4,7 @@ extends RefCounted
 const Host := preload("res://pcvr/services.gd")
 const Sources := preload("res://pcvr/sources.gd")
 const Thumbnail := preload("res://pcvr/local_thumbnail.gd")
+const Volume := preload("res://pcvr/volume.gd")
 const MISSING := {"state":"error","error":"Cover unavailable"}
 var folder := "user://local-library"
 var host: Node
@@ -15,6 +16,8 @@ var failed := {}
 var making := false
 var _host: RefCounted
 var _reader: RefCounted
+var _comics: RefCounted # Reads the front pages, apart from the comic that is open.
+var _front: Thread
 var _tasks := []
 var waiting := {} # ticket -> a page that needs the folders to be read first
 var _keeper: Thread
@@ -34,7 +37,7 @@ func _call(action: String, extra := {}) -> Dictionary:
 static func kinds() -> Dictionary:
 	var files := preload("res://pcvr/files.gd")
 	var out := {}
-	for list in [files.IMAGE_EXTENSIONS,files.VIDEO_EXTENSIONS,["iso","pdf"],files.MUSIC,files.BOOK_FORMATS,files.Scenes.EXTENSIONS]:
+	for list in [files.IMAGE_EXTENSIONS,files.VIDEO_EXTENSIONS,["iso","pdf"],files.MUSIC,files.BOOK_FORMATS,files.COMIC_FORMATS,files.Scenes.EXTENSIONS]:
 		for ext in list:
 			var kind: String = files.media_kind("a."+ext)
 			if not kind.is_empty(): out[str(ext)] = kind
@@ -165,7 +168,7 @@ func _locked(action: String, extra: Dictionary) -> void:
 	_call(action,extra)
 	lock.unlock()
 
-## A film without a poster shows a picture from itself. The card asks again once it exists.
+## A film without a poster shows a picture from itself, a comic its front page. The card asks again once it exists.
 func make(frame: Dictionary) -> void:
 	frames.erase(frame.name)
 	frames[frame.name] = frame
@@ -183,9 +186,33 @@ func make(frame: Dictionary) -> void:
 		if closing: break
 		if bytes.is_empty() or not _keep(name,bytes): failed[name] = true
 		host.media_list.emit(0,JSON.stringify({"state":"local_covers","source":"medialib","server_id":"local","added":[next.id]}))
+	if _comics and not closing:
+		_comics.close()
+		_comics = null
 	making = false
 
+static func _first_page(reader: RefCounted, path: String) -> PackedByteArray:
+	var reply: Dictionary = reader.send({"op":"cover","file":path})
+	var page := Marshalls.base64_to_raw(reply.bytes) if reply.get("bytes") is String else PackedByteArray()
+	if page.is_empty(): return page
+	var made := Sources._cover(page,512,24*1024*1024)
+	if made.has("image"): return made.image.save_jpg_to_buffer(0.86)
+	return preload("res://pcvr/fetched_thumbnail.gd")._shrink(path,page).get("jpeg",PackedByteArray())
+
+func _comic(path: String) -> PackedByteArray:
+	if not _comics: _comics = Volume.new()
+	_front = Thread.new()
+	if _front.start(_first_page.bind(_comics,path),Thread.PRIORITY_LOW)!=OK:
+		_front = null
+		return PackedByteArray()
+	while not closing and _front.is_alive(): await host.get_tree().process_frame
+	if closing: return PackedByteArray() # shutdown() waits for it.
+	var picture: PackedByteArray = _front.wait_to_finish()
+	_front = null
+	return picture
+
 func _read(frame: Dictionary) -> PackedByteArray:
+	if frame.kind=="comic": return await _comic(frame.path)
 	var id: int = _reader.start(JSON.stringify({"uri":host.video_uri(frame.path),"kind":frame.kind}))
 	if id<=0: return PackedByteArray()
 	var end := Time.get_ticks_msec()+12000
@@ -208,6 +235,11 @@ func _keep(name: String, bytes: PackedByteArray) -> bool:
 func shutdown() -> void:
 	closing = true
 	if _reader: _reader.shutdown()
+	if _comics: _comics.abort()
+	if _front: _front.wait_to_finish()
+	_front = null
+	if _comics: _comics.close()
+	_comics = null
 	waiting.clear()
 	if _keeper: _keeper.wait_to_finish()
 	_keeper = null

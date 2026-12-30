@@ -9,6 +9,7 @@ const HEADER_HEIGHT := 0.40
 const POSTER := Vector2(0.26, 0.39)
 const CHIP_HEIGHT := 0.052
 const CHIP_LIMIT := 24
+const PLACE_SIZE := 19 # the show and episode above an episode's title
 
 var row_starts := {}
 
@@ -103,8 +104,12 @@ func _draw_header(top: float) -> float:
 	else: menu._icon("image", Vector3(edge_left() + POSTER.x / 2, -POSTER.y / 2, 0.008), 0.08, menu.MUTED, node)
 	var width := edge_right() - text_left()
 	var y := 0.0
+	var place := EpisodeLabel.place(detail, menu._fit_title.bind(width, PLACE_SIZE))
+	if not place.is_empty():
+		_text(node, place, Vector2(text_left(), y), PLACE_SIZE)
+		y -= _line_height(PLACE_SIZE) + 0.006
 	# Bold runs wider than the regular font the wrap measures with.
-	var title_lines: Array[String] = browser.wrapped_lines(str(detail.get("title", "")), width * 0.9, gallery.DETAIL_TITLE_SIZE)
+	var title_lines: Array[String] = browser.wrapped_lines(EpisodeLabel.own_title(detail), width * 0.9, gallery.DETAIL_TITLE_SIZE)
 	if title_lines.size() > 2: title_lines = title_lines.slice(0, 2); title_lines[1] = menu._fit_title(title_lines[1] + "…", "", width, gallery.DETAIL_TITLE_SIZE)
 	var title := _text(node, "\n".join(title_lines), Vector2(text_left(), y), gallery.DETAIL_TITLE_SIZE); title.font = menu.ui_bold_font()
 	y -= _line_height(gallery.DETAIL_TITLE_SIZE) * title_lines.size() + 0.012

@@ -20,7 +20,7 @@ android {
         versionCode 1
         versionName '0.1-test-only'
     }
-    sourceSets.main.java.srcDir layout.buildDirectory.dir('sharedViewport')
+    sourceSets.main.java.srcDir layout.buildDirectory.dir('sharedViewport').get().asFile
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

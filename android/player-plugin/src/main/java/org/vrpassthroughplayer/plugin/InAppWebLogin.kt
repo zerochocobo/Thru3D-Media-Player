@@ -25,8 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 @SuppressLint("SetJavaScriptEnabled")
 internal class InAppWebLogin(private val host: () -> Activity?, private val provider: String,
     private val connected: (String) -> Boolean, private val authorized: ((OpenListAuth.Credential) -> Boolean)? = null,
-    private val webSession: ((JSONObject) -> Boolean)? = null, sms115: Boolean = false) : AccountWebLogin {
+    private val webSession: ((JSONObject) -> Boolean)? = null, sms115: Boolean = false, private val psn: Ps5Login? = null) : AccountWebLogin {
     companion object { const val WIDTH = WebLoginViewport.WIDTH; const val HEIGHT = WebLoginViewport.HEIGHT }
+    private val mobile = psn != null
+    private val frameWidth = if (mobile) WebLoginViewport.PHONE_WIDTH else WIDTH
+    private val frameHeight = if (mobile) WebLoginViewport.PHONE_HEIGHT else HEIGHT
     private val handler = Handler(Looper.getMainLooper())
     private val capturing = AtomicBoolean()
     private val finished = AtomicBoolean()
@@ -44,7 +47,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     private var downAt = 0L
     @Volatile private var touchActive = false
     @Volatile private var scrollY = 0
-    @Volatile private var scrollRange = HEIGHT
+    @Volatile private var scrollRange = frameHeight
     @Volatile private var debugInputs = JSONObject()
     @Volatile private var inputAccepted = false
     private var debugFixture = false
@@ -55,7 +58,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     private val recoveringOAuth = AtomicBoolean()
     private var oauthSession = if (oauth) OpenListOAuthSession(provider) else null
     private val drive = if (CloudDrive.isWebSession(provider)) CloudWebSession(provider) else null
-    private val start = drive?.start ?: if (oauth) OpenListAuth.requestUrl(provider) else if (sms115 && provider == CloudDrive.CLIENT115)
+    private val start = psn?.start ?: drive?.start ?: if (oauth) OpenListAuth.requestUrl(provider) else if (sms115 && provider == CloudDrive.CLIENT115)
         "https://aq.115.com/index/login" else if (CloudDrive.cookie115(provider)) "https://115.com/" else "https://pan.baidu.com/disk/main"
 
     private inner class LoginView(context: Context, window: android.view.Window) : RayKeyboardWebView(context, window) {
@@ -80,7 +83,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     }
 
     override fun snapshot() = JSONObject().put("status", status).put("editing", editing && !touchActive).put("progress", progress)
-        .put("width", WIDTH).put("height", HEIGHT).put("scroll_y", scrollY).put("scroll_range", scrollRange)
+        .put("width", frameWidth).put("height", frameHeight).put("scroll_y", scrollY).put("scroll_range", scrollRange)
         .put("failed", web == null && status != "Loading…")
         .apply { if (drive != null) put("desktop_only", true) }
         .apply { if (BuildConfig.DEBUG) put("debug_inputs", debugInputs).put("input_accepted", inputAccepted).put("oauth_probe", debugOAuthProbe).put("oauth_flow", oauthSession?.summary()) }
@@ -89,9 +92,9 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
         if (closed || web != null) return@post
         try {
             val activity = host() ?: error("Activity unavailable")
-            val layout = WebLoginViewport.Geometry(activity)
+            val layout = WebLoginViewport.Geometry(activity, mobile)
             geometry = layout
-            val webContext = WebLoginViewport.context(activity)
+            val webContext = WebLoginViewport.context(activity, mobile)
             val view = LoginView(webContext, activity.window)
             web = view
             view.isSaveEnabled = false
@@ -110,7 +113,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
             container.measure(android.view.View.MeasureSpec.makeMeasureSpec(layout.width, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(layout.height, android.view.View.MeasureSpec.EXACTLY))
             container.layout(0, 0, layout.width, layout.height)
-            WebLoginViewport.configure(view, CloudHttp.UA)
+            WebLoginViewport.configure(view, CloudHttp.UA, mobile)
             WebView.setWebContentsDebuggingEnabled(false)
             view.webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, value: Int) { progress = value }
@@ -127,6 +130,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url.toString()
+                    if (psn != null) return interceptPsn(url, request.isForMainFrame)
                     if (!CloudWebNavigation.allowed(url, provider, request.isForMainFrame)) {
                         if (BuildConfig.DEBUG) debugOAuthProbe = JSONObject().put("stage", "blocked_navigation")
                             .put("main_frame", request.isForMainFrame).put("host", runCatching { java.net.URI(url).host }.getOrNull())
@@ -170,6 +174,10 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                     if (oauth) consumeOAuth(url)
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    if (mobile && url != "about:blank") {
+                        if (interceptPsn(url, true)) { view.stopLoading(); return }
+                        tracePsn("page_start")
+                    }
                     if (oauthRejected) { view.stopLoading(); return }
                     if (drive != null) {
                         drive.navigation(url)
@@ -197,6 +205,10 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                     if (oauth) consumeOAuth(url)
                 }
                 override fun onPageFinished(view: WebView, url: String) {
+                    if (mobile && url != "about:blank") {
+                        if (finished.get() || interceptPsn(url, true)) return
+                        tracePsn("page_ready")
+                    }
                     if (oauthRejected) return
                     if (BuildConfig.DEBUG && url != "about:blank" && debugOAuthProbe.optString("stage") !in
                         setOf("callback_rejected", "callback_start_rejected", "result_rejected")) debugOAuthProbe = JSONObject().put("stage", "page")
@@ -208,11 +220,24 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                     }
                     checkSession()
                 }
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (!mobile || finished.get()) return
+                    if (request.isForMainFrame) {
+                        psnFailure("http", response.statusCode)
+                    } else if (request.url.host == "my.account.sony.com") {
+                        tracePsn("resource_http", response.statusCode)
+                    }
+                }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (mobile && request.isForMainFrame && !finished.get()) {
+                        psnFailure("network", error.errorCode)
+                        return
+                    }
                     if (request.isForMainFrame) status = "Page unavailable. Try reloading."
                 }
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
                     handler.cancel(); status = "Page unavailable. Try reloading."
+                    if (mobile) psnFailure("ssl", error.primaryError)
                 }
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     detach(); status = "Web sign-in is unavailable on this device."; return true
@@ -237,13 +262,15 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
             try {
                 val view = web
                 if (!closed && !paused && view != null) {
-                    if (bitmap == null) bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+                    if (bitmap == null) bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
                     checkSession()
                     if (oauth && OpenListAuth.atTool(view.url.orEmpty())) return@post
                     val canvas = Canvas(bitmap!!); canvas.drawColor(android.graphics.Color.WHITE)
-                    val scale = geometry?.density ?: 1f
-                    canvas.save(); canvas.scale(1f / scale, 1f / scale)
-                    viewport?.draw(canvas); canvas.restore()
+                    val container = viewport ?: return@post
+                    if (container.width <= 0 || container.height <= 0) return@post
+                    canvas.save()
+                    canvas.scale(frameWidth.toFloat() / container.width, frameHeight.toFloat() / container.height)
+                    container.draw(canvas); canvas.restore()
                     val bytes = ByteArrayOutputStream()
                     bitmap!!.compress(Bitmap.CompressFormat.JPEG, 88, bytes)
                     frameBytes = bytes.toByteArray()
@@ -256,7 +283,34 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
         return if (closed || paused) ByteArray(0) else frameBytes
     }
 
+    private fun tracePsn(stage: String, code: Int = 0) {
+        // Never log provider URLs, cookies, user input or Chromium console messages.
+        if (BuildConfig.DEBUG) android.util.Log.i("Ps5Web", "stage=$stage code=$code")
+    }
+
+    private fun psnFailure(stage: String, code: Int) {
+        tracePsn(stage, code)
+        finished.set(true)
+        editing = false
+        editor = null
+        status = "Page unavailable. Try reloading."
+    }
+
+    private fun interceptPsn(url: String, main: Boolean): Boolean {
+        if (closed || finished.get()) return true
+        val blocked = psn!!.intercept(url, main)
+        if (blocked && main) {
+            finished.set(true)
+            status = "Connecting…"
+            if (url.startsWith("https://remoteplay.dl.playstation.net/remoteplay/redirect"))
+                tracePsn("redirect")
+            else psnFailure("navigation_blocked", 0)
+        }
+        return blocked
+    }
+
     private fun checkSession() {
+        if (psn != null) return
         if (closed || !clientCookiesReady || drive != null || finished.get() || debugFixture) return
         if (oauth) {
             web?.let { view -> if (!consumeOAuth(view.url.orEmpty())) recoverOAuth(view) }; return
@@ -368,11 +422,15 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
             if (view == null) return@post
             when (action) {
                 "down", "move", "up", "cancel" -> {
-                    if (action == "down") { downAt = SystemClock.uptimeMillis(); touchActive = true }
+                    if (action == "down") {
+                        downAt = SystemClock.uptimeMillis()
+                        touchActive = true
+                        if (mobile) view.requestFocus()
+                    }
                     val code = when (action) { "down" -> MotionEvent.ACTION_DOWN; "move" -> MotionEvent.ACTION_MOVE; "up" -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_CANCEL }
                     val event = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), code,
-                        x.coerceIn(0f, 1f) * view.width, y.coerceIn(0f, 1f) * view.height, 0)
-                    try { view.dispatchTouchEvent(event) } finally { event.recycle() }
+                        geometry!!.touchX(x), geometry!!.touchY(y), 0)
+                    try { if (mobile) viewport?.dispatchTouchEvent(event) else view.dispatchTouchEvent(event) } finally { event.recycle() }
                     if (action in setOf("up", "cancel")) touchActive = false
                     if (action == "up") handler.postDelayed({
                         if (!closed && web === view && !touchActive) view.captureEditor()
@@ -392,7 +450,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 "enter" -> { editor?.performEditorAction(EditorInfo.IME_ACTION_GO); editing = false; editor = null; view.clearFocus() }
                 "keyboard_close" -> { editing = false; editor = null; view.clearFocus() }
                 "back" -> if (view.canGoBack()) view.goBack()
-                "reload" -> { oauthRejected = false; debugOAuthProbe = JSONObject(); finished.set(false); if (oauth) { oauthSession = OpenListOAuthSession(provider); view.loadUrl(start) } else view.reload() }
+                "reload" -> { oauthRejected = false; debugOAuthProbe = JSONObject(); finished.set(false); if (psn != null) view.loadUrl(start) else if (oauth) { oauthSession = OpenListOAuthSession(provider); view.loadUrl(start) } else view.reload() }
                 "finish" -> {
                     if (drive == null) { finished.set(false); checkSession() }
                     else if (!debugFixture) {
@@ -402,7 +460,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                         else if (webSession?.invoke(candidate) == true) status = ""
                     }
                 }
-                "debug_inspect" -> if (BuildConfig.DEBUG) inspectInputs(view)
+                "debug_inspect" -> if (psn == null && BuildConfig.DEBUG) inspectInputs(view)
                 "debug_fixture" -> if (BuildConfig.DEBUG) {
                     debugFixture = true
                     view.loadDataWithBaseURL("https://example.invalid/", """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:28px sans-serif;background:#d9e7ed;padding:30px}input{display:block;width:70%;font:28px sans-serif;margin:40px;padding:20px}section{height:1600px;background:linear-gradient(#b1dfdf,#548ba0)}</style><h1>Web input and scroll fixture</h1><input type="tel" placeholder="Phone"><input type="password" placeholder="Password"><section></section>""", "text/html", "UTF-8", null)
@@ -426,7 +484,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
         val view = web ?: return
         val layout = geometry ?: return
         scrollY = layout.logical(view.scrollY)
-        scrollRange = layout.logical(view.documentHeight()).coerceAtLeast(HEIGHT)
+        scrollRange = layout.logical(view.documentHeight()).coerceAtLeast(frameHeight)
     }
     /** Debug-only geometry/types, never reads input values, page HTML, cookies or storage. */
     private fun inspectInputs(view: LoginView) {

@@ -308,6 +308,7 @@ internal class MpvVideoBridge(
             narration?.close(); narration = null
             subtitleText.close()
             danmaku = emptyMap()
+            MediaRadio.shared(context())?.reading(this, false)
             networkLease?.let(releaseNetwork); networkLease = null
             discImageLease?.let(releaseNetwork); discImageLease = null
             playbackLayout = null
@@ -739,8 +740,11 @@ internal class MpvVideoBridge(
                 // Keep Host.uri (history, modes and companions) on the shortcut, resolving only the input.
                 dolbyMultiview // once, on this worker: the native source reads the answer
                 val mirror = uri.startsWith("airplayvideo://")
+                if (Uri.parse(uri).scheme in NETWORK_SCHEMES) MediaRadio.shared(context())?.reading(host, true)
                 val resolved = if (mirror) uri else preparedView?.url ?: resolveNetwork(uri, host.sourceCancellation)
                 val source = Uri.parse(resolved)
+                // A local .strm file names an address elsewhere; the relay's own address is no sign of that.
+                if (source.scheme in setOf("http", "https") && source.host != "127.0.0.1") MediaRadio.shared(context())?.reading(host, true)
                 host.remote = host.remote || source.scheme in setOf("http", "https", "smb", "cloud", "medialib")
                 host.loadingPhase = "reading"
                 if (resolved != uri || source.scheme in setOf("medialib", "cloud", "smb")) host.networkLease = resolved
@@ -812,8 +816,8 @@ internal class MpvVideoBridge(
                             if (DiscPreflightRetry.repeatingVolume(failure.message.orEmpty())) throw PlaybackFailureException(
                                 PlaybackFailure("disc_image_incomplete", "parsing", failure.message.orEmpty()), failure)
                             // Unreadable volume: say what the input actually held (format markers only).
-                            val check = DiscVolumeCheck.inspect(input)
-                            android.util.Log.w("QuestMpvIso", check)
+                            val (check, contents) = DiscVolumeCheck.examine(input)
+                            android.util.Log.w("QuestMpvIso", "$check contents=${contents.name.lowercase()}")
                             val navigation = if (DiscNavigationCheck.applies(failure.message.orEmpty()))
                                 DiscNavigationCheck.inspect(input) else null
                             if (navigation != null) android.util.Log.w("QuestMpvIso", navigation.line)
@@ -823,18 +827,29 @@ internal class MpvVideoBridge(
                             // An image whose end was never written has no titles to open; name it. The film itself may still play (below).
                             if (navigation?.incomplete == true) throw PlaybackFailureException(
                                 PlaybackFailure("disc_image_incomplete", "parsing", detail), failure)
-                            throw IllegalStateException(detail, failure)
+                            when (contents) {
+                                DiscVolumeCheck.Contents.FILM -> throw PlaybackFailureException(PlaybackFailure(FILM_NAMED_ISO, "parsing", detail), failure)
+                                DiscVolumeCheck.Contents.NOT_A_DISC -> throw PlaybackFailureException(PlaybackFailure("not_a_disc", "parsing", detail), failure)
+                                DiscVolumeCheck.Contents.BLANK -> throw PlaybackFailureException(PlaybackFailure("media_blank", "parsing", detail), failure)
+                                DiscVolumeCheck.Contents.UNKNOWN -> throw IllegalStateException(detail, failure)
+                            }
                         }
                     } } catch (failure: PlaybackFailureException) {
-                        if (failure.failure.reason != "disc_image_incomplete" || host.closing || stopped ||
-                            DiscPreflightRetry.repeatingVolume(failure.failure.detail)) throw failure
-                        // No menu, titles or chapters, and the end may be missing, but the film is there to watch.
-                        val plan = DiscStreamRecovery.inspect(path) ?: throw failure
-                        val stream = recoveredDisc(path, plan) ?: throw failure
-                        synchronized(host) { host.discImageLease = host.networkLease ?: host.discImageLease; host.networkLease = stream }
-                        android.util.Log.i("QuestMpvIso", "Disc navigation blank; playing the main clip: " +
-                            "${if (plan.views != null) "two views" else "one view"}, ${plan.base.size} extents, ${plan.size} bytes")
-                        path = stream; iso = false
+                        if (failure.failure.reason == FILM_NAMED_ISO && !host.closing && !stopped) {
+                            android.util.Log.i("QuestMpvIso", "An ordinary film named as a disc image; playing it as a film")
+                            finishIsoPreflight(path)
+                            iso = false
+                        } else {
+                            if (failure.failure.reason != "disc_image_incomplete" || host.closing || stopped ||
+                                DiscPreflightRetry.repeatingVolume(failure.failure.detail)) throw failure
+                            // No menu, titles or chapters, and the end may be missing, but the film is there to watch.
+                            val plan = DiscStreamRecovery.inspect(path) ?: throw failure
+                            val stream = recoveredDisc(path, plan) ?: throw failure
+                            synchronized(host) { host.discImageLease = host.networkLease ?: host.discImageLease; host.networkLease = stream }
+                            android.util.Log.i("QuestMpvIso", "Disc navigation blank; playing the main clip: " +
+                                "${if (plan.views != null) "two views" else "one view"}, ${plan.base.size} extents, ${plan.size} bytes")
+                            path = stream; iso = false
+                        }
                         null
                     }
                     // A failed/cancelled reader may still be unwinding network
@@ -1974,7 +1989,7 @@ internal class MpvVideoBridge(
                         // trigger MPV's output-initialization watchdog.
                         session.host.listeningOutputReady = true
                         discoverCloudCompanions(session.host)
-                    }
+                    } else session.host.networkLease?.let(networkProgress)?.let { MpvSourceNative.setReceived(session.host.handle, it.bytes) }
                     if (session.host.subtitleMemoryId.isNotEmpty()) status.put("subtitle_memory_id", session.host.subtitleMemoryId)
                     if (session.host.danmaku.isNotEmpty()) status.put("sidecar_danmaku", true)
                     subtitleFileResult(session, details)
@@ -3096,6 +3111,9 @@ internal class MpvVideoBridge(
         private const val SCOUT_BUFFERS = 4
         /** How long a failure waits for the MP4 box walk before it is reported without one. */
         private const val BOX_CHECK_WAIT_NS = 4_000_000_000L
+        private const val FILM_NAMED_ISO = "film_named_iso" // never reaches the player: such a file plays as a film
+        /** Films whose bytes come over the network; see [MediaRadio]. */
+        private val NETWORK_SCHEMES = setOf("http", "https", "smb", "cloud", "medialib", "dlna", "webvideo")
         private const val NATIVE_SOURCE_SLOTS = 2 // registry limit in native/mpv/mpv_source.cpp
         private const val AWAIT_QUEUED = -1L
         private const val QUEUED_SUBTITLE_WAIT_MS = 10_000L

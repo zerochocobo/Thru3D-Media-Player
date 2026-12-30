@@ -144,6 +144,9 @@ static func text_width(text: String, logical_size: int) -> float:
 var _buttons: Array[Dictionary] = []
 var _labels: Array[Label3D] = []
 var _hover: Dictionary = {}
+## Keep hit testing, holds and tips immediate. Only the paint pass waits for a steady gaze.
+const EYE_HIGHLIGHT_MS := 80
+var _eye_highlight_due := {}
 ## Hands whose ray comes from the head (external keyboard/gamepad): no beam, only the dot,
 ## which stays at the menu's depth as the gaze reticle when nothing is hit.
 var head_pointers: Dictionary = {}
@@ -322,6 +325,7 @@ func _refresh_theme() -> void:
 	_theme_pending = false
 	var pose := transform
 	var hover := _hover.duplicate()
+	var pending := _eye_highlight_due.duplicate()
 	# The tooltip and footer outlive ordinary layouts, so refresh them explicitly.
 	if is_instance_valid(_tooltip): _tooltip.free()
 	_tooltip = null
@@ -332,6 +336,7 @@ func _refresh_theme() -> void:
 	_redraw_theme()
 	transform = pose
 	_hover = hover
+	_eye_highlight_due = pending
 	_update_highlights()
 	if is_instance_valid(device_status): device_status.refresh(true)
 	composition_layout_changed.emit()
@@ -358,6 +363,7 @@ func clear_pointer_visuals() -> void:
 	app_actions.reset()
 	if footer_captured(): _tilt_fields.reset()
 	_hover.clear()
+	_eye_highlight_due.clear()
 	_hide_tooltip()
 	for pointer in _pointers.values():
 		pointer.line.visible = false
@@ -557,6 +563,22 @@ func grab_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	if distance > ray_max_distance or (not hit.is_empty() and float(hit.distance) <= distance): return hit
 	return {"target": NONE, "point": to_local(world), "distance": distance, "enabled": false}
 
+func _update_hover(hand: String, target: int, now: int) -> void:
+	if target == NONE or not eye_pointers.get(hand, false) or (press_held.is_valid() and press_held.call(hand)):
+		_eye_highlight_due.erase(hand)
+	elif _hover.get(hand, NONE) != target:
+		_eye_highlight_due[hand] = now + EYE_HIGHLIGHT_MS
+	elif now >= int(_eye_highlight_due.get(hand, 0)):
+		_eye_highlight_due.erase(hand)
+	_hover[hand] = target
+
+func highlighted_targets() -> Array:
+	var targets := []
+	for hand in _hover:
+		if _hover[hand] != NONE and not _eye_highlight_due.has(hand):
+			targets.append(_hover[hand])
+	return targets
+
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if not visible:
 		return
@@ -572,7 +594,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		music_quick.update(hand, origin, direction, tracked, button_hit)
 		if generation != _buttons_generation and tracked: button_hit = _gaze_button_hit(hand, origin, direction)
 	var hit := _pointer_hit_over(origin, direction, button_hit) if tracked else {}
-	_hover[hand] = int(hit.get("target", NONE))
+	var now := Time.get_ticks_msec()
+	_update_hover(hand, int(hit.get("target", NONE)), now)
 	_sync_passthrough_choices()
 	var valid := tracked and origin.is_finite() and direction.is_finite() and direction.length_squared() > 0.000001
 	var endpoint := Vector3.ZERO
@@ -583,8 +606,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	_draw_pointer(hand, origin, endpoint, valid, not hit.is_empty())
 	# Both hands update every frame; the colour pass reruns only for a change (or the refresh
 	# interval). The tooltip (cheap) always follows the current tips.
-	var now := Time.get_ticks_msec()
-	var pass_key := [_buttons_generation, _hover.duplicate()]
+	var pass_key := [_buttons_generation, highlighted_targets()]
 	if pass_key != _highlight_pass or now >= _highlight_due:
 		_highlight_pass = pass_key; _highlight_due = now + HIGHLIGHT_REFRESH_MS
 		_update_highlights()
@@ -616,7 +638,7 @@ func _tooltip_gaze_hit(hand: String, origin: Vector3, direction: Vector3) -> Dic
 	return hit
 
 func update_move_pointer(hand: String, origin: Vector3, point: Vector3, tracked: bool) -> void:
-	_hover[hand] = NONE
+	_update_hover(hand, NONE, 0)
 	_draw_pointer(hand, origin, point, tracked and visible and origin.is_finite() and point.is_finite(), true)
 	_update_highlights()
 
@@ -818,6 +840,7 @@ func _clear_layout() -> void:
 	if _tooltip:
 		_tooltip.visible = false
 	_hover.clear()
+	_eye_highlight_due.clear()
 	for pointer in _pointers.values():
 		pointer.dot.visible = false
 
@@ -1576,7 +1599,7 @@ func _repainted(nodes: Array) -> void:
 func _update_highlights() -> void:
 	var changed: Array[Node] = []
 	# Runs for each hand every frame while a menu is open: build the hovered set once.
-	var hovered_targets: Array = _hover.values()
+	var hovered_targets: Array = highlighted_targets()
 	for button in _buttons:
 		var hovered: bool = button.enabled and hovered_targets.has(button.target)
 		for mark: Node3D in button.get("hover_marks", []):
@@ -1646,7 +1669,7 @@ static func _on_own_plate(ink: Node3D, face: Node3D) -> bool:
 
 ## [ink] of an icon on [button], as it reads on the button's fill of the moment.
 func _ink_over(button: Dictionary, ink: Color) -> Color:
-	if not button.enabled or not _hover.values().has(button.target): return ink
+	if not button.enabled or not highlighted_targets().has(button.target): return ink
 	return UiTheme.ink_on(ink, button.node.material_override.get_shader_parameter("surface_color"), 3.0)
 
 ## Menus with state-driven surfaces (current section, active toggles) decide them here, inside the

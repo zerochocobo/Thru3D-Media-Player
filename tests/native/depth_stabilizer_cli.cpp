@@ -1,5 +1,5 @@
 // Offline 2D->3D tool: runs the device's near-map stabilizer over a sequence of model outputs.
-// Usage: depth_stabilizer_cli <dir> <width> <height> <count> [dilate=-1] [speed=1] [prefix=near]
+// Usage: depth_stabilizer_cli <dir> <width> <height> <count> [dilate=-1] [speed=1] [prefix=near] [detail_hold=0]
 // Reads <dir>/inv_NNN.bin (float32 HxW inverse depth) and <dir>/rgb_NNN.bin (float32 CHW in [0,1])
 // with step_NNN.txt optional (source frames since the previous input, default 1); writes near_NNN.bin.
 // Build: tools/Test-DepthStabilizer.ps1 -Cli
@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     if (argc > 5) stabilizer.set_dilation(std::atoi(argv[5]));
     if (argc > 6) stabilizer.set_speed(static_cast<float>(std::atof(argv[6])));
     const std::string prefix = argc > 7 ? argv[7] : "near";
+    if (argc > 8) stabilizer.set_detail_hold(std::atoi(argv[8]) != 0);
     std::vector<float> inv(n), rgb(3 * n), near(n);
     char name[64];
     for (int i = 0; i < count; ++i) {

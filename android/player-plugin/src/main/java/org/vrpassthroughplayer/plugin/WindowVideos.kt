@@ -7,7 +7,7 @@ import android.provider.MediaStore
 
 /** What the window can open: a file in shared storage, or a film of a network source by its address there. */
 internal data class WindowVideo(val uri: Uri, val path: String, val name: String, val folder: String, val durationMs: Long,
-                                val title: String = name) {
+                                val title: String = name, val positionMs: Long = 0) {
     val remote get() = path.isEmpty()
     /** The name both players know this file by; [uri] may be the media index's. */
     val address: String get() = if (remote || uri.scheme == "file") uri.toString() else Uri.fromFile(java.io.File(path)).toString()

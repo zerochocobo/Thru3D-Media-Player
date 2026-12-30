@@ -69,7 +69,8 @@ internal object RvmWarmup {
         if (previous != null) return if (previous == current) "warming" else "updated"
         // 0.20.2 had no record of the last model. Only count a real, compiled
         // Lite cache, never a file for the standard model or a partial header.
-        val oldLite = setOf("2adfdf45a4e594ba", "87f1ac2998db4e63") - current
+        val oldLite = setOf("2adfdf45a4e594ba", "87f1ac2998db4e63",
+            "b6b49deb7ef1d37c", "3d85c8af9d22af9f") - current
         val files = cache.parentFile?.listFiles().orEmpty().filter { it.name.startsWith("mnn_rvm_") && it.length() > 4096 }
         val prefix = cache.name.substringBefore("_fp") + "_fp"
         val tags = files.mapNotNull { tag(it) }

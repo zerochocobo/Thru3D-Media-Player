@@ -2,6 +2,7 @@ extends Node
 ## Imported scenes as a viewing environment. An active scene sits on top of the plain dark
 ## background, so the built-in scenes and their logic never see it: choosing any background
 ## in the scene menu simply turns the imported scene off.
+signal lighting_changed
 signal view_relocated(previous: Transform3D, current: Transform3D)
 
 const SeatPlacement := preload("res://scripts/seat_placement.gd")
@@ -91,6 +92,14 @@ var _studio := Surface.ROOM
 var _thrown := Color.BLACK
 var _backdrop: ShaderMaterial
 ## The daylight outside a scene that had its light worked out (scene_light.gd), shown unless the viewer chose something else.
+var _room_gain := Vector3.ONE
+var _light_folder := ""
+var _bearing := "auto"
+var _wanted_bearing := "auto"
+var _light_thread: Thread
+var _light_owner := 0
+var _baking := ""
+var _turn_failed := false
 var _day: Sky
 var _day_backdrop: ShaderMaterial
 var _loader: RefCounted
@@ -190,7 +199,10 @@ func snapshot() -> Dictionary:
 		"stage": stage, "stage_progress": snappedf(fraction, 0.01) if fraction >= 0.0 else -1.0,
 		"error": error if not error.is_empty() else library.error, "bake": bake, "tier": tier(), "screen_light": screen_light,
 		"gallery": {"rows": gallery.snapshot(library.origins()), "anchor": str(app.settings.get_value(SECTION, "gallery_anchor", ""))},
-		"gaussian": _gaussian != null, "can_walk": can_walk(), "baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "daylight": _day != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": _gaussian != null or motion.prepared or motion.mode == Motion.FIXED}
+		"gaussian": _gaussian != null, "can_walk": can_walk(), "baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "daylight": _day != null,
+		"direction": _wanted_bearing, "turning": _bearing != _wanted_bearing, "turn_failed": _turn_failed,
+		"lighting": library.lighting(active_id), "light_percent": library.light_percent(active_id), "backdrop": library.backdrop(active_id),
+		"screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": _gaussian != null or motion.prepared or motion.mode == Motion.FIXED}
 
 func add(uri: String, title: String, bytes: int = -1) -> void:
 	error = ""
@@ -249,7 +261,7 @@ func _apply_preset(id: String, item: Dictionary) -> void:
 	var picture := gallery.preview(str(item.get("slug", "")))
 	if picture and not FileAccess.file_exists(library.thumbnail_path(id)):
 		DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
-		picture.get_image().save_jpg(library.thumbnail_path(id), 0.85)
+		if picture.get_image().save_jpg(library.thumbnail_path(id), 0.85) == OK: library.remember_thumb(id)
 
 func remove(ids: Array) -> void:
 	ids = ids.filter(func(id): return library.entries.has(str(id)))
@@ -304,6 +316,7 @@ func activate(id: String, remember: bool = true) -> void:
 
 func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int) -> void:
 	var wanted := _loader != null and _loader.get_instance_id() == request and pending_id == id and library.entries.has(id)
+	var keep: String = _loader.light_folder if wanted and _loader is Loader else ""
 	if wanted: _loader = null
 	pending_id = "" if wanted else pending_id
 	if not wanted or result.has("error"):
@@ -317,6 +330,7 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	_sky = info.get("sky") as Sky
 	_backdrop = Unity.sky_backdrop(_sky)
 	if _sky == null and info.get("light", {}).has("surfaces"):
+		_light_folder = keep
 		_day = Light.day()
 		_day_backdrop = Light.day_backdrop()
 		RenderingServer.frame_pre_draw.connect(_place_light)
@@ -364,6 +378,9 @@ func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int)
 	sound.enter(info.get("room", {}), _spawn.origin + Vector3.UP * eye_height() / size, size)
 	_load_backdrop(library.backdrop(id) if _sky == null else "")
 	active_id = id
+	if _day:
+		_apply_lighting()
+		if _room_gain != Vector3.ZERO: set_direction(library.direction(id))
 	app.settings.set_value(SECTION, "active", id)
 	app.settings.save(app.settings_path)
 	# Replace a former capture-eye picture once when the automatic view changes.
@@ -487,6 +504,11 @@ func _release() -> void:
 	_surfaces.clear()
 	_backdrop = null
 	if _day: RenderingServer.frame_pre_draw.disconnect(_place_light)
+	_room_gain = Vector3.ONE
+	_light_folder = ""
+	_bearing = "auto"
+	_wanted_bearing = "auto"
+	_turn_failed = false
 	_day = null
 	_day_backdrop = null
 	_layout = {}
@@ -581,6 +603,8 @@ func _place_following() -> void:
 	if app.has_method("_capture_follow_screen"): app._capture_follow_screen(video, app._head_pose())
 
 func _exit_tree() -> void:
+	if _light_thread: _light_thread.wait_to_finish()
+	_light_thread = null
 	if _level_rig != null and is_instance_valid(app.xr_origin) and app.xr_origin.is_inside_tree():
 		app.xr_origin.global_transform = _level_rig
 	if _screen_task >= 0: WorkerThreadPool.wait_for_task_completion(_screen_task)
@@ -877,8 +901,7 @@ func _apply_dim() -> void:
 		if _sky_tint is Vector3:
 			for material in [_sky.sky_material, _backdrop]:
 				if material: (material as ShaderMaterial).set_shader_parameter("tint", (_sky_tint as Vector3) * _dimmed)
-	elif _daytime():
-		for material in [_day.sky_material, _day_backdrop]: (material as ShaderMaterial).set_shader_parameter("tint", Vector3.ONE * _dimmed)
+	elif _daytime(): _tint_day()
 	elif _panorama.choice != "dark":
 		_panorama._material.energy_multiplier = _dimmed
 		# The display copies a panorama's brightness when it is handed the sky.
@@ -953,6 +976,7 @@ func _log_view() -> void:
 	DiagnosticLog.record("scene_view", diagnostic())
 
 func _process(delta: float) -> void:
+	if _light_thread and not _light_thread.is_alive(): _light_ready()
 	_take_downloads()
 	_log_view()
 	if _pending_thumbnail and _shown and _gaussian and _gaussian.multimesh:
@@ -1024,8 +1048,64 @@ func sky() -> Sky:
 func _place_light() -> void:
 	if _root and _root.is_inside_tree(): Light.set_place(_root.global_transform)
 
+## Keep drawing the previous light until the entire new solution is ready.
+## Further presses replace the request, never start another bake alongside it.
+func set_direction(choice: String) -> void:
+	if _day == null or library.visiting.has(active_id) or choice not in Light.BEARINGS: return
+	_turn_failed = false
+	_wanted_bearing = choice
+	if choice == _bearing:
+		if library.direction(active_id) != choice and not library.set_direction(active_id, choice): _turn_failed = true
+	elif choice == "auto":
+		_install_light(_root.get_meta(Light.ORIGINAL, {}))
+	elif _light_thread == null:
+		_begin_light()
+
+func _begin_light() -> void:
+	_baking = _wanted_bearing
+	_light_owner = _root.get_instance_id()
+	_light_thread = Thread.new()
+	if _light_thread.start(Light.relight.bind(_light_folder, _baking, Unity.unpacker_executable), Thread.PRIORITY_LOW) != OK:
+		_light_thread = null
+		_install_light({})
+
+func _light_ready() -> void:
+	var answer: Dictionary = _light_thread.wait_to_finish()
+	_light_thread = null
+	if _day == null or _wanted_bearing == _bearing: return
+	if _root.get_instance_id() != _light_owner or _wanted_bearing != _baking:
+		_begin_light()
+		return
+	_install_light({} if answer.has("error") else Light.textures(answer))
+	lighting_changed.emit()
+
+func _install_light(values: Dictionary) -> void:
+	if values.is_empty() or (library.direction(active_id) != _wanted_bearing and not library.set_direction(active_id, _wanted_bearing)):
+		_wanted_bearing = _bearing
+		_turn_failed = true
+		return
+	_bearing = _wanted_bearing
+	Light.bind_light(_surfaces, values)
+
+func set_lighting(kind: String, percent: int) -> void:
+	if _day == null or library.visiting.has(active_id) or not library.set_lighting(active_id, kind, percent): return
+	_apply_lighting()
+	if kind == "off": _wanted_bearing = _bearing
+	elif library.direction(active_id) != _bearing and _wanted_bearing == _bearing: set_direction(library.direction(active_id))
+	app._update_background()
+
+func _apply_lighting() -> void:
+	_room_gain = Light.gain(library.lighting(active_id), library.light_percent(active_id))
+	Light.set_gain(_surfaces, _room_gain)
+	_tint_day()
+
+func _tint_day() -> void:
+	# Update even behind a custom panorama, ready for switching back.
+	for material in [_day.sky_material, _day_backdrop]:
+		(material as ShaderMaterial).set_shader_parameter("tint", _room_gain * _dimmed)
+
 func _daytime() -> bool:
-	return _day != null and _panorama.choice == "dark" and library.backdrop(active_id) != "dark"
+	return _day != null and _room_gain != Vector3.ZERO and _panorama.choice == "dark" and library.backdrop(active_id) != "dark"
 
 ## The viewer's panorama for a scene without a sky; null when there is none or the scene has its own.
 func panorama() -> Sky:
@@ -1113,6 +1193,7 @@ func _scene_card_ready(image: Image, id: String, target: WeakRef, seen: Array) -
 	DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return
 	_thumbnails.erase(id)
+	library.remember_thumb(id)
 	_shots += 1
 	library.changed.emit()
 

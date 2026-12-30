@@ -73,6 +73,8 @@ var path := ""
 var lut_supported := false
 ## False over a panorama or an imported scene: there is no camera picture to tint.
 var tint_room := true
+## A scene with houses of its own beyond the screen: `halo_depth` tells how far off the light then stands.
+var scene: Node3D
 ## Outer size of the halo frame, in metres.
 var glow_size := Vector2.ZERO
 ## Debug A/B of each part's frame cost.
@@ -529,6 +531,8 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 	var size: Vector2 = frame.size
 	var unit := size.y
 	_ensure_nodes()
+	var beyond: float = scene.halo_depth(xform.origin) if is_instance_valid(scene) else 0.0
+	frame.beyond = beyond
 	var flat := bool(frame.flat)
 	var wrap_view := Vector2.ZERO
 	if (wrap_angle > 0.0 or _radial) and minf(size.x, size.y) > 0.0:
@@ -602,6 +606,7 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 		_edge.global_transform = xform * Transform3D(Basis.IDENTITY, Vector3(0, 0, EDGE_Z))
 		_edge_material.render_priority = int(frame.edge_priority)
 		for material in [_glow_material, _edge_material]:
+			material.set_shader_parameter("surround_beyond", beyond)
 			material.set_shader_parameter("overlay_feather", edge.y * short_side / unit if overlay else 0.0)
 			material.set_shader_parameter("screen_feather_strength", join.get("strength", 1.0))
 			material.set_shader_parameter("overlay_peak", peak)
@@ -617,7 +622,8 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 			material.set_shader_parameter("dimming", float(debug_look.get("dimming", 1.0 if tint_room else SCENERY_DIMMING)))
 			material.set_shader_parameter("strength", pulse * _visibility * strength)
 	_place_floor(xform, size, floor_y)
-	if not show_floor or not debug_parts.floor: _floor.visible = false
+	# Past the parapet there is no floor under the screen to shade.
+	if not show_floor or beyond > 0.0 or not debug_parts.floor: _floor.visible = false
 
 
 func _wrapped_halo(size: Vector2, margin: float, bend: Dictionary, edge: Vector2, split: bool, join_at: float) -> ArrayMesh:

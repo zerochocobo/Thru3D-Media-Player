@@ -94,6 +94,9 @@ internal object LocalLibraryArt {
         }
     }
 
+    /** A page of a comic, or null when this headset cannot show its format. */
+    fun picture(bytes: ByteArray): ByteArray? = runCatching { encode(decode(bytes)) }.getOrNull()
+
     private fun decode(bytes: ByteArray): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

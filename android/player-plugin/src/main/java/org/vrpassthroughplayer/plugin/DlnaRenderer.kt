@@ -14,7 +14,8 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
     data class Offer(val id: Long, val peer: String, val uri: String, val metadata: String, val title: String,
                      var requested: Boolean = false, var start: Long = 0, val expires: Long,
                      val from: Long = 0, val direction: Int = 0, var playing: Boolean = true, var stopped: Boolean = false,
-                     var nextSet: Boolean = false, var next: Resource? = null) {
+                     var nextSet: Boolean = false, var next: Resource? = null,
+                     val received: Long = 0, var asked: Boolean = false) {
         fun resource() = Resource(uri, metadata, title)
     }
     class Fault(val code: Int, override val message: String) : Exception(message)
@@ -39,10 +40,23 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
     private fun event(action: String, offer: Offer) = JSONObject().put("action", action).put("token", offer.id)
     private fun expire() {
         val offer = pending ?: return
-        if (now() >= offer.expires) { trail.add("dlna offer ${offer.id} expired: ${if (offer.requested) "not opened in the headset" else "the sender never sent Play"}"); pending = null; events.removeIf { it.optLong("token") == offer.id } }
+        if (now() >= offer.expires) { trail.add("dlna offer ${offer.id} expired: ${if (offer.requested || offer.asked) "not opened in the headset" else "the sender never sent Play"}"); pending = null; events.removeIf { it.optLong("token") == offer.id } }
+    }
+    /**
+     * Some senders hand over an address and never press play; nothing at all happened in the headset
+     * ("casting does not work"). After a moment the user is asked instead. The sender still
+     * reads a stopped transport until they agree, and a Play that comes late is an ordinary request.
+     */
+    private fun askUnplayed() {
+        val offer = pending ?: return
+        if (offer.requested || offer.asked || offer.from != 0L || now() - offer.received < UNPLAYED_MS || events.size >= 64) return
+        offer.asked = true
+        enqueue(offerJson(offer).put("ask", true))
+        trail.add("dlna offer ${offer.id} came without Play: asking in the headset")
     }
     @Synchronized fun poll(): JSONObject {
         expire()
+        askUnplayed()
         val batch = JSONArray()
         while (events.isNotEmpty()) batch.put(events.removeFirst())
         return navigation(JSONObject()).put("events", batch).put("pending_token", pending?.id ?: 0).put("active_token", active?.id ?: 0)
@@ -50,7 +64,7 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
     /** Acknowledge only after the headset user grants replacement. Returns current queued seek. */
     @Synchronized fun accept(id: Long): JSONObject {
         expire()
-        val offer = pending?.takeIf { it.id == id && it.requested } ?: return JSONObject()
+        val offer = pending?.takeIf { it.id == id && (it.requested || it.asked) } ?: return JSONObject()
         val old = active
         if (offer.from != 0L && offer.from != old?.id) { reject(id); return JSONObject() }
         if (old == null || old.peer != offer.peer) { previous.clear(); following.clear() }
@@ -178,7 +192,7 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
                 // A different controller may offer media, but cannot take transport ownership before acceptance.
                 if (pending != null && pending!!.peer != peer) throw Fault(701, "Transition not available")
                 pending?.let { old -> events.removeIf { it.optLong("token") == old.id } }
-                pending = Offer(++serial, peer, item.uri, item.metadata, item.title, expires = now() + 60000)
+                pending = Offer(++serial, peer, item.uri, item.metadata, item.title, expires = now() + 60000, received = now())
             }
             "AVTransport/SetNextAVTransportURI" -> {
                 val target = owned(peer)
@@ -273,6 +287,8 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
         return "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property>$property</e:property></e:propertyset>"
     }
     companion object {
+        /** Senders that do press play did so within a third of a second. */
+        const val UNPLAYED_MS = 3000L
         val PROTOCOLS = listOf("video/mp4", "video/x-matroska", "video/webm", "video/mpeg", "video/mp2t", "application/vnd.apple.mpegurl", "application/x-mpegURL").joinToString(",") { "http-get:*:$it:*" }
         fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
         fun validUri(s: String): Boolean = s.length in 1..8192 && runCatching {

@@ -127,6 +127,8 @@ internal object MpvSourceNative {
     @JvmStatic external fun setFrameCap(handle: Long, fps: Int)
     /** Frames are acquired in order (at most two behind) instead of only the newest. */
     @JvmStatic external fun setOrdered(handle: Long, enabled: Boolean)
+    /** Bytes the relay has received for this source so far: before the first picture they show the wait is for the network. */
+    @JvmStatic external fun setReceived(handle: Long, bytes: Long)
     /** Direct mode: publish MediaCodec images; Profile 5 always retains converted SDR RGBA. */
     @JvmStatic external fun setDirect(handle: Long, enabled: Boolean)
     /** Direct mode falls back to MPV's scaled RGBA for frames the output width cap would shrink (LayerAlphaPolicy.outputSize). */

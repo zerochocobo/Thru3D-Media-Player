@@ -14,7 +14,7 @@ internal object Mp4BoxCheck {
 
     /** [incomplete]: the walk reached the end of the data, or a header that cannot be one, without an index. */
     /** [blank]: the file begins with nothing but zeros, and holds no disc image either. */
-    data class Result(val line: String, val index: Boolean, val incomplete: Boolean, val blank: Boolean = false)
+    data class Result(val line: String, val index: Boolean, val incomplete: Boolean, val blank: Boolean = false, val archive: Boolean = false)
 
     private fun number(data: ByteArray, at: Int, bytes: Int): Long {
         var value = 0L
@@ -80,12 +80,15 @@ internal object Mp4BoxCheck {
     private const val HEAD = 4096
     private const val DISC_AT = 32768L
     private const val HEAD_HEX = 16
+    private val FILLERS = setOf("zero", "ff")
+    private val ARCHIVES = setOf("rar", "zip", "7z", "gzip")
 
     /** Signatures of what a file named as video often really is when the parser recognises nothing. */
-    private fun kind(b: ByteArray): String {
+    internal fun kind(b: ByteArray): String {
         fun at(i: Int, vararg v: Int) = b.size >= i + v.size && v.indices.all { b[i + it] == v[it].toByte() }
         return when {
             b.all { it == 0.toByte() } -> "zero"
+            b.size >= HEAD_HEX && b.all { it == 0xff.toByte() } -> "ff"
             b.size >= 8 && String(b, 4, 4, Charsets.ISO_8859_1) in NAMES -> "mp4_box"
             at(0, 0x1a, 0x45, 0xdf, 0xa3) -> "ebml"
             b.size >= 377 && b[0] == 0x47.toByte() && b[188] == 0x47.toByte() && b[376] == 0x47.toByte() -> "mpeg_ts"
@@ -109,6 +112,7 @@ internal object Mp4BoxCheck {
     fun head(source: String, read: (Long, Int) -> DiscVolumeCheck.Read): Result {
         val head = read(0, HEAD)
         var blank = false
+        var archive = false
         val line = buildString {
             append("File head check: source=").append(source).append(" size=").append(head.total)
             if (head.error.isNotEmpty() || head.status !in setOf(0, 200, 206) || head.bytes.isEmpty()) {
@@ -119,17 +123,21 @@ internal object Mp4BoxCheck {
             }
             val kind = kind(head.bytes)
             append(" read=").append(head.bytes.size).append(" kind=").append(kind)
-            if (kind == "zero" && head.bytes.size == HEAD) {
-                // A disc image begins with 32 KB of zeros and is no blank file.
+            archive = kind in ARCHIVES
+            if (kind in FILLERS && head.bytes.size == HEAD) {
+                // A disc image begins with 32 KB of zeros and is no blank file. Space a download or copy set
+                // aside and never wrote reads as zeros, or as FF on some drives (seven
+                // files on two headsets, through two different ways of reading).
+                val filler = head.bytes[0]
                 val disc = read(DISC_AT, HEAD)
-                blank = disc.error.isEmpty() && disc.status in setOf(0, 200, 206) && disc.bytes.isNotEmpty() && disc.bytes.all { it == 0.toByte() }
-                append(" at_32768=").append(if (disc.error.isNotEmpty() || disc.bytes.isEmpty()) "unread" else if (blank) "zero" else "data")
+                blank = disc.error.isEmpty() && disc.status in setOf(0, 200, 206) && disc.bytes.isNotEmpty() && disc.bytes.all { it == filler }
+                append(" at_32768=").append(if (disc.error.isNotEmpty() || disc.bytes.isEmpty()) "unread" else if (blank) kind else "data")
             }
             append(" zero_percent=").append(head.bytes.count { it == 0.toByte() } * 100 / head.bytes.size)
-            if (kind != "text" && kind != "zero")
+            if (kind != "text" && kind !in FILLERS)
                 append(" hex=").append(head.bytes.take(HEAD_HEX).joinToString("") { "%02x".format(it.toInt() and 0xff) })
         }
-        return Result(line, false, false, blank)
+        return Result(line, false, false, blank, archive)
     }
 
     internal fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {

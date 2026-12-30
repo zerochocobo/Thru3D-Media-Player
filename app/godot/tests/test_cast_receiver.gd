@@ -111,8 +111,43 @@ func poll(session: RefCounted) -> void:
 
 func _initialize() -> void: call_deferred("run")
 
+## A sender that hands over an address and never presses play. The renderer passes it on as a question.
+func unplayed_offer() -> void:
+	var bridge := Bridge.new()
+	var video := Video.new(); root.add_child(video); video.platform = bridge; video.set_process(false)
+	video.history_enabled = false
+	var owner := Owner.new(); owner.video = video; owner.player_menu = owner.video_menu
+	owner.recent_menu.hide(); owner.video_menu.hide()
+	var session := Session.new(); session.bind(owner, bridge); session.command("toggle")
+	var question := func(id: int) -> void:
+		bridge.send(id); bridge.offer["ask"] = true; bridge.batch.back()["ask"] = true
+	question.call(1); poll(session)
+	check(session.token == 0 and video.local_uri.is_empty() and owner.recent_menu.visible, "With nothing open the library comes up with the question, and nothing plays")
+	check(session.snapshot().pending.get("token", 0) == 1 and session.snapshot().pending.get("idle", false), "The question is shown as one about an idle headset")
+	var library := Library.new(); root.add_child(library); library.attach_platform(bridge); library.toggle()
+	for idle in [true, false]:
+		library.cast_state = {"pending": {"title": "Film", "idle": idle}}; library.refresh()
+		var said := library.find_children("*", "Label3D", true, false).filter(func(node): return not node.is_queued_for_deletion()).map(func(node): return node.text)
+		check(("Play" in said) == idle and ("Switch" in said) != idle, "The button says what agreeing does: " + str(said))
+	library.queue_free()
+	session.command("reject")
+	check(bridge.rejected == [1] and session.pending.is_empty() and video.local_uri.is_empty(), "Ignoring it leaves everything as it was")
+	question.call(2); poll(session); session.command("accept")
+	check(session.token == 2 and video.local_uri.ends_with("movie.mp4") and video.requested_play, "Agreeing opens and plays it")
+	# Something is playing now: the question waits in the player's own menu.
+	owner.recent_menu.hide(); question.call(3); poll(session)
+	check(session.token == 2 and owner.video_menu.visible and not owner.recent_menu.visible and not session.pending.get("idle", true), "A question during a film stays beside the film")
+	session.finish(); video.close_video(); session.pending = {}; bridge.offer = {}
+	# Play comes after the question: a request like any other, opened without waiting for an answer.
+	question.call(4); poll(session)
+	check(session.token == 0 and int(session.pending.get("token", 0)) == 4, "Still a question")
+	bridge.offer.erase("ask"); bridge.batch.append(bridge.offer.duplicate()); poll(session)
+	check(session.token == 4 and video.cast_token == 4, "A late Play opens it at once")
+	session.finish(); video.queue_free(); owner.dispose()
+
 func run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
+	unplayed_offer()
 	var bridge := Bridge.new()
 	var video := Video.new(); root.add_child(video); video.platform = bridge; video.set_process(false)
 	video.history_enabled = false

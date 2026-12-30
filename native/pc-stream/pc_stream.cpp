@@ -33,9 +33,32 @@ struct Video {
     AMediaCodec* codec = nullptr;
     std::thread drain;
     std::atomic<bool> running{false};
+    std::atomic<uint32_t> psVideoBytes{0};
     std::atomic<int> received{0}, displayed{0}, audioFrames{0}, failed{0}, stage{0};
     std::atomic<int> width{0}, height{0}, fps{0}, codecId{0}, targetKbps{0};
 } video;
+
+// A console may switch video profiles without reconnecting. MediaCodec reports
+// the decoded image, including any crop used for aligned codec buffers.
+void recordDecodedSize(AMediaFormat* format) {
+    if (!format) return;
+    int32_t w = 0, h = 0, left = 0, right = 0, top = 0, bottom = 0;
+    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &w);
+    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &h);
+    // The NDK keeps the crop as one inclusive rectangle. crop-left and its siblings
+    // exist only in the Java MediaFormat, and 1080p came out as 1088 without this.
+    if (AMediaFormat_getRect(format,AMEDIAFORMAT_KEY_DISPLAY_CROP,&left,&top,&right,&bottom) &&
+        left >= 0 && top >= 0 && left <= right && top <= bottom && right < w && bottom < h) {
+        w = right - left + 1;
+        h = bottom - top + 1;
+    }
+    if (w > 0 && h > 0) {
+        video.width = w;
+        video.height = h;
+    }
+    AMediaFormat_delete(format);
+}
+
 struct Audio {
     OpusMSDecoder* decoder = nullptr;
     pc_stream::AudioOutput output;
@@ -55,12 +78,12 @@ void closeCodec() {
     }
 }
 
-int configure(int format, int width, int height, int fps, void*, int) {
+int configureDecoder(int format, int width, int height, int fps, bool console) {
     std::lock_guard<std::mutex> guard(video.lock);
     if (!video.target || width <= 0 || height <= 0 || width > 4096 || height > 2160) return -1;
     const char* mime = (format & VIDEO_FORMAT_MASK_H265) ? "video/hevc" : "video/avc";
-    video.width = width;
-    video.height = height;
+    video.width = console ? 0 : width;
+    video.height = console ? 0 : height;
     video.fps = fps;
     video.codecId = (format & VIDEO_FORMAT_MASK_H265) ? 265 : 264;
     video.codec = AMediaCodec_createDecoderByType(mime);
@@ -79,7 +102,7 @@ int configure(int format, int width, int height, int fps, void*, int) {
         return -1;
     }
     video.running = true;
-    video.drain = std::thread([] {
+    video.drain = std::thread([console] {
         while (video.running) {
             AMediaCodecBufferInfo frame{};
             ssize_t slot = AMediaCodec_dequeueOutputBuffer(video.codec, &frame, 8000);
@@ -87,6 +110,8 @@ int configure(int format, int width, int height, int fps, void*, int) {
                 bool show = video.running && (frame.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) == 0;
                 if (AMediaCodec_releaseOutputBuffer(video.codec, slot, show) == AMEDIA_OK && show)
                     ++video.displayed;
+            } else if (console && slot == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+                recordDecodedSize(AMediaCodec_getOutputFormat(video.codec));
             } else if (slot < AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
                 video.failed = -101;
                 return;
@@ -94,6 +119,10 @@ int configure(int format, int width, int height, int fps, void*, int) {
         }
     });
     return 0;
+}
+
+int configure(int format, int width, int height, int fps, void*, int) {
+    return configureDecoder(format, width, height, fps, false);
 }
 
 int submit(PDECODE_UNIT unit) {
@@ -277,21 +306,30 @@ API void JNICALL PC(stop)(JNIEnv*, jobject) {
 
 API void JNICALL PC(interrupt)(JNIEnv*, jobject) { LiInterruptConnection(); }
 
+#include "../ps5-stream/remote_play.inc"
+
 API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
     // PcConnection serializes playing polls with stop. The control mutex is only
     // valid during a session. Keep the first five counters stable for the watchdog.
     RTP_VIDEO_STATS v{};
     RTP_AUDIO_STATS a{};
     uint32_t rtt = 0;
-    LiGetRTPVideoStats(&v);
-    LiGetRTPAudioStats(&a);
-    bool timed = LiGetEstimatedRttInfo(&rtt, nullptr);
+    if (active) {
+        LiGetRTPVideoStats(&v);
+        LiGetRTPAudioStats(&a);
+    }
+    else if (psActive) v.byteCountReceived = video.psVideoBytes.load();
+    bool timed = active && LiGetEstimatedRttInfo(&rtt, nullptr);
     jint values[] = {video.received, video.displayed, video.audioFrames, video.failed, video.stage,
                      video.width, video.height, video.fps, video.codecId, video.targetKbps,
                      static_cast<jint>(v.byteCountReceived), static_cast<jint>(a.byteCountReceived),
                      timed ? static_cast<jint>(rtt) : -1,
 #ifdef __ANDROID__
                      audio.decoded, audio.nonzero, audio.output.failures, audio.output.lastError,
+                     // A PS5 only: sound frames restored from copies, lost, times the queue ran dry,
+                     // frames dropped to catch up, vibration messages.
+                     psTrail.order.repaired, psTrail.order.missing, psTrail.queue.dry, psTrail.queue.trimmed,
+                     psTrail.rumbles,
 #endif
     };
     constexpr jsize count = sizeof(values) / sizeof(values[0]);
@@ -303,6 +341,7 @@ API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
 // The local gamepad is opt-in per connection. A zero mask releases every button and removes slot 0.
 API jint JNICALL PC(gamepad)(JNIEnv*, jobject, jint op, jint flags, jint lt, jint rt,
                              jint x, jint y, jint rx, jint ry) {
+    if (psActive) return psPad(op, flags, lt, rt, x, y, rx, ry);
     if (!active) return -1;
     switch (op) {
         case 0: return LiSendMultiControllerEvent(0,0,0,0,0,0,0,0,0);

@@ -117,6 +117,8 @@ func _import_legacy_photo() -> void:
 		"geometry":3, "stored_panorama":true}, str(app.settings.get_value(SECTION,"custom_title","Panorama")), "legacy_photo", false)
 
 func watch_scene_library(scenes: Node) -> void:
+	app.scene_import.lighting_changed.connect(func() -> void:
+		if menu.visible: menu.refresh())
 	if scenes.catalog_loaded: library.collection.sync_scenes(scenes.catalog_entries())
 	scenes.added.connect(func(_id, _fresh): library.collection.sync_scenes(scenes.catalog_entries()))
 
@@ -177,7 +179,7 @@ func close() -> void:
 	if app.menu_composition: app.menu_composition.invalidate()
 
 ## What a co-watch room keeps as the host set it: everyone in the room sees one scene.
-const ROOM_LOCKED: Array[String] = ["decor_mode", "scene_size", "scene_size_coarse", "scene_size_fine", "scene_backdrop",
+const ROOM_LOCKED: Array[String] = ["decor_mode", "scene_size", "scene_size_coarse", "scene_size_fine", "scene_backdrop", "scene_lighting", "scene_light_percent", "scene_light_direction",
 	"background_yaw", "attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights"]
 
 ## In a room the scene cannot change: says so on the scene page and refuses.
@@ -516,6 +518,9 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_size": app.scene_import.set_size(float(value.value)/100.0)
 			elif key=="scene_size_coarse": app.scene_import.set_size_parts(int(value.value), app.scene_import.library.size_fine(app.scene_import.active_id))
 			elif key=="scene_size_fine": app.scene_import.set_size_parts(app.scene_import.library.size_stop(app.scene_import.active_id), float(value.value)/100.0)
+			elif key=="scene_light_direction": app.scene_import.set_direction(str(value.value))
+			elif key=="scene_lighting": app.scene_import.set_lighting(str(value.value), app.scene_import.library.light_percent(app.scene_import.active_id))
+			elif key=="scene_light_percent": app.scene_import.set_lighting(app.scene_import.library.lighting(app.scene_import.active_id), int(value.value))
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
 			elif key=="seat_forward" and mode=="global": app._on_setting_changed(key,value.value)

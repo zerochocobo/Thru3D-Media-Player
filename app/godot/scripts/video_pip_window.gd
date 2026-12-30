@@ -306,7 +306,7 @@ func _update_highlights() -> void:
 	super._update_highlights()
 	var changed := false
 	for button in _buttons:
-		var hovered: bool = button.enabled and _hover.values().has(button.target)
+		var hovered: bool = button.enabled and highlighted_targets().has(button.target)
 		var material: ShaderMaterial = button.node.material_override
 		if material.get_shader_parameter("hovered") != hovered:
 			material.set_shader_parameter("hovered", hovered)

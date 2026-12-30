@@ -1,6 +1,7 @@
 """Build the same Moonlight client as the headset, with a Windows output queue."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,6 +28,20 @@ def hashes(work):
     return {name:vault.sha(safe(work/name)) for name in names}
 
 
+def without_console(source):
+    """The headset's PS5 streaming shares this file. The Windows player has none."""
+    # What only Android compiles says nothing about this build: its statistics count PS5 sound frames.
+    source=re.sub(r"(?m)^#ifdef __ANDROID__\n(?:(?!#).*\n)*#endif\n","",source)
+    for line in ('#include "../ps5-stream/remote_play.inc"\n',
+                 '    else if (psActive) v.byteCountReceived = video.psVideoBytes.load();\n',
+                 '    if (psActive) return psPad(op, flags, lt, rt, x, y, rx, ry);\n'):
+        if source.count(line)!=1: raise ValueError("Review PS5 boundary "+line.strip())
+        source=source.replace(line,"")
+    if left:=re.search(r".*(?:\bps[A-Z]|[Pp][Ss]5).*",source):
+        raise ValueError("Review PS5 streaming in the PC client: "+left[0].strip())
+    return source
+
+
 def prepare(work):
     for key,repo,rev,pin in SOURCES:
         archive = safe(ROOT/"tmp/pc-downloads"/(key+".tar.gz"))
@@ -50,7 +65,7 @@ def prepare(work):
     # controller and pointer events. No Android surfaces or audio APIs.
     source = ('#include <jni.h>\n#define __android_log_print(...) ((void)0)\n' + cut('#include <opus_multistream.h>', 'struct Video {')
               + '#include "output.h"\n}\n' + cut("API jobjectArray", "API jboolean JNICALL PC(attach)")
-              + original[original.index("API jint JNICALL PC(start)"):] + '\n#include "windows.h.inc"\n#include "discovery.h"\n')
+              + without_console(original[original.index("API jint JNICALL PC(start)"):]) + '\n#include "windows.h.inc"\n#include "discovery.h"\n')
     (work/"remote.cpp").write_text(source,encoding="utf8")
     src = safe(ROOT/"native/pc-stream/CMakeLists.txt").read_text(encoding="utf8")
     src = src[src.index("foreach(opt"):src.index("target_link_libraries(quest_pc_stream")]

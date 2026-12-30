@@ -35,7 +35,7 @@ func _run() -> void:
 			main._navigate_back()
 		menu._activate(menu.ToolCards.BASE+i)
 		for tick in 3: await process_frame
-		if entry.kind == "pc":
+		if entry.kind in ["pc","ps5"]:
 			if main.pc_desktop.active or main._active_menu() != menu or menu.pc_setup != main.pc_desktop or not menu.visible or main.temporary_passthrough != before:
 				errors += 1
 				push_error("PC connection should keep the toolbox and its input active")

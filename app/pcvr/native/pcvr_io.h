@@ -100,6 +100,8 @@ public:
     int status() const; // of the last answer
     int fault() const; // WinHTTP's own error, or -1 for a web page in place of a film
     godot::String refusal() const;
+    godot::String saying() const; // the drive's own words, percent-encoded
+    bool cut() const; // closed without sending any of the film
 };
 
 // A file somewhere, read in any order from one worker: a disc's index files lie close together, so whole

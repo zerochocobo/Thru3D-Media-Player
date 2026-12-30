@@ -346,7 +346,7 @@ func _scan(pass_job: Dictionary,folders: Array,previous: Array) -> void:
 				if name not in [".",".."] and not dir.is_link(name) and _allowed(full):
 					if dir.current_is_dir(): pending.append(full)
 					else:
-						var kind := str(host.media_kind(name))
+						var kind := str(host.library_kind(name))
 						if not kind.is_empty():
 							var row := {"id":full,"title":name,"kind":kind,"container":false,
 								"uri":host.video_uri(full),"size":maxi(0,FileAccess.get_size(full)),
@@ -384,7 +384,7 @@ func _scan(pass_job: Dictionary,folders: Array,previous: Array) -> void:
 	var stamp := int(Time.get_unix_time_from_system())
 	var same := silent and not _cancelled(pass_job) and items.size()==previous.size() and items.all(func(row):
 		var old: Dictionary = known.get(row.uri,{})
-		return old.get("size")==row.size and old.get("modified")==row.modified and old.get("_stamp")==row._stamp)
+		return old.get("kind")==row.kind and old.get("size")==row.size and old.get("modified")==row.modified and old.get("_stamp")==row._stamp)
 	var prepared := not same and not _cancelled(pass_job) and _prepare(folders,items,stamp,pass_job.side)
 	guard.lock()
 	pass_job.result = {"roots":folders,"entries":items,"built":stamp,"prepared":prepared,"same":same}

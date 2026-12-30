@@ -448,6 +448,7 @@ class CloudStreamSourceTest {
             exchange.responseHeaders.add("X-Thru3D-Read-Step","link")
             exchange.responseHeaders.add("X-Thru3D-Read-Error","provider")
             exchange.responseHeaders.add("X-Thru3D-Provider-Code",code)
+            exchange.responseHeaders.add("X-Thru3D-Provider-Message",java.net.URLEncoder.encode("获取下载地址失败，请稍后再试","UTF-8"))
             exchange.sendResponseHeaders(502,0);exchange.close()
         }
         for ((path, shape) in listOf("/noaddress" to "entries=1 own=yes url=empty size=same name=yes code=yes", "/oddshape" to "entries=1 own=/Movies/private.mkv")) upstream.createContext(path) { exchange ->
@@ -492,13 +493,19 @@ class CloudStreamSourceTest {
             assertEquals("",odd.getString("step")); assertEquals("",odd.getString("error")); assertEquals("",odd.getString("provider_code"))
             assertEquals("",odd.getString("refusal"))
             assertEquals(1,odd.getInt("attempts"))
-            // YMBRFRTU: the drive itself refused the address, twice like any 502.
+            // the drive itself refused the address, twice like any 502.
             val declined=failure("/declined")
             assertEquals("cloud_refused",declined.reason);assertEquals("990043",declined.cloud!!.getString("provider_code"))
             assertEquals(2,declined.cloud!!.getInt("attempts"))
+            // With the drive's own sentence, which the core has already checked.
+            assertEquals("获取下载地址失败，请稍后再试",declined.cloud!!.getString("provider_message"))
+            assertEquals("",cloud.getString("provider_message"))
+            for (bad in listOf("%zz","a%2Fb","https%3A%2F%2Fcdn.invalid","a%0Ab","%E5%AD%97".repeat(81),"",null))
+                assertEquals("$bad","",CloudStreamSource.providerMessage(bad))
+            assertEquals("字".repeat(80),CloudStreamSource.providerMessage("%E5%AD%97".repeat(80)))
             assertEquals("login_required",failure("/signedout").reason)
             assertEquals("http_error",failed.reason);assertEquals("http_error",failure("/odd").reason)
-            // FZK358S4: the drive answered without an address; what the answer held is kept as counts and yes or no.
+            // the drive answered without an address; what the answer held is kept as counts and yes or no.
             val empty=failure("/noaddress")
             assertEquals("cloud_no_address",empty.reason);assertEquals(2,empty.cloud!!.getInt("attempts"))
             assertEquals("entries=1 own=yes url=empty size=same name=yes code=yes",empty.cloud!!.getString("link_shape"))
@@ -710,7 +717,7 @@ class CloudStreamSourceTest {
         }
     }
 
-    /** FASBJZCM: 115 let go of the films just left after ten-odd seconds; six waits gave up at five. */
+    /** 115 let go of the films just left after ten-odd seconds; six waits gave up at five. */
     @Test fun aFilmsFirstReadOutwaitsABusyDriveButALaterOneDoesNot() {
         val requests=AtomicInteger();val busy=AtomicInteger(9)
         val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)

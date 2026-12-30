@@ -5,6 +5,7 @@ extends Node3D
 ## loading sign within 4 seconds of launch and PICO (PXRC-Performance-R3004) one within 5.
 ## Every script preloaded here delays that first picture: keep the list short.
 const MainLogo := preload("res://scripts/main_logo.gd")
+const LogoLayer := preload("res://scripts/logo_layer.gd")
 const BusyRing := preload("res://scripts/ui_busy_ring.gd")
 const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
@@ -46,7 +47,8 @@ func _ready() -> void:
 	board = Node3D.new()
 	board.position = Vector3(0, 1.6, -DISTANCE)
 	add_child(board)
-	board.add_child(MainLogo.new())
+	var logo := MainLogo.new()
+	board.add_child(logo)
 	var ring := BusyRing.create(board, 0.1, Color(1, 1, 1, 0.85))
 	ring.position = Vector3(0, -RING_BELOW, 0)
 	ring.show()
@@ -61,6 +63,8 @@ func _ready() -> void:
 		if not display.configure(get_viewport(), world.environment, XRServer.find_interface("OpenXR"), false):
 			_enter.call_deferred(null)
 			return
+		LogoLayer.wanted = true
+		LogoLayer.over(logo, origin, MainLogo.TEXTURE)
 	else:
 		camera.position.y = 1.6
 		display.configure(get_viewport(), world.environment, null, true)

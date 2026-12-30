@@ -97,8 +97,10 @@ internal data class PlaybackFailure(
                 // An address kept from an earlier session whose drive this app cannot read now
                 // (the system holds it, or it is unplugged). The panel said "no specific cause".
                 typed.message == UsbClaimPolicy.RECONNECT -> "usb_reopen"
+                // No drive at all, and the panel said it had been reconnected.
+                typed.message == UsbClaimPolicy.ABSENT -> "usb_absent"
                 StorageDocumentReadPolicy.providerFailure(typed) -> "storage_provider_failed"
-                // 4CD8C979: the system refused the image itself; the panel said "no specific cause".
+                // the system refused the image itself; the panel said "no specific cause".
                 DiscDescriptor.refused(typed.message.orEmpty()) -> "file_access_denied"
                 typed is FileNotFoundException && stage in setOf("opening", "resolving", "reading", "parsing") -> "not_found"
                 cloud?.reason == "cloud_login_required" -> "login_required"
@@ -202,10 +204,11 @@ internal data class PlaybackFailure(
         }
 
         /** The parser recognised no format: add what the file's first bytes look like. Nothing but zeros is no
-         * format question: a download or upload that kept the size and not the data (EJDEV6NH, J6NSKDNU). */
+         * format question: a download or upload that kept the size and not the data. An
+         * archive under a film's name is none either (a 7z called .mp4). */
         fun headChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
             if (failure.reason != "unknown_format") return failure
-            return failure.copy(reason = if (check?.blank == true) "media_blank" else failure.reason, detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
+            return failure.copy(reason = if (check?.blank == true) "media_blank" else if (check?.archive == true) "archive_file" else failure.reason, detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
                 .filter(String::isNotBlank).joinToString("; "))
         }
 

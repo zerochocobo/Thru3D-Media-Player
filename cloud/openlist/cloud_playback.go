@@ -51,8 +51,8 @@ type cloudPlaybackLinks struct {
 	received atomic.Int64
 	reads    atomic.Int64 // Timed reads since the last pause, and when the latest one ended (Unix ns).
 	ended    atomic.Int64
-	// Whether received says what the provider sent: 0 not read yet, 1 yes, 2 no (the driver's
-	// own multi-connection download holds data this proxy never sees arrive).
+	// Whether received says what the provider sent: 0 not read yet, 1 yes, 2 no (a reader of the
+	// driver's own holds data this proxy never sees arrive).
 	measured atomic.Int32
 	// The latest refusal of a drive that gives an address once (Quark), under mu.
 	refused   error
@@ -357,6 +357,7 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			timing.status, timing.reason = http.StatusBadGateway, "link_"+readErrorClass(err)
 		}
 		markReadFailure(c, "link", err)
+		markRefusal(c, err, lease.file.GetName())
 		c.Status(http.StatusBadGateway)
 		return
 	}
@@ -377,7 +378,8 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	writer := &playbackStatusWriter{ResponseWriter: c.Writer, baiduTrace: trace, timing: timing}
 	plain := link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil
 	served := false
-	if plain {
+	split := !plain && parted && link.RangeReader == nil // Every part is requested here and counted.
+	if plain || split {
 		lease.measured.CompareAndSwap(0, 1) // Before the body: a long read is asked about while it runs.
 	} else {
 		lease.measured.Store(2)
@@ -396,12 +398,17 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
 	} else if !served {
 		proxied, cause := link, &partCause{}
-		if parted && link.RangeReader == nil {
+		if split {
 			size := link.ContentLength
 			if size <= 0 {
 				size = lease.file.GetSize()
 			}
-			proxied = observedParts(link, c.Request.Header, size, cause)
+			var parts *partTrace
+			if timing != nil {
+				parts = &partTrace{}
+				timing.parts = parts
+			}
+			proxied = observedParts(link, firstPartSize(storage), c.Request.Header, size, cause, &lease.received, parts)
 		}
 		err = common.Proxy(writer, c.Request, proxied, lease.file)
 		if last := cause.last(); last != nil && (err != nil || writer.failed != 0) && c.Request.Context().Err() == nil {

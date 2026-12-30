@@ -94,6 +94,20 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	const MENU := 1
 	const KEYBOARD := 2
 	const KEYBOARD_X := .085
+	## Keys of the PS5's controller that the VR controllers lack, around the panel's Menu key: the D-pad
+	## to its left, the other four to its right. Target, icon, place in the row, name.
+	const CONSOLE := [[7,"ps_left",-4,""],[8,"ps_up",-3,""],[9,"ps_down",-2,""],[10,"ps_right",-1,""],
+		[3,"ps_create",1,"Create"],[4,"ps_touchpad",2,""],[5,"ps_logo",3,""],[6,"ps_options",4,"Options"]]
+	const CONSOLE_PITCH := .078
+	const CREATE := 3
+	const TOUCHPAD := 4
+	const PS := 5
+	const OPTIONS := 6
+	const LEFT := 7
+	const UP := 8
+	const DOWN := 9
+	const RIGHT := 10
+	var console := false
 	var _until := 0
 	var _keyboard_enabled := true
 	var _keyboard_open := false
@@ -111,7 +125,7 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	func _draw() -> void:
 		_clear_layout()
 		_backdrop.hide()
-		_backdrop.mesh.size = Vector2(.55,.11)
+		_backdrop.mesh.size = Vector2(.8 if console else .55,.11)
 		for target in [MENU,KEYBOARD]:
 			if target == KEYBOARD and not _keyboard_enabled: continue
 			var centre := Vector2.ZERO if target == MENU else Vector2(KEYBOARD_X,0)
@@ -119,7 +133,25 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 			var button: Dictionary = _buttons.back()
 			_icon("menu" if target == MENU else "keyboard",Vector3(0,0,.004),.032,button.foreground,button.node)
 			button.rect = Rect2(centre-Vector2(.04,.04),Vector2(.08,.08))
+		if console:
+			var reach := Vector2(CONSOLE_PITCH,.08)
+			_buttons[0].rect = Rect2(-reach*.5,reach)
+			for key in CONSOLE:
+				var centre := Vector2(key[2]*CONSOLE_PITCH,0)
+				_round(key[0],"",centre,.036,true)
+				var button: Dictionary = _buttons.back()
+				_icon(key[1],Vector3(0,0,.004),.028 if key[3] or key[2] < 0 else .032,button.foreground,button.node)
+				button.rect = Rect2(centre-reach*.5,reach)
+				if key[3]:
+					var name := _label(key[3],Vector3(centre.x,-.0285,.006),9)
+					name.outline_size = 12
+					name.outline_modulate = Color(0,0,0,.75)
+					name.modulate = Color.WHITE
 		apply_scene_overlay()
+
+	## The key under this hand's ray, 0 for none.
+	func pointed(hand: String) -> int:
+		return int(_hover.get(hand,0)) if visible else 0
 
 	func _activate(target: int) -> void:
 		_pressed = target
@@ -129,7 +161,7 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 		press_pointer(hand,ray[0],ray[1],true)
 		return _pressed
 
-	func sync(y: float, distance: float, right: Variant, left: Variant, now: int, keyboard_enabled: bool, keyboard_open: bool) -> void:
+	func sync(y: float, distance: float, right: Variant, left: Variant, now: int, keyboard_enabled: bool, keyboard_open: bool, console_keys := false) -> void:
 		if right != null or left != null: _until = now + KEEP_MS
 		elif not visible: return
 		elif now >= _until:
@@ -142,7 +174,8 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 			scale = Vector3(distance,distance,minf(1.0,distance))
 			composition_layout_changed.emit()
 		position = Vector3(0,y,.0025 * distance)
-		if _buttons.is_empty() or _keyboard_enabled != keyboard_enabled or _keyboard_open != keyboard_open:
+		if _buttons.is_empty() or _keyboard_enabled != keyboard_enabled or _keyboard_open != keyboard_open or console != console_keys:
+			console = console_keys
 			_keyboard_enabled = keyboard_enabled
 			_keyboard_open = keyboard_open
 			refresh()

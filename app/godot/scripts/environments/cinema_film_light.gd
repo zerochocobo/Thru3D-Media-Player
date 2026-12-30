@@ -17,6 +17,8 @@ const Quality := preload("res://scripts/display_quality.gd")
 const ZONES := 3
 ## Three zone averages need few pixels, and this runs on the main thread at each sample.
 const SAMPLE_SIZE := Vector2i(16, 9)
+## For a scene that shows the picture itself in its water.
+const DETAIL_SIZE := Vector2i(32, 18)
 const FAST_INTERVAL_MS := 33
 const LAYER_INTERVAL_MS := 125
 const LOW_LAYER_INTERVAL_MS := 200
@@ -41,6 +43,9 @@ const IDLE_GLOW := Color.BLACK
 
 ## Smoothed, normalised linear colours for the three zones (shader inputs).
 var colors: Array[Color] = [Color.BLACK, Color.BLACK, Color.BLACK]
+## The last sample as it stands on the screen, not mirrored; larger than the averages need with [detail]. Never written to again.
+var picture: Image
+var detail := false
 var samples := 0
 var failures := 0
 var path := ""
@@ -102,6 +107,7 @@ func _reset_source() -> void:
 	_snap = false
 	_previous = PackedByteArray()
 	_averages.clear()
+	picture = null
 	_target = [IDLE_GLOW, IDLE_GLOW, IDLE_GLOW]
 	path = ""
 
@@ -273,6 +279,17 @@ func _sample(video: Node) -> void:
 	_last_pts = int(pair.get("pts_us", -1))
 	path = "layer" if layer else ("eye_async" if async_eye else "eye_buffer")
 	samples += 1
+	picture = image
+	if async_eye and int(pair.get("rotation_degrees", 0)) != 0:
+		# Copied as it was filmed. A layer's copy is upright already.
+		picture = image.duplicate()
+		match posmod(int(pair.rotation_degrees), 360):
+			90: picture.rotate_90(CLOCKWISE)
+			180: picture.rotate_180()
+			270: picture.rotate_90(COUNTERCLOCKWISE)
+	if image.get_size() != SAMPLE_SIZE:
+		image = image.duplicate()
+		image.resize(SAMPLE_SIZE.x, SAMPLE_SIZE.y, Image.INTERPOLATE_BILINEAR)
 	_accept(image, now, interval)
 
 
@@ -365,8 +382,9 @@ func _layer_image(video: Node, pair: Dictionary) -> Image:
 	var platform: Object = video.platform
 	if platform == null: return null
 	var crop := eye_crop(pair)
+	var size := DETAIL_SIZE if detail else SAMPLE_SIZE
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
-		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), SAMPLE_SIZE.x, SAMPLE_SIZE.y, true)
+		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y, true)
 	if request <= 0: return null
 	var deadline := Time.get_ticks_msec() + 500
 	while Time.get_ticks_msec() < deadline:
@@ -375,8 +393,8 @@ func _layer_image(video: Node, pair: Dictionary) -> Image:
 		if state == "pending": continue
 		if state != "ready": return null
 		var pixels: PackedByteArray = platform.take_mpv_layer_thumbnail(request)
-		if pixels.size() != SAMPLE_SIZE.x * SAMPLE_SIZE.y * 4: return null
-		return Image.create_from_data(SAMPLE_SIZE.x, SAMPLE_SIZE.y, false, Image.FORMAT_RGBA8, pixels)
+		if pixels.size() != size.x * size.y * 4: return null
+		return Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
 	platform.cancel_mpv_layer_snapshot(request)
 	return null
 

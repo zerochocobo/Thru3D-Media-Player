@@ -304,6 +304,7 @@ const DANMAKU_COVER := 998307
 const DANMAKU_TRANSPARENCY := 998308
 const DANMAKU_OUTSIDE := 998309
 var _danmaku_open := false
+var danmaku_panel := preload("res://scripts/danmaku_panel.gd").new(self)
 var _popups_drawn := [] # which panels the last full draw showed
 const PICTURE_CLOSE := 11281
 const PICTURE_QUALITY_TAB := 11282
@@ -330,9 +331,10 @@ const SKIP_INTRO_HERE := 663
 const SKIP_OUTRO_HERE := 664
 const ALPHA_TUNING := 658
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_steady", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
+const DepthSteady := preload("res://scripts/depth_steady.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
@@ -422,10 +424,10 @@ const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
 	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"depth_motion", "depth_full_size", "depth_model", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
+		"depth_motion", "depth_full_size", "depth_model", "depth_steady", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthSteady.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
@@ -832,6 +834,9 @@ func _close_group_page() -> bool:
 	return true
 
 func navigate_back() -> bool:
+	if danmaku_panel.opened:
+		danmaku_panel.back()
+		return true
 	if _controls_pointer_capture():
 		for hand in ["left_hand", "right_hand"]: cancel_pointer(hand)
 	elif clone_panel.opened:
@@ -881,6 +886,7 @@ func navigate_back() -> bool:
 	return true
 
 func dismiss() -> void:
+	danmaku_panel.close()
 	trim_panel.cancel()
 	search_panel.close()
 	_danmaku_open = false
@@ -907,6 +913,7 @@ func dismiss() -> void:
 	super.dismiss()
 
 func _reset_navigation() -> void:
+	danmaku_panel.close()
 	trim_panel.cancel()
 	search_panel.close()
 	_danmaku_open = false
@@ -1065,6 +1072,7 @@ func _refresh_values() -> void:
 	_sync_adjust_clear()
 
 func _process(_delta: float) -> void:
+	if danmaku_panel.editor.active(): danmaku_panel.editor.tick(_delta)
 	if search_panel.editor.active(): search_panel.editor.tick(_delta)
 	var _ft := FrameTimer.start()
 	_process_menu()
@@ -1082,6 +1090,8 @@ func _process_menu() -> void:
 		refresh_values()
 
 func _draw() -> void:
+	if danmaku_panel.opened and (section != 1 or not _state.get("danmaku", {}).get("api", false)):
+		danmaku_panel.close()
 	search_panel.sync()
 	if not _subtitle_open or _subtitle_detail != "search": search_panel.close()
 	var started := Time.get_ticks_usec()
@@ -1377,6 +1387,7 @@ func _settings_tab() -> int:
 var _settings_left := PLAYBACK_SETTINGS
 
 func _open_settings_tab(target: int) -> void:
+	danmaku_panel.close()
 	_settings_left = target
 	trim_panel.cancel()
 	_failure_open = false; _error_details_open = false
@@ -1598,8 +1609,9 @@ func _draw_danmaku() -> void:
 	if cards.on():
 		_draw_danmaku_page(state, enabled, outside)
 		return
+	var api := bool(state.get("api", false))
 	var width := 0.61
-	var height := 0.434 + (0.069 if outside else 0.0)
+	var height := (0.502 if api else 0.434) + (0.069 if outside else 0.0)
 	var x := _danmaku_panel_x(width)
 	var top := POPUP_BOTTOM + height
 	var panel := _quad(Vector2(width, height), Vector3(x, POPUP_BOTTOM + height * 0.5, 0.001), Color(PANEL, 0.96), 10)
@@ -1610,6 +1622,9 @@ func _draw_danmaku() -> void:
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_button(DANMAKU_TOGGLE, I18n.t("On" if enabled else "Off"), Vector2(x + 0.202, top - 0.044),
 		Vector2(0.13, 0.051), true, "", enabled)
+	if api:
+		_draw_danmaku_source(top - 0.115, x - 0.264, x + 0.267, 0.05)
+		top -= 0.069
 	for index in range(2):
 		var title: String = ["360° surround", "Vertical rain"][index]
 		_button(DANMAKU_MODE + index, I18n.t(title), Vector2(x + (index - 0.5) * 0.279, top - 0.115),
@@ -1643,19 +1658,49 @@ func _draw_danmaku() -> void:
 		"left": x - 0.03, "width": 0.21, "hit": 0.04, "height": 0.055, "thickness": 0.007, "knob": 0.021,
 		"reset_x": x + 0.24, "reset_size": 0.046})
 	_refresh_adjustments()
-	if enabled and not str(state.status).is_empty():
-		var status := _label(I18n.t(str(state.status)), Vector3(x - 0.264, y - 0.064, 0.004), TEXT_AUX)
+	var message := str(state.status) if enabled and not api else ""
+	if not message.is_empty():
+		var status := _label(I18n.t(message), Vector3(x - 0.264, y - 0.064, 0.004), TEXT_AUX)
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		status.modulate = MUTED
+	if api:
+		top += 0.069
+		_button(danmaku_panel.ENTRY, I18n.t("Danmaku API"), Vector2(x - 0.074, POPUP_BOTTOM + 0.042), Vector2(0.38, 0.053))
+		var auto := bool(state.get("automatic", false))
+		_button(danmaku_panel.SWITCH, I18n.t("On" if auto else "Off"), Vector2(x + 0.202, POPUP_BOTTOM + 0.042), Vector2(0.13, 0.053), true, "", auto)
 	# Let the list extend above this short panel so its field remains visible.
 	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
 	choices.finish()
 
+## Where the comments come from, in words, and what can be done about it at the right end.
+func _draw_danmaku_source(y: float, left: float, right: float, height: float) -> void:
+	var line := danmaku_panel.line(_state.danmaku)
+	var room := right
+	for spec in [[danmaku_panel.CHANGE, line.change], [danmaku_panel.ACT, line.act]]:
+		if str(spec[1]).is_empty(): continue
+		var title := I18n.t(str(spec[1]))
+		var wide := clampf(text_width(title, TEXT_BODY) + 0.05, 0.10, 0.20)
+		_button(spec[0], title, Vector2(room - wide * 0.5, y), Vector2(wide, height))
+		if cards.on():
+			_buttons.back().base_color = cards.fill()
+			cards.lift(_buttons.back())
+		room -= wide + 0.012
+	var words := _label(line.text, Vector3(left, y, 0.004), TEXT_BODY)
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	cards.put(words, line.text, room - left - 0.01)
+	if line.warn: words.modulate = UiTheme.color("warning")
+	# The whole of a line that was cut stands with the button beside it.
+	var whole: String = line.text + "\n" if words.text != line.text else ""
+	if not line.change.is_empty(): _tips[danmaku_panel.CHANGE] = whole + I18n.t("Danmaku source and timing")
+	if not line.act.is_empty() and not whole.is_empty(): _tips[danmaku_panel.ACT] = line.text
+
 func _draw_danmaku_page(state: Dictionary, enabled: bool, outside: bool) -> void:
-	const ROW := 0.075
 	const WIDTH := 0.70
-	var status := str(state.status) if enabled else ""
-	var height: float = 0.056 + ROW + cards.GAP + (4 + int(outside)) * ROW + (0.04 if not status.is_empty() else 0.0)
+	var api := bool(state.get("api", false))
+	var status := str(state.status) if enabled and not api else ""
+	var rows := 5 + int(outside) + int(api) * 2
+	var ROW := minf(0.075, (SETTINGS_HEIGHT - 0.056 - cards.GAP) / rows)
+	var height: float = 0.056 + cards.GAP + rows * ROW + (0.04 if not status.is_empty() else 0.0)
 	var x := _danmaku_panel_x(WIDTH)
 	var top := POPUP_BOTTOM + height
 	cards.frame(Vector2(WIDTH, height), Vector2(x, POPUP_BOTTOM + height * 0.5))
@@ -1665,6 +1710,10 @@ func _draw_danmaku_page(state: Dictionary, enabled: bool, outside: bool) -> void
 	cards.named.font = ui_bold_font()
 	cards.close()
 	y -= ROW + cards.GAP
+	if api:
+		cards.plate(y)
+		_draw_danmaku_source(y, cards.left + cards.PAD, cards.right - cards.PAD, 0.052)
+		y -= ROW
 	cards.plate(y)
 	for index in 2:
 		_button(DANMAKU_MODE + index, I18n.t(["360° surround", "Vertical rain"][index]), Vector2(x + (index - 0.5) * 0.279, y), Vector2(0.264, 0.055))
@@ -1691,6 +1740,13 @@ func _draw_danmaku_page(state: Dictionary, enabled: bool, outside: bool) -> void
 	_adjustment_row(DANMAKU_TRANSPARENCY, "danmaku_transparency", "Transparency", Vector3(0, 90, 5), y, cards.slider(0.21))
 	cards.close()
 	_refresh_adjustments()
+	if api:
+		y -= ROW
+		cards.right = x + 0.125
+		cards.link(danmaku_panel.ENTRY, I18n.t("Danmaku API"), y)
+		cards.right = x + 0.322
+		cards.toggle(danmaku_panel.SWITCH, danmaku_panel.SWITCH, "", state.get("automatic", false), y, true, "", x + 0.125, x + 0.322)
+		cards.close()
 	if not status.is_empty(): cards.caption(I18n.t(status), y - ROW * 0.5 - 0.024)
 	choices.bounds = Vector2(POPUP_BOTTOM, top + 0.06)
 	choices.finish()
@@ -3300,7 +3356,11 @@ func _draw_panel() -> void:
 
 func _depth_operations() -> Array:
 	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
-	return DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format"))))
+	return DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format"))) and (key != DepthSteady.KEY or _offers_depth_steady()))
+
+## Test builds with the project's own model: the only pair the new way was measured with.
+func _offers_depth_steady() -> bool:
+	return _state.has(DepthSteady.KEY) and str(_state.get(DepthModel.KEY, DepthModel.OWN)) == DepthModel.OWN
 
 func _has_depth_settings() -> bool:
 	return _cast_allowed(DepthPosition.KEY) or _cast_allowed(DepthForeground.KEY) or not _depth_operations().is_empty()
@@ -3322,6 +3382,9 @@ func _slider_row(target: int, key: String, title: String, span: Vector3, tick: f
 
 ## What is used while watching. The two effects with many rows each have a tab of their own.
 func _draw_playback_page() -> void:
+	if danmaku_panel.opened:
+		danmaku_panel.draw()
+		return
 	if setting_skip_range():
 		_draw_skip_page()
 		return
@@ -3337,6 +3400,8 @@ func _draw_playback_page() -> void:
 		links.append([func(y: float) -> void: cards.link(SETTINGS_TILE + index, I18n.t(HEADINGS[index]), y, _caption(operation), "next", _enabled(operation)), 2])
 	if _skip_state().get("available", false):
 		links.append([func(y: float) -> void: cards.link(SKIP_RANGE, I18n.t("Skip intro and outro"), y, _skip_caption()), 2])
+	if _state.get("danmaku", {}).get("api", false):
+		links.append([func(y: float) -> void: cards.link(danmaku_panel.CHANGE, I18n.t("Danmaku source and timing"), y, danmaku_panel.line(_state.danmaku).text), 1])
 	rows = links + rows
 	if _cast_allowed("playback_speed"): rows.append(_slider_row(453, "playback_speed", "Playback speed", Vector3(0.25, 3.0, 0.05), 1.0, "1×"))
 	var y := _settings_page()
@@ -3388,7 +3453,9 @@ func _draw_depth_page() -> void:
 	rows = wide + rows + lists
 	if _cast_allowed(DepthPosition.KEY): rows.append(_slider_row(DEPTH_POSITION, DepthPosition.KEY, DepthPosition.TITLE, DepthPosition.LIMITS, 0, "0", DepthPosition.HINT))
 	if _cast_allowed(DepthForeground.KEY): rows.append(_slider_row(DEPTH_FOREGROUND, DepthForeground.KEY, DepthForeground.TITLE, DepthForeground.LIMITS, 0, "0", DepthForeground.HINT))
-	cards.flow(rows, _settings_page())
+	var first := _settings_page() + SETTINGS_ROW * 0.5
+	cards.pitch = cards.fit_pitch(rows, first - POPUP_BOTTOM - 0.045, SETTINGS_ROW) # every row above the status line
+	cards.flow(rows, first - cards.pitch * 0.5)
 	_finish_settings_page()
 
 ## The cut-out's edge, then where it stands while it stands on its own: those rows come and go below the rest.
@@ -3744,7 +3811,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("alpha_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthSteady.KEY), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("auto_vertical_available", false), _state.get("auto_vertical", false),
@@ -3802,6 +3869,8 @@ func _setting_choices(operation: String) -> Dictionary:
 			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 		"depth_model":
 			return DepthModel.choice(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
+		"depth_steady":
+			return DepthSteady.choice(bool(_state[DepthSteady.KEY])) if _offers_depth_steady() else {}
 		"depth_backend":
 			return DepthBackend.choice(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"depth_render":
@@ -4004,6 +4073,7 @@ func _activate(target: int) -> void:
 	_consume_sample_control(target)
 	if screen_lock_ui.blocked(target): return
 	if space_lock_ui.blocked(target): return
+	if danmaku_panel.activate(target): return
 	if trim_panel.activate(target): return
 	if target == VOLUME_CLOSE and _volume_open:
 		_volume_open = false
@@ -4458,7 +4528,7 @@ func _fit_caption(button: Dictionary, size: int) -> void:
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.has("card_row") and not button.enabled: return button.base_color
-	var hovered: bool = _hover.values().has(button.target)
+	var hovered: bool = highlighted_targets().has(button.target)
 	# A current choice that cannot be pressed keeps its selected colour: neither dimmed nor hovered.
 	if button.get("fixed_current", false): return button.base_color
 	if button.target == 110 and not hovered and button.enabled and (int(_state.get("subtitle_track", 0)) != 0 or _state.get("listening_enabled", false)):
@@ -4519,6 +4589,7 @@ func _enabled(operation: String) -> bool:
 		"depth_motion": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
 		"depth_model", "depth_backend": return has_video
+		"depth_steady": return has_video and _offers_depth_steady()
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -4556,6 +4627,7 @@ func _caption_text(operation: String) -> String:
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
 		"depth_motion": return DepthMotion.caption(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
+		"depth_steady": return "New" if _state.get(DepthSteady.KEY, false) else "Old"
 		"depth_model": return DepthModel.caption(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
 		"depth_backend": return DepthBackend.caption(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
@@ -4650,7 +4722,7 @@ const HOLD_CHOICE_KEYS := ["picture_upscale", "picture_denoise", "picture_interp
 	"picture_mono_style", "picture_mono_grain",
 	# Subtitle options that change how the captions look or sit on the picture.
 	"subtitle_follow_view", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line", "subtitle_below_screen", "subtitle_eye", "subtitle_backdrop",
-	"depth_edge_steady", "depth_edge_fade"]
+	"depth_edge_steady", "depth_edge_fade", "depth_steady"]
 ## Subtitle sliders that move or restyle the captions on the picture clear the menu the same way.
 const HOLD_SUBTITLE_KEYS := ["subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_position", "subtitle_distance",
 	"subtitle_flat_position", "subtitle_size", "subtitle_transparency", "subtitle_pop_out"]

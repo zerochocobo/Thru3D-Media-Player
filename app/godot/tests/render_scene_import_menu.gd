@@ -133,16 +133,37 @@ func _run() -> void:
 	scenes.size_fine = 1.0
 	menu.refresh()
 	_check(menu._buttons.any(func(button): return button.target == menu.SIZE_RESET and not button.enabled), "At its own size there is nothing to put back")
-	# The most rows a scene shows: baked lighting and a panorama behind a scene without a sky.
+	# The longest page in a room with automatic lighting.
+	scenes.baked = false
 	scenes.own_sky = false
+	scenes.daylight = true
+	scenes.lighting = "moon"
+	scenes.light_percent = 75
 	scenes.screen_pinned = true
 	menu.refresh()
 	await save_frame(viewport, camera, menu, output.path_join("adjust-full.png"))
+	_check(menu.choices.sliders.values().all(func(slider): return slider.label.position.y <= 0.0), "A full lighting page keeps size readings inline")
+	var keys := menu._scene_adjust_rows().map(func(row): return row[1].key)
+	_check(keys.has("scene_lighting") and keys.has("scene_light_percent"), "A room with daylight offers light and brightness")
+	var direction: Dictionary = menu._scene_adjust_rows().filter(func(row): return row[1].key == "scene_light_direction")[0][1]
+	_check(direction.choices.map(func(option): return option.value) == ["auto","front","back","left","right"], "An automatic bearing and the four sides of the entry")
+	menu._choice_changed("scene_light_direction", "right")
+	_check(commands.back() == ["adjust", {"mode":"global","key":"scene_light_direction","value":"right"}], "The bearing is picked from the room controls")
+	menu._choice_changed("scene_lighting", "warm")
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_lighting", "value": "warm"}], "Lighting uses the normal choice command")
+	menu._choice_changed("scene_light_percent", 125)
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_light_percent", "value": 125}], "The light level is a percentage")
+	scenes.lighting = "off"
+	menu.refresh()
+	_check(not menu._scene_adjust_rows().any(func(row): return row[1].key == "scene_light_percent"), "There is no brightness to adjust when off")
+	scenes.lighting = "moon"
 	# Whatever rows a scene has, none meets the buttons under them or the edge of the page.
 	for combination in [[false, true], [true, true], [false, false], [true, false]]:
 		scenes.baked = combination[0]
 		scenes.own_sky = combination[1]
+		scenes.daylight = not scenes.baked and not scenes.own_sky
 		menu.refresh()
+		_check(menu._scene_adjust_rows().any(func(row): return row[1].key == "scene_lighting") == scenes.daylight, "Only automatically lit scenes offer lighting")
 		var lowest := INF
 		for button in menu._buttons:
 			if menu.choices.targets.has(button.target): lowest = minf(lowest, button.rect.position.y)

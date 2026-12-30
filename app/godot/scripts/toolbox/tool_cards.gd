@@ -3,6 +3,7 @@ extends RefCounted
 const BASE := 28200
 const ITEMS := [
 	{"kind": "pc", "icon": "desktop", "title": "Connect to PC", "detail": "Connect to a PC running Sunshine or a similar host", "beta": true},
+	{"kind": "ps5", "icon": "gamepad", "title": "PS5 Streaming", "detail": "Remote Play · LAN", "beta": true},
 	{"kind": "translation", "icon": "globe", "title": "Subtitle translation", "detail": "Whole-film subtitles · your own AI model"},
 	{"kind": "ruler", "icon": "tool_rule", "title": "Spatial ruler", "detail": "Measure between two points"},
 	{"kind": "stereo", "icon": "tool_stereo", "title": "Spatial camera", "detail": "Take a 3D photo"},
@@ -16,8 +17,11 @@ static func draw(menu) -> void:
 	if not menu._draw_page_title(menu.I18n.t("Toolbox")):
 		var header: Label3D = menu._label(menu.I18n.t("Toolbox"), Vector3(0.13, 0.47, 0.004), 28)
 		header.font = menu.ui_bold_font()
-	var columns := 2 if ITEMS.size() <= 4 else 3
+	var columns := 4 if ITEMS.size() > 6 else 2 if ITEMS.size() <= 4 else 3
 	var place: Vector3 = menu._tool_card_place()
+	if columns == 4:
+		place.y *= .75
+		place.z = place.y - .024
 	for index in ITEMS.size():
 		var item: Dictionary = ITEMS[index]
 		var column := index % columns
@@ -35,7 +39,9 @@ static func card(menu, target: int, item: Dictionary, center: Vector2, compact :
 	menu.set_label_size(title, menu.TEXT_TITLE if compact else menu.TEXT_PAGE_TITLE)
 	menu._icon(item.icon, Vector3(0, 0.076 if compact else 0.09, 0.004), 0.085 if compact else 0.12, menu.ACCENT, button.node)
 	if item.get("beta", false):
-		var badge: Label3D = menu._label(menu.I18n.t("Beta"), Vector3(.144,.158,.005), 16, button.node)
+		var badge: Label3D = menu._label(menu.I18n.t("Beta"), Vector3(0,.116 if compact else .156,.007), 20, button.node)
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		badge.position.x = width * .5 - .034
 		badge.font = menu.ui_bold_font()
 		badge.modulate = menu.ACCENT
 	var detail: Label3D = menu._label(menu.I18n.t(item.detail), Vector3(0, -0.086 if compact else -0.10, 0.004), menu.TEXT_BODY, button.node)

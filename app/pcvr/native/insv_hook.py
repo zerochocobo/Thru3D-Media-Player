@@ -80,8 +80,8 @@ def apply(src, patch):
     if (format_context != nullptr && input_opened) {"""),
         ("    stereo.reset();\n    title.reset();\n    if (sws_context", "    film.reset();\n    stereo.reset();\n    title.reset();\n    if (sws_context"),
         ('    told["error"] = open_error;', '    told["error"] = open_error;\n    if (!insv_refusal.is_empty()) told["insv"] = insv_refusal;'),
-        ("    if (remote) {\n        told[\"status\"] = remote->status();\n        told[\"fault\"] = remote->fault();\n        told[\"refusal\"] = remote->refusal();",
-         "    if (const auto &asked = insv_refusal == \"other_unreadable\" ? side_remote : remote) {\n        told[\"status\"] = asked->status();\n        told[\"fault\"] = asked->fault();\n        told[\"refusal\"] = asked->refusal();"),
+        ("    if (remote) {\n        told[\"status\"] = remote->status();\n        told[\"fault\"] = remote->fault();\n        told[\"refusal\"] = remote->refusal();\n        told[\"saying\"] = remote->saying();\n        told[\"cut\"] = remote->cut();",
+         "    if (const auto &asked = insv_refusal == \"other_unreadable\" ? side_remote : remote) {\n        told[\"status\"] = asked->status();\n        told[\"fault\"] = asked->fault();\n        told[\"refusal\"] = asked->refusal();\n        told[\"saying\"] = asked->saying();\n        told[\"cut\"] = asked->cut();"),
     ])
     patch(src, "video_stream_ffmpeg.h", [
         ("        const bool ready = pending->prime(gpu);", """        pending->insv_request = int(get_meta("pcvr_insv", 0));

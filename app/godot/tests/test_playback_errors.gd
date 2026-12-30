@@ -395,7 +395,7 @@ func _run() -> void:
 	check(video.media.state == "failed" and str(video.media.error_report.get("code", "")) == "MPV_BUFFER_TIMEOUT" and host.closed.back() == 14,
 		"Data that never comes is reported as a buffering timeout: " + str(video.media.error_report))
 	check(not video.media.error_report.has("read_wait") or not video.media.error_report.read_wait.has("origin_status"), "Nothing is made up when the plugin says nothing")
-	# 53ACATYW: 115 sent nothing for 30 s after a jump and the report held the code alone. It now says what
+	# 115 sent nothing for 30 s after a jump and the report held the code alone. It now says what
 	# the source last answered and which failure the proxy still holds, asked for afresh at that moment.
 	var reader := ReadingHost.new(); video.platform = reader
 	reader.status = {"phase": "reading", "read": {"origin_status": 0, "origin_failures": 2, "origin_waiting": 1, "origin_idle_ms": 30120, "origin_timeout_retries": 1,
@@ -518,18 +518,30 @@ func _run() -> void:
 		"source_code": "cdn_connections_limited", "http_status": 403,
 		"cloud": {"provider": "115_open", "provider_connections": "3-2", "other_reads": 0, "since_read_ms": 4200}})
 	check(Errors.message(busy) == Errors.REASONS.connections_limited, "The connection limit names itself: " + Errors.message(busy))
-	# YMBRFRTU: 115 refused the film's address with a number of its own.
+	# 115 refused the film's address with a number of its own.
 	var drive_refusal := Errors.clean({"reason": "cloud_refused", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 502,
 		"cloud": {"provider": "115_open", "step": "link", "error": "provider", "provider_code": "990043"}})
 	check(Errors.message(drive_refusal).contains("990043") and Errors.message(drive_refusal) == I18n.t(Errors.CLOUD_REFUSED) % "990043", "A refusing drive is named with its code: " + Errors.message(drive_refusal))
 	check(Errors.report_category(drive_refusal) == "files_network", "and filed under reaching the media")
+	# The number alone told neither the user nor us anything; 115's own sentence goes with it.
+	var spoken := Errors.clean({"reason": "cloud_refused", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 502,
+		"cloud": {"provider": "115_open", "step": "link", "error": "provider", "provider_code": "990043", "provider_message": "字".repeat(80)}})
+	check(Errors.message(spoken) == I18n.t(Errors.CLOUD_REFUSED_SAYING) % ["字".repeat(80), "990043"], "The drive's own sentence is shown whole: " + Errors.message(spoken))
+	spoken.cloud.provider_message = "100% 已满"
+	check(Errors.message(spoken).contains("100% 已满") and Errors.message(spoken).contains("990043"), "A percent sign in it does no harm")
+	# A DLNA server that announced the film and closed without a byte was called an unknown format.
+	var cut := {"reason": "source_cut", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "mpv_code": -17}
+	check(Errors.message(cut) == Errors.REASONS.source_cut and Errors.report_category(cut) == "files_network", "A server that sends nothing is named: " + Errors.message(cut))
+	# An .iso that holds no disc.
+	var no_disc := {"reason": "not_a_disc", "stage": "parsing", "code": "MPV_LOCAL_SOURCE_FAILED"}
+	check(Errors.message(no_disc) == Errors.REASONS.not_a_disc and Errors.report_category(no_disc) == "files_network", "An .iso that is no disc image is named: " + Errors.message(no_disc))
 	drive_refusal.cloud.erase("provider_code")
 	check(Errors.message(drive_refusal) == Errors.REASONS.http_error, "Without a number it stays the general message")
 	check(I18n.t(Errors.message({"reason": "insv_unsupported"})).contains("ffskyteam@gmail.com"), "An unknown two-lens file says where a sample can be sent")
-	check(I18n.t(Errors.message({"reason": "spatial_unsupported"})).contains("ffskyteam@gmail.com") and Errors.report_category({"reason": "spatial_unsupported"}) == "playback", "JJC3U5QS: a spatial video without marked eyes asks for a sample")
+	check(I18n.t(Errors.message({"reason": "spatial_unsupported"})).contains("ffskyteam@gmail.com") and Errors.report_category({"reason": "spatial_unsupported"}) == "playback", "A spatial video without marked eyes asks for a sample")
 	var no_address := Errors.clean({"reason": "cloud_no_address", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 502,
 		"cloud": {"provider": "115_open", "step": "link", "error": "no_url", "link_shape": "entries=1 own=yes url=empty size=same name=yes"}})
-	check(I18n.t(Errors.message(no_address)).begins_with("网盘没有给出") and Errors.report_category(no_address) == "files_network", "FZK358S4: a drive that gave no address is named: " + I18n.t(Errors.message(no_address)))
+	check(I18n.t(Errors.message(no_address)).begins_with("网盘没有给出") and Errors.report_category(no_address) == "files_network", "a drive that gave no address is named: " + I18n.t(Errors.message(no_address)))
 	check(no_address.cloud.link_shape == "entries=1 own=yes url=empty size=same name=yes", "What its answer looked like reaches the report: " + str(no_address.cloud))
 	check(I18n.t(Errors.message(busy)).begins_with("网盘下载服务器的同时连接数已满"), "The connection limit is translated: " + I18n.t(Errors.message(busy)))
 	check(Errors.report_category(busy) == "files_network", "The connection limit files under files and network")
@@ -599,8 +611,9 @@ func _run() -> void:
 	check(damaged.decode_errors == {"video_hardware": 0, "video_software": 41, "audio": 12}, "Only the three counts are kept: " + str(damaged.decode_errors))
 	check(damaged.reason == "output_timeout", "The report keeps the observed reason")
 	check(Errors.message(damaged) == Errors.REASONS.media_damaged, "Undecodable data is named: " + Errors.message(damaged))
-	# 2FUXQT54 (a 115 answer the core could not use) and EJDEV6NH (a file of the right size and nothing in it).
-	for reason in ["cloud_answer_unusable", "media_blank"]:
+	# A 115 answer the core could not use and an empty file of the right size.
+	# A 7z called .mp4 and a missing USB drive.
+	for reason in ["cloud_answer_unusable", "media_blank", "archive_file", "usb_absent"]:
 		var named := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": reason, "stage": "parsing", "mpv_code": -17})
 		check(Errors.message(named) == Errors.REASONS[reason] and Errors.report_category(named) == "files_network", "Its own message: " + reason)
 		for locale in I18n.translated_ids(): check(I18n.translations[locale].has(Errors.REASONS[reason]), "Translated: %s %s" % [reason, locale])

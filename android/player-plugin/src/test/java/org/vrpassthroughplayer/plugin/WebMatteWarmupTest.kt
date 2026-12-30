@@ -10,6 +10,20 @@ class WebMatteWarmupTest {
     @get:Rule val folder = TemporaryFolder()
     private val tag = "87f1ac2998db4e63"
 
+    @Test fun shippedWeightsCannotSatisfyANewPortraitRequest() {
+        for (width in listOf(256, 320, 384, 512)) {
+            val prefix = "mnn_rvm_${width}x${width}_fp16_"
+            val shipped = if (width == 256) "b6b49deb7ef1d37c" else "3d85c8af9d22af9f"
+            folder.newFile("$prefix${shipped}_b2.cache").writeBytes(ByteArray(5000))
+            val cache = File(folder.root, "${prefix}fab0abcd12345678_b2.cache")
+            assertEquals("updated", RvmWarmup.reason(cache, "lite", null))
+            assertEquals("updated", RvmWarmup.reason(cache, "lite", shipped))
+            assertEquals("first", RvmWarmup.reason(cache, "fast", null))
+            RvmWarmup.borrow(cache)
+            assertEquals(false, cache.exists())
+        }
+    }
+
     @Test fun previousLiteDoesNotWarmEitherNewModel() {
         for (width in listOf(256, 320, 384, 512)) {
             val prefix = "mnn_rvm_${width}x${width}_fp16_"

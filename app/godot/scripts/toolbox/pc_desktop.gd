@@ -3,6 +3,7 @@ extends "res://scripts/ray_menu.gd"
 const Setup := preload("res://scripts/toolbox/pc_setup.gd")
 const Screen := preload("res://scripts/toolbox/pc_screen.gd")
 const Info := preload("res://scripts/toolbox/pc_stream_info.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 signal passthrough_changed
 signal gamepad_claimed
 const TABS := ["General","2D to 3D","AI passthrough","Info","Window"]
@@ -43,6 +44,9 @@ const PROFILE_ORDER := [1,0,2,3,4]
 const PICTURE_TAB := 6
 const PICTURE_BUTTON := 73
 const SBS_TAB := 5
+const KEYS_TAB := 7
+const KeyMap := preload("res://scripts/toolbox/ps5_key_map.gd")
+const KEYS_BUTTON := 441
 const SBS_BUTTON := 72
 var _before_sbs := {}
 const Browser := preload("res://scripts/web_browser_panel.gd")
@@ -152,6 +156,8 @@ var _played_at := 0
 const LEGEND_MS := 10000
 var _legend_until := 0
 var _last_frame := 0
+var _ps_refresh_at := 0
+var _ps_stats_at := 0
 var _output_frames := 0
 var _warn := ""
 var _copied := -1
@@ -176,7 +182,40 @@ func _ready() -> void:
 	if get_parent().is_node_ready(): get_parent().add_child(screen)
 	else: get_parent().add_child.call_deferred(screen)
 
-func begin(plugin: Object, recording: bool, library: Node = null) -> void:
+var ps5 := false
+var ps_fields := ["","",""]
+const PS_KEYS := "1234567890qwertyuiopasdfghjkl+zxcvbnm/="
+var ps_upper := false
+var ps_manual_id := false
+var ps_focus := 0
+var ps_login := ""
+var ps_rate := 15
+var ps_hevc := false
+var ps_triggers := preload("res://scripts/toolbox/ps5_triggers.gd").new()
+var ps_feedback := true
+## A game made for the PS5 sends its vibration as a sound wave, which is not turned into pulses yet
+## (research/ps5_vibration). Until it is, a switch for it would look broken.
+const VIBRATION_SETTING := false
+## Who plays on a PS5. The console ends the stream when a controller paired with it signs in, so the
+## choice is between watching, the VR controllers, and a gamepad connected to the headset.
+enum Player { NONE, VR, PAD }
+const PLAYERS := ["No controller","VR controllers","External gamepad"]
+const PLAYER_BUTTON := 438 # 438..440
+const PS_OWN_PAD := "Turning on a controller paired with the PS5 ends the stream"
+# Watching, with the VR controllers moving the window, remains the default on every entry.
+var ps_player := Player.NONE
+var ps_vr_remote: bool:
+	get: return ps_player == Player.VR
+
+func begin(plugin: Object, recording: bool, library: Node = null, console := false) -> void:
+	ps5 = console
+	ps_player = Player.NONE
+	ps_triggers.changes = 0
+	ps_manual_id = false
+	ps_upper = false
+	ps_login = ""
+	ps_fields = ["","",""]
+	ps_focus = 0
 	_library = library
 	# Share the editor watched by PICO's system-keyboard dismissal handler.
 	if library: entry = library.system_text_input
@@ -187,6 +226,11 @@ func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	_stick_y = "arrows" if str(config.get_value("pc","stick_y","wheel")) == "arrows" else "wheel"
 	profile = int(config.get_value("pc","profile",0))
 	if profile not in PROFILE_ORDER: profile = 0
+	if ps5:
+		profile = clampi(int(config.get_value("ps5","profile",0)),0,1)
+		ps_rate = clampi(int(config.get_value("ps5","rate",15)),5,50)
+		ps_hevc = bool(config.get_value("ps5","hevc",false))
+		ps_feedback = bool(config.get_value("ps5","trigger_feedback",true))
 	show_stats = bool(config.get_value("pc","show_stats",false))
 	picture.picture_quality = bool(config.get_value("pc","picture_quality",false))
 	picture.picture_sharpness = clampf(float(config.get_value("pc","picture_sharpness",0.5)),0.0,2.0)
@@ -211,6 +255,8 @@ func begin(plugin: Object, recording: bool, library: Node = null) -> void:
 	else: _command("scan")
 
 func leave_setup() -> void:
+	ps_login = ""
+	ps_fields = ["","",""]
 	DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":"leave","page":state})
 	_library.pc_setup = null
 	_library = null
@@ -273,6 +319,8 @@ func sync_scene() -> void:
 		refresh()
 
 func _panel(next: String) -> void:
+	if ps5 and next in ["list","scanning"]:
+		ps_fields = ["","",""]
 	_route_devices(false)
 	if state == "keyboard": _close_keyboard()
 	if next != state: _hide_move_handle()
@@ -301,6 +349,7 @@ func _command(op: String, args := {}) -> void:
 	_pad = Pad.ABSENT
 	_signature = ""
 	_poll_due = 0
+	if ps5 and op != "stop": op = "ps5_" + op
 	epoch = platform.pc_command(op, JSON.stringify(args))
 	DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":op,"from":state})
 	if epoch < 0:
@@ -318,6 +367,7 @@ func _error(code: String) -> void:
 	_panel("error")
 
 func _release_all() -> void:
+	if ps5: ps_triggers.reset(platform,epoch)
 	screen.menu_shortcut.dismiss()
 	_end_corner()
 	_hide_move_handle()
@@ -376,6 +426,11 @@ func _finish() -> void:
 
 func _probe(item: Dictionary) -> void:
 	endpoint = {"ip":item.ip, "port":int(item.port)}
+	if ps5:
+		ps_login = ""
+		_ps_open_form(item.ip)
+		_panel("confirm" if item.paired else "manual")
+		return
 	_command("probe", endpoint)
 
 func bitrate(index: int) -> int:
@@ -396,7 +451,12 @@ func _launch(item: Dictionary) -> void:
 	info = Info.new()
 	var args := endpoint.duplicate()
 	args.merge({"app":int(item.id), "profile":profile, "bitrate_mbps":bitrate(profile),
-		"resume":int(data.running) == int(item.id)})
+		"resume":int(data.get("running",0)) == int(item.id)})
+	if ps5:
+		args.bitrate_mbps = ps_rate
+		args.hevc = ps_hevc
+		args.login = ps_login
+		ps_login = ""
 	_command("start", args)
 
 func _poll(now: int) -> void:
@@ -431,22 +491,33 @@ func _poll(now: int) -> void:
 			_played_at = now
 			_last_frame = now
 			_output_frames = 0
+			_ps_refresh_at = now + 2500
+			_ps_stats_at = now
 			_live(true)
 		_pad_status(int(result.get("gamepad",Pad.ABSENT)),now)
+		# The chosen gamepad was switched on, or the headset menu was closed again.
+		if ps5 and ps_player == Player.PAD and _pad == Pad.LOCAL and state in ["controls","live"] and get_parent()._input_focused():
+			_claim_pad()
 		if screen.layout == 1 and screen.full_size != _full_size() and _closing.is_empty():
 			_mode(1,screen.matte,true)
 		var stats: Array = result.get("stats", [])
 		if stats.size() < 5: return
-		if int(stats[3]) != 0:
+		if int(stats[3]) != 0 or (ps5 and _output_frames == 0 and now - _played_at > 16000):
 			# Moonlight's own reason: -1 is an orderly end by the PC, anything else a fault.
 			DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":"stream_ended","code":int(stats[3])})
 			_stop("stream")
 			return
-		if info.sample(now,stats,platform): _refresh_info()
+		if info.sample(now,stats,platform):
+			if ps5 and int(stats[5]) > 0 and int(stats[6]) > 0:
+				info.overlay = "%d × %d    " % [stats[5],stats[6]] + info.overlay
+			_refresh_info()
 		if int(stats[1]) != _output_frames:
 			_output_frames = int(stats[1])
 			_last_frame = now
 		if not screen.ready_for_input and now - _played_at > 8000: _stop("display"); return
+		if ps5:
+			_ps_watch_video(stats,now)
+			return
 		if int(stats[0]) > _output_frames + 5 and now - _last_frame > 2500:
 			_release_all()
 			_send(5)
@@ -468,6 +539,24 @@ func _poll(now: int) -> void:
 		if phase != state and phase in ["confirm","pin","apps"]:
 			DiagnosticLog.record("pc_ui", {"epoch":epoch,"action":"show","page":phase})
 		_panel(phase)
+
+func _ps_watch_video(stats: Array, now: int) -> void:
+	var stalled := _output_frames > 0 and now - _last_frame >= 2500
+	var refresh := stalled and now >= _ps_refresh_at
+	if refresh:
+		_ps_refresh_at = now + 2500
+		_send(5)
+	if refresh or now >= _ps_stats_at:
+		_ps_stats_at = now + 5000
+		DiagnosticLog.record("pc_ui",{"action":"ps5_video_recovery" if refresh else "ps5_video",
+			"received":int(stats[0]),"output":_output_frames,"audio":int(stats[2]),"gap_ms":now-_last_frame,
+			"player":ps_player,"vr_changes":ps_triggers.changes,
+			# Sound frames restored from copies, lost, times the queue ran dry, dropped to catch up; vibrations.
+			"sound":stats.slice(17,22).map(func(v): return int(v)),
+			"codec":int(stats[8]) if stats.size()>8 else 0,"fps":int(stats[7]) if stats.size()>7 else 0,
+			"width":int(stats[5]) if stats.size()>6 else 0,"height":int(stats[6]) if stats.size()>6 else 0})
+	if stalled and now - _last_frame >= 9000:
+		_stop("display")
 
 func _live(first_frame := false) -> void:
 	if _library and _library.pc_setup == self:
@@ -491,14 +580,22 @@ func _tick_legend(now: int) -> void:
 	if _legend_until < 0 and screen.ready_for_input:
 		_legend_until = 0
 		var app := get_parent()
-		if app.settings.get_value("pc","controls_seen",false): return
-		screen.legend(I18n.t(_mouse_hint()) + "\n" + _window_hint(), ui_font())
+		var source := "ps5" if ps5 else "pc"
+		if app.settings.get_value(source,"controls_seen",false): return
+		screen.legend(_stream_hint(),ui_font())
 		_legend_until = now + LEGEND_MS
-		app.settings.set_value("pc","controls_seen",true)
+		app.settings.set_value(source,"controls_seen",true)
 		app.settings.save(app.settings_path)
 	if _legend_until > 0 and now >= _legend_until:
 		_legend_until = 0
 		screen.legend("",ui_font())
+
+func _stream_hint() -> String:
+	if ps5:
+		var lines := [I18n.t("A ×   B ○   X □   Y △   ·   Grip L1/R1   ·   Trigger L2/R2   ·   Menu")] if ps_vr_remote and _input_mode == "controller" else [_window_hint()]
+		if _pad == Pad.REMOTE: lines.append(I18n.t(PAD_RETURN))
+		return "\n".join(lines)
+	return I18n.t(_mouse_hint()) + "\n" + _window_hint()
 
 func _mouse_hint() -> String:
 	if _pad == Pad.REMOTE: return PAD_RETURN
@@ -520,7 +617,7 @@ func _window_hint() -> String:
 func _input_help(mode: String) -> void:
 	if _input_mode == mode: return
 	_input_mode = mode
-	if _legend_until > 0 and _pad != Pad.REMOTE: screen.legend(I18n.t(_mouse_hint()) + "\n" + _window_hint(),ui_font())
+	if _legend_until > 0 and _pad != Pad.REMOTE: screen.legend(_stream_hint(),ui_font())
 	if state in ["apps","controls","select"] or (state=="settings" and tab==0): refresh()
 
 func _controls(reason := "return", source := "") -> void:
@@ -651,6 +748,9 @@ func tick(delta: float) -> void:
 		_poll(now)
 	if not active: return
 	_route_devices(state == "live" and get_parent()._input_focused())
+	if ps5 and ps_vr_remote and _devices_remote:
+		for i in 2: ps_triggers.pointing[i] = screen.menu_shortcut.pointed(["left_hand","right_hand"][i]) != 0
+		ps_triggers.update(get_parent(),platform,epoch,now,1.0 if ps_feedback else 0.0)
 	if get_parent().has_method("pc_input_mode"): _input_help(get_parent().pc_input_mode())
 	if state in ["live","controls","quit_stream","keyboard","settings","scene","select"]:
 		var was_switched: bool = screen.switched
@@ -806,6 +906,7 @@ func consumes_gamepad(event: InputEvent) -> bool:
 	return gamepad_forwarding() and (event is InputEventJoypadButton or event is InputEventJoypadMotion)
 
 func _route_devices(remote: bool) -> void:
+	if ps5 and not remote and _devices_remote: ps_triggers.reset(platform,epoch)
 	if _devices_remote == remote: return
 	_devices_remote = remote
 	var app := get_parent()
@@ -866,7 +967,7 @@ func _controller_blocked() -> bool:
 	return _mouse_paused or gamepad_forwarding()
 
 func _mouse_blocked() -> bool:
-	return _controller_blocked() or screen.sbs != Screen.SBS.OFF
+	return ps5 or _controller_blocked() or screen.sbs != Screen.SBS.OFF
 
 func _send(kind: int, x := 0, y := 0, text := "") -> void:
 	# A game may change input scheme on even one absolute mouse sample.
@@ -969,8 +1070,19 @@ func _press_shortcut(hand: String, ray: Variant) -> bool:
 		Screen.MenuShortcut.KEYBOARD:
 			if state == "keyboard": _live()
 			else: _open_keyboard()
+		Screen.MenuShortcut.CREATE: _press_console(13)
+		Screen.MenuShortcut.OPTIONS: _press_console(12)
+		Screen.MenuShortcut.TOUCHPAD: _press_console(14)
+		Screen.MenuShortcut.PS: _press_console(15)
+		Screen.MenuShortcut.LEFT: _press_console(4)
+		Screen.MenuShortcut.RIGHT: _press_console(5)
+		Screen.MenuShortcut.UP: _press_console(6)
+		Screen.MenuShortcut.DOWN: _press_console(7)
 		_: return false
 	return true
+
+## A short press of a key the VR controllers lack, by its number in the console's controller state.
+func _press_console(key: int) -> void: _send(13,key)
 
 func _point_menu(now: int, right: Variant, left: Variant) -> void:
 	var button: Node3D = screen.menu_shortcut
@@ -986,7 +1098,7 @@ func _point_menu(now: int, right: Variant, left: Variant) -> void:
 	# On tiny screens the keyboard icon can extend past the right edge.
 	if right != null and not screen.below_picture(right,bottom) and (not button.visible or button.ray_hit(right[0],right[1]).is_empty()): right = null
 	if left != null and not screen.below_picture(left,bottom) and (not button.visible or button.ray_hit(left[0],left[1]).is_empty()): left = null
-	button.sync(y,distance,right,left,now,not screen.matte,state=="keyboard")
+	button.sync(y,distance,right,left,now,not ps5 and not screen.matte,state=="keyboard",ps5)
 
 # Sample each hand once for the desktop, the cinema corners and the shortcut.
 # A held click stays with its owner, even beyond the edge of the image.
@@ -1047,7 +1159,9 @@ func _point(delta: float, now := Time.get_ticks_msec()) -> void:
 		_reset_stick()
 		return
 	# SBS still has a screen to aim at for keys, but no unique desktop mouse position.
-	var pointing := state == "select" or not (_controller_blocked() or _mouse_owner != -1)
+	# Keep the same window, corners and bottom menu when the controller
+	# belongs to the console. A PS5 has no desktop mouse to aim at.
+	var pointing := state == "select" or (not ps5 and not _controller_blocked() and _mouse_owner == -1)
 	var uv := _screen_hover(now,pointing)
 	if not pointing:
 		_reset_stick()
@@ -1095,6 +1209,7 @@ func _tap_key(vk: int) -> void:
 	_send(3,vk,0)
 
 func _desktop_stick(delta: float, now: int) -> void:
+	if ps5: return
 	var app := get_parent()
 	var axis: Vector2 = app._stick(app.right_controller if _pointer_hand == "right_hand" else app.left_controller)
 	if not axis.is_finite() or (hand_lock and hand_lock.blocked(_pointer_hand)):
@@ -1155,6 +1270,14 @@ func press_action(hand: String, action: String) -> void:
 		get_parent()._pointer_window_draw("menu_button" if action == "by_button" else action,hand)
 		return
 	if _grip.capture.get("dot",false): return
+	if ps5 and ps_vr_remote and state == "live" and not get_parent()._gripless(hand):
+		# While playing, both hands belong to the console. The left Menu and
+		# the button under the picture remain available to open local controls.
+		if action == "menu_button": _controls(action)
+		# A shot that sweeps across the keys stays a shot.
+		elif action == "trigger_click" and ps_triggers.last[int(hand == "right_hand")] == 0:
+			_press_shortcut(hand,get_parent()._ray(hand))
+		return
 	if action in ["by_button","menu_button"]: _back(action); return
 	if state == "keyboard":
 		if not ChineseInput.active() or not _buttons_down.is_empty() or not _grip.capture.is_empty(): return
@@ -1315,6 +1438,27 @@ func release_action(hand: String, action: String) -> void:
 		refresh()
 
 func _back(reason := "back") -> void:
+	if ps5 and state == "manual":
+		if ps_focus == 2 or ps_manual_id:
+			ps_manual_id = false
+			ps_focus = 1
+			refresh()
+			return
+		if ps_focus == 1 and not endpoint.has("ip"):
+			ps_focus = 0
+			refresh()
+			return
+	if ps5 and state == "pin":
+		ps_login = ""
+		_panel("confirm")
+		return
+	if ps5 and state == "forget":
+		_panel("confirm")
+		return
+	if ps5 and epoch >= 0 and state in ["manual","confirm","error"]:
+		ps_fields = ["","",""]
+		_command("scan")
+		return
 	if state == "quit_apps":
 		state = "apps"
 		refresh()
@@ -1386,6 +1530,9 @@ func _pad_status(value: int, now: int) -> void:
 		screen.legend(I18n.t(PAD_RETURN),ui_font())
 		_legend_until = now + 3000
 	elif previous == Pad.REMOTE and state == "live":
+		# Held L3 + R3 hands the gamepad back. A lost one, or one released for the headset's own
+		# menu, stays chosen and takes over again.
+		if ps5 and _pad == Pad.LOCAL and get_parent()._input_focused(): ps_player = Player.NONE
 		_controls("gamepad_return")
 	elif state == "controls": refresh()
 
@@ -1411,7 +1558,7 @@ func _stream_panel() -> void:
 	_set_backdrop(Vector2(1.22,.748))
 	_icon("desktop",Vector3(-.528,.291,.005),.054,ACCENT)
 	var title := str(data.get("name","PC")).left(22)
-	var pad := _pad != Pad.ABSENT
+	var pad := _pad != Pad.ABSENT and not ps5
 	var label := _caption(title,Vector2(-.465,.314 if pad else .291),22 if pad else 24)
 	var limit := .20 if pad else .46
 	if label.get_aabb().size.x > limit: set_label_size(label,18)
@@ -1456,23 +1603,97 @@ func _stream_panel() -> void:
 	var step := 1.11 / (4 if cinema else 3)
 	var x := -.555 + step * .5
 	var w := step - .023
-	_tile(78,"Resume mouse" if _mouse_paused else "Pause mouse","mouse",Vector2(x,-.054),_mouse_paused,true,w)
-	_tile(66,"Keyboard","keyboard",Vector2(x+step,-.054),false,not screen.matte,w)
+	if ps5:
+		_button(430,"PS",Vector2(x,-.054),Vector2(w,.112))
+		_button(431,I18n.t("Touchpad"),Vector2(x+step,-.054),Vector2(w,.112))
+	else:
+		_tile(78,"Resume mouse" if _mouse_paused else "Pause mouse","mouse",Vector2(x,-.054),_mouse_paused,true,w)
+		_tile(66,"Keyboard","keyboard",Vector2(x+step,-.054),false,not screen.matte,w)
 	_tile(63,"Recenter","recenter",Vector2(x+2*step,-.054),false,true,w)
 	if cinema:
 		_tile(62,"Cinema screen","cinema_screen",Vector2(x+3*step,-.054),not screen.cinema.is_empty(),true,w)
 	var hint := _warn if _warn else _matte_hint() if screen.matte and not gamepad_forwarding() else _mouse_hint()
-	var tip := _line(I18n.t(hint),-.169)
+	var second := _window_hint()
+	if ps5:
+		var state_hint := _player_hint()
+		if not _warn: hint = state_hint[0]
+		second = I18n.t(state_hint[1])
+	if ps5 and ps_vr_remote and not _warn:
+		# The map says more than a line of key names could.
+		_row(KEYS_BUTTON,"Controller map",-.39,-.19,.33)
+		_buttons.back().node.mesh.size.y = .07
+		var note_size := 17
+		while note_size > 12 and text_width(I18n.t(PS_OWN_PAD),note_size) > .77: note_size -= 1
+		_caption(I18n.t(PS_OWN_PAD),Vector2(-.205,-.19),note_size,true)
+		hint = ""
+		second = ""
+	var tip := _line(I18n.t(hint) if hint else "",-.169)
 	set_label_size(tip,19)
 	if _warn: tip.modulate = ACCENT
 	var pad_tip := PAD_ERROR if _pad == Pad.FAILED else ""
-	var window_tip := _line(I18n.t(pad_tip) if pad_tip else _window_hint(),-.216)
+	var window_tip := _line(I18n.t(pad_tip) if pad_tip and not ps5 else second,-.216)
 	set_label_size(window_tip,17)
 	window_tip.modulate = MUTED.lerp(window_tip.modulate,.45)
+	if ps5:
+		_row(67,"Disconnect",-.438,-.302,.234)
+		# One control in a tray, so that the choice is not taken for a second "Continue".
+		_tray(Rect2(-.307,-.345,.614,.086),10)
+		# One size for all three, the largest at which the longest name fits.
+		var size := 20
+		while size > 13 and PLAYERS.any(func(name): return text_width(I18n.t(name),size) > .18): size -= 1
+		for i in PLAYERS.size():
+			_row(PLAYER_BUTTON+i,PLAYERS[i],(i-1)*.203,-.302,.2)
+			var button: Dictionary = _buttons.back()
+			button.caption_grown = true
+			button.node.material_override.set_shader_parameter("corner_radius",.037)
+			set_label_size(button.node.get_child(0),size)
+			_tab_face(ps_player == i)
+		_row(1,"Continue",.438,-.302,.234,true)
+		return
 	_row(67,"Disconnect",-.387,-.302,.336)
 	_tips[67] = I18n.t("Keep the session on the PC to resume later")
 	_row(70,"Disconnect & end stream",.025,-.302,.442)
 	_row(1,"Continue",.412,-.302,.286,true)
+
+## Two lines for the chosen player: its keys or what to do next, and what to watch out for.
+func _player_hint() -> Array:
+	if ps_player == Player.VR:
+		return ["A ×   B ○   X □   Y △   ·   Grip L1/R1   ·   Trigger L2/R2   ·   Menu",PS_OWN_PAD]
+	if ps_player == Player.PAD:
+		match _pad:
+			Pad.REMOTE: return ["A ×   B ○   X □   Y △   ·   Start → Options   ·   Select → Touchpad",PAD_RETURN]
+			Pad.FAILED: return [PAD_ERROR,PS_OWN_PAD]
+			Pad.ABSENT: return ["Connect a gamepad to this headset by Bluetooth or USB","PS5 controller: hold Create + PS until its light flashes"]
+		return [PAD_WAIT,PAD_RETURN]
+	return ["VR controllers · Screen",PS_OWN_PAD]
+
+func _claim_pad() -> void:
+	_release_all()
+	_pad_status(Pad.WAITING, Time.get_ticks_msec())
+	_send(8,1)
+	_poll_due = 0
+
+func _choose_player(player: Player) -> void:
+	if player == ps_player and _pad != Pad.FAILED: return
+	_release_all()
+	if ps_vr_remote: _send(14,0)
+	if gamepad_forwarding() and player != Player.PAD:
+		_send(8,0)
+		_pad = Pad.LOCAL
+	ps_player = player
+	if ps_vr_remote: _send(14,1)
+	DiagnosticLog.record("pc_ui",{"action":"ps5_player","player":ps_player,"pad":_pad,
+		"supported":PlatformMethods.supports(platform,"ps5_xr")})
+	if ps_player == Player.PAD and _pad in [Pad.LOCAL,Pad.FAILED]: _claim_pad()
+	var app := get_parent()
+	if ps_vr_remote and app.get("settings") and not app.settings.get_value("ps5","controller_map_shown",false):
+		# Once, without being asked: nobody can guess where the console's keys went.
+		app.settings.set_value("ps5","controller_map_shown",true)
+		app.settings.save(app.settings_path)
+		tab = KEYS_TAB
+		_panel("settings")
+		return
+	refresh()
 
 func quit_subject() -> String:
 	var app := _playing_app
@@ -1567,10 +1788,20 @@ func _window_fields() -> void:
 func _setting(key: String, value: Variant, commit := true) -> void:
 	var p: RefCounted = screen.preferences
 	match key:
+		"ps_trigger_feedback":
+			ps_feedback = bool(value)
+			if commit:
+				var app := get_parent()
+				app.settings.set_value("ps5","trigger_feedback",ps_feedback)
+				app.settings.save(app.settings_path)
+				refresh()
 		"picture_quality","picture_sharpness","picture_denoise","picture_upscale":
 			if key == "picture_quality": picture[key] = bool(value)
 			elif key == "picture_sharpness": picture[key] = clampf(float(value)*.01,0.0,2.0)
 			else: picture[key] = clampi(int(value),0,3 if key == "picture_denoise" else 2)
+			if key == "picture_upscale" and picture.picture_upscale > 0 and not picture.picture_quality:
+				picture.picture_quality = true
+				if commit: _save("picture_quality",true)
 			_apply_picture()
 			if commit:
 				_save(key,picture[key])
@@ -1697,7 +1928,9 @@ func _picture_settings() -> void:
 		var hint := "%d × %d" % [size.x,size.y]
 		if screen.layout: hint = "Unavailable while 2D to 3D is on"
 		elif screen.matte: hint = "Unavailable while AI portrait passthrough is on"
-		options.append({"value":i,"label":["Off","Balanced","Maximum"][i],"hint":hint,"disabled":not available})
+		var title: String = ["Off","Balanced","Maximum"][i]
+		if i == 2 and size == Vector2i(3840,2160) and available: title = "4K"
+		options.append({"value":i,"label":title,"hint":hint,"disabled":not available})
 	_field("Super resolution",{"key":"picture_upscale","value":picture.picture_upscale if available else 0,
 		"compact":true,"choices":options},-.161)
 
@@ -1714,12 +1947,31 @@ func _sbs_settings() -> void:
 		_caption(I18n.t("Swap eyes"),Vector2(-.452,-.122),19)
 		fields.field(null,{"key":"swap_eyes","value":screen.swap_eyes,"switch":true,"choices":[],"hint":"Swap eyes"},Vector2(.402,-.122),.111,.064)
 
+## Both VR controllers and the PS5's own, with what stands for what.
+func _keys_page() -> void:
+	_set_backdrop(Vector2(1.34,.88))
+	_glyph(1,"back",Vector2(-.589,.375),.083,true,I18n.t("Back"))
+	_caption(I18n.t("Controller map"),Vector2(-.51,.375),24)
+	KeyMap.draw(self,Vector2(0,.1))
+	var row := Screen.MenuShortcut.CONSOLE.map(func(key): return [key[1],key[3]])
+	row.insert(4,["menu",""])
+	KeyMap.strip(self,row,Vector2(-.28,-.265))
+	var note := _line(I18n.t("These keys are under the picture. Point at one and pull the trigger."),-.265)
+	note.width = .54/note.pixel_size
+	note.position.x = .345
+	set_label_size(note,17)
+	note.width = .54/note.pixel_size
+	_button(CLOSE,I18n.t("Continue"),Vector2(0,-.383),Vector2(.4,.08),true,"",true)
+
 func _settings() -> void:
 	if tab == PICTURE_TAB:
 		_picture_settings()
 		return
 	if tab == SBS_TAB:
 		_sbs_settings()
+		return
+	if tab == KEYS_TAB:
+		_keys_page()
 		return
 	_set_backdrop(Vector2(1.22,.81))
 	_glyph(1,"back",Vector2(-.529,.333),.083,true,I18n.t("Back"))
@@ -1735,6 +1987,15 @@ func _settings() -> void:
 		4: _window_fields()
 		0:
 			_button(76,I18n.t("Screen style"),Vector2(.249,.333),Vector2(.385,.075),not screen.matte,"ambient_light")
+			if ps5:
+				if VIBRATION_SETTING:
+					_field("VR controller vibration",{"key":"ps_trigger_feedback","value":ps_feedback,"switch":true,
+						"choices":[],"hint":"VR controller vibration"},.086)
+					_line(I18n.t("The game's vibration is played on both VR controllers."),-.106)
+				_line(I18n.t("Left trigger → L2    ·    Right trigger → R2"),-.014 if VIBRATION_SETTING else .06)
+				_button(KEYS_BUTTON,I18n.t("Controller map"),Vector2(0,-.09),Vector2(.42,.086))
+				_line(_window_hint(),-.267)
+				return
 			_caption(I18n.t("Next connection"),Vector2(-.55,.122),18)
 			_caption("60 fps",Vector2(.42,.122),17,true)
 			var lift: bool = QiyuController.runtime
@@ -1887,7 +2148,140 @@ func _manual(key: String) -> void:
 	else: ip = part.left(15)
 	refresh()
 
+func _ps_open_form(ip: String) -> void:
+	var saved := ""
+	if PlatformMethods.supports(platform,"ps5_saved_account"):
+		saved = str(platform.ps5_saved_account())
+	ps_fields = [ip,saved,""]
+	ps_manual_id = false
+	if not ps_account_valid(): ps_fields[1] = ""
+	ps_focus = 0 if ip.is_empty() else (1 if ps_fields[1].is_empty() else 2)
+
+func ps_ready() -> bool:
+	return str(ps_fields[0]).is_valid_ip_address() and ps_account_valid() and _ps_code_valid(str(ps_fields[2]))
+
+func _ps_code_valid(code: String) -> bool:
+	return code.length() == 8 and code.is_valid_int() and code[0] not in ["+","-"]
+
+func ps_account_valid() -> bool:
+	var id := str(ps_fields[1])
+	if id.length() == 12 and id.ends_with("="):
+		for ch in id.left(11):
+			if not PS_KEYS.contains(ch.to_lower()) or ch == "=": return false
+		return Marshalls.base64_to_raw(id).size() == 8
+	return id.length() in range(1,21) and id.is_valid_int() and id[0] not in ["+","-"]
+
+func _ps_action(target: int) -> void:
+	if state == "manual" and target in range(450,450+PS_KEYS.length()) and ps_focus == 1:
+		var key := PS_KEYS[target-450]
+		ps_fields[1] = (str(ps_fields[1]) + (key.to_upper() if ps_upper else key)).left(20)
+		refresh()
+		return
+	if target >= PLAYER_BUTTON and target < PLAYER_BUTTON + PLAYERS.size() and state == "controls":
+		_choose_player(target - PLAYER_BUTTON)
+		return
+	if target == KEYS_BUTTON and state in ["controls","settings"]:
+		tab = KEYS_TAB
+		_panel("settings")
+		return
+	if target in [430,431] and state == "controls":
+		_press_console(15 if target == 430 else 14)
+		return
+	match target:
+		400,401,402:
+			if target == 402: return
+			ps_focus = target-400
+			ps_manual_id = target == 401
+			if ps_manual_id: ps_upper = false
+		437:
+			if ps_focus == 0:
+				if not str(ps_fields[0]).is_valid_ip_address(): return
+				ps_focus = 2 if ps_account_valid() else 1
+			elif ps_focus == 1 and ps_account_valid():
+				ps_manual_id = false
+				ps_focus = 2
+		403:
+			endpoint = {}
+			_ps_open_form("")
+			_panel("manual")
+			return
+		404: ps_fields[ps_focus] = ""
+		405:
+			var value := _clipboard_text().strip_edges()
+			if ps_focus == 2:
+				value = value.replace(" ","").replace("-","")
+				if not _ps_code_valid(value): return
+			if value.length() <= [15,20,8][ps_focus]:
+				ps_fields[ps_focus] = value
+		434:
+			if _library and _library.account_panel.supported():
+				_library.account_panel.sign_in_psn()
+			else: _error("unavailable")
+			return
+		435: ps_upper = not ps_upper
+		436: ps_fields[1] = str(ps_fields[1]).left(-1)
+		406:
+			if not ps_ready(): return
+			endpoint = {"ip":ps_fields[0]}
+			var request := {"ip":ps_fields[0],"account":ps_fields[1],"pin":ps_fields[2]}
+			ps_fields[2] = ""
+			_command("pair",request)
+			return
+		407:
+			_launch({"name":"PS5","id":1})
+			return
+		408:
+			if state == "confirm": _panel("forget")
+			return
+		432:
+			if state == "forget": _back()
+			return
+		409:
+			if state == "forget":
+				ps_login = ""
+				_command("forget",endpoint)
+			return
+		428:
+			ps_login = ""
+			_panel("pin")
+			return
+		429:
+			_panel("confirm")
+			return
+		410,411: profile = target-410
+		412,433: ps_hevc = target == 412
+		413,414: ps_rate = clampi(ps_rate + (-5 if target==413 else 5),5,50)
+		415:
+			if state == "error" and ps_account_valid() and str(ps_fields[0]).is_valid_ip_address():
+				ps_focus = 2
+				_panel("manual")
+			else: _command("scan")
+			return
+		_:
+			if target not in range(416,428): return
+			var key := "123456789.0⌫"[target-416]
+			if state == "pin":
+				if key == "⌫": ps_login = ps_login.left(maxi(0,ps_login.length()-1))
+				elif key != ".": ps_login = (ps_login+key).left(4)
+				refresh()
+				return
+			var value := str(ps_fields[ps_focus])
+			if ps_focus == 1: return
+			if key == "⌫": value = value.left(maxi(0,value.length()-1))
+			elif key != "." or ps_focus == 0: value += key
+			ps_fields[ps_focus] = value.left([15,20,8][ps_focus])
+	if target in range(410,415) or target == 433:
+		var app := get_parent()
+		app.settings.set_value("ps5","profile",profile)
+		app.settings.set_value("ps5","rate",ps_rate)
+		app.settings.set_value("ps5","hevc",ps_hevc)
+		app.settings.save(app.settings_path)
+	refresh()
+
 func _activate(target: int) -> void:
+	if ps5 and target in range(400,490):
+		_ps_action(target)
+		return
 	if state in ["quit_stream","quit_apps"]:
 		if target == 1 or target == CLOSE: _back()
 		elif target == 71: _stop("quit")
@@ -1934,7 +2328,8 @@ func _activate(target: int) -> void:
 		67:
 			if state == "controls": _stop("scan")
 		70:
-			if state == "controls": _panel("quit_stream")
+			if ps5: _stop("scan")
+			elif state == "controls": _panel("quit_stream")
 			elif state == "apps" and int(data.running) > 0:
 				# Keep the current app page when cancelling the confirmation.
 				state = "quit_apps"
@@ -1957,10 +2352,7 @@ func _activate(target: int) -> void:
 			if state != "controls" or _pad == Pad.ABSENT: return
 			if gamepad_forwarding():
 				_send(8,0)
-			else:
-				_release_all()
-				_pad_status(Pad.WAITING, Time.get_ticks_msec())
-				_send(8,1)
+			else: _claim_pad()
 			_poll_due = 0
 		76:
 			if screen.matte: return

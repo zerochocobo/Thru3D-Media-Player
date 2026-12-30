@@ -12,6 +12,9 @@ def scene_storage(name, text):
     """Map only library-owned names. Never map a recursive cleanup onto the EXE folder."""
     if name in ("scene_import_library", "scene_props_library"):
         props = name == "scene_props_library"
+        if not props:
+            text = change(text, "const MAX_ENTRIES := 1000", "const MAX_ENTRIES := 5000")
+            text = change(text, "const MAX_CATALOG_BYTES := 8 * 1024 * 1024", "const MAX_CATALOG_BYTES := 32 * 1024 * 1024")
         prefix = "pcvr-prop-" if props else "pcvr-scene-"
         text = change(text, '"user://scene_props"' if props else '"user://scene_import"', '"user://"')
         text = change(text, 'return directory.path_join("sources")', '''return directory
@@ -50,6 +53,18 @@ func _pc_source(filename: String) -> String:
             text = change(text, 'if DirAccess.rename_absolute(saved, ProjectSettings.globalize_path(_pc_source(file))) != OK:',
                           'if FileAccess.file_exists(_pc_source(file)) or DirAccess.rename_absolute(saved, ProjectSettings.globalize_path(_pc_source(file))) != OK:')
     elif name == "scene_import_cache":
+        # Never treat the portable player folder as an owned cache directory.
+        text = change(text, 'return ProjectSettings.globalize_path(base.path_join(entry_key))',
+                      '''if base != ROOT: return ProjectSettings.globalize_path(base.path_join(entry_key))
+	return OS.get_cache_dir().path_join("Thru3D/scene-light").path_join(entry_key)''')
+        text = change(text, 'static func remove(entry_key: String, base: String = ROOT) -> void:',
+                      '''static func remove(entry_key: String, base: String = ROOT) -> void:
+	var light := light_folder(entry_key, base)
+	if not light.is_empty() and has(entry_key, base):
+		for leaf in ["room.t3sl", "front.t3sd", "back.t3sd", "left.t3sd", "right.t3sd"]:
+			var own := light.path_join(leaf)
+			if FileAccess.file_exists(own): DirAccess.remove_absolute(own)
+		if DirAccess.dir_exists_absolute(light): DirAccess.remove_absolute(light)''')
         text = change(text, 'const ROOT := "user://scene_import"', 'const ROOT := "user://"')
         text = change(text, 'base.path_join(entry_key).path_join("scene.scn")', 'base.path_join("pcvr-model-"+entry_key+".scn")')
         text = change(text, 'var directory := base.path_join(entry_key)', 'var directory := base')
@@ -324,6 +339,10 @@ func active() -> bool:""")
         if text.count("video.platform") != 3:
             raise ValueError("Review subtitle search transport")
         text = text.replace("video.platform", "video.pc_subtitle_service()")
+    if name == "scripts/bilibili_danmaku.gd":
+        # The headset's platform object is absent on PC: without this a service is asked at once, before
+        # the comment file beside the film was looked for.
+        text = change(text, 'Methods.supports(video.platform, "mpv_danmaku_segment")', 'Methods.supports(video.sources, "mpv_danmaku_segment")')
     if name == "scripts/environments/cinema_desktop_files.gd":
         # Insta360 and DJI originals and the camera's previews of them. Every PC list takes its film names from here.
         text = change(text, '"rm", "f4v", "asf"]', '"rm", "f4v", "asf", "insv", "lrv", "osv"]')
@@ -400,11 +419,18 @@ func active() -> bool:""")
         text = change(text, "platform.prepare_sound_ears(whose)", 'preload("res://pcvr/surround.gd").prepare_ears(whose)')
         text = change(text, "platform.take_sound_ears(whose)", 'preload("res://pcvr/surround.gd").take_ears(whose)')
     if name == "scripts/matte_model.gd":
-        # Only Windows has the dedicated video endpoint. Preserve both old keys.
+        # Fixed video choices are PC-only. Use the worker's allowlist for both
+        # settings and playback so an unknown saved value still falls back.
         text = change(text, 'return STANDARD if value is String',
-                      'if value is String and value == "p512": return "p512"\n\treturn STANDARD if value is String')
+                      'if value is String and value in preload("res://pcvr/inference.gd").VIDEO_SIZES: return value\n\treturn STANDARD if value is String')
+        text = change(text, 'return {"key": KEY, "value": normalize(value), "choices": [',
+                      'var row := {"key": KEY, "value": normalize(value), "choices": [')
         text = change(text, '"hint": LITE_HINT}]}',
-                      '"hint": LITE_HINT}, {"value": "p512", "label": "P512", "hint": "512 × 512"}]}')
+                      '"hint": LITE_HINT}]}\n'
+                      '\tvar sizes := preload("res://pcvr/inference.gd").VIDEO_SIZES\n'
+                      '\tfor key in sizes:\n'
+                      '\t\trow.choices.append({"value": key, "label": str(key).to_upper(), "hint": "%d × %d" % [sizes[key],sizes[key]]})\n'
+                      '\treturn row')
     if name in ("scripts/depth_backend.gd","scripts/matte_backend.gd"):
         # CPU and DirectML consume the same model on Windows.
         for key, label in {"GPU_LABEL":"GPU","CPU_LABEL":"CPU","GPU_HINT":"DirectML",
@@ -549,8 +575,8 @@ func active() -> bool:""")
         # Neighbouring episodes and further pages come from the PC sources; the player's own platform stays null.
         text = change(text,'\tvideo_queue_pages.platform = video.platform', '\tvideo_queue_pages.platform = video.get("sources") if video.get("sources") else video.platform')
         text = change(text,'\tvideo_directory.platform = video.platform', '\tvideo_directory.platform = video.get("sources") if video.get("sources") else video.platform')
-        text = change(text,'pc_desktop.begin(platform_plugin, recording, recent_menu)',
-                      'pc_desktop.begin(video.sources.remote if is_instance_valid(video.sources) else null, recording, recent_menu)')
+        text = change(text,'pc_desktop.begin(platform_plugin, recording, recent_menu, kind == "ps5")',
+                      'pc_desktop.begin(video.sources.remote if is_instance_valid(video.sources) else null, recording, recent_menu, kind == "ps5")')
         text = change(text, "book.platform = platform_plugin", "book.platform = video.sources")
         # A dialog of Windows opens on the desk, where nobody wearing the headset sees it.
         for dialog in ("_pip_image_dialog", "_audio_file_dialog"):
@@ -596,6 +622,13 @@ func active() -> bool:""")
                       'if chosen.operation == "play":\n\t\t\t\tmenu.chosen.emit(str(chosen.uri), str(chosen.title))\n'
                       '\t\t\t\tmenu.setting_changed.emit("subtitle_task_command", {"operation":"attach", "id":chosen.id})')
     if name == "scripts/library_menu.gd":
+        # Show the active fixed size without turning it into a variable-size
+        # RVM or web option. A light size selection switches back to Lite.
+        text = change(text, 'for value in ["256x256", "320x320", "384x384", "512x512"]:',
+                      'var sizes := ["256x256", "320x320", "384x384", "512x512"]\n'
+                      '\tvar fixed := str(settings.get("alpha_profile", ""))\n'
+                      '\tif fixed in ["640x640", "768x768"]: sizes.append(fixed)\n'
+                      '\tfor value: String in sizes:')
         text = change(text, 'if _mobi_comic(row):', 'if _mobi_comic(row) and PlatformMethods.supports(platform, "mobi_open"):')
         text = change(text, '"delete_effect", "move_scope",', '"delete_effect", "move_scope", "move_key",')
     if name == "scripts/background_audio_catalog.gd":

@@ -20,7 +20,7 @@ class Sources extends "res://pcvr/network.gd":
 	func media_server_request(raw: String) -> int:
 		var q: Dictionary = JSON.parse_string(raw)
 		var picture := Image.create(32,18,false,Image.FORMAT_RGB8)
-		if q.action=="detail": return _reply({"state":"ready","generation":q.generation,"detail":{"id":q.scene_id,"markers":[{"title":"One","position_ms":0},{"title":"Two","position_ms":5000}]}})
+		if q.action=="detail": return _reply({"state":"ready","generation":q.generation,"detail":{"id":q.scene_id,"type":"Episode","title":"Pilot","series_title":"Show","season_number":1,"episode_number":12,"markers":[{"title":"One","position_ms":0},{"title":"Two","position_ms":5000}]}})
 		if q.action=="preview": return _reply({"state":"ready","generation":q.generation,"available":true,"start_ms":0,"end_ms":9000,"image":Marshalls.raw_to_base64(picture.save_jpg_to_buffer())})
 		return super(raw)
 	func _dlna(q: Dictionary,callback := Callable()) -> int:
@@ -138,6 +138,12 @@ func run() -> void:
 	app.video._bookmark_metadata = {}
 	app.video._request_timeline_points(app.video.local_uri)
 	check(await until(func(): return app.video._timeline_points.size()==2,3000),"Chapters of a film opened from its card")
+	app.video.display_name = "Pilot"
+	check(app.video.shown_title()=="Show S01E12 Pilot","The same answer says which episode it is: "+app.video.shown_title())
+	app.video._bookmark_metadata = {"type":"Episode","series_title":"Show","search_season":2,"search_episode":3,"markers":[]}
+	app.video._request_timeline_points(app.video.local_uri)
+	check(app.video.shown_title()=="Show S02E03 Pilot","Opened from its page it says so at once: "+app.video.shown_title())
+	app.video.display_name = ""; app.video._episode = {}
 	var stills: RefCounted = app.video_menu.point_pictures
 	stills.preview(app.video.local_uri,4000)
 	check(await until(func(): return stills.preview(app.video.local_uri,4000)!=null,3000),"Still along the timeline")

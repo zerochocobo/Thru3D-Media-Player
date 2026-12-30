@@ -102,12 +102,14 @@ const RecentFiles := preload("res://scripts/recent_files.gd")
 const BookmarkStore := preload("res://scripts/bookmark_store.gd")
 var bookmark_store := BookmarkStore.new()
 var _bookmark_metadata: Dictionary = {}
+var _episode := {} # which episode of a media server is playing, for shown_title()
 var _bookmark_media_id := ""
 var _bookmark_scope_sequence := 0
 var _bookmark_cache_revision := -1
 var _bookmark_rows: Array = []
 var _timeline_points: Array = []
 var _point_source := preload("res://scripts/timeline_point_source.gd").new()
+const EpisodeLabel := preload("res://scripts/episode_label.gd")
 var bookmark_last_added: Dictionary = {}
 var bookmark_loop := preload("res://scripts/bookmark_loop.gd").new(self)
 var skip_range := preload("res://scripts/skip_range.gd").new(self)
@@ -1381,6 +1383,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_network_interleave_compat = network_interleave
 	_warm_rvm()
 	display_name = title
+	_episode = EpisodeLabel.playing(_episode, uri, metadata)
 	_bookmark_metadata = metadata.duplicate(true)
 	_bookmark_metadata.erase("web_fullscreen") # This invocation's trigger is not a per-file preference.
 	_bookmark_metadata.erase("web_handoff_exact_start")
@@ -1393,6 +1396,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if uri.begins_with("file://"):
 		var source := FileAccess.open(MediaUri.decode_path(uri.trim_prefix("file://")), FileAccess.READ)
 		if source: _bookmark_metadata.size = source.get_length()
+	if not _web_handoff and cast_token == 0 and not disc.menu_session:
+		danmaku.open_api(self)
 	_bookmark_resolve()
 	_request_timeline_points(uri)
 	# Only explicit per-file choices and internal reopens can start conversion before the first frame.
@@ -2737,8 +2742,19 @@ func seek_absolute(position_ms: int, mode: String = "", loop_return: bool = fals
 func _request_timeline_points(uri: String) -> void:
 	if cast_token > 0: return
 	if not _point_source.loaded.is_connected(_on_timeline_points): _point_source.loaded.connect(_on_timeline_points)
+	if not _point_source.identified.is_connected(_on_episode_identified): _point_source.identified.connect(_on_episode_identified)
 	_point_source.platform = platform
 	_point_source.start(uri, _bookmark_metadata)
+
+func _on_episode_identified(uri: String, detail: Dictionary) -> void:
+	if uri != local_uri or cast_token > 0: return
+	_episode = EpisodeLabel.playing(_episode, uri, detail)
+	changed.emit()
+
+## The name on the player: an episode of a media server with its show and number. display_name keeps
+## the server's own title, which the history, the queue and the searches go by.
+func shown_title() -> String:
+	return display_name if _episode.get("uri", "") != local_uri else EpisodeLabel.full(_episode.merged({"title": display_name}, true))
 
 func _on_timeline_points(uri: String, markers: Array) -> void:
 	if uri != local_uri or cast_token > 0 or _bookmark_metadata.has("markers"): return

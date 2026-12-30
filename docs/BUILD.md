@@ -4,6 +4,10 @@ For Windows x64 with an OpenXR headset, follow the [PCVR beta guide](PCVR.md). T
 
 The primary application build scripts target PowerShell 7 on Windows. The libmpv source build uses Linux. Paths are configurable; source and build output must remain separate. This repository does not bundle SDKs, compiled libraries or runtime model weights.
 
+## PS5 streaming dependencies
+
+The Android build runs `tools/environment/prepare_ps5_stream.py`. Install Git, `protoc` and the Python `protobuf` package first. The script prepares pinned dependencies under `build/ps5`. Keep generated login configuration and account data out of version control. See the [chiaki-ng AGPLv3 and dependency notices](../third_party/player-licenses/ps5-stream.txt).
+
 ## Source-only verification
 
 Python 3.10+ is sufficient for `python tools/Check-PublicSource.py`. Godot host tests require the matching Godot executable but no Android toolchain. Tests that open the app, built-in scenes or experience folder also need separately supplied resources or clearly identified synthetic fixtures:

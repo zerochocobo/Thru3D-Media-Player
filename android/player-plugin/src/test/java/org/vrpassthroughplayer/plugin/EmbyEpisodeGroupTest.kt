@@ -26,8 +26,11 @@ class EmbyEpisodeGroupTest {
             raw.put("IsMissing", true)
             assertTrue(detail().getBoolean("unavailable"))
             raw.remove("IsMissing")
+            assertFalse(detail().has("special_number"))
             raw.put("ParentIndexNumber", 0)
             assertFalse(detail().has("episode_number"))
+            assertEquals(listOf(0, 837), listOf(detail().getInt("season_number"), detail().getInt("special_number")))
+            assertFalse("the searches must not take a special for a season's episode", detail().has("search_episode"))
             raw.put("ParentIndexNumber", 1).put("Type", "Movie")
             assertFalse(detail().has("episode_number"))
             raw.put("Type", "Episode").put("IndexNumber", 20261215)
@@ -45,6 +48,7 @@ class EmbyEpisodeGroupTest {
             val items = filtered.drop(args.getValue("StartIndex").toInt()).take(args.getValue("Limit").toInt()).map { n ->
                 JSONObject().put("Type", "Episode").put("IndexNumber", n).put("Id", "ep$n").put("Name", "Film $n")
                     .put("SeasonId", if (n == 52) "foreign" else "season").put("IsVirtualItem", n == 53)
+                    .put("SeriesName", "Show").put("ParentIndexNumber", 3)
                     .put("UserData", JSONObject().put("Played", n == 836).put("PlaybackPositionTicks", 12340000L))
             }
             MediaServerClientTest.Reply(body = JSONObject().put("TotalRecordCount", filtered.size)
@@ -98,6 +102,7 @@ class EmbyEpisodeGroupTest {
         season(listOf(2, 1, 4)) { client, calls ->
             val data = client.browse(request(1).put("mode", "episode_queue").put("sort", "random").put("q", "old search"))
             assertEquals(setOf(1, 2, 4), data.getJSONArray("entries").objects().map { it.getInt("episode_number") }.toSet())
+            assertTrue(data.getJSONArray("entries").objects().all { it.getString("series_title") == "Show" && it.getInt("season_number") == 3 })
             assertEquals(-1, data.getInt("next_offset"))
             assertEquals("/emby/Shows/series/Episodes", calls.single().path)
             assertTrue(calls.single().query.contains("SeasonId=season"))

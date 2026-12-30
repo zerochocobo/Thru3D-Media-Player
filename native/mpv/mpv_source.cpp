@@ -480,6 +480,7 @@ struct Source final {
     std::atomic<int> reset_images_dropped{0};
     std::atomic<bool> interleave_suspect{false};
     std::atomic<bool> server_busy{false}; // the opening request got a 503 or 409 and is being asked again
+    std::atomic<int64_t> received_bytes{-1}; // what the player's relay has received for this source; -1 when it is not read through it
     std::atomic<bool> color_conversion_ready{false};
     std::atomic<uint64_t> dolby_frames{0};
     std::atomic<bool> cadence_target_ns{false};
@@ -1493,6 +1494,13 @@ struct Source final {
             };
             bool open_range_tried = false;
             quest::BusyServerRetry busy_server;
+            quest::CutAnswerRetry cut_answer;
+            const auto ask_again_in = [&](int pause_ms) {
+                const auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(pause_ms);
+                while (!closing.load() && std::chrono::steady_clock::now() < again)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (!closing.load()) load_source(open_range_tried);
+            };
             if (!closing.load()) {
                 load_source(false);
                 load_submitted_us.store(startup_us());
@@ -1511,6 +1519,8 @@ struct Source final {
             quest::LateFrames late_frames;
             auto opening_limit = std::chrono::steady_clock::time_point::max();
             bool opening_seeks_noted = false;
+            quest::ArrivingDataWait arriving_data;
+            bool arriving_data_noted = false;
             quest::NetworkSeekPattern network_seeks;
             quest::SeekFrameRetry seek_retry;
             auto next_snapshot = std::chrono::steady_clock::now();
@@ -2070,10 +2080,16 @@ struct Source final {
                             source_failure = {};
                             server_busy.store(true);
                             __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Server busy (HTTP %d); asking once more", http_status);
-                            const auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(quest::BusyServerRetry::pause_ms);
-                            while (!closing.load() && std::chrono::steady_clock::now() < again)
-                                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                            if (!closing.load()) load_source(open_range_tried);
+                            ask_again_in(quest::BusyServerRetry::pause_ms);
+                            continue;
+                        }
+                        // Read through the headset's own relay, the relay knows why it stopped (PlaybackFailure.report).
+                        if (source_failure.reason == "source_cut" && !quest::other_host(path)) source_failure = {};
+                        if (!live_mirror && !closing.load()) if (const int pause = cut_answer.pause_ms(
+                                http_status == 0 && source_failure.reason == "source_cut", loaded, path)) {
+                            source_failure = {};
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Server closed without sending data; asking again in %d ms", pause);
+                            ask_again_in(pause);
                             continue;
                         }
                         const auto diagnosis = quest::hls_loopback_failure(quest::playback_end_failure(end->error,
@@ -2125,6 +2141,23 @@ struct Source final {
                             }
                             format_deadline = quest::LeadingAudioWait::extended(format_deadline, now, format_limit,
                                 std::chrono::seconds(quest::LeadingAudioWait::wait_seconds));
+                        }
+                        if (dimensions.load() == 0) {
+                            double buffered = -1;
+                            if (mpv_get_property(core, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &buffered) < 0) buffered = -1;
+                            const int64_t received = received_bytes.load();
+                            if (arriving_data.arriving(received, buffered)) {
+                                const auto now = std::chrono::steady_clock::now();
+                                // Once, when the ordinary wait would have ended.
+                                if (!arriving_data_noted && now >= opening_limit - std::chrono::seconds(
+                                        quest::ArrivingDataWait::limit_seconds - quest::ArrivingDataWait::wait_seconds)) {
+                                    arriving_data_noted = true;
+                                    __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
+                                        "Film data still arriving (%lld KB so far); output wait follows the read", static_cast<long long>(received / 1024));
+                                }
+                                format_deadline = quest::LeadingAudioWait::extended(format_deadline, now, opening_limit,
+                                    std::chrono::seconds(quest::ArrivingDataWait::wait_seconds));
+                            }
                         }
                         require(dimensions.load() != 0 || std::chrono::steady_clock::now() < format_deadline,
                                 "MPV video output format did not become ready within 15 seconds");
@@ -3597,6 +3630,11 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setDirect(JNIEnv* env, jclas
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setOrdered(JNIEnv* env, jclass, jlong handle, jboolean enabled) {
     try { find(handle)->ordered.store(enabled == JNI_TRUE); }
+    catch (const std::exception& failure) { error(env, failure); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setReceived(JNIEnv* env, jclass, jlong handle, jlong bytes) {
+    try { find(handle)->received_bytes.store(bytes); }
     catch (const std::exception& failure) { error(env, failure); }
 }
 extern "C" JNIEXPORT void JNICALL

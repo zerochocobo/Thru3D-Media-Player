@@ -306,7 +306,7 @@ internal class LocalVideoLibrary(
             val uri = Uri.fromFile(File(file.path)).toString()
             result.put(JSONObject().put("id", file.path).put("title", name).put("container", false)
                 .put("management_available", editable).put("modified", if (file.modified > 0) file.modified else -1)
-                .put("delete_uri", uri).put("uri", uri).put("size", file.size).put("kind", MediaKinds.fileNameKind(name))
+                .put("delete_uri", uri).put("uri", uri).put("size", file.size).put("kind", if (file.kind == "book") "book" else MediaKinds.fileNameKind(name))
                 .put("added", file.added).put("can_delete", canWrite && editable).put("move_blocked", removable.any { file.path.startsWith(it) })
                 .put("library_cover", file.cover)
                 .put("can_rename", canWrite && editable && MediaKinds.renameableFileName(name))

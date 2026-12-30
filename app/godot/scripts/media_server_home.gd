@@ -5,6 +5,7 @@ extends RefCounted
 ## up and down a section at a time and each row sideways. Emby keeps the full row geometry,
 ## but only cards in and near the viewport need buttons, labels and artwork.
 const I18n := preload("res://scripts/i18n.gd")
+const EpisodeLabel := preload("res://scripts/episode_label.gd")
 const UiTheme := preload("res://scripts/ui_theme.gd")
 const TOP := 0.425
 const BOTTOM := -0.665
@@ -261,7 +262,7 @@ func _show_slide(index: int, repaint: bool = true) -> void:
 	index = posmod(index, shown.size()); hero_index = index
 	var item: Dictionary = browser.gallery.card_progress(shown[index])
 	var menu: Node = browser.menu
-	hero.title.text = menu._fit_title(str(item.get("title", "")), "", 0.80, 30)
+	hero.title.text = menu._fit_title(EpisodeLabel.full(item, menu._fit_title.bind(0.56, 30)), "", 0.80, 30)
 	var meta: Array[String] = []
 	if int(item.get("year", 0)) > 0: meta.append(str(int(item.year)))
 	if int(item.get("duration_ms", 0)) > 0: meta.append(_duration(int(item.duration_ms)))
@@ -427,10 +428,11 @@ func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
 		var mark := Callable()
 		if not letter.is_empty(): mark = _monogram.bind(letter, picture_centre, card)
 		gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark, mode if strip.has("window_start") else "")
-		var label: String = options.caption.call(item, i) if options.has("caption") else str(item.get("title", "Video"))
+		var label: String = options.caption.call(item, i) if options.has("caption") else EpisodeLabel.numbered(item, " · ")
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		menu._tips[base + i] = label
+		var show: String = "" if options.has("caption") else EpisodeLabel.series(item)
+		menu._tips[base + i] = label + ("\n" + show if not show.is_empty() and not label.contains(show) else "")
 		if browser.shelf.active() and kind != "library" and menu.collections.store:
 			var target: int = BOOK_STAR + base + i
 			browser.shelf.stars.star_button(target,item,Vector2(-image.x/2 + 0.041,card_size.y/2 - 0.040),card)

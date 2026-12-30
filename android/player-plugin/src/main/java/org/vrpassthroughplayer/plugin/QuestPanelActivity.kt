@@ -144,9 +144,8 @@ class QuestPanelActivity : Activity() {
     private var lease = "" // the address of a network film's stream
     private var reopened = false // after its stream broke off, once
     private var reopenedAt = 0.0
-    private var session = "" // of a media server's film, for its own record
-    private var reportedAt = 0L
-    private var reportedPaused = false
+    private val reports = Executors.newSingleThreadExecutor { Thread(it, "WindowReports") }
+    private var progress: WindowProgress? = null
     private var files: WindowSubtitleFiles? = null
     private var queue: WindowQueue? = null // the films after this one
     private var listing = false // the next page of it
@@ -284,7 +283,8 @@ class QuestPanelActivity : Activity() {
         unregisterReceiver(taken)
         closeVideo()
         loader.shutdownNow()
-        network.execute { remote.close() } // after the film's stream was given back
+        reports.execute { remote.close() }
+        reports.shutdown()
         network.shutdown()
         File(filesDir, REPORT).delete()
         super.onDestroy()
@@ -340,7 +340,7 @@ class QuestPanelActivity : Activity() {
         val seconds = if (target >= 0) target else status.optDouble("position", 0.0)
         val duration = status.optDouble("duration", 0.0)
         // Nothing was read yet: it is still where it came from.
-        val position = if (target < 0 && duration <= 0) last?.takeIf { it.uri == item.address }?.positionMs ?: 0 else (seconds * 1000).toLong()
+        val position = progress?.confirmedMs ?: if (target < 0 && duration <= 0) last?.takeIf { it.uri == item.address }?.positionMs ?: 0 else (seconds * 1000).toLong()
         val shown = subtitles.firstOrNull { it.id == subtitle }
         return WindowFilm(item.address, item.title, position, (duration * 1000).toLong(), wantsPlay,
             subtitle = if (!subtitleChosen) null else WindowSubtitleChoice(if (shown?.external == true) 0 else subtitle, shown?.source.orEmpty()),
@@ -496,7 +496,7 @@ class QuestPanelActivity : Activity() {
     }
     private fun entry(row: JSONObject): Entry {
         val name = row.getString("title")
-        val video = if (row.has("place")) null else WindowVideo(Uri.parse(row.getString("uri")), "", row.getString("name"), "", row.optLong("duration"), name)
+        val video = if (row.has("place")) null else WindowVideo(Uri.parse(row.getString("uri")), "", row.getString("name"), "", row.optLong("duration"), name, row.optLong("position_ms"))
         return Entry(name, video, row.optJSONObject("place"), row.optJSONObject("cover"))
     }
 
@@ -918,8 +918,7 @@ class QuestPanelActivity : Activity() {
         convertChosen = false
         strengthChosen = null
         reopened = false
-        session = if (item.address.startsWith("medialib://") && remember) SystemClock.elapsedRealtimeNanos().toString() else ""
-        reportedAt = 0
+        progress = if (item.address.startsWith("medialib://") && remember) WindowProgress(item.address, SystemClock.elapsedRealtimeNanos().toString()) else null
         target = -1.0
         filmTitle.text = item.title
         failure.visibility = View.GONE
@@ -928,7 +927,7 @@ class QuestPanelActivity : Activity() {
         elapsed.text = WindowVideos.clock(0.0)
         total.text = WindowVideos.clock(item.durationMs / 1000.0)
         frame.aspect = 16.0 / 9
-        val start = (from?.positionMs ?: 0) / 1000.0
+        val start = (from?.positionMs ?: progress?.resume(item.positionMs, passed[item.address]) ?: 0L) / 1000.0
         if (start > 0) {
             seek.max = (item.durationMs).toInt()
             aim(start)
@@ -1004,7 +1003,8 @@ class QuestPanelActivity : Activity() {
     private fun giveBack() {
         val url = lease
         lease = ""
-        if (url.isNotEmpty()) network.execute { remote.release(listOf(url)) }
+        // Releasing the stream drops the metadata needed to accept the last position.
+        if (url.isNotEmpty()) reports.execute { remote.release(listOf(url)) }
     }
 
     private fun syncOpening() {
@@ -1058,13 +1058,8 @@ class QuestPanelActivity : Activity() {
         val old = player ?: return
         last = showing()?.copy(playing = false, open = false)?.also { if (remember && it.durationMs > 0) passed[it.uri] = WindowFilm.Passed(it.uri, it.positionMs, it.durationMs) }
         listing = false
-        val seen = video?.let { item -> status.takeIf { session.isNotEmpty() && it.optDouble("duration", 0.0) > 0 }?.let { seen(item, it).apply { last?.let { at -> put("position_ms", at.positionMs) } } } }
-        // Before the decoder closes: over there the film may be going on by then.
-        session.takeIf { it.isNotEmpty() }?.let { token -> network.execute {
-            seen?.let(remote::watched)
-            remote.watched(JSONObject().put("action", "stop").put("token", token))
-        } }
-        session = ""
+        progress?.takeIf { it.confirmedMs != null }?.let { viewing -> reports.execute { remote.watched(viewing.stop()) } }
+        progress = null
         player = null
         setPlaying(false)
         disconnect(old)
@@ -1101,13 +1096,17 @@ class QuestPanelActivity : Activity() {
     }
 
     private fun aim(seconds: Double) {
+        progress?.seeking()
         target = seconds
         targetUntil = System.nanoTime() + 5_000_000_000L
         seek.progress = (seconds * 1000).toInt()
         elapsed.text = WindowVideos.clock(seconds)
     }
 
-    private fun step(seconds: Double) { player?.step(seconds) }
+    private fun step(seconds: Double) {
+        progress?.seeking()
+        player?.step(seconds)
+    }
 
     private fun setLayout(value: WindowLayout, convert: Boolean = false) {
         val film = player
@@ -1261,7 +1260,10 @@ class QuestPanelActivity : Activity() {
             status = before
             return reopen(item, if (cut) next else before)
         }
-        watched(item, next, state)
+        val position = next.optDouble("position", 0.0)
+        if (target >= 0 && (kotlin.math.abs(position - target) < 1.0 || !next.optBoolean("buffering") && kotlin.math.abs(position - before.optDouble("position")) > 1.0 ||
+                System.nanoTime() > targetUntil)) target = -1.0
+        progress?.sample(next, target >= 0)?.let { request -> reports.execute { remote.watched(request) } }
         if (state == "failed") {
             failure.text = if (next.optString("reason") == "login") t("Sign in again in immersive mode", "请在沉浸模式中重新登录") else t("Playback failed", "播放失败")
             failure.visibility = View.VISIBLE
@@ -1270,35 +1272,17 @@ class QuestPanelActivity : Activity() {
         if (state == "ended" && before.optString("state") != "ended" && wantsPlay && !advance()) setPlaying(false)
         if (video !== item) return
         val duration = next.optDouble("duration", 0.0)
-        val position = next.optDouble("position", 0.0)
         if (reopened && state == "playing" && position > reopenedAt + 10) reopened = false // well again: a later break counts anew
         if (duration > 0) {
             seek.max = (duration * 1000).toInt()
             total.text = WindowVideos.clock(duration)
         }
-        // A seek reports the old position until it lands; hold the thumb where the user put it.
-        if (target >= 0 && (kotlin.math.abs(position - target) < 1.0 || !next.optBoolean("buffering") && kotlin.math.abs(position - before.optDouble("position")) > 1.0 ||
-                System.nanoTime() > targetUntil)) target = -1.0
         if (!dragging && target < 0 && state != "loading") {
             seek.progress = (position * 1000).toInt()
             elapsed.text = WindowVideos.clock(position)
         }
         report()
     }
-
-    /** Every ten seconds, and when it stops or goes on: the server then offers to resume the film on other devices. */
-    private fun watched(item: WindowVideo, next: JSONObject, state: String) {
-        if (session.isEmpty() || state !in setOf("playing", "paused", "ended") || target >= 0 || next.optBoolean("buffering")) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - reportedAt < 10_000 && reportedPaused == !wantsPlay) return
-        reportedAt = now
-        reportedPaused = !wantsPlay
-        val request = seen(item, next)
-        network.execute { remote.watched(request) }
-    }
-
-    private fun seen(item: WindowVideo, next: JSONObject): JSONObject = JSONObject().put("action", "state").put("token", session).put("uri", item.address)
-            .put("position_ms", (next.optDouble("position", 0.0) * 1000).toLong()).put("paused", !wantsPlay).put("can_seek", true)
 
     // ---- Shared drawing ------------------------------------------------------------------------
 

@@ -12,11 +12,15 @@ const GAUSSIAN_EXTENSIONS := GaussianFile.EXTENSIONS
 ## Scene-only gate. Gaussian viewing, file discovery and decorations remain available.
 const GAUSSIAN_SCENES := false
 const EXTENSIONS := ["glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission"] + (GAUSSIAN_EXTENSIONS if GAUSSIAN_SCENES else [])
-const MAX_ENTRIES := 256
+const MAX_ENTRIES := 1000
+## Allow for UTF-8 titles, saved poses, tier summaries and lighting in a full catalogue.
+const MAX_CATALOG_BYTES := 8 * 1024 * 1024
 const MAX_BYTES := 768 * 1024 * 1024
 var directory := "user://scene_import"
 var platform: Object
 var entries := {}
+## A large library must not stat every thumbnail for every menu refresh.
+var _thumbs := {}
 # Preserve disabled entries verbatim across edits to ordinary scenes. They are
 # not candidates for startup, selection, room visits, deletion or activation.
 var _hidden := {}
@@ -96,16 +100,20 @@ func source_path(id: String) -> String:
 	var entry: Dictionary = entries.get(id, {})
 	return ProjectSettings.globalize_path(_sources().path_join(str(entry.get("file", "")))) if not entry.is_empty() else ""
 
+func remember_thumb(id: String) -> void:
+	_thumbs[id] = true
+
 func thumbnail_path(id: String) -> String:
 	return ProjectSettings.globalize_path(directory.path_join("thumbs").path_join(id + ".jpg"))
 
 func load_catalog() -> void:
+	_thumbs.clear()
 	entries.clear()
 	_hidden.clear()
 	catalog_loaded = false
 	var parser := JSON.new()
 	var file := FileAccess.open(directory.path_join("library.json"), FileAccess.READ)
-	if file == null or file.get_length() > 1024 * 1024 or parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary: return
+	if file == null or file.get_length() > MAX_CATALOG_BYTES or parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary: return
 	var saved: Variant = parser.data.get("entries")
 	if not saved is Dictionary: return
 	catalog_loaded = true
@@ -124,6 +132,11 @@ func load_catalog() -> void:
 			entries[str(id)]["entry"] = entry.entry
 			if entry.get("entry_grounded") == true: entries[str(id)]["entry_grounded"] = true
 		if entry.get("backdrop") is String and not str(entry.backdrop).is_empty(): entries[str(id)]["backdrop"] = str(entry.backdrop).left(64)
+		if entry.get("light_direction") in LIGHT_DIRECTIONS: entries[str(id)]["light_direction"] = entry.light_direction
+		if entry.get("lighting") in LIGHT_TYPES: entries[str(id)]["lighting"] = entry.lighting
+		var level: Variant = entry.get("light_percent")
+		if (level is float or level is int) and is_finite(level) and float(level) == floorf(level) and int(level) in LIGHT_LEVELS:
+			entries[str(id)]["light_percent"] = int(level)
 		if (entry.get("size") is float or entry.get("size") is int) and is_finite(entry.size) and not is_equal_approx(clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y), 1.0):
 			entries[str(id)]["size"] = clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y)
 			if entry.get("size_stop") is float or entry.get("size_stop") is int: entries[str(id)]["size_stop"] = clampi(int(entry.size_stop) + added_below, 0, SIZE_STOPS.size() - 1)
@@ -151,6 +164,9 @@ const SIZE_RANGE := Vector2(0.005, 200.0)
 const ONE_STOP := 5
 ## The row ended at 1/20 and ×20 in catalogues of version 1, and the sizes at these.
 const SIZE_RANGE_ONCE := Vector2(0.025, 40.0)
+const LIGHT_DIRECTIONS := preload("res://scripts/scene_import/scene_light.gd").BEARINGS
+const LIGHT_TYPES := ["day", "moon", "warm", "off"]
+const LIGHT_LEVELS := [25, 50, 75, 100, 125, 150]
 const CATALOG_VERSION := 2
 
 func size(id: String) -> float:
@@ -215,6 +231,35 @@ func take_unit(id: String, unit: float) -> float:
 	save_catalog()
 	return ratio
 
+func direction(id: String) -> String:
+	var choice: Variant = entries.get(id, {}).get("light_direction")
+	return str(choice) if choice in LIGHT_DIRECTIONS else "auto"
+
+func set_direction(id: String, choice: String) -> bool:
+	if not entries.has(id) or visiting.has(id) or choice not in LIGHT_DIRECTIONS: return false
+	var previous: Dictionary = entries[id]
+	entries[id] = previous.merged({"light_direction": choice}, true)
+	if save_catalog(): return true
+	entries[id] = previous
+	return false
+
+func lighting(id: String) -> String:
+	return str(entries.get(id, {}).get("lighting", "day"))
+
+func light_percent(id: String) -> int:
+	return int(entries.get(id, {}).get("light_percent", 100))
+
+func set_lighting(id: String, kind: String, percent: int) -> bool:
+	if not entries.has(id) or kind not in LIGHT_TYPES or percent not in LIGHT_LEVELS: return false
+	var previous: Dictionary = entries[id]
+	var updated := previous.duplicate()
+	updated["lighting"] = kind
+	updated["light_percent"] = percent
+	entries[id] = updated
+	if save_catalog(): return true
+	entries[id] = previous
+	return false
+
 ## The panorama the viewer put behind a scene that has no sky of its own; empty for none.
 func backdrop(id: String) -> String:
 	return str(entries.get(id, {}).get("backdrop", ""))
@@ -278,18 +323,29 @@ func set_screen_pin(id: String, place: Variant) -> bool:
 func save_catalog() -> bool:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 	var partial := directory.path_join("library.json.partial")
+	var bytes := JSON.stringify({"version": CATALOG_VERSION, "entries": catalog_entries()}).to_utf8_buffer()
+	if bytes.size() > MAX_CATALOG_BYTES: return false
 	var file := FileAccess.open(partial, FileAccess.WRITE)
-	if file == null: return false
-	file.store_string(JSON.stringify({"version": CATALOG_VERSION, "entries": catalog_entries()}))
+	if file == null or not file.store_buffer(bytes): return false
 	file.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(partial), ProjectSettings.globalize_path(directory.path_join("library.json"))) == OK
 
 func rows() -> Array:
 	var result: Array = []
+	# One directory scan for a large library. The Windows staging step places
+	# the pictures beside the catalogue and gives them a prefix.
+	if entries.size() > 128 and _thumbs.is_empty():
+		var sample := thumbnail_path("")
+		var files := {}
+		if DirAccess.dir_exists_absolute(sample.get_base_dir()):
+			for leaf in DirAccess.get_files_at(sample.get_base_dir()): files[leaf] = true
+		var stem := sample.get_file().trim_suffix(".jpg")
+		for id in entries: _thumbs[id] = files.has(stem + str(id) + ".jpg")
 	for id in entries:
 		var item: Dictionary = entries[id].duplicate(true)
 		item["id"] = id
-		item["thumb"] = FileAccess.file_exists(thumbnail_path(id))
+		if not _thumbs.has(id): _thumbs[id] = FileAccess.file_exists(thumbnail_path(id))
+		item["thumb"] = _thumbs[id]
 		result.append(item)
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.added) < int(b.added))
 	return result
@@ -504,6 +560,7 @@ func remove(ids: Array) -> bool:
 			for tier in [Budget.LOW, Budget.HIGH]: Cache.remove(Cache.key(path, tier), directory)
 		DirAccess.remove_absolute(path)
 		if FileAccess.file_exists(thumbnail_path(str(id))): DirAccess.remove_absolute(thumbnail_path(str(id)))
+		_thumbs.erase(str(id))
 		entries.erase(str(id))
 	var saved := save_catalog()
 	if not saved: error = "Could not save scene library"

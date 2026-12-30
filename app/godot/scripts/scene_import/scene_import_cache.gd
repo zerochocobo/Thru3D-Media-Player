@@ -6,7 +6,8 @@ extends RefCounted
 ## 8: fewer lights per tier. 9: glTF and FBX surfaces keep metal, gloss, normals, glass and bakes (scene_surface.gd).
 ## 10: plain colours were lost on the way into the cache; nothing left out (scene_import_fit.gd); metres (scene_import_units.gd).
 ## 11: rooms without lamps have their light worked out (scene_light.gd).
-const VERSION := 11
+## 12: cached room lighting controls and separate depths for overlapping architectural surfaces.
+const VERSION := 12
 const ROOT := "user://scene_import"
 const META := "scene_import"
 const SAMPLE_BYTES := 1024 * 1024
@@ -27,6 +28,12 @@ static func key(path: String, tier: String) -> String:
 		var sample := file.get_buffer(mini(SAMPLE_BYTES, size - offset))
 		if not sample.is_empty(): hash.update(sample)
 	return hash.finish().hex_encode().substr(0, 32)
+
+## The model-space description and at most four manual bakes live with the
+## auto-lit scene. Never use the catalogue id alone: units, tier and input matter.
+static func light_folder(entry_key: String, base: String) -> String:
+	if entry_key.length() != 32 or not entry_key.is_valid_hex_number(false): return ""
+	return ProjectSettings.globalize_path(base.path_join(entry_key))
 
 static func _scene_path(entry_key: String, base: String) -> String:
 	return base.path_join(entry_key).path_join("scene.scn")

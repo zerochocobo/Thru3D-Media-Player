@@ -84,6 +84,11 @@ internal object DepthNative {
     @Volatile var cpu = false
     /** Which video model they use (set_depth_model): the Thru3D one, or ZipDepth when the user chose it. */
     @Volatile var own = true
+    /** How the Thru3D model's maps are held from frame to frame (set_depth_steady, test builds only): false is the way
+     * of every release. Running sessions change with their next frame. */
+    var grow = false
+        @Synchronized set(value) { field = value; if (unavailable == null) growMaps(value) }
+    @JvmStatic private external fun growMaps(enabled: Boolean)
 
     /** The video graph of one session (multiples of 32 with aspect-preserving staging). Taken once per session, which sizes its buffers by it and creates its model
      * from it, so a setting changed meanwhile cannot leave the two apart. */

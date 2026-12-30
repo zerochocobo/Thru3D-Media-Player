@@ -101,6 +101,20 @@ func run() -> void:
 	var previous: Dictionary = photo._prefetched[1].depth_data
 	var wrong_source: Dictionary = previous.portrait_data.duplicate(); wrong_source.source_id = int(wrong_source.source_id) + 1000
 	check(not photo._valid_cached_portrait(wrong_source,previous),"An identical-size matte from another source cannot be reused")
+	var old_epoch: int = photo._portrait_epoch
+	var old_pair: Image = photo._display_depth_data.stereo_image
+	var prior_mask: Dictionary = previous.portrait_data
+	photo.reload_portrait_model()
+	check(photo.portrait_requested and not photo.portrait_enabled and host.portrait_calls==foreground_calls+1,
+		"Changing model requests a new foreground prediction")
+	check(not previous.has("portrait_data") and not photo._display_depth_data.has("portrait_data") and
+		photo._display_depth_data.stereo_image == old_pair and host.depth_calls==depth_calls,
+		"Only segmentation expires, including on prefetched neighbours")
+	photo._on_portrait(photo._display_request,JSON.stringify({"state":"ready","token":old_epoch}))
+	check(photo._portrait_next.is_empty(),"Old model callbacks are ignored")
+	host.complete_mask(photo._display_request); await process_frame; await pump_jobs(photo)
+	check(photo.portrait_enabled,"The refreshed result activates without opening the photo again")
+	previous["portrait_data"] = prior_mask # Recreate a mask for the old strength for the next independent check.
 	check(photo.set_depth_strength(.75),"Foreground strength adjustment remains accessible")
 	check(not photo._valid_cached_portrait(previous.portrait_data,previous),"A different strength invalidates the cached matte")
 	photo.resource_budget.policy["retain"] = false; photo.resource_budget.policy["work"] = false

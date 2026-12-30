@@ -61,7 +61,9 @@ internal class LocalLibraryScanner(
                 entries.addAll(previous.entries.filter { it.location == root })
                 items.addAll(previous.items.filter { it.location == root })
                 previous.groups.filter { it.location == root }.forEach { groups.putIfAbsent(it.id, it) }
-                previous.directories.filterKeys { it == root || it.startsWith("$root/") }.forEach { (k, v) -> directories[k] = v }
+                // An older version listed fewer kinds of files here, and nobody can look now: a time no folder has asks for it later.
+                val unread = previous.version < LocalLibraryData.VERSION
+                previous.directories.filterKeys { it == root || it.startsWith("$root/") }.forEach { (k, v) -> directories[k] = if (unread) UNREAD else v }
                 previous.signatures.filterKeys { it == root || it.startsWith("$root/") }.forEach { (k, v) -> signatures[k] = v }
                 LocalLocation(root, if (error is AccessDeniedException) "denied" else if (error is NoSuchFileException) "missing" else "failed",
                     kept?.scanned ?: 0, error.javaClass.simpleName)
@@ -182,6 +184,9 @@ internal class LocalLibraryScanner(
     }
 
     companion object {
+        /** The time kept for a folder that was away when a new version read the library again. */
+        const val UNREAD = -1L
+
         /** The time the index keeps for a file. An edit made inside the app has to record the same one: from
          *  Android 14 on it stops at whole seconds and File.lastModified does not. */
         internal fun recorded(attributes: BasicFileAttributes): Long = attributes.lastModifiedTime().toMillis()
@@ -222,6 +227,8 @@ internal object LocalLibraryChanges {
         val absent = data.locations.map { it.path }.filter { !File(it).isDirectory }
         // A chosen folder read without error but not recorded was left out for its .nomedia by an earlier version.
         added += data.locations.count { it.state == "ok" && it.path !in known && it.path !in absent }
+        // Previously skipped comics may already be in folders whose timestamps have not changed.
+        if (data.version < LocalLibraryData.VERSION && data.locations.any { it.path !in absent }) updated++
         for ((path, modified) in data.directories) {
             if (cancelled()) break
             if (absent.any { path == it || path.startsWith("$it/") }) { unavailable++; continue }
@@ -229,6 +236,12 @@ internal object LocalLibraryChanges {
                 catch (_: NoSuchFileException) { removed += (byFolder[path]?.size ?: 0) + (itemsByFolder[path]?.size ?: 0); continue }
                 catch (_: Exception) { unavailable++; continue }
             if (current == modified) continue
+            if (modified == LocalLibraryScanner.UNREAD) {
+                // Back since an update of the app. Reading the folders once records their times again;
+                // one that still cannot be listed must not start an update on every visit.
+                if (runCatching { Files.newDirectoryStream(File(path).toPath()).close() }.isSuccess) updated++ else unavailable++
+                continue
+            }
             // Only a folder whose own time moved is listed, and only names that matter are compared.
             val names = try { Files.newDirectoryStream(File(path).toPath()).use { stream -> stream.map { it.fileName.toString() } } }
                 catch (_: Exception) { unavailable++; continue }

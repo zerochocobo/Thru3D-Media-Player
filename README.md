@@ -6,16 +6,16 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.14** · Android versionCode **198**
+**0.20.15** · Android versionCode **200**
 
-Both store builds are 0.20.14. The PICO China store uses versionCode 199 and the Meta store uses 198.
+Both store builds are 0.20.15. The PICO China store uses versionCode 201 and the Meta store uses 200.
 
 | Target | Start here | Source |
 | --- | --- | --- |
 | Standalone headsets | [Quest, PICO and experimental Android OpenXR builds](docs/BUILD.md) | [Shared player](app/godot), [Android](android), [native code](native) |
 | Windows PCVR beta | [Run on a Windows x64 PC with an OpenXR headset](docs/PCVR.md) | [Windows adapters](app/pcvr), [tools](tools/pcvr), [host tests](tests/pcvr) |
 
-The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation. Windows also supports Virtual surround, Match the scene and P512, a person segmentation model trained for 512 × 512 video frames. Click the desktop player window to use the mouse and keyboard. Alt+Tab releases the mouse. Adjust sensitivity and shortcuts in the key mapping settings. The player applies your preferred audio and subtitle languages when a film opens.
+The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation. Windows also supports Virtual surround, Match the scene and P512, a person segmentation model trained for 512 × 512 video frames. Click the desktop player window to use the mouse and keyboard. Alt+Tab releases the mouse. Adjust sensitivity and shortcuts in the key mapping settings. The player applies your preferred audio and subtitle languages when a film opens. For higher-resolution cutouts, choose P640 or P768. Windows also supports LogVar comments, comic covers and per-scene fill lighting.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -23,6 +23,10 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Standalone headset features
 
+- **PS5 streaming (beta)** supports up to 1080p60 on the same LAN. Enable Remote Play on the console, then sign in to PSN and pair from the toolbox. Play with VR controllers and on-screen shortcuts or a gamepad connected to the headset. VR controller vibration is unavailable. The headset can upscale PC and PS5 streams to 4K without changing the source resolution.
+- **LogVar scrolling comments** work with local, SMB, DLNA, cloud and media server videos. Test and save the full server address in **Settings → Video → Danmaku** to enable automatic loading. Pick an episode once to reuse its provider for the series. Titles of hidden 115 files and locked favorites are excluded from automatic searches.
+- Browse CBZ and CBR comics under **Books** in the local library. Covers come from an image named `cover` in the same or parent folder, or from the first page in reading order.
+- Keep up to 1,000 imported scenes, each with its own fill light type, direction and brightness. Santorini Terrace supports screen edge feathering, mood lighting and reflections of the video in the pool.
 - **Virtual surround** is on by default for 5.1 and 7.1 tracks. Choose **Match the scene** to hear sound from the screen and speakers in your cinema, cabin, attic, beach or concert. This works with stereo tracks too. Set a global preference, override it in a film’s audio panel or choose separately for music. **Stereo only** is also available. Dialogue stays at the screen as you turn. Choose an ear profile or take a 28-sound listening test. The player also supports Ambisonic audio in 360° video and simulates echoes from the layout of imported rooms.
 - All four cinemas have redesigned seats, lighting and carpets. The default Grand seat puts the screen center at eye level. Seat numbers and saved choices stay the same.
 - Watch your own flat videos on three synchronized screens in **Galaxy Concert**. Wave a glow stick to lead the crowd or combine flames, spark fountains, smoke jets and lasers at the console in front of you. Also available on Windows PCVR.

@@ -1106,7 +1106,7 @@ sealed class VRBrowser : Form {
     // Sign-in forms often live in a frame of another site. The top document
     // only sees the frame, so ask the frame itself.
     readonly Dictionary<int,List<CoreWebView2Frame>> frames=new Dictionary<int,List<CoreWebView2Frame>>();
-    const string FocusState=@"(()=>{let a=document.activeElement;
+    internal const string FocusState=@"(()=>{let a=document.activeElement;
         for(let i=0;i<8&&a;i++){
           if(a.shadowRoot&&a.shadowRoot.activeElement){a=a.shadowRoot.activeElement;continue;}
           if(a.tagName!=='IFRAME')break;
@@ -1114,28 +1114,42 @@ sealed class VRBrowser : Form {
           if(!d)return 'frame:'+(a.name||'');
           a=d.activeElement;
         }
-        return a&&a.matches&&(a.isContentEditable||a.matches('textarea,input:not([type]),input[type=text],input[type=email],input[type=url],input[type=tel],input[type=search],input[type=password],input[type=number]'))&&!a.disabled&&!a.readOnly?'yes':'no'})()";
+        return a&&a.matches&&(a.isContentEditable||a.matches('textarea')||a.matches('input')&&/^(text|email|url|tel|search|password|number)$/.test(a.type))&&!a.disabled&&!a.readOnly?'yes':'no'})()";
+    // Leave the text box. Run it in the page and in its frames: each reaches only its own site.
+    internal const string DropFocus=@"(()=>{let a=document.activeElement;
+        for(let i=0;i<8&&a;i++){
+          let inner=a.shadowRoot?a.shadowRoot.activeElement:null;
+          if(a.tagName==='IFRAME')try{inner=a.contentDocument.activeElement}catch(e){}
+          if(!inner)break;
+          a=inner;
+        }
+        if(a)a.blur()})()";
+    internal static bool InFrame(string state) {return state!=null && state.StartsWith("frame:",StringComparison.Ordinal);}
+    // One question to the frames of another site, after the page itself answered with the frame that has the focus.
+    internal static async Task<bool> FrameEditing(string state,IEnumerable<CoreWebView2Frame> known,Task lifetime) {
+        string name=state.Substring(6);
+        var asked=new List<Task<string>>();
+        foreach(var frame in known.Take(48).ToArray()) {
+            // Another frame can keep an old focus. Only the one that has it now counts.
+            try {if(frame.IsDestroyed()==0 && (name=="" || frame.Name==name))asked.Add(frame.ExecuteScriptAsync("document.hasFocus()?"+FocusState+":'no'"));}
+            catch(InvalidOperationException) {}
+            catch(System.Runtime.InteropServices.COMException) {}
+        }
+        var all=Task.WhenAll(asked);
+        ObserveAbandoned(all);
+        await Task.WhenAny(all,lifetime,Task.Delay(500));
+        return asked.Any(t=>t.Status==TaskStatus.RanToCompletion && t.Result=="\"yes\"");
+    }
     async Task<bool> Editing() {
-        string state=await ReadDocument(FocusState);
-        if(state=="\"yes\"")return true;
+        string state=json.Deserialize<string>(await ReadDocument(FocusState));
+        if(state=="yes")return true;
         List<CoreWebView2Frame> known;
-        if(!state.StartsWith("\"frame:",StringComparison.Ordinal) || !frames.TryGetValue(current,out known))return false;
-        string name=json.Deserialize<string>(state).Substring(6);
+        if(!InFrame(state) || !frames.TryGetValue(current,out known))return false;
         var lifetime=documentChanged.Task;
         // The frame's own process may apply the focus slightly later.
         for(int turn=0;turn<3 && !lifetime.IsCompleted;turn++) {
             if(turn>0)await Task.Delay(80);
-            var asked=new List<Task<string>>();
-            foreach(var frame in known.Take(48).ToArray()) {
-                // Another frame can keep an old focus. Only the one that has it now counts.
-                try {if(frame.IsDestroyed()==0 && (name=="" || frame.Name==name))asked.Add(frame.ExecuteScriptAsync("document.hasFocus()?"+FocusState+":'no'"));}
-                catch(InvalidOperationException) {}
-                catch(System.Runtime.InteropServices.COMException) {}
-            }
-            var all=Task.WhenAll(asked);
-            ObserveAbandoned(all);
-            await Task.WhenAny(all,lifetime,Task.Delay(500));
-            if(asked.Any(t=>t.Status==TaskStatus.RanToCompletion && t.Result=="\"yes\""))return true;
+            if(await FrameEditing(state,known,lifetime))return true;
         }
         return false;
     }

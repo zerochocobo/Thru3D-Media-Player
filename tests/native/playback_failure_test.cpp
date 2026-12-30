@@ -30,6 +30,11 @@ int main() {
     const auto hung_up = playback_log_failure("curl", "transfer failed: Server returned nothing (no headers, no data)");
     assert(hung_up.reason == "connection_failed" && hung_up.stage == "reading");
     assert(playback_log_failure("curl", "transfer failed: Failure when receiving data from the peer").reason == "connection_failed");
+    // Headers, then the connection closed without a byte. MPV ends with "unrecognized file format".
+    const auto cut = playback_log_failure("curl", "transfer failed: Transferred a partial file");
+    assert(cut.reason == "source_cut" && cut.stage == "reading");
+    assert(playback_end_failure(-17, cut).reason == "source_cut" && playback_end_failure(-13, cut).reason == "source_cut");
+    assert(playback_log_failure("curl", "Transferred a partial file, retrying (#1) from 0").reason.empty());
     // Our own close of a transfer, and the same words from another module, say nothing.
     assert(playback_log_failure("curl", "transfer failed: Failed writing received data to disk/application").reason.empty());
     assert(playback_log_failure("sub", "transfer failed: Could not resolve hostname").reason.empty());
@@ -51,7 +56,7 @@ int main() {
            playback_exception_failure(kSpatialEyesUnknown).stage == "decoding");
     assert(source_dimensions_supported(7680, 4320) && source_dimensions_supported(8192, 4320) && source_dimensions_supported(5760, 5760));
     assert(!source_dimensions_supported(7680, 7680) && !source_dimensions_supported(8200, 100) && !source_dimensions_supported(0, 1080));
-    // Space Pro's HEVC (GF7AJMCB, VRTTERYJ, EQPH2QNW); wider than 8192 stays refused there too.
+    // Space Pro's HEVC; wider than 8192 stays refused there too.
     assert(source_dimensions_supported(7680, 5760, true) && source_dimensions_supported(7680, 7680, true) && source_dimensions_supported(8192, 8192, true));
     assert(!source_dimensions_supported(12288, 6144, true) && !source_dimensions_supported(8192, 8208, true) && !source_dimensions_supported(0, 1080, true));
     assert(tall_hevc_device("Pico", "Pico", "swan") && tall_hevc_device("PICO", "", "Swan"));

@@ -195,6 +195,14 @@ func (b *WindowsPages) OpenAddress(address, headers, proxy string, drive bool, t
 	return b.open(w, w.size, drive, title, password, key)
 }
 
+// WindowsCover is the headset's cover of a comic (comic_cover.go).
+func WindowsCover(f io.ReaderAt, size int64, title string) ([]byte, string) {
+	ctx, stop := context.WithTimeout(context.Background(), windowsStall)
+	defer stop()
+	page, e := comicCover(ctx, f, size, title)
+	return page, comicError(e, "")
+}
+
 type WindowsPages struct{ session *comicSession }
 
 func (b *WindowsPages) Open(f io.ReaderAt, size int64, title, password, key string) map[string]any {

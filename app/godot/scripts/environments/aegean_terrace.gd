@@ -11,8 +11,10 @@ const EYE := Vector3(0, 1.2, 0)
 const SCREEN := Vector3(0, 2.984, -9.5)
 const SIZE := Vector2(9.9, 5.56875)
 const USUAL_SIZE := .65
-## A bright film returns this much of its own light to the walls.
-const FILM_GLOW := 1.
+## Behind the houses next door, the furthest of them fifty metres off, and before the sea.
+const HALO_DEPTH := 60.
+## Seconds for the film's light to leave the walls or come back.
+const FADE := .6
 
 var low_end := false
 var _cancel := false
@@ -23,11 +25,16 @@ var _load_start := 0
 var _picture_at := Transform3D.IDENTITY
 var _picture_size := Vector2.ZERO
 var _picture_roll := 0.
+var _picture_part := Vector4.ZERO
+var _mirrored := false
 var _sounds: Node3D
 ## "auto" lets the evening go while a film plays; "dusk" and "night" hold it.
 var time_mode := "auto": set = set_time_mode
 ## The picture, and nothing else, lying on the pool.
 var pool_reflection := true: set = set_pool_reflection
+## The viewer has a glow around the picture: then none of the film's light falls on the walls and the floor.
+var glowing := false
+var _on_walls := 1.
 ## 0 to 100, as in the settings, and whether anything else has the ears just now.
 var volume := 0.
 var sound_available := false
@@ -148,6 +155,10 @@ func _process(delta: float) -> void:
 	if _warming and not ShaderWarmup.covering(_model): _warming = false
 	super._process(delta)
 	_tell_evening()
+	var wanted := 0. if glowing else 1.
+	if _on_walls != wanted:
+		_on_walls = move_toward(_on_walls, wanted, delta / FADE)
+		_apply_film_light()
 	_model.advance(delta)
 	_sounds.mix(delta, volume * .01 if sound_available else 0.)
 
@@ -160,24 +171,43 @@ func set_viewing_brightness(_value: String, _preview := false) -> void:
 
 func _apply_film_light() -> void:
 	if not _model: return
-	_model.light(film_light[0], film_light[1], film_light[2], screen_light * FILM_GLOW)
+	_model.light(film_light[0], film_light[1], film_light[2], screen_light * _on_walls)
 
-func sync_movie(_video: Node3D, occupied: bool) -> void:
+## A page or a computer's screen comes without [video]: the pool has no picture of them.
+func sync_movie(video: Node3D, occupied: bool) -> void:
 	if not active: return
+	_mirrored = video != null
+	if not _mirrored: _model.reflect(null)
 	if _model.film(occupied) and occupied: _apply_film_light()
 
 ## The film as it stands in the scene, for what mirrors it and is lit by it.
-func place_picture(pose: Transform3D, size: Vector2, roll := 0.) -> void:
-	if not active or (pose == _picture_at and size == _picture_size and roll == _picture_roll): return
+## [shown] is the part of the film left of its black bars, [turned] which way round it is mirrored.
+func place_picture(pose: Transform3D, size: Vector2, roll := 0., shown := Rect2(0., 0., 1., 1.), turned := Vector2i.ZERO) -> void:
+	if not active: return
+	var part := Vector4(shown.position.x, shown.position.y, shown.size.x, shown.size.y)
+	if turned.x != 0: part = Vector4(shown.end.x, part.y, -part.z, part.w)
+	if turned.y != 0: part = Vector4(part.x, shown.end.y, part.z, -part.w)
+	if pose == _picture_at and size == _picture_size and roll == _picture_roll and part == _picture_part: return
 	_picture_at = pose
 	_picture_size = size
 	_picture_roll = roll
-	# The pool shows the picture as bright as it is, however little of its light reaches the walls.
-	_model.picture(pose.origin, Basis(pose.basis) * Basis(Vector3.FORWARD, deg_to_rad(roll)), size, clampf(USUAL_SIZE * USUAL_SIZE / maxf(film_share(), .01), .5, 8.))
+	_picture_part = part
+	_model.picture(pose.origin, Basis(pose.basis) * Basis(Vector3.FORWARD, deg_to_rad(roll)), size, part)
+
+## The film's latest look, see cinema_film_light.gd.
+func reflect(image: Image) -> void:
+	if active and _mirrored: _model.reflect(image)
 
 ## Whether the film's colours are wanted at all: on the walls or on the water.
 func wants_film() -> bool:
-	return screen_light > 0. or pool_reflection
+	return pool_reflection or screen_light > 0. and _on_walls > 0.
+
+## How far off the glow of a picture there stands. Over the bay it belongs to the air behind the church and
+## the roofs, or they would take its colour. Before a wall of the terrace, none over five metres off, it is on the wall.
+func halo_depth(picture: Vector3) -> float:
+	var out := Vector2(picture.x - EYE.x, picture.z - EYE.z)
+	var bearing := rad_to_deg(atan2(out.x, -out.y))
+	return HALO_DEPTH if out.length() > 5. or bearing > -110. and bearing < 45. else 0.
 
 ## How much of the light baked for a picture filling SCREEN the one on show gives: by the room it takes
 ## in the view, and fading as it goes round to the side and behind, where no light was baked for it.

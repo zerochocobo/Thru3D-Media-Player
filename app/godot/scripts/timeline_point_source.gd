@@ -3,6 +3,8 @@ extends RefCounted
 ## straight from a card, from recent, or as the next video of a queue.
 const Methods := preload("res://scripts/platform_methods.gd")
 signal loaded(uri: String, markers: Array)
+## The same answer names the show and the number of an episode opened by its title alone.
+signal identified(uri: String, detail: Dictionary)
 var platform: Object
 var _connected: Object
 var _pending := 0
@@ -52,4 +54,5 @@ func _receive(id: int, payload: String) -> void:
 	_pending = 0; _uri = ""
 	var parsed: Variant = JSON.parse_string(payload)
 	if not parsed is Dictionary or parsed.get("state") != "ready" or int(parsed.get("generation", -1)) != _generation or not parsed.get("detail") is Dictionary: return
+	identified.emit(uri, parsed.detail)
 	loaded.emit(uri, pick(parsed.detail, uri))

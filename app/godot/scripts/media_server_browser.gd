@@ -2,6 +2,7 @@ extends RefCounted
 const UiTheme := preload("res://scripts/ui_theme.gd")
 ## One ray-driven browser; native clients supply capabilities and normalized nodes.
 const I18n := preload("res://scripts/i18n.gd")
+const EpisodeLabel := preload("res://scripts/episode_label.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Reports := preload("res://scripts/media_server_playback.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
@@ -651,7 +652,7 @@ func _complete_detail(item: Dictionary) -> void:
 		if item.get("type") == "Episode" and row.get("type") == "Episode":
 			for field in ["series_id", "season_id", "season_number", "episode_number"]:
 				if item.has(field) and row.has(field) and item[field] != row[field]: return
-			for field in ["series_id", "season_id", "season_number", "episode_number"]:
+			for field in ["series_id", "season_id", "season_number", "episode_number", "special_number", "search_season", "search_episode", "series_title"]:
 				if not item.has(field) and row.has(field): item[field] = row[field]
 		if item.get("position_unknown", false) and not row.get("position_unknown", false) and row.has("position_ms"):
 			item.position_ms = row.position_ms
@@ -1104,11 +1105,7 @@ func _node_row(item: Dictionary) -> Dictionary:
 	if item.get("kind") == "image": return {"title": str(item.get("title", "")), "detail": "", "icon": "image", "kind": "image", "uri": str(item.get("uri", "")), "scene": item}
 	if item.get("kind") in ["audio", "book", "pdf"]:
 		return {"title": str(item.get("title", "")), "detail": "", "icon": "audio" if item.kind == "audio" else "book", "kind": str(item.kind), "uri": str(item.get("uri", "")), "scene": item}
-	var title := str(item.get("title", "Video"))
-	if view == "scenes" and server.get("provider") == "emby" and item.has("episode_number"):
-		var label := ("S%02d" % int(item.season_number) if item.has("season_number") else "") + "E%02d" % int(item.episode_number)
-		if not title.to_upper().contains(label): title = label + "  " + title
-	return {"title": title, "detail": _time(int(item.get("duration_ms", 0))) if int(item.get("duration_ms", 0)) > 0 else "", "icon": "video", "scene": item}
+	return {"title": EpisodeLabel.numbered(item), "detail": _time(int(item.get("duration_ms", 0))) if int(item.get("duration_ms", 0)) > 0 else "", "icon": "video", "scene": item}
 
 func _time(ms: int) -> String:
 	var seconds := maxi(0, ms / 1000)
@@ -2145,7 +2142,7 @@ func _draw_detail_actions() -> void:
 	var extra := maxi(0, shown.size() + (1 if hidden > 0 else 0) - 1) * 0.045
 	_dialog_panel(Vector2(1.02, 0.39 + extra), Vector2(0.12, 0.04), CANCEL_DELETE)
 	var y := 0.17 + extra / 2
-	var lines := [[I18n.t(wording[0]), y, 22], [str(detail.get("title", "")), y - 0.07, 19]]
+	var lines := [[I18n.t(wording[0]), y, 22], [EpisodeLabel.full(detail), y - 0.07, 19]]
 	y -= 0.125
 	for name in shown: lines.append([str(name), y, 16]); y -= 0.045
 	if hidden > 0: lines.append([I18n.t("and %d more") % hidden, y, 16]); y -= 0.045
@@ -2258,8 +2255,8 @@ func _draw_context() -> void:
 	for library in home_data.get("libraries", []):
 		if str(library.id) == library_id: context = str(library.title)
 	if view in ["facets", "candidates"]: context = I18n.t(FILTER_NAMES.get(kind, kind))
-	elif view in ["detail", "metadata", "picture"]: context = str(detail.get("title", "…"))
-	elif view == "versions": context = I18n.t("Version") + " · " + str(detail.get("title", ""))
+	elif view in ["detail", "metadata", "picture"]: context = EpisodeLabel.full(detail) if detail.has("title") else "…"
+	elif view == "versions": context = I18n.t("Version") + " · " + EpisodeLabel.full(detail)
 	elif view == "filters": context = I18n.t("Filters")
 	elif view == "saved": context = I18n.t("Saved searches")
 	elif query.get("favorites", false): context = I18n.t("Favorites" if capabilities.get("favorite_scope", "local") == "server" else "On-device favorites")
@@ -2292,7 +2289,7 @@ func _draw_home() -> void:
 			var material = menu._material(Color.WHITE, 12); material.albedo_texture = texture; frame.material_override = material; _fit_picture(frame, texture, Vector2(0.18, 0.14))
 			menu._buttons.back()["artwork"] = artwork.binding(cover_node(row), frame, texture)
 		else: menu._icon("video", Vector3(-0.5, 0, 0.005), 0.055, menu.MUTED, node)
-		var title: Label3D = menu._label(menu._fit_title(str(item.get("title", "Video")), "", 0.70, 23), Vector3(-0.37, 0.041, 0.005), 23, node); title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var title: Label3D = menu._label(menu._fit_title(EpisodeLabel.full(item), "", 0.70, 23), Vector3(-0.37, 0.041, 0.005), 23, node); title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var duration := int(item.get("duration_ms", 0)); var position := int(item.get("position_ms", 0))
 		var caption: Label3D = menu._label(_time(position) + (" / " + _time(duration) if duration > 0 else ""), Vector3(-0.37, -0.008, 0.005), 17, node); caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; caption.modulate = menu.MUTED
 		menu._icon("play", Vector3(0.51, 0.0, 0.006), 0.047, menu.ACCENT, node)

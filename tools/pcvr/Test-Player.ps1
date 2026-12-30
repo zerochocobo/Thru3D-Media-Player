@@ -208,7 +208,7 @@ try {
         if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo' }
         if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
         if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private','test_web_extensions' }
-        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
+        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_danmaku','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
         # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_MENU) { $cases += 'test_disc_menu' }
@@ -235,7 +235,7 @@ try {
             if ($test -eq 'test_comic') { $options[11] = '30000' }
             if ($test -eq 'test_photo') { $options[11] = '9000' }
             if ($test -in 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo') { $options[11] = '9000' }
-            if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert') { $options[11] = '9000' }
+            if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert','test_opening','test_danmaku') { $options[11] = '9000' }
             if ($test -in 'test_cinemas','test_terrace') { $options[11] = '30000' }
             if ($test -in 'test_seek_depth','test_depth_start') {
                 $options[11] = '9000'

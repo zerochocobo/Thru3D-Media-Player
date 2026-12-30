@@ -58,6 +58,11 @@ func run() -> void:
 	app._show_recent_menu()
 	menu = app.recent_menu
 	files = menu.platform
+	var formats := preload("res://pcvr/local_shelf.gd").kinds()
+	for name in ["Vol 2.CBZ", "Vol 10.cbr"]:
+		check(files.library_kind(name) == "book" and formats.get(name.get_extension().to_lower()) == "archive", "Local comic book and scanner input: " + name)
+	for name in ["notes.zip", "stuff.rar", "files.7z"]:
+		check(files.library_kind(name) == files.media_kind(name) and not formats.has(name.get_extension()), "Ordinary archives keep their original handling: " + name)
 	files.set_playback_privacy("local",false)
 	var samples := ProjectSettings.globalize_path("res://../../build/output/cinema-desktop-video/samples").simplify_path()
 	var folder := samples.get_base_dir().path_join("library-%d"%OS.get_process_id())

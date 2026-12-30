@@ -39,12 +39,12 @@
     {
       "path": "rvm-mnn/rvm_lite.mnn",
       "bytes": 7705064,
-      "sha256": "54ded1264af59abe6becfb1ec9dfb0943d57a72699d3a634b0f8aa0df27b3d49"
+      "sha256": "48fc97ca89930f2696033485b4415e6698ff6802a8daa5219e8698861e4e2b47"
     },
     {
       "path": "rvm-mnn/rvm_lite256.mnn",
       "bytes": 7705064,
-      "sha256": "478ddf9849617ad4c2f7495fd2e852327ca01faa251b5bd7f616dc4a8da4f0a3"
+      "sha256": "8fe0f4b61b341d901890794c15791eed43a1ad102a768e3ecf56a129a6eb4e2b"
     },
     {
       "path": "depth-mnn/thru3d_depth.mnn",

@@ -104,7 +104,7 @@ func requestMount(route, body string) (string, *mountRequests) {
 		MountPath           string `json:"mount_path"`
 	}
 	switch path {
-	case "/comic", "/drivers", "/accounts", "/thunder-auth", "/guangya-auth", "/pikpak-auth":
+	case "/comic", "/comic-cover", "/drivers", "/accounts", "/thunder-auth", "/guangya-auth", "/pikpak-auth":
 		return "", nil
 	case "/delete", "/account":
 		if api == nil {
@@ -251,7 +251,7 @@ func operationLabel(route string) string {
 	switch s {
 	case "/upload-local":
 		return "upload"
-	case "/list", "/directory", "/list115", "/hidden115", "/stat115", "/archive-stream", "/search", "/searchresolve", "/companions115", "/matches115", "/exists115", "/remove115", "/rename115", "/create", "/delete", "/update", "/account", "/accounts", "/comic":
+	case "/list", "/directory", "/list115", "/hidden115", "/stat115", "/archive-stream", "/search", "/searchresolve", "/companions115", "/matches115", "/exists115", "/remove115", "/rename115", "/create", "/delete", "/update", "/account", "/accounts", "/comic", "/comic-cover":
 		return s[1:]
 	}
 	return "other"
@@ -357,6 +357,8 @@ func dispatchRequest(ctx context.Context, method, route, body, path string, tr *
 		gate = q.gate
 	} else if tr.op == "comic" {
 		gate = comicRequestMu
+	} else if tr.op == "comic-cover" {
+		gate = comicCoverMu
 	}
 	tr.record("queued")
 	if q != nil {

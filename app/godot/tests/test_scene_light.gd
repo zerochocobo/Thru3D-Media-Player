@@ -118,6 +118,7 @@ func _keep(from: String, _to: String) -> String:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
+	DirAccess.make_dir_recursive_absolute(output.path_join("cache"))
 	for entry in Cache.entries(output.path_join("cache")): Cache.remove(entry.key, output.path_join("cache"))
 	Platform.configure()
 	tool = Unity.unpacker_executable
@@ -134,6 +135,9 @@ func _run() -> void:
 	_check(lit.all(func(material: ShaderMaterial) -> bool: return not material.has_meta(Light.NOTE)), "Nothing is left of the notes")
 	if not answers.is_empty(): _room_light(answers[0])
 	if lit.is_empty(): _finish(); return
+	_check(Light.gain("day", 100) == Vector3.ONE and Light.gain("off", 150) == Vector3.ZERO, "Default and disabled room light")
+	Light.set_gain(lit, Light.gain("moon", 50))
+	_check(lit.all(func(surface: ShaderMaterial) -> bool: return surface.get_shader_parameter("room_gain") == Light.gain("moon", 50)), "Moonlight reaches every lit surface")
 	# Vectors that are stored as another type than the shader's come back empty from the cache.
 	var kinds := {TYPE_VECTOR3: "vec3", TYPE_VECTOR4: "vec4", TYPE_FLOAT: "float"}
 	for name in ["room_from", "room_over", "room_edge", "room_low", "room_high", "room_eye", "room_blur", "sun_to", "sun_colour", "sun_corner", "sun_right", "sun_up"]:
@@ -143,7 +147,7 @@ func _run() -> void:
 	for name in ["room_cells", "sun_reach", "room_mirror"]: _check(lit[0].get_shader_parameter(name) is Texture, "%s is given" % name)
 	_check(not result.root.has_meta(Light.ANSWER), "What the tool answered is not kept in memory as well")
 	result.root.free()
-	_check(DirAccess.get_files_at(output.path_join("cache/work")).is_empty(), "No working files stay behind")
+	_check(not DirAccess.dir_exists_absolute(output.path_join("cache/work")) or DirAccess.get_files_at(output.path_join("cache/work")).is_empty(), "No working files stay behind")
 
 	# From the cache: the same light, without working it out again.
 	var fresh := _open(path, {"restore": true, "use_cache": true})
@@ -158,6 +162,30 @@ func _run() -> void:
 		var cells: ImageTexture3D = after[0].get_shader_parameter("room_cells")
 		_check(cells != null and cells.get_depth() == answers[1].cells.size() and after[0].get_shader_parameter("room_mirror") is Cubemap, "Cells and reflections come back")
 	_check(again.info.light.has("surfaces"), "It is still known to be lit")
+	var folder := Cache.light_folder(Cache.key(path, Budget.HIGH), output.path_join("cache"))
+	_check(FileAccess.file_exists(folder.path_join("room.t3sl")), "Turning the light can reuse the model description")
+	var spawn: Transform3D = fresh.info.layout.spawn
+	var directions := {"front": -spawn.basis.z, "back": spawn.basis.z, "left": -spawn.basis.x, "right": spawn.basis.x}
+	var sunlit := 0
+	var shadowed := 0
+	for direction in directions:
+		var answer := Light.relight(folder, direction, tool)
+		_check(not answer.has("error"), "Bake %s: %s" % [direction, answer.get("error","")])
+		if answer.has("error"): continue
+		var ray: Vector4 = answer.values.sun_to
+		var level := Vector3(ray.x, 0, ray.z).normalized()
+		_check(level.dot(directions[direction]) > 0.999 and is_equal_approx(ray.y, sin(deg_to_rad(38.0))), "Light source at %s of the original entry" % direction)
+		var hits := 0
+		for x in range(-28, 29): for z in range(-23, 24):
+			if _sunny(answer, Vector3(x * 0.1, 0.02, z * 0.1)): hits += 1
+		if level.z > 0.0: sunlit += hits
+		else: shadowed += hits
+		_check(not _sunny(answer, Vector3(-1.8, 0.02, -2.4)), "The back corner stays behind the wall from %s" % direction)
+	var count := answers.size()
+	var repeat := Light.relight(folder, "left", tool)
+	_check(not repeat.has("error") and answers.size() == count, "Changing back reuses a completed bake")
+	_check(sunlit > 50 and shadowed == 0, "Only the window lets light in (%d lit, %d through walls)" % [sunlit, shadowed])
+	_check(Light.relight(folder, "../invalid", tool).has("error") and Light.relight(folder, "auto", tool).has("error"), "Other names never reach the tool")
 	fresh.root.free()
 	again.root.free()
 

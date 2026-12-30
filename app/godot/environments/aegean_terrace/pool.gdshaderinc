@@ -1,6 +1,5 @@
 #include "light.gdshaderinc"
 #include "sky.gdshaderinc"
-#include "film.gdshaderinc"
 // The terrace's own pool: painted cement under a moving skin, the evening and the picture lying on top.
 uniform sampler2D waves : filter_linear_mipmap, repeat_enable;
 uniform sampler2D web : filter_linear_mipmap, repeat_enable;     // the net of light on the floor
@@ -11,8 +10,13 @@ uniform vec3 screen_x = vec3(1.0, 0.0, 0.0);
 uniform vec3 screen_y = vec3(0.0, 1.0, 0.0);
 uniform vec3 screen_z = vec3(0.0, 0.0, 1.0);
 uniform vec2 screen_size = vec2(6.6, 3.71);
-uniform mediump float screen_gain = 0.5;
 uniform bool mirror = true;
+// The film in a few hundred points, the last two looks at it, and the part of it on the screen.
+uniform sampler2D film_was : filter_linear, repeat_disable;
+uniform sampler2D film_now : filter_linear, repeat_disable;
+uniform mediump float film_turn = 1.0;
+uniform mediump float film_shown = 0.0;
+uniform vec4 film_part = vec4(0.0, 0.0, 1.0, 1.0);
 varying vec3 at;
 
 void vertex() {
@@ -45,21 +49,25 @@ void fragment() {
 	mediump float f = 1.0 - clamp(dot(n, -v), 0.0, 1.0);
 	f = 0.02 + 0.98 * f * f * f * f * f;
 	vec3 r = reflect(v, n);
-	r.y = abs(r.y) + 0.05;
-	mediump vec3 above = heaven(normalize(r)) * dusk;
+	mediump vec3 above = heaven(normalize(vec3(r.x, abs(r.y) + 0.05, r.z))) * dusk;
+	mediump vec3 seen = tone(mix(body, above, f));
 	float towards = dot(r, screen_z);
 	float before = dot(screen_at - at, screen_z);
-	if (film_on && mirror && towards < -0.05 && before < 0.0) {
+	if (mirror && film_shown > 0.0 && towards < -0.05 && before < 0.0) {
 		vec3 there = at + r * (before / towards) - screen_at;
 		vec2 hit = vec2(dot(there, screen_x), dot(there, screen_y));
-		vec2 h = abs(hit) - screen_size * 0.5;
-		float out_by = max(h.x, h.y);
-		// Finer ripples than these carry a little of it past its edges: at its first place that is all the pool gets.
-		mediump float inside = max(smoothstep(0.5, -0.3, out_by), 0.85 * exp(-0.6 * max(out_by, 0.0)));
-		mediump float x = hit.x / screen_size.x * 2.0;
-		mediump vec3 picture = mix(film_centre, x < 0.0 ? film_left : film_right, smoothstep(0.15, 0.75, abs(x)));
-		// A page has no colours to give: it only takes some of the sky.
-		above = above * (1.0 - 0.5 * inside) + picture * screen_gain * inside;
+		vec2 past = abs(hit) - screen_size * 0.5;
+		float out_by = max(past.x, past.y);
+		vec2 uv = film_part.xy + clamp(vec2(0.5 + hit.x / screen_size.x, 0.5 - hit.y / screen_size.y), 0.02, 0.98) * film_part.zw;
+		mediump vec3 film = mix(textureLod(film_was, uv, 0.0).rgb, textureLod(film_now, uv, 0.0).rgb, film_turn);
+		film *= film * (film * 0.305306 + 0.682171) + 0.012523;
+		// Dark scenes are helped along; an all white one must not make a white sheet of the pool.
+		film *= 2.1 / (0.9 + 2.3 * max(film.r, max(film.g, film.b)));
+		// The picture itself with its edges, and a little of its light around it. Water this clear would show less
+		// of it, yet then nobody finds it; the lit floor stays under it, so that a white film leaves it a pool.
+		mediump float share = film_shown * min(0.46 + 1.0 * f, 0.76);
+		mediump float inside = smoothstep(0.10, -0.10, out_by);
+		seen = seen * (1.0 - 0.70 * share * inside) + film * share * max(inside, 0.36 * exp(-1.1 * max(out_by, 0.0)));
 	}
-	ALBEDO = tone(mix(body, above, f));
+	ALBEDO = seen;
 }

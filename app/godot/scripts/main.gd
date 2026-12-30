@@ -901,6 +901,8 @@ func _ready() -> void:
 	player_menu.ui_prefs = ui_prefs
 	video.danmaku.restore(settings)
 	video.danmaku.menu = player_menu
+	player_menu.danmaku_panel.player = video.danmaku
+	recent_menu.danmaku_form.player = video.danmaku
 	player_menu.state_provider = _menu_state
 	video.listening.auto_started.connect(player_menu.on_listening_auto_started)
 	player_menu.point_pictures.platform = video.platform
@@ -1431,7 +1433,7 @@ func _sync_scene_film() -> void:
 	var mirror: bool = occupied and not video.browser_screen_owned and not video.parked \
 		and not video.alpha_requested and not video.packed_file and not video._cinema_alpha_overlay
 	host.sync_movie(video if mirror else null,occupied)
-	if fixed and host == terrace_environment: host.place_picture(video.global_transform * video.flat_pose, video._flat.size, video.screen_rotation)
+	if fixed and host == terrace_environment: host.place_picture(video.global_transform * video.flat_pose, video._flat.size, video.screen_rotation, video.layer_trim(0), video.active_mirror())
 
 func _make_beach() -> void:
 	beach_environment = load("res://scripts/environments/private_beach_interaction.gd").new()
@@ -7780,6 +7782,7 @@ const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
+const DepthSteady := preload("res://scripts/depth_steady.gd")
 ## Where the 2D to 3D depth model runs: the user's choice, else the CPU, on PICO Space Pro the GPU.
 var depth_gpu_default := false
 var _depth_gpu_default_read := false
@@ -7807,6 +7810,7 @@ func _apply_model_settings(plugin: Object) -> void:
 	var depth_cpu := _depth_backend() == DepthBackend.CPU
 	if PlatformMethods.supports(plugin, "set_depth_backend"): plugin.set_depth_backend(depth_cpu)
 	if PlatformMethods.supports(plugin, "set_depth_model"): plugin.set_depth_model(DepthModel.load_value(settings) == DepthModel.OWN)
+	if DepthSteady.offered(plugin): plugin.set_depth_steady(DepthSteady.load_value(settings))
 	if PlatformMethods.supports(plugin, "set_matte_backend"):
 		plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
 	if not depth_cpu and PlatformMethods.supports(plugin, "warm_depth"): plugin.warm_depth()
@@ -8077,6 +8081,7 @@ func _library_settings() -> Dictionary:
 		"subtitle_line": video.subtitle_line,
 		"version": str(ProjectSettings.get_setting("application/config/version", ""))}
 	state.merge(_scenery_settings())
+	state.merge(video.danmaku.preferences())
 	state.merge(video.track_preferences)
 	return state
 
@@ -8171,6 +8176,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		return
 	if key in ["cabin_screen_distance", "cabin_screen_reset"]:
 		_change_cabin_screen(key, value)
+		return
+	if key.begins_with("danmaku_"):
+		if video.danmaku.setting(key, value, settings): settings.save(settings_path)
+		if recent_menu and recent_menu.visible: recent_menu.refresh()
 		return
 	if key in ROOM_SCENE_SETTINGS and room_scene_denied(): return
 	if key in ["attic_time","attic_weather","attic_volume","attic_screen_light"]:
@@ -8434,7 +8443,9 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			var model := MatteModel.normalize(value)
 			if model != MatteModel.load_value(settings):
 				settings.set_value("alpha", MatteModel.KEY, model); settings.save(settings_path)
-				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_rvm_model"): platform_plugin.set_rvm_model(model)
+				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_rvm_model"):
+					platform_plugin.set_rvm_model(model)
+					if is_instance_valid(photo): photo.reload_portrait_model()
 				DiagnosticLog.record("matte_model", {"model": model, "backend": _matte_backend()})
 				# A playing AI passthrough reopens with it; a model never compiled on this GPU starts compiling.
 				video.reload_rvm()
@@ -8452,6 +8463,12 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				if recent_menu:
 					recent_menu.web_browser.set_depth_model(depth_model)
 					recent_menu.refresh()
+				if is_instance_valid(player_menu): player_menu.refresh()
+		DepthSteady.KEY:
+			if DepthSteady.offered(platform_plugin) and bool(value) != DepthSteady.load_value(settings):
+				settings.set_value("video", DepthSteady.KEY, bool(value)); settings.save(settings_path)
+				platform_plugin.set_depth_steady(bool(value)) # The running conversion changes with its next frame.
+				DiagnosticLog.record("depth_steady", {"new": bool(value)})
 				if is_instance_valid(player_menu): player_menu.refresh()
 		DepthBackend.KEY:
 			var backend := DepthBackend.normalize(value, depth_gpu_default)
@@ -8991,6 +9008,14 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if key == "chroma_preset":
 		if not photo_active and video: video.set_chroma_preset(str(value))
 		return
+	if key == "danmaku_settings":
+		_show_full_library()
+		recent_menu._leave_settings_page()
+		recent_menu.section = LibraryMenu.Section.SETTINGS
+		recent_menu.tab = LibraryMenu.VIDEO_TAB
+		recent_menu.open_settings_page("danmaku")
+		if value == "danmaku_service": recent_menu.open_settings_page("danmaku_service")
+		return
 	if key.begins_with("danmaku_"):
 		if not photo_active and video and video.danmaku.setting(key, value, settings):
 			settings.save(settings_path)
@@ -9143,7 +9168,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthModel.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthModel.KEY, DepthSteady.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"auto_vertical": video.set_auto_vertical(bool(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
@@ -9476,7 +9501,7 @@ func _menu_state() -> Dictionary:
 		"subtitle_browse_available": video.PlatformMethods.supports(video.platform, "load_mpv_subtitle_uri"),
 		"subtitle_files_revision": video.subtitle_files_revision,
 		"subtitle_files_state": video.subtitle_files_state, "subtitle_file_loading": video.subtitle_file_loading, "subtitle_file_error": video.subtitle_file_error,
-		"title": video.display_name, "source_size": "%s x %s" % [video.media.format.get("width", "?"), video.media.format.get("height", "?")],
+		"title": video.shown_title(), "source_size": "%s x %s" % [video.media.format.get("width", "?"), video.media.format.get("height", "?")],
 		"shown_picture": video.shown_picture(), "output_fps": video.menu_output_fps(interpolation_feedback),
 		"alpha_mask_fps": video.alpha_mask_fps(),
 		"network": video.network.snapshot(),
@@ -9508,6 +9533,7 @@ func _menu_state() -> Dictionary:
 	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, modern_gpu)
 	result[DepthModel.KEY] = DepthModel.load_value(settings)
+	if DepthSteady.offered(platform_plugin): result[DepthSteady.KEY] = DepthSteady.load_value(settings)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
 	result[MatteModel.KEY] = MatteModel.load_value(settings)
@@ -10697,11 +10723,14 @@ func _update_cinema_film_light(delta: float) -> void:
 		cinema_film_light = CinemaFilmLight.new(); cinema_film_light.name = "CinemaFilmLight"; add_child(cinema_film_light)
 		cinema_film_light.fast_layer = modern_gpu
 	var strength: float = beach_environment.beach.screen_light if _beach_active() else cinema_environment.screen_light
+	if _terrace_active(): terrace_environment.glowing = _ambient_light_on()
 	# A paused picture may never produce a new sample after switching scenes.
-	if cinema_film_light.set_enabled(strength > 0.0 or _terrace_active() and terrace_environment.wants_film()) or _film_light_receiver != cinema_environment:
+	var sample_picture: bool = terrace_environment.wants_film() if _terrace_active() else strength > 0.0
+	if cinema_film_light.set_enabled(sample_picture) or _film_light_receiver != cinema_environment:
 		_film_light_receiver = cinema_environment
 		cinema_environment.set_film_light(cinema_film_light.colors)
 	if not cinema_film_light.enabled: return
+	cinema_film_light.detail = _terrace_active() and terrace_environment.pool_reflection
 	var screen: Dictionary = cinema_environment._manifest.get("screen", {})
 	var fraction := 1.0
 	if not screen.is_empty():
@@ -10711,17 +10740,23 @@ func _update_cinema_film_light(delta: float) -> void:
 		if _terrace_active(): fraction = terrace_environment.film_share()
 	if cinema_film_light.update(delta, video, _cinema_scene_active() and not photo_active, fraction):
 		cinema_environment.set_film_light(cinema_film_light.colors)
+	if _terrace_active(): terrace_environment.reflect(cinema_film_light.picture)
+
+## The terrace takes either: its screen has the normal video profile, and while that glows
+## none of the film's light falls on the walls.
+func _scene_uses_reflected_light() -> bool:
+	return _cinema_scene_active() and not _terrace_active()
 
 func _sync_screen_styles() -> void:
 	if not video or not display: return
-	video.set_trim_blocked(photo_active or portrait_screen.active or _cinema_scene_active() or _beach_active() \
+	video.set_trim_blocked(photo_active or portrait_screen.active or _scene_uses_reflected_light() \
 		or _cottage_picture_active() or _cabin_picture_active() or _scene_screen_pinned())
 	if video.black_bars.editing and (not player_menu.visible or player_menu._adjustment != "screen" or screen_edit_lock.locked()):
 		video.trim_action("cancel")
 	var transparent: bool = display.applied_passthrough and not display.keep_scenery and not display.preview
 	if screen_style.video_needs_update():
 		var allowed: bool = not photo_active and video.geometry == Geometry.Geometry.FLAT and not portrait_screen.active \
-			and not _cinema_scene_active() and not _cottage_picture_active() and not _cabin_picture_active()
+			and not _scene_uses_reflected_light() and not _cottage_picture_active() and not _cabin_picture_active()
 		screen_style.sync_video(video, allowed, transparent)
 	if recent_menu is LibraryMenu and recent_menu.web_browser:
 		screen_style.sync_windows(recent_menu.web_browser.windows, transparent)
@@ -10729,7 +10764,7 @@ func _sync_screen_styles() -> void:
 ## The cinema and beach light their own surfaces. Clear any previous halo,
 ## extension and floor shadow without changing the saved source profiles.
 func _update_passthrough_relight(delta: float) -> void:
-	if _cinema_scene_active():
+	if _scene_uses_reflected_light():
 		if passthrough_relight: passthrough_relight.suspend()
 		return
 	var pc: bool = pc_desktop != null and pc_desktop.active
@@ -10757,6 +10792,7 @@ func _update_passthrough_relight(delta: float) -> void:
 	passthrough_relight.color_room = options.tint
 	# Only the camera picture can be tinted; other backgrounds get the halo and floor shadow.
 	passthrough_relight.tint_room = display.applied_passthrough
+	passthrough_relight.scene = terrace_environment if _terrace_active() else null
 	if pc:
 		passthrough_relight.set_enabled(true)
 		passthrough_relight.soft_edge = false
@@ -10774,18 +10810,23 @@ func _update_passthrough_relight(delta: float) -> void:
 		and not screen_style.active(screen_style.video) and not passthrough_relight.soft_edge
 	passthrough_relight.update(delta, video, active, floor_y, plain_camera)
 
+## Which screen the ambient light goes round just now, and whether it is cut out of its picture and has none.
+func _glow_source() -> Array:
+	if pc_desktop != null and pc_desktop.active: return ["pc", pc_desktop.screen.matte]
+	if recent_menu is LibraryMenu and recent_menu.web_browser != null and recent_menu.web_browser.opened: return ["web", recent_menu.web_browser.style_cutout()]
+	return ["video", screen_style.video_cutout(video) and video.media.state not in ["closed", "failed"]]
+
+func _ambient_light_on() -> bool:
+	var source := _glow_source()
+	return screen_style.lit(source[0]) and not source[1] and not _scene_uses_reflected_light()
+
 ## For the Scene menu.
 func mood_light_state() -> Dictionary:
-	var pc: bool = pc_desktop != null and pc_desktop.active
-	var browser_open: bool = recent_menu is LibraryMenu and recent_menu.web_browser != null and recent_menu.web_browser.opened
-	var cutout: bool = recent_menu.web_browser.style_cutout() if browser_open else \
-		screen_style.video_cutout(video) and video.media.state not in ["closed", "failed"]
-	if pc: cutout = pc_desktop.screen.matte
-	var source := "pc" if pc else "web" if browser_open else "video"
-	return {"on": screen_style.lit(source) and not cutout and not _cinema_scene_active(), "cutout": cutout, "pc_open": pc, "pc":screen_style.pc.duplicate(),
+	var source := _glow_source()
+	return {"on": _ambient_light_on(), "cutout": source[1], "pc_open": source[0] == "pc", "pc":screen_style.pc.duplicate(),
 		"ambient_soft_edge": bool(settings.get_value("video", "ambient_soft_edge", false)),
 		"video": screen_style.video.duplicate(), "web": screen_style.web.duplicate(), "lights": screen_style.lights.duplicate(true),
-		"browser_open": browser_open,
+		"browser_open": recent_menu is LibraryMenu and recent_menu.web_browser != null and recent_menu.web_browser.opened,
 		"tint_supported": not passthrough_relight or passthrough_relight.lut_supported}
 
 ## The browser window that lights the room: a focus-selected one first, then the nearest.
@@ -11876,11 +11917,11 @@ func _clear_vr_passthrough_input() -> void:
 
 func _open_toolbox(kind: String, resume_camera := false, resume_video := false) -> void:
 	if doodle and doodle.active: return
-	for part in ["toolbox"] + ({"pc": ["scenery", "pc"], "doodle": ["scenes", "doodle"]}.get(kind, [])): _late.need(part)
-	if kind == "pc" and not toolbox.visible:
+	for part in ["toolbox"] + ({"pc": ["scenery", "pc"], "ps5": ["scenery", "pc"], "doodle": ["scenes", "doodle"]}.get(kind, [])): _late.need(part)
+	if kind in ["pc", "ps5"] and not toolbox.visible:
 		if pc_desktop.active or recent_menu.pc_setup: return
 		var recording: bool = not video.captures.recording.is_empty()
-		pc_desktop.begin(platform_plugin, recording, recent_menu)
+		pc_desktop.begin(platform_plugin, recording, recent_menu, kind == "ps5")
 		return
 	if kind == "doodle" and doodle and not toolbox.visible:
 		_open_doodle()
@@ -13129,6 +13170,9 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 			# Debug: which depth model runs, as the settings row does it.
 			_on_setting_changed(DepthModel.KEY, str(command.depth_model))
 			print("VP_DEPTH_MODEL %s cold=%s" % [DepthModel.load_value(settings), video.model_cold()])
+		if command.has("depth_steady"):
+			_on_setting_changed(DepthSteady.KEY, bool(command.depth_steady))
+			print("VP_DEPTH_STEADY %s" % DepthSteady.load_value(settings))
 		if command.has("depth_backend"):
 			# The one exception: where the depth model runs, switched and saved exactly as the settings do it.
 			_on_setting_changed(DepthBackend.KEY, str(command.depth_backend))
@@ -13803,6 +13847,7 @@ func _clear_file_settings(network_only: bool) -> void:
 	for memory in _video_file_memories() + [photo.mode_memory, photo.grade_memory, photo.mirror_memory, atmosphere.memory, book.mark_memory]:
 		if favorites and favorites.locked: memory.skip_legacy_settings(network_only)
 		if not memory.purge_scope(network_only): _privacy_cleanup_failed(); return
+	video.danmaku.api.forget(network_only)
 	# Recognized live-subtitle text belongs to per-file settings, not history.
 	if PlatformMethods.supports(platform_plugin, "clear_listening_cache") and not platform_plugin.clear_listening_cache(network_only):
 		_privacy_cleanup_failed(); return

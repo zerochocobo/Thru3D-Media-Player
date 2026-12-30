@@ -165,6 +165,28 @@ class DlnaReceiverTest {
         command(r, "Next"); r.accept(r.poll().getLong("pending_token"))
         assertTrue(command(r, "GetMediaInfo")["NextURI"]!!.endsWith("new-next.mp4"))
     }
+    @Test fun anAddressWithoutPlayIsOfferedToTheUserAfterAMoment() {
+        var now = 1000L; val r = DlnaRenderer { now }
+        fun events() = r.poll().getJSONArray("events").let { all -> (0 until all.length()).map { all.getJSONObject(it) } }
+        set(r); now += 2999
+        assertTrue("not yet", events().isEmpty()); assertEquals(0, r.accept(r.poll().getLong("pending_token")).length())
+        now += 1
+        val asked = events().single()
+        assertEquals("request", asked.getString("action")); assertTrue(asked.getBoolean("ask"))
+        assertTrue("asked once", events().isEmpty())
+        assertEquals("STOPPED", command(r, "GetTransportInfo")["CurrentTransportState"])
+        // The user agrees: it opens and plays like a request.
+        val opened = r.accept(asked.getLong("token"))
+        assertTrue(opened.getBoolean("playing")); assertEquals("TRANSITIONING", command(r, "GetTransportInfo")["CurrentTransportState"])
+        // Play that comes after the question is an ordinary request for the same address.
+        set(r); now += 3000; val late = events().single(); play(r)
+        val request = events().single()
+        assertEquals(late.getLong("token"), request.getLong("token")); assertFalse(request.optBoolean("ask"))
+        // Stop takes the question back; nothing is asked for one that was already played or let go.
+        set(r); now += 3000; events(); command(r, "Stop"); assertEquals(0, r.poll().getLong("pending_token"))
+        set(r); play(r); events(); now += 5000; assertTrue(events().isEmpty())
+        set(r); now += 60000; assertTrue(events().isEmpty()); assertEquals(0, r.poll().getLong("pending_token"))
+    }
     @Test fun expiredRejectedAndStoppedNavigationLeavesNoStraySwitch() {
         var now = 0L; val r = DlnaRenderer { now }; val id = start(r); next(r)
         r.navigate(id, 1); val pending = r.poll().getLong("pending_token"); now += 60001

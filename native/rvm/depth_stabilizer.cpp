@@ -4,6 +4,9 @@
 #include <cmath>
 #include <chrono>
 #include <cstring>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace quest {
 namespace {
@@ -35,6 +38,43 @@ float rate(float a, int k) {
         case 7: return 1.f - b4 * b2 * b;
         case 8: return 1.f - b4 * b4;
         default: return 1.f - std::pow(b, static_cast<float>(std::max(1, k)));
+    }
+}
+
+// MSVC generates branches for scalar std::max on these rows. Inputs are
+// finite, and the output row never overlaps any input row.
+inline void max_row(const float* a, const float* b, const float* c, float* out, int count) {
+    int x = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    for (; x + 4 <= count; x += 4) {
+        const auto ab = _mm_max_ps(_mm_loadu_ps(a + x), _mm_loadu_ps(b + x));
+        _mm_storeu_ps(out + x, _mm_max_ps(ab, _mm_loadu_ps(c + x)));
+    }
+#endif
+    for (; x < count; ++x) out[x] = std::max(a[x], std::max(b[x], c[x]));
+}
+
+// Separable max at offsets -stride, 0, +stride. With strides 1 then 3 the
+// two passes cover every pixel in a 9x9 neighbourhood. src and dst may alias.
+void max3x3(const float* src, float* tmp, float* dst, int w, int h, int stride) {
+    for (int y = 0; y < h; ++y) {
+        const float* row = src + y * w;
+        float* out = tmp + y * w;
+        int x = 0;
+        for (; x < std::min(stride, w); ++x)
+            out[x] = std::max(row[0], std::max(row[x], row[std::min(w - 1, x + stride)]));
+        if (x < w - stride) {
+            max_row(row, row + x, row + 2*x, out + x, w - 2*x);
+            x = w - stride;
+        }
+        for (; x < w; ++x)
+            out[x] = std::max(row[x - stride], std::max(row[x], row[w - 1]));
+    }
+    for (int y = 0; y < h; ++y) {
+        const float* top = tmp + std::max(y - stride, 0) * w;
+        const float* row = tmp + y * w;
+        const float* bottom = tmp + std::min(y + stride, h - 1) * w;
+        max_row(top, row, bottom, dst + y * w, w);
     }
 }
 
@@ -130,29 +170,54 @@ void box(const std::vector<float>& src, std::vector<float>& tmp, std::vector<flo
 
 // dst(x, y) = src(x - dx, y - dy), bilinear, replicate border (cv2.warpAffine / translate_bilinear).
 void translate(const std::vector<float>& src, std::vector<float>& dst, int w, int h, float dx, float dy) {
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+    // Columns are the same in every row: worked out once instead of for every pixel.
+    static thread_local std::vector<int> at;
+    static thread_local std::vector<float> part;
+    at.resize(w); part.resize(w);
+    for (int x = 0; x < w; ++x) {
         const float sx = std::clamp(x - dx, 0.f, static_cast<float>(w - 1));
+        at[x] = static_cast<int>(sx); part[x] = sx - at[x];
+    }
+    for (int y = 0; y < h; ++y) {
         const float sy = std::clamp(y - dy, 0.f, static_cast<float>(h - 1));
-        const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
-        const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
-        const float fx = sx - x0, fy = sy - y0;
-        const float top = src[y0 * w + x0] * (1 - fx) + src[y0 * w + x1] * fx;
-        const float bot = src[y1 * w + x0] * (1 - fx) + src[y1 * w + x1] * fx;
-        dst[y * w + x] = top * (1 - fy) + bot * fy;
+        const int y0 = static_cast<int>(sy);
+        const float fy = sy - y0;
+        const float* a = src.data() + static_cast<size_t>(y0) * w;
+        const float* b = src.data() + static_cast<size_t>(std::min(y0 + 1, h - 1)) * w;
+        float* out = dst.data() + static_cast<size_t>(y) * w;
+        for (int x = 0; x < w; ++x) {
+            const int x0 = at[x], x1 = std::min(x0 + 1, w - 1);
+            const float fx = part[x];
+            const float top = a[x0] * (1 - fx) + a[x1] * fx;
+            const float bot = b[x0] * (1 - fx) + b[x1] * fx;
+            out[x] = top * (1 - fy) + bot * fy;
+        }
     }
 }
 
 // Align-corners bilinear resample (upsample_bilinear).
 void upsample(const std::vector<float>& src, int sw, int sh, std::vector<float>& dst, int w, int h) {
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+    static thread_local std::vector<int> at;
+    static thread_local std::vector<float> part;
+    at.resize(w); part.resize(w);
+    for (int x = 0; x < w; ++x) {
         const float fx = w > 1 ? x * float(sw - 1) / float(w - 1) : 0.f;
+        at[x] = static_cast<int>(fx); part[x] = fx - at[x];
+    }
+    for (int y = 0; y < h; ++y) {
         const float fy = h > 1 ? y * float(sh - 1) / float(h - 1) : 0.f;
-        const int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
-        const int x1 = std::min(x0 + 1, sw - 1), y1 = std::min(y0 + 1, sh - 1);
-        const float ax = fx - x0, ay = fy - y0;
-        const float top = src[y0 * sw + x0] * (1 - ax) + src[y0 * sw + x1] * ax;
-        const float bot = src[y1 * sw + x0] * (1 - ax) + src[y1 * sw + x1] * ax;
-        dst[y * w + x] = top * (1 - ay) + bot * ay;
+        const int y0 = static_cast<int>(fy);
+        const float ay = fy - y0;
+        const float* a = src.data() + static_cast<size_t>(y0) * sw;
+        const float* b = src.data() + static_cast<size_t>(std::min(y0 + 1, sh - 1)) * sw;
+        float* out = dst.data() + static_cast<size_t>(y) * w;
+        for (int x = 0; x < w; ++x) {
+            const int x0 = at[x], x1 = std::min(x0 + 1, sw - 1);
+            const float ax = part[x];
+            const float top = a[x0] * (1 - ax) + a[x1] * ax;
+            const float bot = b[x0] * (1 - ax) + b[x1] * ax;
+            out[x] = top * (1 - ay) + bot * ay;
+        }
     }
 }
 
@@ -183,6 +248,8 @@ void DepthStabilizer::reset() {
     have_band_ = false; initialized_ = false; have_small_ = false;
     have_ref_ = false; cooldown_left_ = 0; residual_level_ = 0; previous_distance_ = 0;
     last_near_.clear(); flat_ = false; have_scale_ = false; held_.clear();
+    previous_rgb_.clear();
+    growth_.clear(); open_.clear();
 }
 
 bool DepthStabilizer::scene_cut(const float* rgb, int frame_step) {
@@ -286,7 +353,8 @@ bool DepthStabilizer::anchor(const float* inv, int frame_step) {
             const size_t i = static_cast<size_t>(ys) * sw_ + xs;
             float resid = resid_small_[i];
             if (ref) resid = std::max(resid, std::fabs(small_cur_[i] - ref_small_[i]));
-            const float still = 1.f - std::clamp(resid / kEvidLo, 0.f, 1.f);
+            // What was moved by its growth is no longer where the model has it, and does not vote for some seconds.
+            const float still = (1.f - std::clamp(resid / kEvidLo, 0.f, 1.f)) * (1.f - growth_.led_at(xs, ys));
             if (still <= 0) continue;
             const int px = static_cast<int>(std::lround(x - dx)), py = static_cast<int>(std::lround(y - dy));
             if (px < 0 || px >= w_ || py < 0 || py >= h_) continue; // newly revealed by the pan
@@ -365,7 +433,19 @@ void DepthStabilizer::motion(const float* rgb) {
     const size_t n = static_cast<size_t>(w_) * h_;
     // Gray of the model input, then the motion-comp grid.
     std::vector<float> gray(n);
-    for (size_t p = 0; p < n; ++p) {
+    size_t p = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    for (; p + 4 <= n; p += 4) {
+        const auto red = _mm_mul_ps(_mm_set1_ps(0.299f), _mm_loadu_ps(rgb + p));
+        const auto green = _mm_mul_ps(_mm_set1_ps(0.587f), _mm_loadu_ps(rgb + n + p));
+        const auto blue = _mm_mul_ps(_mm_set1_ps(0.114f), _mm_loadu_ps(rgb + 2 * n + p));
+        const auto v = _mm_mul_ps(_mm_add_ps(_mm_add_ps(red, green), blue), _mm_set1_ps(255.f));
+        const auto kept = _mm_min_ps(_mm_max_ps(v, _mm_setzero_ps()), _mm_set1_ps(255.f));
+        // Never negative, so cutting the fraction off is the floor below.
+        _mm_storeu_ps(gray.data() + p, _mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_add_ps(kept, _mm_set1_ps(0.5f)))));
+    }
+#endif
+    for (; p < n; ++p) {
         const float v = (0.299f * rgb[p] + 0.587f * rgb[n + p] + 0.114f * rgb[2 * n + p]) * 255.f;
         gray[p] = std::floor(std::clamp(v, 0.f, 255.f) + 0.5f);
     }
@@ -428,8 +508,10 @@ void DepthStabilizer::stabilize(int frame_step) {
     const std::vector<float>* prev = &base_prev_;
     bool alpha_map = false;
     if (have_small_) {
-        const float dxs = mc_dx_, dys = mc_dy_;
-        if (mc_valid_) {
+        // Without a usable global shift the frame-to-frame rate moved everything; with grow_ the evidence decides there too.
+        const bool unmoved = grow_ && !mc_valid_ && still_hold_ > 0 && resid_small_.size() == small_cur_.size();
+        const float dxs = unmoved ? 0.f : mc_dx_, dys = unmoved ? 0.f : mc_dy_;
+        if (mc_valid_ || unmoved) {
             // Evidence gate on the small grid: residual between cur and the shifted previous gray.
             std::vector<float> resid = resid_small_;
             std::vector<float> ref_moved;
@@ -446,21 +528,34 @@ void DepthStabilizer::stabilize(int frame_step) {
             std::vector<float> coarse, back(small.size());
             area(resid, sw_, sh_, coarse, tw, th);
             // cv2.resize INTER_LINEAR (half-pixel centers) back to the small grid.
-            for (int y = 0; y < sh_; ++y) for (int x = 0; x < sw_; ++x) {
+            std::vector<int> at(sw_);
+            std::vector<float> part(sw_);
+            for (int x = 0; x < sw_; ++x) {
                 const float fx = std::clamp((x + 0.5f) * tw / float(sw_) - 0.5f, 0.f, float(tw - 1));
+                at[x] = static_cast<int>(fx); part[x] = fx - at[x];
+            }
+            for (int y = 0; y < sh_; ++y) {
                 const float fy = std::clamp((y + 0.5f) * th / float(sh_) - 0.5f, 0.f, float(th - 1));
-                const int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
-                const int x1 = std::min(x0 + 1, tw - 1), y1 = std::min(y0 + 1, th - 1);
-                const float ax = fx - x0, ay = fy - y0;
-                back[y * sw_ + x] = (coarse[y0 * tw + x0] * (1 - ax) + coarse[y0 * tw + x1] * ax) * (1 - ay)
-                                  + (coarse[y1 * tw + x0] * (1 - ax) + coarse[y1 * tw + x1] * ax) * ay;
+                const int y0 = static_cast<int>(fy);
+                const float ay = fy - y0;
+                const float* a = coarse.data() + y0 * tw;
+                const float* b = coarse.data() + std::min(y0 + 1, th - 1) * tw;
+                for (int x = 0; x < sw_; ++x) {
+                    const int x0 = at[x], x1 = std::min(x0 + 1, tw - 1);
+                    const float ax = part[x];
+                    back[y * sw_ + x] = (a[x0] * (1 - ax) + a[x1] * ax) * (1 - ay) + (b[x0] * (1 - ax) + b[x1] * ax) * ay;
+                }
             }
             const float lock = still_hold_ > 0 ? still_hold_ : std::min(1.f, kDepthAlpha * speed_) * kEvidenceLock;
             std::vector<float> alpha_small(small.size());
             for (size_t i = 0; i < small.size(); ++i) {
                 const float t = std::clamp((back[i] - kEvidLo) / std::max(1e-3f, kEvidHi - kEvidLo), 0.f, 1.f);
-                alpha_small[i] = lock + (1 - lock) * t;
+                // Where the picture does not change at all the base follows slower still.
+                const float quiet = grow_ && hold ? std::clamp(1.f - back[i] / kEvidLo, 0.f, 1.f) : 0.f;
+                const float least = lock * (1.f - kQuietLock * quiet);
+                alpha_small[i] = least + (1 - least) * t;
             }
+            if (grow_ && hold) measure_growth(frame_step);
             if (hold) for (size_t i = 0; i < small.size(); ++i)
                 ref_small_[i] = ref_moved[i] + (small[i] - ref_moved[i]) * rate(alpha_small[i], frame_step);
             upsample(alpha_small, sw_, sh_, alpha_, w_, h_);
@@ -493,19 +588,113 @@ void DepthStabilizer::stabilize(int frame_step) {
     }
     if (!alpha_map) ref_small_ = small_cur_; // every pixel follows at the fixed rate
     const float fixed = rate(std::min(1.f, kDepthAlpha * speed_), frame_step);
+    const bool history = grow_ && alpha_map && held_.size() == n && still_hold_ > 0; // detail of the last frame, where nothing changed
+    const bool growing = grow_ && alpha_map && open_.size() == n;
+    const float fade = 1.f - rate(kDetailLeave, frame_step), follow = rate(kGrowthFollow, frame_step);
+    const float front = grow_ ? kFront : 1.f;
     std::vector<float> next(n);
     for (size_t p = 0; p < n; ++p) {
-        const float a = alpha_map ? rate(alpha_[p], frame_step) : fixed;
+        const float before = (*prev)[p];
         const float aligned = std::clamp(base_cur_[p] * scale + bias, 0.f, 1.f);
-        const float stable = std::clamp((*prev)[p] * (1 - a) + aligned * a, 0.f, 1.f);
-        next[p] = stable;
-        near_[p] = std::clamp(stable + (near_[p] - base_cur_[p]), 0.f, 1.f);
+        float a = alpha_map ? rate(alpha_[p], frame_step) : fixed;
+        if (growing && open_[p] != 0.f) {
+            // The growth seen in the picture is the movement: 1 % larger is 1 % nearer, whether or not the model noticed.
+            const float by = frame_step * open_[p] * (before + kNearOffset), gap = aligned - before;
+            // Where the model agrees it may go further, up to kGrowthLimit times that.
+            if (gap * by > 0.f) a = std::max(a, std::min(follow, kGrowthLimit * std::fabs(by) / std::max(1e-4f, std::fabs(gap))));
+            const float went = before * (1 - a) + aligned * a - before;
+            float move = by > 0 ? std::max(by, went) : std::min(by, went);
+            if (by * went < 0.f) {
+                // Ground that a passing outline has just uncovered goes back at once: there the picture changed and the
+                // model is far off. Only a little off, it is the same surface and the model has not noticed.
+                const float bare = std::min(1.f, 2.5f * a) * std::clamp((std::fabs(gap) - .05f) / .06f, 0.f, 1.f);
+                move = bare * went + (1 - bare) * by;
+            }
+            next[p] = std::clamp(before + move, 0.f, front);
+        } else {
+            next[p] = std::clamp(before * (1 - a) + aligned * a, 0.f, front);
+        }
+        const float stable = next[p];
+        float detail = near_[p] - base_cur_[p];
+        if (history) {
+            const float old = held_[p] - base_prev_[p];
+            const float change = std::fabs(old - detail), moved = std::fabs(before - base_prev_[p]);
+            const float gate = std::max(change * 15.f, std::max(moved * 32.f, (alpha_[p] - .01f) * 6.f));
+            detail += fade * std::clamp(1.12f - gate, 0.f, 1.f) * (old - detail);
+        }
+        near_[p] = std::clamp(stable + detail, 0.f, 1.f);
+        // Past the front limit the output stays at the limit, but the way back starts from where the surface really is.
+        if (history) held_[p] = std::clamp(stable + detail, 0.f, front);
     }
     base_prev_.swap(next);
     small_prev_.swap(small_cur_);
     have_small_ = true;
-    if (still_hold_ > 0) held_ = near_;
+    if (still_hold_ > 0 && !history) held_ = near_;
     timing_.blend_ms = elapsed(started);
+}
+
+// open_: growth per source frame of the surface at each pixel, already weighed by how much it is believed (depth_growth.h).
+void DepthStabilizer::measure_growth(int frame_step) {
+    const auto started = Clock::now();
+    surface_.resize(small_cur_.size());
+    for (int ys = 0; ys < sh_; ++ys) for (int xs = 0; xs < sw_; ++xs) {
+        const int x = std::min(w_ - 2, xs * w_ / sw_), y = std::min(h_ - 2, ys * h_ / sh_);
+        const float* q = near_.data() + static_cast<size_t>(y) * w_ + x;
+        surface_[static_cast<size_t>(ys) * sw_ + xs] = .25f * (q[0] + q[1] + q[w_] + q[w_ + 1]);
+    }
+    const bool bars = cw_ > 0;
+    growth_.update(small_cur_, surface_, sw_, sh_, bars ? cx_ * sw_ / w_ : 0, bars ? cy_ * sh_ / h_ : 0,
+                   bars ? (cx_ + cw_) * sw_ / w_ : sw_, bars ? (cy_ + ch_) * sh_ / h_ : sh_, frame_step);
+    if (growth_.any) {
+        open_.resize(static_cast<size_t>(w_) * h_);
+        upsample(growth_.step_, growth_.qw, growth_.qh, open_, w_, h_);
+    } else open_.clear();
+    timing_.growth_ms = elapsed(started);
+}
+
+void DepthStabilizer::hold_detail(const float* rgb, int frame_step, float* near) {
+    const size_t n = static_cast<size_t>(w_) * h_;
+    if (previous_rgb_.size() == 3 * n && last_near_.size() == n && !last_cut_) {
+        // One changed channel is sufficient, even across an isoluminant edge.
+        // Reuse the base filter's scratch space after foreground growth.
+        size_t p = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+        const auto difference = [&](size_t i) {
+            const auto d = _mm_sub_ps(_mm_loadu_ps(rgb + i), _mm_loadu_ps(previous_rgb_.data() + i));
+            return _mm_andnot_ps(_mm_set1_ps(-0.f), d);
+        };
+        for (; p + 4 <= n; p += 4) {
+            const auto dg_db = _mm_max_ps(difference(n + p), difference(2*n + p));
+            _mm_storeu_ps(alpha_.data() + p, _mm_max_ps(difference(p), dg_db));
+        }
+#endif
+        for (; p < n; ++p) {
+            const float dr = std::fabs(rgb[p] - previous_rgb_[p]);
+            const float dg = std::fabs(rgb[n + p] - previous_rgb_[n + p]);
+            const float db = std::fabs(rgb[2*n + p] - previous_rgb_[2*n + p]);
+            alpha_[p] = std::max(dr, std::max(dg, db));
+        }
+        max3x3(alpha_.data(), tmp_.data(), alpha_.data(), w_, h_, 1);
+        max3x3(alpha_.data(), tmp_.data(), alpha_.data(), w_, h_, 3);
+        // Release both sides of a moving contour. Decay by elapsed source
+        // frames when inference cannot keep up, without waiting for future frames.
+        const float keep = 1.f - rate(0.35f, frame_step);
+        p = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+        for (; p + 4 <= n; p += 4) {
+            const auto motion = _mm_mul_ps(_mm_loadu_ps(alpha_.data() + p), _mm_set1_ps(255.f / 24.f));
+            const auto still = _mm_max_ps(_mm_setzero_ps(), _mm_sub_ps(_mm_set1_ps(1.f), motion));
+            const auto now = _mm_loadu_ps(near + p);
+            const auto diff = _mm_sub_ps(_mm_loadu_ps(last_near_.data() + p), now);
+            _mm_storeu_ps(near + p, _mm_add_ps(now, _mm_mul_ps(diff, _mm_mul_ps(_mm_set1_ps(keep), still))));
+        }
+#endif
+        for (; p < n; ++p) {
+            const float still = std::max(0.f, 1.f - alpha_[p] * (255.f / 24.f));
+            near[p] += (last_near_[p] - near[p]) * (keep * still);
+        }
+    }
+    previous_rgb_.assign(rgb, rgb + 3*n);
 }
 
 void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step, float* near) {
@@ -541,7 +730,10 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         residual_level_ = residual_level_ > 0 ? residual_level_ * (1 - r) + mc_residual_ * r : mc_residual_;
     }
     if (last_cut_) since_cut_ = 0;
+    if (last_cut_) { growth_.clear(); open_.clear(); }
     if (last_cut_) { have_band_ = false; initialized_ = false; have_small_ = false; have_scale_ = false; ++cuts_; }
+    // A flat first estimate after a cut has no valid detail to repeat.
+    if (last_cut_ && detail_hold_) { previous_rgb_.clear(); last_near_.clear(); }
     started = Clock::now();
     band(inv, frame_step);
     timing_.band_ms = elapsed(started);
@@ -563,33 +755,25 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
     timing_.stabilize_ms = elapsed(started);
     // soft_shift: grow the foreground by round(w / 512) (at least 1) so the gap is bounded by background.
     const int r = dilation_ >= 0 ? dilation_ : std::max(1, static_cast<int>(std::lround(w_ / 512.0)));
-    if (r == 0) { std::copy(near_.begin(), near_.end(), near); last_near_.assign(near, near + n); return; }
     started = Clock::now();
-    if (r == 1 && w_ >= 2) {
-        for (int y = 0; y < h_; ++y) {
-            const float* row = near_.data() + y * w_;
-            float* dst = tmp_.data() + y * w_;
-            dst[0] = std::max(row[0], row[1]);
-            for (int x = 1; x < w_ - 1; ++x) dst[x] = std::max(row[x - 1], std::max(row[x], row[x + 1]));
-            dst[w_ - 1] = std::max(row[w_ - 2], row[w_ - 1]);
+    if (r == 0) {
+        std::copy(near_.begin(), near_.end(), near);
+    } else if (r == 1) {
+        max3x3(near_.data(), tmp_.data(), near, w_, h_, 1);
+    } else {
+        for (int y = 0; y < h_; ++y) for (int x = 0; x < w_; ++x) {
+            float m = 0;
+            for (int dy = -r; dy <= r; ++dy) for (int dx = -r; dx <= r; ++dx)
+                m = std::max(m, near_[std::clamp(y + dy, 0, h_ - 1) * w_ + std::clamp(x + dx, 0, w_ - 1)]);
+            near[y * w_ + x] = m;
         }
-        for (int y = 0; y < h_; ++y) {
-            const float* top = tmp_.data() + std::max(y - 1, 0) * w_;
-            const float* row = tmp_.data() + y * w_;
-            const float* bottom = tmp_.data() + std::min(y + 1, h_ - 1) * w_;
-            for (int x = 0; x < w_; ++x) near[y * w_ + x] = std::max(top[x], std::max(row[x], bottom[x]));
-        }
-        timing_.dilation_ms = elapsed(started);
-        last_near_.assign(near, near + n);
-        return;
-    }
-    for (int y = 0; y < h_; ++y) for (int x = 0; x < w_; ++x) {
-        float m = 0;
-        for (int dy = -r; dy <= r; ++dy) for (int dx = -r; dx <= r; ++dx)
-            m = std::max(m, near_[std::clamp(y + dy, 0, h_ - 1) * w_ + std::clamp(x + dx, 0, w_ - 1)]);
-        near[y * w_ + x] = m;
     }
     timing_.dilation_ms = elapsed(started);
+    if (detail_hold_) {
+        started = Clock::now();
+        hold_detail(rgb, frame_step, near);
+        timing_.detail_ms = elapsed(started);
+    }
     last_near_.assign(near, near + n);
 }
 

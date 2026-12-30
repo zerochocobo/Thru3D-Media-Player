@@ -287,6 +287,27 @@ func _run() -> void:
 	state.sms_wait = 59; panel.poll(); check(menu.text_snapshot().contains("59s"), "cooldown updates without a network result")
 	state.state = "web"; state.web = {"editing": false, "status": "", "width": 1200, "height": 720, "scroll_range": 2160, "scroll_y": 0}; state.revision += 1; panel.poll()
 	check(panel.view == "web" and menu._buttons.any(func(b): return b.target == Accounts.WEB), "website is a VR panel")
+	var previous_kind: String = panel.kind
+	panel.kind = "ps5"
+	panel.data.web.width = 420
+	panel.data.web.height = 560
+	menu.refresh()
+	var phone: Rect2 = panel.web_rect()
+	check(is_equal_approx(phone.size.aspect(), 0.75), "PSN keeps phone portrait geometry")
+	for uv in [Vector2(.2,.1),Vector2(.5,.5),Vector2(.85,.88)]:
+		var local := Vector3(phone.position.x+uv.x*phone.size.x,phone.end.y-uv.y*phone.size.y,.007)
+		var ray_origin := menu.to_global(local + Vector3(.27,.19,.85))
+		var direction := (menu.to_global(local) - ray_origin).normalized()
+		var hit: Variant = panel.web_project(ray_origin,direction)
+		check(hit != null and panel.web_uv(hit).is_equal_approx(uv),"PSN angled ray and texture use the same plane")
+	panel.data.web.editing = true
+	menu.refresh()
+	check(panel.web_rect()==phone,"PSN field stays in place when typing")
+	panel.data.web.editing = false
+	panel.kind = previous_kind
+	panel.data.web.width = 1200
+	panel.data.web.height = 720
+	menu.refresh()
 	var page_rect: Rect2 = panel.web_rect()
 	check(is_equal_approx(page_rect.size.x, 1.29) and is_equal_approx(page_rect.size.x / page_rect.size.y, 1200.0 / 720.0), "webpage is compact without stretching")
 	check(not menu._buttons.any(func(b): return b.target >= Menu.NAV_BASE and b.target < Menu.NAV_BASE + 10), "webpage has a dedicated full-width panel")

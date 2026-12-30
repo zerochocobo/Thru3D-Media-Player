@@ -68,8 +68,28 @@ internal object DiscVolumeCheck {
         }
     }
 
+    /** What a file named .iso turned out to hold when no disc could be opened in it. */
+    enum class Contents { UNKNOWN, FILM, NOT_A_DISC, BLANK }
+
+    /** A 526 MB .iso without a single volume marker, called a loading failure "with no specific cause".
+     * Says something only when both places were read whole and hold no marker of a disc. */
+    fun contents(first: Read, volume: Read): Contents {
+        fun whole(read: Read, length: Int) = read.error.isEmpty() && read.status in setOf(0, 200, 206) && read.bytes.size == length
+        if (!whole(first, SECTOR) || !whole(volume, VRS_SECTORS * SECTOR)) return Contents.UNKNOWN
+        val labels = sectors(volume.bytes)
+        return when {
+            labels.any { it in IDENTIFIERS } -> Contents.UNKNOWN
+            Mp4BoxCheck.kind(first.bytes) in FILMS -> Contents.FILM
+            head(first.bytes) == "zero" && labels.all { it == "zero" } -> Contents.BLANK
+            else -> Contents.NOT_A_DISC
+        }
+    }
+    private val FILMS = setOf("mp4_box", "ebml", "mpeg_ts", "m2ts", "mpeg_ps", "riff", "asf", "flv")
+
+    fun inspect(path: String, timeoutMs: Int = 4000): String = examine(path, timeoutMs).first
+
     /** [path] is what the preflight read: a file path, fd://N, or a loopback/HTTP URL. */
-    fun inspect(path: String, timeoutMs: Int = 4000): String = runCatching {
+    fun examine(path: String, timeoutMs: Int = 4000): Pair<String, Contents> = runCatching {
         val reader: (Long, Int) -> Read
         val source: String
         when {
@@ -83,8 +103,10 @@ internal object DiscVolumeCheck {
             }
             else -> { source = "file"; reader = { offset, length -> file(File(path), offset, length) } }
         }
-        describe(source, reader(0, SECTOR), reader(FIRST_VRS.toLong() * SECTOR, VRS_SECTORS * SECTOR))
-    }.getOrElse { "Disc volume check unavailable: ${it.javaClass.simpleName}" }
+        val first = reader(0, SECTOR)
+        val volume = reader(FIRST_VRS.toLong() * SECTOR, VRS_SECTORS * SECTOR)
+        describe(source, first, volume) to contents(first, volume)
+    }.getOrElse { "Disc volume check unavailable: ${it.javaClass.simpleName}" to Contents.UNKNOWN }
 
     private fun failure(error: Throwable) = error.javaClass.simpleName.ifEmpty { "error" }
 

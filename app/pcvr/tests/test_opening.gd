@@ -13,6 +13,9 @@ var asked := [] # what the second origin was sent
 var expired := false
 var crowded := 0
 var waits := 0
+var cuts := 0
+var cut_since := 0
+const SAID := "文件暂时无法访问"
 var guard := Mutex.new()
 
 func check(ok: bool,label: String) -> void:
@@ -78,6 +81,20 @@ func _answer(peer: StreamPeerTCP,request: String,second: bool) -> void:
 			waits += 1
 			if waits==1 or path.begins_with("/taken"): head = "HTTP/1.1 409 Conflict\r\nRetry-After: 1\r\n"
 			else: head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
+		"silent","tardy": # The film's size, and then none of it: every time, or for a while.
+			guard.lock()
+			if cuts==0: cut_since = Time.get_ticks_msec()
+			cuts += 1
+			var gone := path.begins_with("/silent") or Time.get_ticks_msec()-cut_since<2500
+			guard.unlock()
+			head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
+			if gone:
+				peer.put_data((head+"Content-Length: %d\r\nConnection: close\r\n\r\n"%(bytes.size()-from)).to_utf8_buffer())
+				return
+		"packed","unwritten","short":
+			bytes = {"packed":Marshalls.base64_to_raw("N3q8ryccAAQ=")+film.slice(0,90000),"unwritten":filled(90000,255),"short":filled(20000,255)}[path.get_slice("/",1)]
+			head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n"%[from,bytes.size()-1,bytes.size()]
+		"told": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: provider\r\nX-Thru3D-Provider-Code: 990043\r\nX-Thru3D-Provider-Message: %s\r\n"%SAID.uri_encode()
 		"nowhere": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: no_url\r\n"
 		"refused","expired": head = "HTTP/1.1 502 Bad Gateway\r\nX-Thru3D-Read-Step: link\r\nX-Thru3D-Read-Error: provider\r\nX-Thru3D-Provider-Code: %s\r\n"%("990043" if path.begins_with("/refused") else "990001")
 		"page":
@@ -91,6 +108,12 @@ func _answer(peer: StreamPeerTCP,request: String,second: bool) -> void:
 	if path.get_slice("/",1)!="open": head += "Content-Length: %d\r\n"%body.size()
 	peer.put_data((head+"Connection: close\r\n\r\n").to_utf8_buffer())
 	peer.put_data(body)
+
+static func filled(size: int,value: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(size)
+	bytes.fill(value)
+	return bytes
 
 func opened(url: String,headers := "",path := "") -> Array:
 	var stream = ClassDB.instantiate("VideoStreamFFmpeg")
@@ -230,7 +253,30 @@ func run() -> void:
 		while got.is_empty() and Time.get_ticks_msec()-began<15000: await process_frame
 		var took := Time.get_ticks_msec()-began
 		check(got.size()==1 and (got[0]!=null)==(again=="making") and took>=1900,"A server making room is asked once more: %s %s %d ms, %d requests"%[again,got,took,waits])
+	# A server that hangs up without a word is asked twice more. What it sends instead of a film is named.
+	for way in ["tardy","silent"]:
+		cuts = 0
+		net._cast_token += 1
+		net._cast_address = base+way+"/film.mp4"
+		var got := []
+		var began := Time.get_ticks_msec()
+		check(net.prepare("pcvr-cast://%d"%net._cast_token,-1,func(stream): got.append(stream))!=0,"Silent film asked for")
+		while got.is_empty() and Time.get_ticks_msec()-began<20000: await process_frame
+		var took := Time.get_ticks_msec()-began
+		check(got.size()==1 and (got[0]!=null)==(way=="tardy") and took>=2900 and took<9000,"Asked again after a silent close: %s %s %d ms, %d requests %s"%[way,got,took,cuts,net.open_facts])
+		if way=="silent": check(Failure.report(net.open_facts,"dlna").reason=="source_cut" and Failure.report(net.open_facts,"cloud").reason!="source_cut","Named "+str(net.open_facts))
+	for way in {"packed":"archive_file","unwritten":"media_blank","short":"unknown_format"}:
+		net._cast_token += 1
+		net._cast_address = base+way+"/film.mp4"
+		var got := []
+		check(net.prepare("pcvr-cast://%d"%net._cast_token,-1,func(stream): got.append(stream))!=0,"Asked for "+way)
+		var end := Time.get_ticks_msec()+15000
+		while got.is_empty() and Time.get_ticks_msec()<end: await process_frame
+		check(got==[null] and Failure.report(net.open_facts,"dlna").reason=={"packed":"archive_file","unwritten":"media_blank","short":"unknown_format"}[way],"%s over the network: %s"%[way,net.open_facts])
 	net.queue_free()
+	var declined := Failure.report(opened(base+"told/film.mp4")[2],"cloud")
+	check(declined.reason=="cloud_refused" and declined.get("cloud",{})=={"provider_code":"990043","provider_message":SAID} and SAID in Failure.message(declined) and "990043" in Failure.message(declined),"The drive's own words "+str(declined)+" "+Failure.message(declined))
+	check(Failure.words("a%3Cb%3E").is_empty() and Failure.words("x".repeat(81)).is_empty() and Failure.words("a%0Ab").is_empty() and Failure.words("one+two")=="one two","Only plain words")
 	crowded = 0
 	row = opened(base+"freed/film.mp4")
 	check(row[0] and crowded>3,"A drive that let go of the last films")
@@ -248,9 +294,21 @@ func run() -> void:
 	var zeros := PackedByteArray()
 	zeros.resize(200000)
 	FileAccess.open(folder.path_join("zeros.mp4"),FileAccess.WRITE).store_buffer(zeros)
+	FileAccess.open(folder.path_join("ff.mp4"),FileAccess.WRITE).store_buffer(filled(200000,255))
+	FileAccess.open(folder.path_join("packed.mp4"),FileAccess.WRITE).store_buffer(Marshalls.base64_to_raw("UmFyIRoHAQA=")+Crypto.new().generate_random_bytes(60000))
+	# Files named as disc images.
+	var image := func(bytes: PackedByteArray) -> String:
+		var path := folder.path_join("image.iso")
+		FileAccess.open(path,FileAccess.WRITE).store_buffer(bytes)
+		return Failure.disc_contents(Failure.pieces(FileAccess.open(path,FileAccess.READ)))
+	var marked := filled(60000,0)
+	for at in 5: marked[32769+at] = "BEA01".unicode_at(at)
+	check(image.call(film+filled(60000,1))=="film" and image.call(filled(60000,0))=="media_blank" and image.call(filled(60000,7))=="not_a_disc"
+		and image.call(marked)=="" and image.call(filled(40000,7))=="","What a file named .iso holds")
+	check(Failure.disc_contents(Failure.pieces(null))=="","None that cannot be read")
 	var opener := preload("res://pcvr/film_opener.gd").new()
 	var results := {}
-	for piece in ["cut.mp4","noise.mp4","zeros.mp4","empty.mkv","none.mp4"]:
+	for piece in ["cut.mp4","noise.mp4","zeros.mp4","ff.mp4","packed.mp4","empty.mkv","none.mp4"]:
 		var done := [false]
 		opener.open(folder.path_join(piece),ClassDB.instantiate("VideoStreamFFmpeg"),-1,func(stream): done[0] = true; results[piece] = "opened" if stream else Failure.report(opener.facts,"file").reason)
 		while not done[0]: await process_frame
@@ -258,6 +316,7 @@ func run() -> void:
 	while not results.has("sound"): await process_frame
 	print("PCVR_OPENING files ",results)
 	check(results["noise.mp4"]=="unknown_format" and results["none.mp4"]=="not_found" and results.sound=="nothing_to_play","Files that are no film")
+	check(results["ff.mp4"]=="media_blank" and results["packed.mp4"]=="archive_file","Space never written, and an archive")
 	check(results["zeros.mp4"]=="media_blank","A copy that kept the size and not the data")
 	var index_first: bool = film.slice(0,2000).get_string_from_ascii().contains("moov") # a cut copy may still play its first part
 	check(results["cut.mp4"] in (["opened","media_incomplete"] if index_first else ["media_incomplete"]),"A file that was not copied to the end")

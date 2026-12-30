@@ -146,14 +146,14 @@ def install():
     for name in ('rvm.mnn', 'rvm_quality.mnn', 'manifest.json'):
         (ASSETS / name).write_bytes((OUT / name).read_bytes())
     (ASSETS / 'RVM_GPL-3.0.txt').write_bytes((ROOT / 'models/licenses/RVM_GPL-3.0.txt').read_bytes())
-    # The single-frame matting net the user can choose instead: converted once and kept
-    # beside its source, since mnnconvert's bytes differ from run to run.
+    # Lite graphs, including their previous-alpha state. Install the verified
+    # copies since mnnconvert's bytes differ from run to run.
     lite = json.loads(LITE_MANIFEST.read_text(encoding='utf-8'))
     if sha(ROOT / lite['file']) != lite['sha256'] or sha(ROOT / lite['mnn']) != lite['mnn_sha256']:
-        raise SystemExit('Single-frame matting model differs from models/manifest/matte_lite.json')
+        raise SystemExit('Lite matting model differs from models/manifest/matte_lite.json')
     small = lite['width256']
     if sha(ROOT / small['file']) != small['sha256'] or sha(ROOT / small['mnn']) != small['mnn_sha256']:
-        raise SystemExit('A256 model differs from models/manifest/matte_lite.json')
+        raise SystemExit('Width-256 Lite model differs from models/manifest/matte_lite.json')
     (ASSETS / 'rvm_lite256.mnn').write_bytes((ROOT / small['mnn']).read_bytes())
     (ASSETS / 'rvm_lite.mnn').write_bytes((ROOT / lite['mnn']).read_bytes())
     print(f'Installed MNN RVM model {manifest["mnn_sha256"][:12]} -> {ASSETS}')

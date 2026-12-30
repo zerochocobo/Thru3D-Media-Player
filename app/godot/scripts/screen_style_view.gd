@@ -32,7 +32,7 @@ func notice(menu: Node) -> String:
 		return I18n.t("This scene uses reflected screen light.") if menu._uses_scene_light() else ""
 	if scope == "pc": return ""
 	var scene: String = menu._state.get("choice", "")
-	if scene not in menu.BUILTIN_SCENES or menu._scene_active(): return ""
+	if scene == "aegean_terrace" or scene not in menu.BUILTIN_SCENES or menu._scene_active(): return ""
 	var cinema := scene in ["cinema", "private_beach"]
 	var message: String
 	if scope == "web":

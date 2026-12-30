@@ -90,7 +90,7 @@ class PlexClientTest {
                 val row = PlexClient(account, http).browse(JSONObject("""{"library_id":"2"}""")).getJSONArray("entries").getJSONObject(0)
                 assertEquals("Show", row.getString("series_title"))
                 assertEquals(2, row.getInt("search_season")); assertEquals(5, row.getInt("search_episode"))
-                assertFalse(row.has("episode_number")) // which would number the titles of lists
+                assertFalse(row.has("episode_number")) // which the episode picker of an Emby server goes by
             }
         }
     }

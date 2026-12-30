@@ -146,7 +146,7 @@ class EmbyCompatibilityTest {
         for (provider in listOf("jellyfin", "fnos", "emby")) runClient(provider, { reply(listOf(item)) }) { client, _ ->
             val entry = client.browse(JSONObject().put("page", 1)).getJSONArray("entries").getJSONObject(0)
             assertEquals("Show", entry.getString("series_title"))
-            // Lists number their titles by episode_number, which only Emby's rows carry.
+            // The episode picker and the playing order go by episode_number, which only Emby's rows carry.
             assertEquals(provider, provider == "emby", entry.has("episode_number"))
             val emby = provider == "emby"
             assertEquals(provider, listOf(2, 5), listOf(entry.getInt(if (emby) "season_number" else "search_season"),

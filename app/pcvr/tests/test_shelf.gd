@@ -88,6 +88,16 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(folder.path_join("songs"))
 	DirAccess.copy_absolute(film.get_base_dir().path_join("pcvr-speech.mp4"),folder.path_join("songs/song.m4a"))
 	picture("songs/cover.jpg",Vector2i(400,400))
+	DirAccess.make_dir_recursive_absolute(folder.path_join("comics"))
+	var page := Image.create(1000,1500,false,Image.FORMAT_RGB8)
+	page.fill(Color.STEEL_BLUE)
+	var volume := ZIPPacker.new()
+	volume.open(folder.path_join("comics/Vol 1.cbz"))
+	volume.start_file("001.jpg")
+	volume.write_file(page.save_jpg_to_buffer())
+	volume.close_file()
+	volume.close()
+	put("comics/Vol 2.cbr","no comic ".repeat(100))
 	# As copied from a phone: the chosen folder is read all the same, one found on the way stays out.
 	put(".nomedia","")
 	put("Hidden/.nomedia","")
@@ -146,6 +156,20 @@ func run() -> void:
 		check(cover.get("size",Vector2i.ZERO)==Vector2i(300,300),"The record's cover beside its songs "+str(cover))
 	var photos := await ask({"action":"browse","library_id":"lib-photos","page":1})
 	check_one(photos,"One album")
+
+	# Comics: a front page read apart from the comic itself, and one that has none.
+	var books := await ask({"action":"browse","library_id":"lib-books","page":1,"sort":"title","direction":"ASC"})
+	check(titles(books.get("entries",[]))==["Vol 1","Vol 2"],"The comics are books "+str(titles(books.get("entries",[]))))
+	for row: Dictionary in books.get("entries",[]):
+		var asked_for := {"action":"cover","scene_id":row.id,"image_type":"Primary","max_width":300}
+		cover = await ask(asked_for)
+		var end := Time.get_ticks_msec()+15000
+		while cover.get("error")=="Cover pending" and Time.get_ticks_msec()<end:
+			await create_timer(0.1).timeout
+			cover = await ask(asked_for)
+		if row.title=="Vol 1": check(cover.get("size",Vector2i.ZERO)==Vector2i(300,450),"A comic shows its first page "+str(cover))
+		else: check(cover.get("error")=="Cover unavailable","A damaged comic has none "+str(cover))
+	check(await until(func(): return not shelf.making) and shelf._comics==null and shelf._front==null,"The comic reader leaves when the covers are done")
 
 	check((await ask({"action":"favorite","scene_id":movie.id,"favorite":true})).get("state")=="ready","Star")
 	var stars := await ask({"action":"browse","favorites":true,"page":1})

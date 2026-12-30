@@ -31,8 +31,10 @@ const MESSAGES := {
 	"MPV_RVM_FAILED": "AI passthrough failed. Turn it off to play the video."
 }
 
-## The drive's own number: the only thing that lets the user, or a log, look the refusal up (YMBRFRTU: 115, 990043).
+## The drive's own number: the only thing that lets the user, or a log, look the refusal up (115, 990043).
 const CLOUD_REFUSED := "The cloud drive refused to open this file (code %s). Try again later, or check the file in the drive's own app."
+## The same with the drive's own sentence, in the drive's own language (990043 on four headsets, listed nowhere).
+const CLOUD_REFUSED_SAYING := "The cloud drive refused to open this file: “%s” (code %s)."
 
 const REASONS := {
 	"access_denied": "Media access was denied.",
@@ -42,6 +44,7 @@ const REASONS := {
 	"storage_provider_failed": "The system file provider could not open this file. Try again.",
 	"file_access_denied": "The headset refused access to this file. Open Local files and allow file access, then try again.",
 	"usb_reopen": "This USB drive was reconnected. Open it again from Local files, then play again.",
+	"usb_absent": "No USB drive was detected. Plug it in, open it from Local files, then play again.",
 	"source_missing": "The media file or cloud account was not found.",
 	"link_expired": "The media link has expired.",
 	"file_changed": "The media file changed. Refresh the folder.",
@@ -49,6 +52,7 @@ const REASONS := {
 	"disc_incomplete": "The DVD folder is incomplete. Play its VOB files instead.",
 	"bluray_incomplete": "The Blu-ray folder is incomplete. Play the M2TS files in its STREAM folder instead.",
 	"disc_image_incomplete": "The disc image is incomplete: its playback index is missing or blank. Download or upload it again.",
+	"not_a_disc": "This .iso file is not a usable disc image. It may be damaged or another kind of file.",
 	"network_timeout": "Reading media timed out.",
 	"cloud_timeout": "The cloud drive did not respond in time. Try again later.",
 	"connections_limited": "The cloud drive's download server has too many connections open. Wait a minute or two and open it again; playing or downloading from the same account on other devices also uses connections.",
@@ -60,6 +64,7 @@ const REASONS := {
 	"connection_failed": "Could not connect to the media server.",
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
+	"source_cut": "The media server closed the connection without sending the video. Try again later, or check the server.",
 	"cloud_no_address": "The cloud drive did not give a download address for this file. Try again later.",
 	"cloud_answer_unusable": "The cloud drive returned incomplete file information. Refresh the folder and try again.",
 	"not_media": "The server returned non-media content.",
@@ -70,6 +75,7 @@ const REASONS := {
 	"stream_interrupted": "The media stream was interrupted.",
 	"unknown_format": "Cannot recognize the media format. It may be unsupported or damaged.",
 	"media_blank": "The beginning of this file is empty, so it was probably not fully downloaded or uploaded. Download or upload it again.",
+	"archive_file": "This file is a compressed archive (such as ZIP, RAR or 7z), not a video. Extract it first, then play the video inside.",
 	"insv_unsupported": "The player does not recognize the two-lens parameters in this Insta360 file. Please send a sample clip or a download link to ffskyteam@gmail.com so this camera can be supported. For now, export it as a 360 video in the Insta360 app.",
 	"insv_one_lens": "This Insta360 camera saves each lens in its own file. Keep the _00_ and _10_ files in the same folder, with their original names.",
 	"insv_decoder": "This headset could not decode both lenses of this Insta360 video at once. Play the .lrv file with the same date and time instead.",
@@ -100,9 +106,9 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
-const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "media_blank", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
-	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "source_missing",
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "not_a_disc", "media_incomplete", "media_blank", "archive_file", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
+	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "source_cut", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 
@@ -144,6 +150,8 @@ static func message(report: Dictionary) -> String:
 	if reason == "cloud_refused":
 		var cloud = report.get("cloud", {})
 		var refusal := str(cloud.get("provider_code", "")) if cloud is Dictionary else ""
+		var saying := str(cloud.get("provider_message", "")) if cloud is Dictionary else ""
+		if not refusal.is_empty() and not saying.is_empty(): return I18n.t(CLOUD_REFUSED_SAYING) % [saying, refusal]
 		return REASONS.http_error if refusal.is_empty() else I18n.t(CLOUD_REFUSED) % refusal
 	if REASONS.has(reason): return REASONS[reason]
 	if MESSAGES.has(code): return MESSAGES[code]
@@ -213,7 +221,7 @@ static func clean(report: Dictionary) -> Dictionary:
 				elif field in ["cache_seconds", "cache_bytes_per_second"] and (value is int or value is float): kept[field] = value
 				continue
 			if value is bool or value is int or value is float: kept[str(field)] = value
-			elif value is String: kept[str(field)] = safe_detail(value).left(64)
+			elif value is String: kept[str(field)] = safe_detail(value).left(80 if field == "provider_message" else 64)
 		if key != "read_wait" or not kept.is_empty(): result[key] = kept
 	return result
 

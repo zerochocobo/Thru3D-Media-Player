@@ -45,6 +45,50 @@ class MediaServerPlaybackTest {
         }
     }
 
+    @Test fun windowReportsConfirmedSeeksPauseAndStopForBothServers() {
+        for (provider in listOf("emby", "jellyfin")) {
+            val sent = CopyOnWriteArrayList<Sent>()
+            val now = AtomicLong(100)
+            MediaServerPlaybackReporter({ true }, now::get, { a, p, b -> sent += Sent(a, p, b) }).use { reporter ->
+                reporter.setIntervalMs(500)
+                val window = WindowProgress("medialib://s/scene/film", "1")
+                fun sample(position: Double, state: String = "playing", pending: Boolean = false, buffering: Boolean = false) {
+                    val status = JSONObject().put("position", position).put("state", state).put("buffering", buffering)
+                    val row = window.sample(status, pending) ?: return
+                    reporter.observe(row.getString("token"), account(provider), context, MediaServerPlaybackState(
+                        row.getLong("position_ms"), row.getBoolean("paused"), row.getBoolean("can_seek"), seek = row.getLong("seek")))
+                    reporter.awaitIdle()
+                }
+                window.seeking()
+                sample(0.0, "loading")
+                sample(0.0, pending = true)
+                sample(120.0, buffering = true)
+                assertTrue(sent.isEmpty())
+                sample(120.0)
+                now.addAndGet(250)
+                sample(120.25)
+                assertEquals(1, sent.size)
+                now.addAndGet(250)
+                sample(120.5)
+                sample(120.5, "paused")
+                window.seeking()
+                sample(120.5, "paused", pending = true)
+                sample(40.0, "paused")
+                sample(40.0)
+                window.seeking()
+                sample(300.0, pending = true)
+                assertEquals(40000L, window.confirmedMs)
+                reporter.stop(window.stop().getString("token"))
+                reporter.awaitIdle()
+                assertEquals(listOf(120000L, 120500L, 120500L, 40000L, 40000L, 40000L),
+                    sent.map { it.body.getLong("PositionTicks") / 10000 })
+                assertEquals("Sessions/Playing/Stopped", sent.last().path)
+                assertTrue(sent[2].body.getBoolean("IsPaused"))
+                assertFalse(sent[4].body.getBoolean("IsPaused"))
+            }
+        }
+    }
+
     @Test fun aViewingInTheSystemWindowNeverSilencesTheImmersivePlayer() {
         val sent = CopyOnWriteArrayList<Sent>()
         MediaServerPlaybackReporter({ true }, send = { a, p, b -> sent += Sent(a, p, b) }).use { reporter ->

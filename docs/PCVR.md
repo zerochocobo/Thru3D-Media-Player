@@ -54,4 +54,6 @@ Settings, browser state and caches live under `user_data/`. Keep it private. The
 
 Windows shares the surround filters and scene settings with standalone headsets. Virtual surround is the default for 5.1 and 7.1 tracks. Match the scene places sound at the screen and speakers and also works with stereo tracks. Set the default globally, override it per film or choose separately for music. See the [SADIE / Resonance Audio notice](../third_party/player-licenses/resonance-audio-ears.txt) for the ear response data. Audio can stay anchored in the room as you turn. Windows also supports ear profile selection and Ambisonic playback.
 
-P512 uses a fixed 512 × 512 resolution for video segmentation. Changing the resolution switches back to the adjustable lightweight model. Supply model weights separately.
+P512, P640 and P768 use square inputs of 512, 640 and 768 pixels respectively. Supply the weights separately. See `tools/pcvr/inference.py` for file names and checksums.
+
+The 0.20.15 Windows package predates the headset gaze highlight delay. The shared source includes this later change for standalone headsets. Windows does not use gaze highlighting.

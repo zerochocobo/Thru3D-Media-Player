@@ -527,6 +527,9 @@ struct PcvrReader::Impl {
     bool endless = false;
     bool page = false;
     String refusal; // the cloud core's own word for a refused read
+    String saying; // what the drive itself said to that, still percent-encoded
+    int64_t received = 0;
+    bool cut = false; // it answered with the film's size and closed before sending any of it
     std::shared_ptr<PcvrFeed::State> feed;
     // The reader may be told to stop while it waits inside WinHTTP. Closing the
     // request from outside is the documented way to end a synchronous call.
@@ -685,6 +688,11 @@ struct PcvrReader::Impl {
                 else if (String(word) == "provider" && header(L"X-Thru3D-Provider-Code", L"-0123456789") && wcslen(word) <= 13)
                     refusal = String("cloud_refused:") + String(word);
             }
+            wchar_t said[1024]{};
+            room = sizeof(said);
+            saying = refusal.begins_with("cloud_refused:") &&
+                WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CUSTOM, L"X-Thru3D-Provider-Message", said, &room, nullptr) &&
+                wcsspn(said, L"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz%+-._~") == wcslen(said) ? String(said) : String();
         }
         if (code == 206) {
             if (!WinHttpQueryHeaders(request.ptr, WINHTTP_QUERY_CONTENT_RANGE, nullptr, text, &bytes, nullptr) ||
@@ -728,12 +736,14 @@ int PcvrReader::read(uint8_t *buffer, int count) {
         const BOOL fine = WinHttpReadData(s.request.ptr, buffer, DWORD(s.endless ? count : std::min<int64_t>(s.length - s.cursor, count)), &got);
         if (fine && got) {
             s.cursor += got;
+            s.received += got;
             return int(got);
         }
         if (fine && s.endless) return AVERROR_EOF;
         if (!fine) s.fault = GetLastError();
         s.drop();
         if (s.halted) return AVERROR_EXIT;
+        s.cut = !s.received && (fine || s.fault == ERROR_WINHTTP_CONNECTION_ERROR);
     }
     return AVERROR(EIO);
 }
@@ -748,6 +758,8 @@ void PcvrReader::interrupt(bool for_good) {
 int PcvrReader::status() const { return int(state->code); }
 int PcvrReader::fault() const { return state->page ? -1 : int(state->fault); }
 String PcvrReader::refusal() const { return state->refusal; }
+String PcvrReader::saying() const { return state->saying; }
+bool PcvrReader::cut() const { return state->cut && !state->received; }
 
 void PcvrReader::resume() {
     int once = 1;

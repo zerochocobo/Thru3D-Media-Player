@@ -8,6 +8,7 @@ const SEGMENT_MS := 360000
 const PREFETCH_MS := 20000
 const FEED_BUDGET := 40
 const SETTINGS := "danmaku"
+const SIDECAR_GRACE := 2.0 # seconds of playing a comment file beside the film gets to be found first
 const RING_POSITIONS := ["around", "both", "above", "below"]
 
 var cid := ""
@@ -19,6 +20,9 @@ var outside_only := false
 var ring_position := "around"
 var transparency := 0.0
 var menu: Node3D
+var api := preload("res://scripts/danmaku_api.gd").new()
+var eligible := false
+var _sidecar := false
 var _platform: Object
 var _request := 0
 var _requested_part := 0
@@ -35,8 +39,13 @@ var _feed_part := 0
 var _feed_index := -1
 var _feed_from := 0
 var _space := Space.new()
+var _report_visible := false
+var _played := 0.0
 
 func _init() -> void:
+	add_child(api)
+	api.loaded.connect(_use_api)
+	api.updated.connect(status_changed.emit)
 	add_child(_space)
 	_space.top_level = true
 
@@ -61,12 +70,23 @@ func _configure_space() -> void:
 	_space.configure(mode, density, ring_position if mode == Space.RING else rain_position)
 
 func setting(key: String, value: Variant, config: ConfigFile) -> bool:
-	if not _platform: return false
+	if key in ["danmaku_api", "danmaku_api_auto"]:
+		var was: bool = api.automatic
+		if not (api.configure(value.url, value.on) if key == "danmaku_api" else api.configure(api.address, bool(value))): return false
+		# Whoever turns loading on wants to see what it loads.
+		if was or not api.automatic or enabled: return true
+		key = "danmaku_enabled"
+		value = true
 	match key:
 		"danmaku_enabled":
 			enabled = bool(value)
 			config.set_value(SETTINGS, "enabled", enabled)
-			if not enabled: _cancel()
+			if not enabled:
+				_cancel()
+				if api.busy():
+					api.cancel()
+					api.status = ""
+				if api.source.is_empty(): api.attempted = false
 			_failed.clear()
 			_space.recenter()
 		"danmaku_mode":
@@ -103,9 +123,17 @@ func snapshot() -> Dictionary:
 	# Outside the picture only means something while a flat picture leaves room around it.
 	var video := get_parent()
 	var flat: bool = video != null and video.get("geometry") == Space.Geometry.Geometry.FLAT
-	return {"available": _platform != null, "enabled": enabled, "mode": mode,
+	return {"available": _platform != null or eligible, "api": eligible, "automatic": api.automatic,
+		"revision": api.revision, "phase": api.phase(), "source": api.source, "suggestion": api.suggestion, "similar": api.shows.size(), "api_status": api.status,
+		"local": _sidecar and api.source.is_empty(), "enabled": enabled, "mode": mode,
 		"density": density, "cover_screen": cover_screen, "outside_only": outside_only,
 		"ring_position": ring_position, "outside_available": flat, "status": _status}
+
+## What Settings shows and changes, with or without a film open.
+func preferences() -> Dictionary:
+	return {"danmaku_enabled": enabled, "danmaku_mode": mode, "danmaku_density": density, "danmaku_cover_screen": cover_screen,
+		"danmaku_outside_only": outside_only, "danmaku_ring_position": ring_position, "danmaku_transparency": transparency,
+		"danmaku_api_auto": api.automatic, "danmaku_api_host": api.host_of(api.address)}
 
 func open(platform: Object, media_cid: String) -> void:
 	close()
@@ -118,10 +146,30 @@ func open(platform: Object, media_cid: String) -> void:
 
 ## The current MPV host has validated and indexed a sibling XML file.
 func open_sidecar(platform: Object) -> void:
-	if not _platform and Methods.supports(platform, "mpv_danmaku_segment"):
+	if not _sidecar and cid.is_empty() and Methods.supports(platform, "mpv_danmaku_segment"):
+		_sidecar = true
+		api.prefer_local()
+		if api.source.is_empty(): _reset_timeline()
 		_platform = platform
 
+func open_api(video: Node) -> void:
+	if video.local_uri.get_slice("://", 0) not in ["file", "content", "usb", "smb", "cloud", "medialib", "dlna", "externalvideo"]: return
+	eligible = true
+	_played = 0.0
+	api.begin(video.subtitle_search.describe(), video.local_uri)
+
+func _use_api(parts: Dictionary) -> void:
+	_report_visible = OS.is_debug_build() and not parts.is_empty()
+	_segments = parts
+	_failed.clear()
+	_status = ""
+	_reset_timeline()
+
 func close() -> void:
+	api.reset()
+	_report_visible = false
+	eligible = false
+	_sidecar = false
 	_cancel()
 	cid = ""
 	_platform = null
@@ -149,7 +197,7 @@ func _reset_timeline() -> void:
 	_feed_part = 0
 
 func tick(video: Node3D, delta: float) -> void:
-	if not _platform or not enabled: return
+	if not enabled or (not _platform and not eligible): return
 	if video.browser_screen_owned or video.media.state in ["failed", "ended", "closed"]:
 		_space.hide_labels()
 		return
@@ -157,7 +205,20 @@ func tick(video: Node3D, delta: float) -> void:
 	var playable: bool = video.media.frame_counter > 0 and not video._waiting_first and not seeking
 	var observed: int = video.control.observed_position_ms
 	var position: int = video.control.target_ms if seeking else observed
-	_fetch(maxi(position, 0), video.control.duration_ms, video.media.session_id)
+	if eligible:
+		api.duration = video.control.duration_ms
+		if not api.source.is_empty():
+			observed -= api.offset * 1000
+			position -= api.offset * 1000
+		else:
+			if playable and video.media.state == "playing" and not video.disc.menu_session:
+				_played += delta
+				if api.automatic and not api.attempted and not api.discreet:
+					if _sidecar and not api.has_selection(): api.attempted = true
+					elif _sidecar or _played >= SIDECAR_GRACE or not Methods.supports(video.platform, "mpv_danmaku_segment"): api.match_video()
+			if not _sidecar: return
+	if api.source.is_empty():
+		_fetch(maxi(position, 0), video.control.duration_ms, video.media.session_id)
 	if not playable:
 		_reset_timeline()
 		return
@@ -189,6 +250,9 @@ func tick(video: Node3D, delta: float) -> void:
 		_restart_feed()
 	_feed()
 	_space.advance(_clock)
+	if _report_visible and _space.has_visible_comment():
+		_report_visible = false
+		print("[DanmakuAPI] visible position_ms=", int(_clock), " active=", _space.active_count())
 
 ## Start from comments that are already part way through their path.
 func _restart_feed() -> void:

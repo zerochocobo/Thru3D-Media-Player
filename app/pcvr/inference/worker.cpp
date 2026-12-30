@@ -130,11 +130,12 @@ class Vision final : public Engine {
     HMODULE ort;
     std::unique_ptr<Ort::Env> env;
     std::unique_ptr<Ort::Session> session;
-    const bool depth, standard, video512, zip;
-    const int photo, adapter;
+    const bool depth, standard, zip;
+    const int photo, adapter, video_side;
     bool used = false;
     std::array<Floats,4> states[2];
     int width, height, pixels; // Fixed, but for the matte of a film: each request brings its own square.
+    int content_width = 0;
     std::unique_ptr<quest::DepthStabilizer> stabilizer;
     quest::PictureBars bars;
     Floats previous[2], colors[2];
@@ -143,7 +144,9 @@ class Vision final : public Engine {
         if (photo && depth) return photo==518 ? L"pcvr-photo-quality.onnx" : L"pcvr-photo-fast.onnx";
         if (depth) return zip ? L"pcvr-depth.onnx" : L"pcvr-depth-thru3d.onnx";
         if (standard) return L"pcvr-rvm.onnx";
-        if (video512) return L"pcvr-p512.onnx";
+        if (video_side == 512) return L"pcvr-p512.onnx";
+        if (video_side == 640) return L"pcvr-p640.onnx";
+        if (video_side == 768) return L"pcvr-p768.onnx";
         return width == 256 ? L"pcvr-a256.onnx" : L"pcvr-p320.onnx";
     }
 
@@ -159,6 +162,18 @@ class Vision final : public Engine {
             library(L"DirectML.dll");
             Ort::ThrowOnError(symbol<Attach>(ort, "OrtSessionOptionsAppendExecutionProvider_DML")(opts, device));
         }
+        // Self-trained input sizes stay fixed until frame() creates a new session.
+        // Bind the dynamic input axes before DirectML partitions the graph.
+        if (gpu && !depth && !standard && !photo) {
+            const char* inputs[] = {"src", "r1i", "r2i", "r3i", "r4i"};
+            for (int i = 0; i < 5; ++i) {
+                for (auto suffix : {"_h", "_w"}) {
+                    const auto name = std::string(inputs[i]) + suffix;
+                    Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(
+                        opts, name.c_str(), width >> i));
+                }
+            }
+        }
         // Profiling is enabled only by the isolated developer test.
         if (_wgetenv(L"THRU3D_PCVR_MODEL_TEST_PROFILE")) opts.EnableProfiling(L"pcvr-provider");
         session = std::make_unique<Ort::Session>(*env, (home / model()).c_str(), opts);
@@ -166,6 +181,7 @@ class Vision final : public Engine {
         if (depth) {
             stabilizer = std::make_unique<quest::DepthStabilizer>(width, height);
             stabilizer->set_speed(1.5f);
+            stabilizer->set_detail_hold(!zip && !photo);
             bars = {};
         }
         forget();
@@ -268,8 +284,12 @@ class Vision final : public Engine {
     Bytes frame(uint32_t flags, const Bytes& data) {
         const int eyes = (flags & 2) ? 2 : 1;
         if(photo && depth) require((flags & 20u)==20u);
-        if (!depth && !photo && !video512 && data.size() != size_t(4 * pixels * eyes)) {
-            const int side = int(std::lround(std::sqrt(data.size() / (4. * eyes))));
+        // Mono portrait films send only the visible columns. The network and
+        // its history remain square. Other modes have their own flag layout.
+        const int square = (!depth && !standard && !photo) ? int(flags >> 16) : 0;
+        if (!depth && !photo && !video_side &&
+                (!session || (square ? square != width : data.size() != size_t(4 * pixels * eyes)))) {
+            const int side = square ? square : int(std::lround(std::sqrt(data.size() / (4. * eyes))));
             require(side == 256 || side == 320 || side == 384 || side == 512);
             width = height = side;
             pixels = side * side;
@@ -277,40 +297,64 @@ class Vision final : public Engine {
             if (used || !standard) load(backend == 2, adapter);
             else forget();
         }
-        require((!depth || eyes == 1) && data.size() == size_t(4 * pixels * eyes));
+        if (square) require(square == width && eyes == 1 && !(flags & 12u));
+        const int visible = square ? int(data.size() / (4 * height)) : width;
+        require(visible > 0 && visible <= width && (!depth || eyes == 1) && data.size() == size_t(4 * visible * height * eyes));
+        const int offset = (width-visible)/2;
+        if (content_width && content_width != visible) flags |= 1u;
+        content_width = visible;
         used = true;
-        Bytes packed(2 * pixels);
+        Bytes packed(2 * visible * height);
         for (int eye=0; eye<eyes; ++eye) {
             Floats src(pixels * (depth || standard ? 3 : 4), 255);
-            for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
-                int k = (y*eyes+eye)*width+x;
-                for (int c=0; c<3; ++c) src[c*pixels+y*width+x] = data[k*4+c] / (depth || standard ? 255.f : 1.f);
+            if (square) std::fill_n(src.begin(), 3*pixels, 0.f);
+            for (int y=0; y<height; ++y) for (int x=0; x<visible; ++x) {
+                int k = (y*eyes+eye)*visible+x;
+                for (int c=0; c<3; ++c) src[c*pixels+y*width+x+offset] = data[k*4+c] / (depth || standard ? 255.f : 1.f);
+            }
+            // A short reflection moves the hard black boundary away from the
+            // visible outline. Never duplicate the whole person into a margin.
+            if (square) {
+                const int band = std::min(width/16, visible-1);
+                const int left = std::min(band,offset);
+                const int right = std::min(band,width-offset-visible);
+                for (int i=0; i<3*height; ++i) {
+                    float* row = src.data() + i*width + offset;
+                    for (int x=1; x<=left; ++x) row[-x] = row[x];
+                    for (int x=1; x<=right; ++x) row[visible-1+x] = row[visible-1-x];
+                }
             }
             if (depth && !(flags & 4u)) {
                 if (flags & 1u) bars = {};
                 const auto picture = bars.apply(src.data(), width, height);
                 stabilizer->set_content(picture[0], picture[1], picture[2], picture[3]);
             }
-            auto map = infer(src, eye, flags & 1, std::clamp(int(flags >> 8), 1, 60), flags);
-            for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
-                float v = map[y*width+x];
+            auto map = infer(src, eye, flags & 1, std::clamp(int((flags >> 8) & (square ? 255u : ~0u)), 1, 60), flags);
+            for (int y=0; y<height; ++y) for (int x=0; x<visible; ++x) {
+                float v = map[y*width+x+offset];
                 require(std::isfinite(v));
-                int k = (y*2+eye)*width+x;
+                int k = (y*2+eye)*visible+x;
                 packed[k] = uint8_t(std::clamp(v, 0.f, 1.f)*255.f+.5f);
-                if (eyes == 1) packed[k+width] = packed[k];
+                if (eyes == 1) packed[k+visible] = packed[k];
             }
         }
         return packed;
     }
 public:
-    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size, bool fixed512, bool is_zip)
-        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), video512(fixed512), zip(is_zip), photo(photo_size), adapter(device),
-          width(photo ? photo : (depth || video512) ? 512 : 256), height(photo ? photo : depth ? 288 : width), pixels(width*height) {
+    Vision(bool is_depth, bool is_standard, bool cpu, int device, int photo_size, int video_size, bool is_zip)
+        : ort(library(L"pcvr-ort.dll")), depth(is_depth), standard(is_standard), zip(is_zip), photo(photo_size), adapter(device), video_side(video_size),
+          width(photo ? photo : depth ? 512 : video_side ? video_side : 256), height(photo ? photo : depth ? 288 : width), pixels(width*height) {
         auto base = symbol<decltype(&OrtGetApiBase)>(ort,"OrtGetApiBase")();
         auto api = base->GetApi(ORT_API_VERSION);
         require(api != nullptr);
         Ort::InitApi(api);
         env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "pcvr");
+        // A light worker learns its size from the first frame. Avoid opening
+        // the 256 graph only to discard it when 320, 384 or 512 was selected.
+        if (!depth && !photo && !standard && !video_side) {
+            backend = cpu ? 1 : 2;
+            return;
+        }
         if (!cpu) {
             try { load(true, adapter); return; } catch (...) {}
         }
@@ -466,11 +510,18 @@ int wmain(int argc, wchar_t** argv) {
         home = fs::path(exe).parent_path();
         auto mode = std::wstring(argv[1]);
         const int photo = mode==L"photo-fast" ? 512 : mode==L"photo-quality" ? 518 : mode==L"photo-matte" ? 512 : 0;
+        const int video = mode==L"p512" ? 512 : mode==L"p640" ? 640 : mode==L"p768" ? 768 : 0;
         std::unique_ptr<Engine> engine;
         for (;;) {
             uint32_t header[2];
             if (!transfer(input, header, sizeof(header), false)) break;
-            require(header[0] <= (photo ? unsigned(photo*photo*4) : mode == L"panorama" ? 1036u*518u*4u : 2u*512u*512u*4u));
+            const unsigned square = (video || mode==L"matte") ? header[1] >> 16 : 0;
+            if (square) {
+                require(!(header[1] & 14u) && (video ? square == unsigned(video) :
+                        (square == 256 || square == 320 || square == 384 || square == 512)));
+                require(header[0] >= 4*square && header[0] < 4*square*square && header[0] % (4*square) == 0);
+            } else if (video) require(header[0] == unsigned(video*video*4*((header[1] & 2u) ? 2 : 1)));
+            else require(header[0] <= (photo ? unsigned(photo*photo*4) : mode == L"panorama" ? 1036u*518u*4u : 2u*512u*512u*4u));
             Bytes payload(header[0]);
             if (!transfer(input, payload.data(), header[0], false)) break;
             // The parent checks every downloaded weight before writing its first request.
@@ -478,10 +529,10 @@ int wmain(int argc, wchar_t** argv) {
                 if (mode == L"panorama") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     engine = std::make_unique<Panorama>(argc>2 && std::wstring(argv[2])==L"cpu", adapter ? _wtoi(adapter) : 0);
-                } else if (photo || mode == L"depth" || mode == L"depth-zip" || mode == L"matte" || mode == L"p512" || mode == L"rvm") {
+                } else if (photo || video || mode == L"depth" || mode == L"depth-zip" || mode == L"matte" || mode == L"rvm") {
                     auto adapter = _wgetenv(L"THRU3D_PCVR_ADAPTER");
                     int device = adapter ? _wtoi(adapter) : 0;
-                    engine = std::make_unique<Vision>(mode==L"depth" || mode==L"depth-zip" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,mode==L"p512",mode==L"depth-zip");
+                    engine = std::make_unique<Vision>(mode==L"depth" || mode==L"depth-zip" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,video,mode==L"depth-zip");
                 } else {
                     const bool sense = mode.rfind(L"sense-", 0) == 0;
                     if (sense) mode.erase(0,6);

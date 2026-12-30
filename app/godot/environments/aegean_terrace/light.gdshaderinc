@@ -35,6 +35,16 @@ vec4 far_place(mat4 projection, vec4 view) {
 	return vec4(c.xy, n.z / n.w * c.w, c.w);
 }
 
+// A card standing in the water: its lower part is what the water mirrors. It lies behind the sea, so it is given
+// the depth the sea has along the same ray, a little less; its place in either eye stays as it is.
+vec4 mirror_place(mat4 projection, mat4 to_view, vec3 world, float waterline, vec3 eye) {
+	vec4 view = to_view * vec4(world, 1.0);
+	vec4 c = far_place(projection, view);
+	if (world.y > waterline - 0.01) { return c; }
+	vec4 n = far_place(projection, vec4(view.xyz * (0.97 * (eye.y - waterline) / (eye.y - world.y)), 1.0));
+	return vec4(c.xy, n.z / n.w * c.w, c.w);
+}
+
 // Angles without the slow functions: good to a hundredth of a degree.
 float arc_sine(float x) {
 	float a = abs(x);

@@ -116,6 +116,7 @@ func start(dataDir, keyHex string) (err error) {
 	}
 	bootstrap.InitConfig()
 	traceTransport()
+	raceDownloadHandshakes()
 	bootstrap.Log()
 	bootstrap.InitDB()
 	// Pre-create the private admin to avoid the command bootstrap printing an

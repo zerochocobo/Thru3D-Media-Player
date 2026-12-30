@@ -329,6 +329,28 @@ func player(palette: String) -> void:
 			p.refresh()
 			await grab(palette + "-" + layout + "-danmaku-options-" + language)
 		I18n.use("zh")
+		p.choices.reset()
+		var comments := preload("res://scripts/bilibili_danmaku.gd").new()
+		comments.api.store = "user://render_danmaku.cfg"
+		root.add_child(comments)
+		comments.eligible = true
+		comments.api.address = "https://example.org/user"
+		comments.api.automatic = true
+		comments.api.begin({"name":"Sample.S02E03.mkv"}, "file:///Sample.S02E03.mkv")
+		p.danmaku_panel.player = comments
+		var film := danmaku_state()
+		film.danmaku.merge({"api":true, "automatic":true}, true)
+		p.state_provider = func(): return film
+		p.refresh()
+		await grab(palette + "-" + layout + "-danmaku-api-switch")
+		# Already here, so the page asks no server.
+		comments.api.shows = preload("res://scripts/danmaku_api.gd").pack_shows({"animes": [{"animeTitle": "Sample Season 2(2024)【TV】from tencent", "episodes": range(1, 13).map(func(index): return {"episodeId": index, "episodeTitle": "第%d集" % index})}]}).shows
+		p._activate(p.danmaku_panel.CHANGE)
+		await grab(palette + "-" + layout + "-danmaku-source")
+		p._reset_navigation()
+		p.danmaku_panel.player = null
+		comments.free()
+		I18n.use("zh")
 		p._reset_navigation()
 		p._forget_recent()
 		p.state_provider = func(): return state

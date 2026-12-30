@@ -1,16 +1,16 @@
 {
-  "file": "models/source/matte_p320.onnx",
-  "sha256": "e5ec75412ac1a9b1a64fd870d7b528240845b1359cd8de4773d0934fccce40d1",
-  "mnn": "models/source/matte_p320.mnn",
-  "mnn_sha256": "54ded1264af59abe6becfb1ec9dfb0943d57a72699d3a634b0f8aa0df27b3d49",
+  "file": "models/source/matte_f320.onnx",
+  "sha256": "6066e9d9ea8fd79dcc52e6bbe589d9ba092a96ffabd915f725cfa0a13369ad25",
+  "mnn": "models/source/matte_f320.mnn",
+  "mnn_sha256": "48fc97ca89930f2696033485b4415e6698ff6802a8daa5219e8698861e4e2b47",
   "mnn_bytes": 7705064,
   "asset": "rvm-mnn/rvm_lite.mnn",
   "license": "GPL-3.0 (encoder weights start from RVM's)",
   "width256": {
-    "file": "models/source/matte_a256.onnx",
-    "sha256": "378524c393e2ed892c56ecd49a33140293af59a5144e316218eeb7b39a4402fd",
-    "mnn": "models/source/matte_a256.mnn",
-    "mnn_sha256": "478ddf9849617ad4c2f7495fd2e852327ca01faa251b5bd7f616dc4a8da4f0a3",
+    "file": "models/source/matte_c256.onnx",
+    "sha256": "7db77371ba623fbadd5e57ba10f0031ee885c189dadca7ffcefb9be38aa367ed",
+    "mnn": "models/source/matte_c256.mnn",
+    "mnn_sha256": "8fe0f4b61b341d901890794c15791eed43a1ad102a768e3ecf56a129a6eb4e2b",
     "mnn_bytes": 7705064,
     "asset": "rvm-mnn/rvm_lite256.mnn"
   }

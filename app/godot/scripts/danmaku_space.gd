@@ -100,6 +100,11 @@ func lead_ms() -> float:
 	var far := RAIN_FAR + RAIN_JITTER
 	return (RAIN_REACH * far / RADIUS + RAIN_CHARACTERS * _rain_height() * 0.5 * _size(far)) / RAIN_SPEED
 
+func has_visible_comment() -> bool:
+	for comment in _comments:
+		if comment.label.is_visible_in_tree(): return true
+	return false
+
 func active_count() -> int:
 	return _comments.size()
 

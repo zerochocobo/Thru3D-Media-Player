@@ -4,8 +4,9 @@ import java.io.IOException
 
 /** A loose BDMV folder laid out as a read-only Blu-ray image, so the existing ISO reader,
  * preflight, titles and HDMV menu serve it unchanged. Only what playback reads is included:
- * index and movie objects, playlists, clip info, streams and menu sounds/fonts. BD-J, backups,
- * metadata and certificates stay out, which keeps a cloud folder to a handful of listings.
+ * index and movie objects, playlists, clip info, streams and menu sounds/fonts. BD-J, metadata
+ * and certificates stay out, which keeps a cloud folder to a handful of listings; so does BACKUP,
+ * the disc's own copy of everything but the streams, unless one of those is missing.
  * The UDF header is the minimal subset libudfread follows; large clips carry several extents.
  * A 3D clip pair is laid out as on the disc: dependent and base view extents alternate, as the
  * clip info's extent start points split them, and an SSIF file spans both, which is what the
@@ -23,6 +24,14 @@ internal object BlurayFolderImage {
 
     /** One listing row: [name] as the origin spells it. */
     class Item(val name: String, val size: Long, val folder: Boolean)
+    private val EXPECTED = listOf("index.bdmv", "MovieObject.bdmv", "PLAYLIST", "CLIPINF", "STREAM", "BACKUP", "AUXDATA", "BDJO", "JAR", "META", "BDMV")
+    /** What [root] holds, in fixed words: a refusal that names only the missing file leaves open whether the
+     * folder was empty, cut short or something else altogether. Other names are only counted. */
+    private fun found(root: List<Item>): String {
+        val known = EXPECTED.mapNotNull { name -> root.firstOrNull { it.name.equals(name, true) }?.let { if (!it.folder && it.size <= 0) "$name(empty)" else name } }
+        val other = root.filter { row -> EXPECTED.none { it.equals(row.name, true) } }
+        return "found ${known.joinToString(",").ifEmpty { "none" }} other_files=${other.count { !it.folder }} other_folders=${other.count { it.folder }}"
+    }
     /** The origin's view of a BDMV folder; paths are relative to it, using the origin's spelling. */
     interface Folder {
         /** Rows of [path] ("" is BDMV itself), or null when it does not exist. */
@@ -58,12 +67,12 @@ internal object BlurayFolderImage {
     }
 
     /** [entries] in disc order; [ssif] is STREAM/SSIF in the folder's spelling, listed only when needed. */
-    class Selection(val entries: List<Entry>, val ssif: String?)
+    class Selection(val entries: List<Entry>, val ssif: String?, val copies: List<String> = emptyList())
 
     /** Disc files of [folder], canonical path to entry, in disc order. */
     fun select(folder: Folder): Selection {
-        fun fail(reason: String): Nothing = throw Incomplete(reason)
-        val root = folder.list("") ?: fail(FOLDER)
+        val root = folder.list("") ?: throw Incomplete(FOLDER)
+        fun fail(reason: String): Nothing = throw Incomplete("$reason (${found(root)})")
         val result = ArrayList<Entry>()
         var ssif: String? = null
         fun take(directory: String, origin: String, rows: List<Item>) {
@@ -77,18 +86,29 @@ internal object BlurayFolderImage {
             }
         }
         take("", "", root)
+        val copies = ArrayList<String>()
+        val backup = root.singleOrNull { it.folder && it.name.equals("BACKUP", true) }?.name
+        val spare by lazy { backup?.let { folder.list(it) }.orEmpty() }
+        if (listOf("index.bdmv", "MovieObject.bdmv").any { name -> result.none { it.path == name } }) {
+            val before = result.size
+            // Movie objects alone are not worth failing for: without them the titles still play, only the menu does not.
+            val rows = if (result.any { it.path == "index.bdmv" }) runCatching { spare }.getOrDefault(emptyList()) else spare
+            take("", backup.orEmpty(), rows.filter { row -> val name = canonical("", row.name); name != null && result.none { it.path == name } })
+            result.drop(before).mapTo(copies) { it.path }
+        }
         if (result.none { it.path == "index.bdmv" }) fail("index.bdmv")
         for (name in SUBFOLDERS.keys) {
             val matches = root.filter { it.folder && it.name.equals(name, true) }
             if (matches.size > 1) fail("duplicate $name")
-            val origin = matches.singleOrNull()?.name
+            val origin = matches.singleOrNull()?.name ?: spare.takeIf { name == "PLAYLIST" || name == "CLIPINF" }
+                ?.singleOrNull { it.folder && it.name.equals(name, true) }?.let { copies.add(name); "$backup/${it.name}" }
             val rows = origin?.let { folder.list(it) }
             if (rows == null) { if (name == "AUXDATA") continue; fail(name) }
             take(name, origin, rows)
             if (name == "STREAM") ssif = rows.filter { it.folder && it.name.equals("SSIF", true) }.singleOrNull()?.let { "$origin/${it.name}" }
         }
         val order = listOf("", "PLAYLIST", "CLIPINF", "AUXDATA", "STREAM")
-        return Selection(result.sortedWith(compareBy({ order.indexOf(it.path.substringBeforeLast('/', "")) }, { it.path })), ssif)
+        return Selection(result.sortedWith(compareBy({ order.indexOf(it.path.substringBeforeLast('/', "")) }, { it.path })), ssif, copies)
     }
 
     /** Small files are read whole before playback; each clip is checked against its clip info. */

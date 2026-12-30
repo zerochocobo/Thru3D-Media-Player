@@ -126,6 +126,8 @@ func run() -> void:
 	pc._controls()
 	await _check_footer(main,pc)
 	await _check_keyboard(main,pc)
+	# Exercise the same style, lighting and curved screen with a PS5 session.
+	pc.ps5 = "--ps5" in OS.get_cmdline_user_args()
 	pc._activate(76)
 	var scene: Node = main.scenery_menu
 	assert(main._active_menu()==scene and scene.visible and scene.view=="mood")
@@ -163,11 +165,15 @@ func run() -> void:
 	await process_frame
 	assert(screen.curve==75 and screen.shape.mode=="horizontal")
 	pc._activate(1)
-	_press(main,pc,70)
-	await process_frame
-	assert(pc.state=="quit_stream" and screen.curve==75 and screen.screen_feather_active())
-	_press(main,pc,1)
-	assert(pc.state=="controls")
+	assert(screen.curve==75 and screen.screen_feather_active())
+	if pc.ps5:
+		assert(pc._buttons.all(func(b): return b.target != 70))
+	else:
+		_press(main,pc,70)
+		await process_frame
+		assert(pc.state=="quit_stream" and screen.curve==75 and screen.screen_feather_active())
+		_press(main,pc,1)
+		assert(pc.state=="controls")
 	pc._activate(60)
 	assert(screen.shape.is_empty())
 	pc._back()
@@ -176,6 +182,7 @@ func run() -> void:
 	main.set_process(false)
 	_check_hand_lock(main,pc)
 	_check_move_handle(main,pc,screen)
+	pc.ps5 = false
 	var controller := XRControllerTracker.new()
 	controller.name = "right_hand"
 	controller.set_tracker_profile("/interaction_profiles/bytedance/pico4_controller")

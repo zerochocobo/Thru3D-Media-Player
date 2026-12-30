@@ -16,6 +16,7 @@ import (
 
 // Separate process for one selected book. No cloud accounts, HTTP server or
 // filesystem extraction. Only page numbers for the current session are accepted.
+// The library asks a process of its own for the covers of its comics, one file at a time.
 // A book is a file, on this PC or a share, or an address the player was given for it.
 func openVolume(name string) (*os.File, int64) {
 	name = filepath.FromSlash(name)
@@ -91,6 +92,13 @@ func readVolume(in io.Reader, out io.Writer) {
 			}
 			data, errorText := book.Read(*msg.Index)
 			result = obj{"bytes": data, "error": errorText}
+		case "cover":
+			result = obj{"error": "Cover unavailable"}
+			if f, size := openVolume(msg.File); f != nil {
+				data, errorText := core.WindowsCover(f, size, msg.File)
+				f.Close()
+				result = obj{"bytes": data, "error": errorText}
+			}
 		default:
 			return
 		}

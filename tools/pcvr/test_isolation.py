@@ -155,6 +155,17 @@ class BoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "local file check"):
                 stage.portable_script(name, changed)
 
+    def test_console_streaming_is_cut(self):
+        # The headset's PS5 streaming grows inside the files both players share. Found here in a second,
+        # not eight minutes into a package.
+        import remote, remote_kotlin
+        text = git("show", "HEAD:native/pc-stream/pc_stream.cpp").decode("utf-8")
+        remote.without_console(text[text.index("API jint JNICALL PC(start)"):])
+        with self.assertRaises(ValueError):
+            remote.without_console(text[text.index("API jint JNICALL PC(start)"):] + "int psLeft;\n")
+        text = git("show", "HEAD:android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/PcConnection.kt").decode("utf-8")
+        remote_kotlin.without_console(text)
+
     def test_exported_shared_menus(self):
         for name in ("main.gd", "library_menu.gd", "modern_ui/library.gd"):
             path = "app/godot/scripts/" + name

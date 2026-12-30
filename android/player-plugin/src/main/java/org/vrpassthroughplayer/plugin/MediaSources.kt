@@ -72,13 +72,21 @@ internal class MediaSources(
     private val localLibrary = LocalLibrary(::context, emit)
     private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, local = localLibrary, emit = emit)
     fun libraryFileGone(uri: String): Boolean = localLibrary.gone(uri)
-    fun serverRequest(json: String): Int = mediaServers.request(json)
+    fun serverRequest(json: String): Int { stayAwake(); return mediaServers.request(json) }
     fun serverCancel(id: Int) = mediaServers.cancel(id)
     fun serverPlayback(json: String) = mediaServers.playbackState(json)
     fun serverPlaybackToken() = mediaServers.playbackToken()
-    fun serverPlaybackPrivacyChanged() = mediaServers.playbackPrivacyChanged()
+    fun serverPlaybackPrivacyChanged() {
+        mediaServers.playbackPrivacyChanged()
+        context()?.getSharedPreferences(WINDOW_HISTORY, Context.MODE_PRIVATE)?.edit()
+            ?.putString("mode", PlaybackPrivacy.mode)?.apply()
+    }
     fun serverPlaybackPaused() = mediaServers.playbackPaused()
-    fun serverPlaybackReportInterval(value: Int) = mediaServers.playbackReportInterval(value)
+    fun serverPlaybackReportInterval(value: Int) {
+        mediaServers.playbackReportInterval(value)
+        context()?.getSharedPreferences(WINDOW_HISTORY, Context.MODE_PRIVATE)?.edit()
+            ?.putInt("interval_ms", value)?.apply()
+    }
     fun clearPlaybackReferences() { network.execute { runCatching { dlna.clearPlaybackReferences() } } }
     fun releaseMediaStream(uri: String) {
         externalVideo.release(uri)
@@ -136,9 +144,16 @@ internal class MediaSources(
         if (!stopped) emit(0, JSONObject().put("source", "cloud").put("state", "accounts_changed").toString())
     }
     init {
+        // Android can restart the window's provider before Godot has restored the user's settings.
+        if (application != null && current == null) {
+            val saved = application.getSharedPreferences(WINDOW_HISTORY, Context.MODE_PRIVATE)
+            PlaybackPrivacy.mode = saved.getString("mode", PlaybackPrivacy.mode) ?: "none"
+            if (saved.contains("interval_ms")) mediaServers.playbackReportInterval(saved.getInt("interval_ms", 10000))
+        }
         if (application == null) current = this
         CloudAccountChanges.subscribe(cloudAccountChanged)
         DlnaClient.log = { if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestDlna", it) }
+        BlurayFolderSource.log = { if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestPlayer", it) }
         SmbLanScan.log = { if (PlaybackPrivacy.diagnostics) { android.util.Log.i("QuestSmb", it); SmbTrail.shared.add(it) } }
         cloudNetwork.execute {
             if (!stopped) runCatching { context()?.let { CloudWebDav.restore(it) } }
@@ -181,6 +196,7 @@ internal class MediaSources(
         val id = nextId()
         val probeId = java.util.UUID.randomUUID().toString()
         fun reply(result: JSONObject) = result.put("source", "smb").toString()
+        stayAwake()
         smbBrowseRequests.submit(id, probeId, {
             reply(smbListed("found server") { smb.connectDiscovered(JSONObject(request), probeId).put("state", "ready") })
         }, { reply(smbSilent()) })
@@ -210,6 +226,7 @@ internal class MediaSources(
     fun smbBrowse(serverId: String, path: String, subtitlesOnly: Boolean = false): Int {
         val id = nextId()
         fun reply(result: JSONObject) = result.put("source", "smb").put("server_id", serverId).put("path", path).toString()
+        stayAwake()
         smbBrowseRequests.submit(id, serverId, {
             reply(smbListed(if (path.isEmpty()) "root" else "folder") {
                 val address = smb.host(serverId)
@@ -224,6 +241,7 @@ internal class MediaSources(
 
     fun cloudBrowse(path: String, refresh: Boolean, offset: Int = 0, order: String = "", folderId: String = "", subtitlesOnly: Boolean = false, pageSize: Int = CloudDrive.PAGE_SIZE): Int {
         val id = nextId()
+        stayAwake()
         cloudBrowseRequests.submit(id, { cancellation ->
             val result = try {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -239,6 +257,7 @@ internal class MediaSources(
     fun cloudCancel(id: Int) = cloudBrowseRequests.cancel(id)
     fun cloudSearch(path: String, query: String, scope: String, kind: String, cursor: String, refresh: Boolean): Int {
         val id = nextId()
+        stayAwake()
         cloudBrowseRequests.submit(id, { cancellation ->
             val result = try {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -251,6 +270,7 @@ internal class MediaSources(
     }
     fun cloudSearchResolve(path: String, token: String): Int {
         val id = nextId()
+        stayAwake()
         cloudBrowseRequests.submit(id, { cancellation ->
             val result = try {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -262,6 +282,7 @@ internal class MediaSources(
     }
     fun photoDirectoryPage(path: String, offset: Int, order: String): Int {
         val id = nextId()
+        stayAwake()
         photoDirectoryRequests.submit(id, { cancellation ->
             val result = try {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -462,6 +483,7 @@ internal class MediaSources(
     }
 
     fun audioDownload(uri: String): String = if (uri.startsWith("cloud://")) {
+        stayAwake()
         CloudLibrary.start(context() ?: error("Activity unavailable"))
         CloudLibrary.audioDownload(uri, streams())
     } else playable(uri)
@@ -469,6 +491,7 @@ internal class MediaSources(
     /** Photo channels (viewer, preloads, gallery, PiP, backgrounds) each own their cloud lease:
      * playable() revokes every other cloud stream, so opening a photo cut an in-flight preload or preview. */
     fun photoPlayable(uri: String): String = if (uri.startsWith("cloud://")) {
+        stayAwake()
         CloudLibrary.start(context() ?: error("Activity unavailable"))
         CloudLibrary.photoDownload(uri, streams())
     } else playable(uri)
@@ -883,8 +906,12 @@ internal class MediaSources(
         }
     }
 
+    /** The library is asking a network source: the radio stays awake for a while. */
+    private fun stayAwake() { MediaRadio.shared(context())?.browsing() }
+
     private fun run(source: String, block: () -> JSONObject): Int {
         val id = nextId()
+        stayAwake()
         (if (source == "cloud") cloudNetwork else network).execute {
             val result = try { block().put("state", "ready") }
             catch (error: Throwable) { JSONObject().put("state", "error").put("error", error.message ?: error.javaClass.simpleName) }
@@ -912,5 +939,6 @@ internal class MediaSources(
         /** The player's own, while it runs. Accounts and drive tokens are refreshed in this process only. */
         @Volatile var current: MediaSources? = null
             private set
+        private const val WINDOW_HISTORY = "window_server_history"
     }
 }

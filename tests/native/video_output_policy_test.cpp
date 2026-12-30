@@ -106,13 +106,42 @@ static void check_busy_server_retry() {
                                 "/storage/emulated/0/film.mkv", "fd://12"})
         assert(!other.take(503, false, address));
     assert(other.take(503, false, "https://media.example/film.mkv"));
-    quest::BusyServerRetry replaced; // 9V7A4R5Q: a newer request took the stream's place on the server.
+    quest::BusyServerRetry replaced; // a newer request took the stream's place on the server.
     assert(!replaced.take(409, false, "http://127.0.0.1:41000/lease/film.mkv"));
     assert(replaced.take(409, false, "http://192.0.2.8:8200/live.ts") && !replaced.take(409, false, "http://192.0.2.8:8200/live.ts"));
 }
 
+// A server that closes without sending anything is asked twice more, further apart each time.
+static void check_cut_answer_retry() {
+    quest::CutAnswerRetry cut;
+    const char* address = "http://192.0.2.6:8018/file?id=1";
+    assert(cut.pause_ms(false, false, address) == 0 && cut.pause_ms(true, true, address) == 0);
+    assert(cut.pause_ms(true, false, "http://127.0.0.1:41000/lease/film.mkv") == 0 && cut.pause_ms(true, false, "/sdcard/film.mp4") == 0);
+    assert(cut.pause_ms(true, false, address) == 1000 && cut.pause_ms(true, false, address) == 2000);
+    assert(cut.pause_ms(true, false, address) == 0);
+}
+
+// Bytes in batches two seconds apart, next to nothing buffered.
+static void check_arriving_data_wait() {
+    const double unknown = 0.0 / 0.0;
+    quest::ArrivingDataWait wait;
+    assert(!wait.arriving(-1, 0.0) && !wait.arriving(4096, 0.0)); // The first count is only a baseline.
+    assert(wait.arriving(20000, 0.0) && wait.arriving(30000, unknown) && wait.arriving(40000, -1.0));
+    assert(!wait.arriving(40000, 0.0));  // Between batches: nothing new, and nothing shortens the wait.
+    assert(wait.arriving(60000, 1.9));
+    assert(!wait.arriving(900000, 2.0)); // Buffered and still no picture: the decoder's trouble, not the network's.
+    assert(!wait.arriving(-1, 0.0) && wait.arriving(900001, 0.5));
+    quest::ArrivingDataWait direct;      // Not read through the relay: nobody counts, nothing changes.
+    for (int i = 0; i < 5; ++i) assert(!direct.arriving(-1, 0.0));
+    using Wait = quest::LeadingAudioWait;
+    constexpr int limit = quest::ArrivingDataWait::limit_seconds, each = quest::ArrivingDataWait::wait_seconds;
+    assert(Wait::extended(15, 13, limit, each) == 28 && Wait::extended(55, 50, limit, each) == 60);
+}
+
 int main() {
     check_decoder_slots();
+    check_cut_answer_retry();
+    check_arriving_data_wait();
     check_forward_keyframe_seek();
     check_leading_audio_wait();
     check_opening_seek_wait();

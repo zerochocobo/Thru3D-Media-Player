@@ -34,6 +34,9 @@ func TestPlayerLinkKeepsTheRefusalNumbersAndNotItsText(t *testing.T) {
 	if !errors.As(err, &refused) || refused.ProviderCode() != 43010 || strings.Contains(err.Error(), "film") || calls != 1 {
 		t.Fatal("refusal lost its errno or kept its text", err, calls)
 	}
+	if refused.ProviderMessage() != "private /Movies/film.mkv" {
+		t.Fatal("the core has nothing to judge", refused.ProviderMessage())
+	}
 	status, body = 503, "busy"
 	if _, err = d.PlayerLink(context.Background(), file, model.LinkArgs{}); !errors.As(err, &refused) || refused.ProviderCode() != 503 {
 		t.Fatal("a bare HTTP failure passed as a link", err)

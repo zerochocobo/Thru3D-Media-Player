@@ -3,6 +3,7 @@ extends SceneTree
 ## starts the XR session, after which Godot refuses layer providers (no web pages) and the head pose the
 ## player places itself from is seconds old.
 const Launch := preload("res://scripts/launch.gd")
+const LogoLayer := preload("res://scripts/logo_layer.gd")
 var failures: Array[String] = []
 var checks := 0
 
@@ -45,6 +46,8 @@ func _run(launch: Straight, session: Session) -> void:
 	var player: Node = launch.get_child(0) if launch.get_child_count() == 1 else null
 	check(player != null and player.is_node_ready(), "the player is ready")
 	check(not launch._loading, "nothing is loaded a second time")
+	var logo: Node = player.find_child("StartupLogo", true, false) if player else null
+	check(not LogoLayer.wanted and logo != null and logo.layers == 1 and player.find_child("LogoLayer", true, false) == null, "the logo is drawn in the eye buffers, as before")
 	for frame in 5: await process_frame
 	check(is_instance_valid(launch) and launch.is_inside_tree() and launch.get_child_count() == 1, "the launch node stays around its one player")
 	check(is_instance_valid(player) and player.video != null and player.video.get_parent() == player, "the player runs with its video")

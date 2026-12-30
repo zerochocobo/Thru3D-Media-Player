@@ -43,7 +43,7 @@ func playback_episode() -> Dictionary:
 	if not uri.begins_with("medialib://" + str(browser.server.id) + "/scene/"): return {}
 	if browser.detail.get("parts", []).any(func(part): return part.get("id") == selected.get("id")): return {}
 	var episode := {}
-	for key in ["id", "uri", "title", "kind", "type", "series_id", "season_id", "series_title", "season_number", "episode_number", "year", "source_id", "basename", "video_3d_format", "duration_ms"]:
+	for key in ["id", "uri", "title", "kind", "type", "series_id", "season_id", "series_title", "season_number", "episode_number", "special_number", "year", "source_id", "basename", "video_3d_format", "duration_ms"]:
 		if selected.has(key): episode[key] = selected[key]
 	return episode
 

@@ -108,7 +108,7 @@ void vertex() {
 		local = VERTEX.xy / unit;
 	}
 	shade = part == 0 ? halo(local) : vec4(0.0);
-	POSITION = surround_position(PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)), overlay_feather > 0.0);
+	POSITION = surround_position(PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)), overlay_feather > 0.0, PROJECTION_MATRIX);
 }
 
 void fragment() {

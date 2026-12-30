@@ -52,6 +52,7 @@ type comicRange struct {
 type comicSource struct {
 	ctx        context.Context
 	url        string
+	file       io.ReaderAt // A book on this device, read without a server between.
 	size       int64
 	client     *http.Client
 	blocks     []comicRange
@@ -115,6 +116,11 @@ func (s *comicSource) fetch(off, n int64) ([]byte, error) {
 	s.bytes += n
 	if s.reads > 4096 || s.bytes > 256<<20 {
 		return nil, errComicLimit
+	}
+	if s.file != nil {
+		data := make([]byte, n)
+		_, e := io.ReadFull(io.NewSectionReader(s.file, off, n), data)
+		return data, e
 	}
 	if s.remote {
 		delay := time.Until(s.lastRead.Add(250 * time.Millisecond))
@@ -608,14 +614,8 @@ func (f comicStat) ModTime() time.Time { return time.Time{} }
 func (f comicStat) IsDir() bool        { return false }
 func (f comicStat) Sys() any           { return nil }
 
-func (c *comicSession) page(index int) (result string, err error) {
-	if index < 0 || index >= len(c.pages) {
-		return "", errComicDamaged
-	}
-	if p := c.cached[index]; p != "" {
-		c.touch(index)
-		return p, nil
-	}
+// read returns one page whole, with its checksum checked.
+func (c *comicSession) read(index int) (data []byte, err error) {
 	page := c.pages[index]
 	defer func() {
 		var corrupt flate.CorruptInputError
@@ -627,25 +627,40 @@ func (c *comicSession) page(index int) (result string, err error) {
 	defer func() { c.source.pageRead = false }()
 	if page.prime != nil {
 		if e := page.prime(); e != nil {
-			return "", e
+			return nil, e
 		}
 	}
 	r, e := page.open()
 	if e != nil {
-		return "", e
+		return nil, e
 	}
 	defer r.Close()
-	data, e := io.ReadAll(io.LimitReader(r, page.Size+1))
+	data, e = io.ReadAll(io.LimitReader(r, page.Size+1))
+	if e != nil {
+		return nil, e
+	}
+	if int64(len(data)) != page.Size {
+		return nil, errComicDamaged
+	}
+	if page.verify != nil && !page.verify(data) {
+		return nil, errComicDamaged
+	}
+	// Read to EOF above: ZIP AES MAC/CRC and RAR checks must complete before publish.
+	return data, nil
+}
+func (c *comicSession) page(index int) (string, error) {
+	if index < 0 || index >= len(c.pages) {
+		return "", errComicDamaged
+	}
+	if p := c.cached[index]; p != "" {
+		c.touch(index)
+		return p, nil
+	}
+	page := c.pages[index]
+	data, e := c.read(index)
 	if e != nil {
 		return "", e
 	}
-	if int64(len(data)) != page.Size {
-		return "", errComicDamaged
-	}
-	if page.verify != nil && !page.verify(data) {
-		return "", errComicDamaged
-	}
-	// Read to EOF above: ZIP AES MAC/CRC and RAR checks must complete before publish.
 	filename := filepath.Join(c.dir, strconv.Itoa(index)+strings.ToLower(path.Ext(page.Name)))
 	if e = os.WriteFile(filename, data, 0600); e != nil {
 		return "", e
@@ -725,6 +740,7 @@ func comicError(e error, password string) string {
 	return errComicDamaged.Error()
 }
 func comicRoutes(api *gin.Engine) {
+	comicCoverRoutes(api)
 	api.POST("/comic", func(g *gin.Context) {
 		var q struct {
 			Op       string `json:"op"`

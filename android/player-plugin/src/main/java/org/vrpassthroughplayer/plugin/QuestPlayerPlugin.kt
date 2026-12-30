@@ -41,8 +41,18 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val systemVolume = SystemMediaVolume(is_space_pro()) { activity?.applicationContext }
     private val keyboardDraft = SystemKeyboardDraft { activity }
     private val pcConnection = PcConnection { activity?.applicationContext }
+    @UsedByGodot fun ps5_saved_account(): String =
+        if (closed.get()) "" else activity?.applicationContext?.let { Ps5Hosts.rememberedAccount(it) }.orEmpty()
+
     @UsedByGodot fun pc_command(operation: String, args: String): Int = pcConnection.command(operation, args)
     @UsedByGodot fun pc_status(): String = pcConnection.poll()
+    @UsedByGodot fun ps5_xr(epoch: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int) {
+        pcConnection.xrController(epoch, buttons, lx, ly, rx, ry)
+    }
+
+    @UsedByGodot fun ps5_triggers(epoch: Int, left: Int, right: Int): ByteArray =
+        pcConnection.triggerEffects(epoch, left, right)
+    @UsedByGodot fun ps5_rumble(epoch: Int): Int = pcConnection.rumble(epoch)
     @UsedByGodot fun pc_input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         pcConnection.input(epoch, type, x, y, text)
     }
@@ -1215,6 +1225,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (DepthNative.own != own) android.util.Log.i("QuestDepth", "video depth model ${if (own) "thru3d" else "zipdepth"}")
         DepthNative.own = own
     }
+    /** Test builds: the new way of holding depth maps from frame to frame, or the released one (depth_steady.gd). */
+    @UsedByGodot fun set_depth_steady(grow: Boolean) {
+        if (DepthNative.grow != grow) android.util.Log.i("QuestDepth", "video depth steadying ${if (grow) "new" else "old"}")
+        DepthNative.grow = grow
+    }
     /** Where the matting model of AI portrait passthrough runs (matte_backend.gd): CPU threads, or the GPU.
      * Video and web sessions started afterwards use it; a running one keeps its own. */
     @UsedByGodot fun set_matte_backend(cpu: Boolean) {
@@ -1830,8 +1845,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     // Android can resume before Godot registers the plugin's native signals.
     override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it, pcConnection) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
-    override fun onMainPause() { pcConnection.pause(); toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
-    override fun onMainResume() { toolboxCamera.resume(); CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
+    override fun onMainPause() { pcConnection.pause(); MediaRadio.shared(activity)?.foreground(false); toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
+    override fun onMainResume() { toolboxCamera.resume(); MediaRadio.shared(activity)?.foreground(true); CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
     override fun onMainDestroy() { coWatchVoice.stop(); close() }
     override fun onGodotTerminating() { close() }
 

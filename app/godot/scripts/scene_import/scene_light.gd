@@ -14,6 +14,10 @@ const NOTE := &"scene_light"
 const ANSWER := &"scene_light_answer"
 const MAGIC := 0x4C533354
 const VERSION := 1
+## Request v2 carries a bearing after the version. The answer still has format 1.
+const REQUEST_VERSION := 2
+const BEARINGS := ["auto", "front", "back", "left", "right"]
+const ORIGINAL := &"scene_light_original"
 ## What scene_surface.gd leaves out of a shader until its light is there.
 const SWITCH := "#define ROOM_LIT"
 const FINE := "#define ROOM_LIT_FINELY"
@@ -88,7 +92,8 @@ static func _describe(path: String, root: Node3D, layout: Dictionary, core: AABB
 	if file == null: return false
 	var spawn: Transform3D = layout.spawn
 	file.store_32(MAGIC)
-	file.store_32(VERSION)
+	file.store_32(REQUEST_VERSION)
+	file.store_32(0) # Automatic
 	_store(file, spawn.origin + spawn.basis.y.normalized() * float(detail.eye))
 	_store(file, -spawn.basis.z.normalized())
 	_store(file, core.position)
@@ -162,7 +167,7 @@ static func _store(file: FileAccess, value: Vector3) -> void:
 
 ## Works out the light of a scene as it stands and leaves it with the scene, for `apply`. Returns what is
 ## worth knowing about it, or {error}. Blocking, for a worker thread.
-static func light(root: Node3D, layout: Dictionary, core: AABB, detail: Dictionary, folder: String, tool: String) -> Dictionary:
+static func light(root: Node3D, layout: Dictionary, core: AABB, detail: Dictionary, folder: String, tool: String, keep: String = "") -> Dictionary:
 	if not available(tool): return {"error": "unavailable"}
 	DirAccess.make_dir_recursive_absolute(folder)
 	var name := "light-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -177,10 +182,53 @@ static func light(root: Node3D, layout: Dictionary, core: AABB, detail: Dictiona
 		result = read(answer) if problem.is_empty() else {"error": problem}
 		if not result.has("error"):
 			root.set_meta(ANSWER, answer)
+			# Reuse the exact model-space geometry and material samples on a worker.
+			# No GPU readback or access to live nodes when turning the sun.
+			var retained := false
+			if not keep.is_empty():
+				DirAccess.make_dir_recursive_absolute(keep)
+				var description := keep.path_join("room.t3sl")
+				# A portable installation and the Windows cache may be on different drives.
+				retained = DirAccess.rename_absolute(from, description) == OK
+				if not retained:
+					var copy := description + ".partial"
+					retained = DirAccess.copy_absolute(from, copy) == OK and DirAccess.rename_absolute(copy, description) == OK
+					if FileAccess.file_exists(copy): DirAccess.remove_absolute(copy)
+				if retained:
+					for bearing in BEARINGS.slice(1):
+						var old := keep.path_join(str(bearing) + ".t3sd")
+						if FileAccess.file_exists(old): DirAccess.remove_absolute(old)
 			result = result.report
+			result["relight"] = retained
 			result.merge({"describe_ms": described - began, "bake_ms": Time.get_ticks_msec() - described,
 				"surfaces": _switch_on(root, SWITCH + ("\n" + FINE if detail.get("fine", false) else ""))})
 	for path in [from, to]: if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
+	return result
+
+## Only the selected bearing changes. The native tool still traces walls, recomputes
+## indirect light and draws a new reflection map. One background task per viewer.
+static func relight(folder: String, direction: String, tool: String) -> Dictionary:
+	var index := BEARINGS.find(direction)
+	if index <= 0 or folder.is_empty(): return {"error":"unavailable"}
+	var answer := folder.path_join(direction + ".t3sd")
+	if FileAccess.file_exists(answer) and FileAccess.get_size(answer) <= 64 * 1024 * 1024:
+		var cached := read(FileAccess.get_file_as_bytes(answer))
+		if not cached.has("error"): return cached
+	if not available(tool): return {"error":"unavailable"}
+	var name := "light-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var source := folder.path_join(name + ".t3sl")
+	var partial := folder.path_join(name + ".t3sd")
+	var result := {"error":"no description"}
+	var description := folder.path_join("room.t3sl")
+	if FileAccess.file_exists(description) and DirAccess.copy_absolute(description, source) == OK:
+		var file := FileAccess.open(source, FileAccess.READ_WRITE)
+		if file and file.get_32() == MAGIC and file.get_32() == REQUEST_VERSION and file.store_32(index):
+			file.close()
+			var problem := _run(source, partial, tool)
+			result = read(FileAccess.get_file_as_bytes(partial)) if problem.is_empty() else {"error":problem}
+			if not result.has("error"): DirAccess.rename_absolute(partial, answer)
+	for path in [source, partial]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	return result
 
 static func _run(from: String, to: String, tool: String) -> String:
@@ -203,8 +251,13 @@ static func read(answer: PackedByteArray) -> Dictionary:
 	var sun_size := from.get_32()
 	var mirror_size := from.get_32()
 	from.get_32()
+	if size.x < 1 or size.y < 1 or size.z < 1 or size.x > 1024 or size.y > 1024 or size.z > 1024 or size.x * size.y * size.z > 1048576:
+		return {"error":"invalid light cells"}
+	if sun_size < 1 or sun_size > 4096 or mirror_size < 1 or mirror_size > 256 or (mirror_size & (mirror_size - 1)) != 0:
+		return {"error":"invalid light maps"}
 	var origin := _vector(from)
 	var cell := from.get_float()
+	if not is_finite(cell) or cell <= 0.0: return {"error":"invalid room cell"}
 	var peak := from.get_float()
 	var sun_to := _vector(from)
 	var values := {"sun_colour": _vector(from), "sun_corner": _vector(from), "sun_right": _vector(from), "sun_up": _vector(from)}
@@ -252,13 +305,21 @@ static func apply(root: Node3D) -> void:
 	var found := read(root.get_meta(ANSWER))
 	root.remove_meta(ANSWER)
 	if found.has("error"): return
+	var values := textures(found)
+	root.set_meta(ORIGINAL, values)
+	bind_light(Audit.materials(Audit.drawables(root)), values)
+
+static func textures(found: Dictionary) -> Dictionary:
 	var values: Dictionary = found.values
 	var cells := ImageTexture3D.new()
 	cells.create(Image.FORMAT_RGBA8, found.cells[0].get_width(), found.cells[0].get_height(), found.cells.size(), false, found.cells)
 	var mirror := Cubemap.new()
 	mirror.create_from_images(found.mirror)
 	values.merge({"room_cells": cells, "sun_reach": ImageTexture.create_from_image(found.sun), "room_mirror": mirror})
-	for material in Audit.materials(Audit.drawables(root)):
+	return values
+
+static func bind_light(surfaces: Array, values: Dictionary) -> void:
+	for material in surfaces:
 		if not material is ShaderMaterial or material.shader == null or not material.shader.code.contains(SWITCH): continue
 		for name in values: material.set_shader_parameter(name, values[name])
 
@@ -272,6 +333,21 @@ static func release(root: Node3D) -> void:
 ## drawn: a frame's delay would let the shadows swim as the scene turns.
 static func set_place(scene: Transform3D) -> void:
 	RenderingServer.global_shader_parameter_set("scene_room", Projection(scene.affine_inverse()))
+
+## Linear multipliers over the existing light field. The direction, shadows and
+## reflection geometry stay fixed. A zero gain selects the ordinary studio fallback.
+static func gain(kind: String, percent: int) -> Vector3:
+	var colour := Vector3.ONE
+	match kind:
+		"moon": colour = Vector3(0.12, 0.21, 0.42)
+		"warm": colour = Vector3(1.12, 0.71, 0.39)
+		"off": return Vector3.ZERO
+	return colour * (percent / 100.0)
+
+static func set_gain(surfaces: Array[ShaderMaterial], value: Vector3) -> void:
+	for material in surfaces:
+		if material.get_shader_parameter("room_cells") != null:
+			material.set_shader_parameter("room_gain", value)
 
 ## The day outside, behind a scene that was lit by one and brought no sky of its own.
 static func day() -> Sky:
@@ -307,6 +383,7 @@ vec3 day(vec3 way) {
 
 const DECLARATIONS := """#ifdef ROOM_LIT
 global uniform highp mat4 scene_room;
+uniform vec3 room_gain = vec3(1.0);
 uniform highp sampler3D room_cells : filter_linear, repeat_disable;
 uniform highp sampler2D sun_reach : filter_nearest, repeat_disable;
 uniform samplerCube room_mirror : filter_linear_mipmap;

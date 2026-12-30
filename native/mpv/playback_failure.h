@@ -25,6 +25,8 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
         if (says("SSL connect error")) return {"tls_failed", "opening", "TLS handshake failed"};
         if (says("returned nothing") || says("receiving data from the peer") || says("sending data to the peer"))
             return {"connection_failed", "reading", "Connection closed by the server"};
+        // Headers with the film's size, then nothing, six times over.
+        if (says("Transferred a partial file")) return {"source_cut", "reading", "Server closed the connection before the announced data"};
     }
     if ((prefix == "vd" || prefix == "cplayer" || prefix.find("vd/") == 0) &&
         (text.find("Error opening decoder") != std::string::npos || text.find("Failed to initialize a video decoder") != std::string::npos))
@@ -81,7 +83,7 @@ inline PlaybackFailure playback_end_failure(int code, const PlaybackFailure& hin
     if (code == -14) return {"audio_output_failed", "output", "Audio output initialization failed"};
     if (code == -15) return {"video_output_failed", "output", "Video output initialization failed"};
     if (code == -16) return hint.reason == "decoder_failed" ? hint : PlaybackFailure{"nothing_to_play", "parsing", "No playable audio or video streams"};
-    if (code == -17 && hint.reason == "media_incomplete") return hint;
+    if (code == -17 && (hint.reason == "media_incomplete" || hint.reason == "source_cut")) return hint;
     if (code == -17) return {"unknown_format", "parsing", "Media format could not be determined or the file is damaged"};
     if (!hint.reason.empty()) return hint;
     return {"unknown", "opening", ""};
@@ -117,7 +119,7 @@ inline bool source_format_changed(const std::string& text) {
     return text == kSourceSizeChanged || text == kSourceRotationChanged || text == kSourceFrameFormatChanged;
 }
 
-// JJC3U5QS: a PICO 4 Ultra recording whose stream does not say which view is which eye. Every picture is
+// a PICO 4 Ultra recording whose stream does not say which view is which eye. Every picture is
 // refused, so waiting out the 15 s only hides why; three of that viewer's five tries were closed before then.
 constexpr const char* kSpatialEyesUnknown = "MPV spatial video does not mark its left and right views";
 constexpr int kSpatialRefusalLimit = 12;

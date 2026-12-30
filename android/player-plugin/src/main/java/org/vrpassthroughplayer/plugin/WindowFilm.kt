@@ -4,6 +4,41 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** The window supplies decoder samples; MediaServerPlaybackReporter owns the network interval.
+ * Stop uses the last sample already delivered, even if a seek or a stream restart is in flight. */
+internal class WindowProgress(private val uri: String, private val token: String) {
+    private var seek = 0L
+    var confirmedMs: Long? = null
+        private set
+    private var previousPaused = false
+    private var previousSeek = 0L
+
+    fun resume(listed: Long, recent: WindowFilm.Passed?): Long {
+        // The list stays open while a film plays. A second click should use the newer position.
+        if (recent == null) return listed
+        return if (recent.positionMs >= recent.durationMs - 1000L) 0L else recent.positionMs
+    }
+
+    fun seeking() { seek++ }
+
+    fun sample(status: JSONObject, pending: Boolean): JSONObject? {
+        val state = status.optString("state")
+        if (pending || status.optBoolean("buffering") || state != "playing" && state != "paused" && state != "ended") return null
+        val seconds = status.optDouble("position", -1.0)
+        if (!seconds.isFinite() || seconds < 0) return null
+        val position = (seconds * 1000).toLong()
+        val paused = state != "playing"
+        if (confirmedMs == position && previousPaused == paused && previousSeek == seek) return null
+        confirmedMs = position
+        previousPaused = paused
+        previousSeek = seek
+        return JSONObject().put("action", "state").put("token", token).put("uri", uri)
+            .put("position_ms", position).put("paused", paused).put("can_seek", true).put("seek", seek)
+    }
+
+    fun stop(): JSONObject = JSONObject().put("action", "stop").put("token", token)
+}
+
 /** The film that moves with a switch between the immersive app and the window, either way.
  *  [open] is false when it was no longer on screen: only its position is worth keeping. */
 internal data class WindowFilm(

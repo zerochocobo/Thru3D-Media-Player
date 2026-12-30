@@ -39,6 +39,7 @@ type readTiming struct {
 
 	status          int
 	reason, refusal string
+	parts           *partTrace // Of a read split over several connections.
 }
 
 // The first reads after a pause cover any opening seen so far; a film that keeps jumping must
@@ -134,10 +135,10 @@ func (t *readTiming) finish(result string) {
 	if !t.first.IsZero() {
 		body = t.last.Sub(t.first).Milliseconds()
 	}
-	line := fmt.Sprintf("%s %s link_ms=%d dns=%d dns_ms=%d dials=%d connect_ms=%d tls_ms=%d reused=%t proto=%s wait_ms=%d bytes=%d body_ms=%d player_ms=%d status=%d reason=%s refusal=%s result=%s elapsed_ms=%d kept=%d",
+	line := fmt.Sprintf("%s %s link_ms=%d dns=%d dns_ms=%d dials=%d connect_ms=%d tls_ms=%d reused=%t proto=%s wait_ms=%d bytes=%d body_ms=%d player_ms=%d status=%d reason=%s refusal=%s result=%s elapsed_ms=%d kept=%d%s",
 		now.UTC().Format(time.RFC3339Nano), t.fields, t.link.Milliseconds(), t.lookups, t.dns.Milliseconds(), t.dials, t.dial.Milliseconds(), t.tls.Milliseconds(),
 		t.reused, cmp.Or(t.protocol, "none"), wait, t.bytes, body, t.writing.Milliseconds(), t.status, cmp.Or(t.reason, "none"), cmp.Or(t.refusal, "none"),
-		result, now.Sub(t.started).Milliseconds(), t.links.kept.Load())
+		result, now.Sub(t.started).Milliseconds(), t.links.kept.Load(), t.parts)
 	t.mu.Unlock()
 	cloudTrace.Lock()
 	if !cloudTrace.enabled {

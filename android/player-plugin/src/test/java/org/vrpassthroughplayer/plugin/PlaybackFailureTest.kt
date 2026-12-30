@@ -267,12 +267,17 @@ class PlaybackFailureTest {
         val headed = PlaybackFailure.headChecked(unknown, Mp4BoxCheck.Result("File head check: kind=zero", false, false))
         assertEquals("unknown_format", headed.reason)
         assertTrue(headed.detail.endsWith("; File head check: kind=zero"))
-        // EJDEV6NH, J6NSKDNU: the right size and nothing in it.
+        // the right size and nothing in it.
         val blank = Mp4BoxCheck.Result("File head check: kind=zero at_32768=zero", false, false, blank = true)
         assertEquals("media_blank", PlaybackFailure.headChecked(unknown, blank).reason)
         assertEquals("media_blank", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(PlaybackFailure.headChecked(unknown, blank)),
             "output", PlaybackFailure("stream_interrupted", "reading", "Stream interrupted")).getString("reason"))
         assertEquals(other, PlaybackFailure.headChecked(other, blank))
+        // A 7z called .mp4. What the server said of the read does not replace it.
+        val archive = Mp4BoxCheck.Result("File head check: kind=7z", false, false, archive = true)
+        assertEquals("archive_file", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(PlaybackFailure.headChecked(unknown, archive)),
+            "output", PlaybackFailure("stream_interrupted", "reading", "Stream interrupted")).getString("reason"))
+        assertEquals(other, PlaybackFailure.headChecked(other, archive))
         assertTrue(PlaybackFailure.headChecked(unknown, null).detail.endsWith("File head check unavailable: timeout"))
         assertEquals(other, PlaybackFailure.headChecked(other, null))
         // A confirmed incomplete file is not replaced by an upstream diagnosis; an unconfirmed one still is.

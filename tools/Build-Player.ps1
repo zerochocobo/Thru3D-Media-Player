@@ -297,6 +297,8 @@ if ($UsePreparedModelAssets) {
 & "$workspace\tools\environment\Prepare-Airplay.ps1" -ToolRoot $ToolRoot
 & python "$workspace\tools\environment\prepare_pc_stream.py"
 if ($LASTEXITCODE -ne 0) { throw 'PC streaming dependency check failed.' }
+& python "$workspace\tools\environment\prepare_ps5_stream.py"
+if ($LASTEXITCODE -ne 0) { throw 'PS5 streaming dependency check failed.' }
 & "$workspace\tools\environment\Prepare-Narration.ps1"
 & "$workspace\tools\environment\Prepare-VoiceVadModel.ps1"
 & "$workspace\tools\environment\Prepare-Listening.ps1"

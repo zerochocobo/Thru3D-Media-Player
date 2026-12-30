@@ -68,6 +68,17 @@ func _initialize() -> void:
 	check(DepthModel.load_value(model_file) == DepthModel.OWN and DepthModel.normalize(3) == DepthModel.OWN, "Nobody who chose nothing is left on the old model")
 	model_file.set_value("video", DepthModel.KEY, DepthModel.ZIP)
 	check(DepthModel.load_value(model_file) == DepthModel.ZIP, "ZipDepth stays once chosen")
+	# How the maps are held from frame to frame (depth_steady.gd): only where main.gd offers it, and only with the own model.
+	const DepthSteady := preload("res://scripts/depth_steady.gd")
+	check(menu._setting_choices(DepthSteady.KEY).is_empty() and not menu._enabled(DepthSteady.KEY) and DepthSteady.KEY not in menu._depth_operations(),
+		"No choice of the depth stability where none is offered (release builds, the PC)")
+	menu._state[DepthSteady.KEY] = true
+	var steady: Dictionary = menu._setting_choices(DepthSteady.KEY)
+	check(DepthSteady.KEY in menu._depth_operations() and menu._enabled(DepthSteady.KEY) and steady.get("value") == true
+		and steady.choices.map(func(o): return o.value) == [true, false] and menu._caption_text(DepthSteady.KEY) == "New", "A test build offers the new and the old depth stability")
+	menu._state["depth_model"] = "zipdepth"
+	check(DepthSteady.KEY not in menu._depth_operations() and menu._setting_choices(DepthSteady.KEY).is_empty(), "ZipDepth has no such choice")
+	menu._state.erase("depth_model")
 	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size(), "Every setting has its heading")
 	var backend_file := ConfigFile.new()
 	check(DepthBackend.load_value(backend_file, false) == "cpu" and DepthBackend.load_value(backend_file, true) == "gpu",

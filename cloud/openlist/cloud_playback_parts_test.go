@@ -343,15 +343,16 @@ func TestPlaybackReceivedCountsWhatTheProviderSent(t *testing.T) {
 	if got, during := lease.received.Load(), <-midway; !lease.single.Load() || got != int64(len(refused.payload)-5) || during <= 64<<10 || during >= got {
 		t.Fatal("the single-connection rest was not counted as it arrived", got, during, len(refused.payload)-5)
 	}
-	// A driver that downloads over its own connections: this proxy does not see its bytes arrive.
-	own := &partOrigin{}
+	// A drive read over several connections of OpenList's (PikPak, Quark): each part is requested here
+	// and counted. What it held back made its speed look like that of the one part being read.
+	own := &partOrigin{bytesPerSecond: 1 << 20}
 	own.payload = make([]byte, 300<<10)
 	upstream := httptest.NewServer(own)
 	t.Cleanup(upstream.Close)
 	d := &playbackProxyFixture{origin: upstream.URL, partSize: 64 << 10}
 	handler, uri, lease = playbackRecoveryHandler(t, d, &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(own.payload)), Modified: time.Unix(0, 0)})
-	if w := readParts(handler, uri, "bytes=0-"); w.Code != http.StatusPartialContent && w.Code != http.StatusOK || asked(uri) != `{"code":404}` || lease.received.Load() != 0 {
-		t.Fatal("a driver's own download was given a source count", w.Code, asked(uri), lease.received.Load())
+	if w := readParts(handler, uri, "bytes=0-"); w.Code != http.StatusPartialContent && w.Code != http.StatusOK || asked(uri) != fmt.Sprintf(`{"code":200,"bytes":%d}`, len(own.payload)) || own.peak.Load() < 2 {
+		t.Fatal("a split download was miscounted", w.Code, asked(uri), lease.received.Load(), own.peak.Load())
 	}
 	if asked("/recovery-115/none/film.mp4") != `{"code":404}` || asked("/elsewhere/x/film.mp4") != `{"code":404}` {
 		t.Fatal("an unknown stream was answered")

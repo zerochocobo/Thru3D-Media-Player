@@ -177,8 +177,14 @@ func _poll_dvd() -> void:
 	if _next_dvd.failed:
 		var menu: bool = _next_dvd.selection.menu_session
 		var request := _next_dvd.opening
+		var holds := str(_next_dvd.failure.get("reason",""))
 		_cancel_candidate()
 		if menu: _menu_failed()
+		elif holds=="film": # named as a disc image
+			request.merge({"views":two_views.AUTO,"disc_seen":true},true)
+			if _local_path(request.uri).is_empty(): _open_network(request)
+			else: _open_file(request)
+		elif not holds.is_empty(): _open_failed({"reason":holds},request.uri)
 		# Nobody has read it yet: the other reader knows some discs this one does not, and says why it failed.
 		elif request.get("disc_seen",false) and not request.get("disc_change",false) \
 				and not preload("res://pcvr/sources.gd").is_disc_folder(request.uri): _open_network(request)
@@ -763,6 +769,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		_bookmark_metadata = request.metadata.duplicate(true)
 		_bookmark_metadata.basename = path.get_file() if not path.is_empty() else str(request.metadata.get("basename",_layout_basename))
 		_bookmark_metadata.size = int(request.metadata.get("size",0)) if path.is_empty() else -1 if DirAccess.dir_exists_absolute(path) else FileAccess.get_size(path)
+		if not _web_handoff and not cast_token and not disc.menu_session: danmaku.open_api(self)
 		_bookmark_resolve()
 		_request_timeline_points(local_uri)
 		if not request.get("disc_change",false): recent_files.suppressed.erase(ModeMemory.key_for(local_uri))
@@ -868,7 +875,7 @@ func pc_eye_light(owner: Node,pair: Dictionary) -> Image:
 	if not _frame_ready or not _desktop_texture or int(pair.get("session_id",-1))!=media.session_id: return null
 	var frame := _desktop_texture
 	var crop := Thumbnails.crop_for(geometry,Vector2(frame.get_size()))
-	var pixels := await Thumbnails.capture(owner,frame.get_rid(),false,stereo_sbs,crop,Vector2.ONE,top_bottom,Vector2i(16,9))
+	var pixels := await Thumbnails.capture(owner,frame.get_rid(),false,stereo_sbs,crop,Vector2.ONE,top_bottom,Vector2i(32,18) if owner.get("detail")==true else Vector2i(16,9)) # the terrace's pool shows the picture itself
 	if not is_inside_tree() or frame!=_desktop_texture or pair.session_id!=media.session_id: return null
 	return pixels
 
@@ -1346,8 +1353,10 @@ func _presented(session: int, id: int, pts: int) -> void:
 
 ## The player's own platform stays empty here; the chapters come from the same place as the film.
 func _request_timeline_points(uri: String) -> void:
+	_episode = EpisodeLabel.playing(_episode,uri,_bookmark_metadata)
 	if cast_token>0: return
 	if not _point_source.loaded.is_connected(_on_timeline_points): _point_source.loaded.connect(_on_timeline_points)
+	if not _point_source.identified.is_connected(_on_episode_identified): _point_source.identified.connect(_on_episode_identified)
 	_point_source.platform = sources
 	_point_source.start(uri,_bookmark_metadata)
 

@@ -1,7 +1,8 @@
 extends RefCounted
 ## One request at a time per worker, and for films a second one that is already on its way. The render thread
 ## never waits for a model run.
-const MODES := ["p512","matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
+const VIDEO_SIZES := {"p512":512,"p640":640,"p768":768}
+const MODES := ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
 	"sense-en","sense-zh","sense-ja","sense-ko","sense-yue","thumbnail","picture","clip","moss"]
 var task: Thread
 var child := {}
@@ -70,8 +71,18 @@ func _policy() -> bool: return force_cpu or OS.get_environment("THRU3D_PCVR_AI")
 ## False: what runs now is for something else and has to go first.
 func keeps(wanted: String) -> bool: return mode.is_empty() or (mode==wanted and _policy()==_requested_cpu and (mode!="depth" or _depth_model==depth_model))
 
-## What the driver compiled is remembered by model (vision.gd): the two depth models are two compiles.
-static func ready_name(name: String) -> String: return "depth-thru3d" if name=="depth" and depth_model=="thru3d" else name
+## Never read a model from disk on the render thread. The stable filenames stay
+## the same across upgrades. test_matte_video verifies these SHA-256 prefixes.
+const MATTE_REVISIONS := {
+	"matte":"7db77371ba62-6066e9d9ea8f",
+	"p512":"a046d3c99ec3",
+	"p640":"12432cd83417",
+	"p768":"e3890f1766c1",
+}
+
+static func ready_name(name: String) -> String:
+	if name in MATTE_REVISIONS: return name+"-"+MATTE_REVISIONS[name]
+	return "depth-thru3d" if name=="depth" and depth_model=="thru3d" else name
 
 ## A processor worker started to stand in takes the place of a graphics card that never answered.
 func take_over() -> void:
@@ -84,7 +95,15 @@ func stop() -> void:
 	mode = ""
 
 func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind := false) -> bool:
-	if (full() if behind else busy()) or wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"p512":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
+	if (full() if behind else busy()): return false
+	var square := flags >> 16 if (wanted in VIDEO_SIZES or wanted=="matte") else 0
+	if square:
+		if flags & 14 or (square not in [256,320,384,512] if wanted=="matte" else square!=VIDEO_SIZES[wanted]): return false
+		if body.is_empty() or body.size()>=square*square*4 or body.size()%(4*square)!=0: return false
+	elif wanted in VIDEO_SIZES:
+		var side: int = VIDEO_SIZES[wanted]
+		if body.size()!=side*side*4*(2 if flags & 2 else 1): return false
+	elif wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
 	var request_cpu := _policy()
 	if not keeps(wanted) or mode.is_empty():
 		stop()
@@ -149,7 +168,7 @@ static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> 
 func _timeout_ms() -> int:
 	if mode=="clip": return 1800000
 	if film or mode in ["moss","photo-quality","panorama"]: return 60000
-	if mode in ["depth","matte","p512","rvm","photo-fast","photo-matte"] and not verified: return 150000 if patient else 45000
+	if not verified and (mode in VIDEO_SIZES or mode in ["depth","matte","rvm","photo-fast","photo-matte"]): return 150000 if patient else 45000
 	return 15000
 
 func poll() -> Dictionary:
@@ -170,7 +189,7 @@ func poll() -> Dictionary:
 		_following = {}
 	if reply.is_empty():
 		_close()
-		var fall: bool = mode in ["matte","p512","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"] and not cpu
+		var fall: bool = not cpu and (mode in VIDEO_SIZES or mode in ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama"])
 		if fall: cpu = true
 		if asked!=epoch: return {}
 		return {"retry":true} if fall else {"error":true}

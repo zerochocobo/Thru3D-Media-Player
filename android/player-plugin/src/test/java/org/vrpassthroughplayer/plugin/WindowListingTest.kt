@@ -54,6 +54,21 @@ class WindowListingTest {
         assertEquals(5000, rows[0].getLong("duration"))
     }
 
+    @Test fun serverFilmsCarryOnlyUsableResumePoints() {
+        for (provider in listOf("jellyfin", "emby")) {
+            val answer = listing("""{"state":"ready","provider":"$provider","total":3,"entries":[
+                {"id":"a","kind":"video","uri":"medialib://s/scene/a","title":"Film","duration_ms":600000,"position_ms":123456},
+                {"id":"b","kind":"video","uri":"medialib://s/scene/b","title":"End","duration_ms":600000,"position_ms":600000},
+                {"id":"c","kind":"video","uri":"medialib://s/scene/c","title":"New"}]}""")
+            val rows = entries(answer.list(place("source" to "server", "server" to "s", "query" to JSONObject(), "page" to 2)))
+            assertEquals(listOf(123456L, 0L, 0L), rows.map { it.optLong("position_ms") })
+            val film = WindowProgress(rows.first().getString("uri"), "1")
+            assertEquals(123456L, film.resume(rows.first().getLong("position_ms"), null))
+            assertEquals(45000L, film.resume(123456L, WindowFilm.Passed("medialib://s/scene/a", 45000, 600000)))
+            assertEquals(0L, film.resume(123456L, WindowFilm.Passed("medialib://s/scene/a", 600000, 600000)))
+        }
+    }
+
     @Test fun serverLibrariesSeriesAndEpisodes() {
         val servers = entries(listing("""{"state":"ready","servers":[{"id":"e","name":"NAS","provider":"emby"},{"id":"k","name":"Books","provider":"komga"}]}""").list(place("source" to "server")))
         assertEquals(1, servers.size)
@@ -69,11 +84,17 @@ class WindowListingTest {
         val season = entries(listing("""{"state":"ready","total":1,"entries":[{"id":"6","title":"S1","container":true,"kind":"container","type":"Season"}]}""").list(show.getJSONObject("place")))[0]
         assertEquals("Series", calls.last().second.getString("parent_type"))
         assertEquals("DESC", calls.last().second.getString("direction")) // asks Emby for the order of the show
-        val page = listing("""{"state":"ready","total":1,"entries":[{"id":"8","title":"One","container":false,"kind":"video","uri":"medialib://e/scene/8","basename":"One.SBS.mkv","episode_number":3}]}""").list(season.getJSONObject("place"))
+        val page = listing("""{"state":"ready","total":1,"entries":[{"id":"8","title":"One","container":false,"kind":"video","uri":"medialib://e/scene/8","basename":"One.SBS.mkv","episode_number":3,"position_ms":23000}]}""").list(season.getJSONObject("place"))
+        assertEquals(23000L, entries(page).single().getLong("position_ms"))
         assertEquals("5", calls.last().second.getString("series_id"))
         assertEquals("3. One", entries(page)[0].getString("title"))
         assertEquals("One.SBS.mkv", entries(page)[0].getString("name"))
         assertFalse(page.has("next"))
+        for ((fields, title) in mapOf("\"search_season\":2,\"search_episode\":3" to "3. One", "\"season_number\":0,\"special_number\":2" to "S00E02  One",
+            "\"search_season\":0,\"search_episode\":2" to "S00E02  One", "\"season_number\":1" to "One")) {
+            val other = listing("{\"state\":\"ready\",\"total\":1,\"entries\":[{\"id\":\"8\",\"title\":\"One\",\"kind\":\"video\",\"uri\":\"medialib://e/scene/8\",$fields}]}").list(season.getJSONObject("place"))
+            assertEquals(title, entries(other)[0].getString("title"))
+        }
     }
 
     @Test fun serverWithoutLibrariesIsOneList() {

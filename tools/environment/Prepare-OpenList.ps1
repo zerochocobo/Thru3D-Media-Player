@@ -33,7 +33,9 @@ $zipCompatibility = Join-Path $PSScriptRoot 'Set-OpenListZipCompatibility.ps1'
 $adapterHashes += '/zip-compatibility:' + (Get-FileHash -LiteralPath $zipCompatibility -Algorithm SHA256).Hash
 $requestPatch = Join-Path $PSScriptRoot 'openlist-request-context.patch'
 $copyPatch = Join-Path $PSScriptRoot 'openlist-copy.patch'
+$partsPatch = Join-Path $PSScriptRoot 'openlist-first-parts.patch'
 $adapterHashes += '/copy:' + (Get-FileHash -LiteralPath $copyPatch -Algorithm SHA256).Hash
+$adapterHashes += '/first-parts:' + (Get-FileHash -LiteralPath $partsPatch -Algorithm SHA256).Hash
 $adapterHashes += '/request-context:' + (Get-FileHash -LiteralPath $requestPatch -Algorithm SHA256).Hash
 $fingerprint = "$revision/$mobileVersion/$adapterHashes/$((Get-FileHash $PSCommandPath -Algorithm SHA256).Hash)"
 $stamp = Join-Path $cache 'build.stamp'
@@ -69,8 +71,8 @@ foreach ($adapter in $searchAdapters) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $cache 'openlist.zip'))
 try {
-    foreach ($line in (Get-Content -LiteralPath $requestPatch,$copyPatch)) {
-        if ($line -cmatch '^\+\+\+ b/(drivers/[a-z0-9_]+/[a-z0-9_]+\.go)$') {
+    foreach ($line in (Get-Content -LiteralPath $requestPatch,$copyPatch,$partsPatch)) {
+        if ($line -cmatch '^\+\+\+ b/((?:drivers|internal)/[a-z0-9_]+/[a-z0-9_]+\.go)$') {
             $relative = $Matches[1]
             $entry = $archive.GetEntry("OpenList-$revision/$relative")
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $source $relative), $true)
@@ -81,6 +83,8 @@ try {
 if ($LASTEXITCODE) { throw 'OpenList request context patch failed.' }
 & git -c "safe.directory=$($workspace.Replace('\','/'))" -C $workspace apply --no-index --whitespace=nowarn "--directory=.cache/openlist/OpenList-$revision" $copyPatch
 if ($LASTEXITCODE) { throw 'OpenList create-only upload patch failed.' }
+& git -c "safe.directory=$($workspace.Replace('\','/'))" -C $workspace apply --no-index --whitespace=nowarn "--directory=.cache/openlist/OpenList-$revision" $partsPatch
+if ($LASTEXITCODE) { throw 'OpenList first parts patch failed.' }
 $storageModel = Join-Path $source 'internal\model\storage.go'
 $modelText = Get-Content $storageModel -Raw
 $originalTag = 'json:"addition" gorm:"type:text"'

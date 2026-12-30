@@ -214,7 +214,15 @@ internal class WindowListing(private val ask: (Long, String, JSONObject) -> JSON
                     "series" to if (row.optString("type") == "Season") row.optString("series_id").ifEmpty { if (kind == "Series") place.getString("parent") else "" } else ""))
                 // The file's name says how a 3D film is packed; not every server gives it.
                 else film(row, row.optString("basename").ifEmpty { row.optString("title") })?.apply {
-                    row.optInt("episode_number").takeIf { it > 0 }?.let { put("title", "$it. ${row.optString("title")}") }
+                    if (answer.optString("provider", place.optString("provider")) in setOf("emby", "jellyfin")) {
+                        val position = row.optLong("position_ms")
+                        val duration = row.optLong("duration_ms")
+                        if (position > 0 && (duration <= 0 || position < duration)) put("position_ms", position)
+                    }
+                    listOf("episode_number", "special_number", "search_episode").map { row.optInt(it) }.firstOrNull { it > 0 }?.let { episode ->
+                        val special = row.optInt("season_number", row.optInt("search_season", -1)) == 0
+                        put("title", (if (special) "S00E%02d  ".format(java.util.Locale.ROOT, episode) else "$episode. ") + row.optString("title"))
+                    }
                 }
             made?.apply { picture(row, id)?.let { put("cover", it) } }
         }

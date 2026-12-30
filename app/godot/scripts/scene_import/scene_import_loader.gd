@@ -39,6 +39,7 @@ signal finished(result: Dictionary)
 var _task := -1
 static var _active := {}
 var _progress_lock := Mutex.new()
+var light_folder := ""
 var _stage := ""
 var _fraction := -1.0
 
@@ -67,8 +68,9 @@ func start(path: String, tier: String, options: Dictionary = {}) -> void:
 	_active[get_instance_id()] = self
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
 	var entry_key := _cache_key(path, tier, options)
+	light_folder = Cache.light_folder(entry_key, cache_dir)
 	if Cache.has(entry_key, cache_dir):
-		var cached := _as_known(await Cache.restore_async(entry_key, cache_dir), options)
+		var cached := _as_known(await Cache.restore_async(entry_key, cache_dir), options, light_folder)
 		if cached:
 			finished.emit({"root": cached, "info": cached.get_meta(Cache.META), "cached": true})
 			_release.call_deferred(get_instance_id())
@@ -92,10 +94,15 @@ static func _cache_key(path: String, tier: String, options: Dictionary) -> Strin
 
 ## A kept scene read with another unit than the one now known has to be read again, and so does one
 ## that was told its unit when it is to be worked out, or that knows nothing of its room when that is wanted.
-static func _as_known(cached: Node3D, options: Dictionary) -> Node3D:
+static func _as_known(cached: Node3D, options: Dictionary, folder: String) -> Node3D:
 	if cached == null: return null
 	var info: Dictionary = cached.get_meta(Cache.META, {})
 	var known: bool = is_equal_approx(float(options.unit), float(info.get("unit", 1.0))) if options.has("unit") else not info.get("unit_told", false)
+	# Rebuild old automatically lit rooms once, leaving all other cached scenes alone.
+	if info.get("light", {}).has("surfaces") and Light.available(Unity.unpacker_executable):
+		# Windows may evict its cache independently of the portable catalogue.
+		if not info.light.has("relight") or (info.light.relight and not FileAccess.file_exists(folder.path_join("room.t3sl"))):
+			known = false
 	if known and (info.has("room") or not options.get("room", false)):
 		Light.apply(cached)
 		return cached
@@ -120,7 +127,7 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	if not problem.is_empty(): return {"error": problem}
 	var entry_key := _cache_key(path, tier, options)
 	if use_cache and options.get("restore", true):
-		var cached := _as_known(Cache.restore(entry_key, cache_dir), options)
+		var cached := _as_known(Cache.restore(entry_key, cache_dir), options, Cache.light_folder(entry_key, cache_dir))
 		if cached: return {"root": cached, "info": cached.get_meta(Cache.META), "cached": true}
 	# Each source ends as the same thing: a detached tree plus what was done to fit the tier.
 	_report("Unpacking scene" if unity else "Reading model")
@@ -149,7 +156,8 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	var light := {}
 	if source.get("lightless", false) and options.get("cull", true) and layout.source != "outside":
 		_report("Lighting scene")
-		light = Light.light(root, layout, Layout.core_of(Audit.drawables(root), stats.bounds), limits.light, cache_dir.path_join("work"), Unity.unpacker_executable)
+		light = Light.light(root, layout, Layout.core_of(Audit.drawables(root), stats.bounds), limits.light, cache_dir.path_join("work"),
+			Unity.unpacker_executable, Cache.light_folder(entry_key, cache_dir))
 	Light.release(root)
 	Data.release(root)
 	var over: Array[String] = []
@@ -207,6 +215,7 @@ func _read_model(path: String, limits: Dictionary, options: Dictionary = {}) -> 
 			actions.lights_removed += 1
 		# Neither painted on nor put in by its maker: the light has to be worked out.
 		lightless = not baked and lamps.is_empty() and options.get("cull", true) and limits.has("light") and Light.available(Unity.unpacker_executable)
+		if options.get("cull", true): Surface.separate_layers(root, items)
 		if lightless: Light.note(items, Surface.RECIPE)
 	_report("Processing textures")
 	actions.merge(_fit_textures(items, limits))

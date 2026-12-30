@@ -51,7 +51,7 @@ static func draw(menu: Node3D, state: Dictionary, y: float, show_status: bool = 
 	if not state.get("pending", {}).is_empty():
 		background(menu, Vector2(1.08, 0.19), y)
 		menu._label(menu._fit_title(I18n.t("Cast request") + " · " + I18n.t(str(state.pending.get("title", ""))), "", 0.98, 18), Vector3(0, y + 0.045, 0.012), 18)
-		menu._button(ACCEPT, I18n.t("Switch"), Vector2(-0.20, y - 0.035), Vector2(0.34, 0.065), true, "", true)
+		menu._button(ACCEPT, I18n.t("Play" if state.pending.get("idle", false) else "Switch"), Vector2(-0.20, y - 0.035), Vector2(0.34, 0.065), true, "", true)
 		menu._button(REJECT, I18n.t("Ignore"), Vector2(0.20, y - 0.035), Vector2(0.34, 0.065))
 	elif state.get("return_available", false):
 		background(menu, Vector2(1.08, 0.13), y)

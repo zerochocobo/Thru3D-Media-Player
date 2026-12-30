@@ -348,6 +348,73 @@ int main() {
         check(error<1e-4,"same-shot affine reband preserves temporal history");
         check(!rescaled.last_cut()&&rescaled.cuts()==control.cuts(),"a model range jump is not reported as a scene cut");
     }
+    // Compare to the unmodified map at each frame. The final hold must not feed
+    // back into normalization, base motion, or the shot's anchor.
+    for (int radius : {0, 1, 2}) {
+        DepthStabilizer plain(w, h), video(w, h);
+        plain.set_dilation(radius);
+        video.set_dilation(radius);
+        video.set_detail_hold(true);
+        std::vector<float> current(n), expected(n), previous;
+        scene(1.f, 7);
+        float error = 0, effect = 0;
+        for (int f = 0; f < 8; ++f) {
+            const int step = f == 4 ? 3 : 1;
+            // Isolated changes, including corners and the blue channel alone.
+            if (f == 2) rgb[2*n + n - 1] += .25f;
+            if (f == 3) rgb[0] += .05f;
+            if (f == 4) rgb[n + n/2 + w/2] += .2f;
+            if (f == 5) { plain.reset(); video.reset(); }
+            if (f == 6) {
+                plain.set_content(0, 8, w, h-16);
+                video.set_content(0, 8, w, h-16);
+            }
+            if (f == 7) scene(0.1f, 20);
+            depth(.08f, f);
+            plain.process(inv.data(), rgb.data(), step, current.data());
+            video.process(inv.data(), rgb.data(), step, near.data());
+            check(video.last_cut() == plain.last_cut(), "detail filter preserves cut decisions");
+            if (f == 7) check(video.last_cut(), "test sequence ends with a cut");
+            if (f == 0 || f == 5 || f == 6 || video.last_cut()) {
+                expected = current;
+            } else {
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                    float motion = 0;
+                    for (int yy = std::max(0, y-4); yy <= std::min(h-1, y+4); ++yy)
+                        for (int xx = std::max(0, x-4); xx <= std::min(w-1, x+4); ++xx)
+                            for (size_t c = 0; c < 3; ++c) {
+                                const size_t q = c*n + yy*w + xx;
+                                motion = std::max(motion, std::fabs(rgb[q] - previous[q]));
+                            }
+                    const size_t p = y*w + x;
+                    const float keep = std::pow(.65f, float(step)) * std::max(0.f, 1.f - motion * 255 / 24);
+                    expected[p] = current[p] + keep * (expected[p] - current[p]);
+                    effect = std::max(effect, std::fabs(current[p] - expected[p]));
+                }
+            }
+            for (size_t p = 0; p < n; ++p) error = std::max(error, std::fabs(near[p] - expected[p]));
+            previous = rgb;
+        }
+        check(effect > .005f && error < 1e-6f, "detail hold matches 9x9 RGB reference across skips, reset, crop and cut");
+        std::vector<float> flat(n, 0.f);
+        video.process(flat.data(), rgb.data(), 1, near.data());
+        check(near == current, "flat depth in the same shot repeats the last valid map");
+    }
+    {
+        DepthStabilizer video(w, h);
+        video.set_detail_hold(true);
+        scene(1.f, 7);
+        depth(0.f, 1);
+        for (int f = 0; f < 5; ++f) video.process(inv.data(), rgb.data(), 1, near.data());
+        for (size_t p = 0; p < n; ++p) { rgb[p] = .05f; rgb[n+p] = .6f; rgb[2*n+p] = .9f; }
+        std::vector<float> flat(n, 0.f);
+        video.process(flat.data(), rgb.data(), 1, near.data());
+        check(video.last_cut() && near == flat, "flat depth on a cut cannot carry the previous shot");
+        video.process(inv.data(), rgb.data(), 1, near.data());
+        DepthStabilizer fresh(w, h);
+        fresh.process(inv.data(), rgb.data(), 1, flat.data());
+        check(near == flat, "first valid depth after a flat cut starts fresh");
+    }
     // Rippling water: the motion residual stays far above kCutResidual for the whole shot. It must not
     // re-cut every kCutResidualHold frames (each cut drops the temporal history and the map jumps),
     // while a real cut out of it (another shot, same grade) is still found.
@@ -376,6 +443,67 @@ int main() {
         }
         check(inside == 0, "rippling water inside one shot is not cut");
         check(at_cut == 1, "a cut out of rippling water is found");
+    }
+    // set_grow: a person in front of a room comes nearer (their picture grows by 1 % a frame) while the model goes on
+    // answering with the depth they had at first. A half-size copy of the player's own input is enough.
+    {
+        const int W = 384, H = 224, kFrames = 45;
+        const size_t N = static_cast<size_t>(W) * H;
+        const auto room = texture(W, H, 31), coat = texture(W, H, 32);
+        // The middle of the person after kFrames; zoom: growth per frame of the person, push: of the whole picture, slide: px per frame.
+        const auto person = [&](bool grow, float zoom, float push, float slide) {
+            DepthStabilizer s(W, H);
+            s.set_speed(1.5f); s.set_detail_hold(true); s.set_grow(grow);
+            std::vector<float> a(N), c(3 * N), out(N);
+            const auto at = [&](const std::vector<float>& from, float x, float y) {
+                x = std::clamp(x, 0.f, W - 1.01f); y = std::clamp(y, 0.f, H - 1.01f);
+                const int x0 = static_cast<int>(x), y0 = static_cast<int>(y);
+                const float ax = x - x0, ay = y - y0;
+                const float* q = from.data() + static_cast<size_t>(y0) * W + x0;
+                return (q[0] * (1 - ax) + q[1] * ax) * (1 - ay) + (q[W] * (1 - ax) + q[W + 1] * ax) * ay;
+            };
+            float first = 0, last = 0;
+            for (int f = 0; f <= kFrames; ++f) {
+                const float g = std::pow(1.f + zoom, static_cast<float>(f)), all = std::pow(1.f + push, static_cast<float>(f));
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    const float X = (x - W * .5f) / all, Y = (y - H * .5f) / all;
+                    const float px = (X - slide * f) / g, py = Y / g;
+                    const bool body = std::fabs(px) < 45 && std::fabs(py) < 62;
+                    const float v = body ? .15f + 1.1f * at(coat, px + W * .5f, py + H * .5f) : .1f + .9f * at(room, X + W * .5f, Y + H * .5f);
+                    const size_t p = static_cast<size_t>(y) * W + x;
+                    c[p] = std::clamp(v, 0.f, 1.f); c[N + p] = std::clamp(.9f * v, 0.f, 1.f); c[2 * N + p] = std::clamp(.8f * v, 0.f, 1.f);
+                    // The lower edge of the picture is the nearest thing: the person has room to come forward.
+                    a[p] = y > H - 14 ? 3.f : body ? 1.6f : .4f + .2f * y / H;
+                }
+                s.process(a.data(), c.data(), 1, out.data());
+                const int mx = W / 2 + static_cast<int>(slide * f * all);
+                float mean = 0; for (int y = -10; y < 10; ++y) for (int x = -10; x < 10; ++x) mean += out[static_cast<size_t>(H / 2 + y) * W + mx + x] / 400.f;
+                if (f == 3) first = mean;
+                last = mean;
+            }
+            return last - first;
+        };
+        const float before = person(false, .01f, 0, 0), nearer = person(true, .01f, 0, 0), farther = person(true, -.01f, 0, 0);
+        const float aside = person(true, 0, 0, 1.f), pushed = person(true, 0, .01f, 0), still = person(true, 0, 0, 0);
+        std::printf("growth: before %.3f nearer %.3f farther %.3f aside %.3f pushed %.3f still %.3f\n", before, nearer, farther, aside, pushed, still);
+        check(std::fabs(before) < .03f, "without set_grow a person's depth follows the model alone");
+        check(nearer > .12f && nearer < .6f, "set_grow: who grows in the picture comes nearer");
+        check(farther < -.06f, "set_grow: who shrinks goes farther away");
+        check(std::fabs(aside) < .03f && std::fabs(still) < .02f, "set_grow: moving aside or standing still is not coming nearer");
+        check(std::fabs(pushed) < .4f * nearer, "set_grow: a push of the camera moves nobody by themselves");
+    }
+    // Changing it starts the scene again: what comes next is what a new stabilizer gives.
+    {
+        DepthStabilizer s(w, h), fresh(w, h);
+        std::vector<float> other(n), out(n);
+        const auto a = texture(w, h, 41), b = texture(w, h, 42);
+        for (size_t p = 0; p < n; ++p) { rgb[p] = a[p]; rgb[n + p] = a[p]; rgb[2 * n + p] = a[p]; inv[p] = 1.f + a[p]; other[p] = 1.f + b[p]; }
+        s.set_detail_hold(true); fresh.set_detail_hold(true); fresh.set_grow(true);
+        for (int f = 0; f < 8; ++f) s.process(other.data(), rgb.data(), 1, near.data());
+        s.set_grow(true);
+        s.process(inv.data(), rgb.data(), 1, near.data());
+        fresh.process(inv.data(), rgb.data(), 1, out.data());
+        check(near == out, "set_grow while playing starts the scene again");
     }
     std::printf("depth stabilizer checks=%d failures=%d\n", checks, failures);
     return failures == 0 ? 0 : 1;

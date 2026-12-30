@@ -9,11 +9,17 @@ internal object LocalLibraryFiles {
     private val artwork = setOf("poster", "folder", "cover", "fanart", "backdrop", "background", "banner", "logo", "clearlogo",
         "clearart", "disc", "discart", "landscape", "thumb", "art", "keyart", "season-specials-poster")
 
+    /** A comic volume by its own ending. A plain archive may hold anything. */
+    fun comic(name: String) = name.endsWith(".cbz", true) || name.endsWith(".cbr", true)
+
     fun kind(name: String): String? {
         if (name.startsWith(".") || !MediaKinds.supportedFileName(name)) return null
         // Plain text opens as a book, but readme and licence files would crowd the list.
         if (name.endsWith(".txt", true)) return null
-        return MediaKinds.fileNameKind(name).takeIf { it in KINDS }
+        val kind = MediaKinds.fileNameKind(name)
+        // Keep the filename for the archive reader, but shelve dedicated comic volumes as books.
+        if (kind == "archive" && comic(name)) return "book"
+        return kind.takeIf { it in KINDS }
     }
 
     fun listed(names: List<String>): List<String> {

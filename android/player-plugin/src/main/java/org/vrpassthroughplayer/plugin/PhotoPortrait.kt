@@ -40,14 +40,27 @@ internal object PhotoPortrait {
         return (value * 255).roundToInt().coerceIn(0,255)
     }
 
-    private fun runtime(context: Context, token: Int, check: () -> Unit, progress: (String) -> Unit): RvmRuntime {
-        val info = RvmWarmup.inspect(context, PROFILE)
+    // A compiled program and an already rendered mask are separate caches. Both
+    // must follow the actual model bytes, including when switching back to Standard.
+    internal fun maskKey(model: String, cache: File): String {
+        val tag = RvmWarmup.tag(cache) ?: cache.name.hashCode().toUInt().toString(16)
+        return "v3-$model-$tag"
+    }
+
+    private fun maskDirectory(source: File, info: RvmWarmup.Preparation): File =
+        File(File(source.parentFile, "portrait"), maskKey(info.model, info.cache)).apply { mkdirs() }
+
+    private fun runtime(context: Context, token: Int, check: () -> Unit, progress: (String) -> Unit,
+                        info: RvmWarmup.Preparation = RvmWarmup.inspect(context, PROFILE)): RvmRuntime {
         if (info.reason.isNotEmpty()) progress(info.reason)
         val prepared = ModelPreparationGate.run {
-            check(); RvmRuntime.prepare(context.assets,true,info.profile,token.toLong(),1)
+            check()
+            if (info.model != RvmWarmup.selected) throw InterruptedException()
+            RvmRuntime.prepare(context.assets,true,info.profile,token.toLong(),1)
         }
         try {
             check()
+            if (info.model != RvmWarmup.selected) throw InterruptedException()
             info.completed(context)
             if (info.reason.isNotEmpty()) progress("")
             return prepared
@@ -63,25 +76,30 @@ internal object PhotoPortrait {
         val nearFile = File(source.parentFile,"depth.bin")
         val depth = JSONObject(File(source.parentFile,"depth.json").readText())
         require(PhotoDepthModel.ofCache(depth.optString("photo_cache")) != null && nearFile.length() == 518L*518*4)
-        val directory = File(source.parentFile,"portrait").apply { mkdirs() }
+        val info = RvmWarmup.inspect(context, PROFILE)
+        val directory = maskDirectory(source, info)
         val sourceMask = File(directory,"mask.t3di")
         if (!sourceMask.isFile) {
             check()
             val rgb = PhotoDepthInput.prepare(source,EDGE,EDGE).rgb
             val alpha = ByteBuffer.allocateDirect(EDGE*EDGE*4).order(ByteOrder.LITTLE_ENDIAN)
             val other = ByteBuffer.allocateDirect(EDGE*EDGE*4).order(ByteOrder.LITTLE_ENDIAN)
-            val secondRgb = ByteBuffer.allocateDirect(rgb.capacity()).order(ByteOrder.LITTLE_ENDIAN)
-            secondRgb.put(rgb.duplicate()); secondRgb.rewind()
-            runtime(context, token, check, progress).use {
+            val dual = info.model == "lite"
+            val secondRgb = if (dual) PhotoPortraitFusion.second(rgb)
+                else ByteBuffer.allocateDirect(rgb.capacity()).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    put(rgb.duplicate()); rewind()
+                }
+            runtime(context, token, check, progress, info).use {
                 check()
                 val report = it.process(1,0,0,rgb,secondRgb,alpha,other,0,true)
                 require(report.optString("state") == "ready")
             }
             check()
             alpha.rewind()
+            val fused = if (dual) PhotoPortraitFusion.merge(alpha, other) else null
             var foreground = 0
             val pixels = IntArray(EDGE*EDGE) {
-                val byte = alphaByte(alpha.float)
+                val byte = alphaByte(fused?.get(it) ?: alpha.float)
                 if (byte > 89) foreground++
                 (0xff000000.toInt() or (byte shl 16) or (byte shl 8) or byte)
             }
@@ -162,14 +180,15 @@ internal object PhotoPortrait {
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "PHOTO_DECODE_FAILED" }
         val (w,h) = if (PhotoBitmap.orientation(source) in 5..8) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
         val plan = nativePlan(w, h, layout)
-        val directory = File(source.parentFile,"portrait").apply { mkdirs() }
+        val info = RvmWarmup.inspect(context, PROFILE)
+        val directory = maskDirectory(source, info)
         val target = File(directory,"native-v1-l$layout-${plan.width}x${plan.height}.r8")
         if (target.length() == plan.width.toLong()*plan.height) return nativeMetadata(target, plan, layout)
         check()
         val inputs = PhotoDepthInput.prepareTiles(source, EDGE, EDGE, plan.tiles)
         val mask = ByteArray(plan.width*plan.height)
         var foreground = 0
-        runtime(context, token, check, progress).use {
+        runtime(context, token, check, progress, info).use {
             for (first in inputs.indices step 2) {
                 check()
                 val pair = listOf(first, minOf(first + 1, inputs.size - 1))

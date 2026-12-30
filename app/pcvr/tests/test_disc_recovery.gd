@@ -1,6 +1,7 @@
 extends SceneTree
 ## Damaged Blu-ray images that no disc reader opens: the film plays from its largest clip. Arguments are pairs of
-## an image and "2d", "3d" or "no" (nothing in it can be played). An image is a path, or a name behind the
+## an image and "2d", "3d" or "no" (nothing in it can be played); "film" is an ordinary film named as an image, "junk"
+## no image at all. An image is a path, or a name behind the
 ## address of tools/pcvr/disc_server.py: http://127.0.0.1:PORT/NAME/film.iso. Prints numbers only.
 class Harness extends "res://pcvr/main.gd":
 	func _is_desktop_preview() -> bool: return true
@@ -8,6 +9,7 @@ class Harness extends "res://pcvr/main.gd":
 
 const Views := preload("res://pcvr/two_views.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Failure := preload("res://pcvr/open_failure.gd")
 var checks := 0
 var failures := 0
 var app: Node
@@ -36,7 +38,13 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	check(args.size()>1 and args.size()%2==0,"Has images")
 	for i in range(0,args.size()-1,2): await film(args[i].replace("\\","/"),args[i+1])
-	if failures==0 and not args[0].begins_with("http"): await leave(args[0].replace("\\","/"))
+	if not args[0].begins_with("http"):
+		var folder := ProjectSettings.globalize_path("user://named-iso")
+		DirAccess.make_dir_recursive_absolute(folder)
+		DirAccess.copy_absolute(ProjectSettings.globalize_path("res://../../build/output/cinema-desktop-video/samples/pcvr-speech.mp4").simplify_path(),folder.path_join("film.iso"))
+		FileAccess.open(folder.path_join("junk.iso"),FileAccess.WRITE).store_buffer(Crypto.new().generate_random_bytes(300000))
+		for kind in ["film","junk"]: await film(folder.path_join(kind+".iso"),kind)
+		if failures==0: await leave(args[0].replace("\\","/"))
 	video.close_video()
 	app.queue_free()
 	for i in 5: await process_frame
@@ -75,10 +83,16 @@ func film(path: String,kind: String) -> void:
 			"username":"viewer","password":"fixture-token"}
 		check(video.open_library("cloud://"+id+"/"+path.get_slice("://",1).get_slice("/",1)+"/"+label,label),"Accepted "+label)
 	else: check(video.open_local(app.recent_menu.platform.video_uri(path),label),"Accepted "+label)
-	if kind=="no":
+	if kind in ["no","junk"]:
 		check(await until(func(): return not video._opening and not video._next_dvd and not video._candidate),"Gives up "+label)
 		print("PCVR_DISC_RECOVERY ",label," refused ms=",Time.get_ticks_msec()-from," error=",video.media.error," ",video.picker_error)
-		check(video._dvd==null and video._desktop_session==session and video.media.error==I18n.t("DVD unavailable"),"The message of any other disc "+label)
+		var why := ["not_a_disc"] if kind=="junk" else ["network_disc","not_a_disc","media_blank"]
+		check(video._dvd==null and video._desktop_session==session and why.any(func(reason): return I18n.t(Failure.message({"reason":reason})) in [video.media.error,video.picker_error]),"The message "+label+": "+video.media.error+video.picker_error)
+		return
+	if kind=="film":
+		check(await until(func(): return video._desktop_session>session and video._drawn_pts>=0 and video.control.in_flight==0,20000) and video._dvd==null,"Plays as the film it is "+label+" "+str(video.media.error))
+		print("PCVR_DISC_RECOVERY ",label," film open_ms=",Time.get_ticks_msec()-from," duration=",video.control.duration_ms)
+		check(video.control.duration_ms>5000 and not video.stereo_sbs and video.seek_absolute(3000,"exact") and await until(func(): return video.control.in_flight==0,15000) and absi(video._drawn_pts-3000)<2500,"And jumps "+label)
 		return
 	if not await until(func(): return video._desktop_session>session and video._dvd!=null and video._drawn_pts>=0 and not video._waiting_audio,90000):
 		check(false,"Plays "+label+" "+str(video.media.error)+str(video.picker_error))

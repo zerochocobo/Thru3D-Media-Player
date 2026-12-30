@@ -123,6 +123,7 @@ android {
     buildToolsVersion '36.1.0'
     ndkVersion '29.0.14206865'
     buildFeatures { buildConfig true }
+    sourceSets.main.java.srcDir('../../build/ps5/login')
     sourceSets.main.assets.setSrcDirs([playerAssets])
     sourceSets.main.jniLibs.srcDir(new File(photoScan, 'jni'))
     if (distillCandidate) {

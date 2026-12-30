@@ -107,6 +107,53 @@ func TestVolume(t *testing.T) {
 	}
 }
 
+// The library's covers: any number of comics, one at a time, without a session. A comic without one ends nothing.
+func TestVolumeCover(t *testing.T) {
+	var payload bytes.Buffer
+	book := zip.NewWriter(&payload)
+	for _, name := range []string{"2.png", "1.png"} {
+		entry, err := book.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = entry.Write([]byte("page " + name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if book.Close() != nil {
+		t.Fatal("Write fixture")
+	}
+	dir := t.TempDir()
+	good, bad := filepath.Join(dir, "Vol 1.cbz"), filepath.Join(dir, "bad.cbr")
+	if os.WriteFile(good, payload.Bytes(), 0600) != nil || os.WriteFile(bad, bytes.Repeat([]byte("no comic "), 100), 0600) != nil {
+		t.Fatal("Write fixture")
+	}
+	var in, out bytes.Buffer
+	for _, name := range []string{good, bad, filepath.Join(dir, "gone.cbz"), good} {
+		packet, _ := json.Marshal(map[string]string{"op": "cover", "file": filepath.ToSlash(name)})
+		binary.Write(&in, binary.LittleEndian, uint32(len(packet)))
+		in.Write(packet)
+	}
+	readVolume(&in, &out)
+	for i, want := range []string{"page 1.png", "", "", "page 1.png"} {
+		var n uint32
+		if binary.Read(&out, binary.LittleEndian, &n) != nil {
+			t.Fatal("No answer", i)
+		}
+		var reply struct {
+			Success bool
+			Bytes   []byte
+			Error   string
+		}
+		if json.Unmarshal(out.Next(int(n)), &reply) != nil || !reply.Success || string(reply.Bytes) != want || (want == "") != (reply.Error != "") {
+			t.Fatal("Cover", i, reply)
+		}
+	}
+	if os.Remove(good) != nil {
+		t.Fatal("The comic is still held")
+	}
+}
+
 // A comic of a drive: ranges with the account's header, which another host never sees.
 func TestVolumeAddress(t *testing.T) {
 	var payload bytes.Buffer

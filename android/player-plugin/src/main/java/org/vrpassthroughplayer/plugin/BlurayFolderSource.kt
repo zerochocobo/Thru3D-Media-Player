@@ -9,6 +9,8 @@ import java.util.concurrent.Executors
  * hundred small files on many discs, so those are fetched together up front (a few at a time)
  * and remembered for the next open; clips and menu sounds are read on demand as for a DVD. */
 internal object BlurayFolderSource {
+    /** Diagnostics sink (logcat on the headset). The Windows player compiles this file without Android. */
+    @Volatile var log: (String) -> Unit = {}
     private const val PARALLEL = 4
     private const val SMALL_LIMIT = 4L shl 20
     private const val MEMORY_LIMIT = 32L shl 20
@@ -28,6 +30,7 @@ internal object BlurayFolderSource {
     /** [scope] separates origins and accounts in the small-file memory; it is never stored as text. */
     fun of(folder: BlurayFolderImage.Folder, scope: String): DvdFolderSource {
         val selection = BlurayFolderImage.select(folder)
+        if (selection.copies.isNotEmpty()) log("Blu-ray folder: read from BACKUP ${selection.copies.joinToString(",")}")
         val entries = selection.entries
         val content = HashMap<String, ByteArray>()
         val wanted = entries.filter(::prefetched)

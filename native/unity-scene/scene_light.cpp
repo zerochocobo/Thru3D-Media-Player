@@ -77,6 +77,7 @@ struct Lamp { uint32_t kind = 0; Vec at, along, colour; float reach = 0, cone = 
 
 struct Scene {
     Vec eye, ahead;
+    uint32_t direction = 0;
     Box core;
     uint32_t most_probes = 0, rays = 0, sun_size = 0, mirror_size = 0;
     std::vector<Picture> pictures;
@@ -111,8 +112,14 @@ private:
 
 Scene read_scene(const std::string& path) {
     Reader in(path);
-    if (in.one<uint32_t>() != MAGIC || in.one<uint32_t>() != VERSION) throw std::runtime_error("not a scene description");
+    if (in.one<uint32_t>() != MAGIC) throw std::runtime_error("not a scene description");
+    const auto version = in.one<uint32_t>();
+    if (version != VERSION && version != 2) throw std::runtime_error("unknown light description");
     Scene scene;
+    if (version == 2) {
+        scene.direction = in.one<uint32_t>();
+        if (scene.direction > 4) throw std::runtime_error("unknown light direction");
+    }
     scene.eye = in.one<Vec>();
     scene.ahead = in.one<Vec>();
     scene.core.low = in.one<Vec>();
@@ -576,11 +583,18 @@ std::vector<View> views(const Tracer& tracer, Vec eye) {
 
 // The sun stands where it comes in through the windows and lights part of what is seen, from the side
 // rather than from behind or ahead, neither at noon nor at dusk.
-Vec place_sun(const Tracer& tracer, const std::vector<View>& seen, Vec ahead, int threads, float& share_lit) {
+Vec place_sun(const Tracer& tracer, const std::vector<View>& seen, Vec ahead, uint32_t direction, int threads, float& share_lit) {
     struct Choice { Vec to; float value = -FAR, lit = 0; };
     std::vector<Choice> choices;
     Vec forward = normalized({ahead.x, 0, ahead.z});
-    for (float height : {28.0f, 38.0f, 50.0f, 62.0f}) for (int turn = 0; turn < 16; ++turn) {
+    // Fixed bearings refer to the original entry, never to the current headset.
+    // Score the one candidate as usual, even when no window admits any direct sun.
+    if (direction) {
+        Vec right = cross(forward, {0, 1, 0});
+        Vec bearing = direction == 1 ? forward : direction == 2 ? forward * -1.0f : direction == 3 ? right * -1.0f : right;
+        float e = 38.0f * PI / 180;
+        choices.push_back({bearing * std::cos(e) + Vec{0, std::sin(e), 0}});
+    } else for (float height : {28.0f, 38.0f, 50.0f, 62.0f}) for (int turn = 0; turn < 16; ++turn) {
         float e = height * PI / 180, a = float(turn) * PI / 8 + 0.2f;
         choices.push_back({{std::cos(e) * std::cos(a), std::sin(e), std::cos(e) * std::sin(a)}});
     }
@@ -804,7 +818,7 @@ public:
         bake.eye = scene_.eye;
         std::vector<View> seen = views(tracer_, scene_.eye);
         Clock clock;
-        Vec to = place_sun(tracer_, seen, scene_.ahead, threads_, bake.sun_seen);
+        Vec to = place_sun(tracer_, seen, scene_.ahead, scene_.direction, threads_, bake.sun_seen);
         clock.mark("sun place");
         bake.cells = lay_cells(scene_, tracer_.bounds(), list_);
         clock.mark("cells");

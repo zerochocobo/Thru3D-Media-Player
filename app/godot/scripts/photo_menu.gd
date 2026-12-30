@@ -1226,6 +1226,6 @@ func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.target == PHOTO_AUTOPLAY and _state.get("autoplay_enabled", false): return SELECTED
 	if (button.target == PHOTO_INSPECT and _state.get("inspect", false)) or (button.target == PHOTO_DEPTH and (_state.get("depth_requested", false) or _state.get("native_stereo",false))):
 		return SELECTED
-	if button.target == PHOTO_PORTRAIT and button.enabled and _state.get("portrait_requested",false) and not _hover.values().has(button.target):
+	if button.target == PHOTO_PORTRAIT and button.enabled and _state.get("portrait_requested",false) and not highlighted_targets().has(button.target):
 		return UiTheme.color("selected")
 	return color

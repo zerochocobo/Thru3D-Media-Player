@@ -25,5 +25,5 @@
   "absent": ["photo-scan", "project", "vendors", "mnn", "ncnn", "david-depth-base", "media3", "okhttp", "jcifs", "115", "gradle", "openlist-dependencies", "usb-storage",
     "yt-dlp", "youtubedl-android", "python", "quickjs", "geckoview", "onnxruntime", "icu-charset", "tiff", "openexr", "mpv-dependencies", "bouncycastle",
     "slf4j", "jackson", "commons-io", "kotlin", "androidx", "guava", "kotlinx-coroutines", "jetbrains-annotations", "image-avif", "image-webp",
-    "image-raw", "image-lcms", "video-text-protection", "miracast-receiver"]
+    "image-raw", "image-lcms", "video-text-protection", "miracast-receiver", "ps5-stream"]
 }

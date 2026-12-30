@@ -28,6 +28,23 @@ class Mp4BoxCheckTest {
         for (short in listOf(100, 4096, 10_000)) assertFalse(Mp4BoxCheck.head("file", memory(ByteArray(short))).blank)
         assertFalse(Mp4BoxCheck.head("http") { offset, length -> if (offset == 0L) DiscVolumeCheck.Read(ByteArray(length)) else DiscVolumeCheck.Read(ByteArray(0), error = "timeout") }.blank)
         assertFalse(Mp4BoxCheck.head("file", memory(ByteArray(100_000).also { it[4000] = 1 })).blank)
+        // Space that was never written reads as FF there.
+        fun ff(size: Int) = ByteArray(size) { 0xff.toByte() }
+        val unwritten = Mp4BoxCheck.head("file", memory(ff(100_000)))
+        assertTrue(unwritten.line, unwritten.blank && !unwritten.archive && unwritten.line.contains("kind=ff at_32768=ff zero_percent=0") && !unwritten.line.contains("hex="))
+        assertFalse(Mp4BoxCheck.head("file", memory(ff(100_000).also { it.fill(0, 32768) })).blank)
+        assertFalse(Mp4BoxCheck.head("file", memory(ff(100_000).also { it[40_000 - 4000] = 1 })).blank)
+        for (short in listOf(100, 4096, 10_000)) assertFalse(Mp4BoxCheck.head("file", memory(ff(short))).blank)
+        // An MP3 frame begins with FF too.
+        assertFalse(Mp4BoxCheck.head("file", memory(ByteArray(100_000) { if (it % 418 == 0) 0xff.toByte() else 0x55 })).blank)
+    }
+
+    @Test fun anArchiveUnderAFilmsNameIsToldApart() {
+        fun head(vararg start: Int) = Mp4BoxCheck.head("loopback", memory(ByteArray(100_000) { i -> if (i < start.size) start[i].toByte() else 7 }))
+        for (archive in listOf(head(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c), head(0x50, 0x4b, 3, 4), head(0x52, 0x61, 0x72, 0x21), head(0x1f, 0x8b, 8)))
+            assertTrue(archive.line, archive.archive && !archive.blank)
+        for (other in listOf(head(0x1a, 0x45, 0xdf, 0xa3), head(0, 0, 1, 0xba), head(1, 2, 3, 4))) assertFalse(other.line, other.archive)
+        assertFalse(Mp4BoxCheck.head("http") { _, _ -> DiscVolumeCheck.Read(ByteArray(0), 502, -1) }.archive)
     }
 
     @Test fun headNamesWhatAnUnrecognisedFileStartsWith() {

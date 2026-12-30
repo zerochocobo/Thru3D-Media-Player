@@ -286,7 +286,7 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         library.items().forEach { item ->
             val id = itemId(item)
             jobs += CoverJob(id, if (item.kind == "pdf") "book" else item.kind, artName(id, item.modified, item.size),
-                artName(id, item.modified, item.size, "none")) { cancelled -> makeItemArt(app, item, cancelled, 60_000) }
+                missingName(item)) { cancelled -> makeItemArt(app, item, cancelled, 60_000) }
         }
         return jobs
     }
@@ -485,11 +485,11 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             val made = artFile(app, itemId(item), item.modified, item.size)
             if (made.isFile) return JSONObject().put("scene_id", id).put("path", made.absolutePath)
             if (request.optBoolean("existing_only")) return JSONObject().put("waiting", true)
-            mediaRequire(!missingFile(app, itemId(item), item.modified, item.size).isFile, "Cover unavailable")
+            mediaRequire(!missingFile(app, item).isFile, "Cover unavailable")
             // During playback, or once the user stopped the pictures, nothing is made: the card waits.
             if (playing || stopped()) throw MediaServerFailure("Cover pending")
             if (!makeItemArt(app, item, cancelled, FRAME_WAIT_MS)) {
-                mediaRequire(!missingFile(app, itemId(item), item.modified, item.size).isFile, "Cover unavailable")
+                mediaRequire(!missingFile(app, item).isFile, "Cover unavailable")
                 makeFrames()
                 throw MediaServerFailure(if (framing.get()) "Cover pending" else "Cover unavailable")
             }
@@ -552,7 +552,9 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     private fun artName(id: String, modified: Long, size: Long, extension: String = "jpg") = "$id-$modified-$size.$extension"
     private fun artFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), artName(id, modified, size))
     /** Marks a song or book found to have no picture, so it is not opened again for one. */
-    private fun missingFile(app: Context, id: String, modified: Long, size: Long) = File(frames(app), artName(id, modified, size, "none"))
+    private fun missingFile(app: Context, item: LocalItem) = File(frames(app), missingName(item))
+    /** Comics were marked before their covers could be read (2026-12-29). That mark is not theirs any more. */
+    private fun missingName(item: LocalItem) = artName(itemId(item), item.modified, item.size, if (LocalLibraryFiles.comic(item.basename)) "nocover" else "none")
 
     /** Makes one video's picture unless it exists. Waits at most [waitMs] for the reader, which
      *  takes one video at a time; a page asking first goes ahead of the background pass. */
@@ -576,15 +578,17 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
     private fun makeItemArt(app: Context, item: LocalItem, cancelled: () -> Boolean, waitMs: Long): Boolean {
         val id = itemId(item)
         val target = artFile(app, id, item.modified, item.size)
-        val missing = missingFile(app, id, item.modified, item.size)
+        val missing = missingFile(app, item)
         if (!thumbnailLock.tryLock(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)) return false
         try {
             if (target.isFile) return true
             if (missing.isFile) return false
             val file = File(item.path)
-            val bytes = when (item.kind) {
-                "image" -> runCatching { thumbnail(item.path, "image", item.size, item.modified, cancelled) }.getOrNull()
-                "audio" -> LocalLibraryArt.song(file)
+            val bytes = when {
+                item.kind == "image" -> runCatching { thumbnail(item.path, "image", item.size, item.modified, cancelled) }.getOrNull()
+                item.kind == "audio" -> LocalLibraryArt.song(file)
+                // Not marked when nobody could say: the comic is asked for again in the next run.
+                LocalLibraryFiles.comic(item.basename) -> try { comicArt(app, file) } catch (_: Exception) { return false }
                 else -> if (LocalLibraryArt.bookHasArt(item.basename)) LocalLibraryArt.book(file) else null
             }?.takeIf { it.isNotEmpty() }
             if (bytes == null) {
@@ -594,6 +598,12 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
             }
             return store(target, bytes)
         } finally { thumbnailLock.unlock() }
+    }
+
+    private fun comicArt(app: Context, file: File): ByteArray? {
+        OpenListBackend.start(app)
+        return LocalComicCover.page(file, File(app.cacheDir, "comic-covers")) { OpenListBackend.request("POST", "/comic-cover", it) }
+            ?.let(LocalLibraryArt::picture)
     }
 
     /** Makes the pictures every video without its own poster, and every picture, song and book, still lack, then drops stale ones.

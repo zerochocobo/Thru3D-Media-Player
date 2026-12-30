@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.Core;
@@ -16,6 +17,9 @@ sealed class SignIn : Form {
     readonly Timer timer = new Timer();
     readonly Timer parent = new Timer();
     readonly Timer preview = new Timer();
+    // A verification page may keep its text box in a frame, even of another site (Xunlei does).
+    readonly List<CoreWebView2Frame> frames = new List<CoreWebView2Frame>();
+    readonly TaskCompletionSource<bool> closing = new TaskCompletionSource<bool>();
     bool capturing, pressed;
     protected override bool ShowWithoutActivation { get { return true; } }
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int handle);
@@ -34,7 +38,14 @@ sealed class SignIn : Form {
         view.Dock = DockStyle.Fill;
         Controls.Add(view);
         Shown += Start;
-        FormClosing += (s, e) => { finished = true; timer.Stop(); parent.Stop(); preview.Stop(); };
+        FormClosing += (s, e) => { finished = true; timer.Stop(); parent.Stop(); preview.Stop(); closing.TrySetResult(true); };
+    }
+    async Task DropFocus(CoreWebView2 web) {
+        foreach(var frame in frames.ToArray())
+            try {if(frame.IsDestroyed()==0)await Task.WhenAny(frame.ExecuteScriptAsync(VRBrowser.DropFocus),Task.Delay(300));}
+            catch(InvalidOperationException) {}
+            catch(COMException) {}
+        await web.ExecuteScriptAsync(VRBrowser.DropFocus);
     }
 
     string Send(object message) {
@@ -64,13 +75,16 @@ sealed class SignIn : Form {
         var web=view.CoreWebView2;
         try {
             var info=json.Deserialize<Dictionary<string,object>>(await web.ExecuteScriptAsync(
-                "(()=>({top:Math.round(scrollY),range:Math.ceil(document.documentElement.scrollHeight),height:innerHeight,width:innerWidth,editing:!!document.activeElement?.matches('input:not([type=button]):not([type=checkbox]),textarea,[contenteditable=true]')}))()"));
+                "(()=>({top:Math.round(scrollY),range:Math.ceil(document.documentElement.scrollHeight),height:innerHeight,width:innerWidth,editing:"+VRBrowser.FocusState+"}))()"));
             if(info==null || finished)return;
+            string focus=(string)info["editing"];
+            bool editing=focus=="yes" || VRBrowser.InFrame(focus) && await VRBrowser.FrameEditing(focus,frames,closing.Task);
+            if(finished)return;
             using(var stream=new MemoryStream()) {
                 await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,stream);
                 if(finished || stream.Length>1400000)return;
                 Console.WriteLine(json.Serialize(new { @event="preview",frame=Convert.ToBase64String(stream.ToArray()),
-                    top=info["top"],range=info["range"],height=info["height"],editing=info["editing"] }));
+                    top=info["top"],range=info["range"],height=info["height"],editing }));
             }
             var commands=json.Deserialize<Dictionary<string,object>[]>(Console.ReadLine());
             foreach(var item in commands) {
@@ -82,7 +96,7 @@ sealed class SignIn : Form {
                     case "reload":web.Reload();break;
                     case "zoom_in":case "zoom_out":
                         view.ZoomFactor=Math.Min(2,Math.Max(0.5,view.ZoomFactor+(op=="zoom_in"?0.1:-0.1)));break;
-                    case "keyboard_close":await web.ExecuteScriptAsync("document.activeElement?.blur()");break;
+                    case "keyboard_close":await DropFocus(web);break;
                     case "scroll_to": await web.ExecuteScriptAsync("scrollTo(0,(document.documentElement.scrollHeight-innerHeight)*"+
                         Math.Max(0,Math.Min(1,y)).ToString(System.Globalization.CultureInfo.InvariantCulture)+")");break;
                     case "scroll":case "move":case "down":case "up":case "cancel":
@@ -93,7 +107,7 @@ sealed class SignIn : Form {
                     case "text":case "paste":case "backspace":case "enter":case "delete":
                         await VRBrowser.Key(web,json,op,(string)item["text"]);break;
                     case "finish":
-                        await web.ExecuteScriptAsync("document.activeElement?.blur()");
+                        await DropFocus(web);
                         if(timer.Enabled) {timer.Stop();timer.Start();}
                         break;
                 }
@@ -126,6 +140,11 @@ sealed class SignIn : Form {
             web.DownloadStarting += (s, e) => e.Cancel = true;
             web.NavigationStarting += (s, e) => Route(e, true);
             web.FrameNavigationStarting += (s, e) => Route(e, false);
+            web.FrameCreated += (s, e) => {
+                var frame = e.Frame;
+                frames.Add(frame);
+                frame.Destroyed += (o, a) => frames.Remove(frame);
+            };
             web.LaunchingExternalUriScheme += (s, e) => {
                 e.Cancel = true;
                 Send(new { @event = "navigation", url = e.Uri, main = true });

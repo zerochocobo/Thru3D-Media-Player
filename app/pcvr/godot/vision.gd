@@ -17,6 +17,9 @@ var full_size := false
 var matte_interval := 33
 var matte_size := 320
 var _side := 0 # of the picture the model has in hand
+var _portrait_width := 0 # Only send the visible pixels. The worker handles margins for tall mono video.
+var _portrait_pixels := PackedByteArray()
+var _held_picture: ImageTexture
 var content := Vector4(0,0,1,1)
 var mask_worker: RefCounted
 var mask_only := false
@@ -192,12 +195,33 @@ func _ask_ahead(owner: Node, size: Vector2i, now: int) -> bool:
 
 func _taken() -> bool: return _live().busy() if _run>PAIR_MS else _live().full()
 
+# The decoder updates its texture in place, even on a paused seek. Retain the
+# small input to the last accepted portrait mask, never a full video readback.
+static func _with_portrait(_mask: PackedByteArray, rgba: PackedByteArray) -> Dictionary:
+	return {"portrait_rgba":rgba}
+
+func _hold_picture(owner: Node) -> void:
+	if _held_picture or _portrait_pixels.is_empty() or not preview or not owner.material: return
+	if owner.material.get_shader_parameter("color_texture")!=owner._desktop_texture: return
+	var size := Vector2i(preview.get_width()/2,preview.get_height())
+	if _portrait_pixels.size()!=size.x*size.y*4: return
+	var image := Image.create_from_data(size.x,size.y,false,Image.FORMAT_RGBA8,_portrait_pixels)
+	_held_picture = ImageTexture.create_from_image(image)
+	owner.material.set_shader_parameter("color_texture",_held_picture)
+
+func _resume_picture(owner: Node) -> void:
+	if not _held_picture: return
+	if owner.material and owner.material.get_shader_parameter("color_texture")==_held_picture:
+		owner.material.set_shader_parameter("color_texture",owner._desktop_texture)
+	_held_picture = null
+
 func hold(owner: Node) -> void:
 	_forget_ahead()
 	if shown<0 or failed:
 		clear(owner)
 		return
 	if mask_worker: mask_worker.hold(owner)
+	_hold_picture(owner)
 	generation += 1
 	scheduled = false
 	last = -1
@@ -210,6 +234,7 @@ func hold(owner: Node) -> void:
 
 func cancel_sample() -> void:
 	_forget_ahead()
+	_portrait_pixels = PackedByteArray()
 	held = false
 	stale_at = 0
 	generation += 1
@@ -243,6 +268,7 @@ func reset_matte(owner: Node) -> void:
 var sweep := preload("res://pcvr/depth_sweep_view.gd").new()
 
 func clear(owner: Node, release := false) -> void:
+	_resume_picture(owner)
 	cancel_sample()
 	sweep.end()
 	if mask_worker:
@@ -290,9 +316,13 @@ func _sampled(token: int, pts: int) -> void:
 
 func _send(data: PackedByteArray, pts: int) -> void:
 	var step := clampi(roundi(float(pts-last)/16.667),1,60) if last>=0 else 1
-	_live().after = pair.ahead() if active=="depth" else Callable()
-	if not _live().send(active,data,(step<<8) | (2 if layout>0 else 0) | depth_flags,pts,true):
+	var compact := (matte_size << 16) if _portrait_width>0 and (active=="matte" or active in Inference.VIDEO_SIZES) and depth_flags==0 else 0
+	var service := _live()
+	service.after = pair.ahead() if active=="depth" else Callable()
+	if compact and not mask_only: service.after = _with_portrait.bind(data)
+	if not service.send(active,data,(step<<8) | (2 if layout>0 else 0) | depth_flags | compact,pts,true):
 		failed = true
+	service.after = Callable()
 	last = pts
 
 func _depth_frame(owner: Node, pts: int, size: Vector2i) -> void:
@@ -353,10 +383,21 @@ func tick(owner: Node, pts: int) -> void:
 	worker.force_cpu = depth_cpu if depth else matte_cpu
 	if not worker.keeps(wanted): stop()
 	var size := Vector2i(512,288) if depth else Vector2i.ONE*matte_size
+	var portrait := 0
+	if stereo==0 and depth_flags==0 and (wanted=="matte" or wanted in Inference.VIDEO_SIZES) \
+			and owner.geometry==preload("res://scripts/video_geometry.gd").Geometry.FLAT and owner._desktop_texture:
+		var source_size: Vector2 = owner._desktop_texture.get_size()
+		if source_size.x>0 and source_size.y>source_size.x:
+			size.x = clampi(roundi(size.y*source_size.x/source_size.y),1,size.y)
+			if size.x<size.y: portrait = size.x
 	var result := _answer()
 	if result.has("data"): _run = lerpf(_run,minf(result.took,400.0),0.2)
-	if not depth and _side!=matte_size:
+	if not depth and (_side!=matte_size or _portrait_width!=portrait):
+		if scheduled:
+			generation += 1 # Ignore the pending readback captured at the previous dimensions.
+			scheduled = false
 		_side = matte_size
+		_portrait_width = portrait
 		last = -1 # A paused picture gets its new mask too.
 		result = {}
 		_live().invalidate()
@@ -396,6 +437,8 @@ func tick(owner: Node, pts: int) -> void:
 				_depth_frame(owner,pts,size)
 			else:
 				var mask := Image.create_from_data(size.x*2,size.y,false,Image.FORMAT_R8,result.data)
+				_resume_picture(owner)
+				_portrait_pixels = result.get("portrait_rgba",PackedByteArray())
 				if preview and Vector2i(preview.get_size())==mask.get_size(): preview.update(mask)
 				else: preview = ImageTexture.create_from_image(mask)
 				owner.material.set_shader_parameter("alpha_texture",preview)
@@ -416,7 +459,10 @@ func tick(owner: Node, pts: int) -> void:
 	var now := Time.get_ticks_msec()
 	if held or (shown>=0 and pts-shown>_stale()):
 		if stale_at==0: stale_at = now
-		if now-stale_at>HOLD_MS:
+		# While paused a matching held picture cannot drift out of sync.
+		# Give the CPU its usual grace period without delaying playing video.
+		var limit := maxi(HOLD_MS,_stale()) if _held_picture and not owner.requested_play else HOLD_MS
+		if now-stale_at>limit:
 			clear(owner)
 			layout = stereo
 			return

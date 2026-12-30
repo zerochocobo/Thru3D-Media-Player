@@ -52,6 +52,7 @@ internal class PcConnection(private val context: () -> Context?) {
     @Volatile private var playing = false
     @Volatile private var starting = false
     private var streamTrace: PcTrail.Attempt? = null
+    @Volatile private var ps5 = false
     private var nativeOpen = false
     private var closed = false
     private var loaded = false
@@ -166,13 +167,44 @@ internal class PcConnection(private val context: () -> Context?) {
     @Synchronized fun focus(active: Boolean) {
         keyboard.focus(active)
         if (!active) {
+            if (ps5 && playing) {
+                Ps5Native.xr(0,0,0,0,0)
+                Ps5Native.triggers(0,0)
+            }
             gamepad.reset()
             release()
         }
     }
 
+    @Synchronized fun xrController(epoch: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int) {
+        if (!playing || !ps5 || generation.get() != epoch) return
+        Ps5Native.xr(buttons,lx,ly,rx,ry)
+    }
+
+    @Synchronized fun triggerEffects(epoch: Int, left: Int, right: Int): ByteArray {
+        if (!playing || !ps5 || generation.get() != epoch) return byteArrayOf()
+        return Ps5Native.triggers(left, right) ?: byteArrayOf()
+    }
+
+    @Synchronized fun rumble(epoch: Int): Int =
+        if (playing && ps5 && generation.get() == epoch) Ps5Native.rumble() else 0
+
     @Synchronized fun input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         if (!playing || generation.get() != epoch) return
+        if (ps5 && type != 8) {
+            if (type == 5) Ps5Native.refreshVideo()
+            if (type == 14) Ps5Native.hold(x == 1)
+            if (type == 13 && (x in 4..7 || x in 12..15)) {
+                val token = generation.get()
+                io.execute {
+                    if (token == generation.get() && ps5) {
+                        Ps5Native.special(x)
+                        try { Thread.sleep(120) } finally { Ps5Native.special(-1) }
+                    }
+                }
+            }
+            return
+        }
         // Guard the transport too, including the interval before the next status poll.
         if ((type == 0 || type == 1 || type == 2 || type == 6) && gamepad.forwarding()) return
         when (type) {
@@ -218,12 +250,53 @@ internal class PcConnection(private val context: () -> Context?) {
         held.clear()
     }
 
+    private fun console(app: Context, epoch: Int, op: String, request: JSONObject) {
+        val saved = Ps5Hosts.saved(app)
+        val ip = request.optString("ip")
+        fun stale() = epoch != generation.get()
+        if (op == "pair" || op == "forget") {
+            Ps5Hosts.change(app,saved,ip,request.put("op",op))
+        }
+        if (stale()) return
+        if (op == "start") {
+            if (!Ps5Hosts.valid(ip) || !saved.has(ip)) throw PcProblem("unpaired")
+            val keys = android.util.Base64.decode(saved.getString(ip),android.util.Base64.NO_WRAP)
+            val profile = request.optInt("profile")
+            require(profile in 0..1)
+            radio.hold()
+            ps5 = true
+            nativeOpen = true
+            val login = request.optString("login")
+            require(login.isEmpty() || login.matches(Regex("[0-9]{4}")))
+            val rate = request.optInt("bitrate_mbps",15).coerceIn(5,50)
+            if (!Ps5Native.start(ip,keys,profile,rate*1000,request.optBoolean("hevc",true),login))
+                throw PcProblem("stream")
+            synchronized(this) {
+                if (!stale()) {
+                    playing = true
+                    publish(epoch,"playing",JSONObject().put("name","PS5").put("running",1))
+                }
+            }
+            return
+        }
+        synchronized(lock) { cards.clear() }
+        for (address in saved.keys()) card(address,9302,"PS5",true)
+        if (op == "scan") {
+            publish(epoch,"scanning")
+            runCatching {
+                Ps5Hosts.discover(::stale) { if (!stale()) card(it,9302,"PS5",saved.has(it)) }
+            }
+        }
+        publish(epoch,"list")
+    }
+
     private fun halt() {
         if (nativeOpen) {
-            PcNative.stop()
+            if (ps5) Ps5Native.stop() else PcNative.stop()
             PcNative.attach(null)
             nativeOpen = false
         }
+        ps5 = false
         radio.release()
     }
 
@@ -257,6 +330,10 @@ internal class PcConnection(private val context: () -> Context?) {
             val trace = PcTrail.shared.begin(app.noBackupFilesDir, epoch, operation)
             try {
                 if (operation == "stop") { PcNative.attach(null); publish(epoch,"idle"); return@execute }
+                if (operation.startsWith("ps5_")) {
+                    console(app, epoch, operation.removePrefix("ps5_"), request)
+                    return@execute
+                }
                 load(app,trace)
                 val ip = request.optString("ip")
                 val port = request.optInt("port",47989)
@@ -345,6 +422,12 @@ internal class PcConnection(private val context: () -> Context?) {
                     }
                 }
             } catch (e: Throwable) {
+                if (operation.startsWith("ps5_")) {
+                    halt()
+                    val code = (e as? PcProblem)?.code ?: "stream"
+                    publish(epoch,"error",JSONObject().put("error",code))
+                    return@execute
+                }
                 val problem = PcPairing.failure(e)
                 val stage = current?.stage ?: "setup"
                 halt()

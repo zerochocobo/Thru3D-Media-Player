@@ -45,9 +45,11 @@ MODELS = {
                       "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"),
     "pcvr-rvm.onnx": ("models/source/rvm_mobilenetv3_fp32.onnx",
                       "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828"),
-    "pcvr-p512.onnx": ("models/source/matte_p512.onnx", "991a42aef38695d73a65dd88601530bd8a809b57922beead05006aefff6757b0"),
-    "pcvr-p320.onnx": ("models/source/matte_p320.onnx", "e5ec75412ac1a9b1a64fd870d7b528240845b1359cd8de4773d0934fccce40d1"),
-    "pcvr-a256.onnx": ("models/source/matte_a256.onnx", "378524c393e2ed892c56ecd49a33140293af59a5144e316218eeb7b39a4402fd"),
+    "pcvr-p512.onnx": ("models/source/matte_k512.onnx", "a046d3c99ec33c4af152c61f4a3964e9d95894319493a01f924b26cf253c1a0a"),
+    "pcvr-p640.onnx": ("models/source/matte_k640.onnx", "12432cd834179878ad41d92747230842d8df4c6a347d9577c6543653d07db68d"),
+    "pcvr-p768.onnx": ("models/source/matte_k768.onnx", "e3890f1766c1b67b2efdbc385ee030313a32e04138c0ca8422bd4970a64ef528"),
+    "pcvr-p320.onnx": ("models/source/matte_f320.onnx", "6066e9d9ea8fd79dcc52e6bbe589d9ba092a96ffabd915f725cfa0a13369ad25"),
+    "pcvr-a256.onnx": ("models/source/matte_c256.onnx", "7db77371ba623fbadd5e57ba10f0031ee885c189dadca7ffcefb9be38aa367ed"),
     # Same frozen exports used by prepare_zipdepth_mnn --photo and prepare_depth_mnn.
     "pcvr-photo-fast.onnx": ("build/models/zipdepth-photo-512/zipdepth.onnx", "577d9609b68576fff8d5cc39a1921b1afeb2b9de358faff48fb4c53264df28a4"),
     "pcvr-photo-quality.onnx": ("build/depth/depth_518x518.onnx", "a422549b57675e0b5f433c7210d6548fd2117e090f5180eda6d27a3a9fd4b6c7"),
@@ -238,8 +240,8 @@ def build(out):
                    "Thru3D Windows x64, ONNX Runtime (DirectML or CPU).\n"
                    "Robust Video Matting / MobileNetV3 by Shanchuan Lin, Linjie Yang and contributors.\n"
                    "https://github.com/PeterL1n/RobustVideoMatting\n"
-                   "The standard model is rvm_mobilenetv3_fp32.onnx. The lightweight model is the\n"
-                   "project-trained A256/P320/P512 family. See rvm.txt (GPL-3.0).\n"
+                   "The standard model is rvm_mobilenetv3_fp32.onnx. Thru3D also provides its own\n"
+                   "trained video models (256 through 768). See rvm.txt (GPL-3.0).\n"
                    "Thru3D depth 512x288 is trained by the project. See thru3d-depth.txt.\n"
                    "ZipDepth wide 512x288 uses the license in ZipDepth-LICENSE.txt beside the EXE.\n"
                    "Photo depth uses ZipDepth 512 and Depth Anything V2 Small 518. See zipdepth.txt and depth.txt.\n"

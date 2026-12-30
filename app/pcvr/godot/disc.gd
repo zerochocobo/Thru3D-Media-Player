@@ -2,6 +2,7 @@ extends "res://scripts/co_watch/media_share.gd".Client
 ## Same bounded HTTP Range server as co-watch, backed by authored DVD sectors.
 ## The disk child gets only the selected local path and read offsets over a private pipe.
 const Share := preload("res://scripts/co_watch/media_share.gd")
+const OpenFailure := preload("res://pcvr/open_failure.gd")
 var proxy: Share.Proxy
 var child := {}
 var thread := Thread.new()
@@ -185,7 +186,10 @@ func _worker(pipe: FileAccess,path: String,playlist: int) -> void:
 	first.encode_s32(4,playlist)
 	first.append_array(raw)
 	var meta := _call(pipe,first,264*1024)
-	if meta.is_empty() and playlist==-1 and not feed and failure.is_empty(): meta = _recover(path)
+	if meta.is_empty() and playlist==-1 and not feed and failure.is_empty():
+		var holds := OpenFailure.disc_contents(OpenFailure.pieces(origin if origin else FileAccess.open(path,FileAccess.READ)))
+		if holds!="film": meta = _recover(path)
+		if meta.is_empty() and not holds.is_empty(): failure = {"reason":holds}
 	elif DirAccess.dir_exists_absolute(path.path_join("BDMV")):
 		var told = JSON.parse_string(meta.get_string_from_utf8())
 		if told is Dictionary and (told.get("stereo",false) or int(told.get("clips",1))>1):

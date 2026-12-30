@@ -6,8 +6,17 @@ uniform vec2 wrap_view = vec2(0.0); // extra half-angle in radians, depth in scr
 // and the overlapping triangles interpolate slightly different depths when
 // tilted. Bias only clip Z towards the viewer (reversed Z), leaving the
 // projected edge and both eyes' parallax exactly where the movie put them.
-vec4 surround_position(vec4 clip, bool over_aperture) {
+//
+// In a scene with houses beyond the screen the light belongs to the air behind them: with
+// `surround_beyond` metres it takes the depth of that distance. Its place in either eye stays.
+uniform float surround_beyond = 0.0;
+
+vec4 surround_position(vec4 clip, bool over_aperture, mat4 projection) {
 	if (over_aperture) { clip.z += 0.000002 * clip.w; }
+	if (surround_beyond > 0.0) {
+		vec4 far = projection * vec4(0.0, 0.0, -surround_beyond, 1.0);
+		clip.z = min(clip.z, far.z / far.w * clip.w);
+	}
 	return clip;
 }
 

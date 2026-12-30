@@ -299,6 +299,71 @@ static func _weights(items: Array[Dictionary]) -> Dictionary:
 			found[material] = found.get(material, 0.0) + known[spot] * size
 	return found
 
+## Some architectural models put a finish exactly on its backing wall, or export
+## two adjoining solids with both sides visible. Find overlapping, flat floor and
+## wall patches in metres. Limit the work for detailed meshes and repeated props.
+static func separate_layers(root: Node3D, items: Array[Dictionary]) -> void:
+	var planes := {}
+	var remaining := 100000
+	for item in items:
+		if not item.node is MeshInstance3D or item.node.skin != null: continue
+		var place := Audit.to_root(item.node, root)
+		var mesh := item.mesh as ArrayMesh
+		if mesh == null or mesh.get_blend_shape_count() > 0: continue
+		for surface in mesh.get_surface_count():
+			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES: continue
+			var material := _worn(item.node, mesh, surface) as BaseMaterial3D
+			if material == null or not material.has_meta(RECIPE) or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: continue
+			if material.get_meta(RECIPE).see_through > 0.01: continue
+			var arrays := Data.arrays(mesh, surface)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+			var indexed: bool = indices != null and not indices.is_empty()
+			var count: int = (indices.size() if indexed else points.size()) / 3
+			for face in range(0, count, maxi(1, count / 128)):
+				remaining -= 1
+				if remaining < 0: break
+				var at := face * 3
+				var a := place * points[indices[at] if indexed else at]
+				var b := place * points[indices[at + 1] if indexed else at + 1]
+				var c := place * points[indices[at + 2] if indexed else at + 2]
+				if (b - a).cross(c - a).length_squared() < 0.0001: continue
+				var low := a.min(b).min(c)
+				var high := a.max(b).max(c)
+				var axis := (high - low).min_axis_index()
+				if high[axis] - low[axis] > 0.00001: continue
+				var key := Vector2i(axis, roundi(low[axis] * 10000.0))
+				var plane: Dictionary = planes.get_or_add(key, {})
+				var x := (axis + 1) % 3
+				var y := (axis + 2) % 3
+				var rect := Rect2(Vector2(low[x], low[y]), Vector2(high[x]-low[x], high[y]-low[y]))
+				plane[material] = plane[material].merge(rect) if plane.has(material) else rect
+			if remaining < 0: break
+		if remaining < 0: break
+	# Keep one order per material even when the same pair meet on different walls.
+	var neighbours := {}
+	for plane: Dictionary in planes.values():
+		if plane.size() < 2 or plane.size() > 128: continue
+		var materials := plane.keys()
+		for i in materials.size():
+			var a: Material = materials[i]
+			for j in range(i):
+				var b: Material = materials[j]
+				if not plane[a].intersects(plane[b]): continue
+				neighbours.get_or_add(a, {})[b] = true
+				neighbours.get_or_add(b, {})[a] = true
+	# Eight slots per side bound the bias. Even a crowded plane must not
+	# pull unrelated objects through nearby surfaces.
+	var layers := {}
+	for material in neighbours:
+		var used := {}
+		for other in neighbours[material]:
+			if layers.has(other): used[layers[other]] = true
+		var layer := 0
+		while used.has(layer) and layer < 7: layer += 1
+		layers[material] = layer
+		material.get_meta(RECIPE)["depth_layer"] = layer
+
 ## Close enough from some hundreds of its triangles.
 static func _area(mesh: Mesh, surface: int) -> float:
 	if not mesh is ArrayMesh or mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES: return 0.0
@@ -552,10 +617,14 @@ static func _make(source: BaseMaterial3D, painted: bool, bumpy: bool, shaders: D
 		uniforms += "varying vec4 %s;\n" % spare[0]
 		vertex += "\t%s = %s;\n" % spare
 	if kind == LIT: vertex += ROOM_VERTEX
-	if not vertex.is_empty(): vertex = "void vertex() {\n%s}\n" % vertex
 
 	var see_through: bool = recipe.see_through > 0.01 and kind == LIT
 	var blended := see_through or source.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH]
+	if recipe.has("depth_layer") and not blended:
+		uniforms += "uniform highp float depth_layer;\n"
+		values["depth_layer"] = float(recipe.depth_layer)
+		vertex += LAYER_VERTEX
+	if not vertex.is_empty(): vertex = "void vertex() {\n%s}\n" % vertex
 	code += "\tvec3 paint = to_linear(albedo_color.rgb%s)%s;\n" % [" * albedo_texel.rgb" if source.albedo_texture else "", " * COLOR.rgb" if painted else ""]
 	# How much of the surface is there at all, apart from how well one sees through it.
 	code += "\tfloat there = %s%s;\n" % ["albedo_texel.a" if source.albedo_texture else "1.0", " * COLOR.a" if painted else ""]
@@ -685,20 +754,26 @@ const LIT_BODY := """	vec3 turn_x = dFdx(normal), turn_y = dFdy(normal);
 	vec3 head_on = mix(glint.rgb, paint, metal);
 	vec3 mirrors = head_on * split.x + split.y;
 	mirrors *= 1.0 + head_on * (1.0 / (split.x + split.y) - 1.0);
+	vec3 gloss, matte;
 #ifdef ROOM_LIT
 	mat3 to_room = mat3(scene_room) * mat3(INV_VIEW_MATRIX);
-	vec3 room_body = normalize(to_room * body), room_normal = normalize(to_room * normal);
-	vec3 leans;
-	vec3 soft = room_light(room_spot + room_body * (dot(abs(room_body), vec3(1.0)) * room_from.w), leans);
-	float sunny = dot(room_body, sun_to.xyz) > 0.0 ? max(dot(room_normal, sun_to.xyz), 0.0) : 0.0;
-	if (sunny > 0.0) sunny *= sun_there(room_spot + room_body * 0.02);
-	// The picture is of the room of the entry: a dark place elsewhere mirrors less.
-	float near_as_bright = clamp(dot(soft, vec3(0.6, 1.2, 0.2)), 0.1, 1.0);
-	vec3 gloss = mirrors * (room_seen(normalize(to_room * reflect(-VIEW, normal)), rough) * (open * near_as_bright) + sun_colour * (sunny * sun_glare(room_normal, normalize(to_room * VIEW), rough))) * unlit_by_itself;
-	vec3 matte = paint * (1.0 - metal) * (1.0 - mirrors) * ((soft * max(1.0 + 2.0 * dot(leans, room_normal), 0.12) * open + sun_colour * sunny) * unlit_by_itself);
-#else
-	vec3 gloss = mirrors * (studio_seen(in_studio(reflect(-VIEW, normal), INV_VIEW_MATRIX), max(rough, mirror.y * (1.0 - 0.6 * metal))) * level.y * mix(mirror.x, 1.0, metal) * open * unlit_by_itself);
-	vec3 matte = paint * (1.0 - metal) * (1.0 - mirrors) * (mix(1.0, studio_light(in_studio(normal, INV_VIEW_MATRIX)), level.w) * level.x * open * unlit_by_itself);
+	float near_as_bright = 1.0;
+	if (room_gain.b > 0.0) {
+		vec3 room_body = normalize(to_room * body), room_normal = normalize(to_room * normal);
+		vec3 leans;
+		vec3 soft = room_light(room_spot + room_body * (dot(abs(room_body), vec3(1.0)) * room_from.w), leans);
+		float sunny = dot(room_body, sun_to.xyz) > 0.0 ? max(dot(room_normal, sun_to.xyz), 0.0) : 0.0;
+		if (sunny > 0.0) sunny *= sun_there(room_spot + room_body * 0.02);
+		// The picture is of the room of the entry: a dark place elsewhere mirrors less.
+		near_as_bright = clamp(dot(soft, vec3(0.6, 1.2, 0.2)), 0.1, 1.0);
+		gloss = room_gain * mirrors * (room_seen(normalize(to_room * reflect(-VIEW, normal)), rough) * (open * near_as_bright) + sun_colour * (sunny * sun_glare(room_normal, normalize(to_room * VIEW), rough))) * unlit_by_itself;
+		matte = room_gain * paint * (1.0 - metal) * (1.0 - mirrors) * ((soft * max(1.0 + 2.0 * dot(leans, room_normal), 0.12) * open + sun_colour * sunny) * unlit_by_itself);
+	} else {
+#endif
+		gloss = mirrors * (studio_seen(in_studio(reflect(-VIEW, normal), INV_VIEW_MATRIX), max(rough, mirror.y * (1.0 - 0.6 * metal))) * level.y * mix(mirror.x, 1.0, metal) * open * unlit_by_itself);
+		matte = paint * (1.0 - metal) * (1.0 - mirrors) * (mix(1.0, studio_light(in_studio(normal, INV_VIEW_MATRIX)), level.w) * level.x * open * unlit_by_itself);
+#ifdef ROOM_LIT
+	}
 #endif
 	ALBEDO = to_display(paint);
 	METALLIC = metal;
@@ -707,10 +782,23 @@ const LIT_BODY := """	vec3 turn_x = dFdx(normal), turn_y = dFdy(normal);
 const COAT_BODY := """	float coated = coat * (0.04 + 0.96 * pow(1.0 - clamp(abs(dot(body, VIEW)), 0.0, 1.0), 5.0));
 	matte *= 1.0 - coated;
 #ifdef ROOM_LIT
-	gloss = gloss * (1.0 - coated) + room_seen(normalize(to_room * reflect(-VIEW, body)), coat_roughness) * (coated * open * near_as_bright);
-#else
-	gloss = gloss * (1.0 - coated) + vec3(coated * studio_seen(in_studio(reflect(-VIEW, body), INV_VIEW_MATRIX), max(coat_roughness, mirror.y)) * level.y * mirror.x * open);
+	if (room_gain.b > 0.0) {
+		gloss = gloss * (1.0 - coated) + room_gain * room_seen(normalize(to_room * reflect(-VIEW, body)), coat_roughness) * (coated * open * near_as_bright);
+	} else {
 #endif
+		gloss = gloss * (1.0 - coated) + vec3(coated * studio_seen(in_studio(reflect(-VIEW, body), INV_VIEW_MATRIX), max(coat_roughness, mirror.y)) * level.y * mirror.x * open);
+#ifdef ROOM_LIT
+	}
+#endif
+"""
+## Reverse Z: give coplanar solids distinct depths without moving the model,
+## its room lighting or its collision surface. A front beats a double-sided back.
+const LAYER_VERTEX := """	highp vec4 eye = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	highp vec4 clip = PROJECTION_MATRIX * eye;
+	highp float layer = 7.0 - depth_layer;
+	if (dot(MODELVIEW_NORMAL_MATRIX * NORMAL, eye.xyz) > 0.0) layer += 8.0;
+	clip.z -= layer * 0.000001;
+	POSITION = clip;
 """
 ## Where on the scene a point is, whatever way the scene has been turned: its light is laid out there.
 const ROOM_VERTEX := """#ifdef ROOM_LIT

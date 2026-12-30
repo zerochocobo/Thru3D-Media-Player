@@ -247,9 +247,36 @@ class BlurayFolderImageTest {
         return try { BlurayFolderSource.of(bdmv(files), "test"); false } catch (_: BlurayFolderImage.Incomplete) { true }
     }
 
+    @Test fun aMissingIndexPlaylistOrClipInfoComesFromTheDiscsOwnBackup() {
+        fun backedUp() = disc().also { files ->
+            for (name in files.keys.filter { "/PLAYLIST/" in it || "/CLIPINF/" in it || it.endsWith("MovieObject.bdmv") })
+                files[name.replaceFirst("BDMV/", "BDMV/BACKUP/")] = files.getValue(name)
+        }
+        val whole = readAll(BlurayFolderSource.of(bdmv(disc()), "whole"))
+        for (gone in listOf("BDMV/index.bdmv", "BDMV/MovieObject.bdmv", "BDMV/PLAYLIST/", "BDMV/CLIPINF/")) {
+            val files = backedUp().also { it.keys.filter { key -> key.startsWith(gone) }.forEach(it::remove) }
+            val tree = bdmv(files)
+            assertArrayEquals(gone, whole, readAll(BlurayFolderSource.of(tree, "backup $gone")))
+            assertTrue(gone, tree.opened.any { it.startsWith("BACKUP/") } && tree.opened.none { "BDMV/$it".startsWith(gone) })
+        }
+        // What the folder itself has is never replaced.
+        val mixed = bdmv(backedUp().also { it.remove("BDMV/index.bdmv"); it["BDMV/BACKUP/MovieObject.bdmv"] = header("XXXX", 90) })
+        assertArrayEquals(whole, readAll(BlurayFolderSource.of(mixed, "mixed")))
+    }
+
+    @Test fun aRefusalSaysWhatTheFolderHeldAndNoOtherName() {
+        fun said(change: (LinkedHashMap<String, Any>) -> Unit) =
+            assertThrows(BlurayFolderImage.Incomplete::class.java) { BlurayFolderSource.of(bdmv(disc().also(change)), "said") }.message!!
+        val cut = said { it.remove("BDMV/index.bdmv"); it.remove("BDMV/BACKUP/index.bdmv"); it["BDMV/private name.mkv"] = 9L; it["BDMV/Extras/a.mkv"] = 9L }
+        assertTrue(cut, cut.startsWith("Blu-ray folder incomplete: index.bdmv (found ") && "MovieObject.bdmv,PLAYLIST,CLIPINF,STREAM,AUXDATA,JAR" in cut)
+        assertTrue(cut, cut.endsWith("other_files=2 other_folders=1)") && "private" !in cut && "Extras" !in cut)
+        val empty = said { it["BDMV/index.bdmv"] = 0L; it.remove("BDMV/BACKUP/index.bdmv") }
+        assertTrue(empty, "index.bdmv(empty)" in empty)
+    }
+
     @Test fun incompleteFoldersAreNotDiscs() {
         assertFalse(rejected { })
-        assertTrue(rejected { it.remove("BDMV/index.bdmv") })
+        assertTrue(rejected { it.remove("BDMV/index.bdmv"); it.remove("BDMV/BACKUP/index.bdmv") })
         assertTrue(rejected { it["BDMV/index.bdmv"] = header("XXXX", 100) })
         assertTrue(rejected { it.keys.filter { k -> "PLAYLIST" in k }.forEach(it::remove) })
         assertTrue(rejected { it.keys.filter { k -> "CLIPINF" in k }.forEach(it::remove) })

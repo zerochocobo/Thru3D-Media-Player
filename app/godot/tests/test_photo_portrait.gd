@@ -88,7 +88,10 @@ func _run() -> void:
 	var video_button: Dictionary = app.video_menu._buttons.filter(func(b):return b.target == 104)[0]
 	check(button.rect == video_button.rect and button.base_color == video_button.base_color and button.node.get_child(1).material_override.albedo_texture == video_button.node.get_child(1).material_override.albedo_texture, "Photo/video portrait controls share their position, size, surface and icon")
 	app.photo_menu.dismiss()
-	var old_curve: float = photo.screen_curve; var old_pose: Transform3D = photo.flat_pose
+	# Entering/leaving passthrough may move the whole XR origin (e.g. the terrace seat).
+	# The photograph and the other slots must move by exactly the same transform.
+	var old_rig: Transform3D = app.xr_origin.global_transform
+	var old_curve: float = photo.screen_curve; var old_pose: Transform3D = photo.global_transform * photo.flat_pose
 	var poses := {}
 	for index in photo.gallery.cards: poses[index] = photo.gallery.cards[index].pose
 	app._on_photo_action("photo_portrait")
@@ -178,9 +181,11 @@ func _run() -> void:
 	app.photo_menu._finish_depth_drag()
 	var warm_requests := host.requests.size()
 	app._on_photo_action("photo_return")
-	check(not photo.portrait_requested and is_equal_approx(photo.screen_curve,old_curve) and photo.flat_pose.is_equal_approx(old_pose), "Back restores the prior 3D photo shape and placement")
+	var relocation: Transform3D = app.xr_origin.global_transform * old_rig.affine_inverse()
+	var restored: Transform3D = photo.global_transform * photo.flat_pose
+	check(not photo.portrait_requested and is_equal_approx(photo.screen_curve,old_curve) and restored.is_equal_approx(relocation * old_pose), "Back restores the prior 3D photo shape and placement relative to the viewer")
 	photo.gallery._process(0.01)
-	for index in poses: check(photo.gallery.cards[index].pose.is_equal_approx(poses[index]), "Surrounding photographs retain their exact original slots")
+	for index in poses: check(photo.gallery.cards[index].pose.is_equal_approx(relocation * poses[index]), "Surrounding photographs retain their exact original slots relative to the viewer")
 	check(photo.set_portrait(true) and photo.portrait_enabled and host.requests.size() == warm_requests, "Reopening the same portrait reuses its mask without another inference")
 	check(photo.set_depth_strength(0) and photo.depth_requested and photo.portrait_requested, "Zero strength keeps the cutout active with no disparity")
 	var zero := depth_data.duplicate(); zero.strength = 0.0

@@ -12,6 +12,11 @@ class UsbClaimPolicyTest {
         assertEquals(UsbClaimPolicy.BUSY_MOUNTED, UsbClaimPolicy.busyMessage(true, "Oculus", "oculus"))
         assertEquals(UsbClaimPolicy.BUSY_MOUNTED, UsbClaimPolicy.busyMessage(true, null, null))
     }
+    @Test fun aMissingDriveIsNotCalledAReconnectedOne() {
+        fun reason(drives: Int) = PlaybackFailure.from(java.io.IOException(UsbClaimPolicy.unmatched(drives)), "resolving").reason
+        assertEquals("usb_absent", reason(0))
+        assertEquals("usb_reopen", reason(1))
+    }
     @Test fun aReaderToldToStopDoesNotConnectTheDiskAgain() {
         assertTrue(UsbClaimPolicy.mayReconnect(false))
         assertFalse(UsbClaimPolicy.mayReconnect(true))

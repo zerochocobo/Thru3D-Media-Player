@@ -47,7 +47,7 @@ func _glb(name: String, materials: Array, pictures: Array = [], options: Diction
 	var nodes := []
 	for index in materials.size():
 		meshes.append({"primitives": [{"attributes": attributes, "indices": 4, "material": index}]})
-		nodes.append({"mesh": index, "translation": [index * 1.5, 0, 0], "name": "Part%d" % index})
+		nodes.append({"mesh": index, "translation": [index * float(options.get("spacing", 1.5)), 0, 0], "name": "Part%d" % index})
 	var file := {"asset": {"version": "2.0"}, "buffers": [{"byteLength": data.size()}], "bufferViews": views, "accessors": accessors,
 		"materials": materials, "meshes": meshes, "nodes": nodes, "scene": 0, "scenes": [{"nodes": range(nodes.size())}]}
 	if not images.is_empty(): file.merge({"images": images, "textures": range(images.size()).map(func(source: int) -> Dictionary: return {"source": source})})
@@ -118,6 +118,10 @@ func _run() -> void:
 	_check(plain[2].shader.code.contains("coated") and not plain[0].shader.code.contains("coated"), "Clear coat is drawn where the file has it")
 	_check(plain[3].shader.code.contains("ALPHA =") and plain[4].shader.code.contains("ALPHA =") and not plain[0].shader.code.contains("ALPHA ="), "Glass is seen through, by alpha or by transmission")
 	_check(_kind(plain[5]) == Surface.UNLIT and _kind(plain[0]) == Surface.LIT, "Unlit surfaces stay unlit")
+
+	var walls := _open("coplanar", [{"name":"wall"}, {"name":"finish"}, {"name":"glass", "alphaMode":"BLEND"}], [], {"spacing":0.0})
+	_check(walls[0].get_shader_parameter("depth_layer") != walls[1].get_shader_parameter("depth_layer"), "Overlapping solid finishes have distinct depths")
+	_check(not walls[2].shader.code.contains("depth_layer") and not plain[0].shader.code.contains("depth_layer"), "Glass and separate surfaces keep their own depth")
 
 	# The older colour, specular and gloss, with and without its pictures.
 	var gloss := func(diffuse: Array, specular: Array, sharp: float, pictures := {}) -> Dictionary:

@@ -22,6 +22,8 @@ func draw(panel: Node, session: Node) -> void:
 		return
 	var title := str({"guide":"Setup guide","manual":"Enter IP","pin":"Pair PC","confirm":"Pair PC","forget":"Forget this PC"}.get(pc.state,"Connect to PC"))
 	var heading := str(pc.data.get("name","")).left(22) if pc.state=="apps" else I18n.t(title)
+	if pc.ps5:
+		heading = I18n.t("Pair PS5" if pc.state == "manual" else "PS5 Streaming")
 	if base:
 		menu._button(menu.BACK, "", Vector2(-.52,.46), Vector2(.09,.07), true, "back")
 		var label: Label3D = menu._label(heading, Vector3(.13,.46,.004), 24)
@@ -31,6 +33,9 @@ func draw(panel: Node, session: Node) -> void:
 		_glyph(1,"back",Vector2(-.655,.414),.084,true,I18n.t("Back"))
 		_caption(heading,Vector2(-.568,.414),28)
 		_glyph(menu.CLOSE,"close",Vector2(.655,.414),.084,true,I18n.t("Close"))
+	if pc.ps5 and pc.epoch >= 0 and pc.state != "checking":
+		_console()
+		return
 	match pc.state:
 		"list","scanning","apps": _catalog(pc.state=="apps")
 		"quit_apps": _quit_confirmation()
@@ -72,6 +77,125 @@ func draw(panel: Node, session: Node) -> void:
 			Art.draw(menu,"link",center+Vector2(0,.07),.86)
 			var status := "Connecting…" if pc._closing.is_empty() else "Disconnecting…"
 			_line(I18n.t("Ending stream…" if pc._closing=="quit" else status),-.16)
+
+func _ps_device(ip: String) -> void:
+	menu._icon("gamepad", Vector3(center.x-.53,.324,.006),.072,menu.ACCENT)
+	_caption("PS5    " + ip, Vector2(-.463,.324),22)
+	_row(400,"Enter IP",.425,.324,.28)
+
+func _ps_number_pad(x: float, top: float, address: bool) -> void:
+	for i in 12:
+		if i == 9 and not address: continue
+		var key := "123456789.0⌫"[i]
+		_button(416+i,key,Vector2(x+(i%3-1)*.18,top-(i/3)*.116),Vector2(.16,.096))
+		menu.set_label_size(menu._buttons.back().node.get_child(0),25)
+
+func _ps_link() -> void:
+	var ip := str(pc.ps_fields[0])
+	var account := str(pc.ps_fields[1])
+	if pc.ps_focus == 0:
+		_line(I18n.t("PS5 IP address"),.354,true)
+		_button(400,ip if ip else "192.168.1.…",Vector2(-.108,.223),Vector2(.61,.097))
+		_row(405,"Paste",.315,.223,.192)
+		_ps_number_pad(0,.083,true)
+		_row(404,"Clear",-.274,-.395,.244,false,not ip.is_empty())
+		_row(437,"Continue",.145,-.395,.502,ip.is_valid_ip_address(),ip.is_valid_ip_address())
+		return
+	if pc.ps_focus == 1 and pc.ps_manual_id:
+		_line(I18n.t("PSN account ID")+"   ·   Base64",.36,true)
+		_button(401,account if account else "…",Vector2(-.203,.22),Vector2(.77,.096))
+		_row(405,"Paste",.295,.22,.193)
+		_row(404,"Clear",.502,.22,.179,false,not account.is_empty())
+		for i in pc.PS_KEYS.length():
+			var key: String = pc.PS_KEYS[i]
+			_button(450+i,key.to_upper() if pc.ps_upper else key,Vector2(-.54+(i%10)*.12,.082-(i/10)*.111),Vector2(.106,.095))
+		_row(435,"Aa",-.473,-.39,.226,pc.ps_upper)
+		_row(436,"⌫",-.22,-.39,.23,false,not account.is_empty())
+		_row(437,"Continue",.302,-.39,.58,pc.ps_account_valid(),pc.ps_account_valid())
+		return
+	if pc.ps_focus == 1:
+		_ps_device(ip)
+		_line(I18n.t("Use the same account as on your PS5."),.148,true)
+		_button(434,I18n.t("Sign in to PSN"),Vector2(0,-.01),Vector2(.66,.122),true,true)
+		_row(401,"Enter account ID",0,-.16,.66)
+		if not account.is_empty():
+			_button(437,I18n.t("Continue")+"   ·   "+account,Vector2(0,-.30),Vector2(.72,.087),pc.ps_account_valid())
+		return
+	menu._icon("gamepad",Vector3(center.x-.502,.292,.006),.093,menu.ACCENT)
+	_caption("PS5",Vector2(-.425,.292),26)
+	_button(400,ip,Vector2(-.317,.169),Vector2(.5,.094))
+	_caption(I18n.t("PSN account ID"),Vector2(-.563,.024),21,true)
+	_button(401,account,Vector2(-.317,-.077),Vector2(.5,.094))
+	_caption(I18n.t("Where is the code?"),Vector2(-.563,-.225),21)
+	var hint := _caption(I18n.t("PS5 → Settings → System → Remote Play → Link Device"),Vector2(-.563,-.323),19,true)
+	hint.width = .5 / hint.pixel_size
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var digits := str(pc.ps_fields[2]).rpad(8,"–")
+	menu._label(I18n.t("8-digit code"),Vector3(center.x+.319,.342,.006),22)
+	_button(402,digits.left(4)+"   "+digits.right(4),Vector2(.319,.212),Vector2(.52,.128))
+	var code: Label3D = menu._buttons.back().node.get_child(0)
+	code.font = menu.ui_bold_font()
+	menu.set_label_size(code,32)
+	_ps_number_pad(.319,.057,false)
+	_row(405,"Paste",.139,-.291,.16)
+	_button(406,I18n.t("Pair"),Vector2(.319,-.414),Vector2(.52,.092),pc.ps_ready(),pc.ps_ready())
+
+func _ps_start() -> void:
+	menu._icon("gamepad",Vector3(center.x-.53,.321,.006),.072,menu.ACCENT)
+	_caption("PS5    " + str(pc.endpoint.ip),Vector2(-.464,.321),23)
+	_row(408,"Remove pairing",-.379,-.389,.371)
+	_caption(I18n.t("Resolution"),Vector2(-.565,.157),20,true)
+	_row(410,"1080p · 60 fps",.01,.157,.36,pc.profile==0)
+	_row(411,"720p · 60 fps",.397,.157,.36,pc.profile==1)
+	_caption(I18n.t("Video mode"),Vector2(-.565,.033),20,true)
+	_row(412,"Prefer quality",.01,.033,.36,pc.ps_hevc)
+	_row(433,"Prefer compatibility",.397,.033,.36,not pc.ps_hevc)
+	_caption(I18n.t("Bitrate"),Vector2(-.565,-.091),20,true)
+	_button(413,"−",Vector2(-.092,-.091),Vector2(.157,.086),pc.ps_rate>5)
+	menu._label("%d Mbps" % pc.ps_rate,Vector3(center.x+.20,-.091,.006),22)
+	_button(414,"+",Vector2(.498,-.091),Vector2(.157,.086),pc.ps_rate<50)
+	_caption(I18n.t("Login PIN"),Vector2(-.565,-.215),20,true)
+	_button(428,pc.ps_login if pc.ps_login else I18n.t("Optional"),Vector2(.204,-.215),Vector2(.746,.086))
+	_button(407,I18n.t("Start streaming"),Vector2(.204,-.389),Vector2(.746,.115),true,true)
+
+func _console() -> void:
+	match pc.state:
+		"list","scanning":
+			_glyph(415,"refresh",Vector2(.53,.45),.082,pc.state != "scanning",I18n.t("Refresh"))
+			var hosts: Array = pc.data.get("hosts",[])
+			if hosts.is_empty():
+				_line(I18n.t("Searching…" if pc.state == "scanning" else "Enable Remote Play on PS5"),.13,true)
+			for i in mini(4,hosts.size()-pc.offset):
+				var host: Dictionary = hosts[pc.offset+i]
+				var y := .255-.141*i
+				_button(100+pc.offset+i,"",Vector2(0,y),Vector2(1.14,.122))
+				var card: Dictionary = menu._buttons.back()
+				menu._icon("gamepad",Vector3(-.488,0,.006),.077,menu.ACCENT,card.node)
+				_caption("PS5",Vector2(-.402,.023),22,false,card.node)
+				_caption(str(host.ip),Vector2(-.402,-.025),18,true,card.node)
+				_caption(I18n.t("Connect" if host.paired else "Pair"),Vector2(.206,0),21,false,card.node)
+				menu._icon("next",Vector3(.497,0,.006),.04,menu.ACCENT,card.node)
+			if hosts.size() > 4:
+				_glyph(5,"previous",Vector2(-.46,-.34),.08,pc.offset>0)
+				_glyph(6,"next",Vector2(.46,-.34),.08,pc.offset+4<hosts.size())
+			_row(403,"Enter IP",0,-.34,.5,hosts.is_empty())
+		"manual": _ps_link()
+		"confirm": _ps_start()
+		"pin":
+			_line(I18n.t("Login PIN"),.356,true)
+			_line(str(pc.ps_login).rpad(4,"–"),.236,true)
+			_ps_number_pad(0,.093,false)
+			_row(429,"Done",0,-.39,.52,true,pc.ps_login.length() in [0,4])
+		"forget":
+			_line(I18n.t("Remove PS5 pairing?"),.27,true)
+			_line("PS5   ·   " + str(pc.endpoint.ip),.145)
+			_line(I18n.t("This headset will need to pair again to connect."),-.015)
+			_row(432,"Cancel",-.28,-.26,.47,true)
+			_row(409,"Remove pairing",.28,-.26,.47)
+		"error":
+			var reason := str(pc.data.get("error",""))
+			_line(I18n.t("Check the account ID and 8-digit link code" if reason in ["account","pair"] else "Check the IP address" if reason=="address" else "PS5 connection failed"),.04,true)
+			_row(415,"Retry",0,-.25,.48,true)
 
 func _quit_confirmation() -> void:
 	_line(I18n.t("End stream on PC?"),.186,true)

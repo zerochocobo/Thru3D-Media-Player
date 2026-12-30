@@ -33,6 +33,9 @@ internal object UsbClaimPolicy {
     const val BUSY_EJECT = "USB device is in use; eject it in system settings, then retry"
     /** A URI from an earlier session whose volume is not on any disk this app can open now. */
     const val RECONNECT = "USB drive changed; open it again from Local files"
+    /** The same while the headset lists no USB drive whatever. */
+    const val ABSENT = "No USB drive detected"
+    fun unmatched(drives: Int) = if (drives == 0) ABSENT else RECONNECT
     /** Whether failed work may bring the disk back. A reader that was told to stop fails like a lost disk, but the
      *  connection is fine and others read on it; connecting again on its thread would only end it for them. */
     fun mayReconnect(stopped: Boolean) = !stopped && !Thread.currentThread().isInterrupted
@@ -196,9 +199,10 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "relocated old session uri")
             return moved
         }
-        if(PlaybackPrivacy.diagnostics) android.util.Log.w("ThruUsb", "relocate failed present=${synchronized(this) { sessions.size }} denied=${denied!=null}")
+        val drives=synchronized(this) { sessions.size }
+        if(PlaybackPrivacy.diagnostics) android.util.Log.w("ThruUsb", "relocate failed present=$drives denied=${denied!=null}")
         denied?.let { throw AccessNeeded(it) }
-        throw IOException(UsbClaimPolicy.RECONNECT)
+        throw IOException(UsbClaimPolicy.unmatched(drives))
     }
     private fun busySystemStorage(): Boolean = host()?.getSystemService(StorageManager::class.java)?.storageVolumes?.any {
         it.isRemovable && it.state !in listOf("unmounted","unmountable","removed","bad_removal")

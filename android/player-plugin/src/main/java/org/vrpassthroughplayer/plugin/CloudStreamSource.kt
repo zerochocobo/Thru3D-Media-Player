@@ -363,6 +363,7 @@ internal class CloudStreamSource(
                 .put("step", request.getHeaderField("X-Thru3D-Read-Step").orEmpty().takeIf { it in readSteps }.orEmpty())
                 .put("error", request.getHeaderField("X-Thru3D-Read-Error").orEmpty().takeIf { it in readErrors }.orEmpty())
                 .put("provider_code", request.getHeaderField("X-Thru3D-Provider-Code").orEmpty().takeIf { it.matches(providerCode) }.orEmpty())
+                .put("provider_message", providerMessage(request.getHeaderField("X-Thru3D-Provider-Message")))
                 .put("refusal", request.getHeaderField("X-Thru3D-Refusal").orEmpty().takeIf { it.matches(refusalCode) }.orEmpty())
                 .put("link_shape", request.getHeaderField("X-Thru3D-Link-Shape").orEmpty().takeIf { it.matches(linkShape) }.orEmpty())
                 .put("elapsed_ms", (System.nanoTime() - started) / 1_000_000).put("attempts", attempts)
@@ -387,7 +388,7 @@ internal class CloudStreamSource(
         const val READ_TIMEOUT_MS = 20000
         const val RETRY_READ_TIMEOUT_MS = 8000
         const val BUSY_STEP_MS = 250L
-        /** FASBJZCM: 115 counted the films just left for ten-odd seconds more; the user's own second try worked.
+        /** 115 counted the films just left for ten-odd seconds more; the user's own second try worked.
          * Below the 30 s a player or disc preflight waits on the loopback, less a few requests. */
         const val OPENING_BUSY_MS = 20_000L
         /** How long to wait before asking a drive again whose connections are all taken; 0 to give up. Six growing
@@ -412,15 +413,18 @@ internal class CloudStreamSource(
                 put("other_reads", active.toInt()); put("since_read_ms", idle.toLong())
             }
         }
-        /** YMBRFRTU: 115 answered the request for a download address with a refusal; "the media server returned an error" hid whose. */
+        /** 115 answered the request for a download address with a refusal; "the media server returned an error" hid whose. */
         fun refusedLink(step: String?, error: String?, code: String?): String? = when {
-            // FZK358S4: 115 answered normally and left the address out, three films in a row after ten that played.
+            // 115 answered normally and left the address out, three films in a row after ten that played.
             step == "link" && error == "no_url" -> "cloud_no_address"
             step != "link" || error != "provider" || code == null || !code.matches(providerCode) -> null
             code in CloudDiagnostics.signInCodes -> "login_required"
             else -> "cloud_refused"
         }
-        /** The number a provider refused a download address with; never its message. */
+        /** The provider's own sentence about a refusal; the core lets only plain words through (providerWords). */
+        fun providerMessage(header: String?): String = runCatching { java.net.URLDecoder.decode(header.orEmpty(), "UTF-8") }.getOrDefault("")
+            .takeIf { text -> text.codePointCount(0, text.length) in 1..80 && text.none { it.isISOControl() || it in "/\\<>{}@" } }.orEmpty()
+        /** The number a provider refused a download address with. */
         val providerCode = Regex("-?[0-9]{1,12}")
         /** What an answer without a download address did hold: a count and yes or no, never a value of it. */
         val linkShape = Regex("entries=[0-9]{1,4}(?: [a-z]{2,6}=[a-z]{2,6}){1,6}")

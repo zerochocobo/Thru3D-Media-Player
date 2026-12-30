@@ -49,6 +49,34 @@ class DiscVolumeCheckTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun namesWhatAnIsoWithoutADiscHolds() {
+        val none = arrayOf<String?>(null, null, null, null, null)
+        fun contents(head: ByteArray, volume: ByteArray = image(*none).copyOfRange(32768, 32768 + 10240), status: Int = 206) =
+            DiscVolumeCheck.contents(DiscVolumeCheck.Read(head.copyOf(2048), status), DiscVolumeCheck.Read(volume, status))
+        val other = ByteArray(2048) { (it * 7 + 3).toByte() }
+        val mkv = byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte())
+        // Neither zeros nor an archive nor a film, and not one volume marker.
+        assertEquals(DiscVolumeCheck.Contents.NOT_A_DISC, contents(other, ByteArray(10240) { 9 }))
+        assertEquals(DiscVolumeCheck.Contents.NOT_A_DISC, contents("Rar!".toByteArray(), ByteArray(10240) { 9 }))
+        assertEquals(DiscVolumeCheck.Contents.FILM, contents(mkv, ByteArray(10240) { 9 }))
+        assertEquals(DiscVolumeCheck.Contents.FILM, contents(ByteArray(4) + "ftypisom".toByteArray(), ByteArray(10240) { 9 }))
+        assertEquals(DiscVolumeCheck.Contents.BLANK, contents(ByteArray(0)))
+        // A disc's own marker, a short file or a read that failed: the failure stays what it was.
+        for (id in listOf("CD001", "BEA01", "NSR02", "NSR03"))
+            assertEquals(id, DiscVolumeCheck.Contents.UNKNOWN, contents(mkv, image(null, id, null, null, null).copyOfRange(32768, 32768 + 10240)))
+        assertEquals(DiscVolumeCheck.Contents.UNKNOWN, contents(other, ByteArray(4096) { 9 }))
+        assertEquals(DiscVolumeCheck.Contents.UNKNOWN, contents(mkv, ByteArray(10240) { 9 }, 403))
+        assertEquals(DiscVolumeCheck.Contents.UNKNOWN,
+            DiscVolumeCheck.contents(DiscVolumeCheck.Read(ByteArray(0), error = "SocketTimeoutException"), DiscVolumeCheck.Read(ByteArray(10240) { 9 }, 206)))
+        val dir = kotlin.io.path.createTempDirectory("disc-none").toFile()
+        try {
+            val film = File(dir, "film.iso").apply { writeBytes(mkv + ByteArray(50_000) { 5 }) }
+            val (line, contents) = DiscVolumeCheck.examine(film.path)
+            assertEquals(DiscVolumeCheck.Contents.FILM, contents); assertEquals(line, DiscVolumeCheck.inspect(film.path))
+            assertEquals(DiscVolumeCheck.Contents.UNKNOWN, DiscVolumeCheck.examine(File(dir, "gone.iso").path).second)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun loopbackRangeReadsAndHidesTheAddress() {
         val body = image("BEA01", "NSR02", "TEA01", null, null)
         // Correct 206 ranges but the volume sectors zeroed: the cloud-reader case.

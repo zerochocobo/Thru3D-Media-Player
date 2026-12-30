@@ -127,9 +127,14 @@ func run() -> void:
 			app._on_setting_changed("matte_model","fast")
 			check(await wait_until(func(): return v.alpha_ready() and v.vision.worker.mode=="rvm" and v.vision.worker.backend=="CPU"),"Standard RVM on CPU")
 			var size_before: String = app._alpha_profile()
-			app._on_setting_changed("matte_model","p512")
-			check(await wait_until(func(): return v.alpha_ready() and v.vision.worker.mode=="p512"),"Dedicated P512 video")
-			check(v.vision.matte_size==512 and app._alpha_profile()==size_before,"Fixed size preserves preference")
+			for side in [512,640,768]:
+				var model := "p%d" % side
+				app._on_setting_changed("matte_model",model)
+				check(await wait_until(func(): return v.alpha_ready() and v.vision.worker.mode==model),"Dedicated "+model+" video")
+				check(v.vision.matte_size==side and app._alpha_profile()==size_before,"Fixed size preserves preference")
+				check(app._library_settings().alpha_profile=="%dx%d" % [side,side],"Settings show the active size")
+			app._on_setting_changed("alpha_profile",size_before)
+			check(v.vision.matte_model=="matte","Changing the size exits the fixed model")
 			app._on_setting_changed("matte_model","lite")
 			app._on_setting_changed("matte_backend","gpu")
 			check(await wait_until(func(): return v.alpha_ready() and v.vision.worker.mode=="matte"),"Switch back to lightweight")

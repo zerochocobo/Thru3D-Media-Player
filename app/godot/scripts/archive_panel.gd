@@ -98,6 +98,9 @@ func open(row: Dictionary, as_mobi := false) -> void:
 			var value: Variant = menu.cloud_search.get(key)
 			parent_context.search[key] = value.duplicate(true) if value is Array or value is Dictionary else value
 	target = row.duplicate(true); entries.clear()
+	# Server cards display a title without the extension. The archive bridge checks the full filename.
+	if target.get("kind") == "book" and target.get("scene") is Dictionary:
+		target.title = str(target.scene.get("basename", target.title))
 	var location := preload("res://scripts/media_location.gd").capture(menu, target)
 	origin_location = location.get("parent", {}).duplicate(true) if location.get("type") == "archive" else location
 	if location.get("type") == "archive": target.title = str(location.source_title)
@@ -194,7 +197,11 @@ func finish_open() -> void:
 		if menu.collections.store: menu.collections.store.refresh_container_identity(str(target.get("uri", "")), target.source_file)
 	ready_data = {"cover_jpg":ready_data.cover_jpg} if ready_data.has("cover_jpg") else {}
 	password = ""; passwords.clear(); opened = false; history = false
-	_browsing = true; suspended = false; browser_section = menu.section; directory = ""; remembered_filter = menu.media_filter
+	_browsing = true; suspended = false; browser_section = menu.section; directory = ""
+	# A comic is a book on the shelf, but its pages are pictures. Back restores the shelf filter.
+	if menu.media_filter == menu.BOOK_FILTER and target.get("kind") == "book" and not pdf:
+		menu.media_filter = 0
+	remembered_filter = menu.media_filter
 	if menu.restore_directory_position:
 		var route: Dictionary = menu.browse_memory.lookup(route_scope(), network())
 		var saved := str(route.get("archive_directory", ""))

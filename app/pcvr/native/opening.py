@@ -55,6 +55,8 @@ def apply(src, patch):
         told["status"] = remote->status();
         told["fault"] = remote->fault();
         told["refusal"] = remote->refusal();
+        told["saying"] = remote->saying();
+        told["cut"] = remote->cut();
     }
     if (video_stream) {
         told["codec"] = avcodec_get_name(video_stream->codecpar->codec_id);

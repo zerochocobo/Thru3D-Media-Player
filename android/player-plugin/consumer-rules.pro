@@ -21,6 +21,7 @@
 -keep class org.vrpassthroughplayer.plugin.AirplayNative { *; }
 -keep class org.vrpassthroughplayer.plugin.WebBrowserDepthBridge { *; }
 -keep class org.vrpassthroughplayer.plugin.PcNative { *; }
+-keep class org.vrpassthroughplayer.plugin.Ps5Native { *; }
 -keep class org.vrpassthroughplayer.plugin.PcHost { *; }
 -keep class org.vrpassthroughplayer.plugin.PcSurface { *; }
 -keep class org.vrpassthroughplayer.plugin.WebBrowserTextureBridge { public static *; }

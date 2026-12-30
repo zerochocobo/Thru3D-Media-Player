@@ -80,6 +80,9 @@ var render_cache := preload("res://scripts/photo_render_cache.gd").new(self)
 var _background_work_suspended := false
 var cache_each := 1
 var _prefetch_portrait_request := 0
+# Neighbour source IDs survive model changes. Keep per-job tokens separate from
+# those IDs and the small positive foreground epochs used by the same worker.
+var _prefetch_portrait_token := 0x40000000
 var _promoted_depth_request := 0
 var _incoming_depth_result := {}
 var _navigation_direction := 1
@@ -2060,9 +2063,10 @@ func _prepare_cached_portrait(entry: Dictionary) -> bool:
 	var bytes: int = render_cache.total_memory()
 	if not resource_budget.can_start(int(cost.peak), reserve) or bytes + reserve > resource_budget.resident_limit(bytes): return false
 	_prefetch_portrait_request = int(entry.id)
+	_prefetch_portrait_token += 1
 	var rotation := _stereo_rotation(_depth_index(int(entry.id)))
-	var accepted: bool = platform.prepare_preloaded_photo_portrait_rotated(int(entry.id), int(entry.id), depth_strength, rotation) \
-		if Methods.supports(platform, "prepare_preloaded_photo_portrait_rotated") else rotation == 0 and platform.prepare_preloaded_photo_portrait(int(entry.id), int(entry.id), depth_strength)
+	var accepted: bool = platform.prepare_preloaded_photo_portrait_rotated(int(entry.id), _prefetch_portrait_token, depth_strength, rotation) \
+		if Methods.supports(platform, "prepare_preloaded_photo_portrait_rotated") else rotation == 0 and platform.prepare_preloaded_photo_portrait(int(entry.id), _prefetch_portrait_token, depth_strength)
 	if not accepted:
 		_prefetch_portrait_request = 0; resource_budget.defer_work()
 	return true
@@ -2070,7 +2074,7 @@ func _prepare_cached_portrait(entry: Dictionary) -> bool:
 func _on_prefetch_portrait(id: int, payload: String) -> void:
 	if id <= 0 or id != _prefetch_portrait_request: return
 	var result: Variant = JSON.parse_string(payload)
-	if not result is Dictionary or int(result.get("token", -1)) != id: return
+	if not result is Dictionary or int(result.get("token", -1)) != _prefetch_portrait_token: return
 	if result.get("state") != "ready":
 		_prefetch_portrait_request = 0
 		if result.get("deferred", false): resource_budget.defer_work()
@@ -2078,7 +2082,7 @@ func _on_prefetch_portrait(id: int, payload: String) -> void:
 			for entry in _prefetched.values():
 				if int(entry.id) == id: entry["portrait_failed"] = true
 		return
-	_portrait_next = {"id":id, "token":id, "payload":result, "background":true}
+	_portrait_next = {"id":id, "token":_prefetch_portrait_token, "payload":result, "background":true}
 
 func _valid_cached_depth(data: Dictionary, at: int = -1) -> bool:
 	return data.has("image") and (not Methods.supports(platform, "prepare_photo_3d") or \
@@ -3836,6 +3840,29 @@ func _invalidate_portrait_mask() -> void:
 	if Methods.supports(platform,"cancel_photo_portrait"): platform.cancel_photo_portrait(_portrait_epoch)
 	_portrait_epoch += 1; _portrait_next = {}; _portrait_pending_depth = {}; _portrait_sent_epoch = -1
 
+## The colour pair and its depth remain valid when only segmentation changes.
+func reload_portrait_model() -> void:
+	_cancel_portrait_prefetch()
+	render_cache.cancel()
+	for entry in _prefetched.values():
+		entry.erase("portrait_failed")
+		entry.get("depth_data", {}).erase("portrait_data")
+	var pending := _portrait_pending_depth
+	_invalidate_portrait_mask()
+	_portrait_pending_depth = pending
+	_portrait_pending_depth.erase("portrait_data")
+	_display_depth_data.erase("portrait_data")
+	_portrait_texture = null
+	_portrait_mask = PackedByteArray()
+	_portrait_strength = -1.0
+	_portrait_serial += 1
+	if not portrait_requested: return
+	portrait_enabled = false
+	portrait_error = ""
+	_request_portrait_mask()
+	_apply_geometry()
+	changed.emit()
+
 func _maybe_start_portrait() -> void:
 	if not _portrait_auto_due or not auto_portrait or not error.is_empty() or not depth_error.is_empty(): return
 	if can_portrait(): set_portrait(true, true)
@@ -3970,7 +3997,7 @@ func _process_portrait() -> void:
 		var id := int(_portrait_job.id)
 		if not data.is_empty(): data["source_id"] = id
 		if _portrait_job.get("background", false):
-			if id == _prefetch_portrait_request:
+			if id == _prefetch_portrait_request and int(_portrait_job.token) == _prefetch_portrait_token:
 				_prefetch_portrait_request = 0
 				for entry in _prefetched.values():
 					if int(entry.id) != id: continue

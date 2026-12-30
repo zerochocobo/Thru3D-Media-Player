@@ -18,7 +18,7 @@ ENV = ROOT / "tools/environment"
 OUT = ROOT / "build/pcvr/cloud"
 REV = "2bdf16d5967d0a403f67d809efd5a418b8f5bd30"
 PIN = "7276424f72a2a5b78ec754a9559bdee25d4e32610b2d9321f17496e31768bad7"
-PATCHES = [ENV / ("openlist-" + name + ".patch") for name in ("request-context", "copy")]
+PATCHES = [ENV / ("openlist-" + name + ".patch") for name in ("request-context", "copy", "first-parts")]
 ZIP = ENV / "Set-OpenListZipCompatibility.ps1"
 
 

@@ -124,7 +124,7 @@ func _footer_row_y(y: float) -> float:
 ## film it stays the ordinary one: it is a list beside the picture, not the page being looked at.
 func _wide() -> bool:
 	return _normal_library() and not playback_expanded and (archives.browsing or not (account_panel.active() or not _editor.is_empty() \
-		or (section == Section.TOOLBOX and translation_settings.opened)))
+		or (section == Section.TOOLBOX and translation_settings.opened) or danmaku_form.shown()))
 ## The wide board is captured at the density of the classic page's two (menu_composition.gd).
 func wants_wide_layer() -> bool: return ui_prefs.modern()
 func _spread() -> float: return Chrome.WIDE if _wide() else 0.0

@@ -98,7 +98,7 @@ internal class WindowsLibrary : Closeable {
             if (running.stamp == wanted && running.failed) throw MediaServerFailure("Library update failed")
         }
         // Read after the index was built: it holds at least as much.
-        if (stamp >= wanted && usable && (covered ?: chosen) == chosen) return JSONObject().put("ready", true)
+        if (index!!.data.version == LocalLibraryData.VERSION && stamp >= wanted && usable && (covered ?: chosen) == chosen) return JSONObject().put("ready", true)
         running?.cancelled = true
         val next = Job(roots, chosen, wanted)
         next.thread = Thread({ scan(next) }, "LocalLibraryScan").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
@@ -200,14 +200,15 @@ internal class WindowsLibrary : Closeable {
         if (made.isFile) return JSONObject().put("path", made.path)
         when (item?.kind) {
             "audio" -> LocalLibraryArt.folderCover(File(path).parentFile)?.let { return JSONObject().put("path", it.path) }
-            "book" -> {
+            // Comics may be RAR files, which are not read here: the player asks its own reader for the front page.
+            "book" -> if (!LocalLibraryFiles.comic(path)) {
                 val picture = if (path.endsWith(".epub", true)) runCatching { LocalLibraryArt.epub(File(path)) }.getOrNull() else null
                 return JSONObject().put("image", Base64.getEncoder().encodeToString(picture ?: throw MediaServerFailure("Cover unavailable")))
             }
             "image", null -> Unit
             else -> throw MediaServerFailure("Cover unavailable")
         }
-        return JSONObject().put("frame", JSONObject().put("id", id).put("name", name).put("path", path).put("kind", if (item?.kind == "image") "image" else "video"))
+        return JSONObject().put("frame", JSONObject().put("id", id).put("name", name).put("path", path).put("kind", when (item?.kind) { "image" -> "image"; "book" -> "comic"; else -> "video" }))
     }
 
     override fun close() { synchronized(lock) { job?.cancelled = true } }

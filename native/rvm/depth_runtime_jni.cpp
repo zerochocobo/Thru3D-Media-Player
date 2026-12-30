@@ -65,6 +65,9 @@ std::vector<char> read_model(const std::string& path) {
     return data;
 }
 
+// How the own model's maps are held from frame to frame (DepthStabilizer::set_grow). Off unless a test build asks for it.
+std::atomic<bool> grow_wanted{false};
+
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -191,11 +194,12 @@ struct Depth final {
     std::mutex operation;
     std::mutex post; // Stabilizer state: CPU stage, may overlap the next inference.
     std::atomic<bool> closed{false};
+    int grow_forced = -1; // the debug property: -1 not set
     bool photo = false;
     bool vit = false; // DA2 photo graph; the fast photo graph is ZipDepth
     int mode = 0;
     int cpu = 0; // threads of a CPU session (cpu_threads); 0: the GPU
-    bool own = false; // the project's own video model, for the diagnostics
+    bool own = false; // Thru3D video model
 
     Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false, int threads = 0)
         : photo(for_photo), vit(for_vit) {
@@ -331,6 +335,12 @@ struct Depth final {
             char value[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.stab_speed", value) > 0 && std::strtof(value, nullptr) > 0) speed = std::strtof(value, nullptr);
             stabilizer->set_speed(speed);
+            char detail[PROP_VALUE_MAX] = {};
+            const bool disabled = __system_property_get("debug.vrpp.depth.detail_hold", detail) > 0 && detail[0] == '0';
+            stabilizer->set_detail_hold(own && !disabled);
+            // A/B: adb shell setprop debug.vrpp.depth.grow 1 | 0 decides in place of the setting (set_depth_steady, test builds).
+            char grow[PROP_VALUE_MAX] = {};
+            if (__system_property_get("debug.vrpp.depth.grow", grow) > 0) grow_forced = grow[0] == '1' ? 1 : 0;
             // A/B of the scene lock (on by default): adb shell setprop debug.vrpp.depth.still_hold 0 restores the
             // frame-to-frame filter; another value is the hold rate (see set_still_hold).
             char hold[PROP_VALUE_MAX] = {};
@@ -341,6 +351,7 @@ struct Depth final {
             if (__system_property_get("debug.vrpp.depth.carry_gate", carry) > 0) stabilizer->set_carry_full(std::strtof(carry, nullptr));
         }
         stabilizer->set_content(cx, cy, cw, ch);
+        stabilizer->set_grow(own && (grow_forced < 0 ? grow_wanted.load(std::memory_order_relaxed) : grow_forced == 1));
         if (reset) stabilizer->reset();
         const auto inferred = std::chrono::steady_clock::now();
         stabilizer->process(raw, rgb, frame_step, near);
@@ -395,10 +406,16 @@ std::string stabilize_stages(const Depth& depth) {
     std::ostringstream json;
     json << "\"scene_ms\":" << timing.scene_ms << ",\"band_ms\":" << timing.band_ms
          << ",\"box_ms\":" << timing.box_ms << ",\"motion_ms\":" << timing.motion_ms
-         << ",\"blend_ms\":" << timing.blend_ms << ",\"dilation_ms\":" << timing.dilation_ms;
+         << ",\"blend_ms\":" << timing.blend_ms << ",\"dilation_ms\":" << timing.dilation_ms
+         << ",\"detail_ms\":" << timing.detail_ms << ",\"growth_ms\":" << timing.growth_ms;
     return json.str();
 }
 } // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_growMaps(JNIEnv*, jclass, jboolean enabled) {
+    grow_wanted.store(enabled == JNI_TRUE, std::memory_order_relaxed);
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_cachePathAsset(JNIEnv* env, jclass, jobject assets, jstring directory, jstring modelAsset) {

@@ -161,7 +161,7 @@ func _scene_notices(menu: Node) -> void:
 		var scene: String = item[0]
 		state.choice = scene
 		state.selected = scene
-		var fixed := scene in ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]
+		var fixed := scene in ["cinema", "private_beach", "magic_cottage", "christmas_cabin", "galaxy_concert"]
 		var cinema := scene in ["cinema", "private_beach"]
 		menu.refresh()
 		for target in ui.SCOPE.size():

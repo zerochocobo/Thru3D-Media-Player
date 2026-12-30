@@ -60,11 +60,12 @@ internal object NetworkLink {
         // -127 is Android's "no reading".
         if (info.rssi in -126..0) result.put("rssi_dbm", info.rssi)
         if (Build.VERSION.SDK_INT >= 30) standard(info.wifiStandard).takeIf { it.isNotEmpty() }?.let { result.put("standard", it) }
+        result.put("wifi_lock", MediaRadio.state())
         return result
     }
 
     internal fun row(link: JSONObject): String =
-        listOf("transport", "band", "frequency_mhz", "standard", "tx_mbps", "rx_mbps", "rssi_dbm")
+        listOf("transport", "band", "frequency_mhz", "standard", "tx_mbps", "rx_mbps", "rssi_dbm", "wifi_lock")
             .filter { link.has(it) }.joinToString(" ") { "$it=${link.get(it)}" }
 
     fun section(context: Context): String =

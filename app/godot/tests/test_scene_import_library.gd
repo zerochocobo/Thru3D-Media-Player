@@ -112,6 +112,15 @@ func _glb(path: String, size: float) -> void:
 func _settle(library: Node) -> void:
 	while library.busy: await process_frame
 
+func _wait_for_light(controller: Node) -> void:
+	var deadline := Time.get_ticks_msec() + 180000
+	while controller._light_thread and Time.get_ticks_msec() < deadline:
+		await create_timer(0.02).timeout
+
+func _copies(book: Node) -> int:
+	# The staged PC project stores owned source files flat beside the catalogue.
+	return Array(DirAccess.get_files_at(ProjectSettings.globalize_path(book._sources()))).filter(func(file): return file.ends_with(".glb")).size()
+
 func _run() -> void:
 	_clear(output)
 	DirAccess.make_dir_recursive_absolute(output)
@@ -132,7 +141,7 @@ func _run() -> void:
 	_check(library.entries.size() == 1 and library.rows()[0].title == "Plaza" and FileAccess.file_exists(library.source_path(str(library.rows()[0].id))), "The copy is kept and listed under its name")
 	library.add(first, "Plaza again.glb")
 	await _settle(library)
-	_check(library.entries.size() == 1 and DirAccess.get_files_at(home.path_join("sources")).size() == 1, "The same file again adds nothing")
+	_check(library.entries.size() == 1 and _copies(library) == 1, "The same file again adds nothing")
 	library.add(second, "Hall.glb")
 	await _settle(library)
 	_check(library.entries.size() == 2, "A second scene is added")
@@ -359,6 +368,17 @@ func _run() -> void:
 	controller.set_backdrop("")
 	_check(controller.panorama() == null and not controller.library.entries[plaza].has("backdrop"), "Choosing none takes the panorama away again")
 	_check(controller.snapshot().daylight and controller.backdrop() != null and controller.sky() != null, "A scene whose light was worked out stands in daylight")
+	_check(controller.snapshot().lighting == "day" and controller.snapshot().light_percent == 100, "Existing scenes keep daylight at full brightness")
+	_check(controller.library.direction(plaza) == "auto" and not controller.library.set_direction(plaza, "unknown"), "Direction defaults to automatic and only accepts the five bearings")
+	controller.set_lighting("moon", 75)
+	var tint: Vector3 = controller.backdrop().get_shader_parameter("tint")
+	_check(tint.z > tint.x and tint.z < 1.0 and tint == controller.sky().sky_material.get_shader_parameter("tint"), "Moonlight tints both skies")
+	controller.set_lighting("off", 75)
+	_check(controller.sky() == null and controller.backdrop() == null and controller.snapshot().light_percent == 75, "Off keeps the level for later")
+	controller.set_lighting("warm", 150)
+	_check(controller.backdrop().get_shader_parameter("tint").x > 1.0, "Warm light can go above daylight's red")
+	controller.set_lighting("wrong", 800)
+	_check(controller.snapshot().lighting == "warm" and controller.snapshot().light_percent == 150, "Invalid lighting cannot replace a choice")
 	controller.set_backdrop("dark")
 	_check(controller.backdrop() == null and controller.sky() == null and controller.library.backdrop(plaza) == "dark", "Unless the viewer wants it dark outside")
 	controller.set_backdrop("")
@@ -399,9 +419,21 @@ func _run() -> void:
 	app.portrait_screen.active = false
 	await process_frame
 	_check(controller.screen_pinned() and (video.global_transform * video.flat_pose).origin.is_equal_approx(screen.origin), "The screen returns to its pin after the person")
+	controller.set_direction("front")
+	controller.set_direction("left")
+	await _wait_for_light(controller)
+	_check(controller._bearing == "left" and controller.library.direction(plaza) == "left" and not controller.snapshot().turning, "Only the last of two quick changes is applied and kept")
+	controller.set_direction("auto")
+	_check(controller._bearing == "auto" and controller._light_thread == null, "The original automatic answer is always ready")
+	controller.set_direction("left")
+	await _wait_for_light(controller)
+	_check(controller._bearing == "left" and controller.library.direction(plaza) == "left", "Keep a direction for this scene")
+
 	var kept := Library.new()
 	kept.directory = home
 	kept.load_catalog()
+	_check(kept.lighting(plaza) == "warm" and kept.light_percent(plaza) == 150, "A scene keeps its own lighting across a restart")
+	_check(kept.direction(plaza) == "left" and kept.direction(hall) == "auto", "The bearing survives reopening and does not affect another scene")
 	var pin: Variant = kept.screen_pin(plaza)
 	_check(pin is Transform3D and (pin as Transform3D).is_equal_approx(controller._pin), "The pinned place is read back after a restart")
 	kept.free()
@@ -412,7 +444,7 @@ func _run() -> void:
 
 	# Picking a file that is already here goes to that scene instead of copying it again.
 	controller.add(second, "Hall.glb", FileAccess.get_size(second))
-	_check(not controller.library.busy and controller.pending_id == hall and controller.error == "Already in My scenes" and DirAccess.get_files_at(home.path_join("sources")).size() == 2,
+	_check(not controller.library.busy and controller.pending_id == hall and controller.error == "Already in My scenes" and _copies(controller.library) == 2,
 		"A file already in the library is recognised before anything is copied")
 	while not controller.pending_id.is_empty(): await process_frame
 	await process_frame
@@ -472,7 +504,7 @@ func _run() -> void:
 	controller.remove([plaza])
 	await process_frame
 	_check(cached and controller.active_id.is_empty() and not controller.library.entries.has(plaza) and app.find_child("Floor", true, false) == null, "Removing the scene in use turns it off first")
-	_check(DirAccess.get_files_at(home.path_join("sources")).size() == 1 and Cache.entries(home).size() == 1, "Removal deletes the copy and its cache, and leaves the other scene")
+	_check(_copies(controller.library) == 1 and Cache.entries(home).size() == 1, "Removal deletes the copy and its cache, and leaves the other scene")
 	_check(not FileAccess.file_exists(controller.library.thumbnail_path(plaza)), "Removal deletes the scene's picture")
 
 	# A restart on the dark background returns to the scene that was in use.
@@ -500,7 +532,10 @@ func _run() -> void:
 	await process_frame
 	_check(other.pending_id.is_empty() and other.active_id.is_empty(), "It stays off when another background was chosen meanwhile")
 
-	var broken := FileAccess.open(home.path_join("library.json"), FileAccess.WRITE)
+	var catalogue := home.path_join("library.json")
+	for name in DirAccess.get_files_at(home):
+		if name.ends_with("library.json"): catalogue = home.path_join(name)
+	var broken := FileAccess.open(catalogue, FileAccess.WRITE)
 	broken.store_string('{"entries": {"../../evil": {"file": "../../evil.glb"}, "zz": 5, "%s": {"file": "missing.glb"}}}' % hall)
 	broken.close()
 	other.library.load_catalog()

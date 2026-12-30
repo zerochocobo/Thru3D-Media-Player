@@ -2,6 +2,7 @@ package cloudcore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -39,6 +40,7 @@ type playbackProxyFixture struct {
 	rotating   bool
 	expiration *time.Duration
 	partSize   int
+	parts      int // Connections of a split link; 3 when not set.
 	refusal    error
 }
 
@@ -76,7 +78,7 @@ func (d *playbackProxyFixture) Link(_ context.Context, obj model.Obj, args model
 	}
 	link := &model.Link{URL: origin, Header: http.Header{"User-Agent": []string{"provider-agent"}}, Expiration: d.expiration}
 	if d.partSize > 0 {
-		link.Concurrency, link.PartSize = 3, d.partSize
+		link.Concurrency, link.PartSize = cmp.Or(d.parts, 3), d.partSize
 	}
 	return link, nil
 }
@@ -478,7 +480,7 @@ func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
 		class   string
 		code    string
 	}{
-		{fmt.Errorf("failed get link /private/film.mp4: %w", &sdk.Error{Code: 40140125, Message: "private text"}), "provider", "40140125"},
+		{fmt.Errorf("failed get link /private/film.mp4: %w", &sdk.Error{Code: 40140125, Message: "no access to /private/film.mp4"}), "provider", "40140125"},
 		{fmt.Errorf("link: %w", playbackCodedRefusal(43010)), "provider", "43010"},
 		{errors.New("provider said no"), "other", ""},
 		{fmt.Errorf("link: %w", playbackShapedRefusal("entries=1 own=yes url=empty")), "no_url", ""},
@@ -499,6 +501,36 @@ func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
 				t.Fatal("refusal text left the core")
 			}
 		}
+	}
+}
+
+func TestPlaybackLinkRefusalPassesOnPlainWordsOnly(t *testing.T) {
+	for _, test := range []struct{ message, words string }{
+		{"  获取下载地址失败，\n请稍后再试 ", "获取下载地址失败， 请稍后再试"},
+		{"File share disabled (code 7)", "File share disabled (code 7)"},
+		{"", ""},
+		{"see https://cdn.private.invalid/token", ""},
+		{"/影视/私人 不可用", ""},
+		{"用户 100234567 已达上限", ""},
+		{"家庭录像 不可下载", ""},              // the film's name without its extension
+		{"家庭录像.mp4 不可下载", ""},          // and with it
+		{"clip.mkv denied", ""},        // another file
+		{"private.invalid denied", ""}, // a host
+		{"object 0a1b2c3d4e5f missing", ""},
+		{"bad\x00text", ""}, {"bad\xfftext", ""},
+		{strings.Repeat("字", 80), strings.Repeat("字", 80)}, {strings.Repeat("字", 81), ""},
+	} {
+		d := &playbackProxyFixture{origin: "http://127.0.0.1:1", refusal: fmt.Errorf("link: %w", &sdk.Error{Code: 990043, Message: test.message})}
+		file := &model.Object{ID: "9", Name: "家庭录像.mp4", Size: 1000, Modified: time.Unix(0, 0)}
+		handler, uri, _ := playbackRecoveryHandler(t, d, file)
+		w := playbackRecoveryRequest(handler, uri)
+		words, err := url.QueryUnescape(w.Header().Get("X-Thru3D-Provider-Message"))
+		if w.Code != 502 || w.Header().Get("X-Thru3D-Provider-Code") != "990043" || err != nil || words != test.words {
+			t.Fatalf("%q became %q (%d)", test.message, words, w.Code)
+		}
+	}
+	if providerWords(errors.New("plain"), "film.mp4") != "" || providerWords(nil, "") != "" {
+		t.Fatal("an error without a provider's own message spoke")
 	}
 }
 

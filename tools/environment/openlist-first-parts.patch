@@ -1,0 +1,60 @@
+--- a/internal/net/request.go
++++ b/internal/net/request.go
+@@ -41,6 +41,11 @@
+ type Downloader struct {
+ 	PartSize int
+ 
++	// Length of a read's first part; each one after it is longer by as much again, up to PartSize.
++	// Parts are read in order, so until the first one is complete the reader gets the speed of one
++	// connection however many are open. 0: PartSize from the start.
++	FirstPartSize int
++
+ 	// PartBodyMaxRetries is the number of retry attempts to make for failed part downloads.
+ 	PartBodyMaxRetries int
+ 
+@@ -162,6 +167,9 @@
+ 	maxPart := 1
+ 	if d.params.Range.Length > int64(d.cfg.PartSize) {
+ 		maxPart = int((d.params.Range.Length + int64(d.cfg.PartSize) - 1) / int64(d.cfg.PartSize))
++		if d.ramped() {
++			maxPart = d.rampedCount(d.params.Range.Length)
++		}
+ 	}
+ 	if maxPart < d.cfg.Concurrency {
+ 		d.cfg.Concurrency = maxPart
+@@ -214,6 +222,21 @@
+ 	return &multiReadCloser{d: d, curBuf: d.popBuf(0), maxPos: maxPart}, nil
+ }
+ 
++func (d *downloader) ramped() bool {
++	return d.cfg.FirstPartSize > 0 && d.cfg.FirstPartSize < d.cfg.PartSize
++}
++
++func (d *downloader) rampedSize(id int) int64 {
++	return min(int64(d.cfg.FirstPartSize)*int64(id+1), int64(d.cfg.PartSize))
++}
++
++func (d *downloader) rampedCount(length int64) (count int) {
++	for ; length > 0; count++ {
++		length -= d.rampedSize(count)
++	}
++	return count
++}
++
+ func (d *downloader) sendChunkTask(newConcurrency bool) (err error) {
+ 	d.mu.Lock()
+ 	defer d.mu.Unlock()
+@@ -248,7 +271,12 @@
+ 	}
+ 
+ 	finalSize := int64(d.cfg.PartSize)
+-	switch d.nextChunk {
++	step := d.nextChunk
++	if d.ramped() {
++		finalSize = min(d.rampedSize(d.nextChunk), d.maxPos-d.pos)
++		step = -1
++	}
++	switch step {
+ 	case 0:
+ 		// 最小分片在前面有助视频播放？
+ 		firstSize := d.params.Range.Length % finalSize

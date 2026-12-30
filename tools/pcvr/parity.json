@@ -352,6 +352,10 @@
     "prepare_sound_ears": "(Int)->Unit indirect-or-missing",
     "preview_background_audio": "(String)->Int direct",
     "probe_sound_output": "(Int)->Unit indirect-or-missing",
+    "ps5_rumble": "(Int)->Int indirect-or-missing",
+    "ps5_saved_account": "()->String indirect-or-missing",
+    "ps5_triggers": "(Int,Int,Int)->ByteArray indirect-or-missing",
+    "ps5_xr": "(Int,Int,Int,Int,Int,Int)->Unit indirect-or-missing",
     "qiyu_sxr_room_failed": "()->Boolean indirect-or-missing",
     "qiyu_sxr_supported": "()->Boolean indirect-or-missing",
     "quest_netflix_available": "()->Boolean indirect-or-missing",
@@ -420,6 +424,7 @@
     "set_depth_model": "(Boolean)->Unit indirect-or-missing",
     "set_depth_motion": "(Int)->Unit indirect-or-missing",
     "set_depth_render_mode": "(String)->Boolean indirect-or-missing",
+    "set_depth_steady": "(Boolean)->Unit indirect-or-missing",
     "set_depth_text_protection": "(Boolean)->Unit indirect-or-missing",
     "set_layer_copy_focus": "(Float,Float,Float,Float,Int,Boolean)->Boolean indirect-or-missing",
     "set_layer_copy_picture": "(FloatArray)->Boolean indirect-or-missing",
@@ -587,11 +592,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "92b90de14fdd32cd9d529ada18eae3302feb4ba9",
-    "app/godot": "8af90a0b7c23c0021f73de0435263314edcef842",
-    "native": "263d9f6a73d93f9ec12fa0eccfa32984943c0ec1",
-    "cloud/openlist": "dabe516e4d8992f0cad03b11aefd294c50e24ffc",
-    "tools/Build-Player.ps1": "87267c2b15267312d5a04be133d14488810acc5a"
+    "android": "9a4364e52a7b0012f8a7fdfb4d52b7e914c2c2ef",
+    "app/godot": "78e68576be73173a65c6cdf820bbe47df4f974a3",
+    "native": "857e2b5b2c96f347ddce2478e9db6ce3bc669d62",
+    "cloud/openlist": "fa265b92c4ba22fe6425df6996276de8c909c352",
+    "tools/Build-Player.ps1": "96a06d32743304e0d1f2ae163f89892b07db8abd"
   },
-  "version": "0.20.14"
+  "version": "0.20.15"
 }

@@ -1,0 +1,160 @@
+extends RefCounted
+## DualSense effects are per-trigger, whereas OpenXR haptics act on a whole
+## hand. Read the zone under the finger and pulse only the corresponding side.
+## Java methods never show up in Object.has_method on a headset, so ask the plugin's own list.
+const Methods := preload("res://scripts/platform_methods.gd")
+const STRIDE := 11
+const RELEASE := 8
+# Chiaki button bit positions. Both Touch controllers form one DualSense.
+# A/B on the right and X/Y on the left. Stick Y conversion is done once in JNI.
+const FACE := [[4,8,256,1024],[1,2,512,2048]]
+## Changes handed to the console in this session. Diagnostics count them without naming a key.
+var changes := 0
+var _sent := false
+var _last_pad := Vector4i.ZERO
+var _last_buttons := 0
+var _blocked_buttons := [0,0]
+var _wait_neutral := [true,true]
+
+static func stick_axis(value: Vector2) -> Vector2i:
+	if not value.is_finite(): return Vector2i.ZERO
+	var length := value.length()
+	if length <= .14: return Vector2i.ZERO
+	return Vector2i((value.normalized()*clampf((length-.14)/.86,0.0,1.0)*32767.0).round())
+
+func _publish_xr(platform: Object, epoch: int, mask: int, axes: Vector4i) -> void:
+	if _last_buttons == mask and _last_pad == axes: return
+	_last_buttons = mask
+	_last_pad = axes
+	if epoch >= 0 and Methods.supports(platform,"ps5_xr"):
+		platform.ps5_xr(epoch,mask,axes.x,axes.y,axes.z,axes.w)
+		changes += 1
+
+func _sample_xr(tracker: XRControllerTracker, side: int, sticks: Array) -> int:
+	if not tracker:
+		_wait_neutral[side] = true
+		return 0
+	var bits := 0
+	var actions := ["ax_button","by_button","grip_click","primary_click"]
+	for i in 4:
+		if tracker.get_input(actions[i]) == true:
+			bits |= int(FACE[side][i])
+	var stick: Variant = tracker.get_input("primary")
+	var point := stick_axis(stick) if stick is Vector2 else Vector2i.ZERO
+	if _wait_neutral[side]:
+		_blocked_buttons[side] = bits
+		if point == Vector2i.ZERO: _wait_neutral[side] = false
+		else: return 0
+	_blocked_buttons[side] &= bits
+	sticks[side] = point
+	return bits & ~int(_blocked_buttons[side])
+
+var last := [0,0]
+var armed := [false,false]
+## This hand points at the keys under the picture: a pull that starts there presses a key, not L2 or R2.
+var pointing := [false,false]
+const RUMBLE_MS := 50
+var _rumble_due := 0
+var next := [0,0]
+var previous := [0,0]
+
+## The console drives a heavy motor in the left grip and a light one in the right. Two separate
+## controllers do not share a housing, so each hand also gets part of the other motor.
+static func rumble_strength(motors: int, side: int) -> float:
+	var heavy := float(motors >> 8 & 255) / 255.0
+	var light := float(motors & 255) / 255.0
+	var felt := maxf(heavy,light*.6) if side == 0 else maxf(light,heavy*.6)
+	return 0.0 if felt <= 0.0 else .12 + .88*pow(felt,.75)
+
+func _shake(devices: Array, playing: Array, platform: Object, epoch: int, now: int, gain: float) -> void:
+	if gain <= 0.0 or now < _rumble_due or not Methods.supports(platform,"ps5_rumble"): return
+	_rumble_due = now + RUMBLE_MS
+	var motors: int = platform.ps5_rumble(epoch)
+	if motors <= 0: return
+	for i in 2:
+		# Overlap the next pulse a little, so a steady rumble has no gaps.
+		if playing[i]: devices[i].trigger_haptic_pulse("haptic",0.0,gain*rumble_strength(motors,i),RUMBLE_MS*.0016,0.0)
+
+static func amount(value: float) -> int:
+	if not is_finite(value) or value <= .03: return 0
+	return clampi(roundi(value*255.0),0,255)
+
+# Return 0..8 for the active zone. Weapon resistance ends at the break point.
+static func strength(fx: PackedByteArray, side: int, travel: int) -> int:
+	if fx.size() != 2*STRIDE or travel <= RELEASE: return 0
+	var pos := side * STRIDE
+	var kind := fx[pos]
+	var base := pos + 1
+	match kind:
+		0x01,0x02:
+			if travel < fx[base] or (kind == 2 and travel > fx[base+1]): return 0
+			return ceili(fx[base+(2 if kind == 2 else 1)]/32.0)
+		0x21,0x25,0x26:
+			var mask := fx.decode_u16(base) & 1023
+			var zone := mini(9,travel*10/256)
+			if kind == 0x25:
+				if not mask or mask == (mask & -mask): return 0
+				var start := mask & -mask
+				var end := 1 << 9
+				while not (mask & end): end >>= 1
+				return (fx[base+2] & 7) + 1 if (1<<zone) >= start and (1<<zone) < end else 0
+			if not (mask & (1<<zone)): return 0
+			if kind == 0x26 and fx[base+8] == 0: return 0
+			return 1 + ((fx.decode_u32(base+2) >> (zone*3)) & 7)
+	return 0
+
+func reset(platform: Object, epoch: int) -> void:
+	_publish_xr(platform,epoch,0,Vector4i.ZERO)
+	_wait_neutral.fill(true)
+	_blocked_buttons.fill(0)
+	if _sent:
+		if epoch >= 0 and Methods.supports(platform,"ps5_triggers"):
+			platform.ps5_triggers(epoch,0,0)
+	_sent = false
+	_rumble_due = 0
+	for i in 2:
+		armed[i] = false
+		pointing[i] = false
+		last[i] = 0
+		next[i] = 0
+		previous[i] = 0
+
+func update(app: Node, platform: Object, epoch: int, now: int, gain: float) -> void:
+	if not Methods.supports(platform,"ps5_triggers"): return
+	var devices := [app.left_controller,app.right_controller]
+	var mask := 0
+	var sticks := [Vector2i.ZERO,Vector2i.ZERO]
+	var playing := [false,false]
+	for i in 2:
+		var hand := "left_hand" if i == 0 else "right_hand"
+		var controller: XRController3D = devices[i]
+		if not controller or not controller.get_is_active() or not controller.get_has_tracking_data() \
+				or app._gripless(hand) or not app._controller_allowed(hand) or (app.hand_lock and app.hand_lock.blocked(hand)):
+			_wait_neutral[i] = true
+			armed[i] = false
+			last[i] = 0
+			continue
+		playing[i] = true
+		var tracker := XRServer.get_tracker(controller.tracker) as XRControllerTracker
+		mask |= _sample_xr(tracker,i,sticks)
+		var value: Variant = tracker.get_input("trigger") if tracker else null
+		var level := amount(value) if value is float else 0
+		# Never fire the shot that closed the controls or recaptured focus.
+		if value is float and level <= RELEASE: armed[i] = true
+		if pointing[i] and last[i] == 0: armed[i] = false
+		last[i] = level if armed[i] else 0
+	_publish_xr(platform,epoch,mask,Vector4i(sticks[0].x,sticks[0].y,sticks[1].x,sticks[1].y))
+	_shake(devices,playing,platform,epoch,now,gain)
+	if last[0] == 0 and last[1] == 0 and not _sent: return
+	var effects: Variant = platform.ps5_triggers(epoch,last[0],last[1])
+	_sent = last[0] > 0 or last[1] > 0
+	for i in 2:
+		var pressure: int = strength(effects,i,last[i]) if effects is PackedByteArray else 0
+		if pressure and gain > 0 and (not previous[i] or now >= next[i]):
+			var mode: int = effects[i * STRIDE]
+			var pulse := mode == 0x26
+			var interval := clampi(1000 / maxi(1,int(effects[i*STRIDE+9])),22,180) if pulse else 100
+			var duration := minf(.038,interval*.0007)
+			devices[i].trigger_haptic_pulse("haptic",0.0,gain*(.10+pressure*.085),duration,0.0)
+			next[i] = now + interval
+		previous[i] = pressure

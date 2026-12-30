@@ -8,12 +8,16 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -130,6 +134,13 @@ func recordReadDiagnostic(status int, reason, message string, matches bool) {
 	cloudReads.items = append(cloudReads.items, cloudReadDiagnostic{status, reason, message, matches})
 	if len(cloudReads.items) > 8 {
 		cloudReads.items = append([]cloudReadDiagnostic(nil), cloudReads.items[len(cloudReads.items)-8:]...)
+	}
+}
+
+// markRefusal adds the provider's own words to a refused download address; see providerWords.
+func markRefusal(c *gin.Context, err error, film string) {
+	if words := providerWords(err, film); words != "" {
+		c.Header("X-Thru3D-Provider-Message", url.QueryEscape(words))
 	}
 }
 
@@ -261,6 +272,41 @@ func providerCode(err error) (int64, bool) {
 	}
 	return 0, false
 }
+
+// providerWords is what the provider itself says about a refusal, for the player's message: 115's 990043
+// reached four headsets and no public list explains the number.
+// Only a short plain sentence passes. An address, a path, a file name, an account or object number, or the
+// name of the film being opened drops the whole message.
+func providerWords(err error, film string) string {
+	var open115 *sdk.Error
+	var worded interface{ ProviderMessage() string }
+	text := ""
+	switch {
+	case err == nil:
+	case errors.As(err, &open115):
+		text = open115.Message
+	case errors.As(err, &worded):
+		text = worded.ProviderMessage()
+	}
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" || utf8.RuneCountInString(text) > 80 || providerPrivate.MatchString(text) ||
+		strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return ""
+	}
+	lower := strings.ToLower(text)
+	for _, name := range []string{film, strings.TrimSuffix(film, path.Ext(film))} {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && strings.Contains(lower, name) {
+			return ""
+		}
+	}
+	return text
+}
+
+// Slashes and markup, mail addresses, host and file names, and numbers long enough to identify something.
+var providerPrivate = regexp.MustCompile(`[/\\<>{}@]|[\pL\pN]\.[A-Za-z]|[0-9]{5,}|[0-9A-Fa-f]{12,}`)
 
 // unreachedOrigin: the provider's download server could not be reached or dropped the
 // connection, as opposed to answering with a status or the request being given up.

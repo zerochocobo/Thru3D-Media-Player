@@ -80,7 +80,8 @@ class Host extends Node3D:
 	func pc_input_mode(_hand := "") -> String: return mode
 	func _gripless(_hand: String) -> bool: return mode != "controller"
 	var stick := Vector2.ZERO
-	func _input_focused() -> bool: return true
+	var focused := true
+	func _input_focused() -> bool: return focused
 	func _update_eye_move_handle() -> void: pass
 	func _press_keyboard(hand: String, action: String) -> void:
 		var ray: Variant = _ray(hand)
@@ -122,7 +123,7 @@ func _run() -> void:
 	var pc := TestDesktop.new()
 	host.add_child(pc)
 	await process_frame
-	assert(Cards.ITEMS.size()==6 and Cards.ITEMS.front().kind=="pc" and Cards.ITEMS.front().beta)
+	assert(Cards.ITEMS.size()==7 and Cards.ITEMS[1].kind=="ps5" and Cards.ITEMS.front().kind=="pc" and Cards.ITEMS.front().beta)
 	assert(Cards.ITEMS.front().title=="Connect to PC")
 	PC.I18n.use("zh")
 	assert(PC.I18n.t(Cards.ITEMS.front().title)=="连接电脑")
@@ -227,6 +228,7 @@ func _run() -> void:
 	_check_double_click(host,pc,view)
 	_check_keyboard_desktop(host,pc,view)
 	_check_menu_shortcut(host,pc,view)
+	_check_ps5_window(host,pc,view)
 	pc._setting("mouse_left","ax_button")
 	_check_external_mouse(host,pc,view)
 	_check_pinch(host,pc,view)
@@ -486,6 +488,27 @@ func _check_picture(pc, host) -> void:
 	select.call("picture_quality",false)
 	assert(pc.screen.picture_values.is_empty() and pc.screen.picture_level==0)
 	assert(host.settings.get_value("pc","picture_upscale")==2 and not host.settings.has_section_key("video","picture_upscale"))
+	pc.ps5 = true
+	pc.screen.pixels = Vector2i(1920,1080)
+	pc.refresh()
+	var ultra: Array = pc._buttons.filter(func(b):
+		var field: Dictionary = pc.fields.targets.get(b.target,{})
+		return field.get("key")=="picture_upscale" and field.get("value")==2)
+	assert(ultra.size()==1 and ultra[0].node.get_child(0).text=="4K")
+	select.call("picture_upscale",2)
+	assert(pc.picture.picture_quality and pc.screen.picture_level == 2)
+	assert(pc.screen.picture_size(2) == Vector2i(3840,2160))
+	assert(host.settings.get_value("pc","picture_quality"))
+	select.call("picture_quality",false)
+	pc.screen.pixels = before
+	pc._back()
+	pc._activate(75)
+	assert(pc.fields.targets.values().any(func(row): return row.get("key")=="ps_trigger_feedback") == PC.VIBRATION_SETTING)
+	assert(pc._buttons.any(func(button): return button.target==PC.KEYS_BUTTON))
+	pc._setting("ps_trigger_feedback",false)
+	assert(not pc.ps_feedback and not host.settings.get_value("ps5","trigger_feedback"))
+	pc._setting("ps_trigger_feedback",true)
+	pc.ps5 = false
 	pc._back()
 	assert(pc.state=="controls")
 
@@ -810,6 +833,359 @@ func _check_keyboard_desktop(host,pc,view) -> void:
 	view.desktop = null
 	pc._poll_due = 0
 	host.rays.clear()
+
+class TriggerRig extends Node:
+	var left_controller := XRController3D.new()
+	var right_controller := XRController3D.new()
+	var hand_lock = null
+	var pads := []
+	# A headset answers from this list only. Object.has_method knows nothing about Java methods,
+	# so a caller that asks has_method finds these functions here and none on a real device.
+	var java := []
+	func has_java_method(method: String) -> bool: return method in java
+	func ps5_xr(token: int, buttons: int, lx: int, ly: int, rx: int, ry: int) -> void:
+		pads.append([token,buttons,lx,ly,rx,ry])
+	var pairs := []
+	var pointing := false
+	var focused := true
+	func _controller_allowed(_hand): return focused
+	func _gripless(_hand): return pointing
+	var motors := 0
+	var asked := 0
+	func ps5_rumble(token: int) -> int:
+		assert(token==5)
+		asked += 1
+		return motors
+	func ps5_triggers(token: int, l2: int, r2: int) -> PackedByteArray:
+		pairs.append([token,l2,r2])
+		return PackedByteArray()
+
+func _check_vr_triggers(triggers: RefCounted) -> void:
+	var rig := TriggerRig.new()
+	root.add_child(rig)
+	var trackers := []
+	for i in 2:
+		var tracker := XRControllerTracker.new()
+		tracker.name = "left_hand" if not i else "right_hand"
+		tracker.set_pose("aim",Transform3D.IDENTITY,Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		tracker.set_input("trigger",.8)
+		trackers.append(tracker)
+		XRServer.add_tracker(tracker)
+		var device: XRController3D = rig.left_controller if i == 0 else rig.right_controller
+		device.tracker = tracker.name
+		device.pose = "aim"
+		rig.add_child(device)
+		tracker.set_pose("aim",Transform3D(Basis.IDENTITY,Vector3(0,0,-.1)),Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	# Let go first: anything held on entry is ignored, which would hide a wrong check.
+	for held in [false,true]:
+		for t in trackers:
+			t.set_input("ax_button",held)
+			t.set_input("trigger",.8 if held else 0.0)
+		triggers.update(rig,rig,5,1,0)
+	triggers.reset(rig,5)
+	assert(rig.pairs.is_empty() and rig.pads.is_empty(),"Ask the plugin's Java method list, not Object.has_method")
+	for t in trackers: t.set_input("ax_button",false)
+	rig.java = ["ps5_xr","ps5_triggers"]
+	var sent: int = triggers.changes
+	triggers.update(rig,rig,5,1,0)
+	assert(rig.pairs.is_empty(),"Enter live with a held trigger")
+	for t in trackers: t.set_input("trigger",0.0)
+	triggers.update(rig,rig,5,2,0)
+	for t in trackers:
+		for key in ["ax_button","by_button","grip_click","primary_click"]: t.set_input(key,true)
+	trackers[0].set_input("primary",Vector2.LEFT)
+	trackers[1].set_input("primary",Vector2.UP)
+	triggers.update(rig,rig,5,2,0)
+	assert(rig.pads.back()==[5,0xf0f,-32767,0,0,-32767],"Quest face buttons, grip, stick clicks and separate axes")
+	assert(triggers.changes==sent+rig.pads.size(),"Diagnostics count what reached the plugin")
+	for t in trackers:
+		for key in ["ax_button","by_button","grip_click","primary_click"]: t.set_input(key,false)
+		t.set_input("primary",Vector2(.05,.03))
+	triggers.update(rig,rig,5,2,0)
+	assert(rig.pads.back()==[5,0,0,0,0,0],"Release all and dead zone")
+	for side in 2:
+		for index in 4:
+			var action := ["ax_button","by_button","grip_click","primary_click"][index] as String
+			trackers[side].set_input(action,true)
+			triggers.update(rig,rig,5,2,0)
+			assert(rig.pads.back()[1]==[[4,8,256,1024],[1,2,512,2048]][side][index])
+			trackers[side].set_input(action,false)
+			triggers.update(rig,rig,5,2,0)
+	trackers[0].set_input("trigger",.5)
+	trackers[1].set_input("trigger",1.0)
+	triggers.update(rig,rig,5,3,0)
+	assert(rig.pairs==[[5,128,255]],"Both independent triggers")
+	trackers[0].set_input("trigger",0.0)
+	triggers.update(rig,rig,5,4,0)
+	assert(rig.pairs.back()==[5,0,255])
+	rig.pointing = true
+	triggers.update(rig,rig,5,5,0)
+	assert(rig.pairs.back()==[5,0,0],"Hand tracking takeover releases both triggers")
+	rig.pointing = false
+	triggers.update(rig,rig,5,6,0)
+	assert(rig.pairs.size()==3,"Held trigger cannot retrigger on tracking recovery")
+	trackers[1].set_input("trigger",0.0)
+	triggers.update(rig,rig,5,7,0)
+	trackers[1].set_input("trigger",1.0)
+	triggers.update(rig,rig,5,8,0)
+	assert(rig.pairs.back()==[5,0,255])
+	# Pulling the trigger on a key under the picture must not fire in the game as well.
+	trackers[1].set_input("trigger",0.0)
+	triggers.update(rig,rig,5,9,0)
+	var pairs: int = rig.pairs.size()
+	triggers.pointing[1] = true
+	triggers.update(rig,rig,5,10,0)
+	trackers[1].set_input("trigger",1.0)
+	triggers.update(rig,rig,5,11,0)
+	triggers.pointing[1] = false
+	triggers.update(rig,rig,5,12,0)
+	assert(rig.pairs.size()==pairs,"The pull belongs to the key until it is let go")
+	trackers[1].set_input("trigger",0.0)
+	triggers.update(rig,rig,5,13,0)
+	trackers[1].set_input("trigger",1.0)
+	triggers.pointing[1] = true
+	triggers.update(rig,rig,5,14,0)
+	assert(rig.pairs.size()==pairs)
+	triggers.pointing[1] = false
+	trackers[1].set_input("trigger",0.0)
+	triggers.update(rig,rig,5,15,0)
+	trackers[1].set_input("trigger",1.0)
+	triggers.update(rig,rig,5,16,0)
+	assert(rig.pairs.back()==[5,0,255])
+	# Vibration: only with the setting on, only a few times a second, and both hands feel one motor.
+	rig.java.append("ps5_rumble")
+	rig.motors = 255 << 8
+	triggers.update(rig,rig,5,100,0.0)
+	assert(rig.asked==0)
+	triggers.update(rig,rig,5,200,1.0)
+	triggers.update(rig,rig,5,210,1.0)
+	assert(rig.asked==1)
+	triggers.update(rig,rig,5,250,1.0)
+	assert(rig.asked==2)
+	assert(triggers.rumble_strength(0,0)==0.0 and is_equal_approx(triggers.rumble_strength(255<<8,0),1.0))
+	assert(triggers.rumble_strength(255<<8,1)>.5 and triggers.rumble_strength(255<<8,1)<1.0 and triggers.rumble_strength(40,1)>.2)
+	triggers.reset(rig,5)
+	assert(rig.pairs.back()==[5,0,0],"Release on menu entry")
+	for t in trackers: XRServer.remove_tracker(t)
+	rig.queue_free()
+
+## "No controller", "VR controllers" and "Gamepad" exclude each other; a gamepad may arrive later.
+func _check_ps5_gamepad(host,pc) -> void:
+	host.settings.set_value("ps5","controller_map_shown",true)
+	var original: Dictionary = host.data
+	var says := func(text: String) -> bool:
+		return pc.find_children("*","Label3D",true,false).any(func(l): return not l.is_queued_for_deletion() and l.text == PC.I18n.t(text))
+	var sent := func() -> Array: return host.inputs.filter(func(e): return e[1] in [8,14])
+	assert([438,439,440].all(func(t): return pc._buttons.any(func(b): return b.target==t and b.enabled)))
+	assert(pc._buttons.all(func(b): return b.target!=77) and says.call(PC.PS_OWN_PAD))
+	host.inputs.clear()
+	pc._activate(440)
+	assert(pc.ps_player==PC.Player.PAD and sent.call().is_empty() and says.call("Connect a gamepad to this headset by Bluetooth or USB"),"No gamepad yet: say how to connect it")
+	host.data = {"epoch":host.epoch,"state":"playing","gamepad":PC.Pad.LOCAL}
+	pc._poll(40)
+	assert(sent.call()==[[host.epoch,8,1,0]] and pc.gamepad_forwarding(),"It takes over as soon as it is there")
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(41)
+	assert(pc.state=="live")
+	# The headset's own menu took the gamepad away for a moment.
+	host.inputs.clear()
+	host.focused = false
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._poll(42)
+	assert(pc.ps_player==PC.Player.PAD and sent.call().is_empty())
+	host.focused = true
+	pc._poll(43)
+	assert(host.inputs.back()==[host.epoch,8,1,0],"Take over again after the headset menu")
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(44)
+	assert(pc.state=="live")
+	# Handed back on purpose with L3 + R3.
+	host.data.gamepad = PC.Pad.LOCAL
+	host.inputs.clear()
+	pc._poll(45)
+	pc._poll(46)
+	assert(pc.state=="controls" and pc.ps_player==PC.Player.NONE and sent.call().is_empty(),"L3 + R3 is not answered by taking it again")
+	pc._activate(440)
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(47)
+	pc._controls()
+	host.inputs.clear()
+	pc._activate(439)
+	assert(sent.call()==[[host.epoch,8,0,0],[host.epoch,14,1,0]] and pc.ps_vr_remote and not pc.gamepad_forwarding(),"One player at a time")
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._live()
+	pc._poll(48)
+	assert(pc.state=="live","Choosing the VR controllers is not an interrupted gamepad")
+	pc._controls()
+	host.inputs.clear()
+	pc._activate(440)
+	assert(sent.call()==[[host.epoch,14,0,0],[host.epoch,8,1,0]])
+	pc._activate(438)
+	assert(sent.call().back()==[host.epoch,8,0,0] and pc.ps_player==PC.Player.NONE)
+	host.data.gamepad = PC.Pad.ABSENT
+	pc._poll(49)
+	assert(pc._pad==PC.Pad.ABSENT and pc.state=="controls")
+	host.data = original
+	host.inputs.clear()
+
+func _check_ps5_window(host,pc,view) -> void:
+	var triggers: RefCounted = pc.ps_triggers
+	_check_vr_triggers(triggers)
+	assert(triggers.amount(0.0)==0 and triggers.amount(.5)==128 and triggers.amount(1.0)==255)
+	var effects := PackedByteArray()
+	effects.resize(22)
+	# L2: feedback zone 2, R2: weapon between zones 3 and 6.
+	effects[0] = 0x21
+	effects[1] = 4
+	effects[3] = 7 << 6 & 255
+	effects[4] = 1
+	effects[11] = 0x25
+	effects[12] = 72
+	effects[14] = 4
+	assert(triggers.strength(effects,0,60)==8 and triggers.strength(effects,1,60)==0)
+	assert(triggers.strength(effects,1,105)==5 and triggers.strength(effects,1,185)==0)
+	effects[11] = 0x26
+	effects[12] = 1
+	effects[13] = 2
+	effects[14] = 6
+	effects[20] = 40
+	assert(triggers.strength(effects,1,24)==7 and triggers.strength(effects,1,0)==0)
+	effects[20] = 0
+	assert(triggers.strength(effects,1,24)==0)
+	assert(triggers.strength(PackedByteArray(),0,255)==0)
+
+	pc.ps5 = true
+	pc._pad = PC.Pad.ABSENT
+	pc._live()
+	assert(pc.ps_player==PC.Player.NONE and not pc.ps_vr_remote,"PS5 starts with local screen positioning")
+	pc.press_action("right_hand","by_button")
+	assert(pc.state=="controls","B opens the local panel by default")
+	_check_ps5_gamepad(host,pc)
+	host.inputs.clear()
+	pc._activate(439)
+	assert(pc.state=="controls" and pc.ps_vr_remote,"VR game input must be explicitly selected")
+	pc._activate(439)
+	# The map of both controllers: opened by itself the first time only, and from its button.
+	pc._activate(pc.KEYS_BUTTON)
+	assert(pc.state=="settings" and pc.tab==pc.KEYS_TAB and pc._buttons.any(func(b): return b.target==pc.CLOSE))
+	# The words lie on top of the drawing, so every language must fit between its lines.
+	var spoken: String = pc.I18n.language if "language" in pc.I18n else "en"
+	for language in pc.I18n.ids():
+		pc.I18n.use(language)
+		pc.refresh()
+		var boxes := []
+		for label in pc.find_children("*","Label3D",true,false):
+			if label.is_queued_for_deletion() or not label.visible or label.text.is_empty(): continue
+			if label.get_parent() != pc or label.autowrap_mode != TextServer.AUTOWRAP_OFF: continue
+			# A label measures itself only after a frame, so the font is asked.
+			var height: int = label.font_size/pc.TEXT_RASTER_SCALE
+			var extent := Vector2(pc.text_width(label.text,height),height*.0011)
+			var area := Rect2(Vector2(label.position.x,label.position.y)-extent*.5,extent)
+			if label.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT: area.position.x = label.position.x
+			assert(Rect2(-.67,-.44,1.34,.88).encloses(area),"%s: %s leaves the page" % [language,label.text])
+			for other in boxes: assert(not other[0].intersects(area),"%s: %s runs into %s" % [language,label.text,other[1]])
+			boxes.append([area,label.text])
+		assert(boxes.size() >= 20,"%s: %d" % [language,boxes.size()])
+	pc.I18n.use(spoken)
+	pc.refresh()
+	pc._back()
+	assert(pc.state=="controls")
+	host.inputs.clear()
+	pc._activate(438)
+	host.settings.set_value("ps5","controller_map_shown",false)
+	pc._activate(439)
+	assert(pc.state=="settings" and pc.tab==pc.KEYS_TAB and host.settings.get_value("ps5","controller_map_shown"))
+	pc._activate(pc.CLOSE)
+	assert(pc.state=="live" and pc.ps_vr_remote,"Continue goes straight to the game")
+	pc._controls()
+	host.inputs.assign(host.inputs.filter(func(e): return e[1]==14))
+	host.inputs = host.inputs.slice(-1)
+	assert(host.inputs.filter(func(e): return e[1]==14)==[[host.epoch,14,1,0]],"The console gets a controller only from here on")
+	pc._live()
+	var output: int = pc._output_frames
+	var last: int = pc._last_frame
+	var next_request: int = pc._ps_refresh_at
+	var next_sample: int = pc._ps_stats_at
+	pc._last_frame = 1000
+	pc._ps_refresh_at = 0
+	pc._output_frames = 128
+	host.inputs.clear()
+	for now in [1200,3499,3500,3700,5999]:
+		pc._ps_watch_video([128,128,301,0,0,1920,1080,60,265],now)
+	assert(host.inputs.size()==1 and host.inputs[0][1]==5,"Frozen PS5 feed requests one refresh even with no packet backlog")
+	pc._last_frame = 6030
+	pc._ps_watch_video([129,129,303,0,0,1920,1080,60,265],6040)
+	assert(host.inputs.size()==1,"Resume cancels recovery")
+	pc._output_frames = output
+	pc._last_frame = last
+	pc._ps_refresh_at = next_request
+	pc._ps_stats_at = next_sample
+	for hand in ["left_hand","right_hand"]:
+		for action in ["by_button","ax_button","grip_click","primary_click"]:
+			pc.press_action(hand,action)
+			pc.release_action(hand,action)
+			assert(pc.state == "live" and pc._grip.capture.is_empty(),"PS5 gets game inputs, not local back/drag")
+	pc.press_action("left_hand","menu_button")
+	assert(pc.state=="controls","Left menu still opens stream controls")
+	host.inputs.clear()
+	pc._activate(438)
+	assert(pc.ps_player==PC.Player.NONE and not pc.ps_vr_remote,"Switch back to adjusting the screen")
+	assert(host.inputs.filter(func(e): return e[1]==14)==[[host.epoch,14,0,0]],"The console is told the headset let go")
+	pc._live()
+	pc.press_action("left_hand","by_button")
+	assert(pc.state=="controls","Y returns to local menu behavior after switching off")
+	pc._live()
+	var angle: float = view.window_curve
+	var button: Node3D = view.menu_shortcut
+	view.window_curve = 55
+	view.apply_style(PC.Screen.Style.DEFAULTS,true)
+	assert(view.curve == 55 and view.move_dot_point() != null)
+	for hand in ["right_hand","left_hand"]:
+		host.rays.clear()
+		host.inputs.clear()
+		host.aim_local(view,view.position_at(Vector2(.5,.54)),hand)
+		pc._point(.01)
+		assert(not view.dot.visible and host.inputs.is_empty())
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		pc._point(.01)
+		assert(button.visible and button._buttons.map(func(b): return b.target) == [button.MENU,button.LEFT,button.UP,button.DOWN,button.RIGHT,button.CREATE,button.TOUCHPAD,button.PS,button.OPTIONS])
+		var places: Array = button._buttons.map(func(b): return b.node.position.x)
+		assert(places.slice(1,5).all(func(x): return x < 0) and places.slice(5).all(func(x): return x > 0),"D-pad left of the menu key, the other four right of it")
+		# Chiaki's bits. The keys work whoever plays.
+		for player in [PC.Player.NONE,PC.Player.VR]:
+			pc.ps_player = player
+			for key in [[button.LEFT,4],[button.RIGHT,5],[button.UP,6],[button.DOWN,7],[button.CREATE,13],[button.TOUCHPAD,14],[button.PS,15],[button.OPTIONS,12]]:
+				var face: Node3D = button._buttons.filter(func(b): return b.target==key[0])[0].node
+				host.rays[hand] = [Vector3.ZERO,face.global_position.normalized()]
+				pc._point(.01)
+				assert(button.pointed(hand)==key[0])
+				host.inputs.clear()
+				pc.press_action(hand,"trigger_click")
+				pc.release_action(hand,"trigger_click")
+				assert(pc.state=="live" and host.inputs==[[host.epoch,13,key[1],0]],"One key, and nothing else for the console")
+			# A shot that is already under way is not a key press.
+			host.inputs.clear()
+			triggers.last.fill(200)
+			if player == PC.Player.VR: pc.press_action(hand,"trigger_click")
+			assert(host.inputs.is_empty())
+			triggers.last.fill(0)
+		pc.ps_player = PC.Player.NONE
+		host.inputs.clear()
+		host.rays[hand] = [Vector3.ZERO,button.global_position.normalized()]
+		pc._point(.01)
+		pc.press_action(hand,"trigger_click")
+		pc.release_action(hand,"trigger_click")
+		assert(pc.state=="controls" and not button.visible)
+		assert(pc._buttons.any(func(b): return b.target==76 and b.enabled))
+		assert(pc._buttons.any(func(b): return b.target==75 and b.enabled))
+		assert(host.inputs.all(func(e): return e[1] in [7,9]))
+		pc._live()
+	host.rays.clear()
+	pc._pad = PC.Pad.ABSENT
+	pc.ps5 = false
+	view.window_curve = angle
+	view.apply_style({},false)
+	pc._live()
 
 func _check_menu_shortcut(host,pc,view) -> void:
 	var button: Node3D = view.menu_shortcut

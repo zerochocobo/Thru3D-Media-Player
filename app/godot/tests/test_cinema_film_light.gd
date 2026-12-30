@@ -56,6 +56,23 @@ func check(ok: bool, message: String, detail: Variant = null) -> void:
 	checks += 1
 	if not ok: failures.append(message + ("" if detail == null else ": " + str(detail)))
 
+## The scene's water wants the picture itself; the averages stay those of the small sample.
+func picture_kept() -> void:
+	var video := VideoFixture.new()
+	video.media.last_pair = {"pts_us": 100, "session_id": 3, "slot_token": 5}
+	var light := ClockLight.new(); root.add_child(light)
+	light.input = Image.create(FilmLight.DETAIL_SIZE.x, FilmLight.DETAIL_SIZE.y, false, Image.FORMAT_RGBA8)
+	light.input.fill(Color.BLUE)
+	light.input.fill_rect(Rect2i(0, 0, 10, FilmLight.DETAIL_SIZE.y), Color.RED)
+	check(light.picture == null, "No picture before the first sample")
+	light.tick(video, 1000)
+	check(light.picture == light.input and light.picture.get_size() == FilmLight.DETAIL_SIZE, "The larger sample is kept whole")
+	check(light._target[0].r > 1 and light._target[2].b > 1 and light._target[2].r == 0 and light._previous.size() == 576, "The averages take a small copy of it", light._target)
+	light.set_enabled(false)
+	check(light.picture == null, "Nothing is kept once the light is off")
+	light.free(); video.free()
+
+
 ## 72 Hz frames until the colour is within about 5/255 of the target as seen.
 func frames_to_settle(from: Color, to: Color) -> int:
 	var current := from
@@ -292,6 +309,7 @@ func _run() -> void:
 	check(frames_to_settle(Color(2, 2, 2), Color.BLACK) <= 36, "A cut to black clears the hall within half a second, not seconds")
 	check(frames_to_settle(Color.BLACK, Color(2, 2, 2)) <= 18, "A cut to bright lights the hall within a quarter second")
 	check(FilmLight.SAMPLE_SIZE.x * FilmLight.SAMPLE_SIZE.y <= 144, "The sample stays cheap on the main thread", FilmLight.SAMPLE_SIZE)
+	picture_kept()
 	image.fill(Color.BLACK)
 	image.fill_rect(Rect2i(FilmLight.SAMPLE_SIZE.x - 1, 0, 1, FilmLight.SAMPLE_SIZE.y), Color.WHITE)
 	zones = FilmLight.zone_colors(image, 1.0)

@@ -19,6 +19,12 @@ func _initialize() -> void: call_deferred("_run")
 
 ## Local storage reads are recorded and answered by the test.
 class LocalPlatform extends Fixture.Platform:
+	signal archive_ready(id: int, payload: String)
+	var volumes := []
+	func archive_open(uri: String, title: String, _password: String, _persist: bool) -> int:
+		volumes.append([uri, title])
+		return 42
+	func archive_close(_id: String) -> void: pass
 	var browses := {}
 	var lost := [] # files internal storage no longer holds
 	func media_local_library_gone(uri: String) -> bool: return uri in lost
@@ -99,18 +105,32 @@ func _run() -> void:
 	menu._choose(entry)
 	var list := last_browse(platform)
 	check(menu.section == Menu.Section.LOCAL and platform.browses[list] == Pages.ALL, "Opening it reads the flat list in Local files")
+	var comic := {"id": "/s/Vol 2.CBZ", "title": "Vol 2.CBZ", "uri": "file:///s/Vol%202.CBZ", "kind": "book", "size": 9, "modified": 50}
 	platform.listing(list, [
+		comic,
 		{"id": "/s/a.mp4", "title": "a.mp4", "uri": "file:///s/a.mp4", "kind": "video", "size": 10, "modified": 100, "can_delete": true},
 		{"id": "/s/b.jpg", "title": "b.jpg", "uri": "file:///s/b.jpg", "kind": "image", "size": 5, "modified": 300, "can_delete": true},
 		{"id": "/s/c.flac", "title": "c.flac", "uri": "file:///s/c.flac", "kind": "audio", "size": 7, "modified": 200, "can_delete": true}],
 		{"built": 1, "locations": 2, "scan": {"phase": "discover", "found": 4}})
-	check(menu.rows.size() == 3 and str(menu.rows[0].title) == "b.jpg", "Files are listed newest first")
+	check(menu.rows.size() == 4 and str(menu.rows[0].title) == "b.jpg", "Files are listed newest first")
 	check(feedback(menu) == "Updating… 4 found" and not button(menu, Menu.REFRESH).enabled, "The header shows an existing update")
 	check(has_button(menu, Pages.SETTINGS_BUTTON) and has_button(menu, Pages.SERVER_MODE), "The list has its folders and media-server buttons")
 	var tools: Array = menu._buttons.filter(func(item): return is_equal_approx(item.rect.get_center().y, menu._tools_y()))
 	var lefts: Array = tools.map(func(item): return item.rect.position.x)
 	check(not tools.is_empty() and button(menu, Pages.SERVER_MODE).rect.position.x == lefts.min(), "The view switch is the first of the tools on the right")
 	check(menu.file_actions.folder() and menu.browser_content(), "Selection, delete and sorting work as in any folder")
+	menu.media_filter = Menu.BOOK_FILTER
+	menu.refresh()
+	check(menu.rows.size() == 1 and menu.rows[0].kind == "book", "Flat Books includes a comic volume")
+	if not menu.rows.is_empty(): menu._choose(menu.rows[0])
+	check(platform.volumes == [[comic.uri, comic.title]], "Flat Books sends the original comic to the archive reader")
+	menu.archives.accept_result(42, JSON.stringify({"state":"ready", "session":"issue", "entries":[{"path":"1.jpg","kind":"image","uri":"comic://issue/1"}]}))
+	menu.archives.tick()
+	check(menu.archives.browsing and menu.rows.size() == 1 and menu.rows[0].kind == "image", "The Books filter does not hide pages inside a comic")
+	menu.archives.close()
+	check(menu.media_filter == Menu.BOOK_FILTER, "Back restores the Books filter")
+	menu.media_filter = 0
+	menu.refresh()
 	platform.media_list.emit(0, JSON.stringify({"source": "medialib", "server_id": "local", "state": "local_scan_end", "outcome": "done"}))
 	check(last_browse(platform) > list and feedback(menu) == "Library updated", "A finished update reads the list again")
 	# An update the library started by itself on entering only brings the new list.
@@ -299,6 +319,22 @@ func _run() -> void:
 	b.entries = [{"kind": "image", "uri": "file:///elsewhere.jpg"}]
 	check(b.image_entries().map(func(item): return item.uri) == ["file:///p/hill.jpg", "file:///p/beach.jpg"], "A picture on the home page pages through its row")
 	menu.toggle(); b.view = "home"
+	var volume := {"id": "i-5", "kind": "book", "title": "Vol.10", "basename": "Vol.10.cbr", "uri": "file:///b/Vol.10.cbr", "container": false}
+	menu._choose(b._node_row(volume))
+	check(platform.volumes.back() == [volume.uri, volume.basename], "Clicking a server comic passes its full filename to the archive bridge")
+	menu.archives.close()
+	b.choose(b._node_row(volume))
+	check(opened.back() == [volume.uri, volume.basename] and menu.archives.named(volume.uri, volume.basename), "Server Books preserves the comic extension for the archive reader")
+	# One deleted since it was listed says so and nothing opens (2026-12-30).
+	menu.toggle(); menu.section = Menu.Section.MEDIA_SERVER; b.view = "home"
+	var tried := platform.volumes.size()
+	for lost in [volume, volume.merged({"id": "i-6", "kind": "pdf", "basename": "Gone.pdf", "uri": "file:///b/Gone.pdf"}, true)]:
+		platform.lost = [lost.uri]; menu.status = ""
+		menu._choose(b._node_row(lost))
+		check(menu.status == "The file is no longer where it was" and platform.volumes.size() == tried and not menu.archives.browsing and menu.visible,
+			"A deleted book says so in the server view: " + lost.basename)
+	platform.lost = []
+	b.view = "home"
 	var novel := {"id": "i-4", "kind": "pdf", "title": "Vol.2", "basename": "Vol.2.pdf", "uri": "file:///b/Vol.2.pdf", "container": false}
 	b.choose(b._node_row(novel))
 	check(opened.back() == ["file:///b/Vol.2.pdf", "Vol.2.pdf"] and menu.collections.selected_entry.kind == "book" and not menu.visible, "A PDF from the books opens as a book by its file name")

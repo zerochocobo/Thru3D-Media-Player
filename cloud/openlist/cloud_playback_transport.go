@@ -3,7 +3,6 @@ package cloudcore
 import (
 	"compress/gzip"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	cloudnet "github.com/OpenListTeam/OpenList/v4/internal/net"
@@ -48,13 +46,7 @@ var playbackHTTP struct {
 // playbackClient mirrors OpenList's net.NewHttpClient and net.HttpClient settings.
 func playbackClient() (*http.Client, *http.Transport) {
 	playbackHTTP.once.Do(func() {
-		transport := &http.Transport{
-			Proxy:           http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: conf.Conf != nil && conf.Conf.TlsInsecureSkipVerify},
-		}
-		if conf.Conf != nil {
-			cloudnet.SetProxyIfConfigured(transport)
-		}
+		transport := playbackTransport()
 		playbackHTTP.transport = transport
 		playbackHTTP.client = &http.Client{
 			Timeout:   time.Hour * 48,

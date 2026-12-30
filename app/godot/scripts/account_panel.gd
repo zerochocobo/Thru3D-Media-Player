@@ -144,7 +144,18 @@ func start(type: String, selected_provider: String = "", id: String = "", defaul
 	_begin_field_input()
 	if not _field_context().is_empty(): menu.refresh()
 
+func sign_in_psn() -> void:
+	close()
+	menu.system_text_input.cancel()
+	kind = "ps5"
+	provider = "psn"
+	session = menu.platform.account_open(kind, provider, "", "{}")
+	view = "web"
+	poll()
+	menu.refresh()
+
 func provider_name(value: String) -> String:
+	if value == "psn": return "PlayStation Network"
 	return I18n.t(menu.Icons.Providers.display_name_key(value))
 
 func poll() -> void:
@@ -160,6 +171,14 @@ func poll() -> void:
 	var attempt: Dictionary = data.get("connect", {})
 	if not attempt.is_empty() and str(attempt.get("outcome", "")) != "running": _record_connect(attempt)
 	var state := str(data.get("state", "form"))
+	if kind == "ps5" and state == "done":
+		var id := str(data.get("result", {}).get("ps5_id", ""))
+		close()
+		if menu.pc_setup and menu.pc_setup.ps5 and menu.pc_setup.state == "manual" and id.length() == 12:
+			menu.pc_setup.ps_fields[1] = id
+			menu.pc_setup.ps_focus = 2
+		menu.refresh()
+		return
 	if state == "hidden_closed":
 		close(); menu._load_section(); menu.refresh(); return
 	if state == "hidden_play":
@@ -226,7 +245,7 @@ func tick(delta: float) -> void:
 			var image := Image.new()
 			if image.load_jpg_from_buffer(bytes) == OK:
 				if web_texture == null: web_texture = ImageTexture.create_from_image(image)
-				elif web_texture.get_height() != image.get_height(): web_texture.set_image(image)
+				elif web_texture.get_size() != Vector2(image.get_size()): web_texture.set_image(image)
 				else: web_texture.update(image)
 				if is_instance_valid(web_node): web_node.material_override.albedo_texture = web_texture
 				menu.composition_changed.emit()
@@ -398,7 +417,11 @@ func action(target: int) -> bool:
 			menu.refresh()
 		return true
 	if target == BASE:
-		close(); menu._load_section(); menu.refresh(); return true
+		var psn := kind == "ps5"
+		close()
+		if not psn: menu._load_section()
+		menu.refresh()
+		return true
 	if target >= FIELD and target < FIELD + fields.size():
 		if data.get("busy", false): return true
 		_end_field_input(true); field = fields[target - FIELD]; _begin_field_input(); menu.refresh(); return true
@@ -740,6 +763,12 @@ func web_frame_rect() -> Rect2:
 	var size := Vector2(1.35, 0.81) if info.get("desktop", false) else Vector2(0.90, 0.90 * float(info.get("height", 600)) / maxf(1.0, float(info.get("width", 440))))
 	return Rect2(-size * 0.5, size)
 func web_rect() -> Rect2:
+	if kind == "ps5" and not web_gecko():
+		# Preserve the phone bitmap's aspect ratio and keep the hit plane fixed while typing.
+		var info: Dictionary = data.get("web", {})
+		var height := 0.81
+		var width := height * float(info.get("width",420)) / maxf(1.0,float(info.get("height",560)))
+		return Rect2(-width * 0.5,-height * 0.5,width,height)
 	if not web_gecko(): return Rect2(-0.68, -0.38, 1.29, 0.774)
 	var frame := web_frame_rect()
 	var info: Dictionary = data.get("web", {})
@@ -762,6 +791,8 @@ func draw_web() -> void:
 	menu._button(menu.CLOSE, "", Vector2(0.62, 0.48), Vector2(0.1, 0.08), true, "close")
 	var rect := web_rect()
 	menu._button(WEB, "", rect.get_center(), rect.size)
+	if kind == "ps5":
+		menu._buttons.back().node.position.z = 0.007
 	web_node = texture_node(web_texture, rect.get_center(), rect.size)
 	var info: Dictionary = data.get("web", {})
 	var range_px := maxf(1.0, float(info.get("scroll_range", 720)))
@@ -775,7 +806,7 @@ func draw_web() -> void:
 	menu._decoration(Vector2(0.025, thumb), Vector2(x, track.end.y - thumb * 0.5 - fraction * (track.size.y - thumb)), menu.ACCENT if can_scroll else UiTheme.color("inactive_scroll"))
 	menu._button(BASE + 25, "", Vector2(x, track.end.y + 0.04), Vector2(0.06, 0.06), can_scroll, "arrow_up")
 	menu._button(BASE + 26, "", Vector2(x, track.position.y - 0.04), Vector2(0.06, 0.06), can_scroll, "arrow_down")
-	menu._button(BASE + 21, I18n.t("Finish sign-in"), Vector2(0, -0.48), Vector2(0.45, 0.08), true, "", true)
+	if kind != "ps5": menu._button(BASE + 21, I18n.t("Finish sign-in"), Vector2(0, -0.48), Vector2(0.45, 0.08), true, "", true)
 	if editing:
 		draw_keyboard(true, Vector2(-0.17, -0.53))
 		menu._button(BASE + 20, "", Vector2(-0.42, -0.48), Vector2(0.12, 0.08), true, "keyboard_hide")
@@ -788,7 +819,12 @@ func draw_web() -> void:
 	if not status.is_empty():
 		var code := str(data.get("error_code", "")) if not data.get("busy", false) else ""
 		var label: Label3D = menu._label(I18n.t(status) + (" (" + code + ")" if not code.is_empty() else ""),
-			Vector3(0, -0.56, 0.009), 17)
+			Vector3(0, -0.56, 0.009), 24 if kind == "ps5" else 17)
+		if kind == "ps5" and (not error.is_empty() or status == "Page unavailable. Try reloading."):
+			label.position = Vector3(0,0.007,0.018)
+			label.width = 0.53 / label.pixel_size
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			if is_instance_valid(web_node): web_node.hide()
 		if not code.is_empty(): label.modulate = UiTheme.color("danger")
 
 func web_action(action_name: String, point: Vector2 = Vector2.ZERO, text: String = "") -> void:
@@ -868,7 +904,7 @@ func update_web_outline() -> void:
 		node.position = Vector3(point.x, point.y, 0.025)
 
 func web_ray(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> Array:
-	if not web_gecko(): return [origin, direction]
+	if not web_gecko() and kind != "ps5": return [origin, direction]
 	if not tracked:
 		web_filters.erase(hand); return [origin, direction]
 	var hit: Dictionary = menu.ray_hit(origin, direction)
@@ -885,7 +921,7 @@ func web_ray(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -
 	return [origin, (endpoint - origin).normalized()]
 
 func web_project(origin: Vector3, direction: Vector3) -> Variant:
-	if not web_gecko(): return menu._plane_point(origin, direction)
+	if not web_gecko() and kind != "ps5": return menu._plane_point(origin, direction)
 	var plane := Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.007))
 	var point: Variant = menu.project_pointer(origin, direction, plane)
 	return plane * Vector3(point) if point != null else null

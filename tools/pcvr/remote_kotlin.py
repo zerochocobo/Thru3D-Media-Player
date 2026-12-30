@@ -10,6 +10,32 @@ def edit(src,old,new):
     return src.replace(old,new)
 
 
+def without_console(conn):
+    """Take the headset's PS5 streaming out of the shared PC connection: the Windows player has none.
+    Cut between the PC's own lines, so changes inside the console's part need no change here."""
+    def cut(src,start,end):
+        if src.count(start)!=1 or end not in src[src.index(start):]:
+            raise ValueError("Review PS5 boundary "+start.strip())
+        i=src.index(start)
+        return src[:i]+src[src.index(end,i):]
+    conn=edit(conn,"    @Volatile private var ps5 = false\n","")
+    conn=cut(conn,"            if (ps5 && playing) {","            gamepad.reset()")
+    conn=cut(conn,"    @Synchronized fun xrController(","    @Synchronized fun input(")
+    conn=cut(conn,"        if (ps5 && type != 8) {","        // Guard the transport too")
+    conn=cut(conn,"    private fun console(","    private fun halt(")
+    conn=edit(conn,"if (ps5) Ps5Native.stop() else PcNative.stop()","PcNative.stop()")
+    conn=edit(conn,"        ps5 = false\n","")
+    ask='                if (operation.startsWith("ps5_")) {'
+    if conn.count(ask)!=2:
+        raise ValueError("Review PS5 commands")
+    for end in ("                load(app,trace)","                val problem ="):
+        i=conn.index(ask)
+        conn=conn[:i]+conn[conn.index(end,i):]
+    if "ps5" in conn.lower() or "console(" in conn:
+        raise ValueError("Review PS5 streaming in the PC connection")
+    return conn
+
+
 def assemble(part,prefix):
     host=part("PcHost",prefix,None)
     host=re.sub(r'^import (android\..*|org.xmlpull\..*)\n','',host,flags=re.M)
@@ -52,6 +78,7 @@ internal class PcConnection(private val storage: WindowsRemote) {
         if (epoch==generation.get()) card(ip,port,name,false)
     }
 """ +part("PcConnection","    @Synchronized fun focus(",None)
+    conn=without_console(conn)
     conn=edit(conn,'PcKeys.save(app, if (updated.length() == 0) "" else updated.toString())',
               'storage.save(updated.toString(),generation.get())')
     conn=edit(conn,"android.os.SystemClock.uptimeMillis()","System.nanoTime()/1000000L")
@@ -67,6 +94,9 @@ internal class PcConnection(private val storage: WindowsRemote) {
     conn=re.sub(r'^ +(?:Log\.[iw]\(|main\.post \{|trace\?\.checkpoint\().*\n','',conn,flags=re.M)
     conn=edit(conn,"private fun save(id: String, record: JSONObject?)","private fun save(epoch: Int, id: String, record: JSONObject?)")
     conn=conn.replace("save(id,","save(epoch,id,").replace("storage.save(updated.toString(),generation.get())","storage.save(updated.toString(),epoch)")
-    if any("android." in s or "app.noBackup" in s for s in (host,keyboard,pad,conn)):
-        raise ValueError("Unexpected Android dependencies")
-    return dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcConnection=conn)
+    parts=dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcConnection=conn)
+    for name,text in parts.items():
+        for line in text.splitlines():
+            if "android." in line or "app.noBackup" in line:
+                raise ValueError("Unexpected Android dependencies in "+name+": "+line.strip())
+    return parts

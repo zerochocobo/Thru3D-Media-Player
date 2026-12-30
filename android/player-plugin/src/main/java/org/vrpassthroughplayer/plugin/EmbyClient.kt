@@ -237,6 +237,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
             .put("kind", "video").put("type", "Episode").put("episode_number", number)
             .put("series_id", series).put("season_id", season).put("title", raw.text("Name").take(256))
+            .apply { // The next episode names its show and season as the chosen one did.
+                if (raw.text("SeriesName").isNotBlank()) put("series_title", raw.text("SeriesName").take(256))
+                raw.optInt("ParentIndexNumber", -1).takeIf { it in 0..99999 }?.let { put("season_number", it) }
+            }
             .put("watched", progress?.optBoolean("Played") == true)
             .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
             .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000)
@@ -889,8 +893,12 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             val number = data.optInt("IndexNumber")
             if (number in 1..99999) result.put("episode_number", number)
             if (unavailableEpisode(data)) result.put("unavailable", true)
+        } else if (account.provider == "emby" && data.optString("Type") == "Episode") {
+            // A special is numbered for the eye only: the episode picker, the playing order and the
+            // comment and subtitle searches would take episode_number for one of an ordinary season.
+            data.optInt("IndexNumber").takeIf { it in 1..99999 }?.let { result.put("special_number", it) }
         }
-        if (account.provider != "emby" && data.text("Type") == "Episode") { // Read by the subtitle search only.
+        if (account.provider != "emby" && data.text("Type") == "Episode") { // For the subtitle search and the number shown before the title.
             data.optInt("ParentIndexNumber", -1).takeIf { it in 0..999 }?.let { result.put("search_season", it) }
             data.optInt("IndexNumber", -1).takeIf { it in 1..9999 }?.let { result.put("search_episode", it) }
         }

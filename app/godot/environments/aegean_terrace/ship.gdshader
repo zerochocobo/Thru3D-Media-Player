@@ -2,14 +2,14 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 #include "light.gdshaderinc"
 // Boats a kilometre or more off, drawn as a card: a hull, its decks, its lamps, and their streaks.
-uniform int kind = 0;                   // 0 ferry, 1 catamaran, 2 fishing boat, 3 yacht at anchor
+uniform int kind = 1;                   // 1 catamaran, 2 fishing boat, 3 yacht at anchor
 uniform vec2 size;                      // metres; the lower half of the card is water
 uniform vec3 hull = vec3(0.10, 0.10, 0.13);
 uniform float bow = 1.0;
 uniform mediump float lamps = 1.0;
 
 void vertex() {
-	POSITION = far_place(PROJECTION_MATRIX, MODELVIEW_MATRIX * vec4(VERTEX, 1.0));
+	POSITION = mirror_place(PROJECTION_MATRIX, VIEW_MATRIX, (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, MODEL_MATRIX[3].y, CAMERA_POSITION_WORLD);
 }
 
 float box(vec2 p, vec2 c, vec2 h) {
@@ -37,26 +37,7 @@ void fragment() {
 	vec3 paint = hull;
 	float light = 0.0;
 	float L = size.x * 0.5;
-	if (kind == 0) {
-		// Dark blue hull with a white line, white decks stepped back, funnel aft, the bridge forward.
-		float sheer = 5.4 + 1.8 * smoothstep(0.50, 0.95, q.x / L);
-		float side = max(max(q.y - sheer, -q.y), abs(q.x) - (L * 0.90 + q.y * 0.5 * step(0.0, q.x)));
-		float decks = min(box(q, vec2(-4.0, 7.6), vec2(L * 0.72, 2.6)), min(box(q, vec2(-5.0, 11.3), vec2(L * 0.64, 1.6)), box(q, vec2(L * 0.38, 13.4), vec2(L * 0.13, 1.3))));
-		decks = min(decks, min(box(q, vec2(-L * 0.42, 15.0), vec2(3.4, 3.2)), box(q, vec2(L * 0.40, 17.0), vec2(0.25, 3.0))));
-		shape = min(side, decks);
-		paint = side < px && q.y < sheer ? mix(vec3(0.030, 0.055, 0.145), vec3(0.62), smoothstep(0.35, 0.15, abs(q.y - 4.4))) : vec3(0.62, 0.61, 0.62);
-		if (box(q, vec2(-L * 0.42, 15.0), vec2(3.4, 3.2)) < 0.0) { paint = vec3(0.05, 0.10, 0.26); }
-		for (int k = 0; k < 3; k++) {
-			float y = k == 0 ? 6.9 : (k == 1 ? 9.1 : 11.4);
-			float run = step(abs(q.x + 4.0 + float(k)), L * (k == 2 ? 0.62 : 0.70));
-			light += run * smoothstep(0.62, 0.30, abs(q.y - y)) * (0.50 + 0.22 * step(0.4, fract(q.x * 0.30)) + 0.18 * step(0.5, hash(vec2(floor(q.x * 0.30), float(k)))));
-		}
-		// From afar the rows run together; picking at them would only make them crawl.
-		float whole = smoothstep(5.6, 6.8, q.y) * smoothstep(12.4, 11.2, q.y) * step(abs(q.x + 4.0), L * mix(0.71, 0.62, smoothstep(9.4, 10.2, q.y)));
-		light = mix(light, whole * 0.30, smoothstep(0.35, 0.80, px));
-		light += 0.8 * smoothstep(0.6, 0.3, abs(q.y - 13.5)) * step(abs(q.x - L * 0.40), L * 0.11);
-		light += 2.0 * smoothstep(1.2, 0.2, length(q - vec2(L * 0.40, 19.6)));
-	} else if (kind == 1) {
+	if (kind == 1) {
 		shape = max(max(q.y - 1.5 - 0.4 * q.x / L, -q.y), abs(q.x) - L * 0.86);
 		shape = min(shape, box(q, vec2(-0.6, 2.1), vec2(L * 0.42, 0.65)));
 		shape = min(shape, box(q, vec2(0.8, 9.0), vec2(max(0.09, px * 0.75), 9.0)));
@@ -83,17 +64,14 @@ void fragment() {
 	}
 	float a = smoothstep(px, -px, shape);
 	if (kind == 1 && q.y < 0.35) { paint = vec3(0.03, 0.04, 0.07); }
-	vec3 c = paint * dusk * (kind == 0 ? 0.55 : 1.0) * mix(1.0, 1.5, step(0.5, float(kind == 1 && q.y > 2.7)));
+	vec3 c = paint * dusk * mix(1.0, 1.5, step(0.5, float(kind == 1 && q.y > 2.7)));
 	if (mirror) {
 		float fade = exp(p.y / (size.y * 0.16));
 		// No finer than the eye can hold: anything smaller than a pixel would only sparkle.
 		float k = min(1.0, 0.28 / px);
 		float broken = 0.55 + 0.45 * sin(p.y * 3.7 * k + t * 2.6 + sin(p.x * 1.1 * k + t) * 2.0);
 		// Every lamp draws a line towards us, longer than the ship is high.
-		if (kind == 0) {
-			float line = (0.62 + 0.38 * sin(p.x * 1.9 * k + 1.3 * sin(p.x * 0.31))) * (0.6 + 0.4 * hash(vec2(floor(p.x * 0.30 * k), 3.0))) * step(abs(p.x + 4.0), L * 0.70);
-			light = max(light * 0.25, line * 0.50 * (0.72 + 0.28 * sin(p.y * 2.9 * k + p.x * 0.9 * k + t * 2.2)));
-		} else if (kind == 3) {
+		if (kind == 3) {
 			// The lamp at the masthead lies on the water as one long broken stroke.
 			float wide = 0.22 + 0.10 * -p.y * 0.3 + px;
 			float stroke = exp(-pow((p.x - 0.7 + 0.25 * sin(p.y * 1.7 + t * 1.9)) / wide, 2.0)) * smoothstep(0.0, -1.5, p.y);

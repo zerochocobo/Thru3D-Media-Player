@@ -255,6 +255,72 @@ class LocalLibraryTest {
         assertEquals(listOf(path("Films/a.mp4")), edits.onto(built).entries.map { it.path })
     }
 
+    @Test fun comicVolumesJoinBooksWithoutListingOrdinaryArchives() {
+        file("Books/Vol 10.CbZ"); file("Books/Vol 2.CBR")
+        for (ext in listOf("txt", "zip", "rar", "7z", "tar", "001")) file("Books/notes.$ext")
+        val data = scan()
+        assertEquals(setOf("Vol 10.CbZ", "Vol 2.CBR"), data.items.map { it.basename }.toSet())
+        assertTrue(data.items.all { it.kind == "book" })
+        val index = LocalLibraryIndex(data)
+        val books = index.browse(JSONObject().put("library_id", "lib-books").put("sort", "title").put("direction", "ASC"))
+            .getJSONArray("entries").objects()
+        assertEquals(listOf("Vol 2.CBR", "Vol 10.CbZ"), books.map { it.getString("basename") })
+        assertEquals(2, index.homeLatest().getJSONArray("latest").getJSONObject(0).getJSONArray("items").length())
+        val old = LocalLibraryData.from(data.json().put("version", 2).put("items", JSONArray()))!!
+        assertTrue(LocalLibraryChanges.check(old).total > 0)
+        val rebuilt = scan(old)
+        assertEquals(data.items.map { it.path }, rebuilt.items.map { it.path })
+        assertEquals(0, LocalLibraryChanges.check(rebuilt).total)
+    }
+
+    @Test fun aDriveThatWasAwayWhenTheAppWasUpdatedIsReadOnceItReturns() {
+        file("Phone/clip.mp4"); file("Drive/film.mp4"); file("Drive/Comics/Vol 1.cbz")
+        root.walkTopDown().filter { it.isDirectory }.forEach { it.setLastModified(1_000_000_000_000L) }
+        val both = listOf(path("Phone"), path("Drive"))
+        // As the version before comics left it: every folder known, the comic not listed.
+        val full = LocalLibraryScanner(LocalLibraryData.EMPTY).scan(both)
+        val old = LocalLibraryData.from(full.json().put("version", 2).put("items", JSONArray()))!!
+        assertTrue(File(root, "Drive").renameTo(File(root, "Elsewhere")))
+        val updated = LocalLibraryScanner(old).scan(both)
+        assertEquals(setOf(path("Phone/clip.mp4"), path("Drive/film.mp4")), updated.entries.map { it.path }.toSet())
+        assertEquals("away, nothing to read yet", 0, LocalLibraryChanges.check(updated).total)
+        // Another update of the library in between, and a restart of the app, still leave it to be read.
+        val again = LocalLibraryData.from(LocalLibraryScanner(updated).scan(both).json())!!
+        assertEquals(0, LocalLibraryChanges.check(again).total)
+        assertTrue(File(root, "Elsewhere").renameTo(File(root, "Drive")))
+        File(root, "Drive").setLastModified(1_000_000_000_000L)
+        assertTrue("back with the same folder times", LocalLibraryChanges.check(again).total > 0)
+        val read = LocalLibraryScanner(again).scan(both)
+        assertEquals(listOf("Vol 1.cbz"), read.items.map { it.basename })
+        assertEquals("read once, not on every visit", 0, LocalLibraryChanges.check(read).total)
+    }
+
+    @Test fun comicCoverTellsNoCoverFromNoAnswer() {
+        val comic = file("Books/Vol 1.cbr"); val cache = File(root, "cache")
+        file("cache/left over")
+        val asked = mutableListOf<JSONObject>()
+        fun answer(value: JSONObject): (JSONObject) -> JSONObject = { asked.add(it); JSONObject().put("code", 200).put("data", value) }
+        val page = LocalComicCover.page(comic, cache) { query ->
+            assertEquals("an earlier page is gone", 0, cache.listFiles()!!.size)
+            answer(JSONObject().put("path", file("cache/cover-1", "front").path))(query)
+        }
+        assertEquals("front", String(page!!))
+        assertEquals(comic.path, asked.single().getString("file"))
+        assertEquals(cache.path, asked.single().getString("cache"))
+        assertEquals("the page is not kept twice", 0, cache.listFiles()!!.size)
+        assertNull(LocalComicCover.page(comic, cache, answer(JSONObject().put("none", "Archive is damaged"))))
+        // Not an answer about the comic: it is asked for again later.
+        val outside = file("elsewhere", "private")
+        for (value in listOf(JSONObject().put("error", "Comic could not be read"), JSONObject(), JSONObject().put("path", outside.path)))
+            assertTrue(value.toString(), runCatching { LocalComicCover.page(comic, cache, answer(value)) }.isFailure)
+        assertTrue(runCatching { LocalComicCover.page(comic, cache) { throw IllegalStateException("core is not running") } }.isFailure)
+    }
+
+    @Test fun onlyDedicatedComicVolumesCountAsComics() {
+        assertTrue(LocalLibraryFiles.comic("Vol 1.CBZ") && LocalLibraryFiles.comic("a.cbr"))
+        for (name in listOf("a.zip", "a.rar", "a.epub", "cbz", "a.cbz.txt")) assertFalse(name, LocalLibraryFiles.comic(name))
+    }
+
     @Test fun picturesMusicBooksAndModelsAreListedButArtworkIsNot() {
         sample()
         file("Pictures/Trip/beach.jpg"); file("Pictures/Trip/folder.jpg")

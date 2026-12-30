@@ -332,6 +332,47 @@ func _run() -> void:
 		"Seeking to a gap clears the previous comments but keeps the control")
 	danmaku.close()
 	_check(not danmaku.snapshot().available and danmaku._segments.is_empty(), "Closing removes file availability and packets")
+	danmaku.eligible = true
+	danmaku.api.begin({"name": "Test.S01E02.mp4"}, "smb://test/2")
+	menu.danmaku_panel.player = danmaku
+	ui.danmaku = danmaku.snapshot()
+	menu.refresh()
+	var panel := menu.danmaku_panel
+	if not menu._danmaku_open: menu._activate(Menu.DANMAKU_OPEN)
+	_check(not _button(menu, panel.ENTRY).is_empty(), "API entry without a local file")
+	menu._reset_navigation()
+	danmaku.close()
+	danmaku.api.address = ""
+	danmaku.api.automatic = false
+	danmaku.enabled = true
+	video.media.state = "playing"
+	video.media.frame_counter = 1
+	video._waiting_first = false
+	for scheme in ["file","smb","dlna","cloud","medialib"]:
+		video.local_uri = scheme + "://test/Show.S01E03.mkv"
+		video.display_name = "Show.S01E03.mkv"
+		danmaku.open_api(video)
+		_check(danmaku.eligible and danmaku.api.film.names == ["Show"] and danmaku.api.film.episode == 3, "API identity " + scheme)
+		danmaku.tick(video, 0.0)
+		_check(not danmaku.api.attempted, "No automatic request by default")
+		danmaku.api.automatic = true
+		danmaku.tick(video, 0.5)
+		_check(not danmaku.api.attempted, "A comment file beside the film gets a moment to be found " + scheme)
+		danmaku.tick(video, 2.0)
+		_check(danmaku.api.attempted, "Playback triggers match " + scheme)
+		danmaku.api.automatic = false
+		danmaku.close()
+	danmaku.open_api(video)
+	danmaku.open_sidecar(host)
+	danmaku.api.automatic = true
+	danmaku.tick(video, 0.0)
+	_check(danmaku.api._http == null and danmaku.api.status == "", "XML precedes automatic match")
+	_check(danmaku.snapshot().local, "The panel names the file")
+	danmaku.api._candidate = {"id": 12, "show": "Show", "name": "Show", "from": "", "year": 0, "episode": 3, "title": ""}
+	danmaku.api._accept("manual", {"parts":{1:[],2:[[362000,"API",255]]}, "seconds":0})
+	danmaku.tick(video, 0.0)
+	_check(danmaku._segments.get(2, []) == [[362000,"API",255]], "Selected API replaces the local timeline")
+	danmaku.close()
 	video.platform = null
 	video.free()
 	menu.free()
